@@ -6,6 +6,7 @@ use glam::Vec3;
 use hecs::{Entity, World};
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::animation::SkeletonInstance;
+use rust_engine::engine::camera::CameraView;
 use rust_engine::engine::ecs::components::DirectionalLight as EcsDirectionalLight;
 use rust_engine::engine::ecs::components::{
     EntityGuid, ParticleEffect, PointLight, Sky, SpawnShape, SpotLight,
@@ -17,10 +18,11 @@ use rust_engine::engine::rendering::frame_packet::{
     EmissionParameters, EmitterFlags, ForceParameters, PlanktonEmitterFrameData, VisualParameters,
 };
 use rust_engine::engine::rendering::rendering_3d::{
-    Atmosphere, CullCheck, DrawInstance, DrawList, DrawnMesh, DrawnSky, LocalLight, MaterialStore,
-    Outline, Owner, SceneLight, SkinnedPaletteFrame, SkinningBackend, MAX_LOCAL_LIGHTS,
+    cascades_around, cull_views, gpu_cull::CullView, shadow::shadow_up, Atmosphere, CullCheck,
+    DrawInstance, DrawList, DrawnMesh, DrawnSky, LocalLight, MaterialStore, Outline, Owner,
+    SceneLight, ShadowSettings, SkinnedPaletteFrame, SkinningBackend, MAX_LOCAL_LIGHTS,
 };
-use rust_engine::engine::world::{detail::DrawnCell, StreamedCell};
+use rust_engine::engine::world::{detail::DrawnGround, StreamedGround};
 #[cfg(feature = "editor")]
 use rust_engine::Renderer;
 use std::collections::HashMap;
@@ -48,9 +50,9 @@ pub struct PreparedMeshes {
     pub meshes: Vec<DrawnMesh>,
     pub palette: SkinnedPaletteFrame,
     pub cull_check: Option<CullCheck>,
-    /// If they were asked for: the cells of a streamed world whose ground is among the meshes.
+    /// If it was asked for: what of a streamed world's ground is among the meshes.
     #[cfg_attr(feature = "editor", expect(dead_code))]
-    pub cells: Vec<DrawnCell>,
+    pub ground: Vec<DrawnGround>,
     /// The instances of the outlined entities. The caller says how it looks.
     #[cfg_attr(not(feature = "editor"), expect(dead_code))]
     pub outline: Outline,
@@ -70,8 +72,8 @@ pub struct PreparedMeshes {
 /// thread has ended.
 ///
 /// The caller keeps `draw_list` for its memory. With `want_check`, the frame
-/// checks the GPU's culling and counts what the views see; `want_cells` is for
-/// [`PreparedMeshes::cells`]. `outlined` has the
+/// checks the GPU's culling and counts what the views see; `want_ground` is for
+/// [`PreparedMeshes::ground`]. `outlined` has the
 /// entities to draw a line around, and whether each belongs to the first.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_mesh_data(
@@ -83,13 +85,13 @@ pub fn prepare_mesh_data(
     materials: &MaterialStore,
     draw_list: &mut DrawList,
     want_check: bool,
-    want_cells: bool,
+    want_ground: bool,
     outlined: &HashMap<Entity, bool>,
 ) -> Result<PreparedMeshes, Box<dyn std::error::Error>> {
     rust_engine::profile_scope!("prepare_mesh_data");
     let mut hashes = want_check.then(Vec::new);
     let mut outline = Outline::default();
-    let mut cells = Vec::new();
+    let mut ground = Vec::new();
 
     // Task 41.5 P0 bench hooks — inert (one atomic load) unless --bench-secs
     // armed them in the standalone build.
@@ -197,10 +199,10 @@ pub fn prepare_mesh_data(
                 if let Some(line) = &mut line {
                     line.push(drawn);
                 }
-                if want_cells {
-                    if let Ok(cell) = world.get::<&StreamedCell>(entity) {
-                        cells.push(DrawnCell {
-                            cell: cell.coord,
+                if want_ground {
+                    if let Ok(streamed) = world.get::<&StreamedGround>(entity) {
+                        ground.push(DrawnGround {
+                            piece: streamed.0,
                             has_textures: materials.is_whole(material),
                         });
                     }
@@ -217,14 +219,14 @@ pub fn prepare_mesh_data(
     if let Err(e) = skinning.write_instances(frame.instances()) {
         // The list would take this frame for the last one the ring has.
         drop(frame);
-        *draw_list = DrawList::default();
+        *draw_list = DrawList::forcing(draw_list.forced_level);
         return Err(e);
     }
     Ok(PreparedMeshes {
         meshes: std::mem::take(&mut frame.meshes),
         palette: skinning.end_frame(),
         cull_check,
-        cells,
+        ground,
         outline,
     })
 }
@@ -236,6 +238,32 @@ fn seen_hash(entity: u32, mesh_path: &str, submesh: usize) -> u64 {
     use rust_engine::engine::utils::run_seed::splitmix64;
     let hash = splitmix64(u64::from(entity)) ^ fnv1a_64(mesh_path.as_bytes());
     splitmix64(splitmix64(hash) ^ submesh as u64)
+}
+
+/// What a picture of `height` pixels from here is culled for, as the renderer finds out itself:
+/// the ground is streamed for it.
+pub fn streaming_views(
+    world: &World,
+    camera: &CameraView,
+    height: f32,
+    shadows: &ShadowSettings,
+) -> Vec<CullView> {
+    let light = match sky::sky(world) {
+        Some(sky) => {
+            let path = sky::sun_path(&sky);
+            Some((-path.to_sun, path.axis))
+        }
+        None => lights::sun(world).map(|sun| (sun.direction, shadow_up(sun.direction))),
+    };
+    let light = light.filter(|_| lights::sun_casts_shadows(world));
+    let cascades = light.map(|(along, up)| cascades_around(along, up, camera.position, shadows));
+    let clip_from_relative = camera.clip_from_relative();
+    cull_views(
+        clip_from_relative,
+        height,
+        camera.position,
+        cascades.as_ref(),
+    )
 }
 
 /// The sun and the light from everywhere, of a frame. Keeps what of a sky takes long

@@ -27,7 +27,10 @@ use rust_engine::engine::rendering::frame_packet::FramePacket;
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
-use rust_engine::engine::world::{detail, flight, Part, StreamedCell, StreamingCtx, WorldStreamer};
+use rust_engine::engine::world::ground::Piece;
+use rust_engine::engine::world::{
+    detail, flight, Part, StreamedGround, StreamingCtx, WorldStreamer,
+};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -354,12 +357,14 @@ impl StandaloneApp {
 
         let mut world_streamer = WorldStreamer::default();
         world_streamer.synchronous = headless.is_some();
-        if fly.is_some() {
+        if fly.is_some() || headless.is_some_and(|o| o.flight.is_some()) {
             world_streamer.config = crate::fly::streaming();
         }
         let offset = headless.map_or(glam::Vec2::ZERO, |o| o.offset);
         world_streamer.offset = offset;
         world_streamer.fault = headless.and_then(|o| o.late);
+        world_streamer.slow = headless.map_or(0, |o| o.slow);
+        world_streamer.whole_ground = headless.is_some_and(|o| o.whole_ground);
         let preset = headless.and_then(|options| options.preset.as_ref());
         let (post_processing, shadows) = preset
             .map(|(_, preset)| (preset.post_processing.clone(), preset.shadows.clone()))
@@ -387,7 +392,7 @@ impl StandaloneApp {
             skinning,
             game_loop: GameLoop::new(),
             debug_view: headless.map_or(DebugView::None, |o| o.debug_view),
-            draw_list: DrawList::default(),
+            draw_list: DrawList::forcing(headless.and_then(|o| o.level)),
             plankton_emitter_buffer: Vec::with_capacity(32),
             schedule,
             plugin_set,
@@ -575,8 +580,8 @@ impl StandaloneApp {
         };
         let cell = fault.cell;
         let cells = self.game_world.hecs_mut();
-        let mut cells = cells.query::<(&StreamedCell, &mut MeshRenderer)>();
-        let found = cells.iter().find(|(_, (it, _))| it.coord == cell);
+        let mut cells = cells.query::<(&StreamedGround, &mut MeshRenderer)>();
+        let found = cells.iter().find(|(_, (it, _))| it.0 == Piece::Cell(cell));
         let Some((_, (_, renderer))) = found else {
             return;
         };
@@ -659,7 +664,7 @@ impl StandaloneApp {
             camera.position += self.offset.extend(0.0);
         }
         if let (Some(second), Some(world)) = (self.flight_second(), self.world_streamer.world()) {
-            let (position, direction) = flight::camera(second, &world.terrain);
+            let (position, direction) = flight::camera(second, world.ground.heights());
             let camera = &mut self.renderer.camera_3d;
             camera.position = position + self.offset.extend(0.0);
             camera.direction = direction;
@@ -792,7 +797,15 @@ impl StandaloneApp {
             .and_then(|n| n.local_pos())
             .unwrap_or(self.renderer.camera_3d.position);
         let travel = self.smoke.as_ref().map(|smoke| smoke.travel());
-        let center = center + travel.unwrap_or_default();
+        let travel = travel.unwrap_or_default();
+        let mut camera = self.renderer.camera_3d.view();
+        camera.position += travel;
+        let views = render_loop::streaming_views(
+            self.game_world.hecs(),
+            &camera,
+            self.output.size().height as f32,
+            &self.shadows,
+        );
         let geometry = self.renderer.gpu.geometry.clone();
         let mut meshes = self.asset_manager.meshes.write();
         let mut ctx = StreamingCtx {
@@ -801,9 +814,11 @@ impl StandaloneApp {
             geometry: &geometry,
             collision: &mut self.collision,
         };
-        let output = self.world_streamer.update_streaming(center, &mut ctx);
+        let output = self
+            .world_streamer
+            .update_streaming(center + travel, &views, &mut ctx);
         if let Some(smoke) = &mut self.smoke {
-            smoke.streamed(self.world_streamer.resident_cells());
+            smoke.streamed(self.world_streamer.shown_cells().collect());
             if let Some(why) = self.world_streamer.recent_warnings().next() {
                 smoke.fail(format!("streamer: {why}"));
             }
@@ -986,13 +1001,15 @@ impl StandaloneApp {
         }
 
         let camera = packet.camera.position - self.offset.extend(0.0);
-        let seen = self
-            .flight_second()
-            .is_some()
-            .then(|| crate::headless::Seen {
+        let seen = match self.world_streamer.world() {
+            Some(world) if flies => Some(crate::headless::Seen {
                 camera: camera.into(),
-                missing: detail::missing(camera, &prepared.cells, self.collision.store()),
-            });
+                missing: detail::missing(camera, &prepared.ground, self.collision.store()),
+                uncovered: detail::uncovered(&prepared.ground, &world.manifest.sectors),
+                waiting: self.world_streamer.waiting_sectors(),
+            }),
+            _ => None,
+        };
         let frame_number = packet.frame_number;
         if let Some(ref rt) = self.render_thread {
             let sent = rt.send(packet);

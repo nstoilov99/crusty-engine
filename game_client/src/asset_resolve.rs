@@ -29,16 +29,16 @@ fn needs_own(mr: &MeshRenderer) -> bool {
 
 /// The meshes that entities name and that are not loaded, or whose own materials have yet
 /// to be read. Leaves out `known`, and allocates nothing if there is no other. Those of
-/// streamed cells are left out too: the streamer loads and evicts them.
+/// streamed ground are left out too: the streamer loads and evicts them.
 #[cfg(not(feature = "editor"))]
 pub fn unresolved_meshes<T>(
     world: &World,
     meshes: &rust_engine::engine::rendering::rendering_3d::MeshManager<T>,
     known: &std::collections::HashSet<String>,
 ) -> std::collections::HashSet<String> {
-    use rust_engine::engine::world::StreamedCell;
+    use rust_engine::engine::world::StreamedGround;
     let mut unresolved = std::collections::HashSet::new();
-    let mut renderers = world.query::<&MeshRenderer>().without::<&StreamedCell>();
+    let mut renderers = world.query::<&MeshRenderer>().without::<&StreamedGround>();
     for (_entity, mr) in renderers.iter() {
         let path = &mr.mesh_path;
         if path.is_empty() || known.contains(path) {
@@ -267,7 +267,7 @@ fn load_material(
 mod tests {
     use super::*;
     use rust_engine::engine::rendering::rendering_3d::MeshManager;
-    use rust_engine::engine::world::StreamedCell;
+    use rust_engine::engine::world::StreamedGround;
 
     #[test]
     fn a_mesh_that_is_spawned_later_is_missing_until_it_is_loaded() {
@@ -292,9 +292,9 @@ mod tests {
 
         // The streamer looks after its cells.
         meshes.insert_streamed("hero.mesh", vec![2]);
-        let coord = glam::IVec2::ZERO;
+        let piece = rust_engine::engine::world::ground::Piece::Cell(glam::IVec2::ZERO);
         let cell = renderer("cell.mesh", &["cell.material"]);
-        world.spawn((cell, StreamedCell { coord }));
+        world.spawn((cell, StreamedGround(piece)));
         assert!(unresolved_meshes(&world, &meshes, &none).is_empty());
 
         // Loaded, but its materials are still to be read from its file.

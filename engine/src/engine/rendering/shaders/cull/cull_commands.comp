@@ -1,20 +1,9 @@
 #version 450
 #include "cull.glsl"
 
-// Writes the draw command of each mesh, for each view. Those of a block lie
+// Writes the draw command of each level of each mesh, for each view. Those of a block lie
 // side by side, and its count ends with the last one that draws something.
 layout(local_size_x = 64) in;
-
-// As `DrawnMesh::indices`: where the indices begin and end that a view draws.
-uvec2 indices_for(Mesh mesh, float widest_cell) {
-    for (uint level = 3; level > 0; level--) {
-        uvec2 indices = uvec2(mesh.level_ends[level - 1], mesh.level_ends[level]);
-        if (mesh.cells[level] <= widest_cell && indices.x < indices.y) {
-            return mesh.first_index + indices;
-        }
-    }
-    return mesh.first_index + uvec2(0, mesh.level_ends[0]);
-}
 
 void main() {
     uint index = invocation_index();
@@ -22,13 +11,18 @@ void main() {
     Mesh mesh = meshes[index];
     for (uint view = 0; view < push.view_count; view++) {
         uint first = seen_before(view, mesh.first_slot);
-        uint count = seen_before(view, mesh.first_slot + mesh.instance_count) - first;
-        uvec2 indices = indices_for(mesh, views[view].widest_cell);
-        commands[view * push.command_stride + mesh.command] =
-            Command(indices.y - indices.x, count, indices.x, mesh.vertex_offset, first);
-        if (count > 0) {
-            atomicMax(counts[view * push.block_count + mesh.block],
-                      mesh.command - mesh.block_first_command + 1);
+        for (uint level = 0; level < mesh.level_count; level++) {
+            uint end = seen_before(view, mesh.first_slot + (level + 1) * mesh.instance_count);
+            uint start = level == 0 ? 0 : mesh.level_ends[level - 1];
+            uint command = mesh.command + level;
+            commands[view * push.command_stride + command] =
+                Command(mesh.level_ends[level] - start, end - first, mesh.first_index + start,
+                        mesh.vertex_offset, first);
+            if (end > first) {
+                atomicMax(counts[view * push.block_count + mesh.block],
+                          command - mesh.block_first_command + 1);
+            }
+            first = end;
         }
     }
 }

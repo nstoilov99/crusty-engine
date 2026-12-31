@@ -56,9 +56,11 @@ cargo run -p game_client --features asset-disk -- --smoke --validate # one run b
 
 ```bash
 cargo xtask big-world        # 8 x 8 km from a seed, into <target>/big-world, with its pak
+cargo xtask big-world --cells 32 --rough   # a small one with bumps, on which sectors are farther off the heights
 cargo xtask fly              # along the fixed path in a window, 133 s: nothing may be missing near the camera
 cargo xtask fly --headless   # every frame of the path held to the limits of M16's gate
-cargo xtask fly --headless --late textures:-41,-41:4   # ... and it says so when a part of a cell comes 4 frames late
+cargo xtask fly --headless --late textures:-41,-41:40   # ... and it says so when a part of a cell comes 40 frames late
+cargo xtask fly --headless --slow 1   # everything comes one frame (250 ms) late: the ground may be coarse, but have no hole
 ```
 
 They start the standalone client in the folder of that pak, with these flags:
@@ -70,7 +72,16 @@ They start the standalone client in the folder of that pak, with these flags:
 - Needs `--headless`. The camera is where the path has it that many seconds from its start, and `--dt` farther in each frame. The culling of every frame is checked
 
 `--late <ground | textures | collision>:<x>,<y>:<frames | never>`
-- Needs `--headless`. That part of the cell is not there for so many frames after it is first asked for, or never
+- Needs `--headless`. That part of the cell is not there for so many frames after it is first asked for, or never. Ground is asked for long before the camera is near, collision about 6 frames: what is late by less is there in time
+
+`--slow <frames>`
+- Needs `--headless`. Whatever the streamer loads is used so many frames after it was asked for
+
+`--whole-ground`
+- Needs `--headless`. Draws the ground with every height wherever it is, without levels, sectors or skirts: slow, to compare the picture with
+
+`--level <0..3>`
+- Needs `--headless`. Draws every mesh that does not bend at this level wherever it is, or at the next finer one that it has, and none is too small to draw. With 0 all are whole, to compare the picture with
 
 ## Benchmark against the baseline
 

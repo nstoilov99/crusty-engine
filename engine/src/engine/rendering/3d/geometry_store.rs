@@ -6,6 +6,7 @@
 //! takes no upload with it.
 
 use super::geometry_pool::{BlockSize, BlockSource, GeometryPool, PoolRange};
+use super::gpu_cull::GROUND_PIXELS;
 use super::shadow_mesh::LEVELS;
 use super::Vertex3D;
 use crate::engine::rendering::common::gpu_context::lock_queue_submit;
@@ -27,10 +28,10 @@ use vulkano::sync::future::{FenceSignalFuture, NowFuture};
 use vulkano::sync::GpuFuture;
 use vulkano::DeviceSize;
 
-/// Vertices and indices of a block: 20 and 4 MiB.
+/// Vertices and indices of a block: 20 and 8 MiB, as many of each as ground with its levels has.
 const BLOCK_SIZE: BlockSize = BlockSize {
     vertices: 1 << 18,
-    indices: 1 << 20,
+    indices: 1 << 21,
 };
 
 pub(super) struct GpuBlocks(Arc<GpuAllocator>);
@@ -79,6 +80,71 @@ impl GpuBlocks {
     }
 }
 
+/// By what a view chooses the level of a mesh that it draws: the coarsest that is not farther
+/// off than it allows, or none for what is too small.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Detail {
+    /// How far each level is off the whole mesh, in its own metres. Infinite for one that does
+    /// not exist.
+    pub errors: [f32; LEVELS],
+    pub camera: Limits,
+    pub cascade: Limits,
+}
+
+/// In pixels of the camera, or in texels of a shadow cascade.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limits {
+    /// How far off a level may be.
+    pub off: f32,
+    /// What is smaller is not drawn.
+    pub least: f32,
+}
+
+impl Detail {
+    /// Of a mesh that does not bend.
+    pub fn of(errors: [f32; LEVELS]) -> Self {
+        Self {
+            errors,
+            camera: Limits {
+                off: 1.0,
+                least: 2.0,
+            },
+            cascade: Limits {
+                off: 1.0,
+                least: 4.0,
+            },
+        }
+    }
+
+    /// Of ground, which the camera draws no farther off than [`GROUND_PIXELS`].
+    pub fn of_ground(errors: [f32; LEVELS]) -> Self {
+        let mut detail = Self::of(errors);
+        detail.camera.off = GROUND_PIXELS;
+        detail
+    }
+
+    /// With this level wherever it is, or the next finer one that exists, to compare pictures.
+    /// A mesh that the camera may only draw whole stays as it is.
+    pub fn forced(self, forced: usize) -> Self {
+        if self.camera.off == 0.0 {
+            return self;
+        }
+        let error = |level: usize| match level <= forced && self.errors[level].is_finite() {
+            true => 0.0,
+            false => f32::INFINITY,
+        };
+        let any_size = |limits: Limits| Limits {
+            least: 0.0,
+            ..limits
+        };
+        Self {
+            errors: std::array::from_fn(error),
+            camera: any_size(self.camera),
+            cascade: any_size(self.cascade),
+        }
+    }
+}
+
 /// The triangles of a mesh on the GPU.
 ///
 /// Whoever may still read them holds the `Arc`: the mesh's slot, a frame packet
@@ -90,6 +156,7 @@ pub struct MeshGeometry {
     /// Where each level ends among them. The first is the whole mesh; one that ends
     /// where it begins does not exist.
     level_ends: [u32; LEVELS],
+    detail: Detail,
     uploaded: AtomicBool,
 }
 
@@ -99,12 +166,23 @@ impl MeshGeometry {
         self.level_ends[0]
     }
 
-    pub(super) fn has_coarse_levels(&self) -> bool {
-        self.level_ends[0] != self.level_ends[LEVELS - 1]
-    }
-
     pub(super) fn level_ends(&self) -> [u32; LEVELS] {
         self.level_ends
+    }
+
+    /// Which of the block's indices are those of a level. None for one that does not exist.
+    pub(super) fn indices(&self, level: usize) -> Range<u32> {
+        let first = self.range.first_index;
+        let start = if level == 0 {
+            0
+        } else {
+            self.level_ends[level - 1]
+        };
+        first + start..first + self.level_ends[level]
+    }
+
+    pub(super) fn detail(&self) -> Detail {
+        self.detail
     }
 
     /// The GPU has the mesh. A frame uploads what it draws, so only a pass
@@ -136,29 +214,40 @@ impl MeshGeometry {
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
     ) -> Result<(), Box<dyn Error>> {
         self.bind(builder)?;
-        self.draw_bound(builder, 0..1)
+        self.draw_bound(builder, 0, 0..1)
     }
 
-    /// The same for a mesh of the block that is bound, once for each instance.
+    /// The same for a level of a mesh of the block that is bound, once for each instance.
     pub(super) fn draw_bound(
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
+        level: usize,
         instances: Range<u32>,
     ) -> Result<(), Box<dyn Error>> {
-        let range = &self.range;
+        let indices = self.indices(level);
         // SAFETY: the range is inside the bound buffers, and a mesh's indices
         // count from its own first vertex.
         unsafe {
             builder.draw_indexed(
-                self.index_count(),
+                indices.end - indices.start,
                 instances.end - instances.start,
-                range.first_index,
-                range.first_vertex as i32,
+                indices.start,
+                self.range.first_vertex as i32,
                 instances.start,
             )?;
         }
         Ok(())
     }
+}
+
+/// A mesh whose bytes the GPU can already copy, and that has no place in the blocks yet.
+/// What takes long is done, so it can be made on any thread, while places are given in an
+/// order that does not depend on the threads ([`GeometryStore::place`]).
+pub struct StagedMesh {
+    vertices: Subbuffer<[Vertex3D]>,
+    indices: Subbuffer<[u32]>,
+    level_ends: [u32; LEVELS],
+    detail: Detail,
 }
 
 /// A mesh that waits to be copied. `mesh` is weak: one that is gone by then is
@@ -191,6 +280,9 @@ pub struct GeometryStore {
     commands: Arc<StandardCommandBufferAllocator>,
     pool: Arc<GeometryPool<GpuBlocks>>,
     uploads: Mutex<Uploads>,
+    /// Held by whoever copies, so that another who does finds nothing left that is not on its
+    /// way. `uploads` is free meanwhile, or a mesh could get no place for so long.
+    copying: Mutex<()>,
 }
 
 impl GeometryStore {
@@ -205,26 +297,33 @@ impl GeometryStore {
             queue,
             commands,
             uploads: Mutex::default(),
+            copying: Mutex::default(),
         }
     }
 
-    /// Gives a mesh its place. The next frame that is drawn copies it there.
+    /// [`stage`](Self::stage) and [`place`](Self::place) in one, for a mesh without levels.
     pub fn add(
         &self,
         vertices: &[Vertex3D],
         indices: &[u32],
     ) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
-        self.add_with_levels(vertices, indices, &Default::default())
+        self.place(self.stage(
+            vertices,
+            indices,
+            &Default::default(),
+            Detail::of([0.0; LEVELS]),
+        )?)
     }
 
-    /// With the triangles of its coarse levels, over the same vertices. One without
-    /// any does not exist.
-    pub(super) fn add_with_levels(
+    /// Readies a mesh, with the triangles of its coarse levels over the same vertices. One
+    /// without any does not exist.
+    pub fn stage(
         &self,
         vertices: &[Vertex3D],
         indices: &[u32],
         coarse: &[Vec<u32>; LEVELS - 1],
-    ) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
+        mut detail: Detail,
+    ) -> Result<StagedMesh, Box<dyn Error>> {
         if vertices.is_empty() || indices.is_empty() {
             return Err("a mesh without triangles".into());
         }
@@ -235,28 +334,46 @@ impl GeometryStore {
         let mut level_ends = [u32::try_from(indices.len())?; LEVELS];
         for (i, level) in coarse.iter().enumerate() {
             level_ends[i + 1] = level_ends[i] + u32::try_from(level.len())?;
+            if level.is_empty() {
+                detail.errors[i + 1] = f32::INFINITY;
+            }
         }
         let mut indices = Cow::Borrowed(indices);
         if coarse.iter().any(|level| !level.is_empty()) {
             indices.to_mut().extend(coarse.iter().flatten());
         }
+        Ok(StagedMesh {
+            vertices: self.buffer(vertices)?,
+            indices: self.buffer(&indices)?,
+            level_ends,
+            detail,
+        })
+    }
+
+    /// Gives a mesh its place. The next frame that is drawn copies it there.
+    pub fn place(&self, staged: StagedMesh) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
+        let StagedMesh {
+            vertices,
+            indices,
+            level_ends,
+            detail,
+        } = staged;
         let vertex_count = u32::try_from(vertices.len())?;
-        let staged_vertices = self.stage(vertices)?;
-        let staged_indices = self.stage(&indices)?;
         let mesh = Arc::new(MeshGeometry {
             range: self.pool.allocate(vertex_count, level_ends[LEVELS - 1])?,
             level_ends,
+            detail,
             uploaded: AtomicBool::new(false),
         });
         self.lock().waiting.push(Waiting {
             mesh: Arc::downgrade(&mesh),
-            vertices: staged_vertices,
-            indices: staged_indices,
+            vertices,
+            indices,
         });
         Ok(mesh)
     }
 
-    fn stage<T: BufferContents + Copy>(
+    fn buffer<T: BufferContents + Copy>(
         &self,
         data: &[T],
     ) -> Result<Subbuffer<[T]>, Box<dyn Error>> {
@@ -279,9 +396,10 @@ impl GeometryStore {
     /// submits a frame, which may then draw every mesh its packet holds. After
     /// an error they still wait.
     pub fn upload(&self) -> Result<(), Box<dyn Error>> {
+        let _copying = self.copying.lock().unwrap_or_else(PoisonError::into_inner);
         self.finish_uploads();
-        let mut uploads = self.lock();
-        let copies: Vec<(Arc<MeshGeometry>, Waiting)> = std::mem::take(&mut uploads.waiting)
+        let waiting = std::mem::take(&mut self.lock().waiting);
+        let copies: Vec<(Arc<MeshGeometry>, Waiting)> = waiting
             .into_iter()
             .filter_map(|waiting| Some((waiting.mesh.upgrade()?, waiting)))
             .collect();
@@ -290,11 +408,11 @@ impl GeometryStore {
         }
         match submit(&copies, &self.queue, self.commands.clone()) {
             Ok(done) => {
-                uploads.running.push(Running { done, copies });
+                self.lock().running.push(Running { done, copies });
                 Ok(())
             }
             Err(e) => {
-                uploads
+                self.lock()
                     .waiting
                     .extend(copies.into_iter().map(|(_, waiting)| waiting));
                 Err(e)

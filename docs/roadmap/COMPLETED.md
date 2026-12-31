@@ -5529,6 +5529,93 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **Not run: `cargo xtask fly` on the owner's PC.** Its streaming times are M16.10's to hold.
 - **The heights of the whole world are read when it starts,** 68 MiB. That stays, for all sectors are drawn from M16.10 on.
 
+### M16.10 Sectors to the horizon
+**Status:** ✅ **Complete** (2026-12-30), in [#177](https://github.com/nstoilov99/crusty-engine/pull/177) (levels and skirts), [#178](https://github.com/nstoilov99/crusty-engine/pull/178) (several threads), [#179](https://github.com/nstoilov99/crusty-engine/pull/179) (sectors) and [#180](https://github.com/nstoilov99/crusty-engine/pull/180) (the editor). Closes CRU-208.
+
+**Goal:** flying over 8 km costs the same per frame as standing in 512 m.
+
+**What changed**
+
+- **The ground reaches to the end of the world.** Each sector of 4 × 4 cells has a mesh with heights 8 m apart, made when the world loads. Near the camera its cells take
+  its place in one frame, once all 16 are there. So a cell that is late or fails is coarse, and never a hole.
+- **Cells and sectors have three coarser levels,** each with its measured distance from the real heights. The coarsest that is off by at most half a pixel is drawn, or one texel in a shadow cascade.
+- **Skirts close the edges** between levels, and between a sector and the cells beside it.
+- **One to four threads make the cells and read collision.** Before, one thread had two requests at a time. Collision goes first, also when it is ready.
+- **Both flights look for holes in every frame,** in the whole world, and for ground that is drawn twice. `--slow` lets everything come late.
+- **The editor has no mode for the whole world any more,** since the ground is always all there. Cells and collision load around its camera, as in the game.
+
+**Decisions**
+
+- **Half a pixel for the ground,** where the plan had one: with one, a picture of the big world was over the level tolerance. So the world's definition
+  is tighter, too: sectors at most 0.27 m off, which the big world holds.
+- **In the corners of the picture it is up to 0.8 of a pixel** where a sector shows its own mesh. Near is a matter of distance alone, so that a camera that turns asks for nothing.
+- **The streamer despawns one kind of ground and spawns the other,** instead of hiding it: nothing else has to know that there are two.
+- **A skirt leans outwards.** One that hangs straight down has no width when seen from right above, and the test on a device showed the background there.
+- **Play does not wait for the collision around its start,** against the plan: nothing in the game stands on the streamed collision but the debug drawing. Prediction has its own.
+- **An object that is dropped on ground far away stands on the full heights,** which are not the ones that are drawn there, or it would float when the camera comes near.
+- **A flight in a window fails now for its streaming times,** 2 ms in the worst frame and 1 ms at p99. Before, it only said them.
+
+| Acceptance | |
+|---|---|
+| The headless flight holds the limits for memory, and at most 45 calls | ✅ The table below |
+| The flight in real time has no missing cell and holds the streaming times | **Not run on the owner's PC.** On the agent machine's software renderer, at 2 frames each second: no hole; collision missing in 2 of 290 frames, where one frame had taken more than a second; streaming 0.57 ms at p99, with one frame of 2.81 |
+| No background along edges and corners, with levels forced | ✅ `no_background_shows_between_two_levels`: 1,000 seeded cameras on a device, with random levels, cells and sectors. That each sector is covered once while they load and leave: `streaming_acceptance.rs`, after every update |
+| The picture stays within the level tolerance, also under a low sun | ✅ Four scenarios against ground with every height, on smooth and rough ground, at noon and in the evening: at most 1,042 of 518,400 pixels differ, 2,592 may |
+| Everything 200 ms late, and no hole | ✅ `cargo xtask fly --headless --slow 1`, 250 ms: at most 20 sectors waited for their cells, in 84 of 535 frames, and none had a hole |
+| 100 flights in and out leave memory and entities as after the first | ✅ `a_world_that_unloads_gives_its_gpu_memory_back`, to the byte |
+
+| The flight without a window | Most in any frame | Limit |
+|---|---|---|
+| Calls | 35 | 45 |
+| Triangles | 459,392 | 3 million |
+| GPU memory | 587 MB | 3 GB |
+| Process memory | 945 MB | 6 GB |
+
+**Deferred ledger**
+
+- **Not run: `cargo xtask fly` on the owner's PC.**
+- **What a level does to the light is not measured,** only how far it is off. M16.11 has the same question for the props.
+- **All sectors are made in one frame,** the first of a world, on all cores. A loading screen is M19's.
+- **A cook of the big world is still checked cell by cell,** and the editor reads the whole world again after it (M16.8's ledger).
+
+### M16.11 Levels of detail
+**Status:** ✅ **Complete** (2026-12-31), in [#181](https://github.com/nstoilov99/crusty-engine/pull/181) (the levels) and [#182](https://github.com/nstoilov99/crusty-engine/pull/182) (the choice and the pictures). Closes CRU-209.
+
+**Goal:** what is far away costs little and looks the same.
+
+**What changed**
+
+- **Every mesh that does not bend has up to three coarser levels,** each with about a quarter of the triangles of the one before, and its measured error. An import and the cook write them into the `.mesh`.
+- **Each instance has a level of its own in the camera and in each cascade,** where before all instances of a mesh had the one of the largest. The GPU chooses it, and the CPU checks the choice.
+- **What is under two pixels is not drawn,** nor into a cascade what is under four of its texels.
+- **`verify` compiles the engine once less:** the program that makes the big world was built with features of its own. On Windows in CI that took 3.5 minutes.
+- **`--level` forces a level,** and pictures with and without levels are compared.
+
+**Decisions**
+
+- **Our own simplifier, and no library:** corners go into their neighbours, the cheapest first, by the largest distance that comes of it. Summed quadrics, the usual way, were off by twice as much and missed the budget:
+  1.43 million triangles for the camera and 1.78 million for the cascades.
+- **A level of at most 16 triangles keeps no seams of the texture,** against the plan. They leave no room for them; with them the count was 1.24 million. It is for what is about 8 pixels wide.
+- **A cascade never draws a finer level than the camera,** as far as it reaches. The pictures showed why: the whole mesh shadowed the coarser one that the camera drew, as a dark dent on a ball.
+- **Shadows keep one texel.** Two thirds looked the same and came to 1.76 million triangles.
+
+| Acceptance | |
+|---|---|
+| The count over the big world: at most 1.2 million triangles for the camera and 1.3 million for the cascades | ✅ 1,112,720 and 1,195,288, with the levels and the choice of the engine: `the_path_over_the_big_world_can_hold_the_gate` |
+| A ball of 7 m and 1,000 triangles draws at most 50 from 1 km | ❌ **62,** which the owner accepted (2026-12-31), and 14 from about 1.35 km. A level between the two breaks the cascades' budget, and 14 triangles cannot be nearer to a ball |
+| With levels against without, within the level tolerance | ✅ Nine scenarios: `bench_10k`, `greybox`, the sixteen rocks from 3 m to 1.6 km, the big and the rough world at noon and in the evening, and the frames around the switch of four sectors. At most 0.28% of the pixels differ, 0.5% may |
+| No background along the ground's edges, with the levels that the cull chooses | ✅ `no_background_shows_between_two_levels`, every fourth of its 1,000 cameras |
+| The commands equal the CPU's choice in every scenario, also with one mesh at three sizes | ✅ `verify`, 0 instances differ; `a_view_draws_the_coarsest_level_that_is_right_enough` |
+| `bench_100k` draws at most 3 million triangles over all views | ✅ 0.56 million, 4.1 before |
+| `crowd` passes `bench --check` | **Not run:** it needs the owner's PC |
+
+**Deferred ledger**
+
+- **Not run: `cargo xtask bench` on the owner's PC.**
+- **A crowd gets thinner at the horizon,** where its members are under two pixels. `bench_100k` shows 24,900 of 42,500 boxes, and 1.3% of its pixels are other ones. One pixel instead of two would be 2.1 million triangles over the big world.
+- **Rocks far away have a slightly darker rim** than whole ones, a pixel wide, within the tolerance.
+- **Levels take time to make:** 0.13 s for 1,000 triangles, 1 s for 10,000, 8 s for 100,000, on one thread, once for each import. A `.mesh` file from before has none, and they are made each time it loads. After this update every model is imported once more; those that the first scene names, before it shows.
+
 ---
 
 ## M17: Server scale II

@@ -5,6 +5,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use serde::Deserialize;
+
 use crate::at;
 use crate::project::{build_tool, root, target_dir};
 
@@ -18,10 +20,27 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     Ok(status.success())
 }
 
-/// Makes the small one, if it is not there, and gives its folder.
-pub fn small() -> Result<PathBuf, String> {
-    if !run(&["--cells", "32", "--no-pak"].map(String::from))? {
+/// The small ones that a scenario can be about.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub enum Small {
+    /// The middle of the large one.
+    Smooth,
+    /// With bumps on it, which the ground of far away has not.
+    Rough,
+}
+
+/// Makes it, if it is not there, and gives its folder.
+pub fn small(world: Small) -> Result<PathBuf, String> {
+    let (args, folder) = match world {
+        Small::Smooth => (vec!["--cells", "32", "--no-pak"], "big-world/32"),
+        Small::Rough => (
+            vec!["--cells", "32", "--no-pak", "--rough"],
+            "big-world/32-rough",
+        ),
+    };
+    let args: Vec<String> = args.into_iter().map(String::from).collect();
+    if !run(&args)? {
         return Err("making the small world failed".into());
     }
-    Ok(target_dir(root())?.join("big-world/32"))
+    Ok(target_dir(root())?.join(folder))
 }

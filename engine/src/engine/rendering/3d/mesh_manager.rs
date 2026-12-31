@@ -1,7 +1,12 @@
-use super::geometry_store::{GeometryStore, MeshGeometry};
-use super::shadow_mesh::coarse_levels;
+use super::geometry_store::{Detail, GeometryStore, MeshGeometry, StagedMesh};
+use super::shadow_mesh;
+use crate::engine::assets::mesh_levels::{mesh_levels, MeshLevels};
+use crate::engine::assets::model_loader::Model;
+use crate::engine::math::Aabb;
 use crate::engine::rendering::rendering_3d::Vertex3D;
+use crate::engine::world::ground::GroundMesh;
 use glam::Vec3;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -18,9 +23,70 @@ pub struct GpuMesh {
     pub aabb_max: Vec3,
 }
 
-impl GpuMesh {
+/// A mesh that only lacks its place on the GPU. A worker thread can make it.
+pub struct StagedGpuMesh {
+    mesh: StagedMesh,
+    center: Vec3,
+    radius: f32,
+    bounds: Aabb,
+}
+
+impl StagedGpuMesh {
     /// Makes the coarse levels of a skinned mesh, which takes some milliseconds for a
-    /// character.
+    /// character, and those of one that does not bend if it has none yet, which takes more.
+    pub fn of_model(
+        model: &Model,
+        store: &GeometryStore,
+    ) -> Result<Vec<Self>, Box<dyn std::error::Error>> {
+        let meshes = model
+            .meshes
+            .iter()
+            .zip(model.levels())
+            .map(|(mesh, levels)| {
+                Ok(Self {
+                    mesh: stage(store, &mesh.vertices, &mesh.indices, levels)?,
+                    center: mesh.center,
+                    radius: mesh.radius,
+                    bounds: Aabb::new(mesh.aabb_min, mesh.aabb_max),
+                })
+            });
+        meshes.collect()
+    }
+
+    /// A piece of the ground.
+    pub fn of_ground(
+        ground: &GroundMesh,
+        store: &GeometryStore,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let [whole, coarse @ ..] = &ground.levels;
+        let bounds = ground.bounds;
+        Ok(Self {
+            mesh: store.stage(
+                &ground.vertices,
+                whole,
+                coarse,
+                Detail::of_ground(ground.errors),
+            )?,
+            center: bounds.center(),
+            radius: bounds.half_extents().length(),
+            bounds,
+        })
+    }
+
+    /// Its bytes reach the GPU with the next frame (`GeometryStore::upload`).
+    pub fn place(self, store: &GeometryStore) -> Result<GpuMesh, Box<dyn std::error::Error>> {
+        Ok(GpuMesh {
+            geometry: store.place(self.mesh)?,
+            center: self.center,
+            radius: self.radius,
+            aabb_min: self.bounds.min,
+            aabb_max: self.bounds.max,
+        })
+    }
+}
+
+impl GpuMesh {
+    /// With its coarser levels, which take a tenth of a second for 1,000 triangles.
     pub fn new(
         store: &GeometryStore,
         vertices: &[Vertex3D],
@@ -30,12 +96,10 @@ impl GpuMesh {
         aabb_min: Vec3,
         aabb_max: Vec3,
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        let bends = shadow_mesh::is_skinned(vertices);
+        let levels = (!bends).then(|| Cow::Owned(mesh_levels(vertices, indices)));
         Ok(Self {
-            geometry: store.add_with_levels(
-                vertices,
-                indices,
-                &coarse_levels(vertices, indices),
-            )?,
+            geometry: store.place(stage(store, vertices, indices, levels)?)?,
             center,
             radius,
             aabb_min,
@@ -45,22 +109,35 @@ impl GpuMesh {
 
     /// Their bytes reach the GPU with the next frame (`GeometryStore::upload`).
     pub fn of_model(
-        model: &crate::engine::assets::model_loader::Model,
+        model: &Model,
         store: &GeometryStore,
     ) -> Result<Vec<Self>, Box<dyn std::error::Error>> {
-        let meshes = model.meshes.iter().map(|mesh| {
-            Self::new(
-                store,
-                &mesh.vertices,
-                &mesh.indices,
-                mesh.center,
-                mesh.radius,
-                mesh.aabb_min,
-                mesh.aabb_max,
-            )
-        });
-        meshes.collect()
+        place_all(StagedGpuMesh::of_model(model, store)?, store)
     }
+}
+
+/// Without `levels` it is one that bends, also if a single bone moves all of it.
+fn stage(
+    store: &GeometryStore,
+    vertices: &[Vertex3D],
+    indices: &[u32],
+    levels: Option<Cow<MeshLevels>>,
+) -> Result<StagedMesh, Box<dyn std::error::Error>> {
+    match levels {
+        Some(levels) => store.stage(vertices, indices, &levels.coarse, Detail::of(levels.errors)),
+        None => {
+            let coarse = shadow_mesh::coarse_levels(vertices, indices);
+            store.stage(vertices, indices, &coarse, shadow_mesh::DETAIL)
+        }
+    }
+}
+
+fn place_all(
+    staged: Vec<StagedGpuMesh>,
+    store: &GeometryStore,
+) -> Result<Vec<GpuMesh>, Box<dyn std::error::Error>> {
+    let meshes = staged.into_iter().map(|mesh| mesh.place(store));
+    meshes.collect()
 }
 
 /// Reference state of a path's meshes.
@@ -239,7 +316,7 @@ impl<M> MeshManager<M> {
 impl MeshManager<GpuMesh> {
     fn add_meshes(
         &mut self,
-        model: &crate::engine::assets::model_loader::Model,
+        model: &Model,
         store: &GeometryStore,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
         let meshes = GpuMesh::of_model(model, store)?.into_iter();
@@ -251,7 +328,7 @@ impl MeshManager<GpuMesh> {
     fn refill(
         &mut self,
         path: &str,
-        model: &crate::engine::assets::model_loader::Model,
+        model: &Model,
         store: &GeometryStore,
     ) -> Result<(), Box<dyn std::error::Error>> {
         if self.path_index.get(path).is_some_and(|e| e.is_evicted) {
@@ -263,7 +340,7 @@ impl MeshManager<GpuMesh> {
     /// Adds a model without a path mapping (pinned, unnamed).
     pub fn add_model(
         &mut self,
-        model: &crate::engine::assets::model_loader::Model,
+        model: &Model,
         store: &GeometryStore,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
         self.add_meshes(model, store)
@@ -272,7 +349,7 @@ impl MeshManager<GpuMesh> {
     /// Adds a model with an optional content-relative path (pinned).
     pub fn add_model_with_path(
         &mut self,
-        model: &crate::engine::assets::model_loader::Model,
+        model: &Model,
         store: &GeometryStore,
         asset_path: Option<&str>,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
@@ -301,28 +378,20 @@ impl MeshManager<GpuMesh> {
         Ok(mesh_indices)
     }
 
-    /// Acquires a streamed reference to `path`, adding it if not resident.
+    /// Acquires a streamed reference to `path`, placing its meshes if they are not resident.
     /// Each acquire must be balanced by a `release_streamed`.
     pub fn acquire_streamed(
         &mut self,
         path: &str,
-        model: &crate::engine::assets::model_loader::Model,
+        staged: Vec<StagedGpuMesh>,
         store: &GeometryStore,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
-        self.refill(path, model, store)?;
-        if let Some(indices) = self.touch_streamed(path) {
-            return Ok(indices);
+        if self.path_index.get(path).is_some_and(|it| it.is_evicted) {
+            self.replace(path, place_all(staged, store)?);
+        } else if !self.path_index.contains_key(path) {
+            return Ok(self.insert_streamed(path, place_all(staged, store)?));
         }
-        let mesh_indices = self.add_meshes(model, store)?;
-        self.path_index.insert(
-            path.to_string(),
-            PathEntry {
-                indices: mesh_indices.clone(),
-                state: RefState::Streamed(1),
-                is_evicted: false,
-            },
-        );
-        Ok(mesh_indices)
+        Ok(self.touch_streamed(path).unwrap_or_default())
     }
 }
 
@@ -335,6 +404,43 @@ impl<M> Default for MeshManager<M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::assets::model_loader::{LoadedMesh, VertexBoneData};
+    use crate::engine::rendering::common::gpu_context::GpuContext;
+    use crate::engine::rendering::rendering_3d::mesh::create_sphere;
+
+    /// All of it hangs on the first bone, which looks like a mesh without any.
+    #[test]
+    fn a_mesh_that_one_bone_moves_is_one_that_bends() {
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let detail = |skinning: Option<VertexBoneData>| {
+            let (vertices, indices) = create_sphere(32, 16);
+            let mut model = Model::new("test".into());
+            model.meshes.push(LoadedMesh {
+                skinning: skinning.map(|it| vec![it; vertices.len()]),
+                vertices,
+                indices,
+                material_index: None,
+                center: Vec3::ZERO,
+                radius: 0.5,
+                aabb_min: Vec3::splat(-0.5),
+                aabb_max: Vec3::splat(0.5),
+                levels: None,
+            });
+            let made = GpuMesh::of_model(&model, &gpu.geometry).expect("a mesh");
+            made[0].geometry.detail()
+        };
+        let bone = VertexBoneData {
+            joints: [0; 4],
+            weights: [1.0, 0.0, 0.0, 0.0],
+        };
+        let bends = detail(Some(bone));
+        assert_eq!(bends.camera, shadow_mesh::DETAIL.camera);
+        assert_eq!(bends.cascade, shadow_mesh::DETAIL.cascade);
+        assert!(bends.errors[1..].iter().all(|it| it.is_infinite()));
+        assert!(detail(None).errors[1].is_finite());
+    }
 
     #[test]
     fn streamed_refcount_frees_slots_on_last_release() {

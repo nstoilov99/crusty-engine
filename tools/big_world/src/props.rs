@@ -197,6 +197,7 @@ fn mesh(kind: usize) -> Model {
         aabb_min,
         aabb_max,
         skinning: None,
+        levels: None,
     });
     model
 }

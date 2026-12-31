@@ -565,6 +565,7 @@ fn build_loaded_mesh_from_fbx(
         aabb_min: aabb.min,
         aabb_max: aabb.max,
         skinning,
+        levels: None,
     }))
 }
 

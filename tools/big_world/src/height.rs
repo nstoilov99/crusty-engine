@@ -34,8 +34,18 @@ pub fn height(at: IVec2) -> f32 {
     height as f32 / ONE as f32
 }
 
+/// The same with bumps on it, 8 to 64 m apart and as steep. Coarse ground is metres off it.
+pub fn rough(at: IVec2) -> f32 {
+    let IVec2 { x, y } = at + HALF;
+    let bumps: i64 = [4, 8, 16, 32]
+        .map(|length| i64::from(length) * noise(x + length, y, length))
+        .iter()
+        .sum();
+    height(at) + bumps as f32 * 0.25 / ONE as f32
+}
+
 /// The heights of a sector, for `game_shared::terrain::Sector::new`.
-pub fn in_sector(sector: IVec2) -> impl Fn(i32, i32) -> f32 {
+pub fn in_sector(height: fn(IVec2) -> f32, sector: IVec2) -> impl Fn(i32, i32) -> f32 {
     move |x, y| height(sector * SECTOR + IVec2::new(x, y))
 }
 
@@ -118,6 +128,6 @@ mod tests {
             worst = worst.max((coarse - at(x, y)).abs());
         }
         println!("8 m apart: {worst} m off at most");
-        assert!(worst <= 0.5, "{worst} m");
+        assert!(worst <= 0.27, "{worst} m");
     }
 }

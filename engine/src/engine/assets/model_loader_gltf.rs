@@ -473,6 +473,7 @@ fn extract_mesh_from_primitive(
         aabb_min: aabb.min,
         aabb_max: aabb.max,
         skinning: skinning_data,
+        levels: None,
     })
 }
 

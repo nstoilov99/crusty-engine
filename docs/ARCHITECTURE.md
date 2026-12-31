@@ -62,7 +62,7 @@ src/engine/
 │       ├── mesh_manager.rs # Mesh slots, by index
 │       ├── geometry_pool.rs  # Hands out ranges of the shared vertex and index blocks
 │       ├── geometry_store.rs # The blocks on the GPU, and the upload queue
-│       ├── gpu_cull.rs     # Compute passes: which instances a view sees, and its draws
+│       ├── gpu_cull.rs     # Compute passes: which instances a view sees, at which level, and its draws
 │       ├── vertex.rs       # Vertex3D, the mesh vertex format
 │       ├── shadow.rs       # The sun's shadow map and its cascades
 │       └── shadow_mesh.rs  # Coarse triangles of skinned meshes, for the outer cascades
@@ -1126,18 +1126,24 @@ element 0 of every palette region).
   shared blocks, its local bounds, its number of instances. An instance names
   its mesh and its rank among that mesh's instances.
 - **The GPU culls** (`3d/gpu_cull.rs`, `shaders/cull/`) for a list of views, now
-  the camera and the four cascades of the sun's shadow. Five compute passes: test each instance's box
-  and set a bit at (mesh, rank); count the bits, in two steps; write each seen
-  instance to its place in `visible`; write one command for each mesh that has
-  any, and their number for each block. A place follows from mesh and rank
+  the camera and the four cascades of the sun's shadow. Five compute passes: test each instance's box,
+  choose its level and set a bit at (mesh, level, rank); count the bits, in two steps; write each seen
+  instance to its place in `visible`; write one command for each level of each mesh that has
+  any, and their number for each block. A place follows from mesh, level and rank
   alone, so the order is the same in every run.
+- **Each instance has a level of its own in each view** (`CullView::levels`, `geometry_store::Detail`): the
+  coarsest whose error, times the instance's scale, is at most a pixel for the camera, at the nearest depth of its
+  box, or a texel for a cascade. As far as a cascade reaches, its level is never finer than the camera's. What is
+  shorter than two pixels is not drawn, nor into a cascade what is shorter than four of its texels.
+- **A mesh has up to three coarser levels** (`assets/mesh_levels.rs`), other indices over the same vertices.
+  An import and the cook make them and write them into the `.mesh`; the engine's own shapes get theirs when they
+  are uploaded. Where two materials of a model meet, all corners stay (`Model::levels`).
 - **One call for each block and view:** `draw_indexed_indirect_count`. The
   vertex shaders read `instances[visible[gl_InstanceIndex]]`; the geometry pass
   and each cascade have a set of their own, with their view's part of `visible`.
 - **Skinned meshes** keep the bounds of their bind pose for the camera, and are
-  always drawn into every cascade. A cascade draws the coarsest level of them that fits
-  its texels (`shadow_mesh.rs`): another part of the mesh's indices, over the same
-  vertices.
+  always drawn into every cascade. The camera draws them whole. Their levels for the cascades come from
+  `shadow_mesh.rs`, and may be off by a third of a texel.
 - **A cascade sees only what casts a shadow** (`InstanceData::shadows`), skinned or not.
 - **The CPU's test is the reference.** In a frame that is captured, the render
   thread reads the GPU's commands back, compares them with
@@ -1958,7 +1964,7 @@ set while Playing or Paused, survives a pause and ends with Stop. While it is se
 - the camera and the mouse are the editor's, and F1 does nothing;
 - the game runs without input (`input::with_input_hidden`), and going back calls
   `InputManager::release_all`: `KNOWLEDGE.md` ▸ Input while ejected;
-- world streaming stays centred on the game's camera.
+- collision still streams around the game's camera; the ground is drawn for the editor's.
 
 ### Snapshot/Restore
 
@@ -2212,10 +2218,19 @@ A scene with a file `world/<scene name>.world.ron` streams its cells of 64 m. AD
 | World manifest | `game_shared::world_manifest` | Lists the sectors with their files, the cells with zone and id, zones and spawn points |
 | Heights | `game_shared::terrain` | `Sector` is one `.heights` file, wherever the manifest says; `Terrain` is all of a world, and finds a height or the grid of a cell in it |
 | Collision | `crates/cook/src/collision` | Copies each cell's heights into its `.ccol`, beside the triangles of what stands there. Two sectors that disagree along their edge are an error |
-| Streamer | `engine/src/engine/world` | `load_world` reads all heights of the world at the start and keeps them. Cells and collision load around the camera, a cell's mesh is made on the streamer's thread (`ground.rs`), and the main thread uploads it and spawns the entity within a budget |
+| Heights and meshes | `engine/src/engine/world/ground.rs` | `load_world` reads all heights of the world at the start, measures how far each level of each mesh is off them, and keeps both. `Ground::mesh` makes the mesh of a cell or a sector, with three coarser levels and skirts |
+| Sectors | `engine/src/engine/world/sectors.rs` | What draws the ground of each sector: its own mesh, or near the camera those of its 16 cells. They change places in one frame, once all 16 are loaded |
+| Who is near | `engine/src/engine/world/near.rs` | Within 512 m, or where the sector's own mesh would be off by more than the camera or a cascade allows. 64 m farther out it is far again |
+| Workers | `engine/src/engine/world/lifecycle.rs` | One to four threads make the cells' meshes, fill their upload buffers and read collision. The main thread gives the meshes their places and spawns the entities within a budget |
 
-A cell's entity stands at the corner of its cell, and its mesh begins there. The mesh has no file: its name in the
-`MeshManager` starts with `__terrain__/`. Who needs its triangles on the CPU, as a click in the editor does, asks `LoadedWorld::ground`.
+A piece of ground's entity stands at its corner, and its mesh begins there. The mesh has no file: its name in the
+`MeshManager` starts with `__terrain__/`. Who needs its triangles on the CPU, as a click in the editor does, asks `LoadedWorld::ground_model`.
+
+All sectors' meshes are made in the first update of a world and stay, so the ground reaches to the horizon from the first frame on, and a
+cell that is late or fails is coarse, never a hole. What to load is decided from the frame's **views**: `render_loop::streaming_views` gives the
+camera and the cascades as the renderer will have them. Collision has its own ring around the player and goes first.
+
+The cull chooses a level of the ground for each piece and view as for any mesh, but the camera's is off by at most half a pixel (`Detail::of_ground`).
 
 ### The big world and the flight over it (M16.9)
 
@@ -2225,8 +2240,8 @@ M16's gate is measured in a world of 128 × 128 cells that nobody commits: `carg
 |---|---|---|
 | Generator | `tools/big_world` | Heights, materials, prop meshes and the places of the props from a seed, as a project of its own in `<target>/big-world`; then the cook and the pak |
 | The path | `engine/src/engine/world/flight.rs` | The camera at a second of the path, from the heights of the world |
-| What is missing | `engine/src/engine/world/detail.rs` | Which parts of the 5 × 5 cells around the camera a frame does not have: its ground from the list of what is drawn, its textures from the material table, its collision from the store. The streamer is not asked |
-| `cargo xtask fly --headless` | `--flight`, `game_client/src/headless.rs` | 535 frames that wait for everything. `tools/xtask/src/fly.rs` holds each to the gate: calls, triangles, memory, missing cells |
+| What is missing | `engine/src/engine/world/detail.rs` | Which parts of the 5 × 5 cells around the camera a frame does not have: its ground from the list of what is drawn, its textures from the material table, its collision from the store. The streamer is not asked. `uncovered` finds the ground that nothing draws, or that is drawn twice, in the whole world |
+| `cargo xtask fly --headless` | `--flight`, `game_client/src/headless.rs` | 535 frames that wait for everything, or with `--slow` get it later. `tools/xtask/src/fly.rs` holds each to the gate: calls, triangles, memory, missing cells, holes |
 | `cargo xtask fly` | `--fly`, `game_client/src/fly.rs` | The path in a window by the clock, with a release build. It waits for the start and then for nothing |
 | The count | `tools/big_world/src/count.rs`, a test | Triangles, calls and geometry blocks along the path by the rules of M16.10 to M16.12, before they are built |
 

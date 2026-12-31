@@ -71,8 +71,8 @@ fn the_meshes_are_the_same_bytes_on_every_system() {
     let project = Project::new("hashes");
     let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
     let expected = [
-        ("models/Duck.glb", 0x373a612672af251b),
-        ("Defeated.fbx", 0xaa3fa8022bb12a3e),
+        ("models/Duck.glb", 0xd6665995e47bbbb1),
+        ("Defeated.fbx", 0xad59d4569b484f4b),
     ];
     for (source, hash) in expected {
         for file in [source.to_string(), ImportFile::path(source)] {

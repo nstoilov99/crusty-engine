@@ -143,8 +143,8 @@ const PROJECT_CATS: &[(&str, &[&str])] = &[
     (
         "Streaming",
         &[
-            "Load radius",
-            "Unload radius",
+            "Collision load radius",
+            "Collision unload radius",
             "Frame budget",
             "Max in flight",
         ],
@@ -2714,9 +2714,17 @@ fn draw_project_rows(
         let mut v = c.stream_r_load as f32;
         let m = c.stream_r_load != s.stream_r_load;
         let hint = format!("saved {}", s.stream_r_load);
-        if setting_row(ui, f, "Load radius", m, Some(&hint), false, |ui| {
-            field(ui, &mut v, 0.05, 0.0..=8.0).unit("cells").show(ui);
-        }) {
+        if setting_row(
+            ui,
+            f,
+            "Collision load radius",
+            m,
+            Some(&hint),
+            false,
+            |ui| {
+                field(ui, &mut v, 0.05, 0.0..=8.0).unit("cells").show(ui);
+            },
+        ) {
             v = s.stream_r_load as f32;
         }
         c.stream_r_load = v.round() as i32;
@@ -2724,9 +2732,17 @@ fn draw_project_rows(
         let mut v = c.stream_r_unload as f32;
         let m = c.stream_r_unload != s.stream_r_unload;
         let hint = format!("saved {}", s.stream_r_unload);
-        if setting_row(ui, f, "Unload radius", m, Some(&hint), false, |ui| {
-            field(ui, &mut v, 0.05, 0.0..=10.0).unit("cells").show(ui);
-        }) {
+        if setting_row(
+            ui,
+            f,
+            "Collision unload radius",
+            m,
+            Some(&hint),
+            false,
+            |ui| {
+                field(ui, &mut v, 0.05, 0.0..=10.0).unit("cells").show(ui);
+            },
+        ) {
             v = s.stream_r_unload as f32;
         }
         c.stream_r_unload = v.round() as i32;
@@ -2745,7 +2761,7 @@ fn draw_project_rows(
         let m = c.stream_max_in_flight != s.stream_max_in_flight;
         let hint = format!("saved {}", s.stream_max_in_flight);
         if setting_row(ui, f, "Max in flight", m, Some(&hint), false, |ui| {
-            drag(ui, &mut v, 0.05, 1.0..=8.0, "");
+            drag(ui, &mut v, 0.2, 1.0..=64.0, "");
         }) {
             v = s.stream_max_in_flight as f32;
         }

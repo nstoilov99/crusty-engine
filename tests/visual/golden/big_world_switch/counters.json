@@ -1,0 +1,104 @@
+[
+  {
+    "frame": 0,
+    "counters": {
+      "draw_calls": 10,
+      "geometry_indirect_draws": 2,
+      "gpu_memory_bytes": 215136687,
+      "has_last_frame": 0,
+      "lights": 0,
+      "lights_in_view": 0,
+      "material_changes": 1,
+      "max_lights_in_cluster": 0,
+      "shadow_indirect_draws": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "shadow_instances": [
+        4,
+        12,
+        54,
+        312
+      ],
+      "shadow_triangles": [
+        5888,
+        4992,
+        8576,
+        48384
+      ],
+      "triangles": 45696,
+      "visible_entities": 94,
+      "visible_fingerprint": 929091860360925376
+    }
+  },
+  {
+    "frame": 1,
+    "counters": {
+      "draw_calls": 15,
+      "geometry_indirect_draws": 3,
+      "gpu_memory_bytes": 204651307,
+      "has_last_frame": 1,
+      "lights": 0,
+      "lights_in_view": 0,
+      "material_changes": 1,
+      "max_lights_in_cluster": 0,
+      "shadow_indirect_draws": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "shadow_instances": [
+        4,
+        12,
+        55,
+        340
+      ],
+      "shadow_triangles": [
+        5888,
+        4992,
+        8768,
+        44672
+      ],
+      "triangles": 34368,
+      "visible_entities": 125,
+      "visible_fingerprint": 4933686628037255866
+    }
+  },
+  {
+    "frame": 2,
+    "counters": {
+      "draw_calls": 15,
+      "geometry_indirect_draws": 3,
+      "gpu_memory_bytes": 196198443,
+      "has_last_frame": 1,
+      "lights": 0,
+      "lights_in_view": 0,
+      "material_changes": 1,
+      "max_lights_in_cluster": 0,
+      "shadow_indirect_draws": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "shadow_instances": [
+        6,
+        13,
+        70,
+        340
+      ],
+      "shadow_triangles": [
+        7168,
+        5632,
+        11392,
+        44672
+      ],
+      "triangles": 29824,
+      "visible_entities": 111,
+      "visible_fingerprint": 7449801023035432926
+    }
+  }
+]

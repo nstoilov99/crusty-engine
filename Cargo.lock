@@ -438,7 +438,6 @@ dependencies = [
  "game_shared",
  "glam 0.29.3",
  "image",
- "parry3d",
  "ron",
  "rust_engine",
  "serde",
