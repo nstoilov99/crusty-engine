@@ -166,6 +166,8 @@ pub struct SpacetimeNetClient {
     /// can never send stale-seq inputs under the new epoch.
     pending_inputs: Vec<ClientInput>,
     inputs_sent: u64,
+    /// By the own links before this one.
+    pings_before: u64,
     /// See [`Self::without_world_events`].
     world_events: bool,
     /// See [`Self::abilities`]. With the last hash that was looked at.
@@ -209,6 +211,7 @@ impl SpacetimeNetClient {
             enter_world_sent: false,
             pending_inputs: Vec::new(),
             inputs_sent: 0,
+            pings_before: 0,
             world_events: true,
             abilities: (NO_ABILITIES, None),
             input_epoch: 0,
@@ -495,9 +498,9 @@ impl SpacetimeNetClient {
         Some(ActorId::of_row(row, p.character_id))
     }
 
-    /// Pings sent so far; a returned one arrives as `NetEvent::ClockSample`.
+    /// Pings sent so far, over all connections; a returned one arrives as `NetEvent::ClockSample`.
     pub fn pings_sent(&self) -> u64 {
-        self.own.as_ref().map_or(0, Link::pings_sent)
+        self.pings_before + self.own.as_ref().map_or(0, Link::pings_sent)
     }
 
     /// Inputs handed to the connection so far, without those a new epoch
@@ -610,6 +613,7 @@ impl SpacetimeNetClient {
     }
 
     fn teardown(&mut self) {
+        self.pings_before = self.pings_sent();
         self.handshake_deadline = None;
         self.neighbours = Neighbours::default();
         self.anchor = None;
