@@ -188,6 +188,8 @@ fn a_scene_keeps_its_materials() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("headless-keeps");
     let mut command = client_with_anti_aliasing();
     command
+        // No picture is compared, and with it lavapipe can break its heap (CRU-255).
+        .env_remove("LP_NATIVE_VECTOR_WIDTH")
         .args(["--scene", "scenes/main.scene"])
         .args(["--size", "64x36", "--frames", "621"])
         .args(["--capture-frames", "10,620", "--capture"])
