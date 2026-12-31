@@ -346,3 +346,61 @@ fn a_line_across_the_picture_does_not_flicker_at_the_border() {
         }
     }
 }
+
+/// The scene has 67 and 50% of the picture's pixels each way, and what is drawn over it all of
+/// them.
+#[test]
+fn what_is_drawn_over_a_smaller_scene_is_as_fine_as_the_picture() {
+    let Some(mut stage) = dark() else {
+        return;
+    };
+    let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+    let [entity] = some_entities();
+    let thing = turned(entity, &cube);
+    let floor = Thing {
+        model: Mat4::from_translation(Vec3::new(3.0, 4.0, -0.5))
+            * Mat4::from_scale(Vec3::new(4000.0, 4000.0, 1.0)),
+        ..thing
+    };
+    let on_the_cube = |x, y, z| thing.model.transform_point3(Vec3::new(x, y, z));
+    let [before, behind] = [-0.53, 0.5]
+        .map(|x| [[on_the_cube(x, -0.35, -0.35), on_the_cube(x, 0.35, 0.3)]])
+        .map(|line| lines(&stage, &line, true));
+    let mut low = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
+    low.look_at(Vec3::new(3.0, 4.0, 2.0), Vec3::new(13.0, 6.0, 0.0));
+    let nothing = DebugDrawData::empty;
+    // And how many pixels of 100 may be others than over the whole scene.
+    for (what, things, lines, grid, most) in [
+        ("the grid", vec![], nothing(), true, 0),
+        ("the grid under a floor", vec![floor], nothing(), true, 0),
+        ("a line", vec![thing], before, false, 0),
+        ("a line behind it", vec![thing], behind, false, 0),
+        ("an outline", vec![thing], nothing(), false, 2),
+    ] {
+        stage.grid = grid;
+        stage.lines = lines;
+        stage.outline = match what {
+            "an outline" => green(&things[0]),
+            _ => Outline::default(),
+        };
+        let camera = if grid { low.view() } else { front().view() };
+        stage.settings.anti_aliasing = false;
+        stage.draw(&camera, &things);
+        let whole = stage.picture();
+        stage.settings.anti_aliasing = true;
+        for percent in [67, 50] {
+            stage.settings.render_scale_percent = percent;
+            for frame in 0..32 {
+                stage.draw(&camera, &things);
+                let picture = stage.picture();
+                let others = picture.iter().zip(&whole).filter(|(a, b)| a != b).count();
+                println!("{what} at {percent}%, {frame}: {others} of {}", lit(&whole));
+                assert!(
+                    others * 100 <= most * lit(&whole),
+                    "{what} at {percent}%, frame {frame}: {others} of {}",
+                    lit(&whole)
+                );
+            }
+        }
+    }
+}

@@ -1,10 +1,11 @@
 //! Temporal anti-aliasing: each frame is drawn moved by another part of a pixel, and joins
-//! the mean of the last ones (`resolve.frag`), before bloom, exposure and tone mapping.
+//! the mean of the last ones (`resolve.frag`), before bloom, exposure and tone mapping. The
+//! mean may have more pixels than a frame: the frames then fill them in turn.
 
 use super::frame_uniforms::FrameSetRing;
 use super::pass_pipeline::PassPipelineBuilder;
 use crate::engine::rendering::common::GpuAllocator;
-use glam::Vec2;
+use glam::{DVec2, Vec2};
 use std::error::Error;
 use std::sync::Arc;
 use vulkano::command_buffer::{
@@ -34,17 +35,15 @@ mod fs {
     }
 }
 
-/// So many places in the pixel, one after the other.
-const PLACES: u32 = 8;
+/// So many places in a pixel of the picture, one after the other.
+const PLACES: f32 = 8.0;
 
-/// The middle of the places. That of the pixel would move the mean by a twentieth of it.
-const MIDDLE: Vec2 = Vec2::new(0.4453125, 0.5);
-
-/// The jitter of the frame that is `index` after a cut, in pixels: the sequence of Halton,
-/// which fills the pixel evenly after any number of frames.
-fn jitter(index: u32) -> Vec2 {
-    let part = |base: u32| {
-        let (mut rest, mut digit, mut sum) = (index % PLACES + 1, 1.0, 0.0);
+/// The jitter of each frame after a cut, in pixels of the scene, and then again: the sequence
+/// of Halton, which fills the pixel evenly after any number of frames. `scale` is how many
+/// pixels of the scene are for one of the picture.
+fn places(scale: Vec2) -> Vec<Vec2> {
+    let part = |index: u32, base: u32| {
+        let (mut rest, mut digit, mut sum) = (index + 1, 1.0, 0.0);
         while rest > 0 {
             digit /= base as f32;
             sum += digit * (rest % base) as f32;
@@ -52,7 +51,14 @@ fn jitter(index: u32) -> Vec2 {
         }
         sum
     };
-    Vec2::new(part(2), part(3)) - MIDDLE
+    let count = (PLACES / (scale.x * scale.y)).round() as u32;
+    let places: Vec<Vec2> = (0..count)
+        .map(|index| Vec2::new(part(index, 2), part(index, 3)))
+        .collect();
+    // That of the pixel would move the mean by up to a twentieth of it.
+    let middle = places.iter().map(|place| place.as_dvec2()).sum::<DVec2>() / count as f64;
+    let middle = middle.as_vec2();
+    places.iter().map(|&place| place - middle).collect()
 }
 
 /// The mean of the frames up to one of them.
@@ -76,19 +82,24 @@ pub struct Resolve {
     turns: [Turn; 2],
     /// By slot of the frame.
     frame_sets: Vec<Arc<DescriptorSet>>,
-    /// What is resolved, and gets the result.
-    hdr: Arc<ImageView>,
+    /// Gets the result.
+    result: Arc<ImageView>,
+    places: Vec<Vec2>,
     /// So many in a row, up to the last one.
     frames: u32,
 }
 
 impl Resolve {
+    /// Of `hdr`, which has the size of `velocity` and `depth`, into `result`, which may be
+    /// `hdr` itself or a larger image.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &Arc<Device>,
         allocator: &Arc<GpuAllocator>,
         sets: &Arc<StandardDescriptorSetAllocator>,
         frame: &FrameSetRing,
         hdr: &Arc<ImageView>,
+        result: &Arc<ImageView>,
         velocity: &Arc<ImageView>,
         depth: &Arc<ImageView>,
     ) -> Result<Self, Box<dyn Error>> {
@@ -129,7 +140,7 @@ impl Resolve {
         let image = |format| -> Result<Arc<ImageView>, Box<dyn Error>> {
             let info = ImageCreateInfo {
                 format,
-                extent: hdr.image().extent(),
+                extent: result.image().extent(),
                 usage: ImageUsage::COLOR_ATTACHMENT
                     | ImageUsage::SAMPLED
                     | ImageUsage::TRANSFER_SRC,
@@ -181,11 +192,16 @@ impl Resolve {
             })
         };
         let [a, b] = &histories;
+        let size = |view: &Arc<ImageView>| {
+            let [width, height, _] = view.image().extent();
+            Vec2::new(width as f32, height as f32)
+        };
         Ok(Self {
             turns: [turn(b, a)?, turn(a, b)?],
             frame_sets: frame.sets(sets, &layout, 1)?,
             pipeline,
-            hdr: hdr.clone(),
+            places: places(size(hdr) / size(result)),
+            result: result.clone(),
             frames: 0,
         })
     }
@@ -195,7 +211,7 @@ impl Resolve {
         if !has_last {
             self.frames = 0;
         }
-        jitter(self.frames)
+        self.places[self.frames as usize % self.places.len()]
     }
 
     /// The frame is recorded.
@@ -251,7 +267,7 @@ impl Resolve {
             .end_render_pass(SubpassEndInfo::default())?
             .copy_image(CopyImageInfo::images(
                 turn.picture.clone(),
-                self.hdr.image().clone(),
+                self.result.image().clone(),
             ))?;
         Ok(())
     }
@@ -262,14 +278,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_places_fill_the_pixel_and_come_again() {
-        let places: Vec<Vec2> = (0..PLACES).map(jitter).collect();
-        assert_eq!(jitter(PLACES), places[0]);
+    fn the_places_fill_the_pixel() {
+        for (percent, count) in [(1.0, 8), (0.67, 18), (0.5, 32)] {
+            let places = places(Vec2::splat(percent));
+            assert_eq!(places.len(), count);
+            fills_the_pixel(&places);
+        }
+    }
+
+    fn fills_the_pixel(places: &[Vec2]) {
         for wanted in [(false, false), (false, true), (true, false), (true, true)] {
             let quarter = |place: &&Vec2| (place.x < 0.0, place.y < 0.0) == wanted;
             assert!(places.iter().any(|place| quarter(&place)), "{wanted:?}");
         }
-        let middle = places.iter().sum::<Vec2>() / PLACES as f32;
+        let middle = places.iter().sum::<Vec2>() / places.len() as f32;
         assert!(middle.abs().max_element() < 1e-6, "{middle}");
         assert!(places.iter().all(|place| place.abs().max_element() < 0.5));
     }

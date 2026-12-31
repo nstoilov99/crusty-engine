@@ -59,6 +59,10 @@ pub struct Scenario {
     /// and one frame is enough.
     #[serde(default)]
     pub anti_aliasing: bool,
+    /// The scene is drawn at so many percent of the picture's size each way
+    /// (`--render-scale`). Only with `anti_aliasing`.
+    #[serde(default)]
+    pub render_scale_percent: Option<u32>,
     /// A thing has crossed the picture before the captured frames, and nothing
     /// of it may be left. `--bless` does not lift it.
     #[serde(default)]
@@ -122,7 +126,7 @@ pub struct Trail {
 }
 
 /// The flags that [`Scenario::client_args`] sets.
-const OWN_FLAGS: [&str; 9] = [
+const OWN_FLAGS: [&str; 10] = [
     "--headless",
     "--scene",
     "--frames",
@@ -132,6 +136,7 @@ const OWN_FLAGS: [&str; 9] = [
     "--capture",
     "--replay",
     "--no-anti-aliasing",
+    "--render-scale",
 ];
 
 /// The arguments of the client that change how an edge is drawn, and not what is there.
@@ -192,6 +197,10 @@ impl Scenario {
         if !self.anti_aliasing {
             args.push("--no-anti-aliasing".into());
         }
+        if let Some(percent) = self.render_scale_percent {
+            args.push("--render-scale".into());
+            args.push(percent.to_string());
+        }
         args.extend(self.args.iter().cloned());
         args
     }
@@ -247,6 +256,11 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
         // A replay's own steps may capture. Without one, `verify` fails the run.
         if scenario.capture.is_empty() && scenario.replay.is_none() {
             return Err(format!("scenario {name} captures no frame"));
+        }
+        if scenario.render_scale_percent.is_some() && !scenario.anti_aliasing {
+            return Err(format!(
+                "scenario {name} has a render_scale_percent, which needs anti_aliasing"
+            ));
         }
         // Only what a replay does writes to the project.
         if !scenario.writes.is_empty() && scenario.replay.is_none() {
@@ -535,6 +549,18 @@ mod tests {
         let text = ONE.replace("capture:", "anti_aliasing: true, capture:");
         let args = parse(&text).expect("parses")[0].client_args(Path::new("out"));
         assert!(!args.contains(&"--no-anti-aliasing".into()), "{args:?}");
+    }
+
+    #[test]
+    fn a_smaller_scene_needs_anti_aliasing() {
+        let text = ONE.replace("capture:", "render_scale_percent: 67, capture:");
+        let alone = parse(&text).expect("parses");
+        assert!(validate(&alone).is_err());
+        let text = text.replace("capture:", "anti_aliasing: true, capture:");
+        let scenarios = parse(&text).expect("parses");
+        assert_eq!(validate(&scenarios), Ok(()));
+        let args = scenarios[0].client_args(Path::new("out")).join(" ");
+        assert!(args.ends_with("--capture out --render-scale 67"), "{args}");
     }
 
     #[test]

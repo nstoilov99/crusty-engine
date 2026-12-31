@@ -23,9 +23,27 @@ fn unlike(a: &[Vec3], b: &[Vec3]) -> usize {
     apart.filter(|&off| off > 0.02).count()
 }
 
+/// In how many percent of the picture's size each way the scene is drawn, and that size.
+const SCALES: [(u32, [u32; 2]); 3] = [(100, SIZE), (67, [321, 181]), (50, SIZE)];
+
+/// One for each of the [`SCALES`], with its place there.
+fn scenes() -> impl Iterator<Item = (usize, Scene)> {
+    let scene = |(place, (percent, size)): (usize, (u32, [u32; 2]))| {
+        let mut scene = Scene::new()?;
+        scene.stage.settings.render_scale_percent = percent;
+        (scene.stage.renderer.resize(size[0], size[1])).expect("resized");
+        scene.stage.target = Stage::target(&scene.stage.gpu, size);
+        scene.size = size;
+        println!("at {percent}%");
+        Some((place, scene))
+    };
+    SCALES.into_iter().enumerate().filter_map(scene)
+}
+
 /// A turned cube before a floor, both lit.
 struct Scene {
     stage: Stage,
+    size: [u32; 2],
     cube: GpuMesh,
     entities: [hecs::Entity; 2],
 }
@@ -38,6 +56,7 @@ impl Scene {
         let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
         Some(Self {
             stage,
+            size: SIZE,
             cube,
             entities: some_entities(),
         })
@@ -72,304 +91,301 @@ impl Scene {
 
 #[test]
 fn a_still_picture_gets_smooth_edges_and_then_stands() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
-    let camera = front().view();
-    let reference = scene.supersampled(&camera, Some(0.0));
-    scene.stage.settings.anti_aliasing = false;
-    let without = off(&scene.draw(&camera, Some(0.0)), &reference);
-    scene.stage.settings.anti_aliasing = true;
-    for _ in 0..31 {
-        scene.draw(&camera, Some(0.0));
+    for (scale, mut scene) in scenes() {
+        let camera = front().view();
+        let reference = scene.supersampled(&camera, Some(0.0));
+        scene.stage.settings.anti_aliasing = false;
+        let without = off(&scene.draw(&camera, Some(0.0)), &reference);
+        scene.stage.settings.anti_aliasing = true;
+        for _ in 0..31 {
+            scene.draw(&camera, Some(0.0));
+        }
+        let mut last = scene.draw(&camera, Some(0.0));
+        let with = off(&last, &reference);
+        println!("without {without}, with {with}");
+        let brightest = last.iter().map(|light| light.max_element());
+        let brightest = brightest.fold(0.0, f32::max);
+        let mut moved = 0.0f32;
+        for _ in 0..8 {
+            let next = scene.draw(&camera, Some(0.0));
+            moved = moved.max(farthest(&next, &last) / brightest);
+            last = next;
+        }
+        println!("moved {moved}");
+        assert!(moved < [0.06, 0.06, 0.09][scale], "{moved}");
+        assert!(
+            with < [0.6, 0.6, 0.75][scale] * without,
+            "{with} against {without}"
+        );
     }
-    let mut last = scene.draw(&camera, Some(0.0));
-    let with = off(&last, &reference);
-    println!("without {without}, with {with}");
-    let brightest = last.iter().map(|light| light.max_element());
-    let brightest = brightest.fold(0.0, f32::max);
-    let mut moved = 0.0f32;
-    for _ in 0..8 {
-        let next = scene.draw(&camera, Some(0.0));
-        moved = moved.max(farthest(&next, &last) / brightest);
-        last = next;
-    }
-    println!("moved {moved}");
-    assert!(moved < 0.06, "{moved}");
-    assert!(with < 0.6 * without, "{with} against {without}");
 }
 
 #[test]
 fn a_cut_and_a_lost_frame_begin_anew() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
-    let mut aside = front();
-    aside.look_at(PLACE + Vec3::new(-10.0, 2.0, 1.0), PLACE);
-    let (front, aside) = (front().view(), aside.view());
-    // The very first one is recorded, and never submitted.
-    scene.stage.record(&front, &[]);
-    let first = scene.draw(&front, Some(0.0));
-    let second = scene.draw(&front, Some(0.0));
-    assert_ne!(first, second, "another place in the pixel");
+    for (_, mut scene) in scenes() {
+        let mut aside = front();
+        aside.look_at(PLACE + Vec3::new(-10.0, 2.0, 1.0), PLACE);
+        let (front, aside) = (front().view(), aside.view());
+        // The very first one is recorded, and never submitted.
+        scene.stage.record(&front, &[]);
+        let first = scene.draw(&front, Some(0.0));
+        let second = scene.draw(&front, Some(0.0));
+        assert_ne!(first, second, "another place in the pixel");
 
-    scene.draw(&aside, Some(0.0));
-    scene.stage.shot.cut += 1;
-    assert_eq!(scene.draw(&front, Some(0.0)), first, "after a cut");
-    assert_eq!(scene.draw(&front, Some(0.0)), second);
+        scene.draw(&aside, Some(0.0));
+        scene.stage.shot.cut += 1;
+        assert_eq!(scene.draw(&front, Some(0.0)), first, "after a cut");
+        assert_eq!(scene.draw(&front, Some(0.0)), second);
 
-    // Recorded, and never submitted.
-    scene.stage.record(&aside, &[]);
-    assert_eq!(scene.draw(&front, Some(0.0)), first, "after a lost frame");
+        // Recorded, and never submitted.
+        scene.stage.record(&aside, &[]);
+        assert_eq!(scene.draw(&front, Some(0.0)), first, "after a lost frame");
 
-    scene.stage.settings.anti_aliasing = false;
-    scene.draw(&aside, Some(0.0));
-    assert!(scene.stage.renderer.resolve.is_none(), "nothing is kept");
-    scene.stage.settings.anti_aliasing = true;
-    assert_eq!(scene.draw(&front, Some(0.0)), first, "after it was off");
+        scene.stage.settings.anti_aliasing = false;
+        scene.draw(&aside, Some(0.0));
+        assert!(scene.stage.renderer.resolve.is_none(), "nothing is kept");
+        scene.stage.settings.anti_aliasing = true;
+        assert_eq!(scene.draw(&front, Some(0.0)), first, "after it was off");
+    }
 }
 
 /// It crosses the picture with its shadow, and half a second later nobody can tell.
 #[test]
 fn what_moves_leaves_nothing_behind() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
-    let camera = front().view();
-    let [lit, shaded] = [0.0, 1.0].map(|shadow| {
+    for (_, mut scene) in scenes() {
+        let camera = front().view();
+        let [lit, shaded] = [0.0, 1.0].map(|shadow| {
+            scene.stage.shot.cut += 1;
+            scene.stage.light.shadow_enabled = shadow;
+            scene.draw(&camera, Some(0.0))
+        });
+        assert!(unlike(&lit, &shaded) > 50, "there is a shadow");
         scene.stage.shot.cut += 1;
-        scene.stage.light.shadow_enabled = shadow;
-        scene.draw(&camera, Some(0.0))
-    });
-    assert!(unlike(&lit, &shaded) > 50, "there is a shadow");
-    scene.stage.shot.cut += 1;
-    for _ in 0..40 {
-        scene.draw(&camera, None);
+        // As many frames, for the same place in the pixel.
+        let empty: Vec<_> = (0..64).map(|_| scene.draw(&camera, None)).collect();
+        let empty = &empty[63];
+        scene.stage.shot.cut += 1;
+        let cross = |frames: i32| (0..frames).map(move |frame| (frame - frames / 2) as f32 * 0.4);
+        for aside in cross(32) {
+            scene.draw(&camera, Some(aside));
+        }
+        for _ in 0..31 {
+            scene.draw(&camera, None);
+        }
+        let after = scene.draw(&camera, None);
+        let left = unlike(&after, empty);
+        println!("left {left}, {}", farthest(&after, empty));
+        assert!(left < 3, "{left}");
     }
-    let empty = scene.draw(&camera, None);
-    // As many frames, for the same place in the pixel.
-    let cross = |frames: i32| (0..frames).map(move |frame| (frame - frames / 2) as f32 * 0.4);
-    for aside in cross(32) {
-        scene.draw(&camera, Some(aside));
-    }
-    for _ in 0..31 {
-        scene.draw(&camera, None);
-    }
-    let after = scene.draw(&camera, None);
-    let left = unlike(&after, &empty);
-    println!("left {left}, {}", farthest(&after, &empty));
-    assert!(left < 3, "{left}");
 }
 
 #[test]
 fn a_particle_that_is_gone_leaves_nothing_behind() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
-    let camera = front().view();
-    for _ in 0..40 {
-        scene.draw(&camera, None);
+    for (scale, mut scene) in scenes() {
+        let camera = front().view();
+        // As many frames, for the same place in the pixel.
+        let empty: Vec<_> = (0..56).map(|_| scene.draw(&camera, None)).collect();
+        let empty = &empty[55];
+        scene.stage.shot.cut += 1;
+        for _ in 0..40 {
+            scene.draw(&camera, None);
+        }
+        scene.stage.emitters = vec![super::particles::emitter(PLACE)];
+        for _ in 0..8 {
+            scene.draw(&camera, None);
+        }
+        assert!(farthest(&scene.stage.hdr(), empty) > 0.2, "it is there");
+        scene.stage.emitters.clear();
+        for _ in 0..7 {
+            scene.draw(&camera, None);
+        }
+        let after = scene.draw(&camera, None);
+        let left = unlike(&after, empty);
+        println!("left {left}, {}", farthest(&after, empty));
+        assert!(left < [10, 10, 30][scale], "{left}");
     }
-    let empty = scene.draw(&camera, None);
-    scene.stage.emitters = vec![super::particles::emitter(PLACE)];
-    for _ in 0..8 {
-        scene.draw(&camera, None);
-    }
-    assert!(farthest(&scene.stage.hdr(), &empty) > 0.2, "it is there");
-    scene.stage.emitters.clear();
-    for _ in 0..7 {
-        scene.draw(&camera, None);
-    }
-    let after = scene.draw(&camera, None);
-    let left = unlike(&after, &empty);
-    println!("left {left}, {}", farthest(&after, &empty));
-    assert!(left < 10, "{left}");
 }
 
 /// Wires that fall one frame after the other, before the dark and beside a pole that stays.
 #[test]
 fn a_wire_that_moves_leaves_nothing_behind() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
-    let camera = front().view();
-    let mut draw = |height: Option<f32>| {
-        let thing = |entity: usize, at, scale| Thing {
-            entity: scene.entities[entity],
-            mesh: &scene.cube,
-            model: Mat4::from_translation(PLACE + at) * Mat4::from_scale(scale),
-            palette: &[],
+    for (scale, mut scene) in scenes() {
+        let camera = front().view();
+        let mut draw = |height: Option<f32>| {
+            let thing = |entity: usize, at, scale| Thing {
+                entity: scene.entities[entity],
+                mesh: &scene.cube,
+                model: Mat4::from_translation(PLACE + at) * Mat4::from_scale(scale),
+                palette: &[],
+            };
+            let mut things = vec![thing(0, Vec3::Y, Vec3::new(0.1, 0.1, 6.0))];
+            if let Some(height) = height {
+                // As wide as a pixel.
+                things.push(thing(1, Vec3::Z * height, Vec3::new(0.05, 8.0, 0.045)));
+            }
+            scene.stage.draw(&camera, &things);
+            scene.stage.hdr()
         };
-        let mut things = vec![thing(0, Vec3::Y, Vec3::new(0.1, 0.1, 6.0))];
-        if let Some(height) = height {
-            // As wide as a pixel.
-            things.push(thing(1, Vec3::Z * height, Vec3::new(0.05, 8.0, 0.045)));
+        let empty: Vec<_> = (0..48).map(|_| draw(None)).collect();
+        for frame in 0..40 {
+            draw(Some(3.0 - frame as f32 * 0.14));
         }
-        scene.stage.draw(&camera, &things);
-        scene.stage.hdr()
-    };
-    let empty: Vec<_> = (0..48).map(|_| draw(None)).collect();
-    for frame in 0..40 {
-        draw(Some(3.0 - frame as f32 * 0.14));
+        let left: Vec<_> = empty[40..]
+            .iter()
+            .map(|empty| unlike(&draw(None), empty))
+            .collect();
+        println!("left {left:?}");
+        assert!(left.iter().sum::<usize>() <= [0, 0, 1][scale]);
     }
-    let left: Vec<_> = empty[40..]
-        .iter()
-        .map(|empty| unlike(&draw(None), empty))
-        .collect();
-    println!("left {left:?}");
-    assert_eq!(left, [0; 8]);
 }
 
 /// Half a pixel wide, so half of the frames miss it, and each time all around it is dark.
 #[test]
 fn a_thin_wire_stays() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
-    let mut draw = |frame: i32, (pan, rest): (f32, f32), supersample: bool| {
-        let mut camera = front();
-        camera.look_at(
-            camera.position,
-            PLACE + Vec3::Y * ((frame - 39) as f32 * pan),
-        );
-        let thing = |entity: usize, model| Thing {
-            entity: scene.entities[entity],
-            mesh: &scene.cube,
-            model,
-            palette: &[],
+    for (scale, mut scene) in scenes() {
+        let mut draw = |frame: i32, (pan, rest): (f32, f32), supersample: bool| {
+            let mut camera = front();
+            camera.look_at(
+                camera.position,
+                PLACE + Vec3::Y * ((frame - 39) as f32 * pan),
+            );
+            let thing = |entity: usize, model| Thing {
+                entity: scene.entities[entity],
+                mesh: &scene.cube,
+                model,
+                palette: &[],
+            };
+            // A metre is about 22 pixels.
+            let wire = |scale| {
+                Mat4::from_translation(PLACE) * Mat4::from_rotation_x(0.1) * Mat4::from_scale(scale)
+            };
+            let things = [
+                thing(0, wire(Vec3::new(0.02, 0.022, 6.0))),
+                thing(1, wire(Vec3::new(0.02, 12.0, 0.022))),
+            ];
+            scene.stage.supersample = supersample.then_some(jitter as _);
+            let mut view = camera.view();
+            view.camera_from_relative *= Mat4::from_translation(Vec3::Y * rest);
+            scene.stage.draw(&view, &things);
+            scene.stage.supersample = None;
+            scene
+                .stage
+                .hdr()
+                .iter()
+                .map(|light| light.element_sum())
+                .sum::<f32>()
         };
-        // A metre is about 22 pixels.
-        let wire = |scale| {
-            Mat4::from_translation(PLACE) * Mat4::from_rotation_x(0.1) * Mat4::from_scale(scale)
-        };
-        let things = [
-            thing(0, wire(Vec3::new(0.02, 0.022, 6.0))),
-            thing(1, wire(Vec3::new(0.02, 12.0, 0.022))),
-        ];
-        scene.stage.supersample = supersample.then_some(jitter as _);
-        let mut view = camera.view();
-        view.camera_from_relative *= Mat4::from_translation(Vec3::Y * rest);
-        scene.stage.draw(&view, &things);
-        scene.stage.supersample = None;
-        scene
-            .stage
-            .hdr()
-            .iter()
-            .map(|light| light.element_sum())
-            .sum::<f32>()
-    };
-    let mut all = true;
-    // The last is what the place of the editor's camera lacks.
-    for turn in [
-        (0.0, 0.0),
-        (0.01, 0.0),
-        (0.04, 0.0),
-        (0.15, 0.0),
-        (0.0, 0.0004),
-    ] {
-        let light: Vec<f32> = (0..40).map(|frame| draw(frame, turn, false)).collect();
-        let whole = draw(39, turn, true);
-        let light = light[32..].iter().map(|light| light / whole);
-        let (least, most) = light.fold((f32::MAX, 0.0f32), |(a, b), l| (a.min(l), b.max(l)));
-        println!("pan {turn:?}: {least} to {most} of its light");
-        all &= least > 0.8 && most < 1.1;
+        let mut all = true;
+        // The last is what the place of the editor's camera lacks.
+        for turn in [
+            (0.0, 0.0),
+            (0.01, 0.0),
+            (0.04, 0.0),
+            (0.15, 0.0),
+            (0.0, 0.0004),
+        ] {
+            let light: Vec<f32> = (0..40).map(|frame| draw(frame, turn, false)).collect();
+            let whole = draw(39, turn, true);
+            let light = light[32..].iter().map(|light| light / whole);
+            let (least, most) = light.fold((f32::MAX, 0.0f32), |(a, b), l| (a.min(l), b.max(l)));
+            println!("pan {turn:?}: {least} to {most} of its light");
+            all &= least > [0.8, 0.75, 0.75][scale] && most < 1.1;
+        }
+        assert!(all);
     }
-    assert!(all);
 }
 
 /// A plate that goes a pixel to the right with each frame. One side of it is in the middle of
 /// a pixel, so half of the frames have it there and half have the sky.
 #[test]
 fn the_side_of_what_moves_does_not_flicker() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
-    let camera = front();
-    // At 10 m.
-    let pixel = 20.0 * (camera.fov / 2.0).tan() / SIZE[1] as f32;
-    let camera = camera.view();
-    let light: Vec<f32> = (0..32)
-        .map(|frame| {
-            let middle = (frame as f32 - 16.0 + 3.75) * pixel;
-            let plate = Thing {
-                entity: scene.entities[0],
-                mesh: &scene.cube,
-                model: Mat4::from_translation(PLACE + Vec3::Y * middle)
-                    * Mat4::from_scale(Vec3::new(0.001, 6.5 * pixel, 4.0)),
-                palette: &[],
-            };
-            scene.stage.draw(&camera, &[plate]);
-            let hdr = scene.stage.hdr();
-            hdr.iter().map(|light| light.element_sum()).sum()
-        })
-        .collect();
-    let change = |two: &[f32]| (two[1] / two[0] - 1.0).abs();
-    let most = light[8..].windows(2).map(change).fold(0.0, f32::max);
-    println!("side {most}");
-    assert!(most < 0.04, "{most}");
+    for (_, mut scene) in scenes() {
+        let camera = front();
+        // At 10 m.
+        let pixel = 20.0 * (camera.fov / 2.0).tan() / scene.size[1] as f32;
+        let camera = camera.view();
+        let light: Vec<f32> = (0..32)
+            .map(|frame| {
+                let middle = (frame as f32 - 16.0 + 3.75) * pixel;
+                let plate = Thing {
+                    entity: scene.entities[0],
+                    mesh: &scene.cube,
+                    model: Mat4::from_translation(PLACE + Vec3::Y * middle)
+                        * Mat4::from_scale(Vec3::new(0.001, 6.5 * pixel, 4.0)),
+                    palette: &[],
+                };
+                scene.stage.draw(&camera, &[plate]);
+                let hdr = scene.stage.hdr();
+                hdr.iter().map(|light| light.element_sum()).sum()
+            })
+            .collect();
+        let change = |two: &[f32]| (two[1] / two[0] - 1.0).abs();
+        let most = light[8..].windows(2).map(change).fold(0.0, f32::max);
+        println!("side {most}");
+        assert!(most < 0.04, "{most}");
+    }
 }
 
 /// The camera goes to the side in uneven steps, and the ground's rows go apart by nearly as
 /// much as an edge does.
 #[test]
 fn the_ground_at_the_horizon_keeps_its_mean() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
-    let ground = Thing {
-        entity: scene.entities[0],
-        mesh: &scene.cube,
-        model: Mat4::from_translation(PLACE - Vec3::Z * 0.5)
-            * Mat4::from_scale(Vec3::new(4000.0, 4000.0, 1.0)),
-        palette: &[],
-    };
-    let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
-    let mut eye = PLACE + Vec3::Z * 1.5;
-    for frame in 0..24 {
-        eye.y += [0.04, 0.12][frame % 2];
-        camera.look_at(eye, eye + Vec3::X);
-        scene.stage.draw(&camera.view(), &[ground]);
+    for (scale, mut scene) in scenes() {
+        let ground = Thing {
+            entity: scene.entities[0],
+            mesh: &scene.cube,
+            model: Mat4::from_translation(PLACE - Vec3::Z * 0.5)
+                * Mat4::from_scale(Vec3::new(4000.0, 4000.0, 1.0)),
+            palette: &[],
+        };
+        let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
+        let mut eye = PLACE + Vec3::Z * 1.5;
+        for frame in 0..24 {
+            eye.y += [0.04, 0.12][frame % 2];
+            camera.look_at(eye, eye + Vec3::X);
+            scene.stage.draw(&camera.view(), &[ground]);
+        }
+        let resolve = scene.stage.renderer.resolve.as_ref().expect("it resolves");
+        let surface = read_back(&scene.stage.gpu, resolve.surface()).expect("read");
+        let surface: Vec<[u16; 4]> = bytemuck::pod_collect_to_vec(&surface);
+        // The horizon is in the middle, and new ground comes in at the side.
+        let [width, height] = scene.size.map(|side| side as usize);
+        let rows = surface.chunks(width).skip(height / 2 + 2).take(18);
+        let inner = rows.flat_map(|row| &row[32..width - 32]);
+        let least = inner
+            .map(|surface| half(surface[1]))
+            .fold(f32::MAX, f32::min);
+        assert!(
+            least >= [8.0, 5.0, 4.0][scale],
+            "{least} frames in the mean"
+        );
     }
-    let resolve = scene.stage.renderer.resolve.as_ref().expect("it resolves");
-    let surface = read_back(&scene.stage.gpu, resolve.surface()).expect("read");
-    let surface: Vec<[u16; 4]> = bytemuck::pod_collect_to_vec(&surface);
-    // The horizon is in the middle, and new ground comes in at the side.
-    let [width, height] = SIZE.map(|side| side as usize);
-    let rows = surface.chunks(width).skip(height / 2 + 2).take(18);
-    let inner = rows.flat_map(|row| &row[32..width - 32]);
-    let least = inner
-        .map(|surface| half(surface[1]))
-        .fold(f32::MAX, f32::min);
-    assert!(least >= 8.0, "{least} frames in the mean");
 }
 
 /// The sky has no velocity of its own, and the floor's edge runs before it.
 #[test]
 fn a_turning_camera_keeps_the_picture_sharp() {
-    let Some(mut scene) = Scene::new() else {
-        return;
-    };
-    let sky = Sky::default();
-    let air = Arc::new(Atmosphere::new(&sky));
-    scene.stage.sky = Some(DrawnSky::new(air, &sky, Vec3::ONE));
-    let turned = |frame: i32| {
-        let angle = frame as f32 * 0.004;
-        let mut camera = front();
-        let eye = camera.position;
-        camera.look_at(
-            eye,
-            eye + Vec3::new(10.0 * angle.cos(), 10.0 * angle.sin(), 0.5),
-        );
-        camera.view()
-    };
-    for frame in 0..32 {
-        scene.draw(&turned(frame), Some(0.0));
+    for (scale, mut scene) in scenes() {
+        let sky = Sky::default();
+        let air = Arc::new(Atmosphere::new(&sky));
+        scene.stage.sky = Some(DrawnSky::new(air, &sky, Vec3::ONE));
+        let turned = |frame: i32| {
+            let angle = frame as f32 * 0.004;
+            let mut camera = front();
+            let eye = camera.position;
+            camera.look_at(
+                eye,
+                eye + Vec3::new(10.0 * angle.cos(), 10.0 * angle.sin(), 0.5),
+            );
+            camera.view()
+        };
+        for frame in 0..32 {
+            scene.draw(&turned(frame), Some(0.0));
+        }
+        let with = scene.draw(&turned(32), Some(0.0));
+        let reference = scene.supersampled(&turned(32), Some(0.0));
+        let off = off(&with, &reference);
+        println!("off by {off}");
+        assert!(off < [0.0018, 0.0032, 0.0035][scale], "{off} of the light");
     }
-    let with = scene.draw(&turned(32), Some(0.0));
-    let reference = scene.supersampled(&turned(32), Some(0.0));
-    scene.stage.settings.anti_aliasing = false;
-    let without = off(&scene.draw(&turned(32), Some(0.0)), &reference);
-    let with = off(&with, &reference);
-    println!("without {without}, with {with}");
-    assert!(with < 0.7 * without, "{with} against {without}");
 }

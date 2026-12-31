@@ -6,18 +6,22 @@ layout(set = 1, binding = 0) uniform sampler2D scene_depth;
 // Two texels are not of one surface if this share of the depth is between them.
 const float A_STEP = 0.1;
 
-// The depth of the scene behind this pixel. A jitter puts the pixel between four texels. On
-// screen the depth of a flat surface is linear, so between them it is exact. Beside an edge
-// it would be a depth that nothing has. There it is that of the pixel's own texel, which
-// shows a place that is the jitter away: `slope` is how much the depth of what is drawn
-// changes in a pixel to the right and down, if it can be the surface itself.
+// The depth of the scene behind this pixel. A jitter puts the pixel between four texels, and so
+// does a scene that is drawn smaller. On screen the depth of a flat surface is linear, so
+// between them it is exact. Beside an edge it would be a depth that nothing has. There it is
+// that of the texel that the pixel is in, which shows a place a little away: `slope` is how
+// much the depth of what is drawn changes in a pixel to the right and down, if it can be the
+// surface itself.
 float scene_depth_here(vec2 slope) {
+    vec2 pixels_of_texel = frame.output_size / frame.render_size;
+    vec2 place = gl_FragCoord.xy / pixels_of_texel + frame.jitter;
+    vec2 middle = floor(place) + 0.5;
     // Not a `texelFetch`: vulkano does not see that as a read, and the draw would not wait.
-    float own = textureLod(scene_depth, gl_FragCoord.xy / frame.render_size, 0.0).r;
-    if (frame.jitter == vec2(0.0)) {
+    float own = textureLod(scene_depth, middle / frame.render_size, 0.0).r;
+    if (place == middle) {
         return own;
     }
-    vec2 at = gl_FragCoord.xy + frame.jitter - 0.5;
+    vec2 at = place - 0.5;
     ivec2 last = textureSize(scene_depth, 0) - 1;
     // At the border the surface goes on from the last two texels.
     ivec2 first = clamp(ivec2(floor(at)), ivec2(0), max(last - 1, ivec2(0)));
@@ -31,7 +35,7 @@ float scene_depth_here(vec2 slope) {
     float farthest = min(min(texels.x, texels.y), min(texels.z, texels.w));
     if (nearest - farthest > A_STEP * nearest) {
         // The sky has no slope, and nothing is behind it.
-        return own > 0.0 ? own + dot(frame.jitter, slope) : own;
+        return own > 0.0 ? own + dot((place - middle) * pixels_of_texel, slope) : own;
     }
     vec2 rows = mix(texels.xz, texels.yw, part.x);
     return mix(rows.x, rows.y, part.y);

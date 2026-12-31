@@ -43,7 +43,7 @@ use crate::engine::rendering::rendering_3d::{
     DrawnSky, FramePaint, FrameProps, LocalLight, MaterialTable, NO_PAINT,
 };
 use game_shared::paint::{Texel, BASE};
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Mat4, UVec2, Vec2, Vec3};
 use smallvec::smallvec;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -91,7 +91,13 @@ pub struct DeferredRenderer {
     render_counters: RenderCounters,
     ssao_sampler: Arc<Sampler>,
     ssao_fallback: Arc<ImageView>,
+    /// What the scene is drawn to.
     hdr_target: Arc<ImageView>,
+    /// The resolved scene, at output size. It is `hdr_target` if that has this size.
+    picture: Arc<ImageView>,
+    /// Of the finished picture. The scene is drawn at so many percent of it each way.
+    output: [u32; 2],
+    render_percent: u32,
     composite_render_pass: Arc<RenderPass>,
     /// `None` on a device without `khr_swapchain` (headless): the
     /// `PresentSrc` layout does not exist there.
@@ -368,6 +374,11 @@ fn scene_depth(gbuffer: &GBuffer, sampler: &Arc<Sampler>) -> WriteDescriptorSet 
 }
 
 const NO_SWAPCHAIN: &str = "swapchain target on a device without khr_swapchain";
+
+/// The size at which the scene is drawn for a picture of `output`.
+fn render_size(output: [u32; 2], percent: u32) -> [u32; 2] {
+    output.map(|side| ((side * percent + 50) / 100).max(1))
+}
 
 fn create_hdr_target(
     allocator: Arc<GpuAllocator>,
@@ -756,7 +767,10 @@ impl DeferredRenderer {
             render_counters: RenderCounters::default(),
             ssao_sampler,
             ssao_fallback,
+            picture: hdr_target.clone(),
             hdr_target,
+            output: [width, height],
+            render_percent: 100,
             composite_render_pass,
             composite_present_render_pass,
             framebuffer_cache: HashMap::new(),
@@ -824,6 +838,7 @@ impl DeferredRenderer {
             gbuffer_velocity: self.gbuffer.velocity.clone(),
             gbuffer_depth: self.gbuffer.depth.clone(),
             hdr_target: self.hdr_target.clone(),
+            picture: self.picture.clone(),
             shadow_map: self.shadow_pass.shadow_map(),
             shadow_sampler: self.shadow_pass.shadow_sampler(),
             ssao_blurred: self.ssao_pass.ssao_blurred(),
@@ -884,20 +899,21 @@ impl DeferredRenderer {
         self.framebuffer_cache.clear();
     }
 
+    /// The size of the finished picture.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), RenderError> {
+        self.fit([width, height], self.render_percent)
+    }
+
     /// Recreate all size-dependent GPU state. Runs in three steps:
     /// shared resources (G-buffer, HDR target) → per-pass `resize` →
     /// per-pass `rebind` against a fresh input snapshot. Errors carry the
     /// failing pass's name and propagate to the caller (the render thread
     /// forwards them to the main thread as `RenderEvent::RenderError`).
-    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), RenderError> {
-        if width == 0 || height == 0 {
+    fn fit(&mut self, output: [u32; 2], percent: u32) -> Result<(), RenderError> {
+        if output.contains(&0) || (self.output, self.render_percent) == (output, percent) {
             return Ok(());
         }
-
-        let current_extent = self.gbuffer.depth.image().extent();
-        if current_extent[0] == width && current_extent[1] == height {
-            return Ok(());
-        }
+        let [width, height] = render_size(output, percent);
 
         self.last_frame.forget();
         self.resolve = None;
@@ -914,12 +930,17 @@ impl DeferredRenderer {
         .map_err(|e| RenderError::from(Box::<dyn std::error::Error>::from(e)))?;
         self.gbuffer = gbuffer;
         self.hdr_target = create_hdr_target(self.allocator.clone(), width, height)?;
+        self.picture = match output == [width, height] {
+            true => self.hdr_target.clone(),
+            false => create_hdr_target(self.allocator.clone(), output[0], output[1])?,
+        };
 
         // Phase 1: each pass recreates its own size-dependent targets.
         let ctx = PassResizeContext {
             allocator: self.allocator.clone(),
             width,
             height,
+            output,
         };
         for pass in self.passes_mut() {
             let name = pass.name();
@@ -935,6 +956,7 @@ impl DeferredRenderer {
         // They are of target images of the old size.
         self.framebuffer_cache.clear();
 
+        (self.output, self.render_percent) = (output, percent);
         Ok(())
     }
 
@@ -1080,6 +1102,7 @@ impl DeferredRenderer {
                 &self.descriptor_set_allocator,
                 &self.frame_set,
                 &self.hdr_target,
+                &self.picture,
                 &self.gbuffer.velocity,
                 &self.gbuffer.depth,
             )?,
@@ -1129,14 +1152,21 @@ impl DeferredRenderer {
 
         self.render_counters.reset();
 
-        let extent = self.gbuffer.framebuffer.extent();
-        let render_size = Vec2::new(extent[0] as f32, extent[1] as f32);
         let Drawing { jitter, sample } = drawing;
-        self.last_frame.record(camera);
-        let last_camera = self.last_frame.camera().copied();
         // A debug view shows values, of which there is no mean, and lines have no velocity.
         let is_picture = debug_view == DebugView::None && !wireframe;
         let resolves = settings.anti_aliasing && sample.is_none() && is_picture;
+        // Only the resolve makes a larger picture of a smaller one.
+        let percent = match resolves {
+            true => (settings.render_scale_percent)
+                .clamp(*RENDER_SCALE_PERCENT.start(), *RENDER_SCALE_PERCENT.end()),
+            false => 100,
+        };
+        self.fit(self.output, percent)?;
+        let render_size = UVec2::from(render_size(self.output, percent)).as_vec2();
+        let output_size = UVec2::from(self.output).as_vec2();
+        self.last_frame.record(camera);
+        let last_camera = self.last_frame.camera().copied();
         let jitter = match resolves {
             true => self.begin_resolve(last_camera.is_some())?,
             false => {
@@ -1162,7 +1192,7 @@ impl DeferredRenderer {
             self.outline_pass.make_mask(
                 &self.allocator,
                 &self.descriptor_set_allocator,
-                [extent[0], extent[1]],
+                self.output,
             )?;
         }
 
@@ -1185,7 +1215,7 @@ impl DeferredRenderer {
 
         let views = cull_views(
             clip_from_relative,
-            render_size.y,
+            output_size.y,
             camera_pos,
             cascades.as_ref(),
         );
@@ -1195,6 +1225,7 @@ impl DeferredRenderer {
             cascades.as_ref(),
             last_camera.as_ref(),
             render_size,
+            output_size,
         )
         .with_paint(paint);
         // Whether the pass that writes the clusters runs, for the picture or the view of
@@ -1300,6 +1331,11 @@ impl DeferredRenderer {
             let sky_res = graph.declare_virtual("sky");
             let shadow_map_res = graph.import_image("shadow_map", self.shadow_pass.shadow_map());
             let hdr_res = graph.import_image("hdr_target", self.hdr_target.clone());
+            // The resolved one.
+            let picture_res = match self.resolve {
+                Some(_) => graph.import_image("picture", self.picture.clone()),
+                None => hdr_res,
+            };
 
             let gbuffer_color = [
                 gbuffer_normal,
@@ -1504,13 +1540,14 @@ impl DeferredRenderer {
                     |b| {
                         b.read(gbuffer_velocity);
                         b.read(gbuffer_depth);
-                        b.modify(hdr_res);
+                        b.read(hdr_res);
+                        b.write(picture_res);
                     },
                     move |ctx| {
                         ctx.mark_read(gbuffer_velocity);
                         ctx.mark_read(gbuffer_depth);
                         ctx.mark_read(hdr_res);
-                        ctx.mark_write(hdr_res);
+                        ctx.mark_write(picture_res);
                         resolve.record(ctx.builder, slot)
                     },
                 );
@@ -1520,11 +1557,11 @@ impl DeferredRenderer {
                 graph.add_pass_with(
                     "bloom",
                     |b| {
-                        b.read(hdr_res);
+                        b.read(picture_res);
                         b.write(bloom_res);
                     },
                     move |ctx| {
-                        ctx.mark_read(hdr_res);
+                        ctx.mark_read(picture_res);
                         ctx.mark_write(bloom_res);
                         this.record_bloom_pass(ctx.builder, settings)
                     },
@@ -1535,11 +1572,11 @@ impl DeferredRenderer {
                 graph.add_pass_with(
                     "luminance",
                     |b| {
-                        b.read(hdr_res);
+                        b.read(picture_res);
                         b.write(lum_res);
                     },
                     move |ctx| {
-                        ctx.mark_read(hdr_res);
+                        ctx.mark_read(picture_res);
                         ctx.mark_write(lum_res);
                         this.record_luminance_pass(ctx.builder)
                     },
@@ -1550,13 +1587,13 @@ impl DeferredRenderer {
                 graph.add_pass_with(
                     "composite",
                     |b| {
-                        b.read(hdr_res);
+                        b.read(picture_res);
                         b.read(bloom_res);
                         b.read(lum_res);
                         b.write(target_res);
                     },
                     move |ctx| {
-                        ctx.mark_read(hdr_res);
+                        ctx.mark_read(picture_res);
                         ctx.mark_read(bloom_res);
                         ctx.mark_read(lum_res);
                         ctx.mark_write(target_res);
@@ -2652,6 +2689,9 @@ pub enum ToneMapMode {
     AcesFilmic,
 }
 
+/// What [`PostProcessingSettings::render_scale_percent`] may be.
+pub const RENDER_SCALE_PERCENT: std::ops::RangeInclusive<u32> = 50..=100;
+
 /// Post-processing knobs consumed by the deferred renderer each frame.
 ///
 /// Reaches the render thread as `FramePacket::post_processing`. The packet
@@ -2663,6 +2703,9 @@ pub enum ToneMapMode {
 pub struct PostProcessingSettings {
     /// Each frame joins the mean of the last ones ([`Resolve`](super::resolve_pass::Resolve)).
     pub anti_aliasing: bool,
+    /// The scene is drawn at so many percent of the picture's size each way, and the resolve
+    /// makes the rest of the pixels. Without anti-aliasing it is 100.
+    pub render_scale_percent: u32,
     pub bloom_enabled: bool,
     pub bloom_intensity: f32,
     pub bloom_threshold: f32,
@@ -2684,6 +2727,7 @@ impl Default for PostProcessingSettings {
     fn default() -> Self {
         Self {
             anti_aliasing: true,
+            render_scale_percent: 100,
             bloom_enabled: true,
             bloom_intensity: 0.04,
             bloom_threshold: 1.0,
@@ -3054,7 +3098,7 @@ mod tests {
 
         /// The light before exposure and tone mapping.
         fn hdr(&self) -> Vec<Vec3> {
-            let hdr = read_back(&self.gpu, self.renderer.hdr_target.image());
+            let hdr = read_back(&self.gpu, self.renderer.picture.image());
             let hdr: Vec<[u16; 4]> = bytemuck::pod_collect_to_vec(&hdr.expect("read"));
             hdr.into_iter()
                 .map(|[r, g, b, _]| Vec3::new(half(r), half(g), half(b)))
@@ -3455,7 +3499,7 @@ mod tests {
             let depth = stage.depth();
 
             let size = Vec2::new(SIZE[0] as f32, SIZE[1] as f32);
-            let uniforms = FrameUniforms::new(&camera, Vec2::ZERO, None, None, size);
+            let uniforms = FrameUniforms::new(&camera, Vec2::ZERO, None, None, size, size);
             let relative_from_clip = Mat4::from_cols_array_2d(&uniforms.relative_from_clip);
             let surface = ahead - camera.position;
             let (mut seen, mut worst) = (0, 0.0f32);
