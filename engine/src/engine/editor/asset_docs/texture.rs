@@ -117,7 +117,10 @@ impl TextureDoc {
                 (self.picture, self.facts, self.has_alpha) = (picture, facts, has_alpha);
                 (self.uploaded, self.problem) = (None, None);
             }
-            Err(why) => self.problem = Some(why),
+            Err(why) => {
+                let why = format!("The file changed and cannot be read: {why}");
+                self.problem = Some(why);
+            }
         }
     }
 
@@ -250,7 +253,9 @@ mod tests {
     fn doc(width: u32, height: u32) -> TextureDoc {
         let picture = RgbaImage::from_fn(width, height, |x, y| Rgba([x as u8, y as u8, 9, 128]));
         let folder = std::env::temp_dir();
-        let name = format!("crusty_picture_{}_{width}x{height}.png", std::process::id());
+        // Tests run at the same time.
+        let (process, thread) = (std::process::id(), std::thread::current().id());
+        let name = format!("crusty_picture_{process}_{thread:?}.png");
         picture.save(folder.join(&name)).unwrap();
         let doc = TextureDoc::open(AssetFiles::in_folder(&folder), &name).unwrap();
         std::fs::remove_file(folder.join(&name)).unwrap();
