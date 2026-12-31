@@ -6,11 +6,17 @@ use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Vec2};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{show_tooltip_for, Button, FormRow, KeyCaps, Label, Note, SectionTitle};
+use crusty_gui::widgets::{
+    show_tooltip_for, Button, FormRow, KeyCaps, Label, Note, SectionTitle, RESET_BESIDE_W,
+};
 
 use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
 use super::property_panel::{section, Bar};
 use super::settings_rows::{below, Found, Rows, FIELD_W, GAP, LABEL_W};
+
+/// Of the field with the keys of an action. One with more keys is as wide as they need.
+const SLOT_W: f32 = 200.0;
+const SLOT_PAD: f32 = 6.0;
 
 /// What the page waits for.
 #[derive(Default)]
@@ -191,15 +197,17 @@ fn shortcut(
             chords.join(" or ")
         }
     };
+    let is_own = chords != default;
     // A script finds a shortcut by the id of its action: `graph.frame_selection`.
     let row = FormRow::new(action.name())
         .name(action.id())
         .mark(query)
         .label_width(label_w)
         .max_field(FIELD_W)
-        .reset((chords != default).then(|| words(default)))
+        .resets_beside()
+        .reset(is_own.then(|| words(default)))
         .show(ui, |ui| {
-            slot(ui, action, &chords, state.waiting == Some(action))
+            slot(ui, action, &chords, state.waiting == Some(action), is_own)
         });
     ui.add_space(GAP);
     if row.inner {
@@ -284,19 +292,27 @@ fn ask_to_move(
     });
 }
 
-/// The keys of an action, or what to do while it waits for new ones. Returns whether it was
-/// clicked.
-fn slot(ui: &mut Ui, action: Action, chords: &[Chord], waits: bool) -> bool {
+/// The keys of an action. Beside them stands how to change them, or what to do while it waits
+/// for new ones: after the way back of one that `is_own`. Returns whether it was clicked.
+fn slot(ui: &mut Ui, action: Action, chords: &[Chord], waits: bool, is_own: bool) -> bool {
     let style = ui.style();
     let palette = style.palette;
-    let rect = ui.allocate(Vec2::new(
-        ui.available_size().x,
-        style.metrics.control_height,
-    ));
-    let id = Id::new(("shortcut", action.id()));
-    let resp = ui.interact(id, rect);
     let labels: Vec<_> = chords.iter().map(Chord::label).collect();
+    let or_w = ui.painter().measure_text("or", style.fonts.body, None).x + 8.0;
+    let caps: f32 = labels
+        .iter()
+        .map(|label| KeyCaps::new(label).width(ui) + 8.0)
+        .sum();
+    let needed = 2.0 * SLOT_PAD - 8.0 + caps + or_w * labels.len().saturating_sub(1) as f32;
+    let width = needed.max(SLOT_W).min(ui.available_size().x);
+    let rect = ui.allocate(Vec2::new(width, style.metrics.control_height));
+    let id = Id::new(("shortcut", action.id()));
     let is_free = action.status() == ActionStatus::Live;
+    // Tab goes to those that can be changed.
+    let (resp, focused) = match is_free {
+        true => ui.interact_focusable(id, rect),
+        false => (ui.interact(id, rect), false),
+    };
     if let Some(node) = ui.record(id, WidgetKind::Button, action.name(), rect) {
         node.value = Some(labels.join(", "));
         node.enabled = is_free;
@@ -307,7 +323,7 @@ fn slot(ui: &mut Ui, action: Action, chords: &[Chord], waits: bool) -> bool {
             true => palette.hover,
             false => palette.input,
         };
-        let border = match waits {
+        let border = match waits || focused {
             true => palette.focus_ring,
             false => palette.stroke,
         };
@@ -318,15 +334,17 @@ fn slot(ui: &mut Ui, action: Action, chords: &[Chord], waits: bool) -> bool {
         ui.painter().rect_filled(rect, round, style.read_ground());
     }
     let middle = rect.center().y;
-    let mut x = rect.min.x + 6.0;
+    let mut x = rect.min.x + SLOT_PAD;
     let say = |ui: &mut Ui, text: &str, color, x: f32| {
         let size = ui.painter().measure_text(text, style.fonts.body, None);
         let at = Pos2::new(x, middle - size.y * 0.5);
         ui.painter().text(at, text, style.fonts.body, color, None);
     };
+    let beside = rect.max.x + if is_own { RESET_BESIDE_W } else { 0.0 } + 8.0;
     if waits {
-        let hint = "Press the keys\u{2026}  Esc: cancel, Del: no key";
-        say(ui, hint, palette.text, x);
+        say(ui, "Press the keys\u{2026}", palette.text, x);
+        let keys = "Esc: cancel, Del: no key";
+        say(ui, keys, palette.text_secondary, beside);
         return false;
     }
     if labels.is_empty() {
@@ -335,7 +353,7 @@ fn slot(ui: &mut Ui, action: Action, chords: &[Chord], waits: bool) -> bool {
     for (at, label) in labels.iter().enumerate() {
         if at > 0 {
             say(ui, "or", palette.text_secondary, x);
-            x += ui.painter().measure_text("or", style.fonts.body, None).x + 8.0;
+            x += or_w;
         }
         let caps = KeyCaps::new(label);
         let width = caps.width(ui);
@@ -344,9 +362,12 @@ fn slot(ui: &mut Ui, action: Action, chords: &[Chord], waits: bool) -> bool {
     }
     let (text, why) = match action.status() {
         ActionStatus::Live => {
-            if resp.hovered {
-                show_tooltip_for(ui, rect, "Click, then press the new keys");
-            }
+            let hint = match (resp.hovered, focused) {
+                (true, _) => "Click to change",
+                (_, true) => "Press Enter to change",
+                _ => "",
+            };
+            say(ui, hint, palette.text_secondary, beside);
             return resp.clicked;
         }
         // The second kind is in no row.

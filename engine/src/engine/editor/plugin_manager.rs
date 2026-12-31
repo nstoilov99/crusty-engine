@@ -130,6 +130,11 @@ impl RowState {
         )
     }
 
+    /// Whether there is more to say than on or off, which the box says.
+    fn says_more(&self) -> bool {
+        !matches!(self, RowState::Enabled | RowState::Disabled)
+    }
+
     pub fn pending(&self) -> bool {
         matches!(self, RowState::PendingEnable | RowState::PendingDisable)
     }
@@ -151,6 +156,18 @@ pub struct PluginRow {
     pub state: RowState,
     pub counts: Option<PluginCounts>,
     pub warnings: Vec<String>,
+}
+
+impl PluginRow {
+    /// Whether the built game has it. `None`: it is off, or not here, so that nobody knows.
+    fn ships(&self) -> Option<&'static str> {
+        match self.kind {
+            _ if self.state == RowState::NotInThisBuild => None,
+            PluginKind::EditorOnly => Some("Only the editor uses it: the built game is without it"),
+            PluginKind::Runtime if self.state.manifest_on() => Some("Goes into the built game"),
+            PluginKind::Runtime => None,
+        }
+    }
 }
 
 /// An owned snapshot of the plugin world, ready to draw or assert on.
@@ -427,8 +444,7 @@ fn state_look(state: &RowState, ui: &Ui) -> (Option<&'static str>, Color) {
         }
         RowState::PendingEnable | RowState::PendingDisable => (Some("refresh"), status.warning),
         RowState::NotInThisBuild => (Some("info"), dim),
-        RowState::Enabled => (Some("success"), status.success),
-        RowState::Disabled => (None, dim),
+        RowState::Enabled | RowState::Disabled => (None, dim),
     }
 }
 
@@ -455,13 +471,12 @@ pub(super) fn plugin_dialog(
     ui: &mut Ui,
     state: &mut PluginManagerState,
     project: &mut ProjectConfig,
-    icons: &HashMap<String, TextureId>,
 ) {
     let Some(prompt) = &state.pending_cascade else {
         return;
     };
-    let title = format!("Turn off {}?", prompt.name);
-    let Some(yes) = confirm_dialog(ui, [&title, &prompt.message(), "Turn Off"], icons) else {
+    let title = format!("Turn Off {}?", prompt.name);
+    let Some(yes) = confirm_dialog(ui, [&title, &prompt.message(), "Turn Off"]) else {
         return;
     };
     if yes {
@@ -699,8 +714,7 @@ fn plugin_row(
     );
 
     let (icon, color) = state_look(&row.state, ui);
-    // On and off are what the box says.
-    let says_more = !matches!(row.state, RowState::Enabled | RowState::Disabled);
+    let says_more = row.state.says_more();
     let left = rect.min.x + 34.0;
     let mut right = rect.max.x - 8.0;
     if let Some(icon) = icon.filter(|_| says_more).and_then(|icon| icons.get(icon)) {
@@ -747,18 +761,20 @@ fn plugin_detail(
         let made_by = made_by.join(" ");
         SectionTitle::new(&row.name).first().note(&made_by).show(ui);
 
-        let (icon, color) = state_look(&row.state, ui);
-        let line = ui.allocate(Vec2::new(
-            ui.available_size().x,
-            style.metrics.control_height,
-        ));
-        let mut at = Pos2::new(line.min.x, line.center().y);
-        if let Some(icon) = icon.and_then(|icon| icons.get(icon)) {
-            let center = Pos2::new(at.x + ICON * 0.5, at.y);
-            paint_icon(ui, *icon, center, ICON, color);
-            at.x += ICON + 6.0;
+        if row.state.says_more() {
+            let (icon, color) = state_look(&row.state, ui);
+            let line = ui.allocate(Vec2::new(
+                ui.available_size().x,
+                style.metrics.control_height,
+            ));
+            let mut at = Pos2::new(line.min.x, line.center().y);
+            if let Some(icon) = icon.and_then(|icon| icons.get(icon)) {
+                let center = Pos2::new(at.x + ICON * 0.5, at.y);
+                paint_icon(ui, *icon, center, ICON, color);
+                at.x += ICON + 6.0;
+            }
+            line_at(ui, at, &state_text(row), palette.text, line.max.x - at.x);
         }
-        line_at(ui, at, &state_text(row), palette.text, line.max.x - at.x);
         ui.add_space(4.0);
         let dim = palette.text_secondary;
         Label::new(&row.description).color(dim).show(ui);
@@ -775,14 +791,12 @@ fn plugin_detail(
             }
         }
 
-        SectionTitle::new("In your game").show(ui);
-        // An orphan is not here, so nobody knows.
-        if row.state != RowState::NotInThisBuild {
-            let ships = match row.kind {
-                PluginKind::EditorOnly => "No, only the editor uses it",
-                PluginKind::Runtime => "Yes, while enabled",
-            };
-            fact(ui, "Included in build", ships, palette.text);
+        if let Some(ships) = row.ships() {
+            ui.add_space(8.0);
+            Label::new(ships).color(dim).show(ui);
+        }
+        if !row.depends_on.is_empty() {
+            ui.add_space(8.0);
         }
         for (at, needed) in row.depends_on.iter().enumerate() {
             let label = if at == 0 { "Needs" } else { "" };
