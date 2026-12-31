@@ -705,7 +705,7 @@ mod editor {
             "(steps: [
             {open}
             (frame: 26, do: AssertNamed),
-            (frame: 26, do: AssertWidget(widget: \"{TAB}/params/speed\", value: \"0\")),
+            (frame: 26, do: AssertWidget(widget: \"{TAB}/params/speed\", value: \"0.00\")),
             (frame: 26, do: AssertWidget(widget: \"dock/anim_preview/play\")),
             (frame: 27, do: Click(widget: \"{TAB}/nodes/Upper body\")),
             (frame: 32, do: AssertNamed),

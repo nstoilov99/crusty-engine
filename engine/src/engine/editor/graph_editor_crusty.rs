@@ -29,7 +29,7 @@ use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     Button, Canvas, CanvasScope, CanvasView, Checkbox, ComboBox, DragValue, FormRow, Popup,
-    ScrollArea, SearchField, SelectableValue, Slider, TextEdit,
+    ScrollArea, SearchField, SelectableValue, TextEdit,
 };
 
 use super::anim_graph_preview::PANEL_INSTANCE_NAME;
@@ -2898,15 +2898,17 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     // follows automatically.
     let mut clear_trace = false;
     let mut live_chip_rect: Option<(Rect, bool)> = None;
-    graph_toolbar(
-        ui,
-        state,
-        keymap,
-        exec,
-        exec_instances,
-        &mut clear_trace,
-        &mut live_chip_rect,
-    );
+    ui.tab_group("graph toolbar", |ui| {
+        graph_toolbar(
+            ui,
+            state,
+            keymap,
+            exec,
+            exec_instances,
+            &mut clear_trace,
+            &mut live_chip_rect,
+        )
+    });
     if clear_trace {
         *exec_clear = Some(state.path.clone());
     }
@@ -3567,8 +3569,12 @@ fn draw_and_interact(
         let last = memory.data_get_or_insert_with(id, || Vec2::ZERO);
         state.frame_all_on_open = *last != size;
         *last = size;
-        if let Some(content) = content_bbox(state, &geoms) {
-            *frame_request = Some(opening_view(content, size, zoom_min));
+        if let (Some(content), Some(start)) = (content_bbox(state, &geoms), start_node(&geoms)) {
+            let boxes = geoms.iter().filter(|g| !g.reroute);
+            let boxes: Vec<_> = boxes
+                .filter_map(|g| geoms_bbox(std::iter::once(g)))
+                .collect();
+            *frame_request = Some(opening_view(content, start, &boxes, size));
         }
     }
     let node_rects: Vec<Rect> = geoms.iter().map(|g| g.body_rect(lod, &m)).collect();
@@ -7008,11 +7014,12 @@ fn canvas_menu(
             keymap,
             Action::ADD_NODE_PALETTE,
             "Add Node\u{2026}",
-            true,
+            None,
         ) {
             palette_at = Some(at);
         }
-        if menu_row_for(ui, keymap, Action::PASTE, "Paste", has_clip) {
+        let why = (!has_clip).then_some("Nothing to paste");
+        if menu_row_for(ui, keymap, Action::PASTE, "Paste", why) {
             do_paste = true;
         }
         if ui.menu_item("Select All") {
@@ -7024,10 +7031,10 @@ fn canvas_menu(
         if selected >= 2 {
             ui.submenu("Align", |ui| {
                 for mode in AlignMode::ALL {
-                    let enabled = selected >= mode.min_nodes();
+                    let why = align_blocked(mode, selected);
                     let row = match align_action(mode) {
-                        Some(a) => menu_row_for(ui, keymap, a, mode.label(), enabled),
-                        None => ui.menu_item_enabled(mode.label(), enabled),
+                        Some(a) => menu_row_for(ui, keymap, a, mode.label(), why),
+                        None => ui.menu_item_blocked(mode.label(), None, why),
                     };
                     if row {
                         align = Some(mode);
@@ -7035,7 +7042,7 @@ fn canvas_menu(
                 }
             });
         }
-        if menu_row_for(ui, keymap, Action::AUTO_LAYOUT, "Auto Layout", true) {
+        if menu_row_for(ui, keymap, Action::AUTO_LAYOUT, "Auto Layout", None) {
             do_layout = true;
         }
         // A machine draws straight arrows whatever the style says.
@@ -7095,11 +7102,22 @@ fn align_action(mode: AlignMode) -> Option<Action> {
 /// Preferences updates every menu that offers the action — a row and its key
 /// cannot drift apart. An unbound action (the user cleared it, or the preset
 /// never bound it) simply shows no chord.
-fn menu_row_for(ui: &mut Ui, keymap: &Keymap, action: Action, label: &str, enabled: bool) -> bool {
-    match keymap.chord_label(action) {
-        Some(chord) => ui.menu_item_shortcut(label, chord, enabled),
-        None => ui.menu_item_enabled(label, enabled),
-    }
+///
+/// `why`: the row is off, and its tooltip says this.
+fn menu_row_for(
+    ui: &mut Ui,
+    keymap: &Keymap,
+    action: Action,
+    label: &str,
+    why: Option<&str>,
+) -> bool {
+    let chord = keymap.chord_label(action);
+    ui.menu_item_blocked(label, chord.as_deref(), why)
+}
+
+/// Why `mode` cannot be used with `selected` nodes, if so.
+fn align_blocked(mode: AlignMode, selected: usize) -> Option<&'static str> {
+    (selected < mode.min_nodes()).then_some("Select three nodes for this")
 }
 
 /// The node context menu. Every break path is also reachable here — the
@@ -7130,26 +7148,27 @@ fn node_menu(
         ui.menu_group_header("Node");
         // The label counts the links; the name does not.
         ui.name_next("Break all links");
-        if ui.menu_item_enabled(format!("Break all links ({links})"), links > 0) {
+        let why = (links == 0).then_some("It has no links");
+        if ui.menu_item_blocked(format!("Break all links ({links})"), None, why) {
             brk = true;
         }
-        if menu_row_for(ui, keymap, Action::DELETE_SELECTION, "Delete", true) {
+        if menu_row_for(ui, keymap, Action::DELETE_SELECTION, "Delete", None) {
             del = true;
         }
         // Selection operations: the node menu is where they belong, since
         // both act on what is selected rather than on where you clicked.
         ui.menu_group_header("Arrange");
-        if menu_row_for(ui, keymap, Action::AUTO_LAYOUT, "Auto Layout", true) {
+        if menu_row_for(ui, keymap, Action::AUTO_LAYOUT, "Auto Layout", None) {
             do_layout = true;
         }
         if align_ready {
             for mode in AlignMode::ALL {
-                let enabled = selected >= mode.min_nodes();
+                let why = align_blocked(mode, selected);
                 let row = match align_action(mode) {
-                    Some(a) => menu_row_for(ui, keymap, a, mode.label(), enabled),
+                    Some(a) => menu_row_for(ui, keymap, a, mode.label(), why),
                     // Distribute has no direct key — it is only ever reached
                     // from this strip.
-                    None => ui.menu_item_enabled(mode.label(), enabled),
+                    None => ui.menu_item_blocked(mode.label(), None, why),
                 };
                 if row {
                     align = Some(mode);
@@ -7261,11 +7280,15 @@ fn annotation_menu(
                 if ui.menu_item("Un-anchor") {
                     anchor_to = Some(None);
                 }
-            } else if ui.menu_item_enabled("Anchor to selected node", one_node) {
+            } else if ui.menu_item_blocked(
+                "Anchor to selected node",
+                None,
+                (!one_node).then_some("Select one node for this"),
+            ) {
                 anchor_to = Some(None); // resolved below from the selection
             }
         }
-        if menu_row_for(ui, keymap, Action::DELETE_SELECTION, "Delete", true) {
+        if menu_row_for(ui, keymap, Action::DELETE_SELECTION, "Delete", None) {
             delete = true;
         }
     });
@@ -8532,7 +8555,7 @@ fn instance_picker(
         if is_bound {
             p.selected_row(row, Rounding::ZERO, st);
         } else if resp.hovered {
-            p.rect_filled(row, Rounding::ZERO, st.palette.hover);
+            p.hovered_row(row, Rounding::ZERO, st);
         }
         let dot_r = px * 0.28;
         p.circle_filled(
@@ -8674,8 +8697,21 @@ fn instance_picker_modal_id() -> crusty_gui::id::Id {
 /// Footer band height at ui_scale 1.0 — one control row, the curve editor's
 /// footer weight.
 const PREVIEW_H: f32 = 34.0;
-/// A Float parameter's slider width at ui_scale 1.0.
-const PREVIEW_SLIDER_W: f32 = 110.0;
+/// The number of a Float parameter of the preview: the one number field, with
+/// the line that shows where it is in its range. A drag across it goes
+/// through all of the range.
+fn param_field(ui: &mut Ui, value: &mut f32, (from, to): (f32, f32), width: f32) {
+    DragValue::new(value)
+        .range(from..=to)
+        .range_line(true)
+        .speed((to - from) / width.max(1.0))
+        .decimals(2)
+        .width(width)
+        .show(ui);
+}
+
+/// A Float parameter's number field at ui_scale 1.0.
+const PREVIEW_FIELD_W: f32 = 84.0;
 /// The list of the parameters that the strip has no room for.
 const MORE_PARAMS_W: f32 = 260.0;
 
@@ -8866,25 +8902,22 @@ fn anim_param_controls(
     let px = st.fonts.body;
     let cy = band.center().y;
     let seg_h = st.metrics.control_height.min(band.height() - 6.0 * s);
-    let slider_w = PREVIEW_SLIDER_W * s;
+    let field_w = PREVIEW_FIELD_W * s;
     let fire_label = "Trigger";
     let trigger_col = pin_color(Some(registry), &trigger_pin_type());
     let mut x = x0;
 
     for (i, p) in a.params.iter().enumerate() {
         let label = param_label(state, &p.slug);
-        let (label_w, value_w, fire_w) = {
+        let (label_w, fire_w) = {
             let mut painter = ui.painter();
             (
                 painter.measure_text(&label, px, None).x,
-                painter
-                    .measure_text_family("00.00", px, None, FontFamily::Mono)
-                    .x,
                 painter.measure_text(fire_label, px, None).x,
             )
         };
         let w = match p.value {
-            ParamValue::Float(_) => label_w + pad * 2.0 + slider_w + pad + value_w,
+            ParamValue::Float(_) => label_w + pad + field_w,
             ParamValue::Bool(_) => label_w + pad * 0.75 + st.sizes.checkbox,
             ParamValue::Trigger(_) => label_w + pad * 0.75 + fire_w + pad * 1.6,
         };
@@ -8919,14 +8952,12 @@ fn anim_param_controls(
                     st.palette.text_secondary,
                     None,
                 );
-                x += label_w + pad * 2.0;
+                x += label_w + pad;
                 let mut val = v;
-                let slider = Rect::from_min_size(
-                    Pos2::new(x, cy - st.sizes.slider_height * 0.5),
-                    Vec2::new(slider_w, st.sizes.slider_height),
-                );
+                let field =
+                    Rect::from_min_size(Pos2::new(x, cy - seg_h * 0.5), Vec2::new(field_w, seg_h));
                 ui.run_at(
-                    slider,
+                    field,
                     Direction::LeftToRight,
                     Id::new(("anim_preview_float", p.slug.as_str())),
                     UiOptions {
@@ -8937,9 +8968,7 @@ fn anim_param_controls(
                         // `params/speed`: a preview parameter by its slug.
                         ui.named("params", |ui| {
                             ui.name_next(&p.slug);
-                            Slider::new(&mut val, p.range.0..=p.range.1)
-                                .width(slider_w)
-                                .show(ui);
+                            param_field(ui, &mut val, p.range, field_w);
                         });
                     },
                 );
@@ -8948,16 +8977,7 @@ fn anim_param_controls(
                         .anim_edits
                         .push(AnimParamEdit::SetFloat(p.slug.clone(), val));
                 }
-                x += slider_w + pad;
-                ui.painter().text_family(
-                    Pos2::new(x, cy - px * 0.62),
-                    &format!("{val:.2}"),
-                    px,
-                    st.palette.text_mono,
-                    None,
-                    FontFamily::Mono,
-                );
-                x += value_w;
+                x += field_w;
             }
             ParamValue::Bool(v) => {
                 // The label is painted like every other param's, so the four
@@ -9127,9 +9147,7 @@ fn more_params(
                         row.show(ui, |ui| {
                             ui.name_next(&p.slug);
                             let width = ui.available_size().x;
-                            Slider::new(&mut val, p.range.0..=p.range.1)
-                                .width(width)
-                                .show(ui);
+                            param_field(ui, &mut val, p.range, width);
                         });
                         if val != v {
                             let edit = AnimParamEdit::SetFloat(p.slug.clone(), val);
@@ -9218,7 +9236,7 @@ fn anim_preview_picker(
         if is_bound {
             p.selected_row(row, Rounding::ZERO, st);
         } else if resp.hovered {
-            p.rect_filled(row, Rounding::ZERO, st.palette.hover);
+            p.hovered_row(row, Rounding::ZERO, st);
         }
         let dot_r = px * 0.28;
         p.circle_filled(
@@ -9803,7 +9821,8 @@ pub(super) fn variables_panel(
             }
             // A group with no members cannot exist — it is metadata on a
             // declaration — so creating one needs a row to put in it.
-            if ui.menu_item_enabled("New Group\u{2026}", selected.is_some()) {
+            let why = selected.is_none().then_some("Select a row for this");
+            if ui.menu_item_blocked("New Group\u{2026}", None, why) {
                 want_group = true;
             }
         });
@@ -10359,7 +10378,7 @@ fn var_row(
             fade(status.warning, 0.02, st.palette.panel),
         );
     } else if hovered {
-        p.rect_filled(rect, st.rounding.small, st.palette.hover);
+        p.hovered_row(rect, st.rounding.small, st);
     }
     // Type dot: the pin's own colour, so a row and the pin it drops as are
     // recognisably the same thing.
@@ -11354,7 +11373,7 @@ fn var_drop_popup(ui: &mut Ui, state: &mut GraphEditorState, registry: &NodeRegi
         ui.record(id, WidgetKind::MenuItem, text, row);
         let mut p = ui.painter();
         if resp.hovered {
-            p.rect_filled(row, st.rounding.small, st.palette.hover);
+            p.hovered_row(row, st.rounding.small, &st);
         }
         p.text(
             Pos2::new(row.min.x + pad * 0.5, row.center().y - st.fonts.body * 0.62),
@@ -15060,6 +15079,26 @@ fn geoms_bbox<'a>(gs: impl Iterator<Item = &'a NodeGeom>) -> Option<(Vec2, Vec2)
     any.then_some((Vec2::new(minx, miny), Vec2::new(maxx, maxy)))
 }
 
+/// The box of the node a graph starts at: the ENTRY of a state machine, the
+/// leftmost event that runs something, else the leftmost node.
+fn start_node(geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
+    let is_start = |g: &NodeGeom| {
+        let exec = |p: &&PinGeom| p.ty == PinType::Exec;
+        g.pins.iter().filter(exec).any(|p| p.output && p.connected)
+            && !g.pins.iter().filter(exec).any(|p| !p.output)
+    };
+    let left = |a: &&NodeGeom, b: &&NodeGeom| {
+        (a.rect.min.x.total_cmp(&b.rect.min.x)).then(a.rect.min.y.total_cmp(&b.rect.min.y))
+    };
+    let nodes = || geoms.iter().filter(|g| !g.reroute);
+    let is_entry = |g: &&NodeGeom| matches!(&g.anim, Some(a) if a.kind == AnimCardKind::Entry);
+    let start = nodes()
+        .find(is_entry)
+        .or_else(|| nodes().filter(|g| is_start(g)).min_by(left))
+        .or_else(|| nodes().min_by(left));
+    geoms_bbox(start.into_iter())
+}
+
 /// Bbox of whatever is currently selected — nodes, or the selected comment /
 /// group frame. `None` when the canvas has no selection at all.
 fn selection_bbox(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
@@ -15488,7 +15527,7 @@ fn error_chip(
                     };
                     let mut p = ui.painter();
                     if resp.hovered {
-                        p.rect_filled(row, st.rounding.small, st.palette.hover);
+                        p.hovered_row(row, st.rounding.small, &st);
                     }
                     let top = row.min.y + pad * 0.75;
                     let x = row.min.x + pad + font;

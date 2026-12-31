@@ -7,10 +7,9 @@
     (frame: 22, do: DoubleClick(widget: "dock/assets/items/graphs|runner_demo.graph")),
     (frame: 32, do: AssertWidget(widget: "dock/tabs/graph:graphs|runner_demo.graph", checked: true)),
     (frame: 32, do: AssertNamed),
-    // A graph opens with all of it in view, however small that is: the node
-    // it starts with and the one farthest from it are both there.
-    (frame: 32, do: AssertWidget(widget: "dock/graph:graphs|runner_demo.graph/nodes/Begin Play")),
-    (frame: 32, do: AssertWidget(widget: "dock/graph:graphs|runner_demo.graph/nodes/Print")),
+    // A graph too small to read when it is all in view opens at 60%, on the
+    // node it starts with: its pins are there.
+    (frame: 32, do: AssertWidget(widget: "dock/graph:graphs|runner_demo.graph/nodes/Begin Play/out/exec_out", checked: true)),
     (frame: 32, do: Capture("opened")),
 
     // Select a node and frame it (F, with the pointer over the canvas).
