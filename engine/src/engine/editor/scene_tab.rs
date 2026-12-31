@@ -54,6 +54,7 @@ pub struct SaveAsDialog {
     pub filename: String,
     /// Set to commit the save next frame.
     pub commit: Option<SaveAsCommit>,
+    pub(super) replacing: Option<String>,
     /// True until the first frame has put the cursor in the filename.
     pub just_opened: bool,
     /// The conflict the last commit ran into, and the path it was for.
@@ -82,6 +83,7 @@ impl SaveAsDialog {
             },
             filename: filename_of(initial_name),
             commit: None,
+            replacing: None,
             just_opened: true,
             conflict: None,
             own: beside.to_string(),
@@ -121,6 +123,17 @@ impl SaveAsDialog {
         let folder = folder_in_content(&self.folder).filter(|folder| is_for_scenes(folder))?;
         let path = format!("{folder}/{}.scene", name_in_folder(&self.filename)?);
         collision_dir_rel(&path).map(|_| path)
+    }
+
+    /// Keep a typed subfolder and avoid files in other tabs, including unsaved ones.
+    pub(super) fn free_name(&self, exists: impl Fn(&str) -> bool) -> Option<String> {
+        let folder = folder_in_content(&self.folder)?;
+        let base = name_in_folder(&self.filename)?;
+        let name = asset_source::free_file_name(base, "scene", |file| {
+            let path = format!("{folder}/{file}");
+            file == format!("{base}.scene") || exists(&path) || self.is_open_elsewhere(&path)
+        });
+        name.strip_suffix(".scene").map(str::to_owned)
     }
 
     /// The conflict to show; another path puts it aside.
@@ -208,6 +221,19 @@ impl SceneRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggests_a_free_scene_beside_the_taken_one() {
+        let mut dialog = SaveAsDialog::new("Main", "")
+            .with_open_elsewhere(vec!["scenes/sub/main_2.scene".into()]);
+        dialog.filename = "sub/main".into();
+        assert_eq!(
+            dialog
+                .free_name(|file| file == "scenes/sub/main_1.scene")
+                .as_deref(),
+            Some("sub/main_3")
+        );
+    }
 
     #[test]
     fn replacing_a_scene_takes_a_click_on_replace() {

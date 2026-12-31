@@ -639,10 +639,7 @@ mod tests {
     #[test]
     fn a_long_list_of_unsaved_work_is_cut_and_counted() {
         let few = vec!["Scene: a".to_string(), "b.graph".to_string()];
-        assert_eq!(
-            exit_message(&few),
-            "Scene: a\nb.graph"
-        );
+        assert_eq!(exit_message(&few), "Scene: a\nb.graph");
         assert_eq!(exit_message(&few[..1]), "Scene: a");
         assert_eq!(
             exit_message(&["Scene: Map: east".into()]),

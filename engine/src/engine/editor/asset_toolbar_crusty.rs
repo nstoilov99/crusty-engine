@@ -564,20 +564,7 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
         panel.import_name = None;
         panel.replace = Default::default();
     }
-    if panel.replace.pending.is_some() {
-        if panel.replace.confirmed(ui) {
-            if let Some(review) = panel.replace.pending.take() {
-                match review.copy() {
-                    Ok(()) => {
-                        panel.import_path = None;
-                        panel.request_rescan();
-                    }
-                    Err(error) => panel.replace.error = Some(error.to_string()),
-                }
-            }
-        }
-        return;
-    }
+    let confirming = panel.replace.pending.is_some();
     let mut close = false;
     let mut open = true;
     let mut accepted = None;
@@ -665,6 +652,20 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
                 }
             }
         });
+    if confirming {
+        if panel.replace.confirmed(ui) {
+            if let Some(review) = panel.replace.pending.take() {
+                match review.copy() {
+                    Ok(()) => {
+                        panel.import_path = None;
+                        panel.request_rescan();
+                    }
+                    Err(error) => panel.replace.error = Some(error.to_string()),
+                }
+            }
+        }
+        return;
+    }
     if let Some((folder, path, name)) = accepted {
         // Both copy and model import use the browser's current folder.
         panel.navigate_to_folder(folder);

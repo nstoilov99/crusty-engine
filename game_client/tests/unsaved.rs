@@ -281,7 +281,13 @@ fn save_as_replaces_another_scene_only_on_request() {
     run(&dir, &ask);
     assert_eq!(content(&dir, "scenes/main.scene"), before);
 
-    let replace = [&ask[..], &[r#"Click(widget: "Save Scene As/Replace")"#]].concat();
+    let review = [&ask[..], &[r#"Click(widget: "Save Scene As/Replace")"#]].concat();
+    run(
+        &dir,
+        &[&review[..], &[r#"Click(widget: "Replace File?/Cancel")"#]].concat(),
+    );
+    assert_eq!(content(&dir, "scenes/main.scene"), before);
+    let replace = [&review[..], &[r#"Click(widget: "Replace File?/Replace")"#]].concat();
     run(&dir, &replace);
     assert_ne!(content(&dir, "scenes/main.scene"), before);
 }
@@ -416,6 +422,7 @@ fn a_scene_saved_under_another_spelling_opens_in_its_own_tab() {
             r#"Type("./main")"#,
             r#"Tap(key: Enter)"#,
             r#"Click(widget: "Save Scene As/Replace")"#,
+            r#"Click(widget: "Replace File?/Replace")"#,
             r#"Click(widget: "dock/tabs/viewport:0")"#,
             r#"Click(widget: "dock/assets/search")"#,
             r#"Type("main")"#,

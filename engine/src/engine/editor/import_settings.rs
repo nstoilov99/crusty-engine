@@ -3,8 +3,7 @@
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::widgets::{
-    format_number, segmented_control_named, segmented_width, Checkbox, DragValue, FormRow,
-    ReadSlot,
+    format_number, segmented_control_named, segmented_width, Checkbox, DragValue, FormRow, ReadSlot,
 };
 use glam::Vec3;
 
@@ -94,10 +93,7 @@ fn strange_height(height: f32, scale: f32) -> Option<(&'static str, Option<FileU
     const HIGH: f32 = 50.0;
     const SMALL: f32 = 0.05;
     let (why, unit) = match () {
-        _ if height >= HIGH => (
-            "Very high.",
-            FileUnit::Centimetres,
-        ),
+        _ if height >= HIGH => ("Very high.", FileUnit::Centimetres),
         _ if height <= SMALL => ("Very small.", FileUnit::Metres),
         _ => return None,
     };
@@ -168,12 +164,18 @@ impl ImportRows<'_> {
             });
             let height = format_number(height, 1, 2);
             let help = "How high the model is with these units";
-            let row = self.row("Height in the game", help)
-                .warning(strange.map(|(why,_)| why)).fix(fix.as_deref())
-                .show(ui, |ui| { ReadSlot::number(&height, "m").show(ui); });
+            let row = self
+                .row("Height in the game", help)
+                .warning(strange.map(|(why, _)| why))
+                .fix(fix.as_deref())
+                .show(ui, |ui| {
+                    ReadSlot::number(&height, "m").show(ui);
+                });
             if let Some(scale) = scale.filter(|_| row.fix) {
                 settings.scale = scale;
-                ui.ctx_mut().memory.data_remove::<f32>(self.id.with("own scale"));
+                ui.ctx_mut()
+                    .memory
+                    .data_remove::<f32>(self.id.with("own scale"));
             }
         }
         // Clips alone have none of this.

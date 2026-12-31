@@ -100,9 +100,17 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
             ),
             DialogButtons::SaveDiscardCancel => (
                 ButtonBar::new()
-                    .left(Button::new(if multiple {"Discard All"} else {"Discard"}).name("Discard").danger_outline())
+                    .left(
+                        Button::new(if multiple { "Discard All" } else { "Discard" })
+                            .name("Discard")
+                            .danger_outline(),
+                    )
                     .right(Button::new("Cancel"))
-                    .right(Button::new(if multiple {"Save All"} else {"Save"}).name("Save").primary()),
+                    .right(
+                        Button::new(if multiple { "Save All" } else { "Save" })
+                            .name("Save")
+                            .primary(),
+                    ),
                 vec![&actions.secondary, &actions.cancel, &actions.primary],
             ),
             DialogButtons::RestoreDeleteLater => (
@@ -171,7 +179,11 @@ fn confirm(
         ui.add_space(12.0);
         let bar = ButtonBar::new().right(Button::new("Cancel"));
         let button = Button::new(does);
-        let button = if icon.is_some() { button.danger() } else { button.danger_outline() };
+        let button = if icon.is_some() {
+            button.danger()
+        } else {
+            button.danger_outline()
+        };
         let clicked = bar.right(button).show(ui);
         answer = clicked.map(|at| at == 1);
     });
@@ -215,6 +227,7 @@ pub(super) enum NameState {
     Blocked(String),
     /// Something else has it, and the question to show asks to replace that.
     Taken(String),
+    SceneTaken(String, String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,7 +248,7 @@ pub(super) fn name_dialog<D>(
     ui: &mut Ui,
     texts: [&str; 3],
     dialog: &mut D,
-    field: impl FnOnce(&mut D) -> (&mut String, &mut bool),
+    field: impl Fn(&mut D) -> (&mut String, &mut bool),
     state: impl FnOnce(&D) -> NameState,
 ) -> Option<NameAnswer> {
     file_dialog(ui, texts, None, dialog, field, state)
@@ -247,7 +260,7 @@ pub(super) fn file_dialog<D>(
     texts: [&str; 3],
     browse: Option<Browse<'_>>,
     dialog: &mut D,
-    field: impl FnOnce(&mut D) -> (&mut String, &mut bool),
+    field: impl Fn(&mut D) -> (&mut String, &mut bool),
     state: impl FnOnce(&D) -> NameState,
 ) -> Option<NameAnswer> {
     question_with_name(ui, texts, browse, dialog, None, field, state)
@@ -264,13 +277,13 @@ fn question_with_name<D>(
     browse: Option<Browse<'_>>,
     dialog: &mut D,
     above: Option<Above<'_, D>>,
-    field: impl FnOnce(&mut D) -> (&mut String, &mut bool),
+    field: impl Fn(&mut D) -> (&mut String, &mut bool),
     state: impl FnOnce(&D) -> NameState,
 ) -> Option<NameAnswer> {
     let mut answer = None;
     let mut open = true;
     let (width, label_w) = match above {
-        Some(_) => (400.0, SAVE_LABEL_W),
+        Some(_) => (460.0, SAVE_LABEL_W),
         None => (360.0, 0.0),
     };
     dialog_window(title, width).open(&mut open).show(ui, |ui| {
@@ -308,13 +321,13 @@ fn question_with_name<D>(
         if out.submitted && free {
             answer = Some(NameAnswer::Save);
         }
-        if let NameState::Blocked(_) | NameState::Taken(_) = &state {
+        if let NameState::Blocked(_) | NameState::Taken(_) | NameState::SceneTaken(_, _) = &state {
             let style = ui.style();
             ui.painter().warning_edge(out.response.rect, &style);
         }
         ui.add_space(4.0);
         below(ui, label_w, f32::MAX, |ui| match &state {
-            NameState::Blocked(text) | NameState::Taken(text) => {
+            NameState::Blocked(text) | NameState::Taken(text) | NameState::SceneTaken(text, _) => {
                 Note::new(text).warning().show(ui);
             }
             NameState::Goes(path) => {
@@ -323,8 +336,30 @@ fn question_with_name<D>(
             NameState::Free | NameState::Incomplete => {}
         });
         ui.add_space(4.0);
+        if let NameState::SceneTaken(_, next) = &state {
+            let font = ui.style().fonts.body;
+            let name = ui
+                .painter()
+                .elide(next, font, 112.0, crusty_gui::text::Elide::Middle);
+            let bar = ButtonBar::new()
+                .left(Button::new(format!("Use {name}")).tooltip(next))
+                .left(Button::new("Replace…").name("Replace").danger_outline())
+                .right(Button::new("Cancel"))
+                .right(
+                    Button::new(does)
+                        .primary()
+                        .blocked(Some("Choose a free name or confirm replacement")),
+                );
+            match bar.show(ui) {
+                Some(0) => *field(dialog).0 = next.clone(),
+                Some(1) => answer = Some(NameAnswer::Replace),
+                Some(2) => answer = Some(NameAnswer::Cancel),
+                _ => {}
+            }
+            return;
+        }
         let (button, gives) = match state {
-            NameState::Taken(_) => (Button::new("Replace").danger(), NameAnswer::Replace),
+            NameState::Taken(_) => (Button::new("Replace").danger_outline(), NameAnswer::Replace),
             _ => {
                 let save = Button::new(does).primary().enabled(free);
                 (save, NameAnswer::Save)
@@ -348,6 +383,16 @@ fn save_row(label: &str) -> FormRow<'_> {
 /// Save Scene As: folder and filename entry. Sets `dlg.commit` on Save, Replace or Enter;
 /// returns true when the dialog should close without saving (Cancel/Escape).
 pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
+    if let Some(path) = dlg.replacing.as_ref() {
+        let question = format!("Replace Content/{path}? This cannot be undone.");
+        if let Some(yes) = confirm_dialog(ui, ["Replace File?", &question, "Replace"]) {
+            if yes && dlg.relative_path().as_ref() == Some(path) {
+                dlg.commit = Some(SaveAsCommit::Replace);
+            }
+            dlg.replacing = None;
+        }
+        return false;
+    }
     let mut above = |ui: &mut Ui, dlg: &mut SaveAsDialog| {
         let why = dlg.folder_problem();
         let row = save_row("Folder").name("folder").warning(why);
@@ -373,8 +418,11 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
                 let why = "is open in another tab. Choose another name.";
                 NameState::Blocked(format!("Content/{path} {why}"))
             } else if conflict.is_some() || dlg.replaces(&path, asset_source::exists) {
-                // Said before the click: the button is then the consent.
-                NameState::Taken(format!("Replaces Content/{path}, which is there already."))
+                let why = format!("Content/{path} already exists.");
+                match dlg.free_name(asset_source::exists) {
+                    Some(next) => NameState::SceneTaken(why, next),
+                    None => NameState::Blocked(why),
+                }
             } else {
                 NameState::Goes(format!("Content/{path}"))
             }
@@ -382,7 +430,10 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
     );
     match answer {
         Some(NameAnswer::Save) => dlg.commit = Some(SaveAsCommit::Save),
-        Some(NameAnswer::Replace) => dlg.commit = Some(SaveAsCommit::Replace),
+        Some(NameAnswer::Replace) => {
+            dlg.replacing = dlg.relative_path();
+            ui.ctx_mut().clear_focus();
+        }
         Some(NameAnswer::Cancel) => return true,
         None => {}
     }
@@ -411,13 +462,7 @@ pub fn new_prefab_panel(ui: &mut Ui, dialog: &mut NewPrefab) -> bool {
 
 /// Import a model: what is in the file, how to read it, and where it goes.
 pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> ImportDialogAction {
-    if state.replace.pending.is_some() {
-        return if state.replace.confirmed(ui) {
-            ImportDialogAction::Import(None)
-        } else {
-            ImportDialogAction::None
-        };
-    }
+    let confirming = state.replace.pending.is_some();
     let title = match state.source_files.len() {
         0 | 1 => format!("Import {}", state.current_file_name()),
         count => format!(
@@ -491,6 +536,13 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
             None => {}
         }
     });
+    if confirming {
+        return if state.replace.confirmed(ui) {
+            ImportDialogAction::Import(None)
+        } else {
+            ImportDialogAction::None
+        };
+    }
     match open {
         true => action,
         false => ImportDialogAction::Cancel,
