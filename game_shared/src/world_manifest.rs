@@ -91,6 +91,13 @@ impl WorldManifest {
                 return Err(format!("'{}' counts {counts} kinds of {kinds}", list.path));
             }
         }
+        let (mut places, mut files) = (HashSet::new(), HashSet::new());
+        for SectorEntry { coord, heights, .. } in &self.sectors {
+            // Windows does not tell capital letters apart.
+            if !places.insert(coord) || !files.insert(heights.to_uppercase()) {
+                return Err(format!("sector {coord:?} or '{heights}' is there twice"));
+            }
+        }
         let is_id = |cell: &CellEntry| uuid::Uuid::parse_str(&cell.root_entity_guid).is_ok();
         if let Some(cell) = self.cells.iter().find(|cell| !is_id(cell)) {
             let (at, id) = (cell.coord, &cell.root_entity_guid);
@@ -238,5 +245,28 @@ mod tests {
             assert!(!check(mesh, material, None, wrong.clone(), None));
             assert!(!check(mesh, material, None, None, wrong));
         }
+
+        // Two sectors, of which a save would write one file for both.
+        let two = |coord, heights: &str| {
+            let mut manifest = manifest([0, 0], good, [0, 0], ID);
+            let heights = heights.to_string();
+            manifest.sectors.push(SectorEntry {
+                coord,
+                heights,
+                props: None,
+            });
+            manifest.check("scenes/a.scene").err()
+        };
+        assert_eq!(two([1, 0], "terrain/a/1_0.heights"), None);
+        assert!(two([0, 0], "terrain/a/1_0.heights").is_some());
+        assert!(two([1, 0], "terrain/A/0_0.heights").is_some());
+        // There are two small ones of this letter.
+        let mut greek = manifest([0, 0], "terrain/a\u{3c3}/0.heights", [0, 0], ID);
+        greek.sectors.push(SectorEntry {
+            coord: [1, 0],
+            heights: "terrain/a\u{3c2}/0.heights".into(),
+            props: None,
+        });
+        assert!(greek.check("scenes/a.scene").is_err());
     }
 }

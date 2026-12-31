@@ -2222,11 +2222,30 @@ A scene with a file `world/<scene name>.world.ron` streams its cells of 64 m. AD
 |---|---|---|
 | World manifest | `game_shared::world_manifest` | Lists the sectors with their files, the cells with zone and id, zones and spawn points |
 | Heights | `game_shared::terrain` | `Sector` is one `.heights` file, wherever the manifest says; `Terrain` is all of a world, and finds a height or the grid of a cell in it |
+| Sculpting | `game_shared::brush`, `game_shared::sculpt` | What the brush does to the heights: pure code, the same bits on every system. A `Stroke` keeps the ground of its start and gives a `HeightChange`, which knows the cells whose collision changes. |
+| Unsaved ground | `engine/src/engine/editor/ground_edits.rs` | The heights as the open scene has them, and as the files have them. `SculptCommand` is a stroke in the undo history |
+| Landscape mode | `engine/src/engine/editor/sculpt_mode.rs` | The settings of the brush, its circles, and what the mouse did with it in a frame (`BrushInput`). `App::sculpt` gives that to the stroke. On only while the world is selected and nothing plays |
 | Collision | `crates/cook/src/collision` | Copies each cell's heights into its `.ccol`, beside the triangles of what stands there, entities and props. Two sectors that disagree along their edge are an error |
 | Heights and meshes | `engine/src/engine/world/ground.rs` | `load_world` reads all heights of the world at the start, measures how far each level of each mesh is off them, and keeps both. `Ground::mesh` makes the mesh of a cell or a sector, with three coarser levels and skirts |
 | Sectors | `engine/src/engine/world/sectors.rs` | What draws the ground of each sector: its own mesh, or near the camera those of its 16 cells. They change places in one frame, once all 16 are loaded |
 | Who is near | `engine/src/engine/world/near.rs` | Within 512 m, or where the sector's own mesh would be off by more than the camera or a cascade allows. 64 m farther out it is far again |
 | Workers | `engine/src/engine/world/lifecycle.rs` | One to four threads make the cells' meshes, fill their upload buffers and read collision. The main thread gives the meshes their places and spawns the entities within a budget |
+
+`WorldStreamer::set_heights` gives a world other heights while it is drawn (`engine/src/engine/world/changes.rs`). A worker measures the sectors that
+are others and makes every mesh that reads one of the heights or hangs a deeper skirt; then all of them take their places in one frame, and the
+picks and the streaming use the new ground from there on. Heights that are set meanwhile come after that, in one step however many they were. A cell
+that was made from the old ground and touches the new one is made again. If the GPU has no room, all stays as it was,
+and two seconds later it is tried again.
+
+**The scene has the ground, and the streamer shows it.** `GroundEdits` is a part of the document, beside the order of the objects (`Roots`). So it stays when the tab goes
+to the back and when the game stops. A stroke, an undo and a redo change only that; once a frame `App::update_world_streaming` gives the streamer what is new. When the
+files are read again, after a cook or with the tab, the sectors that are not saved are laid over them, and the user is told if somebody else has changed those. A save reads the
+sectors around them again first, then writes those that differ from their files, the mark `sculpted` and the scene, all or none. If one of those cannot be read, or the world
+has other sectors now, the objects alone are saved, and the user is told. Unsaved ground is never dropped: a sector that the world does not list any more stays in the
+document until the list has it again or an undo takes the edits back, and a copy that does not fit the world is not restored but kept. The copy for a crash has the sectors behind the text of the scene.
+
+Rapier knows neither the ground nor the cooked collision. While a scene plays, `PhysicsWorld::lay_ground` puts the triangles of the cells
+around each body that can fall under it, from the heights of now: so one walks on a hill that nobody has saved or cooked.
 
 A piece of ground's entity stands at its corner, and its mesh begins there. The mesh has no file: its name in the
 `MeshManager` starts with `__terrain__/`. Who needs its triangles on the CPU, as a click in the editor does, asks `LoadedWorld::ground_model`.

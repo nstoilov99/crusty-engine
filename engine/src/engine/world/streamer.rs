@@ -115,6 +115,24 @@ pub struct WorldLoadReport {
     pub disabled: Option<String>,
 }
 
+/// Whether a scene has a world to stream, also if that cannot be loaded.
+pub fn has_world(scene_relative: &str) -> bool {
+    world_manifest_rel(scene_relative).is_some_and(|it| asset_source::exists(&it))
+}
+
+/// What the world of a scene is made of.
+pub fn read_manifest(scene_relative: &str) -> Result<WorldManifest, String> {
+    let path = world_manifest_rel(scene_relative)
+        .ok_or_else(|| format!("'{scene_relative}' is not in `scenes`"))?;
+    let manifest: WorldManifest =
+        asset_source::read_content(&path).map_err(|e| format!("unreadable {path}: {e}"))?;
+    // Callers may pass OS-native separators; the manifest is authored with
+    // forward slashes.
+    let checked = manifest.check(&scene_relative.replace('\\', "/"));
+    checked.map_err(|e| format!("{path}: {e}"))?;
+    Ok(manifest)
+}
+
 /// Loads and validates the world manifest for a scene. Returns `None` in the
 /// report-disabled case; the caller logs and keeps the monolithic path.
 pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport) {
@@ -135,20 +153,19 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
     ) else {
         return disabled(format!("'{scene_relative}' is not in `scenes`"));
     };
+    // Until all is read, or some heights would be of before a save and others of after it.
+    let saves = match asset_source::finish_saves() {
+        Ok(saves) => saves,
+        Err(e) => return disabled(e.to_string()),
+    };
     if !asset_source::exists(&manifest_rel) {
         return disabled(format!("no world manifest ({manifest_rel})"));
     }
 
-    let manifest: WorldManifest = match asset_source::read_content(&manifest_rel) {
-        Ok(m) => m,
-        Err(e) => return disabled(format!("unreadable {manifest_rel}: {e}")),
+    let manifest = match read_manifest(scene_relative) {
+        Ok(manifest) => manifest,
+        Err(e) => return disabled(e),
     };
-
-    // Callers may pass OS-native separators; the manifest is authored with
-    // forward slashes.
-    if let Err(e) = manifest.check(&scene_relative.replace('\\', "/")) {
-        return disabled(format!("{manifest_rel}: {e}"));
-    }
 
     let mut warnings = Vec::new();
 
@@ -193,6 +210,7 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
     let (terrain, missing) = Terrain::read(&manifest.sectors, |path| {
         asset_source::read_bytes(path).map_err(|e| e.to_string())
     });
+    drop(saves);
     warnings.extend(missing.iter().map(|e| format!("{e} — no ground there")));
 
     (
@@ -323,6 +341,7 @@ impl WorldStreamer {
         );
         let (world, report) = load_world(scene_relative);
         self.world = world;
+        self.runtime.change = Default::default();
         self.current_zone = None;
         report
     }
@@ -370,7 +389,7 @@ impl WorldStreamer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use game_shared::terrain::{sector_of, Sector};
     use game_shared::world_manifest::{ControllerRef, WORLD_MANIFEST_VERSION};
@@ -498,7 +517,7 @@ mod tests {
 
     /// With flat ground and collision, `size` cells each way. Those east of the origin are in
     /// zone 1.
-    fn world(size: i32) -> LoadedWorld {
+    pub(in super::super) fn world(size: i32) -> LoadedWorld {
         let places = -size / 2..size / 2;
         let cells = places
             .clone()

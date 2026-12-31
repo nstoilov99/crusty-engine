@@ -167,7 +167,7 @@ impl MeshGeometry {
         self.level_ends[0]
     }
 
-    pub(super) fn level_ends(&self) -> [u32; LEVELS] {
+    pub(crate) fn level_ends(&self) -> [u32; LEVELS] {
         self.level_ends
     }
 
@@ -182,7 +182,7 @@ impl MeshGeometry {
         first + start..first + self.level_ends[level]
     }
 
-    pub(super) fn detail(&self) -> Detail {
+    pub(crate) fn detail(&self) -> Detail {
         self.detail
     }
 
@@ -524,46 +524,22 @@ fn part(first: u32, count: u32) -> std::ops::Range<DeviceSize> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::engine::rendering::common::gpu_context::GpuContext;
-    use std::time::Duration;
-
-    /// A mesh whose vertices and indices say whose they are.
-    fn data(id: u32, vertices: u32, indices: u32) -> (Vec<Vertex3D>, Vec<u32>) {
-        let vertex = |i| Vertex3D {
-            position: [id as f32, i as f32, 0.0],
-            ..Default::default()
-        };
-        let index = |i| (id * 3 + i) % vertices;
-        (
-            (0..vertices).map(vertex).collect(),
-            (0..indices).map(index).collect(),
-        )
-    }
-
-    fn add(gpu: &GpuContext, id: u32, vertices: u32, indices: u32) -> Arc<MeshGeometry> {
-        let (vertices, indices) = data(id, vertices, indices);
-        gpu.geometry.add(&vertices, &indices).expect("a mesh")
-    }
-
+impl GeometryStore {
     /// Uploads what waits, and waits for the GPU.
-    fn upload(gpu: &GpuContext) {
-        gpu.geometry.upload().expect("upload");
-        for running in &gpu.geometry.lock().running {
-            running
-                .done
-                .wait(Some(Duration::from_secs(60)))
-                .expect("done");
+    pub(crate) fn upload_all(&self) {
+        self.upload().expect("upload");
+        for running in &self.lock().running {
+            let time = std::time::Duration::from_secs(60);
+            running.done.wait(Some(time)).expect("done");
         }
-        gpu.geometry.finish_uploads();
+        self.finish_uploads();
     }
 
     /// The mesh's part of its block, read back from the GPU.
-    fn read_back(gpu: &GpuContext, mesh: &MeshGeometry) -> (Vec<[f32; 3]>, Vec<u32>) {
-        fn target<T: BufferContents>(gpu: &GpuContext, len: u32) -> Subbuffer<[T]> {
+    pub(crate) fn read_back(&self, mesh: &MeshGeometry) -> (Vec<Vertex3D>, Vec<u32>) {
+        fn target<T: BufferContents>(store: &GeometryStore, len: u32) -> Subbuffer<[T]> {
             Buffer::new_slice(
-                gpu.memory_allocator.clone(),
+                store.allocator.clone(),
                 BufferCreateInfo {
                     usage: BufferUsage::TRANSFER_DST,
                     ..Default::default()
@@ -577,11 +553,11 @@ mod tests {
             .expect("buffer")
         }
         let range = &mesh.range;
-        let vertices = target::<Vertex3D>(gpu, range.vertex_count);
-        let indices = target::<u32>(gpu, range.allocated_indices);
+        let vertices = target::<Vertex3D>(self, range.vertex_count);
+        let indices = target::<u32>(self, range.allocated_indices);
         let mut commands = AutoCommandBufferBuilder::primary(
-            gpu.command_buffer_allocator.clone(),
-            gpu.queue.queue_family_index(),
+            self.commands.clone(),
+            self.queue.queue_family_index(),
             CommandBufferUsage::OneTimeSubmit,
         )
         .expect("commands");
@@ -606,21 +582,47 @@ mod tests {
             commands
                 .build()
                 .expect("built")
-                .execute(gpu.queue.clone())
+                .execute(self.queue.clone())
                 .expect("executed")
                 .then_signal_fence_and_flush()
                 .expect("submitted")
         };
         fence.wait(None).expect("done");
-        let positions = vertices.read().expect("vertices");
+        let vertices = vertices.read().expect("vertices").to_vec();
         let indices = indices.read().expect("indices").to_vec();
-        (positions.iter().map(|v| v.position).collect(), indices)
+        (vertices, indices)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::rendering::common::gpu_context::GpuContext;
+
+    /// A mesh whose vertices and indices say whose they are.
+    fn data(id: u32, vertices: u32, indices: u32) -> (Vec<Vertex3D>, Vec<u32>) {
+        let vertex = |i| Vertex3D {
+            position: [id as f32, i as f32, 0.0],
+            ..Default::default()
+        };
+        let index = |i| (id * 3 + i) % vertices;
+        (
+            (0..vertices).map(vertex).collect(),
+            (0..indices).map(index).collect(),
+        )
+    }
+
+    fn add(gpu: &GpuContext, id: u32, vertices: u32, indices: u32) -> Arc<MeshGeometry> {
+        let (vertices, indices) = data(id, vertices, indices);
+        gpu.geometry.add(&vertices, &indices).expect("a mesh")
     }
 
     fn assert_holds(gpu: &GpuContext, mesh: &MeshGeometry, id: u32) {
-        let (vertices, indices) = data(id, mesh.range.vertex_count, mesh.range.allocated_indices);
-        let positions: Vec<_> = vertices.iter().map(|v| v.position).collect();
-        assert!(read_back(gpu, mesh) == (positions, indices), "mesh {id}");
+        let expected = data(id, mesh.range.vertex_count, mesh.range.allocated_indices);
+        let is = gpu.geometry.read_back(mesh);
+        let positions = |it: &[Vertex3D]| it.iter().map(|v| v.position).collect::<Vec<_>>();
+        let same = positions(&is.0) == positions(&expected.0) && is.1 == expected.1;
+        assert!(same, "mesh {id}");
     }
 
     #[test]
@@ -640,9 +642,9 @@ mod tests {
         };
         let meshes = [add(&gpu, 1, 30, 90), add(&gpu, 2, 500, 700)];
         assert!(!meshes[0].is_uploaded());
-        upload(&gpu);
+        gpu.geometry.upload_all();
         let late = add(&gpu, 3, 7, 9);
-        upload(&gpu);
+        gpu.geometry.upload_all();
         for (mesh, id) in meshes.iter().chain([&late]).zip(1..) {
             assert!(mesh.is_uploaded());
             assert_eq!(mesh.range.block_number, 0);
@@ -663,7 +665,7 @@ mod tests {
         drop(gone);
         let next = add(&gpu, 3, 20, 30);
         assert_eq!(next.range.first_vertex, place);
-        upload(&gpu);
+        gpu.geometry.upload_all();
         assert_holds(&gpu, &keep, 1);
         assert_holds(&gpu, &next, 3);
     }
@@ -680,7 +682,7 @@ mod tests {
         gpu.geometry.upload().expect("upload");
         drop(mesh);
         assert_eq!(gpu.geometry.pool.block_count(), 1);
-        upload(&gpu);
+        gpu.geometry.upload_all();
         assert_eq!(gpu.geometry.pool.block_count(), 0);
         assert_eq!(gpu.memory_allocator.live_bytes(), before);
     }

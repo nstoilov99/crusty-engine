@@ -5465,7 +5465,7 @@ Queries take about as long as before (a ray 5% longer, for `f64`). A cell of gro
 
 **Deferred ledger**
 
-- **The editor cannot change a height yet** (M18.9). A changed file is read when the scene is opened again.
+- **The editor could not change a height** until M18.9. A changed file is read when the scene is opened again.
 - **The manifest still lists every cell** and is walked when a world loads; M16.9 finds them by their place.
 - **For M16.9 to measure,** with 1,024 sectors (68 MiB): one changed height reads all sectors, gathers the triangles of all entities and hashes every cell again, and the
   editor reads the whole world on its main thread after each cook.
@@ -6089,6 +6089,44 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 
 - **Tables have the picture of a list,** and Export the arrow up, until the owner picks an icon.
 - **No blocks of cells** can be copied; CSV covers that.
+
+### M18.9 Sculpting
+**Status:** ✅ **Complete** (2026-12-31), in [#185](https://github.com/nstoilov99/crusty-engine/pull/185) (the brush), [#186](https://github.com/nstoilov99/crusty-engine/pull/186) (ground that changes while it is drawn), [#187](https://github.com/nstoilov99/crusty-engine/pull/187) (play on it), [#188](https://github.com/nstoilov99/crusty-engine/pull/188) (files that are saved together), [#189](https://github.com/nstoilov99/crusty-engine/pull/189) (the scene has the ground) and [#190](https://github.com/nstoilov99/crusty-engine/pull/190) (the tool). Decisions: ADR 0007. Closes CRU-123.
+
+**Goal:** hills are made with the mouse.
+
+**What changed**
+
+- **Sculpt Ground,** a button of the viewport, makes the left mouse button a brush: Raise, Lower, Smooth and Flatten, with radius, falloff and strength in the Inspector and on `[` and `]`.
+- **The ground follows the brush,** with its coarser levels, its skirts and its neighbours.
+- **A stroke is one undo step.** Unsaved ground belongs to the scene: it stays behind another tab, during Play and after a crash.
+- **Play walks on the ground of now,** saved or not. Before, a physics body fell through the terrain.
+- **A save writes the ground and the scene together,** all or nothing, also if the editor dies in the middle.
+- **The generators leave a sculpted world alone,** unless `--force` is given.
+
+**Decisions**
+
+- **The brush goes on while the button is held still,** as in Unreal. One constant turns that off (`AGAIN_AFTER`).
+- **The mouse is on the ground as it was when the button went down,** or a growing hill would pull the brush towards the camera.
+- **Two circles and no lines on the ground:** the radius, and where the falloff begins.
+- **An undo leaves out the heights that another program has changed since.**
+- **Play As Client and Listen Server wait for a save:** the server has the ground of the files.
+
+| Acceptance | |
+|---|---|
+| A stroke given by its places, over a corner of four sectors and in the negative half; a replay with the mouse | ✅ `a_stroke_over_a_corner_leaves_no_crack_and_an_undo_gives_the_bytes_back`, `a_stroke_gives_the_same_bits_everywhere`; scenario `ground_sculpt` |
+| After a stroke and its undo: meshes, errors and skirts of a fresh load | ✅ `after_a_stroke_the_gpu_has_what_it_would_have_of_these_heights` |
+| Exactly the cells with a changed height are cooked | ✅ `a_stroke_cooks_exactly_the_cells_that_it_names` |
+| Sculpt, fly away, switch tabs, play, stop, save; the player stands on it | ✅ In parts: `a_hill_is_made_undone_and_saved_with_the_mouse`, `unsaved_ground_comes_back_and_is_saved_with_its_scene`, `a_world_that_is_taken_down_keeps_its_new_heights`, `a_character_runs_over_the_hills_of_a_streamed_world` |
+| Stopped at each step of a save: all old or all new | ✅ `a_save_that_is_cut_short_is_ended_or_was_none`, `both_files_of_an_edge_are_saved` |
+| A brush of 50 m on the 8 km world under 8 ms at p99 | **Not run:** needs the owner's PC |
+| Goldens: the mode with circle and panel, before and after a stroke | ✅ `tests/visual/golden/ground_sculpt` |
+
+**Deferred ledger**
+
+- **Two open scenes on the same ground:** only one can have unsaved ground. The other refuses the brush, and Undo of a stroke, until that is saved.
+- **Objects stay where they are** when the ground under them moves.
+- **lavapipe stopped once with a broken heap** before the first frame, and never again in 143 runs (CRU-255).
 
 ### M18.11 Selecting and sorting
 **Status:** ✅ **Complete** (2026-12-30), in [#165](https://github.com/nstoilov99/crusty-engine/pull/165) (the rows in view), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) (box and gizmo) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (folders, hide and lock). Closes CRU-124, CRU-49, CRU-78, CRU-80 and CRU-195.

@@ -43,6 +43,8 @@ pub enum EditorAction {
     ToggleProfiler,
     ToggleBottomPanel,
     ToggleFullSize,
+    /// The Landscape mode of the viewport.
+    ToggleSculpting,
     ResetLayoutToDefault,
     SwitchDensity(Density),
     /// What is in the menu bar only.

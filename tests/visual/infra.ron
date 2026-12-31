@@ -184,6 +184,15 @@
         replay: "tests/visual/replays/ground_pick.replay.ron",
         size: (1280, 720),
     ),
+    // The brush for the ground, a stroke of it, and its undo.
+    (
+        name: "ground_sculpt",
+        scene: "scenes/greybox.scene",
+        features: ["editor"],
+        frames: 127,
+        replay: "tests/visual/replays/ground_sculpt.replay.ron",
+        size: (1280, 720),
+    ),
     // Set the variables a graph leaves to each object.
     (
         name: "object_values",
