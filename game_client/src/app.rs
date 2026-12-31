@@ -3727,7 +3727,6 @@ impl App {
                                         std::path::PathBuf::new();
                                 }
                             }
-                            self.editor.scene.asset_browser.request_rescan();
                         }
                         Err(e) => {
                             self.editor
@@ -3737,6 +3736,8 @@ impl App {
                             eprintln!("Failed to delete folder: {}", e);
                         }
                     }
+                    // One that failed may have deleted some of it.
+                    self.editor.scene.asset_browser.request_rescan();
                 }
                 AssetBrowserEvent::RevealFolderInExplorer { path } => {
                     let full_path = self
