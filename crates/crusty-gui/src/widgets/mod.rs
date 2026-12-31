@@ -8,6 +8,7 @@ mod canvas;
 mod checkbox;
 mod chip;
 mod collapsing;
+mod color_field;
 mod color_picker;
 mod combo_box;
 mod context_menu;
@@ -21,6 +22,7 @@ mod popup;
 mod progress;
 mod radio;
 mod scroll_area;
+mod segmented;
 mod selectable;
 mod slider;
 mod splitter;
@@ -38,13 +40,14 @@ pub use canvas::{Canvas, CanvasOutput, CanvasScope, CanvasView};
 pub use checkbox::Checkbox;
 pub use chip::{CountChip, FilterChip};
 pub use collapsing::CollapsingHeader;
+pub use color_field::ColorField;
 pub use color_picker::{ColorPicker, ColorPickerOutput, EyedropperState};
 pub use combo_box::{ComboBox, paint_field_chevron};
 pub use context_menu::{context_menu_at, context_menu_for, context_menu_opens};
-pub use drag_value::{DragValue, DragValueOutput, MIXED, format_number, unit_suffix};
+pub use drag_value::{DragValue, DragValueOutput, MIXED, format_number, group_digits, unit_suffix};
 pub use form::{
-    ButtonBar, EmptyState, FormRow, FormRowOutput, KeyCaps, SearchField, SectionTitle, WidgetIcons,
-    label_width,
+    ButtonBar, EmptyState, FormRow, FormRowOutput, HintStrip, KeyCaps, Note, ReadSlot, SearchField,
+    SectionTitle, WidgetIcons, label_width,
 };
 pub use grid::{Grid, GridUi};
 pub use image::{Image, ImageButton};
@@ -53,9 +56,10 @@ pub use popup::Popup;
 pub use progress::ProgressBar;
 pub use radio::Radio;
 pub use scroll_area::ScrollArea;
+pub use segmented::{segmented_control, segmented_control_named, segmented_width};
 pub use selectable::SelectableValue;
 pub use slider::Slider;
-pub use splitter::Splitter;
+pub use splitter::{Splitter, splitter_color};
 pub use table::{Column, SortDir, Table, TableBody, TableOutput, TableRow};
 pub use text_edit::{TextEdit, TextEditOutput};
 pub use toast::ToastKind;

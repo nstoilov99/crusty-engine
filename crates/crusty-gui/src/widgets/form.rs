@@ -3,10 +3,12 @@
 //! of a dialog. They give all panels one grid, so use them instead of placing text and
 //! fields by hand.
 
+use std::borrow::Cow;
+
 use super::{Button, TextEdit, paint_cross, show_tooltip_for};
 use crate::context::{Direction, Ui, UiOptions};
 use crate::id::Id;
-use crate::math::{Pos2, Rect, Vec2};
+use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::TextureId;
 use crate::text::{Elide, FontFamily};
 use crate::ui_tree::WidgetKind;
@@ -19,6 +21,8 @@ pub struct WidgetIcons {
     pub search: Option<TextureId>,
     /// Back to the value from before: at the end of a [`FormRow`].
     pub reset: Option<TextureId>,
+    /// Before the text of a warning.
+    pub warning: Option<TextureId>,
 }
 
 const NO_ROOM: UiOptions = UiOptions {
@@ -59,6 +63,8 @@ pub struct FormRow<'a> {
     name: &'a str,
     has_end: bool,
     enabled: bool,
+    warning: Option<&'a str>,
+    fix: Option<&'a str>,
 }
 
 pub struct FormRowOutput<R> {
@@ -66,6 +72,8 @@ pub struct FormRowOutput<R> {
     pub inner: R,
     /// The user wants the default back.
     pub reset: bool,
+    /// The button at the warning was clicked.
+    pub fix: bool,
     pub rect: Rect,
 }
 
@@ -83,6 +91,8 @@ impl<'a> FormRow<'a> {
             name: label,
             has_end: true,
             enabled: true,
+            warning: None,
+            fix: None,
         }
     }
 
@@ -143,6 +153,19 @@ impl<'a> FormRow<'a> {
     /// Only for the label: the field knows itself.
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    /// What is wrong with the value: below the field, which gets an edge in the colour of
+    /// warnings.
+    pub fn warning(mut self, text: Option<&'a str>) -> Self {
+        self.warning = text;
+        self
+    }
+
+    /// A button at the [`warning`](Self::warning), for when there is one answer to it.
+    pub fn fix(mut self, label: Option<&'a str>) -> Self {
+        self.fix = label;
         self
     }
 
@@ -224,11 +247,258 @@ impl<'a> FormRow<'a> {
             });
         }
         ui.allocate(row.size());
+        let mut fix = false;
+        if let Some(text) = self.warning {
+            let edge = style.metrics.border;
+            ui.painter()
+                .rect_stroke(place, style.rounding.widget, edge, palette.warning);
+            let note = Note::new(text).warning().button(self.fix);
+            let room = Vec2::new(row.max.x - place.min.x, 0.0);
+            let below = Rect::from_min_size(Pos2::new(place.min.x, row.max.y + 4.0), room);
+            let id = id.with("warning");
+            let (clicked, used) = ui.run_at(below, Direction::TopDown, id, NO_ROOM, |ui| {
+                ui.named(self.name, |ui| note.show(ui))
+            });
+            fix = clicked;
+            ui.allocate(Vec2::new(width, used.height()));
+        }
         FormRowOutput {
             inner,
             reset,
+            fix,
             rect: row,
         }
+    }
+}
+
+/// A value that cannot be changed here: quieter than a field, with no edge, and the text as
+/// easy to read. Say why with a [`Note`] below it, or a tooltip.
+///
+/// ```ignore
+/// ReadSlot::new("0.35").unit("m").show(ui);
+/// ```
+pub struct ReadSlot<'a> {
+    text: &'a str,
+    unit: &'a str,
+    icon: Option<TextureId>,
+    why: &'a str,
+    color: Option<Color>,
+    cut: Elide,
+    is_number: bool,
+    width: Option<f32>,
+}
+
+/// From the edge of a slot to its text, as in a field.
+const SLOT_PAD: f32 = 6.0;
+
+impl<'a> ReadSlot<'a> {
+    pub fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            unit: "",
+            icon: None,
+            why: "",
+            color: None,
+            cut: Elide::Middle,
+            is_number: false,
+            width: None,
+        }
+    }
+
+    /// Digits of one width, with the unit at the right end, as in a
+    /// [`DragValue`](super::DragValue).
+    pub fn number(text: &'a str, unit: &'a str) -> Self {
+        Self {
+            unit,
+            cut: Elide::End,
+            is_number: true,
+            ..Self::new(text)
+        }
+    }
+
+    pub fn icon(mut self, icon: Option<TextureId>) -> Self {
+        self.icon = icon;
+        self
+    }
+
+    /// For what is no value, or a wrong one.
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    /// Shown under the pointer: why it cannot be changed, and where it can.
+    pub fn why(mut self, why: &'a str) -> Self {
+        self.why = why;
+        self
+    }
+
+    /// Where a text that is too long is cut, if not in the middle.
+    pub fn cut(mut self, cut: Elide) -> Self {
+        self.cut = cut;
+        self
+    }
+
+    /// Instead of all that is left.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// Takes its room in the layout.
+    pub fn show(self, ui: &mut Ui) -> Rect {
+        let width = self.width.unwrap_or_else(|| ui.available_size().x);
+        let height = ui.style().metrics.control_height;
+        let rect = ui.allocate(Vec2::new(width, height));
+        self.show_in(ui, rect);
+        rect
+    }
+
+    /// In a room that the caller has.
+    pub fn show_in(self, ui: &mut Ui, rect: Rect) {
+        let style = ui.style();
+        let palette = style.palette;
+        ui.painter()
+            .rect_filled(rect, style.rounding.widget, style.read_ground());
+        let mut left = rect.min.x + SLOT_PAD;
+        let mut right = rect.max.x - SLOT_PAD;
+        if let Some(icon) = self.icon {
+            const ICON: f32 = 16.0;
+            let center = Pos2::new(left + ICON * 0.5, rect.center().y);
+            let place = ui.ctx().snap_square(center, ICON);
+            ui.painter().image(place, icon, Color::WHITE);
+            left += ICON + 4.0;
+        }
+        let mono = FontFamily::Mono;
+        if !self.unit.is_empty() {
+            let font = style.fonts.small;
+            let size = ui
+                .painter()
+                .measure_text_family(self.unit, font, None, mono);
+            let at = Pos2::new(right - size.x, rect.center().y - size.y * 0.5);
+            let color = palette.text_secondary;
+            ui.painter()
+                .text_family(at, self.unit, font, color, None, mono);
+            right = at.x - 4.0;
+        }
+        let (font, family) = match self.is_number {
+            true => (style.fonts.mono, mono),
+            false => (style.fonts.body, FontFamily::Ui),
+        };
+        let room = (right - left).max(0.0);
+        let mut painter = ui.painter();
+        let shown = painter.elide_family(self.text, font, room, self.cut, family);
+        let line = painter.measure_text_family(&shown, font, None, family).y;
+        let at = Pos2::new(left, rect.center().y - line * 0.5);
+        let color = self.color.unwrap_or(palette.text);
+        painter.text_family(at, &shown, font, color, None, family);
+
+        let id = ui.alloc_id("read slot");
+        ui.record_named(id, WidgetKind::Label, self.text, rect);
+        let tip = match (shown == self.text, self.why.is_empty()) {
+            (true, _) => self.why.to_string(),
+            (false, true) => self.text.to_string(),
+            (false, false) => format!("{}\n{}", self.text, self.why),
+        };
+        if !tip.is_empty() && ui.contains_pointer(rect) {
+            show_tooltip_for(ui, rect, &tip);
+        }
+    }
+}
+
+/// A line that says something about what is above it: why a value cannot be changed, or,
+/// as a [`warning`](Self::warning), what is wrong. With a button if there is one answer.
+///
+/// ```ignore
+/// let note = Note::new("This name is taken").warning().button(Some("Use the other"));
+/// if note.show(ui) { /* the button */ }
+/// ```
+pub struct Note<'a> {
+    text: &'a str,
+    is_warning: bool,
+    button: Option<&'a str>,
+}
+
+impl<'a> Note<'a> {
+    pub fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            is_warning: false,
+            button: None,
+        }
+    }
+
+    /// With the icon and the colour of warnings.
+    pub fn warning(mut self) -> Self {
+        self.is_warning = true;
+        self
+    }
+
+    /// `Open the parent`, at the right.
+    pub fn button(mut self, label: Option<&'a str>) -> Self {
+        self.button = label;
+        self
+    }
+
+    /// As wide as there is room. Returns whether its button was clicked.
+    pub fn show(self, ui: &mut Ui) -> bool {
+        const ICON: f32 = 16.0;
+        const GAP: f32 = 6.0;
+        let style = ui.style();
+        let palette = style.palette;
+        let font = style.fonts.body;
+        let control = style.metrics.control_height;
+        let button = self.button.map(Button::new);
+        let button_size = button.as_ref().map(|button| button.desired_size(ui));
+        let icon = ui.ctx().icons.warning.filter(|_| self.is_warning);
+        let icon_w = icon.map_or(0.0, |_| ICON + GAP);
+        let width = ui.available_size().x;
+        let beside = button_size.map_or(0.0, |size| size.x + GAP);
+        // In a narrow panel the button goes below, or the text has a word in each line.
+        let is_below = beside > 0.0 && width - icon_w - beside < 120.0;
+        let room = match is_below {
+            true => width - icon_w,
+            false => width - icon_w - beside,
+        };
+        let room = room.max(1.0);
+        let text = ui.painter().measure_text(self.text, font, Some(room));
+        let least = if button_size.is_some() && !is_below {
+            control
+        } else {
+            18.0
+        };
+        let line_h = text.y.max(least);
+        let button_h = if is_below { control + 4.0 } else { 0.0 };
+        let rect = ui.allocate(Vec2::new(width, line_h + button_h));
+
+        let id = ui.alloc_id(("note", self.text));
+        if self.is_warning {
+            ui.name_next("warning");
+        }
+        ui.record_named(id, WidgetKind::Label, self.text, rect);
+        let one_line = ui.painter().measure_text("X", font, None).y;
+        let top = rect.min.y + (line_h - text.y) * 0.5;
+        // The icon says what it is. The words are to be read.
+        let color = match (self.is_warning, icon.is_some()) {
+            (true, true) => palette.text,
+            (true, false) => palette.warning,
+            (false, _) => palette.text_secondary,
+        };
+        if let Some(icon) = icon {
+            let center = Pos2::new(rect.min.x + ICON * 0.5, top + one_line * 0.5);
+            let place = ui.ctx().snap_square(center, ICON);
+            ui.painter().image(place, icon, Color::WHITE);
+        }
+        let at = Pos2::new(rect.min.x + icon_w, top);
+        ui.painter().text(at, self.text, font, color, Some(room));
+        let (Some(button), Some(size)) = (button, button_size) else {
+            return false;
+        };
+        let at = match is_below {
+            true => Pos2::new(rect.min.x + icon_w, rect.max.y - control),
+            false => Pos2::new(rect.max.x - size.x, rect.min.y),
+        };
+        button.at(Rect::from_min_size(at, size)).show(ui).clicked
     }
 }
 
@@ -452,10 +722,67 @@ impl<'a> KeyCaps<'a> {
     }
 }
 
+/// What the mouse and the keys do in a view, in one line at its bottom: the key as a cap,
+/// and what it does.
+///
+/// ```ignore
+/// HintStrip::new(&[("Drag", "Orbit"), ("F", "Frame")]).show_in(ui, strip);
+/// ```
+pub struct HintStrip<'a> {
+    hints: &'a [(&'a str, &'a str)],
+}
+
+impl<'a> HintStrip<'a> {
+    pub const HEIGHT: f32 = 26.0;
+
+    /// Pairs of keys, as in [`KeyCaps`], and what they do. The most useful first: in a
+    /// narrow view the last ones are left out.
+    pub fn new(hints: &'a [(&'a str, &'a str)]) -> Self {
+        Self { hints }
+    }
+
+    /// How wide it is with all its hints.
+    pub fn width(&self, ui: &mut Ui) -> f32 {
+        let widths = self.hints.iter().map(|hint| Self::one(ui, hint));
+        widths.sum::<f32>() + HINT_GAP * self.hints.len().saturating_sub(1) as f32
+    }
+
+    fn one(ui: &mut Ui, (keys, what): &(&str, &str)) -> f32 {
+        let font = ui.style().fonts.body;
+        KeyCaps::new(keys).width(ui) + 6.0 + ui.painter().measure_text(what, font, None).x
+    }
+
+    /// From the left of `rect`, in the middle of its height.
+    pub fn show_in(self, ui: &mut Ui, rect: Rect) {
+        let style = ui.style();
+        let font = style.fonts.body;
+        let y = rect.center().y;
+        let mut x = rect.min.x;
+        for hint in self.hints {
+            let width = Self::one(ui, hint);
+            if x + width > rect.max.x {
+                break;
+            }
+            let caps = KeyCaps::new(hint.0).dim(true);
+            let caps_w = caps.width(ui);
+            caps.paint(ui, Pos2::new(x, y));
+            let line = ui.painter().measure_text(hint.1, font, None).y;
+            let at = Pos2::new(x + caps_w + 6.0, y - line * 0.5);
+            let color = style.palette.text_secondary;
+            ui.painter().text(at, hint.1, font, color, None);
+            x += width + HINT_GAP;
+        }
+    }
+}
+
+const HINT_GAP: f32 = 14.0;
+
 /// What a panel says when there is nothing in it: what is missing, how to get it, and
 /// a button for that if there is one.
 pub struct EmptyState<'a> {
-    title: &'a str,
+    title: Cow<'a, str>,
+    /// What a script calls the title and the button.
+    names: Option<[&'static str; 2]>,
     hint: &'a str,
     icon: Option<TextureId>,
     button: Option<Button>,
@@ -464,11 +791,27 @@ pub struct EmptyState<'a> {
 impl<'a> EmptyState<'a> {
     pub fn new(title: &'a str) -> Self {
         Self {
-            title,
+            title: Cow::Borrowed(title),
+            names: None,
             hint: "",
             icon: None,
             button: None,
         }
+    }
+
+    /// For a search without a result, with a button that clears it: [`show`](Self::show)
+    /// returns whether to do so.
+    pub fn nothing_matches(text: &str) -> Self {
+        const MOST: usize = 40;
+        let text = text.trim();
+        let mut shown: String = text.chars().take(MOST).collect();
+        if shown.len() < text.len() {
+            shown.push('\u{2026}');
+        }
+        let mut state = Self::new("").button(Button::new("Clear search"));
+        state.title = Cow::Owned(format!("Nothing matches \u{201C}{shown}\u{201D}"));
+        state.names = Some(["nothing_found", "clear_search"]);
+        state
     }
 
     pub fn hint(mut self, hint: &'a str) -> Self {
@@ -496,7 +839,7 @@ impl<'a> EmptyState<'a> {
         let room = (rect.width() - 24.0).clamp(40.0, 360.0);
         let title = ui
             .painter()
-            .measure_text_family(self.title, font, Some(room), medium);
+            .measure_text_family(&self.title, font, Some(room), medium);
         let hint = match self.hint {
             "" => Vec2::ZERO,
             hint => ui.painter().measure_text(hint, font, Some(room)),
@@ -521,7 +864,17 @@ impl<'a> EmptyState<'a> {
         }
         let at = Pos2::new(middle - title.x * 0.5, y);
         ui.painter()
-            .text_family(at, self.title, font, palette.text, Some(room), medium);
+            .text_family(at, &self.title, font, palette.text, Some(room), medium);
+        if let Some([name, _]) = self.names {
+            let id = ui.alloc_id("empty title");
+            ui.name_next(name);
+            ui.record(
+                id,
+                WidgetKind::Label,
+                &self.title,
+                Rect::from_min_size(at, title),
+            );
+        }
         y += title.y;
         if hint_h > 0.0 {
             let at = Pos2::new(middle - hint.x * 0.5, y + 4.0);
@@ -533,6 +886,9 @@ impl<'a> EmptyState<'a> {
             return false;
         };
         let at = Pos2::new(middle - size.x * 0.5, y + 12.0);
+        if let Some([_, name]) = self.names {
+            ui.name_next(name);
+        }
         button.at(Rect::from_min_size(at, size)).show(ui).clicked
     }
 }

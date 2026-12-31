@@ -69,6 +69,8 @@ pub struct Palette {
     /// Destructive *actions* (Remove/Delete buttons) — preset-invariant.
     /// Status/error *information* colors stay engine-side.
     pub danger: Color,
+    /// Something is wrong here, and the user can fix it. Preset-invariant.
+    pub warning: Color,
     // --- Preset-invariant selection ---------------------------------------
     /// Hierarchy rows, asset tiles, dropdown current value.
     pub selection_fill: Color,
@@ -151,6 +153,11 @@ pub struct Motion {
 }
 
 impl Style {
+    /// Below a value that can only be read: weaker than the ground of a field.
+    pub fn read_ground(&self) -> Color {
+        self.palette.input.lerp(self.palette.panel, 0.5)
+    }
+
     /// Steel — the design system's default preset. Cool neutral surfaces,
     /// orange accent.
     pub fn steel() -> Self {
@@ -170,6 +177,7 @@ impl Style {
                 accent_soft: rgb(242, 132, 48).with_alpha(0.15),
                 accent_text: rgb(0, 0, 0),
                 danger: rgb(179, 56, 47),
+                warning: rgb(230, 192, 79),
                 selection_fill: rgb(58, 60, 66),
                 selection_text: Color::WHITE,
                 text: rgb(232, 234, 237),

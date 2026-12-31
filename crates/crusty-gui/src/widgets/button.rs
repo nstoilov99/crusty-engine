@@ -172,6 +172,16 @@ impl Button {
         self
     }
 
+    /// Off while there is a reason, which its tooltip then says:
+    /// `Select one object to rename it`.
+    pub fn blocked(mut self, why: Option<impl Into<String>>) -> Self {
+        if let Some(why) = why {
+            self.enabled = false;
+            self.tooltip = Some(why.into());
+        }
+        self
+    }
+
     /// The size `show` takes when no rect is given: icon, label and caret
     /// with the style's padding, or `min_size`/`exact_size` when set. For a
     /// host that places its buttons itself (`at`) and sizes the row to them.

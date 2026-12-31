@@ -175,8 +175,10 @@ impl Ui<'_> {
             is_open = !is_open;
         }
 
-        let fill = if hovered || is_open {
+        let fill = if is_open {
             style.palette.active
+        } else if hovered {
+            style.palette.hover
         } else {
             Color::TRANSPARENT
         };
@@ -247,6 +249,22 @@ impl Ui<'_> {
         enabled: bool,
     ) -> bool {
         self.menu_row(label.as_ref(), Some(shortcut.as_ref()), enabled)
+    }
+
+    /// Menu entry that is off while there is a reason, which its tooltip then says.
+    pub fn menu_item_blocked(
+        &mut self,
+        label: impl AsRef<str>,
+        shortcut: Option<&str>,
+        why: Option<&str>,
+    ) -> bool {
+        let top = self.cursor();
+        let clicked = self.menu_row(label.as_ref(), shortcut, why.is_none());
+        if let Some(why) = why {
+            let size = Vec2::new(self.available().width(), MENU_ROW_H);
+            super::show_tooltip_for(self, Rect::from_min_size(top, size), why);
+        }
+        clicked
     }
 
     /// One menu item for each of `items`, drawn by `row`, as the last part of
@@ -394,9 +412,9 @@ impl Ui<'_> {
             }
 
             let highlight = if is_active {
-                Some(style.palette.hover)
-            } else if hovered {
                 Some(style.palette.active)
+            } else if hovered {
+                Some(style.palette.hover)
             } else {
                 None
             };

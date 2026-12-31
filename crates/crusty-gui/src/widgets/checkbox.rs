@@ -43,7 +43,7 @@ impl<'a> Checkbox<'a> {
         let total = Vec2::new(box_size + gap + label_size.x, box_size.max(label_size.y));
         let rect = ui.allocate(total);
 
-        let hovered = self.enabled && ui.contains_pointer(rect);
+        let hovered = self.enabled && ui.contains_pointer(target(rect));
         let pointer_pressed = ui.ctx().input.pointer_pressed;
         let pointer_released = ui.ctx().input.pointer_released;
         let pointer_down = ui.ctx().input.pointer_down;
@@ -143,6 +143,14 @@ impl<'a> Checkbox<'a> {
             press_anim,
         }
     }
+}
+
+/// What a click hits: the box alone is too small to aim at.
+fn target(rect: Rect) -> Rect {
+    const LEAST: f32 = 22.0;
+    let more = |length: f32| (LEAST - length).max(0.0) * 0.5;
+    let more = Vec2::new(more(rect.width()), more(rect.height()));
+    Rect::from_min_max(rect.min - more, rect.max + more)
 }
 
 /// What the box of a checkbox shows. `on` and `hover` run from 0 to 1.

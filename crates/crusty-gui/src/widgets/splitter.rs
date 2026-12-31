@@ -1,5 +1,8 @@
-use crate::context::{CursorIcon, Direction, Ui, UiOptions};
-use crate::math::{Pos2, Rect, Vec2};
+use std::time::Duration;
+
+use crate::context::{Context, CursorIcon, Direction, Ui, UiOptions};
+use crate::id::Id;
+use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 
 const THICKNESS: f32 = 5.0;
@@ -123,26 +126,11 @@ impl Splitter {
         let bar = bar_rect(ratio);
         let (a, b) = pane_rects(rect, self.side_by_side, bar);
 
-        let highlight = if resp.pressed {
-            1.0
-        } else if resp.hovered {
-            0.55
-        } else {
-            0.0
-        };
-        let color = style
-            .palette
-            .stroke
-            .lerp(style.palette.accent_active, highlight);
-        // Idle: subtle 1px divider; hover/drag: the full grab bar lights up.
-        let visual = if highlight > 0.0 {
-            bar
-        } else {
-            thin_bar(bar, self.side_by_side)
-        };
+        let color = splitter_color(ui.ctx_mut(), bar_id, resp.hovered, resp.pressed);
+        let line = thin_bar(bar, self.side_by_side);
         ui.ctx_mut()
             .paint
-            .push(PaintCmd::Rrect(RectShape::fill(visual, 0.0, color)));
+            .push(PaintCmd::Rrect(RectShape::fill(line, 0.0, color)));
 
         let opts = UiOptions {
             padding: Vec2::ZERO,
@@ -171,6 +159,33 @@ impl Splitter {
         }
         (ra, rb)
     }
+}
+
+/// How long the pointer rests on a splitter before it shows: on the way to something else
+/// it crosses many.
+const REST: f64 = 0.15;
+
+/// The colour of the line between two parts that can be moved: quiet, a bit lighter when
+/// the pointer rests on it, and the accent only while it is dragged. `id` is the splitter's.
+pub fn splitter_color(ctx: &mut Context, id: Id, is_hovered: bool, is_dragged: bool) -> Color {
+    let palette = ctx.style.palette;
+    if is_dragged {
+        return palette.accent_active;
+    }
+    let since = id.with("hovered since");
+    if !is_hovered {
+        ctx.memory.data_remove::<f64>(since);
+        return palette.stroke;
+    }
+    let now = ctx.time();
+    let start = ctx.memory.data_get::<f64>(since).copied().unwrap_or(now);
+    ctx.memory.data_insert(since, start);
+    let left = REST - (now - start);
+    if left > 0.0 {
+        ctx.request_repaint_after(Duration::from_secs_f64(left));
+        return palette.stroke;
+    }
+    palette.stroke_strong
 }
 
 fn bar_rect(rect: Rect, side_by_side: bool, ratio: f32) -> Rect {
