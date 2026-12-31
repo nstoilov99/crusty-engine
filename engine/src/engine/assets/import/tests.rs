@@ -641,3 +641,30 @@ fn replacement_refuses_links_out_of_content() -> Result<(), Box<dyn Error>> {
     assert_eq!(project.text("other.ron"), "other");
     Ok(())
 }
+
+#[test]
+fn failed_model_replacement_restores_settings() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("restore_settings");
+    let root = project.dir.join("content");
+    let input = project.write("tree.obj", TRIANGLE);
+    project.write("sub/paint.mtl", RED);
+    let old = project.write("content/tree.obj", "original");
+    let files = project.files();
+    ImportFile::edit(&files, "tree.obj", |_| {})?;
+    let saved = project.text("content/tree.obj.import");
+    let review = Replacement::review(&root, &input, &old)?;
+    let permissions = old.metadata()?.permissions();
+    let mut readonly = permissions.clone();
+    readonly.set_readonly(true);
+    std::fs::set_permissions(&old, readonly)?;
+    let result = review.model(&files, &Default::default());
+    std::fs::set_permissions(&old, permissions)?;
+    let error = result.expect_err("the source is read-only");
+    assert_eq!(
+        error.downcast_ref::<std::io::Error>().map(|e| e.kind()),
+        Some(std::io::ErrorKind::PermissionDenied)
+    );
+    assert_eq!(project.text("content/tree.obj"), "original");
+    assert_eq!(project.text("content/tree.obj.import"), saved);
+    Ok(())
+}

@@ -4,8 +4,6 @@
 use super::rule::{check_model, files_named_in, name_clips, settings_for};
 use super::{contents, is_source, Contents, ImportFile, Replacement};
 
-// The editor saves here while it imports in the background.
-static EDITS: Mutex<()> = Mutex::new(());
 use crate::engine::assets::asset_source::{beside, clean, free_file_name, stem, AssetFiles};
 use crate::engine::assets::mesh_import::{export_materials, MeshImportSettings};
 use crate::engine::assets::model_loader::load_model_with_pictures;
@@ -16,6 +14,9 @@ use std::error::Error;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+
+// The editor saves here while it imports in the background.
+static EDITS: Mutex<()> = Mutex::new(());
 
 impl ImportFile {
     /// Changes the file of this asset. It is read again for that, so that what

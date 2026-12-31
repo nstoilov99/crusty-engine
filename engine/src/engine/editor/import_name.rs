@@ -10,6 +10,7 @@ use crusty_gui::widgets::{FormRow, Note, TextEdit};
 
 use super::dialogs_crusty::confirm_dialog;
 use super::settings_rows::below;
+use crate::engine::assets::asset_source::free_file_name;
 use crate::engine::assets::import::Replacement;
 
 #[derive(Default, Debug, Clone)]
@@ -42,7 +43,6 @@ impl ReplacePrompt {
         }
     }
 }
-use crate::engine::assets::asset_source::free_file_name;
 
 /// The most of a name that the button of a repair shows.
 const FIX_W: f32 = 160.0;
