@@ -30,6 +30,7 @@ use vulkano::pipeline::{
 };
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
+use super::edit_stack::{EditStack, ReversibleEdit};
 use super::viewport_texture::ViewportTexture;
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::import::ImportFile;
@@ -511,11 +512,38 @@ impl MeshPreviewState {
 // MeshEditorData
 // ---------------------------------------------------------------------------
 
+pub struct SlotEdit {
+    before: Vec<MaterialSlot>,
+    after: Vec<MaterialSlot>,
+}
+
+impl ReversibleEdit for SlotEdit {
+    type Doc = Vec<MaterialSlot>;
+    fn apply(&self, doc: &mut Self::Doc) {
+        doc.clone_from(&self.after);
+    }
+    fn revert(&self, doc: &mut Self::Doc) {
+        doc.clone_from(&self.before);
+    }
+    fn description(&self) -> String {
+        match self.before.len().cmp(&self.after.len()) {
+            std::cmp::Ordering::Less => "Add material slot",
+            std::cmp::Ordering::Greater => "Remove material slot",
+            std::cmp::Ordering::Equal => "Change material",
+        }
+        .into()
+    }
+}
+
 /// Per-mesh editor state, loaded from the `.import` file of the mesh.
 pub struct MeshEditorData {
     /// Content-relative path (e.g. "Defeated.fbx").
     pub mesh_path: String,
     pub material_slots: Vec<MaterialSlot>,
+    pub original: Vec<MaterialSlot>,
+    pub scale: f32,
+    pub stack: EditStack<SlotEdit>,
+    pub show_bounds: bool,
     /// Unsaved changes flag.
     pub dirty: bool,
     /// Save was clicked. The host saves, and shows what went wrong.
@@ -529,6 +557,52 @@ pub struct MeshEditorData {
 }
 
 impl MeshEditorData {
+    pub fn new(mesh_path: String, import: ImportFile) -> Self {
+        Self {
+            mesh_path,
+            original: import.materials.clone(),
+            material_slots: import.materials,
+            scale: import.settings.scale,
+            stack: EditStack::new(),
+            dirty: false,
+            preview: None,
+            preview_dirty: true,
+            save_requested: false,
+            open: true,
+            show_bounds: false,
+        }
+    }
+
+    pub fn refresh(&mut self, import: ImportFile) {
+        self.scale = import.settings.scale;
+        if import.materials != self.material_slots {
+            self.original.clone_from(&import.materials);
+            self.material_slots = import.materials;
+            self.stack = EditStack::new();
+        }
+    }
+
+    pub fn set_slots(&mut self, after: Vec<MaterialSlot>) {
+        if after == self.material_slots {
+            return;
+        }
+        let before = std::mem::replace(&mut self.material_slots, after.clone());
+        self.stack.record(SlotEdit { before, after });
+        self.dirty = true;
+        self.preview_dirty = true;
+    }
+
+    pub fn undo(&mut self) {
+        self.stack.undo(&mut self.material_slots);
+        self.dirty = self.stack.is_dirty();
+        self.preview_dirty = true;
+    }
+    pub fn redo(&mut self) {
+        self.stack.redo(&mut self.material_slots);
+        self.dirty = self.stack.is_dirty();
+        self.preview_dirty = true;
+    }
+
     /// The slots, for a copy of unsaved work.
     pub fn text(&self) -> Result<String, String> {
         ron::to_string(&self.material_slots).map_err(|e| e.to_string())
@@ -536,7 +610,8 @@ impl MeshEditorData {
 
     /// Takes the slots of such a copy, as an unsaved change.
     pub fn restore(&mut self, text: &str) -> Result<(), String> {
-        self.material_slots = ron::from_str(text).map_err(|e| e.to_string())?;
+        self.set_slots(ron::from_str(text).map_err(|e| e.to_string())?);
+        self.stack.mark_unsaved();
         (self.dirty, self.preview_dirty) = (true, true);
         Ok(())
     }
@@ -552,6 +627,27 @@ impl MeshEditorData {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn material_edits_undo_through_save_and_branch() {
+        let mut data = MeshEditorData::new("test".into(), ImportFile::default());
+        let slot = MaterialSlot {
+            name: "Body".into(),
+            material_path: "Red.material".into(),
+        };
+        data.set_slots(vec![slot.clone()]);
+        data.stack.mark_saved();
+        data.set_slots(vec![]);
+        data.undo();
+        assert_eq!(data.material_slots, [slot]);
+        assert!(!data.dirty);
+        data.undo();
+        assert!(data.dirty);
+        data.redo();
+        assert!(!data.dirty);
+        data.set_slots(vec![]);
+        assert!(!data.stack.can_redo());
+    }
+
     #[test]
     fn fit_accounts_for_depth_and_portrait_windows() {
         let size = Vec3::new(1.0, 3.0, 2.0);

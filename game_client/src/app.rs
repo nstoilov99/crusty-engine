@@ -1532,15 +1532,10 @@ impl App {
         let import = ImportFile::read(&files, relative).map_err(|e| e.to_string())?;
         self.editor.scene.mesh_editors.insert(
             relative.to_string(),
-            rust_engine::engine::editor::mesh_editor::MeshEditorData {
-                mesh_path: relative.to_string(),
-                material_slots: import.materials,
-                dirty: false,
-                save_requested: false,
-                preview: None,
-                open: true,
-                preview_dirty: true,
-            },
+            rust_engine::engine::editor::mesh_editor::MeshEditorData::new(
+                relative.to_string(),
+                import,
+            ),
         );
         Ok(())
     }
@@ -1623,6 +1618,7 @@ impl App {
             SecondaryWindowKind::Mesh => {
                 if let Some(data) = self.editor.scene.mesh_editors.get_mut(key) {
                     data.save()?;
+                    data.stack.mark_saved();
                     data.dirty = false;
                 }
             }
@@ -1694,6 +1690,20 @@ impl App {
             }
             if let Some(key) = self.active_table_key() {
                 self.table_edit(&key, action);
+                return;
+            }
+            if let Some(key) = self
+                .edit_target_document()
+                .as_deref()
+                .and_then(|id| id.strip_prefix("mesh:"))
+            {
+                if let Some(mesh) = self.editor.scene.mesh_editors.get_mut(key) {
+                    match action {
+                        EditorAction::Undo => mesh.undo(),
+                        EditorAction::Redo => mesh.redo(),
+                        _ => {}
+                    }
+                }
                 return;
             }
             // Nor is the scene behind another document what the user means.
@@ -4579,6 +4589,7 @@ impl App {
                                                 texture: mesh_textures.get(&key).and_then(|e| e.id),
                                                 asset_browser: &mut *asset_browser,
                                                 icons,
+                                                focused: graph_focused_tab.as_deref() == Some(tab),
                                                 float_thumbs: None,
                                             },
                                         ),
@@ -5942,6 +5953,7 @@ impl App {
                 ..menu!(it.stack)
             }),
             // The others have no clipboard.
+            "mesh" => scene.mesh_editors.get(key).map(|it| menu!(it.stack)),
             "curve" => scene.curve_editors.get(key).map(|it| palette::EditState {
                 has_deletable: it.has_selection(),
                 ..menu!(it.stack)
@@ -7188,6 +7200,7 @@ impl App {
                                     texture: mesh_tex.get(&key).copied(),
                                     asset_browser: &mut *asset_browser,
                                     icons,
+                                    focused: !carries_tab,
                                     float_thumbs: Some(thumbs),
                                 },
                             ),
