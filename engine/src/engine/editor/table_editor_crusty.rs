@@ -234,6 +234,10 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
     let end = Rect::from_min_max(Pos2::new(bar.max.x - end_w, bar.min.y), bar.max);
     let id = ui.alloc_id("end");
     ui.run_at(end, Direction::LeftToRight, id, options, |ui| {
+        if let Some(publish) = publish {
+            ui.name_next("Publish Data");
+            state.wants_publish |= publish.show(ui).clicked;
+        }
         ui.name_next("more");
         let more = button("more", "Import or export CSV").show(ui);
         let popup = id.with("csv");

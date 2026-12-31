@@ -15,8 +15,7 @@ pub const SCENE: &str = "scenes/hills.scene";
 pub const WORLD: &str = "world/hills.world.ron";
 pub const SECTORS: [i32; 2] = [-1, 0];
 pub const UNSAVED: &str = r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#;
-pub const SAVED: &str =
-    r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#;
+pub const SAVED: &str = r#"AssertWidget(widget: "status/unsaved", exists: false)"#;
 pub const SAVE: &str = "Tap(key: KeyS, with: [ControlLeft])";
 
 pub fn flat(height: f32) -> Sector {

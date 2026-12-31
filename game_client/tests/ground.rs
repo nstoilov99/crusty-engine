@@ -85,8 +85,7 @@ fn unsaved_ground_comes_back_and_is_saved_with_its_scene() {
         &[
             RESTORE,
             r#"Click(widget: "toolbar/play settings")"#,
-            r#"Click(widget: "toolbar/play settings/Mode")"#,
-            r#"Click(widget: "toolbar/play settings/Mode/Play As Client")"#,
+            r#"Click(widget: "toolbar/play settings/Mode/Join a server")"#,
             "Tap(key: Escape)",
             play,
             r#"AssertWidget(widget: "status/state", text: "Ready")"#,
