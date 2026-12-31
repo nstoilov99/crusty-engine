@@ -209,7 +209,8 @@ fn a_floor_on_the_ground_hides_the_grid() {
     }
 }
 
-/// Lines that begin 2 cm behind the edge of a plate and run past it, away from the camera.
+/// Lines that begin 2 cm behind the edge of a plate and come out three pixels further on, but
+/// far away: in each pixel their depth changes by more than the plate is in front of them.
 #[test]
 fn a_line_that_comes_out_behind_an_edge_is_not_seen_through_it() {
     let Some(mut stage) = dark() else {
@@ -227,8 +228,8 @@ fn a_line_that_comes_out_behind_an_edge_is_not_seen_through_it() {
         .map(|row| {
             let (z, side) = (row as f32 * 0.17, if row % 2 == 0 { 1.0 } else { -1.0 });
             [
-                PLACE + Vec3::new(0.02, 1.98 * side, z),
-                PLACE + Vec3::new(4.0, 3.2 * side, z * 1.4),
+                PLACE + Vec3::new(0.02, 1.995 * side, z),
+                PLACE + Vec3::new(30.0, 8.6 * side, z * 4.0),
             ]
         })
         .collect();
@@ -238,7 +239,7 @@ fn a_line_that_comes_out_behind_an_edge_is_not_seen_through_it() {
         stage.jitter = jitter;
         stage.draw(&camera, &[plate]);
         let (picture, depth) = (stage.picture(), stage.depth());
-        assert!(lit(&picture) > 50, "{jitter}: they go on past it");
+        assert!(lit(&picture) > 20, "{jitter}: they go on past it");
         let through = (0..depth.len()).filter(|&at| depth[at] > 0.0 && picture[at][1] > 8);
         assert_eq!(through.count(), 0, "{jitter}");
     }
