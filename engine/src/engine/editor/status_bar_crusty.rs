@@ -6,7 +6,7 @@
 //! pointer ([`hints`](super::hints)); on the right what runs in the background, whether the
 //! game runs, and how much is unsaved with Save beside it.
 
-use crusty_gui::context::Ui;
+use crusty_gui::context::{CursorIcon, Ui};
 use crusty_gui::id::Id;
 
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
@@ -342,6 +342,28 @@ fn message_counts(ui: &mut Ui, ctx: &mut StatusBarCtx, mut x: f32, cy: f32) -> f
     x
 }
 
+/// The reason beside Save as a way to what is wrong.
+#[derive(Default, Clone, Copy)]
+struct ReasonLink {
+    /// A document that was drawn in this frame can show where it is wrong.
+    is_offered: bool,
+    is_clicked: bool,
+}
+
+fn reason_link<'a>(ui: &'a mut Ui<'_>) -> &'a mut ReasonLink {
+    let memory = &mut ui.ctx_mut().memory;
+    memory.data_get_or_insert_with(Id::new("save reason link"), ReasonLink::default)
+}
+
+/// Called in each frame by the document in front when it can show why it is not saved: the
+/// reason beside Save, which is drawn after it, can then be clicked. Returns whether it
+/// was, in the frame before.
+pub fn reason_shows_where(ui: &mut Ui) -> bool {
+    let link = reason_link(ui);
+    link.is_offered = true;
+    std::mem::take(&mut link.is_clicked)
+}
+
 /// Save, with its right edge at `right`. Returns its left edge and what a
 /// click asks for.
 fn save_button(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx) -> (f32, MenuAction) {
@@ -383,11 +405,24 @@ fn save_reason(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx) -> f32 {
         .painter()
         .elide(reason, WORD_SIZE, REASON_MAX_W, Elide::End);
     let at = Pos2::new(right - word_width(ui, &text), cy - WORD_SIZE * 1.25 * 0.5);
-    let color = ui.style().palette.text_secondary;
+    // A warning: it is why the button beside it is off.
+    let color = ctx.theme.palette.status.warning;
     let used = ui.painter().text(at, &text, WORD_SIZE, color, None);
+    let area = Rect::from_min_size(at, used);
     let id = ui.alloc_id("save reason");
     ui.name_next("save reason");
-    ui.record(id, WidgetKind::Label, reason, Rect::from_min_size(at, used));
+    let link = std::mem::take(reason_link(ui));
+    if link.is_offered {
+        // The document in front can show where it is wrong: the words are the way there.
+        let reason = ui.interact(id, area.expand(4.0));
+        if reason.hovered {
+            let from = Pos2::new(area.min.x, area.max.y);
+            ui.painter().line_segment(from, area.max, 1.0, color);
+            ui.ctx_mut().set_cursor_icon(CursorIcon::Pointer);
+        }
+        reason_link(ui).is_clicked = reason.clicked;
+    }
+    ui.record(id, WidgetKind::Label, reason, area);
     at.x - 4.0
 }
 
