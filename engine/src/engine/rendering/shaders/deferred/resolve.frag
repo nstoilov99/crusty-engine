@@ -160,7 +160,7 @@ void main() {
     // horizon, one between them.
     float middle = texelFetch(scene_depth, pixel, 0).r;
     bool is_edge = farthest < NEARER * nearest
-        && (middle > SAME * nearest || farthest > SAME * middle);
+        && (middle > SAME * nearest || farthest >= SAME * middle);
     // The velocity's own steps are a thousandth of it.
     bool moves = is_edge && distance(moved, behind) > APART + 0.002 * length(moved);
     float was_ahead = SKY;

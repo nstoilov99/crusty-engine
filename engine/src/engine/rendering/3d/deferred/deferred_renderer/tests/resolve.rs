@@ -277,6 +277,38 @@ fn a_thin_wire_stays() {
     assert!(all);
 }
 
+/// A plate that goes a pixel to the right with each frame. One side of it is in the middle of
+/// a pixel, so half of the frames have it there and half have the sky.
+#[test]
+fn the_side_of_what_moves_does_not_flicker() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let camera = front();
+    // At 10 m.
+    let pixel = 20.0 * (camera.fov / 2.0).tan() / SIZE[1] as f32;
+    let camera = camera.view();
+    let light: Vec<f32> = (0..32)
+        .map(|frame| {
+            let middle = (frame as f32 - 16.0 + 3.75) * pixel;
+            let plate = Thing {
+                entity: scene.entities[0],
+                mesh: &scene.cube,
+                model: Mat4::from_translation(PLACE + Vec3::Y * middle)
+                    * Mat4::from_scale(Vec3::new(0.001, 6.5 * pixel, 4.0)),
+                palette: &[],
+            };
+            scene.stage.draw(&camera, &[plate]);
+            let hdr = scene.stage.hdr();
+            hdr.iter().map(|light| light.element_sum()).sum()
+        })
+        .collect();
+    let change = |two: &[f32]| (two[1] / two[0] - 1.0).abs();
+    let most = light[8..].windows(2).map(change).fold(0.0, f32::max);
+    println!("side {most}");
+    assert!(most < 0.04, "{most}");
+}
+
 /// The camera goes to the side in uneven steps, and the ground's rows go apart by nearly as
 /// much as an edge does.
 #[test]

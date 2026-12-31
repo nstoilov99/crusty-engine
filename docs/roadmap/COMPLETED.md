@@ -5691,6 +5691,41 @@ collision and at times the ground. That is not the gate's number, which counts o
 
 - **Whoever changes a shader on Windows** needs Ubuntu 24.04 (WSL, or the build server) for the files to commit.
 
+### M16.14 Temporal anti-aliasing
+**Status:** ✅ **Complete** (@@DATE@@), in [#202](https://github.com/nstoilov99/crusty-engine/pull/202) (the harness), [#203](https://github.com/nstoilov99/crusty-engine/pull/203) (one owner of the last frame), [#@@C@@](https://github.com/nstoilov99/crusty-engine/pull/@@C@@) (grid, lines and outline) and [#@@D@@](https://github.com/nstoilov99/crusty-engine/pull/@@D@@) (the resolve). Closes CRU-212, CRU-148, CRU-160 and CRU-163.
+
+**Goal:** edges stand still and look smooth.
+
+**What changed**
+
+- **Each frame is drawn at another of 8 places in the pixel and joins the mean of the last ones** (`resolve_pass.rs`, `resolve.frag`), after the particles and before bloom, exposure and tone mapping. Up to 20 frames count where nothing moves, 10 elsewhere.
+- **The harness has a reference:** `--supersample` draws a captured frame 16 times. A scenario asks for a similarity with it, over the whole picture and at the edges, and that nothing is left where a thing was (`trail`).
+- **`LastFrame` alone decides whether a frame goes on from the last one.** A respawn, and a correction of the own player by more than 5 m, begin a new picture.
+- **Grid, debug lines and outline** are drawn after the resolve, without a jitter, and read the scene's depth.
+- **Exposure measures the resolved picture** (CRU-163), and `ssao_intensity`, which nothing read, is gone (CRU-160).
+
+**Decisions**
+
+- **What is thinner than a pixel has a memory of its own.** Holding the mean to the colours around the pixel is what keeps ghosts away, and it also wipes out a wire that this frame missed. How much something stood out in two directions or more is remembered for a few frames, but not where it moves against what is behind it.
+- **The edge of what moves is remembered too:** if the last frame had one and this frame does not, the mean is dropped. The depth alone does not tell for a thing that is never the whole 3 x 3 pixels.
+- **No sharpening:** the ground is similar enough without it, and a fixed step would sharpen what stands still as well.
+
+| Acceptance | |
+|---|---|
+| Still pictures like the reference: at least 0.95, and at the edges 0.98 | ✅ `verify`: @@SIM@@ |
+| Nothing left of what has gone, 8 frames and 1 s later | ✅ `falling_after_smooth`, `spark_after_smooth`: 0 pixels |
+| A cut shows no trace in its first frame | ✅ test: the same, bit by bit, as a first frame |
+| With the setting off, images are unchanged | ✅ `verify`: every scenario from before runs with it off, and no picture changed by the resolve |
+| The ground stays sharp while the camera turns: at least 0.9 | ✅ @@TURN@@, held at 0.98 |
+| At most 0.3 ms at 1920 x 1080 on the RTX 5080 | @@SPEED@@ |
+
+**Deferred ledger**
+
+- **A wire thinner than a pixel flickers while the camera walks past it,** as it did before. Holding it needs the way that it went, which a frame that misses it does not know.
+- **A line without a velocity,** such as a wire's shadow that moves, is too weak, and a fine crease on a moving character too light.
+- **Something a pixel wide that starts from rest by several pixels in one frame,** right beside what stays, leaves a trace there.
+- **The ground has 80 to 90% of the contrast of the reference.** A mip chosen a little finer would help; M16.15 has to choose it anyway.
+
 ---
 
 ## M17: Server scale II

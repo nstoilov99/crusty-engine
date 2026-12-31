@@ -2092,6 +2092,24 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   the pixel's own. So at the edge of something in front, or on ground that is seen from
   nearly along it, a pixel may still go on and off. A new pass over the picture does the same.
 
+## Anti-aliasing Gotchas (M16.14)
+
+- **Every rule that keeps ghosts away also takes something thin away.** A wire of half a pixel
+  is missed by half of the frames, and the 3 x 3 pixels of those have nothing of it. When the
+  mean was held to them alone, the wire kept a tenth of its light, and the similarity of the
+  whole picture was still 0.99. So after a change to `resolve.frag` look at `wires_smooth`
+  beside `wires_supersampled`, and run the tests in `deferred_renderer/tests/resolve.rs`: they
+  measure a wire's light, what a wire and a cube leave behind, and how much a still picture
+  flickers.
+- **What a new pass draws needs a velocity, or a word in the picture's alpha.** Without either
+  the mean takes it for something that stands still: a line a pixel wide that moves is nearly
+  gone. Particles write how bright they are into the alpha, and the mean counts less there.
+- **What reads the scene's depth or velocity after the scene gets them with the jitter.** The
+  resolved picture has none.
+- **Captures without `anti_aliasing: true` run with `--no-anti-aliasing`,** so that a golden of
+  another pass does not change with the resolve. With it a picture depends on the frames
+  before it: give the scenario at least 32.
+
 ## Local Server Gotchas (M12.5)
 
 - **Run it.** `cargo xtask host` starts SpacetimeDB on 127.0.0.1:3100 unless it

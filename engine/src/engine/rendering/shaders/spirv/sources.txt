@@ -31,7 +31,7 @@ d75c58ab5c239f94 deferred/grid.vert
 188b2fd9cb8c5ce3 deferred/outline.frag
 944f56796efef934 deferred/outline_mask.frag
 66952372cc1ea30a deferred/outline_mask.vert
-af35c8d9c3add7ca deferred/resolve.frag
+bf93676e0ef65f85 deferred/resolve.frag
 b5bcf7da6e9015ad deferred/scene_depth.glsl
 13f110fe93b5b449 deferred/shadow_cascades.glsl
 94cb1cb4dbbdc46a deferred/shadow_probe.comp
