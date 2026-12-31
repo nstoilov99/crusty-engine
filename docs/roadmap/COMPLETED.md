@@ -5692,7 +5692,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **Whoever changes a shader on Windows** needs Ubuntu 24.04 (WSL, or the build server) for the files to commit.
 
 ### M16.14 Temporal anti-aliasing
-**Status:** ✅ **Complete** (@@DATE@@), in [#202](https://github.com/nstoilov99/crusty-engine/pull/202) (the harness), [#203](https://github.com/nstoilov99/crusty-engine/pull/203) (one owner of the last frame), [#@@C@@](https://github.com/nstoilov99/crusty-engine/pull/@@C@@) (grid, lines and outline) and [#@@D@@](https://github.com/nstoilov99/crusty-engine/pull/@@D@@) (the resolve). Closes CRU-212, CRU-148, CRU-160 and CRU-163.
+**Status:** ✅ **Complete** (@@DATE@@), in [#202](https://github.com/nstoilov99/crusty-engine/pull/202) (the harness), [#203](https://github.com/nstoilov99/crusty-engine/pull/203) (one owner of the last frame), [#205](https://github.com/nstoilov99/crusty-engine/pull/205) (grid, lines and outline) and [#206](https://github.com/nstoilov99/crusty-engine/pull/206) (the resolve). Closes CRU-212, CRU-148, CRU-160 and CRU-163.
 
 **Goal:** edges stand still and look smooth.
 
@@ -5712,11 +5712,11 @@ collision and at times the ground. That is not the gate's number, which counts o
 
 | Acceptance | |
 |---|---|
-| Still pictures like the reference: at least 0.95, and at the edges 0.98 | ✅ `verify`: @@SIM@@ |
+| Still pictures like the reference: at least 0.95, and at the edges 0.98 | ✅ `verify`: `reference_ssao` 0.9994 and 0.9933, `greybox` 0.9995 and 0.9959, wires and leaves 0.9990 and 0.9957 |
 | Nothing left of what has gone, 8 frames and 1 s later | ✅ `falling_after_smooth`, `spark_after_smooth`: 0 pixels |
 | A cut shows no trace in its first frame | ✅ test: the same, bit by bit, as a first frame |
 | With the setting off, images are unchanged | ✅ `verify`: every scenario from before runs with it off, and no picture changed by the resolve |
-| The ground stays sharp while the camera turns: at least 0.9 | ✅ @@TURN@@, held at 0.98 |
+| The ground stays sharp while the camera turns: at least 0.9 | ✅ 0.9922, held at 0.98 |
 | At most 0.3 ms at 1920 x 1080 on the RTX 5080 | @@SPEED@@ |
 
 **Deferred ledger**
