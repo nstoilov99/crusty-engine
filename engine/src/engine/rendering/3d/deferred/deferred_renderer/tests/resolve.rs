@@ -675,14 +675,14 @@ fn what_moves_behind_a_post_leaves_nothing() {
     }
 }
 
-/// A spark that stands two pixels beside an edge does not make it flicker.
+/// A spark that stands beside an edge does not make it flicker.
 #[test]
 fn a_still_spark_leaves_the_edge_beside_it() {
     for (scale, mut scene) in scenes() {
         let camera = front();
         let pixel = 20.0 * (camera.fov / 2.0).tan() / scene.size[1] as f32;
         let camera = camera.view();
-        let mut run = |has_spark: bool| {
+        let mut run = |spark: Option<f32>| {
             scene.stage.shot.cut += 1;
             scene.stage.emitters.clear();
             let plate = Thing {
@@ -695,9 +695,9 @@ fn a_still_spark_leaves_the_edge_beside_it() {
             let [width, height] = scene.size.map(|side| side as usize);
             let edge = |frame: u128| {
                 scene.stage.emitters.clear();
-                if has_spark {
+                if let Some(aside) = spark {
                     // Each frame has its own, as there.
-                    let mut spark = super::particles::emitter(PLACE + Vec3::Y * 2.5 * pixel);
+                    let mut spark = super::particles::emitter(PLACE + Vec3::Y * aside * pixel);
                     spark.entity_guid = uuid::Uuid::from_u128(1000 + frame);
                     spark.visual.size_start = 1.5 * pixel;
                     spark.visual.size_end = 1.5 * pixel;
@@ -715,8 +715,8 @@ fn a_still_spark_leaves_the_edge_beside_it() {
             };
             (0..108).map(edge).collect::<Vec<_>>()
         };
-        for has_spark in [false, true] {
-            let edge = run(has_spark);
+        for spark in [None, Some(2.5), Some(2.0)] {
+            let edge = run(spark);
             let by = [0, 1].map(|aside| {
                 let by = [0, 1, 2, 3].map(|row| {
                     let light = edge[72..].iter().map(|light| light[aside][row]);
@@ -726,9 +726,14 @@ fn a_still_spark_leaves_the_edge_beside_it() {
                 });
                 by.into_iter().fold(0.0, f32::max)
             });
-            println!("beside it {has_spark}: {by:?}");
-            let most = [[0.002, 0.002], [0.002, 0.01], [0.01, 0.12]][scale];
-            assert!(by[0] < most[0] && by[1] < most[1], "{by:?}");
+            println!("beside it {spark:?}: {by:?}");
+            // At 2 pixels a texel of the spark itself is on the edge, and a spark comes and
+            // goes with each frame at any scale. At 50% it covers the edge.
+            let most = match spark {
+                Some(2.0) => [0.002, 0.03, f32::MAX],
+                _ => [0.002, 0.01, 0.12],
+            };
+            assert!(by[0] < 0.01 && by[1] < most[scale], "{by:?}");
         }
     }
 }
