@@ -34,6 +34,8 @@ const PICTURE: f32 = 44.0;
 const LEAST_NAME: f32 = 160.0;
 /// Between the big picture and what is beside it.
 const PICTURE_GAP: f32 = 6.0;
+/// The eyedropper and the key that shows the asset.
+const BUTTONS_W: f32 = 2.0 * ICON_BUTTON + GAP;
 
 /// The name of an asset as a field and a list show it: without the folders and the
 /// ending, which the picture and the tooltip tell.
@@ -104,8 +106,8 @@ pub(super) struct AssetSlot<'a> {
     pub mixed: bool,
     /// One line of the height of a control, for a list of them.
     pub is_compact: bool,
-    /// The asset browser is behind the window of the field, and nothing can be selected or
-    /// dragged there.
+    /// A row of a window with settings: the name and its list, without a picture and without
+    /// keys. The asset browser is behind that window, so there is nothing to take or to show.
     pub in_window: bool,
     /// It shows the asset and changes nothing: no list and no buttons.
     pub is_read_only: bool,
@@ -157,16 +159,9 @@ impl<'a> AssetSlot<'a> {
     /// The room of the name in a field that is this wide.
     fn name_width(&self, width: f32) -> f32 {
         match self.layout(width) {
-            Layout::Line if self.is_read_only => width,
-            Layout::Line => width - self.buttons_width() - GAP,
+            Layout::Line if self.is_read_only || self.in_window => width,
+            Layout::Line => width - BUTTONS_W - GAP,
             Layout::Big => width - (PICTURE + 4.0 + 2.0) - PICTURE_GAP,
-        }
-    }
-
-    fn buttons_width(&self) -> f32 {
-        match self.in_window {
-            true => ICON_BUTTON,
-            false => 2.0 * ICON_BUTTON + GAP,
         }
     }
 
@@ -229,7 +224,7 @@ impl<'a> AssetSlot<'a> {
 
         // At the right end in both, so that they are below each other in a panel.
         let buttons = Pos2::new(
-            rect.max.x - self.buttons_width(),
+            rect.max.x - BUTTONS_W,
             rect.max.y - (control + ICON_BUTTON) * 0.5,
         );
         let (thumb, name_rect) = match layout {
@@ -240,8 +235,8 @@ impl<'a> AssetSlot<'a> {
                 (Some(thumb), Rect::from_min_max(start, end))
             }
             Layout::Line => {
-                let end = Pos2::new(buttons.x - GAP, rect.max.y);
-                (None, Rect::from_min_max(rect.min, end))
+                let size = Vec2::new(self.name_width(rect.width()), rect.height());
+                (None, Rect::from_min_size(rect.min, size))
             }
         };
 
@@ -299,7 +294,7 @@ impl<'a> AssetSlot<'a> {
             let icon = icon.filter(|_| layout == Layout::Line);
             ReadSlot::new(text)
                 .color(color)
-                .icon(icon)
+                .icon(icon.filter(|_| !self.in_window))
                 .show_in(ui, slot);
             ui.name_next(self.name);
             if let Some(node) = ui.record(pid.with("read"), WidgetKind::Label, "", slot) {
@@ -326,7 +321,8 @@ impl<'a> AssetSlot<'a> {
             script_value: if self.mixed { MIXED } else { path },
             shown: text,
             color,
-            picture: (layout == Layout::Line && !path.is_empty()).then_some(picture),
+            picture: (layout == Layout::Line && !self.in_window && !path.is_empty())
+                .then_some(picture),
             note: match (missing, self.parent) {
                 (true, _) => Some("missing"),
                 (false, Some(_)) => Some("inherited"),
@@ -397,7 +393,7 @@ impl<'a> AssetSlot<'a> {
             true => "Show it in the asset browser",
             false => "There is no file of it to show",
         };
-        if button(ui, "locate", tip, "locate", meta.is_some()) {
+        if !self.in_window && button(ui, "locate", tip, "locate", meta.is_some()) {
             if let Some(m) = &meta {
                 asset_browser.show_asset(m.id);
             }

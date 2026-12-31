@@ -544,7 +544,7 @@ mod editor {
                 // Room for every folder.
                 (frame: 6, do: Drag(from: Widget(\"dock/split/hierarchy+assets\"), to: At(640, 250))),
                 (frame: 14, do: AssertNamed),
-                (frame: 15, do: Click(widget: \"dock/assets/folders/Content/expand\")),
+                (frame: 15, do: AssertWidget(widget: \"dock/assets/folders/graphs\")),
                 (frame: 19, do: Click(widget: \"dock/assets/folders/graphs\")),
                 (frame: 24, do: AssertNamed),
                 (frame: 24, do: AssertWidget(widget: \"dock/assets/folders/graphs\", checked: true)),

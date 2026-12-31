@@ -39,26 +39,33 @@ pub(super) struct Header {
     pub small: Rect,
 }
 
-/// The tile of the header. What it says is up to the caller: see [`Header::say`].
-pub(super) fn header(ui: &mut Ui, tile: Tile) -> Header {
+/// The tile of the header, for a thing that has a kind. What it says is up to the caller: see
+/// [`Header::say`].
+pub(super) fn header(ui: &mut Ui, tile: impl Into<Option<Tile>>) -> Header {
     let style = ui.style();
     let palette = style.palette;
     let room = ui.available();
     let at = Pos2::new(room.min.x + MARGIN, ui.cursor().y + 4.0);
     ui.allocate(Vec2::new(room.width(), TILE + 10.0));
     let rect = Rect::from_min_size(at, Vec2::splat(TILE));
-    let (ground, edge) = (
-        palette.panel.lerp(tile.color, 0.22),
-        palette.panel.lerp(tile.color, 0.45),
-    );
-    let rounding = style.rounding.widget;
-    ui.painter().rect_filled(rect, rounding, ground);
-    ui.painter()
-        .rect_stroke(rect, rounding, style.metrics.border, edge);
-    if let Some(icon) = tile.icon {
-        paint_icon(ui, icon, rect.center(), 24.0, own_colors(false));
+    let tile = tile.into();
+    if let Some(tile) = tile {
+        let (ground, edge) = (
+            palette.panel.lerp(tile.color, 0.22),
+            palette.panel.lerp(tile.color, 0.45),
+        );
+        let rounding = style.rounding.widget;
+        ui.painter().rect_filled(rect, rounding, ground);
+        ui.painter()
+            .rect_stroke(rect, rounding, style.metrics.border, edge);
+        if let Some(icon) = tile.icon {
+            paint_icon(ui, icon, rect.center(), 24.0, own_colors(false));
+        }
     }
-    let left = rect.max.x + 8.0;
+    let left = match tile {
+        Some(_) => rect.max.x + 8.0,
+        None => rect.min.x,
+    };
     let right = (room.max.x - MARGIN).max(left);
     let small = rect.max.y - style.fonts.small - 3.0;
     Header {
