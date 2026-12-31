@@ -585,7 +585,7 @@ fn a_toolbar_is_one_stop_for_tab() {
 #[test]
 fn a_divider_stays_where_it_was_put() {
     let mut h = harness_or_skip!([400, 200]);
-    let mut frame = |h: &mut common::Harness, events| {
+    let frame = |h: &mut common::Harness, events| {
         let mut left = 0.0;
         h.frame(events, |ui: &mut Ui| {
             let sides = Splitter::horizontal("sides").min_sizes(20.0, 20.0);
