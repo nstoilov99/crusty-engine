@@ -330,7 +330,16 @@ impl Ui<'_> {
         let clicked = self.menu_row_marked(label, shortcut, why.is_none(), None, color);
         if let Some(why) = why {
             let size = Vec2::new(self.available().width(), MENU_ROW_H);
-            super::show_tooltip_for(self, Rect::from_min_size(top, size), why);
+            let rect = Rect::from_min_size(top, size);
+            super::show_tooltip_for(self, rect, why);
+            // The arrow keys stop at it too, or nobody without a pointer learns the reason.
+            let id = self.alloc_id(("menu_reason", label));
+            let (focused, _) = super::focus_interact(self, id, false);
+            self.row_keys(focused);
+            if focused {
+                self.focus_ring(rect);
+                super::Tooltip::new(why).show_focused(self, rect);
+            }
         }
         clicked
     }

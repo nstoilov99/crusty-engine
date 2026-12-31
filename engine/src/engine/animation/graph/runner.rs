@@ -58,8 +58,8 @@ pub struct AnimGraphRunner {
     /// The animation graph that runs.
     #[schema(asset = "animgraph")]
     pub graph: String,
-    /// Off, it does not run. What is set here stays, but the graph starts anew when
-    /// it is on again.
+    /// Turn off to stop it. Your settings stay, but the graph starts over when you turn it
+    /// on again.
     pub enabled: bool,
 }
 
@@ -1518,11 +1518,8 @@ const STRAIGHT_KNEE_EPS: f32 = 0.01;
 ///
 /// - `Offset` goals land on the pre-pelvis animated tip recorded above.
 /// - A locked foot uses its held point unless that lies beyond
-///   [`LOCK_REACH`] of the leg length: then the offset target stands in
-///   (or the chain skips) and the lock asks to be released.
 /// - A releasing foot lerps from the held point to the offset target.
 /// - A missing pole comes from the chain's own knee ([`ik::bend_direction`]),
-///   stabilised across near-straight frames via `pole_dir`, model up last.
 fn two_bone_goal(
     chain: &mut ArmedIkChain,
     model_space: &[glam::Mat4],

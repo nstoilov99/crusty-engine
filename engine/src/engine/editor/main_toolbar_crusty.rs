@@ -92,9 +92,12 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
     let top = bar.center().y - BUTTON_H * 0.5;
     let slot = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, BUTTON_H));
 
-    // ── left. Add is as wide as its label. Over a material or a sound, which
-    // it adds nothing to, it keeps its place and says why it is off.
-    let add = add_menu(ui, Pos2::new(bar.min.x + MARGIN, top), &ctx, action);
+    // ── left. Add is as wide as its label. A material or a sound has nothing to add to.
+    let left = Pos2::new(bar.min.x + MARGIN, top);
+    let add = match ctx.scene_in_front {
+        true => add_menu(ui, left, &ctx, action),
+        false => Rect::from_min_size(left, Vec2::ZERO),
+    };
 
     // ── middle. In a narrow window it gives way to Add.
     let widths = [PLAY_W, PLAY_W, PLAY_W, PLAY_W, CARET_W];
@@ -152,19 +155,17 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
 
 /// Returns the rect its button took.
 fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuAction) -> Rect {
-    let editing = ctx.play.mode == PlayMode::Edit;
-    let usable = editing && ctx.scene_in_front;
+    let usable = ctx.play.mode == PlayMode::Edit;
     let list = ui.alloc_id("add_popup");
-    let button = bar_button(ctx.icons.get("add"), "Add")
-        .ghost()
-        .caret()
+    let button = Button::add(ui, "Add")
+        .takes_focus(false)
+        .tab_stop()
         .enabled(usable)
         .open(usable && Popup::is_open(ui, list))
-        .tooltip(match (ctx.scene_in_front, editing, ctx.in_prefab) {
-            (false, _, _) => "Add\nGo to a scene or a prefab first: this document has no entities.",
-            (true, true, false) => "Add an entity to the scene",
-            (true, true, true) => "Add an entity to the prefab",
-            (true, false, _) => "Add\nStop the game first.",
+        .tooltip(match (usable, ctx.in_prefab) {
+            (true, false) => "Add an entity to the scene",
+            (true, true) => "Add an entity to the prefab",
+            (false, _) => "Add\nStop the game first.",
         });
     let rect = fit(ui, &button, min);
     ui.name_next("add");
@@ -184,7 +185,7 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
         id: list,
         anchor: rect,
         nothing: None,
-        hint: "Search",
+        hint: "Search objects",
         empty: "Nothing to add",
         mixed: false,
         rows: (room / pick_list::ROW_H).clamp(8.0, 24.0) as usize,
@@ -367,8 +368,16 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
         });
     show(ui, "stop", button, running, MenuAction::Stop);
 
+    // As bright as its neighbours, which have colours of their own.
+    let eject_color = ui.style().palette.text;
+    let eject_color = match (running, ejected) {
+        (false, _) => eject_color.with_alpha(own_colors(true).a),
+        (true, false) => eject_color,
+        (true, true) => ui.style().palette.accent_active,
+    };
     let button = icon_button(ctx.icons, "eject", "E")
         .at(eject)
+        .icon_tint(eject_color)
         .toggled(ejected)
         .tooltip(match (running, ejected) {
             (false, _) => "Eject (F8)\nFly the camera while the game runs.",

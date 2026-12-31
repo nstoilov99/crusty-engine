@@ -20,7 +20,7 @@ pub fn context_menu_for(
     body: impl FnOnce(&mut Ui),
 ) {
     let open_at = context_menu_opens(ui, rect);
-    context_menu_at(ui, id_source, open_at, body)
+    context_menu_at(ui, id_source, open_at, body);
 }
 
 /// Where the menu of `rect` opens in this frame, for a host that has something to do before
@@ -40,13 +40,13 @@ pub fn context_menu_opens(ui: &mut Ui, rect: Rect) -> Option<Pos2> {
 
 /// Programmatically-opened variant of [`context_menu_for`]: the host detects
 /// the right-click itself (e.g. the dock reporting a tab right-click) and
-/// passes the pointer position on that frame. Same close semantics.
+/// passes the pointer position on that frame. Same close semantics. Returns whether it is open.
 pub fn context_menu_at(
     ui: &mut Ui,
     id_source: impl std::hash::Hash,
     open_at: Option<Pos2>,
     body: impl FnOnce(&mut Ui),
-) {
+) -> bool {
     let style = ui.style();
     let id = ui.alloc_id(("context_menu", &id_source));
 
@@ -145,4 +145,5 @@ pub fn context_menu_at(
     mem.seen_this_frame = true;
     mem.bool_state = is_open;
     mem.aux_vec2 = anchor;
+    is_open
 }

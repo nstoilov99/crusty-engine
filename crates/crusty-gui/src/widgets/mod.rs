@@ -163,7 +163,7 @@ pub(crate) fn tab_stop_interact(ui: &mut Ui, id: crate::id::Id) -> (bool, bool) 
 /// The ground of a field drawn as a slot ([`Style::slot_fields`]
 /// (crate::style::Style::slot_fields)): dark, lighter with a thin edge under
 /// the pointer, an accent edge while it is `busy` (typed in, or open).
-pub(crate) fn paint_slot(ui: &mut Ui, rect: Rect, fill: Option<Color>, hover: f32, busy: bool) {
+pub fn paint_slot(ui: &mut Ui, rect: Rect, fill: Option<Color>, hover: f32, busy: bool) {
     let style = ui.style();
     let p = &style.palette;
     let hover = if busy { 0.0 } else { hover };

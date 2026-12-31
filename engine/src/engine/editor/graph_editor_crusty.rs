@@ -25,11 +25,12 @@ use crusty_gui::layer::Order;
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{Painter, TextureId};
 use crusty_gui::style::Style;
-use crusty_gui::text::FontFamily;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    Button, Canvas, CanvasScope, CanvasView, Checkbox, ComboBox, DragValue, FormRow, HintStrip,
-    Popup, ScrollArea, SearchField, SelectableValue, TextEdit, Tooltip,
+    format_number, quantity, Button, Canvas, CanvasScope, CanvasView, Checkbox, ComboBox,
+    DragValue, FormRow, HintStrip, Popup, ScrollArea, SearchField, SelectableValue, TextEdit,
+    Tooltip,
 };
 
 use super::anim_graph_preview::PANEL_INSTANCE_NAME;
@@ -56,6 +57,7 @@ use super::graph_prefs::{WirePrefs, WireStyle};
 use super::graph_problems::{anchor_node, explain, plain_message, problems, property_of};
 use super::graph_wire_router::{self as router, point_polyline_distance, RouteMeta};
 use super::icons::paint_icon;
+use super::input_names::{InputName, InputNameField, InputPick};
 use super::keymap::{Action, ActionStatus, Context, Keymap};
 use super::row_layout::axis_colors;
 use super::theme::{
@@ -121,7 +123,7 @@ const NO_FIT_VEIL: f32 = 0.68;
 /// The hairline around a node: a trace of light, not a frame.
 const NODE_EDGE: f32 = 0.05;
 /// How much of its color a node without a readable title is filled with.
-const FAR_TITLE: f32 = 0.7;
+const FAR_BLOCK: f32 = 0.5;
 /// Half a line of text as a share of its font size: a line drawn this far
 /// above a row's center sits in the middle of the row.
 pub(super) const TEXT_MID: f32 = 0.65;
@@ -272,12 +274,13 @@ const WIRE_HOVER_PX: f32 = 9.0;
 pub enum ZoomLod {
     /// < 15% — 4px type bars and 1px wires, nothing else.
     L4,
-    /// 15–35% — the node's outline with its title as a block of its color;
-    /// no glyphs. The outline is whole, so every wire still ends on its node.
+    /// 15–35% — the node's outline with its title as a block of its color.
+    /// The outline is whole, so every wire still ends on its node.
     L3,
-    /// 35–45% — pin labels and values drop; the node title survives.
+    /// 35–50% — the same with its pins. From here down nothing is written but
+    /// the names of the nodes, which keep their size ([`far_names`]).
     L2,
-    /// 45–60% — inline widgets fall back to plain values.
+    /// 50–60% — inline widgets fall back to plain values.
     L1,
     /// 60–220% — everything, widgets live.
     L0,
@@ -289,11 +292,9 @@ impl ZoomLod {
         // wherever a field can be read (user report 2026-08-14: an
         // uneditable-looking field at 83% zoom reads as a broken editor,
         // not as a zoom level).
-        // The values stay down to 45 %: a graph that fills a third of the
-        // canvas with empty boxes says nothing about what it does.
         if zoom >= 0.60 {
             Self::L0
-        } else if zoom >= 0.45 {
+        } else if zoom >= 0.50 {
             Self::L1
         } else if zoom >= 0.35 {
             Self::L2
@@ -327,10 +328,10 @@ impl ZoomLod {
     fn config_band(self) -> bool {
         self >= Self::L1
     }
-    /// Any glyph may be submitted (L2 and up). Annotation titles are the one
-    /// documented exception and ignore this.
+    /// A node writes and draws its icon at the size of the canvas (L1 and up).
+    /// Annotation titles are the one documented exception and ignore this.
     fn glyphs(self) -> bool {
-        self >= Self::L2
+        self >= Self::L1
     }
     /// L4: the node is a bar of its type color.
     fn bar_only(self) -> bool {
@@ -2190,7 +2191,11 @@ fn build_geoms(
                         // drawing pass reserves for it. Budgeting `value_w`
                         // flat (and forgetting `pad_x`) is what let a String
                         // constant paint past the node's edge.
-                        Some(kind) => inline_row_w(value_x, inline_cell_w(p, &kind, m, st), m),
+                        Some(kind) => inline_row_w(
+                            value_x,
+                            inline_cell_w(p, &kind, field_unit(&n.type_id, slug), m, st),
+                            m,
+                        ),
                         None => {
                             m.label_inset()
                                 + p.measure_text(shown_label(label, ty), label_px, None).x
@@ -2281,7 +2286,8 @@ fn build_geoms(
                 .filter_map(|(i, (slug, _, _))| {
                     let kind = inline_of(slug)?;
                     let small = matches!(kind, InlineKind::Bool(_));
-                    Some((i, inline_cell_w(p, &kind, m, st), small))
+                    let unit = field_unit(&n.type_id, slug);
+                    Some((i, inline_cell_w(p, &kind, unit, m, st), small))
                 })
                 .collect();
             let to_edge = width - value_x - m.label_gap - m.pad_x;
@@ -2310,7 +2316,8 @@ fn build_geoms(
                     // What an output leaves of the row can be less than the
                     // widest field, but never less than this one needs.
                     Some(kind) if beside_output(i) => {
-                        field_w.max(inline_cell_w(p, kind, m, st).min(to_edge))
+                        let unit = field_unit(&n.type_id, &slug);
+                        field_w.max(inline_cell_w(p, kind, unit, m, st).min(to_edge))
                     }
                     Some(_) => field_w,
                     None => m.value_w,
@@ -3818,16 +3825,11 @@ fn draw_and_interact(
             true => keymap.dispatch(&ui.ctx().input, Context::Canvas),
             false => Default::default(),
         };
-        if let Some(FrameAsk::ActualSize | FrameAsk::Fields) = asked {
+        if asked == Some(FrameAsk::ActualSize) {
             let size = scope.rect().size();
             let middle = state.view.pan + size * (0.5 / state.view.zoom);
-            let selected = match asked {
-                Some(FrameAsk::Fields) => selection_bbox(state, &geoms),
-                _ => None,
-            };
-            let (min, max) = selected.unwrap_or((middle, middle));
             let zoom = 1.0f32.clamp(zoom_min, zoom_max);
-            *frame_request = Some(centered_view(min, max, size, zoom));
+            *frame_request = Some(centered_view(middle, middle, size, zoom));
         }
         let frame_all = framing.contains(&Action::FIT_GRAPH) || asked == Some(FrameAsk::All);
         let frame_sel =
@@ -4523,6 +4525,10 @@ fn draw_and_interact(
                     // What is wrong first, then what the node does.
                     let mut lines = node_problems(registry, resolver, state, g.id);
                     lines.extend(node_doc(registry, resolver, state, g.id));
+                    // What the number in its title says.
+                    if let Some(at) = state.applied_order.get(&g.id).filter(|_| !g.tag.is_empty()) {
+                        lines.push(format!("#{at}: number {at} in the order they are applied."));
+                    }
                     if !lines.is_empty() {
                         ui.tooltip_for(scope.world_rect_to_screen(header), &lines.join("\n"));
                     }
@@ -7033,7 +7039,6 @@ fn canvas_menu(
     let at_machine = state.at_machine_level();
 
     crusty_gui::widgets::context_menu_at(ui, "graph_canvas_menu", open_at, |ui| {
-        ui.menu_group_header("Canvas");
         if menu_row_for(
             ui,
             keymap,
@@ -7170,7 +7175,6 @@ fn node_menu(
     let mut align: Option<AlignMode> = None;
     let mut do_layout = false;
     crusty_gui::widgets::context_menu_at(ui, "graph_node_menu", open_at, |ui| {
-        ui.menu_group_header("Node");
         // The label counts the links; the name does not.
         ui.name_next("Break all links");
         let why = (links == 0).then_some("It has no links");
@@ -7179,7 +7183,7 @@ fn node_menu(
         }
         // Selection operations: the node menu is where they belong, since
         // both act on what is selected rather than on where you clicked.
-        ui.menu_group_header("Arrange");
+        ui.separator();
         if menu_row_for(ui, keymap, Action::AUTO_LAYOUT, "Auto Layout", None) {
             do_layout = true;
         }
@@ -8004,9 +8008,6 @@ enum FrameAsk {
     Selection,
     /// The nodes at their own size, around what is in the middle now.
     ActualSize,
-    /// The nodes at their own size, around what is selected: where their
-    /// fields can be read again.
-    Fields,
 }
 
 fn frame_ask_id(state: &GraphEditorState) -> Id {
@@ -8150,76 +8151,50 @@ fn graph_toolbar(
     // The two commands for the view, which had their keys alone.
     let side = TOOLBAR_ICON * s;
     let mut x = rect.min.x + pad;
-    // What a script calls them stays; what a person reads is "Fit", as on
-    // the key.
-    let views = [
-        (
-            FrameAsk::All,
-            "fullscreen",
-            "Fit all",
-            ("Fit All", "Shows the whole graph."),
-            Action::FIT_GRAPH,
-        ),
-        (
-            FrameAsk::Selection,
-            "focus",
-            "Frame selection",
-            (
-                "Fit Selection",
-                "Shows what is selected, or the whole graph when nothing is.",
-            ),
-            Action::FRAME_SELECTION,
-        ),
-    ];
-    for (ask, icon, name, (shown, does), action) in views {
-        let button = Rect::from_min_size(
-            Pos2::new(x, rect.center().y - side * 0.5),
-            Vec2::splat(side),
-        );
-        let title = match keymap.chord_label(action) {
-            Some(key) => format!("{shown} ({key})"),
-            None => shown.to_string(),
-        };
-        if toolbar_icon(ui, state, button, icon, name, (&title, does)) {
-            let id = frame_ask_id(state);
-            ui.ctx_mut().memory.data_insert(id, ask);
-        }
-        x += side + 2.0 * s;
+    let title = |shown: &str, action| match keymap.chord_label(action) {
+        Some(key) => format!("{shown} ({key})"),
+        None => shown.to_string(),
+    };
+    let mut asked = None;
+    let place = |x: f32, width: f32| {
+        let at = Pos2::new(x, rect.center().y - side * 0.5);
+        Rect::from_min_size(at, Vec2::new(width, side))
+    };
+    // A word: there is no icon for it that does not already mean something else.
+    let fit_w = ui.painter().measure_text("Fit", st.fonts.body, None).x;
+    let button = place(x, fit_w + 16.0 * s);
+    let tip = (
+        &*title("Fit All", Action::FIT_GRAPH),
+        "Shows the whole graph.",
+    );
+    if toolbar_text(ui, button, "Fit all", "Fit", FontFamily::Ui, tip) {
+        asked = Some(FrameAsk::All);
     }
+    x = button.max.x + 2.0 * s;
+    let button = place(x, side);
+    let tip = (
+        &*title("Fit Selection", Action::FRAME_SELECTION),
+        "Shows what is selected, or the whole graph when nothing is.",
+    );
+    if toolbar_icon(ui, state, button, "focus", "Frame selection", tip) {
+        asked = Some(FrameAsk::Selection);
+    }
+    x = button.max.x + 2.0 * s;
     // How large the nodes are now. A click makes them their own size.
     let zoom = format!("{:.0} %", state.view.zoom * 100.0);
     let zoom_w = ui
         .painter()
         .measure_text_family("100 %", st.fonts.small, None, FontFamily::Mono)
         .x;
-    let button = Rect::from_min_size(
-        Pos2::new(x + 2.0 * s, rect.center().y - side * 0.5),
-        Vec2::new(zoom_w + 12.0 * s, side),
-    );
     let tip = ("Zoom", "Click for 100 %.");
+    let button = place(x + 2.0 * s, zoom_w + 12.0 * s);
     if toolbar_text(ui, button, "zoom", &zoom, FontFamily::Mono, tip) {
+        asked = Some(FrameAsk::ActualSize);
+    }
+    if let Some(ask) = asked {
         let id = frame_ask_id(state);
-        ui.ctx_mut().memory.data_insert(id, FrameAsk::ActualSize);
+        ui.ctx_mut().memory.data_insert(id, ask);
     }
-    // Zoomed out so far that the nodes show no values: said here, with the
-    // way back, or the empty boxes look like a fault.
-    if !ZoomLod::from_zoom(state.view.zoom).values() {
-        let text = "Show Fields";
-        let text_w = ui.painter().measure_text(text, st.fonts.body, None).x;
-        let button = Rect::from_min_size(
-            Pos2::new(button.max.x + 4.0 * s, button.min.y),
-            Vec2::new(text_w + 16.0 * s, side),
-        );
-        let tip = (
-            text,
-            "The values of the nodes are hidden at this size. Goes to 100 %, on what is selected.",
-        );
-        if toolbar_text(ui, button, "show fields", text, FontFamily::Ui, tip) {
-            let id = frame_ask_id(state);
-            ui.ctx_mut().memory.data_insert(id, FrameAsk::Fields);
-        }
-    }
-
     // Realm chip. A *node's* Shared realm prints nothing; the graph's realm
     // always shows — it is the document's authority statement, not a
     // per-node annotation.
@@ -8236,20 +8211,12 @@ fn graph_toolbar(
         }
     };
     let tw = ui.painter().measure_text(shown, px, None).x;
-    let icon_w = TOOLBAR_ICON * s * 2.0 / 3.0;
     let chip = Rect::from_min_size(
-        Pos2::new(
-            rect.max.x - pad - tw - icon_w - pad,
-            rect.center().y - seg_h * 0.5,
-        ),
-        Vec2::new(icon_w + pad * 0.5 + tw + pad * 0.5, seg_h),
+        Pos2::new(rect.max.x - pad - tw - pad, rect.center().y - seg_h * 0.5),
+        Vec2::new(tw + pad, seg_h),
     );
-    if let Some(texture) = state.library.icon("info") {
-        let center = Pos2::new(chip.min.x + icon_w * 0.5, chip.center().y);
-        paint_icon(ui, texture, center, icon_w, st.palette.text_secondary);
-    }
     ui.painter().text(
-        Pos2::new(chip.min.x + icon_w + pad * 0.5, chip.center().y - px * 0.62),
+        Pos2::new(chip.min.x + pad * 0.5, chip.center().y - px * 0.62),
         shown,
         px,
         st.palette.text_secondary,
@@ -8813,7 +8780,6 @@ fn param_field(ui: &mut Ui, value: &mut f32, (from, to): (f32, f32), width: f32)
         .range(from..=to)
         .range_line(true)
         .speed((to - from) / width.max(1.0))
-        .decimals(2)
         .width(width)
         .show(ui);
 }
@@ -8880,6 +8846,7 @@ fn anim_preview_strip(
     let seg_h = st.metrics.control_height.min(band.height() - 6.0 * s);
     let cy = band.center().y;
 
+    let band_fill = st.palette.window;
     let refused = anim.is_some_and(|a| a.disabled.is_some());
     let chip_state = preview_chip_state(anim.is_some(), refused, instances.len());
     let (word, word_col, chip_fill, chip_stroke) = match chip_state {
@@ -8889,12 +8856,12 @@ fn anim_preview_strip(
             status.error.with_alpha(0.10),
             status.error,
         ),
-        // The quiet look of what is on: the dot alone has the accent.
+        // A state, and no button that is on: the dot, and the words.
         PreviewChipState::Bound => (
             "Previewing".to_string(),
-            st.palette.selection_text,
-            st.palette.selection_fill,
-            st.palette.stroke_strong,
+            st.palette.text,
+            band_fill,
+            band_fill,
         ),
         PreviewChipState::Unbound(n) => (
             format!("{n} running"),
@@ -8905,8 +8872,8 @@ fn anim_preview_strip(
         PreviewChipState::Empty => (
             "Preview".to_string(),
             st.palette.text_secondary,
-            st.palette.panel,
-            st.palette.stroke,
+            band_fill,
+            band_fill,
         ),
     };
     let who = match (anim, chip_state) {
@@ -8933,12 +8900,13 @@ fn anim_preview_strip(
         Pos2::new(band.min.x + pad, cy - seg_h * 0.5),
         Vec2::new(inner, seg_h),
     );
+    let is_hovered = chip_state != PreviewChipState::Empty && ui.contains_pointer(chip);
     {
         let mut p = ui.painter();
         p.rect_filled(chip, st.rounding.small, chip_fill);
         p.rect_stroke(chip, st.rounding.small, st.metrics.border, chip_stroke);
-        if chip_state == PreviewChipState::Bound {
-            p.selected_segment(chip, st.rounding.small, &st);
+        if is_hovered {
+            p.rect_filled(chip, st.rounding.small, st.palette.hover);
         }
         p.circle_filled(
             Pos2::new(chip.min.x + pad + dot_r, chip.center().y),
@@ -9031,10 +8999,10 @@ fn anim_param_controls(
         let rest = a.params.len() - i;
         // The last one by its name: a count of one would only hide it.
         let more = match rest {
-            1 => format!("{label}\u{2026}"),
-            _ => format!("+{rest} more"),
+            1 => label.clone(),
+            _ => format!("{rest} more"),
         };
-        let more_w = ui.painter().measure_text(&more, px, None).x + pad * 1.6;
+        let more_w = Button::new(&*more).caret().desired_size(ui).x;
         let needed = match rest {
             1 => w,
             _ => w + pad * 1.6 + more_w,
@@ -9180,37 +9148,32 @@ fn more_params(
     from: usize,
 ) {
     use crate::engine::animation::graph::ParamValue;
-    let st = ui.style();
-    let px = st.fonts.body;
     let id = Id::new("anim_preview_more");
-    ui.name_next("more params");
-    let resp = ui.interact(id, button);
     let is_open = Popup::is_open(ui, id);
-    if let Some(node) = ui.record(id, WidgetKind::Button, label, button) {
-        node.checked = Some(is_open);
-    }
-    let (fill, stroke) = match (is_open, resp.hovered) {
-        (true, _) => (st.palette.active, st.palette.stroke_strong),
-        (_, true) => (st.palette.hover, st.palette.stroke_strong),
-        _ => (st.palette.header, st.palette.stroke),
-    };
-    {
-        let mut painter = ui.painter();
-        painter.rect_filled(button, st.rounding.small, fill);
-        painter.rect_stroke(button, st.rounding.small, st.metrics.border, stroke);
-        let size = painter.measure_text(label, px, None);
-        let at = button.center() - size * 0.5;
-        painter.text(Pos2::new(at.x, at.y), label, px, st.palette.text, None);
-    }
+    ui.name_next("more params");
+    let more = Button::new(label).caret().open(is_open).takes_focus(false);
+    let resp = more.at(button).show(ui);
     if resp.clicked {
         Popup::toggle(ui, id);
     } else if resp.hovered && !is_open {
         let rest = a.params.len() - from;
-        let tip = match rest {
-            1 => "1 more preview variable".to_string(),
-            _ => format!("{rest} more preview variables"),
-        };
-        ui.tooltip_for(button, &tip);
+        // What they are, without having to open the list.
+        const MOST: usize = 12;
+        let lines = a.params[from..].iter().take(MOST).map(|p| {
+            let label = param_label(state, &p.slug);
+            match p.value {
+                ParamValue::Float(x) => format!("{label}: {}", format_number(x, 1, 3)),
+                ParamValue::Bool(true) => format!("{label}: on"),
+                ParamValue::Bool(false) => format!("{label}: off"),
+                ParamValue::Trigger(true) => format!("{label}: set"),
+                ParamValue::Trigger(false) => format!("{label}: not set"),
+            }
+        });
+        let mut tip: Vec<String> = lines.collect();
+        if rest > MOST {
+            tip.push(format!("{} more", rest - MOST));
+        }
+        ui.tooltip_for(button, &tip.join("\n"));
     }
     Popup::new(id, button, MORE_PARAMS_W).show(ui, |ui| {
         ui.named("params", |ui| {
@@ -9697,8 +9660,6 @@ enum VarDropTarget {
 const VARS_MISMATCH_ROW: f32 = 30.0 / 22.0;
 /// The usage/locate gutter's width, base units.
 const VARS_GUTTER: f32 = 26.0;
-/// The button that adds a variable or a group.
-const VARS_ADD: f32 = 24.0;
 /// Array literal editor: rows visible before it scrolls.
 const VARS_ARRAY_ROWS: usize = 6;
 
@@ -9850,42 +9811,28 @@ pub(super) fn variables_panel(
     if !docked && strip_button(ui, root.with("graph_vars_collapse"), caret, "\u{2039}", 0) {
         collapse_strip = true;
     }
-    // The `+` is a menu: a variable is one thing to add, a group is the other,
+    // It is a menu: a variable is one thing to add, a group is the other,
     // and a group is only ever a label on a declaration — so it needs one.
-    let side = VARS_ADD * s;
-    let plus = Rect::from_min_size(
-        Pos2::new(
-            header.max.x - side - pad * 0.25,
-            match docked {
-                true => header.max.y + (head_h + pad - side) * 0.5,
-                false => header.center().y - side * 0.5,
-            },
-        ),
-        Vec2::splat(side),
-    );
-    let mut want_group = false;
     let add_id = root.with("graph_vars_add_menu");
+    let add = Button::add(ui, "Add")
+        .open(Popup::is_open(ui, add_id))
+        .tooltip("Add a variable or a group");
+    let (add_w, add_h) = (add.desired_size(ui).x, st.metrics.control_height);
+    let middle = match docked {
+        true => header.max.y + (head_h + pad) * 0.5,
+        false => header.center().y,
+    };
+    let corner = Pos2::new(header.max.x - pad * 0.5 - add_w, middle - add_h * 0.5);
+    let plus = Rect::from_min_size(corner, Vec2::new(add_w, add_h));
+    let mut want_group = false;
     ui.name_next("add");
-    let add = ui.interact(add_id, plus);
-    ui.record(add_id, WidgetKind::Button, "add", plus);
-    let is_adding = Popup::is_open(ui, add_id);
-    if is_adding || add.hovered {
-        let fill = match is_adding {
-            true => st.palette.active,
-            false => st.palette.hover,
-        };
-        ui.painter().rect_filled(plus, st.rounding.small, fill);
-    }
-    if let Some(icon) = state.library.icon("add") {
-        paint_icon(ui, icon, plus.center(), 16.0 * s, st.palette.text);
-    }
+    let add = add.at(plus).show(ui);
     if add.clicked {
         Popup::toggle(ui, add_id);
-    } else if add.hovered && !is_adding {
-        ui.tooltip_for(plus, "Add a variable or a group");
     }
     ui.named("add", |ui| {
-        Popup::new(add_id, plus, VARS_W * s * 0.75).show(ui, |ui| {
+        let list = Popup::new(add_id, plus, VARS_W * s * 0.75).opener(add.id);
+        list.show(ui, |ui| {
             if ui.menu_item("Add Variable") {
                 new_var = match new_var {
                     Some(_) => None,
@@ -9924,7 +9871,7 @@ pub(super) fn variables_panel(
     let field = Rect::from_min_size(
         Pos2::new(filter_row.min.x + pad * 0.5, filter_row.min.y + pad * 0.5),
         Vec2::new(
-            rect.width() - pad - if docked { side + pad * 0.25 } else { 0.0 },
+            rect.width() - pad - if docked { add_w + pad * 0.5 } else { 0.0 },
             head_h,
         ),
     );
@@ -10324,7 +10271,7 @@ fn insertion_target(rows: &[(usize, Rect)], p: Pos2) -> Option<usize> {
 fn empty_state(ui: &mut Ui, rect: Rect, st: &Style) {
     let mut p = ui.painter();
     let line1 = "No variables yet";
-    let line2 = "Press + to add one, or drag a";
+    let line2 = "Press Add to make one, or drag a";
     let line3 = "value pin here to promote it";
     let cy = rect.center().y - st.fonts.body;
     for (i, (text, px, col)) in [
@@ -10808,7 +10755,9 @@ fn footer_inspector(
         ui.name_next("find uses");
         let resp = ui.interact(id, hit);
         if resp.hovered {
-            ui.tooltip_for(hit, "Frame the next node that uses this variable");
+            let nodes = if uses == 1 { "node uses" } else { "nodes use" };
+            let tip = format!("{uses} {nodes} this variable. Click to go to the next one.");
+            ui.tooltip_for(hit, &tip);
         }
         if resp.clicked {
             *locate = state.next_locate(&decl.slug);
@@ -13005,6 +12954,12 @@ fn faded_tone(tone: &NodeTone, dim: f32, bg: Color) -> NodeTone {
     }
 }
 
+/// Whether the property `slug` of a node of type `type_id` is an action of the input
+/// settings, which is chosen as in a component.
+fn is_input_action(type_id: &str, slug: &str) -> bool {
+    type_id == EVENT_INPUT_ACTION_TYPE_ID && slug == EVENT_ACTION_PROP
+}
+
 /// `kind` as its field shows it: something picked from a list goes by its
 /// short name.
 fn shown_kind<'a>(
@@ -13014,6 +12969,12 @@ fn shown_kind<'a>(
     kind: &'a InlineKind,
 ) -> std::borrow::Cow<'a, InlineKind> {
     if let (InlineKind::Str(value), Some(n)) = (kind, state.doc.node(node)) {
+        if let Some(input) = &state.library.input {
+            if is_input_action(&n.type_id, slug) {
+                let (shown, _) = InputName::Action(None).shown(input, value);
+                return std::borrow::Cow::Owned(InlineKind::Str(shown));
+            }
+        }
         if value.trim().is_empty() {
             let hint = empty_hint(&n.type_id, slug);
             return std::borrow::Cow::Owned(InlineKind::Str(hint.to_string()));
@@ -13079,6 +13040,10 @@ fn draw_nodes(
 
     // The topmost node under the pointer: what lies below it does not react.
     let top = pointer_world.and_then(|pw| top_node(geoms, pw, lod, m));
+    let far = match lod.glyphs() {
+        true => HashMap::new(),
+        false => far_names(&mut ui.painter(), scope, geoms, lod, m),
+    };
 
     for (index, g) in geoms.iter().enumerate() {
         let body = g.body_rect(lod, m);
@@ -13090,6 +13055,8 @@ fn draw_nodes(
             continue;
         }
         let srect = scope.world_rect_to_screen(body);
+        let far = far.get(&g.id);
+        let srect = far.map_or(srect, |name| name.block(srect, m));
         let selected = state.selection.contains(&g.id);
         let round = Rounding::same(m.radius * zoom);
         // A runtime kill flags its node like a validation error does: the
@@ -13189,7 +13156,7 @@ fn draw_nodes(
         // card via geometry, so this branch only ever draws the rest form.
         if let Some(card) = &g.anim {
             let bg = canvas_color(st);
-            if lod.bar_only() {
+            if lod.bar_only() && far.is_none() {
                 let bar = Rect::from_min_size(
                     srect.min,
                     Vec2::new(srect.width(), (L4_BAR_H * m.scale * zoom).max(1.0)),
@@ -13206,7 +13173,10 @@ fn draw_nodes(
             let alone = card.subtitle.is_none();
             paint_title(&mut p, title, round.nw, &tone, st, zoom, alone);
             if !lod.glyphs() {
-                p.rect_filled(srect, round, fade(tone.line, FAR_TITLE, bg));
+                p.rect_filled(srect, round, fade(tone.line, FAR_BLOCK, bg));
+            }
+            if let Some(name) = far {
+                name.paint(&mut p, m, fade(st.palette.text, dim, bg));
             }
             let border_col = if errored {
                 status.error
@@ -13274,19 +13244,12 @@ fn draw_nodes(
         }
 
         // L4: the node is a bar of its type color, nothing more.
-        if lod.bar_only() {
+        if lod.bar_only() && far.is_none() {
             let bar = Rect::from_min_size(
                 srect.min,
                 Vec2::new(srect.width(), (L4_BAR_H * m.scale * zoom).max(1.0)),
             );
             p.rect_filled(bar, Rounding::ZERO, tone.line);
-            far_name(
-                &mut p,
-                g,
-                srect,
-                m,
-                fade(st.palette.text_secondary, dim, canvas_color(st)),
-            );
             continue;
         }
 
@@ -13299,9 +13262,12 @@ fn draw_nodes(
         let tone = faded_tone(&tone, dim, bg);
         paint_body(&mut p, srect, title_rect.height(), round.nw, st, zoom);
         paint_title(&mut p, title_rect, round.nw, &tone, st, zoom, alone);
-        // Too far away to read: the color of its kind is all a node can say.
+        // Too far away to read: a block in the color of its kind, with its name.
         if !lod.glyphs() {
-            p.rect_filled(title_rect, round, fade(tone.line, FAR_TITLE, bg));
+            p.rect_filled(srect, round, fade(tone.line, FAR_BLOCK, bg));
+        }
+        if let Some(name) = far {
+            name.paint(&mut p, m, fade(st.palette.text, dim, bg));
         }
         // 1px border — hairline, never scaled away. Status color reaches the
         // border on a node when there is no row to tint.
@@ -13598,20 +13564,14 @@ fn draw_nodes(
             }
         }
 
-        if !lod.glyphs() {
-            far_name(
-                &mut p,
-                g,
-                srect,
-                m,
-                fade(st.palette.text_secondary, dim, bg),
-            );
-        }
         if !lod.rows() {
             continue;
         }
 
         let label_px = st.fonts.body * NODE_TEXT * zoom;
+        let node = state.doc.node(g.id);
+        let type_id = node.map_or("", |n| n.type_id.as_str()).to_string();
+        let unit_of = |slug: &str| field_unit(&type_id, slug);
 
         // Property rows, under the pins: they look like the pins' rows, and
         // have no pin, because nothing can be plugged into them.
@@ -13663,7 +13623,18 @@ fn draw_nodes(
                     // (which drops with the pin labels) and goes only when the
                     // band itself goes. An empty band would be worse than none.
                     let shown = shown_kind(state, g.id, &cfg.key, &cfg.kind);
-                    draw_inline_readonly(&mut p, cell, &shown, cfg.changed, label_px, st, zoom, m);
+                    let unit = unit_of(&cfg.key);
+                    draw_inline_readonly(
+                        &mut p,
+                        cell,
+                        &shown,
+                        unit,
+                        cfg.changed,
+                        label_px,
+                        st,
+                        zoom,
+                        m,
+                    );
                 }
                 // The ✕ is quiet at rest and revealed by hovering the band —
                 // the system's hover-precedes rule. Removing a field is a
@@ -13734,6 +13705,7 @@ fn draw_nodes(
                         &mut p,
                         scope.world_rect_to_screen(cell),
                         &InlineKind::Chip(DEFAULT_PAYLOAD_TYPE.to_string()),
+                        "",
                         true,
                         label_px,
                         st,
@@ -13855,6 +13827,7 @@ fn draw_nodes(
                             &mut p,
                             cell,
                             &shown,
+                            unit_of(&pin.slug),
                             pin.changed,
                             label_px,
                             st,
@@ -14145,6 +14118,7 @@ fn draw_inline_readonly(
     p: &mut Painter,
     cell: Rect,
     kind: &InlineKind,
+    unit: &str,
     changed: bool,
     px: f32,
     st: &Style,
@@ -14233,8 +14207,7 @@ fn draw_inline_readonly(
         InlineKind::Float(_) | InlineKind::Int(_) => {
             let text = match kind {
                 InlineKind::Int(i) => i.to_string(),
-                InlineKind::Float(x) if x.fract() == 0.0 => format!("{x:.1}"),
-                InlineKind::Float(x) => format!("{x}"),
+                InlineKind::Float(x) => float_text(*x, unit),
                 _ => String::new(),
             };
             p.rect_filled(cell, round, st.palette.input);
@@ -14276,6 +14249,7 @@ fn empty_hint(type_id: &str, slug: &str) -> &'static str {
         (ANIM_PIPE_MACHINE_TYPE_ID, GRAPH_PROP) => "This graph",
         (ANIM_PLAY_ONCE_TYPE_ID, MASK_BONES_PROP) => "Whole body",
         (_, EVENT_NAME_PROP) => "Event name",
+        (EVENT_INPUT_ACTION_TYPE_ID, EVENT_ACTION_PROP) => "Action name",
         // An input of a script node can have any name.
         _ if Pick::of(type_id, slug, false).is_none() => "Empty",
         (_, SPACE_PROP | GRAPH_PROP | IK_PELVIS_PROP) => "None",
@@ -14356,7 +14330,7 @@ fn config_cell_w(
     st: &Style,
 ) -> f32 {
     let shown = shown_kind(state, n.id, key, kind);
-    let own = inline_cell_w(p, &shown, m, st);
+    let own = inline_cell_w(p, &shown, field_unit(&n.type_id, key), m, st);
     match (kind, pick_of(n, key)) {
         // The picture in front, and the arrow.
         (_, Some(_)) => (own + m.icon_w * 2.0).max(m.config_value_w()),
@@ -14365,7 +14339,16 @@ fn config_cell_w(
             (own + m.icon_w).max(m.config_value_w())
         }
         (InlineKind::Bool(_), _) => m.icon_w,
+        _ if is_input_action(&n.type_id, key) => (own + m.icon_w).max(m.config_value_w()),
         _ => own,
+    }
+}
+
+/// A number of a node with its unit, as its field shows it.
+fn float_text(x: f32, unit: &str) -> String {
+    match unit {
+        "" => format_number(x, 1, 3),
+        unit => quantity(x, unit),
     }
 }
 
@@ -14375,7 +14358,13 @@ fn config_cell_w(
 /// (with the reserved [`GraphMetrics::value_w`] as the floor), because the
 /// bar is *every field readable at 100% zoom without interaction* — "le…"
 /// for `less_equal` teaches nothing.
-fn inline_cell_w(p: &mut Painter, kind: &InlineKind, m: &GraphMetrics, st: &Style) -> f32 {
+fn inline_cell_w(
+    p: &mut Painter,
+    kind: &InlineKind,
+    unit: &str,
+    m: &GraphMetrics,
+    st: &Style,
+) -> f32 {
     fn text_w(p: &mut Painter, st: &Style, s: &str) -> f32 {
         p.measure_text(s, st.fonts.body * NODE_TEXT, None).x
     }
@@ -14384,8 +14373,11 @@ fn inline_cell_w(p: &mut Painter, kind: &InlineKind, m: &GraphMetrics, st: &Styl
         InlineKind::Str(s) => m.text_value_w(text_w(p, st, s)).max(m.value_w * 1.6),
         // Numbers get air around the digits, not a tight sleeve.
         InlineKind::Float(x) => {
-            let t = format!("{x}");
-            m.text_value_w(text_w(p, st, &t) + m.label_gap * 2.0)
+            // As the field writes it, in its font: digits as wide as each other.
+            let px = st.fonts.body * NODE_TEXT;
+            let text = float_text(*x, unit);
+            let width = p.measure_text_family(&text, px, None, FontFamily::Mono).x;
+            m.text_value_w(width + m.label_gap * 2.0)
         }
         InlineKind::Int(i) => {
             let t = i.to_string();
@@ -14523,8 +14515,24 @@ pub(super) fn inline_widget(
     }
     .filter(GraphPickField::has_options);
 
+    // The action of an input event, from the same list as in a component.
+    let library = state.library.clone();
+    let action = match (kind, &library.input) {
+        (InlineKind::Str(current), Some(input)) if is_input_action(type_id, slug) => {
+            Some(InputNameField {
+                id: id.with("input name"),
+                rect: cell,
+                what: InputName::Action(None),
+                input,
+                current,
+                mixed: false,
+            })
+        }
+        _ => None,
+    };
+
     // Under the pointer, a changed value has an arrow that takes it back. A
-    // part of a value cannot go back alone.
+    // part of a value cannot go back alone. A list with "None" in it needs none.
     let undo_w = cell.height();
     let has_list =
         picker.is_some() || matches!(kind, InlineKind::Enum { .. } | InlineKind::Choice { .. });
@@ -14538,7 +14546,8 @@ pub(super) fn inline_widget(
         Rect::from_min_size(Pos2::new(at, cell.min.y), Vec2::splat(undo_w))
     };
     let is_part = matches!(pick, Some(Pick::LimbStart | Pick::LimbBend));
-    let undo = *is_changed && can_reset(slug) && !is_part && ui.contains_pointer(cell);
+    let can_undo = can_reset(slug) && !is_part && action.is_none();
+    let undo = *is_changed && can_undo && ui.contains_pointer(cell);
     let inert_end = if undo { undo_w } else { 0.0 };
     if let Some(picker) = &mut picker {
         picker.inert_end = inert_end;
@@ -14599,6 +14608,10 @@ pub(super) fn inline_widget(
                 }
             }
             InlineKind::Str(v) => {
+                if let Some(action) = &action {
+                    action.field(ui);
+                    return;
+                }
                 if let Some(picker) = &picker {
                     changed = picker
                         .show(ui, cell, id)
@@ -14721,6 +14734,14 @@ pub(super) fn inline_widget(
         },
     );
     ui.ctx_mut().style = saved;
+    if let Some(action) = action {
+        let before = action.current;
+        match action.list(ui) {
+            Some(InputPick::Name(name)) if name != before => changed = Some(PropValue::Str(name)),
+            Some(InputPick::OpenSettings) => state.asks_input_settings = true,
+            _ => {}
+        }
+    }
 
     if undo {
         if let Some(icon) = state.library.icon("undo") {
@@ -15194,19 +15215,99 @@ fn start_node(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<((Vec2, Ve
     Some((geoms_bbox(start.into_iter())?, OpensAt::Left))
 }
 
-/// Size of the name an event keeps when its node is too small to read, base
-/// units: it does not shrink with the zoom.
+/// Size of the names of nodes that are too small to be read, base units: it
+/// does not shrink with the zoom.
 const FAR_NAME_PX: f32 = 11.0;
 
-/// The name of an event above its node, when the node is only a block of
-/// color: where a script starts is what a reader looks for first.
-fn far_name(p: &mut Painter, g: &NodeGeom, srect: Rect, m: &GraphMetrics, color: Color) {
-    if !g.is_event() {
-        return;
-    }
+/// The name of a node that is a block of color: its lines, and their place.
+struct FarName {
+    lines: Vec<String>,
+    rect: Rect,
+}
+
+/// The names of all nodes, when the nodes are only blocks of color: what they are
+/// is what a reader wants from up there. In two lines at most, and where two would
+/// cover each other, the later one goes: first those of events, where a script
+/// starts, then from left to right.
+fn far_names(
+    p: &mut Painter,
+    scope: &CanvasScope,
+    geoms: &[NodeGeom],
+    lod: ZoomLod,
+    m: &GraphMetrics,
+) -> HashMap<u64, FarName> {
     let px = FAR_NAME_PX * m.scale;
-    let at = Pos2::new(srect.min.x, srect.min.y - px * 1.5);
-    p.text(at, &g.title, px, color, None);
+    let line_h = p.measure_text("X", px, None).y;
+    let mut nodes: Vec<&NodeGeom> = geoms
+        .iter()
+        .filter(|g| !g.reroute && g.chip.is_none())
+        .collect();
+    nodes.sort_by(|a, b| {
+        let first = b.is_event().cmp(&a.is_event());
+        first.then(a.rect.min.x.total_cmp(&b.rect.min.x))
+    });
+    let mut names: HashMap<u64, FarName> = HashMap::new();
+    for g in nodes {
+        let node = scope.world_rect_to_screen(g.body_rect(lod, m));
+        // A narrow node lends its name a little of the room beside it.
+        let room = (node.width() - 6.0 * m.scale).max(54.0 * m.scale);
+        let two = name_lines(&g.title, room, |text| p.measure_text(text, px, None).x);
+        let one = vec![g.title.clone()];
+        for lines in [two, one] {
+            let lines: Vec<_> = lines
+                .iter()
+                .map(|line| p.elide(line, px, room, Elide::End))
+                .collect();
+            let widths = lines.iter().map(|line| p.measure_text(line, px, None).x);
+            let size = Vec2::new(widths.fold(0.0, f32::max), line_h * lines.len() as f32);
+            let rect = Rect::from_center_size(node.center(), size);
+            let covers = |other: &FarName| {
+                let shared = other.rect.intersect(rect);
+                shared.width() > 0.0 && shared.height() > 0.0
+            };
+            if !names.values().any(covers) {
+                names.insert(g.id, FarName { lines, rect });
+                break;
+            }
+        }
+    }
+    names
+}
+
+impl FarName {
+    /// The block of color of a node at `node`: at least as large as its name.
+    fn block(&self, node: Rect, m: &GraphMetrics) -> Rect {
+        let around = Vec2::new(4.0, 2.0) * m.scale;
+        let name = Rect::from_min_max(self.rect.min - around, self.rect.max + around);
+        node.union(name)
+    }
+
+    fn paint(&self, p: &mut Painter, m: &GraphMetrics, color: Color) {
+        let px = FAR_NAME_PX * m.scale;
+        let line_h = self.rect.height() / self.lines.len().max(1) as f32;
+        for (i, line) in self.lines.iter().enumerate() {
+            let x = self.rect.center().x - p.measure_text(line, px, None).x * 0.5;
+            let at = Pos2::new(x, self.rect.min.y + line_h * i as f32);
+            p.text(at, line, px, color, None);
+        }
+    }
+}
+
+/// `name` in one line if it fits in `room`, or else in two that are as short as they
+/// can be.
+fn name_lines(name: &str, room: f32, mut width: impl FnMut(&str) -> f32) -> Vec<String> {
+    if width(name) <= room {
+        return vec![name.to_string()];
+    }
+    let halves = name.match_indices(' ').map(|(at, _)| {
+        let halves = [&name[..at], &name[at + 1..]];
+        (halves, width(halves[0]).max(width(halves[1])))
+    });
+    let best = halves.min_by(|a, b| a.1.total_cmp(&b.1));
+    match best {
+        Some((halves, _)) => halves.map(String::from).to_vec(),
+        None => vec![name.to_string()],
+    }
 }
 
 /// Bbox of whatever is currently selected — nodes, or the selected comment /
@@ -15920,12 +16021,23 @@ mod tests {
         assert_eq!(ZoomLod::from_zoom(0.83), ZoomLod::L0); // user-report zoom: editable
         assert_eq!(ZoomLod::from_zoom(0.599), ZoomLod::L1);
         assert_eq!(ZoomLod::from_zoom(0.60), ZoomLod::L0);
-        assert_eq!(ZoomLod::from_zoom(0.45), ZoomLod::L1);
-        assert_eq!(ZoomLod::from_zoom(0.449), ZoomLod::L2);
+        assert_eq!(ZoomLod::from_zoom(0.50), ZoomLod::L1);
+        assert_eq!(ZoomLod::from_zoom(0.499), ZoomLod::L2);
         assert_eq!(ZoomLod::from_zoom(0.35), ZoomLod::L2);
         assert_eq!(ZoomLod::from_zoom(0.349), ZoomLod::L3);
         assert_eq!(ZoomLod::from_zoom(0.15), ZoomLod::L3);
         assert_eq!(ZoomLod::from_zoom(0.149), ZoomLod::L4);
+    }
+
+    /// The name of a node that is far away: one line, or two that are about equal.
+    #[test]
+    fn a_name_that_is_too_wide_gets_a_second_line() {
+        let lines = |name: &str, room: f32| name_lines(name, room, |text| text.len() as f32);
+        assert_eq!(lines("Delay", 8.0), ["Delay"]);
+        assert_eq!(lines("To String (Int)", 20.0), ["To String (Int)"]);
+        assert_eq!(lines("To String (Int)", 10.0), ["To String", "(Int)"]);
+        // Nowhere to break it: it is cut when it is drawn.
+        assert_eq!(lines("runner_demo_two", 8.0), ["runner_demo_two"]);
     }
 
     #[test]
@@ -15949,7 +16061,7 @@ mod tests {
         assert!(!L1.inline_widgets() && L0.inline_widgets());
         assert!(!L2.pin_labels() && L1.pin_labels());
         assert!(!L3.rows() && L2.rows());
-        assert!(!L3.glyphs() && L2.glyphs());
+        assert!(!L2.glyphs() && L1.glyphs());
         assert!(L4.bar_only() && !L3.bar_only());
     }
 

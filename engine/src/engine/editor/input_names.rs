@@ -44,6 +44,15 @@ impl InputName {
         }
     }
 
+    /// `name` as its field shows it, and whether it is missing.
+    pub fn shown(self, input: &InputActionSet, name: &str) -> (String, bool) {
+        match name {
+            "" => (NONE.to_string(), false),
+            name if !self.is_in(input, name) => (name.to_string(), true),
+            name => (pretty_name(name), false),
+        }
+    }
+
     /// All there are. The actions that fit are first.
     fn picks(self, input: &InputActionSet) -> Vec<Pick<String>> {
         let pick = |name: &String, other: Option<InputValueType>| Pick {
@@ -96,15 +105,22 @@ pub(super) enum InputPick {
 
 impl InputNameField<'_> {
     pub fn show(self, ui: &mut Ui) -> Option<InputPick> {
+        self.field(ui);
+        self.list(ui)
+    }
+
+    /// The closed field alone, in the style of where it stands: a node of a graph has another
+    /// size with each zoom. What it opens is for [`list`](Self::list).
+    pub fn field(&self, ui: &mut Ui) {
         let (id, rect, current) = (self.id, self.rect, self.current);
         let style = ui.style();
-        let is_missing =
-            !self.mixed && !current.is_empty() && !self.what.is_in(self.input, current);
-        let (shown, color) = match current {
-            _ if self.mixed => (MIXED.to_string(), style.palette.text_secondary),
-            "" => (NONE.to_string(), style.palette.text_secondary),
-            name if is_missing => (name.to_string(), style.palette.text),
-            name => (pretty_name(name), style.palette.text),
+        let (shown, is_missing) = match self.mixed {
+            true => (MIXED.to_string(), false),
+            false => self.what.shown(self.input, current),
+        };
+        let color = match self.mixed || current.is_empty() {
+            true => style.palette.text_secondary,
+            false => style.palette.text,
         };
         let field = PickField {
             id,
@@ -120,6 +136,13 @@ impl InputNameField<'_> {
         field.show(ui);
         if is_missing {
             ui.painter().warning_edge(rect, &style);
+        }
+    }
+
+    /// Its list while that is open, and else the tooltip of a name that is missing.
+    pub fn list(self, ui: &mut Ui) -> Option<InputPick> {
+        let (id, rect, current) = (self.id, self.rect, self.current);
+        if !self.mixed && self.what.shown(self.input, current).1 {
             let kind = match self.what {
                 InputName::Context => "context",
                 InputName::Action(_) => "action",

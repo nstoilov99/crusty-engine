@@ -12,7 +12,7 @@ use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, RectShape, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{EmptyState, HintStrip, ScrollArea, TextEdit};
+use crusty_gui::widgets::{marked_text, EmptyState, HintStrip, ScrollArea, TextEdit};
 
 const WIDTH: f32 = 560.0;
 const ROW_H: f32 = 26.0;
@@ -145,7 +145,7 @@ pub fn command_palette_panel(
                             ui.painter().line_segment(at, end, 1.0, line);
                         }
                         was_recent = is_recent;
-                        if entry_row(ui, icons, row == palette.selected, entry) {
+                        if entry_row(ui, icons, row == palette.selected, &palette.query, entry) {
                             chosen = Some(row);
                         }
                     }
@@ -238,6 +238,7 @@ fn entry_row(
     ui: &mut Ui,
     icons: &HashMap<String, TextureId>,
     is_selected: bool,
+    query: &str,
     entry: &Entry,
 ) -> bool {
     let style = ui.style();
@@ -288,14 +289,21 @@ fn entry_row(
         (true, true) => style.palette.selection_text,
         (true, false) => style.palette.text,
     };
-    let mut x = rect.min.x + PAD + ICON + 6.0;
+    // Only a list with icons keeps room for them: commands have none.
+    let mut x = match entry.is_command() {
+        true => rect.min.x + PAD,
+        false => rect.min.x + PAD + ICON + 6.0,
+    };
     // The groups of the commands are one column, before the keys.
     let group_x = rect.max.x - GROUP_X;
     let has_column = entry.is_command() && group_x + 60.0 < right_x;
     let name_end = if has_column { group_x } else { right_x };
     let name = painter.elide(&entry.name, body, name_end - PAD - x, Elide::End);
-    painter.text(Pos2::new(x, mid - body * 0.625), &name, body, color, None);
-    x += painter.measure_text(&name, body, None).x + PAD;
+    let name_w = painter.measure_text(&name, body, None).x;
+    let at = Pos2::new(x, mid - body * 0.625);
+    marked_text(ui, at, &name, query, body, color);
+    x += name_w + PAD;
+    let mut painter = ui.painter();
     if has_column {
         let at = Pos2::new(group_x, mid - small * 0.625);
         let color = if is_enabled { dim } else { color };

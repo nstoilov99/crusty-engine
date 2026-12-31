@@ -1,6 +1,6 @@
 //! Lists to choose from where a node names something the project already
-//! knows: a bone of the skeleton, a clip, a curve, a prefab. The value on
-//! disk stays the plain text it always was.
+//! knows: a bone of the skeleton, a clip, a curve, a prefab, an input action.
+//! The value on disk stays the plain text it always was.
 
 use crate::engine::assets::asset_source::{with_slashes, AssetFiles};
 use crate::engine::assets::import::{asset_label, is_clip};
@@ -25,6 +25,7 @@ use crate::engine::animation::graph::plan::{
 use crate::engine::animation::graph::{AnimAssetLoader, ANIM_PIPE_LAYER_TYPE_ID};
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::assets::AssetType;
+use crate::engine::input::enhanced_action::InputActionSet;
 use crate::engine::node_graph::std_nodes::SPAWN_PREFAB;
 use crate::engine::node_graph::{PropValue, CURVE_PROP, TIMELINE_TYPE_ID};
 
@@ -37,12 +38,15 @@ const INDENT: f32 = 10.0;
 const MAX_INDENTS: usize = 8;
 
 /// What the project offers a node, put on the state by the host every frame.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct GraphLibrary {
     /// The editor's icons, by file stem.
     pub icons: HashMap<String, TextureId>,
     /// Content-relative paths a node may name, sorted.
     pub files: HashMap<AssetType, Vec<String>>,
+    /// The input settings that are saved. `None` while their file cannot be read: then
+    /// nobody knows whether the name of an action is right.
+    pub input: Option<InputActionSet>,
 }
 
 impl GraphLibrary {
@@ -57,6 +61,12 @@ impl GraphLibrary {
 
     pub fn icon(&self, stem: &str) -> Option<TextureId> {
         self.icons.get(stem).copied()
+    }
+
+    /// Whether the project's input file is there to say so, and has no action `name`.
+    pub fn lacks_action(&self, name: &str) -> bool {
+        let known = self.input.as_ref();
+        !name.is_empty() && known.is_some_and(|all| !all.actions.contains_key(name))
     }
 
     fn of_kind(&self, kind: AssetType) -> &[String] {
@@ -97,12 +107,14 @@ struct Source<'a> {
 
 impl GraphLists {
     /// Put the lists on the open graphs. Called once a frame. `true` when they
-    /// were made anew: the files of the project changed.
+    /// were made anew: the files of the project changed. `input` is what the input file
+    /// has, if it can be read.
     pub fn give(
         &mut self,
         graphs: &mut HashMap<String, GraphEditorState>,
         icons: &HashMap<String, TextureId>,
         registry: &AssetRegistry,
+        input: Option<&InputActionSet>,
     ) -> bool {
         if graphs.is_empty() {
             *self = Self::default();
@@ -112,6 +124,7 @@ impl GraphLists {
         if assets_changed || self.library.icons.len() != icons.len() {
             self.list(icons, registry);
         }
+        self.list_input(input);
         let disk = AssetFiles::game();
         let source = Source {
             assets: &disk,
@@ -152,14 +165,27 @@ impl GraphLists {
         self.library = Arc::new(GraphLibrary {
             icons: icons.clone(),
             files,
+            input: self.library.input.clone(),
         });
         self.meshes = registry.mesh_names();
         self.listed = Some(registry.revision());
         self.graphs.clear();
     }
 
+    fn list_input(&mut self, input: Option<&InputActionSet>) {
+        if self.library.input.as_ref() != input {
+            Arc::make_mut(&mut self.library).input = input.cloned();
+        }
+    }
+
     fn give_to(&mut self, state: &mut GraphEditorState, source: &Source) {
+        let is_same =
+            Arc::ptr_eq(&state.library, &self.library) || state.library.input == self.library.input;
         state.library = self.library.clone();
+        if !is_same {
+            // A node may name one that is gone now, or that is there at last.
+            state.refresh_domain_errors();
+        }
         if !state.domain.is_animation() {
             return;
         }
@@ -963,6 +989,45 @@ mod tests {
         assert_eq!(Pick::Limb.shown("rig:Arm, rig:ForeArm, rig:Hand"), "Hand");
         assert_eq!(Pick::Bones.shown("rig:Chest, rig:Leg"), "Chest +1");
         assert_eq!(Pick::Bone.shown("rig:Head"), "Head");
+    }
+
+    #[test]
+    fn an_action_that_the_input_file_lacks_is_a_warning_until_it_has_it() {
+        use crate::engine::input::enhanced_action::InputActionDefinition;
+        use crate::engine::input::value::InputValueType;
+        use crate::engine::node_graph::{
+            NodeInst, NodeRegistry, EVENT_ACTION_PROP, EVENT_INPUT_ACTION_TYPE_ID,
+        };
+
+        let mut set = InputActionSet::new();
+        set.add_action("jump", InputActionDefinition::new(InputValueType::Digital));
+        let mut doc = GraphDoc::default();
+        doc.nodes.push(NodeInst {
+            id: 1,
+            type_id: EVENT_INPUT_ACTION_TYPE_ID.into(),
+            type_version: 1,
+            position: [0.0, 0.0],
+            properties: [(EVENT_ACTION_PROP.into(), PropValue::Str("dash".into()))].into(),
+            subgraph: None,
+            tint: None,
+            title: None,
+        });
+        let registry = NodeRegistry::new();
+        let path = "a.graph".to_string();
+        let mut state = GraphEditorState::from_doc(path, doc, GraphDomain::Script, &registry);
+        let mut lists = GraphLists::default();
+        let files = files();
+        let mut warnings = |set: Option<&InputActionSet>| {
+            lists.list_input(set);
+            files.give(&mut lists, &mut state);
+            let all = state.domain_errors.iter();
+            all.map(|it| (it.node, it.warning)).collect::<Vec<_>>()
+        };
+        // Nobody knows while the file cannot be read.
+        assert_eq!(warnings(None), []);
+        assert_eq!(warnings(Some(&set)), [(Some(1), true)]);
+        set.rename_action("jump", "dash");
+        assert_eq!(warnings(Some(&set)), []);
     }
 
     #[test]

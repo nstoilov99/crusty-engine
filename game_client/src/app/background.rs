@@ -614,7 +614,7 @@ impl App {
                         )));
                     }
                     for warning in &cooked.warnings {
-                        messages.push(LogMessage::warning(format!("Cook Collision: {warning}")));
+                        messages.push(LogMessage::warning(format!("Build Collision: {warning}")));
                     }
                     messages.push(LogMessage::info(format!(
                         "Cooked collision: {} chunk(s) for {scene}",
@@ -622,9 +622,9 @@ impl App {
                     )));
                 }
             }
-            Err(error) => {
-                messages.push(LogMessage::error(format!("Cook Collision failed: {error}")))
-            }
+            Err(error) => messages.push(LogMessage::error(format!(
+                "Build Collision failed: {error}"
+            ))),
         }
         if let Ok(cooked) = cooked {
             let in_use = &mut self.editor.background.in_use;

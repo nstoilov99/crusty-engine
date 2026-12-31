@@ -685,7 +685,7 @@ cargo xtask cook [scenes/<name>.scene…]   # without a name: every scene
   `asset_source` as `collision/<scene name>/manifest.ron` + `<x>_<y>.ccol`. The scene name is the path below
   `scenes/`, so `scenes/sub/demo.scene` has `collision/sub/demo`. A scene elsewhere has no collision.
 - **Only the servers' world (`greybox`) has its collision in Git,** in `content/collision/greybox`: servers are filled
-  from it and tests read it. Opening the scene does not write there; saving it, Cook Collision and `cargo xtask cook` do.
+  from it and tests read it. Opening the scene does not write there; saving it, Build Collision and `cargo xtask cook` do.
   A server has its own copy in a table: run `cargo xtask host` again after that.
 - **Client and server compare one number,** `collision_hash` (`game_shared::collision::format`), made from the places
   and the hashes of the cells. A client without the collision of the server's world does not join.
@@ -1028,7 +1028,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   row `i` is body row `i` and config row `i` is body row `rows + i`. The first
   pins of all nodes are at one height and a chain in one line has straight
   wires. Everything measured off a node goes through `band_y`/`node_h`.
-  Zoomed out (L2) the band is not drawn and the node ends above it.
+  Zoomed out (L2, below 50 %) the band is not drawn and the node ends above it.
+  From there down a node is a block of its color with its name in 11 px
+  (`far_names`), which does not shrink with the zoom.
 - **A list to pick from needs the host**: `GraphLists` (`graph_pickers.rs`)
   puts the project's files, the editor's icons and the bones of the graph's
   skeleton on every open graph once a frame. A new text property that names a

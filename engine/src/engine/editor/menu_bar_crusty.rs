@@ -48,9 +48,8 @@ pub struct MenuBarCtx<'a> {
     pub build_dialog: &'a mut BuildDialog,
     pub console_messages: &'a mut ConsoleLog,
     pub icons: &'a HashMap<String, TextureId>,
-    /// What is open in front, a scene or another document, for the
-    /// "<name> — Crusty Engine" in the middle.
-    pub scene_name: &'a str,
+    /// The title in the middle: what is open has its name in its tab.
+    pub project_name: &'a str,
     /// For File ▸ Open Recent.
     pub recent_scenes: &'a [RecentScene],
     /// What the Debug menu switches, as it is now.
@@ -112,7 +111,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
         edit,
         build_dialog,
         icons,
-        scene_name,
         in_prefab,
         keymap,
         ..
@@ -121,7 +119,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
 
     let strip_bg = ui.style().palette.window;
     ui.painter().rect_filled(rect, 0.0, strip_bg);
-    let title = format!("{scene_name} \u{2014} {PROGRAM}");
     let recent_scenes = ctx.recent_scenes;
     let debug = ctx.debug;
 
@@ -193,7 +190,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                     action = MenuAction::SaveAll;
                 }
                 ui.separator();
-                if ui.menu_item_blocked("Cook Collision", None, not_prefab) {
+                if ui.menu_item_blocked("Build Collision", None, not_prefab) {
                     action = MenuAction::CookCollision;
                 }
                 ui.separator();
@@ -201,10 +198,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                     build_dialog.open = true;
                 }
                 ui.separator();
-                // New, open and recent in one window: it belongs with them.
-                if ui.menu_item("Start Screen") {
-                    action = MenuAction::OpenStartScreen;
-                }
                 if ui.menu_item("Exit") {
                     action = MenuAction::Exit;
                 }
@@ -324,7 +317,8 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 if ui.menu_item("Reset This Layout") {
                     action = MenuAction::ResetLayout;
                 }
-                if ui.menu_item("Reset All Layouts") {
+                ui.separator();
+                if ui.menu_item_danger("Reset All Layouts\u{2026}", None, None) {
                     action = MenuAction::ResetAllLayouts;
                 }
             });
@@ -358,14 +352,14 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
 
             let menus_end = ui.cursor().x;
             let layout = layout_menu(ui, rect, menus_end, dock_state, &mut action);
-            window_title(ui, rect, &title, menus_end, layout);
+            window_title(ui, rect, ctx.project_name, menus_end, layout);
         },
     );
 
     action
 }
 
-/// What is open, in the middle of the bar. It gives way to the menus at its
+/// The name of the project, in the middle of the bar. It gives way to the menus at its
 /// left and to the layout's button at its right: `layout_left` is where that
 /// begins.
 fn window_title(ui: &mut Ui, bar: Rect, title: &str, menus_end: f32, layout_left: f32) {

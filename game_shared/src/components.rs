@@ -17,62 +17,59 @@ pub fn register(components: &mut impl Components) {
 // CharacterMovement
 // ---------------------------------------------------------------------------
 
-/// Lets a character walk, run, jump and climb steps. It needs a Rigid Body and a
-/// Collider. That should be a capsule: with any other shape it finds the ground as if
-/// it were a capsule of the usual size.
+/// Lets a character walk, run, jump and climb steps. Needs a Rigid Body and a Collider,
+/// best with a capsule: any other shape is treated as a capsule of the default size to find
+/// the ground.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Physics")]
 pub struct CharacterMovement {
-    /// How fast it goes.
+    /// Walking speed.
     #[schema(range(0.0..=50.0), unit = "m/s", group = "Speeds")]
     pub walk_speed: f32,
-    /// How fast it goes while it sprints.
+    /// Sprinting speed.
     #[schema(range(0.0..=50.0), unit = "m/s", group = "Speeds")]
     pub run_speed: f32,
-    /// How fast it gets to its speed.
+    /// How quickly it reaches full speed.
     #[schema(range(0.0..=500.0), unit = "m/s²", label = "Acceleration", group = "Response")]
     pub accel: f32,
-    /// How fast it stops when nobody steers it.
+    /// How quickly it stops without input.
     #[schema(range(0.0..=500.0), unit = "m/s²", label = "Deceleration", group = "Response")]
     pub decel: f32,
-    /// How high it jumps from the ground.
+    /// Height of a jump.
     #[schema(range(0.0..=20.0), unit = "m", group = "Traversal")]
     pub jump_height: f32,
-    /// How fast it turns to where it goes.
+    /// How quickly it turns to face its direction.
     #[schema(range(0.0..=3600.0), unit = "°/s", group = "Response")]
     pub turn_rate_deg: f32,
-    /// The highest step that it climbs without a jump.
+    /// The highest step it can climb without jumping.
     #[schema(range(0.0..=2.0), unit = "m", group = "Traversal")]
     pub step_height: f32,
-    /// How well it holds on to the ground while nobody steers it. While somebody
-    /// does there is none.
+    /// Grip on the ground while standing. Moving characters have none.
     #[schema(range(0.0..=2.0), group = "Traversal")]
     pub standing_friction: f32,
 
-    /// Where it wants to go, along the axes of the world. 1 is at full speed.
+    /// Requested direction along the world axes. 1 is full speed.
     #[schema(transient, label = "Move Input")]
     pub desired_dir: [f32; 2],
-    /// Whether it sprints now.
+    /// Sprinting now.
     #[schema(transient, label = "Sprint")]
     pub run: bool,
-    /// Whether the jump key was pressed in this frame.
+    /// A jump is requested.
     #[schema(transient, label = "Jump")]
     pub jump_requested: bool,
-    /// Whether it stands on something.
+    /// Standing on something.
     #[schema(transient)]
     pub grounded: bool,
-    /// How fast it goes now, without going up or down.
+    /// Current speed, without going up or down.
     #[schema(transient, unit = "m/s", label = "Speed")]
     pub horizontal_speed: f32,
-    /// How fast it goes now, along the axes of the world.
+    /// Current velocity along the world axes.
     #[schema(transient, unit = "m/s")]
     pub velocity: [f32; 3],
-    /// The time left after a jump before it can land again. Without it the ground would
-    /// catch it as it takes off.
+    /// Time left after a jump before it checks for ground again.
     #[schema(transient, unit = "s")]
     pub jump_hold: f32,
-    /// How high the step is that it is climbing right now, measured in the world.
-    /// Between two steps there is none.
+    /// The height it is climbing to on a step.
     #[schema(transient, unit = "m", label = "Climbing To")]
     pub step_lift_target: Option<f32>,
 }
@@ -110,27 +107,27 @@ pub fn jump_velocity(height: f32, gravity: f32) -> f32 {
 // PlayerInput
 // ---------------------------------------------------------------------------
 
-/// Lets the player steer the object, with the keys of the project settings.
+/// Lets the player control the object with the keys from Project Settings.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Gameplay")]
 pub struct PlayerInput {
-    /// The set of keys that comes on with the object, and stays on until the game
-    /// stops. The names here are those of the input settings.
+    /// The input context to turn on with this object. It stays on until the game stops. All
+    /// names here come from the Input page of Project Settings.
     #[schema(flags("input_context"))]
     pub mapping_context: String,
-    /// What walks.
+    /// The action that moves it.
     #[schema(flags("input_action", "Axis2D"))]
     pub move_action: String,
-    /// What turns the camera.
+    /// The action that turns the camera.
     #[schema(flags("input_action", "Axis2D"))]
     pub look_action: String,
-    /// What jumps.
+    /// The action that jumps.
     #[schema(flags("input_action", "Digital"))]
     pub jump_action: String,
-    /// What sprints, while it is held.
+    /// The action that sprints while held.
     #[schema(flags("input_action", "Digital"))]
     pub sprint_action: String,
-    /// Whether its keys work now.
+    /// The input context is on.
     #[schema(transient)]
     pub context_active: bool,
 }
@@ -152,42 +149,42 @@ impl Default for PlayerInput {
 // OrbitCamera
 // ---------------------------------------------------------------------------
 
-/// A camera that follows somebody from behind and turns around them. It is on the
-/// object of the Camera, which must not be below the one that it follows.
+/// Follows an object from behind and orbits around it. Put it on the object with the
+/// Camera, which must not be a child of the object it follows.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Cameras")]
 pub struct OrbitCamera {
-    /// Whom it follows. When not set, the first one with a Character Movement.
+    /// The object to follow. Empty: the first with a Character Movement.
     pub target: Option<uuid::Uuid>,
-    /// How far behind it is. The wheel changes it between the two below.
+    /// Distance behind the target. The mouse wheel changes it between the two limits.
     #[schema(range(0.0..=100.0), unit = "m", group = "Boom")]
     pub distance: f32,
-    /// The closest that the wheel gets.
+    /// The closest the wheel can zoom.
     #[schema(range(0.0..=100.0), unit = "m", at_most = "max_distance", group = "Boom")]
     pub min_distance: f32,
-    /// The farthest that the wheel gets.
+    /// The farthest the wheel can zoom.
     #[schema(range(0.0..=100.0), unit = "m", group = "Boom")]
     pub max_distance: f32,
-    /// How far above the one that it follows it looks.
+    /// Height of the point it looks at, above the target.
     #[schema(range(-10.0..=10.0), unit = "m", group = "Framing")]
     pub pivot_height: f32,
-    /// How far to the right of them it looks.
+    /// How far to the right of the target it looks.
     #[schema(range(-10.0..=10.0), unit = "m", group = "Framing")]
     pub shoulder: f32,
-    /// How far it turns for each step of the mouse.
+    /// How far it turns per mouse step.
     #[schema(range(0.0..=0.1), unit = "rad", group = "Look")]
     pub sensitivity: f32,
-    /// How far down it can look.
+    /// The lowest angle it can look.
     #[schema(degrees, range(-89.0..=89.0), at_most = "pitch_max_deg", group = "Look")]
     pub pitch_min_deg: f32,
-    /// How far up it can look.
+    /// The highest angle it can look.
     #[schema(degrees, range(-89.0..=89.0), group = "Look")]
     pub pitch_max_deg: f32,
 
-    /// Where it looks now. 0 is along X.
+    /// Current direction. 0 is along X.
     #[schema(transient, radians)]
     pub yaw: f32,
-    /// How far up it looks now. Below 0 is down.
+    /// Current angle up. Below 0 is down.
     #[schema(transient, radians)]
     pub pitch: f32,
 }

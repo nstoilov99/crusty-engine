@@ -347,7 +347,7 @@ pub fn marked_text_family(
     };
     let mut width = |text: &str| painter.measure_text_family(text, font, None, family).x;
     let (from, to) = (width(&text[..found.start]), width(&text[..found.end]));
-    let height = painter.measure_text(text, font, None).y;
+    let height = painter.measure_text_family(text, font, None, family).y;
     // On whole points, or its line of one would be a blur.
     let top = at.y.round();
     let bottom = (at.y + height).round();
@@ -914,6 +914,21 @@ impl<'a> HintStrip<'a> {
         match keys {
             "" => 0.0,
             keys => KeyCaps::new(keys).width(ui) + 6.0,
+        }
+    }
+
+    /// All of them, in as many lines as `width` needs: for a panel, where a hint that is
+    /// left out cannot be read anywhere else.
+    pub fn show_wrapped(self, ui: &mut Ui, width: f32) {
+        let mut rest = self.hints;
+        while !rest.is_empty() {
+            let mut count = 1;
+            while count < rest.len() && HintStrip::new(&rest[..count + 1]).width(ui) <= width {
+                count += 1;
+            }
+            let line = ui.allocate(Vec2::new(width, Self::HEIGHT));
+            HintStrip::new(&rest[..count]).show_in(ui, line);
+            rest = &rest[count..];
         }
     }
 

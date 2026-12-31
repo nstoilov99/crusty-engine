@@ -184,6 +184,22 @@ impl SculptMode {
         }
     }
 
+    /// What Shift makes of the tool, if it makes another one of it.
+    pub fn with_shift(&self) -> Option<&'static str> {
+        match self.paints {
+            true => {
+                let other = self.paint_tool_with(true);
+                let name = PAINT_TOOLS.iter().find(|(tool, _)| *tool == other);
+                name.filter(|_| other != self.paint_tool).map(|it| it.1)
+            }
+            false => {
+                let other = self.tool_with(true);
+                let name = TOOLS.iter().find(|(tool, _)| *tool == other);
+                name.filter(|_| other != self.tool).map(|it| it.1)
+            }
+        }
+    }
+
     /// What it paints with, of so many materials of the ground.
     pub fn selected(&self, materials: usize) -> usize {
         self.layer.min(materials.saturating_sub(1))
@@ -211,8 +227,19 @@ impl SculptMode {
     }
 }
 
-/// For the corner of the picture.
-fn summary(work: Work, paint: &PaintEdits) -> String {
+/// What the chip over the picture says of the brush.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrushSummary {
+    /// The tool, and what it paints with.
+    pub what: String,
+    pub settings: String,
+    /// What it does while Shift is held, for the tools that have another way.
+    pub with_shift: Option<&'static str>,
+    pub has_stroke: bool,
+}
+
+/// What the brush does, and its settings.
+fn summary(work: Work, paint: &PaintEdits) -> [String; 2] {
     let (name, strength) = match work {
         Work::Sculpt(it) => {
             let name = TOOLS.iter().find(|(tool, _)| *tool == it.tool);
@@ -237,9 +264,9 @@ fn summary(work: Work, paint: &PaintEdits) -> String {
     };
     let radius = quantity(work.brush().radius as f32 / 100.0, "m");
     let [falloff, strength] = [work.brush().falloff, strength].map(|it| it * 100.0);
-    format!(
-        "{name} \u{b7} radius {radius} \u{b7} falloff {falloff:.0} % \u{b7} strength {strength:.0} %"
-    )
+    let settings =
+        format!("Radius {radius} \u{b7} Falloff {falloff:.0} % \u{b7} Strength {strength:.0} %");
+    [name, settings]
 }
 
 /// The name of its file, without the ending.
@@ -273,10 +300,18 @@ impl Ground<'_> {
         self.edits.is_sculpting() || self.paint.painting().is_some()
     }
 
-    /// For the corner of the picture. Nothing without the mode.
-    pub fn summary(&self, shift: bool) -> Option<String> {
-        let text = || summary(self.work(shift), self.paint);
-        self.mode.is_on().then(text)
+    /// For the chip over the picture. Nothing without the mode.
+    pub fn summary(&self, shift: bool) -> Option<BrushSummary> {
+        if !self.mode.is_on() {
+            return None;
+        }
+        let [what, settings] = summary(self.work(shift), self.paint);
+        Some(BrushSummary {
+            what,
+            settings,
+            with_shift: self.mode.with_shift(),
+            has_stroke: self.has_stroke(),
+        })
     }
 }
 
@@ -465,8 +500,13 @@ mod tests {
             assert_eq!(sculpt(&mode, false), tool);
             assert_eq!(
                 summary(mode.work(false, &paint), &paint),
-                format!("{name} \u{b7} radius 10.0 m \u{b7} falloff 50 % \u{b7} strength 30 %")
+                [
+                    name,
+                    "Radius 10.0 m \u{b7} Falloff 50 % \u{b7} Strength 30 %"
+                ]
             );
+            let has_other = matches!(tool, Tool::Raise | Tool::Lower);
+            assert_eq!(mode.with_shift().is_some(), has_other);
         }
         mode.set_paints(true);
         let tools = [PaintTool::Erase, PaintTool::Paint, PaintTool::Smooth];

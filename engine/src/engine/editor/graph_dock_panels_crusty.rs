@@ -173,8 +173,7 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
                         }
                         many => {
                             let title = format!("{} nodes", many.len());
-                            let icon = state.library.icon("select");
-                            header(ui, icon, &neutral_tone(), &title, Some("Selected"), &st);
+                            header(ui, None, &neutral_tone(), &title, Some("Selected"), &st);
                             node_list(ui, state, &ctx, "Nodes", many, &st, &mut locate);
                         }
                     }
@@ -250,7 +249,7 @@ fn summary_body(
     let (here, elsewhere) = state.nodes_here_and_elsewhere();
     let elsewhere = match (elsewhere, state.scope) {
         (0, _) => String::new(),
-        (n, CanvasScope::Pipeline) => format!(" \u{b7} {n} inside State Machine"),
+        (n, CanvasScope::Pipeline) => format!(" \u{b7} {n} in State Machine"),
         (n, CanvasScope::Machine) => format!(" \u{b7} {n} outside State Machine"),
     };
     let size = format!(
@@ -263,7 +262,7 @@ fn summary_body(
     let found = ctx.problems(state);
     section(ui, "Problems", st);
     if found.is_empty() {
-        ready_row(ui, state, st);
+        paragraph(ui, "Ready to run", st.palette.text, st);
     }
     for (i, mut p) in found.into_iter().enumerate() {
         if let Some(node) = p.node {
@@ -974,8 +973,8 @@ fn ui_scale(st: &Style) -> f32 {
     (st.metrics.row_height / BASE_ROW_H).max(0.1)
 }
 
-/// What the panel is about: its icon on a tile in the colors of its kind, its
-/// name, and under it what kind of thing it is.
+/// What the panel is about: its icon on a tile in the colors of its kind, if it
+/// is of one kind, its name, and under it what kind of thing it is.
 pub(super) fn header(
     ui: &mut Ui,
     icon: Option<TextureId>,
@@ -990,11 +989,12 @@ pub(super) fn header(
         Pos2::new(row.min.x, row.center().y - TILE * s * 0.5),
         Vec2::splat(TILE * s),
     );
-    ui.painter().rect_filled(tile, 7.0 * s, tone.deep);
+    let mut x = row.min.x;
     if let Some(icon) = icon {
+        ui.painter().rect_filled(tile, 7.0 * s, tone.deep);
         paint_icon(ui, icon, tile.center(), TILE_ICON * s, tone.icon);
+        x = tile.max.x + 10.0 * s;
     }
-    let x = tile.max.x + 10.0 * s;
     let room = row.max.x - x;
     let (big, small) = (st.fonts.title, st.fonts.small);
     let title_y = match kind {
@@ -1176,27 +1176,6 @@ fn paragraph(ui: &mut Ui, text: &str, color: Color, st: &Style) {
     let h = ui.painter().measure_text(text, px, Some(w)).y;
     let row = ui.allocate(Vec2::new(w, h + st.spacing.item));
     ui.painter().text(row.min, text, px, color, Some(w));
-}
-
-/// In place of the problems when there are none: the tick says it before the words.
-fn ready_row(ui: &mut Ui, state: &GraphEditorState, st: &Style) {
-    let s = ui_scale(st);
-    let px = st.fonts.body;
-    let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.row_height));
-    let middle = row.center().y;
-    if let Some(icon) = state.library.icon("success") {
-        let at = Pos2::new(row.min.x + ROW_ICON * s * 0.5, middle);
-        paint_icon(
-            ui,
-            icon,
-            at,
-            ROW_ICON * s,
-            Palette::invariant_status().success,
-        );
-    }
-    let at = Pos2::new(row.min.x + (ROW_ICON + 7.0) * s, middle - px * TEXT_MID);
-    ui.painter()
-        .text(at, "Ready to run", px, st.palette.text, None);
 }
 
 /// A note in place of what is not there. It is read, so it is not dimmer than a label.

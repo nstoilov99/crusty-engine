@@ -341,7 +341,7 @@ fn escape_and_f2_act_on_the_panel_clicked_last() {
     );
 }
 
-/// Add is for a scene: over a curve's tab it is there and off. Its entity
+/// Add is for a scene: over a curve's tab there is none. Its entity
 /// goes into the scene, which has the keys then: Ctrl+Z takes the entity back.
 #[test]
 fn add_is_over_a_scene_and_gives_it_the_keys() {
@@ -356,7 +356,7 @@ fn add_is_over_a_scene_and_gives_it_the_keys() {
             r#"Type("duck_hop")"#,
             r#"DoubleClick(widget: "dock/assets/items/curves|duck_hop.curve")"#,
             r#"AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve", checked: true)"#,
-            r#"AssertWidget(widget: "toolbar/add", enabled: false)"#,
+            r#"AssertWidget(widget: "toolbar/add", exists: false)"#,
             r#"Click(widget: "dock/tabs/viewport:0")"#,
             r#"Click(widget: "toolbar/add")"#,
             r#"Click(widget: "toolbar/add/Point Light")"#,
@@ -932,7 +932,7 @@ fn a_cook_leaves_the_content_folder_alone() {
     std::fs::write(other.join("manifest.ron"), "()").expect("writable");
     let cook = [
         r#"Click(widget: "menu/File")"#,
-        r#"Click(widget: "menu/File/Cook Collision")"#,
+        r#"Click(widget: "menu/File/Build Collision")"#,
     ];
     let steps = [&cook[..], &[r#"Click(widget: "dock/new tab")"#], &cook].concat();
     run(&dir, &steps);

@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use super::anim_graph_preview::AnimGraphPreview;
 use super::mesh_editor::MeshPreviewState;
 use super::mesh_editor_crusty::{orbit_controls, ORBIT_HINTS};
-use super::preview_stage::{stage, PREVIEW_BG};
+use super::preview_stage::{stage, view_menu, PREVIEW_BG, VIEW_W};
 use crate::engine::assets::import::asset_label;
 
 /// The preview pane's bottom control bar (play/pause, clock, hint).
@@ -204,8 +204,12 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
     // As many of the hints as the bar has room for, the most useful first: a
     // narrow pane said nothing of how to turn the camera.
     if camera_hints {
+        let button_h = st.metrics.control_height;
+        let at = Pos2::new(bar.max.x - pad - VIEW_W, bar.center().y - button_h * 0.5);
+        let (menu, tip) = (id.with("view menu"), "What the preview shows");
+        view_menu(ui, menu, at, tip, |_| ());
         let left = Pos2::new(clock_x + clock_w.x + pad * 2.0, bar.min.y);
-        let room = Rect::from_min_max(left, Pos2::new(bar.max.x - pad, bar.max.y));
+        let room = Rect::from_min_max(left, Pos2::new(at.x - pad, bar.max.y));
         HintStrip::new(ORBIT_HINTS).show_in(ui, room);
     }
 }

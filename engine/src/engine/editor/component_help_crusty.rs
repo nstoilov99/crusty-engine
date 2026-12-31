@@ -11,14 +11,19 @@ use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{format_number, Button, EmptyState, ScrollArea, SearchField, Window};
+use crusty_gui::widgets::{
+    decimals_of, format_number, marked_text_family, unit_suffix, Button, EmptyState, ScrollArea,
+    SearchField, Window,
+};
+use glam::Quat;
 use schema::{Angle, Case, Field, Kind, Name, Shape, Step, Type, Value};
 
 use super::component_looks::icon_of;
 use super::icons::{own_colors, paint_icon};
-use super::pick_list::{group_row, line_text, GROUP_H};
+use super::inspector_panel::quaternion_to_euler_degrees;
+use super::pick_list::{found_text, group_row, line_text, GROUP_H};
 use super::row_layout::{in_words, label_of, sentence};
-use super::rows::field_label;
+use super::rows::{field_label, numbers};
 use crate::engine::ecs::{ComponentRegistry, ComponentType};
 
 const SIZE: Vec2 = Vec2::new(880.0, 600.0);
@@ -31,8 +36,12 @@ const PARENT_H: f32 = 24.0;
 /// After the last row of the list.
 const LIST_END: f32 = 24.0;
 const MIN_SIZE: Vec2 = Vec2::new(460.0, 240.0);
-const LIST_W: f32 = 220.0;
+const LIST_W: f32 = 240.0;
 const ROW_H: f32 = 24.0;
+/// A field that is inside of another one: that is told in a second line.
+const TALL_ROW_H: f32 = 38.0;
+/// The way to the keyboard shortcuts, below the list.
+const SHORTCUTS_H: f32 = 36.0;
 const PAD: f32 = 16.0;
 /// A field of a field is this much further right.
 const INDENT: f32 = 16.0;
@@ -155,6 +164,15 @@ struct Entry<'a> {
     within: String,
 }
 
+impl Entry<'_> {
+    fn height(&self) -> f32 {
+        match self.within.is_empty() {
+            true => ROW_H,
+            false => TALL_ROW_H,
+        }
+    }
+}
+
 /// The fields of `ty` and of what is in them whose name has `wanted` in it, which is in
 /// lower case.
 fn fields_with<'a>(ty: &'a Type, wanted: &str) -> Vec<Entry<'a>> {
@@ -249,31 +267,52 @@ fn entries<'a>(registry: &'a ComponentRegistry, search: &str) -> Vec<(&'a str, V
     groups
 }
 
-/// The window with the list of all components, and the page of one. It opens inside
-/// `area`, where the panels are: the toolbar stays free. `now`: the component of that kind
-/// that the selected entity has, whose values the page says beside the defaults.
+/// Where the window opens: `area` is where the panels are, so that the toolbar stays free, and
+/// `inspector` is the panel that it explains.
+pub struct HelpPlace {
+    pub area: Rect,
+    pub inspector: Option<Rect>,
+}
+
+impl HelpPlace {
+    /// In the middle of the panels, or as far to the left of that as the Inspector asks for:
+    /// what is explained stays in view.
+    fn rect(&self) -> Rect {
+        let area = self.area;
+        let size = Vec2::new(
+            SIZE.x.min(area.width() - 2.0 * AROUND),
+            SIZE.y.min(area.height() - 2.0 * AROUND),
+        );
+        let mut at = area.center() - size * 0.5;
+        if let Some(inspector) = self.inspector {
+            let left = inspector.min.x - AROUND - size.x;
+            at.x = at.x.min(left).max(area.min.x + AROUND);
+        }
+        Rect::from_min_size(Pos2::new(at.x.round(), at.y.round()), size)
+    }
+}
+
+/// The window with the list of all components, and the page of one. `now`: the component of
+/// that kind that the selected entity has, whose values the page says beside the defaults.
+/// Returns whether somebody asks for the keyboard shortcuts.
 pub fn component_help_window(
     ui: &mut Ui,
     help: &mut ComponentHelp,
     registry: &ComponentRegistry,
     icons: &HashMap<String, TextureId>,
-    area: Rect,
+    place: HelpPlace,
     now: impl Fn(&ComponentType) -> Option<Value>,
-) {
+) -> bool {
     if !help.is_open {
-        return;
+        return false;
     }
     let is_known = |key: &Name| registry.get(key).is_some();
     if !help.component.as_ref().is_some_and(is_known) {
         help.component = registry.iter().next().map(|it| it.ty.key.clone());
     }
     let mut is_open = true;
-    // Inside the panels, whatever their size.
-    let size = Vec2::new(
-        SIZE.x.min(area.width() - 2.0 * AROUND),
-        SIZE.y.min(area.height() - 2.0 * AROUND),
-    );
-    let at = area.center() - size * 0.5;
+    let place = place.rect();
+    let mut asks_shortcuts = false;
     let alt = |ui: &mut Ui, key| {
         let keys = Shortcut::new(Modifiers::ALT, key);
         ui.ctx_mut().input.consume_shortcut(keys)
@@ -284,15 +323,15 @@ pub fn component_help_window(
         help.step(false);
     }
     let Some(ty) = help.component.as_ref().and_then(|key| registry.get(key)) else {
-        return;
+        return false;
     };
     let now = now(ty);
     let ty = ty.ty;
     let nothing = entries(registry, &help.search).is_empty();
     Window::new("Component Help")
         .open(&mut is_open)
-        .default_pos(Pos2::new(at.x.round(), at.y.round()))
-        .default_size(size)
+        .default_pos(place.min)
+        .default_size(place.size())
         .min_size(MIN_SIZE)
         .collapsible(false)
         .show(ui, |ui| {
@@ -320,7 +359,11 @@ pub fn component_help_window(
             ui.painter().rect_filled(fill, corner, palette.window);
             let (from, to) = (Pos2::new(middle, room.min.y), Pos2::new(middle, room.max.y));
             ui.painter().line_segment(from, to, 1.0, palette.stroke);
+            let foot =
+                Rect::from_min_max(Pos2::new(list.min.x, list.max.y - SHORTCUTS_H), list.max);
+            let list = Rect::from_min_max(list.min, Pos2::new(list.max.x, foot.min.y));
             let chosen = component_list(ui, list, help, ty, registry, icons);
+            asks_shortcuts = shortcuts_button(ui, foot);
             // The pointer may still be on what F1 was pressed over.
             if help.has_keys && !ui.ctx().input.pointer_in(room) {
                 ui.ctx_mut().hold_tooltips();
@@ -337,6 +380,21 @@ pub fn component_help_window(
             }
         });
     help.is_open = is_open;
+    asks_shortcuts
+}
+
+/// The keys of the editor are explained elsewhere: the way there.
+fn shortcuts_button(ui: &mut Ui, foot: Rect) -> bool {
+    let style = ui.style();
+    let line = Pos2::new(foot.max.x, foot.min.y);
+    ui.painter()
+        .line_segment(foot.min, line, 1.0, style.palette.stroke);
+    let button = Button::new("Keyboard Shortcuts\u{2026}").ghost();
+    let size = button.desired_size(ui);
+    // Its words begin where those of the search do.
+    let at = Pos2::new(foot.min.x + SEARCH_PAD, foot.center().y - size.y * 0.5);
+    ui.name_next("keyboard shortcuts");
+    button.at(Rect::from_min_size(at, size)).show(ui).clicked
 }
 
 /// The search and, below it, the components by their groups. Returns the row that was
@@ -412,8 +470,9 @@ fn component_list(
                 before += rows.len();
                 is_above
             });
-            let top = captions.count() as f32 * GROUP_H + open as f32 * ROW_H;
-            area = area.reveal(top - GROUP_H, top + ROW_H);
+            let above: f32 = rows().take(open).map(Entry::height).sum();
+            let top = captions.count() as f32 * GROUP_H + above;
+            area = area.reveal(top - GROUP_H, top + TALL_ROW_H);
         }
         ui.named("components", |ui| {
             area.show(ui, |ui| {
@@ -421,7 +480,7 @@ fn component_list(
                 for (group, rows) in &groups {
                     group_row(ui, group);
                     for row in rows {
-                        if entry_row(ui, row, open == Some(place), icons) {
+                        if entry_row(ui, row, open == Some(place), &help.search, icons) {
                             chosen = Some((row.ty.key.clone(), row.path.clone(), true));
                             // The click took the keyboard from the search.
                             help.takes_keys = true;
@@ -441,10 +500,11 @@ fn entry_row(
     ui: &mut Ui,
     entry: &Entry,
     is_open: bool,
+    search: &str,
     icons: &HashMap<String, TextureId>,
 ) -> bool {
     let style = ui.style();
-    let row = ui.allocate(Vec2::new(ui.available_size().x, ROW_H));
+    let row = ui.allocate(Vec2::new(ui.available_size().x, entry.height()));
     let component = label_of(&entry.ty.key);
     let is_field = !entry.path.is_empty();
     let name = match is_field {
@@ -477,16 +537,20 @@ fn entry_row(
             let center = Pos2::new(row.min.x + 26.0, row.center().y);
             paint_icon(ui, icon, center, 16.0, own_colors(false));
         }
-        line_text(ui, x, row, room, &entry.label, color);
+        found_text(ui, x, row, room, &entry.label, search, color);
         return response.clicked;
     }
-    line_text(ui, x, row, room, &entry.label, color);
-    let font = style.fonts.body;
-    let taken = ui.painter().measure_text(&entry.label, font, None).x + 8.0;
-    if room - taken > 24.0 {
-        let dim = style.palette.text_secondary;
-        line_text(ui, x + taken, row, room - taken, &entry.within, dim);
+    if entry.within.is_empty() {
+        found_text(ui, x, row, room, &entry.label, search, color);
+        return response.clicked;
     }
+    let middle = row.center().y;
+    let line =
+        |top: f32| Rect::from_min_size(Pos2::new(row.min.x, top), Vec2::new(row.width(), 16.0));
+    let top = line(middle - 16.0);
+    found_text(ui, x, top, room, &entry.label, search, color);
+    let dim = style.palette.text_secondary;
+    line_text(ui, x, line(middle), room, &entry.within, dim);
     response.clicked
 }
 
@@ -546,6 +610,7 @@ fn component_page(
             area.show(ui, |ui| {
                 let top = ui.cursor().y;
                 let mut page = Page {
+                    search: &help.search,
                     asked,
                     used: &help.field,
                     now,
@@ -701,8 +766,8 @@ fn about_words<'a>(
 }
 
 /// The name of the component and, below it, what it is for in a line. Returns whether
-/// that line is all there is to say. Before the name, once there is a way back or
-/// forward (`ways`), the two arrows. `clicked` is what was asked for here: an arrow, or
+/// that line is all there is to say. Before the name are the two arrows, which are off
+/// without a way back or forward (`ways`). `clicked` is what was asked for here: an arrow, or
 /// the component whose name in that line was clicked.
 fn page_title(
     ui: &mut Ui,
@@ -730,40 +795,33 @@ fn page_title(
     let row = ui.allocate(Vec2::new(ui.available_size().x, height));
     let mut x = row.min.x + PAD;
     let middle = row.min.y + TITLE_H * 0.5 + 2.0;
-    if ways != [false; 2] {
-        let arrows = [
-            ("arrow-left", "back", "Back (Alt+Left)", TitleClick::Back),
-            (
-                "arrow-right",
-                "forward",
-                "Forward (Alt+Right)",
-                TitleClick::Forward,
-            ),
-        ];
-        // From the edge of the text below, as far as the picture of the arrow goes.
-        x -= 4.0;
-        for ((icon, name, tip, does), is_there) in arrows.into_iter().zip(ways) {
-            let rect = Rect::from_center_size(Pos2::new(x + WAY * 0.5, middle), Vec2::splat(WAY));
-            let arrow = Button::new("").icon(icons.get(icon).copied()).ghost();
-            ui.name_next(name);
-            if arrow
-                .tooltip(tip)
-                .enabled(is_there)
-                .at(rect)
-                .show(ui)
-                .clicked
-            {
-                *clicked = Some(does);
-            }
-            x += WAY;
+    let arrows = [
+        ("arrow-left", "back", "Back (Alt+Left)", TitleClick::Back),
+        (
+            "arrow-right",
+            "forward",
+            "Forward (Alt+Right)",
+            TitleClick::Forward,
+        ),
+    ];
+    // From the edge of the text below, as far as the picture of the arrow goes.
+    x -= 4.0;
+    for ((icon, name, tip, does), is_there) in arrows.into_iter().zip(ways) {
+        let rect = Rect::from_center_size(Pos2::new(x + WAY * 0.5, middle), Vec2::splat(WAY));
+        let arrow = Button::new("").icon(icons.get(icon).copied()).ghost();
+        ui.name_next(name);
+        if arrow
+            .tooltip(tip)
+            .enabled(is_there)
+            .at(rect)
+            .show(ui)
+            .clicked
+        {
+            *clicked = Some(does);
         }
-        x += 8.0;
+        x += WAY;
     }
-    if let Some(&icon) = icons.get(icon_of(&ty.key)) {
-        let center = Pos2::new(x + 10.0, middle);
-        paint_icon(ui, icon, center, 20.0, own_colors(false));
-        x += 28.0;
-    }
+    x += 8.0;
     let (title, medium) = (label_of(&ty.key), FontFamily::Medium);
     let size = ui
         .painter()
@@ -827,6 +885,8 @@ fn page_title(
 
 /// One page while it is drawn.
 struct Page<'a> {
+    /// It is marked in the names of the fields, as in the list.
+    search: &'a str,
     /// The field that is marked.
     asked: &'a [Step],
     /// What the page was opened for: a case on the way there is the one in use.
@@ -919,13 +979,23 @@ impl Page<'_> {
         ui.add_space(12.0);
         let (top, below) = (ui.cursor().y, ui.ctx().paint.len());
         let medium = FontFamily::Medium;
-        let name = self.text(ui, &label, TEXT, palette.text, medium);
+        let name = self.place(ui, &label, TEXT, medium);
+        marked_text_family(
+            ui,
+            name.min,
+            &label,
+            self.search,
+            TEXT,
+            palette.text,
+            medium,
+        );
         let id = ui.alloc_id(&label);
         let is_asked = self.path == self.asked;
         let mut facts = facts_of(field);
+        // What one looks for is first.
         let now = self.now.and_then(|now| now.at(&self.path));
-        if let Some(now) = now.and_then(|now| words_of_now(field, now)) {
-            facts.push(format!("now {now}"));
+        if let Some(now) = now.and_then(|now| words_of(field, now)) {
+            facts.insert(0, format!("now {now}"));
         }
         if let Some(node) = ui.record(id, WidgetKind::Label, &label, name) {
             node.value = Some(facts.join(" \u{b7} "));
@@ -952,8 +1022,8 @@ impl Page<'_> {
         self.path.pop();
     }
 
-    /// What a field takes: its kind, then its limits and its default, and what the
-    /// selected entity has there now. One quiet line, under the name and over what the
+    /// What the selected entity has there now, and what a field takes: its kind, then its
+    /// limits and its default. One quiet line, under the name and over what the
     /// field is for.
     fn facts(&mut self, ui: &mut Ui, facts: &[String]) {
         let style = ui.style();
@@ -963,6 +1033,7 @@ impl Page<'_> {
         let number = (FontFamily::Mono, style.fonts.mono, dim);
         // What it has now is what one looks for: as bright as the name.
         let live = (FontFamily::Mono, style.fonts.mono, style.palette.text);
+        let live_word = (FontFamily::Ui, style.fonts.body, style.palette.text);
         let is_number = |text: &str| text.starts_with(|c: char| c.is_ascii_digit() || c == '-');
         let mut parts = Vec::new();
         for (place, fact) in facts.iter().enumerate() {
@@ -970,12 +1041,11 @@ impl Page<'_> {
                 parts.push((" \u{b7} ", word));
             }
             let default = fact.strip_prefix("default ");
-            match (place, default, fact.strip_prefix("now ")) {
-                (0, ..) => parts.push((fact.as_str(), word)),
-                (_, Some(value), _) => parts.extend([("Default ", word), (value, number)]),
-                (_, _, Some(value)) => parts.extend([("Now ", word), (value, live)]),
+            match (default, fact.strip_prefix("now ")) {
+                (Some(value), _) => parts.extend([("Default ", word), (value, number)]),
+                (_, Some(value)) => parts.extend([("Now ", live_word), (value, live)]),
                 // "0 to 10 m": the numbers of it alone, and the gaps as wide as in words.
-                (_, None, None) => {
+                (None, None) => {
                     for (at, part) in fact.split(' ').enumerate() {
                         if at > 0 {
                             parts.push((" ", word));
@@ -1102,7 +1172,7 @@ impl Page<'_> {
             if count > 0 {
                 ui.add_space(6.0);
             }
-            self.text(ui, text, font, color, FontFamily::Ui);
+            self.text(ui, &keep_sums(text), font, color, FontFamily::Ui);
         }
     }
 
@@ -1115,27 +1185,37 @@ impl Page<'_> {
         color: Color,
         family: FontFamily,
     ) -> Rect {
-        let wrap = Some((self.right - self.left).max(40.0));
-        let size = ui.painter().measure_text_family(text, font, wrap, family);
-        let line = ui.allocate(Vec2::new(ui.available_size().x, size.y));
-        let at = Rect::from_min_size(Pos2::new(self.left, line.min.y), size);
+        let at = self.place(ui, text, font, family);
+        let wrap = Some(self.room());
         ui.painter()
             .text_family(at.min, text, font, color, wrap, family);
         at
     }
+
+    fn room(&self) -> f32 {
+        (self.right - self.left).max(40.0)
+    }
+
+    /// The next free place that a text fits in.
+    fn place(&self, ui: &mut Ui, text: &str, font: f32, family: FontFamily) -> Rect {
+        let wrap = Some(self.room());
+        let size = ui.painter().measure_text_family(text, font, wrap, family);
+        let line = ui.allocate(Vec2::new(ui.available_size().x, size.y));
+        Rect::from_min_size(Pos2::new(self.left, line.min.y), size)
+    }
+}
+
+/// `text` with no line break inside of a sum: `2 × (half height + radius)`.
+fn keep_sums(text: &str) -> String {
+    let text = text.replace(" \u{d7} ", "\u{a0}\u{d7}\u{a0}");
+    text.replace(" + ", "\u{a0}+\u{a0}")
 }
 
 /// Its kind first, then its limits and its default if it has them.
 fn facts_of(field: &Field) -> Vec<String> {
     let mut all = vec![words_of_kind(&field.kind)];
-    let unit = match (&*field.unit, &field.kind) {
-        ("", Kind::Angle(_)) => "°",
-        (unit, _) => unit,
-    };
-    let with_unit = |text: String| match unit {
-        "" | "°" => format!("{text}{unit}"),
-        unit => format!("{text} {unit}"),
-    };
+    let unit = unit_of(field);
+    let with_unit = |text: String| text + &unit_suffix(unit);
     let shown = |limit: f64| match field.kind {
         Kind::Angle(Angle::Radians) => in_degrees(limit),
         _ => limit,
@@ -1148,6 +1228,8 @@ fn facts_of(field: &Field) -> Vec<String> {
     };
     match limits {
         Some(limits) => all.push(with_unit(limits)),
+        // Its name says it: "3 angles".
+        None if matches!(field.kind, Kind::Rotation) => {}
         None if !unit.is_empty() => all.push(format!("in {unit}")),
         None => {}
     }
@@ -1170,38 +1252,37 @@ fn words_of_default(field: &Field) -> Option<String> {
     }
 }
 
-/// A value of this field, if that is short to say.
-fn words_of(field: &Field, value: &Value) -> Option<String> {
-    match (&field.kind, value) {
-        (Kind::Angle(Angle::Radians), Value::F32(angle)) => {
-            Some(format!("{}°", in_degrees(f64::from(*angle))))
-        }
-        (Kind::Angle(Angle::Degrees), Value::F32(angle)) => Some(format!("{angle}°")),
-        (_, Value::Bool(_) | Value::Int(_) | Value::F32(_)) => Some(in_words(value)),
-        (Kind::Vector(_), Value::List(items)) if !items.is_empty() => Some(in_words(value)),
-        (Kind::Type(_), Value::Choice(..)) => Some(in_words(value)),
-        _ => None,
+fn unit_of(field: &Field) -> &str {
+    match (&*field.unit, &field.kind) {
+        ("", Kind::Angle(_) | Kind::Rotation) => "\u{b0}",
+        (unit, _) => unit,
     }
 }
 
-/// What the selected entity has there now. A number that a drag or the game left has
-/// more digits than anybody reads: it is rounded as a field rounds it.
-fn words_of_now(field: &Field, now: &Value) -> Option<String> {
-    let short = |number: &Value| match number {
-        Value::F32(number) => format_number(*number, 0, 3),
-        other => in_words(other),
+/// A value of this field as the field shows it, with its unit, if that is short to say.
+fn words_of(field: &Field, value: &Value) -> Option<String> {
+    let unit = unit_of(field);
+    let (least, most) = decimals_of(unit).unwrap_or((1, 3));
+    let number = |number: f32| {
+        // Rounded to those digits a small one would be another number.
+        let is_small = number != 0.0 && number.abs() < 0.01;
+        format_number(number, least, if is_small { 6 } else { most })
     };
-    match (&field.kind, now) {
-        (Kind::Angle(Angle::Degrees), Value::F32(angle)) => {
-            Some(format!("{}°", format_number(*angle, 0, 1)))
+    let all = |numbers: &[f32]| {
+        let numbers: Vec<_> = numbers.iter().map(|it| number(*it)).collect();
+        Some(numbers.join(", ") + &unit_suffix(unit))
+    };
+    match (&field.kind, value) {
+        (Kind::Angle(Angle::Radians), Value::F32(angle)) => all(&[angle.to_degrees()]),
+        (Kind::Rotation, _) => {
+            let turn = numbers(value).filter(|numbers| numbers.len() == 4)?;
+            all(&quaternion_to_euler_degrees(&Quat::from_slice(&turn)))
         }
-        (Kind::Angle(Angle::Radians), _) => words_of(field, now),
-        (_, Value::F32(_)) => Some(short(now)),
-        (Kind::Vector(_), Value::List(items)) if !items.is_empty() => {
-            let items: Vec<_> = items.iter().map(short).collect();
-            Some(items.join(", "))
-        }
-        _ => words_of(field, now),
+        (_, Value::F32(value)) => all(&[*value]),
+        (Kind::Vector(_), _) => all(&numbers(value).filter(|numbers| !numbers.is_empty())?),
+        (_, Value::Int(_)) => Some(in_words(value) + &unit_suffix(unit)),
+        (_, Value::Bool(_)) | (Kind::Type(_), Value::Choice(..)) => Some(in_words(value)),
+        _ => None,
     }
 }
 
@@ -1214,7 +1295,7 @@ fn words_of_kind(kind: &Kind) -> String {
         Kind::Vector(count) => format!("{count} numbers"),
         Kind::Color(3) => "Colour".into(),
         Kind::Color(_) => "Colour with opacity".into(),
-        Kind::Rotation => "Rotation".into(),
+        Kind::Rotation => "3 angles".into(),
         Kind::Angle(_) => "Angle".into(),
         Kind::Asset(of) => format!("File, {of}"),
         Kind::Entity { .. } => "Object of the scene".into(),
@@ -1249,25 +1330,26 @@ mod tests {
         };
         let mut fields = choice.cases.iter().flat_map(|it| &it.fields);
         let mut angle = fields.find(|it| it.key == "angle_rad").unwrap().clone();
-        assert_eq!(about_field(&angle), "Angle · in ° · default 28.6°");
+        assert_eq!(about_field(&angle), "Angle · in ° · default 28.648°");
         angle.range = Range {
             min: Some(0.0),
             max: Some(std::f64::consts::FRAC_PI_2),
         };
-        assert_eq!(about_field(&angle), "Angle · 0 to 90° · default 28.6°");
+        assert_eq!(about_field(&angle), "Angle · 0 to 90° · default 28.648°");
 
         let fields = Camera::describe().fields();
         let fov = fields.iter().find(|it| it.key == "fov").unwrap();
-        assert_eq!(about_field(fov), "Angle · 30 to 120° · default 60°");
+        assert_eq!(about_field(fov), "Angle · 30 to 120° · default 60.0°");
     }
 
-    /// What the selected entity has now is said as short as a field shows it.
+    /// What the selected entity has now is said as its field shows it.
     #[test]
     fn what_it_has_now_is_rounded_and_found_inside_the_case_in_use() {
         let fields = Camera::describe().fields();
         let fov = fields.iter().find(|it| it.key == "fov").unwrap();
-        let now = |value: f32| words_of_now(fov, &Value::F32(value));
-        assert_eq!(now(74.96), Some("75°".into()));
+        let now = |value: f32| words_of(fov, &Value::F32(value));
+        assert_eq!(now(74.96), Some("74.96°".into()));
+        assert_eq!(now(75.0), Some("75.0°".into()));
         assert_eq!(now(45.5), Some("45.5°".into()));
 
         let Shape::Choice(choice) = &SpawnShape::describe().shape else {
@@ -1284,8 +1366,8 @@ mod tests {
             vec![("radius".into(), Value::F32(0.400_000_04))],
         );
         let (radius, path) = radius_of("Sphere");
-        let now = has.at(&path).and_then(|it| words_of_now(&radius, it));
-        assert_eq!(now, Some("0.4".into()));
+        let now = has.at(&path).and_then(|it| words_of(&radius, it));
+        assert_eq!(now, Some("0.4 m".into()));
         // The cone is not the case that the entity has.
         assert_eq!(has.at(&radius_of("Cone").1), None);
     }

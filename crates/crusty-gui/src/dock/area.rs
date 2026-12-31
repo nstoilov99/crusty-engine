@@ -21,9 +21,10 @@ const CLOSE_BUTTON_W: f32 = 22.0;
 const TAB_PAD: f32 = 12.0;
 const TAB_ICON: f32 = 16.0;
 const TAB_ICON_GAP: f32 = 6.0;
-/// The dot before the name of a tab with unsaved changes, and its gap.
+/// The dot of a tab with unsaved changes, between its name and its cross. The tab of a
+/// document has the room for it always: nothing moves when it comes or goes.
 const DIRTY_DOT: f32 = 6.0;
-const DIRTY_GAP: f32 = 6.0;
+const DIRTY_GAP: f32 = 5.0;
 
 /// Persistent dock state — drag-in-progress info that has to survive
 /// across frames. Construct once in your app, pass `&mut` to
@@ -152,6 +153,8 @@ pub struct TabBarSlot {
     pub end_x: f32,
     /// The full tab-bar rect of the leaf.
     pub bar_rect: Rect,
+    /// The keyboard is at its tabs.
+    pub has_keys: bool,
 }
 
 /// What [`DockArea::show`] reports back to the host after a frame.
@@ -188,6 +191,7 @@ struct LayoutOpts<'t> {
     min_panel_width: Option<&'t dyn Fn(&str) -> f32>,
     strip: Option<Rect>,
     strip_tab_place: Option<usize>,
+    menu_tab: Option<&'t str>,
     can_join: Option<&'t dyn Fn(&str, Option<&str>) -> bool>,
     /// [`DockState::maximized`].
     maximized: Option<TabId>,
@@ -234,6 +238,15 @@ impl LayoutOpts<'_> {
             .map_or(tab, String::as_str)
     }
 
+    fn is_dirty(&self, tab: &str) -> bool {
+        self.dirty_tabs.is_some_and(|dirty| dirty.contains(tab))
+    }
+
+    /// Its tab has the room of the dot: a document, which is what has an icon.
+    fn can_be_dirty(&self, tab: &str) -> bool {
+        self.icon(tab).is_some() || self.is_dirty(tab)
+    }
+
     fn icon(&self, tab: &str) -> Option<TextureId> {
         self.icons?.get(tab).copied()
     }
@@ -269,12 +282,12 @@ impl LayoutOpts<'_> {
 /// Single source of truth for a tab's width.
 fn tab_width(text: &mut TextRenderer, tab: &str, font: f32, opts: &LayoutOpts) -> f32 {
     let icon_w = opts.icon(tab).map_or(0.0, |_| TAB_ICON + TAB_ICON_GAP);
-    let dirty_w = if opts.dirty_tabs.is_some_and(|dirty| dirty.contains(tab)) {
-        DIRTY_DOT + DIRTY_GAP
+    let dirty_w = if opts.can_be_dirty(tab) {
+        DIRTY_GAP + DIRTY_DOT
     } else {
         0.0
     };
-    let title_w = dirty_w + text.measure(opts.title(tab), font, None).x;
+    let title_w = text.measure(opts.title(tab), font, None).x + dirty_w;
     // The cross has its own room at the end, a little away from the name.
     let end = if opts.close_buttons {
         4.0 + CLOSE_BUTTON_W + 3.0
@@ -299,6 +312,7 @@ pub struct DockArea<'a> {
     min_panel_width: Option<&'a dyn Fn(&str) -> f32>,
     strip: Option<Rect>,
     strip_tab_place: Option<usize>,
+    menu_tab: Option<&'a str>,
     can_join: Option<&'a dyn Fn(&str, Option<&str>) -> bool>,
 }
 
@@ -319,6 +333,7 @@ impl<'a> DockArea<'a> {
             min_panel_width: None,
             strip: None,
             strip_tab_place: None,
+            menu_tab: None,
             can_join: None,
         }
     }
@@ -338,6 +353,12 @@ impl<'a> DockArea<'a> {
     /// between the two.
     pub fn strip_tab_place(mut self, place: usize) -> Self {
         self.strip_tab_place = Some(place);
+        self
+    }
+
+    /// The tab whose menu is open: it is lit as under the pointer, to show what the menu is for.
+    pub fn menu_tab(mut self, tab: Option<&'a str>) -> Self {
+        self.menu_tab = tab;
         self
     }
 
@@ -463,6 +484,7 @@ impl<'a> DockArea<'a> {
             min_panel_width: self.min_panel_width,
             strip: self.strip,
             strip_tab_place: self.strip_tab_place,
+            menu_tab: self.menu_tab,
             can_join: self.can_join,
             maximized: self.state.maximized.clone(),
         };
@@ -906,6 +928,7 @@ fn show_leaf<F>(
                 strip: leaf.strip,
                 end_x,
                 bar_rect: tab_bar,
+                has_keys: ctx.memory.focused_widget == Some(node_id.with("tab_bar")),
             });
         }
     }
@@ -1254,7 +1277,7 @@ fn draw_tabs(
                 Rounding::same(1.0),
                 line_color,
             )));
-        } else if hovered {
+        } else if hovered || opts.menu_tab == Some(tab.as_str()) {
             ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
                 tab_rect,
                 style.rounding.small,
@@ -1284,16 +1307,15 @@ fn draw_tabs(
             });
             left += TAB_ICON + TAB_ICON_GAP;
         }
-        // Unsaved: a dot before the name. The cross keeps its place.
-        if opts.dirty_tabs.is_some_and(|dirty| dirty.contains(tab)) {
-            let center = Pos2::new(left + DIRTY_DOT * 0.5, tab_rect.center().y);
+        if opts.is_dirty(tab) {
+            let x = left + label_size.x + DIRTY_GAP + DIRTY_DOT * 0.5;
+            let center = Pos2::new(x, tab_rect.center().y);
             let dot = Rect::from_center_size(center, Vec2::splat(DIRTY_DOT));
             ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
                 dot,
                 Rounding::same(DIRTY_DOT * 0.5),
                 opts.dirty_color,
             )));
-            left += DIRTY_DOT + DIRTY_GAP;
         }
         let text_pos = Pos2::new(
             left,
@@ -1885,6 +1907,7 @@ mod tests {
             min_panel_width: Some(min_of),
             strip: None,
             strip_tab_place: None,
+            menu_tab: None,
             can_join: None,
             maximized: None,
         }

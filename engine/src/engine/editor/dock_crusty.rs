@@ -24,7 +24,7 @@ use super::graph_editor::GraphDomain;
 use super::play_settings::PlaySettings;
 use super::scene_tab::{DormantScene, SceneId};
 use super::secondary_kind::AssetDocKind;
-use crusty_gui::context::Ui;
+use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::dock::{tab_scope, DockNode, DockState, Leaf, DOCK_SCOPE};
 use crusty_gui::id::Id;
 pub use crusty_gui::math::{Pos2, Rect, Vec2};
@@ -1338,7 +1338,8 @@ pub fn new_tab_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
 
 /// Button at the right end of `slot`'s tab bar — hides the leaf's tab strip
 /// (restored via the corner triangle). A chevron, since the eye means an
-/// entity is visible, in the Hierarchy. Returns true on click.
+/// entity is visible, in the Hierarchy. Few people want it, so it is only to be seen
+/// while the pointer or the keyboard is in that bar. Returns true on click.
 pub fn hide_tabs_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
     let bar = slot.bar_rect;
     let size = Vec2::new(26.0, 24.0);
@@ -1361,6 +1362,9 @@ pub fn hide_tabs_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
             ui.interact(Id::ROOT.with(("dock_hide_tabs", anchor)), rect)
         })
     });
+    if !slot.has_keys && !ui.contains_pointer(bar) {
+        return resp.clicked;
+    }
     let style = ui.style();
     if resp.hovered {
         ui.painter()
@@ -1381,7 +1385,7 @@ pub fn hide_tabs_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
         tint,
     );
     if resp.hovered {
-        let tip = "Hide these tabs. The corner at the top left brings them back.";
+        let tip = "Hide Tabs\nThe corner at the top left brings them back.";
         crusty_gui::widgets::show_tooltip_for(ui, rect, tip);
     }
     resp.clicked
@@ -1413,7 +1417,7 @@ pub fn hide_panel_button(ui: &mut Ui, slot: &TabBarSlot, chord: Option<&str>) ->
         ui.painter()
             .rect_filled(rect, style.rounding.small, style.palette.hover);
         let key = chord.map(|key| format!(" ({key})")).unwrap_or_default();
-        let tip = format!("Hide this panel{key}. The status bar brings it back.");
+        let tip = format!("Hide Panel{key}\nThe status bar brings it back.");
         crusty_gui::widgets::show_tooltip_for(ui, rect, &tip);
     }
     let tint = match resp.hovered {
@@ -1452,14 +1456,14 @@ pub struct TabMenuActions {
     pub close: Vec<String>,
 }
 
-/// Right-click tab menu (mockup "Tab options"): Hide Tabs first, the close
-/// family, then rows shipping disabled until Task 58.5. `open` is this
+/// Right-click tab menu: the name of its tab, the close family, then Hide Tabs. `open` is this
 /// frame's dock report; `target` persists the subject tab across frames.
 pub fn tab_context_menu(
     ui: &mut Ui,
     open: Option<(String, Pos2)>,
     target: &mut Option<String>,
     tree: &DockNode,
+    titles: &HashMap<String, String>,
 ) -> TabMenuActions {
     if let Some((tab, _)) = &open {
         *target = Some(tab.clone());
@@ -1472,13 +1476,12 @@ pub fn tab_context_menu(
     let open_at = open.map(|(_, p)| p);
     // The menu belongs to its tab: `dock/tabs/console/context/Close`.
     let scope = tab.clone();
-    ui.named_in(&tab_scope(&scope), |ui| {
+    let title = titles.get(&tab).unwrap_or(&tab);
+    let is_open = ui.named_in(&tab_scope(&scope), |ui| {
         crusty_gui::widgets::context_menu_at(ui, "dock_tab_ctx", open_at, |ui| {
-            ui.menu_group_header("Tab Options");
-            if ui.menu_item("Hide Tabs") {
-                act.hide_tabs = Some(tab.clone());
-            }
-            if ui.menu_item("Close") {
+            // The tab can be one that is not in front: the menu says which one it closes.
+            ui.name_next("Close");
+            if ui.menu_item(format!("Close {title}")) {
                 act.close.push(tab.clone());
             }
             let none_left = (idx == 0).then_some("No tabs to the left");
@@ -1494,8 +1497,15 @@ pub fn tab_context_menu(
                 act.close
                     .extend(tabs.iter().filter(|t| **t != tab).cloned());
             }
+            ui.separator();
+            if ui.menu_item("Hide Tabs") {
+                act.hide_tabs = Some(tab.clone());
+            }
         })
     });
+    if !is_open {
+        *target = None;
+    }
     act
 }
 
@@ -1524,6 +1534,17 @@ pub fn hidden_tabs(tree: &DockNode) -> std::collections::HashSet<String> {
 pub fn placeholder_panel(ui: &mut Ui, text: &str) {
     let dim = ui.style().palette.text_secondary;
     Label::new(text).color(dim).show(ui);
+}
+
+/// Draws a canvas over all of its panel, `rect`: the room that a dock leaves around the
+/// content of a tab looks like a second frame around it.
+pub fn to_the_edges(ui: &mut Ui, rect: Rect, draw: impl FnOnce(&mut Ui)) {
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: ui.style().spacing.item,
+    };
+    let id = ui.alloc_id("to the edges");
+    ui.run_at(rect, Direction::TopDown, id, options, draw);
 }
 
 /// Placeholder for a per-file editor tab whose document could not be loaded.

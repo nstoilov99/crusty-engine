@@ -1618,6 +1618,9 @@ pub struct GraphEditorState {
     /// the host, which owns the world the bound instance lives in (GS-4).
     /// Session-only and one-shot: a command is an event.
     pub debug_request: Option<crate::engine::editor::graph_exec_viz::DebugRequest>,
+    /// "Open Input Settings…" was chosen in the list of a node's action. Taken by the host,
+    /// whose window that is.
+    pub asks_input_settings: bool,
     /// The custom-event payload band's draft/confirm state (GS-1).
     /// Session-only, like `vars`.
     pub payload: PayloadPanel,
@@ -3421,6 +3424,7 @@ impl GraphEditorState {
             exec_picker: false,
             watches: Vec::new(),
             debug_request: None,
+            asks_input_settings: false,
             payload: PayloadPanel::default(),
             rule_scope: None,
             anim_bind: None,
@@ -3479,10 +3483,35 @@ impl GraphEditorState {
     pub fn refresh_domain_errors(&mut self) {
         let report = self.domain.compile_report(&self.doc, &self.path);
         self.domain_errors = report.errors;
+        #[cfg(feature = "editor")]
+        self.warn_of_unknown_actions();
         if let Some(order) = report.applied_order {
             self.applied_order = order;
         }
         self.revision += 1;
+    }
+
+    /// An event that waits for an input action of another name never comes.
+    #[cfg(feature = "editor")]
+    fn warn_of_unknown_actions(&mut self) {
+        use crate::engine::node_graph::{EVENT_ACTION_PROP, EVENT_INPUT_ACTION_TYPE_ID};
+        for node in &self.doc.nodes {
+            let named = node.properties.get(EVENT_ACTION_PROP);
+            let Some(PropValue::Str(name)) = named else {
+                continue;
+            };
+            if node.type_id != EVENT_INPUT_ACTION_TYPE_ID || !self.library.lacks_action(name) {
+                continue;
+            }
+            self.domain_errors.push(DomainError {
+                node: Some(node.id),
+                region_node: None,
+                message: format!(
+                    "The input settings have no action \"{name}\" (property `{EVENT_ACTION_PROP}`)."
+                ),
+                warning: true,
+            });
+        }
     }
 
     /// The document's preview mesh (per-document layouts ticket 03): the
@@ -6392,9 +6421,8 @@ pub enum OpensAt {
 }
 
 /// The view a graph without a saved one opens on: all of it, with room around
-/// it, at 100% at most. A graph whose text would be too small to read then
-/// opens at [`OPENING_PART_ZOOM`] on `start`, the node that it begins or ends
-/// with: that is at the side `at`, and the nodes beside it are in the middle of
+/// it, at 100% at most. A graph that would be smaller than [`OPENING_LEAST_ZOOM`]
+/// opens at that, on `start`, the node that it begins or ends with: that is at the side `at`, and the nodes beside it are in the middle of
 /// the height. `nodes` are the boxes of all of them. ([`frame_view`] answers
 /// `Home`: always all.)
 pub fn opening_view(
@@ -6408,10 +6436,10 @@ pub fn opening_view(
     let size = content.1 - content.0;
     let room = viewport - Vec2::splat(2.0 * MARGIN);
     let fit = (room.x / size.x.max(1.0)).min(room.y / size.y.max(1.0));
-    if fit >= OPENING_WHOLE_FROM {
+    if fit >= OPENING_LEAST_ZOOM {
         return centered_view(content.0, content.1, viewport, fit.min(1.0));
     }
-    let zoom = OPENING_PART_ZOOM;
+    let zoom = OPENING_LEAST_ZOOM;
     let (margin, seen) = (MARGIN / zoom, viewport / zoom);
     let left = match at {
         OpensAt::Left => start.0.x - margin,
@@ -6430,11 +6458,9 @@ pub fn opening_view(
     CanvasView { pan, zoom }
 }
 
-/// The smallest zoom at which a graph opens with all of it in view: smaller,
-/// the names of its pins are too small to read.
-pub const OPENING_WHOLE_FROM: f32 = 0.8;
-/// The zoom of a graph that opens on its start alone.
-pub const OPENING_PART_ZOOM: f32 = 1.0;
+/// The smallest zoom at which a graph opens: smaller, its fields are only pictures
+/// of fields.
+pub const OPENING_LEAST_ZOOM: f32 = 0.6;
 
 /// Read-only display string for a stored input constant.
 pub fn prop_display(v: &PropValue) -> String {
@@ -8925,7 +8951,7 @@ mod tests {
                 top >= 47.9 && bottom <= vp.y - 47.9,
                 "{height}: {top} {bottom}"
             );
-            assert!(view.zoom >= OPENING_WHOLE_FROM);
+            assert!(view.zoom >= OPENING_LEAST_ZOOM);
         }
         // A small one is not blown up.
         let small = (Vec2::ZERO, Vec2::new(200.0, 100.0));
@@ -8948,7 +8974,7 @@ mod tests {
         ];
         let content = (Vec2::new(500.0, 800.0), Vec2::new(6200.0, 5100.0));
         let view = opening_view(content, (start, OpensAt::Left), &nodes, vp);
-        assert_eq!(view.zoom, OPENING_PART_ZOOM);
+        assert_eq!(view.zoom, OPENING_LEAST_ZOOM);
         let on_screen = |at: Vec2| (at - view.pan) * view.zoom;
         assert!((on_screen(start.0).x - 48.0).abs() < 1e-3);
         // The rows beside it, from 800 to 1400, are in the middle of the height.
@@ -8965,27 +8991,26 @@ mod tests {
         assert!(bottom <= vp.y - 47.9, "{bottom}");
     }
 
-    /// One that only just does not fit opens at full size too: at four fifths
-    /// of it the names of the pins cannot be read.
+    /// One that only just does not fit gets smaller, so that all of it is in view.
     #[test]
-    fn a_graph_that_fits_only_small_opens_at_full_size() {
+    fn a_graph_that_is_a_little_too_wide_opens_smaller() {
         let vp = Vec2::new(800.0, 600.0);
         let content = (Vec2::ZERO, Vec2::new(1000.0, 300.0));
         let start = (Vec2::ZERO, Vec2::new(200.0, 100.0));
         let view = opening_view(content, (start, OpensAt::Left), &[content], vp);
-        assert_eq!(view.zoom, 1.0);
+        assert!((view.zoom - 0.704).abs() < 1e-3, "{}", view.zoom);
     }
 
-    /// An animation graph opens on the node that gives the pose, at the right:
+    /// An animation graph that is too wide opens on the node that gives the pose, at the right:
     /// what makes the pose is at its left, and in view.
     #[test]
     fn an_animation_graph_opens_on_its_end() {
         let vp = Vec2::new(800.0, 600.0);
         let node = |x: f32| (Vec2::new(x, 0.0), Vec2::new(x + 200.0, 100.0));
         let nodes = [node(0.0), node(400.0), node(800.0), node(1200.0)];
-        let content = (Vec2::ZERO, Vec2::new(1400.0, 100.0));
+        let content = (Vec2::new(-400.0, 0.0), Vec2::new(1400.0, 100.0));
         let view = opening_view(content, (nodes[3], OpensAt::Right), &nodes, vp);
-        assert_eq!(view.zoom, 1.0);
+        assert_eq!(view.zoom, OPENING_LEAST_ZOOM);
         let right = (nodes[3].1.x - view.pan.x) * view.zoom;
         assert!((right - (vp.x - 48.0)).abs() < 1e-3, "{right}");
     }

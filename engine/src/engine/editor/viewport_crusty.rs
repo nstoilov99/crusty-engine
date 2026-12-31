@@ -21,8 +21,7 @@ use crusty_gui::widgets::{
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
 use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
-use super::sculpt_mode::{brush, BrushInput, Ground, SculptMode};
-use super::status_bar_crusty::state_label;
+use super::sculpt_mode::{brush, BrushInput, BrushSummary, Ground, SculptMode};
 use super::viewport::{
     CameraControlMode, EditorCamera, GizmoHandler, GizmoInteractionResult, GizmoOrientation,
     Shading, ToolMode, ViewportSettings, GRID_SNAP_RANGE, GRID_SNAP_VALUES, ROTATION_SNAP_RANGE,
@@ -214,16 +213,7 @@ struct Widths {
 }
 
 impl Overlay {
-    /// `with_snaps`: the snapping has a place. While the game has the mouse it gives its room
-    /// to the chip of the play state, when both do not fit in the row.
-    fn new(
-        image: Rect,
-        strip_hidden: bool,
-        widths: Widths,
-        turns: bool,
-        can_sculpt: bool,
-        with_snaps: bool,
-    ) -> Self {
+    fn new(image: Rect, strip_hidden: bool, widths: Widths, turns: bool, can_sculpt: bool) -> Self {
         let padded = |w: f32| w + 2.0 * GROUP_PAD;
         let sculpt_w = match can_sculpt {
             true => SEPARATOR_W + BUTTON_W,
@@ -250,7 +240,7 @@ impl Overlay {
             yes
         };
         let view_fits = fits(view_w);
-        let snap_fits = with_snaps && fits(snap_w);
+        let snap_fits = fits(snap_w);
         let speed_fits = fits(speed_w);
 
         let top = image.min.y + MARGIN;
@@ -282,22 +272,24 @@ impl Overlay {
         }
     }
 
-    /// Where something `width` wide goes in the row of the tools, between those at the left
-    /// and those at the right: in the middle of the picture if it is free there. `None`
-    /// without the room.
-    fn free_in_row(&self, image: Rect, width: f32) -> Option<Rect> {
+    /// Where a chip `width` wide goes: in the row of the tools, between those at the left and
+    /// those at the right, in the middle of the picture if it is free there. Without the room
+    /// under that row, in the middle. `None` in a picture too small.
+    fn chip(&self, image: Rect, width: f32) -> Option<Rect> {
         let left = [Some(self.tools), self.snap, self.view]
             .into_iter()
             .flatten();
         let right = [self.speed, Some(self.full_size)].into_iter().flatten();
         let from = left.map(|group| group.max.x).fold(image.min.x, f32::max) + GROUP_GAP;
         let to = right.map(|group| group.min.x).fold(image.max.x, f32::min) - GROUP_GAP;
-        if to - from < width {
-            return None;
-        }
-        let x = (image.center().x - width * 0.5).clamp(from, to - width);
-        let at = Pos2::new(x.round(), self.tools.min.y);
-        Some(Rect::from_min_size(at, Vec2::new(width, GROUP_H)))
+        let middle = image.center().x - width * 0.5;
+        let at = match to - from >= width {
+            true => Pos2::new(middle.clamp(from, to - width).round(), self.tools.min.y),
+            false => Pos2::new(middle.round(), self.tools.max.y + GROUP_GAP),
+        };
+        let rect = Rect::from_min_size(at, Vec2::new(width, GROUP_H));
+        let fits = rect.min.x >= image.min.x + MARGIN && rect.max.y <= image.max.y - MARGIN;
+        fits.then_some(rect)
     }
 
     /// Whether the pointer at `at` is on one of them, and not on the picture.
@@ -358,26 +350,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     let turns = ctx.play.camera_is_the_editors();
     let can_sculpt = ctx.ground.is_some();
     let sculpts = ctx.ground.as_ref().is_some_and(|it| it.mode.is_on());
-    let overlay = |snaps| {
-        Overlay::new(
-            image_rect,
-            ctx.strip_hidden,
-            widths,
-            turns,
-            can_sculpt,
-            snaps,
-        )
-    };
-    // The game has the mouse: the snapping, which nothing uses then, makes room for the
-    // chip of the play state, so that the two are one row.
-    let chip_w = (ctx.play.mode != PlayMode::Edit).then(|| play_chip(ui, ctx.play).width);
-    let crowded = |overlay: &Overlay| {
-        let fits = |width| overlay.free_in_row(image_rect, width).is_some();
-        !turns && chip_w.is_some_and(|width| !fits(width))
-    };
-    let mut overlay = Some(overlay(true))
-        .filter(|it| !crowded(it))
-        .unwrap_or_else(|| overlay(false));
+    let mut overlay = Overlay::new(image_rect, ctx.strip_hidden, widths, turns, can_sculpt);
     // What is selected is out of view: an arrow at the edge leads to it.
     if ctx.play.mode == PlayMode::Edit && turns && !ctx.selection.world_selected() {
         let selected = ctx.selection.topmost(ctx.scene.world());
@@ -674,7 +647,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         ui.ctx_mut().memory.tab_starts_here();
     }
     ui.tab_group("viewport tools", |ui| {
-        draw_overlay(ui, &overlay, (view_button, &speed), ctx, action)
+        draw_overlay(ui, image_rect, &overlay, (view_button, &speed), ctx, action)
     });
 }
 
@@ -727,15 +700,15 @@ fn selection_arrow(ui: &mut Ui, rect: Rect, away: Vec2, tooltip: &str) -> bool {
         false => style.palette.window,
     };
     ui.painter().circle_filled(center, radius, fill);
-    // The colour of the line around what is selected.
+    // The arrow has the colour of the line around what is selected, its button the look of
+    // the tools: on one more yellow ring in the picture it would be taken for an object.
     let color = super::theme::Palette::invariant_selection().outline;
-    let line = if focused {
-        style.palette.focus_ring
-    } else {
-        color
+    let (width, line) = match focused {
+        true => (2.0, style.palette.focus_ring),
+        false => (1.0, style.palette.stroke_strong),
     };
-    // Thick enough to be found on a picture of any colour.
-    ui.painter().circle_stroke(center, radius - 1.0, 2.0, line);
+    ui.painter()
+        .circle_stroke(center, radius - width * 0.5, width, line);
     let toward = match away.x.abs() > away.y.abs() {
         true if away.x > 0.0 => ChevronDirection::Right,
         true => ChevronDirection::Left,
@@ -759,7 +732,6 @@ fn play_frame(ui: &mut Ui, image: Rect, overlay: &Overlay, play: PlayView) {
     if play.mode == PlayMode::Edit {
         return;
     }
-    let style = ui.style();
     let color = play_color(play.mode);
     let inside = image.shrink(PLAY_FRAME * 0.5);
     match play.mode {
@@ -769,81 +741,156 @@ fn play_frame(ui: &mut Ui, image: Rect, overlay: &Overlay, play: PlayView) {
         _ => ui.painter().rect_stroke(inside, 0.0, PLAY_FRAME, color),
     }
 
-    let PlayChip {
-        state,
-        hints,
-        state_w,
-        width,
-    } = play_chip(ui, play);
-    let hints = HintStrip::new(&hints);
-    let (font, gap, pad, dot) = (style.fonts.body, CHIP_GAP, CHIP_PAD, CHIP_DOT);
-    let medium = FontFamily::Medium;
-    // In the row of the tools, or under it in the middle when they leave no room.
-    let under = || {
-        let x = (image.center().x - width * 0.5).round();
-        let at = Pos2::new(x, overlay.tools.max.y + GROUP_GAP);
-        Rect::from_min_size(at, Vec2::new(width, GROUP_H))
-    };
-    let rect = overlay.free_in_row(image, width).unwrap_or_else(under);
-    if rect.min.x < image.min.x + MARGIN || rect.max.y > image.max.y - MARGIN {
-        return;
-    }
-    let id = ui.alloc_id("vp_play_state");
-    ui.name_next("play state");
-    ui.record(id, crusty_gui::ui_tree::WidgetKind::Label, state, rect);
-    group(ui, rect);
-    let mid = rect.center().y;
-    let mut x = rect.min.x + pad;
-    ui.painter()
-        .circle_filled(Pos2::new(x + dot * 0.5, mid), dot * 0.5, color);
-    x += dot + gap;
-    let text_y = mid - font * 1.25 * 0.5;
-    let text = style.palette.text;
-    ui.painter()
-        .text_family(Pos2::new(x, text_y), state, font, text, None, medium);
-    x += state_w + 2.0 * gap;
-    let keys = Rect::from_min_max(Pos2::new(x, rect.min.y), rect.max);
-    hints.show_in(ui, keys);
+    play_chip(play, color).show(ui, image, overlay);
 }
 
-/// The chip of the play state: its words, and how wide it is with them.
-struct PlayChip {
-    state: &'static str,
-    hints: [(&'static str, &'static str); 3],
-    state_w: f32,
-    width: f32,
+/// What goes on in the picture, in one box of the look of the tools: the state in words with a
+/// dot in its colour, and the keys that change it.
+struct Chip<'a> {
+    /// Its path in the UI tree.
+    name: &'a str,
+    dot: Option<Color>,
+    state: Slot<'a>,
+    settings: &'a str,
+    /// The keys, and what each of them does now.
+    keys: Vec<(&'a str, Slot<'a>)>,
+}
+
+/// Words with the room for all that can stand in their place: what comes after them does not
+/// move when they change.
+struct Slot<'a> {
+    now: &'a str,
+    others: &'a [&'a str],
+}
+
+impl Slot<'_> {
+    fn width(&self, ui: &mut Ui, family: FontFamily) -> f32 {
+        let font = ui.style().fonts.body;
+        let all = self.others.iter().chain([&self.now]);
+        let widths = all.map(|it| ui.painter().measure_text_family(it, font, None, family).x);
+        widths.fold(0.0, f32::max).ceil()
+    }
 }
 
 const CHIP_GAP: f32 = 6.0;
 const CHIP_PAD: f32 = 8.0;
 const CHIP_DOT: f32 = 6.0;
+/// Between the state, the settings and each of the keys.
+const CHIP_PART: f32 = 14.0;
 
-fn play_chip(ui: &mut Ui, play: PlayView) -> PlayChip {
-    let state = state_label(play);
-    // Always the same three keys, in this order.
+impl Chip<'_> {
+    /// Under or beside the tools, wherever it is not in their way.
+    fn show(mut self, ui: &mut Ui, image: Rect, overlay: &Overlay) {
+        let mut place = overlay.chip(image, self.width(ui));
+        // The Inspector has the settings too.
+        if place.is_none() && !self.settings.is_empty() {
+            self.settings = "";
+            place = overlay.chip(image, self.width(ui));
+        }
+        if let Some(rect) = place {
+            self.show_at(ui, rect);
+        }
+    }
+
+    fn width(&self, ui: &mut Ui) -> f32 {
+        let font = ui.style().fonts.body;
+        let dot = self.dot.map_or(0.0, |_| CHIP_DOT + CHIP_GAP);
+        let mut width = CHIP_PAD + dot + self.state.width(ui, FontFamily::Medium);
+        if !self.settings.is_empty() {
+            width += CHIP_PART + ui.painter().measure_text(self.settings, font, None).x;
+        }
+        for (key, does) in &self.keys {
+            width += CHIP_PART + does.width(ui, FontFamily::Ui) + cap_width(ui, key);
+        }
+        (width + CHIP_PAD).ceil()
+    }
+
+    fn show_at(&self, ui: &mut Ui, rect: Rect) {
+        let style = ui.style();
+        let id = ui.alloc_id(("vp_chip", self.name));
+        ui.name_next(self.name);
+        let kind = crusty_gui::ui_tree::WidgetKind::Label;
+        ui.record(id, kind, self.state.now, rect);
+        group(ui, rect);
+        let mid = rect.center().y;
+        let mut x = rect.min.x + CHIP_PAD;
+        if let Some(color) = self.dot {
+            let radius = CHIP_DOT * 0.5;
+            let at = Pos2::new(x + radius, mid);
+            ui.painter().circle_filled(at, radius, color);
+            x += CHIP_DOT + CHIP_GAP;
+        }
+        let font = style.fonts.body;
+        let y = mid - font * 1.25 * 0.5;
+        let medium = FontFamily::Medium;
+        let color = style.palette.text;
+        let at = Pos2::new(x, y);
+        ui.painter()
+            .text_family(at, self.state.now, font, color, None, medium);
+        x += self.state.width(ui, medium) + CHIP_PART;
+        if !self.settings.is_empty() {
+            let at = Pos2::new(x, y);
+            let used = ui.painter().text(at, self.settings, font, color, None);
+            x += used.x + CHIP_PART;
+        }
+        for (key, does) in &self.keys {
+            let from = Pos2::new(x, rect.min.y);
+            HintStrip::new(&[(key, does.now)]).show_in(ui, Rect::from_min_max(from, rect.max));
+            x += cap_width(ui, key) + does.width(ui, FontFamily::Ui) + CHIP_PART;
+        }
+    }
+}
+
+/// The state while the game runs. It is as wide in all states, and each key has one place.
+fn play_chip(play: PlayView, color: Color) -> Chip<'static> {
     let pause = match play.mode {
         PlayMode::Paused => "Resume",
         _ => "Pause",
     };
-    let eject = match play.ejected {
-        true => "Back to the Game",
-        false => "Eject",
+    // Ejected and paused: the dashes around the picture and "Resume" say the second.
+    let (state, eject) = match (play.ejected, play.mode) {
+        (true, _) => ("Ejected", "Return"),
+        (false, PlayMode::Paused) => ("Paused", "Eject"),
+        (false, _) => ("Playing", "Eject"),
     };
-    let hints = [("F6", pause), ("F8", eject), ("F5", "Stop")];
-    let font = ui.style().fonts.body;
-    let medium = FontFamily::Medium;
-    let state_w = ui
-        .painter()
-        .measure_text_family(state, font, None, medium)
-        .x;
-    let keys = HintStrip::new(&hints).width(ui);
-    let width = CHIP_PAD + CHIP_DOT + CHIP_GAP + state_w + 2.0 * CHIP_GAP + keys + CHIP_PAD;
-    PlayChip {
-        state,
-        hints,
-        state_w,
-        width: width.ceil(),
+    let slot = |now, others| Slot { now, others };
+    Chip {
+        name: "play state",
+        dot: Some(color),
+        state: slot(state, &["Playing", "Paused", "Ejected"]),
+        settings: "",
+        keys: vec![
+            ("F5", slot("Stop", &[])),
+            ("F6", slot(pause, &["Pause", "Resume"])),
+            ("F8", slot(eject, &["Eject", "Return"])),
+        ],
     }
+}
+
+/// A key with the gap to what it does.
+fn cap_width(ui: &mut Ui, key: &str) -> f32 {
+    HintStrip::new(&[(key, "")]).width(ui)
+}
+
+/// The brush, while the Landscape mode is on.
+fn brush_chip(ui: &mut Ui, image: Rect, overlay: &Overlay, brush: &BrushSummary) {
+    let slot = |now| Slot { now, others: &[] };
+    let shift = brush.with_shift.map(|does| ("Shift", slot(does)));
+    let esc = match brush.has_stroke {
+        true => "Cancel",
+        false => "Exit",
+    };
+    let others = &["Cancel", "Exit"];
+    let chip = Chip {
+        name: "brush",
+        dot: None,
+        state: slot(&brush.what),
+        settings: &brush.settings,
+        keys: (shift.into_iter())
+            .chain([("Esc", Slot { now: esc, others })])
+            .collect(),
+    };
+    chip.show(ui, image, overlay);
 }
 
 /// The line around the picture, broken into dashes.
@@ -877,6 +924,7 @@ fn drag_of_box<'a>(ui: &'a mut Ui) -> &'a mut DragTracker {
 /// The groups of tools along the top of the picture, and the compass.
 fn draw_overlay(
     ui: &mut Ui,
+    image: Rect,
     overlay: &Overlay,
     (view_button, speed): (Button, &str),
     ctx: ViewportPanelCtx,
@@ -902,13 +950,11 @@ fn draw_overlay(
         camera_speed_button(ui, Rect::from_min_size(at, size), icon, speed, settings);
     }
     let brush = ground.and_then(|it| it.summary(shift));
-    camera_mode_label(
-        ui,
-        overlay.full_size,
-        ctx.camera.current_mode(),
-        settings,
-        brush,
-    );
+    if let Some(brush) = brush {
+        brush_chip(ui, image, overlay, &brush);
+    }
+    let mode = ctx.camera.current_mode();
+    camera_mode_chip(ui, overlay.full_size, mode, settings.camera_speed);
 
     let key = ctx.full_size_key.map(|key| format!(" ({key})"));
     let tooltip = format!(
@@ -1098,7 +1144,7 @@ fn snap_tools_of(settings: &mut ViewportSettings) -> [(SnapTool, &mut bool, &mut
         tooltip: "Scale snapping",
         icon: "snap-scale",
         fallback: "⊞",
-        unit: "",
+        unit: "\u{d7}",
         steps: SCALE_SNAP_VALUES,
         range: SCALE_SNAP_RANGE,
         speed: 0.01,
@@ -1174,38 +1220,34 @@ fn view_menu(
 }
 
 /// What a drag does to the camera now, under the right end of the tools.
-fn camera_mode_label(
-    ui: &mut Ui,
-    above: Rect,
-    camera_mode: CameraControlMode,
-    settings: &ViewportSettings,
-    // What it says while the camera does nothing.
-    brush: Option<String>,
-) {
-    let cam_status = super::theme::Palette::invariant_status();
+fn camera_mode_chip(ui: &mut Ui, above: Rect, mode: CameraControlMode, speed: f32) {
     // Small typed marks: the assets map's bright tone, same slots the modes
     // always used (cameras / vfx / materials).
-    let (text, color) = match camera_mode {
-        CameraControlMode::Fly => (
-            format!("Fly {}", speed_text(settings.camera_speed, 0.0)),
-            cam_status.success,
-        ),
-        CameraControlMode::Orbit => ("Orbit".to_string(), super::theme::asset_color("cameras")),
-        CameraControlMode::Pan => ("Pan".to_string(), super::theme::asset_color("vfx")),
-        CameraControlMode::LookDrag => ("Look".to_string(), super::theme::asset_color("materials")),
-        CameraControlMode::None => match brush {
-            Some(brush) => (brush, ui.style().palette.text),
-            None => return,
-        },
+    let (state, color) = match mode {
+        CameraControlMode::Fly => {
+            let status = super::theme::Palette::invariant_status();
+            (format!("Fly {}", speed_text(speed, 0.0)), status.success)
+        }
+        CameraControlMode::Orbit => ("Orbit".into(), super::theme::asset_color("cameras")),
+        CameraControlMode::Pan => ("Pan".into(), super::theme::asset_color("vfx")),
+        CameraControlMode::LookDrag => ("Look".into(), super::theme::asset_color("materials")),
+        CameraControlMode::None => return,
     };
-    let font = 11.0;
-    let width = ui.painter().measure_text(&text, font, None).x + 2.0 * GROUP_PAD;
-    let rect = Rect::from_min_size(
-        Pos2::new(above.max.x - width, above.max.y + GROUP_GAP),
-        Vec2::new(width, font * 1.25 + 2.0 * GROUP_PAD),
-    );
-    let at = group(ui, rect);
-    ui.painter().text(at, &text, font, color, None);
+    let chip = Chip {
+        name: "camera mode",
+        dot: Some(color),
+        state: Slot {
+            now: &state,
+            others: &[],
+        },
+        settings: "",
+        keys: Vec::new(),
+    };
+    // Below the row of the other chips, so that it is on none of them.
+    let y = above.max.y + 2.0 * GROUP_GAP + GROUP_H;
+    let width = chip.width(ui);
+    let at = Pos2::new(above.max.x - width, y);
+    chip.show_at(ui, Rect::from_min_size(at, Vec2::new(width, GROUP_H)));
 }
 
 /// Vertical separator line; returns the next cursor x.
@@ -1394,13 +1436,12 @@ impl SnapTool {
             "{}: {state}\n{click} Hold Ctrl to turn it round.",
             self.tooltip
         );
-        let steps = match *on {
-            true => format!("{} step\nChoose the step.", self.tooltip),
-            false => format!(
-                "{} step\n{} is off. Choosing a step switches it on.",
-                self.tooltip, self.tooltip
-            ),
+        // The number is as readable while the snapping is off: this says what is so now.
+        let hint = match *on {
+            true => "Snapping is on. Choose another step here.",
+            false => "Snapping is off. Click the icon to switch it on, or choose a step here.",
         };
+        let steps = format!("{} step: {}\n{hint}", self.tooltip, self.text(*step));
         let split = split_button_chrome(
             ui,
             Rect::from_min_size(at, Vec2::new(width, BUTTON_H)),
@@ -1584,7 +1625,8 @@ fn split_button_chrome(
     }
 
     // Only what cannot be used now is as dim as something disabled. A snapping
-    // that is switched off still shows its step, to read and to change.
+    // that is switched off still shows its step, to read and to change: that it is on
+    // is said by the line under its icon.
     let palette = style.palette;
     let tint = match (usable, enabled) {
         (false, _) => palette.text_disabled,
@@ -1592,10 +1634,9 @@ fn split_button_chrome(
         (true, false) => palette.text_secondary,
     };
     paint_icon_centered(ui, icon_rect, icon, fallback, tint);
-    let value_color = match (usable, on) {
-        (false, _) => palette.text_disabled,
-        (true, Some(false)) => palette.text_secondary,
-        (true, _) => palette.text,
+    let value_color = match usable {
+        true => palette.text,
+        false => palette.text_disabled,
     };
     let text_h = ui.painter().measure_text(value_text, VALUE_FONT, None).y;
     let value_at = Pos2::new(
@@ -1824,7 +1865,7 @@ mod tests {
                 view: 78.0,
                 speed: 60.0,
             };
-            let overlay = Overlay::new(image, false, widths, true, can_sculpt, true);
+            let overlay = Overlay::new(image, false, widths, true, can_sculpt);
             let groups = [
                 Some(overlay.tools),
                 overlay.snap,
