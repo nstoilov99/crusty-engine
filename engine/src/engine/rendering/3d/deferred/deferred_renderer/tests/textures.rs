@@ -146,9 +146,9 @@ fn a_normal_map_is_lit_as_the_formula_says() {
 }
 
 /// Black and white stripes, seen from so far that many are in one pixel. Its size
-/// is no power of two, nor in whole blocks. The stripes run away from the camera, as
-/// the samples of the anisotropic filter do: they are all on one stripe, so that no
-/// GPU makes the average from a texture without mips.
+/// is no power of two, nor in whole blocks. The stripes run away from the camera:
+/// straight ahead, the samples of the anisotropic filter are then all on one stripe.
+/// On squares, some GPUs make most of the average from them without a mip.
 #[test]
 fn far_away_a_texture_is_its_average() {
     let Some(mut stage) = Stage::new() else {
