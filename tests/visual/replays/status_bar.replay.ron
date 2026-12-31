@@ -12,7 +12,7 @@
     (frame: 25, do: Click(widget: "menu/Edit")),
     (frame: 30, do: Click(widget: "menu/Edit/Project Settings…")),
     (frame: 35, do: Click(widget: "Project Settings/categories/Networking")),
-    (frame: 40, do: Click(widget: "Project Settings/Auto connect")),
+    (frame: 40, do: Click(widget: "Project Settings/Connect at the start")),
     (frame: 45, do: Tap(key: Escape)),
     // Only the warnings, in the Console.
     (frame: 50, do: Click(widget: "status/warning")),

@@ -55,6 +55,7 @@ pub struct FormRow<'a> {
     indent: f32,
     reset: Option<String>,
     reset_to: &'a str,
+    name: &'a str,
     has_end: bool,
     enabled: bool,
 }
@@ -78,6 +79,7 @@ impl<'a> FormRow<'a> {
             indent: 0.0,
             reset: None,
             reset_to: "the default",
+            name: label,
             has_end: true,
             enabled: true,
         }
@@ -122,6 +124,12 @@ impl<'a> FormRow<'a> {
     /// Where [`reset`](Self::reset) goes back to, if that is not `the default`.
     pub fn reset_to(mut self, place: &'a str) -> Self {
         self.reset_to = place;
+        self
+    }
+
+    /// What a script calls the field, if not by its label.
+    pub fn name(mut self, name: &'a str) -> Self {
+        self.name = name;
         self
     }
 
@@ -188,7 +196,7 @@ impl<'a> FormRow<'a> {
             spacing: 6.0,
         };
         let (inner, _) = ui.run_at(place, Direction::LeftToRight, id, options, |ui| {
-            ui.named_field(self.label, |ui| ui.row(height, field))
+            ui.named_field(self.name, |ui| ui.row(height, field))
         });
 
         let mut reset = false;
@@ -208,7 +216,7 @@ impl<'a> FormRow<'a> {
                 .takes_focus(false)
                 .at(rect);
             (reset, _) = ui.run_at(row, Direction::LeftToRight, id.with("end"), NO_ROOM, |ui| {
-                ui.named(self.label, |ui| {
+                ui.named(self.name, |ui| {
                     ui.name_next("reset");
                     button.show(ui).clicked
                 })

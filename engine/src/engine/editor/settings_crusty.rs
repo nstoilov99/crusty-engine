@@ -1,205 +1,65 @@
-//! Editor Preferences & Project Settings windows (M10 P7).
+//! Editor Preferences and Project Settings: one window with a list of pages at the left, a
+//! search over all of them, and what happens to the changes at the bottom.
 //!
-//! One shell, two documents: a modal window with scope chip + search header,
-//! a fixed category sidebar, 28px setting rows (modified dot, default hint,
-//! per-row reset) and a status footer. Editor Preferences live-apply and
-//! autosave (debounced) to `editor_prefs.ron`; Project Settings dirty the
-//! project and save with Ctrl+S to `project.ron`.
+//! The preferences are of this computer. They are used at once, and saved half a second
+//! later to `editor_prefs.ron`. The settings of the project wait for Save or Ctrl+S.
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
-use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::text::{Elide, FontFamily};
+use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::paint::TextureId;
+use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{
-    Button, Checkbox, ComboBox, DragValue, FormRow, Label, ScrollArea, SearchField, SectionTitle,
-    SelectableValue, Slider, TextEdit, Toggle, Window,
-};
+use crusty_gui::widgets::{show_tooltip_for, Button, EmptyState, ScrollArea, SearchField, Window};
 
-use super::build_dialog::BuildTarget;
-use super::editor_prefs::{EditorPrefs, ThemePreset, PREFS_FILE};
-use super::editor_prefs::{UI_SCALE_MAX, UI_SCALE_MIN};
-use super::graph_prefs::{CrossingStyle, ExecWirePrefs, TurnAnchor, TurnPriority, WireStyle};
-use super::graph_wire_router::{self as router, RouteMeta};
-use super::input_editors_crusty::{draw_input_page, input_page_dialogs};
+use super::asset_browser::AssetBrowserPanel;
+use super::dialogs_crusty::confirm_dialog;
+use super::editor_prefs::{EditorPrefs, PREFS_FILE};
+use super::input_editors_crusty::input_page_dialogs;
 use super::input_labels::active_on;
 use super::input_page::InputPage;
-use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
-use super::play_settings::NetPlayMode;
-use super::project_config::{ProjectConfig, PROJECT_FILE, SERVER_WORLD_SCENE};
-use super::theme::{wire_color, Density};
-use super::viewport::{GRID_SNAP_RANGE, ROTATION_SNAP_RANGE, SCALE_SNAP_RANGE};
-use super::widgets::segmented_control;
+use super::keymap::{Action, Keymap};
+use super::plugin_manager::{plugin_dialog, PluginManagerModel};
+use super::prefs_pages::{self, SHORTCUTS_PAGE};
+use super::project_config::{ProjectConfig, PROJECT_FILE};
+use super::project_pages;
+use super::settings_history::SettingsHistory;
+use super::settings_rows::Rows;
+use super::shortcuts_page::{self, Rebinding};
 use crate::engine::input::action::{InputSource, KeyCode};
 use crate::engine::input::enhanced_action::InputActionSet;
 use crate::engine::input::input_file::{self, INPUT_FILE_SHOWN};
 use crate::engine::input::GamepadState;
-use crate::engine::node_graph::PinType;
+use crate::engine::plugins::PluginSettingsEntry;
 use crate::engine::utils::window_config::VSyncMode;
-use crusty_gui::input::Key;
 
-const SIDEBAR_W: f32 = 158.0;
-const HEADER_H: f32 = 36.0;
-const FOOTER_H: f32 = 28.0;
-const CAT_ROW_H: f32 = 24.0;
-const SECTION_H: f32 = 26.0;
-const ROW_H: f32 = 28.0;
-const GUTTER_W: f32 = 8.0;
-const LABEL_W: f32 = 180.0;
-/// The most that a control is wide.
-const FIELD_W: f32 = 260.0;
-const FIELD_H: f32 = 24.0;
+/// Both windows fit a screen of 1280 by 720.
+const SIZE: Vec2 = Vec2::new(960.0, 620.0);
+const PAGES_W: f32 = 200.0;
+const PAGE_H: f32 = 24.0;
+const FOOTER_H: f32 = 42.0;
+const PAD: f32 = 8.0;
 
-/// Categories: (sidebar label, row labels for search matching).
-const PREFS_CATS: &[(&str, &[&str])] = &[
-    (
-        "Appearance",
-        &[
-            "Theme preset",
-            "Translucent popovers",
-            "UI scale",
-            "Density",
-        ],
-    ),
-    (
-        "Viewport",
-        &[
-            "Fly speed",
-            "Speed multiplier",
-            "Look sensitivity",
-            "Invert Y",
-            "Field of view",
-            "Show grid",
-            "Gizmo size",
-        ],
-    ),
-    ("Snapping", &["Translate snap", "Rotate snap", "Scale snap"]),
-    ("Editing", &["Undo history limit"]),
-    ("Asset Browser", &["Thumbnail size"]),
-    (
-        "Console",
-        &["Max lines", "Show info", "Show warnings", "Show errors"],
-    ),
-    (
-        "Play",
-        &["Play mode", "Server host", "Module name", "Player count"],
-    ),
-    ("Performance", &["VSync"]),
-    (
-        "Keyboard Shortcuts",
-        &["Preset", "Keyboard shortcuts", "Rebind", "Chord"],
-    ),
-    (
-        "Graph",
-        &[
-            // Wires
-            "Wire style",
-            "Horizontal offset",
-            "Turn anchor",
-            "Corner radius",
-            "Turn priority",
-            "Disable pin offset",
-            // Execution wires
-            "Override style for exec wires",
-            // Bundling
-            "Bundle overlapping wires",
-            "Bundle offset",
-            "Merge offset",
-            "Push outside",
-            "Max wires per lane",
-            // Crossings
-            "Crossing style",
-            "Crossing size",
-            // Flow bubbles
-            "Show flow bubbles",
-            "Exec wires only",
-            "Selected nodes only",
-            "Size",
-            "Speed",
-            "Spacing",
-            // Canvas
-            "Min zoom",
-            "Max zoom (Ctrl+wheel)",
-        ],
-    ),
-];
-
-const PROJECT_CATS: &[(&str, &[&str])] = &[
-    ("Project", &["Name", "Version"]),
-    (
-        "Maps & Modes",
-        &[
-            "Game default scene",
-            "Editor startup scene",
-            "Server world scene",
-        ],
-    ),
-    ("Physics", &["Gravity Z", "Fixed timestep"]),
-    (
-        "Networking",
-        &["Server host", "Module name", "Auto connect"],
-    ),
-    (
-        "Streaming",
-        &[
-            "Load radius",
-            "Unload radius",
-            "Frame budget",
-            "Max in flight",
-        ],
-    ),
-    ("Build", &["Default target", "Output directory"]),
-    // Kept in its own file, which the footer names.
-    (
-        "Input",
-        &["Input", "Actions", "Mapping Contexts", "Bindings"],
-    ),
-    // 39.8 D8 delta 4: the Plugin Manager is a Project Settings page — the
-    // plugin set is `project.ron`, VCS-checked-in, Ctrl+S dirty semantics.
-    ("Plugins", &["Plugins", "Enable", "Disable", "Relaunch"]),
-];
-
-/// A page of Project Settings that a link opens.
+/// A page of Project Settings that a link opens: its place in `project_pages::PAGES`.
 #[derive(Clone, Copy)]
 pub enum ProjectPage {
-    Physics,
-    Input,
-    Plugins,
+    World = 1,
+    Input = 3,
+    Plugins = 4,
 }
 
-const PHYSICS_CAT: usize = 2;
-/// Its rows are not a [`ProjectConfig`]'s.
-const INPUT_CAT: usize = 6;
-/// It replaces the rows pane wholesale rather than drawing setting rows.
-const PLUGINS_CAT: usize = 7;
+/// All that a page of Editor Preferences changes, for one step of undo.
+type Prefs = (EditorPrefs, Keymap, VSyncMode);
+/// The same of Project Settings.
+type Project = (ProjectConfig, InputActionSet);
 
-// A page inserted before one of these fails here, instead of sending the
-// links to the wrong page.
-const _: () = {
-    assert!(matches!(PROJECT_CATS[PHYSICS_CAT].0.as_bytes(), b"Physics"));
-    assert!(matches!(PROJECT_CATS[INPUT_CAT].0.as_bytes(), b"Input"));
-    assert!(matches!(PROJECT_CATS[PLUGINS_CAT].0.as_bytes(), b"Plugins"));
-};
-
-/// Category index of Editor Preferences ▸ Keyboard Shortcuts — what the Edit
-/// menu's `Keyboard Shortcuts…` row opens. Looked up by label so inserting a
-/// category above it cannot silently point the menu somewhere else.
-pub fn shortcuts_category() -> usize {
-    PREFS_CATS
-        .iter()
-        .position(|(name, _)| *name == "Keyboard Shortcuts")
-        .unwrap_or(0)
-}
-
-/// The file the page `category` of Project Settings is saved in.
-fn project_file(category: usize) -> String {
-    if category == INPUT_CAT {
-        INPUT_FILE_SHOWN.to_string()
-    } else {
-        PROJECT_FILE.to_string()
-    }
+#[derive(Clone, Copy, PartialEq)]
+enum Reset {
+    Prefs,
+    Shortcuts,
 }
 
 /// UI + persistence state for both settings windows. Owned by the app;
@@ -211,16 +71,20 @@ pub struct SettingsState {
     prefs_dirty_at: Option<Instant>,
     pub prefs_open: bool,
     prefs_search: String,
-    prefs_cat: usize,
+    prefs_page: usize,
+    prefs_history: SettingsHistory<Prefs>,
+    /// What the user has to say yes to first.
+    asks_to_reset: Option<Reset>,
 
     pub project: ProjectConfig,
     pub project_saved: ProjectConfig,
     pub project_open: bool,
     project_search: String,
-    /// Selected Project Settings category.
-    project_cat: usize,
+    /// The page of Project Settings that is in view.
+    project_page: usize,
     /// The Input page, saved with the others but in its own file.
     input: InputPage,
+    project_history: SettingsHistory<Project>,
     /// Why the last save of the project did not work.
     save_error: Option<String>,
     to_apply: bool,
@@ -232,28 +96,18 @@ pub struct SettingsState {
     /// Plugin Manager page state (39.8 P6).
     pub plugins: super::plugin_manager::PluginManagerState,
 
-    /// Action whose chord cell is currently capturing a keypress.
-    keybind_capture: Option<Action>,
-    /// A captured chord that collides with an existing binding, held pending
-    /// the user's "Rebind anyway / Cancel". Deliberately not applied first and
-    /// undone after — an accidental collision should never silently steal a
-    /// key you rely on.
-    keybind_pending: Option<(Action, Chord, String)>,
-    /// Sections the user collapsed, by context label.
-    keybind_collapsed: Vec<String>,
+    rebinding: Rebinding,
     /// Set when the keymap changed; the app debounces the `keymap.ron` write
     /// exactly as it does `editor_prefs.ron`.
     keymap_dirty_at: Option<Instant>,
-    /// Reset All is behind a confirm — it discards every rebinding at once.
-    keymap_reset_confirm: bool,
 }
 
 impl SettingsState {
-    /// Select an Editor Preferences category (the Edit menu's deep link).
-    /// Clearing the search with it matters: a filtered window that opens on a
-    /// category with no matching rows looks broken.
-    pub fn select_prefs_category(&mut self, index: usize) {
-        self.prefs_cat = index;
+    /// Open Editor Preferences at the shortcuts. What was searched for before would hide
+    /// them.
+    pub fn open_shortcuts(&mut self) {
+        self.prefs_open = true;
+        self.prefs_page = SHORTCUTS_PAGE;
         self.prefs_search.clear();
     }
 
@@ -266,11 +120,7 @@ impl SettingsState {
 
     /// Open Project Settings at `page`.
     pub fn open_project(&mut self, page: ProjectPage) {
-        self.project_cat = match page {
-            ProjectPage::Physics => PHYSICS_CAT,
-            ProjectPage::Input => INPUT_CAT,
-            ProjectPage::Plugins => PLUGINS_CAT,
-        };
+        self.project_page = page as usize;
         self.open_project_window();
     }
 
@@ -290,17 +140,17 @@ impl SettingsState {
             prefs_dirty_at: None,
             prefs_open: false,
             prefs_search: String::new(),
-            prefs_cat: 0,
-            keybind_capture: None,
-            keybind_pending: None,
-            keybind_collapsed: Vec::new(),
+            prefs_page: 0,
+            prefs_history: SettingsHistory::default(),
+            asks_to_reset: None,
+            rebinding: Rebinding::default(),
             keymap_dirty_at: None,
-            keymap_reset_confirm: false,
             project_saved: project.clone(),
             project,
             project_open: false,
             project_search: String::new(),
-            project_cat: 0,
+            project_page: 0,
+            project_history: SettingsHistory::default(),
             vsync,
             restart_pending: false,
             plugins: super::plugin_manager::PluginManagerState::default(),
@@ -403,7 +253,7 @@ impl SettingsState {
     /// True while a row of Keyboard Shortcuts waits for its new key, which
     /// must not also do what it is bound to now.
     pub fn is_capturing_shortcut(&self) -> bool {
-        self.keybind_capture.is_some()
+        self.rebinding.waiting.is_some()
     }
 
     /// Restart the `keymap.ron` autosave debounce.
@@ -472,2296 +322,490 @@ impl SettingsState {
     }
 }
 
-// ── search filter ────────────────────────────────────────────────────────
-
-struct Filter {
-    q: String,
+/// The parts of a settings window, with their backgrounds.
+struct Shell {
+    pages: Rect,
+    content: Rect,
+    footer: Rect,
 }
 
-impl Filter {
-    fn new(s: &str) -> Self {
-        Self {
-            q: s.trim().to_lowercase(),
-        }
-    }
-    fn active(&self) -> bool {
-        !self.q.is_empty()
-    }
-    fn matches(&self, label: &str) -> bool {
-        self.q.is_empty() || label.to_lowercase().contains(&self.q)
-    }
-    fn cat_matches(&self, rows: &[&str]) -> bool {
-        rows.iter().any(|r| self.matches(r))
-    }
-    /// Should this category's rows draw at all?
-    fn cat_visible(&self, idx: usize, selected: usize, rows: &[&str]) -> bool {
-        if self.active() {
-            self.cat_matches(rows)
-        } else {
-            idx == selected
-        }
-    }
-}
-
-// ── shell chrome ─────────────────────────────────────────────────────────
-
-/// Header (scope chip + search), sidebar, footer strip. Returns
-/// (content rect, footer rect, filter).
-fn shell_chrome(
-    ui: &mut Ui,
-    id: &str,
-    scope_word: &str,
-    file_word: &str,
-    search: &mut String,
-    cats: &[(&str, &[&str])],
-    selected: &mut usize,
-    cat_modified: &[bool],
-) -> (Rect, Rect, Filter) {
+fn shell(ui: &mut Ui) -> Shell {
     let style = ui.style();
-    let pal = style.palette;
-    let pad = style.spacing.padding;
-    let avail = ui.available();
-    let full = Rect::from_min_max(
-        Pos2::new(avail.min.x - pad, avail.min.y - pad),
-        Pos2::new(avail.max.x + pad, avail.max.y + pad),
-    );
-
-    // ── header strip: scope chip + file name left, search right
-    let header = Rect::from_min_size(full.min, Vec2::new(full.width(), HEADER_H));
-    {
-        let mut p = ui.painter();
-        p.rect_filled(header, 0.0, pal.header);
-        p.line_segment(
-            Pos2::new(header.min.x, header.max.y),
-            Pos2::new(header.max.x, header.max.y),
-            1.0,
-            pal.stroke,
-        );
-        let chip_text_w = p
-            .measure_text_family(scope_word, 9.0, None, FontFamily::Mono)
-            .x;
-        let chip = Rect::from_min_size(
-            Pos2::new(header.min.x + 10.0, header.min.y + 9.0),
-            Vec2::new(chip_text_w + 12.0, 16.0),
-        );
-        p.rect_filled(chip, 8.0, pal.active);
-        p.text_family(
-            Pos2::new(chip.min.x + 6.0, chip.min.y + 3.0),
-            scope_word,
-            9.0,
-            pal.text_secondary,
-            None,
-            FontFamily::Mono,
-        );
-        p.text_family(
-            Pos2::new(chip.max.x + 8.0, header.min.y + 10.0),
-            file_word,
-            10.0,
-            pal.text_mono,
-            None,
-            FontFamily::Mono,
-        );
-    }
-    ui.set_cursor(Pos2::new(header.max.x - 210.0, header.center().y - 12.0));
-    SearchField::new(search, "Search settings")
-        .width(200.0)
-        .show(ui);
-
-    let content_top = header.max.y + 1.0;
-    let footer = Rect::from_min_max(
-        Pos2::new(full.min.x, full.max.y - FOOTER_H),
-        Pos2::new(full.max.x, full.max.y),
-    );
-
-    let filter = Filter::new(search);
-
-    // ── sidebar
-    let sidebar = Rect::from_min_max(
-        Pos2::new(full.min.x, content_top),
-        Pos2::new(full.min.x + SIDEBAR_W, footer.min.y),
-    );
-    ui.painter().rect_filled(sidebar, 0.0, pal.window);
-    ui.painter().line_segment(
-        Pos2::new(sidebar.max.x, sidebar.min.y),
-        Pos2::new(sidebar.max.x, sidebar.max.y),
-        1.0,
-        pal.stroke,
-    );
-    let changed = super::theme::Palette::invariant_status().warning;
-    for (i, (name, rows)) in cats.iter().enumerate() {
-        let r = Rect::from_min_size(
-            Pos2::new(sidebar.min.x, sidebar.min.y + 6.0 + i as f32 * CAT_ROW_H),
-            Vec2::new(SIDEBAR_W, CAT_ROW_H),
-        );
-        let cat_id = Id::new(id).with("cat").with(i);
-        let resp = ui.named("categories", |ui| ui.interact(cat_id, r));
-        if resp.clicked {
-            *selected = i;
-        }
-        let is_sel = *selected == i && !filter.active();
-        ui.named("categories", |ui| {
-            if let Some(node) = ui.record(cat_id, WidgetKind::Selectable, name, r) {
-                node.checked = Some(is_sel);
-            }
-        });
-        if is_sel {
-            ui.painter().selected_row(r, 0.0, &style);
-        } else if resp.hovered {
-            ui.painter().rect_filled(r, 0.0, pal.hover);
-        }
-        let dimmed = filter.active() && !filter.cat_matches(rows);
-        let color = if dimmed {
-            pal.text_disabled
-        } else if is_sel {
-            pal.selection_text
-        } else {
-            pal.text_secondary
-        };
-        ui.painter().text(
-            Pos2::new(r.min.x + 12.0, r.min.y + 5.0),
-            name,
-            style.fonts.body,
-            color,
-            None,
-        );
-        if cat_modified.get(i).copied().unwrap_or(false) {
-            ui.painter().rect_filled(
-                Rect::from_center_size(Pos2::new(r.max.x - 12.0, r.center().y), Vec2::splat(5.0)),
-                2.5,
-                changed,
-            );
-        }
-    }
-
-    // ── footer strip
-    ui.painter().rect_filled(footer, 0.0, pal.window);
-    ui.painter().line_segment(
-        Pos2::new(footer.min.x, footer.min.y),
-        Pos2::new(footer.max.x, footer.min.y),
-        1.0,
-        pal.stroke,
-    );
-
-    let content = Rect::from_min_max(
-        Pos2::new(sidebar.max.x + 1.0, content_top),
-        Pos2::new(full.max.x, footer.min.y),
-    );
-    (content, footer, filter)
-}
-
-/// The title of a page, or of a part of one.
-fn section_bar(ui: &mut Ui, label: &str) {
-    SectionTitle::new(label).first().show(ui);
-    ui.add_space(4.0);
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Keyboard Shortcuts
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// The Keyboard Shortcuts page. Returns `true` when the keymap changed, so the
-/// caller can start the autosave debounce.
-///
-/// Unlike the other categories this one is generated: every row comes from
-/// `Keymap::rows()`, which is built from `Action::all()`. That is what makes
-/// "every action is reachable here" a property of the data rather than a list
-/// somebody has to remember to extend.
-#[allow(clippy::too_many_arguments)]
-fn draw_keymap_rows(
-    ui: &mut Ui,
-    f: &Filter,
-    keymap: &mut Keymap,
-    capture: &mut Option<Action>,
-    pending: &mut Option<(Action, Chord, String)>,
-    collapsed: &mut Vec<String>,
-    reset_confirm: &mut bool,
-) -> bool {
-    let mut changed = false;
-    section_bar(ui, "Keyboard Shortcuts");
-
-    // ── Preset + Reset All
-    let preset = keymap.preset;
-    if setting_row(
-        ui,
-        f,
-        "Preset",
-        preset != Preset::default(),
-        Some("default Crusty"),
-        false,
-        |ui| {
-            ComboBox::new("keymap_preset")
-                .selected_text(preset.label())
-                .width(160.0)
-                .show_ui(ui, |ui| {
-                    for p in Preset::ALL {
-                        let mut sel = preset;
-                        if SelectableValue::new(&mut sel, p, p.label())
-                            .show(ui)
-                            .clicked
-                        {
-                            // Rebasing drops every overlay entry, including ones
-                            // that happened to match the old preset's default —
-                            // switching preset means "give me that preset".
-                            *keymap = Keymap::from_preset(p);
-                        }
-                    }
-                });
-        },
-    ) {
-        *keymap = Keymap::from_preset(Preset::default());
-    }
-    if *keymap != Keymap::from_preset(preset) || keymap.preset != preset {
-        changed = true;
-    }
-
-    let profile = keymap.mouse_profile;
-    setting_row(
-        ui,
-        f,
-        "Mouse dialect",
-        profile != MouseProfile::default(),
-        Some("consumed by the input model"),
-        false,
-        |ui| {
-            ComboBox::new("keymap_mouse")
-                .selected_text(profile.label())
-                .width(160.0)
-                .show_ui(ui, |ui| {
-                    for m in MouseProfile::ALL {
-                        SelectableValue::new(&mut keymap.mouse_profile, m, m.label()).show(ui);
-                    }
-                });
-        },
-    );
-
-    if f.matches("Reset all shortcuts") {
-        ui.horizontal(|ui| {
-            let start = ui.cursor();
-            ui.set_cursor(Pos2::new(start.x + GUTTER_W, start.y + 3.0));
-            if *reset_confirm {
-                let body = ui.style().fonts.body;
-                ui.painter().text(
-                    Pos2::new(start.x + GUTTER_W, start.y + 6.0),
-                    "Discard every rebinding?",
-                    body,
-                    super::theme::Palette::invariant_status().warning,
-                    None,
-                );
-                ui.set_cursor(Pos2::new(start.x + GUTTER_W + LABEL_W, start.y + 3.0));
-                if ui.button("Reset All").clicked {
-                    *keymap = Keymap::from_preset(keymap.preset);
-                    *reset_confirm = false;
-                    changed = true;
-                }
-                if ui.button("Cancel").clicked {
-                    *reset_confirm = false;
-                }
-            } else if ui.button("Reset All…").clicked {
-                *reset_confirm = true;
-            }
-        });
-        ui.add_space(ROW_H * 0.5);
-    }
-
-    // ── The generated rows, grouped by context then group.
-    let rows = keymap.rows_matching(&f.q);
-    let mut last_ctx: Option<Context> = None;
-    let mut last_group = String::new();
-    for row in rows {
-        let ctx = row.action.context();
-        if last_ctx != Some(ctx) {
-            last_ctx = Some(ctx);
-            last_group.clear();
-            let label = ctx.label().to_string();
-            let is_collapsed = collapsed.contains(&label);
-            if keymap_section_header(ui, &label, is_collapsed) {
-                if is_collapsed {
-                    collapsed.retain(|c| *c != label);
-                } else {
-                    collapsed.push(label.clone());
-                }
-            }
-        }
-        if collapsed.iter().any(|c| c == ctx.label()) {
-            continue;
-        }
-        if last_group != row.action.group() {
-            last_group = row.action.group().to_string();
-            keymap_group_header(ui, &last_group);
-        }
-        changed |= keymap_row(ui, keymap, row.action, capture, pending);
-    }
-    changed
-}
-
-/// Collapsing context header. Returns `true` when clicked.
-fn keymap_section_header(ui: &mut Ui, label: &str, collapsed: bool) -> bool {
-    let style = ui.style();
-    let w = ui.available().width();
-    let rect = ui.allocate(Vec2::new(w, SECTION_H));
-    let id = Id::new(("keymap_sec", label));
-    let resp = ui.interact(id, rect);
-    if let Some(node) = ui.record(id, WidgetKind::Header, label, rect) {
-        node.checked = Some(!collapsed);
-    }
-    let pal = style.palette;
-    ui.painter().rect_filled(rect, 0.0, pal.elevated);
-    let glyph = if collapsed { "\u{25B8}" } else { "\u{25BE}" };
-    ui.painter().text(
-        Pos2::new(rect.min.x + 8.0, rect.min.y + 5.0),
-        &format!("{glyph}  {label}"),
-        style.fonts.body,
-        pal.text,
-        None,
-    );
-    resp.clicked
-}
-
-fn keymap_group_header(ui: &mut Ui, label: &str) {
-    let style = ui.style();
-    let w = ui.available().width();
-    let rect = ui.allocate(Vec2::new(w, style.fonts.small * 1.4 + 8.0));
-    ui.painter().text_family(
-        Pos2::new(rect.min.x + GUTTER_W, rect.min.y + 5.0),
-        &label.to_uppercase(),
-        style.fonts.small,
-        style.palette.text_secondary,
-        None,
-        FontFamily::Mono,
-    );
-}
-
-/// One action's row: name, "in Pass C" tag when it has no handler yet, its
-/// chords in mono, a capture field while rebinding, and the inline conflict
-/// prompt. Returns `true` if the keymap changed.
-fn keymap_row(
-    ui: &mut Ui,
-    keymap: &mut Keymap,
-    action: Action,
-    capture: &mut Option<Action>,
-    pending: &mut Option<(Action, Chord, String)>,
-) -> bool {
-    let style = ui.style();
-    let pal = style.palette;
-    let status = super::theme::Palette::invariant_status();
-    let mut changed = false;
-
-    let defaults = Keymap::from_preset(keymap.preset);
-    let modified = keymap.chords_for(action) != defaults.chords_for(action);
-    let capturing = *capture == Some(action);
-
-    ui.horizontal(|ui| {
-        let start = ui.cursor();
-        // Reserve the whole row *first*. Everything below draws through the
-        // painter at explicit offsets, and a row whose only allocation was a
-        // small chord cell — or, for an unbound action, none at all — let the
-        // parent cursor advance by less than a row, so the next group header
-        // landed on top of it. The settings shell's row height is the
-        // contract here (DESIGN-panels ▸ settings anatomy: 28px rows).
-        let row_w = ui.available().width();
-        let _ = ui.allocate(Vec2::new(row_w, ROW_H));
-        ui.set_cursor(start);
-        if modified {
-            ui.painter().rect_filled(
-                Rect::from_center_size(
-                    Pos2::new(start.x + 2.5, start.y + ROW_H * 0.5),
-                    Vec2::splat(5.0),
-                ),
-                2.5,
-                status.warning,
-            );
-        }
-        // An action Pass C still owes reads as pending, not broken: dimmed
-        // name plus an explicit tag, never hidden — a user who read the table
-        // should find the key here and see why it does nothing.
-        let live = action.status() == ActionStatus::Live;
-        let name_color = if !live {
-            pal.text_disabled
-        } else if modified {
-            pal.text
-        } else {
-            pal.text_secondary
-        };
-        ui.painter().text(
-            Pos2::new(start.x + GUTTER_W, start.y + 6.0),
-            action.name(),
-            style.fonts.body,
-            name_color,
-            None,
-        );
-        if !live {
-            let tag = if action.status() == ActionStatus::Fixed {
-                "input model"
-            } else {
-                "in Pass C"
-            };
-            let x = start.x + GUTTER_W + LABEL_W - 84.0;
-            ui.painter().text_family(
-                Pos2::new(x, start.y + 7.0),
-                tag,
-                style.fonts.small,
-                pal.text_disabled,
-                None,
-                FontFamily::Mono,
-            );
-        }
-
-        ui.set_cursor(Pos2::new(start.x + GUTTER_W + LABEL_W, start.y + 3.0));
-        if capturing {
-            ui.painter().text(
-                Pos2::new(start.x + GUTTER_W + LABEL_W, start.y + 6.0),
-                "Press a key\u{2026}  (Esc cancels, Del unbinds)",
-                style.fonts.body,
-                status.warning,
-                None,
-            );
-        } else {
-            let chords = keymap.chords_for(action);
-            let mut x = start.x + GUTTER_W + LABEL_W;
-            if chords.is_empty() {
-                ui.painter().text_family(
-                    Pos2::new(x, start.y + 6.0),
-                    "\u{2014}",
-                    style.fonts.body,
-                    pal.text_disabled,
-                    None,
-                    FontFamily::Mono,
-                );
-            }
-            for (i, c) in chords.iter().enumerate() {
-                // The primary chord is the one menus and tooltips show, so it
-                // reads at full strength; alternates sit back at 55%.
-                let col = if i == 0 {
-                    pal.text
-                } else {
-                    pal.text.with_alpha(0.55)
-                };
-                let label = c.label();
-                let adv = ui.painter().text_family(
-                    Pos2::new(x, start.y + 6.0),
-                    &label,
-                    style.fonts.body,
-                    col,
-                    None,
-                    FontFamily::Mono,
-                );
-                x += adv.x + 10.0;
-            }
-            let hit = Rect::from_min_size(
-                Pos2::new(start.x + GUTTER_W + LABEL_W - 4.0, start.y),
-                Vec2::new(200.0, ROW_H),
-            );
-            // A shortcut is named by its action's id: `graph.frame_selection`.
-            ui.name_next(action.id());
-            if ui
-                .interact(Id::new(("keymap_chord", action.id())), hit)
-                .clicked
-            {
-                *capture = Some(action);
-            }
-        }
-
-        // Per-row reset, only where it would do something.
-        if modified {
-            let right = ui.available().max.x;
-            ui.set_cursor(Pos2::new(right - 26.0, start.y + 3.0));
-            let reset = ui.named(action.id(), |ui| {
-                ui.name_next("reset");
-                ui.button("R").clicked
-            });
-            if reset {
-                keymap.reset(action);
-                changed = true;
-            }
-        }
-    });
-
-    // ── Inline conflict prompt, directly under the row it belongs to.
-    if let Some((a, chord, other)) = pending.clone() {
-        if a == action {
-            ui.horizontal(|ui| {
-                let start = ui.cursor();
-                ui.painter().text(
-                    Pos2::new(start.x + GUTTER_W, start.y + 6.0),
-                    &format!("{} is already {other}", chord.label()),
-                    style.fonts.small,
-                    status.warning,
-                    None,
-                );
-                ui.set_cursor(Pos2::new(start.x + GUTTER_W + LABEL_W, start.y + 3.0));
-                if ui.button("Rebind anyway").clicked {
-                    keymap.set_chords(action, vec![chord]);
-                    *pending = None;
-                    changed = true;
-                }
-                if ui.button("Cancel").clicked {
-                    *pending = None;
-                }
-            });
-        }
-    }
-
-    // ── Capture. Runs after the row so the click that started it is spent.
-    if capturing {
-        let presses: Vec<_> = ui.ctx().input.key_presses.clone();
-        for kp in presses {
-            match kp.key {
-                Key::Escape => {
-                    *capture = None;
-                }
-                Key::Delete => {
-                    keymap.set_chords(action, Vec::new());
-                    *capture = None;
-                    changed = true;
-                }
-                // A bare modifier is not a chord; keep waiting.
-                _ => {
-                    let chord = Chord::new(kp.key, kp.modifiers);
-                    *capture = None;
-                    // Ask before stealing: apply into a copy and see what the
-                    // existing conflict check says, rather than committing and
-                    // undoing.
-                    let mut probe = keymap.clone();
-                    probe.set_chords(action, vec![chord]);
-                    match probe
-                        .conflicts()
-                        .into_iter()
-                        .find(|c| c.first == action || c.second == action)
-                    {
-                        Some(c) => {
-                            let other = if c.first == action { c.second } else { c.first };
-                            *pending = Some((action, chord, other.name().to_string()));
-                        }
-                        None => {
-                            *keymap = probe;
-                            changed = true;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    changed
-}
-
-/// A row of a page: the label, the control, and the way back to the default, which is
-/// `hint`, when the value is another. Returns true when that was clicked.
-fn setting_row(
-    ui: &mut Ui,
-    filter: &Filter,
-    label: &str,
-    modified: bool,
-    hint: Option<&str>,
-    restart: bool,
-    control: impl FnOnce(&mut Ui),
-) -> bool {
-    if !filter.matches(label) {
-        return false;
-    }
-    let default = hint.unwrap_or("the value it had");
-    let default = default.strip_prefix("default ").unwrap_or(default);
-    let row = FormRow::new(label)
-        .label_width(LABEL_W)
-        .max_field(FIELD_W)
-        .reset(modified.then_some(default))
-        .show(ui, |ui| {
-            control(ui);
-            if restart {
-                let warning = super::theme::Palette::invariant_status().warning;
-                Label::new("After a restart").color(warning).show(ui);
-            }
-        });
-    ui.add_space(ROW_H - row.rect.height());
-    row.reset
-}
-
-/// Compact float formatting for default hints ("1", "0.003", "45").
-fn fmt_f(v: f32) -> String {
-    let s = format!("{v:.4}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    s.to_string()
-}
-
-fn slider_drag(ui: &mut Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, suffix: &str) {
-    let span = *range.end() - *range.start();
-    let field_bg = ui.style().palette.input;
-    let slider_w = 96.0;
-    Slider::new(value, range.clone()).width(slider_w).show(ui);
-    ui.add_space(6.0);
-    ui.name_next("value");
-    DragValue::new(value)
-        .speed(span / slider_w)
-        .range(range)
-        .suffix(suffix)
-        .width(64.0)
-        .height(FIELD_H)
-        .fill(field_bg)
-        .show(ui);
-}
-
-fn drag(
-    ui: &mut Ui,
-    value: &mut f32,
-    speed: f64,
-    range: std::ops::RangeInclusive<f32>,
-    suffix: &str,
-) {
-    field(ui, value, speed, range).suffix(suffix).show(ui);
-}
-
-/// The number field of a row.
-fn field<'a>(
-    ui: &Ui,
-    value: &'a mut f32,
-    speed: f64,
-    range: std::ops::RangeInclusive<f32>,
-) -> DragValue<'a> {
-    DragValue::new(value)
-        .speed(speed)
-        .range(range)
-        .width(64.0)
-        .height(FIELD_H)
-        .fill(ui.style().palette.input)
-}
-
-// ── Editor Preferences ▸ Graph helpers ───────────────────────────────────
-
-/// Width of a segmented choice control in a settings row.
-const SEG_W: f32 = 186.0;
-/// Live preview strip, in points.
-const PREVIEW_W: f32 = 300.0;
-const PREVIEW_H: f32 = 120.0;
-
-/// The strip's three demonstrations, as `(from, to, target pin row)` in
-/// strip-local units. Pinned here (and asserted in tests) because each exists
-/// to show a *specific* router behaviour, and a casual coordinate nudge could
-/// silently turn it into an ordinary route:
-///
-/// - `[0]` a normal forward span (drawn exec, so both stroke weights show);
-/// - `[1]`/`[2]` two wires into adjacent pins of one node from sources at
-///   different distances — acceptance test 1, parallelism, made visible;
-/// - `[3]` the residual stub (`|dx| < 24` and `|dy| < 20`), which draws
-///   straight in every orthogonal mode. It leans slightly *backward* because
-///   that is the only place the stub is reachable in Manhattan *and* Subway.
-///   (The panels doc asked for "a span just under `min_dist`"; `min_dist` is
-///   deleted, and this is the exception that actually exists.)
-const PREVIEW_SAMPLES: [([f32; 2], [f32; 2], usize); 4] = [
-    ([24.0, 14.0], [276.0, 40.0], 0),
-    ([24.0, 50.0], [276.0, 74.0], 0),
-    ([150.0, 60.0], [276.0, 96.0], 1),
-    ([220.0, 110.0], [208.0, 114.0], 0),
-];
-
-/// A settings row that can be **disabled rather than hidden** (the Edit-menu
-/// rule). A disabled row keeps its exact height and label column so the list
-/// never reflows as the user changes wire style; it just greys, drops its
-/// reset affordance, and swallows interaction.
-#[allow(clippy::too_many_arguments)]
-fn gated_row(
-    ui: &mut Ui,
-    filter: &Filter,
-    label: &str,
-    modified: bool,
-    hint: Option<&str>,
-    enabled: bool,
-    control: impl FnOnce(&mut Ui, bool),
-) -> bool {
-    // A disabled row shows neither the modified dot nor the R reset: it is
-    // not addressable right now, so offering to reset it would lie.
-    let reset = setting_row(
-        ui,
-        filter,
-        label,
-        modified && enabled,
-        hint.filter(|_| enabled),
-        false,
-        |ui| control(ui, enabled),
-    );
-    reset && enabled
-}
-
-/// The disabled stand-in for a numeric field — same 64x18 footprint as the
-/// live `DragValue`, so nothing moves when a row greys out.
-fn dead_value(ui: &mut Ui, text: &str) {
-    let style = ui.style();
-    let rect = ui.allocate(Vec2::new(64.0, FIELD_H));
-    ui.painter()
-        .rect_filled(rect, style.rounding.widget, style.palette.header);
-    ui.painter().rect_stroke(
-        rect,
-        style.rounding.widget,
-        style.metrics.border,
-        style.palette.stroke.with_alpha(0.5),
-    );
-    ui.painter().text_family(
-        Pos2::new(rect.min.x + 6.0, rect.center().y - 5.0),
-        text,
-        10.0,
-        style.palette.text_disabled,
-        None,
-        FontFamily::Mono,
-    );
-}
-
-/// Numeric row body: the live drag-value when enabled, the grey stand-in when
-/// not. Mono value, `px`-style suffix — no new widgets, per the panels doc.
-fn num_body(
-    ui: &mut Ui,
-    enabled: bool,
-    value: &mut f32,
-    speed: f64,
-    range: std::ops::RangeInclusive<f32>,
-    suffix: &str,
-) {
-    if enabled {
-        drag(ui, value, speed, range, suffix);
-    } else {
-        dead_value(ui, &format!("{}{suffix}", fmt_f(*value)));
+    let (palette, pad) = (style.palette, style.spacing.padding);
+    let inner = ui.available();
+    let all = Rect::from_min_max(inner.min - Vec2::splat(pad), inner.max + Vec2::splat(pad));
+    let bottom = all.max.y - FOOTER_H;
+    let side = all.min.x + PAGES_W;
+    let pages = Rect::from_min_max(all.min, Pos2::new(side, bottom));
+    let footer = Rect::from_min_max(Pos2::new(all.min.x, bottom), all.max);
+    let line = style.metrics.border;
+    ui.painter().rect_filled(pages, 0.0, palette.window);
+    ui.painter().rect_filled(footer, 0.0, palette.window);
+    let right = Rect::from_min_size(Pos2::new(side, all.min.y), Vec2::new(line, pages.height()));
+    ui.painter().rect_filled(right, 0.0, palette.stroke);
+    let top = Rect::from_min_size(footer.min, Vec2::new(footer.width(), line));
+    ui.painter().rect_filled(top, 0.0, palette.stroke);
+    Shell {
+        pages,
+        content: Rect::from_min_max(
+            Pos2::new(side + line, all.min.y),
+            Pos2::new(all.max.x, bottom),
+        ),
+        footer,
     }
 }
 
-/// Segmented-choice row body over a small enum.
-fn choice_body<T: PartialEq + Copy>(
-    ui: &mut Ui,
-    id: &str,
-    enabled: bool,
-    value: &mut T,
-    options: &[T],
-    labels: &[&str],
-) {
-    let rect = Rect::from_min_size(ui.cursor(), Vec2::new(SEG_W, FIELD_H + 2.0));
-    let active = options.iter().position(|o| o == value).unwrap_or(0);
-    if let Some(i) = segmented_control(ui, id, rect, labels, active, enabled) {
-        *value = options[i];
-    }
-    ui.allocate(rect.size());
-}
-
-/// The live preview strip: three fixed sample wires drawn through the **real**
-/// router, so it can never drift from what the canvas does.
-///
-/// (a) a normal forward span · (b) a pair from adjacent pins to targets at
-/// different distances, which is acceptance test 1 (parallelism / anchoring)
-/// made visible · (c) the residual stub case, `|dx| < 24` and `|dy| < 20`,
-/// which is the documented straight-line exception made visible. (The panels
-/// doc's third sample was "just under min_dist"; `min_dist` is deleted, and
-/// the residual stub is the exception that actually exists.)
-fn wire_preview(ui: &mut Ui, prefs: &super::graph_prefs::WirePrefs) {
-    let style = ui.style();
-    let s = (style.metrics.row_height / 22.0).max(0.1);
-    let rect = ui.allocate(Vec2::new(PREVIEW_W * s, PREVIEW_H * s));
-    ui.painter()
-        .rect_filled(rect, style.rounding.widget, style.palette.input);
-    ui.painter().rect_stroke(
-        rect,
-        style.rounding.widget,
-        style.metrics.border,
-        style.palette.stroke,
-    );
-
-    // Sample geometry in preview-local space, then offset into the strip.
-    // Endpoints are pin positions; the rects are the notional nodes they sit
-    // on, so the router sees the same shape of input the canvas gives it.
-    let node = |x: f32, y: f32| {
-        Rect::from_min_max(
-            Pos2::new(x - 40.0 * s, y - 14.0 * s),
-            Pos2::new(x + 40.0 * s, y + 14.0 * s),
-        )
+fn search_field(ui: &mut Ui, pages: Rect, search: &mut String) {
+    let at = pages.min + Vec2::splat(PAD);
+    let size = Vec2::new(pages.width() - PAD * 2.0, 24.0);
+    let place = Rect::from_min_size(at, size);
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
     };
-    let p = |x: f32, y: f32| Pos2::new(rect.min.x + x * s, rect.min.y + y * s);
+    ui.run_at(
+        place,
+        Direction::TopDown,
+        Id::new("search"),
+        options,
+        |ui| {
+            SearchField::new(search, "Search settings").show(ui);
+        },
+    );
+}
 
-    let ty = [
-        PinType::Exec,
-        PinType::Float,
-        PinType::Float,
-        PinType::Float,
-    ];
-    let samples: Vec<(Pos2, Pos2, usize, PinType)> = PREVIEW_SAMPLES
-        .iter()
-        .zip(ty)
-        .map(|((a, b, bi), t)| (p(a[0], a[1]), p(b[0], b[1]), *bi, t))
-        .collect();
-    let rects: Vec<Rect> = samples
-        .iter()
-        .flat_map(|(a, b, _, _)| [node(a.x, a.y), node(b.x, b.y)])
-        .collect();
-
-    let mut painter = ui.painter();
-    for (a, b, bi, ty) in samples {
-        let meta = RouteMeta {
-            src_rect: Some(node(a.x, a.y)),
-            dst_rect: Some(node(b.x, b.y)),
-            target_pin_index: bi,
-            // The preview draws one wire per row, never a converging pair.
-            converge_index: 0,
-            node_rects: &rects,
-        };
-        let color = wire_color(None, &ty);
-        let width = if ty == PinType::Exec { 2.4 } else { 1.9 };
-        if prefs.style.is_orthogonal() {
-            // The preview strip draws at 1:1, so its already-scaled radius
-            // is the screen radius.
-            let pts = router::round_corners(
-                &router::route(a, b, prefs, &meta),
-                prefs.corner_radius * s,
-                1.0,
-            );
-            painter.polyline(&pts, width, color);
-        } else {
-            let (c1, c2) = router::spline_controls(a, b, prefs.curve);
-            painter.bezier_cubic(a, c1, c2, b, width, color);
+/// The list of the pages. After the page itself, whose rows say what the search found and
+/// what is changed. `changed` is what a dot at a page means.
+fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, changed: &str) -> Option<usize> {
+    let style = ui.style();
+    let palette = style.palette;
+    let mut chosen = None;
+    for (at, name) in rows.pages().iter().enumerate() {
+        let top = area.min.y + PAD * 2.0 + 24.0 + at as f32 * PAGE_H;
+        let row = Rect::from_min_size(
+            Pos2::new(area.min.x + 4.0, top),
+            Vec2::new(area.width() - 8.0, PAGE_H),
+        );
+        let id = Id::new("settings page").with(*name);
+        let is_current = rows.selected() == at && !rows.is_searching();
+        let resp = ui.named("categories", |ui| {
+            let resp = ui.interact(id, row);
+            if let Some(node) = ui.record(id, WidgetKind::Selectable, name, row) {
+                node.checked = Some(is_current);
+            }
+            resp
+        });
+        if resp.clicked {
+            chosen = Some(at);
         }
-        // Pin dots, so the strip reads as wires between pins.
-        for (end, filled) in [(a, true), (b, false)] {
-            if filled {
-                painter.circle_filled(end, 3.0 * s, color);
-            } else {
-                painter.circle_stroke(end, 3.0 * s, 1.5, color);
+        let round = style.rounding.widget;
+        if is_current {
+            ui.painter().selected_row(row, round, &style);
+        } else if resp.hovered {
+            ui.painter().rect_filled(row, round, palette.hover);
+        }
+        let found = rows.found[at];
+        let color = match () {
+            _ if is_current => palette.selection_text,
+            _ if rows.is_searching() && found > 0 => palette.text,
+            _ => palette.text_secondary,
+        };
+        let line = style.fonts.body;
+        let text = |ui: &mut Ui, x: f32, text: &str, color: Color| {
+            let size = ui.painter().measure_text(text, line, None);
+            let at = Pos2::new(x, row.center().y - size.y * 0.5);
+            ui.painter().text(at, text, line, color, None);
+        };
+        text(ui, row.min.x + 8.0, name, color);
+        if rows.is_searching() {
+            let found = found.to_string();
+            let width = ui.painter().measure_text(&found, line, None).x;
+            text(ui, row.max.x - 8.0 - width, &found, color);
+        } else if rows.changed[at] {
+            let dot = Pos2::new(row.max.x - 11.0, row.center().y);
+            ui.painter().circle_filled(dot, 2.5, palette.text_secondary);
+            let around = Rect::from_center_size(dot, Vec2::splat(14.0));
+            if ui.contains_pointer(around) {
+                show_tooltip_for(ui, around, changed);
             }
         }
     }
-    ui.add_space(4.0);
+    chosen
+}
+
+/// The rows, which scroll if there are more than fit.
+pub(super) fn scrolling<R>(ui: &mut Ui, area: Rect, id: Id, body: impl FnOnce(&mut Ui) -> R) -> R {
+    let options = UiOptions {
+        padding: Vec2::new(16.0, 8.0),
+        spacing: 0.0,
+    };
+    let (body, _) = ui.run_at(area, Direction::TopDown, id, options, |ui| {
+        let height = ui.available_size().y;
+        let area = ScrollArea::new(height).auto_shrink(false);
+        area.inset(0.0).spacing(0.0).show(ui, body)
+    });
+    body
+}
+
+fn nothing_found(ui: &mut Ui, area: Rect, search: &mut String) {
+    let title = format!("No setting is called \u{201c}{}\u{201d}", search.trim());
+    let empty = EmptyState::new(&title).hint("Try another word, or look at the pages.");
+    if empty.button(Button::new("Clear search")).show(ui, area) {
+        search.clear();
+    }
+}
+
+/// A text of the footer, from `left` on. All of it is in the tooltip if it does not fit.
+fn footer_text(ui: &mut Ui, footer: Rect, [left, right]: [f32; 2], text: &str, color: Color) {
+    let font = ui.style().fonts.body;
+    let shown = ui.painter().elide(text, font, right - left, Elide::End);
+    let size = ui.painter().measure_text(&shown, font, None);
+    let at = Pos2::new(left, footer.center().y - size.y * 0.5);
+    ui.painter().text(at, &shown, font, color, None);
+    let area = Rect::from_min_size(at, size);
+    if shown != text && ui.contains_pointer(area) {
+        show_tooltip_for(ui, area, text);
+    }
+}
+
+/// Buttons of the footer from the right to the left. Returns where the last one begins.
+struct FooterButtons {
+    footer: Rect,
+    right: f32,
+}
+
+impl FooterButtons {
+    fn new(footer: Rect) -> Self {
+        Self {
+            footer,
+            right: footer.max.x - PAD,
+        }
+    }
+
+    fn show(&mut self, ui: &mut Ui, button: Button, name: &str, least: f32) -> bool {
+        let height = ui.style().metrics.control_height + 2.0;
+        let width = button.desired_size(ui).x.max(least).ceil();
+        let at = Pos2::new(self.right - width, self.footer.center().y - height * 0.5);
+        self.right = at.x - PAD;
+        ui.name_next(name);
+        let place = Rect::from_min_size(at, Vec2::new(width, height));
+        button.at(place).show(ui).clicked
+    }
+
+    /// Returns whether a step back is wanted, or one forth.
+    fn undo_redo(
+        &mut self,
+        ui: &mut Ui,
+        icons: &HashMap<String, TextureId>,
+        keymap: &Keymap,
+        [undo, redo]: [bool; 2],
+    ) -> Option<bool> {
+        let mut wanted = None;
+        let both = [
+            ("Redo", "redo", Action::REDO, redo, false),
+            ("Undo", "undo", Action::UNDO, undo, true),
+        ];
+        for (name, icon, action, enabled, is_back) in both {
+            let keys = keymap.chord_label(action);
+            let tip = keys.map_or(name.to_string(), |keys| format!("{name} ({keys})"));
+            let button = Button::new("").icon(icons.get(icon).copied()).ghost();
+            let button = button.enabled(enabled).tooltip(tip).takes_focus(false);
+            if self.show(ui, button, name, 26.0) {
+                wanted = Some(is_back);
+            }
+        }
+        wanted
+    }
+}
+
+/// The key for it, if no field has the keys.
+fn undo_key(ui: &mut Ui, keymap: &Keymap) -> Option<bool> {
+    if ui.ctx().text_focused() {
+        return None;
+    }
+    let input = &mut ui.ctx_mut().input;
+    if keymap.take_press(input, Action::UNDO) {
+        return Some(true);
+    }
+    keymap.take_press(input, Action::REDO).then_some(false)
+}
+
+/// Whether the user is in the middle of a change.
+fn is_changing(ui: &Ui) -> bool {
+    ui.ctx().memory.active_widget.is_some() || ui.ctx().text_focused()
+}
+
+fn window(title: &str, open: &mut bool, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    Window::new(title)
+        .modal(true)
+        .resizable(false)
+        .collapsible(false)
+        .anchor_center(true)
+        .default_size(SIZE)
+        .open(open)
+        .show(ui, body);
 }
 
 // ── Editor Preferences ───────────────────────────────────────────────────
 
-pub fn editor_prefs_window(ui: &mut Ui, state: &mut SettingsState, keymap: &mut Keymap) {
+pub fn editor_prefs_window(
+    ui: &mut Ui,
+    state: &mut SettingsState,
+    keymap: &mut Keymap,
+    icons: &HashMap<String, TextureId>,
+) {
     if !state.prefs_open {
         // Closed with the mouse while a row waited for its key.
-        state.keybind_capture = None;
+        state.rebinding = Rebinding::default();
+        state.asks_to_reset = None;
         return;
     }
+    let before = keymap.clone();
+    let now = (state.prefs.clone(), before.clone(), state.vsync);
+    state.prefs_history.begin(&now);
+    shortcuts_page::hear(ui, keymap, &mut state.rebinding);
+    let mut step = None;
+    if let Some(reset) = state.asks_to_reset {
+        ask_to_reset(ui, state, keymap, reset, icons);
+    } else if state.rebinding.waiting.is_none() {
+        step = undo_key(ui, keymap);
+    }
+
     let mut open = true;
-
-    Window::new("Editor Preferences")
-        .modal(true)
-        .resizable(false)
-        .collapsible(false)
-        .anchor_center(true)
-        .default_size(Vec2::new(780.0, 560.0))
-        .open(&mut open)
-        .show(ui, |ui| {
-            let d = EditorPrefs::default();
-            let p = &state.prefs;
-            let cat_mod = [
-                p.theme_preset != d.theme_preset
-                    || p.popover_translucent != d.popover_translucent
-                    || p.ui_scale != d.ui_scale,
-                p.camera_speed != d.camera_speed
-                    || p.camera_speed_scalar != d.camera_speed_scalar
-                    || p.mouse_sensitivity != d.mouse_sensitivity
-                    || p.invert_y != d.invert_y
-                    || p.fov_deg != d.fov_deg
-                    || p.grid_visible != d.grid_visible
-                    || p.gizmo_size != d.gizmo_size,
-                p.grid_snap_enabled != d.grid_snap_enabled
-                    || p.rotation_snap_enabled != d.rotation_snap_enabled
-                    || p.scale_snap_enabled != d.scale_snap_enabled
-                    || p.snap_translate != d.snap_translate
-                    || p.snap_rotate != d.snap_rotate
-                    || p.snap_scale != d.snap_scale,
-                p.undo_limit != d.undo_limit || p.autosave_minutes != d.autosave_minutes,
-                p.thumbnail_size != d.thumbnail_size,
-                p.console_max_lines != d.console_max_lines
-                    || p.console_show_info != d.console_show_info
-                    || p.console_show_warning != d.console_show_warning
-                    || p.console_show_error != d.console_show_error,
-                p.play != super::play_settings::PlaySettings::default(),
-                state.vsync != VSyncMode::default(),
-                // Keyboard Shortcuts (8): the keymap's own modified state is
-                // the `Keymap`'s, not `EditorPrefs`'; the page carries its own
-                // per-row dots and Reset All. A slot is still required — the
-                // array is indexed by *category*, and omitting it silently
-                // shifted every dot after Performance by one.
-                keymap.is_customized(),
-                p.graph != d.graph,
-            ];
-
-            let (content, footer, filter) = shell_chrome(
-                ui,
-                "prefs",
-                "user",
-                PREFS_FILE,
-                &mut state.prefs_search,
-                PREFS_CATS,
-                &mut state.prefs_cat,
-                &cat_mod,
-            );
-
-            let opts = UiOptions {
-                padding: Vec2::new(12.0, 8.0),
-                spacing: 0.0,
-            };
-            let selected = state.prefs_cat;
-            let keys_cat = PREFS_CATS
-                .iter()
-                .position(|(n, _)| *n == "Keyboard Shortcuts")
-                .unwrap_or(usize::MAX);
-            // The shortcuts page owns ~50 generated rows rather than a fixed
-            // handful, so it filters itself instead of going through
-            // `setting_row`'s per-label match.
-            let show_keys = filter.active() || selected == keys_cat;
-            if !show_keys {
-                state.keybind_capture = None;
-            }
-            let mut keymap_changed = false;
-            {
-                let prefs = &mut state.prefs;
-                let vsync = &mut state.vsync;
-                let kb = &mut state.keybind_capture;
-                let pending = &mut state.keybind_pending;
-                let collapsed = &mut state.keybind_collapsed;
-                let reset_confirm = &mut state.keymap_reset_confirm;
-                ui.run_at(
-                    content,
-                    Direction::TopDown,
-                    Id::new("prefs_content"),
-                    opts,
-                    |ui| {
-                        let h = ui.available_size().y;
-                        ScrollArea::new(h)
-                            .auto_shrink(false)
-                            .inset(0.0)
-                            .spacing(0.0)
-                            .show(ui, |ui| {
-                                draw_prefs_rows(ui, &filter, selected, prefs, vsync);
-                                if show_keys {
-                                    keymap_changed |= draw_keymap_rows(
-                                        ui,
-                                        &filter,
-                                        keymap,
-                                        kb,
-                                        pending,
-                                        collapsed,
-                                        reset_confirm,
-                                    );
-                                }
-                            });
-                    },
-                );
-            }
-            if keymap_changed {
-                state.mark_keymap_dirty();
-            }
-
-            let fopts = UiOptions {
-                padding: Vec2::new(10.0, 4.0),
-                spacing: 8.0,
-            };
-            ui.run_at(
-                footer,
-                Direction::LeftToRight,
-                Id::new("prefs_footer"),
-                fopts,
-                |ui| {
-                    draw_prefs_footer(ui, footer, state);
-                },
-            );
+    window("Editor Preferences", &mut open, ui, |ui| {
+        let shell = shell(ui);
+        search_field(ui, shell.pages, &mut state.prefs_search);
+        let search = state.prefs_search.clone();
+        let selected = state.prefs_page;
+        let mut rows = Rows::new(&search, &prefs_pages::PAGES, selected, "the default");
+        let id = Id::new("prefs page").with((!rows.is_searching()).then_some(selected));
+        let mut wants_reset = false;
+        scrolling(ui, shell.content, id, |ui| {
+            let (prefs, vsync) = (&mut state.prefs, &mut state.vsync);
+            prefs_pages::show(ui, &mut rows, prefs, vsync, state.restart_pending);
+            rows.page(SHORTCUTS_PAGE);
+            let rebinding = &mut state.rebinding;
+            wants_reset = shortcuts_page::show(ui, &mut rows, &search, keymap, rebinding);
         });
-
-    if !open {
-        state.prefs_open = false;
-    }
-}
-
-fn draw_prefs_rows(
-    ui: &mut Ui,
-    f: &Filter,
-    selected: usize,
-    p: &mut EditorPrefs,
-    vsync: &mut VSyncMode,
-) {
-    let d = EditorPrefs::default();
-    let vis = |i: usize| f.cat_visible(i, selected, PREFS_CATS[i].1);
-
-    if vis(0) {
-        section_bar(ui, "Appearance");
-        let hint = format!("default {}", d.theme_preset.label());
-        let m = p.theme_preset != d.theme_preset;
-        if setting_row(ui, f, "Theme preset", m, Some(&hint), false, |ui| {
-            ComboBox::new("prefs_theme")
-                .selected_text(p.theme_preset.label())
-                .width(140.0)
-                .show_ui(ui, |ui| {
-                    // Rusty is brand-demo only — never offered here.
-                    for t in ThemePreset::USER_SELECTABLE {
-                        SelectableValue::new(&mut p.theme_preset, t, t.label()).show(ui);
-                    }
-                });
-        }) {
-            p.theme_preset = d.theme_preset;
+        if wants_reset {
+            state.asks_to_reset = Some(Reset::Shortcuts);
         }
-        let m = p.popover_translucent != d.popover_translucent;
-        if setting_row(
-            ui,
-            f,
-            "Translucent popovers",
-            m,
-            Some("default on"),
-            false,
-            |ui| {
-                Toggle::new(&mut p.popover_translucent, "").show(ui);
-            },
-        ) {
-            p.popover_translucent = d.popover_translucent;
+        if rows.found_nothing() {
+            nothing_found(ui, shell.content, &mut state.prefs_search);
         }
-        // One master knob: it scales the whole UI. The density presets
-        // below are named values of this same field.
-        let hint = format!("default {}", fmt_f(d.ui_scale));
-        let m = p.ui_scale != d.ui_scale;
-        if setting_row(ui, f, "UI scale", m, Some(&hint), false, |ui| {
-            slider_drag(ui, &mut p.ui_scale, UI_SCALE_MIN..=UI_SCALE_MAX, "x");
-        }) {
-            p.ui_scale = d.ui_scale;
+        let changed = "Something here is not the default";
+        if let Some(page) = page_list(ui, shell.pages, &rows, changed) {
+            state.prefs_page = page;
+            state.prefs_search.clear();
         }
-        let m = Density::from_ui_scale(p.ui_scale) != Some(Density::default());
-        if setting_row(
-            ui,
-            f,
-            "Density",
-            m,
-            Some("default Comfortable"),
-            false,
-            |ui| {
-                let picked = Density::from_ui_scale(p.ui_scale);
-                let mut den = picked;
-                ComboBox::new("prefs_density")
-                    .selected_text(picked.map(|d| d.label()).unwrap_or("Custom"))
-                    .width(140.0)
-                    .show_ui(ui, |ui| {
-                        for d2 in Density::ALL {
-                            SelectableValue::new(&mut den, Some(d2), d2.label()).show(ui);
-                        }
-                    });
-                if let Some(den) = den.filter(|_| den != picked) {
-                    p.ui_scale = den.ui_scale();
-                }
-            },
-        ) {
-            p.ui_scale = Density::default().ui_scale();
-        }
-    }
-
-    if vis(1) {
-        section_bar(ui, "Viewport — Camera");
-        let hint = format!("default {}", fmt_f(d.camera_speed));
-        let m = p.camera_speed != d.camera_speed;
-        if setting_row(ui, f, "Fly speed", m, Some(&hint), false, |ui| {
-            slider_drag(ui, &mut p.camera_speed, 0.1..=10.0, "");
-        }) {
-            p.camera_speed = d.camera_speed;
-        }
-        let hint = format!("default {}", fmt_f(d.camera_speed_scalar));
-        let m = p.camera_speed_scalar != d.camera_speed_scalar;
-        if setting_row(ui, f, "Speed multiplier", m, Some(&hint), false, |ui| {
-            drag(ui, &mut p.camera_speed_scalar, 0.02, 0.1..=10.0, "x");
-        }) {
-            p.camera_speed_scalar = d.camera_speed_scalar;
-        }
-        let hint = format!("default {}", fmt_f(d.mouse_sensitivity));
-        let m = p.mouse_sensitivity != d.mouse_sensitivity;
-        if setting_row(ui, f, "Look sensitivity", m, Some(&hint), false, |ui| {
-            slider_drag(ui, &mut p.mouse_sensitivity, 0.0005..=0.01, "");
-        }) {
-            p.mouse_sensitivity = d.mouse_sensitivity;
-        }
-        let m = p.invert_y != d.invert_y;
-        if setting_row(ui, f, "Invert Y", m, Some("default off"), false, |ui| {
-            Checkbox::new(&mut p.invert_y, "").show(ui);
-        }) {
-            p.invert_y = d.invert_y;
-        }
-        let hint = format!("default {}°", fmt_f(d.fov_deg));
-        let m = p.fov_deg != d.fov_deg;
-        if setting_row(ui, f, "Field of view", m, Some(&hint), false, |ui| {
-            slider_drag(ui, &mut p.fov_deg, 30.0..=110.0, "°");
-        }) {
-            p.fov_deg = d.fov_deg;
-        }
-
-        section_bar(ui, "Viewport — Grid & Gizmos");
-        let m = p.grid_visible != d.grid_visible;
-        if setting_row(ui, f, "Show grid", m, Some("default on"), false, |ui| {
-            Checkbox::new(&mut p.grid_visible, "").show(ui);
-        }) {
-            p.grid_visible = d.grid_visible;
-        }
-        let hint = format!("default {}", fmt_f(d.gizmo_size));
-        let m = p.gizmo_size != d.gizmo_size;
-        if setting_row(ui, f, "Gizmo size", m, Some(&hint), false, |ui| {
-            slider_drag(ui, &mut p.gizmo_size, 40.0..=120.0, "px");
-        }) {
-            p.gizmo_size = d.gizmo_size;
-        }
-    }
-
-    if vis(2) {
-        section_bar(ui, "Snapping");
-        let hint = format!("default off · {}", fmt_f(d.snap_translate));
-        let m = p.grid_snap_enabled != d.grid_snap_enabled || p.snap_translate != d.snap_translate;
-        if setting_row(ui, f, "Translate snap", m, Some(&hint), false, |ui| {
-            Checkbox::new(&mut p.grid_snap_enabled, "").show(ui);
-            ui.add_space(8.0);
-            ui.name_next("value");
-            field(ui, &mut p.snap_translate, 0.05, GRID_SNAP_RANGE)
-                .unit("m")
-                .show(ui);
-        }) {
-            p.grid_snap_enabled = d.grid_snap_enabled;
-            p.snap_translate = d.snap_translate;
-        }
-        let hint = format!("default off · {}°", fmt_f(d.snap_rotate));
-        let m =
-            p.rotation_snap_enabled != d.rotation_snap_enabled || p.snap_rotate != d.snap_rotate;
-        if setting_row(ui, f, "Rotate snap", m, Some(&hint), false, |ui| {
-            Checkbox::new(&mut p.rotation_snap_enabled, "").show(ui);
-            ui.add_space(8.0);
-            ui.name_next("value");
-            drag(ui, &mut p.snap_rotate, 0.5, ROTATION_SNAP_RANGE, "°");
-        }) {
-            p.rotation_snap_enabled = d.rotation_snap_enabled;
-            p.snap_rotate = d.snap_rotate;
-        }
-        let hint = format!("default off · {}", fmt_f(d.snap_scale));
-        let m = p.scale_snap_enabled != d.scale_snap_enabled || p.snap_scale != d.snap_scale;
-        if setting_row(ui, f, "Scale snap", m, Some(&hint), false, |ui| {
-            Checkbox::new(&mut p.scale_snap_enabled, "").show(ui);
-            ui.add_space(8.0);
-            ui.name_next("value");
-            drag(ui, &mut p.snap_scale, 0.01, SCALE_SNAP_RANGE, "");
-        }) {
-            p.scale_snap_enabled = d.scale_snap_enabled;
-            p.snap_scale = d.snap_scale;
-        }
-    }
-
-    if vis(3) {
-        section_bar(ui, "Editing");
-        let mut v = p.undo_limit as f32;
-        let hint = format!("default {}", d.undo_limit);
-        let m = p.undo_limit != d.undo_limit;
-        if setting_row(ui, f, "Undo history limit", m, Some(&hint), false, |ui| {
-            let bg = ui.style().palette.input;
-            DragValue::new(&mut v)
-                .speed(1.0)
-                .range(10.0..=1000.0)
-                .decimals(0)
-                .width(64.0)
-                .height(FIELD_H)
-                .fill(bg)
-                .show(ui);
-        }) {
-            v = d.undo_limit as f32;
-        }
-        p.undo_limit = v.round() as usize;
-
-        let mut v = p.autosave_minutes as f32;
-        let hint = format!("default {}; 0 is never", d.autosave_minutes);
-        let m = p.autosave_minutes != d.autosave_minutes;
-        let label = "Copy unsaved work every";
-        if setting_row(ui, f, label, m, Some(&hint), false, |ui| {
-            let bg = ui.style().palette.input;
-            DragValue::new(&mut v)
-                .speed(0.1)
-                .range(0.0..=60.0)
-                .decimals(0)
-                .suffix(" min")
-                .width(64.0)
-                .height(FIELD_H)
-                .fill(bg)
-                .show(ui);
-        }) {
-            v = d.autosave_minutes as f32;
-        }
-        p.autosave_minutes = v.round() as u32;
-    }
-
-    if vis(4) {
-        section_bar(ui, "Asset Browser");
-        let hint = format!("default {}", fmt_f(d.thumbnail_size));
-        let m = p.thumbnail_size != d.thumbnail_size;
-        if setting_row(ui, f, "Thumbnail size", m, Some(&hint), false, |ui| {
-            slider_drag(ui, &mut p.thumbnail_size, 48.0..=192.0, "px");
-        }) {
-            p.thumbnail_size = d.thumbnail_size;
-        }
-    }
-
-    if vis(5) {
-        section_bar(ui, "Console");
-        let mut v = p.console_max_lines as f32;
-        let hint = format!("default {}", d.console_max_lines);
-        let m = p.console_max_lines != d.console_max_lines;
-        if setting_row(ui, f, "Max lines", m, Some(&hint), false, |ui| {
-            let bg = ui.style().palette.input;
-            DragValue::new(&mut v)
-                .speed(10.0)
-                .range(100.0..=20000.0)
-                .decimals(0)
-                .width(72.0)
-                .height(FIELD_H)
-                .fill(bg)
-                .show(ui);
-        }) {
-            v = d.console_max_lines as f32;
-        }
-        p.console_max_lines = v.round() as usize;
-
-        for (label, value, def) in [
-            ("Show info", &mut p.console_show_info, d.console_show_info),
-            (
-                "Show warnings",
-                &mut p.console_show_warning,
-                d.console_show_warning,
-            ),
-            (
-                "Show errors",
-                &mut p.console_show_error,
-                d.console_show_error,
-            ),
-        ] {
-            let m = *value != def;
-            if setting_row(ui, f, label, m, Some("default on"), false, |ui| {
-                Checkbox::new(value, "").show(ui);
-            }) {
-                *value = def;
-            }
-        }
-    }
-
-    if vis(6) {
-        section_bar(ui, "Play");
-        let dp = super::play_settings::PlaySettings::default();
-        let m = p.play.mode != dp.mode;
-        let hint = format!("default {}", dp.mode.label());
-        if setting_row(ui, f, "Play mode", m, Some(&hint), false, |ui| {
-            ComboBox::new("prefs_play_mode")
-                .selected_text(p.play.mode.label())
-                .width(140.0)
-                .show_ui(ui, |ui| {
-                    for mode in [
-                        NetPlayMode::Standalone,
-                        NetPlayMode::Client,
-                        NetPlayMode::ListenServer,
-                    ] {
-                        SelectableValue::new(&mut p.play.mode, mode, mode.label()).show(ui);
-                    }
-                });
-        }) {
-            p.play.mode = dp.mode;
-        }
-        let m = p.play.host != dp.host;
-        let hint = format!("default {}", dp.host);
-        if setting_row(ui, f, "Server host", m, Some(&hint), false, |ui| {
-            TextEdit::new(&mut p.play.host).width(200.0).show(ui);
-        }) {
-            p.play.host = dp.host.clone();
-        }
-        let m = p.play.module != dp.module;
-        let hint = format!("default {}", dp.module);
-        if setting_row(ui, f, "Module name", m, Some(&hint), false, |ui| {
-            TextEdit::new(&mut p.play.module).width(160.0).show(ui);
-        }) {
-            p.play.module = dp.module.clone();
-        }
-        let mut v = p.play.player_count as f32;
-        let m = p.play.player_count != dp.player_count;
-        let hint = format!("default {}", dp.player_count);
-        if setting_row(ui, f, "Player count", m, Some(&hint), false, |ui| {
-            let bg = ui.style().palette.input;
-            DragValue::new(&mut v)
-                .speed(0.05)
-                .range(1.0..=4.0)
-                .decimals(0)
-                .width(48.0)
-                .height(FIELD_H)
-                .fill(bg)
-                .show(ui);
-        }) {
-            v = dp.player_count as f32;
-        }
-        p.play.player_count = v.round() as u8;
-    }
-
-    if vis(7) {
-        section_bar(ui, "Performance");
-        let vsync_label = |v: VSyncMode| match v {
-            VSyncMode::Off => "Off (uncapped)",
-            VSyncMode::Mailbox => "Mailbox (triple buffer)",
-            VSyncMode::On => "On (Fifo)",
-        };
-        let m = *vsync != VSyncMode::default();
-        if setting_row(ui, f, "VSync", m, Some("default Off"), true, |ui| {
-            ComboBox::new("prefs_vsync")
-                .selected_text(vsync_label(*vsync))
-                .width(180.0)
-                .show_ui(ui, |ui| {
-                    for v in [VSyncMode::Off, VSyncMode::Mailbox, VSyncMode::On] {
-                        SelectableValue::new(vsync, v, vsync_label(v)).show(ui);
-                    }
-                });
-        }) {
-            *vsync = VSyncMode::default();
-        }
-    }
-
-    // 8 is Keyboard Shortcuts — its ~50 generated rows are `draw_keymap_rows`,
-    // not a block here. Graph is 9, and numbering it 8 put the wire prefs on
-    // the shortcuts page and left the Graph page blank.
-    if vis(9) {
-        draw_graph_rows(ui, f, p, &d);
-    }
-}
-
-/// Editor Preferences > Graph. Five wire sections in the panels doc's order,
-/// then the canvas prefs the doc calls their "natural later neighbours".
-///
-/// **Rows disable by style, never hide.** With Spline active, everything
-/// below Wire style in Wires - plus the whole Execution wires and Bundling
-/// sections - greys to the standard disabled state; Crossings and Flow
-/// bubbles stay live, because a hop symbol is span-agnostic and reads on a
-/// curve just as well as on a polyline. The list never reflows as the style
-/// changes: a disabled row keeps its height, its label column and its
-/// control footprint.
-fn draw_graph_rows(ui: &mut Ui, f: &Filter, p: &mut EditorPrefs, d: &EditorPrefs) {
-    let dw = d.graph.wires;
-    // Orthogonal-only rows. Spline has no turns, no lanes and no bundles.
-    let ortho = p.graph.wires.style.is_orthogonal();
-
-    // -- Wires ------------------------------------------------------------
-    section_bar(ui, "Wires");
-    if f.matches("Wire style") {
-        wire_preview(ui, &p.graph.wires);
-    }
-
-    let m = p.graph.wires.style != dw.style;
-    let hint = format!("default {}", dw.style.label());
-    if setting_row(ui, f, "Wire style", m, Some(&hint), false, |ui| {
-        choice_body(
-            ui,
-            "gp_style",
-            true,
-            &mut p.graph.wires.style,
-            &WireStyle::ALL,
-            &["Spline", "Manhattan", "Subway"],
-        );
-    }) {
-        p.graph.wires.style = dw.style;
-    }
-
-    let m = p.graph.wires.horizontal_offset != dw.horizontal_offset;
-    let hint = format!("default {}px", fmt_f(dw.horizontal_offset));
-    if gated_row(
-        ui,
-        f,
-        "Horizontal offset",
-        m,
-        Some(&hint),
-        ortho,
-        |ui, on| {
-            num_body(
-                ui,
-                on,
-                &mut p.graph.wires.horizontal_offset,
-                0.25,
-                0.0..=64.0,
-                "px",
-            );
-        },
-    ) {
-        p.graph.wires.horizontal_offset = dw.horizontal_offset;
-    }
-
-    let m = p.graph.wires.turn_anchor != dw.turn_anchor;
-    let hint = format!("default {}", dw.turn_anchor.label());
-    if gated_row(ui, f, "Turn anchor", m, Some(&hint), ortho, |ui, on| {
-        choice_body(
-            ui,
-            "gp_anchor",
-            on,
-            &mut p.graph.wires.turn_anchor,
-            &TurnAnchor::ALL,
-            &["Target", "Source"],
-        );
-    }) {
-        p.graph.wires.turn_anchor = dw.turn_anchor;
-    }
-
-    let m = p.graph.wires.corner_radius != dw.corner_radius;
-    let hint = format!("default {}px", fmt_f(dw.corner_radius));
-    if gated_row(ui, f, "Corner radius", m, Some(&hint), ortho, |ui, on| {
-        num_body(
-            ui,
-            on,
-            &mut p.graph.wires.corner_radius,
-            0.25,
-            0.0..=32.0,
-            "px",
-        );
-    }) {
-        p.graph.wires.corner_radius = dw.corner_radius;
-    }
-
-    let m = p.graph.wires.priority != dw.priority;
-    let hint = format!("default {}", dw.priority.label());
-    if gated_row(ui, f, "Turn priority", m, Some(&hint), ortho, |ui, on| {
-        choice_body(
-            ui,
-            "gp_priority",
-            on,
-            &mut p.graph.wires.priority,
-            &TurnPriority::ALL,
-            &["None", "Node", "Pin"],
-        );
-    }) {
-        p.graph.wires.priority = dw.priority;
-    }
-
-    let m = p.graph.wires.disable_pin_offset != dw.disable_pin_offset;
-    if gated_row(
-        ui,
-        f,
-        "Disable pin offset",
-        m,
-        Some("default off"),
-        ortho,
-        |ui, on| {
-            Checkbox::new(&mut p.graph.wires.disable_pin_offset, "")
-                .enabled(on)
-                .show(ui);
-        },
-    ) {
-        p.graph.wires.disable_pin_offset = dw.disable_pin_offset;
-    }
-
-    // -- Execution wires --------------------------------------------------
-    section_bar(ui, "Execution wires");
-    // This section has the rows of "Wires" over again: its rows are under
-    // its name in the UI tree.
-    ui.named("Execution wires", |ui| {
-        let m = p.graph.wires.exec_overwrite.is_some() != dw.exec_overwrite.is_some();
-        let mut override_on = p.graph.wires.exec_overwrite.is_some();
-        if gated_row(
-            ui,
-            f,
-            "Override style for exec wires",
-            m,
-            Some("default off"),
-            ortho,
-            |ui, on| {
-                if Checkbox::new(&mut override_on, "")
-                    .enabled(on)
-                    .show(ui)
-                    .clicked
-                    && on
-                {
-                    p.graph.wires.exec_overwrite = override_on.then(ExecWirePrefs::default);
-                }
-            },
-        ) {
-            p.graph.wires.exec_overwrite = dw.exec_overwrite;
-        }
-        // The rule nests: these disable while Override is off (and, above that,
-        // while the base style is Spline).
-        let exec_on = ortho && p.graph.wires.exec_overwrite.is_some();
-        let mut exec = p.graph.wires.exec_overwrite.unwrap_or_default();
-        let de = ExecWirePrefs::default();
-
-        let m = exec.style != de.style;
-        let hint = format!("default {}", de.style.label());
-        if gated_row(ui, f, "Wire style", m, Some(&hint), exec_on, |ui, on| {
-            choice_body(
-                ui,
-                "gp_exec_style",
-                on,
-                &mut exec.style,
-                &WireStyle::ALL,
-                &["Spline", "Manhattan", "Subway"],
-            );
-        }) {
-            exec.style = de.style;
-        }
-
-        let m = exec.turn_anchor != de.turn_anchor;
-        let hint = format!("default {}", de.turn_anchor.label());
-        if gated_row(ui, f, "Turn anchor", m, Some(&hint), exec_on, |ui, on| {
-            choice_body(
-                ui,
-                "gp_exec_anchor",
-                on,
-                &mut exec.turn_anchor,
-                &TurnAnchor::ALL,
-                &["Target", "Source"],
-            );
-        }) {
-            exec.turn_anchor = de.turn_anchor;
-        }
-
-        let m = exec.priority != de.priority;
-        let hint = format!("default {}", de.priority.label());
-        if gated_row(ui, f, "Turn priority", m, Some(&hint), exec_on, |ui, on| {
-            choice_body(
-                ui,
-                "gp_exec_priority",
-                on,
-                &mut exec.priority,
-                &TurnPriority::ALL,
-                &["None", "Node", "Pin"],
-            );
-        }) {
-            exec.priority = de.priority;
-        }
-        // Only write back while the override is live, so editing the sub-rows can
-        // never resurrect a disabled override.
-        if exec_on && p.graph.wires.exec_overwrite != Some(exec) {
-            p.graph.wires.exec_overwrite = Some(exec);
-        }
+        step = step.or(prefs_footer(ui, shell.footer, state, keymap, icons));
     });
+    state.prefs_open = open;
 
-    // -- Bundling ---------------------------------------------------------
-    section_bar(ui, "Bundling");
-    let m = p.graph.wires.bundle_enabled != dw.bundle_enabled;
-    if gated_row(
-        ui,
-        f,
-        "Bundle overlapping wires",
-        m,
-        Some("default on"),
-        ortho,
-        |ui, on| {
-            Checkbox::new(&mut p.graph.wires.bundle_enabled, "")
-                .enabled(on)
-                .show(ui);
-        },
-    ) {
-        p.graph.wires.bundle_enabled = dw.bundle_enabled;
+    let now = (state.prefs.clone(), keymap.clone(), state.vsync);
+    let goes_on = open && is_changing(ui);
+    state.prefs_history.follow(&now, goes_on);
+    if let Some((prefs, keys, vsync)) = step.and_then(|back| state.prefs_history.step(back)) {
+        (state.prefs, *keymap, state.vsync) = (prefs, keys, vsync);
     }
-    // Same nesting rule again: the parameters follow their own toggle.
-    let bundle_on = ortho && p.graph.wires.bundle_enabled;
-
-    let m = p.graph.wires.bundle_offset != dw.bundle_offset;
-    let hint = format!("default {}px", fmt_f(dw.bundle_offset));
-    if gated_row(
-        ui,
-        f,
-        "Bundle offset",
-        m,
-        Some(&hint),
-        bundle_on,
-        |ui, on| {
-            num_body(
-                ui,
-                on,
-                &mut p.graph.wires.bundle_offset,
-                0.1,
-                0.0..=16.0,
-                "px",
-            );
-        },
-    ) {
-        p.graph.wires.bundle_offset = dw.bundle_offset;
-    }
-
-    let m = p.graph.wires.bundle_merge_offset != dw.bundle_merge_offset;
-    let hint = format!("default {}px", fmt_f(dw.bundle_merge_offset));
-    if gated_row(
-        ui,
-        f,
-        "Merge offset",
-        m,
-        Some(&hint),
-        bundle_on,
-        |ui, on| {
-            num_body(
-                ui,
-                on,
-                &mut p.graph.wires.bundle_merge_offset,
-                0.25,
-                0.0..=64.0,
-                "px",
-            );
-        },
-    ) {
-        p.graph.wires.bundle_merge_offset = dw.bundle_merge_offset;
-    }
-
-    let m = p.graph.wires.bundle_push_outside != dw.bundle_push_outside;
-    if gated_row(
-        ui,
-        f,
-        "Push outside",
-        m,
-        Some("default off"),
-        bundle_on,
-        |ui, on| {
-            Checkbox::new(&mut p.graph.wires.bundle_push_outside, "")
-                .enabled(on)
-                .show(ui);
-        },
-    ) {
-        p.graph.wires.bundle_push_outside = dw.bundle_push_outside;
-    }
-
-    let m = p.graph.wires.bundle_max != dw.bundle_max;
-    let hint = format!("default {}", dw.bundle_max);
-    if gated_row(
-        ui,
-        f,
-        "Max wires per lane",
-        m,
-        Some(&hint),
-        bundle_on,
-        |ui, on| {
-            let mut v = p.graph.wires.bundle_max as f32;
-            num_body(ui, on, &mut v, 0.1, 1.0..=32.0, "");
-            p.graph.wires.bundle_max = v.round().max(1.0) as u32;
-        },
-    ) {
-        p.graph.wires.bundle_max = dw.bundle_max;
-    }
-
-    // -- Crossings --------------------------------------------------------
-    // Stays live on Spline: the hop symbol is span-agnostic and reads on a
-    // curve just as well as on a polyline.
-    section_bar(ui, "Crossings");
-    let m = p.graph.wires.crossing != dw.crossing;
-    let hint = format!("default {}", dw.crossing.label());
-    if setting_row(ui, f, "Crossing style", m, Some(&hint), false, |ui| {
-        choice_body(
-            ui,
-            "gp_crossing",
-            true,
-            &mut p.graph.wires.crossing,
-            &CrossingStyle::ALL,
-            &["None", "Gap", "Arc", "Circle"],
-        );
-    }) {
-        p.graph.wires.crossing = dw.crossing;
-    }
-
-    let cross_on = p.graph.wires.crossing != CrossingStyle::None;
-    let m = p.graph.wires.crossing_size != dw.crossing_size;
-    let hint = format!("default {}px", fmt_f(dw.crossing_size));
-    if gated_row(
-        ui,
-        f,
-        "Crossing size",
-        m,
-        Some(&hint),
-        cross_on,
-        |ui, on| {
-            num_body(
-                ui,
-                on,
-                &mut p.graph.wires.crossing_size,
-                0.1,
-                1.0..=16.0,
-                "px",
-            );
-        },
-    ) {
-        p.graph.wires.crossing_size = dw.crossing_size;
-    }
-
-    // -- Flow bubbles -----------------------------------------------------
-    section_bar(ui, "Flow bubbles");
-    let db = dw.bubbles;
-    let m = p.graph.wires.bubbles.enabled != db.enabled;
-    if setting_row(
-        ui,
-        f,
-        "Show flow bubbles",
-        m,
-        Some("default on"),
-        false,
-        |ui| {
-            Checkbox::new(&mut p.graph.wires.bubbles.enabled, "").show(ui);
-        },
-    ) {
-        p.graph.wires.bubbles.enabled = db.enabled;
-    }
-    let bub = p.graph.wires.bubbles.enabled;
-
-    let m = p.graph.wires.bubbles.exec_only != db.exec_only;
-    if gated_row(
-        ui,
-        f,
-        "Exec wires only",
-        m,
-        Some("default on"),
-        bub,
-        |ui, on| {
-            Checkbox::new(&mut p.graph.wires.bubbles.exec_only, "")
-                .enabled(on)
-                .show(ui);
-        },
-    ) {
-        p.graph.wires.bubbles.exec_only = db.exec_only;
-    }
-
-    let m = p.graph.wires.bubbles.selected_only != db.selected_only;
-    if gated_row(
-        ui,
-        f,
-        "Selected nodes only",
-        m,
-        Some("default off"),
-        bub,
-        |ui, on| {
-            Checkbox::new(&mut p.graph.wires.bubbles.selected_only, "")
-                .enabled(on)
-                .show(ui);
-        },
-    ) {
-        p.graph.wires.bubbles.selected_only = db.selected_only;
-    }
-
-    let m = p.graph.wires.bubbles.size != db.size;
-    let hint = format!("default {}px", fmt_f(db.size));
-    if gated_row(ui, f, "Size", m, Some(&hint), bub, |ui, on| {
-        num_body(
-            ui,
-            on,
-            &mut p.graph.wires.bubbles.size,
-            0.1,
-            1.0..=12.0,
-            "px",
-        );
-    }) {
-        p.graph.wires.bubbles.size = db.size;
-    }
-
-    let m = p.graph.wires.bubbles.speed != db.speed;
-    let hint = format!("default {}", fmt_f(db.speed));
-    if gated_row(ui, f, "Speed", m, Some(&hint), bub, |ui, on| {
-        num_body(
-            ui,
-            on,
-            &mut p.graph.wires.bubbles.speed,
-            1.0,
-            10.0..=600.0,
-            "px/s",
-        );
-    }) {
-        p.graph.wires.bubbles.speed = db.speed;
-    }
-
-    let m = p.graph.wires.bubbles.spacing != db.spacing;
-    let hint = format!("default {}px", fmt_f(db.spacing));
-    if gated_row(ui, f, "Spacing", m, Some(&hint), bub, |ui, on| {
-        num_body(
-            ui,
-            on,
-            &mut p.graph.wires.bubbles.spacing,
-            0.5,
-            8.0..=200.0,
-            "px",
-        );
-    }) {
-        p.graph.wires.bubbles.spacing = db.spacing;
-    }
-
-    // -- Canvas -----------------------------------------------------------
-    // The wire sections come first by touch frequency; the canvas prefs are
-    // the "natural later neighbours" the panels doc anticipates.
-    section_bar(ui, "Canvas");
-    let hint = format!("default {}", fmt_f(d.graph.zoom_min));
-    let m = p.graph.zoom_min != d.graph.zoom_min;
-    // The two rows do different jobs now: min floors both wheel paths, max is
-    // Ctrl+wheel's ceiling (a plain wheel stops at the ladder's 220%).
-    if setting_row(ui, f, "Min zoom", m, Some(&hint), false, |ui| {
-        drag(ui, &mut p.graph.zoom_min, 0.01, 0.05..=1.0, "\u{00d7}");
-    }) {
-        p.graph.zoom_min = d.graph.zoom_min;
-    }
-    let hint = format!("default {}", fmt_f(d.graph.zoom_max));
-    let m = p.graph.zoom_max != d.graph.zoom_max;
-    if setting_row(
-        ui,
-        f,
-        "Max zoom (Ctrl+wheel)",
-        m,
-        Some(&hint),
-        false,
-        |ui| {
-            drag(ui, &mut p.graph.zoom_max, 0.1, 2.2..=8.0, "\u{00d7}");
-        },
-    ) {
-        p.graph.zoom_max = d.graph.zoom_max;
+    if *keymap != before {
+        state.mark_keymap_dirty();
     }
 }
 
-fn draw_prefs_footer(ui: &mut Ui, footer: Rect, state: &mut SettingsState) {
-    let style = ui.style();
-    let pal = style.palette;
-    let status = super::theme::Palette::invariant_status();
-    let cy = footer.center().y;
-
-    ui.painter().text_family(
-        Pos2::new(footer.min.x + 10.0, cy - 5.0),
-        PREFS_FILE,
-        10.0,
-        pal.text_mono,
-        None,
-        FontFamily::Mono,
-    );
-
-    // Right side: reset-all button, then status text to its left.
-    let btn_w = 74.0;
-    ui.set_cursor(Pos2::new(footer.max.x - btn_w - 8.0, footer.min.y + 4.0));
-    if Button::new("Reset All")
-        .danger_outline()
-        .min_size(Vec2::new(btn_w, 20.0))
-        .show(ui)
-        .clicked
-    {
-        state.prefs.reset();
-        state.vsync = VSyncMode::default();
-    }
-    let (text, color) = if state.restart_pending {
-        ("Applied · restart for VSync", status.warning)
-    } else if state.prefs_saving() {
-        ("Applied · saving…", pal.text_secondary)
-    } else {
-        ("Applied · saved", status.success)
+fn ask_to_reset(
+    ui: &mut Ui,
+    state: &mut SettingsState,
+    keymap: &mut Keymap,
+    reset: Reset,
+    icons: &HashMap<String, TextureId>,
+) {
+    let (title, message, does) = match reset {
+        Reset::Prefs => (
+            "Reset all preferences?",
+            "All pages go back to how they were when you first started the editor. Your \
+             keyboard shortcuts stay.",
+            "Reset preferences",
+        ),
+        Reset::Shortcuts => (
+            "Reset shortcuts?",
+            "All the shortcuts that you changed go back to the usual ones.",
+            "Reset shortcuts",
+        ),
     };
-    let w = ui.painter().measure_text(text, 11.0, None).x;
-    ui.painter().text(
-        Pos2::new(footer.max.x - btn_w - 20.0 - w, cy - 5.5),
-        text,
-        11.0,
-        color,
-        None,
-    );
+    let Some(yes) = confirm_dialog(ui, [title, message, does], icons) else {
+        return;
+    };
+    state.asks_to_reset = None;
+    match reset {
+        _ if !yes => {}
+        Reset::Prefs => {
+            state.prefs.reset();
+            state.vsync = VSyncMode::default();
+        }
+        Reset::Shortcuts => *keymap = Keymap::from_preset(keymap.preset),
+    }
+}
+
+fn prefs_footer(
+    ui: &mut Ui,
+    footer: Rect,
+    state: &mut SettingsState,
+    keymap: &Keymap,
+    icons: &HashMap<String, TextureId>,
+) -> Option<bool> {
+    let mut buttons = FooterButtons::new(footer);
+    let can = [
+        state.prefs_history.can_undo(),
+        state.prefs_history.can_redo(),
+    ];
+    let step = buttons.undo_redo(ui, icons, keymap, can);
+    let reset = Button::new("Reset all preferences\u{2026}");
+    if buttons.show(ui, reset, "Reset all preferences\u{2026}", 0.0) {
+        state.asks_to_reset = Some(Reset::Prefs);
+    }
+    let saved = match state.prefs_saving() || state.keymap_saving() {
+        true => "Saving\u{2026}",
+        false => "Changes are used and saved at once",
+    };
+    let text = format!("{saved} \u{b7} {PREFS_FILE}");
+    let color = ui.style().palette.text_secondary;
+    let room = [footer.min.x + 12.0, buttons.right];
+    footer_text(ui, footer, room, &text, color);
+    step
 }
 
 // ── Project Settings ─────────────────────────────────────────────────────
 
-/// `plugin_pages` are the live plugin-contributed settings pages (39.8 D6).
-/// They are appended after the built-in categories, so a page appears and
-/// disappears exactly with its plugin's enablement — no separate bookkeeping.
-pub fn project_settings_window(
-    ui: &mut Ui,
-    state: &mut SettingsState,
-    plugin_pages: &mut [crate::engine::plugins::PluginSettingsEntry],
-    plugin_model: &super::plugin_manager::PluginManagerModel,
-) {
+/// What Project Settings shows of the rest of the editor.
+pub struct ProjectCtx<'a> {
+    /// Of the plugins that are on. Each has a page of its own after the others.
+    pub plugin_pages: &'a mut [PluginSettingsEntry],
+    pub plugins: &'a PluginManagerModel,
+    pub keymap: &'a Keymap,
+    pub assets: &'a mut AssetBrowserPanel,
+    pub icons: &'a HashMap<String, TextureId>,
+}
+
+pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: ProjectCtx) {
     if !state.project_open {
         return;
     }
-    input_page_dialogs(ui, &mut state.input);
+    let now = (state.project.clone(), state.input.edited().clone());
+    state.project_history.begin(&now);
+    let mut step = None;
+    if state.input.naming.is_some() {
+        input_page_dialogs(ui, &mut state.input);
+    } else if state.plugins.pending_cascade.is_some() {
+        plugin_dialog(ui, &mut state.plugins, &mut state.project, ctx.icons);
+    } else if !state.is_listening() {
+        step = undo_key(ui, ctx.keymap);
+    }
+
     let mut open = true;
-
-    Window::new("Project Settings")
-        .modal(true)
-        .resizable(false)
-        .collapsible(false)
-        .anchor_center(true)
-        // Wide enough for the Plugin Manager's list + detail panes (the
-        // mockup's shell is 1059px); the row-based pages just get roomier.
-        .default_size(Vec2::new(1060.0, 620.0))
-        .open(&mut open)
-        .show(ui, |ui| {
-            let c = &state.project;
-            let s = &state.project_saved;
-            let cat_mod = [
-                c.name != s.name || c.version != s.version,
-                c.default_scene != s.default_scene
-                    || c.editor_startup_scene != s.editor_startup_scene,
-                c.gravity_z != s.gravity_z || c.fixed_timestep_hz != s.fixed_timestep_hz,
-                c.net_host != s.net_host
-                    || c.net_module != s.net_module
-                    || c.net_auto_connect != s.net_auto_connect,
-                c.stream_r_load != s.stream_r_load
-                    || c.stream_r_unload != s.stream_r_unload
-                    || c.stream_budget_ms != s.stream_budget_ms
-                    || c.stream_max_in_flight != s.stream_max_in_flight,
-                c.build_target != s.build_target || c.build_output_dir != s.build_output_dir,
-                state.input.dirty(),
-            ];
-
-            // Built-in categories plus one per plugin page. `label_store`
-            // backs the borrowed label slices for the length of the call.
-            let label_store: Vec<[&str; 1]> =
-                plugin_pages.iter().map(|p| [p.title.as_str()]).collect();
-            let input_names: Vec<String> = state.input.names().map(String::from).collect();
-            let input_rows = PROJECT_CATS[INPUT_CAT].1.iter().copied();
-            let input_rows: Vec<&str> = input_rows
-                .chain(input_names.iter().map(String::as_str))
-                .collect();
-            let mut cats: Vec<(&str, &[&str])> = PROJECT_CATS.to_vec();
-            cats[INPUT_CAT].1 = &input_rows;
-            for (page, labels) in plugin_pages.iter().zip(label_store.iter()) {
-                cats.push((page.title.as_str(), labels.as_slice()));
-            }
-            let mut cat_mod = cat_mod.to_vec();
-            cat_mod.resize(cats.len(), false);
-
-            // A search shows rows of other pages than the selected one.
-            let searching = Filter::new(&state.project_search).active();
-            let page = (!searching).then_some(state.project_cat);
-            let file = page.map_or(PROJECT_FILE.to_string(), project_file);
-            let (content, footer, filter) = shell_chrome(
-                ui,
-                "project",
-                "project",
-                &file,
-                &mut state.project_search,
-                &cats,
-                &mut state.project_cat,
-                &cat_mod,
-            );
-
-            let opts = UiOptions {
-                padding: Vec2::new(12.0, 8.0),
-                spacing: 0.0,
-            };
-            let selected = state.project_cat;
-            let saved = state.project_saved.clone();
-
-            // The Plugin Manager owns the whole content pane: it is a
-            // two-pane list/detail surface, not a stack of setting rows, so
-            // it takes `content` directly instead of going through the
-            // ScrollArea + rows path below.
-            if selected == PLUGINS_CAT && !filter.active() {
-                super::plugin_manager::plugin_manager_page(
-                    ui,
-                    content,
-                    &mut state.plugins,
-                    plugin_model,
-                    &mut state.project,
-                );
-                let fopts = UiOptions {
-                    padding: Vec2::new(10.0, 4.0),
-                    spacing: 8.0,
-                };
-                ui.run_at(
-                    footer,
-                    Direction::LeftToRight,
-                    Id::new("project_footer"),
-                    fopts,
-                    |ui| {
-                        draw_project_footer(ui, footer, state);
-                    },
-                );
-                return;
-            }
-
-            let project = &mut state.project;
-            ui.run_at(
-                content,
-                Direction::TopDown,
-                Id::new("project_content"),
-                opts,
-                |ui| {
-                    let h = ui.available_size().y;
-                    ScrollArea::new(h)
-                        .auto_shrink(false)
-                        .inset(0.0)
-                        .spacing(0.0)
-                        .show(ui, |ui| {
-                            draw_project_rows(ui, &filter, selected, project, &saved);
-                            if filter.cat_visible(INPUT_CAT, selected, &input_rows) {
-                                section_bar(ui, "Input");
-                                draw_input_page(ui, &mut state.input);
-                            }
-                            // A plugin page owns everything below the built-in
-                            // categories; it draws only when its own row is the
-                            // selected one (or search is showing everything).
-                            for (i, page) in plugin_pages.iter_mut().enumerate() {
-                                let idx = PROJECT_CATS.len() + i;
-                                if !filter.cat_visible(idx, selected, &[page.title.as_str()]) {
-                                    continue;
-                                }
-                                section_bar(ui, &page.title.clone());
-                                page.page.draw(
-                                    ui,
-                                    &mut crate::engine::plugins::PluginSettingsCtx { project },
-                                );
-                            }
-                        });
-                },
-            );
-
-            let fopts = UiOptions {
-                padding: Vec2::new(10.0, 4.0),
-                spacing: 8.0,
-            };
-            ui.run_at(
-                footer,
-                Direction::LeftToRight,
-                Id::new("project_footer"),
-                fopts,
-                |ui| {
-                    draw_project_footer(ui, footer, state);
-                },
-            );
-        });
-
+    window("Project Settings", &mut open, ui, |ui| {
+        let shell = shell(ui);
+        search_field(ui, shell.pages, &mut state.project_search);
+        let titles: Vec<String> = ctx.plugin_pages.iter().map(|it| it.title.clone()).collect();
+        let pages = project_pages::PAGES.iter().copied();
+        let pages: Vec<&str> = pages.chain(titles.iter().map(String::as_str)).collect();
+        // The plugin of the page can be off now.
+        let selected = state.project_page.min(pages.len() - 1);
+        let search = state.project_search.clone();
+        let mut rows = Rows::new(&search, &pages, selected, "the saved value");
+        project_pages::show(ui, shell.content, &mut rows, state_parts(state), &mut ctx);
+        if rows.found_nothing() {
+            nothing_found(ui, shell.content, &mut state.project_search);
+        }
+        rows.changed[ProjectPage::Input as usize] |= state.input.dirty();
+        let plugins_changed = state.project.plugins != state.project_saved.plugins;
+        rows.changed[ProjectPage::Plugins as usize] |= plugins_changed;
+        let opened = rows.opened.take();
+        let page = page_list(ui, shell.pages, &rows, "Something here is not saved yet");
+        if let Some(page) = opened.or(page) {
+            state.project_page = page;
+            state.project_search.clear();
+        }
+        step = step.or(project_footer(ui, shell.footer, state, &ctx));
+    });
+    state.project_open = open;
     if !open {
-        state.project_open = false;
+        state.input.stop_listening();
+    }
+
+    let now = (state.project.clone(), state.input.edited().clone());
+    // A binding that waits is not there yet.
+    let goes_on = open && (is_changing(ui) || state.is_listening());
+    state.project_history.follow(&now, goes_on);
+    if let Some((project, input)) = step.and_then(|back| state.project_history.step(back)) {
+        state.project = project;
+        *state.input.edited_mut() = input;
     }
 }
 
-fn draw_project_rows(
+fn state_parts(state: &mut SettingsState) -> project_pages::Parts<'_> {
+    project_pages::Parts {
+        project: &mut state.project,
+        saved: &state.project_saved,
+        input: &mut state.input,
+        plugins: &mut state.plugins,
+    }
+}
+
+fn project_footer(
     ui: &mut Ui,
-    f: &Filter,
-    selected: usize,
-    c: &mut ProjectConfig,
-    s: &ProjectConfig,
-) {
-    let vis = |i: usize| f.cat_visible(i, selected, PROJECT_CATS[i].1);
-
-    if vis(0) {
-        section_bar(ui, "Project");
-        let m = c.name != s.name;
-        let hint = format!("saved {}", s.name);
-        if setting_row(ui, f, "Name", m, Some(&hint), false, |ui| {
-            TextEdit::new(&mut c.name).width(180.0).show(ui);
-        }) {
-            c.name = s.name.clone();
-        }
-        let m = c.version != s.version;
-        let hint = format!("saved {}", s.version);
-        if setting_row(ui, f, "Version", m, Some(&hint), false, |ui| {
-            TextEdit::new(&mut c.version).width(90.0).show(ui);
-        }) {
-            c.version = s.version.clone();
-        }
-    }
-
-    if vis(1) {
-        section_bar(ui, "Maps & Modes");
-        let m = c.default_scene != s.default_scene;
-        let hint = format!("saved {}", s.default_scene);
-        if setting_row(ui, f, "Game default scene", m, Some(&hint), false, |ui| {
-            TextEdit::new(&mut c.default_scene)
-                .width(220.0)
-                .hint("scenes/….scene")
-                .show(ui);
-        }) {
-            c.default_scene = s.default_scene.clone();
-        }
-        let m = c.editor_startup_scene != s.editor_startup_scene;
-        let hint = if s.editor_startup_scene.is_empty() {
-            "saved (game default)".to_string()
-        } else {
-            format!("saved {}", s.editor_startup_scene)
-        };
-        if setting_row(ui, f, "Editor startup scene", m, Some(&hint), false, |ui| {
-            TextEdit::new(&mut c.editor_startup_scene)
-                .width(220.0)
-                .hint("empty = game default")
-                .show(ui);
-        }) {
-            c.editor_startup_scene = s.editor_startup_scene.clone();
-        }
-        setting_row(ui, f, "Server world scene", false, None, false, |ui| {
-            let pal = ui.style().palette;
-            let start = ui.cursor();
-            let w = ui.painter().text_family(
-                Pos2::new(start.x, start.y + 4.0),
-                SERVER_WORLD_SCENE,
-                11.0,
-                pal.text_mono,
-                None,
-                FontFamily::Mono,
-            );
-            ui.painter().text(
-                Pos2::new(start.x + w.x + 10.0, start.y + 4.0),
-                "· compiled into module — republish to change",
-                10.5,
-                pal.text_disabled,
-                None,
-            );
-        });
-    }
-
-    if vis(2) {
-        section_bar(ui, "Physics");
-        let m = c.gravity_z != s.gravity_z;
-        let hint = format!("saved {}", fmt_f(s.gravity_z));
-        if setting_row(ui, f, "Gravity Z", m, Some(&hint), false, |ui| {
-            field(ui, &mut c.gravity_z, 0.05, -50.0..=50.0)
-                .unit("m/s²")
-                .show(ui);
-        }) {
-            c.gravity_z = s.gravity_z;
-        }
-        let m = c.fixed_timestep_hz != s.fixed_timestep_hz;
-        let hint = format!("saved {}", fmt_f(s.fixed_timestep_hz));
-        if setting_row(ui, f, "Fixed timestep", m, Some(&hint), false, |ui| {
-            field(ui, &mut c.fixed_timestep_hz, 0.5, 10.0..=240.0)
-                .unit("Hz")
-                .show(ui);
-        }) {
-            c.fixed_timestep_hz = s.fixed_timestep_hz;
-        }
-    }
-
-    if vis(3) {
-        section_bar(ui, "Networking");
-        let m = c.net_host != s.net_host;
-        let hint = format!("saved {}", s.net_host);
-        if setting_row(ui, f, "Server host", m, Some(&hint), false, |ui| {
-            TextEdit::new(&mut c.net_host).width(220.0).show(ui);
-        }) {
-            c.net_host = s.net_host.clone();
-        }
-        let m = c.net_module != s.net_module;
-        let hint = format!("saved {}", s.net_module);
-        if setting_row(ui, f, "Module name", m, Some(&hint), false, |ui| {
-            TextEdit::new(&mut c.net_module).width(160.0).show(ui);
-        }) {
-            c.net_module = s.net_module.clone();
-        }
-        let m = c.net_auto_connect != s.net_auto_connect;
-        let hint = format!("saved {}", if s.net_auto_connect { "on" } else { "off" });
-        if setting_row(ui, f, "Auto connect", m, Some(&hint), false, |ui| {
-            Checkbox::new(&mut c.net_auto_connect, "").show(ui);
-        }) {
-            c.net_auto_connect = s.net_auto_connect;
-        }
-    }
-
-    if vis(4) {
-        section_bar(ui, "Streaming");
-        let mut v = c.stream_r_load as f32;
-        let m = c.stream_r_load != s.stream_r_load;
-        let hint = format!("saved {}", s.stream_r_load);
-        if setting_row(ui, f, "Load radius", m, Some(&hint), false, |ui| {
-            field(ui, &mut v, 0.05, 0.0..=8.0).unit("cells").show(ui);
-        }) {
-            v = s.stream_r_load as f32;
-        }
-        c.stream_r_load = v.round() as i32;
-
-        let mut v = c.stream_r_unload as f32;
-        let m = c.stream_r_unload != s.stream_r_unload;
-        let hint = format!("saved {}", s.stream_r_unload);
-        if setting_row(ui, f, "Unload radius", m, Some(&hint), false, |ui| {
-            field(ui, &mut v, 0.05, 0.0..=10.0).unit("cells").show(ui);
-        }) {
-            v = s.stream_r_unload as f32;
-        }
-        c.stream_r_unload = v.round() as i32;
-
-        let m = c.stream_budget_ms != s.stream_budget_ms;
-        let hint = format!("saved {}", fmt_f(s.stream_budget_ms));
-        if setting_row(ui, f, "Frame budget", m, Some(&hint), false, |ui| {
-            field(ui, &mut c.stream_budget_ms, 0.02, 0.1..=8.0)
-                .unit("ms")
-                .show(ui);
-        }) {
-            c.stream_budget_ms = s.stream_budget_ms;
-        }
-
-        let mut v = c.stream_max_in_flight as f32;
-        let m = c.stream_max_in_flight != s.stream_max_in_flight;
-        let hint = format!("saved {}", s.stream_max_in_flight);
-        if setting_row(ui, f, "Max in flight", m, Some(&hint), false, |ui| {
-            drag(ui, &mut v, 0.05, 1.0..=8.0, "");
-        }) {
-            v = s.stream_max_in_flight as f32;
-        }
-        c.stream_max_in_flight = v.round() as usize;
-    }
-
-    if vis(5) {
-        section_bar(ui, "Build");
-        let m = c.build_target != s.build_target;
-        let hint = format!("saved {}", s.build_target.label());
-        if setting_row(ui, f, "Default target", m, Some(&hint), false, |ui| {
-            ComboBox::new("project_build_target")
-                .selected_text(c.build_target.label())
-                .width(140.0)
-                .show_ui(ui, |ui| {
-                    for t in [
-                        BuildTarget::Standalone,
-                        BuildTarget::MpClient,
-                        BuildTarget::MpServer,
-                    ] {
-                        SelectableValue::new(&mut c.build_target, t, t.label()).show(ui);
-                    }
-                });
-        }) {
-            c.build_target = s.build_target;
-        }
-        let m = c.build_output_dir != s.build_output_dir;
-        let hint = format!("saved {}", s.build_output_dir);
-        if setting_row(ui, f, "Output directory", m, Some(&hint), false, |ui| {
-            TextEdit::new(&mut c.build_output_dir).width(220.0).show(ui);
-        }) {
-            c.build_output_dir = s.build_output_dir.clone();
-        }
-    }
-}
-
-fn draw_project_footer(ui: &mut Ui, footer: Rect, state: &mut SettingsState) {
-    let style = ui.style();
-    let pal = style.palette;
-    let status = super::theme::Palette::invariant_status();
-    let cy = footer.center().y;
-
+    footer: Rect,
+    state: &mut SettingsState,
+    ctx: &ProjectCtx,
+) -> Option<bool> {
     let dirty = state.project_dirty();
-    // What Save writes, or the page's file.
-    let files = [
-        (state.project != state.project_saved).then(|| PROJECT_FILE.to_string()),
-        state.input.dirty().then(|| project_file(INPUT_CAT)),
-    ];
-    let files: Vec<String> = files.into_iter().flatten().collect();
-    let files = if dirty {
-        files.join(", ")
-    } else {
-        project_file(state.project_cat)
-    };
-    let files_width = ui.painter().text_family(
-        Pos2::new(footer.min.x + 10.0, cy - 5.0),
-        &files,
-        10.0,
-        pal.text_mono,
-        None,
-        FontFamily::Mono,
-    );
-
-    if dirty {
-        let btn_w = 54.0;
-        ui.set_cursor(Pos2::new(footer.max.x - btn_w - 8.0, footer.min.y + 4.0));
-        if Button::new("Save")
-            .primary()
-            .min_size(Vec2::new(btn_w, 20.0))
-            .show(ui)
-            .clicked
-        {
-            let _ = state.save_project();
-        }
-        let (text, color) = match &state.save_error {
-            Some(error) => (format!("Not saved: {error}"), status.error),
-            None => ("Modified, not saved yet".to_string(), status.warning),
-        };
-        let right = footer.max.x - btn_w - 20.0;
-        let room = right - (footer.min.x + 10.0 + files_width.x + 20.0);
-        let text = ui.painter().elide(&text, 11.0, room, Elide::End);
-        let w = ui.painter().measure_text(&text, 11.0, None).x;
-        ui.painter()
-            .text(Pos2::new(right - w, cy - 5.5), &text, 11.0, color, None);
-    } else {
-        let text = "Saved";
-        let w = ui.painter().measure_text(text, 11.0, None).x;
-        ui.painter().text(
-            Pos2::new(footer.max.x - 8.0 - w, cy - 5.5),
-            text,
-            11.0,
-            status.success,
-            None,
-        );
+    let mut buttons = FooterButtons::new(footer);
+    let save = Button::new("Save").primary().enabled(dirty);
+    let keys = ctx.keymap.chord_label(Action::SAVE).unwrap_or_default();
+    if buttons.show(ui, save.tooltip(keys), "Save", 84.0) {
+        let _ = state.save_project();
     }
+    let revert = Button::new("Revert").enabled(dirty);
+    let revert = revert.tooltip("Back to what is saved, on all pages");
+    if buttons.show(ui, revert, "Revert", 84.0) {
+        state.project = state.project_saved.clone();
+        state.input.revert();
+    }
+    let can = [
+        state.project_history.can_undo(),
+        state.project_history.can_redo(),
+    ];
+    let step = buttons.undo_redo(ui, ctx.icons, ctx.keymap, can);
+
+    let status = super::theme::Palette::invariant_status();
+    let files = [
+        state.is_project_file_dirty().then_some(PROJECT_FILE),
+        state.is_input_file_dirty().then_some(INPUT_FILE_SHOWN),
+    ];
+    let files: Vec<&str> = files.into_iter().flatten().collect();
+    let (text, color) = match &state.save_error {
+        Some(error) => (format!("Not saved: {error}"), status.error),
+        None if dirty => (
+            format!("Not saved yet \u{b7} {}", files.join(", ")),
+            status.warning,
+        ),
+        None => {
+            let file = match state.project_page == ProjectPage::Input as usize {
+                true => INPUT_FILE_SHOWN,
+                false => PROJECT_FILE,
+            };
+            let dim = ui.style().palette.text_secondary;
+            (format!("Saved \u{b7} {file}"), dim)
+        }
+    };
+    let room = [footer.min.x + 12.0, buttons.right];
+    footer_text(ui, footer, room, &text, color);
+    step
 }
+
 #[cfg(test)]
 mod tests {
-    use super::super::graph_prefs::WirePrefs;
     use super::*;
-    use crusty_gui::math::Pos2;
 
     /// A search left from before would hide the page it opens at.
     #[test]
@@ -2773,137 +817,22 @@ mod tests {
             VSyncMode::default(),
         );
         state.project_search = "Name".into();
-        state.open_project(ProjectPage::Physics);
+        state.open_project(ProjectPage::World);
         assert!(state.project_open && state.project_search.is_empty());
-        assert_eq!(state.project_cat, PHYSICS_CAT);
+        assert_eq!(state.project_page, ProjectPage::World as usize);
 
         state.project_search = "Name".into();
         state.open_project_window();
         assert!(state.project_search.is_empty());
-        assert_eq!(state.project_cat, PHYSICS_CAT, "the page it showed last");
+        let page = state.project_page;
+        assert_eq!(page, ProjectPage::World as usize, "the page it showed last");
     }
 
-    fn route_sample(i: usize, style: WireStyle) -> Vec<Pos2> {
-        let prefs = WirePrefs {
-            style,
-            ..Default::default()
-        };
-        let (a, b, bi) = PREVIEW_SAMPLES[i];
-        let rects = [];
-        router::route(
-            Pos2::new(a[0], a[1]),
-            Pos2::new(b[0], b[1]),
-            &prefs,
-            &RouteMeta {
-                src_rect: None,
-                dst_rect: None,
-                target_pin_index: bi,
-                converge_index: 0,
-                node_rects: &rects,
-            },
-        )
-    }
-
-    /// The preview strip must demonstrate what it claims to. Each sample is
-    /// checked against the *real* router, so a coordinate nudge that turned a
-    /// sample into an ordinary route fails here rather than quietly making
-    /// the strip lie about the router.
     #[test]
-    fn preview_samples_demonstrate_their_documented_cases() {
-        for style in [WireStyle::Manhattan, WireStyle::Subway] {
-            // [0..2] are real routes with turns, not the near-horizontal
-            // shortcut (which would collapse them to a 2-point line).
-            for i in 0..3 {
-                let pts = route_sample(i, style);
-                assert!(
-                    pts.len() > 2,
-                    "{style:?}: preview sample {i} collapsed to a straight line"
-                );
-            }
-            // [3] is the residual stub: straight, in both orthogonal modes.
-            assert_eq!(
-                route_sample(3, style).len(),
-                2,
-                "{style:?}: preview sample 3 is no longer the residual stub"
-            );
-        }
-
-        let turn = |p: &[Pos2]| p[p.len() - 2].x;
-        // [1] and [2] arrive at adjacent pins of one node from sources at
-        // different distances. Subway anchors both turns at the same x...
-        let s1 = route_sample(1, WireStyle::Subway);
-        let s2 = route_sample(2, WireStyle::Subway);
-        assert!(
-            (turn(&s1) - turn(&s2)).abs() < 1e-3,
-            "the parallelism sample stopped being parallel"
-        );
-        // ...and Manhattan staggers them by a bundle_offset, which is the
-        // other half of what the pair is there to show.
-        let m1 = route_sample(1, WireStyle::Manhattan);
-        let m2 = route_sample(2, WireStyle::Manhattan);
-        let d = WirePrefs::default();
-        assert!(
-            (turn(&m1) - turn(&m2)).abs() >= d.bundle_offset - 1e-3,
-            "the Manhattan stagger is no longer visible in the preview"
-        );
-    }
-
-    /// Every sample stays inside the strip, so nothing draws outside the box.
-    #[test]
-    fn preview_samples_fit_the_strip() {
-        for (i, (a, b, _)) in PREVIEW_SAMPLES.iter().enumerate() {
-            for q in [a, b] {
-                assert!(
-                    q[0] >= 0.0 && q[0] <= PREVIEW_W && q[1] >= 0.0 && q[1] <= PREVIEW_H,
-                    "preview sample {i} endpoint {q:?} escapes the strip"
-                );
-            }
-        }
-    }
-
-    /// Every row the Graph category draws is reachable by search, and the
-    /// deleted min-dist rows have not crept back in.
-    #[test]
-    fn graph_category_search_index_is_complete() {
-        let rows = PREFS_CATS
-            .iter()
-            .find(|(name, _)| *name == "Graph")
-            .expect("Graph category")
-            .1;
-        for label in [
-            "Wire style",
-            "Horizontal offset",
-            "Turn anchor",
-            "Corner radius",
-            "Turn priority",
-            "Disable pin offset",
-            "Override style for exec wires",
-            "Bundle overlapping wires",
-            "Bundle offset",
-            "Merge offset",
-            "Push outside",
-            "Max wires per lane",
-            "Crossing style",
-            "Crossing size",
-            "Show flow bubbles",
-            "Exec wires only",
-            "Selected nodes only",
-            "Size",
-            "Speed",
-            "Spacing",
-            "Min zoom",
-            "Max zoom (Ctrl+wheel)",
-        ] {
-            assert!(
-                rows.contains(&label),
-                "'{label}' is missing from the search index"
-            );
-        }
-        assert!(!rows
-            .iter()
-            .any(|r| r.to_lowercase().contains("minimum distance")));
-        assert!(!rows
-            .iter()
-            .any(|r| r.to_lowercase().contains("below minimum")));
+    fn links_lead_to_their_pages() {
+        let page = |page: ProjectPage| project_pages::PAGES[page as usize];
+        assert_eq!(page(ProjectPage::World), "World");
+        assert_eq!(page(ProjectPage::Input), "Input");
+        assert_eq!(page(ProjectPage::Plugins), "Plugins");
     }
 }

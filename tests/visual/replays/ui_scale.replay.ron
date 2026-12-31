@@ -1,4 +1,4 @@
-// Set the UI scale with its slider, then use the larger editor: the
+// Set the UI scale by dragging its field, then use the larger editor: the
 // pointer, the names and the gizmo must all agree on where things are.
 (steps: [
     (frame: 3, do: Click(widget: "menu/Edit")),
@@ -8,8 +8,8 @@
     (frame: 18, do: MoveTo(At(1500.0, 420.0))),
     (frame: 21, do: MouseUp(Left)),
     // The value stays, although it is none of the density presets.
-    (frame: 25, do: AssertWidget(widget: "Editor Preferences/UI scale/value", value: "1.500x")),
-    (frame: 25, do: AssertWidget(widget: "Editor Preferences/Density", value: "Custom")),
+    (frame: 25, do: AssertWidget(widget: "Editor Preferences/UI scale", value: "1.5 x")),
+    (frame: 25, do: AssertWidget(widget: "Editor Preferences/Density/Comfortable", checked: false)),
     (frame: 26, do: Click(widget: "Editor Preferences/close")),
     // The panel along the bottom covers the end of the list: hide it for the
     // click, and bring it back.

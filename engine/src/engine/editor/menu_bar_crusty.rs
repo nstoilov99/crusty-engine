@@ -7,17 +7,15 @@ use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
-use crusty_gui::widgets::{Button, ComboBox, Label, SelectableValue, TextEdit};
+use crusty_gui::widgets::Label;
 
-use super::build_dialog::{BuildDialog, BuildProfile, BuildState, BuildTarget};
+use super::build_dialog::BuildDialog;
 use super::console::ConsoleLog;
 use super::dock_crusty::CrustyDockLayout;
-use super::form_row_crusty::{form_row, form_row_value};
 use super::keymap::{Action, Keymap};
 use super::layout_menu_crusty::layout_menu;
 use super::menu_bar::MenuAction;
 use super::scene_template::SceneTemplate;
-use super::theme::EditorTheme;
 use super::EditorTab;
 
 /// What the Edit menu offers now, for whatever owns it: the scene, or a document such as a
@@ -42,7 +40,6 @@ pub struct MenuBarCtx<'a> {
     pub build_dialog: &'a mut BuildDialog,
     pub console_messages: &'a mut ConsoleLog,
     pub icons: &'a HashMap<String, TextureId>,
-    pub theme: &'a EditorTheme,
     /// Active scene name for the centered "<scene> — Crusty" identity.
     pub scene_name: &'a str,
     /// A prefab is in front, and no scene.
@@ -82,7 +79,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
         edit,
         build_dialog,
         icons,
-        theme,
         scene_name,
         in_prefab,
         keymap,
@@ -162,9 +158,9 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                     action = MenuAction::CookCollision;
                 }
                 ui.separator();
-                ui.submenu_width("Build Game", 260.0 * s, |ui| {
-                    build_game_menu(ui, build_dialog, theme);
-                });
+                if ui.menu_item("Build Game\u{2026}") {
+                    build_dialog.open = true;
+                }
                 ui.separator();
                 if ui.menu_item("Exit") {
                     action = MenuAction::Exit;
@@ -318,123 +314,4 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
     );
 
     action
-}
-
-/// Body of the `File > Build Game` flyout: settings while idle, progress /
-/// result while building. While a build runs the settings render read-only.
-fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTheme) {
-    let is_building = matches!(
-        build_dialog.state,
-        BuildState::Building | BuildState::Packing
-    );
-
-    form_row(ui, "Platform", |ui, _| {
-        form_row_value(ui, std::env::consts::OS);
-    });
-
-    let target = &mut build_dialog.settings.target;
-    form_row(ui, "Target", |ui, w| {
-        if is_building {
-            form_row_value(ui, target.label());
-        } else {
-            ComboBox::new("build_target_menu")
-                .selected_text(target.label())
-                .width(w)
-                .show_ui(ui, |ui| {
-                    for t in [
-                        BuildTarget::Standalone,
-                        BuildTarget::MpClient,
-                        BuildTarget::MpServer,
-                    ] {
-                        SelectableValue::new(target, t, t.label()).show(ui);
-                    }
-                });
-        }
-    });
-    let target = build_dialog.settings.target;
-
-    // MP Server publishes the WASM module — no exe profile or output dir.
-    if target != BuildTarget::MpServer {
-        let profile = &mut build_dialog.settings.profile;
-        form_row(ui, "Profile", |ui, w| {
-            if is_building {
-                form_row_value(ui, profile.label());
-            } else {
-                ComboBox::new("build_profile_menu")
-                    .selected_text(profile.label())
-                    .width(w)
-                    .show_ui(ui, |ui| {
-                        SelectableValue::new(profile, BuildProfile::Release, "Release").show(ui);
-                        SelectableValue::new(profile, BuildProfile::Shipping, "Shipping").show(ui);
-                    });
-            }
-        });
-
-        let output_dir = &mut build_dialog.settings.output_dir;
-        form_row(ui, "Output", |ui, w| {
-            if is_building {
-                form_row_value(ui, output_dir);
-            } else {
-                TextEdit::new(output_dir).width(w).show(ui);
-            }
-        });
-    }
-
-    if target != BuildTarget::Standalone {
-        let server_uri = &mut build_dialog.settings.server_uri;
-        form_row(ui, "Server", |ui, w| {
-            if is_building {
-                form_row_value(ui, server_uri);
-            } else {
-                TextEdit::new(server_uri).width(w).show(ui);
-            }
-        });
-
-        let module = &mut build_dialog.settings.module;
-        form_row(ui, "Module", |ui, w| {
-            if is_building {
-                form_row_value(ui, module);
-            } else {
-                TextEdit::new(module).width(w).show(ui);
-            }
-        });
-    }
-
-    ui.separator();
-
-    match &build_dialog.state {
-        BuildState::Idle => {
-            let label = if target == BuildTarget::MpServer {
-                "Publish"
-            } else {
-                "Build"
-            };
-            if Button::new(label).show(ui).clicked {
-                build_dialog.start_build();
-            }
-        }
-        BuildState::Building | BuildState::Packing => {
-            Label::new(build_dialog.running().unwrap_or_default()).show(ui);
-            Label::new("See Console for details.").show(ui);
-        }
-        BuildState::Success { binary_size } => {
-            Label::new(format!(
-                "Done! {:.1} MB",
-                *binary_size as f64 / (1024.0 * 1024.0)
-            ))
-            .color(theme.palette.status.success)
-            .show(ui);
-            if Button::new("Build Again").show(ui).clicked {
-                build_dialog.start_build();
-            }
-        }
-        BuildState::Failed { error } => {
-            Label::new(format!("Failed: {}", error))
-                .color(theme.palette.status.error)
-                .show(ui);
-            if Button::new("Retry").show(ui).clicked {
-                build_dialog.start_build();
-            }
-        }
-    }
 }

@@ -182,7 +182,7 @@ fn save_does_not_replace_a_file_that_cannot_be_read() {
             r#"Type("default")"#,
             r#"DoubleClick(widget: "dock/assets/items/input|default.input")"#,
             r#"AssertWidget(widget: "Project Settings/categories/Input", checked: true)"#,
-            r#"AssertWidget(widget: "Project Settings/Actions", exists: false)"#,
+            r#"AssertWidget(widget: "Project Settings/New action", exists: false)"#,
             r#"Tap(key: KeyS, with: [ControlLeft])"#,
         ],
     );
@@ -804,6 +804,8 @@ fn a_letter_bound_to_the_panel_is_text_in_a_field() {
             r#"Click(widget: "Editor Preferences/search")"#,
             r#"Type("Bottom Panel")"#,
             r#"Click(widget: "Editor Preferences/view.toggle_bottom_panel")"#,
+            // Alone it is no shortcut: the row still waits.
+            r#"Tap(key: ControlLeft)"#,
             r#"Tap(key: KeyJ)"#,
             r#"Tap(key: Escape)"#,
             r#"Click(widget: "dock/hierarchy/search")"#,

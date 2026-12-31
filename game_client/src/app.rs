@@ -1982,12 +1982,7 @@ impl App {
                 self.editor.ui.settings.prefs_open = true;
             }
             MenuAction::OpenProjectSettings => self.editor.ui.settings.open_project_window(),
-            MenuAction::OpenKeyboardShortcuts => {
-                self.editor.ui.settings.prefs_open = true;
-                self.editor.ui.settings.select_prefs_category(
-                    settings_crusty::shortcuts_category(),
-                );
-            }
+            MenuAction::OpenKeyboardShortcuts => self.editor.ui.settings.open_shortcuts(),
             MenuAction::OpenPlugins => {
                 self.editor.ui.settings.open_project(ProjectPage::Plugins);
             }
@@ -4391,7 +4386,6 @@ impl App {
                         build_dialog,
                         console_messages: &mut console.messages,
                         icons,
-                        theme: &theme,
                         scene_name: &current_scene_name,
                         in_prefab,
                         plugin_panels: &plugin_panel_entries,
@@ -4944,13 +4938,17 @@ impl App {
                     );
                 }
                 {
-                    settings_crusty::editor_prefs_window(ui, settings, settings_keymap);
-                    settings_crusty::project_settings_window(
-                        ui,
-                        settings,
-                        plugin_set.settings_pages_mut(),
-                        &plugin_model,
-                    );
+                    use rust_engine::engine::editor::build_window_crusty::build_window;
+                    build_window(ui, build_dialog, icons);
+                    settings_crusty::editor_prefs_window(ui, settings, settings_keymap, icons);
+                    let ctx = settings_crusty::ProjectCtx {
+                        plugin_pages: plugin_set.settings_pages_mut(),
+                        plugins: &plugin_model,
+                        keymap: settings_keymap,
+                        assets: &mut *asset_browser,
+                        icons,
+                    };
+                    settings_crusty::project_settings_window(ui, settings, ctx);
                 }
                 if is_hovering_files {
                     dialogs_crusty::file_drop_overlay(ui, crusty_screen_rect);
@@ -5119,7 +5117,7 @@ impl App {
             Some(InspectorRequest::Select(entity)) => self.editor.scene.selection.select(entity),
             Some(InspectorRequest::CookCollision) => self.cook_scene_collision(),
             Some(InspectorRequest::OpenPhysicsSettings) => {
-                self.editor.ui.settings.open_project(ProjectPage::Physics)
+                self.editor.ui.settings.open_project(ProjectPage::World)
             }
         }
         self.handle_frame_input(&crusty_result);
@@ -5812,7 +5810,7 @@ impl App {
             ("unlink", scene.0, root),
             "Unlink Prefab",
             lines.join("\n"),
-            DialogButtons::OkCancel,
+            DialogButtons::Does("Unlink"),
             DialogActions::confirm(EditorAction::UnlinkPrefab(scene, root, lost)),
         );
         self.show_main_window();

@@ -1,5 +1,6 @@
 use crate::animation::approach_half_life;
 use crate::context::Ui;
+use crate::id::Id;
 use crate::math::{Pos2, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
@@ -13,6 +14,7 @@ pub struct CollapsingHeader {
     text_color: Option<crate::math::Color>,
     fit_width: bool,
     band: bool,
+    id: Option<Id>,
 }
 
 impl CollapsingHeader {
@@ -24,6 +26,7 @@ impl CollapsingHeader {
             text_color: None,
             fit_width: false,
             band: false,
+            id: None,
         }
     }
 
@@ -57,13 +60,20 @@ impl CollapsingHeader {
         self
     }
 
+    /// It stays open or closed under this id. Without one the label and the widgets before it
+    /// make its id, and a change of them closes it.
+    pub fn id(mut self, id: Id) -> Self {
+        self.id = Some(id);
+        self
+    }
+
     /// Shows the header. The closure runs only if the header is open
     /// (after click + animation start). Returns the header's response —
     /// the closure's return value is discarded for now; if you need it,
     /// stash it via mutable capture.
     pub fn show<R>(self, ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> Response {
         let style = ui.style();
-        let id = ui.alloc_id(&self.label);
+        let id = self.id.unwrap_or_else(|| ui.alloc_id(&self.label));
 
         // Initialise on first sight.
         let first_time = ui.ctx().memory.get(id).is_none();
