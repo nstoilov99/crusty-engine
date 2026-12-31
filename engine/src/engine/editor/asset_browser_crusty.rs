@@ -1255,7 +1255,10 @@ fn render_grid(
     };
     let card_w = card_w.min(ui.available().width() - inset * 2.0 - ScrollArea::GUTTER);
     let card_h = if compact {
-        (avail_h - inset * 2.0).clamp(24.0, 48.0)
+        // Fit whole name and type rows even in the 720p bottom dock.
+        let room = avail_h - inset * 2.0;
+        let lines = ((room + gap) / (36.0 + gap)).floor().max(1.0);
+        ((room + gap) / lines - gap).floor().clamp(24.0, 48.0)
     } else {
         card_w + 38.0
     };
@@ -1274,6 +1277,13 @@ fn render_grid(
     let has_gutter = height(columns(width)) > avail_h;
     let gutter = if has_gutter { ScrollArea::GUTTER } else { 0.0 };
     let cols = columns(width - gutter);
+    let card_w = if compact {
+        ((width - gutter - inset * 2.0 + gap) / cols as f32 - gap)
+            .floor()
+            .min(250.0)
+    } else {
+        card_w
+    };
     let mut area = ScrollArea::new(avail_h)
         .auto_shrink(false)
         .inset(0.0)

@@ -85,7 +85,14 @@ fn tools(
         .ghost()
         .caret()
         .tooltip("Filter by asset type");
-    let filter_w = filter.desired_size(ui).x;
+    // Keep an open menu anchored when the first check adds the count.
+    let widest = bar_button(
+        icons.get("filter"),
+        if narrow { "99" } else { "Filter (99)" },
+    )
+    .ghost()
+    .caret();
+    let filter_w = widest.desired_size(ui).x;
     let add = bar_button(icons.get("add"), if narrow { "" } else { "Add" })
         .tooltip("Create or import an asset");
     let add_w = add.desired_size(ui).x;
@@ -93,13 +100,16 @@ fn tools(
     let has_room = width + INSET * 2.0 >= FOLDERS_MIN_W;
     let around_search = add_w + filter_w + GAP * 2.0 + if has_room { BUTTON + GAP } else { 0.0 };
     let one_row = width >= around_search + SEARCH_MIN_W + views_w + 160.0;
-    let has_size = panel.view_mode == ViewMode::Grid
-        && one_row
-        && width > 790.0
-        && row.height() > panel.grid_item_size + 94.0;
+    let has_size =
+        panel.view_mode == ViewMode::Grid && one_row && width > 790.0 && row.height() >= 180.0;
     let views_w = views_w + if has_size { SIZE_W + GAP } else { 0.0 };
     let path_w = if one_row {
-        (width - around_search - views_w - SEARCH_MAX_W - GAP * 2.0).clamp(145.0, 360.0)
+        let wanted = if panel.current_folder.as_os_str().is_empty() {
+            160.0
+        } else {
+            360.0
+        };
+        (width - around_search - views_w - SEARCH_MAX_W - GAP * 2.0).clamp(145.0, wanted)
     } else {
         0.0
     };
@@ -178,7 +188,13 @@ fn tools(
             let slider = Slider::new(&mut panel.grid_item_size, 48.0..=192.0);
             let slider = slider.width(SIZE_W).quiet().show(ui);
             if slider.hovered {
-                ui.tooltip_for(slider.rect, "Size of the pictures");
+                ui.tooltip_for(
+                    slider.rect,
+                    &format!(
+                        "Thumbnail size · {:.0} px (48–192 px)",
+                        panel.grid_item_size
+                    ),
+                );
             }
         });
     }
@@ -204,7 +220,7 @@ fn path(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel, count: us
     let style = ui.style();
     let (small, dim) = (style.fonts.small, style.palette.text_secondary);
     let count = match count {
-        _ if row.width() < 220.0 => String::new(),
+        _ if row.width() < 150.0 => String::new(),
         1 => "1 item".to_string(),
         count => format!("{count} items"),
     };
@@ -330,15 +346,21 @@ fn filter_menu(
         }
         Popup::new(id, rect, MENU_W).show(ui, |ui| {
             ui.named("filter", |ui| {
-                if !filter.is_empty() {
-                    if ui.menu_item("Clear filters") {
+                // Keep both the list's position and its scroll ID when the first
+                // filter replaces the heading with the clear action.
+                let top = ui.allocate(Vec2::new(ui.available_size().x, BUTTON));
+                at(ui, top, "filter action", |ui| {
+                    if filter.is_empty() {
+                        ui.menu_group_header("Asset types");
+                    } else if ui.menu_item("Clear filters") {
                         filter.clear();
                     }
-                    ui.separator();
-                }
+                });
+                ui.separator();
                 // As high as the window at most. The menu finds the place for it.
                 let room = ui.ctx().screen_rect().height() - MENU_TOP_H;
-                let list = ScrollArea::new(room).inset(0.0).spacing(2.0);
+                let height = (BUTTON + 2.0) * AssetType::all().len() as f32;
+                let list = ScrollArea::new(room.min(height)).inset(0.0).spacing(2.0);
                 list.show(ui, |ui| {
                     for &kind in AssetType::all() {
                         let pos =
