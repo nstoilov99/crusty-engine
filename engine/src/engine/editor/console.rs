@@ -1,8 +1,8 @@
 //! Console log system with color-coded messages and filtering
 
+use chrono::{DateTime, Local, Utc};
 use crusty_gui::math::Color;
 use std::collections::VecDeque;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_CONSOLE_MESSAGES: usize = 2000;
 
@@ -49,7 +49,7 @@ pub struct LogMessage {
     pub level: LogLevel,
     pub text: String,
     pub(crate) source: Option<String>,
-    pub(crate) seconds: u64,
+    timestamp: DateTime<Local>,
     pub(crate) origin: Origin,
 }
 
@@ -60,8 +60,14 @@ impl LogMessage {
     }
 
     pub(crate) fn time(&self) -> String {
-        let t = self.seconds;
-        format!("{:02}:{:02}:{:02}", t / 3600 % 24, t / 60 % 60, t % 60)
+        self.timestamp.format("%H:%M:%S").to_string()
+    }
+
+    pub(crate) fn utc_time(&self) -> String {
+        self.timestamp
+            .with_timezone(&Utc)
+            .format("%H:%M:%S UTC")
+            .to_string()
     }
 
     /// Keep the terminal spelling for copies, but split off graph/script origins in the panel.
@@ -82,10 +88,7 @@ impl LogMessage {
             text: text.into(),
             source: None,
             origin: Origin::Log,
-            seconds: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs(),
+            timestamp: Local::now(),
         }
     }
 
@@ -257,8 +260,6 @@ pub(crate) struct LogIndex {
     filter: LogFilter,
     query: String,
     next: u64,
-    // IDs per level, before hiding any levels. Only needed during a search.
-    hits: [VecDeque<u64>; 3],
     pub runs: VecDeque<LogRun>,
 }
 
@@ -273,18 +274,6 @@ impl ConsoleLog {
 }
 
 impl LogIndex {
-    pub fn counts(&self, log: &ConsoleLog) -> (usize, usize, usize) {
-        if self.query.trim().is_empty() {
-            return log.counts();
-        }
-        let count = |level: LogLevel| self.hits[level as usize].len();
-        (
-            count(LogLevel::Info),
-            count(LogLevel::Warning),
-            count(LogLevel::Error),
-        )
-    }
-
     /// Only changed filters revisit old entries. A quiet log costs no scan or allocation.
     pub fn update(&mut self, log: &ConsoleLog, filter: &LogFilter, query: &str) -> bool {
         let first = log.first_id();
@@ -294,14 +283,6 @@ impl LogIndex {
             self.query = query.to_string();
             self.runs.clear();
             self.next = first;
-        }
-        for hits in &mut self.hits {
-            if reset {
-                hits.clear();
-            }
-            while hits.front().is_some_and(|id| *id < first) {
-                hits.pop_front();
-            }
         }
         while self.runs.front().is_some_and(|run| run.last < first) {
             self.runs.pop_front();
@@ -313,18 +294,16 @@ impl LogIndex {
             let needle = query.trim().to_lowercase();
             for id in self.next.max(first)..log.next_id {
                 let message = log.message(id);
-                if !needle.is_empty() {
-                    if !message.text.to_lowercase().contains(&needle)
-                        && !message
-                            .source
-                            .as_ref()
-                            .is_some_and(|s| s.to_lowercase().contains(&needle))
-                    {
-                        continue;
-                    }
-                    self.hits[message.level as usize].push_back(id);
-                }
                 if !filter.should_show(message) {
+                    continue;
+                }
+                if !needle.is_empty()
+                    && !message.text.to_lowercase().contains(&needle)
+                    && !message
+                        .source
+                        .as_ref()
+                        .is_some_and(|s| s.to_lowercase().contains(&needle))
+                {
                     continue;
                 }
                 if let Some(prev) = self.runs.back_mut() {
@@ -353,6 +332,19 @@ impl LogIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rows_use_local_time_and_tooltips_use_utc() {
+        use chrono::TimeZone;
+        let mut message = LogMessage::info("hello");
+        message.timestamp = Local
+            .with_ymd_and_hms(2024, 2, 29, 14, 5, 58)
+            .single()
+            .expect("leap day");
+        assert_eq!(message.time(), "14:05:58");
+        message.timestamp = DateTime::UNIX_EPOCH.with_timezone(&Local);
+        assert_eq!(message.utc_time(), "00:00:00 UTC");
+    }
+
     #[test]
     fn equal_command_and_output_do_not_collapse_together() {
         let mut log = ConsoleLog::new();
@@ -418,19 +410,22 @@ mod tests {
         log.push(LogMessage::error("9999"));
         index.update(&log, &filter, "9999");
         assert_eq!(index.runs.len(), 2);
-        assert_eq!(index.counts(&log), (5, 0, 1));
+        assert_eq!(log.counts(), (9999, 0, 1));
         log.set_max_messages(10);
         log.extend((0..7).map(|_| LogMessage::warning("other")));
         index.update(&log, &filter, "9999");
         assert_eq!(index.runs[0].first, 10_002);
-        assert_eq!(index.counts(&log), (2, 0, 1));
+        assert_eq!(log.counts(), (2, 7, 1));
         index.update(&log, &LogFilter::only(LogLevel::Error), "9999");
         assert_eq!(index.runs.len(), 1);
-        assert_eq!(index.counts(&log), (2, 0, 1));
+        assert_eq!(log.counts(), (2, 7, 1));
+        index.update(&log, &filter, "not in the log");
+        assert!(index.runs.is_empty());
+        assert_eq!(log.counts(), (2, 7, 1));
         log.clear();
         index.update(&log, &filter, "9999");
         assert!(index.runs.is_empty());
-        assert_eq!(index.counts(&log), (0, 0, 0));
+        assert_eq!(log.counts(), (0, 0, 0));
     }
 
     #[test]

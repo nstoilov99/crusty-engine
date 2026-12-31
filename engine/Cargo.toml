@@ -12,7 +12,7 @@ default = ["graph-scripting"]
 # Runtime HUD: crusty-gui without any editor machinery.
 hud = ["dep:crusty-gui"]
 # Editor UI is crusty-gui.
-editor = ["hud", "dep:windows-sys", "dep:transform-gizmo", "dep:arboard", "dep:notify", "dep:glslc", "dep:resvg", "dep:csv", "dep:rfd", "dep:base64", "asset-disk"]
+editor = ["hud", "dep:chrono", "dep:windows-sys", "dep:transform-gizmo", "dep:arboard", "dep:notify", "dep:glslc", "dep:resvg", "dep:csv", "dep:rfd", "dep:base64", "asset-disk"]
 # Alias kept for muscle memory — crusty-gui is the only editor UI.
 crusty = ["editor"]
 # Registers the node_graph test/demo node set in the editor (Task 40) —
@@ -75,6 +75,9 @@ smallvec = "1.13"
 
 # ECS
 hecs = "0.10"
+
+# Local time for the editor log and asset list.
+chrono = { version = "0.4", default-features = false, features = ["clock"], optional = true }
 
 # File watching for hot-reload (editor only)
 notify = { version = "6.1", optional = true }

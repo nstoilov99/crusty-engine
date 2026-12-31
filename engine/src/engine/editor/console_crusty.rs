@@ -23,6 +23,7 @@ use super::widgets::bar_button;
 
 type Icons = HashMap<String, TextureId>;
 const ROW: f32 = 22.0;
+const SUGGESTION_H: f32 = 24.0;
 
 pub struct ConsolePanelCtx<'a> {
     pub messages: &'a mut ConsoleLog,
@@ -115,7 +116,7 @@ impl LogView {
 }
 
 fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView) {
-    let (info, warn, err) = view.index.counts(ctx.messages);
+    let (info, warn, err) = ctx.messages.counts();
     let style = ui.style();
     let font = style.fonts.body;
     let limit = (ui.available_size().x - 8.0) / 3.0;
@@ -154,9 +155,12 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView) {
         let p = style.palette;
         if *on {
             ui.painter()
-                .selected_segment(row, style.rounding.small, &style);
-        } else if r.hovered {
-            ui.painter().hovered_row(row, style.rounding.small, &style);
+                .rect_filled(row, style.rounding.small, p.selection_fill);
+        } else {
+            if r.hovered {
+                ui.painter().hovered_row(row, style.rounding.small, &style);
+            }
+            ui.painter().selection_line(row, &style);
         }
         if focus && view.keyboard {
             ui.painter().focus_ring(row, style.rounding.small, &style);
@@ -481,19 +485,27 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         let popup = command_id.with("suggestions");
         let open = Popup::is_open(ui, popup);
         let focused = ui.ctx().memory.focused_widget == Some(command_id);
-        let matches = view
-            .completion
-            .matches(&ctx, focused || open && ui.ctx().input.pointer_pressed);
+        let matches = view.completion.matches(
+            ctx.command_system,
+            ctx.input,
+            focused || open && ui.ctx().input.pointer_pressed,
+        );
         if matches.is_empty() {
             Popup::close(ui, popup);
         } else if !open {
             Popup::toggle(ui, popup);
         }
-        let anchor = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, height));
+        let mut anchor = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, height));
+        let shown = matches.len().min(5);
+        // Keep the filters visible even when the log is shorter than the suggestions.
+        let needed = shown as f32 * SUGGESTION_H + HintStrip::HEIGHT + 10.0;
+        if log_h < needed && tab_rect.min.y >= needed {
+            anchor.min.y = tab_rect.min.y;
+        }
         let mut picked = None;
         Popup::new(popup, anchor, anchor.width().min(520.0)).show(ui, |ui| {
             ui.set_spacing(0.0);
-            picked = view.completion.list(ui, &matches, matches.len().min(5));
+            picked = view.completion.list(ui, &matches, shown);
         });
         if picked.is_some() {
             Popup::close(ui, popup);
@@ -727,7 +739,7 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
         }
         ui.painter().text_family(
             Pos2::new(left, row.max.y - 19.0),
-            &format!("{time} UTC"),
+            &time,
             font,
             p.text_secondary,
             None,
@@ -768,7 +780,8 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
         );
     }
     if resp.hovered || (focus && view.keyboard) {
-        let mut tip = Tooltip::new(message).meta(format!("{time} UTC · {}", msg.level.prefix()));
+        let mut tip =
+            Tooltip::new(message).meta(format!("{} · {}", msg.utc_time(), msg.level.prefix()));
         if let Some(source) = source {
             tip = tip.path(source);
         }
@@ -795,9 +808,14 @@ struct Completion {
 }
 
 impl Completion {
-    fn matches(&mut self, ctx: &ConsolePanelCtx, focused: bool) -> Vec<(String, String)> {
-        if *ctx.input != self.prefix {
-            self.prefix.clone_from(ctx.input);
+    fn matches(
+        &mut self,
+        commands: &ConsoleCommandSystem,
+        input: &str,
+        focused: bool,
+    ) -> Vec<(String, String)> {
+        if input != self.prefix {
+            input.clone_into(&mut self.prefix);
             self.index = 0;
             self.dismissed = false;
         }
@@ -809,15 +827,13 @@ impl Completion {
             return vec![];
         }
         let prefix = self.prefix.to_lowercase();
-        let mut names = ctx.command_system.command_names();
-        names.retain(|n| n.starts_with(&prefix));
-        // Tab should finish “ec” as “echo”, even though “ec” is itself
-        // an alias of entity.count. Enter still runs an exact match.
-        names.sort_by_key(|name| *name == prefix);
-        names
+        // The registry sorts names, so an exact match precedes longer prefixes.
+        commands
+            .command_names()
             .into_iter()
+            .filter(|name| name.starts_with(&prefix))
             .filter_map(|name| {
-                let meta = ctx.command_system.registry.get(name)?.meta();
+                let meta = commands.registry.get(name)?.meta();
                 let description = if meta.name == name {
                     meta.description.to_string()
                 } else {
@@ -856,7 +872,7 @@ impl Completion {
             })
             .fold(100.0, f32::max);
         for (i, (name, help)) in matches.iter().enumerate().skip(start).take(shown) {
-            let rect = ui.allocate(Vec2::new(ui.available_size().x, 24.0));
+            let rect = ui.allocate(Vec2::new(ui.available_size().x, SUGGESTION_H));
             ui.name_next(&format!("complete {name}"));
             let hit = ui.interact(Id::new("log suggestion").with(name), rect);
             if hit.hovered && ui.ctx().input.pointer_pressed {
@@ -985,6 +1001,14 @@ fn command(ui: &mut Ui, ctx: ConsolePanelCtx, view: &mut LogView, id: Id, picked
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_alias_precedes_longer_commands() {
+        let commands = ConsoleCommandSystem::new();
+        let matches = Completion::default().matches(&commands, "EC", true);
+        assert_eq!(matches[0].0, "ec");
+        assert_eq!(matches[1].0, "echo");
+    }
+
     #[test]
     fn wrap_handles_long_unicode_tokens_and_blank_lines() {
         let w = Wrapped::new("one two\n\nééééé", 4);

@@ -4735,6 +4735,7 @@ dependencies = [
  "base64 0.22.1",
  "bcdec_rs",
  "bytemuck",
+ "chrono",
  "claw",
  "content_format",
  "crossbeam-channel",
