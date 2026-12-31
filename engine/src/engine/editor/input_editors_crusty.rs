@@ -705,7 +705,9 @@ fn heading(ui: &mut Ui, name: &str, rename: &str, delete: &str) -> [bool; 2] {
     }
     let title_area = Rect::from_min_size(row.min, Vec2::new(room, height));
     let id = ui.alloc_id("input title");
+    ui.name_next("title");
     let press = ui.interact(id, title_area);
+    ui.record(id, WidgetKind::Label, &title, title_area);
     if press.hovered {
         show_tooltip_for(ui, title_area, "Double-click to rename (F2)");
     }
