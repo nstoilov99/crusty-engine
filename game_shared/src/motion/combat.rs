@@ -45,6 +45,19 @@ pub fn hitscan(
     dir: Vec3,
     max_dist: f32,
 ) -> Option<Hit> {
+    hitscan_past(cfg, store, targets, None, origin, dir, max_dist)
+}
+
+/// The same, through the entity `passed`.
+fn hitscan_past(
+    cfg: &MotionConfig,
+    store: &ChunkStore,
+    targets: &Broadphase,
+    passed: Option<u64>,
+    origin: Vec3,
+    dir: Vec3,
+    max_dist: f32,
+) -> Option<Hit> {
     let dir = dir.try_normalize()?;
     let mut best = store.raycast(origin, dir, max_dist).map(|h| Hit {
         distance: h.toi,
@@ -61,6 +74,9 @@ pub fn hitscan(
     let reach = Vec3::splat(cfg.capsule_half_seg + cfg.capsule_radius);
     let capsule = Capsule::new_z(cfg.capsule_half_seg, cfg.capsule_radius);
     for (entity_id, pos) in targets.in_aabb(origin.min(end) - reach, origin.max(end) + reach) {
+        if passed == Some(entity_id) {
+            continue;
+        }
         // Capsule-local frame = translation only (upright, no rotation).
         let local = origin - pos;
         let ray = Ray::new(
@@ -96,18 +112,20 @@ pub enum SweepOutcome {
 
 /// One fixed-step projectile advance (the server's movement tick, 50 ms):
 /// integrate gravity into velocity, then sweep the step's segment with the
-/// same world + capsule tests as `hitscan`.
+/// same world + capsule tests as `hitscan`. It goes through the entity `passed`: its caster,
+/// in whose capsule it starts.
 pub fn projectile_step(
     cfg: &MotionConfig,
     store: &ChunkStore,
     targets: &Broadphase,
+    passed: Option<u64>,
     p: Projectile,
     gravity: f32,
     dt: f32,
 ) -> SweepOutcome {
     let vel = p.vel - Vec3::Z * gravity * dt;
     let delta = vel * dt;
-    if let Some(hit) = hitscan(cfg, store, targets, p.pos, delta, delta.length()) {
+    if let Some(hit) = hitscan_past(cfg, store, targets, passed, p.pos, delta, delta.length()) {
         return SweepOutcome::Hit(hit);
     }
     SweepOutcome::Flying(Projectile {

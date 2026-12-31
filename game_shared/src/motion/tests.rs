@@ -1117,7 +1117,7 @@ mod combat_tests {
         max_steps: usize,
     ) -> (Hit, usize) {
         for i in 0..max_steps {
-            match projectile_step(cfg, store, bp, p, gravity, MOVE_DT) {
+            match projectile_step(cfg, store, bp, None, p, gravity, MOVE_DT) {
                 SweepOutcome::Hit(hit) => return (hit, i),
                 SweepOutcome::Flying(next) => p = next,
             }

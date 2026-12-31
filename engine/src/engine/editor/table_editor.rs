@@ -199,6 +199,10 @@ pub struct TableEditorState {
     pub dialog: Option<TableDialog>,
     /// For the console: what was done, and what went wrong.
     pub messages: Vec<Result<String, String>>,
+    /// Only for a table that a server has too: why it cannot get this one now, if it cannot.
+    pub publish: Option<Result<(), String>>,
+    /// The user asked for it.
+    pub wants_publish: bool,
 }
 
 impl TableEditorState {
@@ -226,6 +230,8 @@ impl TableEditorState {
             is_pressed: false,
             list: None,
             keys_are_back: false,
+            publish: None,
+            wants_publish: false,
             on_disk: Some(text),
             is_behind: false,
             disk: None,
