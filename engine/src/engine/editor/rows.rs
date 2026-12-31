@@ -12,7 +12,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
-    show_tooltip_for, unit_suffix, Button, Checkbox, ColorField, ComboBox, DragValue,
+    decimals_of, show_tooltip_for, unit_suffix, Button, Checkbox, ColorField, ComboBox, DragValue,
     EyedropperState, Popup, SelectableValue, TextEdit, MIXED,
 };
 use glam::Quat;
@@ -447,7 +447,10 @@ fn vector(
         let (before, mixed) = (*number, mixed[place]);
         let width = if place == last { most } else { each };
         let field = look(drag(ui, DragValue::new(number)).width(width)).mixed(mixed);
-        let field = field.unit(if place == last { unit } else { "" });
+        let field = match place == last {
+            true => field.unit(unit),
+            false => field.unit_elsewhere(unit),
+        };
         let out = match axes.get(place) {
             Some((name, color)) => {
                 ui.name_next(&name.to_lowercase());
@@ -1488,10 +1491,14 @@ fn number(
     let (min, max) = limits(range);
     let span = span_of(range);
     let speed = speed_of(value.into(), range, least_speed);
-    let out = drag(ui, DragValue::new(&mut value))
+    let field = drag(ui, DragValue::new(&mut value));
+    let field = match decimals_of(unit) {
+        Some(_) => field,
+        None => field.min_decimals(1),
+    };
+    let out = field
         .speed(span.map_or(speed, |span| span / f64::from(width)))
         .range_line(span.is_some())
-        .min_decimals(if unit == "\u{b0}" { 0 } else { 1 })
         .range(min..=max)
         .unit(unit)
         .width(width)

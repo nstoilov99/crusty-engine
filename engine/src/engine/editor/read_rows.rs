@@ -12,7 +12,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{format_number, show_tooltip_for, unit_suffix, MIXED};
+use crusty_gui::widgets::{decimals_of, format_number, show_tooltip_for, unit_suffix, MIXED};
 use glam::Quat;
 use schema::{Angle, Field, Kind, Step, Value};
 
@@ -413,10 +413,10 @@ impl<'a> ReadRows<'a> {
             }
             (_, Value::Int(int)) => self.number(ui, about, int.value.to_string(), about.unit),
             (Kind::Angle(Angle::Radians), Value::F32(angle)) => {
-                self.number(ui, about, degrees(angle.to_degrees()), "\u{b0}");
+                self.number(ui, about, short(angle.to_degrees()), "\u{b0}");
             }
             (Kind::Angle(_), Value::F32(angle)) => {
-                self.number(ui, about, degrees(*angle), "\u{b0}");
+                self.number(ui, about, short(*angle), "\u{b0}");
             }
             (_, Value::F32(number)) => self.number(ui, about, exact(*number), about.unit),
             _ => self.row(ui, about, |_, ui, room| unknown(ui, room, "")),
@@ -523,13 +523,21 @@ impl<'a> ReadRows<'a> {
                     })
                 };
                 let whole = match is_angle {
-                    true => degrees(*number),
+                    true => short(*number),
                     false => exact(*number),
                 };
+                ui.name_next(&name.to_lowercase());
+                if !others.iter().all(same) {
+                    read_out(ui, inner, &[word(MIXED, dim)], MIXED);
+                    continue;
+                }
                 // The unit of all of them stands once: at the end of the last, as in its
-                // field. Those that are not the same have it, too.
+                // field, and as there it is the first to go.
                 let mut inner = inner;
-                if place == last && !unit.is_empty() {
+                let number_only = with_unit(ui, &whole, "");
+                let mut beside = inner;
+                beside.max.x -= unit_room(ui, unit);
+                if place == last && !unit.is_empty() && fits(ui, &number_only, beside) {
                     let small = ui.style().fonts.small;
                     let piece = Piece {
                         text: unit.into(),
@@ -541,13 +549,7 @@ impl<'a> ReadRows<'a> {
                     paint_piece_at(ui, at, &piece, small);
                     inner.max.x = left - 3.0;
                 }
-                ui.name_next(&name.to_lowercase());
-                if !others.iter().all(same) {
-                    read_out(ui, inner, &[word(MIXED, dim)], MIXED);
-                    continue;
-                }
-                let shown =
-                    fitted(ui, *number, "", inner).unwrap_or_else(|| with_unit(ui, &whole, ""));
+                let shown = fitted(ui, *number, "", inner).unwrap_or(number_only);
                 read_out(ui, inner, &shown, &whole);
             }
         });
@@ -566,11 +568,6 @@ fn count_of(items: usize) -> String {
 /// number and on the width of the panel: here they would come and go while the game runs.
 fn short(number: f32) -> String {
     format_number(number, 1, 3)
-}
-
-/// An angle, as in a field.
-fn degrees(angle: f32) -> String {
-    format_number(angle, 0, 3)
 }
 
 /// The same, but a small number is not shown as nothing. A field does show that: an angle
@@ -719,10 +716,10 @@ fn fits_at(ui: &mut Ui, pieces: &[Piece], room: Rect, font: f32) -> bool {
 /// A number with as many of its three decimals as have room, and its unit. `None` if it
 /// has no room even with one: a number that is cut says something that is not true.
 fn fitted(ui: &mut Ui, number: f32, unit: &str, room: Rect) -> Option<Vec<Piece>> {
-    let least = usize::from(unit != "\u{b0}");
-    let texts = (least..=3).rev().map(|most| match most {
-        3 if least == 1 => exact(number),
-        most => format_number(number, least, most),
+    let (least, most) = decimals_of(unit).unwrap_or((1, 3));
+    let texts = (least..=most).rev().map(|shown| match shown == most {
+        true if unit != "\u{b0}" && least == 1 => exact(number),
+        _ => format_number(number, least, shown),
     });
     for text in texts {
         let pieces = with_unit(ui, &text, unit);

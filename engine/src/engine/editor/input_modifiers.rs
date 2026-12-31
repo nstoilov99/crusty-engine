@@ -360,7 +360,7 @@ fn trigger_fields(ui: &mut Ui, trigger: &mut InputTrigger, actions: &[String]) {
     let seconds = |ui: &mut Ui, name: &str, value: &mut f32, width: f32| {
         ui.name_next(name);
         let field = DragValue::new(value).range(0.01..=10.0).speed(0.02);
-        field.decimals(2).unit("s").width(width).show(ui);
+        field.unit("s").width(width).show(ui);
     };
     match trigger {
         InputTrigger::Held { duration, .. } => seconds(ui, "duration", duration, FIELD_W),

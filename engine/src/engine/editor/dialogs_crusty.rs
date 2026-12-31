@@ -402,8 +402,6 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
                     .speed(0.01)
                     .range(0.001..=1000.0)
                     .range_line(false)
-                    .decimals(3)
-                    .min_decimals(0)
                     .unit("m")
                     .width(width)
                     .show(ui);

@@ -9,8 +9,9 @@ use std::ops::RangeInclusive;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::math::{Rect, Vec2};
 use crusty_gui::widgets::{
-    format_number, segmented_width, show_tooltip_for, unit_suffix, Button, Checkbox, ComboBox,
-    DragValue, FormRow, Note, ReadSlot, SectionTitle, SelectableValue, TextEdit,
+    decimals_of, format_number, quantity, segmented_width, show_tooltip_for, unit_suffix, Button,
+    Checkbox, ComboBox, DragValue, FormRow, Note, ReadSlot, SectionTitle, SelectableValue,
+    TextEdit,
 };
 use game_shared::net::local::{LOCAL_HOST, LOCAL_MODULE};
 use game_shared::net::protocol::ModuleAddr;
@@ -32,7 +33,7 @@ pub(super) type Words<'a> = [&'a str; 2];
 pub(super) struct Span {
     pub range: RangeInclusive<f32>,
     pub unit: &'static str,
-    /// So many digits after the point at most.
+    /// So many digits after the point at most, if the unit does not say it: `decimals_of`.
     pub decimals: usize,
 }
 
@@ -401,8 +402,10 @@ impl<'a> Rows<'a> {
 impl Span {
     /// The number as its field shows it.
     pub fn words(&self, number: f32) -> String {
-        let number = format_number(number, 0, self.decimals);
-        format!("{number}{}", unit_suffix(self.unit))
+        match decimals_of(self.unit) {
+            Some(_) => quantity(number, self.unit),
+            None => format_number(number, 0, self.decimals) + &unit_suffix(self.unit),
+        }
     }
 }
 
@@ -411,11 +414,17 @@ impl Span {
 pub(super) fn number(ui: &mut Ui, value: &mut f32, span: &Span) {
     let width = ui.available_size().x;
     let (from, to) = (*span.range.start(), *span.range.end());
-    let field = DragValue::new(value)
+    let field = DragValue::new(value);
+    let field = match decimals_of(span.unit) {
+        Some(_) => field,
+        None => {
+            let least = span.decimals.min(1);
+            field.decimals(span.decimals).min_decimals(least)
+        }
+    };
+    let field = field
         .speed(f64::from(to - from) / f64::from(width))
         .range(span.range.clone())
-        .decimals(span.decimals)
-        .min_decimals(span.decimals.min(1))
         .unit(span.unit)
         // Of a long range it says next to nothing, and with a sign the least is not the left.
         .range_line(from >= 0.0 && to - from <= RANGE_LINE_MOST)

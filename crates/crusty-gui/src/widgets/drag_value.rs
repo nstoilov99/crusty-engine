@@ -71,6 +71,8 @@ pub struct DragValue<'a> {
     speed: f64,
     range: Option<RangeInclusive<f32>>,
     unit: String,
+    /// The unit is in the last field of the row, and not in this one.
+    is_unit_elsewhere: bool,
     min_decimals: Option<usize>,
     max_decimals: Option<usize>,
     width: Option<f32>,
@@ -137,6 +139,7 @@ impl<'a> DragValue<'a> {
             speed: 0.1,
             range: None,
             unit: String::new(),
+            is_unit_elsewhere: false,
             min_decimals: None,
             max_decimals: None,
             width: None,
@@ -194,23 +197,32 @@ impl<'a> DragValue<'a> {
         self
     }
 
-    /// The unit of the number: grey, at the right end inside the field. A long number gives
-    /// up decimals before the unit goes. Of numbers side by side only the last has it.
+    /// The unit of the number: grey, at the right end inside the field. It also says how many
+    /// decimals there are, if nobody else does: [`decimals_of`]. Where the field is narrow it is
+    /// the first to go, and the tooltip has it.
     pub fn unit(mut self, unit: &str) -> Self {
         self.unit = unit.into();
         self
     }
 
-    /// Maximum shown decimal places. Default: speed-derived (like egui) —
-    /// `ceil(log10(1/speed))` plus two extra digits when needed to
-    /// round-trip the value.
+    /// The same for one of several side by side, of which only the last shows the unit.
+    pub fn unit_elsewhere(mut self, unit: &str) -> Self {
+        self.unit = unit.into();
+        self.is_unit_elsewhere = true;
+        self
+    }
+
+    /// Maximum shown decimal places. Default: that of the [unit](decimals_of), or
+    /// speed-derived (like egui): `ceil(log10(1/speed))` plus two extra digits when
+    /// needed to round-trip the value.
     pub fn decimals(mut self, decimals: usize) -> Self {
         self.max_decimals = Some(decimals);
         self
     }
 
     /// Minimum shown decimal places (trailing zeros kept up to this count).
-    /// Default: speed-derived, `ceil(log10(1/speed))` clamped to [0, 15].
+    /// Default: that of the [unit](decimals_of), or speed-derived, `ceil(log10(1/speed))`
+    /// clamped to [0, 15].
     pub fn min_decimals(mut self, decimals: usize) -> Self {
         self.min_decimals = Some(decimals);
         self
@@ -222,8 +234,9 @@ impl<'a> DragValue<'a> {
         } else {
             2
         };
-        let max = self.max_decimals.unwrap_or(auto + 2);
-        let min = self.min_decimals.unwrap_or(auto.min(max));
+        let (least, most) = decimals_of(&self.unit).unwrap_or((auto, auto + 2));
+        let max = self.max_decimals.unwrap_or(most);
+        let min = self.min_decimals.unwrap_or(least.min(max));
         (min, max.max(min))
     }
 
@@ -581,13 +594,14 @@ impl<'a> DragValue<'a> {
         self.paint_range(ui, rect, hover_anim);
         let number = self.shown(min_dec, max_dec);
         let is_whole = self.paint_value(ui, rect, &number, [min_dec, max_dec]);
-        let text = match self.mixed {
-            true => number,
-            false => format!("{number}{}", unit_suffix(&self.unit)),
+        let with_unit = |has_unit: bool| match has_unit && !self.mixed {
+            true => format!("{number}{}", unit_suffix(&self.unit)),
+            false => number.clone(),
         };
         if !is_whole && hovered && !pressed {
-            super::show_tooltip_for(ui, rect, &text);
+            super::show_tooltip_for(ui, rect, &with_unit(true));
         }
+        let text = with_unit(!self.is_unit_elsewhere);
         if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::DragValue, "", rect) {
             node.value = Some(text);
         }
@@ -623,9 +637,10 @@ impl<'a> DragValue<'a> {
             .rect_filled(Rect::from_min_max(line.min, to), 0.0, color);
     }
 
-    /// The number at the left and its unit at the right end, in what is left of the letter of
-    /// the axis. Where there is no room for all of it, the letter goes first, then decimals,
-    /// then the unit. Returns whether all of the number and its unit are there.
+    /// The number at the left, after the letter of its axis, and its unit at the right end.
+    /// Where there is no room for all of it, first the unit goes, then decimals, then the text
+    /// is a little smaller. The letter always stays: without it X, Y and Z look the same.
+    /// Returns whether all of the number and its unit are there.
     fn paint_value(
         &self,
         ui: &mut Ui,
@@ -641,7 +656,14 @@ impl<'a> DragValue<'a> {
         let border = style.metrics.border;
         let mut left = rect.min.x + 6.0 * k;
         let mut end = rect.max.x - self.inert_end - 6.0 * k;
-        let mut letter = None;
+        let width_of = |ui: &mut Ui, text: &str, size: f32| {
+            ui.painter().measure_text_family(text, size, None, mono).x
+        };
+        let at = |ui: &mut Ui, x: f32, size: f32| {
+            let line = ui.painter().measure_text_family("0", size, None, mono).y;
+            Pos2::new(x, rect.center().y - line * 0.5)
+        };
+        ui.ctx_mut().paint.push(PaintCmd::PushClip(rect));
         if let Some((name, color)) = &self.axis {
             let strip = Rect::from_min_size(
                 Pos2::new(rect.min.x + border, rect.min.y + border),
@@ -655,71 +677,60 @@ impl<'a> DragValue<'a> {
                 se: 0.0,
             };
             ui.painter().rect_filled(strip, rounding, *color);
-            left = strip.max.x + 3.0 * k;
-            end += 3.0 * k;
             let size = 10.0 * k;
-            let wide = ui.painter().measure_text_family(name, size, None, mono).x;
-            letter = Some((name, *color, size, wide + 3.0 * k));
+            let at = at(ui, strip.max.x + 3.0 * k, size);
+            // A small letter needs more light than a strip to be read as easily.
+            let light = color.lerp(Color::WHITE, 0.12);
+            ui.painter().text_family(at, name, size, light, None, mono);
+            left = at.x + width_of(ui, name, size) + 3.0 * k;
+            end += 3.0 * k;
         }
-        let letter_w = letter.map_or(0.0, |(.., wide)| wide);
-        // Also of several that are not the same: they are still metres.
-        let unit = &*self.unit;
+        // Several that are not the same have no number that could have a unit.
+        let unit = match self.is_unit_elsewhere || self.mixed {
+            true => "",
+            false => &*self.unit,
+        };
         let small = style.fonts.small;
         let unit_w = match unit {
             "" => 0.0,
-            unit => ui.painter().measure_text_family(unit, small, None, mono).x + 3.0 * k,
+            unit => width_of(ui, unit, small) + 3.0 * k,
         };
 
-        // The texts there can be, the best first. Nothing small is shown as none.
+        // The texts there can be, the best first.
         let mut texts = vec![number.to_string()];
         match &self.value {
-            _ if self.mixed => texts.push("\u{2014}".into()),
+            _ if self.mixed => {}
             Number::F32(value) => {
                 let least = if value.abs() < 10.0 { 1 } else { 0 };
                 let shorter = (least..max_dec).rev();
-                texts.extend(shorter.map(|most| self.text(min_dec.min(most), most)));
+                let shorter = shorter.map(|most| self.text(min_dec.min(most), most));
+                // Something small is not shown as nothing.
+                let is_zero = |text: &String| !text.contains(|c| matches!(c, '1'..='9'));
+                let is_none = is_zero(&texts[0]);
+                texts.extend(shorter.filter(|text| is_none || !is_zero(text)));
             }
             Number::Whole(..) => {}
         }
-        let sizes = texts.iter().map(|text| {
-            let size = ui.painter().measure_text_family(text, font, None, mono);
-            size.x
+        let room = end - left;
+        let shown = match width_of(ui, number, font) + unit_w <= room {
+            true => Some((number.to_string(), font, unit_w)),
+            false => {
+                let sizes = [font, font - k];
+                let mut all = sizes
+                    .iter()
+                    .flat_map(|size| texts.iter().map(move |text| (text, *size)));
+                let found = all.find(|(text, size)| width_of(ui, text, *size) <= room);
+                found.map(|(text, size)| (text.clone(), size, 0.0))
+            }
+        };
+        let (shown, size, unit_w) = shown.unwrap_or_else(|| {
+            // Cut without a sign, it would say something that is not true.
+            let size = font - k;
+            let mut painter = ui.painter();
+            let cut = painter.elide_family(number, size, room, crate::text::Elide::End, mono);
+            (cut, size, 0.0)
         });
-        let sizes: Vec<f32> = sizes.collect();
-        let fits = |letter_w: f32, unit_w: f32, at: usize| {
-            (sizes[at] + letter_w + unit_w <= end - left).then_some((at, letter_w, unit_w))
-        };
-        let with = |unit_w: f32| {
-            let mut all = 0..sizes.len();
-            all.find_map(|at| fits(letter_w, unit_w, at).or_else(|| fits(0.0, unit_w, at)))
-        };
-        let found = match self.mixed {
-            // The word says more than the unit, and the unit more than the letter.
-            true => (0..sizes.len()).find_map(|at| {
-                let parts = [
-                    (letter_w, unit_w),
-                    (0.0, unit_w),
-                    (letter_w, 0.0),
-                    (0.0, 0.0),
-                ];
-                parts
-                    .into_iter()
-                    .find_map(|(letter, unit)| fits(letter, unit, at))
-            }),
-            false => with(unit_w).or_else(|| with(0.0)),
-        };
-        let (shown, letter_w, unit_w) = found.unwrap_or((0, 0.0, 0.0));
-        let shown = &texts[shown];
 
-        let height =
-            |ui: &mut Ui, size: f32| ui.painter().measure_text_family("0", size, None, mono).y;
-        let at =
-            |ui: &mut Ui, x: f32, size: f32| Pos2::new(x, rect.center().y - height(ui, size) * 0.5);
-        ui.ctx_mut().paint.push(PaintCmd::PushClip(rect));
-        if let Some((name, color, size, _)) = letter.filter(|_| letter_w > 0.0) {
-            let at = at(ui, left, size);
-            ui.painter().text_family(at, name, size, color, None, mono);
-        }
         if unit_w > 0.0 {
             let at = at(ui, end - unit_w + 3.0 * k, small);
             let color = palette.text_secondary;
@@ -729,11 +740,32 @@ impl<'a> DragValue<'a> {
             true => palette.text_secondary,
             false => palette.text,
         };
-        let at = at(ui, left + letter_w, font);
-        ui.painter().text_family(at, shown, font, color, None, mono);
+        let at = at(ui, left, size);
+        ui.painter()
+            .text_family(at, &shown, size, color, None, mono);
         ui.ctx_mut().paint.push(PaintCmd::PopClip);
         shown == number && (unit_w > 0.0 || unit.is_empty())
     }
+}
+
+/// How many digits after the point a number with this unit has, at least and at most: one
+/// quantity looks the same in a field, on a ruler and where it is only read. `None` for a unit
+/// without a rule, and for none.
+pub fn decimals_of(unit: &str) -> Option<(usize, usize)> {
+    Some(match unit {
+        "m" | "m/s" | "m/s\u{b2}" | "\u{b0}" | "\u{b0}/s" | "\u{d7}" => (1, 3),
+        "s" => (3, 3),
+        "ms" => (2, 2),
+        "px" => (0, 1),
+        _ => return None,
+    })
+}
+
+/// A number with its unit, as a field shows them: `1.5 m`, `0.250 s`. For a ruler, a playhead,
+/// a tooltip or a [`ReadSlot`](super::ReadSlot).
+pub fn quantity(number: f32, unit: &str) -> String {
+    let (least, most) = decimals_of(unit).unwrap_or((0, 3));
+    format_number(number, least, most) + &unit_suffix(unit)
 }
 
 /// What stands after a number that has this unit.
@@ -812,7 +844,23 @@ fn whole_number(typed: &str) -> Option<i128> {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_number, group_digits, whole_number};
+    use super::{format_number, group_digits, quantity, whole_number};
+
+    #[test]
+    fn a_quantity_looks_the_same_everywhere() {
+        for (number, unit, text) in [
+            (0.0, "m", "0.0 m"),
+            (-6.0, "m", "-6.0 m"),
+            (0.075, "m", "0.075 m"),
+            (45.0, "\u{b0}", "45.0\u{b0}"),
+            (0.25, "s", "0.250 s"),
+            (4.0, "ms", "4.00 ms"),
+            (12.0, "wires", "12 wires"),
+            (0.5, "", "0.5"),
+        ] {
+            assert_eq!(quantity(number, unit), text);
+        }
+    }
 
     #[test]
     fn a_large_number_has_groups_of_three() {

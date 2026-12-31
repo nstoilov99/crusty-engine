@@ -377,8 +377,6 @@ fn import_fields(
             .speed(0.01)
             .range(0.001..=1000.0)
             .range_line(false)
-            .decimals(3)
-            .min_decimals(0)
             .unit("×")
             .width(if presets { room - 76.0 } else { room })
             .show(ui);

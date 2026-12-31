@@ -144,8 +144,6 @@ pub(super) fn time_field(time: &mut f32, length: f32) -> DragValue<'_> {
     DragValue::new(time)
         .range(0.0..=length)
         .speed(0.005)
-        .decimals(3)
-        .min_decimals(3)
         .unit("s")
         .width(TIME_W)
 }

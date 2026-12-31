@@ -246,8 +246,6 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             DragValue::new(&mut time)
                 .speed(0.01)
                 .unit("s")
-                .decimals(3)
-                .min_decimals(2)
                 .width(ui.available_size().x)
                 .show(ui);
         });
@@ -264,8 +262,6 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             .show(ui, |ui| {
                 DragValue::new(&mut duration)
                     .speed(0.01)
-                    .decimals(3)
-                    .min_decimals(2)
                     .unit("s")
                     .width(ui.available_size().x)
                     .show_full(ui)
