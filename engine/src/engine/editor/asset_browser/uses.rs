@@ -2,7 +2,7 @@
 //! entities first so the warning can name the object that needs repair.
 
 use super::AssetRegistry;
-use crate::engine::assets::asset_source::{with_slashes, AssetFiles};
+use crate::engine::assets::asset_source::{clean, with_slashes, AssetFiles};
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::{ComponentRegistry, Name, Parent, World};
 use crate::engine::scene::{prefab::is_at, Instance};
@@ -29,13 +29,26 @@ fn component_ref(value: &Value, path: &str) -> bool {
 }
 
 fn file_ref(text: &str, path: &str) -> bool {
-    fn has(value: &ron::Value, path: &str) -> bool {
+    any_text(text, path, |it| refers(it, path))
+}
+
+/// A material names its textures from the folder that it is in.
+fn material_ref(material: &str, text: &str, path: &str) -> bool {
+    let folder = material.rsplit_once('/').map_or("", |(folder, _)| folder);
+    any_text(text, path, |it| {
+        !it.is_empty() && refers(&clean(&format!("{folder}/{it}")), path)
+    })
+}
+
+/// Whether one of the texts in the file `text` is what `is_it` looks for.
+fn any_text(text: &str, path: &str, is_it: impl Fn(&str) -> bool + Copy) -> bool {
+    fn has(value: &ron::Value, is_it: impl Fn(&str) -> bool + Copy) -> bool {
         use ron::Value::*;
         match value {
-            String(text) => refers(text, path),
-            Map(map) => map.iter().any(|(_, v)| has(v, path)),
-            Seq(items) => items.iter().any(|v| has(v, path)),
-            Option(Some(value)) => has(value, path),
+            String(text) => is_it(text),
+            Map(map) => map.iter().any(|(_, v)| has(v, is_it)),
+            Seq(items) => items.iter().any(|v| has(v, is_it)),
+            Option(Some(value)) => has(value, is_it),
             _ => false,
         }
     }
@@ -45,9 +58,9 @@ fn file_ref(text: &str, path: &str) -> bool {
         return false;
     }
     match ron::from_str::<ron::Value>(text) {
-        Ok(value) => has(&value, path),
+        Ok(value) => has(&value, is_it),
         // A partially edited document can still contain a valid link.
-        Err(_) => text.split('"').skip(1).step_by(2).any(|s| refers(s, path)),
+        Err(_) => text.split('"').skip(1).step_by(2).any(is_it),
     }
 }
 
@@ -99,7 +112,9 @@ impl AssetUses {
     }
 
     pub fn document(&mut self, path: &str, file: &str, text: &str) {
-        if !is_at(file, path) && file_ref(text, path) {
+        let is_material = file.ends_with(".material");
+        let refers = file_ref(text, path) || (is_material && material_ref(file, text, path));
+        if !is_at(file, path) && refers {
             self.documents.insert(file.to_owned());
         }
     }
@@ -126,6 +141,12 @@ impl AssetUses {
                 None => self.unreadable += 1,
             }
         }
+    }
+
+    /// The files that have it in them, scenes first. One that was never saved has no name.
+    pub fn files(self) -> Vec<String> {
+        let all = self.scenes.into_iter().chain(self.documents);
+        all.filter(|file| !file.is_empty()).collect()
     }
 
     pub fn names(self) -> Vec<String> {
@@ -175,6 +196,27 @@ mod tests {
         assert!(!file_ref(r#"(name:"models/a.fbx backup")"#, "models/a.fbx"));
         assert!(!file_ref("// \"a.fbx\"\n()", "a.fbx"));
     }
+    #[test]
+    fn a_material_names_its_textures_from_its_folder() {
+        let mut uses = AssetUses::default();
+        let path = "textures/wood.png";
+        for (file, text) in [
+            (
+                "mat/a.material",
+                r#"(albedo_texture:"../textures/wood.png")"#,
+            ),
+            ("textures/b.material", r#"(albedo_texture:"wood.png")"#),
+            ("c.material", r#"(albedo_texture:"textures/wood.png")"#),
+            ("mat/d.material", r#"(albedo_texture:"wood.png")"#),
+        ] {
+            uses.document(path, file, text);
+        }
+        assert_eq!(
+            uses.files(),
+            ["c.material", "mat/a.material", "textures/b.material"]
+        );
+    }
+
     #[test]
     fn saved_documents_can_have_different_shapes() {
         for file in [
