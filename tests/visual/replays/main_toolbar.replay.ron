@@ -12,7 +12,7 @@
     (frame: 27, do: Click(widget: "toolbar/add")),
     (frame: 31, do: Click(widget: "toolbar/add/Cube")),
     (frame: 36, do: AssertWidget(widget: "dock/hierarchy/entities/Cube", checked: true)),
-    (frame: 36, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "0.5 m")),
+    (frame: 36, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "0.5")),
     (frame: 38, do: Capture("added")),
 
     // One undo step for one entry of the menu.

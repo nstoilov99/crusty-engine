@@ -501,8 +501,7 @@ impl<'a> ReadRows<'a> {
             // A time that runs needs all of its digits: it is a moment in a clip.
             (true, Some((least @ 2.., _))) => format_number(number, least, least),
             (true, _) => format_number(number, 1, 1),
-            (false, _) if unit == "\u{b0}" => short(number),
-            (false, _) => exact(number),
+            (false, _) => at_rest(number, unit),
         }
     }
 
@@ -578,7 +577,8 @@ impl<'a> ReadRows<'a> {
                 }
                 let whole = rows.shown(*number, unit);
                 let shown = fitted(ui, *number, &whole, inner);
-                read_out(ui, inner, &[shown], &whole);
+                // A script sees the small step that one decimal hides.
+                read_out(ui, inner, &[shown], &at_rest(*number, unit));
                 all_digits(ui, inner, &whole, *number, unit);
             }
         });
@@ -606,6 +606,14 @@ fn count_of(items: usize) -> String {
 /// number and on the width of the panel: here they would come and go while the game runs.
 fn short(number: f32) -> String {
     format_number(number, 1, 3)
+}
+
+/// The digits of a value that does not move.
+fn at_rest(number: f32, unit: &str) -> String {
+    match unit {
+        "\u{b0}" => short(number),
+        _ => exact(number),
+    }
 }
 
 /// The same, but a small number is not shown as nothing. A field does show that: an angle
