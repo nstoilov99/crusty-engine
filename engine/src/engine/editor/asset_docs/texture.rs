@@ -1,0 +1,320 @@
+//! What is open in the tab of a picture: its texels, what to know about its file, and which
+//! part of it is seen how large. `texture_crusty` draws it. Nothing here changes the file.
+
+use std::sync::Arc;
+
+use crusty_gui::math::{Pos2, Rect, Vec2};
+use image::{imageops, DynamicImage, Rgba, RgbaImage};
+use vulkano::image::view::ImageView;
+
+use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::assets::metadata::size_in_words;
+use crate::engine::assets::texture::decoded;
+
+/// What of the texels is shown. One channel alone is gray.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Channels {
+    #[default]
+    All,
+    Red,
+    Green,
+    Blue,
+    Alpha,
+}
+
+impl Channels {
+    pub const ALL: [Self; 5] = [Self::All, Self::Red, Self::Green, Self::Blue, Self::Alpha];
+    pub const LABELS: [&'static str; 5] = ["All", "R", "G", "B", "A"];
+
+    fn of(self, texel: Rgba<u8>) -> Rgba<u8> {
+        let Rgba([r, g, b, a]) = texel;
+        let one = match self {
+            Self::All => return texel,
+            Self::Red => r,
+            Self::Green => g,
+            Self::Blue => b,
+            Self::Alpha => a,
+        };
+        Rgba([one, one, one, 255])
+    }
+}
+
+/// What the screen shows of a picture: these channels, at this power of two of its size. The
+/// GPU only blends neighbours, so a large one is halved before, and the texels of one that is
+/// seen from near are made of several, so that they have edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    pub channels: Channels,
+    pub power: i32,
+}
+
+/// The side of the largest picture that is made larger.
+const MOST_TEXELS: u32 = 4096;
+const LEAST_ZOOM: f32 = 1.0 / 64.0;
+const MOST_ZOOM: f32 = 64.0;
+
+/// How large the picture is on the screen, and where.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Look {
+    /// `None`: all of it is seen, however large the tab is.
+    pub zoom: Option<f32>,
+    /// Of the middle of the picture from the middle of the tab, in points.
+    pub offset: Vec2,
+}
+
+impl Look {
+    pub const FIT: Self = Self {
+        zoom: None,
+        offset: Vec2::ZERO,
+    };
+    pub const ONE_TO_ONE: Self = Self {
+        zoom: Some(1.0),
+        offset: Vec2::ZERO,
+    };
+}
+
+pub struct TextureDoc {
+    /// Below the content folder.
+    pub path: String,
+    files: AssetFiles,
+    pub picture: RgbaImage,
+    pub facts: Vec<(&'static str, String)>,
+    pub has_alpha: bool,
+    pub channels: Channels,
+    pub look: Look,
+    /// The pointer when the picture was moved last.
+    pub dragged_from: Option<Pos2>,
+    /// What the tab needs now. `None` until it is drawn.
+    pub wanted: Option<Shown>,
+    /// What the host uploaded.
+    pub uploaded: Option<(Shown, Arc<ImageView>)>,
+    /// The file changed and cannot be read any more. The picture is the one from before.
+    pub problem: Option<String>,
+}
+
+impl TextureDoc {
+    pub fn open(files: AssetFiles, path: &str) -> Result<Self, String> {
+        let (picture, facts, has_alpha) = read(&files, path)?;
+        Ok(Self {
+            path: path.into(),
+            files,
+            picture,
+            facts,
+            has_alpha,
+            channels: Channels::All,
+            look: Look::FIT,
+            dragged_from: None,
+            wanted: None,
+            uploaded: None,
+            problem: None,
+        })
+    }
+
+    /// Another program wrote the file.
+    pub fn file_changed(&mut self) {
+        match read(&self.files, &self.path) {
+            Ok((picture, facts, has_alpha)) => {
+                (self.picture, self.facts, self.has_alpha) = (picture, facts, has_alpha);
+                (self.uploaded, self.problem) = (None, None);
+            }
+            Err(why) => self.problem = Some(why),
+        }
+    }
+
+    fn size(&self) -> Vec2 {
+        Vec2::new(self.picture.width() as f32, self.picture.height() as f32)
+    }
+
+    /// Pixels of the screen for one texel.
+    pub fn zoom_in(&self, view: Rect) -> f32 {
+        let size = self.size();
+        let fit = (view.width() / size.x).min(view.height() / size.y);
+        // A small one is not blown up until nobody knows it any more.
+        self.look.zoom.unwrap_or(fit.clamp(LEAST_ZOOM, 16.0))
+    }
+
+    /// Where the picture is, in points like `view`.
+    pub fn place(&self, view: Rect) -> Rect {
+        let size = self.size() * self.zoom_in(view);
+        Rect::from_center_size(view.center() + self.look.offset, size)
+    }
+
+    /// Larger or smaller around `at`, which stays where it is.
+    pub fn zoom_at(&mut self, view: Rect, at: Pos2, times: f32) {
+        let before = self.zoom_in(view);
+        let zoom = (before * times).clamp(LEAST_ZOOM, MOST_ZOOM);
+        let from_middle = at - (view.center() + self.look.offset);
+        self.look = Look {
+            zoom: Some(zoom),
+            offset: self.look.offset + from_middle * (1.0 - zoom / before),
+        };
+    }
+
+    /// The place of a texel and what it holds.
+    pub fn texel_at(&self, view: Rect, at: Pos2) -> Option<(u32, u32, [u8; 4])> {
+        let from = (at - self.place(view).min) * (1.0 / self.zoom_in(view));
+        if from.x < 0.0 || from.y < 0.0 {
+            return None;
+        }
+        let (x, y) = (from.x as u32, from.y as u32);
+        Some((x, y, self.picture.get_pixel_checked(x, y)?.0))
+    }
+
+    /// Which power of two of the picture is closest to what is on the screen. `scale` is how
+    /// many pixels a point has.
+    pub fn power_for(&self, zoom: f32, scale: f32) -> i32 {
+        let side = self.picture.width().max(self.picture.height());
+        let zoom = zoom * scale;
+        if zoom < 1.0 {
+            // Never less than a texel.
+            return (zoom.log2().floor() as i32 + 1)
+                .max(-(side.ilog2() as i32))
+                .min(0);
+        }
+        let most = (MOST_TEXELS / side).checked_ilog2().unwrap_or(0) as i32;
+        // One more than there is on the screen: the edges are half as soft.
+        match zoom > 1.0 {
+            true => (zoom.log2().ceil() as i32 + 1).min(most),
+            false => 0,
+        }
+    }
+
+    pub fn make(&self, shown: Shown) -> RgbaImage {
+        let mut picture = self.picture.clone();
+        if shown.channels != Channels::All {
+            for texel in picture.pixels_mut() {
+                *texel = shown.channels.of(*texel);
+            }
+        }
+        let (width, height) = picture.dimensions();
+        let times = 1_u32 << shown.power.unsigned_abs();
+        match shown.power {
+            0 => picture,
+            1.. => imageops::resize(&picture, width * times, height * times, imageops::Nearest),
+            _ => {
+                let small = |side: u32| side.div_ceil(times).max(1);
+                imageops::thumbnail(&picture, small(width), small(height))
+            }
+        }
+    }
+}
+
+type Read = (RgbaImage, Vec<(&'static str, String)>, bool);
+
+fn read(files: &AssetFiles, path: &str) -> Result<Read, String> {
+    let bytes = files.read_bytes(path).map_err(|e| e.to_string())?;
+    let picture = decoded(path, &bytes).map_err(|e| e.to_string())?;
+    if picture.width() == 0 || picture.height() == 0 {
+        return Err("it has no texels".into());
+    }
+    let has_alpha = picture.color().has_alpha();
+    let facts = vec![
+        (
+            "Size",
+            format!("{} \u{D7} {} px", picture.width(), picture.height()),
+        ),
+        ("Channels", channels_of(&picture)),
+        ("Format", format_of(path, &bytes)),
+        ("File size", size_in_words(bytes.len() as u64)),
+    ];
+    Ok((picture.into_rgba8(), facts, has_alpha))
+}
+
+fn channels_of(picture: &DynamicImage) -> String {
+    let color = picture.color();
+    let names = match (color.channel_count(), color.has_alpha()) {
+        (1, _) => "Gray",
+        (2, _) => "Gray, alpha",
+        (3, _) => "RGB",
+        _ => "RGBA",
+    };
+    let bits = color.bits_per_pixel() / u16::from(color.channel_count());
+    format!("{names}, {bits} bits each")
+}
+
+/// By what is in it: some files have the ending of another format.
+fn format_of(path: &str, bytes: &[u8]) -> String {
+    let format = image::guess_format(bytes).or_else(|_| image::ImageFormat::from_path(path));
+    let name = |format: image::ImageFormat| format.extensions_str().first().copied();
+    let name = format.ok().and_then(name).unwrap_or("Unknown");
+    match name {
+        "jpg" => "JPEG".into(),
+        name => name.to_uppercase(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(width: u32, height: u32) -> TextureDoc {
+        let picture = RgbaImage::from_fn(width, height, |x, y| Rgba([x as u8, y as u8, 9, 128]));
+        let folder = std::env::temp_dir();
+        let name = format!("crusty_picture_{}_{width}x{height}.png", std::process::id());
+        picture.save(folder.join(&name)).unwrap();
+        let doc = TextureDoc::open(AssetFiles::in_folder(&folder), &name).unwrap();
+        std::fs::remove_file(folder.join(&name)).unwrap();
+        doc
+    }
+
+    fn view() -> Rect {
+        Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(400.0, 200.0))
+    }
+
+    #[test]
+    fn it_says_what_the_file_is() {
+        let doc = doc(8, 4);
+        assert!(doc.has_alpha);
+        assert_eq!(doc.facts[0].1, "8 \u{D7} 4 px");
+        assert_eq!(doc.facts[1].1, "RGBA, 8 bits each");
+        assert_eq!(doc.facts[2].1, "PNG");
+    }
+
+    #[test]
+    fn all_of_it_fits_in_the_middle() {
+        let doc = doc(100, 100);
+        assert_eq!(doc.zoom_in(view()), 2.0);
+        let place = doc.place(view());
+        assert_eq!(place.center(), view().center());
+        assert_eq!(place.height(), 200.0);
+    }
+
+    #[test]
+    fn the_wheel_keeps_what_is_under_the_pointer() {
+        let mut doc = doc(100, 100);
+        let at = Pos2::new(260.0, 90.0);
+        let before = doc.texel_at(view(), at).unwrap();
+        for times in [1.5, 3.0, 0.7] {
+            doc.zoom_at(view(), at, times);
+            assert_eq!(doc.texel_at(view(), at), Some(before));
+        }
+        doc.zoom_at(view(), at, 1e9);
+        assert_eq!(doc.zoom_in(view()), MOST_ZOOM);
+        assert_eq!(doc.texel_at(view(), Pos2::new(-9e6, 0.0)), None);
+    }
+
+    #[test]
+    fn one_channel_is_gray() {
+        let doc = doc(8, 4);
+        let make = |channels, power| doc.make(Shown { channels, power });
+        assert_eq!(make(Channels::Red, 0).get_pixel(5, 2).0, [5, 5, 5, 255]);
+        assert_eq!(
+            make(Channels::Alpha, 0).get_pixel(5, 2).0,
+            [128, 128, 128, 255]
+        );
+        assert_eq!(make(Channels::All, 0).get_pixel(5, 2).0, [5, 2, 9, 128]);
+        assert_eq!(make(Channels::Red, 2).get_pixel(23, 0).0, [5, 5, 5, 255]);
+        assert_eq!(make(Channels::Red, -2).dimensions(), (2, 1));
+    }
+
+    #[test]
+    fn it_is_made_as_large_as_the_screen_needs() {
+        let small = doc(64, 64);
+        assert_eq!(small.power_for(1.0, 1.0), 0);
+        assert_eq!(small.power_for(0.3, 1.0), -1);
+        assert_eq!(small.power_for(0.001, 1.0), -6);
+        assert_eq!(small.power_for(8.0, 1.0), 4);
+        // 64 times 64 is as large as they get.
+        assert_eq!(small.power_for(64.0, 1.0), 6);
+    }
+}

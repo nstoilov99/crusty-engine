@@ -4,6 +4,8 @@
 //! secondary-OS-window system). The enum survives because `EditorAction`
 //! and per-editor save/dirty state key off it.
 
+use crate::engine::assets::asset_type::AssetType;
+
 /// Which editor slice a per-file save/close request targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SecondaryWindowKind {
@@ -44,14 +46,25 @@ impl SecondaryWindowKind {
 pub enum AssetDocKind {
     /// Of a `.material` or a `.matinst`.
     Material,
+    Texture,
 }
 
 impl AssetDocKind {
-    const ALL: [Self; 1] = [Self::Material];
+    const ALL: [Self; 2] = [Self::Material, Self::Texture];
+
+    /// The viewer of assets of this type.
+    pub fn of_asset(asset: AssetType) -> Option<Self> {
+        match asset {
+            AssetType::Material => Some(Self::Material),
+            AssetType::Texture => Some(Self::Texture),
+            _ => None,
+        }
+    }
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Material => "Material",
+            Self::Texture => "Texture",
         }
     }
 
@@ -59,6 +72,7 @@ impl AssetDocKind {
     pub fn prefix(self) -> &'static str {
         match self {
             Self::Material => "material",
+            Self::Texture => "texture",
         }
     }
 

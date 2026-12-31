@@ -3509,9 +3509,9 @@ impl App {
                             self.open_blend_space_document(relative);
                             #[cfg(not(feature = "editor"))]
                             let _ = relative;
-                        } else if asset_type == AssetType::Material {
+                        } else if let Some(kind) = AssetDocKind::of_asset(asset_type) {
                             let path = asset_source::with_slashes(&meta_path);
-                            self.open_asset_document(AssetDocKind::Material, path);
+                            self.open_asset_document(kind, path);
                         } else if asset_type == AssetType::Table {
                             #[cfg(feature = "editor")]
                             self.open_table_document(asset_source::with_slashes(&meta_path));
@@ -7089,8 +7089,8 @@ impl App {
                             mesh_tex.insert(tab.clone(), id);
                         }
                     }
-                } else if let Some(view) = asset_docs.picture(tab) {
-                    let has_preview = preview_keys.contains(tab);
+                } else if let Some((view, is_drawn)) = asset_docs.picture(tab) {
+                    let has_preview = !is_drawn || preview_keys.contains(tab);
                     if let Some(id) = fw.ensure_mesh_texture(tab, view, has_preview) {
                         mesh_tex.insert(tab.clone(), id);
                     }

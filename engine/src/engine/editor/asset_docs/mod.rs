@@ -5,9 +5,12 @@
 mod material;
 mod material_crusty;
 mod material_preview;
+mod texture;
+mod texture_crusty;
 
 pub use material::{is_instance, MaterialDoc, TextureSlot};
 pub use material_preview::MaterialPreviewRenderer;
+pub use texture::TextureDoc;
 
 use std::collections::HashMap;
 
@@ -24,9 +27,13 @@ use super::inspector_panel::InspectorPanel;
 use super::secondary_kind::AssetDocKind;
 use crate::engine::assets::asset_source::AssetFiles;
 
+/// Why there is no copy of unsaved work of one that is only looked at.
+const CANNOT_CHANGE: &str = "nothing in it can be changed here";
+
 /// What is open in the tab of an asset.
 pub enum AssetDocument {
     Material(Box<MaterialDoc>),
+    Texture(Box<TextureDoc>),
 }
 
 impl AssetDocument {
@@ -34,6 +41,9 @@ impl AssetDocument {
         match kind {
             AssetDocKind::Material => {
                 MaterialDoc::open(files, path).map(|doc| Self::Material(Box::new(doc)))
+            }
+            AssetDocKind::Texture => {
+                TextureDoc::open(files, path).map(|doc| Self::Texture(Box::new(doc)))
             }
         }
     }
@@ -49,12 +59,14 @@ impl AssetDocument {
             AssetDocKind::Material => {
                 MaterialDoc::restore(files, path, text).map(|doc| Self::Material(Box::new(doc)))
             }
+            AssetDocKind::Texture => Err(CANNOT_CHANGE.into()),
         }
     }
 
     pub fn is_dirty(&self) -> bool {
         match self {
             Self::Material(doc) => doc.is_dirty(),
+            Self::Texture(_) => false,
         }
     }
 
@@ -62,12 +74,14 @@ impl AssetDocument {
     pub fn text(&self) -> Result<String, String> {
         match self {
             Self::Material(doc) => doc.text(),
+            Self::Texture(_) => Err(CANNOT_CHANGE.into()),
         }
     }
 
     pub fn save(&mut self) -> Result<(), String> {
         match self {
             Self::Material(doc) => doc.save(),
+            Self::Texture(_) => Ok(()),
         }
     }
 
@@ -83,12 +97,14 @@ impl AssetDocument {
     pub fn undo(&mut self) {
         match self {
             Self::Material(doc) => doc.undo(),
+            Self::Texture(_) => {}
         }
     }
 
     pub fn redo(&mut self) {
         match self {
             Self::Material(doc) => doc.redo(),
+            Self::Texture(_) => {}
         }
     }
 
@@ -99,6 +115,7 @@ impl AssetDocument {
                 let stack = doc.stack();
                 (stack.undo_description(), stack.redo_description())
             }
+            Self::Texture(_) => (None, None),
         }
     }
 }
@@ -132,6 +149,7 @@ pub fn asset_doc_panel(ui: &mut Ui, rect: Rect, ctx: AssetDocCtx) {
     };
     match ctx.doc {
         AssetDocument::Material(doc) => material_crusty::show(ui, rect, doc, panel),
+        AssetDocument::Texture(doc) => texture_crusty::show(ui, rect, doc, panel),
     }
 }
 

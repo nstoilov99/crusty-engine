@@ -2,8 +2,10 @@
 //! a save or a changed file does to the rest of the editor.
 
 use super::*;
+use rust_engine::engine::assets::texture::Holds;
 use rust_engine::engine::editor::asset_docs::{
-    asset_doc_panel, AssetDocCtx, AssetDocument, MaterialDoc, MaterialPreviewRenderer, TextureSlot,
+    asset_doc_panel, AssetDocCtx, AssetDocument, MaterialDoc, MaterialPreviewRenderer, TextureDoc,
+    TextureSlot,
 };
 use rust_engine::engine::editor::mesh_editor::{MeshPreviewRenderer, MeshPreviewState};
 use rust_engine::engine::gui::crusty::{Rect as CRect, TextureId, Ui as CUi};
@@ -95,14 +97,16 @@ impl AssetDocs {
         })
     }
 
-    /// The picture of `tab`, once there is one.
-    pub(super) fn picture(&self, tab: &str) -> Option<Arc<ImageView>> {
+    /// The picture of `tab`, once there is one, and whether it has content only in a frame
+    /// that draws it.
+    pub(super) fn picture(&self, tab: &str) -> Option<(Arc<ImageView>, bool)> {
         let doc = self.open.iter().find(|(key, _)| tab_of(key) == tab)?.1;
         match doc {
             AssetDocument::Material(doc) => {
                 let (_, target) = doc.preview.as_ref()?;
-                Some(target.texture.image_view())
+                Some((target.texture.image_view(), true))
             }
+            AssetDocument::Texture(doc) => Some((doc.uploaded.as_ref()?.1.clone(), false)),
         }
     }
 
@@ -113,8 +117,8 @@ impl AssetDocs {
         }
     }
 
-    /// Tells the render thread which pictures are new, are others now, or are gone. Only those
-    /// that `previews` draws in this frame: the image of another one can be without content.
+    /// Tells the render thread which pictures are new, are others now, or are gone. `previews`
+    /// are drawn in this frame.
     pub(super) fn register(
         &mut self,
         packet: &mut FramePacket,
@@ -129,10 +133,10 @@ impl AssetDocs {
             stays
         });
         for tab in open {
-            let Some(view) = self.picture(&tab) else {
+            let Some((view, is_drawn)) = self.picture(&tab) else {
                 continue;
             };
-            if !previews.iter().any(|(of, _)| *of == tab) {
+            if is_drawn && !previews.iter().any(|(of, _)| *of == tab) {
                 continue;
             }
             let Some(known) = self.pictures.get_mut(&tab) else {
@@ -232,7 +236,15 @@ impl App {
         let is_it = |path: &str| asset_source::content_key(path) == changed;
         let messages = &mut self.editor.console.messages;
         for ((_, path), doc) in &mut self.editor.scene.asset_docs.open {
-            let AssetDocument::Material(doc) = doc;
+            let doc = match doc {
+                AssetDocument::Material(doc) => doc,
+                AssetDocument::Texture(doc) => {
+                    if is_it(path) {
+                        doc.file_changed();
+                    }
+                    continue;
+                }
+            };
             let knew = doc.changed_on_disk;
             doc.files_changed(is_it);
             doc.textures.retain(|_, (path, _)| !is_it(path));
@@ -248,6 +260,11 @@ impl App {
     pub fn build_asset_previews(&mut self) -> Vec<(String, PreviewPass)> {
         let gpu = self.core.renderer.gpu.clone();
         let docs = &mut self.editor.scene.asset_docs;
+        for doc in docs.open.values_mut() {
+            if let AssetDocument::Texture(doc) = doc {
+                upload_picture(doc, &gpu);
+            }
+        }
         let mesh_renderer = self.editor.mesh_preview_renderer.as_ref();
         let Some(mesh_renderer) = mesh_renderer.filter(|_| !docs.open.is_empty()) else {
             return Vec::new();
@@ -270,7 +287,9 @@ impl App {
         let meshes = self.core.asset_manager.meshes.read();
         let mut result = Vec::new();
         for (key, doc) in &mut docs.open {
-            let AssetDocument::Material(doc) = doc;
+            let AssetDocument::Material(doc) = doc else {
+                continue;
+            };
             if !std::mem::take(&mut doc.is_drawn) {
                 continue;
             }
@@ -293,6 +312,22 @@ impl App {
         }
         result
     }
+}
+
+/// Gives the GPU what the tab shows of the picture, if it has something else.
+fn upload_picture(doc: &mut TextureDoc, gpu: &GpuContext) {
+    let known = doc.uploaded.as_ref().map(|(shown, _)| *shown);
+    let Some(wanted) = doc.wanted.filter(|wanted| known != Some(*wanted)) else {
+        return;
+    };
+    let picture = doc.make(wanted);
+    let view = gpu.textures.add_picture(&picture, Holds::Color);
+    match view.and_then(|view| gpu.upload().map(|()| view)) {
+        Ok(view) => doc.uploaded = Some((wanted, view)),
+        Err(why) => doc.problem = Some(why.to_string()),
+    }
+    // One that failed is not tried in every frame.
+    doc.wanted = None;
 }
 
 /// The material as it is in the tab, with the textures that can be read.
