@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::Path;
 
 use crate::engine::ecs::SceneView;
-use crusty_gui::context::{Direction, Ui, UiOptions};
+use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers, Shortcut};
 use crusty_gui::math::{Pos2, Rect, Vec2};
@@ -28,6 +28,14 @@ const SUGGESTION_H: f32 = 24.0;
 const LINE: f32 = 16.0;
 /// The rows of the log that stay in view above the details of one.
 const ROWS_ABOVE: f32 = 4.0;
+/// Under this width the search has a row of its own, and all of it.
+const ONE_ROW: f32 = 645.0;
+/// The column of the files that messages are about.
+const SOURCE_W: f32 = 200.0;
+const FOOTER_H: f32 = 24.0;
+/// Between the log and the command line, and below that.
+const COMMAND_GAP: f32 = 4.0;
+const MOST_SUGGESTIONS: usize = 6;
 /// Under this width a row has no time and no source, and the message up to three lines.
 const COMPACT: f32 = 480.0;
 
@@ -102,6 +110,15 @@ impl LogView {
         }
     }
 
+    /// How many messages of the log are not shown.
+    fn hidden(&self, log: &ConsoleLog) -> u64 {
+        let (info, warn, err) = log.counts();
+        let shown: u64 = (self.index.runs.iter())
+            .map(|run| run.last - run.first + 1)
+            .sum();
+        ((info + warn + err) as u64).saturating_sub(shown)
+    }
+
     fn copy(&self, log: &ConsoleLog) {
         let mut lines = Vec::new();
         for run in &self.index.runs {
@@ -123,11 +140,20 @@ impl LogView {
     }
 }
 
-fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView) {
+/// How wide a filter is with its icon and count alone.
+fn filter_width(ui: &mut Ui, count: usize) -> f32 {
+    let (font, count) = (ui.style().fonts.body, group_digits(count as u64));
+    let mono = FontFamily::Mono;
+    ui.painter().measure_text_family(&count, font, None, mono).x + 32.0
+}
+
+/// The levels, in `room`. On is the ground and the line, but a level without messages has
+/// nothing to show, so it is quiet.
+fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView, room: f32) {
     let (info, warn, err) = ctx.messages.counts();
     let style = ui.style();
     let font = style.fonts.body;
-    let limit = (ui.available_size().x - 8.0) / 3.0;
+    let limit = (room - 8.0) / 3.0;
     for (name, stem, label, count, on) in [
         ("Errors", "error", "Error", err, &mut ctx.filter.show_error),
         (
@@ -139,15 +165,12 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView) {
         ),
         ("Info", "info", "Info", info, &mut ctx.filter.show_info),
     ] {
-        let lit = *on && count > 0;
+        let bare = filter_width(ui, count);
+        let is_empty = count == 0;
         let count = group_digits(count as u64);
-        let cw = ui
-            .painter()
-            .measure_text_family(&count, font, None, FontFamily::Mono)
-            .x;
         let lw = ui.painter().measure_text(label, font, None).x + 6.0;
-        let lw = if lw + cw + 32.0 > limit { 0.0 } else { lw };
-        let width = (lw + cw + 32.0).min(limit).max(24.0);
+        let lw = if lw + bare > limit { 0.0 } else { lw };
+        let width = (lw + bare).min(limit).max(24.0);
         let row = ui.allocate(Vec2::new(width, style.metrics.control_height));
         let id = Id::new("log filter").with(name);
         ui.name_next(name);
@@ -161,7 +184,7 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView) {
         ui.end_scope();
         let x = row.min.x + 6.0;
         let p = style.palette;
-        if *on {
+        if *on && !is_empty {
             ui.painter()
                 .selected_segment(row, style.rounding.small, &style);
         } else if r.hovered {
@@ -176,10 +199,10 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView) {
                 icon,
                 Pos2::new(x + 7.0, row.center().y),
                 14.0,
-                own_colors(!lit),
+                own_colors(!*on),
             );
         }
-        let ink = if *on { p.text } else { p.text_secondary };
+        let ink = if *on { p.text } else { p.text_disabled };
         let at = Pos2::new(x + 20.0, row.center().y - font * 0.625);
         if lw > 0.0 {
             ui.painter().text(at, label, font, ink, None);
@@ -203,9 +226,36 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView) {
     }
 }
 
-fn tools(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, find: bool) -> (bool, bool) {
+fn search(ui: &mut Ui, view: &mut LogView, width: f32, find: bool) {
+    let search = SearchField::new(&mut view.query, "Search log")
+        .width(width)
+        .request_focus(find)
+        .show(ui);
+    if search.response.hovered {
+        ui.tooltip_for(search.response.rect, "Search log (Ctrl+F)");
+    }
+}
+
+fn copy_button(selected: usize) -> Button {
+    match selected {
+        0 | 1 => bar_button(None, "Copy"),
+        count => bar_button(None, &format!("Copy {}", group_digits(count as u64))),
+    }
+}
+
+/// Room for [`actions`]: also for the count of what is selected and for the key that is
+/// only there at times, so that nothing moves under a second click.
+fn actions_width(ui: &mut Ui) -> f32 {
     let size = ui.style().metrics.control_height;
-    let available = ui.available_size().x;
+    let copy = copy_button(99).desired_size(ui).x;
+    size + 4.0 + copy + 8.0 + bar_button(None, "Clear Log").desired_size(ui).x
+}
+
+/// Undo of Clear or the way to the last message, Copy and Clear Log. Returns whether to copy
+/// and whether to go to the last message.
+fn actions(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView) -> (bool, bool) {
+    let room = actions_width(ui);
+    let size = ui.style().metrics.control_height;
     if view
         .cleared
         .as_ref()
@@ -214,25 +264,10 @@ fn tools(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, find: bool)
         view.cleared = None;
     }
     let count = view.selected.len();
-    let copy = bar_button(None, "Copy");
+    let copy = copy_button(count);
     let clear = bar_button(None, "Clear Log");
     let copy_width = copy.desired_size(ui).x;
     let clear_width = clear.desired_size(ui).x;
-    // Reserve the jump button even at the bottom, so selection and clear
-    // never put a different action under a second click.
-    let room = available - copy_width - clear_width - size - 20.0;
-    let width = room.clamp(48.0, 260.0);
-    ui.add_space((room - width).max(0.0));
-    let search = SearchField::new(
-        &mut view.query,
-        if width < 105.0 { "Find" } else { "Search log" },
-    )
-    .width(width)
-    .request_focus(find)
-    .show(ui);
-    if search.response.hovered {
-        ui.tooltip_for(search.response.rect, "Search log (Ctrl+F)");
-    }
     let latest = if view.cleared.is_some() && ctx.messages.iter().next().is_some() {
         ui.name_next("undo clear");
         if bar_button(ctx.icons.get("undo"), "")
@@ -257,6 +292,7 @@ fn tools(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, find: bool)
         ui.allocate(Vec2::splat(size));
         false
     };
+    ui.add_space((room - size - copy_width - clear_width - 12.0).max(0.0));
     ui.name_next("copy");
     let hint = if count == 0 {
         "Copy visible messages (Ctrl+C)".to_owned()
@@ -277,7 +313,7 @@ fn tools(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, find: bool)
         )
         .show(ui)
         .clicked;
-    ui.add_space(8.0);
+    ui.add_space(4.0);
     ui.name_next("clear");
     let empty = ctx.messages.iter().next().is_none();
     if clear
@@ -290,6 +326,84 @@ fn tools(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, find: bool)
         view.clear(ctx.messages, ui.ctx().time());
     }
     (copy, latest)
+}
+
+/// The rows above the log: the levels, the search and what is done with the log.
+fn head(
+    ui: &mut Ui,
+    ctx: &mut ConsolePanelCtx,
+    view: &mut LogView,
+    height: f32,
+    find: bool,
+) -> (bool, bool) {
+    let width = ui.available_size().x;
+    let actions_w = actions_width(ui);
+    if width >= ONE_ROW {
+        return ui.row(height, |ui| {
+            ui.set_spacing(4.0);
+            filters(ui, ctx, view, width);
+            let room = ui.available_size().x - actions_w - 4.0;
+            let search_w = room.clamp(48.0, 260.0);
+            ui.add_space((room - search_w).max(0.0));
+            search(ui, view, search_w, find);
+            actions(ui, ctx, view)
+        });
+    }
+    let (info, warn, err) = ctx.messages.counts();
+    let bare: f32 = [info, warn, err]
+        .map(|it| filter_width(ui, it))
+        .iter()
+        .sum();
+    let is_beside = bare + 8.0 + 8.0 + actions_w <= width;
+    let mut done = ui.row(height, |ui| {
+        ui.set_spacing(4.0);
+        if !is_beside {
+            filters(ui, ctx, view, width);
+            return (false, false);
+        }
+        filters(ui, ctx, view, width - actions_w - 8.0);
+        ui.add_space((ui.available_size().x - actions_w).max(0.0));
+        actions(ui, ctx, view)
+    });
+    if !is_beside {
+        done = ui.row(height, |ui| {
+            ui.set_spacing(4.0);
+            ui.add_space((ui.available_size().x - actions_w).max(0.0));
+            actions(ui, ctx, view)
+        });
+    }
+    ui.row(height, |ui| search(ui, view, width, find));
+    done
+}
+
+/// Below a log that does not show all: how many it leaves out, and the way back to them.
+fn say_hidden(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, hidden: u64) {
+    let style = ui.style();
+    let line = ui.allocate(Vec2::new(ui.available_size().x, FOOTER_H));
+    ui.painter().rect_filled(line, 0.0, style.palette.header);
+    let text = format!("{} hidden", group_digits(hidden));
+    let font = style.fonts.body;
+    let size = ui.painter().measure_text(&text, font, None);
+    let at = Pos2::new(line.min.x + 8.0, line.center().y - size.y * 0.5);
+    let color = style.palette.text_secondary;
+    ui.painter().text(at, &text, font, color, None);
+    let is_all = *ctx.filter == LogFilter::default();
+    let clear = Button::new(if is_all {
+        "Clear Search"
+    } else {
+        "Clear Filters"
+    })
+    .ghost();
+    let width = clear.desired_size(ui).x;
+    let place = Rect::from_min_size(
+        Pos2::new(at.x + size.x + 8.0, line.min.y),
+        Vec2::new(width, FOOTER_H),
+    );
+    ui.name_next("show hidden");
+    if clear.at(place).show(ui).clicked {
+        *ctx.filter = LogFilter::default();
+        view.query.clear();
+    }
 }
 
 pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
@@ -318,22 +432,7 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
                 .ctx_mut()
                 .input
                 .consume_shortcut(Shortcut::ctrl(Key::Char('f')));
-        let narrow = ui.available_size().x < 645.0;
-        let mut actions = ui.row(height, |ui| {
-            ui.set_spacing(4.0);
-            filters(ui, &mut ctx, &view);
-            if narrow {
-                (false, false)
-            } else {
-                tools(ui, &mut ctx, &mut view, find)
-            }
-        });
-        if narrow {
-            actions = ui.row(height, |ui| {
-                ui.set_spacing(4.0);
-                tools(ui, &mut ctx, &mut view, find)
-            });
-        }
+        let copied = head(ui, &mut ctx, &mut view, height, find);
         if view.index.update(ctx.messages, ctx.filter, &view.query) {
             view.selected.clear();
             view.anchor = None;
@@ -346,7 +445,7 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
             view.selected.clear();
             view.anchor = None;
         }
-        let (copy, latest) = actions;
+        let (copy, latest) = copied;
         if copy
             || (keys
                 && !ui.ctx().text_focused()
@@ -360,7 +459,13 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         }
 
         ui.add_space(4.0);
-        let room = (ui.available_size().y - height).max(0.0);
+        let bar = style.metrics.control_height + 2.0 * COMMAND_GAP;
+        let hidden = match view.index.runs.is_empty() {
+            true => 0,
+            false => view.hidden(ctx.messages),
+        };
+        let footer = if hidden > 0 { FOOTER_H } else { 0.0 };
+        let room = (ui.available_size().y - bar - footer).max(0.0);
         // One chosen message says all of itself above the command line. No row gets
         // higher for it, so the log does not move under the pointer.
         let chosen = view.selected.first().copied();
@@ -388,13 +493,14 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
                     }
                 )
             });
+            let all_hidden = format!("{} hidden", group_digits(view.hidden(ctx.messages)));
             let state = if let Some(title) = &cleared {
                 ui.name_next("undo clear");
                 EmptyState::new(title).button(bar_button(ctx.icons.get("undo"), "Undo Clear"))
             } else if empty {
                 EmptyState::new("No messages yet").hint("Enter help to list commands")
             } else if view.query.is_empty() {
-                EmptyState::new("All messages hidden").button(Button::new("Clear Filters"))
+                EmptyState::new(&all_hidden).button(Button::new("Clear Filters"))
             } else {
                 EmptyState::nothing_matches(&view.query)
             };
@@ -437,9 +543,11 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
                     let first =
                         ((offset / ROW).round() as usize).min(count.saturating_sub(visible));
                     ui.allocate(Vec2::new(width, count as f32 * ROW));
+                    // On whole pixels, or the line between two selected rows is blurred.
+                    let top = Pos2::new(clip.min.x, clip.min.y.round());
                     for (line, i) in (first..count).take(visible).enumerate() {
                         let rect = Rect::from_min_size(
-                            clip.min + Vec2::new(0.0, line as f32 * ROW),
+                            top + Vec2::new(0.0, line as f32 * ROW),
                             Vec2::new(width, ROW),
                         );
                         let run = view.index.runs[i];
@@ -485,6 +593,9 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
             });
             ui.add_space(log_h - list_h);
         }
+        if hidden > 0 {
+            say_hidden(ui, &mut ctx, &mut view, hidden);
+        }
         if let Some(id) = chosen {
             let size = Vec2::new(ui.available_size().x, detail_h);
             let area = ui.allocate(size);
@@ -504,17 +615,14 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         } else if !open {
             Popup::toggle(ui, popup);
         }
-        let mut anchor = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, height));
-        let shown = matches.len().min(5);
-        // Keep the filters visible even when the log is shorter than the suggestions.
-        let needed = shown as f32 * SUGGESTION_H + HintStrip::HEIGHT + 10.0;
-        if log_h < needed && tab_rect.min.y >= needed {
-            anchor.min.y = tab_rect.min.y;
-        }
+        // Over the log, right above the field, and never over the filters or the tabs.
+        let anchor = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, bar));
+        let (shown, has_keys) = suggestions_in(anchor.min.y - log_rect.min.y, matches.len());
         let mut picked = None;
-        Popup::new(popup, anchor, anchor.width().min(520.0)).show(ui, |ui| {
+        let list = Popup::new(popup, anchor, anchor.width().min(520.0)).upward(true);
+        list.show(ui, |ui| {
             ui.set_spacing(0.0);
-            picked = view.completion.list(ui, &matches, shown);
+            picked = view.completion.list(ui, &matches, shown, has_keys);
         });
         if picked.is_some() {
             Popup::close(ui, popup);
@@ -522,9 +630,31 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
             view.completion.dismissed = true;
         }
         view.completion.open = Popup::is_open(ui, popup);
-        command(ui, ctx, &mut view, command_id, picked);
+        command(ui, ctx, &mut view, command_id, picked, bar);
     });
     ui.ctx_mut().memory.data_insert(id, view);
+}
+
+/// How many of `count` suggestions have room in `height` above the command line, and whether
+/// their keys do too: in a low panel a second suggestion is worth more.
+fn suggestions_in(height: f32, count: usize) -> (usize, bool) {
+    let rows = |room: f32| (room / SUGGESTION_H).floor().max(0.0) as usize;
+    let most = count.min(MOST_SUGGESTIONS);
+    let beside_keys = rows(height - HintStrip::HEIGHT - 10.0);
+    if beside_keys >= most.min(3) {
+        return (beside_keys.min(most), true);
+    }
+    (rows(height - 10.0).clamp(1, most.max(1)), false)
+}
+
+/// The word for what a message is.
+fn level_name(msg: &LogMessage) -> &'static str {
+    match msg.level {
+        _ if msg.origin == Origin::Command => "Command",
+        LogLevel::Info => "Info",
+        LogLevel::Warning => "Warning",
+        LogLevel::Error => "Error",
+    }
 }
 
 #[derive(Default)]
@@ -563,8 +693,11 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
     let mut end = row.max.x - if compact { 6.0 } else { 8.0 };
     let count =
         (run.last > run.first).then(|| format!("×{}", group_digits(run.last - run.first + 1)));
-    if let Some(count) = &count {
-        end -= ui.painter().measure_text(count, font, None).x + 14.0;
+    let count_w = count
+        .as_ref()
+        .map_or(0.0, |it| ui.painter().measure_text(it, font, None).x);
+    if count.is_some() {
+        end -= count_w + 14.0;
     }
     let time = msg.time();
     let mut left = row.min.x + if compact { 26.0 } else { 30.0 };
@@ -580,21 +713,21 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
     } else {
         text
     };
-    let source_label = source.filter(|_| !compact).map(|name| {
-        let label = ui.painter().elide_family(
-            name.rsplit(['/', '\\']).next().unwrap_or(name),
-            font,
-            (row.width() * 0.33).min(160.0),
-            Elide::Middle,
-            FontFamily::Mono,
-        );
-        let width = ui
+    // The files are a column of their own at the right, so that both have a straight edge.
+    let source_w = SOURCE_W.min(row.width() * 0.33);
+    let link = source.filter(|_| !compact).map(|name| {
+        let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        let mono = FontFamily::Mono;
+        let label = ui
             .painter()
-            .measure_text_family(&label, font, None, FontFamily::Mono)
-            .x;
-        end -= width + 12.0;
-        (name, label, width)
+            .elide_family(file, font, source_w, Elide::Middle, mono);
+        let width = ui.painter().measure_text_family(&label, font, None, mono).x;
+        let at = Pos2::new(row.max.x - 8.0 - width, row.min.y);
+        (name, label, Rect::from_min_size(at, Vec2::new(width, ROW)))
     });
+    if !compact {
+        end -= source_w + 16.0;
+    }
     let line = if compact {
         String::new()
     } else {
@@ -606,17 +739,15 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
             FontFamily::Mono,
         )
     };
-    let link = source_label.map(|(name, label, width)| {
-        let msg_w = ui
-            .painter()
-            .measure_text_family(&line, font, None, FontFamily::Mono)
-            .x;
-        let rect = Rect::from_min_size(
-            Pos2::new(left + msg_w + 12.0, row.min.y),
-            Vec2::new(width, ROW),
-        );
-        (name, label, rect)
-    });
+    // How often it came, right after the message.
+    let badge_x = match compact {
+        true => row.max.x - 18.0 - count_w,
+        false => {
+            let mono = FontFamily::Mono;
+            let width = ui.painter().measure_text_family(&line, font, None, mono).x;
+            left + width + 8.0
+        }
+    };
     let id = Id::new("log_row").with(run.first);
     ui.name_next(&format!("message {}", run.first));
     let mut hit = row;
@@ -638,7 +769,9 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
         n.checked = Some(selected)
     });
     if selected {
-        ui.painter().selected_row(row, 0.0, &style);
+        // A line stays between two of them.
+        let fill = Rect::from_min_max(row.min, row.max - Vec2::new(0.0, 1.0));
+        ui.painter().selected_row(fill, 0.0, &style);
     } else if resp.hovered {
         ui.painter().hovered_row(row, 0.0, &style);
     }
@@ -716,11 +849,8 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
         );
     }
     if let Some(count) = count {
-        let width = ui.painter().measure_text(&count, font, None).x;
-        let badge = Rect::from_center_size(
-            Pos2::new(row.max.x - 13.0 - width * 0.5, y),
-            Vec2::new(width + 10.0, 18.0),
-        );
+        let badge =
+            Rect::from_min_size(Pos2::new(badge_x, y - 9.0), Vec2::new(count_w + 10.0, 18.0));
         ui.painter()
             .rect_filled(badge, style.rounding.small, p.header);
         ui.painter().text(
@@ -735,8 +865,7 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
         source_link(ui, ctx.assets, view.keyboard, id, rect, source, &label);
     }
     if resp.hovered || (focus && view.keyboard) {
-        let mut tip =
-            Tooltip::new(message).meta(format!("{} · {}", msg.utc_time(), msg.level.prefix()));
+        let mut tip = Tooltip::new(message).meta(format!("{time} · {}", level_name(msg)));
         if let Some(source) = source {
             tip = tip.path(source);
         }
@@ -771,6 +900,7 @@ fn source_link(
     let asset = assets.registry.get_by_path(Path::new(path));
     let asset = asset.map(|asset| asset.id);
     let mut color = p.text_secondary;
+    let mut is_pointed_at = false;
     if let Some(asset) = asset {
         let link_id = id.with("source");
         ui.name_next("source");
@@ -783,8 +913,10 @@ fn source_link(
             let opened = AssetBrowserEvent::AssetOpened { id: asset };
             assets.events.push(opened);
         }
-        if link.hovered {
+        is_pointed_at = link.hovered;
+        if is_pointed_at {
             color = p.text;
+            ui.ctx_mut().set_cursor_icon(CursorIcon::Pointer);
             Tooltip::new(format!("Open {source}")).show_for(ui, rect);
         }
     } else {
@@ -796,6 +928,11 @@ fn source_link(
     let at = Pos2::new(rect.min.x, rect.center().y - size.y * 0.5);
     ui.painter()
         .text_family(at, label, font, color, None, FontFamily::Mono);
+    if is_pointed_at {
+        let y = at.y + size.y;
+        let (from, to) = (Pos2::new(rect.min.x, y), Pos2::new(rect.max.x, y));
+        ui.painter().line_segment(from, to, 1.0, color);
+    }
 }
 
 /// How high the details of one message are in a log that is `width` wide and has `room`
@@ -817,12 +954,7 @@ fn details(ui: &mut Ui, area: Rect, ctx: &mut ConsolePanelCtx, view: &LogView, i
     let (text, source) = msg.parts();
     let (text, source) = (text.to_string(), source.map(str::to_string));
     let command = msg.origin == Origin::Command;
-    let level = match msg.level {
-        _ if command => "Command",
-        LogLevel::Info => "Info",
-        LogLevel::Warning => "Warning",
-        LogLevel::Error => "Error",
-    };
+    let level = level_name(msg);
     let icon = match msg.level {
         LogLevel::Info if command => "node-text",
         LogLevel::Error => "error",
@@ -880,9 +1012,9 @@ fn details(ui: &mut Ui, area: Rect, ctx: &mut ConsolePanelCtx, view: &LogView, i
     }
     // Right under the message, also where that is one line.
     let y = area.min.y + 7.0 + wrapped.lines.len().min(lines) as f32 * LINE;
-    let mut about = format!("{time}  ·  {level}");
+    let mut about = format!("{time} · {level}");
     if times > 1 {
-        about.push_str(&format!("  ·  {} times", group_digits(times)));
+        about.push_str(&format!(" · {} times", group_digits(times)));
     }
     let used = ui.painter().text_family(
         Pos2::new(left, y),
@@ -964,7 +1096,13 @@ impl Completion {
             .collect()
     }
 
-    fn list(&mut self, ui: &mut Ui, matches: &[(String, String)], shown: usize) -> Option<String> {
+    fn list(
+        &mut self,
+        ui: &mut Ui,
+        matches: &[(String, String)],
+        shown: usize,
+        has_keys: bool,
+    ) -> Option<String> {
         self.open = shown > 0;
         if !self.open {
             return None;
@@ -1020,9 +1158,11 @@ impl Completion {
                 ui.tooltip_for(rect, help);
             }
         }
-        let strip = ui.allocate(Vec2::new(ui.available_size().x, HintStrip::HEIGHT));
-        HintStrip::new(&[("Tab", "Complete"), ("↑/↓", "Choose"), ("Esc", "Close")])
-            .show_in(ui, strip);
+        if has_keys {
+            let strip = ui.allocate(Vec2::new(ui.available_size().x, HintStrip::HEIGHT));
+            HintStrip::new(&[("Tab", "Complete"), ("↑/↓", "Choose"), ("Esc", "Close")])
+                .show_in(ui, strip);
+        }
         let tab = ui
             .ctx_mut()
             .input
@@ -1038,25 +1178,27 @@ impl Completion {
     }
 }
 
-fn command(ui: &mut Ui, ctx: ConsolePanelCtx, view: &mut LogView, id: Id, picked: Option<String>) {
-    let style = ui.style();
-    let height = style.metrics.control_height;
-    let out = ui.row(height + 4.0, |ui| {
+/// The command line, in a row that is `height` high.
+fn command(
+    ui: &mut Ui,
+    ctx: ConsolePanelCtx,
+    view: &mut LogView,
+    id: Id,
+    picked: Option<String>,
+    height: f32,
+) {
+    let out = ui.row(height, |ui| {
         ui.name_next("command");
         let out = TextEdit::new(ctx.input)
             .mono()
             .id(id)
             .width(ui.available_size().x)
-            .hint("Command")
+            .hint("Type a command")
             .keep_focus_on_submit(true)
-            .fill(style.palette.input)
             .show_full(ui);
-        if ctx.input.is_empty() && out.response.rect.width() >= 290.0 {
-            let hints = HintStrip::new(&[("↑", "History"), ("Tab", "Complete")]);
-            let mut strip = out.response.rect;
-            strip.max.x -= 8.0;
-            strip.min.x = (strip.max.x - hints.width(ui)).max(strip.min.x + 94.0);
-            hints.show_in(ui, strip);
+        if out.response.hovered && !out.focused {
+            let tip = "Command\n↑ and ↓ bring back earlier ones, Tab completes a name";
+            ui.tooltip_for(out.response.rect, tip);
         }
         out
     });
@@ -1143,6 +1285,30 @@ mod tests {
         // A side panel is narrow: the message has three lines.
         assert_eq!(detail_height(269.0, 400.0), 72.0);
         assert_eq!(detail_height(269.0, 150.0), 0.0);
+    }
+
+    #[test]
+    fn suggestions_stay_over_the_log() {
+        assert_eq!(suggestions_in(400.0, 20), (MOST_SUGGESTIONS, true));
+        assert_eq!(suggestions_in(110.0, 20), (3, true));
+        assert_eq!(suggestions_in(66.0, 2), (2, false));
+        assert_eq!(suggestions_in(66.0, 1), (1, true));
+        assert_eq!(suggestions_in(20.0, 20), (1, false));
+    }
+
+    #[test]
+    fn a_filter_says_how_many_it_hides() {
+        let mut log = ConsoleLog::new();
+        log.extend(["a", "a", "b"].map(LogMessage::info));
+        log.push(LogMessage::error("c"));
+        let mut view = LogView::default();
+        view.index.update(&log, &LogFilter::default(), "");
+        assert_eq!(view.hidden(&log), 0);
+        let errors = LogFilter::only(LogLevel::Error);
+        view.index.update(&log, &errors, "");
+        assert_eq!(view.hidden(&log), 3);
+        view.index.update(&log, &errors, "nothing");
+        assert_eq!(view.hidden(&log), 4);
     }
 
     #[test]

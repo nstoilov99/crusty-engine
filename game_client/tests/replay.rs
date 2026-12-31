@@ -575,7 +575,7 @@ mod editor {
         let paths = paths(&tree);
         for known in [
             "dock/assets/search",
-            "dock/assets/rescan",
+            "dock/assets/list view",
             "dock/assets/items/sort by Name",
             "dock/assets/Delete Asset/Cancel",
         ] {
