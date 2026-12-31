@@ -400,15 +400,13 @@ fn clip_row(ui: &mut Ui, doc: &mut ClipDoc) {
 fn character_row(ui: &mut Ui, doc: &mut ClipDoc, panel: &mut Panel) {
     let path = doc.preview.mesh.clone().unwrap_or_default();
     let field = AssetField {
-        id: Id::new(("clip character", &doc.path)),
-        label: "Character",
         help: "Plays the clip here. It is not saved with it",
-        indent: 0.0,
-        types: &[AssetType::Mesh, AssetType::Model],
         can_be_none: false,
-        mixed: false,
-        is_own: false,
-        end: None,
+        ..AssetField::new(
+            Id::new(("clip character", &doc.path)),
+            "Character",
+            &[AssetType::Mesh, AssetType::Model],
+        )
     };
     let (_, chosen) = field.show(ui, &path, panel.assets, panel.icons);
     if let Some(chosen) = chosen.filter(|chosen| *chosen != path) {

@@ -141,15 +141,13 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
     let status = theme::Palette::invariant_status();
     let path = doc.parent_path().unwrap_or_default().to_string();
     let field = AssetField {
-        id: Id::new(("material parent", &doc.path)),
-        label: "Parent",
         help: "Its textures are used, and its values wherever this one has none of its own",
-        indent: 0.0,
-        types: &[AssetType::Material],
         can_be_none: false,
-        mixed: false,
-        is_own: false,
-        end: None,
+        ..AssetField::new(
+            Id::new(("material parent", &doc.path)),
+            "Parent",
+            &[AssetType::Material],
+        )
     };
     let (_, chosen) = field.show(ui, &path, panel.assets, panel.icons);
     // Of this frame only: a click on one that cannot be is a short way.
@@ -353,20 +351,19 @@ fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: Text
         let default = Value::Text(String::new());
         let is_own = doc.is_own(MaterialField::Texture(slot));
         let field = AssetField {
-            id: Id::new(("material texture", &doc.path, slot.label())),
-            label: slot.label(),
             help: match slot {
                 TextureSlot::BaseColor => "Taken times the base color",
                 TextureSlot::Normal => "Fine bumps and dents, as a tangent-space map",
                 TextureSlot::MetalRough => "Green is the roughness, blue is the metal",
                 TextureSlot::Occlusion => "Red is how much of the light around gets there",
             },
-            indent: 0.0,
-            types: &[AssetType::Texture],
-            can_be_none: true,
-            mixed: false,
-            is_own,
             end: is_own.then_some(End::Reset(&default)),
+            is_changed: is_own,
+            ..AssetField::new(
+                Id::new(("material texture", &doc.path, slot.label())),
+                slot.label(),
+                &[AssetType::Texture],
+            )
         };
         let (reset, chosen) = field.show(ui, &path, panel.assets, panel.icons);
         if reset {

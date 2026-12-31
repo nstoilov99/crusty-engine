@@ -205,17 +205,11 @@ impl AssetFields<'_> {
         end: Option<End<'_>>,
     ) -> (bool, Option<String>) {
         AssetField {
-            id: ui.alloc_id(("blend_asset", label)),
-            label,
-            help: "",
-            indent: 0.0,
-            types,
-            can_be_none: true,
-            mixed: false,
-            is_own: false,
+            window_thumbs: self.float_thumbs,
             end,
+            ..AssetField::new(ui.alloc_id(("blend_asset", label)), label, types)
         }
-        .show_wide(ui, path, self.assets, self.icons, self.float_thumbs)
+        .show(ui, path, self.assets, self.icons)
     }
 }
 

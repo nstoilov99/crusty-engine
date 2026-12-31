@@ -163,6 +163,7 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
         id: list,
         anchor: rect,
         nothing: None,
+        hint: "Search",
         empty: "Nothing of that name",
         chip: None,
         mixed: false,

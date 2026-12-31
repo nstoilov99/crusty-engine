@@ -8,11 +8,10 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    paint_field_chevron, show_tooltip_for, Label, Popup, ScrollArea, TextEdit,
+    paint_field_chevron, show_tooltip_for, Label, Popup, ScrollArea, SearchField,
 };
 
 use super::icons::{own_colors, paint_icon};
-use super::row_layout::FIELD_H;
 
 pub(super) const ROW_H: f32 = 24.0;
 /// The name above those of one group.
@@ -54,6 +53,8 @@ pub(super) struct PickList<'a> {
     pub anchor: Rect,
     /// The name of the row that picks nothing, if there is one.
     pub nothing: Option<&'a str>,
+    /// In the empty search: `Search materials`.
+    pub hint: &'a str,
     /// Stands there when the search finds none.
     pub empty: &'a str,
     /// Beside the search: what all of them are.
@@ -83,16 +84,12 @@ pub(super) struct PickField<'a> {
     /// What the user reads in it, such as the name of the file.
     pub shown: &'a str,
     pub color: Color,
-    pub icon: Option<TextureId>,
+    /// In front of the text.
+    pub picture: Option<Picture>,
     /// Behind the text, small.
     pub note: Option<&'a str>,
     /// It waits for something else than the list.
     pub waits: bool,
-}
-
-/// How much of a [`PickField`] this wide is for its text, without an icon and a note.
-pub(super) fn text_room(width: f32) -> f32 {
-    width - 26.0
 }
 
 impl PickField<'_> {
@@ -117,10 +114,17 @@ impl PickField<'_> {
         ui.painter().rect_filled(rect, 3.0, fill);
         ui.painter().rect_stroke(rect, 3.0, 1.0, border);
         let mut x = rect.min.x + 6.0;
-        if let Some(icon) = self.icon {
-            let center = Pos2::new(x + ICON * 0.5, rect.center().y);
-            paint_icon(ui, icon, center, ICON, own_colors(false));
-            x += ICON + 6.0;
+        let center = Pos2::new(x + ICON * 0.5, rect.center().y);
+        match self.picture {
+            Some(Picture::Icon(Some(icon))) => {
+                paint_icon(ui, icon, center, ICON, own_colors(false));
+                x += ICON + 6.0;
+            }
+            Some(Picture::Framed { image, icon, color }) => {
+                framed(ui, center, image, icon, color);
+                x += ICON + 8.0;
+            }
+            Some(Picture::Icon(None)) | None => {}
         }
         let caret = rect.max.x - 16.0;
         let dim = style.palette.text_secondary;
@@ -171,19 +175,17 @@ impl PickList<'_> {
         Popup::new(id, self.anchor, self.anchor.width().max(220.0)).show(ui, |ui| {
             let width = ui.available().width();
             let is_submitted = ui.horizontal(|ui| {
+                let font = ui.style().fonts.small;
                 let chip = self.chip.as_ref().map(|(text, color)| {
                     let mono = FontFamily::Mono;
-                    let size = ui.painter().measure_text_family(text, 9.5, None, mono);
+                    let size = ui.painter().measure_text_family(text, font, None, mono);
                     (text, *color, size)
                 });
                 let room = chip.map_or(0.0, |(.., size)| size.x + 20.0);
-                ui.name_next("search");
-                let edit = TextEdit::new(&mut search)
+                let edit = SearchField::new(&mut search, self.hint)
                     .width(width - room)
-                    .height(FIELD_H)
-                    .hint("Search...")
                     .request_focus(focus)
-                    .show_full(ui);
+                    .show(ui);
                 field = Some(edit.response.id);
                 if let Some((text, color, size)) = chip {
                     draw_chip(ui, text, color, size);
@@ -256,7 +258,8 @@ impl PickList<'_> {
 }
 
 fn draw_chip(ui: &mut Ui, text: &str, color: Color, size: Vec2) {
-    let rect = ui.allocate(Vec2::new(size.x + 14.0, 20.0));
+    let style = ui.style();
+    let rect = ui.allocate(Vec2::new(size.x + 14.0, style.metrics.control_height));
     ui.painter().rect_filled(rect, 3.0, color.with_alpha(0.12));
     ui.painter()
         .rect_stroke(rect, 3.0, 1.0, color.with_alpha(0.45));
@@ -264,8 +267,9 @@ fn draw_chip(ui: &mut Ui, text: &str, color: Color, size: Vec2) {
         rect.center().x - size.x * 0.5,
         rect.center().y - size.y * 0.5,
     );
+    let font = style.fonts.small;
     ui.painter()
-        .text_family(at, text, 9.5, color, None, FontFamily::Mono);
+        .text_family(at, text, font, color, None, FontFamily::Mono);
 }
 
 /// A row that one can click, and whether that happened. `None` for one that is out
@@ -349,7 +353,7 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, is_current: bool) -> bool {
         let shown = ui.painter().elide(note, font, room, Elide::End);
         let size = ui.painter().measure_text(&shown, font, None);
         let at = Pos2::new(end - size.x, rect.center().y - size.y * 0.5);
-        let dim = style.palette.text_disabled;
+        let dim = style.palette.text_secondary;
         ui.painter().text(at, &shown, font, dim, None);
         end = at.x - 8.0;
     }

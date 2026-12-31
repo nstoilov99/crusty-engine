@@ -10,6 +10,7 @@ use std::sync::Arc;
 #[schema(group = "Object")]
 pub struct Transform {
     /// Where it is. Below another object: from that one, and along its axes.
+    #[schema(unit = "m")]
     pub position: Vec3,
     /// How it is turned, around X, then Y, then Z. Below another object: on top of
     /// the turn of that one.
@@ -260,7 +261,7 @@ pub struct DirectionalLight {
     #[schema(range(0.0..=10.0))]
     pub intensity: f32,
     /// What it shines on throws shadows.
-    #[schema(label = "Shadow", group = "Shadow")]
+    #[schema(label = "Cast Shadows", group = "Shadow")]
     pub shadow_enabled: bool,
     /// How far off its surface a point's shadow is looked up, so that the surface
     /// does not shade itself. In texels of the shadow map.

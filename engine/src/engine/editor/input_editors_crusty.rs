@@ -781,7 +781,7 @@ fn source_slot(
         script_value: &label,
         shown: if waits { "Press a key\u{2026}" } else { "" },
         color: palette.text,
-        icon: None,
+        picture: None,
         note: None,
         waits,
     };
@@ -818,6 +818,7 @@ fn source_slot(
         id: list,
         anchor: rect,
         nothing: None,
+        hint: "Search keys and buttons",
         empty: "No key or button is called this",
         chip: None,
         mixed: false,

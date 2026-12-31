@@ -10,13 +10,14 @@ use std::time::Duration;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
-use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::response::Response;
 use crusty_gui::text::Elide;
+use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{
-    context_menu_at, context_menu_opens, Button, Label, ScrollArea, TextEdit,
+    context_menu_at, context_menu_opens, Button, EmptyState, ScrollArea, TextEdit,
 };
 use hecs::Entity;
 use uuid::Uuid;
@@ -25,7 +26,7 @@ use super::asset_browser_crusty::{carries_prefab, DragAsset};
 use super::document::{is_between_parts, label, DropMode, DropTarget, Roots};
 use super::hierarchy_panel::{
     folder_name, row_id, shown_name, HierarchyPanel, HierarchyRequest, RowLook, VisibleRow,
-    COL_PAD, FLAG_WIDTH, ICON_SIZE, INDENT, ROW_HEIGHT,
+    COL_PAD, FLAG_WIDTH, ICON_SIZE, ICON_X, INDENT, ROW_HEIGHT,
 };
 use super::icons::{own_colors, paint_icon, row_colors};
 use super::instance_look::{Mark, Role};
@@ -41,6 +42,10 @@ use crate::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
 
 /// How wide the dot is that says that an instance is not as its prefab.
 pub(super) const CHANGED_DOT: f32 = 6.0;
+/// The line below the rows that says how many the search found.
+const FOUND_H: f32 = 22.0;
+/// The room of what the panel says when it has no rows.
+const EMPTY_H: f32 = 150.0;
 
 /// dnd payload carried while a hierarchy row is dragged.
 #[derive(Clone, Copy, PartialEq)]
@@ -57,6 +62,8 @@ struct Tree<'a> {
     icons: &'a HashMap<String, TextureId>,
     keymap: &'a Keymap,
     read_only: bool,
+    /// The right edge of the panel: the ground of a row goes as far.
+    right: f32,
 }
 
 impl<'a> Tree<'a> {
@@ -135,15 +142,25 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             panel.follow_selection(scene, roots.editor(), selection);
             panel.build_visible_rows(scene, roots);
             panel.follow_rename(scene, roots);
-            let tree = ui.available();
+            let mut tree = ui.available();
+            // While something is searched for, the last line says how much of it there is.
+            let found = panel.found.filter(|_| !panel.flat_rows.is_empty());
+            if found.is_some() {
+                tree.max.y -= FOUND_H;
+            }
             let of = Tree {
                 scene,
                 roots,
                 icons,
                 keymap,
                 read_only,
+                right: rect.max.x,
             };
-            render_tree(ui, panel, of, selection, world_object);
+            let height = tree.max.y - ui.cursor().y;
+            render_tree(ui, panel, of, selection, world_object, height.max(0.0));
+            if let Some((matches, entities)) = found {
+                say_how_many(ui, tree, matches, entities);
+            }
             if !read_only {
                 below_the_rows(ui, panel, of, selection, tree);
             }
@@ -192,13 +209,13 @@ fn render_tree(
     tree: Tree<'_>,
     selection: &mut Selection,
     world_object: Option<&super::world_object::WorldObjectInfo>,
+    height: f32,
 ) {
     // The way down to the selected row, for the lines that lead to it.
     let primary = selection.primary();
     let to_selected = primary.map_or(Vec::new(), |it| panel.rows_down_to(it));
 
-    let avail_h = ui.available_size().y;
-    let mut area = ScrollArea::new(avail_h);
+    let mut area = ScrollArea::new(height);
     if let Some(at) = panel.take_reveal() {
         let row = at + usize::from(world_object.is_some());
         let top = row as f32 * ROW_HEIGHT;
@@ -218,8 +235,7 @@ fn render_tree(
                 if panel.filter_active {
                     say_nothing_found(ui, panel);
                 } else if world_object.is_none() {
-                    let dim = ui.style().palette.text_secondary;
-                    Label::new("No entities in scene").color(dim).show(ui);
+                    say_empty(ui, panel, tree);
                 }
                 panel.rows_end = ui.cursor().y;
                 return;
@@ -298,24 +314,70 @@ fn widget_id(row: &VisibleRow) -> Id {
     }
 }
 
-/// Instead of the rows, when the search has no result.
+/// Instead of the rows, when the search has no result: what was searched for, and the way
+/// back to all of them.
 fn say_nothing_found(ui: &mut Ui, panel: &mut HierarchyPanel) {
-    let (at, style) = (ui.cursor(), ui.style());
-    let room = ui.available().width() - 2.0 * MARGIN;
-    let text = format!("No entities match \"{}\"", panel.search_text);
-    let size = style.fonts.body;
-    let shown = ui.painter().elide(&text, size, room, Elide::End);
-    ui.set_cursor(Pos2::new(at.x + MARGIN, at.y + MARGIN));
+    let room = ui.available();
+    let rect = Rect::from_min_size(room.min, Vec2::new(room.width(), EMPTY_H));
+    ui.allocate(rect.size());
+    let title = format!("Nothing matches \"{}\"", panel.search_text);
+    let font = ui.style().fonts.body;
+    let title = ui
+        .painter()
+        .elide(&title, font, room.width() - 3.0 * MARGIN, Elide::End);
+    let id = ui.alloc_id("nothing found");
     ui.name_next("nothing_found");
-    Label::new(shown)
-        .color(style.palette.text_secondary)
-        .show(ui);
-    let below = ui.cursor().y + GAP;
-    ui.set_cursor(Pos2::new(at.x + MARGIN, below));
+    ui.record(id, WidgetKind::Label, &title, rect);
     ui.name_next("clear_search");
-    if Button::new("Clear").show(ui).clicked {
+    let state = EmptyState::new(&title).hint("Folders and entities are searched by name.");
+    if state.button(Button::new("Clear search")).show(ui, rect) {
         panel.search_text.clear();
     }
+}
+
+/// Instead of the rows, in a scene with nothing in it.
+fn say_empty(ui: &mut Ui, panel: &mut HierarchyPanel, tree: Tree<'_>) {
+    let room = ui.available();
+    let rect = Rect::from_min_size(room.min, Vec2::new(room.width(), EMPTY_H));
+    ui.allocate(rect.size());
+    let (title, hint) = match tree.read_only {
+        true => ("Nothing here", "The game has made no entity yet."),
+        false => ("Nothing here yet", "Add an entity, or drop a prefab here."),
+    };
+    let state = EmptyState::new(title).hint(hint);
+    let state = state.icon(tree.icons.get("entity").copied());
+    if tree.read_only {
+        state.show(ui, rect);
+        return;
+    }
+    ui.name_next("add_first");
+    let add = Button::new("Add Entity").icon(tree.icons.get("add").copied());
+    if state.button(add).show(ui, rect) {
+        panel.requests.push(HierarchyRequest::Add);
+    }
+}
+
+/// Below the rows while something is searched for: how many have it in their names.
+fn say_how_many(ui: &mut Ui, tree: Rect, matches: usize, entities: usize) {
+    let style = ui.style();
+    let line = Rect::from_min_max(Pos2::new(tree.min.x, tree.max.y), {
+        Pos2::new(tree.max.x, tree.max.y + FOUND_H)
+    });
+    ui.set_cursor(line.min);
+    ui.allocate(line.size());
+    ui.painter().rect_filled(line, 0.0, style.palette.header);
+    let (from, to) = (line.min, Pos2::new(line.max.x, line.min.y));
+    ui.painter()
+        .line_segment(from, to, 1.0, style.palette.stroke);
+    let text = format!("{matches} of {entities}");
+    let font = style.fonts.small;
+    let size = ui.painter().measure_text(&text, font, None);
+    let at = Pos2::new(line.min.x + MARGIN, line.center().y - size.y * 0.5);
+    let color = style.palette.text_secondary;
+    ui.painter().text(at, &text, font, color, None);
+    let id = ui.alloc_id("found");
+    ui.name_next("found");
+    ui.record(id, WidgetKind::Label, &text, line);
 }
 
 /// The rest of `area`, where no row is.
@@ -504,12 +566,21 @@ fn render_row(
     // row's guides, icons and text. Selected uses the preset-invariant
     // selection pair; hover stays neutral (never combined with selection).
     let style = ui.style();
+    // To the edge of the panel, below the scroll bar: a row that ends before it looks cut.
+    let ground = Rect::from_min_max(row_rect.min, Pos2::new(tree.right, row_rect.max.y));
     if is_selected {
-        ui.painter()
-            .selected_row(row_rect, style.rounding.small, &style);
+        ui.painter().selected_row(ground, 0.0, &style);
+        // Of several, the one that the Inspector and the gizmo go by.
+        if selection.count() > 1 && selection.primary() == entity {
+            let line = Rect::from_min_max(
+                Pos2::new(ground.min.x + style.metrics.edge_accent, ground.min.y),
+                ground.max,
+            );
+            ui.painter()
+                .rect_stroke(line.shrink(0.5), 0.0, 1.0, style.palette.focus_ring);
+        }
     } else if row_resp.hovered && !dragging && !is_renaming {
-        ui.painter()
-            .rect_filled(row_rect, style.rounding.small, style.palette.hover);
+        ui.painter().rect_filled(ground, 0.0, style.palette.hover);
     }
 
     // Whole-row drag source, same id as the row interact so a completed
@@ -532,10 +603,11 @@ fn render_row(
     let indent = depth as f32 * INDENT;
     let center_y = 0.5 * (row_rect.min.y + row_rect.max.y);
 
-    // Chevron column — always reserved so icons align across rows.
-    let chevron_rect = Rect::from_min_size(
-        Pos2::new(left + indent, center_y - INDENT * 0.5),
-        Vec2::splat(INDENT),
+    // Chevron column — always reserved so icons align across rows. The arrow is small, but
+    // what a click hits is as high as the row.
+    let chevron_rect = Rect::from_center_size(
+        Pos2::new(left + indent + COL_PAD, center_y),
+        Vec2::new(20.0, ROW_HEIGHT),
     );
     if has_children {
         ui.name_next("expand");
@@ -595,9 +667,8 @@ fn render_row(
     }
 
     // Entity icon: SVG texture when uploaded, faint dot fallback otherwise.
-    // x layout: chevron box + 8px item spacing.
     let tint = row_colors(!is_visible, is_selected || row_resp.hovered);
-    let icon_x = left + indent + INDENT + 8.0;
+    let icon_x = left + indent + ICON_X;
     let icon_rect = Rect::from_min_size(
         Pos2::new(icon_x, center_y - ICON_SIZE * 0.5),
         Vec2::splat(ICON_SIZE),
@@ -627,8 +698,17 @@ fn render_row(
                 }
             }
             Mark::Changed => {
-                let color = style.palette.accent_active;
-                ui.painter().circle_filled(at, CHANGED_DOT * 0.5, color);
+                // At the corner of the icon that it is about, with a rim so that it is
+                // not a part of the picture.
+                let at = Pos2::new(icon_rect.max.x - 1.0, icon_rect.min.y + 2.0);
+                let rim = match is_selected {
+                    true => style.palette.selection_fill,
+                    false => style.palette.panel,
+                };
+                let half = CHANGED_DOT * 0.5;
+                ui.painter().circle_filled(at, half + 1.5, rim);
+                ui.painter()
+                    .circle_filled(at, half, style.palette.accent_active);
             }
             Mark::Added => {
                 if let Some(tex) = icon("add") {
@@ -676,8 +756,9 @@ fn render_row(
             panel.commit_rename(scene, tree.editor(), &row);
         }
     } else {
+        // Hidden, but still to be read.
         let color = if !is_visible {
-            style.palette.text_disabled
+            style.palette.text_secondary
         } else if is_selected {
             style.palette.selection_text
         } else if role.is_part {
@@ -687,25 +768,30 @@ fn render_row(
         };
         let size = style.fonts.body;
         let end = match mark {
-            Some(_) => 2.0 * FLAG_WIDTH + ICON_SIZE + 1.5 * GAP,
-            None => 2.0 * FLAG_WIDTH,
+            Some(Mark::Trouble | Mark::Added) => 2.0 * FLAG_WIDTH + ICON_SIZE + 1.5 * GAP,
+            Some(Mark::Changed) | None => 2.0 * FLAG_WIDTH,
         };
         let room = row_rect.max.x - end - label_x;
         let shown = ui.painter().elide(&name, size, room, Elide::End);
         let text_h = ui.painter().measure_text(&shown, size, None).y;
-        ui.painter().text(
-            Pos2::new(label_x, center_y - text_h * 0.5),
-            &shown,
-            size,
-            color,
-            None,
-        );
+        let at = Pos2::new(label_x, center_y - text_h * 0.5);
+        // While something is searched for, what was found is what stands out: the rest of
+        // a name, and the rows that only lead to one, are paler.
+        let wanted = panel.search_text.to_lowercase();
+        let rest = match panel.filter_active && !is_selected {
+            true => style.palette.text_secondary,
+            false => color,
+        };
+        match found_in(&shown, &wanted).filter(|_| panel.filter_active) {
+            Some(found) => name_with_match(ui, at, &shown, found, rest),
+            None => _ = ui.painter().text(at, &shown, size, rest, None),
+        }
     }
 
     let locked = panel.flag_of(tree.editor(), Flag::Locked, row_idx);
     for (flag, now) in [(Flag::Locked, locked), (Flag::Hidden, hidden)] {
         let by = now.map(|by| (by == row_idx, panel.flat_rows[by]));
-        if flag_button(ui, tree, row_id, row_rect, flag, by) {
+        if flag_button(ui, tree, row_id, row_rect, flag, by, is_selected) {
             let is_on = tree.editor().has(flag, id);
             let request = set_flag(tree, selection, &row, flag, !is_on);
             panel.requests.push(request);
@@ -759,7 +845,7 @@ fn use_entity_row(
         panel.click_row(selection, entity, false, false);
     }
     context_menu_at(ui, ("hierarchy_ctx", entity.id() as u64), menu_at, |ui| {
-        row_menu(ui, panel, tree, selection, (entity, role));
+        row_menu(ui, panel, tree, selection, (entity, role), row);
     });
     handle_drop_of_prefab(ui, panel, scene, (entity, row.id), rect);
     handle_drag_drop(ui, panel, scene, selection, (entity, row.id), rect);
@@ -884,15 +970,17 @@ fn set_flag(
 fn row_menu(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
-    Tree {
+    tree: Tree<'_>,
+    selection: &Selection,
+    (entity, role): (Entity, &Role),
+    row: &VisibleRow,
+) {
+    let Tree {
         scene,
         roots,
         keymap,
         ..
-    }: Tree<'_>,
-    selection: &Selection,
-    (entity, role): (Entity, &Role),
-) {
+    } = tree;
     let key = |action| keymap.chord_label(action).unwrap_or_default();
     let parent_of = |entity| scene.get::<&Parent>(entity).ok().map(|it| it.0);
     let is_one = selection.all().len() == 1;
@@ -915,7 +1003,13 @@ fn row_menu(
     if ui.menu_item_shortcut("Rename", key(Action::RENAME_OBJECT), is_one) {
         panel.start_rename(id, shown_name(scene, entity));
     }
-    if ui.menu_item_shortcut("Delete", key(Action::DELETE), can_go) {
+    // It says what goes: a menu may be open far from its row.
+    let what = match selection.all() {
+        [one] => shown_name(scene, *one),
+        all => format!("{} Entities", all.len()),
+    };
+    ui.name_next("Delete");
+    if ui.menu_item_shortcut(format!("Delete {what}"), key(Action::DELETE), can_go) {
         ask = Some(HierarchyRequest::Delete);
     }
     ui.separator();
@@ -948,6 +1042,16 @@ fn row_menu(
     if ui.menu_item_shortcut("Focus", key(Action::FOCUS_SELECTION), true) {
         ask = Some(HierarchyRequest::Focus);
     }
+    // What the eye and the lock of the row do, for somebody who has not found them.
+    for (flag, off, on) in [
+        (Flag::Hidden, "Hide in Editor", "Show in Editor"),
+        (Flag::Locked, "Lock", "Unlock"),
+    ] {
+        let is_on = roots.editor().has(flag, id);
+        if ui.menu_item(if is_on { on } else { off }) {
+            ask = Some(set_flag(tree, selection, row, flag, !is_on));
+        }
+    }
     ui.separator();
     if let Some(prefab) = &role.prefab {
         // A variant opens without the prefab that it is made from.
@@ -972,11 +1076,13 @@ fn row_menu(
             ask = id.map(HierarchyRequest::Unlink);
         }
     }
-    ui.separator();
+    // Nothing to open: nothing about it in the menu.
     let has_children = |it: &Entity| !children_of(scene.world(), *it).is_empty();
-    let can_open = selection.all().iter().any(has_children);
-    if let Some(open) = expand_items(ui, "Children", can_open) {
-        panel.expand_all(scene, selection.all(), open);
+    if selection.all().iter().any(has_children) {
+        ui.separator();
+        if let Some(open) = expand_items(ui, "Children", true) {
+            panel.expand_all(scene, selection.all(), open);
+        }
     }
     panel.requests.extend(ask);
 }
@@ -1147,6 +1253,38 @@ fn draw_insertion_line(ui: &mut Ui, line_y: f32, rect: Rect) {
     );
 }
 
+/// Where `wanted`, in small letters, is in `name`: the bytes of it.
+fn found_in(name: &str, wanted: &str) -> Option<Range<usize>> {
+    if wanted.is_empty() {
+        return None;
+    }
+    // Small letters may be longer than their capitals: then nothing is marked.
+    let small = name.to_lowercase();
+    let start = small.find(wanted).filter(|_| small.len() == name.len())?;
+    let end = start + wanted.len();
+    (name.is_char_boundary(start) && name.is_char_boundary(end)).then_some(start..end)
+}
+
+/// A name with the part that the search found: heavier and in the colour of text, the
+/// rest in `rest`.
+fn name_with_match(ui: &mut Ui, at: Pos2, name: &str, found: Range<usize>, rest: Color) {
+    let style = ui.style();
+    let size = style.fonts.body;
+    let parts = [
+        (&name[..found.start], FontFamily::Ui, rest),
+        (&name[found.clone()], FontFamily::Medium, style.palette.text),
+        (&name[found.end..], FontFamily::Ui, rest),
+    ];
+    let mut x = at.x;
+    for (text, family, color) in parts {
+        let at = Pos2::new(x, at.y);
+        x += ui
+            .painter()
+            .text_family(at, text, size, color, None, family)
+            .x;
+    }
+}
+
 /// The eye, or the lock left of it. `by`: the row that is marked, and whether it is this one or
 /// one that it is under. Returns whether it was clicked.
 fn flag_button(
@@ -1156,6 +1294,7 @@ fn flag_button(
     row_rect: Rect,
     flag: Flag,
     by: Option<(bool, VisibleRow)>,
+    is_selected: bool,
 ) -> bool {
     let is_marked = by.is_some();
     let own = by.is_some_and(|(own, _)| own);
@@ -1191,16 +1330,18 @@ fn flag_button(
         node.enabled = is_live;
     }
 
-    // The same eye in each row says nothing: it is there to click, and where it is shut.
+    // The same eye in each row says nothing: it is there to click, in the row that is
+    // selected or pointed at, and where it is shut.
     let is_pointed_at = ui.contains_pointer(row_rect) && !ui.ctx().dnd.is_dragging();
-    if !is_marked && (tree.read_only || !is_pointed_at) {
+    if !is_marked && (tree.read_only || !(is_pointed_at || is_selected)) {
         return false;
     }
     let is_hovered = resp.as_ref().is_some_and(|resp| resp.hovered);
     let palette = ui.style().palette;
+    // What an entity has from the row above it is paler than what is its own.
     let tint = match own || !is_marked && is_hovered {
         true => palette.text,
-        false if is_marked => palette.text_disabled,
+        false if is_marked => palette.text_secondary.with_alpha(0.6),
         false => palette.text_secondary,
     };
     if let Some(&tex) = tree.icons.get(stems[usize::from(is_marked)]) {
@@ -1260,7 +1401,7 @@ fn draw_tree_guides(
 
     let parent_col = depth - 1;
     let x_parent = left + COL_PAD + parent_col as f32 * INDENT;
-    let x_hook_end = left + depth as f32 * INDENT;
+    let x_hook_end = left + depth as f32 * INDENT + COL_PAD - 6.0;
 
     if trunk_top(parent_col) {
         ui.painter().line_segment(

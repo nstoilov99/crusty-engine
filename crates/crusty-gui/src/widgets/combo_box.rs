@@ -289,7 +289,7 @@ impl ComboBox {
             font,
             selected_pos,
             match self.mixed {
-                true => style.palette.text_disabled,
+                true => style.palette.text_secondary,
                 false => style.palette.text,
             },
             None,

@@ -1,5 +1,6 @@
 //! What the row of a field consists of, whatever is in it: the sizes, the label at its
-//! start and the button at its end.
+//! start and the button at its end. They are those of `FormRow` in crusty-gui, which the
+//! settings and the dialogs use, so that the rows of all panels line up.
 
 use std::collections::HashMap;
 
@@ -8,10 +9,14 @@ use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
-use crusty_gui::widgets::{show_tooltip_for, Button};
+use crusty_gui::ui_tree::WidgetKind;
+use crusty_gui::widgets::{Button, Tooltip};
 use schema::Value;
 
-pub(super) const FIELD_H: f32 = 22.0;
+use super::theme::Palette;
+
+/// Of a field: `Metrics::control_height`.
+pub(super) const FIELD_H: f32 = 24.0;
 /// Of the column at the end, for the arrow back or the button that takes something out.
 pub(super) const END_W: f32 = 24.0;
 pub(super) const GAP: f32 = 4.0;
@@ -19,10 +24,7 @@ pub(super) const GAP: f32 = 4.0;
 pub(super) const MARGIN: f32 = 8.0;
 
 /// How wide the column of the labels is in rows of this width.
-pub(super) fn label_width(row: f32) -> f32 {
-    // The least has room for `Receive Shadows`.
-    (row * 0.4).clamp(116.0, 150.0)
-}
+pub(super) use crusty_gui::widgets::label_width;
 
 /// What the button at the end of a row does with the whole of it.
 #[derive(Clone, Copy, PartialEq)]
@@ -56,35 +58,55 @@ impl End<'_> {
         }
     }
 
+    /// Whether the button is there while nobody is at its row. The way back to a default
+    /// is something to do and marks nothing: a plain object has many values that are not
+    /// the default. What is not as in the prefab is marked, and the button is the mark.
+    fn is_always_there(self) -> bool {
+        !matches!(self, Self::Reset(_))
+    }
+
     /// The button, at the end of `line`. Returns whether it was clicked. `row` is the id of
     /// the row: a key that is held must not go on in the next one when this one is gone.
+    /// `all` is the whole row: the way back to a default is only there while the pointer
+    /// or the keyboard is in it.
     pub fn show(
         self,
         ui: &mut Ui,
         row: Id,
         line: Rect,
+        all: Rect,
         icons: &HashMap<String, TextureId>,
     ) -> bool {
-        let at = Pos2::new(line.max.x - END_W + 2.0, line.min.y);
-        let rect = Rect::from_min_size(at, Vec2::new(END_W - 4.0, FIELD_H));
-        let button = Button::new("")
-            .icon(icons.get(self.icon()).copied())
-            .ghost()
-            .icon_tint(match ui.contains_pointer(rect) {
-                _ if matches!(self, Self::Prefab { .. }) => ui.style().palette.accent_active,
-                true => ui.style().palette.text,
-                // Many of them are no reason to look away from the values.
-                false => ui.style().palette.text_disabled,
-            })
-            .tooltip(self.tip())
-            // It goes with the click, and Ctrl+Z must still undo.
-            .takes_focus(false)
-            .at(rect);
+        // Where `FormRow` has it.
+        let at = Pos2::new(line.max.x - END_W + 4.0, line.min.y + 2.0);
+        let rect = Rect::from_min_size(at, Vec2::splat(FIELD_H - 4.0));
         let options = UiOptions {
             padding: Vec2::ZERO,
             spacing: 0.0,
         };
         let id = row.with("end");
+        if !self.is_always_there() && !is_at(ui, all) {
+            // A script finds it all the same, and a click on it is a click in the row.
+            ui.name_next(self.name());
+            ui.record(id, WidgetKind::Button, "", rect);
+            return false;
+        }
+        let palette = ui.style().palette;
+        let is_pointed = ui.contains_pointer(rect);
+        let tint = match self {
+            Self::Prefab { .. } => palette.accent_active,
+            Self::Remove if is_pointed => Palette::invariant_status().error,
+            _ if is_pointed => palette.text,
+            _ => palette.text_secondary,
+        };
+        let button = Button::new("")
+            .icon(icons.get(self.icon()).copied())
+            .ghost()
+            .icon_tint(tint)
+            .tooltip(self.tip())
+            // It goes with the click, and Ctrl+Z must still undo.
+            .takes_focus(false)
+            .at(rect);
         let (clicked, _) = ui.run_at(line, Direction::LeftToRight, id, options, |ui| {
             ui.name_next(self.name());
             button.show(ui).clicked
@@ -110,6 +132,16 @@ impl End<'_> {
     }
 }
 
+/// Whether the pointer is in `row`, or the keyboard is in one of its fields.
+pub(super) fn is_at(ui: &Ui, row: Rect) -> bool {
+    if ui.contains_pointer(row) {
+        return true;
+    }
+    let memory = &ui.ctx().memory;
+    let focused = memory.focused_widget.and_then(|id| memory.get(id));
+    focused.is_some_and(|it| row.contains(it.last_rect.center()))
+}
+
 /// `fall_speed` as people read it: `Fall Speed`.
 pub(super) fn label_of(key: &str) -> String {
     if key == "fov" {
@@ -132,34 +164,53 @@ pub(super) fn label_of(key: &str) -> String {
     label
 }
 
-/// The label at the start of `line`, in a column that is `width` wide. `is_own`: the value is
-/// not that of the prefab.
-pub(super) fn draw_label(
-    ui: &mut Ui,
-    line: Rect,
-    label: &str,
-    help: &str,
-    width: f32,
-    is_own: bool,
-) {
+/// What the label of a row says and looks like.
+#[derive(Clone, Copy, Default)]
+pub(super) struct LabelOf<'a> {
+    pub text: &'a str,
+    /// What the field is for: shown while the pointer rests anywhere in the row.
+    pub help: &'a str,
+    /// Below the help, small: the limits of the number, the key of the whole help.
+    pub more: &'a str,
+    /// The value is not the default, or not that of the prefab.
+    pub is_changed: bool,
+}
+
+/// The label at the start of `line`, in a column that is `width` wide. `all` is the whole
+/// row, in which the pointer gets the help.
+pub(super) fn draw_label(ui: &mut Ui, line: Rect, all: Rect, label: LabelOf<'_>, width: f32) {
     let style = ui.style();
     let font = style.fonts.body;
-    let color = match is_own {
+    let color = match label.is_changed {
         true => style.palette.text,
         false => style.palette.text_secondary,
     };
-    let name = Rect::from_min_size(line.min, Vec2::new(width - GAP, FIELD_H));
-    let shown = ui.painter().elide(label, font, name.width(), Elide::End);
-    let at = Pos2::new(name.min.x, name.min.y + 3.0);
+    let name = Rect::from_min_size(line.min, Vec2::new((width - GAP).max(0.0), FIELD_H));
+    let shown = ui
+        .painter()
+        .elide(label.text, font, name.width(), Elide::End);
+    let height = ui.painter().measure_text(&shown, font, None).y;
+    let at = Pos2::new(name.min.x, name.center().y - height * 0.5);
     ui.painter().text(at, &shown, font, color, None);
-    let tip = match (shown == label, help.is_empty()) {
-        (true, _) => help.to_string(),
-        (false, true) => label.to_string(),
-        (false, false) => format!("{label}\n{help}"),
-    };
-    if !tip.is_empty() && ui.contains_pointer(name) {
-        show_tooltip_for(ui, name, &tip);
+    // What somebody types is not to be covered.
+    if ui.ctx().text_focused() {
+        return;
     }
+    let is_cut = shown != label.text;
+    let title = match (is_cut, label.help.is_empty()) {
+        (false, false) => label.help.to_string(),
+        (true, false) => format!("{}\n{}", label.text, label.help),
+        (true, true) => label.text.to_string(),
+        (false, true) if label.more.is_empty() => return,
+        (false, true) => label.text.to_string(),
+    };
+    let tip = Tooltip::new(title);
+    let tip = match label.more {
+        "" => tip,
+        more => tip.meta(more),
+    };
+    // Before the fields of the row: a button in it has more to say about itself.
+    tip.show_for(ui, if is_cut { name } else { all });
 }
 
 /// To the middle of a row.
@@ -189,5 +240,16 @@ pub(super) fn in_words(value: &Value) -> String {
         Value::Choice(case, _) => label_of(case),
         Value::None => "not set".into(),
         Value::Raw(text) => text.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_field_is_as_high_as_every_control() {
+        let metrics = crusty_gui::style::Style::default().metrics;
+        assert_eq!(FIELD_H, metrics.control_height);
     }
 }

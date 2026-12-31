@@ -132,8 +132,11 @@ pub(crate) fn shown_name(scene: SceneView<'_>, entity: Entity) -> String {
 pub(crate) const ROW_HEIGHT: f32 = 22.0;
 /// Horizontal spacing used for both indentation and tree-guide column centers.
 pub(crate) const INDENT: f32 = 16.0;
-/// Distance from the row's content left edge to column 0's center.
-pub(crate) const COL_PAD: f32 = 8.0;
+/// Distance from the row's content left edge to column 0's center: where the arrow is that
+/// opens a row. Away from the edge of the panel, which is for the line between two panels.
+pub(crate) const COL_PAD: f32 = 14.0;
+/// From the left edge of a row to its icon.
+pub(crate) const ICON_X: f32 = 24.0;
 /// Pixel size icons are drawn at inside the row.
 pub(crate) const ICON_SIZE: f32 = 16.0;
 /// Of each of the two columns at the right edge: the lock and the eye. Keeps their icons away
@@ -150,6 +153,8 @@ pub struct HierarchyPanel {
     pub(crate) rename_buffer: String,
     /// Show only matching entities when filtering
     pub(crate) filter_active: bool,
+    /// How many entities the search found, and how many there are.
+    pub(crate) found: Option<(usize, usize)>,
     /// The open rows, by [`row_id`].
     pub(crate) expanded: HashSet<Uuid>,
     /// The row being hovered during drag (for auto-expand)
@@ -194,6 +199,7 @@ impl HierarchyPanel {
             renaming: None,
             rename_buffer: String::new(),
             filter_active: false,
+            found: None,
             expanded: HashSet::new(),
             drag_hover: None,
             drag_hover_start: None,
@@ -387,6 +393,7 @@ impl HierarchyPanel {
             found.look_in_folder(scene, editor, &inside, None);
             found
         });
+        self.found = found.as_ref().map(|found| (found.matches, found.entities));
         self.collect_folder(scene, found.as_ref(), &inside, None, None);
     }
 
@@ -678,6 +685,9 @@ struct Found {
     /// The same of folders.
     shown_folders: HashSet<Uuid>,
     above_folders: HashSet<Uuid>,
+    /// How many entities have it in their names, and how many were asked.
+    matches: usize,
+    entities: usize,
 }
 
 impl Found {
@@ -721,8 +731,12 @@ impl Found {
         if is_below {
             self.above.insert(entity);
         }
-        let name = shown_name(scene, entity).to_lowercase();
-        let is_shown = is_below || name.contains(&self.wanted);
+        let is_match = shown_name(scene, entity)
+            .to_lowercase()
+            .contains(&self.wanted);
+        self.entities += 1;
+        self.matches += usize::from(is_match);
+        let is_shown = is_below || is_match;
         if is_shown {
             self.shown.insert(entity);
         }

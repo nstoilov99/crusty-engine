@@ -10,9 +10,10 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
+use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, Checkbox, ColorPicker, ComboBox, DragValue, EyedropperState, Label,
-    Popup, SelectableValue, TextEdit, MIXED,
+    show_tooltip_for, unit_suffix, Button, Checkbox, ColorPicker, ComboBox, DragValue,
+    EyedropperState, Popup, SelectableValue, TextEdit, MIXED,
 };
 use glam::Quat;
 use hecs::Entity;
@@ -21,9 +22,9 @@ use schema::{Angle, Case, Choice, Field, Int, Kind, Shape, Step, Type, Value};
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetField;
 use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
-use super::pick_list::{line_text, Pick, PickField, PickList, Picked, Picture};
+use super::pick_list::{line_text, Pick, PickField, PickList, Picked};
 use super::row_layout::{
-    center_checkbox, draw_label, label_of, label_width, End, END_W, FIELD_H, GAP,
+    center_checkbox, draw_label, label_of, label_width, End, LabelOf, END_W, FIELD_H, GAP,
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
@@ -33,8 +34,11 @@ use crate::engine::scene::links::{is_of_the_place, Part, TRANSFORM};
 pub(super) const INDENT: f32 = 10.0;
 /// A field across which a drag goes through more than this is too coarse to hit anything.
 const RANGE_SPAN: f64 = 200.0;
-/// A field with less room than this shows too little of its number.
-const NARROW: f32 = 64.0;
+/// A field with less room than this shows too little of its number. Three of them have
+/// that much beside the label in a panel that is 340 wide.
+const NARROW: f32 = 50.0;
+/// Of the line that a label has above its numbers.
+const LABEL_ABOVE_H: f32 = 20.0;
 /// The same for a checkbox with a letter.
 const NARROW_SWITCH: f32 = 34.0;
 
@@ -182,6 +186,8 @@ pub(super) struct Rows<'a> {
     path: Vec<Step>,
     /// The field below the pointer.
     pub pointed: Option<Vec<Step>>,
+    /// The key that opens the help of what the rows are of, if it has any.
+    pub help_key: &'a str,
     requests: Vec<Request>,
 }
 
@@ -198,8 +204,12 @@ pub(super) struct About<'a> {
     pub numbers: usize,
     /// They are no numbers, but on or off.
     pub switches: bool,
-    /// It is not that of the prefab.
-    pub is_own: bool,
+    /// The value is not the default, or not that of the prefab: the label says so.
+    pub is_changed: bool,
+    /// The key that opens the whole help, which the help of the row names.
+    pub help_key: &'a str,
+    /// How many objects the row stands for, if they do not have the same in it. Else 0.
+    pub mixed: usize,
 }
 
 impl<'a> About<'a> {
@@ -212,7 +222,9 @@ impl<'a> About<'a> {
             srgb: false,
             numbers: 1,
             switches: false,
-            is_own: false,
+            is_changed: false,
+            help_key: "",
+            mixed: 0,
         }
     }
 
@@ -225,7 +237,9 @@ impl<'a> About<'a> {
             srgb: field.flags.iter().any(|flag| flag == "srgb"),
             numbers: 1,
             switches: false,
-            is_own: false,
+            is_changed: false,
+            help_key: "",
+            mixed: 0,
         }
     }
 }
@@ -279,9 +293,47 @@ pub(super) fn is_hidden(field: &Field) -> bool {
     field.transient || field.is_flagged_hidden()
 }
 
-/// The label of a row. Returns the line that has its value, and the room for that. In a
-/// narrow panel numbers that are side by side are below the label.
-pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> (Rect, Rect) {
+/// Where the parts of a row are.
+pub(super) struct Line {
+    /// All of it, with the label.
+    pub all: Rect,
+    /// The line that has the value, from edge to edge.
+    pub line: Rect,
+    /// The room for the value in that line.
+    pub room: Rect,
+}
+
+/// The limits of a number in words, for the help of its row: `0 to 2 m`.
+fn limits_in_words(range: schema::Range, unit: &str) -> String {
+    let number = |limit: f64| format!("{}{}", limit as f32, unit_suffix(unit));
+    match (range.min, range.max) {
+        (Some(min), Some(max)) => format!("{} to {}", min as f32, number(max)),
+        (Some(min), None) => format!("At least {}", number(min)),
+        (None, Some(max)) => format!("At most {}", number(max)),
+        (None, None) => String::new(),
+    }
+}
+
+/// What the help of a row says below its text: the limits, and the key of the whole help.
+fn more_of(about: &About<'_>) -> String {
+    let limits = limits_in_words(about.range, about.unit);
+    let key = match (about.help, about.help_key) {
+        ("", _) | (_, "") => String::new(),
+        (_, key) => format!("{key} for more"),
+    };
+    // What somebody types in a row of several is for all of them.
+    let mixed = match about.mixed {
+        0 => String::new(),
+        count => format!("A new value replaces those of all {count}"),
+    };
+    let parts = [mixed, limits, key];
+    let parts: Vec<_> = parts.iter().filter(|it| !it.is_empty()).cloned().collect();
+    parts.join("  \u{b7}  ")
+}
+
+/// The label of a row, and where its value is. Numbers that are side by side are below the
+/// label where the panel is narrow.
+pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> Line {
     let width = ui.available_size().x;
     let start = label_width(width);
     let count = about.numbers as f32;
@@ -291,28 +343,49 @@ pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> (Rect, Rect) 
         NARROW
     };
     let is_below = about.numbers > 1 && (width - start - END_W + GAP) / count - GAP < least;
-    let height = if is_below { 2.0 * FIELD_H } else { FIELD_H };
+    let height = if is_below {
+        LABEL_ABOVE_H + FIELD_H
+    } else {
+        FIELD_H
+    };
     let all = ui.allocate(Vec2::new(width, height));
-    let line = Rect::from_min_size(all.min, Vec2::new(width, FIELD_H));
-    let name = Rect::from_min_max(Pos2::new(line.min.x + indent, line.min.y), line.max);
-    let end = line.max.x - END_W;
+    let first = Rect::from_min_size(all.min, Vec2::new(width, all.height() - height + FIELD_H));
+    let name = Rect::from_min_max(Pos2::new(first.min.x + indent, first.min.y), first.max);
+    let end = all.max.x - END_W;
     let (label_w, room) = match is_below {
         true => (
             width - END_W - indent,
-            Rect::from_min_max(Pos2::new(name.min.x, line.max.y), Pos2::new(end, all.max.y)),
+            Rect::from_min_max(
+                Pos2::new(name.min.x, all.max.y - FIELD_H),
+                Pos2::new(end, all.max.y),
+            ),
         ),
         false => (
             start - indent,
             Rect::from_min_max(
-                Pos2::new(line.min.x + start, line.min.y),
-                Pos2::new(end.max(line.min.x + start), line.max.y),
+                Pos2::new(all.min.x + start, all.min.y),
+                Pos2::new(end.max(all.min.x + start), all.max.y),
             ),
         ),
     };
-    draw_label(ui, name, about.label, about.help, label_w, about.is_own);
+    let label = LabelOf {
+        text: about.label,
+        help: about.help,
+        more: &more_of(about),
+        is_changed: about.is_changed,
+    };
+    // A label above its numbers is close to them.
+    let name = match is_below {
+        true => Rect::from_min_size(
+            Pos2::new(name.min.x, all.min.y + LABEL_ABOVE_H - FIELD_H + 2.0),
+            name.size(),
+        ),
+        false => name,
+    };
+    draw_label(ui, name, all, label, label_w);
     let from = Pos2::new(all.min.x, room.min.y);
     let line = Rect::from_min_max(from, Pos2::new(all.max.x, room.max.y));
-    (line, room)
+    Line { all, line, room }
 }
 
 /// Whether the pointer is over what was drawn since the cursor was at `top`.
@@ -337,23 +410,30 @@ fn drag<'a>(ui: &Ui, field: DragValue<'a>) -> DragValue<'a> {
     field.height(FIELD_H).fill(ui.style().palette.input)
 }
 
-/// The numbers of a vector, each with the colour and the letter of its axis. Returns which
-/// of them are new.
+/// The numbers of a vector, each with the colour and the letter of its axis. The `unit` is
+/// that of all of them and stands once, in the last. Returns which of them are new.
 fn vector(
     ui: &mut Ui,
     width: f32,
     numbers: &mut [f32],
     mixed: &[bool],
+    unit: &str,
     look: impl Fn(DragValue<'_>) -> DragValue<'_>,
 ) -> Vec<bool> {
     let axis = Palette::invariant_axis();
     let axes = [("X", axis.x), ("Y", axis.y), ("Z", axis.z)];
     let count = numbers.len() as f32;
     let width = (width - (count - 1.0) * GAP) / count;
+    let last = numbers.len().saturating_sub(1);
     let numbers = numbers.iter_mut().enumerate();
     let is_new = numbers.map(|(place, number)| {
         let (before, mixed) = (*number, mixed[place]);
         let field = look(drag(ui, DragValue::new(number)).width(width)).mixed(mixed);
+        // A degree is part of each number.
+        let field = match place == last || unit == "\u{b0}" {
+            true => field.unit(unit),
+            false => field,
+        };
         let out = match axes.get(place) {
             Some((name, color)) => {
                 ui.name_next(&name.to_lowercase());
@@ -421,6 +501,7 @@ impl<'a> Rows<'a> {
             back: Back::ToDefault,
             path: Vec::new(),
             pointed: None,
+            help_key: "",
             requests: Vec::new(),
         }
     }
@@ -464,7 +545,13 @@ impl<'a> Rows<'a> {
         self.below(Step::Field(field.key.clone()), |rows| {
             let earlier = rows.requests.len();
             let about = About {
-                is_own,
+                // Also what is not the default: its way back is only there for the pointer.
+                is_changed: is_own || matches!(end, Some(End::Reset(_))),
+                help_key: rows.help_key,
+                mixed: match rows.is_mixed(shown) {
+                    true => rows.others.len() + 1,
+                    false => 0,
+                },
                 ..About::of(label, field)
             };
             if rows.node(ui, &about, &field.kind, shown, end) {
@@ -737,7 +824,9 @@ impl<'a> Rows<'a> {
                         self.below(Step::Key(key.clone()), |rows| {
                             let end = Some(End::Remove);
                             let about = About {
-                                is_own: rows.end_at(&rows.back, &rows.path, Some(entry), None).0,
+                                is_changed: rows
+                                    .end_at(&rows.back, &rows.path, Some(entry), None)
+                                    .0,
                                 ..About::new(key)
                             };
                             if rows.node(ui, &about, item, entry, end) {
@@ -756,12 +845,20 @@ impl<'a> Rows<'a> {
                     _ => 1,
                 };
                 let switches = matches!(kind, Kind::Array(..));
-                let about = &About {
+                // The help names the limits as the field shows them.
+                let (range, unit) = match kind {
+                    Kind::Angle(Angle::Radians) => (in_degrees(about.range), "\u{b0}"),
+                    Kind::Angle(_) => (about.range, "\u{b0}"),
+                    _ => (about.range, about.unit),
+                };
+                let shown = &About {
                     numbers,
                     switches,
+                    range,
+                    unit,
                     ..*about
                 };
-                let (clicked, new) = self.row(ui, about, end, |rows, ui, cell| {
+                let (clicked, new) = self.row(ui, shown, end, |rows, ui, cell| {
                     rows.single(ui, cell, about, kind, value)
                 });
                 if let Some(new) = new {
@@ -932,10 +1029,10 @@ impl<'a> Rows<'a> {
         end: Option<End<'_>>,
         value: impl FnOnce(&mut Self, &mut Ui, Rect) -> R,
     ) -> (bool, R) {
-        let (line, room) = line(ui, about, self.indent());
+        let Line { all, line, room } = line(ui, about, self.indent());
         ui.named_field(about.label, |ui| {
             let result = value(self, ui, room);
-            let show = |end: End<'_>| end.show(ui, self.id, line, self.icons);
+            let show = |end: End<'_>| end.show(ui, self.id, line, all, self.icons);
             (end.is_some_and(show), result)
         })
     }
@@ -951,15 +1048,13 @@ impl<'a> Rows<'a> {
     ) -> bool {
         let mixed = self.is_mixed(value);
         let field = AssetField {
-            id: self.id,
-            label: about.label,
             help: about.help,
+            more: &more_of(about),
             indent: self.indent(),
-            types,
-            can_be_none: true,
             mixed,
-            is_own: about.is_own,
+            is_changed: about.is_changed,
             end,
+            ..AssetField::new(self.id, about.label, types)
         };
         let (clicked, new) = field.show(ui, path, self.assets, self.icons);
         if let Some(new) = new.filter(|new| mixed || new != path) {
@@ -1027,14 +1122,7 @@ impl<'a> Rows<'a> {
             (Kind::Angle(angle), Value::F32(before)) => in_cell(ui, room, id, |ui, width| {
                 let radians = *angle == Angle::Radians;
                 let (shown, range) = match radians {
-                    true => {
-                        let degrees = |limit: Option<f64>| limit.map(f64::to_degrees);
-                        let range = schema::Range {
-                            min: degrees(about.range.min),
-                            max: degrees(about.range.max),
-                        };
-                        (before.to_degrees(), range)
-                    }
+                    true => (before.to_degrees(), in_degrees(about.range)),
                     false => (*before, about.range),
                 };
                 let now = number(ui, width, shown, range, 0.5, "\u{b0}", mixed)?;
@@ -1083,9 +1171,9 @@ impl<'a> Rows<'a> {
                     let largest = before.iter().fold(0.0f32, |most, it| most.max(it.abs()));
                     // A place far from the middle of the world is no bigger thing.
                     let speed = speed_of(largest.into(), about.range, 0.01).min(0.1);
-                    let is_new = vector(ui, width, &mut now, &mixed, |field| {
+                    let is_new = vector(ui, width, &mut now, &mixed, about.unit, |field| {
                         let field = field.speed(speed).min_decimals(1).decimals(3);
-                        field.range(min..=max).unit(about.unit)
+                        field.range(min..=max)
                     });
                     let own = |own: &Vec<f32>| from_numbers(&with_new(own, &now, &is_new));
                     is_new.contains(&true).then(|| New {
@@ -1108,12 +1196,8 @@ impl<'a> Rows<'a> {
                 let all = std::iter::once(Some(value)).chain(self.others());
                 let all: Option<Vec<_>> = all.map(|it| numbers(it?)).collect();
                 let all = all?;
-                return in_cell(ui, room, id, |ui, _| {
-                    let new = self.color(ui, &all, about.srgb);
-                    if mixed {
-                        mixed_text(ui);
-                    }
-                    new
+                return in_cell(ui, room, id, |ui, width| {
+                    self.color(ui, width, &all, about.srgb)
                 });
             }
             (Kind::Array(..), Value::List(items)) => {
@@ -1156,12 +1240,15 @@ impl<'a> Rows<'a> {
 
     /// The color of the first of `all`. The others get the parts that the user sets, and
     /// keep the rest.
-    fn color(&mut self, ui: &mut Ui, all: &[Vec<f32>], srgb: bool) -> Option<New> {
+    fn color(&mut self, ui: &mut Ui, width: f32, all: &[Vec<f32>], srgb: bool) -> Option<New> {
         let before = all.first()?;
         let shown = screen_color(before, srgb)?;
         let mut now = shown;
         let id = format!("{:?}", self.id);
+        // As wide and as high as the other fields: all of it opens the picker.
         let mut picker = ColorPicker::new(id, &mut now)
+            .width(width)
+            .height(FIELD_H)
             .alpha(before.len() > 3)
             .swatches(self.colors.swatches)
             .eyedropper(self.colors.eye);
@@ -1172,7 +1259,9 @@ impl<'a> Rows<'a> {
             let is_same = |own: &Vec<f32>| own.get(part) == before.get(part);
             !all.iter().all(is_same)
         });
-        let edited = picker.mixed(mixed).show_full(ui).edited;
+        let output = picker.mixed(mixed).show_full(ui);
+        color_field(ui, output.response.rect, now, mixed.contains(&true));
+        let edited = output.edited;
         if !edited.contains(&true) {
             return None;
         }
@@ -1218,17 +1307,14 @@ impl<'a> Rows<'a> {
 
         let (text, color, picture) = match &object {
             _ if picking => ("Click an object", style.palette.accent_active, None),
-            None if mixed => (MIXED, style.palette.text_disabled, None),
+            None if mixed => (MIXED, style.palette.text_secondary, None),
             None => ("Not set", style.palette.text_secondary, None),
             Some(None) => ("Not in the scene", Palette::invariant_status().error, None),
             Some(Some(it)) => (&*it.name, style.palette.text, Some(it.picture)),
         };
         // The name says more than the icon, which is in the list, too.
         let is_narrow = field.width() < 100.0;
-        let icon = match picture {
-            Some(Picture::Icon(icon)) if !is_narrow => icon,
-            _ => None,
-        };
+        let picture = picture.filter(|_| !is_narrow);
         let shown = match &object {
             _ if is_narrow && picking => "Pick\u{2026}",
             Some(None) if is_narrow => "Missing",
@@ -1241,7 +1327,7 @@ impl<'a> Rows<'a> {
             script_value: text,
             shown,
             color,
-            icon,
+            picture,
             note: None,
             waits: picking,
         };
@@ -1271,6 +1357,7 @@ impl<'a> Rows<'a> {
             id,
             anchor: field,
             nothing: Some("Not set"),
+            hint: "Search objects",
             empty: "No object found",
             chip: None,
             mixed,
@@ -1339,10 +1426,18 @@ fn new_item(ui: &mut Ui, width: f32, item: &Kind) -> Option<Value> {
 
 /// In place of a value that this build cannot read, with what the file says.
 pub(super) fn unknown(ui: &mut Ui, room: Rect, text: &str) {
-    let color = ui.style().palette.text_disabled;
+    let color = ui.style().palette.text_secondary;
     line_text(ui, room.min.x, room, room.width(), UNKNOWN, color);
     if !text.is_empty() && ui.contains_pointer(room) {
         show_tooltip_for(ui, room, text);
+    }
+}
+
+/// The limits of an angle in radians as its field shows them.
+fn in_degrees(range: schema::Range) -> schema::Range {
+    schema::Range {
+        min: range.min.map(f64::to_degrees),
+        max: range.max.map(f64::to_degrees),
     }
 }
 
@@ -1404,10 +1499,42 @@ fn text_field<'a>(ui: &Ui, text: &'a mut String, width: f32, mixed: bool) -> Tex
 }
 
 fn mixed_text(ui: &mut Ui) {
-    let at = ui.cursor();
-    ui.set_cursor(Pos2::new(at.x, at.y + 3.0));
-    let dim = ui.style().palette.text_disabled;
-    Label::new(MIXED).color(dim).show(ui);
+    let room = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, FIELD_H));
+    let dim = ui.style().palette.text_secondary;
+    line_text(ui, room.min.x, room, room.width(), MIXED, dim);
+}
+
+/// The look of a field over the swatch of a colour: the colour itself stays at its start,
+/// and the rest says it in letters, as the fields beside it say their values.
+fn color_field(ui: &mut Ui, field: Rect, color: Color, mixed: bool) {
+    const SWATCH: f32 = 28.0;
+    let style = ui.style();
+    let rest = Rect::from_min_max(Pos2::new(field.min.x + SWATCH, field.min.y), field.max);
+    if rest.width() < 40.0 {
+        return;
+    }
+    let ground = style.palette.input;
+    // Round where the field ends, straight where the swatch is.
+    let straight = Rect::from_min_size(rest.min, Vec2::new(4.0, rest.height()));
+    ui.painter().rect_filled(straight, 0.0, ground);
+    ui.painter().rect_filled(rest, 3.0, ground);
+    let (border, line) = (style.metrics.border, style.palette.stroke);
+    ui.painter().rect_stroke(field, 3.0, border, line);
+    let [red, green, blue, _] = color.to_srgb_u8();
+    let (text, color) = match mixed {
+        true => (MIXED.to_string(), style.palette.text_secondary),
+        false => (
+            format!("#{red:02X}{green:02X}{blue:02X}"),
+            style.palette.text,
+        ),
+    };
+    let (font, mono) = (style.fonts.body, FontFamily::Mono);
+    let size = ui.painter().measure_text_family(&text, font, None, mono);
+    if size.x + 12.0 > rest.width() {
+        return;
+    }
+    let at = Pos2::new(rest.min.x + 6.0, rest.center().y - size.y * 0.5);
+    ui.painter().text_family(at, &text, font, color, None, mono);
 }
 
 /// The angles about the axes, of the first of `all`. One rotation has several, so those
@@ -1430,8 +1557,8 @@ fn rotation(ui: &mut Ui, width: f32, id: Id, all: &[Quat]) -> Option<New> {
         let is_same = |other: &[f32; 3]| (other[axis] - now[axis]).abs() < LEAST;
         !angles.iter().skip(1).all(is_same)
     });
-    let is_new = vector(ui, width, &mut now, &mixed, |field| {
-        field.speed(1.0).range(-180.0..=180.0).unit("\u{b0}")
+    let is_new = vector(ui, width, &mut now, &mixed, "\u{b0}", |field| {
+        field.speed(1.0).range(-180.0..=180.0)
     });
     if !is_new.contains(&true) {
         return None;

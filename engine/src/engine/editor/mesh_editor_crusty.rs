@@ -123,26 +123,12 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
                     } else {
                         None
                     };
-                    let color = ui.style().palette.text_secondary;
-                    Label::new(&slot.name).color(color).show(ui);
                     let (clicked, chosen) = AssetField {
-                        id: id.with(("slot", i)),
-                        label: &slot.name,
-                        help: "",
-                        indent: 0.0,
-                        types: &[AssetType::Material],
-                        can_be_none: true,
-                        mixed: false,
-                        is_own: false,
+                        window_thumbs: float_thumbs,
                         end,
+                        ..AssetField::new(id.with(("slot", i)), &slot.name, &[AssetType::Material])
                     }
-                    .show_wide(
-                        ui,
-                        &slot.material_path,
-                        asset_browser,
-                        icons,
-                        float_thumbs,
-                    );
+                    .show(ui, &slot.material_path, asset_browser, icons);
                     if let Some(path) = chosen {
                         slot.material_path = path;
                     }

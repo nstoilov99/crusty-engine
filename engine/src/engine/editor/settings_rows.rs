@@ -85,11 +85,6 @@ impl<'a> Rows<'a> {
         self.pages
     }
 
-    /// The page whose rows are named now.
-    pub fn current(&self) -> usize {
-        self.at
-    }
-
     pub fn selected(&self) -> usize {
         self.selected
     }

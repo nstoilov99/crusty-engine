@@ -1,21 +1,20 @@
 //! The pages of Project Settings. Input is in `input_editors_crusty`, Plugins in
 //! `plugin_manager`.
 
-use crusty_gui::context::{Direction, Ui, UiOptions};
+use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::math::{Rect, Vec2};
 use crusty_gui::widgets::{Button, Label};
-use schema::Value;
 
+use super::asset_field_crusty::AssetSlot;
 use super::build_dialog::BuildTarget;
 use super::input_editors_crusty::draw_input_page;
 use super::input_labels::pretty_name;
 use super::input_page::InputPage;
 use super::plugin_manager::{plugin_manager_page, PluginManagerState};
 use super::project_config::{ProjectConfig, SERVER_WORLD_SCENE};
-use super::row_layout::{End, END_W};
 use super::settings_crusty::{scrolling, ProjectCtx, ProjectPage};
-use super::settings_rows::{Rows, Span, FIELD_W, GAP, LABEL_W};
+use super::settings_rows::{Rows, Span, LABEL_W};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::plugins::PluginSettingsCtx;
 use crate::engine::utils::file_manager::{reveal, REVEAL_LABEL};
@@ -169,43 +168,22 @@ fn scene_row(
     can_be_none: bool,
     ctx: &mut ProjectCtx,
 ) {
-    let at = rows.current();
-    rows.changed[at] |= *scene != saved;
-    if !rows.shows(ui, &words) {
-        return;
-    }
-    // The field has narrower labels than the rows here: it begins further right, and its
-    // label further left.
-    const ITS_LABEL_W: f32 = 150.0;
-    let start = ui.cursor();
-    let width = ITS_LABEL_W + FIELD_W + END_W;
-    let place = Rect::from_min_size(
-        start + Vec2::new(LABEL_W - ITS_LABEL_W, 0.0),
-        Vec2::new(width, 0.0),
-    );
-    let options = UiOptions {
-        padding: Vec2::ZERO,
-        spacing: 0.0,
-    };
-    let was = Value::Text(saved.to_string());
-    let id = Id::new("scene").with(words[0]);
-    let ((goes_back, chosen), used) = ui.run_at(place, Direction::TopDown, id, options, |ui| {
-        let field = super::asset_field_crusty::AssetField {
-            id,
-            label: words[0],
-            help: words[1],
-            indent: ITS_LABEL_W - LABEL_W,
-            types: &[AssetType::Scene],
+    let mut chosen = None;
+    let was = || saved.to_string();
+    let back = rows.row(ui, words, *scene != saved, was, |ui| {
+        let slot = AssetSlot {
             can_be_none,
-            mixed: false,
-            is_own: *scene != saved,
-            end: (*scene != saved).then_some(End::Reset(&was)),
+            // A scene has no picture of its own.
+            is_compact: true,
+            ..AssetSlot::new(
+                Id::new("scene").with(words[0]),
+                words[0],
+                &[AssetType::Scene],
+            )
         };
-        field.show(ui, scene, ctx.assets, ctx.icons)
+        chosen = slot.show(ui, scene, ctx.assets, ctx.icons);
     });
-    ui.allocate(Vec2::new(LABEL_W + FIELD_W + END_W, used.height()));
-    ui.add_space(GAP);
-    if goes_back {
+    if back {
         *scene = saved.to_string();
     } else if let Some(chosen) = chosen {
         *scene = chosen;
