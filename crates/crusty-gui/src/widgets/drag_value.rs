@@ -703,10 +703,7 @@ impl<'a> DragValue<'a> {
     /// The line of [`range_line`](Self::range_line). `lit`: from 0 to 1, how much the pointer
     /// is at the field.
     fn paint_range(&self, ui: &mut Ui, rect: Rect, lit: f32) {
-        let Some(part) = self
-            .part()
-            .filter(|part| self.range_line && *part >= SHORTEST_RANGE)
-        else {
+        let Some(part) = self.part().filter(|_| self.range_line) else {
             return;
         };
         let style = ui.style();
@@ -715,10 +712,14 @@ impl<'a> DragValue<'a> {
             Pos2::new(rect.min.x + border, rect.max.y - border - 2.0),
             Pos2::new(rect.max.x - border, rect.max.y - border),
         );
-        let to = Pos2::new(line.min.x + line.width() * part, line.max.y);
-        let color = palette.text_disabled.lerp(palette.accent_active, lit);
-        ui.painter()
-            .rect_filled(Rect::from_min_max(line.min, to), 0.0, color);
+        // All that it can be, so that one at its least is a slider, too.
+        ui.painter().rect_filled(line, 0.0, palette.stroke);
+        if part >= SHORTEST_RANGE {
+            let to = Pos2::new(line.min.x + line.width() * part, line.max.y);
+            let color = palette.text_disabled.lerp(palette.text_secondary, lit);
+            ui.painter()
+                .rect_filled(Rect::from_min_max(line.min, to), 0.0, color);
+        }
     }
 
     /// The number at the left, after the letter of its axis, and its unit at the right end.
