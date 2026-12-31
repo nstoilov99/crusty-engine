@@ -123,6 +123,7 @@ pub struct Table {
     sort: Option<Sort>,
     reveal_row: Option<usize>,
     reveal_column: Option<usize>,
+    whole_columns: bool,
 }
 
 /// Result of [`Table::show`] — the active sort, also handed to the body
@@ -144,6 +145,7 @@ impl Table {
             sort: None,
             reveal_row: None,
             reveal_column: None,
+            whole_columns: false,
         }
     }
 
@@ -192,6 +194,12 @@ impl Table {
     /// The same for a column.
     pub fn reveal_column(mut self, column: Option<usize>) -> Self {
         self.reveal_column = column;
+        self
+    }
+
+    /// Sideways the columns come whole: none is seen half beside the first one, which stays.
+    pub fn whole_columns(mut self) -> Self {
+        self.whole_columns = true;
         self
     }
 
@@ -266,14 +274,23 @@ impl Table {
             None => total_w,
         };
         let pinned_w = widths.first().copied().unwrap_or(0.0).min(view_w);
-        let max_x = (total_w - view_w).max(0.0);
+        let mut max_x = (total_w - view_w).max(0.0);
+        let stops = match self.whole_columns {
+            true => stops(&widths),
+            false => Vec::new(),
+        };
+        // The last stop shows the end of the last column, with room left over.
+        max_x = stop_from(&stops, max_x).unwrap_or(max_x);
         if let Some(column) = self.reveal_column.filter(|column| *column > 0) {
             let left = total(&widths[..column.min(widths.len())]) - pinned_w;
             let width = widths.get(column).copied().unwrap_or(0.0);
             let room = view_w - pinned_w;
             state.offset.x = state.offset.x.max(left + width - room).min(left);
+            state.offset.x = stop_from(&stops, state.offset.x).unwrap_or(state.offset.x);
         }
         state.offset.x = state.offset.x.clamp(0.0, max_x);
+        // A dragged bar, or columns that became wider, leave it between two.
+        state.offset.x = stop_near(&stops, state.offset.x).unwrap_or(state.offset.x);
 
         let mut columns = Columns {
             left: Vec::with_capacity(self.columns.len()),
@@ -451,6 +468,7 @@ impl Table {
             sort: state.sort,
             reveal: self.reveal_row,
             offset: state.offset,
+            stops,
         };
         add_body(&mut body);
         state.offset = body.offset;
@@ -487,6 +505,33 @@ impl Columns {
     }
 }
 
+/// How far the columns after the first one can be scrolled so that one of them begins at the
+/// edge of the first: 0, the width of the second, of the second and the third, and so on.
+fn stops(widths: &[f32]) -> Vec<f32> {
+    let mut left = 0.0;
+    let stops = widths.iter().skip(1).map(|width| {
+        let stop = left;
+        left += width;
+        stop
+    });
+    stops.collect()
+}
+
+/// The first stop that shows all of what `x` shows at the right. `None` without stops.
+fn stop_from(stops: &[f32], x: f32) -> Option<f32> {
+    let from = stops.iter().find(|stop| **stop >= x - 0.5);
+    from.or(stops.last()).copied()
+}
+
+/// The stop that is nearest to `x`. `None` without stops.
+fn stop_near(stops: &[f32], x: f32) -> Option<f32> {
+    let distance = |stop: &&f32| (**stop - x).abs();
+    stops
+        .iter()
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+        .copied()
+}
+
 /// Handle passed to a [`Table`]'s body closure. Read [`sort`](Self::sort)
 /// to order your data, then call [`rows`](Self::rows) once with the row
 /// count; only visible rows are actually built.
@@ -505,6 +550,8 @@ pub struct TableBody<'ui, 'p> {
     sort: Sort,
     reveal: Option<usize>,
     offset: Vec2,
+    /// See [`stops`]. Empty: the columns scroll by pixels.
+    stops: Vec<f32>,
 }
 
 impl TableBody<'_, '_> {
@@ -551,6 +598,16 @@ impl TableBody<'_, '_> {
             let mut wheel = input.scroll_delta;
             if input.modifiers.contains(Modifiers::SHIFT) {
                 wheel = Vec2::new(wheel.x + wheel.y, 0.0);
+            }
+            // A notch of the wheel is one column where they come whole.
+            let next = match wheel.x {
+                x if x < 0.0 => self.stops.iter().find(|stop| **stop > self.offset.x + 0.5),
+                x if x > 0.0 => self.stops.iter().rfind(|stop| **stop < self.offset.x - 0.5),
+                _ => None,
+            };
+            if let Some(next) = next.copied() {
+                self.offset.x = next;
+                wheel.x = 0.0;
             }
             self.offset -= wheel * 30.0;
         }
@@ -687,5 +744,26 @@ impl TableRow<'_, '_, '_> {
         });
         self.ui.ctx_mut().paint.push(PaintCmd::PopClip);
         Some(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{stop_from, stop_near, stops};
+
+    #[test]
+    fn whole_columns_stop_where_a_column_begins() {
+        // The first column stays, so it is no part of the way.
+        let stops = stops(&[100.0, 50.0, 80.0, 60.0]);
+        assert_eq!(stops, [0.0, 50.0, 130.0]);
+        // What is needed to see the end comes whole, and a little more of the way with it.
+        assert_eq!(stop_from(&stops, 40.0), Some(50.0));
+        assert_eq!(stop_from(&stops, 50.0), Some(50.0));
+        assert_eq!(stop_from(&stops, 500.0), Some(130.0));
+        assert_eq!(stop_near(&stops, 20.0), Some(0.0));
+        assert_eq!(stop_near(&stops, 100.0), Some(130.0));
+        // Without them the table scrolls as it always did.
+        assert_eq!(stop_from(&[], 40.0), None);
+        assert_eq!(stop_near(&[], 40.0), None);
     }
 }
