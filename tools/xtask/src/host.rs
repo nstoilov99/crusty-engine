@@ -8,6 +8,7 @@
 //! the build dialog) host with it too.
 
 use std::fs;
+use std::path::PathBuf;
 
 use crate::at;
 use crate::project::root;
@@ -72,11 +73,15 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     Ok(parsed)
 }
 
+/// Not under the target directory: `cargo clean` must not delete players.
+pub fn folder(port: u16) -> PathBuf {
+    root().join(".spacetime").join(port.to_string())
+}
+
 /// The local server at a port, and its lock, held until it is dropped: the editor can ask
 /// for a publish while another one runs.
 pub fn server(port: u16) -> Result<(Server, fs::File), String> {
-    // Not under the target directory: `cargo clean` must not delete players.
-    let dir = root().join(".spacetime").join(port.to_string());
+    let dir = folder(port);
     fs::create_dir_all(&dir).map_err(at(&dir))?;
     let lock = dir.join("lock");
     // Not `File::create`: Windows may refuse to truncate a file that is locked.

@@ -8,7 +8,7 @@ use super::scene_format::{parse_id, EntityData, ParentData, SceneFile};
 use crate::engine::ecs::components::*;
 use crate::engine::ecs::guid::shared_ids;
 use crate::engine::ecs::hierarchy::{roots_in_order, set_parent, MissingParent, Parent};
-use crate::engine::ecs::ComponentRegistry;
+use crate::engine::ecs::{ComponentRegistry, UnknownFields};
 use hecs::{Entity, World};
 use log;
 use std::collections::{HashMap, HashSet};
@@ -54,6 +54,7 @@ impl EntityData {
                 true => registry.read(world, entity),
                 false => Vec::new(),
             },
+            unknown: UnknownFields::of(world, entity),
             link: None,
         }
     }
@@ -247,7 +248,11 @@ pub(super) fn spawn_entity(
     let id = data.id().map(EntityGuid);
     builder.add(Name::new(data.name.clone()));
     builder.add(id.unwrap_or_default());
-    world.spawn(builder.build())
+    let entity = world.spawn(builder.build());
+    if !data.unknown.is_empty() {
+        data.unknown.clone().insert(world, entity);
+    }
+    entity
 }
 
 /// Serialize an entity subtree (root first, children in hierarchy order), with a link for

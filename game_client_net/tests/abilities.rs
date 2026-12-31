@@ -128,8 +128,10 @@ struct Game {
 
 impl Game {
     fn pump(&mut self) {
-        self.caster.pump();
-        self.target.pump();
+        for player in [&mut self.caster, &mut self.target] {
+            player.pump();
+            assert!(player.left.is_none(), "a client lost its connection");
+        }
         self.seen.conn.frame_tick().expect("still connected");
         std::thread::sleep(Duration::from_millis(5));
     }
