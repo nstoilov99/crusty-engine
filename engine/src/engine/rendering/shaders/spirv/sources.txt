@@ -20,7 +20,7 @@ c08bd4ccc35abb6b deferred/debug_view.frag
 057394473aa10c4d deferred/frame_uniforms.glsl
 9c3937aadc03aa55 deferred/gbuffer.frag
 ca7be2e8a819aeb6 deferred/gbuffer.vert
-42047f0ad3e5e561 deferred/grid.frag
+38780ff41a1d4643 deferred/grid.frag
 d75c58ab5c239f94 deferred/grid.vert
 4f4f908bdc08482a deferred/light_clusters.comp
 27f9e4e9e7786a4c deferred/lighting.frag
@@ -30,7 +30,7 @@ d75c58ab5c239f94 deferred/grid.vert
 188b2fd9cb8c5ce3 deferred/outline.frag
 ef680b1d806114ee deferred/outline_mask.frag
 66952372cc1ea30a deferred/outline_mask.vert
-eabd2b6f4125a552 deferred/scene_depth.glsl
+3d491d88a85ea553 deferred/scene_depth.glsl
 13f110fe93b5b449 deferred/shadow_cascades.glsl
 94cb1cb4dbbdc46a deferred/shadow_probe.comp
 029e07842ee01d04 deferred/sky.glsl

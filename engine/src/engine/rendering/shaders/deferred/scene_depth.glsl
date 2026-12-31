@@ -8,8 +8,9 @@ const float A_STEP = 0.1;
 
 // The depth of the scene behind this pixel. A jitter puts the pixel between four texels. On
 // screen the depth of a flat surface is linear, so between them it is exact. Beside an edge
-// it would be a depth that nothing has, and there it is that of the pixel's own texel.
-float scene_depth_here() {
+// it would be a depth that nothing has. There it is that of the pixel's own texel, which is
+// up to half a pixel away: `slope` is how much the depth of what is drawn changes in one.
+float scene_depth_here(float slope) {
     vec2 at = gl_FragCoord.xy + frame.jitter - 0.5;
     ivec2 last = textureSize(scene_depth, 0) - 1;
     // At the border the surface goes on from the last two texels.
@@ -23,7 +24,7 @@ float scene_depth_here() {
     float nearest = max(max(texels.x, texels.y), max(texels.z, texels.w));
     float farthest = min(min(texels.x, texels.y), min(texels.z, texels.w));
     if (nearest - farthest > A_STEP * nearest) {
-        return texelFetch(scene_depth, ivec2(gl_FragCoord.xy), 0).r;
+        return texelFetch(scene_depth, ivec2(gl_FragCoord.xy), 0).r - 0.5 * slope;
     }
     vec2 rows = mix(texels.xz, texels.yw, part.x);
     return mix(rows.x, rows.y, part.y);
@@ -33,5 +34,5 @@ float scene_depth_here() {
 // most: what is on a surface is rounded in another way than the surface. Reversed: nearer is
 // larger.
 bool is_in_front(float share) {
-    return gl_FragCoord.z >= scene_depth_here() * (1.0 - share);
+    return gl_FragCoord.z >= scene_depth_here(fwidth(gl_FragCoord.z)) * (1.0 - share);
 }
