@@ -5,13 +5,14 @@ use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::PaintCmd;
+use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Note};
 
 use super::facts;
 use super::material_preview::BACKDROP;
 use super::texture::{Channels, Ground, Look, Shown, TextureDoc};
-use super::{split_bar, Panel};
+use super::{note, split_bar, Panel};
 use crate::engine::editor::document_frame::DocumentFrame;
 use crate::engine::editor::pick_list::line_text;
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
@@ -23,6 +24,10 @@ const HINTS: &[(&str, &str)] = &[
     ("1", "Actual size"),
 ];
 const LOOKS: [&str; 2] = ["Fit", "1:1"];
+/// Room for `6400 %`.
+const ZOOM_W: f32 = 48.0;
+/// With less room than this the words about a channel are left out.
+const LEAST_MEANING: f32 = 100.0;
 /// One square of the pattern behind what can be seen through.
 const SQUARE: f32 = 12.0;
 
@@ -88,34 +93,20 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
 }
 
 fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel) {
-    let style = ui.style();
-    let pad = style.spacing.padding;
-    let mut left = bar.min.x + pad;
-    let mut choice = |ui: &mut Ui, name: &str, labels: &[&str], now: Option<usize>, tip: &str| {
-        let size = Vec2::new(segmented_width(ui, labels), style.metrics.control_height);
-        let at = Pos2::new(left, bar.center().y - size.y * 0.5);
-        let rect = Rect::from_min_size(at, size);
-        // In a narrow tab the last ones have no room.
-        if rect.max.x > bar.max.x {
-            return None;
-        }
-        left = rect.max.x + pad;
-        let clicked = segmented_control(ui, name, rect, labels, now.unwrap_or(labels.len()), true);
-        show_tooltip_for(ui, rect, tip);
-        clicked
-    };
+    let mut left = bar.min.x + ui.style().spacing.padding;
 
     let now = Channels::ALL.iter().position(|it| *it == doc.channels);
-    let tip = "All colors, or one channel alone in gray";
-    let clicked = choice(ui, "channels", &Channels::LABELS, now, tip);
+    let tip = "Channel\nAll colors, or one alone in gray";
+    let clicked = choice(ui, bar, &mut left, "channels", &Channels::LABELS, now, tip);
     if let Some(chosen) = clicked.and_then(|at| Channels::ALL.get(at)) {
         doc.channels = *chosen;
     }
+    divider(ui, bar, &mut left);
 
     let known = [Look::FIT.zoom, Look::ONE_TO_ONE.zoom];
     let now = known.iter().position(|zoom| *zoom == doc.look.zoom);
-    let tip = "All of it (F), or one pixel for each texel (1)";
-    let clicked = choice(ui, "zoom", &LOOKS, now, tip);
+    let tip = "Zoom\nFit (F) shows all of it, 1:1 (1) one pixel for each texel";
+    let clicked = choice(ui, bar, &mut left, "zoom", &LOOKS, now, tip);
     let is_pressed = |key| panel.has_key(ui, Key::Char(key));
     let by_key = [is_pressed('f'), is_pressed('1')].iter().position(|it| *it);
     match by_key.or(clicked) {
@@ -123,65 +114,147 @@ fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel
         Some(_) => doc.look = Look::ONE_TO_ONE,
         None => {}
     }
+    let zoom = format!("{:.0} %", doc.zoom_in(view) * 100.0);
+    let color = ui.style().palette.text_secondary;
+    if left + ZOOM_W < bar.max.x {
+        line_text(ui, left, bar, ZOOM_W, &zoom, color);
+    }
+    left += ZOOM_W;
+    divider(ui, bar, &mut left);
 
     let now = Ground::ALL.iter().position(|it| *it == doc.ground);
-    let tip = "What is around it and behind its transparent parts";
-    let clicked = choice(ui, "ground", &Ground::LABELS, now, tip);
+    let tip = "Background\nAround it and behind its transparent parts";
+    let clicked = choice(ui, bar, &mut left, "ground", &Ground::LABELS, now, tip);
     if let Some(chosen) = clicked.and_then(|at| Ground::ALL.get(at)) {
         doc.ground = *chosen;
     }
 
-    let room = (bar.max.x - pad - left).max(1.0);
     let pointer = ui.ctx().input.pointer_pos;
     let pointer = pointer.filter(|at| view.contains(*at));
     let texel = pointer.and_then(|at| doc.texel_at(view, at));
-    let text = in_words(doc.zoom_in(view), doc.channels, doc.flat, texel);
-    line_text(ui, left, bar, room, &text, style.palette.text_secondary);
+    let end = readout(ui, bar, left, doc, texel);
+    let meaning = meaning_of(doc.channels, doc.flat).unwrap_or_default();
+    let words = [Some(zoom), texel.map(texel_in_words), Some(meaning.clone())];
+    let words: Vec<_> = words.into_iter().flatten().collect();
     ui.name_next("readout");
+    let rect = Rect::from_min_max(Pos2::new(left.min(bar.max.x), bar.min.y), bar.max);
     let id = Id::new(("readout", &doc.path));
-    let rect = Rect::from_min_max(Pos2::new(left, bar.min.y), bar.max);
-    ui.record_named(id, WidgetKind::Label, &text, rect);
-    let size = ui.painter().measure_text(&text, style.fonts.body, None).x;
-    if size > room && ui.contains_pointer(rect) {
-        show_tooltip_for(ui, rect, &text);
+    ui.record_named(id, WidgetKind::Label, &words.join(" \u{B7} "), rect);
+    if meaning.is_empty() || end - left < LEAST_MEANING {
+        return;
+    }
+    divider(ui, bar, &mut left);
+    let room = (end - left).max(1.0);
+    line_text(ui, left, bar, room, &meaning, color);
+    let font = ui.style().fonts.body;
+    let size = ui.painter().measure_text(&meaning, font, None);
+    let rect = Rect::from_min_max(Pos2::new(left, bar.min.y), Pos2::new(end, bar.max.y));
+    if size.x > room && ui.contains_pointer(rect) {
+        show_tooltip_for(ui, rect, &meaning);
     }
 }
 
-/// How large it is shown, what the texel under the pointer holds, and what one channel alone
-/// means.
-fn in_words(
-    zoom: f32,
-    channels: Channels,
-    flat: [Option<u8>; 4],
+/// One of a few at `left`, which goes on to where the next thing begins.
+fn choice(
+    ui: &mut Ui,
+    bar: Rect,
+    left: &mut f32,
+    name: &str,
+    labels: &[&str],
+    now: Option<usize>,
+    tip: &str,
+) -> Option<usize> {
+    let height = ui.style().metrics.control_height;
+    let size = Vec2::new(segmented_width(ui, labels), height);
+    let rect = Rect::from_min_size(Pos2::new(*left, bar.center().y - height * 0.5), size);
+    // In a narrow tab the last ones have no room.
+    if rect.max.x > bar.max.x {
+        return None;
+    }
+    *left = rect.max.x + ui.style().spacing.padding;
+    let clicked = segmented_control(ui, name, rect, labels, now.unwrap_or(labels.len()), true);
+    show_tooltip_for(ui, rect, tip);
+    clicked
+}
+
+/// Between two groups of the bar.
+fn divider(ui: &mut Ui, bar: Rect, left: &mut f32) {
+    let style = ui.style();
+    if *left < bar.max.x {
+        let (top, bottom) = (bar.min.y + 8.0, bar.max.y - 8.0);
+        let color = style.palette.stroke_strong;
+        let (from, to) = (Pos2::new(*left, top), Pos2::new(*left, bottom));
+        ui.painter().line_segment(from, to, 1.0, color);
+    }
+    *left += style.spacing.padding;
+}
+
+/// What the texel under the pointer holds, at the right end of the bar: its color, its place
+/// and its channels, each always at the same place. Returns where that begins.
+fn readout(
+    ui: &mut Ui,
+    bar: Rect,
+    left: f32,
+    doc: &TextureDoc,
     texel: Option<(u32, u32, [u8; 4])>,
-) -> String {
-    let mut parts = vec![format!("{:.0} %", zoom * 100.0)];
-    let percent = |alpha: u8| (f32::from(alpha) / 2.55).round();
-    match (texel, channels.one()) {
-        (Some((x, y, [r, g, b, a])), None) => {
-            parts.push(format!("{x}, {y}"));
-            parts.push(format!("R {r}  G {g}  B {b}  A {a} ({} %)", percent(a)));
-        }
-        (Some((x, y, values)), Some(one)) => {
-            parts.push(format!("{x}, {y}"));
-            let (name, value) = (channels.name(), values[one]);
-            parts.push(match channels {
-                Channels::Alpha => format!("{name} {value} ({} %)", percent(value)),
-                _ => format!("{name} {value}"),
-            });
-        }
-        (None, _) => {}
+) -> f32 {
+    const SWATCH: f32 = 14.0;
+    const GAP: f32 = 10.0;
+    let style = ui.style();
+    let palette = style.palette;
+    let (font, mono) = (style.fonts.mono, FontFamily::Mono);
+    let digit = ui.painter().measure_text_family("0", font, None, mono);
+    let most = format!("{}, {}", doc.picture.width(), doc.picture.height());
+    // All of ASCII, and all of one width.
+    let place_w = most.len() as f32 * digit.x;
+    let channel_w = 5.0 * digit.x + GAP;
+    let end = bar.max.x - style.spacing.padding;
+    let start = end - 4.0 * channel_w - place_w - GAP - SWATCH;
+    let Some((x, y, texel)) = texel.filter(|_| start > left) else {
+        return start.max(left);
+    };
+    let middle = bar.center().y;
+    let [r, g, b, _] = texel;
+    let swatch =
+        Rect::from_center_size(Pos2::new(start + SWATCH * 0.5, middle), Vec2::splat(SWATCH));
+    let mut painter = ui.painter();
+    let color = Color::from_srgb_u8(r, g, b, 255);
+    painter.rect_filled(swatch, style.rounding.small, color);
+    painter.rect_stroke(swatch, style.rounding.small, 1.0, palette.stroke_strong);
+    let top = middle - digit.y * 0.5;
+    let at = Pos2::new(swatch.max.x + GAP, top);
+    let place = format!("{x}, {y}");
+    painter.text_family(at, &place, font, palette.text_secondary, None, mono);
+    for (channel, value) in texel.into_iter().enumerate() {
+        let at = Pos2::new(end - (4 - channel) as f32 * channel_w + GAP, top);
+        // The one that is shown alone stands out.
+        let is_shown = doc.channels.one().is_none_or(|one| one == channel);
+        let color = match is_shown {
+            true => palette.text,
+            false => palette.text_secondary,
+        };
+        let name = Channels::LABELS[channel + 1];
+        painter.text_family(at, name, font, palette.text_secondary, None, mono);
+        let at = Pos2::new(at.x + 2.0 * digit.x, top);
+        painter.text_family(at, &value.to_string(), font, color, None, mono);
     }
-    if let Some(one) = channels.one() {
-        let (name, is_alpha) = (channels.name(), channels == Channels::Alpha);
-        parts.push(match flat[one] {
-            Some(255) if is_alpha => "Alpha is 255 everywhere: nothing is transparent".into(),
-            Some(value) => format!("{name} is {value} everywhere"),
-            None if is_alpha => "White is opaque, black is transparent".into(),
-            None => format!("White is a lot of {}", name.to_lowercase()),
-        });
-    }
-    parts.join(" \u{B7} ")
+    start - GAP
+}
+
+fn texel_in_words((x, y, [r, g, b, a]): (u32, u32, [u8; 4])) -> String {
+    format!("{x}, {y} \u{B7} R {r}  G {g}  B {b}  A {a}")
+}
+
+/// What one channel alone says. `None` for all of them.
+fn meaning_of(channels: Channels, flat: [Option<u8>; 4]) -> Option<String> {
+    let one = channels.one()?;
+    let (name, is_alpha) = (channels.name(), channels == Channels::Alpha);
+    Some(match flat[one] {
+        Some(255) if is_alpha => "Alpha is 255 everywhere: nothing is transparent".into(),
+        Some(value) => format!("{name} is {value} everywhere"),
+        None if is_alpha => "White is opaque".into(),
+        None => format!("White is a lot of {}", name.to_lowercase()),
+    })
 }
 
 fn move_and_zoom(ui: &mut Ui, view: Rect, doc: &mut TextureDoc) {
@@ -243,12 +316,12 @@ fn checkers(ui: &mut Ui, place: Rect, view: Rect, colors: [Color; 2]) {
 
 fn details(ui: &mut Ui, doc: &mut TextureDoc, panel: &mut Panel) {
     if let Some(why) = &doc.problem {
-        Note::new(why).warning().show(ui);
+        note(ui, Note::new(why).warning());
     }
     facts::file(ui, &doc.path, &doc.facts, panel);
     let text = "The game gets a compressed copy of it. The slot of the material decides whether \
                 it holds color, bumps or data.";
-    Note::new(text).show(ui);
+    note(ui, Note::new(text));
     let nothing = "Nothing yet. Open a material and choose this texture as one of its maps.";
     facts::used_by(ui, &doc.path, nothing, panel);
 }
@@ -259,22 +332,19 @@ mod tests {
 
     #[test]
     fn the_readout_says_what_one_channel_means() {
-        let texel = Some((3, 4, [10, 20, 30, 51]));
         let none = [None; 4];
-        assert_eq!(in_words(0.45, Channels::All, none, None), "45 %");
+        let text = |channels, flat| meaning_of(channels, flat).unwrap_or_default();
+        assert_eq!(meaning_of(Channels::All, none), None);
         assert_eq!(
-            in_words(1.0, Channels::All, none, texel),
-            "100 % \u{B7} 3, 4 \u{B7} R 10  G 20  B 30  A 51 (20 %)"
-        );
-        assert_eq!(
-            in_words(1.0, Channels::Alpha, none, texel),
-            "100 % \u{B7} 3, 4 \u{B7} Alpha 51 (20 %) \u{B7} White is opaque, black is transparent"
+            text(Channels::Alpha, none),
+            "White is opaque"
         );
         let opaque = [None, None, None, Some(255)];
-        let text = in_words(1.0, Channels::Alpha, opaque, None);
-        assert!(text.ends_with("Alpha is 255 everywhere: nothing is transparent"));
+        assert!(text(Channels::Alpha, opaque).ends_with("nothing is transparent"));
         let flat = [Some(7), None, None, None];
-        let text = in_words(1.0, Channels::Red, flat, None);
-        assert!(text.ends_with("Red is 7 everywhere"), "{text}");
+        assert_eq!(text(Channels::Red, flat), "Red is 7 everywhere");
+        assert_eq!(text(Channels::Green, flat), "White is a lot of green");
+        let words = texel_in_words((3, 4, [10, 20, 30, 51]));
+        assert_eq!(words, "3, 4 \u{B7} R 10  G 20  B 30  A 51");
     }
 }
