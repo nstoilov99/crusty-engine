@@ -122,6 +122,7 @@ pub mod hierarchy_crusty;
 mod hierarchy_crusty_tests;
 mod hierarchy_panel;
 pub mod import_dialog;
+mod import_name;
 #[cfg(feature = "editor")]
 mod import_settings;
 #[cfg(feature = "editor")]

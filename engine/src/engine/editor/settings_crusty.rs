@@ -653,7 +653,7 @@ pub fn editor_prefs_window(
     shortcuts_page::hear(ui, keymap, &mut state.rebinding);
     let mut step = None;
     if let Some(reset) = state.asks_to_reset {
-        ask_to_reset(ui, state, keymap, reset, icons);
+        ask_to_reset(ui, state, keymap, reset);
     } else if state.rebinding.waiting.is_none() {
         step = undo_key(ui, keymap);
     }
@@ -715,27 +715,21 @@ pub fn editor_prefs_window(
     }
 }
 
-fn ask_to_reset(
-    ui: &mut Ui,
-    state: &mut SettingsState,
-    keymap: &mut Keymap,
-    reset: Reset,
-    icons: &HashMap<String, TextureId>,
-) {
+fn ask_to_reset(ui: &mut Ui, state: &mut SettingsState, keymap: &mut Keymap, reset: Reset) {
     let (title, message, does) = match reset {
         Reset::Prefs => (
-            "Reset preferences?",
+            "Reset Preferences?",
             "All preferences go back to how they were when you first started the editor. Your \
              keyboard shortcuts will stay unchanged.",
             "Reset Preferences",
         ),
         Reset::Shortcuts => (
-            "Reset shortcuts?",
+            "Reset Shortcuts?",
             "All the shortcuts that you changed go back to the usual ones.",
             "Reset Shortcuts",
         ),
     };
-    let Some(yes) = confirm_dialog(ui, [title, message, does], icons) else {
+    let Some(yes) = confirm_dialog(ui, [title, message, does]) else {
         return;
     };
     state.asks_to_reset = None;
@@ -796,7 +790,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
     if state.input.naming.is_some() {
         input_page_dialogs(ui, &mut state.input);
     } else if state.plugins.pending_cascade.is_some() {
-        plugin_dialog(ui, &mut state.plugins, &mut state.project, ctx.icons);
+        plugin_dialog(ui, &mut state.plugins, &mut state.project);
     } else if !state.is_listening() {
         step = undo_key(ui, ctx.keymap);
     }
@@ -916,7 +910,11 @@ fn project_footer(
     let palette = ui.style().palette;
     let (text, color, dot) = match &state.save_error {
         Some(error) => (format!("Not saved: {error}"), status.error, None),
-        None if dirty => ("Not saved yet".into(), palette.text, Some(status.warning)),
+        None if dirty => (
+            "Not saved yet".into(),
+            palette.text,
+            Some(palette.accent_active),
+        ),
         None => ("Saved".to_string(), palette.text_secondary, None),
     };
     let files = match (files.is_empty(), state.project_page) {

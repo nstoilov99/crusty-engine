@@ -273,11 +273,11 @@ fn the_inspector_shows_an_instance_as_a_whole() {
         // Nothing would have it then, which has to be all right.
         click("more"),
         click("more/Unlink Prefab"),
-        r#"Click(widget: "Unlink Prefab/Cancel")"#.into(),
+        r#"Click(widget: "Unlink Prefab?/Cancel")"#.into(),
         says("changes", "1 change"),
         click("more"),
         click("more/Unlink Prefab"),
-        r#"Click(widget: "Unlink Prefab/Unlink")"#.into(),
+        r#"Click(widget: "Unlink Prefab?/Unlink")"#.into(),
         format!(r#"AssertWidget(widget: "{strip}/changes", exists: false)"#),
         r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
         select.into(),
@@ -356,7 +356,7 @@ fn a_prefab_is_edited_in_a_tab_of_its_own() {
         &[
             &one,
             r#"Click(widget: "dock/tabs/viewport:1/close")"#,
-            r#"Click(widget: "Unsaved Prefab/Cancel")"#,
+            r#"Click(widget: "Save Changes?/Cancel")"#,
             r#"Click(widget: "dock/tabs/viewport:0")"#,
             // The Duck comes later, so that both are unsaved.
             r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
@@ -570,7 +570,7 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
     let closed = [
         SAVE,
         r#"Click(widget: "dock/tabs/viewport:1/close")"#,
-        r#"Click(widget: "Unsaved Prefab/Discard")"#,
+        r#"Click(widget: "Save Changes?/Discard")"#,
         r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "1 change")"#,
     ];
     run(&dir, &[&height[..], &closed].concat());

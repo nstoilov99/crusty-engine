@@ -193,7 +193,8 @@ impl ImportRows<'_> {
         let mut what = ImportWhat::of(settings);
         let was = self.was.map(ImportWhat::of).filter(|was| *was != what);
         let row = self.row("Import", help).reset(was.map(ImportWhat::label));
-        let row = row.show(ui, |ui| {
+        // The button of the dialog is "Import" too.
+        let row = row.name("what").show(ui, |ui| {
             choice(ui, "import what", &mut what, self.what, ImportWhat::label);
         });
         if what != ImportWhat::of(settings) {

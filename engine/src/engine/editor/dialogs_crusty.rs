@@ -9,6 +9,7 @@ use super::command_palette::EditorAction;
 use super::dialogs::{DialogButtons, DialogStack};
 use super::icons::paint_icon;
 use super::import_dialog::{ImportDialogAction, ImportDialogState};
+use super::import_name::NameRow;
 use super::import_settings::{ImportRows, ImportWhat};
 use super::make_prefab::NewPrefab;
 use super::path_field::{content_folder, Browse, PathField};
@@ -89,6 +90,12 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
                     .right(Button::new(what).primary()),
                 vec![&actions.cancel, &actions.primary],
             ),
+            DialogButtons::Resets(what) => (
+                ButtonBar::new()
+                    .right(Button::new("Cancel"))
+                    .right(Button::new(what).danger()),
+                vec![&actions.cancel, &actions.primary],
+            ),
             DialogButtons::SaveDiscardCancel => (
                 ButtonBar::new()
                     .left(Button::new("Discard").danger_outline())
@@ -125,29 +132,35 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
 
 /// A question before something that takes much away: its title, what happens, and what the red
 /// button says. `None` while the user thinks about it.
-pub(super) fn confirm_dialog(
+pub(super) fn confirm_dialog(ui: &mut Ui, texts: [&str; 3]) -> Option<bool> {
+    confirm(ui, texts, None, |_| {})
+}
+
+/// [`confirm_dialog`] for what does not come back, with the sign of a warning and more below
+/// its message.
+pub(super) fn confirm_dialog_with(
     ui: &mut Ui,
     texts: [&str; 3],
     icons: &HashMap<String, TextureId>,
+    more: impl FnOnce(&mut Ui),
 ) -> Option<bool> {
-    confirm_dialog_with(ui, texts, icons, |_| {})
+    confirm(ui, texts, icons.get("warning").copied(), more)
 }
 
-/// [`confirm_dialog`] with more below its message.
-pub(super) fn confirm_dialog_with(
+fn confirm(
     ui: &mut Ui,
     [title, message, does]: [&str; 3],
-    icons: &HashMap<String, TextureId>,
+    icon: Option<TextureId>,
     more: impl FnOnce(&mut Ui),
 ) -> Option<bool> {
     let mut open = true;
     let mut answer = None;
     dialog_window(title, 400.0).open(&mut open).show(ui, |ui| {
         ui.horizontal(|ui| {
-            if let Some(icon) = icons.get("warning") {
+            if let Some(icon) = icon {
                 let place = ui.allocate(Vec2::splat(WARNING_SIZE));
                 let warning = super::theme::Palette::invariant_status().warning;
-                paint_icon(ui, *icon, place.center(), WARNING_SIZE, warning);
+                paint_icon(ui, icon, place.center(), WARNING_SIZE, warning);
                 ui.add_space(4.0);
             }
             ui.vertical(|ui| message_lines(ui, message));
@@ -410,34 +423,43 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
 
         let why = "It has to be a folder in Content";
         let folder = row("Folder", "A folder in Content").name("folder");
-        let folder = folder.warning(state.target().is_none().then_some(why));
+        let folder = folder.warning(state.folder().is_none().then_some(why));
         folder.show(ui, |ui| {
             content_folder(ui, "folder of an import", &mut state.target_folder);
         });
         ui.add_space(ROW_GAP);
-        let target = state.target();
-        let is_there = target.as_deref().is_some_and(asset_source::exists);
-        if let Some(path) = &target {
+        let mut result = match state.folder() {
+            None => Err("Choose a folder in Content"),
+            Some(_) => Ok(None),
+        };
+        let source = state.current_file().cloned();
+        if let (Some(folder), Some(source)) = (state.folder(), source) {
+            if state.source_files.len() == 1 {
+                let row = NameRow {
+                    folder: &asset_source::resolve(&folder),
+                    source: &source,
+                    adopts: true,
+                    label_w: IMPORT_LABEL_W,
+                };
+                result = row.show(ui, &mut state.name).map(Some);
+            } else {
+                below(ui, IMPORT_LABEL_W, f32::MAX, |ui| {
+                    Note::new("A file whose name is taken gets a number, as Tree_1").show(ui);
+                });
+            }
+        }
+        if let Ok(Some(path)) = result.as_ref().map(|name| state.target(name.as_deref()?)) {
             below(ui, IMPORT_LABEL_W, f32::MAX, |ui| {
                 Note::new(&format!("Content/{path}")).show(ui);
-                if is_there {
-                    ui.add_space(ROW_GAP);
-                    let text = "A file with this name exists. Importing replaces it.";
-                    ui.named("folder", |ui| Note::new(text).warning().show(ui));
-                }
             });
         }
         ui.add_space(4.0);
-        let why = target.is_none().then_some("Choose a folder in Content");
-        let imports = match is_there {
-            true => Button::new("Replace File").danger(),
-            false => Button::new("Import").primary(),
-        };
-        let imports = imports.blocked(why);
+        let imports = Button::new("Import").primary();
+        let imports = imports.blocked(result.as_ref().err().copied());
         let bar = ButtonBar::new().right(Button::new("Cancel")).right(imports);
         match bar.show(ui) {
             Some(0) => action = ImportDialogAction::Cancel,
-            Some(_) => action = ImportDialogAction::Import,
+            Some(_) => action = ImportDialogAction::Import(result.unwrap_or_default()),
             None => {}
         }
     });

@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-const RESTORE: &str = r#"Click(widget: "Unsaved Work Found/Restore")"#;
-const NOT_ASKED: &str = r#"AssertWidget(widget: "Unsaved Work Found/Restore", exists: false)"#;
+const RESTORE: &str = r#"Click(widget: "Restore Unsaved Work?/Restore")"#;
+const NOT_ASKED: &str = r#"AssertWidget(widget: "Restore Unsaved Work?/Restore", exists: false)"#;
 const ALL: &str = r#"Tap(key: KeyA, with: [ControlLeft])"#;
 const ENTER: &str = r#"Tap(key: Enter)"#;
 const DUPLICATE_THE_DUCK: [&str; 3] = [
@@ -276,12 +276,12 @@ fn the_newer_of_two_copies_is_offered_first() {
     let clear = [
         r#"Click(widget: "menu/File")"#,
         r#"Click(widget: "menu/File/Exit")"#,
-        r#"Click(widget: "Unsaved Changes/Discard")"#,
+        r#"Click(widget: "Save Changes?/Discard")"#,
     ];
     run(&dir, &[&[RESTORE, fine][..], &clear].concat());
     assert!(older.exists(), "nobody was asked about it");
     assert_eq!(edited.len(), 1);
-    let delete = r#"Click(widget: "Unsaved Work Found/Delete Copies")"#;
+    let delete = r#"Click(widget: "Restore Unsaved Work?/Delete Copies")"#;
     run(&dir, &[delete]);
     assert_eq!(copies(&dir), BTreeMap::new());
 }
@@ -316,7 +316,7 @@ fn the_user_can_wait_with_it_or_delete_it() {
     }
     let dir = project("autosave-answers", &[]);
     let answer = |button: &str| {
-        let click = format!("Click(widget: \"Unsaved Work Found/{button}\")");
+        let click = format!("Click(widget: \"Restore Unsaved Work?/{button}\")");
         let clean = r#"AssertWidget(widget: "status/unsaved", exists: false)"#;
         run(&dir, &[&click, clean]);
         copies(&dir).len()
@@ -330,7 +330,7 @@ fn the_user_can_wait_with_it_or_delete_it() {
     let discard = [
         r#"Click(widget: "menu/File")"#,
         r#"Click(widget: "menu/File/Exit")"#,
-        r#"Click(widget: "Unsaved Changes/Discard")"#,
+        r#"Click(widget: "Save Changes?/Discard")"#,
     ];
     run(&dir, &[&DUPLICATE_THE_DUCK[..], &discard].concat());
     assert_eq!(copies(&dir).len(), 0);

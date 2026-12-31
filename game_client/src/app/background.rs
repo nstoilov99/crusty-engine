@@ -37,6 +37,8 @@ pub(super) struct ModelImport {
     settings: MeshImportSettings,
     /// Below the content folder.
     folder: String,
+    /// What the one file is called there, with its ending. `None`: as its source.
+    name: Option<String>,
 }
 
 /// So often is a scene cooked again because its files changed meanwhile. A program that
@@ -650,7 +652,7 @@ impl App {
     }
 
     /// Copy the files of the import dialog into its folder, with its settings.
-    pub(super) fn execute_model_import(&mut self, dialog: ImportDialogState) {
+    pub(super) fn execute_model_import(&mut self, dialog: ImportDialogState, name: Option<String>) {
         // Its button is off while there is none.
         let Some(folder) = dialog.folder() else {
             return;
@@ -659,6 +661,7 @@ impl App {
             files: dialog.source_files,
             settings: dialog.settings,
             folder,
+            name,
         }));
     }
 }
@@ -711,7 +714,9 @@ impl ModelImport {
 
     /// Import one file. Returns the line for the Console.
     fn import(&self, source: &Path) -> Result<String, Box<dyn std::error::Error>> {
-        let added = import::add(&AssetFiles::game(), source, &self.folder, &self.settings)?;
+        let files = AssetFiles::game();
+        let name = self.name.as_deref();
+        let added = import::add_as(&files, source, name, &self.folder, &self.settings)?;
         let mut text = format!("Imported '{}'", added.source);
         if added.bones > 0 {
             text += &format!(", {} bones", added.bones);
@@ -811,6 +816,7 @@ mod tests {
             files: Vec::new(),
             settings: MeshImportSettings::default(),
             folder: String::new(),
+            name: None,
         }));
         work.start_next(false, true);
         assert!(work.running.take().is_some_and(|run| run.scene.is_none()));

@@ -158,10 +158,10 @@ fn a_plugin_that_others_need_is_not_switched_off_at_once() {
         r#"Click(widget: "Project Settings/categories/Plugins")"#,
         switch,
         NAMED,
-        r#"Click(widget: "Turn off Rapier Physics?/Cancel")"#,
+        r#"Click(widget: "Turn Off Rapier Physics?/Cancel")"#,
         r#"AssertWidget(widget: "Project Settings/plugins/physics_rapier/enabled", checked: true)"#,
         switch,
-        r#"Click(widget: "Turn off Rapier Physics?/Turn Off")"#,
+        r#"Click(widget: "Turn Off Rapier Physics?/Turn Off")"#,
         r#"AssertWidget(widget: "Project Settings/plugins/physics_rapier/enabled", checked: false)"#,
     ];
     run(&dir, &steps);

@@ -144,7 +144,7 @@ fn paint_comes_back_after_a_crash_without_the_objects_of_then() {
     assert!(!exists(&dir, LIST));
     let goose = content(&dir, SCENE).replace("\"Duck\"", "\"Goose\"");
     std::fs::write(dir.join("content").join(SCENE), &goose).expect("writable");
-    let restore = r#"Click(widget: "Unsaved Work Found/Restore")"#;
+    let restore = r#"Click(widget: "Restore Unsaved Work?/Restore")"#;
     let there = r#"AssertWidget(widget: "dock/hierarchy/entities/Goose")"#;
     run(&dir, &[restore, there, UNSAVED, SAVE, SAVED, SAVE]);
     assert!(content(&dir, SCENE) == goose, "the scene was written");

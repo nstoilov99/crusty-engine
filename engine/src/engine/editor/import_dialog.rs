@@ -35,6 +35,8 @@ pub struct ImportDialogState {
     pub settings: MeshImportSettings,
     /// The folder below the content folder that they are copied to, as it is typed.
     pub target_folder: String,
+    /// What the one file is called there, without its ending, if that is not the usual name.
+    pub name: Option<String>,
     /// Preview info (populated lazily on first render).
     pub preview: Option<ImportPreview>,
     /// Whether preview loading has been attempted.
@@ -49,6 +51,7 @@ impl ImportDialogState {
             current_file_index: 0,
             settings: MeshImportSettings::default(),
             target_folder: folder_shown(&target_folder.to_string_lossy()),
+            name: None,
             preview: None,
             preview_attempted: false,
         }
@@ -72,11 +75,10 @@ impl ImportDialogState {
         folder_in_content(&self.target_folder)
     }
 
-    /// Where the current file goes, below the content folder.
-    pub fn target(&self) -> Option<String> {
-        let name = self.current_file_name();
+    /// Where a file with this name goes, below the content folder.
+    pub fn target(&self, name: &str) -> Option<String> {
         Some(match self.folder()?.as_str() {
-            "" => name,
+            "" => name.to_string(),
             folder => format!("{folder}/{name}"),
         })
     }
@@ -124,8 +126,8 @@ pub enum ImportDialogAction {
     None,
     /// User cancelled the import.
     Cancel,
-    /// User confirmed import for the current file.
-    Import,
+    /// The user wants the files. One that is alone gets this name.
+    Import(Option<String>),
 }
 
 #[cfg(test)]
@@ -153,8 +155,8 @@ mod tests {
     #[test]
     fn a_file_goes_into_the_content_folder_alone() {
         let mut state = ImportDialogState::new(vec!["Tree.fbx".into()], "models".into());
-        assert_eq!(state.target().as_deref(), Some("models/Tree.fbx"));
+        assert_eq!(state.target("Tree.fbx").as_deref(), Some("models/Tree.fbx"));
         state.target_folder = "/tmp".into();
-        assert_eq!(state.target(), None);
+        assert_eq!(state.target("Tree.fbx"), None);
     }
 }

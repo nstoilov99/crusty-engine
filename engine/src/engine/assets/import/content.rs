@@ -100,6 +100,17 @@ pub fn add(
     to: &str,
     settings: &MeshImportSettings,
 ) -> Result<Added, Box<dyn Error>> {
+    add_as(files, from, None, to, settings)
+}
+
+/// [`add`] for a source that is called something else there: `as_name`, with its ending.
+pub fn add_as(
+    files: &AssetFiles,
+    from: &Path,
+    as_name: Option<&str>,
+    to: &str,
+    settings: &MeshImportSettings,
+) -> Result<Added, Box<dyn Error>> {
     let folder = files.folder().ok_or("a pak cannot be written to")?;
     let name = from.file_name().unwrap_or_default().to_string_lossy();
     if !is_source(&name) {
@@ -133,7 +144,7 @@ pub fn add(
         copies.insert(copy, bytes);
     }
 
-    let source = free_source(&folder, to, &name, &bytes);
+    let source = free_source(&folder, to, as_name.unwrap_or(&name), &bytes);
     let clips = name_clips(&[], &model.animations, stem(&source))?;
     std::fs::create_dir_all(folder.join(to))?;
     for (copy, bytes) in &copies {

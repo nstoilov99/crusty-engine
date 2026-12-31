@@ -2085,11 +2085,11 @@ impl App {
             }
             MenuAction::ResetAllLayouts => self.editor.services.dialogs.confirm(
                 "reset all layouts",
-                "Reset All Layouts",
+                "Reset All Layouts?",
                 "The panels go back to where they were at first, for every kind of \
                  document. Layouts that you saved under a name stay."
                     .to_string(),
-                DialogButtons::Does("Reset All"),
+                DialogButtons::Resets("Reset All Layouts"),
                 DialogActions::confirm(EditorAction::ResetAllLayouts),
             ),
             MenuAction::ChooseLayout(layout) => {
@@ -6024,7 +6024,7 @@ impl App {
         let scene = self.editor.scene.registry.active_id;
         self.editor.services.dialogs.confirm(
             ("unlink", scene.0, root),
-            "Unlink Prefab",
+            "Unlink Prefab?",
             lines.join("\n"),
             DialogButtons::Does("Unlink"),
             DialogActions::confirm(EditorAction::UnlinkPrefab(scene, root, lost)),
@@ -9087,9 +9087,9 @@ impl App {
     /// populate the preview stats while it is open.
     fn handle_import_dialog_action(&mut self, action: ImportDialogAction) {
         match action {
-            ImportDialogAction::Import => {
+            ImportDialogAction::Import(name) => {
                 if let Some(dialog) = self.editor.scene.import_dialog.take() {
-                    self.execute_model_import(dialog);
+                    self.execute_model_import(dialog, name);
                 }
             }
             ImportDialogAction::Cancel => {

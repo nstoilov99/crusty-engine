@@ -450,10 +450,10 @@ fn the_name_of_a_layout_does_not_edit_the_graph_behind_the_dialog() {
         delete,
         r#"Tap(key: Escape)"#,
     ];
-    let asks = r#"AssertWidget(widget: "Unsaved Changes/Save")"#;
+    let asks = r#"AssertWidget(widget: "Save Changes?/Save")"#;
     // Without the dialog it does, and the editor asks before it quits.
     run(&dir, &[&open[..], &[delete], &quit, &[asks]].concat());
-    let asked_not = r#"AssertWidget(widget: "Unsaved Changes/Save", exists: false)"#;
+    let asked_not = r#"AssertWidget(widget: "Save Changes?/Save", exists: false)"#;
     run(&dir, &[&open[..], &named, &quit, &[asked_not]].concat());
 }
 
