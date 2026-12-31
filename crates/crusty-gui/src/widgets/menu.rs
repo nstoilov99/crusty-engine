@@ -334,6 +334,7 @@ impl Ui<'_> {
             super::show_tooltip_for(self, rect, why);
             // The arrow keys stop at it too, or nobody without a pointer learns the reason.
             let id = self.alloc_id(("menu_reason", label));
+            self.ctx_mut().memory.skip_on_entry.push(id);
             let (focused, _) = super::focus_interact(self, id, false);
             self.row_keys(focused);
             if focused {

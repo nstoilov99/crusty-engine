@@ -185,6 +185,18 @@ impl PickList<'_> {
         current: Option<&K>,
         below: impl FnOnce(&mut Ui, usize),
     ) -> Option<Picked<K>> {
+        let popup = Popup::new(self.id, self.anchor, self.anchor.width().max(220.0));
+        self.show_in(ui, popup, picks, current, below)
+    }
+
+    pub fn show_in<K: Clone + PartialEq>(
+        self,
+        ui: &mut Ui,
+        popup: Popup,
+        picks: &[Pick<K>],
+        current: Option<&K>,
+        below: impl FnOnce(&mut Ui, usize),
+    ) -> Option<Picked<K>> {
         let id = self.id;
         let (search_id, focus_id) = (id.with("search"), id.with("focus"));
         let pointed_id = id.with("pointed");
@@ -197,7 +209,7 @@ impl PickList<'_> {
         let mut chosen = None;
         let mut field = None;
         let mut clears = false;
-        Popup::new(id, self.anchor, self.anchor.width().max(220.0)).show(ui, |ui| {
+        popup.show(ui, |ui| {
             let width = ui.available().width();
             let edit = SearchField::new(&mut search, self.hint)
                 .width(width)

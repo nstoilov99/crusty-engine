@@ -20,6 +20,7 @@ pub struct Popup {
     width: f32,
     opener: Option<Id>,
     upward: bool,
+    beside: Option<f32>,
 }
 
 /// Whether the keyboard was in the popup when it was drawn last.
@@ -33,6 +34,7 @@ impl Popup {
             width,
             opener: None,
             upward: false,
+            beside: None,
         }
     }
 
@@ -40,6 +42,13 @@ impl Popup {
     /// user reads while choosing.
     pub fn upward(mut self, upward: bool) -> Self {
         self.upward = upward;
+        self
+    }
+
+    /// Keep a tall list beside the panel when it would run past either end.
+    /// Use the full list height so filtering it never moves the search field.
+    pub fn beside_if_tall(mut self, height: f32) -> Self {
+        self.beside = Some(height);
         self
     }
 
@@ -104,6 +113,17 @@ impl Popup {
                 Some(y) => crate::math::Pos2::new(pos.x, y),
                 None => pos,
             };
+            let mut pos = pos;
+            if let Some((height, panel)) = self.beside.zip(ui.panel_of_rows()) {
+                let screen = ui.ctx().screen_rect().shrink(4.0);
+                let above = self.anchor.min.y - panel.min.y;
+                let below = panel.max.y - self.anchor.max.y;
+                if height > above.max(below) && panel.min.x - width - 8.0 >= screen.min.x {
+                    pos.x = panel.min.x - width - 8.0;
+                    let top = panel.min.y.min(screen.max.y - height).max(screen.min.y);
+                    pos.y = self.anchor.min.y.min(panel.max.y - height).max(top);
+                }
+            }
             // As high as the screen: rows below it could not be clicked.
             let height = ui.ctx().screen_rect().height().max(600.0);
             let scratch = Rect::from_min_size(pos, Vec2::new(width, height));

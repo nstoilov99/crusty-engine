@@ -161,6 +161,9 @@ pub struct Memory {
     /// area, so Tab inside a floating window/popup cycles that surface only.
     #[cfg_attr(feature = "serde", serde(skip))]
     focusable: Vec<(Id, Option<Id>)>,
+    /// Disabled menu rows explain why when reached with the arrows.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) skip_on_entry: Vec<Id>,
     /// Those of them that somebody can type in.
     #[cfg_attr(feature = "serde", serde(skip))]
     text_fields: Vec<Id>,
@@ -385,8 +388,11 @@ impl Memory {
 
     /// Focus the first focusable widget registered under `scope`.
     pub fn focus_first_in_scope(&mut self, scope: Id) {
-        let first = self.focusable.iter().find(|(_, s)| *s == Some(scope));
-        if let Some((id, _)) = first.copied() {
+        let mut inside = self.focusable.iter().filter(|(_, s)| *s == Some(scope));
+        // A menu of only disabled actions can still explain them.
+        let first = inside.clone().next();
+        let usable = inside.find(|(id, _)| !self.skip_on_entry.contains(id));
+        if let Some(&(id, _)) = usable.or(first) {
             self.move_focus(id);
         }
     }
@@ -614,6 +620,7 @@ impl Memory {
     /// Marks every entry as not-yet-seen so we can detect dead widgets.
     pub fn begin_frame(&mut self) {
         self.focusable.clear();
+        self.skip_on_entry.clear();
         self.text_fields.clear();
         self.focus_move_requested = None;
         self.focus_scope_requested = None;
@@ -673,6 +680,23 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_starts_on_a_command_but_arrows_can_reach_its_disabled_neighbours() {
+        let mut mem = Memory::default();
+        let menu = Id::new("edit");
+        let undo = menu.with("undo");
+        let preferences = menu.with("preferences");
+        mem.register_focusable(undo, Some(menu));
+        mem.skip_on_entry.push(undo);
+        mem.focus_first_in_scope(menu);
+        assert_eq!(mem.focused_widget, Some(undo));
+        mem.register_focusable(preferences, Some(menu));
+        mem.focus_first_in_scope(menu);
+        assert_eq!(mem.focused_widget, Some(preferences));
+        mem.focus_next(true, None);
+        assert_eq!(mem.focused_widget, Some(undo));
+    }
 
     /// The document tabs are drawn with the dock, after the toolbar that is below them.
     #[test]
