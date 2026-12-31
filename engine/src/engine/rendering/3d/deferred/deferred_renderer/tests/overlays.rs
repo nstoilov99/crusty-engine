@@ -84,9 +84,18 @@ fn what_is_drawn_over_the_picture_stands_still_when_the_scene_jitters() {
     ]];
     let mut low = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
     low.look_at(Vec3::new(3.0, 4.0, 2.0), Vec3::new(13.0, 6.0, 0.0));
-    for what in ["the grid", "a line", "an outline"] {
+    // To the horizon, where its depth is next to none and the sky has none. A slope makes
+    // that cross the pixels at every height.
+    let ground = Thing {
+        model: Mat4::from_translation(Vec3::new(3.0, 4.0, -0.5))
+            * Mat4::from_rotation_x(0.2)
+            * Mat4::from_scale(Vec3::new(4000.0, 4000.0, 1.0)),
+        ..thing
+    };
+    for what in ["the grid", "a line", "an outline", "that of the ground"] {
         let things = match what {
             "an outline" => vec![thing],
+            "that of the ground" => vec![ground],
             _ => vec![],
         };
         stage.grid = what == "the grid";
@@ -95,13 +104,12 @@ fn what_is_drawn_over_the_picture_stands_still_when_the_scene_jitters() {
             _ => DebugDrawData::empty(),
         };
         stage.outline = match what {
-            "an outline" => green(&things),
+            "an outline" | "that of the ground" => green(&things),
             _ => Outline::default(),
         };
-        let camera = if stage.grid {
-            low.view()
-        } else {
-            front().view()
+        let camera = match what {
+            "the grid" | "that of the ground" => low.view(),
+            _ => front().view(),
         };
         let mut picture = |jitter| {
             stage.jitter = jitter;
