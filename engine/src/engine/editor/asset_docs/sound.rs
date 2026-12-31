@@ -11,6 +11,8 @@ use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::metadata::size_in_words;
 use crate::engine::audio::AudioEngine;
 
+use super::timeline::{time_in_words, Seen};
+
 /// Enough for a screen of any width.
 const BINS: usize = 4096;
 
@@ -44,6 +46,7 @@ pub struct SoundDoc {
     pub wave: [Vec<(f32, f32)>; 2],
     /// In seconds.
     pub length: f32,
+    pub seen: Seen,
     pub playing: Playing,
     /// The second that is heard now, or from which on it will be.
     pub now: f32,
@@ -72,6 +75,7 @@ impl SoundDoc {
             "Sample rate",
             format!("{} Hz", group_digits(sound.sample_rate.into())),
         )];
+        facts.insert(0, ("Length", time_in_words(length)));
         facts.extend(channels.map(|count| ("Channels", channels_in_words(count))));
         facts.extend([
             ("Format", ending.to_uppercase()),
@@ -88,6 +92,7 @@ impl SoundDoc {
             sound,
             facts,
             length,
+            seen: Seen::default(),
             playing: Playing::Stopped,
             now: 0.0,
             is_looped: false,

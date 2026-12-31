@@ -1,7 +1,8 @@
 //! Prefabs that are made in the editor, and who uses one that goes.
 
 use super::*;
-use rust_engine::engine::editor::asset_browser::who_uses;
+use rust_engine::engine::editor::asset_browser::{who_uses, AssetUses};
+use rust_engine::engine::editor::autosave::CopyOf;
 use rust_engine::engine::editor::make_prefab::{free_variant_path, make_prefab, variant_of};
 use rust_engine::engine::scene::instance::Instance;
 use rust_engine::engine::scene::prefab::{is_at, users_of};
@@ -41,40 +42,46 @@ impl App {
         let question = self.editor.scene.asset_browser.delete_confirmation.as_ref();
         let asked = question.filter(|it| it.users.is_none());
         if let Some(path) = asked.map(|it| it.path()) {
-            let scene = &self.editor.scene;
-            let mut users = rust_engine::engine::editor::asset_browser::AssetUses::default();
-            users.scene(
-                &path,
-                &scene.components,
-                self.core.game_world.hecs(),
-                &scene.current_scene_relative,
-                "this scene",
-            );
-            for other in &scene.registry.dormant {
-                users.scene(
-                    &path,
-                    &scene.components,
-                    other.world.hecs(),
-                    &other.relative_path,
-                    &other.display_name,
-                );
-            }
-            // Include edits that have not reached disk yet, even a table cell
-            // that still has the keyboard. Use the same snapshot as autosave.
-            for (kind, key) in self.documents_to_save(true) {
-                use rust_engine::engine::editor::autosave::CopyOf;
-                let of = CopyOf::Document(kind, key.clone());
-                match self.text_to_copy(&of) {
-                    Ok(text) => users.document(&path, &key, &text),
-                    Err(_) => users.unreadable += 1,
-                }
-            }
-            users.saved(&path, &scene.files, &scene.asset_browser.registry);
+            let users = self.uses_of(&path);
             if let Some(question) = &mut self.editor.scene.asset_browser.delete_confirmation {
                 question.unreadable = users.unreadable;
                 question.users = Some(users.names());
             }
         }
+    }
+
+    /// What has the asset or the folder at `path` in it: what is open, as it is now, and what
+    /// is saved.
+    pub(super) fn uses_of(&self, path: &str) -> AssetUses {
+        let scene = &self.editor.scene;
+        let mut users = AssetUses::default();
+        users.scene(
+            path,
+            &scene.components,
+            self.core.game_world.hecs(),
+            &scene.current_scene_relative,
+            "this scene",
+        );
+        for other in &scene.registry.dormant {
+            users.scene(
+                path,
+                &scene.components,
+                other.world.hecs(),
+                &other.relative_path,
+                &other.display_name,
+            );
+        }
+        // Include edits that have not reached disk yet, even a table cell
+        // that still has the keyboard. Use the same snapshot as autosave.
+        for (kind, key) in self.documents_to_save(true) {
+            let of = CopyOf::Document(kind, key.clone());
+            match self.text_to_copy(&of) {
+                Ok(text) => users.document(path, &key, &text),
+                Err(_) => users.unreadable += 1,
+            }
+        }
+        users.saved(path, &scene.files, &scene.asset_browser.registry);
+        users
     }
 
     /// The scenes and prefabs that have the prefab at `path` in them, or one that is in the

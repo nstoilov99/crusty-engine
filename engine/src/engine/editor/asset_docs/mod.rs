@@ -5,6 +5,7 @@
 mod clip;
 mod clip_crusty;
 mod clip_preview;
+mod facts;
 mod material;
 mod material_crusty;
 mod material_preview;
@@ -13,6 +14,7 @@ mod sound_crusty;
 mod texture;
 mod texture_crusty;
 mod timeline;
+mod transport;
 
 pub use clip::ClipDoc;
 pub use clip_preview::ClipPreview;
@@ -23,15 +25,15 @@ pub use texture::TextureDoc;
 
 use std::collections::HashMap;
 
-use crusty_gui::context::Ui;
+use crusty_gui::context::{Direction, Ui, UiOptions};
+use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
-use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::widgets::Button;
+use crusty_gui::widgets::{Button, Note};
 
 use super::asset_browser::AssetBrowserPanel;
 use super::command_palette::EditorAction;
-use super::icons::paint_icon;
 use super::inspector_panel::InspectorPanel;
 use super::secondary_kind::AssetDocKind;
 use crate::engine::assets::asset_source::AssetFiles;
@@ -169,6 +171,8 @@ pub struct AssetDocCtx<'a> {
     /// Has the colors that the user keeps, and the eyedropper.
     pub inspector: &'a mut InspectorPanel,
     pub icons: &'a HashMap<String, TextureId>,
+    /// The files that have this one in them. `None` before somebody looked.
+    pub used_by: Option<&'a [String]>,
     /// The keys are for this tab.
     pub focused: bool,
     /// In a float window, where no menu does undo and redo.
@@ -186,6 +190,7 @@ pub fn asset_doc_panel(ui: &mut Ui, rect: Rect, ctx: AssetDocCtx) {
         assets: ctx.assets,
         inspector: ctx.inspector,
         icons: ctx.icons,
+        used_by: ctx.used_by,
         has_keys,
     };
     match ctx.doc {
@@ -202,7 +207,19 @@ struct Panel<'a> {
     assets: &'a mut AssetBrowserPanel,
     inspector: &'a mut InspectorPanel,
     icons: &'a HashMap<String, TextureId>,
+    used_by: Option<&'a [String]>,
     has_keys: bool,
+}
+
+impl Panel<'_> {
+    fn icon(&self, name: &str) -> Option<TextureId> {
+        self.icons.get(name).copied()
+    }
+
+    /// Whether the key was pressed for this tab.
+    fn has_key(&self, ui: &Ui, key: Key) -> bool {
+        self.has_keys && ui.ctx().input.key_pressed(key)
+    }
 }
 
 fn edit_by_key(ui: &Ui, doc: &mut AssetDocument) {
@@ -252,23 +269,24 @@ fn bar_button(
         .at(Rect::from_min_size(at, Vec2::splat(size)))
 }
 
-/// A line that says what is wrong, or what to know, with its sign before it. It goes on in the
-/// next line if there is no room.
-fn note(ui: &mut Ui, icon: Option<TextureId>, color: Color, text: &str) {
-    const SIGN: f32 = 14.0;
-    let style = ui.style();
-    let font = style.fonts.body;
-    let left = icon.map_or(0.0, |_| SIGN + 6.0);
-    let width = ui.available_size().x;
-    let room = (width - left).max(1.0);
-    let size = ui.painter().measure_text(text, font, Some(room));
-    let rect = ui.allocate(Vec2::new(width, size.y.max(SIGN)));
-    if let Some(icon) = icon {
-        let line = font * 1.25;
-        let at = Pos2::new(rect.min.x + SIGN * 0.5, rect.min.y + line * 0.5);
-        paint_icon(ui, icon, at, SIGN, color);
-    }
-    let at = Pos2::new(rect.min.x + left, rect.min.y);
-    let text_color = style.palette.text;
-    ui.painter().text(at, text, font, text_color, Some(room));
+/// Another program changed the file: says so, and returns whether the user wants what that wrote.
+fn read_again(ui: &mut Ui, what: &str) -> bool {
+    let text = format!(
+        "Another program changed {what}. A save writes what you see here; to read the file \
+         again drops your changes."
+    );
+    Note::new(&text)
+        .warning()
+        .button(Some("Read again"))
+        .show(ui)
+}
+
+/// Draws a widget at a place of its own.
+fn in_place<R>(ui: &mut Ui, id: Id, place: Rect, draw: impl FnOnce(&mut Ui) -> R) -> R {
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 6.0,
+    };
+    ui.run_at(place, Direction::LeftToRight, id, options, draw)
+        .0
 }

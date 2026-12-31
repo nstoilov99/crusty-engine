@@ -5,25 +5,28 @@ use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::PaintCmd;
-use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{show_tooltip_for, FormRow, Label};
+use crusty_gui::widgets::{show_tooltip_for, Note};
 
+use super::facts;
 use super::material_preview::BACKDROP;
-use super::texture::{Channels, Look, Shown, TextureDoc};
-use super::{note, split_bar, Panel};
-use crate::engine::editor::document_frame::{section, DocumentFrame};
+use super::texture::{Channels, Ground, Look, Shown, TextureDoc};
+use super::{split_bar, Panel};
+use crate::engine::editor::document_frame::DocumentFrame;
 use crate::engine::editor::pick_list::line_text;
-use crate::engine::editor::row_layout::label_width;
-use crate::engine::editor::theme;
-use crate::engine::editor::widgets::segmented_control;
+use crate::engine::editor::widgets::{segmented_control, segmented_width};
 
-const HINTS: &[(&str, &str)] = &[("Drag", "Move"), ("Wheel", "Zoom")];
+const HINTS: &[(&str, &str)] = &[
+    ("Drag", "Move"),
+    ("Wheel", "Zoom"),
+    ("F", "Fit"),
+    ("1", "Actual size"),
+];
 const LOOKS: [&str; 2] = ["Fit", "1:1"];
 /// One square of the pattern behind what can be seen through.
-const SQUARE: f32 = 8.0;
+const SQUARE: f32 = 12.0;
 
-pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut TextureDoc, panel: Panel) {
+pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut TextureDoc, mut panel: Panel) {
     let path = doc.path.clone();
     let frame = DocumentFrame {
         path: &path,
@@ -32,12 +35,13 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut TextureDoc, panel: Panel) 
         color: "vfx",
         hints: HINTS,
     };
+    let mut both = (doc, &mut panel);
     frame.show(
         ui,
         rect,
-        doc,
-        |ui, room, doc| canvas(ui, room, doc, &panel),
-        |ui, doc| details(ui, doc, &panel),
+        &mut both,
+        |ui, room, (doc, panel)| canvas(ui, room, doc, panel),
+        |ui, (doc, panel)| details(ui, doc, panel),
     );
 }
 
@@ -48,7 +52,16 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
         return;
     }
     move_and_zoom(ui, view, doc);
-    ui.painter().rect_filled(view, 0.0, BACKDROP);
+    let palette = ui.style().palette;
+    let (around, checks) = match doc.ground {
+        Ground::Dark => (BACKDROP, Some([palette.hover, palette.active])),
+        Ground::Light => (
+            palette.text_secondary,
+            Some([palette.text, palette.text_secondary]),
+        ),
+        Ground::Black => (Color::BLACK, None),
+    };
+    ui.painter().rect_filled(view, 0.0, around);
     let place = doc.place(view);
     let (_, all) = ui.ctx().pixel_size(place);
     let scale = match place.height() > 0.0 {
@@ -61,8 +74,9 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
     });
     // Zoomed in, it is larger than its place.
     ui.ctx_mut().paint.push(PaintCmd::PushClip(view));
-    if doc.has_alpha && doc.channels == Channels::All {
-        checkers(ui, place, view);
+    let has_holes = doc.has_alpha && doc.flat[3] != Some(255);
+    if let Some(colors) = checks.filter(|_| has_holes && doc.channels == Channels::All) {
+        checkers(ui, place, view, colors);
     }
     if let Some(texture) = panel.texture {
         ui.painter().image(place, texture, Color::WHITE);
@@ -76,49 +90,98 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
 fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel) {
     let style = ui.style();
     let pad = style.spacing.padding;
-    let height = style.metrics.control_height;
-    let top = bar.center().y - height * 0.5;
-    let group =
-        |left: f32, width: f32| Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, height));
-    let channels = group(bar.min.x + pad, 160.0);
+    let mut left = bar.min.x + pad;
+    let mut choice = |ui: &mut Ui, name: &str, labels: &[&str], now: Option<usize>, tip: &str| {
+        let size = Vec2::new(segmented_width(ui, labels), style.metrics.control_height);
+        let at = Pos2::new(left, bar.center().y - size.y * 0.5);
+        let rect = Rect::from_min_size(at, size);
+        // In a narrow tab the last ones have no room.
+        if rect.max.x > bar.max.x {
+            return None;
+        }
+        left = rect.max.x + pad;
+        let clicked = segmented_control(ui, name, rect, labels, now.unwrap_or(labels.len()), true);
+        show_tooltip_for(ui, rect, tip);
+        clicked
+    };
+
     let now = Channels::ALL.iter().position(|it| *it == doc.channels);
-    let labels = &Channels::LABELS;
-    let clicked = segmented_control(ui, "channels", channels, labels, now.unwrap_or(0), true);
+    let tip = "All colors, or one channel alone in gray";
+    let clicked = choice(ui, "channels", &Channels::LABELS, now, tip);
     if let Some(chosen) = clicked.and_then(|at| Channels::ALL.get(at)) {
         doc.channels = *chosen;
     }
 
-    let looks = group(channels.max.x + pad, 80.0);
     let known = [Look::FIT.zoom, Look::ONE_TO_ONE.zoom];
     let now = known.iter().position(|zoom| *zoom == doc.look.zoom);
-    let mut clicked =
-        segmented_control(ui, "zoom", looks, &LOOKS, now.unwrap_or(LOOKS.len()), true);
-    show_tooltip_for(ui, looks, "All of it (F), or one pixel for each texel (1)");
-    if panel.has_keys {
-        let input = &ui.ctx().input;
-        let is_pressed = |key| input.key_pressed(Key::Char(key));
-        let by_key = [is_pressed('f'), is_pressed('1')].iter().position(|it| *it);
-        clicked = by_key.or(clicked);
-    }
-    match clicked {
+    let tip = "All of it (F), or one pixel for each texel (1)";
+    let clicked = choice(ui, "zoom", &LOOKS, now, tip);
+    let is_pressed = |key| panel.has_key(ui, Key::Char(key));
+    let by_key = [is_pressed('f'), is_pressed('1')].iter().position(|it| *it);
+    match by_key.or(clicked) {
         Some(0) => doc.look = Look::FIT,
         Some(_) => doc.look = Look::ONE_TO_ONE,
         None => {}
     }
 
-    let left = looks.max.x + pad;
+    let now = Ground::ALL.iter().position(|it| *it == doc.ground);
+    let tip = "What is around it and behind its transparent parts";
+    let clicked = choice(ui, "ground", &Ground::LABELS, now, tip);
+    if let Some(chosen) = clicked.and_then(|at| Ground::ALL.get(at)) {
+        doc.ground = *chosen;
+    }
+
     let room = (bar.max.x - pad - left).max(1.0);
     let pointer = ui.ctx().input.pointer_pos;
     let pointer = pointer.filter(|at| view.contains(*at));
     let texel = pointer.and_then(|at| doc.texel_at(view, at));
-    let zoom = format!("{:.0} %", doc.zoom_in(view) * 100.0);
-    let text = match texel {
-        Some((x, y, [r, g, b, a])) => {
-            format!("{zoom} \u{B7} {x}, {y} \u{B7} R {r}  G {g}  B {b}  A {a}")
-        }
-        None => zoom,
-    };
+    let text = in_words(doc.zoom_in(view), doc.channels, doc.flat, texel);
     line_text(ui, left, bar, room, &text, style.palette.text_secondary);
+    ui.name_next("readout");
+    let id = Id::new(("readout", &doc.path));
+    let rect = Rect::from_min_max(Pos2::new(left, bar.min.y), bar.max);
+    ui.record_named(id, WidgetKind::Label, &text, rect);
+    let size = ui.painter().measure_text(&text, style.fonts.body, None).x;
+    if size > room && ui.contains_pointer(rect) {
+        show_tooltip_for(ui, rect, &text);
+    }
+}
+
+/// How large it is shown, what the texel under the pointer holds, and what one channel alone
+/// means.
+fn in_words(
+    zoom: f32,
+    channels: Channels,
+    flat: [Option<u8>; 4],
+    texel: Option<(u32, u32, [u8; 4])>,
+) -> String {
+    let mut parts = vec![format!("{:.0} %", zoom * 100.0)];
+    let percent = |alpha: u8| (f32::from(alpha) / 2.55).round();
+    match (texel, channels.one()) {
+        (Some((x, y, [r, g, b, a])), None) => {
+            parts.push(format!("{x}, {y}"));
+            parts.push(format!("R {r}  G {g}  B {b}  A {a} ({} %)", percent(a)));
+        }
+        (Some((x, y, values)), Some(one)) => {
+            parts.push(format!("{x}, {y}"));
+            let (name, value) = (channels.name(), values[one]);
+            parts.push(match channels {
+                Channels::Alpha => format!("{name} {value} ({} %)", percent(value)),
+                _ => format!("{name} {value}"),
+            });
+        }
+        (None, _) => {}
+    }
+    if let Some(one) = channels.one() {
+        let (name, is_alpha) = (channels.name(), channels == Channels::Alpha);
+        parts.push(match flat[one] {
+            Some(255) if is_alpha => "Alpha is 255 everywhere: nothing is transparent".into(),
+            Some(value) => format!("{name} is {value} everywhere"),
+            None if is_alpha => "White is opaque, black is transparent".into(),
+            None => format!("White is a lot of {}", name.to_lowercase()),
+        });
+    }
+    parts.join(" \u{B7} ")
 }
 
 fn move_and_zoom(ui: &mut Ui, view: Rect, doc: &mut TextureDoc) {
@@ -154,13 +217,12 @@ fn move_and_zoom(ui: &mut Ui, view: Rect, doc: &mut TextureDoc) {
 
 /// The pattern that says that something can be seen through, in the part of `place` that is in
 /// `view`.
-fn checkers(ui: &mut Ui, place: Rect, view: Rect) {
+fn checkers(ui: &mut Ui, place: Rect, view: Rect, colors: [Color; 2]) {
     let seen = place.intersect(view);
     if seen.width() <= 0.0 || seen.height() <= 0.0 {
         return;
     }
-    let palette = ui.style().palette;
-    ui.painter().rect_filled(seen, 0.0, palette.active);
+    ui.painter().rect_filled(seen, 0.0, colors[0]);
     let count = |length: f32| (length / SQUARE).ceil() as u32;
     let (mut corners, mut triangles) = (Vec::new(), Vec::new());
     for row in 0..count(seen.height()) {
@@ -172,52 +234,47 @@ fn checkers(ui: &mut Ui, place: Rect, view: Rect) {
             );
             let first = corners.len() as u32;
             let square = [min, Pos2::new(max.x, min.y), max, Pos2::new(min.x, max.y)];
-            corners.extend(square.map(|at| (at, palette.stroke_strong)));
+            corners.extend(square.map(|at| (at, colors[1])));
             triangles.extend([0, 1, 2, 0, 2, 3].map(|corner| first + corner));
         }
     }
     ui.painter().mesh(corners, triangles);
 }
 
-fn details(ui: &mut Ui, doc: &mut TextureDoc, panel: &Panel) {
+fn details(ui: &mut Ui, doc: &mut TextureDoc, panel: &mut Panel) {
     if let Some(why) = &doc.problem {
-        let warning = theme::Palette::invariant_status().warning;
-        note(ui, panel.icons.get("warning").copied(), warning, why);
+        Note::new(why).warning().show(ui);
     }
-    section(ui, "File", |ui| {
-        let folder = doc
-            .path
-            .rsplit_once('/')
-            .map_or("content", |(folder, _)| folder);
-        fact(ui, "Folder", folder);
-        for (label, text) in &doc.facts {
-            fact(ui, label, text);
-        }
-    });
-    section(ui, "In the game", |ui| {
-        let side = doc.picture.width().max(doc.picture.height());
-        fact(ui, "Mip levels", &(side.ilog2() + 1).to_string());
-        let icon = panel.icons.get("info").copied();
-        let text = "The game gets a compressed copy of it. The material slot that uses it \
-                    decides whether it holds color, bumps or data, so there is nothing to \
-                    set here.";
-        let color = ui.style().palette.text_secondary;
-        note(ui, icon, color, text);
-    });
+    facts::file(ui, &doc.path, &doc.facts, panel);
+    let text = "The game gets a compressed copy of it. The slot of the material decides whether \
+                it holds color, bumps or data.";
+    Note::new(text).show(ui);
+    let nothing = "Nothing yet. Open a material and choose this texture as one of its maps.";
+    facts::used_by(ui, &doc.path, nothing, panel);
 }
 
-/// A row with a value that nobody can change here.
-pub(super) fn fact(ui: &mut Ui, label: &str, text: &str) {
-    let row = FormRow::new(label).label_width(label_width(ui.available_size().x));
-    row.no_reset().show(ui, |ui| {
-        let style = ui.style();
-        let room = ui.available_size().x;
-        let shown = ui.painter().elide(text, style.fonts.body, room, Elide::End);
-        let is_whole = shown == text;
-        let label = Label::new(shown).color(style.palette.text).wrap(false);
-        let rect = label.show(ui).rect;
-        if !is_whole {
-            show_tooltip_for(ui, rect, text);
-        }
-    });
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_readout_says_what_one_channel_means() {
+        let texel = Some((3, 4, [10, 20, 30, 51]));
+        let none = [None; 4];
+        assert_eq!(in_words(0.45, Channels::All, none, None), "45 %");
+        assert_eq!(
+            in_words(1.0, Channels::All, none, texel),
+            "100 % \u{B7} 3, 4 \u{B7} R 10  G 20  B 30  A 51 (20 %)"
+        );
+        assert_eq!(
+            in_words(1.0, Channels::Alpha, none, texel),
+            "100 % \u{B7} 3, 4 \u{B7} Alpha 51 (20 %) \u{B7} White is opaque, black is transparent"
+        );
+        let opaque = [None, None, None, Some(255)];
+        let text = in_words(1.0, Channels::Alpha, opaque, None);
+        assert!(text.ends_with("Alpha is 255 everywhere: nothing is transparent"));
+        let flat = [Some(7), None, None, None];
+        let text = in_words(1.0, Channels::Red, flat, None);
+        assert!(text.ends_with("Red is 7 everywhere"), "{text}");
+    }
 }

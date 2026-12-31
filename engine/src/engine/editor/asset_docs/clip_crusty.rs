@@ -9,18 +9,18 @@ use crusty_gui::paint::PaintCmd;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, ComboBox, DragValue, FormRow, Label, SelectableValue, TextEdit,
+    show_tooltip_for, Button, ComboBox, FormRow, Note, SelectableValue, TextEdit,
 };
 
 use super::clip::{ClipDoc, Grab};
-use super::sound_crusty::{icon_of, loop_button, play_look};
-use super::texture_crusty::fact;
-use super::timeline::{time_in_words, Timeline, RULER_H};
-use super::{bar_button, note, split_bar, Panel};
+use super::facts;
+use super::timeline::{time_in_words, Seen, Timeline, RULER_H};
+use super::transport::{time_field, Transport, Wish, TIME_W};
+use super::{bar_button, in_place, read_again, split_bar, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::anim_preview_crusty::{centred_text, PREVIEW_BG};
 use crate::engine::editor::asset_field_crusty::AssetField;
-use crate::engine::editor::document_frame::{section, DocumentFrame};
+use crate::engine::editor::document_frame::{reveal, section, DocumentFrame};
 use crate::engine::editor::mesh_editor_crusty::orbit_controls;
 use crate::engine::editor::pick_list::line_text;
 use crate::engine::editor::row_layout::label_width;
@@ -29,10 +29,11 @@ use crate::engine::editor::theme::tokens::asset_color;
 
 const HINTS: &[(&str, &str)] = &[
     ("Space", "Play or pause"),
-    ("Double-click", "Add a marker"),
-    ("Delete", "Remove it"),
-    ("Drag", "Orbit"),
+    ("Drag", "Orbit, or go to a time"),
     ("Wheel", "Zoom"),
+    ("M", "Add a marker"),
+    ("Delete", "Remove it"),
+    ("F", "Frame"),
 ];
 const FLAG_H: f32 = 20.0;
 const LANE_H: f32 = 24.0;
@@ -42,8 +43,6 @@ const LANES: usize = 3;
 const FLAG_W: f32 = 140.0;
 /// How far the pointer goes before a click is a drag.
 const DRAG_FROM: f32 = 3.0;
-/// The column of the times.
-const TIME_W: f32 = 84.0;
 
 pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc, mut panel: Panel) {
     let input = &ui.ctx().input;
@@ -53,11 +52,13 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc, mut panel: Panel)
     }
     doc.is_drawn = true;
     doc.tick(panel.assets.registry.mesh_names());
+    // Not in the frame of the key that made it: that one is no part of the name.
+    let to_name = doc.to_name.take();
     let path = doc.path.clone();
     let frame = DocumentFrame {
         path: &path,
         kind: "Animation",
-        icon: icon_of(&panel, "animation"),
+        icon: panel.icon("animation"),
         color: "animation",
         hints: HINTS,
     };
@@ -67,7 +68,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc, mut panel: Panel)
         rect,
         &mut both,
         |ui, room, (doc, panel)| canvas(ui, room, doc, panel),
-        |ui, (doc, panel)| details(ui, doc, panel),
+        |ui, (doc, panel)| details(ui, doc, panel, to_name),
     );
 }
 
@@ -83,75 +84,46 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut ClipDoc, panel: &mut Panel) {
 }
 
 fn tools(ui: &mut Ui, bar: Rect, doc: &mut ClipDoc, panel: &Panel) {
+    let transport = Transport {
+        id: Id::new(("clip now", &doc.path)),
+        is_running: doc.is_playing,
+        is_looped: doc.is_looped,
+        now: doc.now,
+        length: doc.length(),
+        blocked: None,
+    };
+    let (wish, left) = transport.show(ui, bar, panel);
+    match wish {
+        Some(Wish::PlayOrPause) => doc.play_or_pause(),
+        Some(Wish::ToStart) => doc.scrub(0.0),
+        Some(Wish::GoTo(to)) => doc.scrub(to),
+        Some(Wish::Loop(is_looped)) => doc.is_looped = is_looped,
+        None => {}
+    }
+
     let style = ui.style();
     let (pad, height) = (style.spacing.padding, style.metrics.control_height);
-    let step = height + 4.0;
-    let mut left = bar.min.x + pad;
-    let (icon, tip) = play_look(doc.is_playing);
-    let play = bar_button(ui, bar, left, "Play", icon_of(panel, icon), tip).show(ui);
-    if play.clicked || (panel.has_keys && ui.ctx().input.key_pressed(Key::Space)) {
-        doc.play_or_pause();
-    }
-    left += step;
-    let icon = icon_of(panel, "loop");
-    let button = loop_button(ui, bar, left, icon, doc.is_looped);
-    if button.show(ui).clicked {
-        doc.is_looped = !doc.is_looped;
-    }
-    left += step;
-    let icon = icon_of(panel, "add");
-    let tip = "Add a marker at this moment (M)";
-    let add = bar_button(ui, bar, left, "Add marker", icon, tip).show(ui);
-    if add.clicked || (panel.has_keys && ui.ctx().input.key_pressed(Key::Char('m'))) {
+    let button = bar.max.x - pad - height;
+    let min = Pos2::new(left, bar.center().y - height * 0.5);
+    ui.name_next("Add marker");
+    let add = Button::new("Marker").icon(panel.icon("add")).ghost();
+    let add = add.tooltip("Add a marker at the playhead (M)");
+    let add = add.takes_focus(false);
+    let size = Vec2::new(add.desired_size(ui).x, height);
+    let place = Rect::from_min_size(min, size);
+    // In a narrow tab the key and the button of the list are left.
+    let is_clicked = place.max.x <= button && add.at(place).show(ui).clicked;
+    if is_clicked || panel.has_key(ui, Key::Char('m')) {
         doc.add_marker(doc.now);
     }
-    left += step + pad;
 
-    let button = bar.max.x - pad - height;
-    let mut now = doc.now;
-    let place = Rect::from_min_size(
-        Pos2::new(left, bar.center().y - height * 0.5),
-        Vec2::new(TIME_W, height),
-    );
-    let id = Id::new(("clip time", &doc.path));
-    let set = in_place(ui, id, place, |ui| {
-        ui.name_next("now");
-        time_field(&mut now, doc.length()).show_full(ui).changed
-    });
-    if set {
-        doc.scrub(now);
-    }
-    left = place.max.x + 6.0;
-    let text = format!("of {}", time_in_words(doc.length()));
-    let room = (button - pad - left).max(1.0);
-    line_text(ui, left, bar, room, &text, style.palette.text_secondary);
-
-    let icon = icon_of(panel, "focus");
-    let again = bar_button(ui, bar, button, "Reset view", icon, "Reset the view (F)").show(ui);
-    if again.clicked || (panel.has_keys && ui.ctx().input.key_pressed(Key::Char('f'))) {
+    let icon = panel.icon("focus");
+    let frame = bar_button(ui, bar, button, "Frame", icon, "Frame (F)").show(ui);
+    if frame.clicked || panel.has_key(ui, Key::Char('f')) {
         // The next one is made with the camera of a new one.
         (doc.preview.gpu, doc.preview.gpu_mesh) = (None, None);
+        doc.seen = Seen::default();
     }
-}
-
-fn time_field(time: &mut f32, length: f32) -> DragValue<'_> {
-    DragValue::new(time)
-        .range(0.0..=length)
-        .speed(0.005)
-        .decimals(3)
-        .min_decimals(3)
-        .unit("s")
-        .width(TIME_W)
-}
-
-/// Draws a widget at a place of its own.
-fn in_place<R>(ui: &mut Ui, id: Id, place: Rect, draw: impl FnOnce(&mut Ui) -> R) -> R {
-    let options = crusty_gui::context::UiOptions {
-        padding: Vec2::ZERO,
-        spacing: 6.0,
-    };
-    let from = crusty_gui::context::Direction::LeftToRight;
-    ui.run_at(place, from, id, options, draw).0
 }
 
 fn character(ui: &mut Ui, view: Rect, doc: &mut ClipDoc, panel: &Panel) {
@@ -183,15 +155,19 @@ fn timeline(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc) {
     let line = Timeline {
         rect,
         length: doc.length(),
+        seen: doc.seen,
     };
-    line.paint_ruler(ui);
+    line.paint_ruler(ui, doc.now);
     let before = ui.clip_rect();
     ui.set_clip(rect.intersect(before));
     ui.ctx_mut().paint.push(PaintCmd::PushClip(rect));
     // Below the flags, which take the pointer from it.
     let id = Id::new(("clip timeline", &doc.path));
     let is_grabbed = doc.grab.is_some();
-    if let Some(at) = line.scrub(ui, id, rect).filter(|_| !is_grabbed) {
+    if let Some(at) = line
+        .scrub(ui, id, rect, &mut doc.seen)
+        .filter(|_| !is_grabbed)
+    {
         doc.scrub(at);
         let input = &ui.ctx().input;
         if input.pointer_pressed && input.press_was_double && !is_over_flag(ui, &line, doc) {
@@ -200,6 +176,7 @@ fn timeline(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc) {
     }
     flags(ui, &line, doc);
     line.paint_now(ui, doc.now);
+    line.bar(ui, id.with("bar"), &mut doc.seen);
     ui.ctx_mut().paint.push(PaintCmd::PopClip);
     ui.set_clip(before);
 }
@@ -262,6 +239,9 @@ fn flags(ui: &mut Ui, line: &Timeline, doc: &mut ClipDoc) {
     let style = ui.style();
     let palette = style.palette;
     let color = asset_color("animation");
+    // What is selected is yellow here, as on every canvas: the line of now is orange.
+    let selection = theme::Palette::invariant_selection().outline;
+    let edge = style.metrics.edge_accent;
     let below = line.below_ruler();
     let places = places(ui, line, doc);
     // Behind all of the names.
@@ -269,6 +249,12 @@ fn flags(ui: &mut Ui, line: &Timeline, doc: &mut ClipDoc) {
         let pole = line.x_of(marker.time_seconds);
         let (top, bottom) = (Pos2::new(pole, below.min.y), Pos2::new(pole, below.max.y));
         ui.painter().line_segment(top, bottom, 1.0, color);
+    }
+    // Another one can be at the same time: from its own flag on.
+    if let Some((at, (flag, _))) = doc.selected().and_then(|at| Some((at, places.get(at)?))) {
+        let pole = line.x_of(doc.markers()[at].time_seconds);
+        let (top, bottom) = (Pos2::new(pole, flag.min.y), Pos2::new(pole, below.max.y));
+        ui.painter().line_segment(top, bottom, edge, selection);
     }
     for (at, (rect, text)) in places.iter().enumerate() {
         let marker = doc.markers()[at].clone();
@@ -281,22 +267,21 @@ fn flags(ui: &mut Ui, line: &Timeline, doc: &mut ClipDoc) {
             node.value = Some(marker.name.clone());
         }
         let mut painter = ui.painter();
-        let fill = match response.hovered {
-            true => palette.hover,
-            false => palette.elevated,
+        let fill = match (is_selected, response.hovered) {
+            (true, _) => palette.selection_fill,
+            (false, true) => palette.hover,
+            (false, false) => palette.elevated,
         };
-        let rounding = style.rounding.small;
-        match is_selected {
-            true => {
-                painter.rect_filled(*rect, rounding, palette.elevated);
-                painter.selected_row(*rect, rounding, &style);
-            }
-            false => {
-                painter.rect_filled(*rect, rounding, fill);
-                let edge = Vec2::new(style.metrics.edge_accent, rect.height());
-                painter.rect_filled(Rect::from_min_size(rect.min, edge), 0.0, color);
-            }
-        }
+        painter.rect_filled(*rect, style.rounding.small, fill);
+        // On the side of the pole.
+        let is_left = rect.min.x + 0.5 >= line.x_of(marker.time_seconds);
+        let left = if is_left {
+            rect.min.x
+        } else {
+            rect.max.x - edge
+        };
+        let mark = Rect::from_min_size(Pos2::new(left, rect.min.y), Vec2::new(edge, rect.height()));
+        painter.rect_filled(mark, 0.0, if is_selected { selection } else { color });
         let font = style.fonts.small;
         let height = painter.measure_text(text, font, None).y;
         let place = Pos2::new(rect.min.x + 8.0, rect.center().y - height * 0.5);
@@ -354,33 +339,31 @@ fn drag(
     }
 }
 
-fn details(ui: &mut Ui, doc: &mut ClipDoc, panel: &mut Panel) {
-    let status = theme::Palette::invariant_status();
-    let warning = icon_of(panel, "warning");
+fn details(ui: &mut Ui, doc: &mut ClipDoc, panel: &mut Panel, to_name: Option<usize>) {
     if let Some(why) = &doc.problem {
-        note(ui, warning, status.warning, why);
+        Note::new(why).warning().show(ui);
     }
-    if doc.changed_on_disk {
-        let text = "Another program changed the markers. A save writes what you see here.";
-        note(ui, warning, status.warning, text);
-        ui.name_next("read again");
-        let button = Button::new("Read the file again");
-        let button = button.tooltip("Your unsaved changes are lost");
-        if button.show(ui).clicked {
-            if let Err(why) = doc.read_again() {
-                doc.problem = Some(why);
-            }
+    if doc.changed_on_disk && read_again(ui, "the markers") {
+        if let Err(why) = doc.read_again() {
+            doc.problem = Some(why);
         }
     }
     section(ui, "Clip", |ui| {
         if doc.names().len() > 1 {
             clip_row(ui, doc);
         }
-        fact(ui, "Length", &time_in_words(doc.length()));
-        fact(ui, "Moving bones", &doc.count_moved().to_string());
         character_row(ui, doc, panel);
+        let facts = [
+            ("Length", time_in_words(doc.length())),
+            ("Moving bones", doc.count_moved().to_string()),
+            ("Markers", doc.markers().len().to_string()),
+        ];
+        facts::tiles(ui, &facts);
     });
-    section(ui, "Markers", |ui| markers(ui, doc, panel));
+    section(ui, "Markers", |ui| markers(ui, doc, panel, to_name));
+    facts::file(ui, &doc.path, &[], panel);
+    let nothing = "Nothing yet. Choose this clip in an animation graph or a blend space.";
+    facts::used_by(ui, &doc.path, nothing, panel);
 }
 
 fn clip_row(ui: &mut Ui, doc: &mut ClipDoc) {
@@ -419,26 +402,26 @@ fn character_row(ui: &mut Ui, doc: &mut ClipDoc, panel: &mut Panel) {
     }
 }
 
-fn markers(ui: &mut Ui, doc: &mut ClipDoc, panel: &Panel) {
+fn markers(ui: &mut Ui, doc: &mut ClipDoc, panel: &Panel, to_name: Option<usize>) {
     let style = ui.style();
     let secondary = style.palette.text_secondary;
     if doc.markers().is_empty() {
         let text = "No markers yet. A marker tells the graph of the character that a moment \
                     has come, such as a foot on the ground.";
-        Label::new(text).color(secondary).wrap(true).show(ui);
+        Note::new(text).show(ui);
     } else {
         let head = ui.allocate(Vec2::new(ui.available_size().x, style.fonts.body * 1.5));
         let left = head.min.x + style.spacing.padding;
         line_text(ui, left, head, TIME_W, "Time", secondary);
         let left = left + TIME_W + 6.0;
         let room = (head.max.x - left).max(1.0);
-        line_text(ui, left, head, room, "Event", secondary);
+        line_text(ui, left, head, room, "Name", secondary);
     }
     let mut delete = None;
     for at in 0..doc.markers().len() {
         // `markers/1/time`, `…/name`, `…/delete`.
         let is_deleted = ui.named_in(&["markers", &(at + 1).to_string()], |ui| {
-            marker_row(ui, doc, at, panel)
+            marker_row(ui, doc, at, panel, to_name == Some(at))
         });
         if is_deleted {
             delete = Some(at);
@@ -447,16 +430,16 @@ fn markers(ui: &mut Ui, doc: &mut ClipDoc, panel: &Panel) {
     if let Some(at) = delete {
         doc.delete_marker(at);
     }
-    let button = Button::new("Add marker").icon(icon_of(panel, "add"));
+    let button = Button::new("Add marker").icon(panel.icon("add"));
     let button = button.takes_focus(false);
-    let tip = "At the moment that is shown (M)";
+    let tip = "Add a marker at the playhead (M)";
     if button.tooltip(tip).show(ui).clicked {
         doc.add_marker(doc.now);
     }
 }
 
 /// Returns whether it is to be deleted.
-fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel) -> bool {
+fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named: bool) -> bool {
     let style = ui.style();
     let (height, pad) = (style.metrics.control_height, style.spacing.padding);
     let row = ui.allocate(Vec2::new(ui.available_size().x, height + 4.0));
@@ -469,6 +452,11 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel) -> bool 
     }
     if doc.selected() == Some(at) {
         ui.painter().selected_row(row, 0.0, &style);
+        if std::mem::take(&mut doc.reveals) {
+            reveal(ui, &doc.path, row);
+        }
+    } else if response.hovered {
+        ui.painter().hovered_row(row, 0.0, &style);
     }
     let marker = doc.markers()[at].clone();
     let (mut time, mut name) = (marker.time_seconds, marker.name);
@@ -483,6 +471,7 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel) -> bool 
         ui.name_next("name");
         let room = (ui.available_size().x - height - 6.0).max(1.0);
         let field = TextEdit::new(&mut name).hint("Name").width(room);
+        let field = field.request_focus(is_named);
         let field = field.show_full(ui);
         ui.name_next("delete");
         let at = Rect::from_min_size(ui.cursor(), Vec2::splat(height));
@@ -490,7 +479,7 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel) -> bool 
             true => theme::Palette::invariant_status().error,
             false => ui.style().palette.text_secondary,
         };
-        let button = Button::new("").icon(icon_of(panel, "delete")).ghost();
+        let button = Button::new("").icon(panel.icon("delete")).ghost();
         let button = button.exact_size(at.size()).icon_tint(color);
         // It goes with the click, and Ctrl+Z must still undo.
         let button = button.takes_focus(false);

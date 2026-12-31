@@ -4,22 +4,20 @@ use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Color, Rect, Vec2};
-use crusty_gui::text::Elide;
-use crusty_gui::widgets::{Button, ColorField, DragValue, FormRow, ReadSlot};
+use crusty_gui::widgets::{ColorField, DragValue, FormRow, Note};
 use schema::Value;
 
 use super::material::{MaterialDoc, MaterialField, PreviewShape, TextureSlot};
 use super::material_preview::BACKDROP;
-use super::{bar_button, note, split_bar, Panel};
+use super::{bar_button, read_again, split_bar, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::anim_preview_crusty::centred_text;
 use crate::engine::editor::asset_browser::AssetBrowserEvent;
 use crate::engine::editor::asset_field_crusty::{asset_name, AssetField};
 use crate::engine::editor::document_frame::{section, DocumentFrame};
-use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_HINTS};
+use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
 use crate::engine::editor::row_layout::{label_width, End};
-use crate::engine::editor::theme;
-use crate::engine::editor::widgets::segmented_control;
+use crate::engine::editor::widgets::{segmented_control, segmented_width};
 
 /// Brighter than any screen, and still not so much that the drag gets coarse.
 const MOST_GLOW: f32 = 100.0;
@@ -38,9 +36,9 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut MaterialDoc, mut panel: Pa
     let frame = DocumentFrame {
         path: &path,
         kind,
-        icon: panel.icons.get(icon).copied(),
+        icon: panel.icon(icon),
         color: "materials",
-        hints: ORBIT_HINTS,
+        hints: ORBIT_FRAME_HINTS,
     };
     let mut both = (doc, &mut panel);
     frame.show(
@@ -59,18 +57,18 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
     let height = style.metrics.control_height;
     let left = bar.min + Vec2::new(pad, (bar.height() - height) * 0.5);
     let button = bar.max.x - pad - height;
-    let width = (button - pad - left.x).clamp(1.0, 210.0);
+    let labels = &PreviewShape::LABELS;
+    let width = segmented_width(ui, labels).min((button - pad - left.x).max(1.0));
     let shapes = Rect::from_min_size(left, Vec2::new(width, height));
     let now = PreviewShape::ALL.iter().position(|it| *it == doc.shape);
     let now = now.unwrap_or_default();
-    let labels = &PreviewShape::LABELS;
     let clicked = segmented_control(ui, "shape", shapes, labels, now, true);
     if let Some(shape) = clicked.and_then(|at| PreviewShape::ALL.get(at)) {
         doc.shape = *shape;
     }
-    let icon = panel.icons.get("focus").copied();
-    let again = bar_button(ui, bar, button, "Reset view", icon, "Reset the view (F)").show(ui);
-    if again.clicked || (panel.has_keys && ui.ctx().input.key_pressed(Key::Char('f'))) {
+    let icon = panel.icon("focus");
+    let frame = bar_button(ui, bar, button, "Frame", icon, "Frame (F)").show(ui);
+    if frame.clicked || panel.has_key(ui, Key::Char('f')) {
         // The next one is made with the camera of a new one.
         doc.preview = None;
     }
@@ -99,18 +97,9 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
 }
 
 fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
-    let status = theme::Palette::invariant_status();
-    let warning = panel.icons.get("warning").copied();
-    if doc.changed_on_disk {
-        let text = "Another program changed this file. A save writes what you see here.";
-        note(ui, warning, status.warning, text);
-        ui.name_next("read again");
-        let button = Button::new("Read the file again");
-        let button = button.tooltip("Your unsaved changes are lost");
-        if button.show(ui).clicked {
-            if let Err(why) = doc.read_again() {
-                log::warn!("{}: {why}", doc.path);
-            }
+    if doc.changed_on_disk && read_again(ui, "this file") {
+        if let Err(why) = doc.read_again() {
+            log::warn!("{}: {why}", doc.path);
         }
     }
     if doc.is_instance() {
@@ -137,7 +126,6 @@ fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
 }
 
 fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
-    let status = theme::Palette::invariant_status();
     let path = doc.parent_path().unwrap_or_default().to_string();
     let field = AssetField {
         help: "Its textures are used, and its values wherever this one has none of its own",
@@ -162,31 +150,21 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
     let why = why.flatten();
     let why = why.or(doc.parent_problem().map(String::from));
     if let Some(why) = why {
-        let icon = panel.icons.get("error").or(panel.icons.get("warning"));
-        note(ui, icon.copied(), status.error, &why);
+        Note::new(&why).warning().show(ui);
         return;
     }
     let own = match doc.count_own() {
-        0 => "None".to_string(),
-        own => format!("{own} of {}", MaterialField::FACTORS.len()),
+        0 => "All values and maps are those of the parent.".to_string(),
+        own => format!(
+            "{own} of {} values {} its own. The maps are those of the parent.",
+            MaterialField::FACTORS.len(),
+            if own == 1 { "is" } else { "are" },
+        ),
     };
-    let secondary = ui.style().palette.text_secondary;
-    let width = label_width(ui.available_size().x);
-    FormRow::new("Own values")
-        .help("How many values are not those of the parent. The arrow in their rows goes back")
-        .label_width(width)
-        .show(ui, |ui| {
-            crusty_gui::widgets::Label::new(own)
-                .color(secondary)
-                .wrap(false)
-                .show(ui)
-        });
     let registry = &panel.assets.registry;
     let id = registry.get_by_path(path.as_ref()).map(|meta| meta.id);
-    ui.name_next("open parent");
-    let button = Button::new("Open the parent").enabled(id.is_some());
-    let button = button.icon(panel.icons.get("material").copied());
-    if let (true, Some(id)) = (button.show(ui).clicked, id) {
+    let button = id.is_some().then_some("Open parent");
+    if let (true, Some(id)) = (Note::new(&own).button(button).show(ui), id) {
         let opened = AssetBrowserEvent::AssetOpened { id };
         panel.assets.events.push(opened);
     }
@@ -234,7 +212,7 @@ fn color_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, what: Materi
     };
     let row = row(ui, doc, label, what, default).help(help);
     let mut color = Color::rgb(before[0], before[1], before[2]);
-    let icon = panel.icons.get("eyedropper").copied();
+    let icon = panel.icon("eyedropper");
     let inspector = &mut *panel.inspector;
     let out = row.show(ui, |ui| {
         let field = ColorField::new(label, &mut color)
@@ -315,22 +293,23 @@ fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
 }
 
 fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: TextureSlot) {
-    let status = theme::Palette::invariant_status();
     let path = doc.texture(slot);
     let problem = doc.problems.iter().find(|(of, _)| *of == slot);
     let problem = problem.map(|(_, why)| why.clone());
+    let types = &[AssetType::Texture];
+    let id = Id::new(("material texture", &doc.path, slot.label()));
     if doc.is_instance() {
         // It is that of the parent, and no field of this file.
-        let row = FormRow::new(slot.label()).label_width(label_width(ui.available_size().x));
-        let name = match path.is_empty() {
-            true => "None",
-            false => asset_name(&path),
+        let parent = asset_name(doc.parent_path().unwrap_or_default()).to_string();
+        let field = AssetField {
+            help: "An instance has the maps of its parent. Open the parent to change them",
+            is_read_only: true,
+            is_compact: path.is_empty(),
+            parent: Some(&parent),
+            warning: problem.as_deref(),
+            ..AssetField::new(id, slot.label(), types)
         };
-        let why = "That of the parent. Open the parent to change it";
-        row.show(ui, |ui| {
-            let slot = ReadSlot::new(name).cut(Elide::Middle).why(why);
-            slot.width(ui.available_size().x).show(ui)
-        });
+        field.show(ui, &path, panel.assets, panel.icons);
     } else {
         let default = Value::Text(String::new());
         let is_own = doc.is_own(MaterialField::Texture(slot));
@@ -343,11 +322,10 @@ fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: Text
             },
             end: is_own.then_some(End::Reset(&default)),
             is_changed: is_own,
-            ..AssetField::new(
-                Id::new(("material texture", &doc.path, slot.label())),
-                slot.label(),
-                &[AssetType::Texture],
-            )
+            // Four empty pictures would push the rest out of a small window.
+            is_compact: path.is_empty(),
+            warning: problem.as_deref(),
+            ..AssetField::new(id, slot.label(), types)
         };
         let (reset, chosen) = field.show(ui, &path, panel.assets, panel.icons);
         if reset {
@@ -356,10 +334,6 @@ fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: Text
             doc.set_texture(slot, &chosen);
             doc.end_drag();
         }
-    }
-    if let Some(why) = problem {
-        let icon = panel.icons.get("warning").copied();
-        note(ui, icon, status.warning, &why);
     }
 }
 
