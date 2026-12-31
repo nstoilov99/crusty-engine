@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crusty_gui::context::Ui;
+use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Rect, Vec2};
 use crusty_gui::widgets::{Button, ReadSlot};
@@ -296,7 +296,24 @@ fn scene_row(
                 &[AssetType::Scene],
             )
         };
-        chosen = slot.show(ui, scene, ctx.assets, ctx.icons);
+        let place = ui.allocate(Vec2::new(
+            super::settings_rows::LIST_W.min(ui.available_size().x),
+            ui.style().metrics.control_height,
+        ));
+        let options = UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        };
+        chosen = ui
+            .run_at(
+                place,
+                Direction::LeftToRight,
+                Id::new(words[0]),
+                options,
+                |ui| slot.show(ui, scene, ctx.assets, ctx.icons),
+            )
+            .0;
+        ui.is_the_field(place);
     });
     if back {
         *scene = saved.to_string();
@@ -393,7 +410,7 @@ fn networking(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &Proje
     let with_https = with_https(&c.net_host);
     rows.solved_by("Use This Computer".to_string());
     rows.also_solved_by(with_https.as_ref().map(|_| ADD_HTTPS));
-    rows.address(ui, words, &mut c.net_host, &saved.net_host);
+    rows.text(ui, words, &mut c.net_host, &saved.net_host);
     if rows.is_fixed() {
         c.net_host = LOCAL_HOST.into();
     } else if let Some(host) = with_https.filter(|_| rows.is_also_fixed()) {
@@ -419,6 +436,7 @@ fn networking(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &Proje
         let scene = Path::new(SERVER_WORLD_SCENE).file_stem();
         let scene = scene.map(|it| it.to_string_lossy()).unwrap_or_default();
         ReadSlot::new(&scene)
+            .width(super::settings_rows::LIST_W)
             .note("Set in server code")
             .why("Built into the server: only a programmer can change it")
             .show(ui);

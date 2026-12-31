@@ -59,12 +59,11 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
         let width = LIST_W.min(ui.available_size().x);
         let each = width / themes.len() as f32;
         let rect = ui.allocate(Vec2::new(width, ui.style().metrics.control_height));
-        let labels = themes.map(|theme| format!("      {}", theme.label()));
-        let named = std::array::from_fn::<_, 3, _>(|i| (themes[i].label(), labels[i].as_str()));
+        let named = themes.map(|it| (it.label(), it.label()));
         let active = themes.iter().position(|it| it == theme).unwrap_or_default();
-        if let Some(index) =
-            crusty_gui::widgets::segmented_control_named(ui, "theme", rect, &named, active, true)
-        {
+        if let Some(index) = crusty_gui::widgets::segmented_control_inset(
+            ui, "theme", rect, &named, active, true, 24.0,
+        ) {
             *theme = themes[index];
         }
         for (at, theme) in themes.iter().enumerate() {
@@ -372,7 +371,7 @@ fn play(ui: &mut Ui, rows: &mut Rows, p: &mut PlaySettings, d: &PlaySettings) {
         rows.also_solved_by(with_https.as_ref().map(|_| ADD_HTTPS));
     }
     rows.problem(why, fix);
-    rows.address(ui, words, &mut p.host, &d.host);
+    rows.text(ui, words, &mut p.host, &d.host);
     if rows.is_fixed() {
         p.host = LOCAL_HOST.into();
     } else if let Some(host) = with_https.filter(|_| rows.is_also_fixed()) {

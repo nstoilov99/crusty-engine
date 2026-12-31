@@ -87,7 +87,7 @@ pub(super) struct Rows<'a> {
     /// What cannot be saved, on all pages.
     errors: Vec<FieldError>,
     /// The field that a link leads to: it comes into view and takes the keyboard.
-    goes_to: Option<&'static str>,
+    goes_to: Option<String>,
     /// That button was clicked.
     is_fixed: bool,
     reset_to: &'static str,
@@ -99,7 +99,7 @@ pub(super) struct Rows<'a> {
     pub problems: Vec<Option<String>>,
     /// The user wants the other window of settings.
     pub opens_other: bool,
-    pub invalid_entry: Option<&'static str>,
+    pub invalid_entry: Option<String>,
     /// The page that a row of the search leads to.
     pub opened: Option<usize>,
     /// The row on it that is to take the keyboard.
@@ -162,7 +162,7 @@ impl<'a> Rows<'a> {
     }
 
     /// The rows show which of them cannot be saved, and the way goes to the field `goes_to`.
-    pub fn errors(mut self, errors: Vec<FieldError>, goes_to: Option<&'static str>) -> Self {
+    pub fn errors(mut self, errors: Vec<FieldError>, goes_to: Option<String>) -> Self {
         (self.errors, self.goes_to) = (errors, goes_to);
         self
     }
@@ -333,16 +333,7 @@ impl<'a> Rows<'a> {
             .fix(fix.as_ref().and_then(|fix| fix.as_deref()))
             .also_fix(also)
             .label_width(LABEL_W)
-            .max_field(
-                if matches!(
-                    label,
-                    "Game starts with" | "Editor opens with" | "Server world"
-                ) {
-                    LIST_W
-                } else {
-                    FIELD_W
-                },
-            )
+            .max_field(FIELD_W)
             .reset_to(self.reset_to)
             .resets_beside()
             .reset((is_changed && idle.is_none()).then(default))
@@ -359,7 +350,7 @@ impl<'a> Rows<'a> {
                 }
             });
         if row.invalid_entry {
-            self.invalid_entry = Some(label);
+            self.invalid_entry = Some(label.to_owned());
         }
         if leads {
             self.opened = Some(self.at);
@@ -399,19 +390,10 @@ impl<'a> Rows<'a> {
 
     /// A short text, such as a name.
     pub fn text(&mut self, ui: &mut Ui, words: Words, value: &mut String, default: &str) {
-        self.text_of(ui, words, value, default, LIST_W);
-    }
-
-    /// The address of a server, which is long.
-    pub fn address(&mut self, ui: &mut Ui, words: Words, value: &mut String, default: &str) {
-        self.text_of(ui, words, value, default, LIST_W);
-    }
-
-    fn text_of(&mut self, ui: &mut Ui, words: Words, value: &mut String, default: &str, most: f32) {
         let say = || default.into();
         self.value.clone_from(value);
         let back = self.row(ui, words, value != default, say, |ui| {
-            let width = ui.available_size().x.min(most);
+            let width = ui.available_size().x.min(LIST_W);
             let field = TextEdit::new(value).width(width).show(ui);
             // The edge of a warning goes around the field, which is shorter than its room.
             ui.is_the_field(field.rect);

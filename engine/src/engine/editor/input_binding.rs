@@ -33,16 +33,15 @@ const FOLD_W: f32 = 22.0;
 const FOLD_X: f32 = 6.0;
 /// From there to the text beside it.
 const FOLD_TEXT: f32 = 18.0;
-/// Up to the key: that button and the name of the device.
-const DEVICE_W: f32 = 80.0;
+
 /// For the longest name of a stick, and the arrow of its list.
-const SLOT_W: f32 = 140.0;
+const SLOT_W: f32 = 160.0;
 /// The part of the slot that opens the list of all keys.
 const LIST_W: f32 = 22.0;
-const WAY_W: f32 = 140.0;
+const WAY_W: f32 = 160.0;
 const ARROW_W: f32 = 14.0;
 /// Of the picture of a warning in a closed row.
-const WARNING: f32 = 14.0;
+const WARNING: f32 = 16.0;
 /// The way of a key that has numbers of its own.
 const CUSTOM: &str = "Custom";
 
@@ -88,18 +87,7 @@ pub(super) fn binding_row(
         let at = Pos2::new(rect.min.x + FOLD_X, middle);
         paint_chevron(painter.paint_mut(), at, 4.0, 1.5, toward, color);
     }
-    let device = binding.as_ref().map(|it| device_label(&it.source));
-    let device_at = Pos2::new(row.min.x + FOLD_TEXT, middle);
-    let room = DEVICE_W - FOLD_TEXT - 4.0;
-    line_at(
-        ui,
-        device_at,
-        device.unwrap_or("New"),
-        palette.text_secondary,
-        room,
-    );
-
-    let slot = place(row.min.x + DEVICE_W, SLOT_W);
+    let slot = place(row.min.x + FOLD_W, SLOT_W);
     let source = binding.as_ref().map(|it| it.source.clone());
     match source_slot(ui, slot, id, source.as_ref(), waits) {
         SlotDoes::Nothing => {}
@@ -113,6 +101,11 @@ pub(super) fn binding_row(
                 page.picking = None;
             }
         },
+    }
+    if waits {
+        ui.scroll_to(row);
+        ui.add_space(GAP);
+        return false;
     }
     let Some(binding) = binding else {
         return false;
@@ -141,14 +134,23 @@ pub(super) fn binding_row(
         is_open |= field.show(ui, binding);
         x += WAY_W + PAD;
     }
-    let trash = place(x, height);
+    let trash = place(row.max.x - height, height);
     if !is_open {
-        let from = Pos2::new(trash.max.x + PAD, row.min.y);
-        let room = Rect::from_min_max(from, row.max);
+        let room = Rect::from_min_max(
+            Pos2::new(x, row.min.y),
+            Pos2::new(trash.min.x - PAD, row.max.y),
+        );
         first_mark(ui, id, room, &binding.modifiers, icons);
     }
     ui.ctx_mut().memory.data_insert(fold, is_open);
-    let removes = trash_button(ui, Some(row), trash, "remove", "Remove this key", icons);
+    let removes = trash_button(
+        ui,
+        (!is_open).then_some(row),
+        trash,
+        "remove",
+        "Remove this key",
+        icons,
+    );
     ui.add_space(GAP);
 
     if let Some(other) = first_other {
@@ -158,7 +160,7 @@ pub(super) fn binding_row(
         let others = others.join(" and ");
         let text = format!("{key} also triggers {others} in {context}, which is allowed.");
         let shows = format!("Show {}", pretty_name(&other));
-        let shows = below(ui, DEVICE_W, SLOT_W + PAD + WAY_W + 126.0, |ui| {
+        let shows = below(ui, FOLD_W, SLOT_W + PAD + WAY_W + 126.0, |ui| {
             Note::new(&text).button(Some(&shows)).show(ui)
         });
         if shows {
@@ -185,6 +187,8 @@ pub(super) fn binding_row(
 fn first_mark(ui: &mut Ui, id: Id, room: Rect, modifiers: &[InputModifier], icons: &Icons) {
     let text = match modifiers {
         [] => return,
+        [InputModifier::DeadZone { lower, .. }] => format!("Dead zone {lower}"),
+        [InputModifier::Smooth { speed, .. }] => format!("Smooth {speed}"),
         [one] => modifier_label(one).to_string(),
         several => format!("{} modifiers", several.len()),
     };
@@ -197,7 +201,7 @@ fn first_mark(ui: &mut Ui, id: Id, room: Rect, modifiers: &[InputModifier], icon
         paint_icon(ui, *icon, center, WARNING, own_colors(false));
         x += WARNING + 4.0;
     }
-    let font = style.fonts.small;
+    let font = style.fonts.body;
     let mut painter = ui.painter();
     let shown = painter.elide(&text, font, room.max.x - x, Elide::End);
     let size = painter.measure_text(&shown, font, None);
@@ -326,23 +330,28 @@ fn source_slot(
     ui.painter().rect_stroke(rect, round, line, border);
     paint_field_chevron(ui, rect, is_open);
 
-    let mut x = main.min.x + 6.0;
+    let x = main.min.x + 6.0;
     let middle = rect.center().y;
-    if source.is_some() {
+    if source.is_some() && !waits {
         let caps = KeyCaps::new(&label).dim(waits);
-        let width = caps.width(ui);
         caps.paint(ui, Pos2::new(x, middle));
-        x += width + 8.0;
     }
     if waits {
-        let room = main.max.x - x;
-        let asks = "Press a key\u{2026}";
-        if ui.painter().measure_text(asks, style.fonts.body, None).x <= room {
-            line_at(ui, Pos2::new(x, middle), asks, palette.text, room);
-        }
-        ui.ctx_mut().memory.data_insert(slot_id(), main);
+        line_at(
+            ui,
+            Pos2::new(x, middle),
+            "Press a key or button",
+            palette.text,
+            main.max.x - x,
+        );
+        ui.ctx_mut().memory.data_insert(slot_id(), rect);
     } else if key.hovered {
-        show_tooltip_for(ui, main, "Click, then press the new key or button");
+        let device = source.map_or("Input", device_label);
+        show_tooltip_for(
+            ui,
+            main,
+            &format!("{device} · Click to rebind, then press a key or button"),
+        );
     }
     if arrow.hovered && !is_open {
         let tip = "Choose from all keys and buttons, also those of a gamepad that is not here";
@@ -583,6 +592,22 @@ fn paint_way(ui: &mut Ui, left: Pos2, way: &Way, all: &[Way], color: Color) {
     }
 }
 
+/// Beside the listening slot, with one stable widget path for all bindings.
+pub(super) fn cancel_listening(ui: &mut Ui, area: Rect) -> bool {
+    let Some(slot) = ui.ctx().memory.data_get::<Rect>(slot_id()).copied() else {
+        return false;
+    };
+    if slot.min.y < area.min.y || slot.max.y > area.max.y {
+        return false;
+    }
+    let cancel = Button::new("Cancel");
+    let place = Rect::from_min_size(
+        Pos2::new(slot.max.x + PAD, slot.min.y),
+        cancel.desired_size(ui),
+    );
+    ui.named("listening", |ui| cancel.at(place).show(ui).clicked)
+}
+
 /// While a binding waits, a press in its slot is what it waits for, and one elsewhere is a
 /// no.
 pub(super) fn hear_mouse(ui: &mut Ui, page: &mut InputPage) {
@@ -593,7 +618,10 @@ pub(super) fn hear_mouse(ui: &mut Ui, page: &mut InputPage) {
         return;
     };
     let slot = ui.ctx().memory.data_get::<Rect>(slot_id()).copied();
-    let is_in_slot = slot.is_some_and(|slot| ui.contains_pointer(slot));
+    let is_in_slot = slot.is_some_and(|mut slot| {
+        slot.max.x -= LIST_W;
+        ui.contains_pointer(slot)
+    });
     match crusty_button_to_mouse(pressed).filter(|_| is_in_slot) {
         Some(button) => {
             page.hear(InputSource::MouseButton(button));

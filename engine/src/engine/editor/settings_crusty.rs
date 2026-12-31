@@ -80,7 +80,7 @@ pub struct SettingsState {
     prefs_page: usize,
     prefs_history: SettingsHistory<Prefs>,
     /// The row of the preferences that a button of the search leads to.
-    prefs_goes_to: Option<&'static str>,
+    prefs_goes_to: Option<String>,
     /// What the user has to say yes to first.
     asks_to_reset: Option<Reset>,
 
@@ -738,7 +738,7 @@ pub fn editor_prefs_window(
             nothing_found(ui, shell.content, &mut state.prefs_search);
         }
         let opened = rows.opened.take();
-        state.prefs_goes_to = rows.leads_to.take();
+        state.prefs_goes_to = rows.leads_to.take().map(str::to_string);
         let page = page_list(ui, shell.pages, &rows, "not the default");
         if let Some(page) = opened.or(page) {
             state.prefs_page = page;
@@ -803,7 +803,7 @@ fn prefs_footer(
     state: &mut SettingsState,
     keymap: &Keymap,
     icons: &HashMap<String, TextureId>,
-    invalid: Option<&'static str>,
+    invalid: Option<String>,
 ) -> Option<bool> {
     let mut buttons = Footer::new(footer);
     let can = [
@@ -813,7 +813,7 @@ fn prefs_footer(
     let step = buttons.undo_redo(ui, icons, keymap, can);
     buttons.left = footer_file(ui, footer, buttons.left, PREFS_FILE);
     let color = ui.style().palette.text_secondary;
-    let text = invalid.map_or_else(
+    let text = invalid.as_deref().map_or_else(
         || "Changes are saved at once".to_string(),
         |label| format!("{label} is not saved"),
     );
@@ -862,7 +862,14 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
     let now = (state.project.clone(), state.input.edited().clone());
     state.project_history.begin(&now);
     let mut step = None;
-    if state.input.naming.is_some() {
+    state.input.can_undo_rename =
+        state
+            .project_history
+            .previous()
+            .is_some_and(|(project, input)| {
+                *project == state.project && state.input.missing_after_rename(input)
+            });
+    if state.input.naming.is_some() || state.input.deleting.is_some() {
         input_page_dialogs(ui, &mut state.input);
     } else if state.plugins.pending_cascade.is_some() {
         plugin_dialog(ui, &mut state.plugins, &mut state.project);
@@ -881,9 +888,14 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
         // The plugin of the page can be off now.
         let selected = state.project_page.min(pages.len() - 1);
         let search = state.project_search.clone();
-        let mut rows = Rows::new(&search, &pages, selected, "the saved value")
-            .errors(state.project_errors(), state.goes_to.take());
+        let mut rows = Rows::new(&search, &pages, selected, "the saved value").errors(
+            state.project_errors(),
+            state.goes_to.take().map(str::to_string),
+        );
         project_pages::show(ui, shell.content, &mut rows, state_parts(state), &mut ctx);
+        if std::mem::take(&mut state.input.undo_rename) {
+            step = Some(true);
+        }
         if rows.found_nothing() {
             nothing_found(ui, shell.content, &mut state.project_search);
         }
@@ -906,7 +918,12 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
         state.prefs_search.clear();
     }
     state.project_open = open;
-    if !open {
+    if !open
+        || state.project_page != ProjectPage::Input as usize
+        || !state.project_search.is_empty()
+    {
+        state.input.naming = None;
+        state.input.deleting = None;
         state.input.stop_listening();
     }
 

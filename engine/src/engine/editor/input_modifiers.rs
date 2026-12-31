@@ -458,16 +458,13 @@ fn explain_dead_zone(ui: &mut Ui, numbers: [f32; 2], kind: DeadZoneKind, is_wron
 
 fn zone_words(shape: ZoneShape, is_wrong: bool) -> &'static str {
     match (shape, is_wrong) {
-        (ZoneShape::Pull, true) => {
-            "The red line is inside the dark part, where a pull does nothing."
-        }
         (ZoneShape::Pull, false) => {
-            "A pull inside the dark part does nothing. From the bright line on it counts as a \
+            "A pull inside the dark part does nothing. From the orange line on it counts as a \
              full pull."
         }
-        (_, true) => "The red line is inside the dark middle, where a push does nothing.",
+        (_, true) => "Inner must be less than Outer.",
         (_, false) => {
-            "A push inside the dark middle does nothing. From the bright line on it counts as \
+            "A push inside the dark middle does nothing. From the orange line on it counts as \
              a full push."
         }
     }

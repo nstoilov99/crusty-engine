@@ -27,6 +27,9 @@ pub struct InputPage {
     pub(super) reveal: bool,
     pub(super) search: String,
     pub(super) naming: Option<Naming>,
+    pub(super) deleting: Option<Selected>,
+    pub(super) can_undo_rename: bool,
+    pub(super) undo_rename: bool,
     pub(super) listening: Option<Listening>,
     /// A new binding whose key is picked from the list.
     pub(super) picking: Option<BindingAt>,
@@ -102,6 +105,9 @@ impl InputPage {
             reveal: false,
             search: String::new(),
             naming: None,
+            deleting: None,
+            can_undo_rename: false,
+            undo_rename: false,
             listening: None,
             picking: None,
             asks_way: None,
@@ -136,6 +142,7 @@ impl InputPage {
     /// What is asked for has its place in rows that are not there any more.
     fn stop_asking(&mut self) {
         self.naming = None;
+        self.deleting = None;
         self.listening = None;
         self.picking = None;
         self.asks_way = None;
@@ -246,12 +253,40 @@ impl InputPage {
         });
     }
 
+    pub(super) fn renaming(&self) -> bool {
+        self.naming
+            .as_ref()
+            .is_some_and(|it| matches!(it.what, Named::Action(_) | Named::Context(_)))
+    }
+
+    /// Check the entire change, including the renamed bindings and chord references.
+    pub(super) fn missing_after_rename(&self, before: &InputActionSet) -> bool {
+        let Some(Selected::Action(old)) = &self.selected else {
+            return false;
+        };
+        if self.edited.actions.contains_key(old) || !before.actions.contains_key(old) {
+            return false;
+        }
+        let Some(new) = self
+            .edited
+            .actions
+            .keys()
+            .find(|name| !before.actions.contains_key(*name))
+        else {
+            return false;
+        };
+        let mut renamed = before.clone();
+        renamed.rename_action(old, new);
+        renamed == self.edited
+    }
+
     /// Whether another one of its kind has the name.
     pub(super) fn is_taken(&self, naming: &Naming) -> bool {
         let name = naming.name.trim();
         match &naming.what {
             Named::Action(old) | Named::Context(old) if old == name => false,
-            Named::NewAction | Named::Action(_) => self.edited.names_action(name),
+            Named::NewAction => self.edited.actions.contains_key(name),
+            Named::Action(_) => self.edited.names_action(name),
             Named::NewContext | Named::Context(_) => self.edited.context(name).is_some(),
         }
     }
@@ -415,6 +450,20 @@ mod tests {
         let context = MappingContext::new("gameplay", 0);
         set.add_context(context.with_entry(MappingContextEntry::new("jump")));
         InputPage::new(Ok(set))
+    }
+
+    #[test]
+    fn only_a_rename_of_the_missing_action_offers_undo_rename() {
+        let mut page = page();
+        let before = page.edited.clone();
+        page.give_name(naming(Named::Action("jump".into()), "leap"));
+        page.select("jump");
+        assert!(page.missing_after_rename(&before));
+        page.edited.contexts[0].priority = 10;
+        assert!(!page.missing_after_rename(&before));
+        page.edited = before.clone();
+        page.edited.remove_action("jump");
+        assert!(!page.missing_after_rename(&before));
     }
 
     fn naming(what: Named, name: &str) -> Naming {

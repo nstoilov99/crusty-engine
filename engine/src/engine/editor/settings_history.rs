@@ -66,6 +66,14 @@ impl<T: Clone + PartialEq> SettingsHistory<T> {
         }
     }
 
+    /// Only the latest complete edit can be offered as a specific undo.
+    pub fn previous(&mut self) -> Option<&T> {
+        if self.goes_on {
+            return None;
+        }
+        self.steps.last_unsaved().map(|step| &step.before)
+    }
+
     pub fn can_undo(&self) -> bool {
         self.steps.can_undo()
     }

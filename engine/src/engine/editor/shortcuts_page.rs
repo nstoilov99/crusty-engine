@@ -341,8 +341,9 @@ fn slot(ui: &mut Ui, action: Action, chords: &[Chord], waits: bool, is_own: bool
         let mut at = beside;
         for (key, does) in [("Esc", "Cancel"), ("Del", "No key")] {
             let caps = KeyCaps::new(key);
+            let w = caps.width(ui);
             caps.paint(ui, Pos2::new(at, middle));
-            at += caps.width(ui) + GAP;
+            at += w + GAP;
             say(ui, does, palette.text_secondary, at);
             at += ui.painter().measure_text(does, style.fonts.body, None).x + 12.0;
         }
