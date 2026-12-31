@@ -478,6 +478,15 @@ impl<'a> AssetField<'a> {
     }
 
     /// Returns whether the button at the end was clicked, and the path that the user chose.
+    /// How far below the top of a row that is this wide its field is: the label is above
+    /// it where the column is too narrow for both.
+    pub fn label_above(width: f32) -> f32 {
+        match width - label_width(width) - END_W < LABEL_ABOVE {
+            true => LABEL_ABOVE_H,
+            false => 0.0,
+        }
+    }
+
     pub fn show(
         self,
         ui: &mut Ui,
@@ -496,11 +505,11 @@ impl<'a> AssetField<'a> {
         };
         let width = ui.available_size().x;
         let column = label_width(width);
-        let is_above = width - column - END_W < LABEL_ABOVE;
-        // Where the field starts, the room of the label, and how far below it the field is.
-        let (label_w, label_room, above) = match is_above {
-            true => (self.indent, width - self.indent - END_W, LABEL_ABOVE_H),
-            false => (column, column - self.indent, 0.0),
+        let above = Self::label_above(width);
+        // Where the field starts, and the room of the label.
+        let (label_w, label_room) = match above > 0.0 {
+            true => (self.indent, width - self.indent - END_W),
+            false => (column, column - self.indent),
         };
         let room = (width - label_w - END_W).max(0.0);
         let row = ui.allocate(Vec2::new(width, above + slot.height(ui, room)));
