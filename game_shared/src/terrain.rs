@@ -2,11 +2,12 @@
 //! (ADR 0007). The cook makes the collision of the cells from them, and the client their
 //! meshes, so both have the same triangles.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use glam::IVec2;
+use glam::{IVec2, Vec2};
 
-use crate::collision::heights::{HEIGHTS, SQUARES};
+use crate::collision::heights::{ground_under, HEIGHTS, SQUARES};
 use crate::world_manifest::SectorEntry;
 
 /// The cells along one side of a sector.
@@ -22,7 +23,7 @@ const MAGIC: [u8; 4] = *b"RHGT";
 const VERSION: u32 = 1;
 
 /// In meters, up and down. More is a mistake, and far more has no normal and no middle.
-const HIGHEST: f32 = 16_384.0;
+pub const HIGHEST: f32 = 16_384.0;
 
 /// The heights of a cell, both edges included: row by row, X first.
 pub type CellHeights = Box<[f32; HEIGHTS * HEIGHTS]>;
@@ -36,7 +37,8 @@ pub fn sector_of(cell: IVec2) -> IVec2 {
 pub struct Sector {
     /// The path of the material that all of it is drawn with. Empty for none.
     material: String,
-    /// [`SECTOR_HEIGHTS`] rows of as many, X first.
+    /// [`SECTOR_HEIGHTS`] rows of as many, X first. Zero has two forms, and here only the
+    /// common one: two sectors that share a height have the same bits.
     heights: Vec<f32>,
 }
 
@@ -47,7 +49,7 @@ impl Sector {
         let places = row.clone().flat_map(|y| row.clone().map(move |x| (x, y)));
         Self {
             material: material.to_string(),
-            heights: places.map(|(x, y)| height(x, y)).collect(),
+            heights: places.map(|(x, y)| height(x, y) + 0.0).collect(),
         }
     }
 
@@ -95,7 +97,8 @@ impl Sector {
             let (count, wanted) = (rest.len(), SECTOR_HEIGHTS * SECTOR_HEIGHTS * 4);
             return Err(format!("{count} bytes of heights and not {wanted}"));
         }
-        let heights: Vec<f32> = heights.iter().map(|it| f32::from_le_bytes(*it)).collect();
+        let heights = heights.iter().map(|it| f32::from_le_bytes(*it) + 0.0);
+        let heights: Vec<f32> = heights.collect();
         let is_good = |height: &f32| height.abs() <= HIGHEST;
         if let Some(at) = heights.iter().position(|height| !is_good(height)) {
             let (x, y, height) = (at % SECTOR_HEIGHTS, at / SECTOR_HEIGHTS, heights[at]);
@@ -111,7 +114,11 @@ impl Sector {
 
     /// At a place in the sector, from 0 to 128 each way.
     fn height(&self, at: IVec2) -> f32 {
-        self.heights[at.y as usize * SECTOR_HEIGHTS + at.x as usize]
+        self.heights[Self::index(at)]
+    }
+
+    fn index(at: IVec2) -> usize {
+        at.y as usize * SECTOR_HEIGHTS + at.x as usize
     }
 }
 
@@ -119,8 +126,8 @@ impl Sector {
 /// [`SPACING`](crate::collision::heights::SPACING), from the origin of the world.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Terrain {
-    /// By row and column.
-    sectors: BTreeMap<(i32, i32), Sector>,
+    /// By row and column. A copy of the world shares them until one of the two changes.
+    sectors: BTreeMap<(i32, i32), Arc<Sector>>,
 }
 
 impl Terrain {
@@ -143,31 +150,63 @@ impl Terrain {
     }
 
     pub fn insert(&mut self, at: IVec2, sector: Sector) {
-        self.sectors.insert((at.y, at.x), sector);
+        self.sectors.insert((at.y, at.x), Arc::new(sector));
     }
 
     pub fn sector(&self, at: IVec2) -> Option<&Sector> {
-        self.sectors.get(&(at.y, at.x))
+        self.sectors.get(&(at.y, at.x)).map(Arc::as_ref)
     }
 
     /// All that are there, row by row.
     pub fn sectors(&self) -> impl Iterator<Item = (IVec2, &Sector)> {
         let all = self.sectors.iter();
-        all.map(|(&(y, x), sector)| (IVec2::new(x, y), sector))
+        all.map(|(&(y, x), sector)| (IVec2::new(x, y), sector.as_ref()))
     }
 
     /// The height at a place on the grid, from whichever sector has it.
     pub fn height(&self, at: IVec2) -> Option<f32> {
-        let size = IVec2::splat(SECTOR_SQUARES);
-        let own = at.div_euclid(size);
-        // On an edge, the ones before it have it too.
-        let before = |place: i32| i32::from(place.rem_euclid(SECTOR_SQUARES) == 0);
-        let (x, y) = (before(at.x), before(at.y));
-        let all = (0..=y).flat_map(|y| (0..=x).map(move |x| own - IVec2::new(x, y)));
-        all.into_iter().find_map(|sector| {
+        holders(at, SECTOR_SQUARES).find_map(|(sector, place)| {
             let found = self.sector(sector)?;
-            Some(found.height(at - sector * size))
+            Some(found.height(place))
         })
+    }
+
+    /// How high the ground is at a place in metres.
+    pub fn ground_at(&self, place: Vec2) -> Option<f32> {
+        ground_under(place, |at| self.height(at))
+    }
+
+    /// In every sector that has the place, so that no crack comes of it. A height that no
+    /// file can have is a mistake of the caller.
+    pub fn set(&mut self, at: IVec2, height: f32) {
+        debug_assert!(height.abs() <= HIGHEST, "{height} at {at}");
+        for (sector, place) in holders(at, SECTOR_SQUARES) {
+            if let Some(sector) = self.sectors.get_mut(&(sector.y, sector.x)) {
+                Arc::make_mut(sector).heights[Sector::index(place)] = height + 0.0;
+            }
+        }
+    }
+
+    /// What is another height than in `before`, which has the same sectors.
+    pub fn changes_since(&self, before: &Self) -> HeightChange {
+        let mut places = Vec::new();
+        for (&(y, x), sector) in &self.sectors {
+            let old = before.sectors.get(&(y, x));
+            let Some(old) = old.filter(|old| !Arc::ptr_eq(old, sector)) else {
+                continue;
+            };
+            let from = IVec2::new(x, y) * SECTOR_SQUARES;
+            for (i, (old, new)) in old.heights.iter().zip(&sector.heights).enumerate() {
+                if old != new {
+                    let at = IVec2::new((i % SECTOR_HEIGHTS) as i32, (i / SECTOR_HEIGHTS) as i32);
+                    places.push((from + at, (*old, *new)));
+                }
+            }
+        }
+        // Sectors that share a place have the same height there.
+        places.sort_by_key(|(at, _)| (at.y, at.x));
+        places.dedup_by_key(|(at, _)| *at);
+        HeightChange(places)
     }
 
     /// The heights of a cell, if its sector is there.
@@ -212,6 +251,56 @@ impl Terrain {
             }
         }
         Ok(())
+    }
+}
+
+/// Of squares of ground that are `size` places long and begin at a multiple of it: those that
+/// have this place, and where it is in each. On an edge, the ones before it have it too.
+fn holders(at: IVec2, size: i32) -> impl Iterator<Item = (IVec2, IVec2)> {
+    let own = at.div_euclid(IVec2::splat(size));
+    let before = |place: i32| i32::from(place.rem_euclid(size) == 0);
+    let (x, y) = (before(at.x), before(at.y));
+    let all = (0..=y).flat_map(move |y| (0..=x).map(move |x| own - IVec2::new(x, y)));
+    all.map(move |it| (it, at - it * size))
+}
+
+/// Heights that became others: a stroke of the brush, to undo it and to do it again.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct HeightChange(
+    /// Row by row, each place of the grid with its height before and after.
+    Vec<(IVec2, (f32, f32))>,
+);
+
+impl HeightChange {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn places(&self) -> impl Iterator<Item = IVec2> + '_ {
+        self.0.iter().map(|(at, _)| *at)
+    }
+
+    pub fn apply(&self, terrain: &mut Terrain) {
+        for (at, (_, new)) in &self.0 {
+            terrain.set(*at, *new);
+        }
+    }
+
+    pub fn revert(&self, terrain: &mut Terrain) {
+        for (at, (old, _)) in &self.0 {
+            terrain.set(*at, *old);
+        }
+    }
+
+    /// The cells of these sectors that have one of the places, row by row: those whose
+    /// collision changes.
+    pub fn cells(&self, terrain: &Terrain) -> Vec<IVec2> {
+        let cells = self.places().flat_map(|at| holders(at, SQUARES as i32));
+        let cells: BTreeSet<_> = cells.map(|(cell, _)| (cell.y, cell.x)).collect();
+        let cells = cells.into_iter().map(|(y, x)| IVec2::new(x, y));
+        cells
+            .filter(|cell| terrain.sector(sector_of(*cell)).is_some())
+            .collect()
     }
 }
 
