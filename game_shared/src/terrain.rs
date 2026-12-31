@@ -372,7 +372,8 @@ pub(crate) fn differing_edge<T: PartialEq>(
         // Those that lie diagonally share a corner, also where the two others are missing.
         for step in [(1, 0), (0, 1), (1, 1), (-1, 1)].map(IVec2::from) {
             let other = sector + step;
-            for i in 0..=size {
+            let last = if step.x == 0 || step.y == 0 { size } else { 0 };
+            for i in 0..=last {
                 // Where the edge is in each of the two.
                 let place = |step: i32| match step {
                     0 => (i, i),
