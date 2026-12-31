@@ -45,6 +45,7 @@ pub struct Button {
     text_color: Option<Color>,
     variant: ButtonVariant,
     toggled: bool,
+    is_open: bool,
     enabled: bool,
 }
 
@@ -66,6 +67,7 @@ impl Button {
             text_color: None,
             variant: ButtonVariant::Standard,
             toggled: false,
+            is_open: false,
             enabled: true,
         }
     }
@@ -174,6 +176,12 @@ impl Button {
     /// label or, without a label, an accent icon.
     pub fn toggled(mut self, on: bool) -> Self {
         self.toggled = on;
+        self
+    }
+
+    /// Its menu or list is open: only the gray of what is chosen, since nothing is.
+    pub fn open(mut self, is_open: bool) -> Self {
+        self.is_open = is_open;
         self
     }
 
@@ -384,12 +392,16 @@ impl Button {
             }
         };
 
+        let is_open = self.is_open && self.enabled;
         let mut fill = c.base.lerp(c.hover, hover_anim);
         fill = fill.lerp(c.press, press_anim);
+        if is_open {
+            fill = p.selection_fill;
+        }
         let stroke = c.border.lerp(c.border_hover, hover_anim);
         // A plain fill is opaque whatever its alpha says: this one shows what is
         // under it.
-        let see_through = self.variant == ButtonVariant::Ghost && !self.toggled;
+        let see_through = self.variant == ButtonVariant::Ghost && !self.toggled && !is_open;
         let shape = if see_through {
             RectShape::fill_translucent(rect, style.rounding.widget, fill)
         } else {
@@ -410,7 +422,7 @@ impl Button {
 
         let text_color = self.text_color.unwrap_or(
             if self.enabled && self.variant == ButtonVariant::Ghost && !self.toggled {
-                c.text.lerp(p.text, hover_anim)
+                c.text.lerp(p.text, if is_open { 1.0 } else { hover_anim })
             } else {
                 c.text
             },

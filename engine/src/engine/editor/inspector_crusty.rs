@@ -936,20 +936,20 @@ fn section_menu(
             }
         }
     }
-    if removable {
-        if values.is_some() {
-            ui.separator();
-        }
-        if ui.menu_item("Remove Component") {
-            chosen = Some(Chosen::Remove);
-        }
-    }
     if let Some(key) = help {
-        if removable || values.is_some() {
+        if values.is_some() {
             ui.separator();
         }
         if ui.menu_item_shortcut("Component Help", key, true) {
             chosen = Some(Chosen::Help);
+        }
+    }
+    if removable {
+        if help.is_some() || values.is_some() {
+            ui.separator();
+        }
+        if ui.menu_item_danger("Remove Component", None, None) {
+            chosen = Some(Chosen::Remove);
         }
     }
     chosen
@@ -2361,7 +2361,7 @@ fn add_component(
     ui.name_next("add component");
     let clicked = button
         .at(rect)
-        .toggled(is_open)
+        .open(is_open)
         .tooltip("Add Component")
         .show(ui)
         .clicked;

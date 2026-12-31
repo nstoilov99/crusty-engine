@@ -314,8 +314,18 @@ impl Ui<'_> {
         shortcut: Option<&str>,
         why: Option<&str>,
     ) -> bool {
+        self.menu_row_or_why(label.as_ref(), shortcut, why, None)
+    }
+
+    fn menu_row_or_why(
+        &mut self,
+        label: &str,
+        shortcut: Option<&str>,
+        why: Option<&str>,
+        color: Option<Color>,
+    ) -> bool {
         let top = self.cursor();
-        let clicked = self.menu_row(label.as_ref(), shortcut, why.is_none());
+        let clicked = self.menu_row_marked(label, shortcut, why.is_none(), None, color);
         if let Some(why) = why {
             let size = Vec2::new(self.available().width(), MENU_ROW_H);
             super::show_tooltip_for(self, Rect::from_min_size(top, size), why);
@@ -324,9 +334,15 @@ impl Ui<'_> {
     }
 
     /// Menu entry that destroys something, in red: the last one of its menu, after a divider.
-    pub fn menu_item_danger(&mut self, label: impl AsRef<str>, shortcut: Option<&str>) -> bool {
+    /// `why`: as in [`menu_item_blocked`](Ui::menu_item_blocked).
+    pub fn menu_item_danger(
+        &mut self,
+        label: impl AsRef<str>,
+        shortcut: Option<&str>,
+        why: Option<&str>,
+    ) -> bool {
         let red = self.style().palette.danger_text;
-        self.menu_row_marked(label.as_ref(), shortcut, true, None, Some(red))
+        self.menu_row_or_why(label.as_ref(), shortcut, why, Some(red))
     }
 
     /// One menu item for each of `items`, drawn by `row`, as the last part of
