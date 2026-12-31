@@ -1,10 +1,10 @@
 //! Status bar rendered with crusty-gui (Crusty Design System).
 //!
-//! 28px strip: on the left a chip for each bottom panel while that panel is
-//! hidden (its own tabs do the same while it shows), the errors and warnings
-//! of the Console, then what the mouse and the keys do in the canvas under the
-//! pointer ([`hints`](super::hints)); on the right what runs in the background, whether the
-//! game runs, and how much is unsaved with Save beside it.
+//! 28px strip: on the left the tabs of the bottom panel while that panel is
+//! folded, then what the mouse and the keys do in
+//! the canvas under the pointer ([`hints`](super::hints)); on the right what runs in the
+//! background, the errors and warnings of the Console, whether the game runs, and how much
+//! is unsaved with Save beside it.
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
@@ -13,16 +13,19 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::response::Response;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{show_tooltip_for, Label, Popup};
+use crusty_gui::widgets::{
+    paint_chevron, show_tooltip_for, ChevronDirection, Label, Popup, MENU_WIDTH,
+};
 use std::f32::consts::TAU;
 
 use super::console::{ConsoleLog, LogFilter, LogLevel};
 use super::dock_crusty::{CrustyDockLayout, BOTTOM_PANELS};
+use super::graph_editor_crusty::draw_problem_badge;
 use super::hints::show_hints;
 use super::menu_bar::MenuAction;
 use super::play_mode::PlayView;
 use super::theme::EditorTheme;
-use super::widgets::{bar_button, play_color};
+use super::widgets::{bar_button, play_dot, PLAY_DOT};
 use super::EditorTab;
 use crate::engine::ecs::resources::PlayMode;
 
@@ -64,8 +67,10 @@ pub struct SaveTarget<'a> {
 }
 
 const CHIP_H: f32 = 22.0;
-/// Between two chips of the bottom panel.
-const CHIP_GAP: f32 = 8.0;
+/// At both ends of the name of a folded tab, as in a tab of the dock.
+const TAB_PAD: f32 = 12.0;
+/// The arrow after those tabs.
+const UNFOLD_W: f32 = 28.0;
 const MONO_SIZE: f32 = 11.0;
 /// Words, where a number beside them is in `MONO_SIZE`.
 const WORD_SIZE: f32 = 12.0;
@@ -75,17 +80,16 @@ const SAVE_SIZE: Vec2 = Vec2::new(64.0, 24.0);
 const RING: f32 = 10.0;
 /// Between what stands beside each other at the right.
 const PART_GAP: f32 = 16.0;
+/// Inside the button that counts the errors, at both ends.
+const COUNT_PAD: f32 = 6.0;
 /// Across the dot before how much is unsaved, as in a tab.
 const UNSAVED_DOT: f32 = 6.0;
 /// Unsaved items in the list before it only counts the rest.
 const LISTED: usize = 12;
-const UNSAVED_MENU_W: f32 = 280.0;
 /// The most that the reason why Save is off takes.
 const REASON_MAX_W: f32 = 260.0;
 /// The least room the running task needs.
 const TASK_MIN_W: f32 = 60.0;
-/// From the chips to the line after them.
-const DIVIDER_GAP: f32 = 6.0;
 /// Between the hints and what is beside them.
 const HINTS_GAP: f32 = 16.0;
 
@@ -111,28 +115,13 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
 
     let chip_y = rect.min.y + (rect.height() - CHIP_H) * 0.5;
     let cy = rect.center().y;
-    let mut x = rect.min.x + 8.0;
 
-    // ── a chip for each bottom panel, while the panel's own tabs are hidden:
-    // the same three names twice would only take room.
-    let chips = !ctx.dock_state.is_bottom_panel_showing();
-    for tab in BOTTOM_PANELS {
-        let Some(label) = chip_label(&tab) else {
-            continue;
-        };
-        let is_console = tab == EditorTab::Console;
-        if chips {
-            x = panel_chip(ui, &mut ctx, x, chip_y, tab, label);
-        }
-        if is_console {
-            x = message_counts(ui, &mut ctx, x, cy);
-        }
-    }
-    let line = x - CHIP_GAP + DIVIDER_GAP;
-    if chips {
-        x = line + CHIP_GAP;
-    }
-    let hints_x = x + HINTS_GAP - CHIP_GAP;
+    // ── the tabs of the bottom panel, while it is folded away: the same three names twice
+    // would only take room.
+    let hints_x = match ctx.dock_state.is_bottom_panel_showing() {
+        true => rect.min.x + HINTS_GAP,
+        false => folded_tabs(ui, &mut ctx, rect) + HINTS_GAP,
+    };
 
     // ── right clusters (right-to-left): Save · unsaved · state · what runs
     let right = rect.max.x - 6.0;
@@ -140,13 +129,13 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     let left = save_reason(ui, left - 8.0, cy, &ctx);
     let left = unsaved_button(ui, left - 4.0, chip_y, &ctx, &mut action);
     let mut left = left - PART_GAP + 4.0;
-    let mut says = false;
 
     // The bar does not say that all is ready beside a build that runs, whose words are those
     // of the task. A game that is played is told too: that has the mouse.
     if ctx.play.mode != PlayMode::Edit || !ctx.builds {
-        left = state_text(ui, left, cy, ctx.play) - PART_GAP;
+        left = state_text(ui, left, cy, ctx.play, has_play_chip(&ctx)) - PART_GAP;
     }
+    left = message_counts(ui, &mut ctx, left, cy);
     if let Some(task) = ctx.task {
         // A build is ended here as in its window, which may be hidden. The button is
         // behind the words, which get the room that it leaves.
@@ -161,7 +150,6 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
         let end = left - stop_w;
         let begin = task_text(ui, hints_x, end, cy, task);
         left = begin.unwrap_or(left);
-        says = begin.is_some();
         if let Some(stop) = stop.filter(|_| begin.is_some()) {
             let size = Vec2::new(stop_w - 8.0, CHIP_H);
             let rect = Rect::from_min_size(Pos2::new(end + 8.0, chip_y), size);
@@ -173,31 +161,88 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     }
     let (top, bottom) = (rect.min.y, rect.max.y);
     let place = Rect::from_min_max(Pos2::new(hints_x, top), Pos2::new(left - HINTS_GAP, bottom));
-    says |= show_hints(ui, place);
-    if chips && says {
-        // They are buttons, and what follows them only says something.
-        let (from, to) = (Pos2::new(line, cy - 7.0), Pos2::new(line, cy + 7.0));
-        let stroke = style.palette.stroke_strong;
-        ui.painter().line_segment(from, to, 1.0, stroke);
-    }
+    show_hints(ui, place);
     action
 }
 
-/// Whether the game runs, with its end at `right` and a dot before it. Returns its left edge.
-fn state_text(ui: &mut Ui, right: f32, cy: f32, play: PlayView) -> f32 {
-    let (state, color) = (state_label(play), play_color());
-    let at = Pos2::new(
-        (right - word_width(ui, state)).floor(),
-        cy - WORD_SIZE * 1.25 * 0.5,
+/// The strip of the bottom panel with nothing below it: its tabs, and the arrow that folds it
+/// open again. Returns where it ends.
+fn folded_tabs(ui: &mut Ui, ctx: &mut StatusBarCtx, bar: Rect) -> f32 {
+    let style = ui.style();
+    let font = style.fonts.body;
+    let tabs = BOTTOM_PANELS.into_iter();
+    let tabs: Vec<_> = tabs
+        .filter_map(|tab| chip_label(&tab).map(|label| (tab, label)))
+        .collect();
+    let widths: Vec<f32> = tabs
+        .iter()
+        .map(|(_, label)| ui.text_mut().measure(label, font, None).x.ceil() + 2.0 * TAB_PAD)
+        .collect();
+    let top = bar.min.y + style.metrics.border;
+    let height = bar.max.y - top;
+    let at = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, height));
+    let end = bar.min.x + widths.iter().sum::<f32>() + UNFOLD_W;
+    // The ground of a panel, which tells it from what the bar only says.
+    let strip = at(bar.min.x, end - bar.min.x);
+    ui.painter().rect_filled(strip, 0.0, style.palette.panel);
+    let mut x = bar.min.x;
+    for ((tab, label), width) in tabs.into_iter().zip(widths) {
+        folded_tab(ui, ctx, at(x, width), tab, label);
+        x += width;
+    }
+    let button = at(x, UNFOLD_W);
+    let id = ui.alloc_id("status_unfold");
+    let resp = ui.interact(id, button);
+    ui.name_next("show bottom panel");
+    let key = ctx.bottom_panel_key.map(|key| format!(" ({key})"));
+    let tip = format!("Show the bottom panel{}", key.unwrap_or_default());
+    ui.record(id, WidgetKind::Button, &tip, button);
+    let color = match resp.hovered {
+        true => style.palette.text,
+        false => style.palette.text_secondary,
+    };
+    let up = ChevronDirection::Up;
+    paint_chevron(
+        ui.painter().paint_mut(),
+        button.center(),
+        4.0,
+        1.5,
+        up,
+        color,
     );
-    ui.painter().text(at, state, WORD_SIZE, color, None);
+    show_tooltip_for(ui, button, &tip);
+    if resp.clicked {
+        ctx.dock_state.toggle_bottom_panel();
+    }
+    let (from, to) = (Pos2::new(end, top), Pos2::new(end, bar.max.y));
+    ui.painter()
+        .line_segment(from, to, 1.0, style.palette.stroke);
+    end
+}
+
+/// Whether a picture of the game is in sight: the chip in it says how the game runs.
+fn has_play_chip(ctx: &StatusBarCtx) -> bool {
+    ctx.play.mode != PlayMode::Edit && ctx.dock_state.is_viewport_showing()
+}
+
+/// Whether the game runs, with its end at `right` and a dot before it. Returns its left edge.
+/// `is_said`: it is told elsewhere, and here only a script reads it.
+fn state_text(ui: &mut Ui, right: f32, cy: f32, play: PlayView, is_said: bool) -> f32 {
+    let state = state_label(play);
+    let width = if is_said { 0.0 } else { word_width(ui, state) };
+    let at = Pos2::new((right - width).floor(), cy - WORD_SIZE * 1.25 * 0.5);
     let place = Rect::from_min_max(at, Pos2::new(right, cy + WORD_SIZE));
     ui.name_next("state");
     let id = Id::new("status_state");
     ui.record(id, WidgetKind::Label, state, place);
-    let dot = UNSAVED_DOT * 0.5;
+    if is_said {
+        return right + PART_GAP;
+    }
+    let color = ui.style().palette.text;
+    ui.painter().text(at, state, WORD_SIZE, color, None);
+    let dot = PLAY_DOT * 0.5;
     let center = Pos2::new(at.x - 6.0 - dot, cy);
-    ui.painter().circle_filled(center, dot, color);
+    play_dot(ui, center, play.mode);
     center.x - dot
 }
 
@@ -288,8 +333,7 @@ fn unsaved_button(
         show_tooltip_for(ui, rect, "Show what is unsaved");
     }
     ui.named("unsaved", |ui| {
-        Popup::new(popup, rect, UNSAVED_MENU_W)
-            .show(ui, |ui| unsaved_rows(ui, ctx.unsaved, action));
+        Popup::new(popup, rect, MENU_WIDTH).show(ui, |ui| unsaved_rows(ui, ctx.unsaved, action));
     });
     rect.min.x
 }
@@ -317,29 +361,28 @@ fn unsaved_rows(ui: &mut Ui, unsaved: &[UnsavedItem], action: &mut MenuAction) {
     }
 }
 
-/// The errors and the warnings in the Console, each with a pill of its own.
-/// Returns the next cursor x.
-fn message_counts(ui: &mut Ui, ctx: &mut StatusBarCtx, mut x: f32, cy: f32) -> f32 {
-    let status = &ctx.theme.palette.status;
+/// The errors and the warnings in the Console, in words, with their end at `right`. A click
+/// opens the Console at them. Returns the left edge.
+fn message_counts(ui: &mut Ui, ctx: &mut StatusBarCtx, mut right: f32, cy: f32) -> f32 {
     let (_, warnings, errors) = ctx.messages.counts();
     let kinds = [
-        ("error", errors, status.error, LogLevel::Error),
-        ("warning", warnings, status.warning, LogLevel::Warning),
+        ("error", errors, LogLevel::Error),
+        ("warning", warnings, LogLevel::Warning),
     ];
-    for (name, count, color, level) in kinds {
+    for (name, count, level) in kinds {
         if count == 0 {
             continue;
         }
-        let pill = count_pill(ui, x, cy, name, count, color);
-        if pill.clicked {
+        let shown = message_count(ui, right, cy, name, count, level == LogLevel::Error);
+        if shown.clicked {
             *ctx.log_filter = LogFilter::only(level);
             if !ctx.dock_state.is_tab_showing(&EditorTab::Console) {
                 ctx.dock_state.open_tab(EditorTab::Console);
             }
         }
-        x = pill.rect.max.x + 4.0;
+        right = shown.rect.min.x - PART_GAP + 2.0 * COUNT_PAD;
     }
-    x
+    right
 }
 
 /// Save, with its right edge at `right`. Returns its left edge and what a
@@ -401,98 +444,61 @@ fn chip_label(tab: &EditorTab) -> Option<&'static str> {
     }
 }
 
-/// One toggle chip; returns the next cursor x.
-fn panel_chip(
-    ui: &mut Ui,
-    ctx: &mut StatusBarCtx,
-    x: f32,
-    y: f32,
-    tab: EditorTab,
-    label: &str,
-) -> f32 {
+/// One tab of the folded panel. A click opens the panel at it.
+fn folded_tab(ui: &mut Ui, ctx: &mut StatusBarCtx, rect: Rect, tab: EditorTab, label: &str) {
     let style = ui.style();
     let font = style.fonts.body;
-    let label_w = ui.text_mut().measure(label, font, None).x;
-
-    let chip = Rect::from_min_size(Pos2::new(x, y), Vec2::new(label_w + 18.0, CHIP_H));
     let id = ui.alloc_id(("status_chip", label));
-    let resp = ui.interact(id, chip);
-
-    // Lit for the panel that can be seen: all three are open most of the time.
+    let resp = ui.interact(id, rect);
+    // It may be docked elsewhere, and be in view there.
     let is_showing = ctx.dock_state.is_tab_showing(&tab);
-    if let Some(node) = ui.record(id, WidgetKind::Button, label, chip) {
+    if let Some(node) = ui.record(id, WidgetKind::Button, label, rect) {
         node.checked = Some(is_showing);
     }
-    // Never filled as something selected: the panel's own tab has the line.
     if resp.hovered {
-        ui.painter()
-            .rect_filled(chip, style.rounding.small, style.palette.hover);
+        ui.painter().rect_filled(rect, 0.0, style.palette.hover);
+        let does = if is_showing { "Close" } else { "Show" };
+        show_tooltip_for(ui, rect, &format!("{does} {label}"));
     }
-    // In the font of tabs and as bright: a button, where the gray words of the bar only say
-    // what goes on.
-    let text_col = style.palette.text;
-    ui.painter().text(
-        Pos2::new(chip.min.x + 9.0, chip.center().y - font * 1.25 * 0.5),
-        label,
-        font,
-        text_col,
-        None,
-    );
-
-    if resp.hovered {
-        let tip = match ctx.bottom_panel_key {
-            _ if !is_showing => format!("Show {label}"),
-            _ if !ctx.dock_state.is_bottom_tab(&tab) => format!("Close {label}"),
-            Some(key) => format!("Hide the bottom panel ({key})"),
-            None => "Hide the bottom panel".to_string(),
-        };
-        show_tooltip_for(ui, chip, &tip);
-    }
+    let at = Pos2::new(rect.min.x + TAB_PAD, rect.center().y - font * 1.25 * 0.5);
+    ui.painter().text(at, label, font, style.palette.text, None);
     if resp.clicked {
         ctx.dock_state.toggle_panel(tab);
     }
-
-    chip.max.x + CHIP_GAP
 }
 
-/// A number on a pill in a translucent `color`: how many of `name` there are.
-fn count_pill(ui: &mut Ui, x: f32, cy: f32, name: &str, count: usize, color: Color) -> Response {
+/// `2 errors` behind the sign that a problem has everywhere, with its end at `right`.
+fn message_count(
+    ui: &mut Ui,
+    right: f32,
+    cy: f32,
+    name: &str,
+    count: usize,
+    is_error: bool,
+) -> Response {
+    const SIGN: f32 = 12.0;
     let style = ui.style();
-    let small = style.fonts.small;
-    let text = count.to_string();
-    let text_w = ui
-        .painter()
-        .measure_text_family(&text, small, None, FontFamily::Mono)
-        .x;
-    // As high as a chip to click, with a smaller pill in it.
-    let min = Pos2::new(x, cy - CHIP_H * 0.5);
-    let rect = Rect::from_min_size(min, Vec2::new(text_w + 10.0, CHIP_H));
+    let plural = if count == 1 { "" } else { "s" };
+    let text = format!("{count} {name}{plural}");
+    let words_from = COUNT_PAD + SIGN + 6.0;
+    let width = words_from + word_width(ui, &text).ceil() + COUNT_PAD;
+    // The words end where those of the state would.
+    let min = Pos2::new(right + COUNT_PAD - width, cy - CHIP_H * 0.5);
+    let rect = Rect::from_min_size(min, Vec2::new(width, CHIP_H));
     let id = ui.alloc_id(("status_count", name));
     let resp = ui.interact(id, rect);
     ui.name_next(name);
     ui.record(id, WidgetKind::Button, &text, rect);
-
-    let pill = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), 14.0));
-    let alpha = if resp.hovered { 0.3 } else { 0.15 };
-    ui.painter().rect_filled(pill, 7.0, color.with_alpha(alpha));
-    let lighter = |c: f32| c + (1.0 - c) * 0.4;
-    let tint = Color::rgba(lighter(color.r), lighter(color.g), lighter(color.b), 1.0);
-    ui.painter().text_family(
-        Pos2::new(pill.min.x + 5.0, cy - small * 1.25 * 0.5),
-        &text,
-        small,
-        tint,
-        None,
-        FontFamily::Mono,
-    );
     if resp.hovered {
-        let plural = if count == 1 { "" } else { "s" };
-        show_tooltip_for(
-            ui,
-            rect,
-            &format!("Show {count} {name}{plural} in the Console"),
-        );
+        ui.painter()
+            .rect_filled(rect, style.rounding.small, style.palette.hover);
+        show_tooltip_for(ui, rect, &format!("Show {text} in the Console"));
     }
+    let sign = Pos2::new(rect.min.x + COUNT_PAD + SIGN * 0.5, cy);
+    draw_problem_badge(&mut ui.painter(), sign, SIGN * 0.5, is_error);
+    let at = Pos2::new(rect.min.x + words_from, cy - WORD_SIZE * 1.25 * 0.5);
+    let color = style.palette.text;
+    ui.painter().text(at, &text, WORD_SIZE, color, None);
     resp
 }
 

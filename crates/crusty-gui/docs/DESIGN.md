@@ -45,8 +45,8 @@ border always.
     the colour of text: it is never orange
   - an asset card: the fill of its caption, and the line at its bottom —
     `Painter::selection_line`
-  - a status bar chip stands for a tab of the bottom panel while that panel is hidden, and is
-    never selected: with the panel in view its own tabs say which one is in front
+  - the bottom panel, folded, leaves its tabs in the status bar, on the ground of a panel and with
+    the arrow that brings it back. None is selected: none is in front
 - Applies to: hierarchy rows, asset tiles, dropdown current value, mode-selector current mode,
   command-palette highlighted row.
 - Pointer hover of a row is `Painter::hovered_row`: weaker than the selection, without a mark, and
@@ -94,9 +94,9 @@ bright scene and on a dark one. The compass has no surface: its letters stand on
 
 While the game runs, the control of the toolbar that says what happens now has the selected look
 (`Painter::selected_segment`): Play while it runs, Pause while it is paused. The viewport has a
-2px line around the picture in the state's colour (`status.success`, or `status.warning` while
-paused) and a small chip with the state and the keys that leave it, and the status bar names the
-state. The tools that the game's input makes useless are faded, and their tooltip says how to get
+2px line around the picture (`status.success`, or dashes in `text` while paused) and a small chip
+with the state and the keys that leave it. Paused is a hollow ring: green runs, and yellow is
+selected. The status bar names the state when no such chip is in view. The tools that the game's input makes useless are faded, and their tooltip says how to get
 them back.
 
 Translucency is allowed ONLY at E3, is simple alpha (no blur), and is globally tunable /
@@ -223,7 +223,7 @@ rows share, and 24px at the end for the way back.
   Every list, tree and tile does it, with `marked_text(ui, at, text, query, size, colour)`; bold is not
   for it. What has the letters in its name comes before what has them in its explanation.
 - Nothing there yet: `EmptyState::new("No sounds yet").button(Button::new("Import…"))`.
-- Off for a reason: `Button::blocked(Some("Select one object to rename it"))` and
+- Off for a reason: `Button::blocked(Some("Select one entity to rename it"))` and
   `ui.menu_item_blocked(label, keys, why)`. The tooltip has the reason; `None` is on.
 
 ## To add something
