@@ -886,10 +886,14 @@ fn canvas(ui: &mut Ui, rect: Rect, s: f32, selection: Color, state: &mut BlendSp
     let margin = (max_label * 0.5 + 12.0 * s)
         .max(24.0 * s)
         .min(rect.width() * 0.25);
-    let left = (MARGIN_L * s)
-        .max(name_w + st.spacing.padding * 2.0)
-        .max(margin)
-        .min(rect.width() * 0.32);
+    // Keep endpoint captions and dots clear of the Y axis title.
+    let left = if state.doc.is_2d() {
+        name_w + st.spacing.padding * 2.0 + margin
+    } else {
+        margin
+    }
+    .max(MARGIN_L * s)
+    .min(rect.width() * 0.32);
     let inset = Rect::from_min_max(
         rect.min,
         Pos2::new(rect.max.x - (margin - MARGIN_R * s).max(0.0), rect.max.y),
@@ -1268,7 +1272,7 @@ fn draw_frame_and_grid(
 
     if doc.is_2d() {
         let ay = &doc.axes[1];
-        let right = frame.min.x - small * 0.5;
+        let right = frame.min.x - 18.0 * s;
         let lo = fmt(ay.min);
         let lw = p.measure_text_family(&lo, small, None, mono).x;
         p.text_family(
@@ -1292,13 +1296,19 @@ fn draw_frame_and_grid(
         // Name stacked between an up and a down arrow, centred in the left
         // column; the arrows step aside when the frame is too short to hold
         // the stack clear of the range labels.
-        let tw = p.measure_text(&ay.name, st.fonts.body, None).x;
-        let cx = frame.min.x - left * 0.5;
+        let name = p.elide(
+            &ay.name,
+            st.fonts.body,
+            (left - 28.0 * s).max(0.0),
+            crusty_gui::text::Elide::Middle,
+        );
+        let tw = p.measure_text(&name, st.fonts.body, None).x;
+        let cx = frame.min.x - left + st.spacing.padding + tw * 0.5;
         let cy = frame.center().y;
         let half = st.fonts.body * 0.62;
         p.text(
             Pos2::new(cx - tw * 0.5, cy - half),
-            &ay.name,
+            &name,
             st.fonts.body,
             st.palette.text,
             None,
@@ -1508,14 +1518,6 @@ fn draw_samples(
     }
     for (i, sm) in doc.samples.iter().enumerate() {
         let c = doc_to_screen(doc, plot, [sm.x, sm.y]);
-        if doc.is_2d()
-            && state.selection != Some(i)
-            && state.hovered != Some(i)
-            && state.row_hover != Some(i)
-            && !weights.iter().any(|(j, _)| *j == i)
-        {
-            continue;
-        }
         let label = p.elide(
             &caption(sm, i, doc.is_2d()),
             label_px,
