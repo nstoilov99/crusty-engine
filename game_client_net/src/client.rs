@@ -46,8 +46,8 @@ const PING_INTERVAL_SECS: f32 = 2.0;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Monotonic local timeline in microseconds. The backend stamps ping
-/// round-trips on it and `ClockSample.offset_us` is relative to it, so the
-/// game-side `NetClock` must use this same function.
+/// round-trips on it and `ClockSample.offset_us` is relative to it, so
+/// [`crate::NetClock`] must use this same function.
 pub fn local_time_us() -> u64 {
     static EPOCH: OnceLock<Instant> = OnceLock::new();
     EPOCH.get_or_init(Instant::now).elapsed().as_micros() as u64
@@ -68,7 +68,6 @@ pub struct ProjectileView {
 #[derive(Debug, Clone, Copy)]
 pub struct OnlinePlayer {
     pub row: NetId,
-    pub actor: ActorId,
     pub alive: bool,
     /// When the server last moved this player.
     pub server_time_us: u64,
@@ -553,7 +552,6 @@ impl SpacetimeNetClient {
                         entity_id: p.entity_id,
                         generation: p.generation,
                     },
-                    actor: ActorId::of_row(zone_id, p.entity_id, p.character_id),
                     alive: p.alive,
                     server_time_us: pos.at_micros.max(0) as u64,
                 })

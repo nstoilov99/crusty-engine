@@ -141,7 +141,8 @@ pub struct ClientInput {
 
 /// Completed clock sync sample (plan D5): the backend finishes the NTP-style
 /// ping round trip and reports the raw measurement; filtering (outlier
-/// rejection, EWMA) is game-side policy in `NetClock`.
+/// rejection, EWMA) is the client's `game_client_net::NetClock`, one per
+/// connection.
 ///
 /// `offset_us` is defined so that
 /// `estimated_server_time_us = local_time_us() + offset_us`.
