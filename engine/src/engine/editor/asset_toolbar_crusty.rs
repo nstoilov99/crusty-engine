@@ -14,7 +14,7 @@ use crusty_gui::widgets::{Button, FilterChip, Popup, ScrollArea, Slider};
 
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, ViewMode};
 use super::asset_browser_crusty::{
-    path_name, push_create_event, truncate_to_width, type_color, type_icon_stem, CREATE_ENTRIES,
+    path_name, push_create_event, truncate_to_width, type_color, type_item, CREATE_ENTRIES,
 };
 use super::icons::{own_colors, paint_icon};
 use super::search_field::{search_field, SEARCH_H};
@@ -29,7 +29,7 @@ const ROW_GAP: f32 = 4.0;
 const BUTTON: f32 = SEARCH_H;
 const SEARCH_MIN_W: f32 = 120.0;
 const SEARCH_MAX_W: f32 = 260.0;
-const SIZE_W: f32 = 100.0;
+const SIZE_W: f32 = 156.0;
 const CRUMB_H: f32 = BUTTON;
 const CHIP_GAP: f32 = 4.0;
 /// More rows of chips would leave no room for the assets.
@@ -142,13 +142,27 @@ fn tools(
     }
     Popup::new(id, add_rect, MENU_W).show(ui, |ui| {
         ui.named("add", |ui| {
-            for (label, ty) in CREATE_ENTRIES {
-                if ui.menu_item(label) {
+            for ty in CREATE_ENTRIES {
+                if type_item(ui, icons, ty, None) {
                     push_create_event(panel, ty, panel.current_folder.clone());
                 }
             }
             ui.separator();
-            if ui.menu_item("Import…") {
+            let point = ui.cursor() + Vec2::new(18.0, BUTTON * 0.5);
+            ui.name_next("Import…");
+            let import = ui.menu_item("");
+            if let Some(&icon) = icons.get("import") {
+                paint_icon(ui, icon, point, 16.0, own_colors(false));
+            }
+            let style = ui.style();
+            ui.painter().text(
+                point + Vec2::new(14.0, -style.fonts.body * 0.625),
+                "Import…",
+                style.fonts.body,
+                style.palette.text,
+                None,
+            );
+            if import {
                 panel.import_path = Some(String::new());
             }
         });
@@ -182,18 +196,41 @@ fn tools(
     if has_size {
         let height = ui.style().sizes.slider_height;
         let mut rect = next(SIZE_W);
+        for (x, icon_size, name, value) in [
+            (rect.min.x, 12.0, "Small tiles", 48.0),
+            (rect.max.x - BUTTON, 18.0, "Large tiles", 192.0),
+        ] {
+            let end = Rect::from_min_size(Pos2::new(x, rect.min.y), Vec2::splat(BUTTON));
+            ui.name_next(name);
+            let (r, focus) = ui.interact_focusable(Id::new(name), end);
+            let style = ui.style();
+            if r.hovered {
+                ui.painter()
+                    .rect_filled(end, style.rounding.small, style.palette.hover);
+            }
+            if focus {
+                ui.painter()
+                    .rect_stroke(end, style.rounding.small, 1.0, style.palette.focus_ring);
+            }
+            if let Some(&icon) = icons.get("grid-view") {
+                paint_icon(ui, icon, end.center(), icon_size, own_colors(false));
+            }
+            ui.tooltip_for(end, name);
+            if r.clicked {
+                panel.grid_item_size = value;
+            }
+        }
+        rect.min.x += BUTTON;
+        rect.max.x -= BUTTON;
         rect.min.y += ((BUTTON - height) * 0.5).floor();
         at(ui, rect, "size", |ui| {
             ui.name_next("size");
             let slider = Slider::new(&mut panel.grid_item_size, 48.0..=192.0);
-            let slider = slider.width(SIZE_W).quiet().show(ui);
+            let slider = slider.width(rect.width()).quiet().show(ui);
             if slider.hovered {
                 ui.tooltip_for(
                     slider.rect,
-                    &format!(
-                        "Thumbnail size · {:.0} px (48–192 px)",
-                        panel.grid_item_size
-                    ),
+                    &format!("Tile size · {:.0} px (48–192 px)", panel.grid_item_size),
                 );
             }
         });
@@ -363,14 +400,9 @@ fn filter_menu(
                 let list = ScrollArea::new(room.min(height)).inset(0.0).spacing(2.0);
                 list.show(ui, |ui| {
                     for &kind in AssetType::all() {
-                        let pos =
-                            Pos2::new(ui.available().max.x - 16.0, ui.cursor().y + BUTTON * 0.5);
                         let mut on = filter.contains(&kind);
-                        if ui.menu_check(kind.display_name(), None, &mut on) {
+                        if type_item(ui, icons, Some(kind), Some(&mut on)) {
                             toggle(filter, kind);
-                        }
-                        if let Some(&icon) = icons.get(type_icon_stem(kind)) {
-                            paint_icon(ui, icon, pos, 16.0, own_colors(false));
                         }
                     }
                 });

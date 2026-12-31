@@ -82,7 +82,7 @@ struct AssetRow {
     id: AssetId,
     name: String,
     label: String,
-    caption: String,
+
     folder_count: Option<usize>,
     asset_type: AssetType,
     size: u64,
@@ -197,16 +197,27 @@ fn truncate_to_width_family(
     if measure(ui, text) <= max_w {
         return text.to_string();
     }
-    let mut out = String::new();
-    for ch in text.chars() {
-        out.push(ch);
-        if measure(ui, &format!("{out}…")) > max_w {
-            out.pop();
+    let chars: Vec<_> = text.chars().collect();
+    let mut best = "…".to_string();
+    for kept in 1..chars.len() {
+        let suffix = kept.div_ceil(2);
+        let mut candidate: String = chars[..kept - suffix].iter().collect();
+        candidate.push('…');
+        candidate.extend(&chars[chars.len() - suffix..]);
+        if measure(ui, &candidate) > max_w {
             break;
         }
+        best = candidate;
     }
-    out.push('…');
-    out
+    best
+}
+
+fn item_count(count: usize) -> String {
+    match count {
+        0 => "Empty".into(),
+        1 => "1 item".into(),
+        _ => format!("{count} items"),
+    }
 }
 
 /// Draw the asset browser into the dock tab's content rect (physical pixels).
@@ -228,6 +239,15 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                 has_keys,
             } = ctx;
             panel.process_rescan();
+            if !has_keys
+                || ui.ctx().input.pointer_pressed
+                || ui.ctx().input.right_pressed
+                || ui.ctx().text_focused()
+            {
+                ui.ctx_mut()
+                    .memory
+                    .data_remove::<Option<AssetId>>(Id::new("asset_keyboard_focus"));
+            }
 
             // ── snapshot the visible assets ─────────────────────────────
             let sort_id = Id::new("ab_list_sort");
@@ -248,10 +268,6 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                     ..
                 } = &mut *panel;
                 let assets = registry.query(&filter);
-                let mut stems = HashMap::new();
-                for asset in &assets {
-                    *stems.entry(&asset.display_name).or_insert(0) += 1;
-                }
                 for meta in assets {
                     let ext = meta.path.extension().and_then(|e| e.to_str()).unwrap_or("");
                     let label = if ext.is_empty() {
@@ -262,11 +278,6 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                     rows.push(AssetRow {
                         id: meta.id,
                         name: meta.display_name.clone(),
-                        caption: if stems[&meta.display_name] > 1 {
-                            label.clone()
-                        } else {
-                            meta.display_name.clone()
-                        },
                         folder_count: None,
                         label,
                         asset_type: meta.asset_type,
@@ -298,19 +309,32 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                 if let Some(folder) = folder {
                     rows.splice(
                         0..0,
-                        folder.children.iter().map(|f| AssetRow {
-                            id: AssetId::from_path(&with_slashes(&f.path)),
-                            name: f.name.clone(),
-                            label: f.name.clone(),
-                            caption: f.name.clone(),
-                            folder_count: Some(f.total_asset_count),
-                            asset_type: AssetType::Unknown,
-                            size: 0,
-                            size_str: String::new(),
-                            modified: SystemTime::UNIX_EPOCH,
-                            modified_str: String::new(),
-                            path: f.path.clone(),
-                            thumb: None,
+                        folder.children.iter().map(|f| {
+                            let count = f.item_count;
+                            let modified = panel
+                                .registry
+                                .root_path()
+                                .join(&f.path)
+                                .metadata()
+                                .and_then(|m| m.modified())
+                                .unwrap_or(SystemTime::UNIX_EPOCH);
+                            AssetRow {
+                                id: AssetId::from_path(&with_slashes(&f.path)),
+                                name: f.name.clone(),
+                                label: f.name.clone(),
+                                folder_count: Some(count),
+                                asset_type: AssetType::Unknown,
+                                size: 0,
+                                size_str: item_count(count),
+                                modified,
+                                modified_str: if modified == SystemTime::UNIX_EPOCH {
+                                    String::new()
+                                } else {
+                                    format_date(modified)
+                                },
+                                path: f.path.clone(),
+                                thumb: None,
+                            }
                         }),
                     );
                 }
@@ -542,6 +566,11 @@ fn handle_keyboard(
         } else {
             panel.selection.select(visible[visible.len() - 1]);
         }
+    }
+    let keyboard = Id::new("asset_keyboard_focus");
+    if ui.ctx().input.key_pressed(Key::ArrowDown) || ui.ctx().input.key_pressed(Key::ArrowUp) {
+        panel.scrolls_to = panel.selection.primary();
+        ui.ctx_mut().memory.data_insert(keyboard, panel.scrolls_to);
     }
     if ui
         .ctx_mut()
@@ -825,9 +854,12 @@ fn render_folder_node(
             let color = if is_selected {
                 style.palette.selection_text
             } else {
-                style.palette.text_secondary
+                style.palette.text
             };
             let text = truncate_to_width(ui, &node.name, body, row_rect.max.x - label_x - 3.0);
+            if text != node.name {
+                ui.tooltip_for(row_rect, &node.name);
+            }
             let sz = ui.painter().measure_text(&text, body, None);
             ui.painter().text(
                 Pos2::new(label_x, center_y - sz.y * 0.5),
@@ -900,7 +932,7 @@ fn render_folder_node(
         let mut reveal = false;
         let mut delete = false;
         ui.context_menu_for(("ab_folder_ctx", hash_key(&node.path)), body_rect, |ui| {
-            create = create_submenu(ui);
+            create = create_submenu(ui, icons);
             if !is_root {
                 if ui.menu_item_shortcut("Rename", "F2", true) {
                     rename = true;
@@ -971,25 +1003,61 @@ fn handle_asset_click(ui: &Ui, panel: &mut AssetBrowserPanel, id: AssetId, visib
     panel.events.push(AssetBrowserEvent::AssetSelected { id });
 }
 
-/// The `New ▸` entries: label and the asset type (`None` is a folder).
-pub(super) const CREATE_ENTRIES: [(&str, Option<AssetType>); 8] = [
-    ("Folder", None),
-    ("Scene", Some(AssetType::Scene)),
-    ("Material", Some(AssetType::Material)),
-    ("Script Graph", Some(AssetType::Graph)),
-    ("Animation Graph", Some(AssetType::AnimGraph)),
-    ("Blend Space", Some(AssetType::BlendSpace)),
-    ("Curve", Some(AssetType::Curve)),
-    ("Ability Table", Some(AssetType::Table)),
+pub(super) const CREATE_ENTRIES: [Option<AssetType>; 8] = [
+    None,
+    Some(AssetType::Scene),
+    Some(AssetType::Material),
+    Some(AssetType::Graph),
+    Some(AssetType::AnimGraph),
+    Some(AssetType::BlendSpace),
+    Some(AssetType::Curve),
+    Some(AssetType::Table),
 ];
+
+/// Keep the same menu hit area and checkbox as other menus. Reserve the
+/// first 22 pixels after its mark for the file icon.
+pub(super) fn type_item(
+    ui: &mut Ui,
+    icons: &HashMap<String, TextureId>,
+    kind: Option<AssetType>,
+    checked: Option<&mut bool>,
+) -> bool {
+    let name = kind.map_or("Folder", |ty| ty.display_name());
+    let stem = kind.map_or("folder", type_icon_stem);
+    let at = ui.cursor();
+    let style = ui.style();
+    let inset = if checked.is_some() {
+        style.sizes.checkbox + style.spacing.box_label_gap
+    } else {
+        0.0
+    };
+    let pos = at + Vec2::new(18.0 + inset, style.metrics.control_height * 0.5);
+    ui.name_next(name);
+    let hit = if let Some(value) = checked {
+        ui.menu_check("", None, value)
+    } else {
+        ui.menu_item("")
+    };
+    if let Some(&icon) = icons.get(stem) {
+        paint_icon(ui, icon, pos, 16.0, own_colors(false));
+    }
+    ui.painter().text(
+        pos + Vec2::new(14.0, -style.fonts.body * 0.625),
+        name,
+        style.fonts.body,
+        style.palette.text,
+        None,
+    );
+    hit
+}
 
 /// `New ▸` submenu shared by the folder-tree and grid-background menus.
 /// Returns the picked entry (`Some(None)` = folder) on the click frame.
-fn create_submenu(ui: &mut Ui) -> Option<Option<AssetType>> {
+fn create_submenu(ui: &mut Ui, icons: &HashMap<String, TextureId>) -> Option<Option<AssetType>> {
     let mut picked = None;
-    ui.submenu("New", |ui| {
-        for (label, ty) in CREATE_ENTRIES {
-            if ui.menu_item(label) {
+    ui.submenu_width("New", 210.0, |ui| {
+        for ty in CREATE_ENTRIES {
+            if type_item(ui, icons, ty, None) {
                 picked = Some(ty);
             }
         }
@@ -1014,11 +1082,16 @@ pub(super) fn push_create_event(
 /// Right-click on empty content space: create into the current folder or
 /// reveal it. `rect` is empty while a row is under the pointer so the row's
 /// own menu wins; an already-open menu keeps drawing regardless.
-fn background_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, rect: Rect) {
+fn background_context_menu(
+    ui: &mut Ui,
+    icons: &HashMap<String, TextureId>,
+    panel: &mut AssetBrowserPanel,
+    rect: Rect,
+) {
     let mut create = None;
     let mut reveal = false;
     ui.context_menu_for("ab_bg_ctx", rect, |ui| {
-        create = create_submenu(ui);
+        create = create_submenu(ui, icons);
         ui.separator();
         if ui.menu_item(REVEAL_LABEL) {
             reveal = true;
@@ -1206,19 +1279,32 @@ impl AssetRow {
 
 fn asset_tooltip(ui: &mut Ui, row: &AssetRow, rect: Rect) {
     let meta = match row.folder_count {
-        Some(1) => "Folder · 1 asset".to_owned(),
-        Some(n) => format!("Folder · {n} assets"),
+        Some(n) => format!("Folder · {}", item_count(n)),
         None => format!("{} · {} · {}", row.kind(), row.size_str, row.modified_str),
     };
-    Tooltip::new(&row.label)
+    let tip = Tooltip::new(&row.label)
         .meta(meta)
         .path(with_slashes(&row.path))
-        .outside(rect)
-        .show_for(ui, rect);
+        .outside(rect);
+    if keyboard_focus(ui, row) {
+        tip.show_now(ui);
+    } else {
+        tip.show_for(ui, rect);
+    }
+}
+
+fn keyboard_focus(ui: &Ui, row: &AssetRow) -> bool {
+    ui.ctx()
+        .memory
+        .data_get::<Option<AssetId>>(Id::new("asset_keyboard_focus"))
+        .copied()
+        .flatten()
+        == Some(row.id)
 }
 
 fn folder_tile(
     ui: &mut Ui,
+    icons: &HashMap<String, TextureId>,
     panel: &mut AssetBrowserPanel,
     row: &AssetRow,
     response: &crusty_gui::response::Response,
@@ -1245,7 +1331,7 @@ fn folder_tile(
         if ui.menu_item("Open") {
             panel.navigate_to_folder(path.clone());
         }
-        if let Some(choice) = create_submenu(ui) {
+        if let Some(choice) = create_submenu(ui, icons) {
             push_create_event(panel, choice, path.clone());
         }
         if ui.menu_item(REVEAL_LABEL) {
@@ -1267,17 +1353,25 @@ fn render_content(
     let mut content_rect = ui.available();
     content_rect.min.y = ui.cursor().y;
     if rows.is_empty() {
+        let no_match = format!("Nothing matches “{}”", panel.search_text);
         let filtered = !panel.search_text.is_empty() || !panel.type_filter.is_empty();
-        let state = if filtered {
-            EmptyState::new("No matching assets").button(Button::new("Clear filters"))
+        let state = if !panel.search_text.is_empty() {
+            EmptyState::new(&no_match).button(Button::new("Clear search"))
+        } else if filtered {
+            EmptyState::new("No assets of this type").button(Button::new("Clear filters"))
         } else {
-            EmptyState::new("This folder is empty").hint("Use Add to create or import an asset")
+            EmptyState::new("No assets yet").button(Button::new("Import…"))
         };
         if state.show(ui, content_rect) {
-            panel.search_text.clear();
-            panel.type_filter.clear();
+            if !filtered {
+                panel.import_path = Some(String::new());
+            } else if !panel.search_text.is_empty() {
+                panel.search_text.clear();
+            } else {
+                panel.type_filter.clear();
+            }
         }
-        background_context_menu(ui, panel, content_rect);
+        background_context_menu(ui, icons, panel, content_rect);
         return;
     }
 
@@ -1286,7 +1380,7 @@ fn render_content(
         ViewMode::List => render_list(ui, panel, icons, rows, visible_ids),
     });
     let bg = if over_row { Rect::ZERO } else { content_rect };
-    background_context_menu(ui, panel, bg);
+    background_context_menu(ui, icons, panel, bg);
 }
 
 /// An asset scrolled out of the view is not drawn, but it is in the UI
@@ -1319,7 +1413,7 @@ fn render_grid(
     visible_ids: &[AssetId],
 ) -> bool {
     let avail_h = ui.available_size().y;
-    let compact = avail_h < panel.grid_item_size + 58.0 || panel.grid_item_size < 80.0;
+    let compact = avail_h < panel.grid_item_size + 76.0 || panel.grid_item_size < 80.0;
     let gap = if compact { 6.0 } else { 10.0 };
     let inset = if compact { 5.0 } else { 10.0 };
     let card_w = if compact {
@@ -1334,7 +1428,7 @@ fn render_grid(
         let lines = ((room + gap) / (36.0 + gap)).floor().max(1.0);
         ((room + gap) / lines - gap).floor().clamp(24.0, 48.0)
     } else {
-        card_w + 38.0
+        card_w + 54.0
     };
     let thumb_h = if compact { card_h - 2.0 } else { card_w - 2.0 };
     let mut over_card = false;
@@ -1419,26 +1513,32 @@ fn render_grid_card(
         n.checked = Some(is_selected)
     });
 
-    // Selection fills the card body and gets its line at the end; the
-    // thumbnail well keeps its own bg so content never tints.
     let style = ui.style();
-    let (fill, border) = if is_selected {
-        (style.palette.selection_fill, style.palette.stroke_strong)
-    } else if resp.hovered {
-        (style.palette.elevated, style.palette.stroke_strong)
+    if is_selected {
+        ui.painter()
+            .selected_row(card, style.rounding.small, &style);
     } else {
-        (style.palette.header, style.palette.stroke)
-    };
-    ui.painter().rect_filled(card, 4.0, fill);
-    ui.painter()
-        .rect_stroke(card, 4.0, style.metrics.border, border);
+        let fill = if resp.hovered {
+            style.palette.hover
+        } else {
+            style.palette.header
+        };
+        ui.painter().rect_filled(card, style.rounding.small, fill);
+    }
+    if keyboard_focus(ui, row) {
+        ui.painter()
+            .rect_stroke(card, style.rounding.small, 1.0, style.palette.focus_ring);
+    }
 
     // Thumbnail well.
     let thumb = Rect::from_min_max(
-        Pos2::new(card.min.x + 1.0, card.min.y + 1.0),
+        Pos2::new(card.min.x + style.metrics.edge_accent, card.min.y + 1.0),
         card.min + Vec2::splat(1.0 + thumb_h),
     );
-    ui.painter().rect_filled(thumb, 3.0, style.palette.window);
+    if row.folder_count.is_none() {
+        ui.painter()
+            .rect_filled(thumb, style.rounding.small, style.palette.window);
+    }
     if let Some(tex) = row.thumb {
         let cut = match row.asset_type {
             AssetType::Scene => scene_pictures::SQUARE_CUT,
@@ -1474,12 +1574,10 @@ fn render_grid_card(
             Vec2::new(thumb.width(), thickness),
         )
     };
-    let color = if row.folder_count.is_some() {
-        super::theme::ramp()[2].bright
-    } else {
-        type_color(row.asset_type)
-    };
-    ui.painter().rect_filled(edge, 0.0, color);
+    if row.folder_count.is_none() {
+        ui.painter()
+            .rect_filled(edge, 0.0, type_color(row.asset_type));
+    }
     let start = if compact {
         Pos2::new(edge.max.x + 8.0, card.min.y)
     } else {
@@ -1499,65 +1597,78 @@ fn render_grid_card(
             RenameResult::Pending => {}
         }
     } else {
-        let name_color = if is_selected {
-            style.palette.selection_text
-        } else {
-            style.palette.text
-        };
+        let name_color = style.palette.text;
         let body = style.fonts.body;
-        let small = style.fonts.small;
-        let two_lines = label_rect.height() >= 34.0;
-        let name_y = label_rect.center().y - if two_lines { 7.0 } else { 0.0 };
+        let type_line = label_rect.height() >= 34.0;
         let mut x = label_rect.min.x;
-        if row.folder_count.is_none() {
+        let name_y = label_rect.center().y - if type_line { 7.0 } else { 0.0 };
+        if compact && row.thumb.is_some() {
             if let Some(&tex) = icons.get(row.icon()) {
                 paint_icon(ui, tex, Pos2::new(x + 8.0, name_y), 16.0, own_colors(false));
                 x += 20.0;
             }
         }
-        let text = truncate_to_width_family(
-            ui,
-            &row.caption,
-            body,
-            label_rect.max.x - x,
-            FontFamily::Medium,
-        );
-        let height = ui
-            .painter()
-            .measure_text_family(&text, body, None, FontFamily::Medium)
-            .y;
-        ui.painter().text_family(
-            Pos2::new(x, name_y - height * 0.5),
-            &text,
-            body,
-            name_color,
-            None,
-            FontFamily::Medium,
-        );
-        if two_lines {
-            let kind = match row.folder_count {
-                Some(1) => "1 asset".to_owned(),
-                Some(n) => format!("{n} assets"),
-                None => row.kind().to_owned(),
-            };
-            let text = truncate_to_width(ui, &kind, small, label_rect.width());
+        let max = label_rect.max.x - x;
+        let font = if is_selected && panel.selection.primary() != Some(row.id) {
+            FontFamily::Ui
+        } else {
+            FontFamily::Medium
+        };
+        let mut name = row.name.as_str();
+        let mut first = None;
+        if !compact && ui.painter().measure_text_family(name, body, None, font).x > max {
+            // Prefer a whole first token. The next line keeps both ends of the rest.
+            let mut last = 0;
+            let mut token = None;
+            for (at, ch) in name.char_indices().skip(1) {
+                if ui
+                    .painter()
+                    .measure_text_family(&name[..at], body, None, font)
+                    .x
+                    > max
+                {
+                    break;
+                }
+                last = at;
+                if matches!(ch, '_' | '-' | ' ') {
+                    token = Some(at);
+                }
+            }
+            if last != 0 {
+                let (a, b) = name.split_at(token.unwrap_or(last));
+                first = Some(a);
+                name = b;
+            }
+        }
+        let text = truncate_to_width_family(ui, name, body, max, font);
+        let top = label_rect.min.y + 3.0;
+        let y = if compact { name_y - 7.5 } else { top };
+        if let Some(head) = first {
+            ui.painter()
+                .text_family(Pos2::new(x, y), head, body, name_color, None, font);
+        }
+        let next = if first.is_some() { 15.0 } else { 0.0 };
+        ui.painter()
+            .text_family(Pos2::new(x, y + next), &text, body, name_color, None, font);
+        if type_line {
+            let kind = row
+                .folder_count
+                .map(item_count)
+                .unwrap_or_else(|| row.kind().to_owned());
+            let text = truncate_to_width(ui, &kind, body, label_rect.width());
             ui.painter().text(
-                Pos2::new(label_rect.min.x, name_y + 8.0),
+                Pos2::new(label_rect.min.x, y + next + 15.0),
                 &text,
-                small,
+                body,
                 style.palette.text_secondary,
                 None,
             );
         }
     }
 
-    if is_selected {
-        selected_card_line(ui, card);
-    }
-
     // Interactions.
     if row.folder_count.is_some() {
-        folder_tile(ui, panel, row, &resp);
+        folder_tile(ui, icons, panel, row, &resp);
     } else if !is_renaming {
         if resp.clicked {
             handle_asset_click(ui, panel, row.id, visible_ids);
@@ -1567,12 +1678,12 @@ fn render_grid_card(
                 .events
                 .push(AssetBrowserEvent::AssetOpened { id: row.id });
         }
-        ui.dnd_drag_source(card_id, card, row.label.clone(), || DragAsset {
+        ui.dnd_drag_source(card_id, card, row.name.clone(), || DragAsset {
             id: row.id,
             asset_type: row.asset_type,
             path: row.path.clone(),
         });
-        if resp.hovered && !ui.ctx().dnd.is_dragging() {
+        if (resp.hovered || keyboard_focus(ui, row)) && !ui.ctx().dnd.is_dragging() {
             asset_tooltip(ui, row, card);
         }
         asset_context_menu(ui, panel, row, card);
@@ -1580,37 +1691,24 @@ fn render_grid_card(
     ui.end_scope();
 }
 
-/// The line of a chosen card. One that the panel cuts off has it where it
-/// ends, on the fill that its caption would have been.
-fn selected_card_line(ui: &mut Ui, card: Rect) {
-    let style = ui.style();
-    let mut inside = card.shrink(style.metrics.border);
-    let end = ui.clip_rect().max.y - 1.0;
-    if inside.max.y > end {
-        if end - inside.min.y < 6.0 {
-            return;
-        }
-        inside.max.y = end;
-        let fill = Rect::from_min_max(Pos2::new(inside.min.x, end - 4.0), inside.max);
-        ui.painter()
-            .rect_filled(fill, 0.0, style.palette.selection_fill);
-    }
-    ui.painter().selection_line(inside, &style);
-}
-
 // ─── list view ──────────────────────────────────────────────────────────
 
 const LIST_ROW_H: f32 = 24.0;
 /// Drop less important columns before they squeeze out the name.
-fn list_columns(width: f32) -> [f32; 4] {
-    let modified = if width >= 492.0 { 106.0 } else { 0.0 };
-    let size = if width >= 386.0 { 88.0 } else { 0.0 };
-    let kind = if width >= 250.0 {
-        164.0_f32.min(width - 136.0)
+fn list_columns(width: f32, desired: f32) -> [f32; 4] {
+    let modified = if width >= 526.0 { 150.0 } else { 0.0 };
+    let size = if width >= 370.0 { 90.0 } else { 0.0 };
+    let kind = if width >= 240.0 {
+        140.0_f32.min(width - 136.0)
     } else {
         0.0
     };
-    [width - kind - size - modified, kind, size, modified]
+    [
+        (width - kind - size - modified).min(desired),
+        kind,
+        size,
+        modified,
+    ]
 }
 
 fn render_list(
@@ -1634,7 +1732,15 @@ fn render_list(
     let text_color = ui.style().palette.text;
     let dim = ui.style().palette.text_secondary;
     let mut x = header.min.x + 8.0;
-    let widths = list_columns(header.width() - 8.0 - ScrollArea::GUTTER);
+    let resize = Id::new("asset name width");
+    let desired = ui
+        .ctx()
+        .memory
+        .data_get::<f32>(resize)
+        .copied()
+        .unwrap_or(420.0);
+    let available = header.width() - 8.0 - ScrollArea::GUTTER;
+    let widths = list_columns(available, desired);
     for (i, label) in ["Name", "Type", "Size", "Modified"].into_iter().enumerate() {
         let col = i as u8;
         let w = widths[i];
@@ -1644,7 +1750,11 @@ fn render_list(
         let cell = Rect::from_min_max(Pos2::new(x, header.min.y), Pos2::new(x + w, header.max.y));
         let header_id = Id::new("ab_list_header").with(col);
         ui.name_next(&format!("sort by {label}"));
-        let resp = ui.interact(header_id, cell);
+        let (resp, focused) = ui.interact_focusable(header_id, cell);
+        if focused {
+            let focus = ui.style().palette.focus_ring;
+            ui.painter().rect_stroke(cell, 0.0, 1.0, focus);
+        }
         ui.record(header_id, WidgetKind::Column, label, cell);
         if resp.hovered {
             let hover = ui.style().palette.hover;
@@ -1652,38 +1762,42 @@ fn render_list(
         }
         let is_sorted = sort.col == col;
         let color = if is_sorted { text_color } else { dim };
-        let sz = ui.painter().measure_text(label, body, None);
+        let font = FontFamily::Medium;
+        let sz = ui.painter().measure_text_family(label, body, None, font);
         let tx = if col == 2 {
             cell.max.x - 20.0 - sz.x
         } else {
             x + 2.0
         };
-        ui.painter().text(
+        ui.painter().text_family(
             Pos2::new(tx, cell.center().y - sz.y * 0.5),
             label,
             body,
             color,
             None,
+            font,
         );
         if is_sorted {
-            // Sort arrow (painted, not a glyph).
-            let ax = tx + sz.x + 8.0;
-            let ay = cell.center().y;
-            let s = 3.5;
-            let pts = if sort.asc {
-                vec![
-                    Pos2::new(ax - s, ay + s * 0.6),
-                    Pos2::new(ax + s, ay + s * 0.6),
-                    Pos2::new(ax, ay - s * 0.8),
-                ]
+            let dir = if sort.asc {
+                ChevronDirection::Up
             } else {
-                vec![
-                    Pos2::new(ax - s, ay - s * 0.6),
-                    Pos2::new(ax, ay + s * 0.8),
-                    Pos2::new(ax + s, ay - s * 0.6),
-                ]
+                ChevronDirection::Down
             };
-            ui.painter().convex_polygon_filled(pts, color);
+            let ax = if col == 2 { tx - 8.0 } else { tx + sz.x + 8.0 };
+            paint_chevron(
+                ui.painter().paint_mut(),
+                Pos2::new(ax, cell.center().y),
+                3.5,
+                1.5,
+                dir,
+                color,
+            );
+            ui.painter().line_segment(
+                Pos2::new(tx, cell.max.y - 2.0),
+                Pos2::new(tx + sz.x, cell.max.y - 2.0),
+                1.0,
+                color,
+            );
         }
         if resp.clicked {
             if sort.col == col {
@@ -1694,6 +1808,38 @@ fn render_list(
             ui.ctx_mut().memory.data_insert(sort_id, sort);
         }
         x += w;
+    }
+    if widths[1] > 0.0 {
+        let center = Pos2::new(header.min.x + widths[0], header.center().y);
+        let handle = Rect::from_center_size(center, Vec2::splat(22.0));
+        ui.name_next("resize name");
+        let hit = ui.interact(resize, handle);
+        if hit.hovered || hit.pressed {
+            ui.ctx_mut()
+                .set_cursor_icon(crusty_gui::context::CursorIcon::ResizeEw);
+            ui.tooltip_for(handle, "Drag to resize Name · Double-click to reset");
+        }
+        let color = if hit.hovered || hit.pressed {
+            text_color
+        } else {
+            ui.style().palette.stroke_strong
+        };
+        ui.painter().line_segment(
+            center - Vec2::new(0.0, 7.0),
+            center + Vec2::new(0.0, 7.0),
+            1.0,
+            color,
+        );
+        if hit.double_clicked(ui) {
+            ui.ctx_mut().memory.data_remove::<f32>(resize);
+        } else if hit.pressed {
+            if let Some(pointer) = ui.ctx().input.pointer_pos {
+                let max = (available - widths[1] - widths[2] - widths[3]).max(136.0);
+                ui.ctx_mut()
+                    .memory
+                    .data_insert(resize, (pointer.x - header.min.x).clamp(136.0, max));
+            }
+        }
     }
     ui.separator();
 
@@ -1710,7 +1856,7 @@ fn render_list(
     }
     area.show(ui, |ui| {
         for row in rows {
-            over_row |= render_list_row(ui, panel, icons, row, visible_ids);
+            over_row |= render_list_row(ui, panel, icons, row, visible_ids, widths);
         }
     });
     over_row
@@ -1728,6 +1874,7 @@ fn render_list_row(
     icons: &HashMap<String, TextureId>,
     row: &AssetRow,
     visible_ids: &[AssetId],
+    widths: [f32; 4],
 ) -> bool {
     let width = ui.available().width();
     let row_rect = ui.allocate(Vec2::new(width, LIST_ROW_H));
@@ -1759,6 +1906,14 @@ fn render_list_row(
         ui.painter().rect_filled(row_rect, 0.0, style.palette.hover);
     }
 
+    if keyboard_focus(ui, row) {
+        ui.painter().rect_stroke(
+            row_rect,
+            style.rounding.small,
+            1.0,
+            style.palette.focus_ring,
+        );
+    }
     let center_y = row_rect.center().y;
     let left = row_rect.min.x + 8.0;
 
@@ -1769,7 +1924,7 @@ fn render_list_row(
     }
 
     let body = ui.style().fonts.body;
-    let widths = list_columns(width - 8.0);
+
     let dim = ui.style().palette.text_secondary;
 
     // Name (or rename editor).
@@ -1791,19 +1946,20 @@ fn render_list_row(
             RenameResult::Pending => {}
         }
     } else {
-        let color = if is_selected {
-            style.palette.selection_text
+        let font = if panel.selection.primary() == Some(row.id) {
+            FontFamily::Medium
         } else {
-            style.palette.text
+            FontFamily::Ui
         };
-        let text = truncate_to_width(ui, &row.label, body, widths[0] - 24.0);
-        let sz = ui.painter().measure_text(&text, body, None);
-        ui.painter().text(
+        let text = truncate_to_width_family(ui, &row.name, body, widths[0] - 36.0, font);
+        let sz = ui.painter().measure_text_family(&text, body, None, font);
+        ui.painter().text_family(
             Pos2::new(name_x, center_y - sz.y * 0.5),
             &text,
             body,
-            color,
+            style.palette.text,
             None,
+            font,
         );
     }
 
@@ -1831,7 +1987,7 @@ fn render_list_row(
 
     // Interactions.
     if row.folder_count.is_some() {
-        folder_tile(ui, panel, row, &resp);
+        folder_tile(ui, icons, panel, row, &resp);
     } else if !is_renaming {
         if resp.clicked {
             handle_asset_click(ui, panel, row.id, visible_ids);
@@ -1841,12 +1997,12 @@ fn render_list_row(
                 .events
                 .push(AssetBrowserEvent::AssetOpened { id: row.id });
         }
-        ui.dnd_drag_source(row_id, row_rect, row.label.clone(), || DragAsset {
+        ui.dnd_drag_source(row_id, row_rect, row.name.clone(), || DragAsset {
             id: row.id,
             asset_type: row.asset_type,
             path: row.path.clone(),
         });
-        if resp.hovered && !ui.ctx().dnd.is_dragging() {
+        if (resp.hovered || keyboard_focus(ui, row)) && !ui.ctx().dnd.is_dragging() {
             asset_tooltip(ui, row, row_rect);
         }
         asset_context_menu(ui, panel, row, row_rect);
@@ -1899,8 +2055,8 @@ fn render_delete_confirmation(
             "This deletes the file from disk. You can’t undo it.".to_string()
         }
         DeleteTarget::Folder { .. } => format!(
-            "This deletes the folder and everything in it from disk ({} items). You can’t undo it.",
-            confirmation.file_count
+            "This deletes the folder and everything in it from disk ({}). You can’t undo it.",
+            item_count(confirmation.file_count)
         ),
     };
     if !users.is_empty() {
@@ -1965,12 +2121,12 @@ mod tests {
     }
 
     #[test]
-    fn file_columns_share_the_available_width() {
+    fn file_columns_keep_type_near_the_name() {
         for width in [190.0, 260.0, 386.0, 492.0, 1440.0] {
-            let cols = list_columns(width);
-            assert_eq!(cols.iter().sum::<f32>(), width);
+            let cols = list_columns(width, 420.0);
+            assert_eq!(cols.iter().sum::<f32>(), width.min(800.0));
             assert!(cols[0] >= 134.0);
-            assert!(cols[2] == 0.0 || cols[1] >= 160.0);
+            assert!(cols[2] == 0.0 || cols[1] == 140.0);
         }
     }
 }

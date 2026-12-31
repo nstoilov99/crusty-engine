@@ -63,6 +63,8 @@ pub struct FolderNode {
     pub children: Vec<FolderNode>,
     /// Number of assets directly in this folder
     pub asset_count: usize,
+    /// All direct entries, including subfolders and files of other kinds.
+    pub item_count: usize,
     /// Number of assets including all subfolders
     pub total_asset_count: usize,
 }
@@ -74,6 +76,7 @@ impl FolderNode {
             path,
             children: Vec::new(),
             asset_count: 0,
+            item_count: 0,
             total_asset_count: 0,
         }
     }
@@ -480,44 +483,29 @@ impl AssetRegistry {
 
     /// Get all folders in the asset directory (including empty folders)
     pub fn get_folders(&self) -> Vec<PathBuf> {
-        let mut folders: HashSet<PathBuf> = HashSet::new();
-
-        // Walk the filesystem to find ALL folders (including empty ones)
-        self.collect_folders_recursive(&self.root_path, &PathBuf::new(), &mut folders);
-
-        let mut folders: Vec<PathBuf> = folders.into_iter().collect();
-        folders.sort();
-        folders
+        self.folder_sizes().into_keys().collect()
     }
 
-    /// Recursively collect all folders from the filesystem
-    #[allow(clippy::only_used_in_recursion)]
-    fn collect_folders_recursive(
-        &self,
-        base_path: &Path,
-        relative_path: &PathBuf,
-        folders: &mut HashSet<PathBuf>,
-    ) {
-        let full_path = base_path.join(relative_path);
-
-        if let Ok(entries) = std::fs::read_dir(&full_path) {
-            for entry in entries.filter_map(|e| e.ok()) {
+    /// Count items during the same walk that finds the empty folders.
+    fn folder_sizes(&self) -> BTreeMap<PathBuf, usize> {
+        fn visit(root: &Path, path: &Path, folders: &mut BTreeMap<PathBuf, usize>) -> usize {
+            let Ok(entries) = std::fs::read_dir(root.join(path)) else {
+                return 0;
+            };
+            let mut count = 0;
+            for entry in entries.flatten() {
+                count += 1;
                 if entry.file_type().is_ok_and(|ty| ty.is_dir()) {
-                    // Calculate relative path from root
-                    let folder_relative = if relative_path.as_os_str().is_empty() {
-                        PathBuf::from(entry.file_name())
-                    } else {
-                        relative_path.join(entry.file_name())
-                    };
-
-                    // Add this folder
-                    folders.insert(folder_relative.clone());
-
-                    // Recurse into subdirectories
-                    self.collect_folders_recursive(base_path, &folder_relative, folders);
+                    let child = path.join(entry.file_name());
+                    let items = visit(root, &child, folders);
+                    folders.insert(child, items);
                 }
             }
+            count
         }
+        let mut folders = BTreeMap::new();
+        visit(&self.root_path, Path::new(""), &mut folders);
+        folders
     }
 
     /// Generate a folder tree structure
@@ -533,9 +521,8 @@ impl AssetRegistry {
         }
 
         // Build tree structure
-        let folders = self.get_folders();
-        for folder in folders {
-            self.insert_folder_node(&mut root, &folder, &folder_counts);
+        for (folder, items) in self.folder_sizes() {
+            self.insert_folder_node(&mut root, &folder, &folder_counts, items);
         }
 
         // Calculate total counts
@@ -549,6 +536,7 @@ impl AssetRegistry {
         root: &mut FolderNode,
         folder: &Path,
         counts: &HashMap<PathBuf, usize>,
+        items: usize,
     ) {
         let components: Vec<_> = folder.components().collect();
         let mut current = root;
@@ -566,9 +554,11 @@ impl AssetRegistry {
                 let mut node = FolderNode::new(name, path.clone());
                 node.asset_count = counts.get(&path).copied().unwrap_or(0);
                 current.children.push(node);
-                current = current.children.last_mut().unwrap();
+                let idx = current.children.len() - 1;
+                current = &mut current.children[idx];
             }
         }
+        current.item_count = items;
     }
 
     #[allow(clippy::only_used_in_recursion)]
