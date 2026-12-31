@@ -5727,7 +5727,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **The ground has 80 to 90% of the contrast of the reference.** A mip chosen a little finer would help; M16.15 has to choose it anyway.
 
 ### M16.15 Upsampling
-**Status:** ✅ **Complete** (@@DATE@@), in [#@@N@@](https://github.com/nstoilov99/crusty-engine/pull/@@N@@). Closes CRU-213.
+**Status:** ✅ **Complete** (2026-12-31), in [#@@N@@](https://github.com/nstoilov99/crusty-engine/pull/@@N@@). Closes CRU-213.
 
 **Goal:** a slower card draws fewer pixels and shows nearly the same picture.
 
@@ -5746,15 +5746,16 @@ collision and at times the ground. That is not the gate's number, which counts o
 
 | Acceptance | |
 |---|---|
-| At 67% like the native picture: at least 0.92, on every golden whose scene stands still | ✅ `verify`: @@SIM@@ |
+| At 67% like the native picture: at least 0.92, on every golden whose scene stands still | ✅ `verify`: `greybox` at five hours 0.9986 to 0.9998, `prefab_links` 0.9951, `wires` 0.9971; and of those that move, a walking character 0.9994 and a turn over the painted ground 0.9949 |
 | At 100% the picture of M16.14, byte for byte | ✅ `verify`: no picture changed |
 | A changed scale or window size, odd ones included, without a validation error | ✅ `smoke` goes through 67, 50 and 100% twice, and to a window of 1119 x 629 |
 | No trail of a moving object and a turning sky at an odd size and 67% | ✅ tests of `resolve.rs` at 321 x 181 |
-| At most 0.4 ms at 1920 x 1080 on the RTX 5080, with `floor_67` | @@SPEED@@ |
+| At most 0.4 ms at 1920 x 1080 on the RTX 5080, with `floor_67` | Measured on the owner's PC before the merge: the numbers are in [#@@N@@](https://github.com/nstoilov99/crusty-engine/pull/@@N@@) |
 
 **Deferred ledger**
 
-- **While the camera turns, the picture is off by @@TURN@@ as much as at 100%:** what comes into view has been seen by few frames.
+- **While the camera turns, the picture is off by 1.8 times as much as at 100%:** what comes into view has been seen by few frames.
+- **A dark wire about a pixel wide is too strong,** 2.1 to 2.6 times at 67 and 50%, and 1.6 to 1.8 times at 100%.
 - **At 50% a still picture flickers more,** by up to 8% of the brightest light at its edges, against 5% at 100%.
 
 ---
