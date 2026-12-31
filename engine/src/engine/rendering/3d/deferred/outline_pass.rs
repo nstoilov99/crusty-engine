@@ -5,7 +5,7 @@
 //! in front; the outline pass draws the line from it, over the finished picture.
 
 use super::frame_uniforms::FRAME_SLOTS;
-use super::pass::{DeferredPass, PassInputs, PassResizeContext};
+use super::pass::{DeferredPass, PassResizeContext};
 use super::pass_pipeline::PassPipelineBuilder;
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::error::RenderError;
@@ -25,7 +25,6 @@ use vulkano::image::view::ImageView;
 use vulkano::image::{Image, ImageCreateInfo, ImageUsage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::pipeline::graphics::color_blend::{AttachmentBlend, BlendFactor, BlendOp};
-use vulkano::pipeline::graphics::depth_stencil::{CompareOp, DepthState};
 use vulkano::pipeline::graphics::vertex_input::{Vertex as VertexTrait, VertexDefinition};
 use vulkano::pipeline::layout::PipelineDescriptorSetLayoutCreateInfo;
 use vulkano::pipeline::{GraphicsPipeline, PipelineLayout, PipelineShaderStageCreateInfo};
@@ -137,16 +136,13 @@ pub struct OutlinePass {
     pipeline: Arc<GraphicsPipeline>,
     layout: Arc<PipelineLayout>,
     sampler: Arc<Sampler>,
-    /// Set 1 of the mask's pipeline. Populated by `rebind()`.
-    depth_set: Option<Arc<DescriptorSet>>,
     mask: Option<OutlineMask>,
     /// For each ring slot.
     instances: [Option<Subbuffer<[InstanceInput]>>; FRAME_SLOTS],
 }
 
 impl OutlinePass {
-    /// `mesh_set` is set 0 of the geometry pass. `render_pass` has the picture
-    /// and the scene's depth.
+    /// `mesh_set` is set 0 of the geometry pass. `render_pass` has the picture.
     pub fn new(
         device: Arc<Device>,
         mesh_set: Arc<DescriptorSetLayout>,
@@ -203,11 +199,6 @@ impl OutlinePass {
             vs.entry_point("main").ok_or(NO_MAIN)?,
             fs.entry_point("main").ok_or(NO_MAIN)?,
         )
-        // The render pass has a depth, so this has to be said.
-        .depth(DepthState {
-            compare_op: CompareOp::Always,
-            write_enable: false,
-        })
         // The picture's own alpha stays as it is.
         .blend(AttachmentBlend {
             src_alpha_blend_factor: BlendFactor::Zero,
@@ -232,7 +223,6 @@ impl OutlinePass {
             pipeline,
             layout,
             sampler,
-            depth_set: None,
             mask: None,
             instances: Default::default(),
         })
@@ -252,11 +242,6 @@ impl OutlinePass {
 
     pub fn layout(&self) -> Arc<PipelineLayout> {
         self.layout.clone()
-    }
-
-    /// `None` until `rebind()` runs.
-    pub fn depth_set(&self) -> Option<&Arc<DescriptorSet>> {
-        self.depth_set.as_ref()
     }
 
     /// `None` until [`make_mask`](Self::make_mask) runs, and after a resize.
@@ -364,23 +349,6 @@ impl DeferredPass for OutlinePass {
     /// The next outline makes one of the new size.
     fn resize(&mut self, _ctx: &PassResizeContext) -> Result<(), RenderError> {
         self.mask = None;
-        Ok(())
-    }
-
-    fn rebind(&mut self, inputs: &PassInputs) -> Result<(), RenderError> {
-        let set = DescriptorSet::new(
-            inputs.descriptor_set_allocator.clone(),
-            self.mask_layout.set_layouts()[1].clone(),
-            [WriteDescriptorSet::image_view_sampler(
-                0,
-                inputs.gbuffer_depth.clone(),
-                // It does not filter, which not every GPU can do with a depth.
-                inputs.ssao_sampler.clone(),
-            )],
-            [],
-        )
-        .map_err(|e| RenderError::from(Box::<dyn Error>::from(e)))?;
-        self.depth_set = Some(set);
         Ok(())
     }
 }

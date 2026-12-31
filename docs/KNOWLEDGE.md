@@ -2076,8 +2076,12 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **A particle takes the fog, and the sun's colour if it is `lit`.** The fog only takes its
   light: particles are added to the picture, which has the fog's own colour already. Fire
   shines by itself, so `lit` is off unless somebody sets it. No shadow falls on a particle.
-- **Particles, the grid and debug lines write no velocity.** Grid and debug lines
-  are drawn over the finished picture, with the jitter in it.
+- **Particles, the grid and debug lines write no velocity.**
+- **The grid, debug lines and outline have no jitter, and the scene's depth has.** They are
+  drawn over the finished picture, without a depth attachment, with
+  `frame.still_clip_from_relative`. What the scene hides of them they ask `scene_depth.glsl`,
+  which reads the depth between the texels: on a flat surface that is exact, so nothing
+  flickers on a floor. A new pass over the picture does the same.
 
 ## Local Server Gotchas (M12.5)
 
