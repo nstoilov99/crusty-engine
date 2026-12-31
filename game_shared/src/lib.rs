@@ -1,3 +1,4 @@
+pub mod brush;
 pub mod collision;
 pub mod combat;
 pub mod commands;
@@ -5,6 +6,8 @@ pub mod components;
 pub mod hash;
 pub mod motion;
 pub mod net;
+pub mod props;
+pub mod sculpt;
 pub mod table;
 pub mod terrain;
 pub mod world_grid;

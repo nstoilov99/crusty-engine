@@ -5465,7 +5465,7 @@ Queries take about as long as before (a ray 5% longer, for `f64`). A cell of gro
 
 **Deferred ledger**
 
-- **The editor cannot change a height yet** (M18.9). A changed file is read when the scene is opened again.
+- **The editor could not change a height** until M18.9. A changed file is read when the scene is opened again.
 - **The manifest still lists every cell** and is walked when a world loads; M16.9 finds them by their place.
 - **For M16.9 to measure,** with 1,024 sectors (68 MiB): one changed height reads all sectors, gathers the triangles of all entities and hashes every cell again, and the
   editor reads the whole world on its main thread after each cook.
@@ -5528,6 +5528,138 @@ collision and at times the ground. That is not the gate's number, which counts o
 
 - **Not run: `cargo xtask fly` on the owner's PC.** Its streaming times are M16.10's to hold.
 - **The heights of the whole world are read when it starts,** 68 MiB. That stays, for all sectors are drawn from M16.10 on.
+
+### M16.10 Sectors to the horizon
+**Status:** ✅ **Complete** (2026-12-30), in [#177](https://github.com/nstoilov99/crusty-engine/pull/177) (levels and skirts), [#178](https://github.com/nstoilov99/crusty-engine/pull/178) (several threads), [#179](https://github.com/nstoilov99/crusty-engine/pull/179) (sectors) and [#180](https://github.com/nstoilov99/crusty-engine/pull/180) (the editor). Closes CRU-208.
+
+**Goal:** flying over 8 km costs the same per frame as standing in 512 m.
+
+**What changed**
+
+- **The ground reaches to the end of the world.** Each sector of 4 × 4 cells has a mesh with heights 8 m apart, made when the world loads. Near the camera its cells take
+  its place in one frame, once all 16 are there. So a cell that is late or fails is coarse, and never a hole.
+- **Cells and sectors have three coarser levels,** each with its measured distance from the real heights. The coarsest that is off by at most half a pixel is drawn, or one texel in a shadow cascade.
+- **Skirts close the edges** between levels, and between a sector and the cells beside it.
+- **One to four threads make the cells and read collision.** Before, one thread had two requests at a time. Collision goes first, also when it is ready.
+- **Both flights look for holes in every frame,** in the whole world, and for ground that is drawn twice. `--slow` lets everything come late.
+- **The editor has no mode for the whole world any more,** since the ground is always all there. Cells and collision load around its camera, as in the game.
+
+**Decisions**
+
+- **Half a pixel for the ground,** where the plan had one: with one, a picture of the big world was over the level tolerance. So the world's definition
+  is tighter, too: sectors at most 0.27 m off, which the big world holds.
+- **In the corners of the picture it is up to 0.8 of a pixel** where a sector shows its own mesh. Near is a matter of distance alone, so that a camera that turns asks for nothing.
+- **The streamer despawns one kind of ground and spawns the other,** instead of hiding it: nothing else has to know that there are two.
+- **A skirt leans outwards.** One that hangs straight down has no width when seen from right above, and the test on a device showed the background there.
+- **Play does not wait for the collision around its start,** against the plan: nothing in the game stands on the streamed collision but the debug drawing. Prediction has its own.
+- **An object that is dropped on ground far away stands on the full heights,** which are not the ones that are drawn there, or it would float when the camera comes near.
+- **A flight in a window fails now for its streaming times,** 2 ms in the worst frame and 1 ms at p99. Before, it only said them.
+
+| Acceptance | |
+|---|---|
+| The headless flight holds the limits for memory, and at most 45 calls | ✅ The table below |
+| The flight in real time has no missing cell and holds the streaming times | **Not run on the owner's PC.** On the agent machine's software renderer, at 2 frames each second: no hole; collision missing in 2 of 290 frames, where one frame had taken more than a second; streaming 0.57 ms at p99, with one frame of 2.81 |
+| No background along edges and corners, with levels forced | ✅ `no_background_shows_between_two_levels`: 1,000 seeded cameras on a device, with random levels, cells and sectors. That each sector is covered once while they load and leave: `streaming_acceptance.rs`, after every update |
+| The picture stays within the level tolerance, also under a low sun | ✅ Four scenarios against ground with every height, on smooth and rough ground, at noon and in the evening: at most 1,042 of 518,400 pixels differ, 2,592 may |
+| Everything 200 ms late, and no hole | ✅ `cargo xtask fly --headless --slow 1`, 250 ms: at most 20 sectors waited for their cells, in 84 of 535 frames, and none had a hole |
+| 100 flights in and out leave memory and entities as after the first | ✅ `a_world_that_unloads_gives_its_gpu_memory_back`, to the byte |
+
+| The flight without a window | Most in any frame | Limit |
+|---|---|---|
+| Calls | 35 | 45 |
+| Triangles | 459,392 | 3 million |
+| GPU memory | 587 MB | 3 GB |
+| Process memory | 945 MB | 6 GB |
+
+**Deferred ledger**
+
+- **Not run: `cargo xtask fly` on the owner's PC.**
+- **What a level does to the light is not measured,** only how far it is off. M16.11 has the same question for the props.
+- **All sectors are made in one frame,** the first of a world, on all cores. A loading screen is M19's.
+- **A cook of the big world is still checked cell by cell,** and the editor reads the whole world again after it (M16.8's ledger).
+
+### M16.11 Levels of detail
+**Status:** ✅ **Complete** (2026-12-31), in [#181](https://github.com/nstoilov99/crusty-engine/pull/181) (the levels) and [#182](https://github.com/nstoilov99/crusty-engine/pull/182) (the choice and the pictures). Closes CRU-209.
+
+**Goal:** what is far away costs little and looks the same.
+
+**What changed**
+
+- **Every mesh that does not bend has up to three coarser levels,** each with about a quarter of the triangles of the one before, and its measured error. An import and the cook write them into the `.mesh`.
+- **Each instance has a level of its own in the camera and in each cascade,** where before all instances of a mesh had the one of the largest. The GPU chooses it, and the CPU checks the choice.
+- **What is under two pixels is not drawn,** nor into a cascade what is under four of its texels.
+- **`verify` compiles the engine once less:** the program that makes the big world was built with features of its own. On Windows in CI that took 3.5 minutes.
+- **`--level` forces a level,** and pictures with and without levels are compared.
+
+**Decisions**
+
+- **Our own simplifier, and no library:** corners go into their neighbours, the cheapest first, by the largest distance that comes of it. Summed quadrics, the usual way, were off by twice as much and missed the budget:
+  1.43 million triangles for the camera and 1.78 million for the cascades.
+- **A level of at most 16 triangles keeps no seams of the texture,** against the plan. They leave no room for them; with them the count was 1.24 million. It is for what is about 8 pixels wide.
+- **A cascade never draws a finer level than the camera,** as far as it reaches. The pictures showed why: the whole mesh shadowed the coarser one that the camera drew, as a dark dent on a ball.
+- **Shadows keep one texel.** Two thirds looked the same and came to 1.76 million triangles.
+
+| Acceptance | |
+|---|---|
+| The count over the big world: at most 1.2 million triangles for the camera and 1.3 million for the cascades | ✅ 1,112,720 and 1,195,288, with the levels and the choice of the engine: `the_path_over_the_big_world_can_hold_the_gate` |
+| A ball of 7 m and 1,000 triangles draws at most 50 from 1 km | ❌ **62,** which the owner accepted (2026-12-31), and 14 from about 1.35 km. A level between the two breaks the cascades' budget, and 14 triangles cannot be nearer to a ball |
+| With levels against without, within the level tolerance | ✅ Nine scenarios: `bench_10k`, `greybox`, the sixteen rocks from 3 m to 1.6 km, the big and the rough world at noon and in the evening, and the frames around the switch of four sectors. At most 0.28% of the pixels differ, 0.5% may |
+| No background along the ground's edges, with the levels that the cull chooses | ✅ `no_background_shows_between_two_levels`, every fourth of its 1,000 cameras |
+| The commands equal the CPU's choice in every scenario, also with one mesh at three sizes | ✅ `verify`, 0 instances differ; `a_view_draws_the_coarsest_level_that_is_right_enough` |
+| `bench_100k` draws at most 3 million triangles over all views | ✅ 0.56 million, 4.1 before |
+| `crowd` passes `bench --check` | **Not run:** it needs the owner's PC |
+
+**Deferred ledger**
+
+- **Not run: `cargo xtask bench` on the owner's PC.**
+- **A crowd gets thinner at the horizon,** where its members are under two pixels. `bench_100k` shows 24,900 of 42,500 boxes, and 1.3% of its pixels are other ones. One pixel instead of two would be 2.1 million triangles over the big world.
+- **Rocks far away have a slightly darker rim** than whole ones, a pixel wide, within the tolerance.
+- **Levels take time to make:** 0.13 s for 1,000 triangles, 1 s for 10,000, 8 s for 100,000, on one thread, once for each import. A `.mesh` file from before has none, and they are made each time it loads. After this update every model is imported once more; those that the first scene names, before it shows.
+
+### M16.12 Props and foliage
+**Status:** ✅ **Complete** (2026-12-31), in [#191](https://github.com/nstoilov99/crusty-engine/pull/191) (the lists and their collision), [#192](https://github.com/nstoilov99/crusty-engine/pull/192) (the GPU) and [#193](https://github.com/nstoilov99/crusty-engine/pull/193) (streaming, pictures and the bench). Closes CRU-210.
+
+**Goal:** a cell can have thousands of things in it without an entity for each.
+
+**What changed**
+
+- **A prop is 28 bytes in a list** and no entity: a mesh, a material, a place, a size and a turn. The world has one list of the large ones, which is always there, and each sector one of its small ones, which shows while the camera is near.
+- **A list is uploaded once.** All of a world have a fixed place in one buffer, so one that comes or goes moves no other, and one that comes back costs nothing. The cull goes through them in groups of 64, then one by one, with a level for each view.
+- **A kind of prop may name a small mesh for its collision.** The cook puts it into the cells that the prop reaches into, so client and server need nothing new for it.
+- **The big world has its 1.3 million rocks and stones,** and `fly` names a cell whose props, or their textures, are not there.
+- **`bench` has two scenes of the big world,** with and without the props. They time 460 m of the flight, without the checks of `fly` (`--unchecked`).
+
+**Decisions**
+
+- **Fixed places instead of an allocator:** the counts of each list are in the manifest, so the size of the buffer is known when the world loads. The plan had pages that are given back and used again.
+- **The nearest sector first, of each its cells and then its props.** With all ground first, a camera that keeps moving could keep the props away for good.
+- **Rocks keep one pixel of error,** though dense fields of them are over the level tolerance: 0.9 to 2.4% of the pixels differ from whole meshes by more than 8 of 255, and 0.5% may. Each rock has an edge. Half a pixel comes to 0.4 to 1.5% and nearly twice the camera's triangles.
+  Anti-aliasing (M16.14) works on such edges.
+
+| Acceptance | |
+|---|---|
+| The gate's limits in every frame of the path | ✅ below, without a window |
+| No missing cell in real time | **Not run:** it needs the owner's PC |
+| Made in at most 5 minutes, flown without a window in at most 10 | ✅ 12.8 s; 9 min 51 s with a minute of building, while others built on the machine |
+| Recording and main thread as fast with the props as without, within 0.1 ms | **Not run:** it needs the owner's PC, `cargo xtask bench big_world big_world_ground` |
+| Loading and leaving 1,000 times leaves no prop and no gap, and uploads nothing again | ✅ `prop_pages_have_one_place_and_one_copy` |
+| `fly` names the cell when a list is late | ✅ `--late props:-22,-22:50` names the 16 cells of that sector and no other |
+| A new trace of the parity suite over props, native and in WASM | ✅ `props` |
+
+| The flight without a window | Most in any frame | Limit |
+|---|---|---|
+| Calls | 35 | 64 |
+| Triangles | 2.29 million | 3 million |
+| GPU memory | 671 MB | 3 GB |
+| Process memory | 1.41 GB | 6 GB |
+
+**Deferred ledger**
+
+- **Not run: `cargo xtask fly` and `cargo xtask bench` on the owner's PC.** The two new scenes have no baseline until the next `--bless`, so a full `bench --check` compares nothing before that.
+- **A click in the editor goes through a prop** and selects what is behind it. Placing them by hand is not in M16.
+- **A prop's `.mesh` file that changes on the disk** shows once the scene is loaded again, and once the editor starts again if something else in it uses the file.
+- **A prop does not follow the ground:** its height is in its list, so whoever changes the heights under it writes the list again.
+- **The pak of the big world is twice as large,** 347.8 MB, for each cell holds the triangles of its rocks. 263 cells lie beyond the world's edge, for rocks that reach over it.
 
 ---
 
@@ -5934,6 +6066,45 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 - **A field that is there under its former and its new name** can be put right only in a text editor, since nothing takes a field away before M18.8.
 - **A comment in a table is lost** when it is written, as in a scene.
 
+### M18.7 Abilities from a table
+**Status:** ✅ **Complete** (2026-12-31), in [#183](https://github.com/nstoilov99/crusty-engine/pull/183) (the server and the publisher) and [#184](https://github.com/nstoilov99/crusty-engine/pull/184) (the client and the editor). Decisions: ADR 0008, 16 and 17. Closes CRU-217.
+
+**Goal:** a cooldown changes while people play.
+
+**What changed**
+
+- **The numbers of the abilities are rows in the database.** The constants in `game_shared` are gone; what an ability does stays code.
+- **`cargo xtask publish-data`** gives a running server the saved table, in one step for everybody, and leaves the module alone. `host`, `publish.ps1` and the checks give it to a new database.
+- **Publish Data in the table editor** does the same for the local server. It is off, and says why, while the table is unsaved or has a mistake.
+- **The HUD and the keys follow the server.** The slot of an ability that was taken away is empty, and its key does nothing.
+- **A cooldown has its start and its end from the server,** so a new number does not move one that runs.
+
+**Decisions**
+
+- **Nobody enters a server without abilities,** as without collision.
+- **The client takes the rows as one whole set,** and only if they have the hash that the server names.
+- **An ability without a row is taken away from everybody.** The command warns, since it may be a slip.
+- **A bolt goes past its caster for its first two ticks,** and no further: it hits who stands near, however fast it is.
+- **Protocol 10.** An older database is refused before the module is published; nothing deletes it by itself.
+
+| Acceptance (live tests, by hand, against a local database) | |
+|---|---|
+| Nova at 3 s: the module's hash stays, two clients see it, the next cast after 3 s and not before | ✅ `a_cooldown_changes_while_people_play`; `collision-check` compares the module's hash; seen in a real client and from the editor's button |
+| Publishing twice writes nothing; a stranger and each refused row leave the old ones | ✅ `only_a_new_table_of_the_owner_is_written` |
+| A cast, a bolt and a running cooldown end as decision 17 says; an id of another type is refused | ✅ `a_cast_and_a_bolt_end_by_the_newest_numbers`. On the HUD: a running cooldown in a test of `hud.rs`, an ability taken away in `the_abilities_of_the_game` and by hand |
+| The answer lost after the change | ✅ `an_answer_that_is_lost`, through a proxy that cuts the connection |
+| The module computes the pinned hash of M18.6 | ✅ `only_a_new_table_of_the_owner_is_written` |
+| Two zones, one not there | ✅ `cargo xtask zones-check` |
+| Two zones with different rows and a bolt that crosses | Goes to M17.4 and M17.6, which bring bolts across a border |
+| The client without networking shows a changed table from a pak | ✅ by its line at the start, with rows and hash: this build has no HUD. `a_game_in_a_pak_reads_its_tables`, and by hand |
+| `server-gate` within its limits | ✅ All four scenarios with three measured minutes each, on a quiet computer: `move_tick` p95 5.2 ms for uniform-250 and 5.0 ms for hotspot-250, round trip p95 9.0 and 9.6 ms, nobody disconnected. Not the whole gate of M13.4, which takes three runs of ten minutes |
+
+**Deferred ledger**
+
+- **Not run:** `publish.ps1` and `publish-data --server` against a server elsewhere.
+- **Publish Data has no picture,** as the only button of its row, until the owner picks one.
+- **CI has no SpacetimeDB,** so the live tests run by hand: `cargo xtask collision-check` and `zones-check`.
+
 ### M18.8 The table editor
 **Status:** ✅ **Complete** (2026-12-30), in [#163](https://github.com/nstoilov99/crusty-engine/pull/163) (an open table) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (the grid). Closes CRU-218.
 
@@ -5961,9 +6132,46 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 
 **Deferred ledger**
 
-- **Publish Data** came to M18.7, with the reducer that it needs.
 - **Tables have the picture of a list,** and Export the arrow up, until the owner picks an icon.
 - **No blocks of cells** can be copied; CSV covers that.
+
+### M18.9 Sculpting
+**Status:** ✅ **Complete** (2026-12-31), in [#185](https://github.com/nstoilov99/crusty-engine/pull/185) (the brush), [#186](https://github.com/nstoilov99/crusty-engine/pull/186) (ground that changes while it is drawn), [#187](https://github.com/nstoilov99/crusty-engine/pull/187) (play on it), [#188](https://github.com/nstoilov99/crusty-engine/pull/188) (files that are saved together), [#189](https://github.com/nstoilov99/crusty-engine/pull/189) (the scene has the ground) and [#190](https://github.com/nstoilov99/crusty-engine/pull/190) (the tool). Decisions: ADR 0007. Closes CRU-123.
+
+**Goal:** hills are made with the mouse.
+
+**What changed**
+
+- **Sculpt Ground,** a button of the viewport, makes the left mouse button a brush: Raise, Lower, Smooth and Flatten, with radius, falloff and strength in the Inspector and on `[` and `]`.
+- **The ground follows the brush,** with its coarser levels, its skirts and its neighbours.
+- **A stroke is one undo step.** Unsaved ground belongs to the scene: it stays behind another tab, during Play and after a crash.
+- **Play walks on the ground of now,** saved or not. Before, a physics body fell through the terrain.
+- **A save writes the ground and the scene together,** all or nothing, also if the editor dies in the middle.
+- **The generators leave a sculpted world alone,** unless `--force` is given.
+
+**Decisions**
+
+- **The brush goes on while the button is held still,** as in Unreal. One constant turns that off (`AGAIN_AFTER`).
+- **The mouse is on the ground as it was when the button went down,** or a growing hill would pull the brush towards the camera.
+- **Two circles and no lines on the ground:** the radius, and where the falloff begins.
+- **An undo leaves out the heights that another program has changed since.**
+- **Play As Client and Listen Server wait for a save:** the server has the ground of the files.
+
+| Acceptance | |
+|---|---|
+| A stroke given by its places, over a corner of four sectors and in the negative half; a replay with the mouse | ✅ `a_stroke_over_a_corner_leaves_no_crack_and_an_undo_gives_the_bytes_back`, `a_stroke_gives_the_same_bits_everywhere`; scenario `ground_sculpt` |
+| After a stroke and its undo: meshes, errors and skirts of a fresh load | ✅ `after_a_stroke_the_gpu_has_what_it_would_have_of_these_heights` |
+| Exactly the cells with a changed height are cooked | ✅ `a_stroke_cooks_exactly_the_cells_that_it_names` |
+| Sculpt, fly away, switch tabs, play, stop, save; the player stands on it | ✅ In parts: `a_hill_is_made_undone_and_saved_with_the_mouse`, `unsaved_ground_comes_back_and_is_saved_with_its_scene`, `a_world_that_is_taken_down_keeps_its_new_heights`, `a_character_runs_over_the_hills_of_a_streamed_world` |
+| Stopped at each step of a save: all old or all new | ✅ `a_save_that_is_cut_short_is_ended_or_was_none`, `both_files_of_an_edge_are_saved` |
+| A brush of 50 m on the 8 km world under 8 ms at p99 | **Not run:** needs the owner's PC |
+| Goldens: the mode with circle and panel, before and after a stroke | ✅ `tests/visual/golden/ground_sculpt` |
+
+**Deferred ledger**
+
+- **Two open scenes on the same ground:** only one can have unsaved ground. The other refuses the brush, and Undo of a stroke, until that is saved.
+- **Objects stay where they are** when the ground under them moves.
+- **lavapipe stopped once with a broken heap** before the first frame, and never again in 143 runs (CRU-255).
 
 ### M18.11 Selecting and sorting
 **Status:** ✅ **Complete** (2026-12-30), in [#165](https://github.com/nstoilov99/crusty-engine/pull/165) (the rows in view), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) (box and gizmo) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (folders, hide and lock). Closes CRU-124, CRU-49, CRU-78, CRU-80 and CRU-195.

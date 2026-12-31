@@ -12,6 +12,7 @@ pub struct Config {
     pub zone_id: Option<u32>,
     pub database: __sdk::Identity,
     pub collision_manifest_hash: u64,
+    pub abilities_hash: u64,
     pub build_id: String,
     pub world_scene: String,
 }
@@ -29,6 +30,7 @@ pub struct ConfigCols {
     pub zone_id: __sdk::__query_builder::Col<Config, Option<u32>>,
     pub database: __sdk::__query_builder::Col<Config, __sdk::Identity>,
     pub collision_manifest_hash: __sdk::__query_builder::Col<Config, u64>,
+    pub abilities_hash: __sdk::__query_builder::Col<Config, u64>,
     pub build_id: __sdk::__query_builder::Col<Config, String>,
     pub world_scene: __sdk::__query_builder::Col<Config, String>,
 }
@@ -45,6 +47,7 @@ impl __sdk::__query_builder::HasCols for Config {
                 table_name,
                 "collision_manifest_hash",
             ),
+            abilities_hash: __sdk::__query_builder::Col::new(table_name, "abilities_hash"),
             build_id: __sdk::__query_builder::Col::new(table_name, "build_id"),
             world_scene: __sdk::__query_builder::Col::new(table_name, "world_scene"),
         }

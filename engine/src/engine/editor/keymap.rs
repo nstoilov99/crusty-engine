@@ -52,6 +52,8 @@ pub const KEYMAP_FILE: &str = "keymap.ron";
 pub enum Context {
     /// Anywhere in the editor.
     Global,
+    /// The pointer is over the picture of the scene while it is sculpted.
+    Sculpting,
     /// A graph document tab has focus, pointer anywhere within it.
     GraphTab,
     /// The pointer is over the graph canvas itself.
@@ -61,9 +63,10 @@ pub enum Context {
 }
 
 impl Context {
-    pub const ALL: [Context; 4] = [
+    pub const ALL: [Context; 5] = [
         Context::Canvas,
         Context::GraphTab,
+        Context::Sculpting,
         Context::Global,
         Context::TextEntry,
     ];
@@ -71,6 +74,7 @@ impl Context {
     pub fn label(self) -> &'static str {
         match self {
             Context::Global => "Global",
+            Context::Sculpting => "Sculpting",
             Context::GraphTab => "Graph Tab",
             Context::Canvas => "Graph Canvas",
             Context::TextEntry => "Text Entry",
@@ -84,6 +88,7 @@ impl Context {
         match self {
             Context::Canvas => &[Context::Canvas, Context::GraphTab, Context::Global],
             Context::GraphTab => &[Context::GraphTab, Context::Global],
+            Context::Sculpting => &[Context::Sculpting, Context::Global],
             // Typing suppresses the graph chain entirely — that is the point.
             Context::TextEntry => &[Context::TextEntry, Context::Global],
             Context::Global => &[Context::Global],
@@ -340,7 +345,7 @@ macro_rules! actions {
 }
 
 use ActionStatus::{Fixed, Live, Unimplemented};
-use Context::{Canvas, Global, GraphTab};
+use Context::{Canvas, Global, GraphTab, Sculpting};
 
 actions! {
     // ── Creation and deletion
@@ -374,6 +379,14 @@ actions! {
     // ── View
     TOGGLE_BOTTOM_PANEL => "view.toggle_bottom_panel", "Toggle Bottom Panel", "View", Global, Live;
     TOGGLE_FULL_SIZE => "view.toggle_full_size", "Toggle Full Size", "View", Global, Live;
+
+    // ── The brush for the ground
+    BRUSH_SMALLER  => "brush.smaller", "Smaller Brush", "Brush", Sculpting, Live;
+    BRUSH_LARGER   => "brush.larger", "Larger Brush", "Brush", Sculpting, Live;
+    BRUSH_WEAKER   => "brush.weaker", "Less Strength", "Brush", Sculpting, Live;
+    BRUSH_STRONGER => "brush.stronger", "More Strength", "Brush", Sculpting, Live;
+    BRUSH_HARDER   => "brush.harder", "Less Falloff", "Brush", Sculpting, Live;
+    BRUSH_SOFTER   => "brush.softer", "More Falloff", "Brush", Sculpting, Live;
 
     // ── Help
     COMPONENT_HELP => "help.component", "Component Help", "General", Global, Live;
@@ -1037,6 +1050,13 @@ fn crusty_bindings() -> Vec<(Action, Vec<Chord>)> {
         (Action::TOGGLE_FULL_SIZE, c("F11")),
         // While the game runs, F1 lets go of the mouse: `App` takes it first.
         (Action::COMPONENT_HELP, c("F1")),
+        (Action::BRUSH_SMALLER, c("[")),
+        (Action::BRUSH_LARGER, c("]")),
+        // Shift makes other characters of these keys, on most keyboards.
+        (Action::BRUSH_WEAKER, cs(&["Shift+[", "Shift+{"])),
+        (Action::BRUSH_STRONGER, cs(&["Shift+]", "Shift+}"])),
+        (Action::BRUSH_HARDER, c("Alt+[")),
+        (Action::BRUSH_SOFTER, c("Alt+]")),
         (Action::STRAIGHTEN, c("Q")),
         (Action::NUDGE_UP, c("Up")),
         (Action::NUDGE_DOWN, c("Down")),

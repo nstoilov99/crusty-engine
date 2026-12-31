@@ -1,5 +1,5 @@
 //! Synthetic "world object" shown in the hierarchy when streaming is
-//! active (UE Landscape-style): one row representing all streamed cells,
+//! active (UE Landscape-style): one row representing all streamed ground,
 //! with read-only streaming info in the inspector.
 
 use crate::engine::world::WorldStreamer;
@@ -10,20 +10,20 @@ pub struct WorldObjectInfo {
     pub name: String,
     pub cell_size: f32,
     pub cells_total: usize,
-    pub cells_resident: usize,
+    /// Those near the camera. Farther away a sector shows the ground of its cells.
+    pub cells_shown: usize,
     pub chunks_total: usize,
     pub chunks_resident: usize,
     pub zone_count: usize,
     pub current_zone: Option<u32>,
-    /// true = whole world resident; false = streaming around the camera.
-    pub full_world: bool,
     pub in_flight: usize,
     pub ready: usize,
-    pub worst_ms: f32,
+    /// Left out headless, where the pictures of two runs are compared.
+    pub worst_ms: Option<f32>,
 }
 
 impl WorldObjectInfo {
-    pub fn from_streamer(streamer: &WorldStreamer) -> Option<Self> {
+    pub fn from_streamer(streamer: &WorldStreamer, is_headless: bool) -> Option<Self> {
         let world = streamer.world()?;
         let mut chars = world.name.rsplit('/').next().unwrap_or_default().chars();
         let name = match chars.next() {
@@ -34,15 +34,14 @@ impl WorldObjectInfo {
             name,
             cell_size: world.manifest.cell_size,
             cells_total: world.manifest.cells.len(),
-            cells_resident: streamer.resident_cell_count(),
+            cells_shown: streamer.shown_cells().count(),
             chunks_total: world.cooked_chunks.len(),
             chunks_resident: streamer.resident_chunk_count(),
             zone_count: world.manifest.zones.len(),
             current_zone: streamer.current_zone(),
-            full_world: streamer.full_world,
             in_flight: streamer.in_flight_count(),
             ready: streamer.ready_queue_depth(),
-            worst_ms: streamer.worst_frame_ms(),
+            worst_ms: (!is_headless).then(|| streamer.worst_frame_ms()),
         })
     }
 }

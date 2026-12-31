@@ -86,9 +86,9 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | ✅ | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), [#69](https://github.com/nstoilov99/crusty-engine/pull/69), [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (M14.4), [#71](https://github.com/nstoilov99/crusty-engine/pull/71) (M14.5), [#72](https://github.com/nstoilov99/crusty-engine/pull/72) (M14.6) |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | ✅ | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1), [#81](https://github.com/nstoilov99/crusty-engine/pull/81), [#83](https://github.com/nstoilov99/crusty-engine/pull/83) (M15.2), [#84](https://github.com/nstoilov99/crusty-engine/pull/84), [#85](https://github.com/nstoilov99/crusty-engine/pull/85) (M15.3), [#86](https://github.com/nstoilov99/crusty-engine/pull/86) (M15.4), [#87](https://github.com/nstoilov99/crusty-engine/pull/87), [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (M15.5), [#89](https://github.com/nstoilov99/crusty-engine/pull/89), [#90](https://github.com/nstoilov99/crusty-engine/pull/90), [#96](https://github.com/nstoilov99/crusty-engine/pull/96) (M15.6) |
-| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 to M16.9 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1), [#119](https://github.com/nstoilov99/crusty-engine/pull/119), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (M16.2), [#127](https://github.com/nstoilov99/crusty-engine/pull/127), [#129](https://github.com/nstoilov99/crusty-engine/pull/129), [#137](https://github.com/nstoilov99/crusty-engine/pull/137), [#138](https://github.com/nstoilov99/crusty-engine/pull/138) (M16.3), [#142](https://github.com/nstoilov99/crusty-engine/pull/142) (M16.4), [#144](https://github.com/nstoilov99/crusty-engine/pull/144) and [#147](https://github.com/nstoilov99/crusty-engine/pull/147) (M16.5), [#150](https://github.com/nstoilov99/crusty-engine/pull/150) (M16.6), [#156](https://github.com/nstoilov99/crusty-engine/pull/156) (M16.7), [#157](https://github.com/nstoilov99/crusty-engine/pull/157), [#158](https://github.com/nstoilov99/crusty-engine/pull/158) and [#159](https://github.com/nstoilov99/crusty-engine/pull/159) (M16.8), [#172](https://github.com/nstoilov99/crusty-engine/pull/172), [#173](https://github.com/nstoilov99/crusty-engine/pull/173), [#174](https://github.com/nstoilov99/crusty-engine/pull/174) and [#175](https://github.com/nstoilov99/crusty-engine/pull/175) (M16.9) |
+| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 to M16.12 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1), [#119](https://github.com/nstoilov99/crusty-engine/pull/119), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (M16.2), [#127](https://github.com/nstoilov99/crusty-engine/pull/127), [#129](https://github.com/nstoilov99/crusty-engine/pull/129), [#137](https://github.com/nstoilov99/crusty-engine/pull/137), [#138](https://github.com/nstoilov99/crusty-engine/pull/138) (M16.3), [#142](https://github.com/nstoilov99/crusty-engine/pull/142) (M16.4), [#144](https://github.com/nstoilov99/crusty-engine/pull/144) and [#147](https://github.com/nstoilov99/crusty-engine/pull/147) (M16.5), [#150](https://github.com/nstoilov99/crusty-engine/pull/150) (M16.6), [#156](https://github.com/nstoilov99/crusty-engine/pull/156) (M16.7), [#157](https://github.com/nstoilov99/crusty-engine/pull/157), [#158](https://github.com/nstoilov99/crusty-engine/pull/158) and [#159](https://github.com/nstoilov99/crusty-engine/pull/159) (M16.8), [#172](https://github.com/nstoilov99/crusty-engine/pull/172), [#173](https://github.com/nstoilov99/crusty-engine/pull/173), [#174](https://github.com/nstoilov99/crusty-engine/pull/174) and [#175](https://github.com/nstoilov99/crusty-engine/pull/175) (M16.9), [#177](https://github.com/nstoilov99/crusty-engine/pull/177), [#178](https://github.com/nstoilov99/crusty-engine/pull/178), [#179](https://github.com/nstoilov99/crusty-engine/pull/179) and [#180](https://github.com/nstoilov99/crusty-engine/pull/180) (M16.10), [#181](https://github.com/nstoilov99/crusty-engine/pull/181) and [#182](https://github.com/nstoilov99/crusty-engine/pull/182) (M16.11), [#191](https://github.com/nstoilov99/crusty-engine/pull/191), [#192](https://github.com/nstoilov99/crusty-engine/pull/192) and [#193](https://github.com/nstoilov99/crusty-engine/pull/193) (M16.12) |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 and M17.2 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1), [#131](https://github.com/nstoilov99/crusty-engine/pull/131), [#135](https://github.com/nstoilov99/crusty-engine/pull/135) and [#176](https://github.com/nstoilov99/crusty-engine/pull/176) (M17.2) |
-| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 to M18.6, M18.8, M18.11 and M18.12 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5), [#161](https://github.com/nstoilov99/crusty-engine/pull/161) and [#162](https://github.com/nstoilov99/crusty-engine/pull/162) (M18.6), [#163](https://github.com/nstoilov99/crusty-engine/pull/163) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (M18.8), [#165](https://github.com/nstoilov99/crusty-engine/pull/165), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (M18.11), [#168](https://github.com/nstoilov99/crusty-engine/pull/168), [#169](https://github.com/nstoilov99/crusty-engine/pull/169), [#170](https://github.com/nstoilov99/crusty-engine/pull/170) and [#171](https://github.com/nstoilov99/crusty-engine/pull/171) (M18.12) |
+| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 to M18.9, M18.11 and M18.12 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5), [#161](https://github.com/nstoilov99/crusty-engine/pull/161) and [#162](https://github.com/nstoilov99/crusty-engine/pull/162) (M18.6), [#183](https://github.com/nstoilov99/crusty-engine/pull/183) and [#184](https://github.com/nstoilov99/crusty-engine/pull/184) (M18.7), [#163](https://github.com/nstoilov99/crusty-engine/pull/163) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (M18.8), [#185](https://github.com/nstoilov99/crusty-engine/pull/185), [#186](https://github.com/nstoilov99/crusty-engine/pull/186), [#187](https://github.com/nstoilov99/crusty-engine/pull/187), [#188](https://github.com/nstoilov99/crusty-engine/pull/188), [#189](https://github.com/nstoilov99/crusty-engine/pull/189) and [#190](https://github.com/nstoilov99/crusty-engine/pull/190) (M18.9), [#165](https://github.com/nstoilov99/crusty-engine/pull/165), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (M18.11), [#168](https://github.com/nstoilov99/crusty-engine/pull/168), [#169](https://github.com/nstoilov99/crusty-engine/pull/169), [#170](https://github.com/nstoilov99/crusty-engine/pull/170) and [#171](https://github.com/nstoilov99/crusty-engine/pull/171) (M18.12) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
 | M20 | Global illumination | Render/World | M16 | in Linear | |
 | M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 M21.1 done, the rest in Linear | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
@@ -474,7 +474,7 @@ the harness.
 **What the gate's words mean:**
 - **The world:** 128 × 128 cells around the origin, made from a seed by
   `cargo xtask big-world` into `target/`, never committed. At least 200 m between its lowest and highest
-  point, and slopes up to 45° in every square kilometre, but smooth: heights 8 m apart are nowhere more than 0.5 m off the ground.
+  point, and slopes up to 45° in every square kilometre, but smooth: heights 8 m apart are nowhere more than 0.27 m off the ground, which is half a pixel 512 m away.
   Each cell has terrain, 16 large props of 2 to 12 m and 64 small ones of 0.3 to 1 m, sizes spread evenly on a logarithmic scale, of
   eight meshes each. A large prop has 1,000 to 1,200 triangles and collision, a small one 100 to 300 and none. Eight materials
   with textures. A test checks these numbers and pins the hash of what the generator makes, one for both systems: it uses no `sin`, `cos`, `acos` or `powf` of
@@ -504,19 +504,16 @@ the harness.
   it too, when it connects. The same ground as heights is about 68 MiB.
 - `PackedPose` holds 8 km from the origin, so a world around the origin has room.
 - One indirect call covers one geometry block in one view, also when the view sees
-  nothing. 64 calls are 12 geometry blocks of 24 MiB with five views. A height grid fills their indices first: with today's size, terrain alone
-  would need 13 to 15.
+  nothing. 64 calls are 12 geometry blocks of 28 MiB with five views. The ground of the big world needs 7.
 - Triangles are decided by the props. M16.9's count, by the rules of M16.10 to M16.12: up to 190,000 large ones are in the camera's view, and 35,500 props are large enough to draw. With about the best
   levels that a rock can have, that is at most 0.94 million triangles for the camera and 0.96 for the cascades. Levels that only leave out every second line of a rock are off by ten times as
   much, and come to 1.9 and 4.2 million. Shadows with M15's third of a texel would draw 2.2 to 4.5 million. All of it holds only on ground as smooth as the
   world's definition says: where a sector is 2 m off, both limits break.
 - The client compares the hash of the collision manifest's bytes with the server's, and skips the check when the file is missing.
 - The server's tests and tools, and those of prediction, read `content/collision/greybox` from the checkout.
-- The level of a mesh is chosen for each view, not for each instance, and the camera always
-  draws the whole mesh (`gpu_cull.rs`). All instances are written anew in each frame.
-- A headless run waits for every cell, so it cannot show a late one.
-- The streamer has two requests under way at most, so it gets about one piece each frame, a cell or its collision. The fixed path needs 26 every 1.5 s.
-- A material's textures are read on the main thread when the first cell with it arrives: 157 ms in M16.9's flight on the agent machine.
+- The level of a mesh is chosen for each view, not for each instance. The camera draws only the ground in levels, and all
+  else whole (`gpu_cull.rs`). All instances are written anew in each frame.
+- A material's textures are read on the main thread when the first mesh with it arrives: 157 ms for the first eight of the big world. Those of the ground are there from the first frame on.
 - The scene format has types that a compact binary format such as postcard cannot read
   (internally tagged enums, `ron::Value`). MessagePack with field names can: tried on 2026-12-29, all 19 scenes, prefabs, graphs,
   curves and blend spaces in `content/` came back the same, in less than half the size. `greybox.scene` was read in 0.10 ms instead of 0.48.
@@ -543,102 +540,6 @@ at work on M17; `tools/xtask` and `game_client/` (most). Each goes first, in a s
 **Out of scope of the milestone:** caves and overhangs; blending ground materials by painted weights, and brushes
 (M18.9, M18.10); placing props by hand in the editor; grass that covers the ground; water; roads; occlusion culling;
 virtual texturing; hosting the 8 km world on a server, and with it collision that streams to a networked client.
-
-### M16.10 Sectors to the horizon
-
-**Goal:** flying over 8 km costs the same per frame as standing in 512 m.
-
-**Scope:** (decisions 3 to 5)
-- **Sectors** of 4 × 4 cells: far away, a sector draws one mesh with heights 8 m apart, which is always loaded and has the normals of the full heights. All
-  of them are built when the game starts, as cells are, and each keeps its measured error to the 2 m heights. Nearer, it draws
-  its 16 cells, and switches in one frame once all of them are there. So a late cell is coarse, never a hole.
-- A sector switches where its measured error is one pixel, or one texel of a cascade that reaches it, and at 512 m at the least, measured to its nearest point. It switches
-  back 64 m farther out.
-- Cells and sectors get three coarser levels: each takes every second height, and its error is the largest difference in height to the 2 m heights. Until M16.11 a view chooses one for each mesh,
-  as M15 does.
-- Edges are closed by **skirts**, for cells and sectors, each as deep as its own error and the largest that a neighbour can show there.
-- Loading by sector, in the order of distance; parsing, meshes, collision and trees on worker threads; a budget for the
-  main thread that neither a large mesh nor the textures of a new material can exceed.
-- A geometry block holds 2^21 indices, twice as many as today: a height grid runs out of indices first.
-
-**Out of scope:** an editor that shows all of the 8 km in detail (it shows sectors and the cells near its camera).
-
-**Depends on:** M16.9.
-
-**Acceptance:**
-- Still without props: the headless flight holds the gate's limits for memory and at most 45 indirect calls; the flight in real time has no missing cell and holds the streaming
-  times (owner's PC).
-- Test on a device: along edges and corners of cells and sectors, with each pair of levels forced, on ridges and in hollows, no background shows, from 1,000 seeded camera positions, also while
-  sectors load and leave.
-- Where levels and switches are chosen by error, the picture stays within the level tolerance of the full heights, also under a low sun, so that no skirt stands out as a
-  wall or throws a shadow. `greybox` shows its whole world now, so its goldens change once.
-- With every read delayed by 200 ms: no hole in the picture.
-- 100 flights in and out of one area leave GPU memory and entity count as after the first.
-
-**Verify:** `cargo xtask fly`, both ways; `cargo xtask smoke`; `cargo xtask verify`.
-
-### M16.11 Levels of detail
-
-**Goal:** what is far away costs little and looks the same.
-
-**Scope:** (decision 6)
-- Every mesh gets up to three coarser levels, lists of indices over its own vertices, each aiming at a quarter of the triangles before it, the last of a large prop at 16 at most. The cook makes them, and
-  the same function serves meshes made at run time. Seams of texture, material and hard edges stay.
-- A level's error is the **measured** largest distance between its surface and the original's, not the width of the cells that vertices were merged in. The task begins by
-  measuring the errors of the big world's props and running M16.9's count with them, before the cull is touched.
-- The cull chooses a level **for each instance and view**: the coarsest whose error, times the instance's scale, is at most one pixel for the camera, or one texel in a cascade.
-  Pixels are counted at the instance's nearest depth along the view, not at its distance, which is too kind near the picture's edge. Skinned
-  meshes keep M15's levels and their third of a texel, since their error is that of the pose they were made in.
-- A mesh's levels are commands of their own in each view, with their own part of the list of visible instances. The choice by mesh goes.
-- Instances smaller than two pixels are not drawn by the camera, and those smaller than four texels not in a cascade. What the camera leaves out may still cast a shadow.
-- The CPU's reference (`IndirectDraws::check`) chooses the same levels.
-
-**Out of scope:** blending between levels; impostors; meshoptimizer, unless the budget below fails.
-
-**Depends on:** M16.10.
-
-**Acceptance:**
-- M16.9's count with the big world's props: at most 1.2 million triangles for the camera and 1.3 million for the cascades, anywhere on the path. (Counted with stand-in levels: 0.94 and 0.96.)
-- A ball of 7 m and 1,000 triangles draws at most 50 from 1 km.
-- `bench_10k`, `greybox`, a scene of the sixteen prop meshes at many distances, three places of the big world, one of them a hollow that faces the low sun, and the moment of a sector's switch, with levels against without:
-  within the level tolerance. If shadows fail it, the ground keeps a third of a texel, or all static meshes take two thirds (about 2.2 million in all).
-- M16.10's test on edges passes with the levels that the cull chooses.
-- The commands equal the CPU's choice in every scenario, also with one mesh at three sizes in one view.
-- `crowd` passes `bench --check` (owner's PC), and `bench_100k` draws at most 3 million triangles over all views instead of 4.1.
-
-**Verify:** `cargo xtask verify`; `cargo xtask bench`.
-
-### M16.12 Props and foliage
-
-**Goal:** a cell can have thousands of things in it without an entity for each.
-
-**Scope:** (decision 7)
-- A placed **prop** is a mesh, a material, a place, a turn and a size. It is not an entity, and a script does not find it. A sector has a file with the small ones of its cells; the large ones
-  of a world are in one file, which is read at the start.
-- They are written to the GPU once, when their file loads, into pages beside the ring that holds what moves, and the culling reads both. The upload goes through the queue of
-  `GeometryStore`, not in a frame packet, which may be dropped. Meshes and materials have
-  places that stay the same while a prop names them. Each page, and the ring, has a range of its own in the lists of the cull, so that one that leaves shifts no other. The list of what is visible says
-  which of the two one is in. Pages, meshes and materials are given back when no frame in flight reads them.
-- A prop takes its last place from its own record and the last camera; in the first frame of a page there is no history.
-- Large props are always loaded; small ones exist within the distance at which their sector shows its cells.
-- Collision: a prop's asset may bring a small collision mesh. The cook puts it into the cell for the props that have one; in the big world the
-  large ones do, with at most 20 triangles each, about 40 KB for a cell in memory.
-- The big world gets its props. The scene's static entities stay entities.
-- Two scenes with foliage in the harness: near the ground, and from 80 m.
-
-**Out of scope:** wind; harvesting or destroying a prop; placing them in the editor.
-
-**Depends on:** M16.5, M16.11.
-
-**Acceptance:**
-- The big world with its 1.3 million props: the gate's limits for memory, calls and triangles, in every frame of the path, and no missing cell in real time (owner's PC). It is still made in 5 minutes and flown headless in 10.
-- Recording and main thread take the same time with and without the props, within 0.1 ms at p50 (owner's PC).
-- Loading and leaving cells 1,000 times leaves no prop and no gap that is never used again. Test: one mesh in two pages and in the ring, the first page
-  leaves and is used again while the camera moves; the others keep their ids, levels and velocities, and nothing of the pages that stayed is uploaded again.
-- `fly` names the cell when a list of props is late.
-- A new trace of the parity suite, over a test cell with props, native and in WASM: a player stands on a rock and is stopped by a tree.
-
-**Verify:** `cargo xtask verify`; `cargo xtask fly`, both ways; `cargo xtask bench` with the new scene `big_world`.
 
 ### M16.13 Shaders ahead of time
 
@@ -814,8 +715,8 @@ number below is one of its ten.
 
 **Order:** by number. **Hot paths:** `game_client/` (M17.3, M17.5, M17.6), the root
 `Cargo.lock` (M17.1) and `tools/xtask`, where `server-gate` and `host` are this track's.
-Each task starts with the part others need, in a small PR. M18 moves the
-abilities into a table and M17.6 changes how they are cast: whichever comes second adapts.
+Each task starts with the part others need, in a small PR. The numbers of the
+abilities are rows in each zone since M18.7, and M17.6 changes how they are cast.
 
 **Out of scope:** publishing gameplay tables to zones (M18.7); NPCs that cross
 a border (after M19); zones that split or merge while they run; trade and parties;
@@ -868,7 +769,7 @@ two sides, by script.
 **Scope:**
 - `transit`, `admit_player`, its outbox and its result, `take_over`, `admitted` and `moved_to`, by
   decisions 1 to 6. What travels: identity, `character_id`, `generation`, name, motion state, hp,
-  mana, global and other cooldowns, `epoch`, the last applied input, and `handoffs`. The hash of the old zone's world goes along, and one with another hash refuses.
+  mana, global and other cooldowns (each with its start and its end, M18.7), `epoch`, the last applied input, and `handoffs`. The hash of the old zone's world goes along, and one with another hash refuses.
   It travels as one value with a version, so that a later field (an inventory)
   does not change the outbox table. A cast ends with the handoff. The dead are not handed over.
 - `dev_teleport` into a neighbour is a handoff too. That is how bots get to their zones, in several
@@ -966,6 +867,8 @@ two sides, by script.
 - Nobody is hit twice by one attack, tested with players who cross while a Nova is under way.
 - Killing across a seam: the victim respawns, and both sides see one death. An attack that arrives
   after the respawn does nothing.
+- Two zones with different rows in `ability` (M18.7): a bolt that crosses, and a publish before it hits, give
+  the numbers of its first zone in both.
 - 100 bots who fight over a seam: hits land in both directions, with at most one such call per
   tick and neighbour, and both zones hold the uniform bars.
 
@@ -1080,13 +983,14 @@ and made a build refuse a scene newer than itself, and M18.4 the places of child
 ([close-out](COMPLETED.md#m183-inspector-and-undo-from-the-schema)); M18.4 Prefabs that stay linked
 ([close-out](COMPLETED.md#m184-prefabs-that-stay-linked)); M18.5 Editing prefabs
 ([close-out](COMPLETED.md#m185-editing-prefabs)); M18.6 Tables as data
-([close-out](COMPLETED.md#m186-tables-as-data)); M18.8 The table editor
-([close-out](COMPLETED.md#m188-the-table-editor)); M18.11 Selecting and sorting
+([close-out](COMPLETED.md#m186-tables-as-data)); M18.7 Abilities from a table
+([close-out](COMPLETED.md#m187-abilities-from-a-table)); M18.8 The table editor
+([close-out](COMPLETED.md#m188-the-table-editor)); M18.9 Sculpting
+([close-out](COMPLETED.md#m189-sculpting)); M18.11 Selecting and sorting
 ([close-out](COMPLETED.md#m1811-selecting-and-sorting)); M18.12 Finding and explaining
 ([close-out](COMPLETED.md#m1812-finding-and-explaining)).
 
-**Order:** M18.7, abilities from a table, once M17.2 is there, since both change the same files of the server;
-M18.9 and M18.10, the ground, once M16.10 is there. M18.13 comes last.
+**Order:** M18.10, painting the ground, then M18.13.
 Where two tasks, here or in M16 and M17, may land in either order, the later one adapts and tests what they share. M21 needs M18.2, and its `[Edit]` fields M18.3.
 
 **Hot paths:** `engine/src/engine/{plugins,physics,scripting}` and `game_client/` (M18.1 to M18.4), the ECS API (M18.1),
@@ -1095,65 +999,6 @@ Where two tasks, here or in M16 and M17, may land in either order, the later one
 
 **Out of scope of the milestone:** gameplay tags, until something reads them; stripping Rapier from exports; the gizmo of our own (CRU-98); placing
 props by hand; moving and renaming assets with their references; several people in one scene; new gameplay, such as abilities offline.
-
-### M18.7 Abilities from a table
-
-**Goal:** a cooldown changes while people play.
-
-**Scope:** (decisions 16 and 17; the Server track reviews it; two PRs, the database first)
-- `content/data/abilities.table` holds the numbers, names, key slots and types of the four abilities. What a type does stays in the module. One check in `game_shared` holds the type of each id and says which
-  numbers a type allows and that no two share a key; the file's reader, the publisher and the server call it.
-- A public table and a reducer that only the database's owner may call: check, compare the hash, replace, all in one transaction. The three places on the server read the row. Nobody enters a world without abilities, as without collision.
-- `cargo xtask publish-data`, locally and to a named server, sends the saved file and never the module. It refuses a table with unknown fields and names them, since the hash does not cover them. After an answer that did not arrive it reads the hash back. `host`, `server/publish.ps1`, `collision-check`, the server gate and the bots use it too. One read of the file serves all zones. With zones it goes through all, says
-  how each ended, fails if one failed, and may be run again.
-- Client and HUD read the rows that they subscribe to, as one complete set. A key whose ability is gone does nothing. A running cooldown has its start and its end from the server, also after joining again and after a handoff (M17.4); nothing works its end out from the table. Without a server the game reads the file.
-- Publish Data in the table editor, for the saved abilities and the local database only, with its result in the console.
-- The wire version goes up. A database of the older version is refused before the module is published, by `publish.ps1` too; nothing deletes one by itself.
-
-**Out of scope:** movement numbers, which client and server must change in the same step; casting offline; rights finer than owner.
-
-**Depends on:** M18.6; M17.2; M18.8 for the button.
-
-**Acceptance:** (against a local database made for the test)
-- Publishing Nova's cooldown as 3 s: the module's hash stays, two connected clients see the new number, and the next cast can be repeated after 3 s and not before.
-- Publishing twice writes nothing the second time. A stranger, and a row for each way that the check refuses, leave the old rows.
-- A cast under way, a bolt in the air and a running cooldown end as decision 17 says, on the HUD too, also when the cooldown becomes 0 and when the ability is taken away. An id published with another type is refused, also after it was gone.
-- Its answer lost after the change was made: publishing reads the hash back and writes nothing more.
-- The module computes the pinned hash of M18.6 itself.
-- Two zones, one of them not there yet: publishing names it and fails; run again when it is, both have the same hash.
-- Two running zones with different rows: a bolt that crosses, and a publish before it hits, give the numbers of its first zone in both. Whichever of this and M17.2, M17.4, M17.6 lands second takes over its half.
-- The client without networking shows a changed `abilities.table` from a pak.
-- `server-gate` stays within its limits.
-
-**Verify:** `cargo xtask server-gate`; `cargo xtask collision-check`; the live tests of `game_client_net`. CI has no SpacetimeDB, so the PR says where they ran.
-
-### M18.9 Sculpting
-
-**Goal:** hills are made with the mouse.
-
-**Scope:** (the Render/World track reviews it)
-- A Landscape mode in the viewport: raise, lower, smooth, flatten; size, falloff and strength, by the panel and by keys. A circle on the ground shows the brush.
-- A stroke is a list of places on the ground, a fixed distance apart and rounded to 1 cm, each found on the ground as it was when the button went down. So it does not depend on the frame rate. It uses no `sin` or `powf` of the system.
-- Changed heights belong to the scene's document, not to the loaded cells. They survive flying away, another tab, Play and Stop, and count as unsaved. A height on an edge changes in every sector that has it. Only one open scene may change a world.
-- While the button is down the cells follow. When it is released, so do their levels and errors, the neighbours whose normals changed, the coarse mesh of each touched sector, and the skirts around it.
-- One stroke is one undo step that holds the old and new values of the touched heights. A save writes new files, then one list of them with a hash for each, which gets its name only when it is whole, then puts them in place. The next start finishes a whole list whose files are whole or in place already, and drops anything else.
-- Collision is cooked again at a save, for the touched cells only. Play in the editor collides with the changed heights at once; Play As Listen Server asks to save first.
-- The generator refuses to write over a sculpted world unless `--force` is given.
-
-**Out of scope:** erosion, stamps, holes, roads; making a world larger.
-
-**Depends on:** M18.3 and M16.10.
-
-**Acceptance:**
-- The gate's point, with a stroke given by its places, over a corner of four sectors, and one in the negative half of the world. A replay with the mouse proves the picture.
-- After a stroke, and after its undo, meshes, errors and skirts are those of a fresh load.
-- Exactly the cells that hold a changed height are cooked, by the list that the cook prints.
-- Sculpt, fly 1 km away, switch tabs, play, stop, save: the file has the stroke, and in Play the player stands on it.
-- Stopped at each step of a save: the world opens with all of the old or all of the new heights, and edges match.
-- On the 8 km world a brush of 50 m keeps the main thread under 8 ms at p99, by the profiler (owner's PC).
-- Goldens: the mode with its circle and panel, before and after a stroke.
-
-**Verify:** `cargo xtask verify`.
 
 ### M18.10 Painting the ground
 

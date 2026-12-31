@@ -7,12 +7,13 @@
 //! indices, and it bends with the bones as the mesh does. Bones that enlarge the mesh
 //! enlarge the cells too, and nothing takes that into account.
 
+use super::geometry_store::{Detail, Limits};
 use super::shadow::{CASCADES, DEFAULT_CASCADE_SIZES, SHADOW_MAP_SIZE};
 use super::Vertex3D;
 use std::collections::{HashMap, HashSet};
 
 /// How wide a cell may be in a shadow map.
-pub(super) const CELL_IN_TEXELS: f32 = 1.0 / 3.0;
+const CELL_IN_TEXELS: f32 = 1.0 / 3.0;
 /// The whole mesh, and a coarse level for each outer cascade.
 pub(super) const LEVELS: usize = CASCADES;
 /// How wide the cells of each coarse level are, from fine to coarse, in the mesh's own
@@ -29,22 +30,34 @@ const CELLS: [f32; LEVELS - 1] = {
     cells
 };
 
-/// The cells of a mesh's levels when it is drawn `scale` times as large.
-pub(super) fn cells(scale: f32) -> [f32; LEVELS] {
-    std::array::from_fn(|level| match level {
-        0 => 0.0,
-        _ => CELLS[level - 1] * scale,
-    })
+/// The camera draws the whole mesh. The cells stand for how far off a level is: when the bones
+/// bend it, it can be farther off than it is in the pose that it was made in. None is too small,
+/// since its box is that of this pose.
+pub(super) const DETAIL: Detail = Detail {
+    errors: [0.0, CELLS[0], CELLS[1], CELLS[2]],
+    camera: Limits {
+        off: 0.0,
+        least: 0.0,
+    },
+    cascade: Limits {
+        off: CELL_IN_TEXELS,
+        least: 0.0,
+    },
+};
+
+/// Whether bones bend it.
+pub(super) fn is_skinned(vertices: &[Vertex3D]) -> bool {
+    let rigid = |vertex: &Vertex3D| vertex.joint_indices[0] == 0 && vertex.joint_weights[0] == 1.0;
+    !vertices.iter().all(rigid)
 }
 
 /// The indices of each level, or none for a level that would not save anything,
 /// and for a mesh that is not skinned.
 pub(super) fn coarse_levels(vertices: &[Vertex3D], indices: &[u32]) -> [Vec<u32>; CELLS.len()] {
     crate::profile_function!();
-    let rigid = |vertex: &Vertex3D| vertex.joint_indices[0] == 0 && vertex.joint_weights[0] == 1.0;
     let broken = |&i: &u32| i as usize >= vertices.len();
     // `GeometryStore` refuses a broken mesh.
-    if vertices.iter().all(rigid) || indices.iter().any(broken) {
+    if !is_skinned(vertices) || indices.iter().any(broken) {
         return Default::default();
     }
     let mut finer = indices.len();

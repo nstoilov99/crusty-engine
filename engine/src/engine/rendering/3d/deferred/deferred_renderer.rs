@@ -36,7 +36,7 @@ use crate::engine::rendering::rendering_3d::shadow::{
 use crate::engine::rendering::rendering_3d::skinning::{
     FrameRegions, InstanceData, SkinnedPaletteFrame, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS,
 };
-use crate::engine::rendering::rendering_3d::{DrawnSky, LocalLight, MaterialTable};
+use crate::engine::rendering::rendering_3d::{DrawnSky, FrameProps, LocalLight, MaterialTable};
 use glam::{Mat4, Vec2, Vec3};
 use smallvec::smallvec;
 use std::collections::HashMap;
@@ -127,6 +127,8 @@ struct MeshBindings<'a> {
     /// of the last frame. `None` for the shadow pass, which has no such
     /// bindings.
     last: Option<&'a FrameRegions>,
+    props: &'a Subbuffer<[u8]>,
+    prop_materials: Option<&'a Subbuffer<[u8]>>,
 }
 
 impl MeshBindings<'_> {
@@ -138,10 +140,12 @@ impl MeshBindings<'_> {
         [self.palette, self.uniforms, self.instances, self.visible]
             .into_iter()
             .chain(last.into_iter().flatten())
+            .chain([self.props])
+            .chain(self.prop_materials)
     }
 
-    fn key(&self) -> [BoundBuffer; 6] {
-        let mut key = [(0, 0); 6];
+    fn key(&self) -> [BoundBuffer; 8] {
+        let mut key = [(0, 0); 8];
         for (slot, buffer) in key.iter_mut().zip(self.buffers()) {
             *slot = (Arc::as_ptr(buffer.buffer()) as usize, buffer.offset());
         }
@@ -155,7 +159,7 @@ impl MeshBindings<'_> {
 #[derive(Default)]
 struct PassMeshSet {
     /// The buffers in the set, by binding.
-    sets: [Option<([BoundBuffer; 6], Arc<DescriptorSet>)>; FRAME_SLOTS],
+    sets: [Option<([BoundBuffer; 8], Arc<DescriptorSet>)>; FRAME_SLOTS],
 }
 
 impl PassMeshSet {
@@ -187,6 +191,8 @@ impl PassMeshSet {
 }
 
 struct MeshSetCache {
+    /// A cascade can be off for the rest of the run. Its sets must let go of an old world too.
+    arena: Option<usize>,
     geometry: PassMeshSet,
     /// One for each cascade.
     shadow: [PassMeshSet; CASCADES],
@@ -240,6 +246,7 @@ impl MeshSetCache {
             }],
         )?;
         Ok(Self {
+            arena: None,
             geometry: PassMeshSet::default(),
             shadow: Default::default(),
             identity_region,
@@ -257,22 +264,33 @@ pub(crate) const FIRST_CASCADE_VIEW: u32 = 1;
 
 /// What a frame's meshes are culled for: the camera (`clip_from_relative`, as the
 /// passes draw with it, at `camera_position`), and the shadow's cascades unless the
-/// light casts none.
+/// light casts none. `height` is that of the picture, in pixels.
 pub fn cull_views(
     clip_from_relative: Mat4,
+    height: f32,
     camera_position: Vec3,
     cascades: Option<&[Cascade; CASCADES]>,
 ) -> Vec<CullView> {
+    // `w` is the depth, and `y` goes from -1 to 1 over the picture.
+    let looks = clip_from_relative.row(3).truncate();
+    // Without the jitter, or a camera that stands still would draw now one level and now another.
+    let up = clip_from_relative.row(1).truncate();
+    let up = up - looks * up.dot(looks);
+    let pixel = 2.0 / (up.length() * height);
     let mut views = vec![CullView {
         frustum: Frustum::from_view_projection(clip_from_relative),
         camera_position,
         cascade_texel: None,
+        looks,
+        pixel,
     }];
     for cascade in cascades.into_iter().flatten() {
         views.push(CullView {
             frustum: Frustum::from_view_projection(cascade.clip_from_relative),
             camera_position,
             cascade_texel: Some(cascade.texel),
+            looks,
+            pixel,
         });
     }
     views
@@ -939,6 +957,7 @@ impl DeferredRenderer {
         local_lights: &[LocalLight],
         has_clusters: bool,
         meshes: &[DrawnMesh],
+        props: Option<&FrameProps>,
         views: &[CullView],
     ) -> Result<PreparedFrame, Box<dyn std::error::Error>> {
         let (region, instances, slot, last) = match palette {
@@ -981,8 +1000,16 @@ impl DeferredRenderer {
             self.frame_set
                 .write_local_lights(slot, camera_position, local_lights, has_clusters)?
                 as u32;
-        let draws = self.cull.record(builder, slot, &instances, meshes, views)?;
+        let draws = self
+            .cull
+            .record(builder, slot, &instances, meshes, views, props)?;
 
+        let arena = props.map(FrameProps::world_id);
+        if arena != self.mesh_sets.arena {
+            self.mesh_sets.geometry = PassMeshSet::default();
+            self.mesh_sets.shadow = Default::default();
+            self.mesh_sets.arena = arena;
+        }
         let camera_visible = draws
             .visible(CAMERA_VIEW)
             .ok_or("the camera's view was not culled")?;
@@ -997,6 +1024,8 @@ impl DeferredRenderer {
                 uniforms,
                 instances,
                 visible: camera_visible.as_bytes(),
+                props: &draws.props,
+                prop_materials: Some(&draws.prop_materials),
                 last: Some(&last),
             },
         )?;
@@ -1014,6 +1043,8 @@ impl DeferredRenderer {
                     uniforms,
                     instances,
                     visible: visible.as_bytes(),
+                    props: &draws.props,
+                    prop_materials: None,
                     last: None,
                 },
             )?);
@@ -1041,6 +1072,7 @@ impl DeferredRenderer {
     pub fn render(
         &mut self,
         meshes: &[DrawnMesh],
+        props: Option<&FrameProps>,
         materials: &MaterialTable,
         light: &SceneLight,
         sky: Option<&DrawnSky>,
@@ -1111,7 +1143,12 @@ impl DeferredRenderer {
             (target_framebuffer, depth_framebuffer, builder)
         };
 
-        let views = cull_views(clip_from_relative, camera_pos, cascades.as_ref());
+        let views = cull_views(
+            clip_from_relative,
+            render_size.y,
+            camera_pos,
+            cascades.as_ref(),
+        );
         let uniforms =
             FrameUniforms::new(camera, cascades.as_ref(), last_camera.as_ref(), render_size);
         // Whether the pass that writes the clusters runs, for the picture or the view of
@@ -1137,6 +1174,7 @@ impl DeferredRenderer {
                 local_lights,
                 has_clusters,
                 meshes,
+                props,
                 &views,
             )?
         };
@@ -1146,7 +1184,8 @@ impl DeferredRenderer {
         let outline_draws = has_outline
             .then(|| {
                 let pass = &mut self.outline_pass;
-                pass.write_draws(&self.allocator, slot, outline)
+                let camera = &views[CAMERA_VIEW as usize];
+                pass.write_draws(&self.allocator, slot, outline, meshes, camera)
             })
             .transpose()?;
 
@@ -2002,8 +2041,7 @@ impl DeferredRenderer {
         Ok(())
     }
 
-    /// Every instance whole, whether the camera's view has it or not: at most
-    /// what is selected.
+    /// Every instance, whether the camera's view has it or not: at most what is selected.
     fn record_outline_mask_pass(
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
@@ -2050,7 +2088,8 @@ impl DeferredRenderer {
                 is_first: draw.is_first.into(),
             };
             builder.push_constants(pass.mask_layout(), 0, params)?;
-            mesh.geometry.draw_bound(builder, draw.instances.clone())?;
+            mesh.geometry
+                .draw_bound(builder, draw.level, draw.instances.clone())?;
         }
         counters.borrow_mut().draw_calls += outlined.draws.len() as u32;
         builder.end_render_pass(SubpassEndInfo::default())?;
@@ -2637,6 +2676,7 @@ mod tests {
     /// The sun's shadow at points of the world. A child, so that it reaches the
     /// renderer's passes and `Stage` as this module does.
     mod far_away;
+    mod ground;
     mod local_lights;
     mod particles;
     mod shadow;
@@ -2694,6 +2734,7 @@ mod tests {
         target: Arc<Image>,
         skinning: SkinningBackend,
         list: DrawList,
+        props: Option<FrameProps>,
         settings: PostProcessingSettings,
         shadows: ShadowSettings,
         debug_view: DebugView,
@@ -2747,6 +2788,7 @@ mod tests {
                 target: Self::target(&gpu, SIZE),
                 skinning: SkinningBackend::new(gpu.memory_allocator.clone()).expect("rings"),
                 list: DrawList::default(),
+                props: None,
                 settings: PostProcessingSettings::default(),
                 shadows: ShadowSettings::default(),
                 debug_view: DebugView::None,
@@ -2880,6 +2922,7 @@ mod tests {
                 .renderer
                 .render(
                     &drawn.meshes,
+                    self.props.as_ref(),
                     self.materials.table(),
                     &self.light,
                     self.sky.as_ref(),
@@ -3514,7 +3557,11 @@ mod tests {
             thing(first, at(Vec3::Y), &palette[..]),
             thing(other, at(Vec3::Y * 3.0), &[]),
         ];
-        let instance = |instance| DrawnInstance { instance, mesh: 0 };
+        let instance = |instance| DrawnInstance {
+            instance,
+            mesh: 0,
+            model: things[instance as usize].model,
+        };
         let outline = Outline {
             first: vec![instance(1)],
             others: vec![instance(2)],
@@ -3586,6 +3633,7 @@ mod tests {
             first: vec![DrawnInstance {
                 instance: 0,
                 mesh: 0,
+                model: pole.model,
             }],
             first_color: [0.0, 1.0, 0.0],
             scale: 2.0,
@@ -3629,6 +3677,7 @@ mod tests {
             first: vec![DrawnInstance {
                 instance: 0,
                 mesh: 0,
+                model: things[0].model,
             }],
             first_color: [0.0, 1.0, 0.0],
             scale: 1.0,

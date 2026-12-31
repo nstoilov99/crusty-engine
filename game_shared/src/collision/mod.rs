@@ -34,6 +34,11 @@ pub fn entity_id(hash: u64) -> TriangleId {
     2 << 62 | hash >> 2
 }
 
+/// That of a triangle of a prop, made of a hash.
+pub fn prop_id(hash: u64) -> TriangleId {
+    1 << 62 | hash >> 2
+}
+
 /// Per-triangle flags: material id in the low 16 bits; walkable/blocking bits
 /// reserved for M6; the rest must be zero.
 pub type TriangleFlags = u32;

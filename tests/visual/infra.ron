@@ -54,6 +54,17 @@
         capture: [29],
         size: (960, 540),
     ),
+    // The same with every mesh whole.
+    (
+        name: "greybox_whole",
+        scene: "scenes/greybox.scene",
+        frames: 30,
+        capture: [29],
+        args: ["--level", "0"],
+        size: (960, 540),
+        golden_of: "greybox",
+        tolerance: (channel: 8, fraction: 0.005),
+    ),
     // The same at other hours: a low sun, after sunset, and the night.
     (
         name: "greybox_17h",
@@ -171,6 +182,15 @@
         frames: 36,
         capture: [28],
         replay: "tests/visual/replays/ground_pick.replay.ron",
+        size: (1280, 720),
+    ),
+    // The brush for the ground, a stroke of it, and its undo.
+    (
+        name: "ground_sculpt",
+        scene: "scenes/greybox.scene",
+        features: ["editor"],
+        frames: 127,
+        replay: "tests/visual/replays/ground_sculpt.replay.ron",
         size: (1280, 720),
     ),
     // Set the variables a graph leaves to each object.

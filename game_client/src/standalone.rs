@@ -21,13 +21,16 @@ use rust_engine::engine::input::gamepad::GamepadState;
 use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::input_file;
 use rust_engine::engine::input::subsystem::InputSubsystem;
-use rust_engine::engine::physics::PhysicsSettings;
+use rust_engine::engine::physics::{PhysicsSettings, PhysicsWorld};
 use rust_engine::engine::plugins::ProjectPlugins;
 use rust_engine::engine::rendering::frame_packet::FramePacket;
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
 use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::engine::rendering::rendering_3d::{DrawList, MaterialStore, SkinningBackend};
-use rust_engine::engine::world::{detail, flight, Part, StreamedCell, StreamingCtx, WorldStreamer};
+use rust_engine::engine::world::ground::Piece;
+use rust_engine::engine::world::{
+    detail, flight, Part, StreamedGround, StreamingCtx, WorldStreamer,
+};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -354,12 +357,15 @@ impl StandaloneApp {
 
         let mut world_streamer = WorldStreamer::default();
         world_streamer.synchronous = headless.is_some();
-        if fly.is_some() {
+        if fly.is_some() || headless.is_some_and(|o| o.flight.is_some()) {
             world_streamer.config = crate::fly::streaming();
         }
         let offset = headless.map_or(glam::Vec2::ZERO, |o| o.offset);
         world_streamer.offset = offset;
         world_streamer.fault = headless.and_then(|o| o.late);
+        world_streamer.slow = headless.map_or(0, |o| o.slow);
+        world_streamer.whole_ground = headless.is_some_and(|o| o.whole_ground);
+        world_streamer.no_props = headless.is_some_and(|o| o.no_props);
         let preset = headless.and_then(|options| options.preset.as_ref());
         let (post_processing, shadows) = preset
             .map(|(_, preset)| (preset.post_processing.clone(), preset.shadows.clone()))
@@ -387,7 +393,7 @@ impl StandaloneApp {
             skinning,
             game_loop: GameLoop::new(),
             debug_view: headless.map_or(DebugView::None, |o| o.debug_view),
-            draw_list: DrawList::default(),
+            draw_list: DrawList::forcing(headless.and_then(|o| o.level)),
             plankton_emitter_buffer: Vec::with_capacity(32),
             schedule,
             plugin_set,
@@ -558,8 +564,8 @@ impl StandaloneApp {
     /// In every frame, for the materials that nothing names any more leave after some.
     fn resolve_materials(&mut self) {
         let errors = crate::asset_resolve::resolve_materials(
-            std::iter::empty(),
             self.game_world.hecs(),
+            self.world_streamer.prop_materials(),
             &self.asset_manager,
             &mut self.materials,
         );
@@ -576,8 +582,8 @@ impl StandaloneApp {
         };
         let cell = fault.cell;
         let cells = self.game_world.hecs_mut();
-        let mut cells = cells.query::<(&StreamedCell, &mut MeshRenderer)>();
-        let found = cells.iter().find(|(_, (it, _))| it.coord == cell);
+        let mut cells = cells.query::<(&StreamedGround, &mut MeshRenderer)>();
+        let found = cells.iter().find(|(_, (it, _))| it.0 == Piece::Cell(cell));
         let Some((_, (_, renderer))) = found else {
             return;
         };
@@ -660,7 +666,7 @@ impl StandaloneApp {
             camera.position += self.offset.extend(0.0);
         }
         if let (Some(second), Some(world)) = (self.flight_second(), self.world_streamer.world()) {
-            let (position, direction) = flight::camera(second, &world.terrain);
+            let (position, direction) = flight::camera(second, world.ground.heights());
             let camera = &mut self.renderer.camera_3d;
             camera.position = position + self.offset.extend(0.0);
             camera.direction = direction;
@@ -793,7 +799,15 @@ impl StandaloneApp {
             .and_then(|n| n.local_pos())
             .unwrap_or(self.renderer.camera_3d.position);
         let travel = self.smoke.as_ref().map(|smoke| smoke.travel());
-        let center = center + travel.unwrap_or_default();
+        let travel = travel.unwrap_or_default();
+        let mut camera = self.renderer.camera_3d.view();
+        camera.position += travel;
+        let views = render_loop::streaming_views(
+            self.game_world.hecs(),
+            &camera,
+            self.output.size().height as f32,
+            &self.shadows,
+        );
         let geometry = self.renderer.gpu.geometry.clone();
         let mut meshes = self.asset_manager.meshes.write();
         let mut ctx = StreamingCtx {
@@ -802,12 +816,17 @@ impl StandaloneApp {
             geometry: &geometry,
             collision: &mut self.collision,
         };
-        let output = self.world_streamer.update_streaming(center, &mut ctx);
+        let output = self
+            .world_streamer
+            .update_streaming(center + travel, &views, &mut ctx);
         if let Some(smoke) = &mut self.smoke {
-            smoke.streamed(self.world_streamer.resident_cells());
+            smoke.streamed(self.world_streamer.shown_cells().collect());
             if let Some(why) = self.world_streamer.recent_warnings().next() {
                 smoke.fail(format!("streamer: {why}"));
             }
+        }
+        if let Some(physics) = self.game_world.resource_mut::<PhysicsWorld>() {
+            self.world_streamer.lay_ground(physics);
         }
         if let Some(event) = output.zone_changed {
             println!(
@@ -910,7 +929,9 @@ impl StandaloneApp {
             camera: self.place_camera(),
         };
 
-        let flies = self.flight_second().is_some();
+        let is_checked = self.output.checks(self.frame_number);
+        // What a flight's frame lacks is looked up in it.
+        let is_judged = self.flight_second().is_some() && (self.fly.is_some() || is_checked);
         let tc = self
             .game_world
             .resource::<TransformCache>()
@@ -923,8 +944,8 @@ impl StandaloneApp {
             self.frame_number,
             &self.materials,
             &mut self.draw_list,
-            self.output.checks(self.frame_number),
-            flies,
+            is_checked,
+            is_judged,
             &Default::default(),
         )?;
         let (light_data, sky) = self.outdoor_light.prepare(self.game_world.hecs());
@@ -962,6 +983,8 @@ impl StandaloneApp {
         packet.sky = sky;
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
+        packet.props =
+            (self.world_streamer).frame_props(self.draw_list.forced_level, &self.materials)?;
         let (lights, warning) = self.local_lights.gather(
             self.game_world.hecs(),
             self.game_world
@@ -987,13 +1010,22 @@ impl StandaloneApp {
         }
 
         let camera = packet.camera.position - self.offset.extend(0.0);
-        let seen = self
-            .flight_second()
-            .is_some()
-            .then(|| crate::headless::Seen {
+        let seen = match self.world_streamer.world() {
+            Some(world) if is_judged => Some(crate::headless::Seen {
                 camera: camera.into(),
-                missing: detail::missing(camera, &prepared.cells, self.collision.store()),
-            });
+                missing: detail::missing(
+                    camera,
+                    &prepared.ground,
+                    self.collision.store(),
+                    &self
+                        .world_streamer
+                        .without_props(packet.props.as_ref(), &self.materials),
+                ),
+                uncovered: detail::uncovered(&prepared.ground, &world.manifest.sectors),
+                waiting: self.world_streamer.waiting_sectors(),
+            }),
+            _ => None,
+        };
         let frame_number = packet.frame_number;
         if let Some(ref rt) = self.render_thread {
             let sent = rt.send(packet);

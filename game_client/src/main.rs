@@ -790,8 +790,12 @@ fn init_asset_source() -> std::io::Result<()> {
         let root = asset_source::content_folder_on_disk();
         println!("Using content dir: {}", root.display());
         asset_source::init_filesystem(root);
-        Ok(())
     }
     #[cfg(not(feature = "editor"))]
-    asset_source::init_game()
+    asset_source::init_game()?;
+    // Before anybody asks whether a scene exists. Whoever opens one says it again.
+    if let Err(e) = asset_source::finish_saves() {
+        eprintln!("{e}");
+    }
+    Ok(())
 }

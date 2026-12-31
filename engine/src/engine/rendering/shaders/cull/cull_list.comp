@@ -5,13 +5,14 @@
 layout(local_size_x = 64) in;
 
 void main() {
-    uint index = invocation_index();
-    if (index >= push.instance_count) return;
-    uint slot = slot_of(instances[index]);
-    for (uint view = 0; view < push.view_count; view++) {
-        uint word = seen[view * push.words + slot / 32];
-        if ((word & (1u << (slot % 32))) != 0) {
-            visible[view * push.visible_stride + seen_before(view, slot)] = index;
-        }
+    uint index;
+    InstanceData instance;
+    if (!item(index, instance)) return;
+    uint levels = chosen[chosen_at()];
+    for (uint view = 0; levels != 0; view++, levels >>= 3) {
+        uint level = levels & 7;
+        if (level == 0) continue;
+        uint slot = slot_of(instance, level - 1);
+        visible[view * push.visible_stride + seen_before(view, slot)] = index;
     }
 }

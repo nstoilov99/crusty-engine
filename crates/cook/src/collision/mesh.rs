@@ -4,6 +4,7 @@ use glam::Vec3;
 
 use rust_engine::engine::assets::model_loader::{LoadedMesh, Model};
 
+#[derive(Clone, Default)]
 pub struct CollisionMeshGeometry {
     /// In the model's own space.
     pub positions: Vec<Vec3>,
@@ -55,6 +56,17 @@ pub fn model_collision_geometry(model: &Model) -> (Vec<CollisionMeshGeometry>, u
     (out, skipped)
 }
 
+/// All of them as one.
+pub fn joined(parts: Vec<CollisionMeshGeometry>) -> CollisionMeshGeometry {
+    let mut all = CollisionMeshGeometry::default();
+    for part in parts {
+        let first = all.positions.len() as u32;
+        all.positions.extend(part.positions);
+        all.indices.extend(part.indices.iter().map(|i| i + first));
+    }
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,7 +88,19 @@ mod tests {
             aabb_min: Vec3::ZERO,
             aabb_max: Vec3::ONE,
             skinning: skinned.then(Vec::new),
+            levels: None,
         }
+    }
+
+    #[test]
+    fn a_joined_part_keeps_its_own_corners() {
+        let [one, other] = [1.0, 2.0].map(|x| {
+            let mesh = mesh_with(&[[x; 3], [x, 0.0, 0.0], [0.0, x, 0.0]], false);
+            mesh_collision_geometry(&mesh).unwrap()
+        });
+        let all = joined(vec![one.clone(), other.clone()]);
+        assert_eq!(all.indices, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(all.positions, [one.positions, other.positions].concat());
     }
 
     #[test]

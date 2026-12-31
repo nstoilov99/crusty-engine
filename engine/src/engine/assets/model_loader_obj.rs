@@ -146,6 +146,7 @@ fn convert_tobj_mesh(mesh: &tobj::Mesh) -> Result<LoadedMesh, Box<dyn std::error
         aabb_min: aabb.min,
         aabb_max: aabb.max,
         skinning: None,
+        levels: None,
     })
 }
 

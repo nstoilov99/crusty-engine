@@ -58,6 +58,8 @@ struct AlwaysPacked {
 
 /// Cooks what this package needs.
 pub fn content(package: &Package, log: Log) -> Result<Content, String> {
+    // Of a save meanwhile, `check_current` tells. The editor does not wait for a package.
+    drop(asset_source::finish_saves().map_err(|e| e.to_string())?);
     let (mut files, why) = used(package)?;
     if package.server.is_some() && !why.contains_key(WORLD_SCENE) {
         return Err(format!(

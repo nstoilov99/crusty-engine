@@ -180,7 +180,7 @@ impl PickSource for Drawn<'_> {
         if let Some(model) = self.read.0.borrow().get(mesh_path) {
             return Some(PickGeometry::Model(model.clone()));
         }
-        let ground = self.ground.and_then(|it| it.ground(mesh_path));
+        let ground = self.ground.and_then(|it| it.ground_model(mesh_path));
         let model = match ground {
             Some(model) => Arc::new(model),
             None => self.assets.models.peek_or_read(mesh_path).ok()?,

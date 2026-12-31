@@ -32,6 +32,7 @@ pub use crusty_gui::paint::{Painter, TextureId};
 use crusty_gui::shell::input as shell_input;
 #[cfg(feature = "editor")]
 use crusty_gui::style::Style;
+pub use crusty_gui::text::Elide;
 use crusty_gui::text::TextRenderer;
 pub use crusty_gui::ui_tree::Lookup;
 

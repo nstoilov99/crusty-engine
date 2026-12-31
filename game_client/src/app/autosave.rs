@@ -6,6 +6,7 @@ use rust_engine::engine::editor::autosave::{self, Autosave, CopyOf, Left, LeftCo
 use rust_engine::engine::editor::blend_space_editor::BlendSpaceEditorState;
 use rust_engine::engine::editor::curve_editor::CurveEditorState;
 use rust_engine::engine::editor::graph_editor::GraphEditorState;
+use rust_engine::engine::editor::ground_edits::CopiedGround;
 use rust_engine::engine::editor::start_screen_crusty::ago;
 use rust_engine::engine::editor::table_samples;
 use rust_engine::engine::scene::load_scene_from_string;
@@ -225,12 +226,22 @@ impl App {
 
     /// In a tab of its own, in place of the one that has the scene as its file is.
     fn restore_scene(&mut self, path: &str, text: &str) -> Result<(), String> {
+        // Before a tab opens: it would have no ground, and get a newer copy without that.
+        let ground = CopiedGround::read(text)?;
+        let sectors = match ground.is_empty() {
+            true => Vec::new(),
+            false => read_manifest(path)?.sectors,
+        };
+        ground.check(&sectors)?;
         let old = self.open_scene_on_file(path);
         self.open_in_new_tab(path, |registry, world| {
             load_scene_from_string(registry, world, text, path)
         })?;
         self.editor.scene.command_history.mark_unsaved();
         self.editor.scene.active_dirty = true;
+        let edits = self.editor.scene.roots.ground_mut();
+        let told = edits.restore(ground);
+        self.tell_of_ground(told);
         if let Some(old) = old {
             self.close_scene(old);
         }
@@ -373,7 +384,7 @@ impl App {
         let scene = &self.editor.scene;
         let (path, name, world, roots) = if id == scene.registry.active_id {
             if let Some(snapshot) = &self.editor.play.snapshot {
-                return Ok(snapshot.scene_data.clone());
+                return Ok(snapshot.scene_data.clone() + &scene.roots.ground().to_text());
             }
             let (path, name) = (&scene.current_scene_relative, &scene.current_scene_name);
             (path, name, self.core.game_world.hecs(), &scene.roots)
@@ -393,6 +404,7 @@ impl App {
             let prefab = edited_prefab(registry, world, files, path, order, editor)?;
             return Ok(prefab.to_text(registry));
         }
-        Ok(scene_text(registry, world, name, order, editor))
+        let text = scene_text(registry, world, name, order, editor);
+        Ok(text + &roots.ground().to_text())
     }
 }

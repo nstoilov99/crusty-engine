@@ -1,20 +1,23 @@
-//! WorldStreamer core: manifest loading/validation and the pure desired-set
-//! logic (Chebyshev rings with hysteresis, ordered load/unload ops).
+//! WorldStreamer core: manifest loading/validation, and which collision is to be there
+//! (Chebyshev rings with hysteresis, ordered load/unload ops). What ground is drawn is
+//! decided in `sectors.rs`.
 //!
 //! Scenes without a world manifest (`world/<scene name>.world.ron`) keep the
 //! monolithic load path — the streamer stays inert. Failure policy mirrors
 //! M2 collision loading: warn + degrade, never crash.
 
-use super::ground::cell_model;
+use super::ground::{Ground, Piece};
+use super::props;
 use crate::engine::assets::asset_source;
 use crate::engine::assets::Model;
 use crate::engine::collision::{collision_dir_rel, scene_name, world_manifest_rel};
 use crate::engine::ecs::events::Event;
 use game_shared::collision::format::CollisionManifest;
+use game_shared::props::Prop;
 use game_shared::terrain::{sector_of, Terrain};
 use game_shared::world_manifest::{CellEntry, WorldManifest};
 use glam::{IVec2, Vec2};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// How the mesh names of all streamed ground begin.
@@ -30,8 +33,8 @@ pub struct ZoneChanged {
 
 impl Event for ZoneChanged {}
 
-/// Streaming radii and budgets. `r_load < r_unload` gives hysteresis:
-/// cells load at Chebyshev distance ≤ `r_load` and unload only beyond
+/// Radii of the collision, and budgets. `r_load < r_unload` gives hysteresis:
+/// it loads at Chebyshev distance ≤ `r_load` and unload only beyond
 /// `r_unload`, so a center oscillating on a boundary never thrashes.
 #[derive(Debug, Clone, Copy)]
 pub struct StreamingConfig {
@@ -39,7 +42,7 @@ pub struct StreamingConfig {
     pub r_unload: i32,
     /// Main-thread streaming budget per frame, in milliseconds.
     pub budget_ms: f32,
-    /// Max IO requests in flight on the streamer worker.
+    /// How many jobs the streamer's workers have at most.
     pub max_in_flight: usize,
 }
 
@@ -49,7 +52,7 @@ impl Default for StreamingConfig {
             r_load: 2,
             r_unload: 3,
             budget_ms: 1.0,
-            max_in_flight: 2,
+            max_in_flight: 32,
         }
     }
 }
@@ -68,7 +71,9 @@ pub struct LoadedWorld {
     /// the world manifest).
     pub cooked_chunks: HashMap<IVec2, u64>,
     /// The ground of the whole world, which its cells are made of when they load.
-    pub terrain: Arc<Terrain>,
+    pub ground: Arc<Ground>,
+    /// Those that are drawn wherever the camera is. `None` if there are none, or no file.
+    pub large_props: Option<Vec<Prop>>,
 }
 
 impl LoadedWorld {
@@ -84,29 +89,15 @@ impl LoadedWorld {
             .map(|&i| &self.manifest.cells[i])
     }
 
-    /// Whether there is a cell with ground. A sector that could not be read stays that way.
-    pub fn has_cell(&self, coord: IVec2) -> bool {
-        #[cfg(test)]
-        tests::VISITED.set(tests::VISITED.get() + 1);
-        self.cell_by_coord.contains_key(&coord) && self.terrain.sector(sector_of(coord)).is_some()
-    }
-
-    /// All that [`Self::has_cell`] is true of. Not for something that runs in every frame.
-    pub fn cell_coords(&self) -> HashSet<IVec2> {
-        let all = self.cell_by_coord.keys().copied();
-        all.filter(|cell| self.has_cell(*cell)).collect()
-    }
-
-    /// The name of the mesh of a cell's ground. There is no file of it.
-    pub fn ground_path(&self, coord: IVec2) -> String {
-        format!("{GROUND}{}/{}_{}", self.name, coord.x, coord.y)
+    /// The name of the mesh of a piece of the ground. There is no file of it.
+    pub fn ground_path(&self, piece: Piece) -> String {
+        format!("{GROUND}{}/{piece}", self.name)
     }
 
     /// Makes the mesh again that has this name. `None` for any other mesh.
-    pub fn ground(&self, path: &str) -> Option<Model> {
-        let cell = path.strip_prefix(GROUND)?.strip_prefix(&self.name)?;
-        let (x, y) = cell.strip_prefix('/')?.split_once('_')?;
-        cell_model(&self.terrain, IVec2::new(x.parse().ok()?, y.parse().ok()?))
+    pub fn ground_model(&self, path: &str) -> Option<Model> {
+        let piece = path.strip_prefix(GROUND)?.strip_prefix(&self.name)?;
+        self.ground.model(piece.strip_prefix('/')?.parse().ok()?)
     }
 
     /// Whether there is cooked collision for a cell.
@@ -114,13 +105,6 @@ impl LoadedWorld {
         #[cfg(test)]
         tests::VISITED.set(tests::VISITED.get() + 1);
         self.cooked_chunks.contains_key(&coord)
-    }
-
-    /// Not for something that runs in every frame.
-    pub fn chunk_coords(&self) -> HashSet<IVec2> {
-        #[cfg(test)]
-        tests::VISITED.set(tests::VISITED.get() + self.cooked_chunks.len());
-        self.cooked_chunks.keys().copied().collect()
     }
 
     /// Cooked chunk path for a coord (`collision/<scene name>/<x>_<y>.ccol`).
@@ -133,6 +117,24 @@ pub struct WorldLoadReport {
     pub warnings: Vec<String>,
     /// Present when the manifest was missing or invalid (streamer inert).
     pub disabled: Option<String>,
+}
+
+/// Whether a scene has a world to stream, also if that cannot be loaded.
+pub fn has_world(scene_relative: &str) -> bool {
+    world_manifest_rel(scene_relative).is_some_and(|it| asset_source::exists(&it))
+}
+
+/// What the world of a scene is made of.
+pub fn read_manifest(scene_relative: &str) -> Result<WorldManifest, String> {
+    let path = world_manifest_rel(scene_relative)
+        .ok_or_else(|| format!("'{scene_relative}' is not in `scenes`"))?;
+    let manifest: WorldManifest =
+        asset_source::read_content(&path).map_err(|e| format!("unreadable {path}: {e}"))?;
+    // Callers may pass OS-native separators; the manifest is authored with
+    // forward slashes.
+    let checked = manifest.check(&scene_relative.replace('\\', "/"));
+    checked.map_err(|e| format!("{path}: {e}"))?;
+    Ok(manifest)
 }
 
 /// Loads and validates the world manifest for a scene. Returns `None` in the
@@ -155,20 +157,19 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
     ) else {
         return disabled(format!("'{scene_relative}' is not in `scenes`"));
     };
+    // Until all is read, or some heights would be of before a save and others of after it.
+    let saves = match asset_source::finish_saves() {
+        Ok(saves) => saves,
+        Err(e) => return disabled(e.to_string()),
+    };
     if !asset_source::exists(&manifest_rel) {
         return disabled(format!("no world manifest ({manifest_rel})"));
     }
 
-    let manifest: WorldManifest = match asset_source::read_content(&manifest_rel) {
-        Ok(m) => m,
-        Err(e) => return disabled(format!("unreadable {manifest_rel}: {e}")),
+    let manifest = match read_manifest(scene_relative) {
+        Ok(manifest) => manifest,
+        Err(e) => return disabled(e),
     };
-
-    // Callers may pass OS-native separators; the manifest is authored with
-    // forward slashes.
-    if let Err(e) = manifest.check(&scene_relative.replace('\\', "/")) {
-        return disabled(format!("{manifest_rel}: {e}"));
-    }
 
     let mut warnings = Vec::new();
 
@@ -213,7 +214,14 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
     let (terrain, missing) = Terrain::read(&manifest.sectors, |path| {
         asset_source::read_bytes(path).map_err(|e| e.to_string())
     });
+    drop(saves);
     warnings.extend(missing.iter().map(|e| format!("{e} — no ground there")));
+
+    let large_props = manifest.large_props.as_ref().map(props::read).transpose();
+    let large_props = large_props.unwrap_or_else(|e| {
+        warnings.push(format!("{e} — none of its props there"));
+        None
+    });
 
     (
         Some(LoadedWorld {
@@ -222,7 +230,8 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
             manifest,
             cell_by_coord,
             cooked_chunks,
-            terrain: Arc::new(terrain),
+            ground: Arc::new(Ground::new(terrain)),
+            large_props,
         }),
         WorldLoadReport {
             warnings,
@@ -273,23 +282,14 @@ pub fn diff_ops(
     StreamOps { loads, unloads }
 }
 
-/// Full-world diff (editor mode): everything `available` loads
-/// (nearest-first from `center`), anything resident that left `available`
-/// unloads. No rings, no hysteresis.
-pub fn full_ops(center: IVec2, resident: &HashSet<IVec2>, available: &HashSet<IVec2>) -> StreamOps {
-    let mut loads: Vec<IVec2> = available.difference(resident).copied().collect();
-    loads.sort_by_key(|c| (chebyshev(*c, center), c.y, c.x));
-    let mut unloads: Vec<IVec2> = resident.difference(available).copied().collect();
-    unloads.sort_by_key(|c| (-chebyshev(*c, center), c.y, c.x));
-    StreamOps { loads, unloads }
-}
-
 /// What a cell is made of, of which a [`Fault`] holds back one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Ground,
     Textures,
     Collision,
+    /// The small ones of the sector that the cell is in.
+    Props,
 }
 
 /// Makes a part of a cell late, to see that a flight over the world tells.
@@ -302,9 +302,14 @@ pub struct Fault {
 }
 
 impl Fault {
-    /// Whether this part cannot be had yet. To be asked once in each frame that wants it.
-    pub fn holds_back(&mut self, part: Part, cell: IVec2) -> bool {
-        if (self.part, self.cell) != (part, cell) {
+    /// Whether this part cannot be had yet, of a cell, or of a sector if it is the props. To be
+    /// asked once in each frame that wants it.
+    pub fn holds_back(&mut self, part: Part, at: IVec2) -> bool {
+        let place = match self.part {
+            Part::Props => sector_of(self.cell),
+            _ => self.cell,
+        };
+        if (self.part, place) != (part, at) {
             return false;
         }
         match &mut self.frames {
@@ -324,20 +329,24 @@ impl Fault {
 #[derive(Default)]
 pub struct WorldStreamer {
     pub config: StreamingConfig,
-    /// Editor mode: keep the entire world resident instead of rings around
-    /// the streaming center.
-    pub full_world: bool,
     /// Headless: every load the frame asks for finishes inside that frame,
     /// with no time budget, so two runs stream identically.
     pub synchronous: bool,
     /// Headless, `--offset`: how far the cells stand from where they were baked. The
-    /// cooked collision stays there.
+    /// cooked collision stays there. Not to be changed while a world is streamed.
     pub offset: Vec2,
     /// Headless, `--late`: keeps a part of one cell from being there in time.
     pub fault: Option<Fault>,
+    /// Headless, `--whole-ground`: every cell shows all of its heights, however far away. That
+    /// is what the picture is held to.
+    pub whole_ground: bool,
+    /// Headless, `--no-props`: the ground alone, so that a picture tells of nothing else.
+    pub no_props: bool,
+    /// Headless, `--slow`: holds back whatever has been loaded for this many frames.
+    pub slow: u32,
     pub(super) world: Option<LoadedWorld>,
     current_zone: Option<u32>,
-    /// Lifecycle execution state (IO worker, residency, in-flight tokens).
+    /// Lifecycle execution state (workers, residency, in-flight tokens).
     pub(super) runtime: super::lifecycle::Runtime,
 }
 
@@ -352,6 +361,7 @@ impl WorldStreamer {
         );
         let (world, report) = load_world(scene_relative);
         self.world = world;
+        self.runtime.change = Default::default();
         self.current_zone = None;
         report
     }
@@ -399,10 +409,11 @@ impl WorldStreamer {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    use game_shared::terrain::Sector;
+    use game_shared::terrain::{sector_of, Sector};
     use game_shared::world_manifest::{ControllerRef, WORLD_MANIFEST_VERSION};
+    use std::collections::HashSet;
 
     fn grid(min: i32, max: i32) -> HashSet<IVec2> {
         let mut s = HashSet::new();
@@ -526,7 +537,7 @@ mod tests {
 
     /// With flat ground and collision, `size` cells each way. Those east of the origin are in
     /// zone 1.
-    fn world(size: i32) -> LoadedWorld {
+    pub(in super::super) fn world(size: i32) -> LoadedWorld {
         let places = -size / 2..size / 2;
         let cells = places
             .clone()
@@ -549,7 +560,8 @@ mod tests {
             collision_dir: "collision/test".into(),
             cell_by_coord: coords.clone().zip(0..).collect(),
             cooked_chunks: coords.map(|at| (at, 0)).collect(),
-            terrain: Arc::new(terrain),
+            ground: Arc::new(Ground::new(terrain)),
+            large_props: None,
             manifest: WorldManifest {
                 version: WORLD_MANIFEST_VERSION,
                 scene: "scenes/test.scene".into(),
@@ -563,6 +575,8 @@ mod tests {
                 cells,
                 zones: Vec::new(),
                 spawn_points: Vec::new(),
+                prop_kinds: Vec::new(),
+                large_props: None,
             },
         }
     }
@@ -570,17 +584,22 @@ mod tests {
     #[test]
     fn the_ground_is_found_again_by_the_name_of_its_mesh() {
         let world = world(8);
-        for cell in [IVec2::new(-4, 3), IVec2::ZERO] {
-            let model = world.ground(&world.ground_path(cell)).expect("ground");
-            assert_eq!(model.name, format!("cell_{}_{}", cell.x, cell.y));
+        let names = [
+            (Piece::Cell(IVec2::new(-4, 3)), "cell_-4_3"),
+            (Piece::Sector(IVec2::new(-1, 0)), "sector_-1_0"),
+        ];
+        for (piece, name) in names {
+            let model = world.ground_model(&world.ground_path(piece));
+            assert_eq!(model.expect("ground").name, name);
         }
-        assert!(world.ground(&world.ground_path(IVec2::splat(4))).is_none());
+        let beyond = world.ground_path(Piece::Cell(IVec2::splat(4)));
+        assert!(world.ground_model(&beyond).is_none());
         for other in [
             "models/cube.mesh",
-            "__terrain__/other/0_0",
+            "__terrain__/other/cell_0_0",
             "__terrain__/test",
         ] {
-            assert!(world.ground(other).is_none(), "{other}");
+            assert!(world.ground_model(other).is_none(), "{other}");
         }
     }
 
@@ -602,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_looks_at_as_many_cells_in_a_large_world_as_in_a_small_one() {
+    fn a_frame_looks_at_as_many_chunks_in_a_large_world_as_in_a_small_one() {
         let visited = |size: i32| {
             let mut streamer = WorldStreamer {
                 world: Some(world(size)),
@@ -610,12 +629,12 @@ mod tests {
             };
             VISITED.set(0);
             streamer.update_zone(IVec2::ZERO);
-            let (cells, chunks) = streamer.wanted(IVec2::ZERO).expect("a world");
-            assert_eq!((cells.loads.len(), chunks.loads.len()), (25, 25));
+            let chunks = streamer.wanted_chunks(IVec2::ZERO).expect("a world");
+            assert_eq!(chunks.loads.len(), 25);
             VISITED.get()
         };
-        assert_eq!(visited(32), 50);
-        assert_eq!(visited(128), 50);
+        assert_eq!(visited(32), 25);
+        assert_eq!(visited(128), 25);
     }
 
     #[test]

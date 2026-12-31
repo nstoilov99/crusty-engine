@@ -8,6 +8,8 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
 pub mod ability_cooldown_table;
 pub mod ability_cooldown_type;
+pub mod ability_table;
+pub mod ability_type;
 pub mod account_table;
 pub mod account_type;
 pub mod active_cast_table;
@@ -50,6 +52,7 @@ pub mod player_table;
 pub mod player_type;
 pub mod projectile_table;
 pub mod projectile_type;
+pub mod publish_abilities_reducer;
 pub mod put_collision_reducer;
 pub mod report_to_neighbour_reducer;
 pub mod run_parity_trace_reducer;
@@ -66,6 +69,8 @@ pub mod zone_type;
 
 pub use ability_cooldown_table::*;
 pub use ability_cooldown_type::AbilityCooldown;
+pub use ability_table::*;
+pub use ability_type::Ability;
 pub use account_table::*;
 pub use account_type::Account;
 pub use active_cast_table::*;
@@ -108,6 +113,7 @@ pub use player_table::*;
 pub use player_type::Player;
 pub use projectile_table::*;
 pub use projectile_type::Projectile;
+pub use publish_abilities_reducer::publish_abilities;
 pub use put_collision_reducer::put_collision;
 pub use report_to_neighbour_reducer::report_to_neighbour;
 pub use run_parity_trace_reducer::run_parity_trace;
@@ -151,6 +157,9 @@ pub enum Reducer {
     Ping {
         nonce: u64,
     },
+    PublishAbilities {
+        text: String,
+    },
     PutCollision {
         bytes: Vec<u8>,
     },
@@ -189,6 +198,7 @@ impl __sdk::Reducer for Reducer {
             Reducer::DevTeleport { .. } => "dev_teleport",
             Reducer::EnterWorld => "enter_world",
             Reducer::Ping { .. } => "ping",
+            Reducer::PublishAbilities { .. } => "publish_abilities",
             Reducer::PutCollision { .. } => "put_collision",
             Reducer::ReportToNeighbour { .. } => "report_to_neighbour",
             Reducer::RunParityTrace { .. } => "run_parity_trace",
@@ -234,6 +244,11 @@ impl __sdk::Reducer for Reducer {
             Reducer::Ping { nonce } => __sats::bsatn::to_vec(&ping_reducer::PingArgs {
                 nonce: nonce.clone(),
             }),
+            Reducer::PublishAbilities { text } => {
+                __sats::bsatn::to_vec(&publish_abilities_reducer::PublishAbilitiesArgs {
+                    text: text.clone(),
+                })
+            }
             Reducer::PutCollision { bytes } => {
                 __sats::bsatn::to_vec(&put_collision_reducer::PutCollisionArgs {
                     bytes: bytes.clone(),
@@ -277,6 +292,7 @@ impl __sdk::Reducer for Reducer {
 #[allow(non_snake_case)]
 #[doc(hidden)]
 pub struct DbUpdate {
+    ability: __sdk::TableUpdate<Ability>,
     ability_cooldown: __sdk::TableUpdate<AbilityCooldown>,
     account: __sdk::TableUpdate<Account>,
     active_cast: __sdk::TableUpdate<ActiveCast>,
@@ -301,6 +317,9 @@ impl TryFrom<__ws::v2::TransactionUpdate> for DbUpdate {
         let mut db_update = DbUpdate::default();
         for table_update in __sdk::transaction_update_iter_table_updates(raw) {
             match &table_update.table_name[..] {
+                "ability" => db_update
+                    .ability
+                    .append(ability_table::parse_table_update(table_update)?),
                 "ability_cooldown" => db_update
                     .ability_cooldown
                     .append(ability_cooldown_table::parse_table_update(table_update)?),
@@ -375,6 +394,9 @@ impl __sdk::DbUpdate for DbUpdate {
     ) -> AppliedDiff<'_> {
         let mut diff = AppliedDiff::default();
 
+        diff.ability = cache
+            .apply_diff_to_table::<Ability>("ability", &self.ability)
+            .with_updates_by_pk(|row| &row.id);
         diff.ability_cooldown = cache
             .apply_diff_to_table::<AbilityCooldown>("ability_cooldown", &self.ability_cooldown)
             .with_updates_by_pk(|row| &row.key);
@@ -430,6 +452,9 @@ impl __sdk::DbUpdate for DbUpdate {
         let mut db_update = DbUpdate::default();
         for table_rows in raw.tables {
             match &table_rows.table[..] {
+                "ability" => db_update
+                    .ability
+                    .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "ability_cooldown" => db_update
                     .ability_cooldown
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
@@ -491,6 +516,9 @@ impl __sdk::DbUpdate for DbUpdate {
         let mut db_update = DbUpdate::default();
         for table_rows in raw.tables {
             match &table_rows.table[..] {
+                "ability" => db_update
+                    .ability
+                    .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
                 "ability_cooldown" => db_update
                     .ability_cooldown
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
@@ -554,6 +582,7 @@ impl __sdk::DbUpdate for DbUpdate {
 #[allow(non_snake_case)]
 #[doc(hidden)]
 pub struct AppliedDiff<'r> {
+    ability: __sdk::TableAppliedDiff<'r, Ability>,
     ability_cooldown: __sdk::TableAppliedDiff<'r, AbilityCooldown>,
     account: __sdk::TableAppliedDiff<'r, Account>,
     active_cast: __sdk::TableAppliedDiff<'r, ActiveCast>,
@@ -583,6 +612,7 @@ impl<'r> __sdk::AppliedDiff<'r> for AppliedDiff<'r> {
         event: &EventContext,
         callbacks: &mut __sdk::DbCallbacks<RemoteModule>,
     ) {
+        callbacks.invoke_table_row_callbacks::<Ability>("ability", &self.ability, event);
         callbacks.invoke_table_row_callbacks::<AbilityCooldown>(
             "ability_cooldown",
             &self.ability_cooldown,
@@ -1335,6 +1365,7 @@ impl __sdk::SpacetimeModule for RemoteModule {
     type QueryBuilder = __sdk::QueryBuilder;
 
     fn register_tables(client_cache: &mut __sdk::ClientCache<Self>) {
+        ability_table::register_table(client_cache);
         ability_cooldown_table::register_table(client_cache);
         account_table::register_table(client_cache);
         active_cast_table::register_table(client_cache);
@@ -1353,6 +1384,7 @@ impl __sdk::SpacetimeModule for RemoteModule {
         zone_table::register_table(client_cache);
     }
     const ALL_TABLE_NAMES: &'static [&'static str] = &[
+        "ability",
         "ability_cooldown",
         "account",
         "active_cast",

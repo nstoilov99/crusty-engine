@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use rust_engine::engine::world::detail::{Missing, DETAIL_RADIUS};
+use rust_engine::engine::world::detail::DETAIL_RADIUS;
 use rust_engine::engine::world::{flight, StreamingConfig};
 use serde::Serialize;
 use winit::dpi::PhysicalSize;
@@ -52,10 +52,10 @@ pub fn requested(args: &[String]) -> Result<bool, String> {
 struct Frame {
     /// Since the camera left the start, also beyond the end of the path.
     second: f32,
-    camera: [f32; 3],
     /// What the main thread spent on streaming, the materials of new cells included.
     streaming_ms: f32,
-    missing: Vec<Missing>,
+    #[serde(flatten)]
+    seen: Seen,
 }
 
 pub struct Fly {
@@ -67,7 +67,7 @@ pub struct Fly {
     second: f32,
     streaming: Duration,
     /// What the start still lacks.
-    waits_for: Vec<Missing>,
+    waits_for: Option<Seen>,
     frames: Vec<Frame>,
     /// How many were handed over, those of the wait too.
     sent: u64,
@@ -83,7 +83,7 @@ impl Fly {
             left: None,
             second: 0.0,
             streaming: Duration::ZERO,
-            waits_for: Vec::new(),
+            waits_for: None,
             frames: Vec::new(),
             sent: 0,
             failure: None,
@@ -106,20 +106,19 @@ impl Fly {
     }
 
     /// The frame was handed over.
-    pub fn end_frame(&mut self, Seen { camera, missing }: Seen) {
+    pub fn end_frame(&mut self, seen: Seen) {
         self.sent += 1;
         if self.left.is_none() {
-            if missing.is_empty() {
+            if seen.missing.is_empty() && seen.waiting == 0 {
                 self.left = Some(Instant::now());
             }
-            self.waits_for = missing;
+            self.waits_for = Some(seen);
             return;
         }
         self.frames.push(Frame {
             second: self.second,
-            camera,
             streaming_ms: self.streaming.as_secs_f32() * 1000.0,
-            missing,
+            seen,
         });
     }
 
@@ -178,6 +177,7 @@ impl Fly {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rust_engine::engine::world::detail::Missing;
 
     fn args(text: &str) -> Vec<String> {
         text.split(' ').map(String::from).collect()
@@ -187,6 +187,8 @@ mod tests {
         Seen {
             camera: [1.0, 2.0, 3.0],
             missing: missing.to_vec(),
+            uncovered: Vec::new(),
+            waiting: 0,
         }
     }
 
@@ -204,15 +206,19 @@ mod tests {
         ground: true,
         textures: true,
         collision: false,
+        props: false,
     };
 
     #[test]
     fn the_clock_starts_once_nothing_of_the_start_is_missing() {
         let mut fly = Fly::from_args(&args("game --fly out.json")).expect("asked for");
-        for lacks in [&[MISSING][..], &[MISSING], &[]] {
+        for (lacks, waiting) in [(&[MISSING][..], 1), (&[], 1), (&[], 0)] {
             fly.begin_frame();
             assert_eq!(fly.second(), 0.0);
-            fly.end_frame(seen(lacks));
+            fly.end_frame(Seen {
+                waiting,
+                ..seen(lacks)
+            });
         }
         assert_eq!(fly.frames, [], "the wait is no part of it");
         std::thread::sleep(Duration::from_millis(5));
@@ -223,7 +229,7 @@ mod tests {
             panic!("{:?}", fly.frames);
         };
         assert_eq!(
-            (frame.second, &frame.missing[..]),
+            (frame.second, &frame.seen.missing[..]),
             (fly.second(), &[MISSING][..])
         );
     }

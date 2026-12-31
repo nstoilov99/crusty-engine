@@ -10,7 +10,8 @@
 use game_shared::collision::format::{collision_hash, ManifestChunk};
 use game_shared::collision::{ChunkStore, CELL_MISSING};
 use game_shared::combat::{
-    self, AbilityId, AbilityKind, TargetView, NPC_HP_MAX, PLAYER_HP_MAX, PLAYER_MANA_MAX,
+    self, ability_of_key, launch, Abilities, AbilityId, AbilityKind, TargetView, NO_ABILITIES,
+    NPC_HP_MAX, PLAYER_HP_MAX, PLAYER_MANA_MAX,
 };
 use game_shared::hash::fnv1a_64;
 use game_shared::motion::broadphase::Broadphase;
@@ -135,6 +136,9 @@ pub struct Config {
     /// Clients compare it with that of their own at connect; mismatch = refuse,
     /// since the two sides would simulate against different geometry.
     collision_manifest_hash: u64,
+    /// Of the rows of `ability` (`combat::Abilities::hash`), `NO_ABILITIES` before the first
+    /// [`publish_abilities`].
+    abilities_hash: u64,
     /// Soft build stamp (M9 D4): mismatch is a client-side warning, never a
     /// refusal. Kept current by `set_build_id` (init only runs on the first
     /// publish).
@@ -378,9 +382,28 @@ pub struct Npc {
     last_update_micros: i64,
 }
 
-/// Per-(entity, ability) cooldown end time (plan D2). PK is the
+/// The numbers of an ability, a row of `content/data/abilities.table`. What it does is code,
+/// by its id. Without a row nobody can cast it. Only [`publish_abilities`] writes it, and it
+/// may do so while people play: each step of a cast takes the row of that moment.
+#[table(accessor = ability, public)]
+#[derive(Clone, PartialEq)]
+pub struct Ability {
+    #[primary_key]
+    id: u16,
+    name: String,
+    slot: u8,
+    cast_secs: f32,
+    cooldown_secs: f32,
+    mana_cost: f32,
+    range_m: f32,
+    amount: f32,
+    projectile_speed_mps: f32,
+}
+
+/// Per-(entity, ability) cooldown (plan D2). PK is the
 /// deterministic `combat::cooldown_key` — upsert-by-PK, no auto_inc + scan.
-/// End-times (not durations) so replication latency can't skew HUD sweeps.
+/// Times (not durations) so replication latency can't skew HUD sweeps, and so that a
+/// cooldown that runs stays as it is when the ability gets another one.
 /// Expired rows are GC'd in `tick`.
 #[table(accessor = ability_cooldown, public)]
 pub struct AbilityCooldown {
@@ -389,6 +412,7 @@ pub struct AbilityCooldown {
     #[index(btree)]
     entity_id: u64,
     ability_id: u16,
+    started_at_micros: i64,
     ready_at_micros: i64,
 }
 
@@ -698,6 +722,7 @@ pub fn init(ctx: &ReducerContext) {
         zone_id: None,
         database: ctx.database_identity(),
         collision_manifest_hash: 0,
+        abilities_hash: NO_ABILITIES,
         build_id: BUILD_ID.to_string(),
         world_scene: WORLD_SCENE.to_string(),
     });
@@ -889,6 +914,58 @@ fn set_collision(ctx: &ReducerContext, mut cells: Vec<WorldCell>) -> Result<(), 
     Ok(())
 }
 
+/// Gives the game the abilities of this text of `content/data/abilities.table`, all of them
+/// in one step. Owner-only. If the text has a mistake, everything stays as it was. What is
+/// there already writes nothing.
+#[reducer]
+pub fn publish_abilities(ctx: &ReducerContext, text: String) -> Result<(), String> {
+    require_owner(ctx)?;
+    let new = Abilities::read(&text).map_err(|mistakes| {
+        let mistakes: Vec<_> = mistakes.iter().map(ToString::to_string).collect();
+        mistakes.join("\n")
+    })?;
+    let mut cfg = ctx.db.config().id().find(0).ok_or("config row missing")?;
+    if cfg.abilities_hash == new.hash {
+        return Ok(());
+    }
+    if new.hash == NO_ABILITIES {
+        return Err("the hash of this table means no table. Change any number".into());
+    }
+    let table = ctx.db.ability();
+    let mut gone: Vec<u16> = table.iter().map(|row| row.id).collect();
+    for (key, row) in new.rows {
+        let (id, _) = ability_of_key(&key).ok_or("an ability without an id")?;
+        gone.retain(|gone| *gone != id.0);
+        let row = Ability {
+            id: id.0,
+            name: row.name,
+            slot: row.slot,
+            cast_secs: row.cast_secs,
+            cooldown_secs: row.cooldown_secs,
+            mana_cost: row.mana_cost,
+            range_m: row.range_m,
+            amount: row.amount,
+            projectile_speed_mps: row.projectile_speed_mps,
+        };
+        match table.id().find(row.id) {
+            None => _ = table.insert(row),
+            Some(was) if was != row => _ = table.id().update(row),
+            Some(_) => {}
+        }
+    }
+    for id in gone {
+        table.id().delete(id);
+    }
+    log::info!(
+        "abilities: {:016x} -> {:016x}",
+        cfg.abilities_hash,
+        new.hash
+    );
+    cfg.abilities_hash = new.hash;
+    ctx.db.config().id().update(cfg);
+    Ok(())
+}
+
 /// For reducers that only a neighbour's database may call: which one it is.
 fn require_neighbour(ctx: &ReducerContext) -> Result<u32, String> {
     let sender = ctx.db.zone().database().find(ctx.sender());
@@ -954,6 +1031,10 @@ pub fn enter_world(ctx: &ReducerContext) -> Result<(), String> {
     let zone = this_zone(ctx)
         .filter(|_| collision_store(ctx).is_some())
         .ok_or("this server has no collision yet, its publisher has to finish")?;
+    let config = ctx.db.config().id().find(0);
+    if config.is_none_or(|config| config.abilities_hash == NO_ABILITIES) {
+        return Err("this server has no abilities yet, its publisher has to finish".into());
+    }
     let account = match ctx.db.account().identity().find(ctx.sender()) {
         Some(account) => account,
         None if zone.zone_id == START_ZONE => new_account(ctx, alloc_character_id(ctx)),
@@ -1395,15 +1476,16 @@ fn line_of_sight(store: &ChunkStore, from: Vec3, to: Vec3) -> bool {
     dist <= f32::EPSILON || store.raycast(eye(from), delta / dist, dist).is_none()
 }
 
-fn upsert_cooldown(ctx: &ReducerContext, entity_id: u64, def: &combat::AbilityDef, now: i64) {
-    if def.cooldown_secs <= 0.0 {
+fn upsert_cooldown(ctx: &ReducerContext, entity_id: u64, ability: &Ability, now: i64) {
+    if ability.cooldown_secs <= 0.0 {
         return; // GCD-limited only
     }
     let row = AbilityCooldown {
-        key: combat::cooldown_key(entity_id, def.id),
+        key: combat::cooldown_key(entity_id, AbilityId(ability.id)),
         entity_id,
-        ability_id: def.id.0,
-        ready_at_micros: now + combat::micros(def.cooldown_secs) as i64,
+        ability_id: ability.id,
+        started_at_micros: now,
+        ready_at_micros: now + combat::micros(ability.cooldown_secs) as i64,
     };
     if ctx.db.ability_cooldown().key().find(row.key).is_some() {
         ctx.db.ability_cooldown().key().update(row);
@@ -1496,6 +1578,12 @@ fn respawn_player(ctx: &ReducerContext, mut p: Player, now: i64) {
     stop_and_settle(ctx, entity_id, yaw);
 }
 
+/// The numbers that an ability has now, and what it does. `None` if it is taken away.
+fn ability_now(ctx: &ReducerContext, id: u16) -> Option<(Ability, AbilityKind)> {
+    let row = ctx.db.ability().id().find(id)?;
+    Some((row, combat::ability(AbilityId(id))?.kind))
+}
+
 fn cast_err(e: combat::CastError) -> String {
     format!("cast rejected: {e:?}")
 }
@@ -1544,15 +1632,18 @@ pub fn cast_ability(
     let own = ctx.db.own_player().entity_id().find(caster.entity_id);
     let mut own = own.ok_or("own row missing")?;
     let now = now_micros(ctx);
-    let def = combat::ability(AbilityId(ability_id)).ok_or("unknown ability")?;
+    let (ability, kind) = ability_now(ctx, ability_id).ok_or("no such ability")?;
     let ready_at = ctx
         .db
         .ability_cooldown()
         .key()
-        .find(combat::cooldown_key(caster.entity_id, def.id))
+        .find(combat::cooldown_key(
+            caster.entity_id,
+            AbilityId(ability_id),
+        ))
         .map_or(0, |c| c.ready_at_micros);
     combat::can_cast(
-        def,
+        ability.mana_cost,
         now.max(0) as u64,
         own.gcd_until_micros.max(0) as u64,
         ready_at.max(0) as u64,
@@ -1569,13 +1660,13 @@ pub fn cast_ability(
                 .ok_or(cast_err(combat::CastError::TargetNotFound))?,
         )
     };
-    combat::target_legal(def.kind, caster.entity_id, target.as_ref().map(|t| &t.view))
+    combat::target_legal(kind, caster.entity_id, target.as_ref().map(|t| &t.view))
         .map_err(cast_err)?;
 
     let caster_pos = own.pos();
-    if def.kind.hostile_targeted() {
+    if kind.hostile_targeted() {
         let t = target.as_ref().expect("target_legal enforced presence");
-        if caster_pos.distance(t.pos) > def.range_m {
+        if caster_pos.distance(t.pos) > ability.range_m {
             return Err(cast_err(combat::CastError::OutOfRange));
         }
         if !line_of_sight(&store, caster_pos, t.pos) {
@@ -1585,7 +1676,7 @@ pub fn cast_ability(
 
     own.gcd_until_micros = now + combat::micros(combat::GCD_SECS) as i64;
 
-    if def.cast_secs > 0.0 {
+    if ability.cast_secs > 0.0 {
         upsert_active_cast(
             ctx,
             ActiveCast {
@@ -1594,7 +1685,7 @@ pub fn cast_ability(
                 target_entity_id,
                 cell_id: caster.cell_id,
                 start_micros: now,
-                finish_micros: now + combat::micros(def.cast_secs) as i64,
+                finish_micros: now + combat::micros(ability.cast_secs) as i64,
             },
         );
         ctx.db.own_player().entity_id().update(own);
@@ -1602,29 +1693,29 @@ pub fn cast_ability(
     }
 
     // Instant kinds: all remaining validation happens before any row write.
-    match def.kind {
+    match kind {
         AbilityKind::Strike => {
             let t = target.as_ref().expect("target_legal enforced presence");
             if !hits_target(&MotionConfig::default(), &store, caster_pos, t) {
                 return Err(cast_err(combat::CastError::NoLineOfSight));
             }
-            own.mana -= def.mana_cost;
-            upsert_cooldown(ctx, caster.entity_id, def, now);
+            own.mana -= ability.mana_cost;
+            upsert_cooldown(ctx, caster.entity_id, &ability, now);
             ctx.db.own_player().entity_id().update(own);
-            damage_entity(ctx, t.view.entity_id, def.amount, now);
+            damage_entity(ctx, t.view.entity_id, ability.amount, now);
         }
         AbilityKind::NovaAoe => {
             // A broadphase over live players + NPCs (caster excluded —
             // nothing hits itself), then a true radius filter.
             let bp = live_targets(ctx);
-            own.mana -= def.mana_cost;
-            upsert_cooldown(ctx, caster.entity_id, def, now);
+            own.mana -= ability.mana_cost;
+            upsert_cooldown(ctx, caster.entity_id, &ability, now);
             ctx.db.own_player().entity_id().update(own);
-            let candidates = bp.aoe_candidates(caster_pos, def.range_m).into_iter();
+            let candidates = bp.aoe_candidates(caster_pos, ability.range_m).into_iter();
             for id in candidates.filter(|id| *id != caster.entity_id) {
                 if let Some(t) = resolve_target(ctx, id) {
-                    if caster_pos.distance(t.pos) <= def.range_m {
-                        damage_entity(ctx, id, def.amount, now);
+                    if caster_pos.distance(t.pos) <= ability.range_m {
+                        damage_entity(ctx, id, ability.amount, now);
                     }
                 }
             }
@@ -1635,7 +1726,7 @@ pub fn cast_ability(
 }
 
 /// Cast completion (plan D3): runs from `move_tick` AFTER movement/interrupt
-/// consumption. Re-validates what can have changed mid-cast; failures fizzle
+/// consumption. Re-validates what can have changed mid-cast, the ability too; failures fizzle
 /// silently (a scheduled transaction must not abort per cast) — mana and
 /// cooldown only commit on success.
 fn complete_cast(
@@ -1645,7 +1736,7 @@ fn complete_cast(
     cast: &ActiveCast,
     now: i64,
 ) {
-    let Some(def) = combat::ability(AbilityId(cast.ability_id)) else {
+    let Some((ability, kind)) = ability_now(ctx, cast.ability_id) else {
         return;
     };
     let Some(mut caster) = ctx.db.player().entity_id().find(cast.entity_id) else {
@@ -1654,16 +1745,16 @@ fn complete_cast(
     let Some(mut own) = ctx.db.own_player().entity_id().find(cast.entity_id) else {
         return;
     };
-    if !caster.alive || caster.session.is_none() || own.mana < def.mana_cost {
+    if !caster.alive || caster.session.is_none() || own.mana < ability.mana_cost {
         return;
     }
     let caster_pos = own.pos();
-    match def.kind {
+    match kind {
         AbilityKind::Heal => {
-            own.mana -= def.mana_cost;
+            own.mana -= ability.mana_cost;
             ctx.db.own_player().entity_id().update(own);
-            caster.hp = (caster.hp + def.amount).min(caster.hp_max);
-            upsert_cooldown(ctx, cast.entity_id, def, now);
+            caster.hp = (caster.hp + ability.amount).min(caster.hp_max);
+            upsert_cooldown(ctx, cast.entity_id, &ability, now);
             ctx.db.player().entity_id().update(caster);
         }
         AbilityKind::Projectile => {
@@ -1672,23 +1763,18 @@ fn complete_cast(
             };
             if !t.view.alive
                 || !t.view.connected
-                || caster_pos.distance(t.pos) > def.range_m
+                || caster_pos.distance(t.pos) > ability.range_m
                 || !line_of_sight(store, caster_pos, t.pos)
             {
                 return;
             }
-            own.mana -= def.mana_cost;
+            own.mana -= ability.mana_cost;
             ctx.db.own_player().entity_id().update(own);
-            upsert_cooldown(ctx, cast.entity_id, def, now);
+            upsert_cooldown(ctx, cast.entity_id, &ability, now);
             let cell_id = caster.cell_id;
-            // Dumb-fire eye-to-eye (D4): aim above the target eye by ½·g·t²
-            // (first-order gravity compensation over the straight-line flight
-            // time). No homing — the target can outrun or dodge it.
             let origin = eye(caster_pos);
-            let dist = origin.distance(eye(t.pos)).max(0.001);
-            let t_flight = dist / def.projectile_speed_mps;
-            let aim = eye(t.pos) + Vec3::Z * 0.5 * cfg.gravity * t_flight * t_flight;
-            let vel = (aim - origin).normalize() * def.projectile_speed_mps;
+            let speed = ability.projectile_speed_mps;
+            let vel = launch(origin, eye(t.pos), speed, cfg.gravity);
             ctx.db.projectile().insert(Projectile {
                 entity_id: alloc_entity_id(ctx),
                 caster_entity_id: cast.entity_id,
@@ -1968,7 +2054,7 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
         let bp = live_targets(ctx);
         let lifetime = combat::micros(combat::PROJECTILE_LIFETIME_SECS) as i64;
         // Caster transparency window: the bolt spawns at the caster's eye,
-        // inside their own capsule — ignore caster hits for two ticks.
+        // inside their own capsule — it goes through them for two ticks.
         let grace = 2 * (MOVE_TICK_MS as i64) * 1000;
         for mut row in projectiles {
             if now - row.spawned_at_micros >= lifetime {
@@ -1980,23 +2066,14 @@ pub fn move_tick(ctx: &ReducerContext, _timer: MoveTimer) -> Result<(), String> 
                 pos: Vec3::new(row.x, row.y, row.z),
                 vel: Vec3::new(row.vx, row.vy, row.vz),
             };
-            let flying = match projectile_step(&cfg, store, &bp, sim, cfg.gravity, dt) {
+            let is_new = now - row.spawned_at_micros < grace;
+            let caster = is_new.then_some(row.caster_entity_id);
+            let flying = match projectile_step(&cfg, store, &bp, caster, sim, cfg.gravity, dt) {
                 SweepOutcome::Hit(hit) => match hit.kind {
-                    HitKind::Entity { entity_id }
-                        if entity_id == row.caster_entity_id
-                            && now - row.spawned_at_micros < grace =>
-                    {
-                        // Integrate through the caster as if nothing was hit.
-                        let vel = sim.vel - Vec3::Z * cfg.gravity * dt;
-                        Some(SimProjectile {
-                            pos: sim.pos + vel * dt,
-                            vel,
-                        })
-                    }
                     HitKind::Entity { entity_id } => {
-                        let amount =
-                            combat::ability(AbilityId(row.ability_id)).map_or(0.0, |d| d.amount);
-                        damage_entity(ctx, entity_id, amount, now);
+                        if let Some((ability, _)) = ability_now(ctx, row.ability_id) {
+                            damage_entity(ctx, entity_id, ability.amount, now);
+                        }
                         None
                     }
                     HitKind::World { .. } => None,
@@ -2089,10 +2166,9 @@ pub struct ParityResult {
 #[reducer]
 pub fn run_parity_trace(ctx: &ReducerContext, trace_id: String) -> Result<(), String> {
     let store = collision_store(ctx).ok_or("collision unavailable")?;
-    let trace = motion::trace::load_embedded(&trace_id)?;
     let report = {
         let _watch = spacetimedb::log_stopwatch::LogStopwatch::new("parity_trace_replay");
-        trace.replay(&store)?
+        motion::trace::replay_embedded(&trace_id, &store)?
     };
     log::info!(
         "parity trace {trace_id:?}: {} steps, end {:?}, max err {:.6}",

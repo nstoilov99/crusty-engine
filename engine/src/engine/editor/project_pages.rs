@@ -268,17 +268,17 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
 
     rows.section("Streaming");
     let words = [
-        "Load radius",
-        "A large world is cut into square cells. Those this close to the player are loaded",
+        "Collision load radius",
+        "The collision of a large world is cut into square cells. Those this close to the player are loaded",
     ];
     let radius = &mut c.stream_r_load;
     rows.count(ui, words, radius, saved.stream_r_load, 0..=8, "cells");
     rows.note(
         ui,
-        "A large world is cut into cells. These are the ones around the player.",
+        "The collision of a large world is cut into cells. These are the ones around the player.",
     );
     let words = [
-        "Unload radius",
+        "Collision unload radius",
         "The cells farther away than this are taken out of memory",
     ];
     // With the same number, a player who walks along an edge loads a cell again and again.
@@ -314,7 +314,14 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
         "So many cells are read from disk at the same time",
     ];
     let cells = &mut c.stream_max_in_flight;
-    rows.count(ui, words, cells, saved.stream_max_in_flight, 1..=8, "cells");
+    rows.count(
+        ui,
+        words,
+        cells,
+        saved.stream_max_in_flight,
+        1..=64,
+        "cells",
+    );
 }
 
 fn networking(

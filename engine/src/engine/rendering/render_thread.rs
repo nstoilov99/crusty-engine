@@ -637,6 +637,7 @@ impl RenderThread {
                         let render_target = RenderTarget::Texture { image: vt.image() };
                         match deferred_renderer.render(
                             &packet.meshes,
+                            packet.props.as_ref(),
                             &packet.materials,
                             &packet.light_data,
                             packet.sky.as_ref(),
@@ -820,6 +821,7 @@ impl RenderThread {
                     };
                     match deferred_renderer.render(
                         &packet.meshes,
+                        packet.props.as_ref(),
                         &packet.materials,
                         &packet.light_data,
                         packet.sky.as_ref(),
@@ -1497,14 +1499,14 @@ mod tests {
 
         let mut packet = empty_packet(&materials(&gpu, &ready), 1);
         packet.meshes.push(DrawnMesh {
-            largest_scale: 1.0,
-            geometry: gpu
-                .geometry
-                .add(&[Vertex3D::default(); 3], &[0, 1, 2])
-                .expect("a mesh"),
-            mesh_index: 0,
-            bounds: crate::engine::math::Aabb::new(glam::Vec3::ZERO, glam::Vec3::ZERO),
             instance_count: 1,
+            ..DrawnMesh::new(
+                gpu.geometry
+                    .add(&[Vertex3D::default(); 3], &[0, 1, 2])
+                    .expect("a mesh"),
+                0,
+                crate::engine::math::Aabb::new(glam::Vec3::ZERO, glam::Vec3::ZERO),
+            )
         });
         assert!(rt.send(packet).is_ok());
         let frame = rt.wait_frame_finished(1).expect("frame renders");
@@ -1670,11 +1672,12 @@ mod tests {
             packet.light_data.ambient_above = [1.0; 3];
             packet.light_data.ambient_below = [1.0; 3];
             packet.meshes.push(DrawnMesh {
-                largest_scale: 1.0,
-                geometry: wall.clone(),
-                mesh_index: 0,
-                bounds: Aabb::from_points(corners.iter().map(|c| c.position.into())),
                 instance_count: 1,
+                ..DrawnMesh::new(
+                    wall.clone(),
+                    0,
+                    Aabb::from_points(corners.iter().map(|c| c.position.into())),
+                )
             });
             packet.cull_check = Some(CullCheck {
                 instances: instances.to_vec(),
@@ -1774,6 +1777,71 @@ mod tests {
         assert!(middles[1] < middles[0] / 2, "in the shadow: {middles:?}");
     }
 
+    #[test]
+    fn a_dropped_packet_loses_no_prop_upload_and_another_world_has_its_own_arena() {
+        use crate::engine::rendering::rendering_3d::{create_cube, GpuMesh, PropArena};
+        use game_shared::props::Prop;
+        use glam::{Vec2, Vec3};
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let mut rt = RenderThread::spawn(test_config(gpu.clone(), vec![1, 2]));
+        let store = materials(&gpu, &wait_ready(&rt));
+        let (vertices, indices) = create_cube();
+        let half = Vec3::splat(0.5);
+        let mesh = GpuMesh::new(
+            &gpu.geometry,
+            &vertices,
+            &indices,
+            Vec3::ZERO,
+            1.0,
+            -half,
+            half,
+        )
+        .unwrap();
+        let world = |place| {
+            let mut arena =
+                PropArena::new(gpu.geometry.clone(), &[(0, &mesh)], [&[1][..]], Vec3::ZERO)
+                    .unwrap();
+            let prop = Prop {
+                place,
+                size: 2.0,
+                heading: Vec2::X,
+                kind: 0,
+            };
+            arena
+                .add(arena.stager().stage(0, vec![prop]).unwrap())
+                .unwrap();
+            arena
+        };
+        let packet = |arena: &PropArena, frame| {
+            let mut packet = empty_packet(&store, frame);
+            packet.props = Some(arena.frame(None, vec![0]).unwrap());
+            packet.cull_check = Some(CullCheck {
+                instances: vec![],
+                hashes: vec![],
+            });
+            packet
+        };
+        let first = world(Vec3::ZERO);
+        drop(packet(&first, 0));
+        assert!(rt.send(packet(&first, 1)).is_ok());
+        drop(first);
+        let next = world(Vec3::NEG_X * 50.0);
+        assert!(rt.send(packet(&next, 2)).is_ok());
+        drop(next);
+        let a = rt.wait_frame_finished(1).unwrap();
+        let b = rt.wait_frame_finished(2).unwrap();
+        assert_eq!(a.counters.visible_entities, 1);
+        assert_eq!(b.counters.visible_entities, 0);
+        assert_ne!(
+            a.counters.visible_fingerprint,
+            b.counters.visible_fingerprint
+        );
+        assert!(a.capture.unwrap().rgba != b.capture.unwrap().rgba);
+        rt.shutdown();
+    }
+
     /// A frame goes on from the last one if that one was drawn: not after one
     /// that failed, nor after one that never came.
     #[test]
@@ -1795,12 +1863,13 @@ mod tests {
             packet.palette = Some(skinning.end_frame());
             if fails {
                 packet.meshes.push(DrawnMesh {
-                    largest_scale: 1.0,
-                    geometry: geometry.clone(),
-                    mesh_index: 0,
-                    bounds: crate::engine::math::Aabb::new(glam::Vec3::ZERO, glam::Vec3::ZERO),
                     // More than the region holds.
                     instance_count: 1 << 20,
+                    ..DrawnMesh::new(
+                        geometry.clone(),
+                        0,
+                        crate::engine::math::Aabb::new(glam::Vec3::ZERO, glam::Vec3::ZERO),
+                    )
                 });
             }
             assert!(rt.send(packet).is_ok());

@@ -218,10 +218,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                     args[at + 1] = root.join(&args[at + 1]).to_string_lossy().into_owned();
                 }
             }
-            let world = match scenario.big_world {
-                true => Some(big_world::small()?),
-                false => None,
-            };
+            let world = scenario.big_world.map(big_world::small).transpose()?;
             let from = copy.as_ref().or(world.as_ref()).unwrap_or(&from);
             let captured = capture(from, &client, &args, &dirs.out);
             let captured = match (&copy, &before_in_copy) {
@@ -732,7 +729,7 @@ mod tests {
             limits: Default::default(),
             golden_of: None,
             writes: vec![],
-            big_world: false,
+            big_world: None,
         }
     }
 

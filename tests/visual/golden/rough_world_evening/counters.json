@@ -1,0 +1,104 @@
+[
+  {
+    "frame": 0,
+    "counters": {
+      "draw_calls": 10,
+      "geometry_indirect_draws": 2,
+      "gpu_memory_bytes": 215142831,
+      "has_last_frame": 0,
+      "lights": 0,
+      "lights_in_view": 0,
+      "material_changes": 1,
+      "max_lights_in_cluster": 0,
+      "shadow_indirect_draws": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "shadow_instances": [
+        7,
+        12,
+        51,
+        178
+      ],
+      "shadow_triangles": [
+        16128,
+        27648,
+        117504,
+        103616
+      ],
+      "triangles": 250368,
+      "visible_entities": 265,
+      "visible_fingerprint": 17045955169300518802
+    }
+  },
+  {
+    "frame": 1,
+    "counters": {
+      "draw_calls": 20,
+      "geometry_indirect_draws": 4,
+      "gpu_memory_bytes": 284746795,
+      "has_last_frame": 1,
+      "lights": 0,
+      "lights_in_view": 0,
+      "material_changes": 1,
+      "max_lights_in_cluster": 0,
+      "shadow_indirect_draws": [
+        4,
+        4,
+        4,
+        4
+      ],
+      "shadow_instances": [
+        30,
+        51,
+        127,
+        513
+      ],
+      "shadow_triangles": [
+        69120,
+        117504,
+        292608,
+        299648
+      ],
+      "triangles": 157888,
+      "visible_entities": 205,
+      "visible_fingerprint": 16522831641965819521
+    }
+  },
+  {
+    "frame": 2,
+    "counters": {
+      "draw_calls": 25,
+      "geometry_indirect_draws": 5,
+      "gpu_memory_bytes": 282038395,
+      "has_last_frame": 1,
+      "lights": 0,
+      "lights_in_view": 0,
+      "material_changes": 1,
+      "max_lights_in_cluster": 0,
+      "shadow_indirect_draws": [
+        5,
+        5,
+        5,
+        5
+      ],
+      "shadow_instances": [
+        6,
+        21,
+        109,
+        609
+      ],
+      "shadow_triangles": [
+        13824,
+        48384,
+        251136,
+        355264
+      ],
+      "triangles": 154816,
+      "visible_entities": 177,
+      "visible_fingerprint": 8453994228284604486
+    }
+  }
+]

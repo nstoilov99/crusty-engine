@@ -253,6 +253,8 @@ mod tests {
                 name: DEFAULT_SPAWN.into(),
                 position: [0.0, 0.0, 8.0],
             }],
+            prop_kinds: Vec::new(),
+            large_props: None,
         }
     }
 

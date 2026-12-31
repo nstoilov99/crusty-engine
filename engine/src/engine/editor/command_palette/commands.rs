@@ -82,6 +82,7 @@ pub(super) fn commands(save: &str) -> Vec<Command> {
         command("view.toggle_profiler", "View", "Toggle Profiler", "panel fps", none, Do::ToggleProfiler),
         command("view.toggle_bottom_panel", "View", "Toggle Bottom Panel", "drawer assets console profiler", map(Action::TOGGLE_BOTTOM_PANEL), Do::ToggleBottomPanel),
         command("view.toggle_full_size", "View", "Toggle Full Size", "maximize fullscreen viewport", map(Action::TOGGLE_FULL_SIZE), Do::ToggleFullSize),
+        command("tools.sculpt", "Tools", "Sculpt Ground", "landscape terrain brush raise lower smooth flatten hills", none, Do::ToggleSculpting),
         command("view.reset_layout", "View", "Reset This Layout", "panels default", none, Do::ResetLayoutToDefault),
         command("view.density_compact", "View", "Density: Compact", "scale size", none, Do::SwitchDensity(Density::Compact)),
         command("view.density_comfortable", "View", "Density: Comfortable", "scale size", none, Do::SwitchDensity(Density::Comfortable)),

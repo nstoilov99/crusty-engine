@@ -33,11 +33,13 @@ function Invoke-InRepo([scriptblock]$Command) {
     try { & $Command } finally { Pop-Location }
 }
 
-# Builds the program that sends the world's collision, and looks at the cooked
+# Builds the program that sends the world's collision and abilities, and looks at their
 # files, the server's address, the login, and whether the database is of a world of one
-# zone. Before the publish: afterwards the server has no collision and lets nobody in.
+# zone and, unless it is wiped, of this protocol. Before the publish: afterwards the server
+# has no collision and lets nobody in.
+$checkArgs = @(if ($Wipe) { "--wipe" })
 Invoke-InRepo {
-    cargo xtask fill-collision --check --server $Server --module $Module
+    cargo xtask fill-collision --check @checkArgs --server $Server --module $Module
 }
 if ($LASTEXITCODE -ne 0) {
     Write-Error "nothing was published, see above (exit $LASTEXITCODE)"
@@ -67,7 +69,7 @@ Invoke-InRepo {
     cargo xtask fill-collision --server $Server --module $Module
 }
 if ($LASTEXITCODE -ne 0) {
-    Write-Error "sending the collision failed (exit $LASTEXITCODE) - run this script again"
+    Write-Error "sending the collision or the abilities failed (exit $LASTEXITCODE) - run this script again"
     exit 1
 }
 

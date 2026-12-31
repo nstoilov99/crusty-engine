@@ -73,7 +73,7 @@ impl Default for ProjectConfig {
             stream_r_load: 2,
             stream_r_unload: 3,
             stream_budget_ms: 1.0,
-            stream_max_in_flight: 2,
+            stream_max_in_flight: 32,
             build_target: BuildTarget::Standalone,
             build_output_dir: "build/export".to_string(),
             always_packed: Vec::new(),

@@ -57,7 +57,12 @@ const HEADLESS_ONLY: &[&str] = &[
     "--preset",
     "--camera-path",
     "--flight",
+    "--unchecked",
     "--late",
+    "--slow",
+    "--whole-ground",
+    "--no-props",
+    "--level",
     "--bench-world",
     "--bench-lights",
     "--every-light",
@@ -77,7 +82,12 @@ const STANDALONE_ONLY: &[&str] = &[
     "--preset",
     "--camera-path",
     "--flight",
+    "--unchecked",
     "--late",
+    "--slow",
+    "--whole-ground",
+    "--no-props",
+    "--level",
     "--bench-world",
     "--bench-lights",
     "--every-light",
@@ -114,9 +124,23 @@ pub struct HeadlessOptions {
     /// `--flight`: the second of the fixed path over the big world that the run begins at
     /// (`rust_engine::engine::world::flight`). Every frame is checked then.
     pub flight: Option<f32>,
+    /// `--unchecked`: no frame of it is, for a check takes longer than the frame.
+    pub unchecked: bool,
     /// `--late`: what of that world is not there in time.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub late: Option<Fault>,
+    /// `--slow`: how many frames later it has what it loads.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub slow: u32,
+    /// `--whole-ground`: `WorldStreamer::whole_ground`.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub whole_ground: bool,
+    /// `--no-props`: `WorldStreamer::no_props`.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub no_props: bool,
+    /// `--level`: `DrawList::forced_level`.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub level: Option<usize>,
     /// `--bench-world`: how many instances to spawn (`crate::bench_world`).
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub bench_world: usize,
@@ -301,10 +325,13 @@ impl HeadlessOptions {
         if flight.is_some() && camera_path.is_some() {
             return Err("--flight is a camera path of its own".into());
         }
+        if is_given(args, "--unchecked") && flight.is_none() {
+            return Err("--unchecked needs a --flight".into());
+        }
         let late = match arg_value(args, "--late") {
             Some(v) => Some(fault(&v).ok_or(format!(
-                "--late: expected ground, textures or collision, a cell and for how many frames, \
-                 like ground:3,-4:12 or ground:3,-4:never, got '{v}'"
+                "--late: expected ground, textures, collision or props, a cell and for how many \
+                 frames, like ground:3,-4:12 or ground:3,-4:never, got '{v}'"
             ))?),
             None => None,
         };
@@ -328,7 +355,15 @@ impl HeadlessOptions {
             preset,
             camera_path,
             flight,
+            unchecked: is_given(args, "--unchecked"),
             late,
+            slow: parsed(args, "--slow", 0)?,
+            whole_ground: is_given(args, "--whole-ground"),
+            no_props: is_given(args, "--no-props"),
+            level: match is_given(args, "--level") {
+                true => Some(parsed(args, "--level", 0)?),
+                false => None,
+            },
             bench_world,
             bench_lights,
             every_light: is_given(args, "--every-light"),
@@ -347,6 +382,7 @@ fn fault(text: &str) -> Option<Fault> {
         "ground" => Part::Ground,
         "textures" => Part::Textures,
         "collision" => Part::Collision,
+        "props" => Part::Props,
         _ => return None,
     };
     let (x, y) = words.next()?.split_once(',')?;
@@ -477,7 +513,7 @@ impl<'a> Start<'a> {
                 )),
                 counters: RenderCounters::default(),
                 timings: TimingSink::new(options, &renderer.gpu).map(Box::new),
-                checks_all: options.flight.is_some(),
+                checks_all: options.flight.is_some() && !options.unchecked,
             },
         }
     }
@@ -635,12 +671,17 @@ struct TimedFrame {
 }
 
 /// What a frame of a flight over a large world was drawn from.
-#[derive(Serialize)]
+#[derive(Debug, Serialize, PartialEq)]
 pub struct Seen {
     /// Where the camera was.
     pub camera: [f32; 3],
     /// What was not there around it.
     pub missing: Vec<Missing>,
+    /// The sectors that were not drawn once.
+    pub uncovered: Vec<[i32; 2]>,
+    /// How many sectors were near and still had the coarse ground of those far away, or lacked
+    /// their props.
+    pub waiting: usize,
 }
 
 /// The `--timings` file, read by `cargo xtask bench`.
@@ -1070,7 +1111,11 @@ mod tests {
             cell: IVec2::new(3, -4),
             frames: Some(12),
         };
-        assert_eq!(given.late, Some(late));
+        assert_eq!((given.late, given.slow), (Some(late), 0));
+        assert_eq!(options(&["--slow", "2"]).expect("parses").slow, 2);
+        assert!(!given.unchecked);
+        let given = options(&["--flight", "0", "--unchecked"]).expect("parses");
+        assert!(given.unchecked);
         let never = options(&["--late", "ground:0,0:never"]).expect("parses");
         assert!(never.late.is_some_and(|late| late.frames.is_none()));
         for (bad, names) in [
@@ -1081,7 +1126,8 @@ mod tests {
                 vec!["--flight", "0", "--camera-path", "fly.ron"],
                 "--flight",
             ),
-            (vec!["--late", "sound:3,-4:12"], "--late"),
+            (vec!["--unchecked"], "--flight"),
+            (vec!["--late", "prop:3,-4:12"], "--late"),
             (vec!["--late", "ground:3:12"], "--late"),
             (vec!["--late", "ground:3,-4"], "--late"),
             (vec!["--late", "ground:3,-4:12:1"], "--late"),

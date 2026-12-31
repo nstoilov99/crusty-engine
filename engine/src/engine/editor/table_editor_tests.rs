@@ -280,14 +280,6 @@ fn a_shorter_file_names_the_rows_that_go() {
     let import = read(&short.join("\n"), &table).unwrap();
     assert_eq!(import.gone, ["wolf", "hare"]);
     assert_eq!((import.new, import.changed), (0, 0));
-
-    // The game needs each of its abilities.
-    let table = abilities();
-    let text = write(&table).unwrap();
-    let short: Vec<_> = text.lines().filter(|it| !it.starts_with("nova")).collect();
-    let mistakes = read(&short.join("\n"), &table).err().expect("refused");
-    assert_eq!(mistakes.len(), 1);
-    assert!(mistakes[0].message.contains("'nova'"), "{mistakes:?}");
 }
 
 // ── the state ────────────────────────────────────────────────────────────

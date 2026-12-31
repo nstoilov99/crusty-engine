@@ -10,6 +10,7 @@
 use std::fs;
 
 use crate::at;
+use crate::project::root;
 use crate::spacetime::{Server, check_cli};
 use crate::world::{Division, Filler, publish};
 
@@ -17,15 +18,15 @@ const USAGE: &str = "usage: cargo xtask host [--module <name>] [--port <port>] \
                      [--zones] [--wipe | --stop]";
 
 #[derive(Debug, PartialEq)]
-struct Args {
-    module: String,
-    port: u16,
-    zones: bool,
+pub struct Args {
+    pub module: String,
+    pub port: u16,
+    pub zones: bool,
     wipe: bool,
     stop: bool,
 }
 
-fn parse(args: &[String]) -> Result<Args, String> {
+pub fn parse(args: &[String]) -> Result<Args, String> {
     let mut parsed = Args {
         module: "rust-engine-dev".into(),
         port: 3100,
@@ -71,14 +72,12 @@ fn parse(args: &[String]) -> Result<Args, String> {
     Ok(parsed)
 }
 
-pub fn run(args: &[String]) -> Result<bool, String> {
-    let args = parse(args)?;
-    let root = crate::project::root();
+/// The local server at a port, and its lock, held until it is dropped: the editor can ask
+/// for a publish while another one runs.
+pub fn server(port: u16) -> Result<(Server, fs::File), String> {
     // Not under the target directory: `cargo clean` must not delete players.
-    let dir = root.join(".spacetime").join(args.port.to_string());
+    let dir = root().join(".spacetime").join(port.to_string());
     fs::create_dir_all(&dir).map_err(at(&dir))?;
-    // The editor can ask for a publish while another one runs. Held until this
-    // program ends.
     let lock = dir.join("lock");
     // Not `File::create`: Windows may refuse to truncate a file that is locked.
     let lock = fs::OpenOptions::new()
@@ -88,7 +87,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         .open(&lock)
         .map_err(at(&lock))?;
     lock.lock().map_err(|e| format!("cannot lock: {e}"))?;
-    let server = Server::new(dir, args.port);
+    Ok((Server::new(dir, port), lock))
+}
+
+pub fn run(args: &[String]) -> Result<bool, String> {
+    let args = parse(args)?;
+    let (server, _lock) = server(args.port)?;
     if args.stop {
         println!(
             "{}",
@@ -100,7 +104,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         return Ok(true);
     }
 
-    let version = check_cli(root)?;
+    let version = check_cli(root())?;
     let url = server.url();
     let state = match server.start(false)? {
         true => "started",

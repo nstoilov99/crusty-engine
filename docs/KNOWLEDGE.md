@@ -43,7 +43,9 @@ After that a position means the same thing everywhere.
 ### Old `.mesh` and `.anim` Files
 
 Version 3 of both holds the game's axes. Older files are Y-up and are converted
-when they load, so they need no re-import. A re-import writes version 3.
+when they load, so they need no re-import. Version 4 of `.mesh` adds the coarser levels;
+for an older file they are made each time it loads, which takes about a second for
+10,000 triangles.
 
 ### Rotate a `Transform` With `math::exact_rot` (M12.3)
 
@@ -266,8 +268,7 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   and hang on their bones alike become one of them. The character of the locomotion demo has 49,000
   triangles in the first cube, and about 14,000, 2,400 and 300 in the others.
   The levels are made for the default `cascade_sizes`; other sizes get the next finer
-  one that fits. A mesh has one level for each cascade in a frame, that of its largest
-  instance.
+  one that fits.
 - **A caster more than 1,000 m past a cube towards the sun casts no shadow**
   (`shadow::CASTER_REACH`).
 - **The shadow passes draw both sides of a triangle.** The engine's own shapes and the ground are the right way
@@ -405,7 +406,7 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   as they were.
 - **The Hierarchy only asks.** It leaves `HierarchyRequest`s, and the app turns them into commands.
 - **`SceneDocument::sync` runs each frame** and takes in what a graph, a plugin or the importer
-  spawned or removed: it gives an id and a place at the end. An entity of a streamed cell gets
+  spawned or removed: it gives an id and a place at the end. An entity of the streamed ground gets
   neither, because it is not saved with the scene. When the number of ids changed, it also gives
   one of two objects with the same id another.
 - **A copy is new entities, a restore is the same ones.** `copy_of` gives new ids and points every
@@ -500,6 +501,9 @@ press for the game.
   frame after it starts, so that it stays the same twice.
 - **A save writes with `utils::atomic_file::atomic_write`**, so that a write that fails halfway
   keeps the old file.
+- **Files that belong together are saved with `utils::save_together::save_together`,** as the sectors of a world and its scene. It writes them to
+  `.saving/content/` beside `content` first, then a list of them, and only then puts each into its place. A crash leaves all of the old ones or the list,
+  and whoever reads such files next ends the save: call `asset_source::finish_saves` before, and keep what it gives while you read.
 - **A save function returns its error** and the caller reports it. One that only logs lets
   "Save" close a document that was never written.
 - **An Inspector row edits only when the user does.** A row that normalizes, clamps or
@@ -649,7 +653,7 @@ cargo xtask cook [scenes/<name>.scene…]   # without a name: every scene
 - Nobody has to run it for a game: the editor and the game that runs from the project cook a scene when
   they open it, the editor also when it is saved, and `cargo xtask package` cooks the scenes that it packs.
 - It is a rule of `crates/cook` (`collision`), so it runs only if the scene, its world manifest, the heights of a sector or an imported
-  mesh with collision is another. It then writes only the cells that came out as others. The results are in `.cache/cook/`, outside Git; the engine reads them through
+  mesh with collision, or a list of props that collide is another. It then writes only the cells that came out as others. The results are in `.cache/cook/`, outside Git; the engine reads them through
   `asset_source` as `collision/<scene name>/manifest.ron` + `<x>_<y>.ccol`. The scene name is the path below
   `scenes/`, so `scenes/sub/demo.scene` has `collision/sub/demo`. A scene elsewhere has no collision.
 - **Only the servers' world (`greybox`) has its collision in Git,** in `content/collision/greybox`: servers are filled
@@ -692,22 +696,75 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
   `f32`, 2 m apart, and the path of one material. The world manifest lists them. Paths there count for a package, and so
   does the material in a sector. The files are binary in the project, too: like a picture, nobody edits them as text.
 - **Nothing else has the ground.** The cook copies the heights of a cell into its collision, and the client makes the mesh from them on
-  the streamer's thread when the cell loads (`engine/world/ground.rs`). A test compares the two triangle by triangle.
+  a worker thread when the cell loads (`engine/world/ground.rs`). A test compares the two triangle by triangle.
 - **Two sectors both have the heights of the edge between them,** and the cook refuses a world where they differ. Who changes such a
   height writes two files, or four at a corner.
 - **A changed height changes the collision of the cells that have it:** one, two on an edge, four at a corner. The *shade* reads one height
   further, so the picture of the next cell can change where its collision does not.
 - **The two highest bits of a triangle's id say what it is of:** 0 the ground, 1 a prop, 2 an entity. The lowest id wins a tie, so the ground does.
 - `greybox_gen` writes the heights of the servers' world. Cook its collision after that: `cargo xtask cook scenes/greybox.scene`.
+- **A file `sculpted` beside the heights says that somebody changed them by hand.** Then `greybox_gen` and `cargo xtask big-world` write over them
+  with `--force` alone, and `greybox_gen --check` leaves them out. It belongs into Git with the heights.
+- **In the editor the heights of now are those of the document,** `Roots::ground`, and not those of the files. Who loads or replaces a world there calls
+  `App::load_streamed_world`, or `ground_was_read` after it, or work that is not saved is gone from the picture.
+- **The step of a stroke has the heights themselves, before and after it.** Its undo leaves out the places that have neither, because somebody else has changed them since.
+- **The mouse is on the ground of before the stroke** (`GroundEdits::under_the_mouse`), or a hill that grows under the pointer would pull the brush towards the camera.
+- **A client or a listen server does not start while the ground is unsaved:** the server has that of the files, and players would hang above it.
+
+### Collision of props (M16.12)
+
+- **A kind of prop collides only with a mesh of its own for that,** `collision` in the world manifest's `prop_kinds`; what is drawn never counts. Keep it to
+  some 20 triangles: every prop of the kind has its own copy in the collision of its cell, and in each cell that it reaches into.
+- **A triangle's id is made of the path of the list, the prop's place in it and the triangle's number.** So another order in a list is another collision.
+- **The parity trace `props` runs in a cell of its own,** `game_shared/src/motion/traces/props.ccol`, and not in the servers' world. After a change of the format:
+  `cargo test -p cook write_the_cell -- --ignored`, then `cargo test -p game_shared record_props -- --ignored`.
+
+### Levels of a mesh (M16.11)
+
+- **An error is a distance that was measured,** the largest between the two surfaces, and not an average. With summed quadrics it was twice as large for the same number of triangles.
+  The open edges are measured on their own: a narrow notch that closes is nowhere far from the surface.
+- **A shadow may not be finer than what throws it.** The camera's level lies up to a pixel inside of the whole mesh, so a cascade that drew the whole one shadowed it: a dark dent on a
+  ball. So `CullView::level` gives a cascade the camera's error at least, up to the cascade's far corner.
+- **A level of at most 16 triangles keeps no seams of the texture, only its open edges.** There is no room for them, so it is only for what is about 8 pixels wide.
+- **A shadow can change when the camera turns:** the pixel at a caster's depth decides too, up to the cascade's corner. In the first cascade, at 1080 lines, that is 3.7 cm where a texel is 2.
+- **Who changes a level, `Detail` or the simplifier** runs the scenarios that end in `_whole`, which `--level 0` draws, and the count
+  (`cd tools/big_world && cargo test the_path_over -- --nocapture`). A finer shadow costs much: two thirds of a texel come to 1.76 million triangles instead of 1.14.
+- **The same mesh gets the same levels on every system.** They are in the hash of the big world and of the import tests, so the simplifier uses no function that rounds differently.
+- **A corner is a place, and vertices that look alike are one:** an FBX file gives each triangle three of its own. Another normal or place in the texture makes a seam, another tangent does not.
+- **A crowd gets thinner far away,** for what is under two pixels is not drawn: `bench_100k` shows 24,900 of its 42,500 boxes. One pixel would be 2.1 million triangles over the big world.
+
+### Streamed props (M16.12)
+
+- **A click in the editor goes through a prop** and selects what is behind it, for it is no entity.
+- **A mesh of a kind that changes on the disk shows once the scene is loaded again,** and so does a list of small ones with the same numbers of each kind.
+  A `.mesh` file that an entity or a preview of the editor has too shows once the editor starts again, as it does for them.
+- **Ask `MeshManager::is_pinned` before drawing a mesh for longer than the world is there,** and load it if it is not: one that only a prop has goes with the world, and another takes its slot.
+- **Props that are missing never hold back the ground.** Without a mesh of one kind the world has none at all, and a warning says which; without its list a sector has no small ones.
+- **The pictures of the ground are taken with `--no-props`.** Dense rocks differ more from their whole meshes than the level tolerance allows: 0.9 to 2.4% of the pixels of the
+  small big world, for a level may be a pixel off and each rock has an edge. Half a pixel comes to 0.4 to 1.5% and nearly twice the camera's triangles.
+- **That the small ones end with their sector cannot be seen:** `big_world_props_near_whole` and `…_above_whole` draw them everywhere.
+
+### Sectors and levels of the ground (M16.10)
+
+- **A level is chosen by its error in metres,** the largest difference in height to the 2 m heights, and a view says how much it allows. Half a pixel for the ground,
+  not one: with one, `big_world_whole` was over the level tolerance.
+- **The error says nothing of the light.** Bumps of 5 cm over 4 m are smaller than a pixel far away and still change the shade by about 20 of 255.
+- **Every edge has a skirt,** as deep as the worst levels on both sides together. It leans outwards a little: seen from right above, one that hangs straight down has no
+  width, and the background shows through.
+- **`--whole-ground` draws all cells with every height and no skirt.** The scenarios of the big and the rough world are compared with it and `--level 0`.
+  Who changes a level, a skirt or a distance runs them.
+- **Only `sectors.rs` decides what is visible.** It despawns the sector's entity and spawns those of its cells in one update. Nothing else may spawn or hide ground.
+- **Do not count the entities with `StreamedGround` to see whether a cell is loaded:** a loaded cell has none until its sector switches.
+- **What does not wait for a cell sees the sector.** A click, a test or a picture near the camera may need `is_loading()` to be false first.
 
 ### The big world (M16.9)
 
-- **Fly before a merge that touches streaming, the cull, the cook or the geometry store:** `cargo xtask fly --headless`, 2.5 minutes on the
-  agent machine. `cargo xtask verify` has three frames of the small world only. `docs/FLAGS.md` has the commands.
-- **A flight without a window cannot show a cell that comes late,** for it waits for each. `cargo xtask fly` can, and counts on a real GPU and a
+- **Fly before a merge that touches streaming, the cull, the cook or the geometry store:** `cargo xtask fly --headless`, about 9 minutes on the
+  agent machine while others build there. `cargo xtask verify` has three frames of the small world only. `docs/FLAGS.md` has the commands.
+- **A flight without a window cannot show a cell that comes late,** for it waits for each. With `--slow <frames>` all of it comes so much later: then no sector may have a hole, some have to wait for their cells, and those around the camera must still be there in time. `cargo xtask fly` can, and counts on a real GPU and a
   release build. On a software renderer it shows only that the run works.
 - **A cell is missing as soon as the camera is in the next one,** because the 25 cells are those around the camera of that frame. So whoever loads only
-  those is always late: `--fly` loads one ring more.
+  those is always late: both flights load one ring more of the collision (`fly::streaming`).
 - **A texture that cannot be read makes every cell with that material incomplete,** for good. `--late textures:…` takes the material from one cell only.
 - **The camera is placed before the streaming,** and again after it. Placed once, afterwards, the cells are those of the last frame.
 - **The generator uses integers for the heights** and no `sin` or `powf` of the system, so its hash is the same on Linux and Windows. RON's pretty printer writes
@@ -809,7 +866,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   they give the root, the next save would write the parts as plain entities.
 - **A command that changes a part needs nothing special** if it is made of `ChangeCommand`, `DeleteCommand`, `SpawnCommand` and
   `MoveCommand`. Moving a part is refused, with Unlink as the way out.
-- **What is in the world and in no scene has the marker `NotInScene`** (`ecs/hierarchy.rs`): streamed cells, and the light around a prefab. Lists of a scene's entities ask `.without::<&NotInScene>()`.
+- **What is in the world and in no scene has the marker `NotInScene`** (`ecs/hierarchy.rs`): the streamed ground, and the light around a prefab. Lists of a scene's entities ask `.without::<&NotInScene>()`.
 - **Keep no `Entity` of an instance across a frame.** A changed prefab file, and undo of a deleted part, build it again. The ids stay.
 - An empty `material_paths` means the model's own materials. Draw with `MeshRenderer::materials()`
   and never copy the model's into the list: a model that later gets another slot would not show it.
@@ -1744,7 +1801,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   is fine.
 - **A scene must not stream while it is measured.** Headless streaming reads
   the disk inside the frame. The world loads around the camera, so a camera
-  path stays inside the cell it starts in.
+  path stays inside the cell it starts in. The two scenes of the big world stream all the same, in under a hundredth
+  of their frames, so that p99 leaves those out: keep it so when their `args` change.
+- **`big_world` has no baseline before the next `--bless`,** so a full `--check` says so and compares nothing. A scene by its name still compares.
 - **"The runs differ in frame N"** means two runs drew different things:
   something in the scene does not follow the fixed time step or the seed.
 - **A baseline is one machine's, and one set of scenes'.** Device, driver and
@@ -1933,7 +1992,12 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   driver's. The buffers have room for every instance in every view, and each
   frame in flight has its own (`SlotBuffers`).
 - **`gl_InstanceIndex` is a place in `visible`,** not an instance. A new
-  shader that draws the scene reads `instances[visible[gl_InstanceIndex]]`.
+  shader that draws the scene checks bit 31 of that entry. Clear means a ring instance.
+  Set means a prop in the low 30 bits. Bit 30 says its page has no history.
+- **A page comes back with `PropArena::show`,** without another read or upload. Only the
+  render thread knows which pages the last frame drew. Reloading even the same world needs
+  another arena. Keep each kind's material wanted and get its index after `MaterialStore::update`:
+  an index stored with the page could name another material next frame.
 - **An object that vanishes at the edge of the screen has wrong bounds.** The
   GPU tests `GpuMesh::aabb_min` and `aabb_max`, turned into the world by the
   instance's matrix.
@@ -1972,6 +2036,14 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   `cargo xtask fill-collision --server <address or name> --module <name>`, with `--zones` for a world
   of many, once all of its databases are published. It needs the login that published them. `publish.ps1`
   publishes a world of one zone and refuses one of many.
+- **A server has no abilities either until it is given them** (M18.7), by the same commands and with
+  the collision. `cargo xtask publish-data [--module <name>] [--zones]` gives a running server only those of
+  `content/data/abilities.table`, while people play: the one of `host`, or with `--server` one elsewhere. An ability without
+  a row is taken away, and the command says so. Publish Data in the table editor runs that command for the server and
+  the module of the Play settings, if that server is on this computer.
+- **The numbers of an ability come from its row.** `combat::ABILITIES` only says which there are and what each
+  does; a client asks `SpacetimeNetClient::abilities`. The server asks for the row in each step, so between two steps of a cast it may be another
+  one, or gone. What has to stay as it was goes into a row of its own, like the start and end of a cooldown.
 - **A world of four zones:** `cargo xtask host --zones --module <name>` (M17.2). Each zone of
   `content/world/greybox.world.ron` is a database: zone 0, where players start, has the name of the world,
   the others `<world>-<number>`. The program `fill_collision` reads that manifest, and the server gets

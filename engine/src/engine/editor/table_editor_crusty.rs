@@ -211,7 +211,27 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
             .exact_size(Vec2::splat(h))
             .tooltip(tip)
     };
-    let end = Rect::from_min_max(Pos2::new(bar.max.x - h - MARGIN * 2.0, bar.min.y), bar.max);
+    let is_wrong = !state.mistakes().is_empty();
+    let publish = state.publish.as_ref().map(|can| {
+        let why = match can {
+            _ if state.is_dirty() || state.is_editing() => Some("Save the table first"),
+            _ if state.disk().is_some() => {
+                Some("The file has changed: choose above the rows first")
+            }
+            _ if is_wrong => Some("The table has mistakes"),
+            Err(why) => Some(why.as_str()),
+            Ok(()) => None,
+        };
+        let tip =
+            "Give the saved table to the running server on this computer. Players get it at once";
+        Button::new("Publish Data").tooltip(tip).blocked(why)
+    });
+    // The end first: it keeps its room in a narrow panel.
+    let publish_w = publish
+        .as_ref()
+        .map_or(0.0, |it| it.desired_size(ui).x + options.spacing);
+    let end_w = h + publish_w + MARGIN * 2.0;
+    let end = Rect::from_min_max(Pos2::new(bar.max.x - end_w, bar.min.y), bar.max);
     let id = ui.alloc_id("end");
     ui.run_at(end, Direction::LeftToRight, id, options, |ui| {
         ui.name_next("more");

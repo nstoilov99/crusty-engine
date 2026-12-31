@@ -16,6 +16,7 @@ use rust_engine::engine::assets::texture::Holds;
 use rust_engine::engine::ecs::components::{MeshRenderer, ModelMaterials};
 use rust_engine::engine::rendering::rendering_3d::material::{MaterialState, MISSING_COLOR};
 use rust_engine::engine::rendering::rendering_3d::{Material, MaterialInstanceDef, MaterialStore};
+use rust_engine::engine::world::StreamedGround;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use vulkano::image::view::ImageView;
@@ -27,25 +28,24 @@ fn needs_own(mr: &MeshRenderer) -> bool {
         && mr.own_materials().is_none()
 }
 
-/// The meshes that entities name and that are not loaded, or whose own materials have yet
-/// to be read. Leaves out `known`, and allocates nothing if there is no other. Those of
-/// streamed cells are left out too: the streamer loads and evicts them.
+/// The meshes that entities name and that are not loaded for them, or whose own materials have
+/// yet to be read. One that the streamer has for a prop goes with the world. Leaves out `known`, and allocates nothing if there is no other. Those of
+/// streamed ground are left out too: the streamer loads and evicts them.
 #[cfg(not(feature = "editor"))]
 pub fn unresolved_meshes<T>(
     world: &World,
     meshes: &rust_engine::engine::rendering::rendering_3d::MeshManager<T>,
     known: &std::collections::HashSet<String>,
 ) -> std::collections::HashSet<String> {
-    use rust_engine::engine::world::StreamedCell;
     let mut unresolved = std::collections::HashSet::new();
-    let mut renderers = world.query::<&MeshRenderer>().without::<&StreamedCell>();
+    let mut renderers = world.query::<&MeshRenderer>().without::<&StreamedGround>();
     for (_entity, mr) in renderers.iter() {
         let path = &mr.mesh_path;
         if path.is_empty() || known.contains(path) {
             continue;
         }
         let own = mr.names_no_material() && needs_own(mr);
-        if own || meshes.first_index_for_path(path).is_none() {
+        if own || !meshes.is_pinned(path) {
             unresolved.insert(path.clone());
         }
     }
@@ -67,10 +67,12 @@ pub fn resolve_mesh_paths(
 ) -> Vec<String> {
     // Collect paths that need resolving
     let mut paths_to_load: Vec<String> = Vec::new();
-    for (_entity, mr) in world.query_mut::<&MeshRenderer>() {
+    let renderers = world.query_mut::<&MeshRenderer>();
+    // Those of streamed ground have no file.
+    for (_entity, mr) in renderers.without::<&StreamedGround>() {
         if !mr.mesh_path.is_empty() && !failed.contains_key(&mr.mesh_path) {
             let meshes = asset_manager.meshes.read();
-            if meshes.first_index_for_path(&mr.mesh_path).is_none() {
+            if !meshes.is_pinned(&mr.mesh_path) {
                 paths_to_load.push(mr.mesh_path.clone());
             }
         }
@@ -144,28 +146,26 @@ pub fn import_file_changed(world: &mut World, file: &str) {
 
 /// Loads the `.material` / `.matinst` files that entities name into `store`:
 /// new ones, and those whose files have changed. Those that nobody names any more leave
-/// it after a while, so this has to run in every frame. Returns what went wrong.
+/// it after a while, so this has to run in every frame. `others` are named by something that
+/// is no entity. Returns what went wrong.
 pub fn resolve_materials<'a>(
-    previews: impl Iterator<Item = &'a str>,
     world: &World,
+    others: impl Iterator<Item = &'a str>,
     asset_manager: &AssetManager,
     store: &mut MaterialStore,
 ) -> Vec<String> {
     let mut errors = Vec::new();
     let mut paths = BTreeSet::new();
+    let mut want = |path: &str| {
+        if store.want(path) == MaterialState::NeedsInsert && !paths.contains(path) {
+            paths.insert(path.to_string());
+        }
+    };
     for (_entity, mr) in world.query::<&MeshRenderer>().iter() {
         let materials = mr.materials().iter();
-        for path in materials.filter(|p| !p.is_empty()) {
-            if store.want(path) == MaterialState::NeedsInsert && !paths.contains(path) {
-                paths.insert(path.clone());
-            }
-        }
+        materials.filter(|p| !p.is_empty()).for_each(|it| want(it));
     }
-    for path in previews.filter(|p| !p.is_empty()) {
-        if store.want(path) == MaterialState::NeedsInsert {
-            paths.insert(path.to_owned());
-        }
-    }
+    others.filter(|p| !p.is_empty()).for_each(want);
     let fallback = store.fallback().clone();
     for path in &paths {
         let mut files = Vec::new();
@@ -273,14 +273,17 @@ fn load_material(
 mod tests {
     use super::*;
     use rust_engine::engine::rendering::rendering_3d::MeshManager;
-    use rust_engine::engine::world::StreamedCell;
 
     #[test]
     fn a_mesh_that_is_spawned_later_is_missing_until_it_is_loaded() {
         let mut world = World::new();
         let mut meshes: MeshManager<u32> = MeshManager::new();
         let none = Default::default();
-        meshes.insert_streamed("__primitive__/cube", vec![1]);
+        let load = |meshes: &mut MeshManager<u32>, path: &str| {
+            let slot = meshes.insert_mesh(1);
+            meshes.register_path(path, vec![slot]);
+        };
+        load(&mut meshes, "__primitive__/cube");
         let renderer = |mesh: &str, materials: &[&str]| MeshRenderer {
             mesh_path: mesh.to_string(),
             material_paths: materials.iter().map(|m| m.to_string()).collect(),
@@ -296,11 +299,15 @@ mod tests {
         assert_eq!(missing, ["hero.mesh".to_string()].into());
         assert!(unresolved_meshes(&world, &meshes, &missing).is_empty());
 
-        // The streamer looks after its cells.
+        // A prop is the same, and nobody else holds its mesh.
         meshes.insert_streamed("hero.mesh", vec![2]);
-        let coord = glam::IVec2::ZERO;
+        assert_eq!(unresolved_meshes(&world, &meshes, &none), missing);
+        load(&mut meshes, "hero.mesh");
+
+        // The streamer looks after its cells.
+        let piece = rust_engine::engine::world::ground::Piece::Cell(glam::IVec2::ZERO);
         let cell = renderer("cell.mesh", &["cell.material"]);
-        world.spawn((cell, StreamedCell { coord }));
+        world.spawn((cell, StreamedGround(piece)));
         assert!(unresolved_meshes(&world, &meshes, &none).is_empty());
 
         // Loaded, but its materials are still to be read from its file.

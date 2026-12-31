@@ -636,6 +636,11 @@ impl App {
             return self.reload_collision_world(scene);
         }
         let goes_on = load_world(scene).0.is_some_and(|new| {
+            let mut heights = new.ground.heights().clone();
+            if let Some(now) = self.core.world_streamer.heights() {
+                heights.share(now);
+            }
+            self.ground_was_read(&heights, &new.manifest.sectors);
             self.with_streaming_ctx(|streamer, ctx| streamer.replace_chunks(new, ctx))
         });
         if !goes_on {

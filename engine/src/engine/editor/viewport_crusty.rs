@@ -21,6 +21,7 @@ use crusty_gui::widgets::{
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
 use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
+use super::sculpt_mode::{brush, BrushInput, Ground, SculptMode};
 use super::status_bar_crusty::state_label;
 use super::viewport::{
     CameraControlMode, EditorCamera, GizmoHandler, GizmoInteractionResult, GizmoOrientation,
@@ -105,6 +106,8 @@ pub struct ViewportPanelCtx<'a> {
     /// The next click picks an object for a field of the inspector, and does
     /// not select it.
     pub picks: Option<&'a ObjectPick>,
+    /// To sculpt it. `None` for a scene that has no world, and while it plays.
+    pub ground: Option<Ground<'a>>,
     pub show_stat_fps: bool,
     pub fps: f32,
     pub delta_ms: f32,
@@ -137,6 +140,8 @@ pub struct ViewportAction {
     pub click: Option<PictureClick>,
     /// A box that was drawn on the picture.
     pub boxed: Option<PictureBox>,
+    /// While the mouse button is down in the Landscape mode.
+    pub brush: Option<BrushInput>,
     /// Where the pointer is while an object is being picked, as
     /// [`PictureClick::at`].
     pub picks_at: Option<glam::Vec2>,
@@ -210,9 +215,13 @@ struct Widths {
 }
 
 impl Overlay {
-    fn new(image: Rect, strip_hidden: bool, widths: Widths, turns: bool) -> Self {
+    fn new(image: Rect, strip_hidden: bool, widths: Widths, turns: bool, can_sculpt: bool) -> Self {
         let padded = |w: f32| w + 2.0 * GROUP_PAD;
-        let tools_w = padded(5.0 * BUTTON_W + 4.0 * BUTTON_GAP + SEPARATOR_W);
+        let sculpt_w = match can_sculpt {
+            true => SEPARATOR_W + BUTTON_W,
+            false => 0.0,
+        };
+        let tools_w = padded(5.0 * BUTTON_W + 4.0 * BUTTON_GAP + SEPARATOR_W + sculpt_w);
         let snap_w = padded(widths.snaps.iter().sum::<f32>() + 2.0 * BUTTON_GAP);
         let view_w = padded(widths.view);
         let speed_w = padded(widths.speed);
@@ -319,7 +328,9 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     };
     // In play mode the camera is the game's, and there is nothing to turn.
     let turns = ctx.play.camera_is_the_editors();
-    let mut overlay = Overlay::new(image_rect, ctx.strip_hidden, widths, turns);
+    let can_sculpt = ctx.ground.is_some();
+    let sculpts = ctx.ground.as_ref().is_some_and(|it| it.mode.is_on());
+    let mut overlay = Overlay::new(image_rect, ctx.strip_hidden, widths, turns, can_sculpt);
     // What is selected is out of view: an arrow at the edge leads to it.
     if ctx.play.mode == PlayMode::Edit && turns && !ctx.selection.world_selected() {
         let selected = ctx.selection.topmost(ctx.scene.world());
@@ -347,7 +358,8 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     let camera_dragging = ctx.camera.current_mode() != CameraControlMode::None;
     let typing = ui.ctx().text_was_focused();
     let dragging = camera_dragging || ctx.gizmo.is_dragging();
-    if in_panel && !dragging && !ctx.game_has_mouse && !typing {
+    // The keys that fly do not leave the Landscape mode when they are held a little longer.
+    if in_panel && !dragging && !ctx.game_has_mouse && !typing && !sculpts {
         if key_pressed(ui, 'q') {
             ctx.settings.tool_mode = ToolMode::Select;
         }
@@ -425,7 +437,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         // The gizmo took the press where the pointer is by now.
         let on_handle =
             has_gizmo && (ctx.gizmo.is_dragging() || ctx.gizmo.has_handle_at(press.x, press.y));
-        match *ctx.viewport_hovered && on_picture && !on_handle && !alt && turns {
+        match *ctx.viewport_hovered && on_picture && !on_handle && !alt && turns && !sculpts {
             true => gesture.press(press),
             false => gesture.cancel(),
         }
@@ -445,7 +457,8 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     }
 
     // ── a box around objects, with Ctrl and Alt: a drag without them turns the camera
-    let may_begin = pressed && is_box && *ctx.viewport_hovered && turns && ctx.picks.is_none();
+    let is_free = *ctx.viewport_hovered && turns && !sculpts;
+    let may_begin = pressed && is_box && is_free && ctx.picks.is_none();
     if may_begin && image_rect.contains(press) && !overlay.covers(press, ctx.camera) {
         drag_of_box(ui).press(press);
     }
@@ -483,6 +496,11 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     }
     if released {
         drag_of_box(ui).cancel();
+    }
+
+    if let Some(ground) = ctx.ground.as_ref().filter(|_| sculpts) {
+        let is_free = *ctx.viewport_hovered && !camera_dragging;
+        action.brush = brush(ui, image_rect, ctx.camera, ground, is_free);
     }
 
     // ── a prefab from the asset browser
@@ -759,7 +777,10 @@ fn draw_overlay(
     let (settings, icons) = (ctx.settings, ctx.icons);
     // The game has the mouse and the keys: the tools are not for it.
     let off = (!ctx.play.camera_is_the_editors()).then_some(TOOLS_OFF);
-    transform_tools(ui, overlay.tools, settings, icons, off);
+    let shift = ui.ctx().input.modifiers.contains(Modifiers::SHIFT);
+    let mut ground = ctx.ground;
+    let sculpt = ground.as_mut().map(|it| &mut *it.mode);
+    transform_tools(ui, overlay.tools, settings, icons, off, sculpt);
     if let Some(rect) = overlay.snap {
         snap_tools(ui, rect, settings, icons, off);
     }
@@ -772,7 +793,14 @@ fn draw_overlay(
         let size = Vec2::new(rect.width() - 2.0 * GROUP_PAD, BUTTON_H);
         camera_speed_button(ui, Rect::from_min_size(at, size), icon, speed, settings);
     }
-    camera_mode_label(ui, overlay.full_size, ctx.camera.current_mode(), settings);
+    let brush = ground.and_then(|it| it.summary(shift));
+    camera_mode_label(
+        ui,
+        overlay.full_size,
+        ctx.camera.current_mode(),
+        settings,
+        brush,
+    );
 
     let key = ctx.full_size_key.map(|key| format!(" ({key})"));
     let tooltip = format!(
@@ -858,8 +886,10 @@ fn transform_tools(
     settings: &mut ViewportSettings,
     icons: &HashMap<String, TextureId>,
     off: Option<&str>,
+    mut sculpt: Option<&mut SculptMode>,
 ) {
     let Pos2 { mut x, y } = group(ui, rect);
+    let sculpts = sculpt.as_ref().is_some_and(|it| it.is_on());
     let tools = [
         (ToolMode::Select, "select", "select", "Q", "Select (Q)"),
         (ToolMode::Translate, "translate", "move", "W", "Move (W)"),
@@ -868,7 +898,7 @@ fn transform_tools(
     ];
     for (mode, name, stem, fallback, tooltip) in tools {
         let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W, BUTTON_H));
-        let selected = settings.tool_mode == mode;
+        let selected = settings.tool_mode == mode && !sculpts;
         if pill_button(
             ui,
             r,
@@ -881,6 +911,9 @@ fn transform_tools(
             off,
         ) {
             settings.tool_mode = mode;
+            if let Some(sculpt) = &mut sculpt {
+                sculpt.turn_off();
+            }
         }
         x = r.max.x + BUTTON_GAP;
     }
@@ -911,6 +944,19 @@ fn transform_tools(
         } else {
             GizmoOrientation::World
         };
+    }
+
+    if let Some(sculpt) = sculpt {
+        x = separator(ui, rect, r.max.x);
+        let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W, BUTTON_H));
+        let icon = icons.get("terrain").copied();
+        let tooltip = "Sculpt the ground";
+        let colors = Some(own_colors(false));
+        if pill_button(
+            ui, r, icon, "\u{25b2}", sculpts, colors, "sculpt", tooltip, off,
+        ) {
+            sculpt.toggle();
+        }
     }
 }
 
@@ -1024,6 +1070,8 @@ fn camera_mode_label(
     above: Rect,
     camera_mode: CameraControlMode,
     settings: &ViewportSettings,
+    // What it says while the camera does nothing.
+    brush: Option<String>,
 ) {
     let cam_status = super::theme::Palette::invariant_status();
     // Small typed marks: the assets map's bright tone, same slots the modes
@@ -1036,7 +1084,10 @@ fn camera_mode_label(
         CameraControlMode::Orbit => ("Orbit".to_string(), super::theme::asset_color("cameras")),
         CameraControlMode::Pan => ("Pan".to_string(), super::theme::asset_color("vfx")),
         CameraControlMode::LookDrag => ("Look".to_string(), super::theme::asset_color("materials")),
-        CameraControlMode::None => return,
+        CameraControlMode::None => match brush {
+            Some(brush) => (brush, ui.style().palette.text),
+            None => return,
+        },
     };
     let font = 11.0;
     let width = ui.painter().measure_text(&text, font, None).x + 2.0 * GROUP_PAD;
@@ -1644,14 +1695,20 @@ mod tests {
     /// size is there.
     #[test]
     fn the_tools_fit_beside_each_other_or_are_left_out() {
-        for width in 230..900 {
+        let both = [false, true].into_iter();
+        let all = both.flat_map(|it| (230..900).map(move |width| (it, width)));
+        for (can_sculpt, width) in all {
+            let extra = if can_sculpt { 40 } else { 0 };
+            if width < 230 + extra {
+                continue;
+            }
             let image = Rect::from_min_size(Pos2::ZERO, Vec2::new(width as f32, 400.0));
             let widths = Widths {
                 snaps: [76.0, 60.0, 60.0],
                 view: 78.0,
                 speed: 60.0,
             };
-            let overlay = Overlay::new(image, false, widths, true);
+            let overlay = Overlay::new(image, false, widths, true, can_sculpt);
             let groups = [
                 Some(overlay.tools),
                 overlay.snap,
@@ -1664,7 +1721,7 @@ mod tests {
                 assert!(pair[0].max.x + GROUP_GAP <= pair[1].min.x, "at {width}");
             }
             assert!(overlay.full_size.max.x <= image.max.x);
-            assert!(width < 600 || groups.len() == 5, "at {width}");
+            assert!(width < 600 + extra || groups.len() == 5, "at {width}");
         }
     }
 

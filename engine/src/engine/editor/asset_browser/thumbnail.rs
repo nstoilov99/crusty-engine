@@ -467,6 +467,7 @@ fn generate_primitive_thumbnail(
         aabb_min,
         aabb_max,
         skinning: None,
+        levels: None,
     };
 
     let model = Model {

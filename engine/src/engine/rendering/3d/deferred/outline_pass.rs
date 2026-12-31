@@ -9,7 +9,7 @@ use super::pass::{DeferredPass, PassInputs, PassResizeContext};
 use super::pass_pipeline::PassPipelineBuilder;
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::error::RenderError;
-use crate::engine::rendering::rendering_3d::gpu_cull::DrawnInstance;
+use crate::engine::rendering::rendering_3d::gpu_cull::{CullView, DrawnInstance, DrawnMesh};
 use crate::engine::rendering::rendering_3d::Vertex3D;
 use std::error::Error;
 use std::ops::Range;
@@ -98,24 +98,28 @@ pub struct OutlineDraw {
     pub is_first: bool,
     /// Its place among the frame's meshes.
     pub mesh: u32,
+    pub level: usize,
     /// Which of the [`OutlineDraws::instances`].
     pub instances: Range<u32>,
 }
 
-/// The instances by mesh, first those of the first object, and their draws.
-fn draws_of(outline: &Outline) -> (Vec<InstanceInput>, Vec<OutlineDraw>) {
+/// The instances by mesh and level, first those of the first object, and their draws.
+fn draws_of(
+    outline: &Outline,
+    level: impl Fn(&DrawnInstance) -> usize,
+) -> (Vec<InstanceInput>, Vec<OutlineDraw>) {
     let (mut instances, mut draws) = (Vec::new(), Vec::new());
     for (drawn, is_first) in [(&outline.first, true), (&outline.others, false)] {
-        let mut drawn = drawn.clone();
-        drawn.sort_unstable_by_key(|drawn| (drawn.mesh, drawn.instance));
-        for of_mesh in drawn.chunk_by(|a, b| a.mesh == b.mesh) {
+        let drawn = drawn.iter().map(|it| (it.mesh, level(it), it.instance));
+        let mut drawn: Vec<_> = drawn.collect();
+        drawn.sort_unstable();
+        for same in drawn.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
             let start = instances.len() as u32;
-            instances.extend(of_mesh.iter().map(|drawn| InstanceInput {
-                instance: drawn.instance,
-            }));
+            instances.extend(same.iter().map(|it| InstanceInput { instance: it.2 }));
             draws.push(OutlineDraw {
                 is_first,
-                mesh: of_mesh[0].mesh,
+                mesh: same[0].0,
+                level: same[0].1,
                 instances: start..instances.len() as u32,
             });
         }
@@ -270,15 +274,24 @@ impl OutlinePass {
         self.mask = None;
     }
 
-    /// What the mask draws for `outline`, which has something. `slot` is free:
-    /// no frame on the GPU uses it.
+    /// What the mask draws for `outline`, which has something: the levels that `camera` does,
+    /// for the scene's depth tells it what is in front. `slot` is free: no frame on the GPU
+    /// uses it.
     pub fn write_draws(
         &mut self,
         allocator: &Arc<GpuAllocator>,
         slot: usize,
         outline: &Outline,
+        meshes: &[DrawnMesh],
+        camera: &CullView,
     ) -> Result<OutlineDraws, Box<dyn Error>> {
-        let (instances, draws) = draws_of(outline);
+        // One that is too small to draw is outlined whole.
+        let level = |drawn: &DrawnInstance| {
+            let mesh = meshes.get(drawn.mesh as usize);
+            let level = mesh.and_then(|it| camera.levels(&it.bounds, &it.detail, &drawn.model)[0]);
+            level.unwrap_or(0)
+        };
+        let (instances, draws) = draws_of(outline, level);
         let kept = &mut self.instances[slot];
         let buffer = match kept.take() {
             Some(buffer) if buffer.len() >= instances.len() as u64 => buffer,
@@ -379,27 +392,40 @@ impl DeferredPass for OutlinePass {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Mat4;
 
     #[test]
-    fn a_mesh_is_drawn_once_for_each_kind_of_line() {
+    fn a_level_of_a_mesh_is_drawn_once_for_each_kind_of_line() {
         let drawn = |list: &[(u32, u32)]| {
             let drawn = list.iter();
             drawn
-                .map(|&(instance, mesh)| DrawnInstance { instance, mesh })
+                .map(|&(instance, mesh)| DrawnInstance {
+                    instance,
+                    mesh,
+                    model: Mat4::IDENTITY,
+                })
                 .collect()
         };
         let outline = Outline {
             first: drawn(&[(4, 1), (5, 0), (9, 1)]),
-            others: drawn(&[(2, 1), (1, 1)]),
+            others: drawn(&[(2, 1), (7, 1), (1, 1)]),
             ..Default::default()
         };
-        let (instances, draws) = draws_of(&outline);
+        let (instances, draws) = draws_of(&outline, |it| usize::from(it.instance == 2));
         let instances: Vec<_> = instances.iter().map(|i| i.instance).collect();
-        assert_eq!(instances, [5, 4, 9, 1, 2]);
+        assert_eq!(instances, [5, 4, 9, 1, 7, 2]);
         let draws: Vec<_> = draws
             .into_iter()
-            .map(|draw| (draw.is_first, draw.mesh, draw.instances))
+            .map(|draw| (draw.is_first, draw.mesh, draw.level, draw.instances))
             .collect();
-        assert_eq!(draws, [(true, 0, 0..1), (true, 1, 1..3), (false, 1, 3..5)]);
+        assert_eq!(
+            draws,
+            [
+                (true, 0, 0, 0..1),
+                (true, 1, 0, 1..3),
+                (false, 1, 0, 3..5),
+                (false, 1, 1, 5..6)
+            ]
+        );
     }
 }

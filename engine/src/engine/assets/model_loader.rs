@@ -1,5 +1,6 @@
 use super::asset_source::AssetFiles;
 use super::mesh_import::load_mesh_binary_from_bytes;
+use super::mesh_levels::MeshLevels;
 use crate::engine::math::axes::swaps_axes;
 #[cfg(feature = "asset-disk")]
 use crate::engine::math::axes::FROM_Y_UP;
@@ -157,6 +158,8 @@ pub struct LoadedMesh {
     pub aabb_max: Vec3,
     /// Per-vertex skinning data (None for static meshes).
     pub skinning: Option<Vec<VertexBoneData>>,
+    /// Coarser levels, if they were made: a `.mesh` has them, a source does not.
+    pub levels: Option<MeshLevels>,
 }
 
 /// Represents a complete 3D model with all its meshes
@@ -494,6 +497,7 @@ mod tests {
             aabb_min: position,
             aabb_max: position,
             skinning: None,
+            levels: None,
         });
         model.bones.push(BoneData {
             name: "bone".into(),

@@ -42,19 +42,43 @@ pub struct TraceReport {
 }
 
 /// The checked-in parity trace battery (D5), embedded so the server WASM
-/// module can replay it without I/O. Ids match the file stems.
-pub const EMBEDDED_TRACES: &[(&str, &str)] = &[
-    ("greybox_walk", include_str!("traces/greybox_walk.ron")),
-    ("slope_up_down", include_str!("traces/slope_up_down.ron")),
-    ("slope_blocked", include_str!("traces/slope_blocked.ron")),
-    ("step_up", include_str!("traces/step_up.ron")),
-    ("step_blocked", include_str!("traces/step_blocked.ron")),
-    ("jump_gap", include_str!("traces/jump_gap.ron")),
-    ("fall_land", include_str!("traces/fall_land.ron")),
-    ("wall_slide", include_str!("traces/wall_slide.ron")),
-    ("chunk_seam", include_str!("traces/chunk_seam.ron")),
-    ("sector_edge", include_str!("traces/sector_edge.ron")),
-    ("long_run", include_str!("traces/long_run.ron")),
+/// module can replay it without I/O: its id, which is the file stem, the trace, and the
+/// cooked cell that is its world. Those without one run in Greybox.
+pub const EMBEDDED_TRACES: &[(&str, &str, Option<&[u8]>)] = &[
+    (
+        "greybox_walk",
+        include_str!("traces/greybox_walk.ron"),
+        None,
+    ),
+    (
+        "slope_up_down",
+        include_str!("traces/slope_up_down.ron"),
+        None,
+    ),
+    (
+        "slope_blocked",
+        include_str!("traces/slope_blocked.ron"),
+        None,
+    ),
+    ("step_up", include_str!("traces/step_up.ron"), None),
+    (
+        "step_blocked",
+        include_str!("traces/step_blocked.ron"),
+        None,
+    ),
+    ("jump_gap", include_str!("traces/jump_gap.ron"), None),
+    ("fall_land", include_str!("traces/fall_land.ron"), None),
+    ("wall_slide", include_str!("traces/wall_slide.ron"), None),
+    ("chunk_seam", include_str!("traces/chunk_seam.ron"), None),
+    ("sector_edge", include_str!("traces/sector_edge.ron"), None),
+    ("long_run", include_str!("traces/long_run.ron"), None),
+    // A rock and a tree that are props. `cargo test -p cook write_the_cell -- --ignored`
+    // makes the cell.
+    (
+        "props",
+        include_str!("traces/props.ron"),
+        Some(include_bytes!("traces/props.ccol")),
+    ),
 ];
 
 fn fnv1a_extend(mut hash: u64, pos: &Vec3) -> u64 {
@@ -67,12 +91,33 @@ fn fnv1a_extend(mut hash: u64, pos: &Vec3) -> u64 {
     hash
 }
 
+fn embedded(trace_id: &str) -> Result<(&'static str, Option<&'static [u8]>), String> {
+    let mut traces = EMBEDDED_TRACES.iter();
+    let found = traces.find(|(id, ..)| *id == trace_id);
+    let &(_, text, cell) = found.ok_or_else(|| format!("unknown parity trace {trace_id:?}"))?;
+    Ok((text, cell))
+}
+
 pub fn load_embedded(trace_id: &str) -> Result<MotionTrace, String> {
-    let (_, text) = EMBEDDED_TRACES
-        .iter()
-        .find(|(id, _)| *id == trace_id)
-        .ok_or_else(|| format!("unknown parity trace {trace_id:?}"))?;
+    let (text, _) = embedded(trace_id)?;
     ron::from_str(text).map_err(|e| format!("trace {trace_id:?} failed to parse: {e}"))
+}
+
+/// The world of a trace that has its own.
+pub fn own_world(trace_id: &str) -> Result<Option<ChunkStore>, String> {
+    let (_, Some(cell)) = embedded(trace_id)? else {
+        return Ok(None);
+    };
+    let mut store = ChunkStore::new();
+    let read = store.insert_chunk(cell);
+    read.map_err(|e| format!("the cell of trace {trace_id:?}: {e}"))?;
+    Ok(Some(store))
+}
+
+/// Replays a trace of the battery: in its own world, or else in this one.
+pub fn replay_embedded(trace_id: &str, world: &ChunkStore) -> Result<TraceReport, String> {
+    let own = own_world(trace_id)?;
+    load_embedded(trace_id)?.replay(own.as_ref().unwrap_or(world))
 }
 
 impl MotionTrace {

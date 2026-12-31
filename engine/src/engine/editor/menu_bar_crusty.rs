@@ -79,7 +79,6 @@ pub struct MenuBarCtx<'a> {
 #[derive(Clone, Copy, Default)]
 pub struct DebugToggles {
     pub collision_grid: bool,
-    pub stream_around_camera: bool,
 }
 
 /// The name of the program, wherever it is written.
@@ -320,10 +319,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 let mut on = debug.collision_grid;
                 if ui.menu_check("Collision Chunk Grid", None, &mut on) {
                     action = MenuAction::ToggleCollisionGridDraw;
-                }
-                let mut on = debug.stream_around_camera;
-                if ui.menu_check("Stream Around Camera", None, &mut on) {
-                    action = MenuAction::ToggleStreamAroundCamera;
                 }
                 ui.separator();
                 if ui.menu_item("Rebuild All Shaders") {

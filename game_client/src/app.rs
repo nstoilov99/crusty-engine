@@ -16,6 +16,8 @@ use super::{game_setup, input_handler, render_loop, world_setup};
 use crate::systems::player_input::missing_names;
 use crate::viewport_pick::Locked;
 use background::{BackgroundWork, Job};
+use game_shared::terrain::Terrain;
+use game_shared::world_manifest::SectorEntry;
 use rust_engine::assets::asset_source::{self, AssetFiles};
 use rust_engine::assets::import::{self, delete_asset, ImportFile};
 use rust_engine::assets::AssetType;
@@ -48,6 +50,7 @@ use rust_engine::engine::editor::instances::{
     has_changed_prefabs, update_instances, RelinkCommand, RevertCommand, UnlinkCommand,
 };
 use rust_engine::engine::editor::keymap;
+use rust_engine::engine::editor::local_server::host_command;
 use rust_engine::engine::editor::make_prefab::NewPrefab;
 #[cfg(feature = "editor")]
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
@@ -55,6 +58,7 @@ use rust_engine::engine::editor::play_settings::NetPlayMode;
 use rust_engine::engine::editor::recent_scenes::remember_scene;
 use rust_engine::engine::editor::scene_pictures::PictureQueue;
 use rust_engine::engine::editor::scene_template::{load_prefab, load_prefab_from, SceneTemplate};
+use rust_engine::engine::editor::sculpt_mode::{BrushInput, Ground, SculptMode, AGAIN_AFTER};
 use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::start_screen_crusty::{
     start_screen_panel, StartScreen, StartScreenCtx,
@@ -99,8 +103,12 @@ use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
 use rust_engine::engine::scene::prefab::save_prefab;
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_subtree};
-use rust_engine::engine::scene::{is_prefab, load_scene, save_scene, EntityData, LoadedScene};
+use rust_engine::engine::scene::{
+    is_prefab, load_scene, save_scene, scene_text, EntityData, LoadedScene,
+};
 use rust_engine::engine::utils::file_manager;
+use rust_engine::engine::utils::save_together::{Saved, Saving};
+use rust_engine::engine::world::streamer::{has_world, read_manifest, WorldLoadReport};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::mpsc::Receiver;
@@ -237,7 +245,12 @@ pub struct ViewportState {
     pub cursor_locked: bool,
     pub drag_start_cursor_pos: Option<(f32, f32)>,
     pub settings: ViewportSettings,
+    pub sculpt: SculptMode,
+    /// How long the brush has been held still, in seconds.
+    pub held_still: f32,
     pub pick_models: crate::viewport_pick::ReadModels,
+    /// Another window has the keys and the mouse.
+    pub is_away: bool,
 }
 
 /// Console log, filter, command system.
@@ -326,6 +339,23 @@ pub struct SceneEditorState {
     pub close_after_save: Option<CloseTarget>,
     /// Entity clipboard: serialized subtrees from Copy/Cut.
     pub clipboard: Vec<Vec<EntityData>>,
+}
+
+impl SceneEditorState {
+    /// Whether the active scene has something that its files do not have. An undo can lead back
+    /// to what was saved and another program can have changed the ground since.
+    fn is_dirty(&self) -> bool {
+        self.command_history.is_dirty() || self.roots.ground().is_unsaved()
+    }
+}
+
+/// What became of the files of a scene that was saved.
+enum Written {
+    All,
+    /// They are saved, and get into their places when somebody reads them.
+    Later,
+    /// The unsaved ground still is, and why.
+    WithoutGround(String),
 }
 
 /// What waits until each window has taken what somebody types in it: see
@@ -519,7 +549,12 @@ pub struct App {
     net: Option<crate::net::NetSession>,
     /// M9.6 P4: pending listen-server launcher (spacetime start + publish
     /// off-thread); yields once, then the editor connects as a client.
-    listen_server_rx: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+    listen_server_rx: Option<std::sync::mpsc::Receiver<crate::listen_server::Ended>>,
+    /// Publish Data of the table editor, while it runs, and the file at its start.
+    data_rx: Option<(
+        std::sync::mpsc::Receiver<crate::listen_server::Ended>,
+        Vec<u8>,
+    )>,
     /// M9.6 P5: extra client child processes (Number of Players > 1),
     /// killed on play-exit.
     play_clients: Vec<std::process::Child>,
@@ -1033,9 +1068,6 @@ impl App {
                 s.config.r_unload = project_config.stream_r_unload;
                 s.config.budget_ms = project_config.stream_budget_ms;
                 s.config.max_in_flight = project_config.stream_max_in_flight;
-                // Editor default: keep the whole world resident. The Debug
-                // menu toggles ring streaming for testing.
-                s.full_world = true;
                 s.synchronous = headless.is_some();
                 s.offset = offset;
                 s
@@ -1100,7 +1132,10 @@ impl App {
                 cursor_locked: false,
                 drag_start_cursor_pos: None,
                 settings: ViewportSettings::default(),
+                sculpt: SculptMode::default(),
+                held_still: 0.0,
                 pick_models: Default::default(),
+                is_away: false,
             },
             console: ConsoleState {
                 messages: {
@@ -1220,6 +1255,7 @@ impl App {
             local_lights: Default::default(),
             net: None,
             listen_server_rx: None,
+            data_rx: None,
             play_clients: Vec::new(),
             #[cfg(feature = "editor")]
             crusty_gui,
@@ -1721,6 +1757,12 @@ impl App {
             if self.edit_target_document().is_some() {
                 return;
             }
+            // As Escape does. It may have done nothing yet, and what was before it stays.
+            let ground = self.editor.scene.roots.ground_mut();
+            if matches!(action, EditorAction::Undo) && ground.is_sculpting() {
+                ground.cancel_stroke();
+                return;
+            }
             self.interrupt_edit();
         }
         match action {
@@ -1814,6 +1856,10 @@ impl App {
                 let document = self.focused_document.as_deref();
                 self.editor.ui.crusty_dock.toggle_full_size(document);
             }
+            EditorAction::ToggleSculpting => match self.can_sculpt() {
+                Ok(()) => self.editor.viewport.sculpt.toggle(),
+                Err(why) => self.push_action_unavailable("Sculpt Ground", why),
+            },
             EditorAction::ResetLayoutToDefault => {
                 let document = self.focused_document.as_deref();
                 self.editor.ui.crusty_dock.reset(document);
@@ -2035,21 +2081,6 @@ impl App {
                 let shown = &mut self.editor.viewport.settings.collision_grid_visible;
                 *shown = !*shown;
             }
-            MenuAction::ToggleStreamAroundCamera => {
-                // full→rings: far cells unload next update; rings→full: the
-                // rest of the world loads back in. No flush needed.
-                let streamer = &mut self.core.world_streamer;
-                streamer.full_world = !streamer.full_world;
-                let mode = if streamer.full_world {
-                    "full world"
-                } else {
-                    "around camera"
-                };
-                self.editor
-                    .console
-                    .messages
-                    .push(LogMessage::info(format!("World streaming: {mode}")));
-            }
         }
     }
 
@@ -2141,7 +2172,7 @@ impl App {
         let Some(rx) = self.listen_server_rx.take() else {
             return;
         };
-        match rx.try_recv() {
+        match rx.try_recv().map(|ended| ended.result) {
             Ok(Ok(())) => {
                 let ps = &self.editor.ui.settings.prefs.play;
                 let (host, module) = (ps.host.clone(), ps.module.clone());
@@ -2167,6 +2198,7 @@ impl App {
         rust_engine::profile_function!();
 
         self.keep_copies();
+        self.poll_data();
         self.process_hot_reload();
         // Ejected, the keys and the mouse move the editor's camera, and the
         // game must not move with it. Nor by what the Input page listens to.
@@ -2526,13 +2558,14 @@ impl App {
                 }
             }
         }
+        // The open mesh editors show materials that no entity has yet.
+        let meshes = self.editor.scene.mesh_editors.values();
+        let slots = meshes.flat_map(|it| &it.changes.slots);
+        let previews = slots.map(|slot| slot.material_path.as_str());
+        let props = self.core.world_streamer.prop_materials();
         let errors = crate::asset_resolve::resolve_materials(
-            self.editor
-                .scene
-                .mesh_editors
-                .values()
-                .flat_map(|d| d.changes.slots.iter().map(|s| s.material_path.as_str())),
             self.core.game_world.hecs(),
+            props.chain(previews),
             &self.core.asset_manager,
             &mut self.core.materials,
         );
@@ -2778,8 +2811,11 @@ impl App {
                     }
                 }
             }
+            HostInput::Focused(true) => self.editor.viewport.is_away = false,
             HostInput::Focused(false) => {
                 self.end_camera_drag();
+                self.end_stroke();
+                self.editor.viewport.is_away = true;
                 // The next click may be in a float window, and select something else. The
                 // field of a dialog keeps the keyboard: it is the only one there.
                 if !self.dialog_has_keys() {
@@ -2831,7 +2867,7 @@ impl App {
                     .mesh_editors
                     .values()
                     .filter(|data| data.preview.is_none())
-                    .filter(|data| meshes.indices_for_path(&data.mesh_path).is_none())
+                    .filter(|data| !meshes.is_pinned(&data.mesh_path))
                     .filter(|data| !self.failed_meshes.1.contains_key(&data.mesh_path))
                     .map(|data| data.mesh_path.clone())
                     .collect()
@@ -3043,10 +3079,7 @@ impl App {
     ) {
         let to_load: Vec<&String> = {
             let meshes = assets.meshes.read();
-            wanted
-                .iter()
-                .filter(|p| meshes.indices_for_path(p).is_none())
-                .collect()
+            wanted.iter().filter(|p| !meshes.is_pinned(p)).collect()
         };
         for path in to_load {
             if let Err(e) = assets.load_model_gpu(path) {
@@ -3249,7 +3282,7 @@ impl App {
         // Cooked collision: chunk wireframe / grid overlay.
         if let Some(collision) = self.core.game_world.resource::<CollisionWorld>() {
             // Collision wireframes are static and huge (millions of lines for
-            // a full world) — cache the uploaded GPU buffer and rebuild only
+            // a large world) — cache the uploaded GPU buffer and rebuild only
             // when the chunk contents or toggles change.
             let key = (
                 self.editor.scene.registry.active_id,
@@ -3307,6 +3340,9 @@ impl App {
         let drawn_scene = self.scene_as_saved();
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
+        let streamer = &self.core.world_streamer;
+        packet.props =
+            streamer.frame_props(self.core.draw_list.forced_level, &self.core.materials)?;
         packet.local_lights = local_lights;
         if self.editor.viewport.settings.shading == Shading::Wireframe {
             packet.show_wireframe();
@@ -3332,6 +3368,7 @@ impl App {
         let current_play_mode = self.play_mode();
 
         let game_has_mouse = self.game_has_mouse();
+        let in_graph = self.active_graph_key().is_some();
         let play_view = self.play_view();
         let in_prefab = self.in_prefab();
         let scene = &mut self.editor.scene;
@@ -3343,14 +3380,13 @@ impl App {
 
         // Derive dirty flag from the active command history each frame so it stays in sync.
         // Done BEFORE we take the mutable borrow of command_history below.
-        self.editor.scene.active_dirty = self.editor.scene.command_history.is_dirty();
+        self.editor.scene.active_dirty = self.editor.scene.is_dirty();
         let active_dirty = self.editor.scene.active_dirty;
         let editor_dirty = self.dirty_document_tabs();
         let active_scene_id = self.editor.scene.registry.active_id;
         let current_scene_name = self.editor.scene.current_scene_name.clone();
         let debug_toggles = rust_engine::engine::editor::menu_bar_crusty::DebugToggles {
             collision_grid: self.editor.viewport.settings.collision_grid_visible,
-            stream_around_camera: !self.core.world_streamer.full_world,
         };
         let save_row = self.save_name();
         let scene_in_front = self.edit_target_document().is_none();
@@ -4126,6 +4162,8 @@ impl App {
             // achromatic carve-out, so it must come from the live theme.
             let graph_sel_outline = self.editor.services.theme.palette.selection.outline;
             self.keep_palette_to_its_scene();
+            self.keep_sculpting_to_its_world();
+            let can_sculpt = self.can_sculpt().is_ok();
             let edit = self.edit_menu();
             let key_owner = self.key_owner();
             // The graph side panels (Details, Variables) show the focused
@@ -4142,7 +4180,7 @@ impl App {
                 let st = &self.core.world_streamer;
                 Some(
                     rust_engine::engine::editor::viewport_crusty::StreamingOverlay {
-                        cells: st.resident_cell_count(),
+                        cells: st.shown_cells().count(),
                         chunks: st.resident_chunk_count(),
                         in_flight: st.in_flight_count(),
                         ready: st.ready_queue_depth(),
@@ -4156,6 +4194,7 @@ impl App {
             let world_object_info =
                 rust_engine::engine::editor::world_object::WorldObjectInfo::from_streamer(
                     &self.core.world_streamer,
+                    self.core.output.is_headless(),
                 );
             // What a console command, a plugin or the game made is in the tree, too.
             // Not undone: the list of the roots, which no edit made.
@@ -4384,6 +4423,16 @@ impl App {
                 let help_key_is_free = keymap::help_key_free(ui.ctx(), &key_state, settings_keymap);
                 // Before the panels: Escape clears the selection in one of them.
                 inspector.escape_object_pick(ui);
+                let sculpts = vp.sculpt.is_on() && !ui.ctx().modal_any_open();
+                // A graph has the key for itself, but for a stroke that goes on.
+                let is_free = keys_are_free && (!in_graph || roots.ground().is_sculpting());
+                if sculpts && is_free && ui.ctx_mut().input.consume_key(CKey::Escape) {
+                    // The stroke first, then the mode.
+                    match roots.ground().is_sculpting() {
+                        true => roots.ground_mut().cancel_stroke(),
+                        false => vp.sculpt.turn_off(),
+                    }
+                }
                 // Panels read some keys by themselves.
                 let keys_taken = ui.ctx().modal_window_open()
                     || palette.is_open()
@@ -4531,6 +4580,7 @@ impl App {
                                         keymap: graph_keymap,
                                         graph_editors: &*graph_editors,
                                         world_object: world_object_info.as_ref(),
+                                        sculpt: can_sculpt.then_some(&mut vp.sculpt),
                                         physics_inactive,
                                         scripting_inactive,
                                         game_has_mouse,
@@ -4576,6 +4626,10 @@ impl App {
                                             full_size_key: full_size_key.as_deref(),
                                             focus_key: focus_key.as_deref(),
                                             picks: inspector.object_pick.as_ref(),
+                                            ground: can_sculpt.then(|| Ground {
+                                                mode: &mut vp.sculpt,
+                                                edits: roots.ground(),
+                                            }),
                                             show_stat_fps: *show_stat_fps,
                                             fps,
                                             delta_ms,
@@ -5169,6 +5223,8 @@ impl App {
                 self.editor.ui.settings.open_project(ProjectPage::World)
             }
         }
+        // Before the camera, which leaves the mouse to a stroke.
+        self.sculpt(viewport_action.brush.take());
         self.handle_frame_input(&crusty_result);
         // Now the camera knows how far the mouse went, in pixels; the panel
         // measured in points.
@@ -5416,7 +5472,7 @@ impl App {
     /// everything, nothing.
     #[cfg(feature = "editor")]
     fn select_at(&mut self, click: PictureClick) {
-        use rust_engine::engine::world::StreamedCell;
+        use rust_engine::engine::world::StreamedGround;
 
         let hit = self
             .entity_at(click.at, Locked::Skip)
@@ -5425,7 +5481,9 @@ impl App {
         let selection = &mut self.editor.scene.selection;
         match hit {
             // Part of the streamed world, which is one thing in the editor.
-            Some(entity) if world.get::<&StreamedCell>(entity).is_ok() => selection.select_world(),
+            Some(entity) if world.get::<&StreamedGround>(entity).is_ok() => {
+                selection.select_world()
+            }
             Some(entity) => {
                 let entity = clicked(world, entity, selection, click.toggle);
                 match click.toggle {
@@ -5486,7 +5544,7 @@ impl App {
     /// `at` is where the pointer is then.
     fn click_on_scene(&mut self, click: Option<PictureClick>, at: Option<glam::Vec2>) {
         use rust_engine::engine::ecs::components::name_of;
-        use rust_engine::engine::world::StreamedCell;
+        use rust_engine::engine::world::StreamedGround;
 
         let can_edit = self.play_mode() == PlayMode::Edit;
         let scene = &mut self.editor.scene;
@@ -5512,7 +5570,7 @@ impl App {
         let world = self.core.game_world.hecs();
         let object = at
             .and_then(|at| Some(self.entity_at(at, Locked::Hit)?.0))
-            .filter(|e| world.get::<&StreamedCell>(*e).is_err());
+            .filter(|e| world.get::<&StreamedGround>(*e).is_err());
         let name = object.map(|e| name_of(world, e));
         if let Some(pick) = &mut self.editor.scene.inspector_panel.object_pick {
             pick.under_pointer = name;
@@ -5594,7 +5652,7 @@ impl App {
         self.editor.scene.new_prefab = None;
         // Streamed content is runtime state, not scene content: tear it down
         // before the world is swapped out so nothing leaks into the parked
-        // world (mesh refcounts, StreamedCell entities).
+        // world (mesh refcounts, StreamedGround entities).
         self.flush_streaming();
         self.core.world_streamer.clear();
         let id = self.editor.scene.registry.active_id;
@@ -5613,7 +5671,7 @@ impl App {
             view,
             relative_path: std::mem::take(&mut self.editor.scene.current_scene_relative),
             display_name: std::mem::take(&mut self.editor.scene.current_scene_name),
-            dirty: parked_history.is_dirty(),
+            dirty: parked_history.is_dirty() || parked_roots.ground().is_unsaved(),
             world: parked_world,
             selection: parked_selection,
             command_history: parked_history,
@@ -5641,12 +5699,7 @@ impl App {
         // Manifest-less scenes keep their parked CollisionWorld as-is.
         let relative = self.editor.scene.current_scene_relative.clone();
         if !relative.is_empty() && !is_prefab(&relative) {
-            let report = self.core.world_streamer.load_for_scene(&relative);
-            if report.disabled.is_none() {
-                if let Some(collision) = self.core.game_world.resource_mut::<CollisionWorld>() {
-                    collision.begin_streaming(&relative);
-                }
-            }
+            self.load_streamed_world(&relative);
         }
     }
 
@@ -6955,6 +7008,7 @@ impl App {
                 || self.crusty_gui.context().modal_window_open(),
         };
         let mut shows_help = false;
+        let can_sculpt = self.can_sculpt().is_ok();
 
         let Self {
             crusty_floats,
@@ -6967,6 +7021,7 @@ impl App {
         let world_object_info =
             rust_engine::engine::editor::world_object::WorldObjectInfo::from_streamer(
                 &core.world_streamer,
+                core.output.is_headless(),
             );
         let scene_settings = SceneSettings {
             name: &editor.scene.current_scene_name,
@@ -7244,6 +7299,7 @@ impl App {
                                 keymap: graph_keymap,
                                 graph_editors: &*graph_editors,
                                 world_object: world_object_info.as_ref(),
+                                sculpt: can_sculpt.then_some(&mut editor.viewport.sculpt),
                                 physics_inactive: float_physics_inactive,
                                 scripting_inactive: float_scripting_inactive,
                                 game_has_mouse,
@@ -7760,9 +7816,7 @@ impl App {
             refusals.push("Stop play mode before relaunching");
         }
         let scene = &self.editor.scene;
-        if scene.active_dirty
-            || scene.command_history.is_dirty()
-            || scene.registry.dormant.iter().any(|d| d.dirty)
+        if scene.active_dirty || scene.is_dirty() || scene.registry.dormant.iter().any(|d| d.dirty)
         {
             refusals.push("Save scenes before relaunching");
         }
@@ -7885,14 +7939,32 @@ impl App {
         if !self.core.world_streamer.is_active() {
             return;
         }
-        // Ejected, the ground stays under the player, wherever the editor flies.
+        if let Some(heights) = self.editor.scene.roots.ground_mut().take_new() {
+            self.core.world_streamer.set_heights(heights);
+        }
+        // The eyedropper may be out, and has the ground of before. The new one comes below.
+        if self.core.world_streamer.is_changing() {
+            self.editor.viewport.pick_models.clear();
+        }
+        // Ejected, the collision stays under the player, wherever the editor flies.
         let game = self.editor.play.ejected.then(|| self.game_camera());
         let center = match game.flatten() {
             Some((_, place)) => place.w_axis.truncate(),
             None => self.editor.viewport.camera.position(),
         };
+        let views = crate::render_loop::streaming_views(
+            self.core.game_world.hecs(),
+            &self.editor.viewport.camera.view(),
+            self.editor.viewport.size.1 as f32,
+            &Default::default(),
+        );
         let output =
-            self.with_streaming_ctx(|streamer, ctx| streamer.update_streaming(center, ctx));
+            self.with_streaming_ctx(|streamer, ctx| streamer.update_streaming(center, &views, ctx));
+        if self.play_mode() != PlayMode::Edit {
+            if let Some(physics) = self.core.game_world.resource_mut::<PhysicsWorld>() {
+                self.core.world_streamer.lay_ground(physics);
+            }
+        }
         if let Some(event) = output.zone_changed {
             self.editor.console.messages.push(LogMessage::info(format!(
                 "Zone changed: {:?} -> {:?}",
@@ -7933,10 +8005,151 @@ impl App {
         }
     }
 
+    /// That a scene has no ground is only right if it has no world.
+    fn warn_of_unread_world(&mut self, scene_relative: &str, report: &WorldLoadReport) {
+        let unread = report.disabled.as_ref();
+        if let Some(reason) = unread.filter(|_| has_world(scene_relative)) {
+            let text = format!("The world of {scene_relative} could not be loaded: {reason}");
+            self.editor.services.toasts.error(text.clone());
+            self.editor.console.messages.push(LogMessage::error(text));
+        }
+    }
+
+    /// Reads the world of the scene in front, which takes over its heights.
+    fn load_streamed_world(&mut self, scene_relative: &str) -> WorldLoadReport {
+        self.end_stroke();
+        let report = self.core.world_streamer.load_for_scene(scene_relative);
+        self.warn_of_unread_world(scene_relative, &report);
+        if let Some(world) = self.core.world_streamer.world() {
+            let (heights, sectors) = (world.ground.heights().clone(), &world.manifest.sectors);
+            self.ground_was_read(&heights, &sectors.clone());
+            if let Some(collision) = self.core.game_world.resource_mut::<CollisionWorld>() {
+                collision.begin_streaming(scene_relative);
+            }
+        }
+        report
+    }
+
+    /// The files of the ground of the scene in front have these heights. Its unsaved ones stay.
+    fn ground_was_read(&mut self, heights: &Terrain, sectors: &[SectorEntry]) {
+        if self.editor.scene.roots.ground().is_other_than(heights) {
+            // A stroke would take what another program did for its own.
+            self.end_stroke();
+        }
+        let told = (self.editor.scene.roots.ground_mut()).loaded(heights, sectors);
+        self.tell_of_ground(told);
+    }
+
+    fn tell_of_ground<'a>(&mut self, told: impl IntoIterator<Item = &'a str>) {
+        let scene = &self.editor.scene.current_scene_relative;
+        for what in told {
+            let text = format!("The ground of {scene} {what}");
+            self.editor.services.toasts.warning(text.clone());
+            self.editor.console.messages.push(LogMessage::warning(text));
+        }
+    }
+
+    /// Whether the ground of the scene in front can be changed now, or why not.
+    fn can_sculpt(&self) -> Result<(), &'static str> {
+        if self.play_mode() != PlayMode::Edit {
+            return Err("stop the game first");
+        }
+        if self.core.offset != glam::Vec2::ZERO {
+            return Err("--offset has moved the scene");
+        }
+        let heights = self.editor.scene.roots.ground().heights();
+        let has_ground = heights.sectors().next().is_some();
+        has_ground.then_some(()).ok_or("this scene has no ground")
+    }
+
+    /// The Landscape mode is on while the world is selected, whose tools the inspector shows.
+    fn keep_sculpting_to_its_world(&mut self) {
+        let can_sculpt = self.can_sculpt().is_ok();
+        let (mode, selection) = (
+            &mut self.editor.viewport.sculpt,
+            &mut self.editor.scene.selection,
+        );
+        if mode.take_new() && can_sculpt {
+            selection.select_world();
+        }
+        if mode.is_on() && !(can_sculpt && selection.world_selected()) {
+            mode.turn_off();
+        }
+        if !mode.is_on() {
+            self.end_stroke();
+        }
+    }
+
+    /// What the mouse did with the brush in this frame.
+    fn sculpt(&mut self, input: Option<BrushInput>) {
+        // A press can be on its way still when the window loses the mouse, and its release goes
+        // to another one.
+        let Some(input) = input.filter(|_| !self.editor.viewport.is_away) else {
+            self.end_stroke();
+            return;
+        };
+        if let Some(sculpt) = input.begins {
+            self.interrupt_edit();
+            self.look_for_the_same_ground();
+            if let Err(reason) = self.editor.scene.roots.ground().check_free() {
+                let text = format!("Sculpt Ground: {reason}");
+                self.editor.services.toasts.warning(text);
+                return;
+            }
+            self.editor.scene.roots.ground_mut().begin_stroke(sculpt);
+            self.editor.viewport.held_still = 0.0;
+        }
+        let ground = self.editor.scene.roots.ground_mut();
+        let still = &mut self.editor.viewport.held_still;
+        *still += self.core.game_loop.delta();
+        for place in input.places {
+            if ground.move_stroke(place) {
+                *still = 0.0;
+            }
+        }
+        // A click is one, however long its frame took.
+        while !input.ends && *still >= AGAIN_AFTER {
+            *still -= AGAIN_AFTER;
+            ground.press_again();
+        }
+        if input.ends {
+            self.end_stroke();
+        }
+    }
+
+    fn look_for_the_same_ground(&mut self) {
+        let other = self.scene_with_the_same_ground();
+        self.editor.scene.roots.ground_mut().set_taken_by(other);
+    }
+
+    /// Another open scene that has unsaved ground in the files of this one.
+    fn scene_with_the_same_ground(&self) -> Option<String> {
+        let content_key = asset_source::content_key;
+        let own = &self.core.world_streamer.world()?.manifest.sectors;
+        let own: std::collections::HashSet<_> =
+            own.iter().map(|it| content_key(&it.heights)).collect();
+        let mut others = self.editor.scene.registry.dormant.iter();
+        let other = others.find(|other| {
+            other.roots.ground().is_unsaved()
+                && read_manifest(&other.relative_path).is_ok_and(|it| {
+                    let mut files = it.sectors.iter().map(|it| content_key(&it.heights));
+                    files.any(|file| own.contains(&file))
+                })
+        })?;
+        Some(other.display_name.clone())
+    }
+
+    /// Makes a step of the history of a stroke of the brush that still goes on.
+    fn end_stroke(&mut self) {
+        if let Some(command) = self.editor.scene.roots.ground_mut().end_stroke() {
+            self.run_command(command);
+        }
+    }
+
     /// Sets up world streaming for a newly active scene, falling back to the
     /// monolithic collision load for manifest-less scenes.
     fn init_streaming_for_scene(&mut self, scene_relative: &str) {
-        let report = self.core.world_streamer.load_for_scene(scene_relative);
+        let report = self.load_streamed_world(scene_relative);
         for warning in &report.warnings {
             self.editor
                 .console
@@ -7953,20 +8166,12 @@ impl App {
             self.reload_collision_world(scene_relative);
             return;
         }
-        if let Some(collision) = self.core.game_world.resource_mut::<CollisionWorld>() {
-            collision.begin_streaming(scene_relative);
-        }
         let world = self.core.world_streamer.world().expect("just loaded");
         self.editor.console.messages.push(LogMessage::info(format!(
-            "Streaming '{}': {} cell(s), {} collision chunk(s) available ({})",
+            "Streaming '{}': {} cell(s), {} collision chunk(s) available",
             world.name,
             world.manifest.cells.len(),
-            world.cooked_chunks.len(),
-            if self.core.world_streamer.full_world {
-                "full world"
-            } else {
-                "around camera"
-            }
+            world.cooked_chunks.len()
         )));
     }
 
@@ -8023,7 +8228,7 @@ impl App {
         let scene = &self.editor.scene;
         !scene.current_scene_relative.is_empty()
             && !scene.active_dirty
-            && !scene.command_history.is_dirty()
+            && !scene.is_dirty()
             && asset_source::exists(&scene.current_scene_relative)
     }
 
@@ -8107,6 +8312,9 @@ impl App {
     fn open_save_as_dialog(&mut self) {
         if self.play_mode() != PlayMode::Edit {
             self.push_action_unavailable("Save Scene As", "stop play mode first");
+        } else if has_world(&self.editor.scene.current_scene_relative) {
+            // Its ground and its cells are listed for the path that it has.
+            self.push_action_unavailable("Save Scene As", "a streamed world stays in its file");
         } else if !self.refused_in_prefab("Save Scene As")
             && self.editor.scene.save_as_dialog.is_none()
         {
@@ -8122,6 +8330,7 @@ impl App {
     /// go on with it.
     fn interrupt_edit(&mut self) {
         self.editor.viewport.gizmo_handler.cancel_drag();
+        self.end_stroke();
         self.editor.scene.inspector_panel.forget_input();
         self.panel_edits().for_each(Edits::let_go);
         self.commit_edit();
@@ -8281,16 +8490,11 @@ impl App {
         if self.core.offset != glam::Vec2::ZERO {
             return Err("--offset has moved the scene".into());
         }
-        let scene_path = asset_source::resolve(&relative);
-        save_scene(
-            &self.editor.scene.components,
-            self.core.game_world.hecs(),
-            &scene_path.to_string_lossy(),
-            &name,
-            self.editor.scene.roots.order(),
-            self.editor.scene.roots.editor(),
-        )?;
-        println!("Scene saved to {}", scene_path.display());
+        let has_ground = self.editor.scene.roots.ground().heights().sectors().next();
+        if has_ground.is_some() && relative != self.editor.scene.current_scene_relative {
+            return Err("a streamed world stays in its file".into());
+        }
+        let written = self.write_scene_files(&relative, &name)?;
         self.editor.scene.current_scene_relative = relative.clone();
         self.editor.scene.current_scene_name = name;
         self.editor.scene.active_dirty = false;
@@ -8314,10 +8518,80 @@ impl App {
         );
         self.editor.scene.pictures.saved(&relative);
         self.editor.scene.cooked_collision.invalidate();
-        if !self.editor.background.has_cooked(&relative) {
-            self.cook_scene_collision();
+        match &written {
+            // The cook puts the files in their places, and the scene may not be in its own yet.
+            Written::Later => self.start_job(Job::Cook {
+                scene: relative,
+                asked: true,
+            }),
+            _ if self.editor.background.has_cooked(&relative) => {}
+            _ => self.cook_scene_collision(),
         }
-        Ok(())
+        match written {
+            Written::WithoutGround(why) => {
+                Err(format!("The objects are saved, but not the ground: {why}").into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The files of the ground that is not saved, laid over what is on disk now.
+    fn ground_to_save(&mut self, scene_relative: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let sectors = read_manifest(scene_relative)?.sectors;
+        let edits = self.editor.scene.roots.ground_mut();
+        let told = edits.read_again(&sectors, asset_source::read_bytes)?;
+        let files = edits.files_to_save(&sectors)?;
+        self.tell_of_ground(told);
+        Ok(files)
+    }
+
+    /// The scene, and with it the sectors of its world that are not as in their files.
+    fn write_scene_files(
+        &mut self,
+        relative: &str,
+        name: &str,
+    ) -> Result<Written, Box<dyn std::error::Error>> {
+        let (mut ground, mut without) = (Vec::new(), None);
+        let mut saving = None;
+        if self.editor.scene.roots.ground().is_unsaved() {
+            let content = asset_source::content_root_path();
+            // From here on no other editor and no cook saves, and what one saved before is seen.
+            saving = Some(Saving::start(&content.ok_or("a package is not written")?)?);
+            match self.ground_to_save(relative) {
+                Ok(files) => ground = files,
+                Err(error) => without = Some(error),
+            }
+        }
+        let scene = &self.editor.scene;
+        let (order, editor) = (scene.roots.order(), scene.roots.editor());
+        let world = self.core.game_world.hecs();
+        let path = asset_source::resolve(relative);
+        let saving = saving.filter(|_| !ground.is_empty());
+        let saved = if let Some(mut saving) = saving {
+            let text = scene_text(&scene.components, world, name, order, editor);
+            let relative = asset_source::with_slashes(relative.as_ref());
+            ground.push((relative, text.into_bytes()));
+            let saved = saving.save(&ground)?;
+            self.editor.scene.roots.ground_mut().mark_saved();
+            saved
+        } else {
+            // Or a save that was cut short would come over this one.
+            let _saves = asset_source::finish_saves()?;
+            let path = path.to_string_lossy();
+            save_scene(&scene.components, world, &path, name, order, editor)?;
+            Saved::InPlace
+        };
+        println!("Scene saved to {}", path.display());
+        if let Saved::Later(error) = saved {
+            let text = format!(
+                "The save is kept, but not all files are in their places yet. They get there when \
+                 the scene is opened again: {error}"
+            );
+            self.editor.services.toasts.warning(text.clone());
+            self.editor.console.messages.push(LogMessage::warning(text));
+            return Ok(Written::Later);
+        }
+        Ok(without.map_or(Written::All, Written::WithoutGround))
     }
 
     fn write_active_prefab(&mut self, relative: &str) -> Result<(), Box<dyn std::error::Error>> {
@@ -8640,6 +8914,13 @@ impl App {
             return;
         }
 
+        let online = self.editor.ui.settings.prefs.play.mode != NetPlayMode::Standalone;
+        if online && self.editor.scene.roots.ground().is_unsaved() {
+            let why = "save the scene first, as the server has the ground of its files";
+            self.push_action_unavailable("Play", why);
+            return;
+        }
+
         self.finish_cooks();
         self.core.game_world.reset_transients(true);
 
@@ -8728,7 +9009,7 @@ impl App {
                     ps.module
                 )));
                 self.listen_server_rx = game_shared::net::local::local_port(&ps.host)
-                    .map(|port| crate::listen_server::spawn_launcher(port, ps.module.clone()));
+                    .map(|port| crate::listen_server::run(host_command(port, &ps.module)));
                 self.editor.play.net_scene_warned = false;
             }
             NetPlayMode::Standalone => {}
@@ -9110,6 +9391,7 @@ impl App {
         if self.play_mode() != PlayMode::Edit {
             return;
         }
+        self.look_for_the_same_ground();
         let (mut doc, history, _) = self.document_parts();
         match step(history, &mut doc) {
             Ok(None) => {}
@@ -9326,12 +9608,23 @@ impl App {
         if self.play_mode() == PlayMode::Edit && self.editor.viewport.gizmo_handler.is_dragging() {
             return;
         }
-        // A graph has shortcuts of its own, which go before the general ones.
+        let gui = self.crusty_gui.context();
+        let viewport = &self.editor.viewport;
+        let sculpts = viewport.sculpt.is_on() && viewport.hovered;
+        // A graph and the brush have shortcuts of their own, which go before the general ones.
         let context = match self.active_graph_key() {
             Some(_) => Context::Canvas,
+            None if sculpts && !typing && !gui.modal_any_open() => Context::Sculpting,
             None => Context::Global,
         };
-        let input = &self.crusty_gui.context().input;
+        let viewport = &mut self.editor.viewport;
+        if context == Context::Sculpting {
+            let keymap = &self.editor.services.keymap;
+            for action in keymap.dispatch(&gui.input, Context::Sculpting) {
+                viewport.sculpt.act(action);
+            }
+        }
+        let input = &gui.input;
         let pressed = self.editor.services.keymap.pressed(input, context);
         for (chord, action) in pressed {
             let letter = !chord.mods.intersects(Modifiers::CTRL | Modifiers::ALT);
@@ -9408,8 +9701,9 @@ impl App {
         };
 
         // A drag that Play cut short ends only after Stop.
-        let gizmo_active =
-            self.play_mode() == PlayMode::Edit && self.editor.viewport.gizmo_handler.is_dragging();
+        let gizmo_active = self.play_mode() == PlayMode::Edit
+            && (self.editor.viewport.gizmo_handler.is_dragging()
+                || self.editor.scene.roots.ground().is_sculpting());
         let delta_time = self.core.game_loop.delta();
 
         let camera_is_ours = self.camera_is_the_editors();
@@ -9437,6 +9731,7 @@ impl App {
                 viewport_available,
                 gizmo_active,
                 self.editor.viewport.settings.camera_speed,
+                self.editor.viewport.sculpt.is_on(),
             );
 
             if (self.editor.viewport.camera.fly_speed_multiplier - 1.0).abs() > 0.001 {

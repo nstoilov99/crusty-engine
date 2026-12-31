@@ -584,15 +584,59 @@ fn for_steps(
 #[test]
 fn parity_battery_replays() {
     let store = greybox_store();
-    for (id, _) in trace::EMBEDDED_TRACES {
+    for (id, ..) in trace::EMBEDDED_TRACES {
         let t = trace::load_embedded(id).unwrap_or_else(|e| {
             panic!("{e}; run `cargo test -p game_shared record_parity_traces -- --ignored`")
         });
-        let report = t
-            .replay(&store)
+        let report = trace::replay_embedded(id, &store)
             .unwrap_or_else(|e| panic!("trace {id:?} failed: {e}"));
         assert_eq!(report.steps, t.intents.len() as u32, "{id}");
     }
+}
+
+/// Over the rock, a rest on it, down again and into the tree.
+#[test]
+fn a_player_stands_on_a_rock_and_is_stopped_by_a_tree() {
+    let trace = trace::load_embedded("props").unwrap();
+    let cfg = &trace.config;
+    let feet = |at: [f32; 3]| at[2] - cfg.capsule_half_seg - cfg.capsule_radius;
+    let height = |step: usize| feet(trace.expected[step]);
+    let rested = (1..trace.expected.len())
+        .filter(|&i| trace.expected[i] == trace.expected[i - 1] && height(i) > 0.8);
+    assert!(rested.count() >= 5, "it never stood on the rock");
+    // The side of the tree is at 15.75 m, and it was walked into until the end.
+    let last = trace.expected.last().unwrap();
+    assert!(feet(*last) < 0.1 && (last[0] + cfg.capsule_radius - 15.75).abs() < 0.05);
+    let before = trace.expected[trace.expected.len() - 10];
+    assert!(trace.intents.last().unwrap().move_dir == [1.0, 0.0]);
+    assert!((last[0] - before[0]).abs() < 1e-3, "{before:?} to {last:?}");
+}
+
+/// Run once to (re)record that trace.
+#[test]
+#[ignore = "writes src/motion/traces/props.ron"]
+fn record_props_trace() {
+    let store = trace::own_world("props").unwrap().unwrap();
+    let cfg = MotionConfig::default();
+    let east = walk([1.0, 0.0], false, false);
+    let (mut rests, mut blocked) = (0, 0);
+    let mut last = 0.0;
+    let trace = build_trace(
+        "props",
+        &store,
+        standing_on(&store, &cfg, 5.0, 10.0),
+        |_, state| {
+            if state.pos.x >= 10.0 && rests < 10 {
+                rests += 1;
+                return Some(MoveIntent::IDLE);
+            }
+            blocked += i32::from(state.pos.x > 14.0 && state.pos.x - last < 1e-3);
+            last = state.pos.x;
+            (blocked < 15).then_some(east)
+        },
+    );
+    let text = ron::ser::to_string_pretty(&trace, Default::default()).unwrap();
+    std::fs::write(traces_dir().join("props.ron"), text).unwrap();
 }
 
 /// Randomized-intent fuzz (native only): the controller must stay finite,
@@ -1073,7 +1117,7 @@ mod combat_tests {
         max_steps: usize,
     ) -> (Hit, usize) {
         for i in 0..max_steps {
-            match projectile_step(cfg, store, bp, p, gravity, MOVE_DT) {
+            match projectile_step(cfg, store, bp, None, p, gravity, MOVE_DT) {
                 SweepOutcome::Hit(hit) => return (hit, i),
                 SweepOutcome::Flying(next) => p = next,
             }
