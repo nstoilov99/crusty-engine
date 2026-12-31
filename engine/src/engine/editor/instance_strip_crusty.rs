@@ -145,16 +145,13 @@ impl Strip<'_> {
     fn prefab(&mut self, ui: &mut Ui, assets: &mut AssetBrowserPanel) {
         let field = AssetField {
             help: "What this is an instance of. Another one keeps the changes that fit it.",
-            can_be_none: false, // A prefab has no picture but its icon.
-            is_compact: true,
+            can_be_none: false,
             // The menu of the changes has it: the button behind the field opens the prefab.
             no_locate: true,
             ..AssetField::new(self.id("prefab of"), "Prefab", &[AssetType::Prefab])
         };
-        // In a narrow panel the label is above: the button is in the line of the field.
-        let width = ui.available_size().x;
-        let at = ui.cursor() + Vec2::new(0.0, field.label_above(width));
-        let line = Rect::from_min_size(at, Vec2::new(width, FIELD_H));
+        let line = field.line(ui.available_size().x);
+        let line = line.translate(ui.cursor().to_vec2());
         let (_, new) = field.show(ui, self.prefab, assets, self.icons);
         // Somebody can paste nothing.
         let new = new.filter(|new| !new.is_empty() && new != self.prefab);
@@ -194,12 +191,11 @@ impl Strip<'_> {
             help: "What this is an instance of.",
             parent: Some(file_name(around)),
             is_read_only: true,
-            is_compact: true,
+            no_locate: true,
             ..AssetField::new(self.id("prefab of"), "Prefab", &[AssetType::Prefab])
         };
-        let width = ui.available_size().x;
-        let at = ui.cursor() + Vec2::new(0.0, field.label_above(width));
-        let line = Rect::from_min_size(at, Vec2::new(width, FIELD_H));
+        let line = field.line(ui.available_size().x);
+        let line = line.translate(ui.cursor().to_vec2());
         field.show(ui, self.prefab, assets, self.icons);
         self.open(ui, line);
     }
@@ -405,8 +401,9 @@ impl Strip<'_> {
         ui.painter().text(at, &part_of, font, quiet, None);
 
         let top = ui.cursor();
-        self.value(ui, line);
-        let row = Rect::from_min_max(top, Pos2::new(first.max.x, top.y + FIELD_H));
+        let row = self
+            .value(ui, line)
+            .unwrap_or_else(|| Rect::from_min_max(top, Pos2::new(first.max.x, top.y + FIELD_H)));
         let whole = Rect::from_min_max(first.min, row.max);
         ui.name_next("change");
         let shown = match line.is_used {
@@ -469,9 +466,10 @@ impl Strip<'_> {
     }
 
     /// The name of what is changed and its value, to read: a colour with its swatch, a vector
-    /// with its axes.
-    fn value(&self, ui: &mut Ui, line: &Line<'_>) {
+    /// with its axes. Returns the line that the value is in.
+    fn value(&self, ui: &mut Ui, line: &Line<'_>) -> Option<Rect> {
         let mut rows = ReadRows::new(&self.objects, &[]);
+        rows.is_whole = true;
         match line.field {
             Some((field, value)) if line.is_used => rows.called(ui, &line.name, field, value),
             _ => {
@@ -490,6 +488,7 @@ impl Strip<'_> {
                 });
             }
         }
+        rows.first
     }
 }
 
