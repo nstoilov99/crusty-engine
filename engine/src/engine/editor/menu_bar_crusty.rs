@@ -35,6 +35,9 @@ pub struct EditMenu {
     pub paste: bool,
     pub duplicate: bool,
     pub delete: bool,
+    /// A scene has the keys: these two are about its entities.
+    pub select_all: bool,
+    pub find_entity: bool,
 }
 
 pub struct MenuBarCtx<'a> {
@@ -63,6 +66,11 @@ pub struct MenuBarCtx<'a> {
     pub full_size_key: Option<String>,
     /// The document that View ▸ Full Size is for.
     pub focused_document: Option<&'a str>,
+    /// What Ctrl+S saves now: "Save Scene", "Save Prefab", or "Save" for
+    /// another document in front.
+    pub save_name: &'static str,
+    /// A graph is in front: View offers its panels.
+    pub graph_in_front: bool,
 }
 
 /// The state of what the Debug menu switches on and off.
@@ -136,18 +144,20 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 });
             }
             ui.menu_button("File", |ui| {
-                if ui.menu_item("New Scene") {
+                // It says which of the two it makes; scripts know it as before.
+                ui.name_next("New Scene");
+                if ui.menu_item_shortcut("New Basic Scene", key(Action::NEW_SCENE), true) {
                     action = MenuAction::NewScene(SceneTemplate::Basic);
                 }
                 if ui.menu_item("New Empty Scene") {
                     action = MenuAction::NewScene(SceneTemplate::Empty);
                 }
-                if ui.menu_item("Open Scene\u{2026}") {
+                if ui.menu_item_shortcut("Open Scene\u{2026}", key(Action::OPEN_SCENE), true) {
                     action = MenuAction::OpenScene;
                 }
                 ui.submenu("Open Recent", |ui| {
                     if recent_scenes.is_empty() {
-                        let _ = ui.menu_item_enabled("No scene opened yet", false);
+                        let _ = ui.menu_item_enabled("No recent scenes", false);
                     }
                     ui.menu_list(recent_scenes, |ui, scene| {
                         // Two folders may each have a scene of one name.
@@ -158,14 +168,12 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                     });
                 });
                 ui.separator();
-                let save = match in_prefab {
-                    true => "Save Prefab",
-                    false => "Save Scene",
-                };
-                if ui.menu_item_shortcut(save, key(Action::SAVE), true) {
-                    action = MenuAction::SaveScene;
+                // What the key saves: the document in front, else the scene.
+                if ui.menu_item_shortcut(ctx.save_name, key(Action::SAVE), true) {
+                    action = MenuAction::Save;
                 }
-                if ui.menu_item_enabled("Save Scene As\u{2026}", !in_prefab) {
+                let save_as = key(Action::SAVE_SCENE_AS);
+                if ui.menu_item_shortcut("Save Scene As\u{2026}", save_as, !in_prefab) {
                     action = MenuAction::SaveSceneAs;
                 }
                 if ui.menu_item("Save All") {
@@ -186,7 +194,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
             });
 
             ui.menu_button("Edit", |ui| {
-                ui.menu_group_header("History");
                 // The labels name the command ("Undo Delete Player").
                 ui.name_next("Undo");
                 if ui.menu_item_shortcut(edit.undo_label, key(Action::UNDO), edit.undo) {
@@ -198,7 +205,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 }
 
                 ui.separator();
-                ui.menu_group_header("Edit");
                 if ui.menu_item_shortcut("Cut", key(Action::CUT), edit.cut) {
                     action = MenuAction::Cut;
                 }
@@ -216,8 +222,16 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 }
 
                 ui.separator();
-                ui.menu_group_header("Configuration");
-                if ui.menu_item("Editor Preferences\u{2026}") {
+                if ui.menu_item_shortcut("Select All", key(Action::SELECT_ALL), edit.select_all) {
+                    action = MenuAction::SelectAll;
+                }
+                if ui.menu_item_enabled("Find Entity\u{2026}", edit.find_entity) {
+                    action = MenuAction::FindEntity;
+                }
+
+                ui.separator();
+                let preferences = key(Action::PREFERENCES);
+                if ui.menu_item_shortcut("Editor Preferences\u{2026}", preferences, true) {
                     action = MenuAction::OpenEditorPreferences;
                 }
                 // Both rows deep-link into the settings shell rather than
@@ -237,19 +251,26 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
             });
 
             ui.menu_button("View", |ui| {
-                ui.menu_group_header("Panels");
                 let panels = [
                     (EditorTab::Hierarchy, "Hierarchy"),
                     (EditorTab::Inspector, "Inspector"),
                     (EditorTab::AssetBrowser, "Assets"),
                     (EditorTab::Console, "Console"),
                     (EditorTab::Profiler, "Profiler"),
+                ];
+                for (tab, name) in panels {
+                    panel_row(ui, dock_state, tab, name);
+                }
+                // Those of a graph, while one is in front or they are open.
+                let of_graph = [
                     (EditorTab::GraphDetails, "Graph Details"),
                     (EditorTab::GraphVariables, "Graph Variables"),
                     (EditorTab::AnimPreview, "Anim Preview"),
                 ];
-                for (tab, name) in panels {
-                    panel_row(ui, dock_state, tab, name);
+                for (tab, name) in of_graph {
+                    if ctx.graph_in_front || dock_state.is_tab_open(&tab) {
+                        panel_row(ui, dock_state, tab, name);
+                    }
                 }
                 // Plugin-contributed panels (39.8 D6), below the built-ins.
                 for (tab_id, title) in ctx.plugin_panels {
@@ -259,7 +280,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 }
 
                 ui.separator();
-                ui.menu_group_header("Window");
                 let key = ctx.bottom_panel_key.as_deref();
                 let mut shown = dock_state.is_bottom_panel_showing();
                 if ui.menu_check("Bottom Panel", key, &mut shown) {
@@ -271,12 +291,12 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                     dock_state.toggle_full_size(ctx.focused_document);
                 }
 
+                // The same three, in the same words, as in the layout's menu.
                 ui.separator();
-                ui.menu_group_header("Layout");
-                if ui.menu_item("Save Layout") {
-                    action = MenuAction::SaveLayout;
+                if ui.menu_item("Save Layout As\u{2026}") {
+                    action = MenuAction::SaveLayoutAs;
                 }
-                if ui.menu_item("Reset Layout") {
+                if ui.menu_item("Reset This Layout") {
                     action = MenuAction::ResetLayout;
                 }
                 if ui.menu_item("Reset All Layouts") {
@@ -285,7 +305,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
             });
 
             ui.menu_button("Debug", |ui| {
-                ui.menu_group_header("Show");
                 let mut on = debug.collision_grid;
                 if ui.menu_check("Collision Chunk Grid", None, &mut on) {
                     action = MenuAction::ToggleCollisionGridDraw;
@@ -306,6 +325,9 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 }
                 if ui.menu_item_shortcut("Component Help", key(Action::COMPONENT_HELP), true) {
                     action = MenuAction::OpenComponentHelp;
+                }
+                if ui.menu_item("Keyboard Shortcuts\u{2026}") {
+                    action = MenuAction::OpenKeyboardShortcuts;
                 }
                 ui.separator();
                 if ui.menu_item(format!("About {PROGRAM}")) {

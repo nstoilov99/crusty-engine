@@ -11,10 +11,11 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{DragTracker, GestureEnd, Key, Modifiers, DRAG_THRESHOLD};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
+use crusty_gui::response::Response;
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
-    format_number, paint_chevron, show_tooltip_for, unit_suffix, Button, ChevronDirection,
-    DragValue, KeyCaps, Label, Popup, SelectableValue, Tooltip,
+    format_number, paint_chevron, unit_suffix, Button, ChevronDirection, DragValue, KeyCaps, Label,
+    Popup, SelectableValue, Tooltip,
 };
 
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
@@ -43,10 +44,15 @@ const GROUP_GAP: f32 = 6.0;
 const GROUP_PAD: f32 = 3.0;
 const GROUP_H: f32 = BUTTON_H + 2.0 * GROUP_PAD;
 const SPLIT_ICON_W: f32 = 24.0;
+/// The least for the value of a split button and the arrow after it.
 const SPLIT_DROPDOWN_W: f32 = 36.0;
 const SPLIT_BUTTON_W: f32 = SPLIT_ICON_W + SPLIT_DROPDOWN_W;
-/// Wider, for the unit after the number.
-const GRID_SNAP_W: f32 = SPLIT_BUTTON_W + 16.0;
+/// Around the value of a split button: before it, and to and with the arrow.
+const SPLIT_VALUE_PAD: [f32; 2] = [6.0, 16.0];
+/// The size of the value in a split button: as the labels of the other tools.
+const VALUE_FONT: f32 = 12.0;
+/// The picture is this wide before the camera's speed says what it is.
+const SPEED_WORD_FROM: f32 = 900.0;
 const SNAP_MENU_W: f32 = 148.0;
 const CUSTOM_STEP_W: f32 = 76.0;
 const CUSTOM_ROW_H: f32 = 20.0;
@@ -92,6 +98,8 @@ pub struct ViewportPanelCtx<'a> {
     pub full_size: bool,
     /// The chord that switches `full_size`.
     pub full_size_key: Option<&'a str>,
+    /// The chord of Focus Selection.
+    pub focus_key: Option<&'a str>,
     /// The game has the mouse and the keys, so none of them are for the tools.
     pub game_has_mouse: bool,
     /// The next click picks an object for a field of the inspector, and does
@@ -134,6 +142,8 @@ pub struct ViewportAction {
     pub picks_at: Option<glam::Vec2>,
     /// A prefab, by its path, was dropped on the picture, at a place as [`PictureClick::at`].
     pub dropped: Option<(String, glam::Vec2)>,
+    /// Bring what is selected into view, as Focus Selection does.
+    pub frame_selection: bool,
 }
 
 /// A click on the picture itself, not on a tool or a handle.
@@ -186,15 +196,26 @@ struct Overlay {
     compass: Option<Pos2>,
     /// Where the dock takes the pointer while the tab strip is hidden.
     show_tabs: Option<Rect>,
+    /// The arrow to a selection that is out of view, and which way that is.
+    arrow: Option<(Rect, Vec2)>,
+}
+
+/// How wide the groups are whose width comes from their text.
+#[derive(Clone, Copy)]
+struct Widths {
+    /// The three kinds of snapping, each with its value.
+    snaps: [f32; 3],
+    view: f32,
+    speed: f32,
 }
 
 impl Overlay {
-    fn new(image: Rect, strip_hidden: bool, view_button_w: f32, turns: bool) -> Self {
+    fn new(image: Rect, strip_hidden: bool, widths: Widths, turns: bool) -> Self {
         let padded = |w: f32| w + 2.0 * GROUP_PAD;
         let tools_w = padded(5.0 * BUTTON_W + 4.0 * BUTTON_GAP + SEPARATOR_W);
-        let snap_w = padded(GRID_SNAP_W + 2.0 * SPLIT_BUTTON_W + 2.0 * BUTTON_GAP);
-        let view_w = padded(view_button_w);
-        let speed_w = padded(SPLIT_BUTTON_W);
+        let snap_w = padded(widths.snaps.iter().sum::<f32>() + 2.0 * BUTTON_GAP);
+        let view_w = padded(widths.view);
+        let speed_w = padded(widths.speed);
         let full_w = padded(BUTTON_W);
 
         let left = image.min.x
@@ -238,12 +259,14 @@ impl Overlay {
             full_size,
             compass,
             show_tabs,
+            arrow: None,
         }
     }
 
     /// Whether the pointer at `at` is on one of them, and not on the picture.
     fn covers(&self, at: Pos2, camera: &EditorCamera) -> bool {
-        let groups = [self.snap, self.view, self.speed, self.show_tabs];
+        let arrow = self.arrow.map(|(rect, _)| rect);
+        let groups = [self.snap, self.view, self.speed, self.show_tabs, arrow];
         let on_compass = self
             .compass
             .is_some_and(|center| viewport_compass::covers(center, camera, at));
@@ -288,10 +311,22 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         image_rect,
     );
     let view_button = view_button(ctx.icons, ctx.settings.shading);
-    let view_button_w = view_button.desired_size(ui).x;
+    let speed = speed_text(ctx.settings.camera_speed, image_rect.width());
+    let widths = Widths {
+        snaps: snap_tools_of(ctx.settings).map(|(tool, _, step)| tool.width_for(ui, *step)),
+        view: view_button.desired_size(ui).x,
+        speed: split_width(ui, &speed, SPLIT_BUTTON_W),
+    };
     // In play mode the camera is the game's, and there is nothing to turn.
     let turns = ctx.play.camera_is_the_editors();
-    let overlay = Overlay::new(image_rect, ctx.strip_hidden, view_button_w, turns);
+    let mut overlay = Overlay::new(image_rect, ctx.strip_hidden, widths, turns);
+    // What is selected is out of view: an arrow at the edge leads to it.
+    if ctx.play.mode == PlayMode::Edit && turns && !ctx.selection.world_selected() {
+        let selected = ctx.selection.topmost(ctx.scene.world());
+        let middle = super::viewport::middle_of(ctx.scene.world(), &selected);
+        let away = middle.and_then(|at| out_of_view(ctx.camera, at));
+        overlay.arrow = away.and_then(|away| Some((arrow_rect(image_rect, away)?, away)));
+    }
     let in_panel = ui.contains_pointer(image_rect);
     let pointer = ui.ctx().input.pointer_pos;
     let hovered = in_panel && !pointer.is_some_and(|at| overlay.covers(at, ctx.camera));
@@ -553,9 +588,90 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         }
     }
 
+    if let Some((rect, away)) = overlay.arrow {
+        let key = ctx.focus_key.map(|key| format!(" ({key})"));
+        let tooltip = format!("Frame selection{}", key.unwrap_or_default());
+        action.frame_selection = selection_arrow(ui, rect, away, &tooltip);
+    }
+
     play_frame(ui, image_rect, &overlay, ctx.play);
-    draw_overlay(ui, &overlay, view_button, ctx, action);
+    // With the pointer over the picture, Tab starts at its tools.
+    if *ctx.viewport_hovered {
+        ui.ctx_mut().memory.tab_starts_here();
+    }
+    draw_overlay(ui, &overlay, (view_button, &speed), ctx, action);
 }
+
+/// Which way from the middle of the picture the place `at` of the world is
+/// when it is not in the picture: x to the right and y down, of length 1.
+fn out_of_view(camera: &EditorCamera, at: glam::DVec3) -> Option<Vec2> {
+    let view = camera.view();
+    let clip = view.clip_from_relative() * (at.as_vec3() - view.position).extend(1.0);
+    let behind = clip.w <= 0.0;
+    // What is behind the camera is mirrored there.
+    let flat = glam::Vec2::new(clip.x, clip.y) / clip.w.abs().max(1e-6);
+    if !behind && flat.x.abs() <= 1.0 && flat.y.abs() <= 1.0 {
+        return None;
+    }
+    let way = flat.try_normalize().unwrap_or(glam::Vec2::Y);
+    Some(Vec2::new(way.x, way.y))
+}
+
+/// Where the arrow to a selection on the side `away` goes: at the edge of
+/// the picture, below the row of the tools. `None` in a picture too small.
+fn arrow_rect(image: Rect, away: Vec2) -> Option<Rect> {
+    let room = Rect::from_min_max(
+        Pos2::new(
+            image.min.x + ARROW_INSET,
+            image.min.y + GROUP_H + ARROW_INSET,
+        ),
+        Pos2::new(image.max.x - ARROW_INSET, image.max.y - ARROW_INSET),
+    );
+    if room.width() <= 0.0 || room.height() <= 0.0 {
+        return None;
+    }
+    let half = room.size() * 0.5;
+    let reach = (half.x / away.x.abs().max(1e-3)).min(half.y / away.y.abs().max(1e-3));
+    let center = room.center() + away * reach;
+    Some(Rect::from_center_size(center, Vec2::splat(BUTTON_H)))
+}
+
+/// A round button at `rect`, with an arrow to the side `away` where the
+/// selection is. Returns whether it was pressed.
+fn selection_arrow(ui: &mut Ui, rect: Rect, away: Vec2, tooltip: &str) -> bool {
+    let style = ui.style();
+    let center = rect.center();
+    let id = ui.alloc_id("vp_selection_arrow");
+    ui.name_next("frame selection");
+    let (resp, focused) = ui.interact_tab_stop(id, rect);
+    ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, tooltip, rect);
+    let radius = BUTTON_H * 0.5;
+    let fill = match resp.hovered {
+        true => style.palette.hover,
+        false => style.palette.window,
+    };
+    ui.painter().circle_filled(center, radius, fill);
+    // The colour of the line around what is selected.
+    let color = super::theme::Palette::invariant_selection().outline;
+    let line = if focused {
+        style.palette.focus_ring
+    } else {
+        color
+    };
+    ui.painter().circle_stroke(center, radius, 1.0, line);
+    let toward = match away.x.abs() > away.y.abs() {
+        true if away.x > 0.0 => ChevronDirection::Right,
+        true => ChevronDirection::Left,
+        false if away.y > 0.0 => ChevronDirection::Down,
+        false => ChevronDirection::Up,
+    };
+    paint_chevron(ui.painter().paint_mut(), center, 4.0, 1.5, toward, color);
+    tool_tooltip(ui, rect, tooltip, focused);
+    resp.clicked
+}
+
+/// From the edge of the picture to the middle of the arrow to the selection.
+const ARROW_INSET: f32 = 24.0;
 
 /// While the game runs: a line around the picture in the colour of the state,
 /// and a chip that names the state and the keys that leave it. The colour
@@ -570,12 +686,16 @@ fn play_frame(ui: &mut Ui, image: Rect, overlay: &Overlay, play: PlayView) {
     ui.painter().rect_stroke(inside, 0.0, PLAY_FRAME, color);
 
     let state = state_label(play);
-    let stop = ("Stop", "F5");
-    let hints = match (play.mode, play.ejected) {
-        (PlayMode::Paused, _) => [("Resume", "F6"), stop],
-        (_, true) => [("Back to the game", "F8"), stop],
-        (_, false) => [("Eject", "F8"), stop],
+    // Always the same three keys, in this order.
+    let pause = match play.mode {
+        PlayMode::Paused => "Resume",
+        _ => "Pause",
     };
+    let eject = match play.ejected {
+        true => "Back to the game",
+        false => "Eject",
+    };
+    let hints = [(pause, "F6"), (eject, "F8"), ("Stop", "F5")];
     let (font, gap, pad, dot) = (style.fonts.body, 6.0, 8.0, 6.0);
     let medium = FontFamily::Medium;
     let state_w = ui
@@ -642,7 +762,7 @@ fn drag_of_box<'a>(ui: &'a mut Ui) -> &'a mut DragTracker {
 fn draw_overlay(
     ui: &mut Ui,
     overlay: &Overlay,
-    view_button: Button,
+    (view_button, speed): (Button, &str),
     ctx: ViewportPanelCtx,
     action: &mut ViewportAction,
 ) {
@@ -659,7 +779,8 @@ fn draw_overlay(
     if let Some(rect) = overlay.speed {
         let icon = icons.get("camera-speed").copied();
         let at = group(ui, rect);
-        camera_speed_button(ui, at, icon, settings);
+        let size = Vec2::new(rect.width() - 2.0 * GROUP_PAD, BUTTON_H);
+        camera_speed_button(ui, Rect::from_min_size(at, size), icon, speed, settings);
     }
     camera_mode_label(ui, overlay.full_size, ctx.camera.current_mode(), settings);
 
@@ -751,13 +872,7 @@ fn transform_tools(
     let Pos2 { mut x, y } = group(ui, rect);
     let tools = [
         (ToolMode::Select, "select", "select", "Q", "Select (Q)"),
-        (
-            ToolMode::Translate,
-            "translate",
-            "move",
-            "W",
-            "Translate (W)",
-        ),
+        (ToolMode::Translate, "translate", "move", "W", "Move (W)"),
         (ToolMode::Rotate, "rotate", "rotation", "E", "Rotate (E)"),
         (ToolMode::Scale, "scale", "scale", "R", "Scale (R)"),
     ];
@@ -788,13 +903,13 @@ fn transform_tools(
         (
             "space-world",
             "G",
-            "Handles along the world's axes (click for the object's)",
+            "Space: World. The handles follow the world's axes (click for Local)",
         )
     } else {
         (
             "space-local",
             "L",
-            "Handles along the object's axes (click for the world's)",
+            "Space: Local. The handles follow the object's own axes (click for World)",
         )
     };
     let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W, BUTTON_H));
@@ -809,13 +924,8 @@ fn transform_tools(
     }
 }
 
-fn snap_tools(
-    ui: &mut Ui,
-    rect: Rect,
-    settings: &mut ViewportSettings,
-    icons: &HashMap<String, TextureId>,
-    off: Option<&str>,
-) {
+/// The three kinds of snapping, each with what switches it and its step.
+fn snap_tools_of(settings: &mut ViewportSettings) -> [(SnapTool, &mut bool, &mut f32); 3] {
     let grid = SnapTool {
         name: "grid snap",
         tooltip: "Grid snapping",
@@ -825,7 +935,7 @@ fn snap_tools(
         steps: GRID_SNAP_VALUES,
         range: GRID_SNAP_RANGE,
         speed: 0.01,
-        width: GRID_SNAP_W,
+        width: SPLIT_BUTTON_W,
     };
     let rotation = SnapTool {
         name: "rotation snap",
@@ -850,29 +960,42 @@ fn snap_tools(
         width: SPLIT_BUTTON_W,
     };
     let s = settings;
-    let tools = [
+    [
         (grid, &mut s.grid_snap_enabled, &mut s.snap_translate),
         (rotation, &mut s.rotation_snap_enabled, &mut s.snap_rotate),
         (scale, &mut s.scale_snap_enabled, &mut s.snap_scale),
-    ];
+    ]
+}
+
+fn snap_tools(
+    ui: &mut Ui,
+    rect: Rect,
+    settings: &mut ViewportSettings,
+    icons: &HashMap<String, TextureId>,
+    off: Option<&str>,
+) {
     let mut at = group(ui, rect);
-    for (tool, on, step) in tools {
-        tool.show(ui, at, icons, on, step, off);
-        at.x += tool.width + BUTTON_GAP;
+    for (tool, on, step) in snap_tools_of(settings) {
+        let width = tool.width_for(ui, *step);
+        tool.show(ui, at, width, icons, on, step, off);
+        at.x += width + BUTTON_GAP;
     }
 }
 
-/// It reads how the scene is drawn now.
+/// Its tooltip says how the scene is drawn now: the menu has more than the
+/// shading, so the button is not called by that.
 fn view_button(icons: &HashMap<String, TextureId>, shading: Shading) -> Button {
-    let label = match shading {
+    let shading = match shading {
         Shading::Lit => "Lit",
         Shading::Wireframe => "Wireframe",
     };
-    bar_button(icons.get("visible"), label)
+    bar_button(icons.get("visible"), "View")
         .icon_tint(own_colors(false))
         .caret()
         .ghost()
-        .tooltip("View: shading, and what is drawn over the scene")
+        .tooltip(format!(
+            "View: {shading}. The shading, and what is drawn over the scene"
+        ))
 }
 
 /// The View button and its menu: how the scene is drawn, and what is drawn
@@ -889,7 +1012,8 @@ fn view_menu(
     let id = Id::new("vp_view_menu");
     ui.name_next("view menu");
     let button = button.at(Rect::from_min_size(at, size)).show(ui);
-    popup(ui, id, button.rect, 150.0, button.clicked, |ui| {
+    let opens = Opens::by(ui, button.clicked);
+    popup(ui, id, &button, 150.0, opens, |ui| {
         ui.named("view menu", |ui| {
             ui.menu_group_header("Shading");
             ui.menu_radio("Lit", &mut settings.shading, Shading::Lit);
@@ -916,7 +1040,7 @@ fn camera_mode_label(
     // always used (cameras / vfx / materials).
     let (text, color) = match camera_mode {
         CameraControlMode::Fly => (
-            format!("Fly {}", speed_text(settings.camera_speed)),
+            format!("Fly {}", speed_text(settings.camera_speed, 0.0)),
             cam_status.success,
         ),
         CameraControlMode::Orbit => ("Orbit".to_string(), super::theme::asset_color("cameras")),
@@ -969,25 +1093,27 @@ fn pill_button(
     // Named by `name`, not by the tooltip: a tooltip is copy that may be
     // reworded, and a path is what replays hold on to.
     ui.name_next(name);
-    let resp = off.is_none().then(|| ui.interact(id, rect));
+    // Tab reaches it, and one that is off too: it says why.
+    let (resp, focused) = ui.interact_tab_stop(id, rect);
     if let Some(node) = ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, "", rect) {
         node.text = tooltip.to_string();
         node.checked = Some(selected);
         node.enabled = off.is_none();
     }
-    if let Some(why) = off {
+    let rounding = style.rounding.small;
+    if focused {
+        focus_ring(ui, rect, rounding);
+    }
+    tool_tooltip(ui, rect, off.unwrap_or(tooltip), focused);
+    if off.is_some() {
         let faded = match tint {
             Some(own) => own.with_alpha(OFF_ALPHA),
             None => style.palette.text_disabled,
         };
         paint_icon_centered(ui, rect, icon, fallback, faded);
-        if ui.contains_pointer(rect) {
-            show_tooltip_for(ui, rect, why);
-        }
         return false;
     }
-    let hovered = resp.as_ref().is_some_and(|resp| resp.hovered);
-    let rounding = style.rounding.small;
+    let hovered = resp.hovered;
     if selected && tint.is_some() {
         ui.painter().selected_segment(rect, rounding, &style);
     } else if selected {
@@ -1006,11 +1132,43 @@ fn pill_button(
         style.palette.text_secondary
     });
     paint_icon_centered(ui, rect, icon, fallback, tint);
+    resp.clicked
+}
 
-    if hovered {
-        show_tooltip_for(ui, rect, tooltip);
+/// The line around the tool that has the keyboard.
+fn focus_ring(ui: &mut Ui, rect: Rect, rounding: Rounding) {
+    let style = ui.style();
+    let (width, color) = (style.metrics.border, style.palette.focus_ring);
+    ui.painter().rect_stroke(rect, rounding, width, color);
+}
+
+/// The name of a tool under it, for the pointer and for the keyboard.
+fn tool_tooltip(ui: &mut Ui, rect: Rect, text: &str, focused: bool) {
+    if ui.contains_pointer(rect) {
+        Tooltip::new(text).under(rect).show_for(ui, rect);
+    } else if focused {
+        Tooltip::new(text).show_focused(ui, rect);
     }
-    resp.is_some_and(|resp| resp.clicked)
+}
+
+/// How a button was asked to open its list.
+#[derive(Clone, Copy, PartialEq)]
+enum Opens {
+    No,
+    ByPointer,
+    /// The list takes the keyboard then.
+    ByKey,
+}
+
+impl Opens {
+    /// For a button that says only that it was pressed.
+    fn by(ui: &Ui, clicked: bool) -> Self {
+        match (clicked, ui.ctx().input.pointer_released) {
+            (false, _) => Self::No,
+            (true, true) => Self::ByPointer,
+            (true, false) => Self::ByKey,
+        }
+    }
 }
 
 fn paint_icon_centered(
@@ -1048,6 +1206,7 @@ struct SnapTool {
     range: RangeInclusive<f32>,
     /// Of a drag over the custom step.
     speed: f64,
+    /// The least: it is as wide as its value needs.
     width: f32,
 }
 
@@ -1085,15 +1244,23 @@ pub(super) fn curve_snap(
         speed: 0.01,
         width: 92.0,
     };
-    let rect = ui.allocate(Vec2::new(tool.width, BUTTON_H));
-    tool.show(ui, rect.min, icons, on, step, None);
+    let width = tool.width_for(ui, *step);
+    let rect = ui.allocate(Vec2::new(width, BUTTON_H));
+    tool.show(ui, rect.min, width, icons, on, step, None);
 }
 
 impl SnapTool {
+    /// How wide it is with `step` as its value.
+    fn width_for(&self, ui: &mut Ui, step: f32) -> f32 {
+        split_width(ui, &self.text(step), self.width)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn show(
         &self,
         ui: &mut Ui,
         at: Pos2,
+        width: f32,
         icons: &HashMap<String, TextureId>,
         on: &mut bool,
         step: &mut f32,
@@ -1102,23 +1269,24 @@ impl SnapTool {
         let id = Id::new(("vp_snap", self.name));
         // The state in words too: the colour alone must not say it.
         let state = if *on { "on" } else { "off" };
-        let tooltip = format!("{}: {state}", self.tooltip);
-        let (button, clicked, opens) = split_button_chrome(
+        let tooltip = format!("{}: {state} (click to switch)", self.tooltip);
+        let steps = format!("{}: choose the step", self.tooltip);
+        let split = split_button_chrome(
             ui,
-            Rect::from_min_size(at, Vec2::new(self.width, BUTTON_H)),
+            Rect::from_min_size(at, Vec2::new(width, BUTTON_H)),
             icons.get(self.icon).copied(),
             self.fallback,
             Some(*on),
             &self.text(*step),
             self.name,
-            &tooltip,
+            [&tooltip, &steps],
             id,
             off,
         );
-        if clicked {
+        if split.switched {
             *on = !*on;
         }
-        popup(ui, id, button, SNAP_MENU_W, opens, |ui| {
+        popup(ui, id, &split.list, SNAP_MENU_W, split.opens, |ui| {
             ui.named(self.name, |ui| {
                 for &offered in self.steps {
                     SelectableValue::new(step, offered, self.text(offered)).show(ui);
@@ -1156,11 +1324,28 @@ impl SnapTool {
     }
 }
 
-/// Shared chrome for split buttons: pill background, enabled highlight,
-/// separator, centered icon, value text, caret, hover strokes + tooltip.
+/// What happened to a split button, and where its list hangs.
+struct Split {
+    /// Its switch was pressed.
+    switched: bool,
+    opens: Opens,
+    /// The part that opens the list, which gets the keyboard back from it.
+    list: Response,
+}
+
+/// How wide a split button is for `value`, and at least `least`.
+fn split_width(ui: &mut Ui, value: &str, least: f32) -> f32 {
+    let text = ui.painter().measure_text(value, VALUE_FONT, None).x;
+    let [before, after] = SPLIT_VALUE_PAD;
+    (SPLIT_ICON_W + before + text.ceil() + after).max(least)
+}
+
+/// Shared chrome for split buttons: an icon that switches something and,
+/// beside it, a value with the arrow of a list. Tab goes to each of the two:
+/// Enter or Space presses it, and Alt+Down opens the list from either.
 /// `on` is the state of one whose icon switches something, and `None` for one
-/// that is only a value. `off`: why it cannot be used now.
-/// Returns (its rect, icon clicked, dropdown clicked).
+/// that is only a value: its two parts are one button then. `tooltips` are
+/// those of the switch and of the list. `off`: why it cannot be used now.
 #[allow(clippy::too_many_arguments)]
 fn split_button_chrome(
     ui: &mut Ui,
@@ -1170,24 +1355,29 @@ fn split_button_chrome(
     on: Option<bool>,
     value_text: &str,
     name: &str,
-    tooltip: &str,
+    tooltips: [&str; 2],
     id: Id,
     off: Option<&str>,
-) -> (Rect, bool, bool) {
+) -> Split {
     let enabled = on == Some(true);
     let between = total_rect.min.x + SPLIT_ICON_W;
     let icon_rect = Rect::from_min_max(total_rect.min, Pos2::new(between, total_rect.max.y));
-    let dropdown_rect = Rect::from_min_max(Pos2::new(between, total_rect.min.y), total_rect.max);
+    let dropdown_rect = match on {
+        Some(_) => Rect::from_min_max(Pos2::new(between, total_rect.min.y), total_rect.max),
+        None => total_rect,
+    };
+    let [switch_tip, list_tip] = tooltips;
 
     // The toggle is `name` and holds its dropdown, `<name>/value`. The
     // tooltip is only its text: copy may be reworded, a path may not.
     ui.name_next(name);
     let usable = off.is_none();
-    let icon_resp = usable.then(|| ui.interact(id.with("icon"), icon_rect));
+    // One that only shows a value has no switch to stop at.
+    let switch = on.map(|_| ui.interact_tab_stop(id.with("icon"), icon_rect));
     ui.record_scope(
         id.with("icon"),
         crusty_gui::ui_tree::WidgetKind::Toggle,
-        tooltip,
+        switch_tip,
         icon_rect,
         |node| {
             node.checked = Some(enabled);
@@ -1195,48 +1385,56 @@ fn split_button_chrome(
         },
     );
     ui.name_next("value");
-    let dd_resp = usable.then(|| ui.interact(id.with("dd"), dropdown_rect));
+    let (list, list_focused) = ui.interact_tab_stop(id.with("dd"), dropdown_rect);
     if let Some(node) = ui.record(
         id.with("dd"),
         crusty_gui::ui_tree::WidgetKind::ComboBox,
-        tooltip,
+        list_tip,
         dropdown_rect,
     ) {
         node.value = Some(value_text.to_string());
         node.enabled = usable;
     }
     ui.end_scope();
-    let hovers = |resp: &Option<crusty_gui::response::Response>| {
-        resp.as_ref().is_some_and(|resp| resp.hovered)
-    };
-    let clicks = |resp: &Option<crusty_gui::response::Response>| {
-        resp.as_ref().is_some_and(|resp| resp.clicked)
-    };
+    let switch_focused = switch.as_ref().is_some_and(|(_, focused)| *focused);
+    let switch = switch.map(|(response, _)| response);
+    let switch_hovered = switch.as_ref().is_some_and(|it| it.hovered);
 
     let style = ui.style();
     let r = style.rounding.small.nw;
     let rounding = Rounding::same(r);
+    let (left, right) = (
+        Rounding {
+            nw: r,
+            sw: r,
+            ne: 0.0,
+            se: 0.0,
+        },
+        Rounding {
+            nw: 0.0,
+            sw: 0.0,
+            ne: r,
+            se: r,
+        },
+    );
+    let list_rounding = if on.is_some() { right } else { rounding };
     ui.painter()
         .rect_filled(total_rect, rounding, style.palette.header);
+    // On: the look of every tool that is on, the fill and the line under it.
     if enabled && usable {
-        ui.painter().rect_filled(
-            icon_rect,
-            Rounding {
-                nw: r,
-                sw: r,
-                ne: 0.0,
-                se: 0.0,
-            },
-            style.palette.selection_fill,
+        ui.painter().selected_segment(icon_rect, left, &style);
+    }
+    if on.is_some() {
+        ui.painter().line_segment(
+            Pos2::new(icon_rect.max.x, icon_rect.min.y + 4.0),
+            Pos2::new(icon_rect.max.x, icon_rect.max.y - 4.0),
+            1.0,
+            style.palette.stroke,
         );
     }
-    ui.painter().line_segment(
-        Pos2::new(icon_rect.max.x, icon_rect.min.y + 4.0),
-        Pos2::new(icon_rect.max.x, icon_rect.max.y - 4.0),
-        1.0,
-        style.palette.stroke,
-    );
 
+    // Only what cannot be used now is as dim as something disabled. A snapping
+    // that is switched off still shows its step, to read and to change.
     let palette = style.palette;
     let tint = match (usable, enabled) {
         (false, _) => palette.text_disabled,
@@ -1244,27 +1442,21 @@ fn split_button_chrome(
         (true, false) => palette.text_secondary,
     };
     paint_icon_centered(ui, icon_rect, icon, fallback, tint);
-
-    // Value text centered in the dropdown zone (nudged left of the caret).
-    // The step of a snapping that is switched off is dim: it does not count now.
-    let counts = usable && on != Some(false);
-    let value_color = match counts {
-        true => palette.text,
-        false => palette.text_disabled,
+    let value_color = match (usable, on) {
+        (false, _) => palette.text_disabled,
+        (true, Some(false)) => palette.text_secondary,
+        (true, _) => palette.text,
     };
-    let font = 11.0;
-    let tw = ui.painter().measure_text(value_text, font, None).x;
-    let tc = dropdown_rect.center();
-    ui.painter().text(
-        Pos2::new(tc.x - 4.0 - tw * 0.5, tc.y - font * 1.25 * 0.5),
-        value_text,
-        font,
-        value_color,
-        None,
+    let text_h = ui.painter().measure_text(value_text, VALUE_FONT, None).y;
+    let value_at = Pos2::new(
+        between + SPLIT_VALUE_PAD[0],
+        (total_rect.center().y - text_h * 0.5).round(),
     );
+    ui.painter()
+        .text(value_at, value_text, VALUE_FONT, value_color, None);
 
     // The thin arrow of a list.
-    let cc = Pos2::new(dropdown_rect.max.x - 7.0, dropdown_rect.center().y);
+    let cc = Pos2::new(total_rect.max.x - 8.0, total_rect.center().y);
     let arrow = match usable {
         true => palette.text_secondary,
         false => palette.text_disabled,
@@ -1272,74 +1464,79 @@ fn split_button_chrome(
     let down = ChevronDirection::Down;
     paint_chevron(ui.painter().paint_mut(), cc, 3.0, 1.2, down, arrow);
 
-    if let Some(why) = off.filter(|_| ui.contains_pointer(total_rect)) {
-        show_tooltip_for(ui, total_rect, why);
-    }
-    if hovers(&icon_resp) {
-        ui.painter().rect_stroke(
-            icon_rect,
-            Rounding {
-                nw: r,
-                sw: r,
-                ne: 0.0,
-                se: 0.0,
-            },
-            1.0,
-            style.palette.stroke_strong,
-        );
-        show_tooltip_for(ui, icon_rect, tooltip);
-    }
-    if hovers(&dd_resp) {
+    if usable && switch_hovered {
+        ui.painter()
+            .rect_stroke(icon_rect, left, 1.0, style.palette.stroke_strong);
+    } else if usable && list.hovered {
         ui.painter().rect_stroke(
             dropdown_rect,
-            Rounding {
-                nw: 0.0,
-                sw: 0.0,
-                ne: r,
-                se: r,
-            },
+            list_rounding,
             1.0,
             style.palette.stroke_strong,
         );
     }
+    if switch_focused {
+        focus_ring(ui, icon_rect, left);
+    }
+    if list_focused {
+        focus_ring(ui, dropdown_rect, list_rounding);
+    }
+    if on.is_some() {
+        tool_tooltip(ui, icon_rect, off.unwrap_or(switch_tip), switch_focused);
+    }
+    tool_tooltip(ui, dropdown_rect, off.unwrap_or(list_tip), list_focused);
 
-    (total_rect, clicks(&icon_resp), clicks(&dd_resp))
+    // Alt+Down opens a list from its button, as in a form.
+    let input = &ui.ctx().input;
+    let alt_down = (switch_focused || list_focused)
+        && input.modifiers.contains(Modifiers::ALT)
+        && input.key_pressed(Key::ArrowDown);
+    let opens = match (usable, alt_down) {
+        (false, _) => Opens::No,
+        (true, true) => Opens::ByKey,
+        (true, false) => Opens::by(ui, list.clicked),
+    };
+    Split {
+        switched: usable && switch.is_some_and(|it| it.clicked),
+        opens,
+        list,
+    }
 }
 
-/// Camera speed split-button with an Unreal-style popup (log slider + scalar).
+/// The speed of the camera with its list: a line to drag, and the numbers.
 fn camera_speed_button(
     ui: &mut Ui,
-    pos: Pos2,
+    rect: Rect,
     icon: Option<TextureId>,
+    value_text: &str,
     settings: &mut ViewportSettings,
 ) {
     let id = Id::new("vp_camera_speed");
-    let value_text = speed_text(settings.camera_speed);
-    let (total_rect, icon_clicked, dd_clicked) = split_button_chrome(
+    let tooltip =
+        "Camera speed: how fast the camera flies (hold the right mouse button and turn the wheel)";
+    let split = split_button_chrome(
         ui,
-        Rect::from_min_size(pos, Vec2::new(SPLIT_BUTTON_W, BUTTON_H)),
+        rect,
         icon,
         "📷",
         None,
-        &value_text,
+        value_text,
         "camera speed",
-        "Camera speed: how fast the camera flies (the wheel changes it in flight)",
+        [tooltip, tooltip],
         id,
         None,
     );
-    // The whole button opens it: the icon switches nothing.
-    let dd_clicked = dd_clicked || icon_clicked;
 
     let camera_speed = &mut settings.camera_speed;
     let camera_speed_scalar = &mut settings.camera_speed_scalar;
-    popup(ui, id, total_rect, 180.0, dd_clicked, |ui| {
+    popup(ui, id, &split.list, 180.0, split.opens, |ui| {
         ui.named("camera speed", |ui| {
             let style = ui.style();
             ui.menu_group_header("Camera speed");
             speed_row(ui, "Speed", |ui| {
                 ui.name_next("speed");
                 DragValue::new(camera_speed)
-                    .range(0.03..=8.0)
+                    .range(SPEED_RANGE)
                     .speed(0.01)
                     .decimals(2)
                     .unit("\u{d7}")
@@ -1347,35 +1544,43 @@ fn camera_speed_button(
                     .show(ui);
             });
 
-            // Logarithmic slider.
+            // Logarithmic slider. With the keyboard: Left and Right.
             let slider_rect = ui.allocate(Vec2::new(ui.available().width(), 16.0));
             ui.name_next("slider");
-            let resp = ui.interact(Id::new("vp_camera_speed_slider"), slider_rect);
+            let slider = Id::new("vp_camera_speed_slider");
+            let (resp, focused) = ui.interact_focusable(slider, slider_rect);
             let track = Rect::from_min_max(
                 Pos2::new(slider_rect.min.x + 4.0, slider_rect.center().y - 2.0),
                 Pos2::new(slider_rect.max.x - 4.0, slider_rect.center().y + 2.0),
             );
-            let (log_min, log_max) = (0.03_f32.ln(), 8.0_f32.ln());
+            let (least, most) = (*SPEED_RANGE.start(), *SPEED_RANGE.end());
+            let (log_min, log_max) = (least.ln(), most.ln());
             if resp.pressed {
                 if let Some(p) = ui.ctx().input.pointer_pos {
                     let t = ((p.x - track.min.x) / track.width()).clamp(0.0, 1.0);
                     *camera_speed = (log_min + t * (log_max - log_min)).exp();
                 }
             }
+            let key = |key| focused && ui.ctx().input.key_pressed(key);
+            let step = f32::from(key(Key::ArrowRight)) - f32::from(key(Key::ArrowLeft));
+            if step != 0.0 {
+                let to = camera_speed.ln() + step * (log_max - log_min) / SPEED_STEPS;
+                *camera_speed = to.exp().clamp(least, most);
+            }
             ui.painter().rect_filled(track, 2.0, style.palette.header);
             let t = ((camera_speed.ln() - log_min) / (log_max - log_min)).clamp(0.0, 1.0);
             let handle_color = if resp.pressed {
                 style.palette.accent_active
-            } else if resp.hovered {
-                style.palette.text_secondary
+            } else if resp.hovered || focused {
+                style.palette.text
             } else {
-                style.palette.text_disabled
+                style.palette.text_secondary
             };
-            ui.painter().circle_filled(
-                Pos2::new(track.min.x + t * track.width(), slider_rect.center().y),
-                6.0,
-                handle_color,
-            );
+            let knob = Pos2::new(track.min.x + t * track.width(), slider_rect.center().y);
+            ui.painter().circle_filled(knob, 6.0, handle_color);
+            if focused {
+                focus_ring(ui, slider_rect, style.rounding.small);
+            }
 
             speed_row(ui, "Multiplier", |ui| {
                 ui.name_next("scalar");
@@ -1392,6 +1597,9 @@ fn camera_speed_button(
 }
 
 const SPEED_FIELD_W: f32 = 64.0;
+const SPEED_RANGE: RangeInclusive<f32> = 0.03..=8.0;
+/// Presses of an arrow key from the slowest to the fastest.
+const SPEED_STEPS: f32 = 24.0;
 
 /// A label and its field in the menu of the camera's speed, the field at the
 /// right edge.
@@ -1407,17 +1615,35 @@ fn speed_row(ui: &mut Ui, label: &str, field: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// The speed of the camera as the button shows it: `1×`, `0.5×`.
-fn speed_text(speed: f32) -> String {
-    format_number(speed, 0, 2) + "\u{d7}"
+/// The speed of the camera as the button shows it: `1×`, `0.5×`, and with the
+/// word where the picture is `picture_w` wide and has the room.
+fn speed_text(speed: f32, picture_w: f32) -> String {
+    let word = match picture_w >= SPEED_WORD_FROM {
+        true => " speed",
+        false => "",
+    };
+    format_number(speed, 0, 2) + "\u{d7}" + word
 }
 
-/// Anchored dropdown popup: toggle on trigger click, then render if open.
-fn popup(ui: &mut Ui, id: Id, anchor: Rect, width: f32, toggle: bool, body: impl FnOnce(&mut Ui)) {
-    if toggle {
-        Popup::toggle(ui, id);
+/// The list of the button `opener`, hanging under it: opened or closed as
+/// `opens` says, then drawn if it is open. One that a key opened takes the
+/// keyboard, and gives it back to its button when it closes.
+fn popup(
+    ui: &mut Ui,
+    id: Id,
+    opener: &Response,
+    width: f32,
+    opens: Opens,
+    body: impl FnOnce(&mut Ui),
+) {
+    match opens {
+        Opens::No => {}
+        Opens::ByPointer => Popup::toggle(ui, id),
+        Opens::ByKey => Popup::toggle_by_key(ui, id),
     }
-    Popup::new(id, anchor, width).show(ui, body);
+    Popup::new(id, opener.rect, width)
+        .opener(opener.id)
+        .show(ui, body);
 }
 
 #[cfg(test)]
@@ -1430,7 +1656,12 @@ mod tests {
     fn the_tools_fit_beside_each_other_or_are_left_out() {
         for width in 230..900 {
             let image = Rect::from_min_size(Pos2::ZERO, Vec2::new(width as f32, 400.0));
-            let overlay = Overlay::new(image, false, 78.0, true);
+            let widths = Widths {
+                snaps: [76.0, 60.0, 60.0],
+                view: 78.0,
+                speed: 60.0,
+            };
+            let overlay = Overlay::new(image, false, widths, true);
             let groups = [
                 Some(overlay.tools),
                 overlay.snap,
@@ -1449,8 +1680,9 @@ mod tests {
 
     #[test]
     fn the_speed_is_short_and_has_its_unit() {
-        assert_eq!(speed_text(1.0), "1\u{d7}");
-        assert_eq!(speed_text(0.5), "0.5\u{d7}");
-        assert_eq!(speed_text(0.25), "0.25\u{d7}");
+        assert_eq!(speed_text(1.0, 600.0), "1\u{d7}");
+        assert_eq!(speed_text(0.5, 600.0), "0.5\u{d7}");
+        assert_eq!(speed_text(0.25, 600.0), "0.25\u{d7}");
+        assert_eq!(speed_text(1.0, 1200.0), "1\u{d7} speed");
     }
 }

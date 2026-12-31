@@ -12,13 +12,16 @@ use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, RectShape, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{Label, ScrollArea, TextEdit};
+use crusty_gui::widgets::{KeyCaps, Label, ScrollArea, TextEdit};
 
 const WIDTH: f32 = 560.0;
 const ROW_H: f32 = 26.0;
 const MAX_LIST_H: f32 = ROW_H * 12.0;
 const ICON: f32 = 16.0;
 const PAD: f32 = 8.0;
+const FOOTER_H: f32 = 20.0;
+/// From the right edge of a row to where the group of a command begins.
+const GROUP_X: f32 = 230.0;
 
 /// Whether a dialog was open already when the palette opened.
 struct OverDialog(bool);
@@ -120,7 +123,9 @@ pub fn command_palette_panel(
                 list.show(inner, |ui| {
                     let dim = ui.style().palette.text_secondary;
                     if count == 0 {
-                        Label::new(words.none).color(dim).show(ui);
+                        let typed = palette.query.trim();
+                        let none = format!("{} \u{201c}{typed}\u{201d}", words.none);
+                        Label::new(none).color(dim).show(ui);
                     }
                     let mut was_recent = false;
                     for (row, entry) in palette.rows().enumerate() {
@@ -187,18 +192,17 @@ pub fn command_palette_panel(
 fn footer(ui: &mut Ui, palette: &CommandPalette) {
     let style = ui.style();
     let (small, dim) = (style.fonts.small, style.palette.text_secondary);
-    let rect = ui.allocate(Vec2::new(ui.available().width(), small * 1.25));
+    let rect = ui.allocate(Vec2::new(ui.available().width(), FOOTER_H));
     let count = palette.rows().len();
     let count = match (palette.more, count) {
         (0, 1) => "1 result".to_string(),
         (0, count) => format!("{count} results"),
         (more, count) => format!("{count} of {} results", count + more),
     };
-    let mut painter = ui.painter();
-    let mono = FontFamily::Mono;
-    let count_w = painter.measure_text_family(&count, small, None, mono).x;
-    let at = Pos2::new(rect.max.x - count_w, rect.min.y);
-    painter.text_family(at, &count, small, dim, None, mono);
+    let top = rect.center().y - small * 0.625;
+    let count_w = ui.painter().measure_text(&count, small, None).x;
+    let at = Pos2::new(rect.max.x - count_w, top);
+    ui.painter().text(at, &count, small, dim, None);
 
     let enter = palette.rows().nth(palette.selected).and_then(Entry::enter);
     let keys = [
@@ -206,13 +210,15 @@ fn footer(ui: &mut Ui, palette: &CommandPalette) {
         ("Enter", enter),
         ("Esc", Some("close")),
     ];
-    let mut at = rect.min;
+    let mut x = rect.min.x;
     for (key, does) in keys {
         let Some(does) = does else { continue };
-        painter.text_family(at, key, small, dim, None, mono);
-        at.x += painter.measure_text_family(key, small, None, mono).x + 5.0;
-        painter.text(at, does, small, dim, None);
-        at.x += painter.measure_text(does, small, None).x + 14.0;
+        let caps = KeyCaps::new(key).dim(true);
+        let caps_w = caps.width(ui);
+        caps.paint(ui, Pos2::new(x, rect.center().y));
+        x += caps_w + 5.0;
+        ui.painter().text(Pos2::new(x, top), does, small, dim, None);
+        x += ui.painter().measure_text(does, small, None).x + 14.0;
     }
 }
 
@@ -273,9 +279,19 @@ fn entry_row(
         (true, false) => style.palette.text,
     };
     let mut x = rect.min.x + PAD + ICON + 6.0;
-    let name = painter.elide(&entry.name, body, right_x - PAD - x, Elide::End);
+    // The groups of the commands are one column, before the keys.
+    let group_x = rect.max.x - GROUP_X;
+    let has_column = entry.is_command() && group_x + 60.0 < right_x;
+    let name_end = if has_column { group_x } else { right_x };
+    let name = painter.elide(&entry.name, body, name_end - PAD - x, Elide::End);
     painter.text(Pos2::new(x, mid - body * 0.625), &name, body, color, None);
     x += painter.measure_text(&name, body, None).x + PAD;
+    if has_column {
+        let at = Pos2::new(group_x, mid - small * 0.625);
+        let color = if is_enabled { dim } else { color };
+        painter.text(at, &entry.detail, small, color, None);
+        return pointer_released && is_active && hovered;
+    }
     let detail_w = right_x - PAD - x;
     if detail_w > 24.0 && !entry.detail.is_empty() {
         // The end of a path says the most.

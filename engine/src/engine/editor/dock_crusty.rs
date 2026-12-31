@@ -269,10 +269,10 @@ impl ReadyLayout {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::LevelDesign => "Level design",
+            Self::LevelDesign => "Level Design",
             Self::Animation => "Animation",
             Self::Scripting => "Scripting",
-            Self::AssetEditing => "Asset editing",
+            Self::AssetEditing => "Asset Editing",
             Self::Debug => "Debug",
         }
     }
@@ -1298,8 +1298,8 @@ pub fn ghost_drag(ui: &Ui, tab_id: &str) -> ExternalDrag {
 /// "+" new-scene button drawn after the last tab of `slot`'s bar. Returns
 /// true on click.
 pub fn new_tab_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
-    // Plain 24px glyph, no button chrome (mockup); hover gets a quiet fill.
-    let s = 24.0_f32.min(slot.bar_rect.height() - 4.0);
+    // A plain glyph, no button chrome (mockup); hover gets a quiet fill.
+    let s = 26.0_f32.min(slot.bar_rect.height() - 4.0);
     let rect = Rect::from_min_size(
         Pos2::new(slot.end_x + 4.0, slot.bar_rect.center().y - s * 0.5),
         Vec2::splat(s),
@@ -1316,9 +1316,12 @@ pub fn new_tab_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
     let color = if resp.hovered {
         style.palette.text
     } else {
-        style.palette.text_disabled
+        style.palette.text_secondary
     };
-    let font = 14.0;
+    if resp.hovered {
+        crusty_gui::widgets::show_tooltip_for(ui, rect, "New scene");
+    }
+    let font = 16.0;
     let tw = ui.painter().measure_text("+", font, None);
     ui.painter().text(
         Pos2::new(
@@ -1378,7 +1381,8 @@ pub fn hide_tabs_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
         tint,
     );
     if resp.hovered {
-        crusty_gui::widgets::show_tooltip_for(ui, rect, "Hide tabs");
+        let tip = "Hide these tabs. The corner at the top left brings them back.";
+        crusty_gui::widgets::show_tooltip_for(ui, rect, tip);
     }
     resp.clicked
 }

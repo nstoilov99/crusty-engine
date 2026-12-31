@@ -1,10 +1,10 @@
 // The layout menu: one of the user's own, a ready-made layout, and back. No
 // capture of the Debug layout: the Profiler shows times.
 (steps: [
-    (frame: 3, do: AssertWidget(widget: "menu/layout", text: "Layout: Level design")),
+    (frame: 3, do: AssertWidget(widget: "menu/layout", text: "Layout: Level Design")),
     (frame: 3, do: Click(widget: "dock/tabs/inspector/close")),
     (frame: 8, do: Click(widget: "menu/layout")),
-    (frame: 12, do: AssertWidget(widget: "menu/layout/Level design", checked: true)),
+    (frame: 12, do: AssertWidget(widget: "menu/layout/Level Design", checked: true)),
     (frame: 12, do: Click(widget: "menu/layout/Save Layout As…")),
     (frame: 17, do: Type("Mine")),
     (frame: 19, do: AssertNamed),
@@ -29,7 +29,7 @@
     (frame: 55, do: Click(widget: "menu/layout/Delete This Layout")),
 
     // As it was left, and as it came.
-    (frame: 61, do: AssertWidget(widget: "menu/layout", text: "Layout: Level design")),
+    (frame: 61, do: AssertWidget(widget: "menu/layout", text: "Layout: Level Design")),
     (frame: 61, do: AssertWidget(widget: "dock/tabs/inspector", exists: false)),
     (frame: 62, do: Click(widget: "menu/layout")),
     (frame: 66, do: Click(widget: "menu/layout/Reset This Layout")),

@@ -18,11 +18,36 @@ pub struct Popup {
     id: Id,
     anchor: Rect,
     width: f32,
+    opener: Option<Id>,
 }
+
+/// Whether the keyboard was in the popup when it was drawn last.
+struct HasKeys(bool);
 
 impl Popup {
     pub fn new(id: Id, anchor: Rect, width: f32) -> Self {
-        Self { id, anchor, width }
+        Self {
+            id,
+            anchor,
+            width,
+            opener: None,
+        }
+    }
+
+    /// The widget that opens it. When the popup closes while the keyboard is
+    /// in it, that one gets the keyboard back; without it nobody has it then.
+    pub fn opener(mut self, opener: Id) -> Self {
+        self.opener = Some(opener);
+        self
+    }
+
+    /// [`toggle`](Self::toggle) with the keyboard: one that opens takes the
+    /// keyboard, for its first widget that can have it.
+    pub fn toggle_by_key(ui: &mut Ui, id: Id) {
+        Self::toggle(ui, id);
+        if Self::is_open(ui, id) {
+            ui.ctx_mut().memory.focus_scope_requested = Some(id.with("popup_area"));
+        }
     }
 
     pub fn is_open(ui: &Ui, id: Id) -> bool {
@@ -132,10 +157,22 @@ impl Popup {
             if ui.ctx().memory.popup_close_requested {
                 is_open = false;
             }
+            let memory = &mut ui.ctx_mut().memory;
+            let inside = memory.focusable_in(popup_area_id);
+            let has_keys = memory.focused_widget.is_some_and(|it| inside.contains(&it));
+            memory.data_insert(self.id, HasKeys(has_keys));
         }
 
         if !is_open {
             ui.ctx_mut().modal_dismiss(popup_area_id);
+            // What is in it is gone, and must not keep the keyboard.
+            let memory = &mut ui.ctx_mut().memory;
+            if memory
+                .data_remove::<HasKeys>(self.id)
+                .is_some_and(|it| it.0)
+            {
+                memory.focused_widget = self.opener;
+            }
         }
 
         let mem = ui.ctx_mut().memory.get_or_default(self.id);

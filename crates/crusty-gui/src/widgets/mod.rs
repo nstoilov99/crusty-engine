@@ -140,6 +140,23 @@ pub(crate) fn focus_interact(ui: &mut Ui, id: crate::id::Id, clicked: bool) -> (
     (focused, activated)
 }
 
+/// [`focus_interact`] for a widget of a toolbar: Tab reaches it, and Enter or
+/// Space is a click then. A click with the pointer leaves the keyboard where it
+/// was, so that the host's shortcuts go on, and Escape gives it back. Returns
+/// `(focused, activated)`.
+pub(crate) fn tab_stop_interact(ui: &mut Ui, id: crate::id::Id) -> (bool, bool) {
+    use crate::input::Key;
+    let scope = ui.area();
+    ui.ctx_mut().memory.register_focusable(id, scope);
+    let focused = ui.ctx().memory.focused_widget == Some(id);
+    let pressed = |key| focused && ui.ctx().input.key_pressed(key);
+    let activated = pressed(Key::Enter) || pressed(Key::Space);
+    if pressed(Key::Escape) {
+        ui.ctx_mut().memory.focused_widget = None;
+    }
+    (focused, activated)
+}
+
 /// The ground of a field drawn as a slot ([`Style::slot_fields`]
 /// (crate::style::Style::slot_fields)): dark, lighter with a thin edge under
 /// the pointer, an accent edge while it is `busy` (typed in, or open).

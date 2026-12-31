@@ -4,8 +4,8 @@ pub use crusty_gui::widgets::{segmented_control, segmented_control_named, segmen
 
 use crate::engine::ecs::resources::PlayMode;
 
-/// A button of the main toolbar, the status bar or the viewport. It leaves the
-/// keyboard alone: after a click on it, Ctrl+Z must still undo.
+/// A button of the main toolbar, the status bar or the viewport. A click
+/// leaves the keyboard alone: after it, Ctrl+Z must still undo. Tab reaches it.
 pub(super) fn bar_button(
     icon: Option<&crusty_gui::paint::TextureId>,
     label: &str,
@@ -13,6 +13,7 @@ pub(super) fn bar_button(
     crusty_gui::widgets::Button::new(label)
         .icon(icon.copied())
         .takes_focus(false)
+        .tab_stop()
 }
 
 /// The colour of a play state in the toolbar and the status bar.

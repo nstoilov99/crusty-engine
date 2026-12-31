@@ -54,6 +54,17 @@ impl App {
             paste: can(Do::Paste),
             duplicate: can(Do::Duplicate),
             delete: can(Do::Delete),
+            select_all: can(Do::SelectAll),
+            find_entity: can(Do::FindEntity),
+        }
+    }
+
+    /// What Ctrl+S saves now, as the menu and the palette call it.
+    pub(super) fn save_name(&self) -> &'static str {
+        match (self.edit_target_document(), self.in_prefab()) {
+            (Some(_), _) => "Save",
+            (None, true) => "Save Prefab",
+            (None, false) => "Save Scene",
         }
     }
 
@@ -66,7 +77,7 @@ impl App {
         self.editor.ui.start_screen = None;
         let assets = self.palette_assets(None);
         let keymap = &self.editor.services.keymap;
-        let mut all = command_palette::commands(keymap, self.in_prefab(), |it| self.why_not(it));
+        let mut all = command_palette::commands(keymap, self.save_name(), |it| self.why_not(it));
         all.extend(self.palette_entities());
         all.extend(assets);
         self.show_palette(&ALL_WORDS, all);

@@ -7,7 +7,7 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::text::{Elide, FontFamily};
+use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{Button, EmptyState, ScrollArea, SearchField, Window};
 use schema::{Angle, Case, Field, Kind, Name, Shape, Step, Type, Value};
@@ -19,7 +19,13 @@ use super::row_layout::{in_words, label_of, sentence};
 use super::rows::field_label;
 use crate::engine::ecs::ComponentRegistry;
 
-const SIZE: Vec2 = Vec2::new(760.0, 540.0);
+const SIZE: Vec2 = Vec2::new(880.0, 600.0);
+/// Between the window and the edges of the main window, when it opens.
+const AROUND: f32 = 24.0;
+/// From the top of the page to the field that it was opened for.
+const LANDS: f32 = 12.0;
+/// After the last row of the list.
+const LIST_END: f32 = 24.0;
 const MIN_SIZE: Vec2 = Vec2::new(460.0, 240.0);
 const LIST_W: f32 = 220.0;
 const ROW_H: f32 = 24.0;
@@ -30,8 +36,8 @@ const TITLE: f32 = 16.0;
 const TITLE_H: f32 = 40.0;
 /// Around the search, above the list.
 const SEARCH_PAD: f32 = 8.0;
-/// The line below the name of a component that says what it is for.
-const ABOUT_H: f32 = 24.0;
+/// Below the line under the name of a component that says what it is for.
+const ABOUT_GAP: f32 = 8.0;
 /// The frame around the name of a case.
 const CASE_H: f32 = 20.0;
 const CASE_PAD: f32 = 6.0;
@@ -52,6 +58,8 @@ pub struct ComponentHelp {
     /// The search takes the keyboard in the next frame, for typing and for
     /// the arrow keys.
     takes_keys: bool,
+    /// The search has the keyboard now.
+    has_keys: bool,
 }
 
 impl ComponentHelp {
@@ -219,11 +227,17 @@ pub fn component_help_window(
     let ty = ty.ty;
     let mut is_open = true;
     let screen = ui.ctx().screen_rect();
-    let at = screen.center() - SIZE * 0.5;
+    // Inside the main window, whatever its size.
+    let size = Vec2::new(
+        SIZE.x.min(screen.width() - 2.0 * AROUND),
+        SIZE.y.min(screen.height() - 2.0 * AROUND),
+    );
+    let at = screen.center() - size * 0.5;
+    let nothing = entries(registry, &help.search).is_empty();
     Window::new("Component Help")
         .open(&mut is_open)
         .default_pos(Pos2::new(at.x.round(), at.y.round()))
-        .default_size(SIZE)
+        .default_size(size)
         .min_size(MIN_SIZE)
         .collapsible(false)
         .show(ui, |ui| {
@@ -241,7 +255,15 @@ pub fn component_help_window(
             let (from, to) = (Pos2::new(middle, room.min.y), Pos2::new(middle, room.max.y));
             ui.painter().line_segment(from, to, 1.0, palette.stroke);
             let chosen = component_list(ui, list, help, ty, registry, icons);
-            component_page(ui, page, help, ty, icons);
+            // The pointer may still be on what F1 was pressed over.
+            if help.has_keys && !ui.ctx().input.pointer_in(room) {
+                ui.ctx_mut().hold_tooltips();
+            }
+            match nothing {
+                // The page of before is no answer to this search.
+                true => nothing_found(ui, page, help),
+                false => component_page(ui, page, help, ty, icons),
+            }
             if let Some((component, path)) = chosen {
                 help.go_to(component, &path);
             }
@@ -276,16 +298,10 @@ fn component_list(
                 .show(ui)
         });
         ui.add_space(SEARCH_PAD - 2.0);
+        help.has_keys = keys.focused;
         let groups = entries(registry, &help.search);
+        // The page says it, once.
         if groups.is_empty() {
-            let room = Rect::from_min_max(ui.cursor(), ui.available().max);
-            let none = EmptyState::new("Nothing of that name")
-                .hint("No component or field matches.")
-                .button(Button::new("Clear search"));
-            if none.show(ui, room) {
-                help.search.clear();
-                help.takes_keys = true;
-            }
             return;
         }
         let rows = || groups.iter().flat_map(|(_, rows)| rows);
@@ -335,6 +351,7 @@ fn component_list(
                         place += 1;
                     }
                 }
+                ui.allocate(Vec2::new(1.0, LIST_END));
             })
         });
     });
@@ -395,6 +412,17 @@ fn entry_row(
     response.clicked
 }
 
+/// In place of a page, when the search finds no component and no field.
+fn nothing_found(ui: &mut Ui, rect: Rect, help: &mut ComponentHelp) {
+    let title = format!("Nothing matches \u{201c}{}\u{201d}", help.search.trim());
+    let none = EmptyState::new(&title).button(Button::new("Clear search"));
+    let cleared = ui.named("page", |ui| none.show(ui, rect));
+    if cleared {
+        help.search.clear();
+        help.takes_keys = true;
+    }
+}
+
 fn component_page(
     ui: &mut Ui,
     rect: Rect,
@@ -420,7 +448,7 @@ fn component_page(
         if help.goes_there {
             // Close to the top, where the eye begins.
             if let Some(place) = help.place {
-                area = area.reveal(place - PAD, place - PAD + height);
+                area = area.reveal(place - LANDS, place - LANDS + height);
                 help.goes_there = false;
             } else if help.field.is_empty() {
                 area = area.reveal(0.0, height);
@@ -447,13 +475,17 @@ fn component_page(
                 };
                 ui.add_space(PAD - 4.0);
                 page.component(ui, ty, is_whole);
-                ui.allocate(Vec2::new(1.0, PAD));
                 // The case in use if the page is too short for both.
                 place = match (page.place, page.case) {
                     (Some(field), Some((case, end))) if end - field > height - PAD => Some(case),
                     (field, _) => field,
                 }
                 .map(|y| y - top);
+                // Room after the end, so that the field it was opened for
+                // can come up to the top.
+                let end = ui.cursor().y - top;
+                let below = place.map_or(0.0, |place| place - LANDS + height - end);
+                ui.allocate(Vec2::new(1.0, below.max(PAD)));
             })
         });
         // A field that the page does not have.
@@ -468,9 +500,13 @@ fn page_title(ui: &mut Ui, ty: &Type, icons: &HashMap<String, TextureId>) -> boo
     let style = ui.style();
     let palette = style.palette;
     let about = ty.help.split('\n').find(|it| !it.is_empty()).unwrap_or("");
+    let font = style.fonts.body;
+    // In as many lines as it needs: help does not cut its own text.
+    let room = ui.available_size().x - 2.0 * PAD;
+    let about_h = ui.painter().measure_text(about, font, Some(room)).y;
     let height = match about.is_empty() {
         true => TITLE_H,
-        false => TITLE_H + ABOUT_H,
+        false => TITLE_H + about_h + ABOUT_GAP,
     };
     let row = ui.allocate(Vec2::new(ui.available_size().x, height));
     let mut x = row.min.x + PAD;
@@ -487,16 +523,13 @@ fn page_title(ui: &mut Ui, ty: &Type, icons: &HashMap<String, TextureId>) -> boo
     let at = Pos2::new(x, middle - size.y * 0.5);
     ui.painter()
         .text_family(at, &title, TITLE, palette.text, None, medium);
-    let font = style.fonts.body;
-    let room = row.max.x - PAD - (row.min.x + PAD);
-    let shown = ui.painter().elide(about, font, room, Elide::End);
     let at = Pos2::new(row.min.x + PAD, row.min.y + TITLE_H);
     ui.painter()
-        .text(at, &shown, font, palette.text_secondary, None);
+        .text(at, about, font, palette.text_secondary, Some(room));
     let line = row.max.y - 0.5;
     let (from, to) = (Pos2::new(row.min.x, line), Pos2::new(row.max.x, line));
     ui.painter().line_segment(from, to, 1.0, palette.stroke);
-    shown == ty.help.trim()
+    about == ty.help.trim()
 }
 
 /// One page while it is drawn.
@@ -583,7 +616,7 @@ impl Page<'_> {
                 Pos2::new(self.right, ui.cursor().y + 5.0),
             );
             let text = ui.ctx_mut().paint.split_off(below);
-            ui.painter().rect_filled(mark, 0.0, palette.hover);
+            ui.painter().rect_filled(mark, 0.0, palette.selection_fill);
             let edge = Rect::from_min_size(mark.min, Vec2::new(2.0, mark.height()));
             ui.painter().rect_filled(edge, 0.0, palette.accent_active);
             ui.ctx_mut().paint.extend(text);
@@ -595,33 +628,42 @@ impl Page<'_> {
     /// What a field takes: its kind, then its limits and its default, which stand out.
     fn facts(&mut self, ui: &mut Ui, facts: &[String]) {
         let style = ui.style();
-        let (font, mono) = (style.fonts.mono, FontFamily::Mono);
         let (dim, clear) = (style.palette.text_secondary, style.palette.text_mono);
-        let between = " \u{b7} ";
-        let whole = facts.join(between);
-        let width = |ui: &mut Ui, text: &str| {
-            let size = ui.painter().measure_text_family(text, font, None, mono);
-            (size.x, size.y)
-        };
-        let (all, height) = width(ui, &whole);
-        // In lines, and in one colour, if there is no room for them side by side.
-        if self.left + all > self.right {
-            self.text(ui, &whole, font, clear, mono);
-            return;
-        }
-        let line = ui.allocate(Vec2::new(ui.available_size().x, height));
-        let mut at = Pos2::new(self.left, line.min.y);
+        // Words in the font of words, numbers in that of numbers.
+        let word = (FontFamily::Ui, style.fonts.body, dim);
+        let number = (FontFamily::Mono, style.fonts.mono, clear);
+        let mut parts = Vec::new();
         for (place, fact) in facts.iter().enumerate() {
             if place > 0 {
-                ui.painter().text_family(at, between, font, dim, None, mono);
-                at.x += width(ui, between).0;
+                parts.push((" \u{b7} ", word));
             }
-            let color = match place {
-                0 => dim,
-                _ => clear,
-            };
-            ui.painter().text_family(at, fact, font, color, None, mono);
-            at.x += width(ui, fact).0;
+            match (place, fact.strip_prefix("default ")) {
+                (0, _) => parts.push((fact.as_str(), word)),
+                (_, Some(value)) => parts.extend([("Default ", word), (value, number)]),
+                (_, None) => parts.push((fact.as_str(), number)),
+            }
+        }
+        let sizes: Vec<Vec2> = (parts.iter())
+            .map(|(text, (family, font, _))| {
+                ui.painter().measure_text_family(text, *font, None, *family)
+            })
+            .collect();
+        let all: f32 = sizes.iter().map(|size| size.x).sum();
+        // In lines, and in one colour, if there is no room for them side by side.
+        if self.left + all > self.right {
+            let whole = facts.join(" \u{b7} ");
+            self.text(ui, &whole, number.1, clear, number.0);
+            return;
+        }
+        let height = sizes.iter().map(|size| size.y).fold(0.0, f32::max);
+        let line = ui.allocate(Vec2::new(ui.available_size().x, height));
+        let mut x = self.left;
+        for ((text, (family, font, color)), size) in parts.into_iter().zip(sizes) {
+            // On one line, whichever font is taller.
+            let at = Pos2::new(x, line.max.y - size.y);
+            ui.painter()
+                .text_family(at, text, font, color, None, family);
+            x += size.x;
         }
     }
 

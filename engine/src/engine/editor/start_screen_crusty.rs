@@ -10,7 +10,7 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::response::Response;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{show_tooltip_for, Checkbox, ScrollArea, Window};
+use crusty_gui::widgets::{show_tooltip_for, Checkbox, KeyCaps, ScrollArea, Window};
 
 use super::icons::{own_colors, paint_icon};
 use super::menu_bar::MenuAction;
@@ -44,16 +44,18 @@ const SAMPLE_COLUMNS: usize = 3;
 const GAP: f32 = 12.0;
 /// Below a list, and its last row has the gap to the next row too.
 const LIST_GAP: f32 = 10.0;
-const CARD_TEXT_H: f32 = 44.0;
+const CARD_TEXT_H: f32 = 50.0;
 const MIN_CARD_W: f32 = 120.0;
 const TITLE_H: f32 = 28.0;
 
 const HEADING: f32 = 16.0;
 /// "Create scene" and the lists beside it.
 const SECTION: f32 = 14.0;
-const NAME: f32 = 13.0;
-/// The line in place of the recent scenes while there are none.
-const NO_RECENT_H: f32 = 28.0;
+const NAME: f32 = 14.0;
+/// The way back, at the top right: as high as a heading beside it.
+const BACK_H: f32 = 28.0;
+/// The side has to be this wide for the way back to say what it is.
+const BACK_WORDS_FROM: f32 = 320.0;
 /// Shown where a scene has no picture yet.
 const NO_PICTURE: &str = "No picture yet";
 
@@ -70,19 +72,19 @@ pub struct Sample {
 static SAMPLES: [Sample; 3] = [
     Sample {
         name: "Locomotion",
-        about: "Walk, run and climb stairs",
+        about: "A character that walks and climbs",
         scene: "scenes/locomotion_demo.scene",
         graph: None,
     },
     Sample {
         name: "Greybox",
-        about: "Explore a streamed world",
+        about: "A world that loads as you go",
         scene: "scenes/greybox.scene",
         graph: None,
     },
     Sample {
-        name: "Graph demo",
-        about: "Run a visual script",
+        name: "Graph Demo",
+        about: "A visual script that runs",
         scene: "scenes/main.scene",
         graph: Some("graphs/runner_demo.graph"),
     },
@@ -94,6 +96,9 @@ pub struct StartScreen {
     samples: Vec<&'static Sample>,
     /// What had the keyboard in the last frame.
     focused: Option<Id>,
+    /// Until its first frame, which gives the keyboard to the first template:
+    /// Enter makes a scene.
+    opens: bool,
     /// What Tab went to, for the side that it is in.
     reveal: [Option<(f32, f32)>; 2],
 }
@@ -116,6 +121,7 @@ impl StartScreen {
             recent: recent.clone(),
             samples: samples.collect(),
             focused: None,
+            opens: true,
             reveal: [None; 2],
         }
     }
@@ -170,7 +176,9 @@ pub fn start_screen_panel(
             rail_side(ui, shown, &mut ctx, rail, &mut action);
             scenes_side(ui, shown, &mut ctx, right, height, &mut action);
             shown.focused = ui.ctx().memory.focused_widget;
-            close = close_button(ui, ctx.icons, Pos2::new(body.max.x, body.min.y));
+            shown.opens = false;
+            let words = right.width() >= BACK_WORDS_FROM;
+            close = close_button(ui, ctx.icons, Pos2::new(body.max.x, body.min.y), words);
             // The window adds its padding again.
             ui.set_cursor(Pos2::new(
                 body.min.x,
@@ -202,11 +210,7 @@ fn scenes_height(screen: &StartScreen, width: f32) -> f32 {
         let card = card_size(width, columns, screen.square());
         TITLE_H + rows * (card.y + GAP) + LIST_GAP
     });
-    let no_recent = match screen.recent.is_empty() {
-        true => TITLE_H + NO_RECENT_H,
-        false => 0.0,
-    };
-    TOP + no_recent + heights.sum::<f32>()
+    TOP + heights.sum::<f32>()
 }
 
 /// Fewer in a narrow window.
@@ -254,7 +258,7 @@ fn rail_side(
     if let Some(&texture) = ctx.icons.get("logo") {
         image(ui, logo, texture, style.palette.accent_active);
     }
-    let x = logo.max.x + 14.0;
+    let x = logo.max.x + 8.0;
     let at = Pos2::new(x, logo.center().y - HEADING * 0.625);
     let (color, medium) = (style.palette.text, FontFamily::Medium);
     ui.painter()
@@ -273,7 +277,8 @@ fn rail_side(
             .text_family(at, "Create scene", SECTION, color, None, medium);
         for template in SceneTemplate::ALL {
             let picture = (ctx.picture)(template.picture());
-            if template_row(ui, ctx.icons, template, picture).clicked {
+            let first = screen.opens && template == SceneTemplate::ALL[0];
+            if template_row(ui, ctx.icons, template, picture, first).clicked {
                 *action = MenuAction::NewScene(template);
             }
         }
@@ -322,14 +327,9 @@ fn scenes_side(
     let mut reveal = screen.reveal[1].take();
     scrolled(ui, "scenes", rect, screen.focused, &mut reveal, |ui| {
         ui.add_space(TOP);
-        section(ui, "Recent scenes");
-        if screen.recent.is_empty() {
-            let style = ui.style();
-            let line = ui.allocate(Vec2::new(ui.available().width(), NO_RECENT_H));
-            let (font, dim) = (style.fonts.body, style.palette.text_secondary);
-            let text = "The scenes you open will be listed here.";
-            ui.painter().text(line.min, text, font, dim, None);
-        } else {
+        // Without recent scenes the samples come first: no heading over nothing.
+        if !screen.recent.is_empty() {
+            section(ui, "Recent scenes");
             let now = now();
             let cards = screen.recent.iter().map(|scene| Card {
                 key: &scene.path,
@@ -421,7 +421,7 @@ fn scene_card(
 ) -> Response {
     let style = ui.style();
     let pal = style.palette;
-    let (response, focused) = choice(ui, list, card.key, rect);
+    let (response, focused) = choice(ui, list, card.key, rect, false);
     let (fill, border) = if response.hovered {
         (pal.hover, pal.stroke_strong)
     } else {
@@ -450,10 +450,11 @@ fn scene_card(
     let (x, y) = (rect.min.x + 10.0, well.max.y + 6.0);
     let room = rect.width() - 20.0;
     let name = painter.elide(card.name, NAME, room, Elide::End);
-    painter.text(Pos2::new(x, y - 1.0), &name, NAME, pal.text, None);
+    let medium = FontFamily::Medium;
+    painter.text_family(Pos2::new(x, y), &name, NAME, pal.text, None, medium);
     let about = painter.elide(&card.about, body, room, Elide::End);
     let dim = pal.text_secondary;
-    painter.text(Pos2::new(x, y + 17.0), &about, body, dim, None);
+    painter.text(Pos2::new(x, y + 20.0), &about, body, dim, None);
     response
 }
 
@@ -498,6 +499,7 @@ fn template_row(
     icons: &HashMap<String, TextureId>,
     template: SceneTemplate,
     picture: Option<TextureId>,
+    first: bool,
 ) -> Response {
     let style = ui.style();
     let pal = style.palette;
@@ -505,7 +507,7 @@ fn template_row(
     // A card as those of the scenes, with a gap to the next.
     let rect = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.max.y - TEMPLATE_GAP));
     let (rounding, edge) = (style.rounding.widget, style.metrics.border);
-    let (row, focused) = choice(ui, "new scene", template.name(), rect);
+    let (row, focused) = choice(ui, "new scene", template.name(), rect, first);
     let (fill, border) = match (focused, row.hovered) {
         (true, hovered) if hovered => (pal.hover, pal.focus_ring),
         (true, _) => (pal.header, pal.focus_ring),
@@ -528,13 +530,13 @@ fn template_row(
     }
     let mut painter = ui.painter();
     painter.rect_stroke(well, 0.0, style.metrics.border, pal.stroke);
-    let (x, y) = (well.max.x + 10.0, rect.center().y - 18.0);
+    let (x, y) = (well.max.x + 10.0, rect.center().y - 19.0);
     let (name, medium) = (template.name(), FontFamily::Medium);
     painter.text_family(Pos2::new(x, y), name, NAME, pal.text, None, medium);
     let (body, dim) = (style.fonts.body, pal.text_secondary);
     let room = rect.max.x - 8.0 - x;
     let about = painter.elide(template.about(), body, room, Elide::End);
-    painter.text(Pos2::new(x, y + 19.0), &about, body, dim, None);
+    painter.text(Pos2::new(x, y + 20.0), &about, body, dim, None);
     row
 }
 
@@ -569,7 +571,7 @@ fn action_row(
 /// A row of the rail, lit under the pointer.
 fn rail_choice(ui: &mut Ui, list: &str, name: &str, rect: Rect) -> Response {
     let style = ui.style();
-    let (row, focused) = choice(ui, list, name, rect);
+    let (row, focused) = choice(ui, list, name, rect, false);
     let rounding = style.rounding.widget;
     let mut painter = ui.painter();
     if row.hovered {
@@ -583,19 +585,43 @@ fn rail_choice(ui: &mut Ui, list: &str, name: &str, rect: Rect) -> Response {
 }
 
 /// Something to click or to reach with Tab, as `list/name`. Also says whether
-/// it has the keyboard.
-fn choice(ui: &mut Ui, list: &str, name: &str, rect: Rect) -> (Response, bool) {
+/// it has the keyboard, which it takes when it is the `first` of a start
+/// screen that opens.
+fn choice(ui: &mut Ui, list: &str, name: &str, rect: Rect, first: bool) -> (Response, bool) {
     ui.named(list, |ui| {
         let id = ui.alloc_id((list, name));
+        if first {
+            ui.ctx_mut().memory.focused_widget = Some(id);
+        }
         let choice = ui.interact_focusable(id, rect);
         ui.record(id, WidgetKind::Button, name, rect);
         choice
     })
 }
 
-fn close_button(ui: &mut Ui, icons: &HashMap<String, TextureId>, corner: Pos2) -> bool {
-    let rect = Rect::from_center_size(corner + Vec2::new(-22.0, 22.0), Vec2::splat(24.0));
+/// The way back to the editor, which is open behind: in words where there is
+/// room for them, with the key that does the same.
+fn close_button(
+    ui: &mut Ui,
+    icons: &HashMap<String, TextureId>,
+    corner: Pos2,
+    words: bool,
+) -> bool {
+    const TEXT: &str = "Back to the editor";
+    const CROSS: f32 = 28.0;
     let style = ui.style();
+    let body = style.fonts.body;
+    let caps = KeyCaps::new("Esc").dim(true);
+    let text_w = ui.painter().measure_text(TEXT, body, None).x;
+    let said = match words {
+        true => 10.0 + text_w + 8.0 + caps.width(ui) + 2.0,
+        false => 0.0,
+    };
+    let top = corner.y + 8.0;
+    let rect = Rect::from_min_max(
+        Pos2::new(corner.x - 8.0 - CROSS - said, top),
+        Pos2::new(corner.x - 8.0, top + BACK_H),
+    );
     let id = ui.alloc_id("close");
     let button = ui.interact(id, rect);
     ui.record(id, WidgetKind::Button, "close", rect);
@@ -607,11 +633,17 @@ fn close_button(ui: &mut Ui, icons: &HashMap<String, TextureId>, corner: Pos2) -
         ui.painter()
             .rect_filled(rect, style.rounding.widget, style.palette.hover);
     }
-    if let Some(&texture) = icons.get("close") {
-        paint_icon(ui, texture, rect.center(), 12.0, color);
+    if words {
+        let at = Pos2::new(rect.min.x + 10.0, rect.center().y - body * 0.625);
+        ui.painter().text(at, TEXT, body, color, None);
+        caps.paint(ui, Pos2::new(at.x + text_w + 8.0, rect.center().y));
     }
-    if button.hovered {
-        show_tooltip_for(ui, rect, "Close (Esc)");
+    if let Some(&texture) = icons.get("close") {
+        let center = Pos2::new(rect.max.x - CROSS * 0.5, rect.center().y);
+        paint_icon(ui, texture, center, 12.0, color);
+    }
+    if button.hovered && !words {
+        show_tooltip_for(ui, rect, "Back to the editor (Esc)");
     }
     button.clicked
 }

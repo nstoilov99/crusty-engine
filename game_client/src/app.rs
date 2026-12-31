@@ -1981,6 +1981,8 @@ impl App {
             MenuAction::Paste => self.handle_editor_action(EditorAction::Paste),
             MenuAction::Duplicate => self.handle_editor_action(EditorAction::Duplicate),
             MenuAction::Delete => self.handle_editor_action(EditorAction::Delete),
+            MenuAction::SelectAll => self.handle_editor_action(EditorAction::SelectAll),
+            MenuAction::FindEntity => self.handle_editor_action(EditorAction::FindEntity),
             MenuAction::OpenEditorPreferences => {
                 self.editor.ui.settings.prefs_open = true;
             }
@@ -1988,15 +1990,6 @@ impl App {
             MenuAction::OpenKeyboardShortcuts => self.editor.ui.settings.open_shortcuts(),
             MenuAction::OpenPlugins => {
                 self.editor.ui.settings.open_project(ProjectPage::Plugins);
-            }
-            MenuAction::SaveLayout => {
-                match self.editor.ui.crusty_dock.save_to_default() {
-                    Ok(()) => println!(
-                        "Layout saved to {}",
-                        rust_engine::engine::editor::dock_crusty::CrustyDockLayout::default_layout_path().display()
-                    ),
-                    Err(e) => eprintln!("Failed to save layout: {}", e),
-                }
             }
             MenuAction::ResetLayout => {
                 let document = self.focused_document.as_deref();
@@ -3332,6 +3325,8 @@ impl App {
             collision_grid: self.editor.viewport.settings.collision_grid_visible,
             stream_around_camera: !self.core.world_streamer.full_world,
         };
+        let save_row = self.save_name();
+        let scene_in_front = self.edit_target_document().is_none();
         let (save_name, save_unsaved, save_blocked) = match self.save_target(self.key_owner()) {
             SaveTarget::Document(_, key) => {
                 let tab = self.edit_target_document().unwrap_or_default();
@@ -4334,8 +4329,11 @@ impl App {
             let bottom_panel_key = settings_keymap.chord_label(keymap::Action::TOGGLE_BOTTOM_PANEL);
             let full_size_key = settings_keymap.chord_label(keymap::Action::TOGGLE_FULL_SIZE);
             let save_key = settings_keymap.chord_label(keymap::Action::SAVE);
+            let focus_key = settings_keymap.chord_label(keymap::Action::FOCUS_SELECTION);
             let full_size = crusty_dock.is_full_size();
             let focused_document = self.focused_document.clone();
+            let graph_in_front =
+                (focused_document.as_deref()).is_some_and(|it| it.starts_with("graph:"));
             let mut save_as_cancel = false;
             let mut new_prefab_cancel = false;
             let mut crusty_menu_action = MenuAction::None;
@@ -4405,6 +4403,8 @@ impl App {
                         bottom_panel_key: bottom_panel_key.clone(),
                         full_size_key: full_size_key.clone(),
                         focused_document: focused_document.as_deref(),
+                        graph_in_front,
+                        save_name: save_row,
                     },
                 );
                 let toolbar_action = main_toolbar(
@@ -4418,6 +4418,8 @@ impl App {
                         play_settings: &mut settings.prefs.play,
                         gameplay_disabled,
                         assets: &asset_browser.registry,
+                        scene_in_front,
+                        scene_name: &current_scene_name,
                     },
                 );
                 if toolbar_action != MenuAction::None {
@@ -4565,6 +4567,7 @@ impl App {
                                             can_show_wireframe,
                                             full_size,
                                             full_size_key: full_size_key.as_deref(),
+                                            focus_key: focus_key.as_deref(),
                                             picks: inspector.object_pick.as_ref(),
                                             show_stat_fps: *show_stat_fps,
                                             fps,
@@ -5020,6 +5023,9 @@ impl App {
         if let Some(axis) = viewport_action.look_from {
             self.editor.viewport.camera.look_from(axis);
             self.core.game_world.camera_cut();
+        }
+        if viewport_action.frame_selection {
+            self.handle_editor_action(EditorAction::FocusSelection);
         }
         self.move_entities(&viewport_action.moved);
         if let Some((prefab, at)) = viewport_action.dropped.take() {
@@ -9291,6 +9297,20 @@ impl App {
             let menu = self.crusty_gui.context().modal_any_open();
             // These act on a selection, and the asset browser has its own.
             let assets = self.key_owner() == KeyOwner::Assets;
+            let file = match action {
+                Action::NEW_SCENE => Some(MenuAction::NewScene(SceneTemplate::Basic)),
+                Action::OPEN_SCENE => Some(MenuAction::OpenScene),
+                Action::SAVE_SCENE_AS => Some(MenuAction::SaveSceneAs),
+                Action::PREFERENCES => Some(MenuAction::OpenEditorPreferences),
+                _ => None,
+            };
+            if let Some(file) = file {
+                // As Save: a key that is also a letter is for the text.
+                if !(typing && letter) && !dialog && !menu {
+                    self.handle_menu_action(file);
+                }
+                continue;
+            }
             let edit = match action {
                 // The user may have given it a key that is also a letter.
                 Action::SAVE if typing && letter => continue,
@@ -9308,6 +9328,9 @@ impl App {
                 Action::DELETE | Action::DELETE_SELECTION => EditorAction::Delete,
                 Action::FOCUS_SELECTION if self.key_owner() == KeyOwner::Scene => {
                     EditorAction::FocusSelection
+                }
+                Action::SELECT_ALL if self.key_owner() == KeyOwner::Scene => {
+                    EditorAction::SelectAll
                 }
                 _ => continue,
             };

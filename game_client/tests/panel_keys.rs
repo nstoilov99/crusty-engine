@@ -338,10 +338,10 @@ fn escape_and_f2_act_on_the_panel_clicked_last() {
     );
 }
 
-/// Add puts its entity in the scene, also from a curve's tab, and then the
-/// scene has the keys: Ctrl+Z takes the entity back.
+/// Add is for a scene: the toolbar has none over a curve's tab. Its entity
+/// goes into the scene, which has the keys then: Ctrl+Z takes the entity back.
 #[test]
-fn adding_an_entity_shows_the_scene_and_gives_it_the_keys() {
+fn add_is_over_a_scene_and_gives_it_the_keys() {
     if vulkan_support().is_none() {
         return;
     }
@@ -353,9 +353,10 @@ fn adding_an_entity_shows_the_scene_and_gives_it_the_keys() {
             r#"Type("duck_hop")"#,
             r#"DoubleClick(widget: "dock/assets/items/curves|duck_hop.curve")"#,
             r#"AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve", checked: true)"#,
+            r#"AssertWidget(widget: "toolbar/add", exists: false)"#,
+            r#"Click(widget: "dock/tabs/viewport:0")"#,
             r#"Click(widget: "toolbar/add")"#,
             r#"Click(widget: "toolbar/add/Point Light")"#,
-            r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/Point Light", checked: true)"#,
             r#"Tap(key: KeyZ, with: [ControlLeft])"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/Point Light", exists: false)"#,
@@ -833,7 +834,9 @@ fn a_hidden_field_does_not_keep_the_keyboard() {
     }
     let dir = project("keys-hidden-field", &[]);
     let mut steps = vec![r#"Click(widget: "dock/hierarchy/search")"#];
-    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 6]);
+    // Back through the status bar, the toolbar, the menus and the buttons of
+    // the asset browser.
+    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 17]);
     steps.extend([
         r#"Type("Du")"#,
         r#"AssertWidget(widget: "dock/assets/search", value: "Du")"#,

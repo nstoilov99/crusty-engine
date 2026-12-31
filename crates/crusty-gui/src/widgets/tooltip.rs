@@ -8,6 +8,8 @@ use crate::text::FontFamily;
 
 /// Hover delay before a tooltip appears.
 const DELAY: f64 = 0.4;
+/// Between an item and the tooltip [under](Tooltip::under) it.
+const UNDER_GAP: f32 = 6.0;
 
 /// Structured tooltip: title, optional secondary meta line ("Mesh · 75.2 KB")
 /// and optional mono path line. Single instance app-wide — when several
@@ -19,6 +21,7 @@ pub struct Tooltip {
     meta: Option<String>,
     path: Option<String>,
     outside: Option<Rect>,
+    under: Option<Rect>,
 }
 
 impl Tooltip {
@@ -28,6 +31,7 @@ impl Tooltip {
             meta: None,
             path: None,
             outside: None,
+            under: None,
         }
     }
 
@@ -44,6 +48,13 @@ impl Tooltip {
     /// Keep the entire item in sight, even when the pointer is over its title.
     pub fn outside(mut self, item: Rect) -> Self {
         self.outside = Some(item);
+        self
+    }
+
+    /// In the middle under `item`, not at the pointer: the name of a small
+    /// icon stands at the icon then, wherever in it the pointer is.
+    pub fn under(mut self, item: Rect) -> Self {
+        self.under = Some(item);
         self
     }
 
@@ -76,6 +87,15 @@ impl Tooltip {
         }
         ui.ctx_mut().tooltip.shown_this_frame = true;
         self.paint(ui, pointer);
+    }
+
+    /// Under `item`, which has the keyboard: who does not use the pointer
+    /// reads the name of an icon this way.
+    pub fn show_focused(self, ui: &mut Ui, item: Rect) {
+        if std::mem::replace(&mut ui.ctx_mut().tooltip.shown_this_frame, true) {
+            return;
+        }
+        self.under(item).paint(ui, item.center());
     }
 
     /// Without waiting: for what the pointer does right now, not for an
@@ -115,12 +135,19 @@ impl Tooltip {
         // pointer at the bottom edge.
         let screen = ui.ctx().screen_rect();
         let margin = 4.0;
-        let x = (pointer.x + 12.0)
+        let x = self
+            .under
+            .map_or(pointer.x + 12.0, |r| r.center().x - tip_size.x * 0.5)
+            .round()
             .min(screen.max.x - tip_size.x - margin)
             .max(screen.min.x + margin);
-        let mut y = self.outside.map_or(pointer.y + 18.0, |r| r.max.y + margin);
+        let below = self.under.map(|r| r.max.y + UNDER_GAP);
+        let below = below.or(self.outside.map(|r| r.max.y + margin));
+        let mut y = below.unwrap_or(pointer.y + 18.0);
         if y + tip_size.y > screen.max.y - margin {
-            y = self.outside.map_or(pointer.y - 8.0, |r| r.min.y - margin) - tip_size.y;
+            let above = self.under.map(|r| r.min.y - UNDER_GAP);
+            let above = above.or(self.outside.map(|r| r.min.y - margin));
+            y = above.unwrap_or(pointer.y - 8.0) - tip_size.y;
         }
         let y = y.max(screen.min.y + margin);
         let tip_rect = Rect::from_min_size(Pos2::new(x, y), tip_size);

@@ -1002,7 +1002,7 @@ fn save_all_does_not_stop_the_game() {
             r#"Tap(key: F8)"#,
             r#"Click(widget: "status/unsaved")"#,
             r#"Click(widget: "status/unsaved/Save All")"#,
-            r#"AssertWidget(widget: "status/state", text: "Ejected")"#,
+            r#"AssertWidget(widget: "status/state", text: "Playing \u{b7} Ejected")"#,
             r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
         ],
     ]

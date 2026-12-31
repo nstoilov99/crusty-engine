@@ -33,10 +33,13 @@ const CARET_W: f32 = 20.0;
 /// Edge of the search field's icon.
 const ICON: f32 = 16.0;
 const MARGIN: f32 = 8.0;
-const SEARCH_W: f32 = 260.0;
+const SEARCH_W: f32 = 310.0;
 /// A play control: an icon alone, so wider than high to be easy to hit.
 const PLAY_W: f32 = 32.0;
+/// The popup of the play settings: with the fields of a server, and with the
+/// three ways to play alone.
 const PLAY_SETTINGS_W: f32 = 260.0;
+const PLAY_MODES_W: f32 = 190.0;
 /// The four numbers of Players, beside each other.
 const PLAYERS_W: f32 = 120.0;
 
@@ -52,6 +55,10 @@ pub struct MainToolbarCtx<'a> {
     pub gameplay_disabled: bool,
     /// The project's assets, for the prefabs of the Add menu.
     pub assets: &'a AssetRegistry,
+    /// A scene or a prefab is in front, and no other document: Add is for it.
+    pub scene_in_front: bool,
+    /// The scene that Play starts.
+    pub scene_name: &'a str,
 }
 
 pub fn main_toolbar(ui: &mut Ui, rect: Rect, ctx: MainToolbarCtx) -> MenuAction {
@@ -79,8 +86,12 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
     let top = bar.center().y - BUTTON_H * 0.5;
     let slot = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, BUTTON_H));
 
-    // ── left. Add is as wide as its label.
-    let add = add_menu(ui, Pos2::new(bar.min.x + MARGIN, top), &ctx, action);
+    // ── left. Add is as wide as its label, and not there over a material
+    // or a sound, which it adds nothing to.
+    let add = match ctx.scene_in_front {
+        true => add_menu(ui, Pos2::new(bar.min.x + MARGIN, top), &ctx, action),
+        false => Rect::from_min_size(bar.min, Vec2::ZERO),
+    };
 
     // ── middle. In a narrow window it gives way to Add.
     let widths = [PLAY_W, PLAY_W, PLAY_W, PLAY_W, CARET_W];
@@ -164,7 +175,7 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
         anchor: rect,
         nothing: None,
         hint: "Search",
-        empty: "Nothing of that name",
+        empty: "Nothing matches",
         chip: None,
         mixed: false,
         rows: (room / pick_list::ROW_H).clamp(8.0, 24.0) as usize,
@@ -180,7 +191,7 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
 fn entity_look(entity: &NewEntity) -> (&'static str, &'static str) {
     match entity {
         NewEntity::Empty => ("Basic", "empty"),
-        NewEntity::Cube | NewEntity::Sphere => ("Shapes", "mesh"),
+        NewEntity::Cube | NewEntity::Sphere | NewEntity::Plane => ("Shapes", "mesh"),
         NewEntity::PointLight => ("Lights", "point-light"),
         NewEntity::SpotLight => ("Lights", "light"),
         NewEntity::DirectionalLight => ("Lights", "directional-light"),
@@ -230,9 +241,26 @@ fn new_entities(ctx: &MainToolbarCtx) -> Vec<Pick<NewEntity>> {
         // Two folders may each have a prefab of one name: a script names it
         // by its path, and the search finds it by that too.
         let entity = NewEntity::Prefab(path.clone());
-        picks.push(pick(entity, &prefab.display_name, path.clone(), path));
+        // `lamp_pair` as a name: Lamp Pair.
+        let name = title_case(&prefab.display_name);
+        picks.push(pick(entity, &name, path.clone(), path));
     }
     picks
+}
+
+/// Each word of a file's name with a capital, and spaces between them.
+fn title_case(name: &str) -> String {
+    let word = |word: &str| {
+        let mut letters = word.chars();
+        let first = letters.next().map(|first| first.to_uppercase());
+        first
+            .into_iter()
+            .flatten()
+            .chain(letters)
+            .collect::<String>()
+    };
+    let words = name.split(['_', '-', ' ']).filter(|word| !word.is_empty());
+    words.map(word).collect::<Vec<_>>().join(" ")
 }
 
 /// The one box the play controls are in, a line between each two of `slots`.
@@ -280,6 +308,11 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
         PlayMode::Playing => ("Playing: F5 stops", MenuAction::None),
         PlayMode::Paused => ("Resume (F6)", MenuAction::Resume),
     };
+    // Over a material or a graph it says what it plays: not that document.
+    let tooltip = match (mode, ctx.scene_in_front) {
+        (PlayMode::Edit, false) => format!("Play the scene {} (F5)", ctx.scene_name),
+        _ => tooltip.to_string(),
+    };
     // Not faded while the game runs: it is lit then, and says so.
     let button = icon_button(ctx.icons, "play", "P")
         .at(play)
@@ -290,7 +323,7 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
 
     // Lit while paused, and a click on it goes on with the game.
     let (tooltip, does) = match mode {
-        PlayMode::Edit => ("Pause (F6): not playing", MenuAction::None),
+        PlayMode::Edit => ("Pause (F6). Works while playing.", MenuAction::None),
         PlayMode::Playing => ("Pause (F6)", MenuAction::Pause),
         PlayMode::Paused => ("Paused: F6 resumes", MenuAction::Resume),
     };
@@ -308,7 +341,7 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
         .tooltip(if running {
             "Stop (F5)"
         } else {
-            "Stop (F5): not playing"
+            "Stop (F5). Works while playing."
         });
     show(ui, "stop", button, running, MenuAction::Stop);
 
@@ -316,9 +349,12 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
         .at(eject)
         .toggled(ejected)
         .tooltip(match (running, ejected) {
-            (false, _) => "Eject (F8): not playing",
-            (true, false) => "Eject (F8): take the mouse and the camera from the game",
-            (true, true) => "Ejected: F8 goes back to the game",
+            (false, _) => {
+                "Eject (F8). Leave the player and fly the camera while the game runs. \
+                 Works while playing."
+            }
+            (true, false) => "Eject (F8). Leave the player and fly the camera while the game runs.",
+            (true, true) => "Back to the game (F8)",
         });
     show(ui, "eject", button, running, MenuAction::ToggleEject);
 }
@@ -347,7 +383,12 @@ fn play_options(
     let locked = play_mode != PlayMode::Edit;
     // The popup's rows are under the button that opens it.
     ui.named("play settings", |ui| {
-        Popup::new(popup, rect, PLAY_SETTINGS_W).show(ui, |ui| {
+        // As wide as its rows: the three ways alone need less.
+        let width = match settings.mode {
+            NetPlayMode::Standalone => PLAY_MODES_W,
+            _ => PLAY_SETTINGS_W,
+        };
+        Popup::new(popup, rect, width).show(ui, |ui| {
             play_settings_rows(ui, settings, locked);
         });
     });
@@ -426,7 +467,7 @@ fn search_field(ui: &mut Ui, rect: Rect, icons: &HashMap<String, TextureId>) -> 
         paint_icon(ui, icon, center, ICON, dim);
     }
     let text_x = rect.min.x + MARGIN + ICON + 6.0;
-    let (label, keys) = ("Search", "Ctrl+Shift+P");
+    let (label, keys) = ("Commands, entities, assets", "Ctrl+Shift+P");
     let (body, small) = (style.fonts.body, style.fonts.small);
     let label_w = ui.painter().measure_text(label, body, None).x;
     let keys_w = ui

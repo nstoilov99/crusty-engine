@@ -6369,45 +6369,17 @@ pub fn centered_view(bbox_min: Vec2, bbox_max: Vec2, viewport_size: Vec2, zoom: 
     CanvasView { pan, zoom }
 }
 
-/// The smallest zoom at which a whole graph still counts as readable.
-pub const READABLE_ZOOM: f32 = 0.8;
-
-/// The view a graph without a saved one opens on: all of it when that can be
-/// read (at `readable` or larger), else at 100% where it starts. `start` is
-/// the node that runs first ([`frame_view`] still answers `Home`, which shows
-/// everything).
-pub fn opening_view(
-    content: (Vec2, Vec2),
-    start: Option<(Vec2, Vec2)>,
-    viewport: Vec2,
-    readable: f32,
-    zoom_min: f32,
-    zoom_max: f32,
-) -> CanvasView {
+/// The view a graph without a saved one opens on: all of it, with room around
+/// it, at 100% at most. One too large even for the smallest zoom opens on its
+/// middle. ([`frame_view`] answers `Home`, with less room.)
+pub fn opening_view(content: (Vec2, Vec2), viewport: Vec2, zoom_min: f32) -> CanvasView {
     /// Free space around the content, screen pixels.
     const MARGIN: f32 = 48.0;
-    let all = frame_view(content.0, content.1, viewport, zoom_min, zoom_max);
-    let Some((start_min, start_max)) = start.filter(|_| all.zoom < readable) else {
-        return all;
-    };
-    let zoom = 1.0f32.clamp(zoom_min, zoom_max);
-    let (view, margin) = (viewport * (1.0 / zoom), MARGIN / zoom);
-    // Never past the end of the content, and centered on an axis it fits in.
-    let axis = |want: f32, lo: f32, hi: f32, view: f32| {
-        if hi - lo + margin * 2.0 <= view {
-            (lo + hi - view) * 0.5
-        } else {
-            want.clamp(lo - margin, hi + margin - view)
-        }
-    };
-    let start_y = (start_min.y + start_max.y) * 0.5;
-    CanvasView {
-        pan: Vec2::new(
-            axis(start_min.x - margin, content.0.x, content.1.x, view.x),
-            axis(start_y - view.y * 0.4, content.0.y, content.1.y, view.y),
-        ),
-        zoom,
-    }
+    let size = content.1 - content.0;
+    let room = viewport - Vec2::splat(2.0 * MARGIN);
+    let fit = (room.x / size.x.max(1.0)).min(room.y / size.y.max(1.0));
+    let zoom = fit.min(1.0).max(zoom_min);
+    centered_view(content.0, content.1, viewport, zoom)
 }
 
 /// Read-only display string for a stored input constant.
@@ -8880,28 +8852,32 @@ mod tests {
         assert!((sx - 400.0).abs() < 1e-3 && (sy - 300.0).abs() < 1e-3);
     }
 
-    /// A graph that fits is shown whole; a bigger one opens at 100% on the node
-    /// that runs first, never on empty canvas.
+    /// A graph opens with all of its nodes in view and room around them, and
+    /// no larger than they are.
     #[test]
-    fn a_big_graph_opens_readable_at_its_start() {
+    fn a_graph_opens_with_all_of_it_in_view() {
         let vp = Vec2::new(800.0, 600.0);
-        let start = Some((Vec2::new(100.0, 900.0), Vec2::new(260.0, 980.0)));
-        let small = (Vec2::new(0.0, 0.0), Vec2::new(900.0, 400.0));
-        let whole = opening_view(small, start, vp, READABLE_ZOOM, 0.25, 2.5);
-        assert!(whole.zoom >= READABLE_ZOOM && whole.zoom < 1.0);
-
-        let big = (Vec2::new(0.0, 0.0), Vec2::new(4000.0, 2000.0));
-        let v = opening_view(big, start, vp, READABLE_ZOOM, 0.25, 2.5);
-        assert_eq!(v.zoom, 1.0);
-        let (x, y) = (100.0 - v.pan.x, 940.0 - v.pan.y);
-        assert!((0.0..200.0).contains(&x) && (100.0..500.0).contains(&y));
-
-        // A start in the last corner: the view stops at the end of the content.
-        let corner = Some((Vec2::new(3900.0, 1950.0), Vec2::new(4000.0, 2000.0)));
-        let v = opening_view(big, corner, vp, READABLE_ZOOM, 0.25, 2.5);
-        assert!(v.pan.x + vp.x <= 4000.0 + 49.0 && v.pan.y + vp.y <= 2000.0 + 49.0);
-        // Nothing to start at: the whole graph, as before.
-        assert!(opening_view(big, None, vp, READABLE_ZOOM, 0.25, 2.5).zoom < READABLE_ZOOM);
+        for (width, height) in [(900.0, 400.0), (4000.0, 2000.0), (300.0, 2500.0)] {
+            let view = opening_view((Vec2::ZERO, Vec2::new(width, height)), vp, 0.1);
+            let on_screen = |x: f32, pan: f32| (x - pan) * view.zoom;
+            let (left, right) = (on_screen(0.0, view.pan.x), on_screen(width, view.pan.x));
+            let (top, bottom) = (on_screen(0.0, view.pan.y), on_screen(height, view.pan.y));
+            assert!(
+                left >= 47.9 && right <= vp.x - 47.9,
+                "{width}: {left} {right}"
+            );
+            assert!(
+                top >= 47.9 && bottom <= vp.y - 47.9,
+                "{height}: {top} {bottom}"
+            );
+        }
+        // A small one is not blown up.
+        let small = opening_view((Vec2::ZERO, Vec2::new(200.0, 100.0)), vp, 0.1);
+        assert_eq!(small.zoom, 1.0);
+        // One too large for the smallest zoom: that zoom, on its middle.
+        let huge = opening_view((Vec2::ZERO, Vec2::new(40_000.0, 100.0)), vp, 0.25);
+        assert_eq!(huge.zoom, 0.25);
+        assert!((huge.pan.x + vp.x / (2.0 * 0.25) - 20_000.0).abs() < 1e-2);
     }
 
     /// The panel's count and the delete dialog see every use, not only Get and

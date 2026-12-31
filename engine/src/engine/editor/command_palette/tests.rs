@@ -88,7 +88,7 @@ fn what_cannot_be_done_now_says_so_and_stays() {
     let recent = ["command:edit.paste".to_string()];
     palette.open(
         &ALL_WORDS,
-        commands(&Keymap::default(), false, why_not),
+        commands(&Keymap::default(), "Save Scene", why_not),
         &recent,
     );
     assert_ne!(found(&palette)[0], "Paste");
@@ -105,12 +105,21 @@ fn what_cannot_be_done_now_says_so_and_stays() {
 
 #[test]
 fn a_command_has_its_keys_and_an_id_of_its_own() {
-    let all = commands(&Keymap::default(), false, |_| None);
+    let all = commands(&Keymap::default(), "Save Scene", |_| None);
     let keys = |name: &str| {
         let found = all.iter().find(|entry| entry.name == name);
         found.map(|entry| entry.keys.as_str())
     };
     assert_eq!(keys("Undo"), Some("Ctrl+Z"));
+    assert_eq!(keys("New Basic Scene"), Some("Ctrl+N"));
+    assert_eq!(keys("Save Scene"), Some("Ctrl+S"));
+    assert_eq!(keys("Save Scene As\u{2026}"), Some("Ctrl+Shift+S"));
+    let saves = all.iter().filter(|entry| entry.name.starts_with("Save"));
+    let saves: Vec<&str> = saves.map(|entry| entry.name.as_str()).collect();
+    assert!(
+        !saves.contains(&"Save"),
+        "one row to save, by its name: {saves:?}"
+    );
     assert_eq!(keys("Play or Stop"), Some("F5"));
     assert_eq!(keys("Debug View: Normal"), Some("2"));
     let mut ids: Vec<&str> = all.iter().map(|entry| entry.id.as_str()).collect();
@@ -121,7 +130,7 @@ fn a_command_has_its_keys_and_an_id_of_its_own() {
 
 #[test]
 fn a_letter_is_not_found_twice_and_a_whole_path_is_found() {
-    let mut all = commands(&Keymap::default(), false, |_| None);
+    let mut all = commands(&Keymap::default(), "Save Scene", |_| None);
     let path = "scenes/main.scene".to_string();
     all.push(Entry {
         rest_key: path.clone(),

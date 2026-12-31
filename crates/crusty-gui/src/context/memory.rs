@@ -168,6 +168,9 @@ pub struct Memory {
     /// `true` = backward. Handled at end_frame like Tab.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub focus_move_requested: Option<bool>,
+    /// How many widgets had registered when [`Self::tab_starts_here`] was called.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    tab_start: Option<usize>,
     /// Request to focus the first focusable registered under this scope
     /// (e.g. ComboBox ArrowDown enters its dropdown list).
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -253,13 +256,26 @@ impl Memory {
         let cur = self
             .focused_widget
             .and_then(|f| list.iter().position(|&i| i == f));
-        let next = match cur {
-            Some(i) if backward => (i + n - 1) % n,
-            Some(i) => (i + 1) % n,
-            None if backward => n - 1,
-            None => 0,
+        // Of the scope's widgets, the first that registered after the call.
+        let start = self.tab_start.map(|at| {
+            let before = self.focusable[..at.min(self.focusable.len())].iter();
+            before.filter(|(_, s)| *s == scope).count() % n
+        });
+        let next = match (cur, start) {
+            (Some(i), _) if backward => (i + n - 1) % n,
+            (Some(i), _) => (i + 1) % n,
+            (None, Some(start)) => start,
+            (None, None) if backward => n - 1,
+            (None, None) => 0,
         };
         self.move_focus(list[next]);
+    }
+
+    /// While nothing has the keyboard, Tab goes first to the widget that
+    /// registers next in this frame: the part under the pointer calls this
+    /// before its own widgets, so that Tab starts with them.
+    pub fn tab_starts_here(&mut self) {
+        self.tab_start = Some(self.focusable.len());
     }
 
     /// Focus the first focusable widget registered under `scope`.
@@ -482,6 +498,7 @@ impl Memory {
         self.text_fields.clear();
         self.focus_move_requested = None;
         self.focus_scope_requested = None;
+        self.tab_start = None;
         self.text_focus_before = std::mem::take(&mut self.text_focus);
         self.took_typed = false;
         for entry in self.widgets.values_mut() {
