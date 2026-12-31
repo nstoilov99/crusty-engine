@@ -2194,7 +2194,10 @@ fn used_by(
     let slot = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, height));
     ui.painter()
         .rect_filled(slot, style.rounding.widget, style.read_ground());
-    let list = ScrollArea::new(height).auto_shrink(false).inset(0.0);
+    let list = ScrollArea::new(height)
+        .auto_shrink(false)
+        .inset(0.0)
+        .rows(USER_H);
     list.spacing(0.0).show(ui, |ui| {
         for user in users {
             let row = ui.allocate(Vec2::new(ui.available_size().x, USER_H));
