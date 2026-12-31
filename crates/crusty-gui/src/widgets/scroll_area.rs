@@ -15,6 +15,7 @@ pub struct ScrollArea {
     spacing: Option<f32>,
     reveal: Option<(f32, f32)>,
     gutter: Option<bool>,
+    row: Option<f32>,
 }
 
 impl ScrollArea {
@@ -30,6 +31,7 @@ impl ScrollArea {
             spacing: None,
             reveal: None,
             gutter: None,
+            row: None,
         }
     }
 
@@ -77,6 +79,13 @@ impl ScrollArea {
         self
     }
 
+    /// For rows that are all this high: the view stops where one begins, so that none is
+    /// cut at the top, and the wheel goes by three of them.
+    pub fn rows(mut self, height: f32) -> Self {
+        self.row = Some(height);
+        self
+    }
+
     /// Keep the view pinned to the bottom while it *is* at the bottom
     /// (e.g. a log view following new lines). Scrolling up unpins; scrolling
     /// back to the bottom re-pins.
@@ -117,7 +126,15 @@ impl ScrollArea {
         };
         // Inner Ui starts at a y shifted up by the scroll offset so
         // content "slides" under the clip rect.
-        let inner_top = outer_rect.min.y - prev_offset_y;
+        let shown_offset = match self.row {
+            // The offset itself is kept as it is: small steps of a touchpad add up.
+            Some(row) => {
+                let most = (prev_content_h - outer_h).max(0.0);
+                ((prev_offset_y / row).round() * row).min(most)
+            }
+            None => prev_offset_y,
+        };
+        let inner_top = outer_rect.min.y - shown_offset;
         let inner_rect = Rect::from_min_size(
             Pos2::new(outer_rect.min.x, inner_top),
             Vec2::new(inner_width, prev_content_h.max(outer_h)),
@@ -168,7 +185,8 @@ impl ScrollArea {
         if pointer_in_outer {
             let wheel = ui.ctx().input.scroll_delta.y;
             if wheel != 0.0 {
-                new_offset = (new_offset - wheel * 30.0).clamp(0.0, max_offset);
+                let step = self.row.map_or(30.0, |row| 3.0 * row);
+                new_offset = (new_offset - wheel * step).clamp(0.0, max_offset);
             }
         }
 

@@ -213,6 +213,8 @@ pub(super) fn draw_label(ui: &mut Ui, line: Rect, all: Rect, label: LabelOf<'_>,
         "" => tip,
         more => tip.meta(more),
     };
+    // Beside the panel: under the pointer it would cover the rows that come next.
+    let tip = tip.left_of(ui.clip_rect().min.x);
     // Before the fields of the row: a button in it has more to say about itself.
     tip.show_for(ui, if is_cut { name } else { all });
 }

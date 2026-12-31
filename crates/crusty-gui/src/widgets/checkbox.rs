@@ -129,7 +129,9 @@ impl<'a> Checkbox<'a> {
             None,
         );
 
-        if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Checkbox, &self.label, rect) {
+        // What a click hits is what a script and a reader of the tree are told.
+        let hit = target(rect);
+        if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Checkbox, &self.label, hit) {
             node.enabled = self.enabled;
             node.checked = Some(*self.value);
         }

@@ -306,7 +306,6 @@ fn pick_source(
         nothing: None,
         hint: "Search keys and buttons",
         empty: "No key or button is called this",
-        chip: None,
         mixed: false,
         rows: 12,
     };

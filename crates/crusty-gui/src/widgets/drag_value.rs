@@ -662,7 +662,8 @@ impl<'a> DragValue<'a> {
             letter = Some((name, *color, size, wide + 3.0 * k));
         }
         let letter_w = letter.map_or(0.0, |(.., wide)| wide);
-        let unit = if self.mixed { "" } else { &*self.unit };
+        // Also of several that are not the same: they are still metres.
+        let unit = &*self.unit;
         let small = style.fonts.small;
         let unit_w = match unit {
             "" => 0.0,
@@ -692,7 +693,22 @@ impl<'a> DragValue<'a> {
             let mut all = 0..sizes.len();
             all.find_map(|at| fits(letter_w, unit_w, at).or_else(|| fits(0.0, unit_w, at)))
         };
-        let (shown, letter_w, unit_w) = with(unit_w).or_else(|| with(0.0)).unwrap_or((0, 0.0, 0.0));
+        let found = match self.mixed {
+            // The word says more than the unit, and the unit more than the letter.
+            true => (0..sizes.len()).find_map(|at| {
+                let parts = [
+                    (letter_w, unit_w),
+                    (0.0, unit_w),
+                    (letter_w, 0.0),
+                    (0.0, 0.0),
+                ];
+                parts
+                    .into_iter()
+                    .find_map(|(letter, unit)| fits(letter, unit, at))
+            }),
+            false => with(unit_w).or_else(|| with(0.0)),
+        };
+        let (shown, letter_w, unit_w) = found.unwrap_or((0, 0.0, 0.0));
         let shown = &texts[shown];
 
         let height =

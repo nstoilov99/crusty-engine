@@ -59,8 +59,6 @@ pub(super) struct PickList<'a> {
     pub hint: &'a str,
     /// Stands there while there is none to pick: `No sounds yet`.
     pub empty: &'a str,
-    /// Beside the search: what all of them are.
-    pub chip: Option<(String, Color)>,
     /// It is for several that are not the same: no row is the one that is picked.
     pub mixed: bool,
     /// So many are in sight before it scrolls.
@@ -177,24 +175,12 @@ impl PickList<'_> {
         let mut clears = false;
         Popup::new(id, self.anchor, self.anchor.width().max(220.0)).show(ui, |ui| {
             let width = ui.available().width();
-            let is_submitted = ui.horizontal(|ui| {
-                let font = ui.style().fonts.small;
-                let chip = self.chip.as_ref().map(|(text, color)| {
-                    let mono = FontFamily::Mono;
-                    let size = ui.painter().measure_text_family(text, font, None, mono);
-                    (text, *color, size)
-                });
-                let room = chip.map_or(0.0, |(.., size)| size.x + 20.0);
-                let edit = SearchField::new(&mut search, self.hint)
-                    .width(width - room)
-                    .request_focus(focus)
-                    .show(ui);
-                field = Some(edit.response.id);
-                if let Some((text, color, size)) = chip {
-                    draw_chip(ui, text, color, size);
-                }
-                edit.submitted
-            });
+            let edit = SearchField::new(&mut search, self.hint)
+                .width(width)
+                .request_focus(focus)
+                .show(ui);
+            field = Some(edit.response.id);
+            let is_submitted = edit.submitted;
             // After the field: a frame can have the last key and the Enter.
             let wanted = search.to_lowercase();
             let has = |text: &str| text.to_lowercase().contains(&wanted);
@@ -265,21 +251,6 @@ impl PickList<'_> {
         }
         chosen
     }
-}
-
-fn draw_chip(ui: &mut Ui, text: &str, color: Color, size: Vec2) {
-    let style = ui.style();
-    let rect = ui.allocate(Vec2::new(size.x + 14.0, style.metrics.control_height));
-    ui.painter().rect_filled(rect, 3.0, color.with_alpha(0.12));
-    ui.painter()
-        .rect_stroke(rect, 3.0, 1.0, color.with_alpha(0.45));
-    let at = Pos2::new(
-        rect.center().x - size.x * 0.5,
-        rect.center().y - size.y * 0.5,
-    );
-    let font = style.fonts.small;
-    ui.painter()
-        .text_family(at, text, font, color, None, FontFamily::Mono);
 }
 
 /// A row that one can click, and whether that happened. `None` for one that is out
@@ -357,9 +328,19 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, is_current: bool) -> bool {
     }
     x += ICON + 8.0;
     let mut end = rect.max.x - 8.0;
-    if let Some(note) = &pick.note {
+    // Why it cannot be picked is on the row: nobody has to point at each to learn it.
+    let note = pick.note.as_deref().or(pick.blocked);
+    if let Some(note) = note {
         let font = style.fonts.small;
-        let room = rect.width() * 0.35;
+        let room = match pick.blocked {
+            Some(_) => {
+                let name = ui
+                    .painter()
+                    .measure_text(&pick.name, style.fonts.body, None);
+                (end - x - name.x - 12.0).max(0.0)
+            }
+            None => rect.width() * 0.35,
+        };
         let shown = ui.painter().elide(note, font, room, Elide::End);
         let size = ui.painter().measure_text(&shown, font, None);
         let at = Pos2::new(end - size.x, rect.center().y - size.y * 0.5);

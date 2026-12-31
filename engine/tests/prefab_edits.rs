@@ -2438,10 +2438,13 @@ fn a_row_says_what_is_different_about_an_instance() {
     scene.set(root, "Transform", &[step("position")], up.clone());
     assert_eq!(tips(&mut scene), ["", "", "", added]);
     scene.shine(bulb, 20.0);
-    let one = ["1 change from post.prefab", "1 change from lamp.prefab"];
+    let one = [
+        "Not as in post.prefab: 1 change",
+        "Not as in lamp.prefab: 1 change",
+    ];
     assert_eq!(tips(&mut scene), [one[0], one[1], "", added]);
     scene.set(root, "Transform", &[step("scale")], up);
-    let two = "2 changes from post.prefab";
+    let two = "Not as in post.prefab: 2 changes";
     assert_eq!(tips(&mut scene), [two, one[1], "", added]);
     scene.undo();
     scene.undo();

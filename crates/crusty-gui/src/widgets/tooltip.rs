@@ -10,6 +10,8 @@ use crate::text::FontFamily;
 const DELAY: f64 = 0.4;
 /// Between an item and the tooltip [under](Tooltip::under) it.
 const UNDER_GAP: f32 = 6.0;
+/// Between a panel and a tooltip that is [`left_of`](Tooltip::left_of) it.
+const BESIDE_GAP: f32 = 8.0;
 
 /// Structured tooltip: title, optional secondary meta line ("Mesh · 75.2 KB")
 /// and optional mono path line. Single instance app-wide — when several
@@ -22,6 +24,7 @@ pub struct Tooltip {
     path: Option<String>,
     outside: Option<Rect>,
     under: Option<Rect>,
+    left_of: Option<f32>,
 }
 
 impl Tooltip {
@@ -32,6 +35,7 @@ impl Tooltip {
             path: None,
             outside: None,
             under: None,
+            left_of: None,
         }
     }
 
@@ -55,6 +59,13 @@ impl Tooltip {
     /// icon stands at the icon then, wherever in it the pointer is.
     pub fn under(mut self, item: Rect) -> Self {
         self.under = Some(item);
+        self
+    }
+
+    /// Beside the panel that begins at `edge`, level with what it is about: the rows below
+    /// that one often belong to it, and stay in sight. Where there is no room it is as ever.
+    pub fn left_of(mut self, edge: f32) -> Self {
+        self.left_of = Some(edge);
         self
     }
 
@@ -86,7 +97,7 @@ impl Tooltip {
             return;
         }
         ui.ctx_mut().tooltip.shown_this_frame = true;
-        self.paint(ui, pointer);
+        self.paint(ui, pointer, Some(rect));
     }
 
     /// Under `item`, which has the keyboard: who does not use the pointer
@@ -95,7 +106,7 @@ impl Tooltip {
         if std::mem::replace(&mut ui.ctx_mut().tooltip.shown_this_frame, true) {
             return;
         }
-        self.under(item).paint(ui, item.center());
+        self.under(item).paint(ui, item.center(), Some(item));
     }
 
     /// Without waiting: for what the pointer does right now, not for an
@@ -103,11 +114,12 @@ impl Tooltip {
     pub fn show_now(self, ui: &mut Ui) {
         if let Some(pointer) = ui.ctx().input.pointer_pos {
             ui.ctx_mut().tooltip.shown_this_frame = true;
-            self.paint(ui, pointer);
+            self.paint(ui, pointer, None);
         }
     }
 
-    fn paint(self, ui: &mut Ui, pointer: Pos2) {
+    /// `about`: what the pointer rests on.
+    fn paint(self, ui: &mut Ui, pointer: Pos2, about: Option<Rect>) {
         let style = ui.style();
         let title_font = style.fonts.body;
         let sub_font = style.fonts.small;
@@ -150,7 +162,12 @@ impl Tooltip {
             y = above.unwrap_or(pointer.y - 8.0) - tip_size.y;
         }
         let y = y.max(screen.min.y + margin);
-        let tip_rect = Rect::from_min_size(Pos2::new(x, y), tip_size);
+        let beside = self.left_of.zip(about).and_then(|(edge, about)| {
+            let x = edge - BESIDE_GAP - tip_size.x;
+            let y = about.min.y.min(screen.max.y - tip_size.y - margin);
+            (x >= screen.min.x + margin).then(|| Pos2::new(x, y.max(screen.min.y + margin)))
+        });
+        let tip_rect = Rect::from_min_size(beside.unwrap_or(Pos2::new(x, y)), tip_size);
 
         ui.ctx_mut().overlay_paint.push(PaintCmd::Rrect(
             RectShape::fill(

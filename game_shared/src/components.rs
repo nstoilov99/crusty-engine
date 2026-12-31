@@ -71,7 +71,7 @@ pub struct CharacterMovement {
     #[schema(transient, unit = "s")]
     pub jump_hold: f32,
     /// The height that it is climbing to, while it climbs a step.
-    #[schema(transient, unit = "m")]
+    #[schema(transient, unit = "m", label = "Climbing To")]
     pub step_lift_target: Option<f32>,
 }
 

@@ -23,6 +23,8 @@ pub struct WidgetIcons {
     pub reset: Option<TextureId>,
     /// Before the text of a warning.
     pub warning: Option<TextureId>,
+    /// Before the text of a [`Note`] that is none.
+    pub info: Option<TextureId>,
 }
 
 const NO_ROOM: UiOptions = UiOptions {
@@ -501,7 +503,10 @@ impl<'a> Note<'a> {
         let control = style.metrics.control_height;
         let button = self.button.map(Button::new);
         let button_size = button.as_ref().map(|button| button.desired_size(ui));
-        let icon = ui.ctx().icons.warning.filter(|_| self.is_warning);
+        let icon = match self.is_warning {
+            true => ui.ctx().icons.warning,
+            false => ui.ctx().icons.info,
+        };
         let icon_w = icon.map_or(0.0, |_| ICON + GAP);
         let width = ui.available_size().x;
         let beside = button_size.map_or(0.0, |size| size.x + GAP);

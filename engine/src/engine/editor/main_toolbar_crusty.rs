@@ -176,7 +176,6 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
         nothing: None,
         hint: "Search",
         empty: "Nothing matches",
-        chip: None,
         mixed: false,
         rows: (room / pick_list::ROW_H).clamp(8.0, 24.0) as usize,
     };
