@@ -12,7 +12,7 @@ use crusty_gui::id::Id;
 use crusty_gui::math::{Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::style::Style;
-use crusty_gui::widgets::{Checkbox, ComboBox, ScrollArea, SelectableValue, TextEdit};
+use crusty_gui::widgets::{Checkbox, ComboBox, ScrollArea, SearchField, SelectableValue};
 
 use super::asset_browser::{AssetFilter, AssetRegistry};
 use super::blend_space_preview::bones_cover;
@@ -556,11 +556,8 @@ impl GraphPickField<'_> {
         let opened = typed.is_none();
         let mut search = typed.unwrap_or_default();
         ui.name_next("search");
-        TextEdit::new(&mut search)
-            .hint("Search")
+        SearchField::new(&mut search, "Search")
             .width(width)
-            .height(self.list_style.metrics.control_height)
-            .tight()
             .request_focus(opened)
             .show(ui);
         let wanted = search.trim().to_lowercase();

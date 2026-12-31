@@ -11,16 +11,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
 
-use crusty_gui::math::{Rect, Vec2};
+use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::widgets::CanvasView;
 use serde::{Deserialize, Serialize};
 
 use crate::engine::node_graph::{
-    endpoint_type, load_graph, migrate_doc, serialize_graph, validate_doc, CommentBox,
-    DocDescriptors, Edge, GraphDoc, GraphError, GraphRegion, GraphResolver, GroupBox, IfacePin,
-    NodeInst, NodeRegistry, PinType, PropValue, VarDecl, EVENT_CUSTOM_TYPE_ID, EVENT_NAME_PROP,
-    EVENT_PAYLOAD_PREFIX, GRAPH_INPUT_TYPE_ID, GRAPH_OUTPUT_TYPE_ID, REROUTE_IN, REROUTE_OUT,
-    REROUTE_TYPE_ID, SUBGRAPH_TYPE_ID,
+    endpoint_type, label_of_slug, load_graph, migrate_doc, serialize_graph, validate_doc,
+    CommentBox, DocDescriptors, Edge, GraphDoc, GraphError, GraphRegion, GraphResolver, GroupBox,
+    IfacePin, NodeInst, NodeRegistry, PinType, PropValue, VarDecl, EVENT_CUSTOM_TYPE_ID,
+    EVENT_NAME_PROP, EVENT_PAYLOAD_PREFIX, GRAPH_INPUT_TYPE_ID, GRAPH_OUTPUT_TYPE_ID, REROUTE_IN,
+    REROUTE_OUT, REROUTE_TYPE_ID, SUBGRAPH_TYPE_ID,
 };
 
 /// Write a graph asset; a failed write keeps the old file.
@@ -3804,6 +3804,54 @@ impl GraphEditorState {
     /// Renaming later changes only the label, so this is the single moment
     /// the identity is decided.
     pub fn add_variable(&mut self, name: &str, ty: PinType, registry: &NodeRegistry) -> String {
+        let slug = self.free_variable_slug(name);
+        let label = if name.trim().is_empty() {
+            slug.clone()
+        } else {
+            name.trim().to_string()
+        };
+        self.declare_variable(slug.clone(), label, ty, registry);
+        slug
+    }
+
+    /// Declares the variable `slug` that nodes of this graph name and that is not there, with
+    /// the type that their wires need.
+    pub fn add_missing_variable(&mut self, slug: &str, registry: &NodeRegistry) {
+        if self.doc.variables.iter().any(|v| v.slug == slug) {
+            return;
+        }
+        let ty = self.missing_variable_type(slug, registry);
+        self.declare_variable(slug.to_string(), label_of_slug(slug), ty, registry);
+    }
+
+    /// The type at the other end of the first wire of a node with the variable `slug`.
+    fn missing_variable_type(&self, slug: &str, registry: &NodeRegistry) -> PinType {
+        let docd = DocDescriptors::new(&self.doc, registry);
+        let names_it = |id: u64| docd.variable_slug(id) == Some(slug);
+        let far = |edge: &Edge| {
+            let (node, pin, output) = match () {
+                _ if names_it(edge.from_node) => (edge.to_node, &edge.to_pin, false),
+                _ if names_it(edge.to_node) => (edge.from_node, &edge.from_pin, true),
+                _ => return None,
+            };
+            let node = docd.descriptor(node)?;
+            let pin = if output {
+                node.output(pin)
+            } else {
+                node.input(pin)
+            };
+            pin.map(|pin| pin.ty.clone())
+                .filter(|ty| *ty != PinType::Exec)
+        };
+        self.doc
+            .edges
+            .iter()
+            .find_map(far)
+            .unwrap_or(PinType::Float)
+    }
+
+    /// The name of a new variable in the file, which no other one has.
+    fn free_variable_slug(&self, name: &str) -> String {
         let base = variable_slug(name);
         let mut slug = base.clone();
         let mut n = 2u32;
@@ -3811,13 +3859,18 @@ impl GraphEditorState {
             slug = format!("{base}_{n}");
             n += 1;
         }
-        let label = if name.trim().is_empty() {
-            slug.clone()
-        } else {
-            name.trim().to_string()
-        };
+        slug
+    }
+
+    fn declare_variable(
+        &mut self,
+        slug: String,
+        label: String,
+        ty: PinType,
+        registry: &NodeRegistry,
+    ) {
         let decl = VarDecl {
-            slug: slug.clone(),
+            slug,
             label,
             default: PropValue::zero_of(&ty),
             ty,
@@ -3827,7 +3880,6 @@ impl GraphEditorState {
         let edit = GraphEdit::AddVariable(decl);
         edit.apply(&mut self.doc);
         self.commit(edit, registry);
-        slug
     }
 
     /// Change a variable's display label. The slug is untouched — that is the
@@ -6413,6 +6465,47 @@ pub fn frame_view(
     CanvasView { pan, zoom }
 }
 
+/// What [`frame_view`] or [`opening_view`] gives for the canvas below its tools, which are
+/// `top` high: no node is under them then.
+pub fn below_tools(top: f32, viewport: Vec2, view: impl FnOnce(Vec2) -> CanvasView) -> CanvasView {
+    // In a very low canvas the nodes need all of it.
+    let top = if viewport.y > 4.0 * top { top } else { 0.0 };
+    let mut view = view(Vec2::new(viewport.x, viewport.y - top));
+    view.pan.y -= top / view.zoom;
+    view
+}
+
+/// `view` moved up or down by the least that leaves none of `nodes` under `tools`, a place on
+/// the canvas in pixels. `start` stays in sight; where that cannot be, the view stays too.
+pub fn clear_of(
+    view: CanvasView,
+    tools: Rect,
+    viewport: Vec2,
+    start: (Vec2, Vec2),
+    nodes: &[(Vec2, Vec2)],
+) -> CanvasView {
+    const STEP: f32 = 4.0;
+    let on_canvas = |(min, max): (Vec2, Vec2), by: f32| {
+        let at = |p: Vec2| Pos2::new(0.0, by) + (p - view.pan) * view.zoom;
+        Rect::from_min_max(at(min), at(max))
+    };
+    let is_free = |by: f32| {
+        let start = on_canvas(start, by);
+        let is_seen = start.min.y >= STEP && start.max.y <= viewport.y;
+        is_seen
+            && !nodes
+                .iter()
+                .any(|it| on_canvas(*it, by).intersect(tools).is_valid())
+    };
+    let steps = (viewport.y / 3.0 / STEP) as i32;
+    let by = (0..steps)
+        .flat_map(|n| [n as f32 * STEP, n as f32 * -STEP])
+        .find(|by| is_free(*by));
+    let mut view = view;
+    view.pan.y -= by.unwrap_or(0.0) / view.zoom;
+    view
+}
+
 /// The view with the middle of a bounding box in the middle of the canvas, at
 /// the zoom the canvas has: going to a node does not change its size.
 pub fn centered_view(bbox_min: Vec2, bbox_max: Vec2, viewport_size: Vec2, zoom: f32) -> CanvasView {
@@ -6527,10 +6620,10 @@ pub fn opening_view(
 }
 
 /// The smallest zoom at which a graph opens: its text is easy to read.
-pub const OPENING_LEAST_ZOOM: f32 = 0.85;
+pub const OPENING_LEAST_ZOOM: f32 = 0.87;
 /// The smallest zoom at which the text of a node can be read: smaller, nodes are blocks with
 /// a name ([`super::graph_editor_crusty::ZoomLod`]).
-pub const READABLE_ZOOM: f32 = 0.75;
+pub const READABLE_ZOOM: f32 = 0.8;
 
 /// Read-only display string for a stored input constant.
 pub fn prop_display(v: &PropValue) -> String {
@@ -6577,7 +6670,6 @@ mod tests {
     use super::*;
     use crate::engine::node_graph::doc::GraphDoc;
     use crate::engine::node_graph::{validate_doc, GraphError, NodeDescriptor};
-    use crusty_gui::math::Pos2;
 
     fn node(id: u64, pos: [f32; 2]) -> NodeInst {
         NodeInst {
@@ -9031,7 +9123,7 @@ mod tests {
         assert!(on_screen(&view, under.0).y >= 40.0 + 24.0);
 
         // With those beside it if that leaves them large enough to read, else alone.
-        let around = (Vec2::new(-300.0, 0.0), Vec2::new(700.0, 400.0));
+        let around = (Vec2::new(-200.0, 0.0), Vec2::new(700.0, 400.0));
         let view = shown_view(start, seen, around, viewport, &[]);
         assert!(view.zoom < 1.0 && view.zoom >= READABLE_ZOOM);
         assert!(on_screen(&view, around.0).x >= 23.9);
@@ -9045,7 +9137,7 @@ mod tests {
     #[test]
     fn a_graph_opens_with_all_of_it_in_view() {
         let vp = Vec2::new(800.0, 600.0);
-        for (width, height) in [(800.0, 400.0), (600.0, 600.0), (300.0, 600.0)] {
+        for (width, height) in [(800.0, 400.0), (600.0, 590.0), (300.0, 590.0)] {
             let content = (Vec2::ZERO, Vec2::new(width, height));
             let view = opening_view(content, (content, OpensAt::Left), &[content], vp);
             let on_screen = |x: f32, pan: f32| (x - pan) * view.zoom;
@@ -10626,6 +10718,56 @@ mod rule_scope_tests {
 
     /// Variable edits made inside the peek pass through to the document
     /// unwrapped — declarations live on the machine, not in a region.
+    /// The button beside "is missing": the name that the nodes say, and the type that the wire
+    /// needs.
+    #[test]
+    fn a_missing_variable_is_added_as_its_nodes_need_it() {
+        let mut reg = NodeRegistry::new();
+        node_graph_types::register_std_nodes(&mut reg).unwrap();
+        let mut st = test_state("t.graph");
+        let mut get = node(1, VAR_GET_TYPE_ID, None);
+        let name = PropValue::Str("is_open".into());
+        get.properties.insert(VAR_PROP.into(), name);
+        let branch = node(2, "branch", None);
+        let pins = &reg.get("branch").unwrap().inputs;
+        let bool_pin = pins.iter().find(|pin| pin.ty == PinType::Bool).unwrap();
+        st.doc.edges = vec![edge(1, VAR_VALUE_PIN, 2, &bool_pin.slug)];
+        st.doc.nodes = vec![get, branch];
+        st.add_missing_variable("is_open", &reg);
+        st.add_missing_variable("is_open", &reg);
+        assert_eq!(st.doc.variables.len(), 1);
+        assert_eq!(st.doc.variables[0].label, "Is open");
+        assert_eq!(st.doc.variables[0].ty, PinType::Bool);
+        // One that nothing is wired to is a number.
+        st.add_missing_variable("steps", &reg);
+        assert_eq!(st.doc.variables[1].ty, PinType::Float);
+        st.undo(&reg);
+        st.undo(&reg);
+        assert!(st.doc.variables.is_empty());
+    }
+
+    #[test]
+    fn a_graph_opens_below_the_tools_over_its_canvas() {
+        let size = Vec2::new(800.0, 600.0);
+        let whole = |size| frame_view(Vec2::ZERO, Vec2::new(300.0, 900.0), size, 0.1, 1.0);
+        let view = below_tools(40.0, size, whole);
+        assert!(-view.pan.y * view.zoom >= 40.0, "the first node is below");
+        // One in the corner, half under the tools there, comes out from under them.
+        let tools = Rect::from_min_max(Pos2::new(700.0, 0.0), Pos2::new(800.0, 40.0));
+        let start = (Vec2::new(0.0, 100.0), Vec2::new(80.0, 140.0));
+        let corner = (Vec2::new(650.0, -10.0), Vec2::new(750.0, 30.0));
+        let view = CanvasView {
+            pan: Vec2::ZERO,
+            zoom: 1.0,
+        };
+        let open = |nodes: &[_]| clear_of(view, tools, size, start, nodes).pan.y;
+        assert_eq!(open(&[start]), 0.0);
+        let moved = open(&[start, corner]);
+        assert!((30.0..40.0).contains(&moved) || moved <= -50.0, "{moved}");
+        let low = Vec2::new(800.0, 100.0);
+        assert_eq!(below_tools(40.0, low, whole).pan, whole(low).pan);
+    }
+
     #[test]
     fn variable_edits_pass_through_to_the_document() {
         let reg = NodeRegistry::new();

@@ -63,8 +63,8 @@ pub(super) fn variable_body(
     default_row(ui, state, ctx, &decl, root, st);
     if may_be_per_object(state.domain, &decl.ty) {
         let mut per_object = decl.per_object;
-        let tip = "Each object with this graph has its own value, in its Details";
-        check_row(ui, "Set per object", tip, &mut per_object, root, st);
+        let tip = "Each entity with this graph has its own value, in its Details";
+        check_row(ui, "Set per entity", tip, &mut per_object, root, st);
         if per_object != decl.per_object {
             state.set_variable_per_object(slug, per_object, ctx.registry);
         }
@@ -148,7 +148,7 @@ fn default_row(
     if PropValue::zero_of(&decl.ty).is_none() {
         // Nothing can be written down for this type.
         let text = match (state.domain, decl.per_object) {
-            (GraphDomain::Script, true) => "On each object",
+            (GraphDomain::Script, true) => "On each entity",
             (GraphDomain::Script, false) => "None",
             _ => "Fired by game",
         };
