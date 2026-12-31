@@ -88,6 +88,7 @@ pub struct DragValue<'a> {
     whole: bool,
     mixed: bool,
     mixed_dash: bool,
+    enabled: bool,
     shown_decimals: Option<usize>,
     changed: bool,
     becomes: Option<String>,
@@ -159,6 +160,7 @@ impl<'a> DragValue<'a> {
             whole: false,
             mixed: false,
             mixed_dash: false,
+            enabled: true,
             shown_decimals: None,
             changed: false,
             becomes: None,
@@ -199,6 +201,12 @@ impl<'a> DragValue<'a> {
     /// [`mixed_width`](Self::mixed_width).
     pub fn mixed_dash(mut self, is_dash: bool) -> Self {
         self.mixed_dash = is_dash;
+        self
+    }
+
+    /// Off: the number stays there to read, and nothing changes it. Say why beside it.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
         self
     }
 
@@ -614,8 +622,14 @@ impl<'a> DragValue<'a> {
 
         // ── Drag mode.
         let rect = ui.allocate(Vec2::new(width, height));
-        let (hovered, pressed, mut clicked) = self.pointer(ui, id, rect);
-        let (focused, activated) = crate::widgets::focus_interact(ui, id, clicked);
+        let (hovered, pressed, mut clicked) = match self.enabled {
+            true => self.pointer(ui, id, rect),
+            false => (false, false, false),
+        };
+        let (focused, activated) = match self.enabled {
+            true => crate::widgets::focus_interact(ui, id, clicked),
+            false => (false, false),
+        };
         if activated || clicked {
             clicked = true;
             let edit = EditState::open(match self.mixed {
@@ -697,6 +711,7 @@ impl<'a> DragValue<'a> {
         let text = with_unit(!self.is_unit_elsewhere);
         if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::DragValue, "", rect) {
             node.value = Some(text);
+            node.enabled = self.enabled;
         }
         Response {
             id,
@@ -875,8 +890,12 @@ impl<'a> DragValue<'a> {
             ui.painter().text_family(at, unit, small, color, None, mono);
         }
         let at = at(ui, left, size);
+        let color = match self.enabled {
+            true => palette.text,
+            false => palette.text_disabled,
+        };
         ui.painter()
-            .text_family(at, &shown, size, palette.text, None, mono);
+            .text_family(at, &shown, size, color, None, mono);
         ui.ctx_mut().paint.push(PaintCmd::PopClip);
         shown == number && (unit_w > 0.0 || unit.is_empty())
     }
