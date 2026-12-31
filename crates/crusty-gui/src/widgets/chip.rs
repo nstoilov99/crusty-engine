@@ -1,13 +1,10 @@
+use super::checkbox::{BoxState, paint_box};
 use crate::context::Ui;
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
-use crate::widgets::button::lighten;
 
-/// Count chip — a pill filter carrying a status color and a count
-/// (console "Errors 2"). Active = status tint fill (13%) + status border +
-/// colored dot; muted = neutral outline + gray dot. The count stays
-/// visible either way.
+/// A filter with an explicit check and a count. Only the dot carries severity.
 pub struct CountChip {
     label: String,
     color: Color,
@@ -30,54 +27,40 @@ impl CountChip {
 
     pub fn show(self, ui: &mut Ui) -> Response {
         let style = ui.style();
-        let font = style.fonts.small;
-        let height = 20.0;
-        let dot = 6.0;
-        let pad = 8.0;
-        let gap = 6.0;
-        let id = ui.alloc_id(("count_chip", &self.label));
+        let font = style.fonts.body;
+        let height = style.metrics.control_height;
+        let size = style.sizes.checkbox;
+        let pad = 6.0;
+        let gap = 5.0;
+        let id = ui.alloc_id(("count_chip", self.label.split_whitespace().next()));
         let label_size = ui.text_mut().measure(&self.label, font, None);
-        let rect = ui.allocate(Vec2::new(pad + dot + gap + label_size.x + pad, height));
+        let width = pad * 2.0 + size + gap * 2.0 + 6.0 + label_size.x;
+        let rect = ui.allocate(Vec2::new(width, height));
         if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Chip, &self.label, rect) {
             node.checked = Some(self.active);
         }
         let (response, focused) = chip_interact(ui, id, rect);
-
         let p = &style.palette;
-        let (fill, mut border, dot_color, text_color) = if self.active {
-            (
-                self.color.with_alpha(0.13),
-                self.color.with_alpha(0.5),
-                self.color,
-                lighten(self.color, 0.12),
-            )
-        } else {
-            (
-                Color::TRANSPARENT,
-                p.stroke,
-                p.stroke_strong,
-                p.text_disabled,
-            )
-        };
-        if focused {
-            border = p.focus_ring;
-        }
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(
-            RectShape::fill(rect, Rounding::same(height * 0.5), fill)
-                .with_stroke(style.metrics.border, border),
-        ));
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
-            Rect::from_center_size(
-                Pos2::new(rect.min.x + pad + dot * 0.5, rect.center().y),
-                Vec2::splat(dot),
-            ),
-            Rounding::same(dot * 0.5),
-            dot_color,
-        )));
-        let text_pos = Pos2::new(
-            rect.min.x + pad + dot + gap,
-            rect.min.y + (height - label_size.y) * 0.5,
+        let fill = if response.hovered { p.hover } else { p.header };
+        ui.painter().rect_filled(rect, style.rounding.small, fill);
+        let center = Pos2::new(rect.min.x + pad + size * 0.5, rect.center().y);
+        paint_box(
+            ui,
+            Rect::from_center_size(center, Vec2::splat(size)),
+            BoxState {
+                on: if self.active { 1.0 } else { 0.0 },
+                focused,
+                ..BoxState::default()
+            },
         );
+        let dot = Pos2::new(rect.max.x - pad - 3.0, center.y);
+        ui.painter().circle_filled(dot, 3.0, self.color);
+        let text_color = if self.active {
+            p.text
+        } else {
+            p.text_secondary
+        };
+        let text_pos = Pos2::new(rect.min.x + pad + size + gap, center.y - label_size.y * 0.5);
         let Ui { ctx, text, .. } = ui;
         text.add_text(
             &mut ctx.paint,
@@ -101,7 +84,6 @@ pub struct FilterChip {
     removable: bool,
 }
 
-const CHIP_H: f32 = 20.0;
 const CHIP_PAD: f32 = 8.0;
 const CHIP_DOT: f32 = 6.0;
 const CHIP_CROSS: f32 = 6.0;
@@ -131,7 +113,7 @@ impl FilterChip {
 
     /// For a host that puts chips in rows.
     pub fn desired_size(&self, ui: &mut Ui) -> Vec2 {
-        let font = ui.style().fonts.small;
+        let font = ui.style().fonts.body;
         let label = ui.text_mut().measure(&self.label, font, None).x;
         let dot = self.dot.map_or(0.0, |_| CHIP_DOT + CHIP_GAP);
         let cross = if self.removable {
@@ -139,7 +121,10 @@ impl FilterChip {
         } else {
             0.0
         };
-        Vec2::new(CHIP_PAD + dot + label + cross + CHIP_PAD, CHIP_H)
+        Vec2::new(
+            CHIP_PAD + dot + label + cross + CHIP_PAD,
+            ui.style().metrics.control_height,
+        )
     }
 
     pub fn active(mut self, active: bool) -> Self {
@@ -149,7 +134,7 @@ impl FilterChip {
 
     pub fn show(self, ui: &mut Ui) -> Response {
         let style = ui.style();
-        let font = style.fonts.small;
+        let font = style.fonts.body;
         let id = ui.alloc_id(("filter_chip", &self.label));
         let label_size = ui.text_mut().measure(&self.label, font, None);
         let size = self.desired_size(ui);
