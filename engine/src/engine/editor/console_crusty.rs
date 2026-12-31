@@ -114,8 +114,8 @@ impl LogView {
     }
 }
 
-fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, keyboard: bool) {
-    let (info, warn, err) = ctx.messages.counts();
+fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView) {
+    let (info, warn, err) = view.index.counts(ctx.messages);
     let style = ui.style();
     let font = style.fonts.body;
     let limit = (ui.available_size().x - 8.0) / 3.0;
@@ -158,7 +158,7 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, keyboard: bool) {
         } else if r.hovered {
             ui.painter().hovered_row(row, style.rounding.small, &style);
         }
-        if focus && keyboard {
+        if focus && view.keyboard {
             ui.painter().focus_ring(row, style.rounding.small, &style);
         }
         if let Some(&icon) = ctx.icons.get(stem) {
@@ -317,7 +317,7 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         let narrow = ui.available_size().x < 645.0;
         let mut actions = ui.row(height, |ui| {
             ui.set_spacing(4.0);
-            filters(ui, &mut ctx, view.keyboard);
+            filters(ui, &mut ctx, &view);
             if narrow {
                 (false, false)
             } else {
