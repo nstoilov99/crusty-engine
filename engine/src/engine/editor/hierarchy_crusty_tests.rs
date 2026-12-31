@@ -9,10 +9,12 @@ use crusty_gui::text::TextRenderer;
 use hecs::{Entity, World};
 use uuid::Uuid;
 
+use super::asset_browser::AssetRegistry;
 use super::document::{DropMode, DropTarget, Roots};
 use super::hierarchy_crusty::{hierarchy_panel, rows_in_view, HierarchyPanelCtx};
 use super::hierarchy_panel::{HierarchyPanel, HierarchyRequest, ROW_HEIGHT};
 use super::keymap::Keymap;
+use super::new_entity::NewEntity;
 use super::Selection;
 use crate::engine::ecs::components::{EntityGuid, Name};
 use crate::engine::ecs::hierarchy::{id_of, set_parent};
@@ -324,7 +326,10 @@ fn a_scene_with_nothing_in_it_says_how_to_begin() {
     let add = add.clone().find(|it| it.name() == "add_first");
     let add = add.unwrap().path.clone();
     screen.click(&add);
-    assert_eq!(screen.panel.take_requests(), [HierarchyRequest::Add]);
+    // The list of the Add beside the search.
+    screen.click("add/Cube");
+    let added = HierarchyRequest::Add(NewEntity::Cube);
+    assert_eq!(screen.panel.take_requests(), [added]);
 }
 
 /// `Street` with `Lamps` and `b` in it, then `a` and `c` with a child. Everything is open.

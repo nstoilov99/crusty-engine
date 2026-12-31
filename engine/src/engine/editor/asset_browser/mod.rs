@@ -459,6 +459,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Show in Assets finds a file that the search and the filter hide, and asks once for the
+    /// panel, which may be hidden.
+    #[test]
+    fn an_asset_that_is_shown_is_selected_in_its_folder_and_asks_for_the_panel() {
+        let root = std::env::temp_dir().join(format!("ab_shown_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let file = PathBuf::from("sub").join("hop.curve");
+        std::fs::create_dir_all(root.join("sub")).expect("writable");
+        std::fs::write(root.join(&file), "(version: 1, tracks: [])").expect("writable");
+        let mut panel = AssetBrowserPanel::new(root.clone(), None);
+        panel.process_rescan();
+        assert!(!panel.take_wants_to_show());
+
+        let id = panel.registry.get_by_path(&file).expect("registered").id;
+        panel.search_text = "duck".into();
+        panel.type_filter.extend(BrowserKind::all().next());
+        panel.show_asset(id);
+
+        assert!(panel.search_text.is_empty() && panel.type_filter.is_empty());
+        assert_eq!(panel.selection.primary(), Some(id));
+        assert_eq!(panel.current_folder, Path::new("sub"));
+        assert!(panel.take_wants_to_show());
+        assert!(!panel.take_wants_to_show(), "only once");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn filter_choices_match_the_types_shown_for_files() {
         let registry = AssetRegistry::new(PathBuf::new());

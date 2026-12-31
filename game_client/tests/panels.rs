@@ -64,7 +64,7 @@ fn a_wire_gets_a_bend_from_its_menu() {
         return;
     }
     // A long wire with nothing beside it, once the whole graph is in view.
-    let (over, down, up) = ("MoveTo(At(700, 233))", "MouseDown(Right)", "MouseUp(Right)");
+    let (over, down, up) = ("MoveTo(At(600, 303))", "MouseDown(Right)", "MouseUp(Right)");
     on_the_graph(
         "panels-wire",
         &[
