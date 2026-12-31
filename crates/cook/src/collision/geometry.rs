@@ -62,7 +62,8 @@ pub type Ground = HashMap<IVec2, CellHeights>;
 #[derive(Default)]
 pub struct Streamed {
     pub ground: Ground,
-    /// The meshes that the kinds of prop collide with.
+    /// What each kind of prop collides with. A prop's `kind` is a place in here, so there is
+    /// one for every kind of the manifest.
     pub shapes: Vec<Option<CollisionMeshGeometry>>,
     /// The lists that have some of those kinds, each with its path.
     pub props: Vec<(String, Vec<Prop>)>,

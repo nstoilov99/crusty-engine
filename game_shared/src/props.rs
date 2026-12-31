@@ -16,7 +16,8 @@ const LARGEST: f32 = 1_000.0;
 /// What a prop can be. A list has its number among those of the world.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PropKind {
-    /// Content-relative path of a mesh with one part, which does not bend.
+    /// Content-relative path of a mesh with one part, which does not bend: a `.mesh`, or a
+    /// model, which is imported.
     pub mesh: String,
     /// Content-relative path.
     pub material: String,
