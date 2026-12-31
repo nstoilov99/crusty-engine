@@ -12,18 +12,21 @@ pub enum NetPlayMode {
 }
 
 impl NetPlayMode {
-    pub fn label(&self) -> &'static str {
+    pub const ALL: [Self; 3] = [Self::Standalone, Self::Client, Self::ListenServer];
+
+    /// What the user reads for it, everywhere.
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Standalone => "Standalone",
-            Self::Client => "Play As Client",
-            Self::ListenServer => "Listen Server",
+            Self::Standalone => "Single player",
+            Self::Client => "Join a server",
+            Self::ListenServer => "Host a game",
         }
     }
 }
 
 /// Persisted inside the editor layout file (`#[serde(default)]`, so old
 /// layouts still parse). Defaults mirror `net_config.ron` defaults, so
-/// Play As Client against `cargo xtask host` works with zero config.
+/// "Join a server" against `cargo xtask host` works with zero config.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaySettings {

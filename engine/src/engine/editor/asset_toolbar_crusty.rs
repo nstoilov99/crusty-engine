@@ -14,7 +14,7 @@ use crusty_gui::widgets::{Button, FilterChip, Popup, ScrollArea, Slider};
 
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, ViewMode};
 use super::asset_browser_crusty::{
-    path_name, push_create_event, truncate_to_width, type_color, type_icon_stem, CREATE_ENTRIES,
+    path_name, push_create_event, truncate_to_width, type_color, CREATE_ENTRIES,
 };
 use super::icons::{own_colors, paint_icon};
 use super::search_field::{search_field, SEARCH_H};
@@ -369,7 +369,7 @@ fn filter_menu(
                         if ui.menu_check(kind.display_name(), None, &mut on) {
                             toggle(filter, kind);
                         }
-                        if let Some(&icon) = icons.get(type_icon_stem(kind)) {
+                        if let Some(&icon) = icons.get(kind.icon()) {
                             paint_icon(ui, icon, pos, 16.0, own_colors(false));
                         }
                     }

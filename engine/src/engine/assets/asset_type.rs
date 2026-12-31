@@ -117,7 +117,7 @@ impl AssetType {
             .unwrap_or(AssetType::Unknown)
     }
 
-    /// Get a display name for this asset type
+    /// What the user reads for it, everywhere. For a file see [`name_of`](Self::name_of).
     pub fn display_name(&self) -> &'static str {
         match self {
             AssetType::Texture => "Texture",
@@ -126,16 +126,76 @@ impl AssetType {
             AssetType::Animation => "Animation",
             AssetType::Scene => "Scene",
             AssetType::Material => "Material",
-            AssetType::Audio => "Audio",
+            AssetType::Audio => "Sound",
             AssetType::Shader => "Shader",
             AssetType::Prefab => "Prefab",
             AssetType::Input => "Input",
-            AssetType::Graph => "Node Graph",
+            AssetType::Graph => "Script Graph",
             AssetType::AnimGraph => "Animation Graph",
             AssetType::Curve => "Curve",
             AssetType::BlendSpace => "Blend Space",
             AssetType::Table => "Table",
             AssetType::Unknown => "Unknown",
+        }
+    }
+
+    /// What there is of the file at `path`: as [`display_name`](Self::display_name), but a
+    /// Material Instance is told from a Material.
+    pub fn name_of(path: &str) -> &'static str {
+        match is_material_instance(path) {
+            true => "Material Instance",
+            false => Self::from_path(Path::new(path)).display_name(),
+        }
+    }
+
+    /// Several of it, in the middle of a sentence: `Search sounds`.
+    pub fn plural(&self) -> &'static str {
+        match self {
+            AssetType::Texture => "textures",
+            AssetType::Model | AssetType::Mesh => "meshes",
+            AssetType::Animation => "animations",
+            AssetType::Scene => "scenes",
+            AssetType::Material => "materials",
+            AssetType::Audio => "sounds",
+            AssetType::Shader => "shaders",
+            AssetType::Prefab => "prefabs",
+            AssetType::Input => "input files",
+            AssetType::Graph => "script graphs",
+            AssetType::AnimGraph => "animation graphs",
+            AssetType::Curve => "curves",
+            AssetType::BlendSpace => "blend spaces",
+            AssetType::Table => "tables",
+            AssetType::Unknown => "assets",
+        }
+    }
+
+    /// Its icon: a file stem in `engine/icons`. For a file see [`icon_of`](Self::icon_of).
+    pub fn icon(&self) -> &'static str {
+        match self {
+            AssetType::Texture => "texture",
+            AssetType::Model => "model",
+            AssetType::Mesh => "mesh",
+            AssetType::Animation => "animation",
+            AssetType::Scene => "scene",
+            AssetType::Material => "material",
+            AssetType::Audio => "audio",
+            AssetType::Shader => "shader",
+            AssetType::Prefab => "prefab",
+            AssetType::Input => "input-mapping",
+            AssetType::Graph => "graph",
+            AssetType::AnimGraph => "anim-graph",
+            AssetType::Curve => "curve",
+            AssetType::BlendSpace => "blend-space",
+            AssetType::Table => "list-view",
+            AssetType::Unknown => "file",
+        }
+    }
+
+    /// The icon of the file at `path`, where a Material Instance has its own.
+    pub fn icon_of(path: &str) -> &'static str {
+        match is_material_instance(path) {
+            true => "material-instance",
+            false => Self::from_path(Path::new(path)).icon(),
         }
     }
 
@@ -201,6 +261,10 @@ impl AssetType {
     }
 }
 
+fn is_material_instance(path: &str) -> bool {
+    path.ends_with(".matinst") || path.ends_with(".matinst.ron")
+}
+
 impl std::fmt::Display for AssetType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.display_name())
@@ -225,6 +289,14 @@ mod tests {
             AssetType::BlendSpace
         );
         assert_eq!(AssetType::BlendSpace.extensions(), &["blendspace"]);
+    }
+
+    #[test]
+    fn a_material_instance_has_a_name_and_an_icon_of_its_own() {
+        assert_eq!(AssetType::name_of("m/red.matinst"), "Material Instance");
+        assert_eq!(AssetType::icon_of("m/red.matinst"), "material-instance");
+        assert_eq!(AssetType::name_of("m/red.material"), "Material");
+        assert_eq!(AssetType::icon_of("s/step.wav"), "audio");
     }
 
     #[test]

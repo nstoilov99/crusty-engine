@@ -358,12 +358,7 @@ fn play_options(
 fn play_settings_rows(ui: &mut Ui, settings: &mut PlaySettings, locked: bool) {
     ui.menu_group_header("Play as");
     ui.named("Mode", |ui| {
-        let modes = [
-            NetPlayMode::Standalone,
-            NetPlayMode::Client,
-            NetPlayMode::ListenServer,
-        ];
-        for mode in modes {
+        for mode in NetPlayMode::ALL {
             ui.menu_radio_enabled(mode.label(), &mut settings.mode, mode, !locked);
         }
     });

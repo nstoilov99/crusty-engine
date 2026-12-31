@@ -4,7 +4,7 @@
 //! Starts SpacetimeDB unless it is running, publishes the server module and
 //! ends; the server stays until `cargo xtask host --stop`. Its port is not
 //! SpacetimeDB's own 3000, where the user may run a server with their login.
-//! `scripts/host_local.ps1` and the editor (Listen Server, and MP Server in
+//! `scripts/host_local.ps1` and the editor ("Host a game", and Server in
 //! the build dialog) host with it too.
 
 use std::fs;
