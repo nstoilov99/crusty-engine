@@ -28,7 +28,9 @@ use crate::engine::ecs::{ComponentRegistry, ComponentType};
 
 const SIZE: Vec2 = Vec2::new(880.0, 600.0);
 /// Between the window and the edges of the panels that it opens over.
-const AROUND: f32 = 8.0;
+const AROUND: f32 = 24.0;
+/// Between the window and the Inspector.
+const BESIDE: f32 = 8.0;
 /// From the top of the page to the field that it was opened for.
 const LANDS: f32 = 12.0;
 /// The band at the top of a page that says which field the text below it is in.
@@ -79,6 +81,8 @@ pub struct ComponentHelp {
     /// The search takes the keyboard in the next frame, for typing and for
     /// the arrow keys.
     takes_keys: bool,
+    /// What is typed is nowhere: the page has no field that is marked.
+    finds_nothing: bool,
     /// The search has the keyboard now.
     has_keys: bool,
     /// The pages that led here, and those that Back left: a link, a row or F1
@@ -287,7 +291,7 @@ impl HelpPlace {
         );
         let mut at = area.center() - size * 0.5;
         if let Some(inspector) = self.inspector {
-            let left = inspector.min.x - AROUND - size.x;
+            let left = inspector.min.x - BESIDE - size.x;
             at.x = at.x.min(left).max(area.min.x + AROUND);
         }
         Rect::from_min_size(Pos2::new(at.x.round(), at.y.round()), size)
@@ -295,7 +299,8 @@ impl HelpPlace {
 }
 
 /// The window with the list of all components, and the page of one. `now`: the component of
-/// that kind that the selected entity has, whose values the page says beside the defaults.
+/// that kind that the selected entity has, whose values the page says beside the defaults, and
+/// the name of that entity.
 /// Returns whether somebody asks for the keyboard shortcuts.
 pub fn component_help_window(
     ui: &mut Ui,
@@ -303,7 +308,7 @@ pub fn component_help_window(
     registry: &ComponentRegistry,
     icons: &HashMap<String, TextureId>,
     place: HelpPlace,
-    now: impl Fn(&ComponentType) -> Option<Value>,
+    now: impl Fn(&ComponentType) -> Option<(Value, String)>,
 ) -> bool {
     if !help.is_open {
         return false;
@@ -327,7 +332,7 @@ pub fn component_help_window(
     let Some(ty) = help.component.as_ref().and_then(|key| registry.get(key)) else {
         return false;
     };
-    let now = now(ty);
+    let (now, object) = now(ty).unzip();
     let ty = ty.ty;
     Window::new("Component Help")
         .open(&mut is_open)
@@ -369,7 +374,14 @@ pub fn component_help_window(
             if help.has_keys && !ui.ctx().input.pointer_in(room) {
                 ui.ctx_mut().hold_tooltips();
             }
-            component_page(ui, page, help, (ty, now.as_ref()), registry, icons);
+            component_page(
+                ui,
+                page,
+                help,
+                (ty, now.as_ref(), object.as_deref()),
+                registry,
+                icons,
+            );
             match chosen {
                 Some((component, path, true)) => help.visit(component, &path),
                 Some((component, path, false)) => help.go_to(component, &path),
@@ -425,6 +437,7 @@ fn component_list(
         ui.add_space(SEARCH_PAD - 2.0);
         help.has_keys = keys.focused;
         let groups = entries(registry, &help.search);
+        help.finds_nothing = groups.is_empty();
         if groups.is_empty() {
             let size = Vec2::new(ui.available_size().x, NOTHING_H);
             let rest = ui.allocate(size);
@@ -520,10 +533,13 @@ fn entry_row(
     if let Some(node) = ui.record(id, WidgetKind::Selectable, &name, row) {
         node.checked = Some(is_open);
     }
+    // The line of the window is at its left edge.
+    let inside = Pos2::new(row.min.x + style.metrics.border, row.min.y);
+    let inside = Rect::from_min_max(inside, row.max);
     if is_open {
-        ui.painter().selected_row(row, 0.0, &style);
+        ui.painter().selected_row(inside, 0.0, &style);
     } else if response.hovered {
-        ui.painter().hovered_row(row, 0.0, &style);
+        ui.painter().hovered_row(inside, 0.0, &style);
     }
     let color = match is_open {
         true => style.palette.selection_text,
@@ -567,7 +583,7 @@ fn component_page(
     ui: &mut Ui,
     rect: Rect,
     help: &mut ComponentHelp,
-    (ty, now): (&Type, Option<&Value>),
+    (ty, now, object): (&Type, Option<&Value>, Option<&str>),
     registry: &ComponentRegistry,
     icons: &HashMap<String, TextureId>,
 ) {
@@ -581,11 +597,12 @@ fn component_page(
     let id = Id::new("component_help_page").with(&*ty.key);
     ui.run_at(rect, Direction::TopDown, id, options, |ui| {
         // It stays in view, whichever field the page is at.
-        let is_whole = page_title(ui, ty, registry, icons, ways, &mut clicked);
+        let is_whole = page_title(ui, (ty, object), registry, icons, ways, &mut clicked);
         let height = ui.available_size().y;
         let page_top = ui.cursor().y;
         // The field of a case that is in use is the choice above it.
         let asked = match help.field.split_last() {
+            _ if help.finds_nothing => &[],
             Some((Step::Case(_), choice)) => choice,
             _ => &help.field[..],
         };
@@ -616,13 +633,14 @@ fn component_page(
                     now,
                     path: Vec::new(),
                     names: Vec::new(),
-                    parents: Vec::new(),
+                    rows: Vec::new(),
                     place: None,
+                    group: None,
                     case: None,
                     left: ui.cursor().x + PAD,
                     right: ui.available().max.x - 4.0,
                 };
-                ui.add_space(PAD - 4.0);
+                ui.add_space(4.0);
                 page.component(ui, ty, is_whole);
                 let asked = match (page.place, page.case) {
                     // The case in use if the page is too short for both.
@@ -636,13 +654,15 @@ fn component_page(
                 let covered = if top < page_top { PARENT_H } else { 0.0 };
                 let view = [page_top + covered, page_top + height];
                 is_in_view = asked.is_some_and(|field| is_within(field, view));
-                // Close to the top, and below the band if one comes with it.
-                place = asked.map(|(y, _)| match page.parent_at(y - LANDS) {
+                // From the name of what it is in, if both have room. Else close to the top, and
+                // below the band that has that name then.
+                place = asked.map(|(y, end)| match page.group {
+                    Some(group) if end - group <= height - PAD => group - LANDS - top,
                     Some(_) => y - LANDS - PARENT_H - top,
                     None => y - LANDS - top,
                 });
                 ui.allocate(Vec2::new(1.0, PAD));
-                parent = page.parent_at(page_top);
+                parent = page.parent_in([page_top, page_top + height]);
             })
         });
         if let Some(parent) = parent {
@@ -773,13 +793,14 @@ fn about_words<'a>(
     (words, height)
 }
 
-/// The name of the component and, below it, what it is for in a line. Returns whether
+/// The name of the component, the `object` that has the values on the page, and, below it, what
+/// it is for in a line. Returns whether
 /// that line is all there is to say. Before the name are the two arrows, which are off
 /// without a way back or forward (`ways`). `clicked` is what was asked for here: an arrow, or
 /// the component whose name in that line was clicked.
 fn page_title(
     ui: &mut Ui,
-    ty: &Type,
+    (ty, object): (&Type, Option<&str>),
     registry: &ComponentRegistry,
     icons: &HashMap<String, TextureId>,
     ways: [bool; 2],
@@ -816,7 +837,14 @@ fn page_title(
     x -= 4.0;
     for ((icon, name, tip, does), is_there) in arrows.into_iter().zip(ways) {
         let rect = Rect::from_center_size(Pos2::new(x + WAY * 0.5, middle), Vec2::splat(WAY));
+        let palette = ui.style().palette;
+        let tint = if is_there {
+            palette.text
+        } else {
+            palette.text_disabled
+        };
         let arrow = Button::new("").icon(icons.get(icon).copied()).ghost();
+        let arrow = arrow.icon_tint(tint);
         ui.name_next(name);
         if arrow
             .tooltip(tip)
@@ -837,6 +865,16 @@ fn page_title(
     let at = Pos2::new(x, middle - size.y * 0.5);
     ui.painter()
         .text_family(at, &title, TITLE, palette.text, None, medium);
+    if let Some(object) = object {
+        // Whose values the page has.
+        let from = at.x + size.x + 10.0;
+        let line = Rect::from_min_max(
+            Pos2::new(from, row.min.y + 2.0),
+            Pos2::new(row.max.x - PAD, row.min.y + TITLE_H + 2.0),
+        );
+        let words = format!("of {object}");
+        line_text(ui, from, line, line.width(), &words, palette.text_secondary);
+    }
     let origin = Pos2::new(row.min.x + PAD, row.min.y + TITLE_H);
     let line_h = ui.painter().measure_text("Ag", font, None).y;
     ui.named("links", |ui| {
@@ -891,6 +929,25 @@ fn page_title(
     about == ty.help.trim()
 }
 
+/// What a field is in: its name in words, and where that begins on the page.
+#[derive(Clone, Debug, PartialEq)]
+struct Parent {
+    words: String,
+    top: f32,
+}
+
+/// What the band over the page says in a `view` from its top to its bottom: what the marked
+/// row is in, or else the first row that is whole below the band. `None` if that is in nothing,
+/// or in something whose own name is in view.
+fn parent_in(rows: &[(f32, Option<Parent>)], marked: Option<f32>, view: [f32; 2]) -> Option<&str> {
+    let [top, bottom] = [view[0] + PARENT_H, view[1]];
+    let is_marked = |row: &&(f32, Option<Parent>)| marked == Some(row.0) && row.0 < bottom;
+    let mut below = rows.iter().filter(|row| row.0 >= top);
+    let row = below.clone().find(is_marked).or_else(|| below.next())?;
+    let parent = row.1.as_ref().filter(|parent| parent.top < view[0])?;
+    Some(&parent.words)
+}
+
 /// One page while it is drawn.
 struct Page<'a> {
     /// It is marked in the names of the fields, as in the list.
@@ -903,13 +960,14 @@ struct Page<'a> {
     now: Option<&'a Value>,
     /// Of what is drawn now.
     path: Vec<Step>,
-    /// The same in words, as far as it is fields and cases with a name.
-    names: Vec<String>,
-    /// What has fields of its own, in words: where its name ends, and where
-    /// the last of its fields does.
-    parents: Vec<(String, f32, f32)>,
+    /// The same in words, as far as it is fields and cases with a name, and where each begins.
+    names: Vec<(String, f32)>,
+    /// The fields and cases by where they begin, each with what it is in.
+    rows: Vec<(f32, Option<Parent>)>,
     /// Where the marked one begins, and where what is said of it ends.
     place: Option<(f32, f32)>,
+    /// Where that begins that the marked one is in.
+    group: Option<f32>,
     /// Where the case in use begins and ends.
     case: Option<(f32, f32)>,
     left: f32,
@@ -917,25 +975,23 @@ struct Page<'a> {
 }
 
 impl Page<'_> {
-    /// What the text at `top`, the top of the page, is in, if the name of that
-    /// is above it: of several, the innermost.
-    fn parent_at(&self, top: f32) -> Option<String> {
-        let spans =
-            |(_, name, end): &&(String, f32, f32)| *name < top + 2.0 && *end > top + PARENT_H + 8.0;
-        let inner = self.parents.iter().filter(spans);
-        let inner = inner.max_by(|a, b| a.1.total_cmp(&b.1));
-        inner.map(|(words, ..)| words.clone())
+    fn parent_in(&self, view: [f32; 2]) -> Option<String> {
+        let marked = self.place.map(|(top, _)| top);
+        parent_in(&self.rows, marked, view).map(String::from)
     }
 
-    /// With the name of what is drawn now as the last of `names`: it has
-    /// fields of its own if anything was drawn since `from`.
-    fn was_parent(&mut self, ui: &Ui, name: f32, from: f32) {
-        let end = ui.cursor().y;
-        if end > from {
-            let words = self.names.join(" \u{203a} ");
-            self.parents.push((words, name, end));
-        }
-        self.names.pop();
+    /// A field or a case that begins at `top`, in what is drawn now.
+    fn begins(&mut self, top: f32) {
+        let parent = self.names.last().map(|(_, top)| Parent {
+            words: self
+                .names
+                .iter()
+                .map(|it| &*it.0)
+                .collect::<Vec<_>>()
+                .join(" \u{203a} "),
+            top: *top,
+        });
+        self.rows.push((top, parent));
     }
 
     /// `is_told`: the title says all of its help already.
@@ -986,6 +1042,7 @@ impl Page<'_> {
         let label = field_label(field);
         ui.add_space(12.0);
         let (top, below) = (ui.cursor().y, ui.ctx().paint.len());
+        self.begins(top);
         let medium = FontFamily::Medium;
         let name = self.place(ui, &label, TEXT, medium);
         marked_text_family(
@@ -1017,6 +1074,7 @@ impl Page<'_> {
         self.help(ui, &field.help, palette.text);
         if is_asked {
             self.place = Some((top, ui.cursor().y));
+            self.group = self.names.last().map(|(_, top)| *top);
             let mark = Rect::from_min_max(
                 Pos2::new(self.left - 10.0, top - 5.0),
                 Pos2::new(self.right, ui.cursor().y + 5.0),
@@ -1025,10 +1083,9 @@ impl Page<'_> {
             ui.painter().selected_row(mark, 0.0, &style);
             ui.ctx_mut().paint.extend(text);
         }
-        let from = ui.cursor().y;
-        self.names.push(label.clone());
+        self.names.push((label.clone(), top));
         ui.named(&label, |ui| self.inside(ui, &field.kind));
-        self.was_parent(ui, name.max.y, from);
+        self.names.pop();
         self.path.pop();
     }
 
@@ -1037,57 +1094,36 @@ impl Page<'_> {
     /// field is for.
     fn facts(&mut self, ui: &mut Ui, facts: &[String]) {
         let style = ui.style();
-        let dim = style.palette.text_secondary;
-        // Words in the font of words, numbers in that of numbers.
-        let word = (FontFamily::Ui, style.fonts.body, dim);
-        let number = (FontFamily::Mono, style.fonts.mono, dim);
-        // What it has now is what one looks for: as bright as the name.
-        let live = (FontFamily::Mono, style.fonts.mono, style.palette.text);
-        let live_word = (FontFamily::Ui, style.fonts.body, style.palette.text);
-        let is_number = |text: &str| text.starts_with(|c: char| c.is_ascii_digit() || c == '-');
-        let mut parts = Vec::new();
-        for (place, fact) in facts.iter().enumerate() {
-            if place > 0 {
-                parts.push((" \u{b7} ", word));
-            }
-            let default = fact.strip_prefix("default ");
-            match (default, fact.strip_prefix("now ")) {
-                (Some(value), _) => parts.extend([("Default ", word), (value, number)]),
-                (_, Some(value)) => parts.extend([("Now ", live_word), (value, live)]),
-                // "0 to 10 m": the numbers of it alone, and the gaps as wide as in words.
-                (None, None) => {
-                    for (at, part) in fact.split(' ').enumerate() {
-                        if at > 0 {
-                            parts.push((" ", word));
-                        }
-                        let font = if is_number(part) { number } else { word };
-                        parts.push((part, font));
-                    }
-                }
-            }
-        }
-        let sizes: Vec<Vec2> = (parts.iter())
-            .map(|(text, (family, font, _))| {
-                ui.painter().measure_text_family(text, *font, None, *family)
-            })
-            .collect();
-        let all: f32 = sizes.iter().map(|size| size.x).sum();
-        // In lines, and in one colour, if there is no room for them side by side.
-        if self.left + all > self.right {
-            let whole = facts.join(" \u{b7} ");
-            self.text(ui, &whole, word.1, dim, word.0);
+        let (font, palette) = (style.fonts.body, style.palette);
+        let line = |fact: &String| match fact.split_at_checked(1) {
+            Some((first, rest)) => first.to_uppercase() + rest,
+            None => fact.clone(),
+        };
+        // What it has now is what one looks for.
+        let is_now = facts.first().is_some_and(|fact| fact.starts_with("now "));
+        let (now, rest) = facts.split_at(usize::from(is_now));
+        let now = now.iter().map(line).collect::<String>();
+        let rest = rest.iter().map(line).collect::<Vec<_>>().join(" \u{b7} ");
+        let medium = FontFamily::Medium;
+        let now_w = ui.painter().measure_text_family(&now, font, None, medium).x;
+        let gap = if now.is_empty() || rest.is_empty() {
+            0.0
+        } else {
+            12.0
+        };
+        let rest_w = ui.painter().measure_text(&rest, font, None).x;
+        // In two lines if there is no room for them side by side.
+        if !now.is_empty() && self.left + now_w + gap + rest_w > self.right {
+            self.text(ui, &now, font, palette.text, medium);
+            self.text(ui, &rest, font, palette.text_secondary, FontFamily::Ui);
             return;
         }
-        let height = sizes.iter().map(|size| size.y).fold(0.0, f32::max);
-        let line = ui.allocate(Vec2::new(ui.available_size().x, height));
-        let mut x = self.left;
-        for ((text, (family, font, color)), size) in parts.into_iter().zip(sizes) {
-            // On one line, whichever font is taller.
-            let at = Pos2::new(x, line.max.y - size.y);
-            ui.painter()
-                .text_family(at, text, font, color, None, family);
-            x += size.x;
-        }
+        let row = self.place(ui, if now.is_empty() { &rest } else { &now }, font, medium);
+        let mut painter = ui.painter();
+        painter.text_family(row.min, &now, font, palette.text, None, medium);
+        let at = Pos2::new(row.min.x + now_w + gap, row.min.y);
+        let wrap = now.is_empty().then(|| self.room());
+        painter.text(at, &rest, font, palette.text_secondary, wrap);
     }
 
     /// The fields and cases of what a field holds.
@@ -1121,9 +1157,14 @@ impl Page<'_> {
         let style = ui.style();
         let palette = style.palette;
         let label = sentence(&case.key);
-        let is_used = self.used.starts_with(&self.path);
+        // The one that the object has, or without an object the one that the page was opened for.
+        let is_used = match self.now {
+            Some(now) => now.at(&self.path).is_some(),
+            None => self.used.starts_with(&self.path),
+        };
         ui.add_space(12.0);
         let top = ui.cursor().y;
+        self.begins(top);
         let (font, mono) = (style.fonts.mono, FontFamily::Mono);
         let size = ui.painter().measure_text_family(&label, font, None, mono);
         let line = ui.allocate(Vec2::new(ui.available_size().x, CASE_H));
@@ -1157,10 +1198,9 @@ impl Page<'_> {
             ui.add_space(4.0);
             self.help(ui, &case.help, palette.text);
         }
-        let from = ui.cursor().y;
-        self.names.push(label.clone());
+        self.names.push((label.clone(), top));
         ui.named(&label, |ui| self.fields(ui, &case.fields));
-        self.was_parent(ui, frame.max.y, from);
+        self.names.pop();
         self.left = left;
         let end = ui.cursor().y;
         // Joins the case with what is its own.
@@ -1283,6 +1323,20 @@ fn words_of(field: &Field, value: &Value) -> Option<String> {
         (Kind::Vector(_), _) => all(&numbers(value).filter(|numbers| !numbers.is_empty())?),
         (_, Value::Int(_)) => Some(in_words(value) + &unit_suffix(unit)),
         (_, Value::Bool(_)) | (Kind::Type(_), Value::Choice(..)) => Some(in_words(value)),
+        // A check box for each axis.
+        (Kind::Array(_, 3), Value::List(axes)) => {
+            let is_on = |axis: &Value| match axis {
+                Value::Bool(is_on) => Some(*is_on),
+                _ => None,
+            };
+            let axes: Vec<_> = axes.iter().map(is_on).collect::<Option<_>>()?;
+            let on = ["X", "Y", "Z"].into_iter().zip(axes);
+            let on: Vec<_> = on.filter(|(_, is_on)| *is_on).map(|it| it.0).collect();
+            Some(match on.is_empty() {
+                true => "off".into(),
+                false => on.join(", "),
+            })
+        }
         _ => None,
     }
 }
@@ -1296,6 +1350,18 @@ mod tests {
     /// What is told of a field, in a line: `default 2.5 m · 0 to 10 m`.
     fn about_field(field: &Field) -> String {
         facts_of(field).join(" · ")
+    }
+
+    #[test]
+    fn check_boxes_of_the_axes_are_told_by_the_names_of_the_axes() {
+        let ty = crate::engine::physics::RigidBody::describe();
+        let Shape::Struct(fields) = &ty.shape else {
+            panic!("it is a struct");
+        };
+        let lock = fields.iter().find(|it| it.key == "lock_rotation").unwrap();
+        assert_eq!(about_field(lock), "default off");
+        let upright = Value::List([true, true, false].map(Value::Bool).into());
+        assert_eq!(words_of(lock, &upright).as_deref(), Some("X, Y"));
     }
 
     #[test]
@@ -1315,6 +1381,30 @@ mod tests {
         let fields = Camera::describe().fields();
         let fov = fields.iter().find(|it| it.key == "fov").unwrap();
         assert_eq!(about_field(fov), "default 60.0° · 30 to 120°");
+    }
+
+    #[test]
+    fn the_band_names_what_the_marked_or_the_first_whole_row_is_in() {
+        let within = |words: &str, top| {
+            let words = words.to_string();
+            Some(Parent { words, top })
+        };
+        // Shape with two cases, and a field after it.
+        let rows = [
+            (0.0, None),
+            (40.0, within("Shape", 0.0)),
+            (80.0, within("Shape, Ball", 40.0)),
+            (140.0, within("Shape", 0.0)),
+            (180.0, within("Shape, Capsule", 140.0)),
+            (240.0, None),
+        ];
+        let says = |marked, top| parent_in(&rows, marked, [top, top + 150.0]);
+        assert_eq!(says(None, -10.0), None, "all names are in view");
+        assert_eq!(says(None, 50.0), Some("Shape, Ball"));
+        assert_eq!(says(None, 100.0), Some("Shape"));
+        assert_eq!(says(Some(180.0), 50.0), None, "Capsule is in view");
+        assert_eq!(says(Some(180.0), 150.0), Some("Shape, Capsule"));
+        assert_eq!(says(None, 200.0), None, "the group ended");
     }
 
     #[test]
