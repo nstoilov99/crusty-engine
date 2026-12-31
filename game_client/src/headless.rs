@@ -60,6 +60,7 @@ const HEADLESS_ONLY: &[&str] = &[
     "--late",
     "--slow",
     "--whole-ground",
+    "--level",
     "--bench-world",
     "--bench-lights",
     "--every-light",
@@ -82,6 +83,7 @@ const STANDALONE_ONLY: &[&str] = &[
     "--late",
     "--slow",
     "--whole-ground",
+    "--level",
     "--bench-world",
     "--bench-lights",
     "--every-light",
@@ -127,6 +129,9 @@ pub struct HeadlessOptions {
     /// `--whole-ground`: `WorldStreamer::whole_ground`.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub whole_ground: bool,
+    /// `--level`: `DrawList::forced_level`.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub level: Option<usize>,
     /// `--bench-world`: how many instances to spawn (`crate::bench_world`).
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub bench_world: usize,
@@ -341,6 +346,10 @@ impl HeadlessOptions {
             late,
             slow: parsed(args, "--slow", 0)?,
             whole_ground: is_given(args, "--whole-ground"),
+            level: match is_given(args, "--level") {
+                true => Some(parsed(args, "--level", 0)?),
+                false => None,
+            },
             bench_world,
             bench_lights,
             every_light: is_given(args, "--every-light"),

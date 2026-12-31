@@ -4,7 +4,7 @@
     "counters": {
       "draw_calls": 5,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 140162003,
+      "gpu_memory_bytes": 140272371,
       "has_last_frame": 0,
       "lights": 0,
       "lights_in_view": 0,
@@ -20,13 +20,13 @@
         25,
         25,
         25,
-        25
+        7
       ],
       "shadow_triangles": [
         49388,
         14421,
         2712,
-        610
+        394
       ],
       "triangles": 49280,
       "visible_entities": 16,
@@ -38,7 +38,7 @@
     "counters": {
       "draw_calls": 5,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 133744779,
+      "gpu_memory_bytes": 133851499,
       "has_last_frame": 1,
       "lights": 0,
       "lights_in_view": 0,
@@ -54,13 +54,13 @@
         25,
         25,
         25,
-        25
+        7
       ],
       "shadow_triangles": [
         49388,
         14421,
         2712,
-        610
+        394
       ],
       "triangles": 49280,
       "visible_entities": 16,
@@ -72,7 +72,7 @@
     "counters": {
       "draw_calls": 5,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 133744779,
+      "gpu_memory_bytes": 133851499,
       "has_last_frame": 1,
       "lights": 0,
       "lights_in_view": 0,
@@ -88,13 +88,13 @@
         25,
         25,
         25,
-        25
+        7
       ],
       "shadow_triangles": [
         49388,
         14421,
         2712,
-        610
+        394
       ],
       "triangles": 49280,
       "visible_entities": 16,
@@ -106,7 +106,7 @@
     "counters": {
       "draw_calls": 5,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 133744779,
+      "gpu_memory_bytes": 133851499,
       "has_last_frame": 1,
       "lights": 0,
       "lights_in_view": 0,
@@ -122,13 +122,13 @@
         25,
         25,
         25,
-        25
+        7
       ],
       "shadow_triangles": [
         49388,
         14421,
         2712,
-        610
+        394
       ],
       "triangles": 49280,
       "visible_entities": 16,

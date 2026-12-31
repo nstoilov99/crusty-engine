@@ -5578,6 +5578,44 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **All sectors are made in one frame,** the first of a world, on all cores. A loading screen is M19's.
 - **A cook of the big world is still checked cell by cell,** and the editor reads the whole world again after it (M16.8's ledger).
 
+### M16.11 Levels of detail
+**Status:** ✅ **Complete** (2026-12-31), in [#181](https://github.com/nstoilov99/crusty-engine/pull/181) (the levels) and [#182](https://github.com/nstoilov99/crusty-engine/pull/182) (the choice and the pictures). Closes CRU-209.
+
+**Goal:** what is far away costs little and looks the same.
+
+**What changed**
+
+- **Every mesh that does not bend has up to three coarser levels,** each with about a quarter of the triangles of the one before, and its measured error. An import and the cook write them into the `.mesh`.
+- **Each instance has a level of its own in the camera and in each cascade,** where before all instances of a mesh had the one of the largest. The GPU chooses it, and the CPU checks the choice.
+- **What is under two pixels is not drawn,** nor into a cascade what is under four of its texels.
+- **`verify` compiles the engine once less:** the program that makes the big world was built with features of its own. On Windows in CI that took 3.5 minutes.
+- **`--level` forces a level,** and pictures with and without levels are compared.
+
+**Decisions**
+
+- **Our own simplifier, and no library:** corners go into their neighbours, the cheapest first, by the largest distance that comes of it. Summed quadrics, the usual way, were off by twice as much and missed the budget:
+  1.43 million triangles for the camera and 1.78 million for the cascades.
+- **A level of at most 16 triangles keeps no seams of the texture,** against the plan. They leave no room for them; with them the count was 1.24 million. It is for what is about 8 pixels wide.
+- **A cascade never draws a finer level than the camera,** as far as it reaches. The pictures showed why: the whole mesh shadowed the coarser one that the camera drew, as a dark dent on a ball.
+- **Shadows keep one texel.** Two thirds looked the same and came to 1.76 million triangles.
+
+| Acceptance | |
+|---|---|
+| The count over the big world: at most 1.2 million triangles for the camera and 1.3 million for the cascades | ✅ 1,112,720 and 1,195,288, with the levels and the choice of the engine: `the_path_over_the_big_world_can_hold_the_gate` |
+| A ball of 7 m and 1,000 triangles draws at most 50 from 1 km | ❌ **62,** which the owner accepted (2026-12-31), and 14 from about 1.35 km. A level between the two breaks the cascades' budget, and 14 triangles cannot be nearer to a ball |
+| With levels against without, within the level tolerance | ✅ Nine scenarios: `bench_10k`, `greybox`, the sixteen rocks from 3 m to 1.6 km, the big and the rough world at noon and in the evening, and the frames around the switch of four sectors. At most 0.28% of the pixels differ, 0.5% may |
+| No background along the ground's edges, with the levels that the cull chooses | ✅ `no_background_shows_between_two_levels`, every fourth of its 1,000 cameras |
+| The commands equal the CPU's choice in every scenario, also with one mesh at three sizes | ✅ `verify`, 0 instances differ; `a_view_draws_the_coarsest_level_that_is_right_enough` |
+| `bench_100k` draws at most 3 million triangles over all views | ✅ 0.56 million, 4.1 before |
+| `crowd` passes `bench --check` | **Not run:** it needs the owner's PC |
+
+**Deferred ledger**
+
+- **Not run: `cargo xtask bench` on the owner's PC.**
+- **A crowd gets thinner at the horizon,** where its members are under two pixels. `bench_100k` shows 24,900 of 42,500 boxes, and 1.3% of its pixels are other ones. One pixel instead of two would be 2.1 million triangles over the big world.
+- **Rocks far away have a slightly darker rim** than whole ones, a pixel wide, within the tolerance.
+- **Levels take time to make:** 0.13 s for 1,000 triangles, 1 s for 10,000, 8 s for 100,000, on one thread, once for each import. A `.mesh` file from before has none, and they are made each time it loads. After this update every model is imported once more; those that the first scene names, before it shows.
+
 ---
 
 ## M17: Server scale II

@@ -392,7 +392,7 @@ impl StandaloneApp {
             skinning,
             game_loop: GameLoop::new(),
             debug_view: headless.map_or(DebugView::None, |o| o.debug_view),
-            draw_list: DrawList::default(),
+            draw_list: DrawList::forcing(headless.and_then(|o| o.level)),
             plankton_emitter_buffer: Vec::with_capacity(32),
             schedule,
             plugin_set,

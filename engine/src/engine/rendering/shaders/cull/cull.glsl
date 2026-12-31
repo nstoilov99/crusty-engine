@@ -13,27 +13,31 @@ struct Mesh {
     vec3 center;        // of its box, in its own space
     uint first_index;
     vec3 half_size;
-    uint first_slot;    // the instances of a mesh have slots side by side
+    uint first_slot;
     // The whole mesh, then coarser levels: where the indices of each end, counted from
-    // first_index, and how wide its cells are, in metres. One without indices is none.
+    // first_index, and how far it is off the whole mesh, in the mesh's metres. Infinite for
+    // one that does not exist.
     uvec4 level_ends;
-    vec4 cells;
+    vec4 errors;
     int vertex_offset;
     uint instance_count;
-    uint command;
+    uint command;       // that of the whole mesh; those of its other levels follow
     uint block;
     uint block_first_command;
-    uint levels;        // if not 0: two bits for the level that each view draws
+    uint level_count;   // up to the coarsest that exists
+    vec2 camera;        // `Limits`, in pixels: how far off a level may be, and what is not drawn
+    vec2 cascade;       // the same in texels
     uint _pad0;
     uint _pad1;
 };
 struct View {
     vec4 planes[6];     // a point, relative to the camera, is inside if dot(xyz, p) + w >= 0
     vec3 camera_position;
-    float widest_cell;  // of the levels it may draw; negative for the camera, which draws
-                        // whole meshes. The others are shadow cascades: they see what
-                        // casts one, and every skinned one of those, since their boxes
-                        // do not follow the animation.
+    float pixel;        // how large one of the camera's is a metre ahead
+    vec3 looks;         // where the camera does
+    float far;          // from here on a pixel counts as no larger
+    float texel;        // a cascade's, and 0 for the camera. A cascade sees what casts a shadow,
+                        // and every skinned one of those: their boxes do not follow the animation
 };
 struct Command {
     uint index_count;
@@ -48,7 +52,7 @@ layout(set = 0, binding = 1) readonly buffer Meshes { Mesh meshes[]; };
 layout(set = 0, binding = 2) readonly buffer Views { View views[]; };
 
 // For each view one after another, each of the size in the push constants.
-layout(set = 0, binding = 3) buffer Seen { uint seen[]; };            // a bit for each slot
+layout(set = 0, binding = 3) buffer Seen { uint seen[]; };            // a bit for each slot: an instance has one at most
 layout(set = 0, binding = 4) buffer Before { uint before[]; };        // for each word of `seen`: bits set before it in its chunk
 layout(set = 0, binding = 5) buffer Chunks { uint chunk_before[]; };  // bits set before each chunk
 layout(set = 0, binding = 6) writeonly buffer Visible { uint visible[]; };
@@ -76,8 +80,10 @@ uint invocation_index() {
     return gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 64;
 }
 
-uint slot_of(InstanceData instance) {
-    return meshes[instance.mesh].first_slot + instance.rank;
+// A mesh has a slot for each of its instances at each of its levels.
+uint slot_of(InstanceData instance, uint level) {
+    Mesh mesh = meshes[instance.mesh];
+    return mesh.first_slot + level * mesh.instance_count + instance.rank;
 }
 
 // How many slots before `slot` the view sees. After the prefix passes.

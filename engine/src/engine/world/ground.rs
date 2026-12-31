@@ -252,6 +252,7 @@ impl Ground {
                 aabb_min: bounds.min,
                 aabb_max: bounds.max,
                 skinning: None,
+                levels: None,
             });
         }
         Some(model)

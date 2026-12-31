@@ -119,7 +119,6 @@ impl AssetManager {
                 .map(|v| Vec3::new(v.position[0], v.position[1], v.position[2])),
         );
 
-        let mut meshes = self.meshes.write();
         let gpu_mesh = GpuMesh::new(
             &self.geometry,
             vertices,
@@ -129,6 +128,7 @@ impl AssetManager {
             aabb.min,
             aabb.max,
         )?;
+        let mut meshes = self.meshes.write();
         let index = meshes.insert_mesh(gpu_mesh);
 
         if let Some(path) = name {

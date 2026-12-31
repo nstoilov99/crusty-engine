@@ -32,7 +32,7 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
    before. Once a world has too many props for that, their triangles stream, and the prediction does not
    step until those around the player are there.
 6. **A level of detail is an error in metres,** and a view says how much error it allows at a distance: one pixel for the camera (half a pixel for the ground, since M16.10), one texel
-   for a cascade. The error is the measured distance between two surfaces. The GPU takes the coarsest level that fits, for each instance and view.
+   for a cascade, which for what it covers is never finer than the camera's: it would shadow the coarser surface that the camera draws. The error is the measured distance between two surfaces. The GPU takes the coarsest level that fits, for each instance and view.
    Levels are lists of indices over the mesh's own vertices. Skinned meshes keep M15's third of a texel.
 7. **What stands in a cell and never moves is not an entity.** A placed prop is a mesh, a material, a place, a turn and a size. The small
    ones are listed in one file for each sector and go to the GPU once, when it loads; the large ones of a world are in one file, read at the
@@ -47,7 +47,7 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
   mesh patches would be a second system beside them.
 - **A quadtree of levels** over the whole world keeps the triangle count constant at any size. Two steps, cell and sector, are enough for 8 km.
 - **meshoptimizer** makes better coarse meshes at the same number of triangles. It is a C++ library. It is the first thing to try if the triangle budget does not hold.
-- **Blending between levels.** At one pixel of error a switch should not be seen, which M16.11 tests with pictures, and temporal anti-aliasing smooths the rest.
+- **Blending between levels.** At one pixel of error a switch should not be seen, which pictures with and without levels test (M16.11), and temporal anti-aliasing smooths the rest.
 - **Baked cell meshes** need no work at load, but they are the largest part of the package, can come late from the disk, and a brush would
   have to cook them.
 - **Entities with cheaper bookkeeping.** It would help every scene, but a million of them would still be walked.

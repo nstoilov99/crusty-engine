@@ -62,7 +62,7 @@ src/engine/
 │       ├── mesh_manager.rs # Mesh slots, by index
 │       ├── geometry_pool.rs  # Hands out ranges of the shared vertex and index blocks
 │       ├── geometry_store.rs # The blocks on the GPU, and the upload queue
-│       ├── gpu_cull.rs     # Compute passes: which instances a view sees, and its draws
+│       ├── gpu_cull.rs     # Compute passes: which instances a view sees, at which level, and its draws
 │       ├── vertex.rs       # Vertex3D, the mesh vertex format
 │       ├── shadow.rs       # The sun's shadow map and its cascades
 │       └── shadow_mesh.rs  # Coarse triangles of skinned meshes, for the outer cascades
@@ -1109,18 +1109,24 @@ element 0 of every palette region).
   shared blocks, its local bounds, its number of instances. An instance names
   its mesh and its rank among that mesh's instances.
 - **The GPU culls** (`3d/gpu_cull.rs`, `shaders/cull/`) for a list of views, now
-  the camera and the four cascades of the sun's shadow. Five compute passes: test each instance's box
-  and set a bit at (mesh, rank); count the bits, in two steps; write each seen
-  instance to its place in `visible`; write one command for each mesh that has
-  any, and their number for each block. A place follows from mesh and rank
+  the camera and the four cascades of the sun's shadow. Five compute passes: test each instance's box,
+  choose its level and set a bit at (mesh, level, rank); count the bits, in two steps; write each seen
+  instance to its place in `visible`; write one command for each level of each mesh that has
+  any, and their number for each block. A place follows from mesh, level and rank
   alone, so the order is the same in every run.
+- **Each instance has a level of its own in each view** (`CullView::levels`, `geometry_store::Detail`): the
+  coarsest whose error, times the instance's scale, is at most a pixel for the camera, at the nearest depth of its
+  box, or a texel for a cascade. As far as a cascade reaches, its level is never finer than the camera's. What is
+  shorter than two pixels is not drawn, nor into a cascade what is shorter than four of its texels.
+- **A mesh has up to three coarser levels** (`assets/mesh_levels.rs`), other indices over the same vertices.
+  An import and the cook make them and write them into the `.mesh`; the engine's own shapes get theirs when they
+  are uploaded. Where two materials of a model meet, all corners stay (`Model::levels`).
 - **One call for each block and view:** `draw_indexed_indirect_count`. The
   vertex shaders read `instances[visible[gl_InstanceIndex]]`; the geometry pass
   and each cascade have a set of their own, with their view's part of `visible`.
 - **Skinned meshes** keep the bounds of their bind pose for the camera, and are
-  always drawn into every cascade. A cascade draws the coarsest level of them that fits
-  its texels (`shadow_mesh.rs`): another part of the mesh's indices, over the same
-  vertices.
+  always drawn into every cascade. The camera draws them whole. Their levels for the cascades come from
+  `shadow_mesh.rs`, and may be off by a third of a texel.
 - **A cascade sees only what casts a shadow** (`InstanceData::shadows`), skinned or not.
 - **The CPU's test is the reference.** In a frame that is captured, the render
   thread reads the GPU's commands back, compares them with
@@ -2207,7 +2213,7 @@ All sectors' meshes are made in the first update of a world and stay, so the gro
 cell that is late or fails is coarse, never a hole. What to load is decided from the frame's **views**: `render_loop::streaming_views` gives the
 camera and the cascades as the renderer will have them. Collision has its own ring around the player and goes first.
 
-The cull chooses a level of the ground for each mesh and view (`CullView::allowed`): the coarsest that is off by at most half a pixel for the camera, or a texel of the cascade.
+The cull chooses a level of the ground for each piece and view as for any mesh, but the camera's is off by at most half a pixel (`Detail::of_ground`).
 
 ### The big world and the flight over it (M16.9)
 

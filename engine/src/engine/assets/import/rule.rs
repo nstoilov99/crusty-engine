@@ -18,7 +18,7 @@ use std::path::Path;
 /// comes out, also in a reader or in the formats of `.mesh` and `.anim`.
 const IMPORT: Rule = Rule {
     name: "import",
-    version: 3,
+    version: 4,
 };
 
 /// The name of the output that is the mesh. A clip's is `#` and its name.

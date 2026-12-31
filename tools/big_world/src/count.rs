@@ -8,18 +8,15 @@ use std::convert::Infallible;
 
 use game_shared::terrain::{Sector, Terrain, SECTOR_CELLS};
 use glam::{IVec2, Mat4, Vec3};
-use parry3d::math::Point;
-use parry3d::query::PointQuery;
-use parry3d::shape::Triangle;
-use parry3d::transformation::convex_hull;
-use rust_engine::engine::assets::model_loader::LoadedMesh;
+use rust_engine::engine::assets::model_loader::Model;
 use rust_engine::engine::camera::Camera3D;
 use rust_engine::engine::ecs::components::Sky;
 use rust_engine::engine::ecs::sky::sun_path;
 use rust_engine::engine::math::Aabb;
-use rust_engine::engine::rendering::rendering_3d::gpu_cull::{CullView, GROUND_PIXELS};
+use rust_engine::engine::rendering::rendering_3d::gpu_cull::CullView;
 use rust_engine::engine::rendering::rendering_3d::{
-    cascades_around, cull_views, BlockSize, BlockSource, GeometryPool, PoolRange, ShadowSettings,
+    cascades_around, cull_views, BlockSize, BlockSource, Detail, GeometryPool, PoolRange,
+    ShadowSettings,
 };
 use rust_engine::engine::world::flight;
 use rust_engine::engine::world::ground::{Ground, Piece};
@@ -31,10 +28,6 @@ const FRAMES: usize = 535;
 /// Pixels from top to bottom, and the angle that they cover.
 const PIXELS: f32 = 1080.0;
 const FOV: f32 = 60.0;
-/// The camera does not draw what is smaller, and a cascade not what is smaller than so many
-/// of its texels.
-const LEAST_PIXELS: f32 = 2.0;
-const LEAST_TEXELS: f32 = 4.0;
 /// That of M16.10.
 const BLOCK: BlockSize = BlockSize {
     vertices: 1 << 18,
@@ -42,21 +35,17 @@ const BLOCK: BlockSize = BlockSize {
 };
 const SECTORS: i32 = height::CELLS / SECTOR_CELLS;
 
-/// One of the lists of triangles that a mesh has, and how far it is from the full one, in
-/// metres for a mesh at its own size.
-#[derive(Clone, Copy, Debug, Default)]
-struct Level {
-    triangles: u32,
-    error: f32,
+/// What a mesh has for a view to choose from.
+struct Levels {
+    /// From fine to coarse.
+    triangles: [u32; 4],
+    detail: Detail,
 }
 
-/// From fine to coarse.
-type Levels = [Level; 4];
-
-/// The coarsest that is not farther off than `allowed`.
-fn triangles(levels: &Levels, size: f32, allowed: f32) -> u64 {
-    let fits = levels.iter().rev().find(|it| it.error * size <= allowed);
-    fits.unwrap_or(&levels[0]).triangles.into()
+/// How many triangles `view` draws of a mesh that it sees. `None` for one that is too small.
+fn triangles(view: &CullView, bounds: &Aabb, levels: &Levels, model: &Mat4) -> Option<u64> {
+    let level = view.levels(bounds, &levels.detail, model)[0]?;
+    Some(levels.triangles[level].into())
 }
 
 /// A piece of the ground.
@@ -73,68 +62,31 @@ fn drawing(ground: &Ground, piece: Piece) -> Drawing {
     let origin = piece.origin().extend(0.0);
     Drawing {
         bounds: Aabb::new(mesh.bounds.min + origin, mesh.bounds.max + origin),
-        levels: from_fn(|level| Level {
-            triangles: mesh.levels[level].len() as u32 / 3,
-            error: mesh.errors[level],
-        }),
+        levels: Levels {
+            triangles: from_fn(|level| mesh.levels[level].len() as u32 / 3),
+            detail: Detail::of_ground(mesh.errors),
+        },
         vertices: mesh.vertices.len() as u32,
     }
 }
 
-/// Each coarser level of a prop has at most one in so many of its triangles.
-const AIMS: [usize; 3] = [4, 16, 64];
-const COARSEST: usize = 16;
-
-/// Of a rock, which has no hollow: each coarser level is the hull around those of its corners
-/// that stand out the most. So its errors are about the least that a level can have.
-fn rock(mesh: &LoadedMesh) -> (Aabb, Levels) {
-    let corners: Vec<Point<f32>> = mesh.vertices.iter().map(|it| it.position.into()).collect();
-    let all = mesh.indices.len() / 3;
-    let first = |axis: usize| {
-        let order = |a: &&Point<f32>, b: &&Point<f32>| a[axis].total_cmp(&b[axis]);
-        [corners.iter().min_by(order), corners.iter().max_by(order)]
+/// The levels that the engine makes.
+fn rock(model: &Model) -> (Aabb, Levels) {
+    let [Some(made)] = &model.levels()[..] else {
+        panic!("one mesh, which does not bend");
     };
-    let mut kept: Vec<Point<f32>> = (0..3).flat_map(first).flatten().copied().collect();
-    let mut levels = [Level::default(); 4];
-    levels[0].triangles = all as u32;
-    for level in (1..4).rev() {
-        loop {
-            let (points, hull) = convex_hull(&kept);
-            let hull: Vec<_> = hull
-                .iter()
-                .map(|it| Triangle::from(it.map(|i| points[i as usize])))
-                .collect();
-            let off = |corner: &Point<f32>| {
-                let to = hull
-                    .iter()
-                    .map(|it| it.distance_to_local_point(corner, true));
-                to.fold(f32::MAX, f32::min)
-            };
-            let farthest = corners.iter().map(|it| (off(it), it));
-            let (error, corner) = farthest
-                .max_by(|a, b| a.0.total_cmp(&b.0))
-                .expect("corners");
-            levels[level] = Level {
-                triangles: hull.len() as u32,
-                error,
-            };
-            let most = match level {
-                3 => (all / AIMS[2]).min(COARSEST),
-                _ => all / AIMS[level - 1],
-            };
-            // One more corner is two more triangles.
-            if hull.len() + 2 > most || error < 1e-4 {
-                break;
-            }
-            kept.push(*corner);
-        }
-    }
+    let mesh = &model.meshes[0];
+    let [a, b, c] = made.coarse.each_ref().map(|it| it.len() as u32 / 3);
+    let levels = Levels {
+        triangles: [mesh.indices.len() as u32 / 3, a, b, c],
+        detail: Detail::of(made.errors),
+    };
     (Aabb::new(mesh.aabb_min, mesh.aabb_max), levels)
 }
 
 struct Prop {
     bounds: Aabb,
-    size: f32,
+    model: Mat4,
     kind: usize,
 }
 
@@ -191,7 +143,7 @@ impl World {
             .for_each(|(at, sector)| terrain.insert(at, sector));
         let ground = Ground::new(terrain);
         let meshes = props::meshes();
-        let rocks: Vec<_> = meshes.iter().map(|it| rock(&it.meshes[0])).collect();
+        let rocks: Vec<_> = meshes.iter().map(rock).collect();
         let cell = |at: IVec2| {
             let props = props::in_cell(at).into_iter().map(|prop| {
                 let turn = Mat4::from_rotation_z(prop.turn * std::f32::consts::TAU);
@@ -200,7 +152,7 @@ impl World {
                     * Mat4::from_scale(Vec3::splat(prop.size));
                 Prop {
                     bounds: rocks[prop.kind].0.transformed(&model),
-                    size: prop.size,
+                    model,
                     kind: prop.kind,
                 }
             });
@@ -242,14 +194,6 @@ fn sees(view: &CullView, bounds: &Aabb) -> bool {
     view.frustum.contains_aabb(min, max)
 }
 
-/// How many pixels or texels a prop needs to be drawn.
-fn least(view: &CullView) -> f32 {
-    match view.cascade_texel {
-        None => LEAST_PIXELS,
-        Some(_) => LEAST_TEXELS,
-    }
-}
-
 /// The five views of a frame, the camera first.
 fn views(world: &World, frame: usize) -> Vec<CullView> {
     let (position, looks) = flight::camera(frame as f32 * 0.25, world.ground.heights());
@@ -278,7 +222,8 @@ fn views(world: &World, frame: usize) -> Vec<CullView> {
 /// Whether each sector shows its cells, in a frame after one in which `before` did.
 fn near(world: &World, views: &[CullView], before: &[bool]) -> Vec<bool> {
     let sectors = world.sectors.iter().zip(before);
-    let near = sectors.map(|(it, &was)| is_near(&it.bounds, it.levels[0].error, was, views));
+    let near =
+        sectors.map(|(it, &was)| is_near(&it.bounds, it.levels.detail.errors[0], was, views));
     near.collect()
 }
 
@@ -297,11 +242,8 @@ fn drawn(world: &World, near: &[bool], view: &CullView) -> Drawn {
     let mut drawn = Drawn::default();
     let mut add = |ground: &Drawing| {
         if sees(view, &ground.bounds) {
-            drawn.ground += triangles(
-                &ground.levels,
-                1.0,
-                view.allowed(&ground.bounds, GROUND_PIXELS),
-            );
+            let own = triangles(view, &ground.bounds, &ground.levels, &Mat4::IDENTITY);
+            drawn.ground += own.unwrap_or(0);
         }
     };
     for (i, sector) in world.sectors.iter().enumerate() {
@@ -321,10 +263,10 @@ fn drawn(world: &World, near: &[bool], view: &CullView) -> Drawn {
                     continue;
                 }
                 drawn.large += u64::from(prop.kind < props::KINDS);
-                let allowed = view.allowed(&prop.bounds, 1.0);
-                if prop.size >= least(view) * allowed {
+                let (bounds, levels) = &world.rocks[prop.kind];
+                if let Some(own) = triangles(view, bounds, levels, &prop.model) {
                     drawn.count += 1;
-                    drawn.props += triangles(&world.rocks[prop.kind].1, prop.size, allowed);
+                    drawn.props += own;
                 }
             }
         }
@@ -348,7 +290,7 @@ impl BlockSource for Nothing {
 fn blocks(world: &World, near: &[Vec<bool>]) -> Vec<usize> {
     let pool = GeometryPool::new(Nothing, BLOCK);
     let room = |vertices: u32, levels: &Levels| -> PoolRange<Nothing> {
-        let triangles: u32 = levels.iter().map(|level| level.triangles).sum();
+        let triangles: u32 = levels.triangles.iter().sum();
         let Ok(room) = pool.allocate(vertices, triangles * 3);
         room
     };
@@ -377,15 +319,18 @@ fn blocks(world: &World, near: &[Vec<bool>]) -> Vec<usize> {
 fn the_path_over_the_big_world_can_hold_the_gate() {
     let world = World::new();
     for (kind, (_, levels)) in world.rocks.iter().enumerate() {
-        println!("rock {kind}: {levels:.3?}");
+        println!(
+            "rock {kind}: {:?}, off by {:.3?}",
+            levels.triangles, levels.detail.errors
+        );
     }
     assert!(world
         .rocks
         .iter()
-        .all(|(_, levels)| levels[3].triangles <= 16));
+        .all(|(_, levels)| levels.triangles[3] <= 16));
     let worst = |grounds: &mut dyn Iterator<Item = &Drawing>| {
         grounds.fold([0.0f32; 4], |worst, ground| {
-            from_fn(|i| worst[i].max(ground.levels[i].error))
+            from_fn(|i| worst[i].max(ground.levels.detail.errors[i]))
         })
     };
     println!(

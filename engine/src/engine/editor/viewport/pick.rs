@@ -486,6 +486,7 @@ mod tests {
             radius: 1.0,
             aabb_min: bounds.min,
             aabb_max: bounds.max,
+            levels: None,
         });
         let mut scene = Scene::default();
         scene.models.insert("arm.mesh".into(), Arc::new(model));
