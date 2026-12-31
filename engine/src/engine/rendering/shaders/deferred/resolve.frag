@@ -195,7 +195,10 @@ void main() {
             float most_spread = mix(MOST_SPREAD.x, MOST_SPREAD.y, still);
             thin = moves ? vec2(0.0) : max(thin, HOLD * surface.ba);
             vec3 over = abs(off) / max(most_spread * spread + thin.xyy, vec3(1e-5));
-            before = mean + off / max(max(over.x, max(over.y, over.z)), 1.0);
+            // A wrong tint means that the brightness is wrong too, but where all is grey a rounding
+            // error is a wrong tint: it must not move the brightness of what stands still.
+            float most_over = max(over.x, max(over.y, over.z));
+            before = mean + off / max(vec3(mix(most_over, over.x, still), vec2(most_over)), 1.0);
             frames = min(abs(surface.g) + 1.0, mix(MOST_FRAMES.x, MOST_FRAMES.y, still));
             // Particles have no velocity, so where they are or were the mean is of little use.
             float shine = max(particles, textureLod(last_picture, last_uv, 0.0).a);

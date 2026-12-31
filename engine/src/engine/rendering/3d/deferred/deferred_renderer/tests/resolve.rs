@@ -99,6 +99,26 @@ fn a_still_picture_gets_smooth_edges_and_then_stands() {
     assert!(with < 0.6 * without, "{with} against {without}");
 }
 
+/// A still scene is drawn the same again with each round of the 8 places in the pixel, and so is
+/// the mean. Rounding must not throw it about.
+#[test]
+fn a_still_picture_repeats_itself() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let camera = front().view();
+    scene.stage.light.shadow_enabled = 1.0;
+    scene.stage.light.directional_light_color = [1.0, 0.98, 0.95];
+    for _ in 0..80 {
+        scene.draw(&camera, Some(0.0));
+    }
+    let frames: Vec<_> = (0..32).map(|_| scene.draw(&camera, Some(0.0))).collect();
+    let rounds = frames.iter().zip(&frames[8..]);
+    let apart = rounds.map(|(a, b)| farthest(a, b)).fold(0.0, f32::max);
+    println!("apart {apart}");
+    assert!(apart < 0.002, "{apart}");
+}
+
 #[test]
 fn a_cut_and_a_lost_frame_begin_anew() {
     let Some(mut scene) = Scene::new() else {
