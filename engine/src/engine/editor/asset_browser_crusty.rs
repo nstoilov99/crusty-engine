@@ -1253,11 +1253,9 @@ fn asset_tooltip(ui: &mut Ui, row: &AssetRow, rect: Rect) {
     };
     let tip = Tooltip::new(&row.label)
         .meta(meta)
-        .path(with_slashes(&row.path))
-        .outside(rect)
-        .left_of(rect.min.x);
+        .path(with_slashes(&row.path));
     if keyboard_focus(ui, row) {
-        tip.show_now(ui);
+        tip.show_focused(ui, rect);
     } else {
         tip.show_for(ui, rect);
     }
@@ -2080,10 +2078,10 @@ fn render_delete_confirmation(
 
     let message = match &confirmation.target {
         DeleteTarget::Asset { .. } => {
-            format!("content/{path}\n\nThis deletes the file from disk. You can’t undo it.")
+            format!("Content/{path}\n\nThis deletes the file from disk. You can’t undo it.")
         }
         DeleteTarget::Folder { .. } => format!(
-            "content/{path}\n\nThis deletes the folder and everything in it from disk ({}). You \
+            "Content/{path}\n\nThis deletes the folder and everything in it from disk ({}). You \
              can’t undo it.",
             item_count(confirmation.file_count)
         ),

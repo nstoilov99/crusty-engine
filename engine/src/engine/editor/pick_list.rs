@@ -9,7 +9,7 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    paint_field_chevron, show_tooltip_for, EmptyState, Popup, ScrollArea, SearchField,
+    marked_text, paint_field_chevron, show_tooltip_for, EmptyState, Popup, ScrollArea, SearchField,
 };
 
 use super::icons::{own_colors, paint_icon};
@@ -197,11 +197,7 @@ impl PickList<'_> {
             let is_submitted = edit.submitted;
             // After the field: a frame can have the last key and the Enter.
             let wanted = search.to_lowercase();
-            let has = |text: &str| text.to_lowercase().contains(&wanted);
-            let found = picks.iter().enumerate();
-            let found: Vec<_> = found
-                .filter(|(_, pick)| has(&pick.name) || has(&pick.words) || has(&pick.group))
-                .collect();
+            let found = found_in(picks, &wanted);
             // The one way back to nothing, out of the way of the search.
             let nothing = self.nothing.filter(|_| wanted.is_empty());
             let is_first = |at: usize| {
@@ -277,7 +273,7 @@ impl PickList<'_> {
                         group_row(ui, &pick.group);
                     }
                     let marks = (current == Some(&pick.key), at == Some(row + head));
-                    if pick_row(ui, id.with(("pick", place)), pick, marks) {
+                    if pick_row(ui, id.with(("pick", place)), pick, &search, marks) {
                         chosen = Some(Picked::This(pick.key.clone()));
                     }
                 }
@@ -305,6 +301,28 @@ impl PickList<'_> {
         }
         chosen
     }
+}
+
+/// Those that the search for `wanted`, in small letters, finds, with their places. One with it
+/// in its name is before those that only have it in their words. Those of a group stay together.
+fn found_in<'a, K>(picks: &'a [Pick<K>], wanted: &str) -> Vec<(usize, &'a Pick<K>)> {
+    let has = |text: &str| text.to_lowercase().contains(wanted);
+    let is_other = |pick: &Pick<K>| !has(&pick.name);
+    let found = picks.iter().enumerate();
+    let found = found.filter(|(_, pick)| has(&pick.name) || has(&pick.words) || has(&pick.group));
+    let found: Vec<_> = found.collect();
+    let mut groups: Vec<Vec<(usize, &Pick<K>)>> = Vec::new();
+    for one in found {
+        match groups.last_mut() {
+            Some(group) if group[0].1.group == one.1.group => group.push(one),
+            _ => groups.push(vec![one]),
+        }
+    }
+    for group in &mut groups {
+        group.sort_by_key(|(_, pick)| is_other(pick));
+    }
+    groups.sort_by_key(|group| is_other(group[0].1));
+    groups.into_iter().flatten().collect()
 }
 
 /// A row that one can click, and whether that happened. `None` for one that is out
@@ -364,7 +382,7 @@ pub(super) fn group_row(ui: &mut Ui, name: &str) {
     ui.painter().text_family(at, &name, font, dim, None, mono);
 }
 
-fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, marks: (bool, bool)) -> bool {
+fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, search: &str, marks: (bool, bool)) -> bool {
     let is_free = pick.blocked.is_none();
     let Some((rect, clicked)) = row(ui, id, &pick.widget, &pick.name, marks, is_free) else {
         return false;
@@ -407,7 +425,7 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, marks: (bool, bool)) -> bool
         false if !is_free => style.palette.text_disabled,
         false => style.palette.text,
     };
-    name_text(ui, x, rect, end - x, &pick.name, color);
+    found_text(ui, x, rect, end - x, &pick.name, search, color);
     clicked
 }
 
@@ -439,18 +457,71 @@ fn framed(
 
 /// One line of text in the middle of `rect`, cut to `room` at its end.
 pub(super) fn line_text(ui: &mut Ui, x: f32, rect: Rect, room: f32, text: &str, color: Color) {
-    cut_text(ui, x, rect, room, text, color, Elide::End);
+    cut_text(ui, x, rect, room, text, "", color, Elide::End);
 }
 
 /// The same for a name, which is cut in the middle: the ends of long ones tell them apart.
 pub(super) fn name_text(ui: &mut Ui, x: f32, rect: Rect, room: f32, text: &str, color: Color) {
-    cut_text(ui, x, rect, room, text, color, Elide::Middle);
+    found_text(ui, x, rect, room, text, "", color);
 }
 
-fn cut_text(ui: &mut Ui, x: f32, rect: Rect, room: f32, text: &str, color: Color, cut: Elide) {
+/// A name in which what somebody typed in a `search` is marked, see [`marked_text`].
+pub(super) fn found_text(
+    ui: &mut Ui,
+    x: f32,
+    rect: Rect,
+    room: f32,
+    text: &str,
+    search: &str,
+    color: Color,
+) {
+    cut_text(ui, x, rect, room, text, search, color, Elide::Middle);
+}
+
+fn cut_text(
+    ui: &mut Ui,
+    x: f32,
+    rect: Rect,
+    room: f32,
+    text: &str,
+    search: &str,
+    color: Color,
+    cut: Elide,
+) {
     let font = ui.style().fonts.body;
     let shown = ui.painter().elide(text, font, room, cut);
     let height = ui.painter().measure_text(&shown, font, None).y;
     let at = Pos2::new(x, rect.center().y - height * 0.5);
-    ui.painter().text(at, &shown, font, color, None);
+    marked_text(ui, at, &shown, search, font, color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_found_before_words_and_groups_stay_together() {
+        let pick = |group: &str, name: &str, words: &str| Pick {
+            key: (),
+            name: name.into(),
+            note: None,
+            picture: Picture::Icon(None),
+            widget: name.into(),
+            words: words.into(),
+            group: group.into(),
+            blocked: None,
+        };
+        let picks = [
+            pick("Look", "Camera", "sees the light"),
+            pick("Lights", "Sun", "a light"),
+            pick("Lights", "Point Light", ""),
+            pick("Other", "Collider", ""),
+        ];
+        let names = |wanted: &str| {
+            let found = found_in(&picks, wanted).into_iter();
+            found.map(|(_, it)| it.name.as_str()).collect::<Vec<_>>()
+        };
+        assert_eq!(names("light"), ["Point Light", "Sun", "Camera"]);
+        assert_eq!(names(""), ["Camera", "Sun", "Point Light", "Collider"]);
+    }
 }

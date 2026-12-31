@@ -18,14 +18,16 @@ const MARGIN: f32 = 4.0;
 const NARROW: f32 = 160.0;
 /// Something higher than this is no control but a view: it is at the pointer there.
 const TALL: f32 = 160.0;
-/// A panel with less width than this has its rows on top of each other, and room beside it.
-const PANEL: f32 = 480.0;
+/// From the pointer to the edge of the panel beside which it is. Further away nobody sees it.
+const REACH: f32 = 480.0;
+/// Something in a panel that is higher than this is no row but a tile, with others around it.
+const ROW_H: f32 = 48.0;
 
 /// Hover delay before a tooltip appears.
 const DELAY: f64 = 0.4;
 /// Between an item and the tooltip [under](Tooltip::under) it.
 const UNDER_GAP: f32 = 6.0;
-/// Between a panel and a tooltip that is [`left_of`](Tooltip::left_of) it.
+/// Between a panel or a menu and a tooltip beside it.
 const BESIDE_GAP: f32 = 8.0;
 
 /// Structured tooltip: title, optional secondary meta line ("Mesh · 75.2 KB")
@@ -33,15 +35,14 @@ const BESIDE_GAP: f32 = 8.0;
 /// key, and what comes after it is quieter. Single instance app-wide — when several
 /// hovered widgets request one in the same frame, the last request (the
 /// topmost widget) wins; it appears after the pointer rests 400 ms on the
-/// same anchor. It is under the thing, not at the pointer, and beside the menu or the list
-/// if the thing is a row of one: the rows below are what one goes to next.
+/// same anchor. It is under the thing, not at the pointer. Of anything in a menu, a
+/// [`ScrollArea`](super::ScrollArea) or a [`FormRow`](super::FormRow) it is beside that, by
+/// itself: the rows below are what one goes to next.
 pub struct Tooltip {
     title: String,
     meta: Option<String>,
     path: Option<String>,
-    outside: Option<Rect>,
     under: Option<Rect>,
-    left_of: Option<f32>,
 }
 
 impl Tooltip {
@@ -50,9 +51,7 @@ impl Tooltip {
             title: title.into(),
             meta: None,
             path: None,
-            outside: None,
             under: None,
-            left_of: None,
         }
     }
 
@@ -66,34 +65,11 @@ impl Tooltip {
         self
     }
 
-    /// Keep the entire item in sight, even when the pointer is over its title.
-    pub fn outside(mut self, item: Rect) -> Self {
-        self.outside = Some(item);
-        self
-    }
-
     /// In the middle under `item`, not at the pointer: the name of a small
     /// icon stands at the icon then, wherever in it the pointer is.
     pub fn under(mut self, item: Rect) -> Self {
         self.under = Some(item);
         self
-    }
-
-    /// Beside the panel that begins at `edge`, level with what it is about: the rows below
-    /// that one often belong to it, and stay in sight. Where there is no room it is as ever.
-    pub fn left_of(mut self, edge: f32) -> Self {
-        self.left_of = Some(edge);
-        self
-    }
-
-    /// About a row of a form or of a list: in a narrow panel it is at the left of that, and
-    /// else under the row.
-    pub fn of_row(self, ui: &Ui) -> Self {
-        let panel = ui.clip_rect();
-        match panel.width() <= PANEL {
-            true => self.left_of(panel.min.x),
-            false => self,
-        }
     }
 
     /// Request this tooltip while the pointer hovers `rect`.
@@ -211,18 +187,10 @@ impl Tooltip {
                 return Pos2::new(x, down(about.min.y));
             }
         }
-        if let Some((edge, about)) = self.left_of.zip(about) {
-            let left = edge - BESIDE_GAP - size.x;
-            if left >= screen.min.x {
-                return Pos2::new(left, down(about.min.y));
-            }
-            // Above a tile at the left of its panel are the tools of that panel.
-            let right = self.outside.map(|item| item.max.x + BESIDE_GAP);
-            if let Some(x) = right.filter(|x| x + size.x <= screen.max.x) {
-                return Pos2::new(x, down(about.min.y));
-            }
+        if let Some((panel, about)) = ui.panel_of_rows().zip(about) {
+            return beside_row(screen, panel, about, size, pointer);
         }
-        let item = self.under.or(self.outside);
+        let item = self.under;
         let item = item.or(about.filter(|about| about.height() <= TALL));
         let Some(item) = item else {
             let below = pointer.y + 18.0;
@@ -236,6 +204,12 @@ impl Tooltip {
             true => item.center().x - size.x * 0.5,
             false => (pointer.x - 12.0).min(item.max.x - size.x).max(item.min.x),
         };
+        // Over the panel that it is of: it says nothing about the one beside it.
+        let own = ui.clip_rect();
+        let x = match own.width() >= size.x {
+            true => x.min(own.max.x - size.x).max(own.min.x),
+            false => x,
+        };
         let below = item.max.y + UNDER_GAP;
         let y = match below + size.y <= screen.max.y {
             true => below,
@@ -243,6 +217,36 @@ impl Tooltip {
         };
         Pos2::new(across(x), y.max(screen.min.y))
     }
+}
+
+/// Where a tooltip that is `size` large does not cover the rows after `about`: beside the
+/// `panel`, or if that is too far away beside a tile, and above a row.
+fn beside_row(screen: Rect, panel: Rect, about: Rect, size: Vec2, pointer: Pos2) -> Pos2 {
+    let (left_of, right_of) = (
+        |of: Rect| of.min.x - BESIDE_GAP - size.x,
+        |of: Rect| of.max.x + BESIDE_GAP,
+    );
+    let is_near = |x: f32| (pointer.x - x).abs() <= REACH;
+    let is_tile = about.height() > ROW_H;
+    let places = [
+        (left_of(panel), is_near(panel.min.x)),
+        (right_of(panel), is_near(panel.max.x)),
+        (right_of(about), is_tile),
+        (left_of(about), is_tile),
+    ];
+    let has_room = |x: f32| x >= screen.min.x && x + size.x <= screen.max.x;
+    let place = places.iter().find(|(x, is_good)| *is_good && has_room(*x));
+    let down = |y: f32| y.min(screen.max.y - size.y).max(screen.min.y);
+    if let Some((x, _)) = place {
+        return Pos2::new(x.round(), down(about.min.y));
+    }
+    let x = (pointer.x - 12.0).min(screen.max.x - size.x);
+    let above = about.min.y - UNDER_GAP - size.y;
+    let y = match above >= screen.min.y {
+        true => above,
+        false => down(about.max.y + UNDER_GAP),
+    };
+    Pos2::new(x.max(screen.min.x).round(), y)
 }
 
 /// Plain tooltip while the pointer hovers `rect`. After its first line, the name and the key,
@@ -258,4 +262,29 @@ fn anchor_hash(rect: Rect) -> u64 {
     rect.max.x.to_bits().hash(&mut h);
     rect.max.y.to_bits().hash(&mut h);
     h.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_and_the_rows_after_it_stay_in_sight() {
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1600.0, 900.0));
+        let size = Vec2::new(200.0, 60.0);
+        let place = |panel: (f32, f32), row: Rect| {
+            let edge = |x: f32, y: f32| Pos2::new(x, y);
+            let panel = Rect::from_min_max(edge(panel.0, 0.0), edge(panel.1, 900.0));
+            let at = beside_row(screen, panel, row, size, row.min + Vec2::splat(4.0));
+            (at.x, at.y)
+        };
+        let row = |x: f32| Rect::from_min_size(Pos2::new(x, 300.0), Vec2::new(280.0, 24.0));
+        // The Inspector, and the Hierarchy at the other edge of the window.
+        assert_eq!(place((1240.0, 1600.0), row(1264.0)), (1032.0, 300.0));
+        assert_eq!(place((0.0, 268.0), row(0.0)), (276.0, 300.0));
+        // The Console, over all of the width.
+        assert_eq!(place((0.0, 1600.0), row(700.0)), (692.0, 234.0));
+        let tile = Rect::from_min_size(Pos2::new(700.0, 300.0), Vec2::new(90.0, 120.0));
+        assert_eq!(place((0.0, 1600.0), tile), (798.0, 300.0));
+    }
 }

@@ -10,13 +10,15 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{show_tooltip_for, Button, Note, Popup, ReadSlot, Tooltip, MIXED};
+use crusty_gui::widgets::{show_tooltip_for, Note, Popup, ReadSlot, Tooltip, MIXED};
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::asset_browser_crusty::{type_color, DragAsset};
 use super::icons::{own_colors, paint_icon};
 use super::pick_list::{self, Pick, PickField, PickList, Picked, Picture, ROW_H, ROW_PAD};
-use super::row_layout::{draw_label, label_width, End, LabelOf, END_W, GAP, LABEL_ABOVE_H};
+use super::row_layout::{
+    draw_label, icon_button, label_width, End, LabelOf, END_W, GAP, ICON_BUTTON, LABEL_ABOVE_H,
+};
 use crate::engine::assets::asset_source::{file_name, with_slashes};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::import::{asset_label, split_clip};
@@ -27,9 +29,11 @@ use crate::engine::rendering::rendering_3d::mesh::PRIMITIVE_PATHS;
 const NARROW: f32 = 170.0;
 /// Of the big picture, without its frame.
 const PICTURE: f32 = 44.0;
-/// With less room than this for the field, the label of the row is above it, and the field
-/// has all of the row.
-const LABEL_ABOVE: f32 = 150.0;
+/// With less room than this for the name, the label of the row is above it, and the field has
+/// all of the row.
+const LEAST_NAME: f32 = 160.0;
+/// Between the big picture and what is beside it.
+const PICTURE_GAP: f32 = 6.0;
 
 /// The name of an asset as a field and a list show it: without the folders and the
 /// ending, which the picture and the tooltip tell.
@@ -39,26 +43,6 @@ pub(super) fn asset_name(path: &str) -> &str {
         Some((stem, _)) if !stem.is_empty() => stem,
         _ => file,
     }
-}
-
-/// From the edge of a slot that is only read to its text.
-const READ_PAD: f32 = 6.0;
-/// One of two lines in it.
-const READ_LINE: f32 = 16.0;
-
-/// As much of a name as there is room for, up to the end of a word if there is one, and the
-/// rest of it.
-fn in_two_lines(name: &str, mut fits: impl FnMut(&str) -> bool) -> (&str, &str) {
-    if fits(name) {
-        return (name, "");
-    }
-    let ends = name.char_indices().map(|(at, _)| at).skip(1);
-    let most = ends.take_while(|at| fits(&name[..*at])).last();
-    let Some(most) = most else {
-        return (name, "");
-    };
-    let word = name[..most].rfind(['_', '-', ' ']).map(|at| at + 1);
-    name.split_at(word.unwrap_or(most))
 }
 
 /// As people count: `wood 2` is before `wood 10`.
@@ -173,6 +157,24 @@ impl<'a> AssetSlot<'a> {
         }
     }
 
+    /// The room of the name in a field that is this wide.
+    fn name_width(&self, width: f32) -> f32 {
+        match self.layout(width) {
+            Layout::Line if self.is_read_only => width,
+            Layout::Line => width - self.buttons_width() - GAP,
+            Layout::Big => width - (PICTURE + 4.0 + 2.0) - PICTURE_GAP,
+        }
+    }
+
+    fn buttons_width(&self) -> f32 {
+        match (self.is_bare, self.in_window) {
+            // The name ends where the slot does.
+            (true, _) => -GAP,
+            (false, true) => ICON_BUTTON,
+            (false, false) => 2.0 * ICON_BUTTON + GAP,
+        }
+    }
+
     /// At the cursor, as wide as the room there. Returns the path that the user chose,
     /// which is empty for none.
     pub fn show(
@@ -231,17 +233,14 @@ impl<'a> AssetSlot<'a> {
         let icon = type_icon.filter(|_| !path.is_empty());
 
         // At the right end in both, so that they are below each other in a panel.
-        let buttons_w = match (self.is_bare, self.in_window) {
-            // The name ends where the slot does.
-            (true, _) => -GAP,
-            (false, true) => control,
-            (false, false) => 2.0 * control + GAP,
-        };
-        let buttons = Pos2::new(rect.max.x - buttons_w, rect.max.y - control);
+        let buttons = Pos2::new(
+            rect.max.x - self.buttons_width(),
+            rect.max.y - (control + ICON_BUTTON) * 0.5,
+        );
         let (thumb, name_rect) = match layout {
             Layout::Big => {
                 let thumb = Rect::from_min_size(rect.min, Vec2::splat(rect.height()));
-                let start = Pos2::new(thumb.max.x + 6.0, rect.min.y);
+                let start = Pos2::new(thumb.max.x + PICTURE_GAP, rect.min.y);
                 let end = Pos2::new(rect.max.x, rect.min.y + control);
                 (Some(thumb), Rect::from_min_max(start, end))
             }
@@ -300,36 +299,16 @@ impl<'a> AssetSlot<'a> {
             name => (name, style.palette.text),
         };
         if self.is_read_only {
-            let whole = Rect::from_min_max(name_rect.min, Pos2::new(rect.max.x, name_rect.max.y));
-            let is_line = layout == Layout::Line;
-            // Beside a big picture a long name has two lines: there are no buttons here.
-            let slot = match is_line {
-                true => rect,
-                false => Rect::from_min_max(whole.min, rect.max),
-            };
-            let (first, rest) = match is_line {
-                true => (text, ""),
-                false => in_two_lines(text, |text| {
-                    let size = ui.painter().measure_text(text, style.fonts.body, None);
-                    size.x <= slot.width() - 2.0 * READ_PAD
-                }),
-            };
-            let shown = if rest.is_empty() { first } else { "" };
-            let read = ReadSlot::new(shown).color(color);
-            read.icon(icon.filter(|_| is_line)).show_in(ui, slot);
+            // Where the name is while it can be changed. There are no buttons here.
+            let slot = Rect::from_min_max(name_rect.min, Pos2::new(rect.max.x, name_rect.max.y));
+            let icon = icon.filter(|_| layout == Layout::Line);
+            ReadSlot::new(text)
+                .color(color)
+                .icon(icon)
+                .show_in(ui, slot);
             ui.name_next(self.name);
             if let Some(node) = ui.record(pid.with("read"), WidgetKind::Label, "", slot) {
                 node.text = path.into();
-            }
-            if !rest.is_empty() {
-                let (left, room) = (slot.min.x + READ_PAD, slot.width() - 2.0 * READ_PAD);
-                let middle = slot.center().y;
-                let line = |top: f32| {
-                    let size = Vec2::new(slot.width(), READ_LINE);
-                    Rect::from_min_size(Pos2::new(slot.min.x, top), size)
-                };
-                pick_list::name_text(ui, left, line(middle - READ_LINE), room, first, color);
-                pick_list::name_text(ui, left, line(middle), room, rest, color);
             }
             let title = match self.parent {
                 Some(parent) => format!("{text}\nFrom {parent}. Open the parent to change it"),
@@ -398,19 +377,10 @@ impl<'a> AssetSlot<'a> {
         };
         let mut place = buttons;
         let mut button = |ui: &mut Ui, key: &str, tip: &str, icon: &str, enabled: bool| {
-            let at = Rect::from_min_size(place, Vec2::splat(control));
-            place.x += control + GAP;
-            let button = match layout {
-                Layout::Big => Button::new("").ghost(),
-                Layout::Line => Button::new(""),
-            };
-            let button = button
-                .icon(icons.get(icon).copied())
-                .tooltip(tip)
-                .enabled(enabled)
-                // The keys stay where they are: Ctrl+Z must still undo.
-                .takes_focus(false)
-                .at(at);
+            let at = Rect::from_min_size(place, Vec2::splat(ICON_BUTTON));
+            place.x += ICON_BUTTON + GAP;
+            let button = icon_button(ui, icons.get(icon).copied(), tip);
+            let button = button.enabled(enabled).at(at);
             let across = Direction::LeftToRight;
             let (clicked, _) = ui.run_at(at, across, pid.with(key), no_room, |ui| {
                 ui.named(self.name, |ui| {
@@ -468,6 +438,8 @@ pub(super) struct AssetField<'a> {
     pub id: Id,
     pub label: &'a str,
     pub help: &'a str,
+    /// See [`LabelOf::mark`].
+    pub mark: &'a str,
     /// Below the help, small.
     pub more: &'a str,
     /// How much further right the label begins.
@@ -498,6 +470,7 @@ impl<'a> AssetField<'a> {
             id,
             label,
             help: "",
+            mark: "",
             more: "",
             indent: 0.0,
             types,
@@ -513,24 +486,18 @@ impl<'a> AssetField<'a> {
         }
     }
 
-    /// Returns whether the button at the end was clicked, and the path that the user chose.
-    /// How far below the top of a row that is this wide its field is: the label is above
-    /// it where the column is too narrow for both.
-    pub fn label_above(width: f32) -> f32 {
-        match width - label_width(width) - END_W < LABEL_ABOVE {
+    /// How far below the top of a row that is this wide its field is: the label is above it
+    /// where the column is too narrow for both.
+    pub fn label_above(&self, width: f32) -> f32 {
+        let beside = width - label_width(width) - END_W;
+        match self.slot().name_width(beside) < LEAST_NAME {
             true => LABEL_ABOVE_H,
             false => 0.0,
         }
     }
 
-    pub fn show(
-        self,
-        ui: &mut Ui,
-        path: &str,
-        asset_browser: &mut AssetBrowserPanel,
-        icons: &HashMap<String, TextureId>,
-    ) -> (bool, Option<String>) {
-        let slot = AssetSlot {
+    fn slot(&self) -> AssetSlot<'a> {
+        AssetSlot {
             can_be_none: self.can_be_none,
             mixed: self.mixed,
             is_compact: self.is_compact,
@@ -538,10 +505,21 @@ impl<'a> AssetField<'a> {
             parent: self.parent,
             window_thumbs: self.window_thumbs,
             ..AssetSlot::new(self.id, self.label, self.types)
-        };
+        }
+    }
+
+    /// Returns whether the button at the end was clicked, and the path that the user chose.
+    pub fn show(
+        self,
+        ui: &mut Ui,
+        path: &str,
+        asset_browser: &mut AssetBrowserPanel,
+        icons: &HashMap<String, TextureId>,
+    ) -> (bool, Option<String>) {
+        let slot = self.slot();
         let width = ui.available_size().x;
         let column = label_width(width);
-        let above = Self::label_above(width);
+        let above = self.label_above(width);
         // Where the field starts, and the room of the label.
         let (label_w, label_room) = match above > 0.0 {
             true => (self.indent, width - self.indent - END_W),
@@ -554,8 +532,10 @@ impl<'a> AssetField<'a> {
         let about = LabelOf {
             text: self.label,
             help: self.help,
+            mark: self.mark,
             more: self.more,
             is_changed: self.is_changed,
+            ..Default::default()
         };
         draw_label(ui, name, row, about, label_room);
         let (label, pid) = (self.label, self.id);
@@ -762,18 +742,6 @@ fn footer(ui: &mut Ui, count: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_long_name_goes_on_at_a_word() {
-        let split = |name, most: usize| in_two_lines(name, |text: &str| text.len() <= most);
-        assert_eq!(split("Duck_albedo", 20), ("Duck_albedo", ""));
-        assert_eq!(
-            split("Duck_blinn3-fx_albedo", 18),
-            ("Duck_blinn3-fx_", "albedo")
-        );
-        assert_eq!(split("Wallpaper", 4), ("Wall", "paper"));
-        assert_eq!(split("Wallpaper", 0), ("Wallpaper", ""));
-    }
 
     #[test]
     fn names_with_numbers_are_in_the_order_of_the_numbers() {

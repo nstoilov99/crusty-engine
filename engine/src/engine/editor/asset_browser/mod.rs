@@ -141,7 +141,7 @@ impl BrowserKind {
         }
     }
 
-    fn material(path: &str) -> Self {
+    pub(super) fn material(path: &str) -> Self {
         Self {
             ty: AssetType::Material,
             name: AssetType::name_of(path),

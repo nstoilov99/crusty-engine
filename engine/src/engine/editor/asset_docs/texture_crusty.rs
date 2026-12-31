@@ -10,11 +10,13 @@ use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Note};
 
 use super::facts;
-use super::material_preview::BACKDROP;
 use super::texture::{Channels, Ground, Look, Shown, TextureDoc};
-use super::{note, split_bar, Panel};
+use super::{split_bar, top_note, Panel};
+use crate::engine::assets::asset_type::AssetType;
+use crate::engine::editor::asset_browser::BrowserKind;
 use crate::engine::editor::document_frame::DocumentFrame;
 use crate::engine::editor::pick_list::line_text;
+use crate::engine::editor::preview_stage::PREVIEW_BG;
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
 
 const HINTS: &[(&str, &str)] = &[
@@ -35,9 +37,9 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut TextureDoc, mut panel: Pan
     let path = doc.path.clone();
     let frame = DocumentFrame {
         path: &path,
-        kind: "Texture",
-        icon: panel.icons.get("texture").copied(),
-        color: "vfx",
+        kind: BrowserKind::of_type(AssetType::Texture),
+        icons: panel.icons,
+        part: None,
         hints: HINTS,
     };
     let mut both = (doc, &mut panel);
@@ -59,7 +61,7 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
     move_and_zoom(ui, view, doc);
     let palette = ui.style().palette;
     let (around, checks) = match doc.ground {
-        Ground::Dark => (BACKDROP, Some([palette.hover, palette.active])),
+        Ground::Dark => (PREVIEW_BG, Some([palette.hover, palette.active])),
         Ground::Light => (
             palette.text_secondary,
             Some([palette.text, palette.text_secondary]),
@@ -316,12 +318,12 @@ fn checkers(ui: &mut Ui, place: Rect, view: Rect, colors: [Color; 2]) {
 
 fn details(ui: &mut Ui, doc: &mut TextureDoc, panel: &mut Panel) {
     if let Some(why) = &doc.problem {
-        note(ui, Note::new(why).warning());
+        top_note(ui, Note::new(why).warning());
     }
     facts::file(ui, &doc.path, &doc.facts, panel);
     let text = "The game gets a compressed copy of it. The slot of the material decides whether \
                 it holds color, bumps or data.";
-    note(ui, Note::new(text));
+    top_note(ui, Note::new(text));
     let nothing = "Nothing yet. Open a material and choose this texture as one of its maps.";
     facts::used_by(ui, &doc.path, nothing, panel);
 }

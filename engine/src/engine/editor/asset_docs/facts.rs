@@ -47,7 +47,7 @@ fn place_of(ui: &mut Ui, path: &str, panel: &mut Panel) {
         .is_none()
         .then_some("The asset browser does not know the file");
     ui.row(height, |ui| {
-        let room = ui.available_size().x - END_W - 3.0 * (height + ui.style().spacing.item);
+        let room = ui.available_size().x - END_W - 3.0 * (height + GAP);
         ui.name_next("path");
         ReadSlot::new(path).width(room.max(1.0)).show(ui);
         let mut button = |name: &str, icon: &str, tip: &str| {

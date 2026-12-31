@@ -113,6 +113,9 @@ pub(crate) struct TooltipState {
     pub pending: Option<u64>,
     /// Guards against double paint if two widgets share an anchor hash.
     pub shown_this_frame: bool,
+    /// The panel whose rows are being drawn, and the area it is in: see
+    /// [`Ui::rows_of_panel`].
+    pub rows: Option<(Option<Id>, Rect)>,
 }
 
 /// What one frame gets of the input.

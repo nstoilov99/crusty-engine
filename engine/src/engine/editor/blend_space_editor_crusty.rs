@@ -1,17 +1,19 @@
 //! The tab of a blend space: the picture of the blend, the line or the map with its samples,
 //! and beside them the axes and the table of samples.
 
-use super::asset_browser::AssetBrowserPanel;
+use super::asset_browser::{AssetBrowserPanel, BrowserKind};
 use super::asset_docs::{
     split_bar,
     transport::{Transport, Wish},
 };
 use super::asset_field_crusty::AssetSlot;
-use super::document_frame::{section, DocumentFrame};
+use super::document_frame::{section, section_named, DocumentFrame};
 use super::graph_editor::GraphEditorState;
 use super::mesh_editor_crusty::ORBIT_FRAME_HINTS;
 use super::pick_list::{line_text, name_text};
-use super::row_layout::END_W;
+use super::preview_stage::floor_switch;
+use super::row_layout::{icon_button, END_W, ICON_BUTTON};
+use super::value_chip::ValueChip;
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::{asset_type::AssetType, AssetId};
 use crusty_gui::context::{CursorIcon, Direction, DismissCause, Ui, UiOptions};
@@ -131,9 +133,9 @@ pub fn blend_space_editor_panel(
     let over_picture = picture.is_some_and(|picture| ui.contains_pointer(*picture));
     let frame = DocumentFrame {
         path: &path,
-        kind: "Blend Space",
-        icon: icons.get("blend-space").copied(),
-        color: "animation",
+        kind: BrowserKind::of_type(AssetType::BlendSpace),
+        icons,
+        part: None,
         hints: if over_picture {
             ORBIT_FRAME_HINTS
         } else {
@@ -169,8 +171,7 @@ pub fn blend_space_editor_panel(
                 Note::new(&problem).warning().show(ui);
             }
             state.row_hover = None;
-            ui.name_next("samples");
-            section(ui, "Samples", |ui| samples(ui, state, fields));
+            section_named(ui, "samples", "Samples", |ui| samples(ui, state, fields));
         },
     );
     if focused {
@@ -223,7 +224,7 @@ fn axes(
             _ => ("y axis", "Y axis"),
         };
         ui.named(name, |ui| {
-            SectionTitle::new(title).group().show(ui);
+            SectionTitle::new(title).show(ui);
             axis_fields(ui, state, axis, &parameters);
         });
     }
@@ -499,7 +500,7 @@ fn samples(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFie
                 (false, true, 0) => format!("{}\nWhere the sample is on the X axis", heads[at]),
                 (false, true, _) => format!("{}\nWhere the sample is on the Y axis", heads[at]),
             };
-            Tooltip::new(tip).of_row(ui).show_for(ui, area);
+            Tooltip::new(tip).show_for(ui, area);
         }
     }
 
@@ -513,11 +514,9 @@ fn samples(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFie
         state.remove_sample(i);
     }
 
-    ui.add_space(2.0);
     let wrong = state.doc.active_axes().iter().any(|a| a.min >= a.max);
     ui.name_next("Add sample");
-    let add = Button::new("Add Sample")
-        .icon(fields.icons.get("add").copied())
+    let add = Button::add(ui, "Add Sample")
         .tooltip("Add Sample\nAt the value that is previewed, or in the widest gap if a sample is there. Then choose its clip")
         .blocked(wrong.then_some("Give the axis a range first"))
         .show(ui);
@@ -587,7 +586,6 @@ fn sample_row(
         "Sample {}\nThe dot with this number on the canvas",
         i + 1
     ))
-    .of_row(ui)
     .show_for(ui, dot_area);
 
     let inside = UiOptions {
@@ -704,7 +702,6 @@ fn sample_row(
             Tooltip::new(
                 "Clip in the file\nThe file has several clips. This sample plays this one",
             )
-            .of_row(ui)
             .show_for(ui, list.rect);
         });
         if current != new {
@@ -719,23 +716,19 @@ fn sample_row(
 
     let delete_rect = Rect::from_min_size(
         Pos2::new(
-            row.min.x + columns.end + (END_W - 22.0) * 0.5,
-            row.min.y + 1.0,
+            row.min.x + columns.end + (END_W - ICON_BUTTON) * 0.5,
+            row.min.y + (h - ICON_BUTTON) * 0.5,
         ),
-        Vec2::splat(22.0),
+        Vec2::splat(ICON_BUTTON),
     );
-    let tint = match ui.contains_pointer(delete_rect) {
-        true => st.palette.danger_text,
-        false => st.palette.text_secondary,
-    };
     ui.name_next("remove");
-    let remove = Button::new("")
-        .icon(fields.icons.get("delete").copied())
-        .icon_tint(tint)
-        .ghost()
-        .at(delete_rect)
-        .tooltip("Delete Sample (Del)")
-        .show(ui);
+    let remove = icon_button(
+        ui,
+        fields.icons.get("delete").copied(),
+        "Delete Sample (Del)",
+    )
+    .at(delete_rect)
+    .show(ui);
     if remove.clicked {
         *delete = Some(i);
     }
@@ -857,6 +850,7 @@ fn preview_settings(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut
     if let Some(mesh) = chosen.inner {
         state.set_preview_mesh(mesh);
     }
+    floor_switch(ui);
 }
 
 // ── the picture, the bar over it and the splitter ───────────────────────────
@@ -1212,11 +1206,7 @@ fn picture_pane(
             }
         }
     }
-    ui.painter()
-        .rect_filled(view, 0.0, super::anim_preview_crusty::PREVIEW_BG);
-    if let (Some(gpu), Some(skeleton)) = (&pv.gpu, &pv.skeleton) {
-        ground(ui, view, gpu, &skeleton.model_space);
-    }
+    let joints = pv.skeleton.as_ref().map(|it| it.model_space.as_slice());
     skinned_preview_pane(
         ui,
         view,
@@ -1224,6 +1214,7 @@ fn picture_pane(
         panel_id.with("bs_preview"),
         PreviewPaneCtx {
             gpu: pv.gpu.as_mut(),
+            joints: joints.unwrap_or_default(),
             texture,
             status: pv.status.as_deref(),
             chip: None,
@@ -1234,71 +1225,6 @@ fn picture_pane(
             time,
         },
     );
-}
-
-/// A metre grid in the same camera as the preview. The transparent target
-/// goes over it so grid lines never cross the character.
-fn ground(
-    ui: &mut Ui,
-    view: Rect,
-    gpu: &super::mesh_editor::MeshPreviewState,
-    joints: &[glam::Mat4],
-) {
-    use crusty_gui::paint::PaintCmd;
-    use glam::Vec3;
-
-    if gpu.camera_position().z <= 0.0 || view.height() <= 0.0 {
-        return;
-    }
-    let project = gpu.compute_view_projection(view.width() / view.height());
-    let screen = |point| {
-        let p = project.project_point3(point);
-        (0.0..1.0)
-            .contains(&p.z)
-            .then(|| view.center() + Vec2::new(p.x * view.width(), p.y * view.height()) * 0.5)
-    };
-    let tint = ui.style().palette.text_secondary;
-    ui.ctx_mut().paint.push(PaintCmd::PushClip(view));
-    let mut painter = ui.painter();
-    for x in -6..=6 {
-        for y in -6..=6 {
-            let at = Vec3::new(x as f32, y as f32, 0.0);
-            let Some(a) = screen(at) else { continue };
-            for step in [Vec3::X, Vec3::Y] {
-                let fade = (1.0 - (at + step * 0.5).length() / 6.0).max(0.0);
-                if let Some(b) = screen(at + step).filter(|_| fade > 0.0) {
-                    painter.line_segment(a, b, 1.0, tint.with_alpha(0.16 * fade));
-                }
-            }
-        }
-    }
-    // A soft contact patch follows the low joints and fades when they lift.
-    let mut center = Vec3::ZERO;
-    let mut weight = 0.0;
-    for joint in joints {
-        let p = joint.w_axis.truncate();
-        let contact = (1.0 - p.z.abs() / 0.2).max(0.0);
-        center += p * contact;
-        weight += contact;
-    }
-    if weight > 0.0 {
-        center /= weight;
-        center.z = 0.0;
-        for ring in 1..=12 {
-            let radius = ring as f32 * 0.045;
-            let points = (0..32)
-                .map(|i| {
-                    let (s, c) = (std::f32::consts::TAU * i as f32 / 32.0).sin_cos();
-                    screen(center + Vec3::new(c, s, 0.0) * radius)
-                })
-                .collect::<Option<Vec<_>>>();
-            if let Some(points) = points {
-                painter
-                    .convex_polygon_filled(points, Color::BLACK.with_alpha(0.06 * weight.min(1.0)));
-            }
-        }
-    }
-    ui.ctx_mut().paint.push(PaintCmd::PopClip);
 }
 
 // ── canvas ──────────────────────────────────────────────────────────────────
@@ -1975,8 +1901,8 @@ fn draw_samples(
     } else {
         format!("{x:.2}")
     };
-    let size = p.measure_text_family(&text, font, None, FontFamily::Mono);
-    let chip_size = size + Vec2::new(12.0 * s, 4.0 * s);
+    let value = ValueChip::new(text);
+    let chip_size = value.size(ui);
     // The chip with the value is above the diamond, or on the side that is free.
     let beside = chip_size.x * 0.5 + 13.0 * s;
     let places = [
@@ -2007,21 +1933,15 @@ fn draw_samples(
     let chip = Rect::from_center_size(place, chip_size);
     let mut occupied = vec![Rect::from_center_size(marker, Vec2::splat(18.0 * s)), chip];
     occupied.extend(y_name);
+    let mut p = ui.painter();
     p.line_segment(
         marker,
         at - Vec2::new(0.0, if two { 0.0 } else { 12.0 * s }),
         st.metrics.border,
         white,
     );
-    p.rect_filled(chip, st.rounding.small, white);
-    p.text_family(
-        place - size * 0.5,
-        &text,
-        font,
-        st.palette.input,
-        None,
-        FontFamily::Mono,
-    );
+    value.paint(ui, chip);
+    let mut p = ui.painter();
 
     for (i, sm) in doc.samples.iter().enumerate() {
         let c = centers[i];
