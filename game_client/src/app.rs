@@ -8453,21 +8453,47 @@ impl App {
     /// What somebody did in the list of the materials that the ground is painted with.
     fn change_ground_materials(&mut self) {
         let asked = self.editor.viewport.sculpt.asked.take();
-        let paint = self.editor.scene.roots.paint_mut();
-        match asked {
-            Some(MaterialRequest::Resize { layer, metres }) => paint.resize(layer, metres),
+        if !matches!(asked, None | Some(MaterialRequest::Resize { .. })) {
+            // A size that was typed before it is a step of its own.
+            self.end_resize();
+        }
+        let refused = match asked {
+            Some(MaterialRequest::Resize { layer, metres }) => {
+                self.editor.scene.roots.paint_mut().resize(layer, metres);
+                None
+            }
             Some(MaterialRequest::Use { layer, material }) => {
+                let paint = self.editor.scene.roots.paint();
                 match paint.with_material(layer, &material) {
-                    Ok(command) => self.run_command(command),
-                    Err(reason) => {
-                        let text = format!("Ground Material: {reason}");
-                        self.editor.services.toasts.warning(text);
+                    Ok(command) => {
+                        self.run_command(command);
+                        None
                     }
+                    Err(reason) => Some(reason),
+                }
+            }
+            Some(MaterialRequest::Remove { layer }) => {
+                let paint = self.editor.scene.roots.paint();
+                match paint.without_material(layer) {
+                    Ok(command) => {
+                        if self.try_command(command) {
+                            self.editor.viewport.sculpt.was_removed(layer);
+                        }
+                        None
+                    }
+                    Err(reason) => Some(reason),
                 }
             }
             // One step of the history for all of a drag.
-            None if !self.crusty_gui.pointer_is_down() => self.end_resize(),
-            None => {}
+            None if !self.crusty_gui.pointer_is_down() => {
+                self.end_resize();
+                None
+            }
+            None => None,
+        };
+        if let Some(reason) = refused {
+            let text = format!("Ground Material: {reason}");
+            self.editor.services.toasts.warning(text);
         }
     }
 

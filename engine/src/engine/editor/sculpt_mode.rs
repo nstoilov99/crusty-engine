@@ -68,6 +68,8 @@ pub enum MaterialRequest {
     Use { layer: usize, material: String },
     /// One picture of it is to be so wide, in metres.
     Resize { layer: usize, metres: f32 },
+    /// It goes, with all that is painted with it.
+    Remove { layer: usize },
 }
 
 /// Its settings stay for as long as the editor runs.
@@ -203,6 +205,13 @@ impl SculptMode {
     /// What it paints with, of so many materials of the ground.
     pub fn selected(&self, materials: usize) -> usize {
         self.layer.min(materials.saturating_sub(1))
+    }
+
+    /// The material `layer` is gone. The brush keeps its own one, whose number may be another.
+    pub fn was_removed(&mut self, layer: usize) {
+        if self.layer > layer {
+            self.layer -= 1;
+        }
     }
 
     pub fn work(&self, shift: bool, paint: &PaintEdits) -> Work {
