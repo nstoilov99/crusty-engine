@@ -719,31 +719,29 @@ impl<'a> Note<'a> {
         let (Some(button), Some(size)) = (button, button_size) else {
             return [false; 2];
         };
-        // The second one first, as one reads them.
+        // Give the safe alternative first place when the other destroys work.
         let left = match is_below {
             true => Pos2::new(rect.min.x + icon_w, rect.max.y - control),
             // Right after the words, which it belongs to.
             false => Pos2::new(rect.min.x + icon_w + whole + GAP, rect.min.y),
         };
-        let also = also.is_some_and(|also| {
+        let after = |width| Pos2::new(left.x + width, left.y);
+        let at = if self.destructive {
+            left
+        } else {
+            after(also_w)
+        };
+        let clicked = button.at(Rect::from_min_size(at, size)).show(ui).clicked;
+        let alternate = also.is_some_and(|also| {
+            let at = if self.destructive {
+                after(size.x + GAP)
+            } else {
+                left
+            };
             let size = Vec2::new(also_w - GAP, size.y);
-            let rect = Rect::from_min_size(left, size);
-            let response = also.at(rect).show(ui);
-            if self.destructive {
-                ui.painter().rect_stroke(
-                    rect,
-                    style.rounding.widget,
-                    style.metrics.border,
-                    palette.danger,
-                );
-            }
-            response.clicked
+            also.at(Rect::from_min_size(at, size)).show(ui).clicked
         });
-        let at = Pos2::new(left.x + also_w, left.y);
-        [
-            button.at(Rect::from_min_size(at, size)).show(ui).clicked,
-            also,
-        ]
+        [clicked, alternate]
     }
 }
 

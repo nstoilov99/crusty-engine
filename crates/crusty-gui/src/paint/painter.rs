@@ -219,7 +219,7 @@ impl<'a> Painter<'a> {
     /// Around a field with a wrong value. As thick as the edge of one that is typed in, which
     /// it covers: what is wrong matters more.
     pub fn warning_edge(&mut self, field: Rect, style: &Style) {
-        let width = style.metrics.border * 1.5;
+        let width = style.metrics.border * 2.0;
         self.rect_stroke(field, style.rounding.widget, width, style.palette.warning);
     }
 

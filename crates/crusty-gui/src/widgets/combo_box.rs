@@ -33,7 +33,7 @@ const DOT_R: f32 = 4.0;
 
 /// Space around the text of a closed box of height `h`.
 fn inset_of(h: f32) -> f32 {
-    8.0f32.min(h * 0.4)
+    6.0f32.min(h * 0.4)
 }
 
 fn slot_arrow_w(style: &Style) -> f32 {
