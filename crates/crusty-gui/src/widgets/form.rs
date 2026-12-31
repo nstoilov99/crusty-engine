@@ -755,6 +755,7 @@ pub struct SearchField<'a> {
     hint: &'a str,
     width: Option<f32>,
     focus: bool,
+    keeps_focus: bool,
 }
 
 const CLEAR_W: f32 = 22.0;
@@ -768,7 +769,14 @@ impl<'a> SearchField<'a> {
             hint,
             width: None,
             focus: false,
+            keeps_focus: false,
         }
+    }
+
+    /// Enter leaves the keyboard in it: with nothing to take, typing goes on.
+    pub fn keeps_focus(mut self) -> Self {
+        self.keeps_focus = true;
+        self
     }
 
     /// What a script calls it, if not `search`.
@@ -800,6 +808,7 @@ impl<'a> SearchField<'a> {
             .inert_end(if has_text { CLEAR_W } else { 0.0 })
             .hint(self.hint)
             .request_focus(self.focus)
+            .keep_focus_on_submit(self.keeps_focus)
             .show_full(ui);
         let mut clears = field.cancelled;
         if has_text {
@@ -1030,7 +1039,8 @@ impl<'a> HintStrip<'a> {
     }
 }
 
-const HINT_GAP: f32 = 14.0;
+/// Four times what is between a key and its words: one can see which belong together.
+const HINT_GAP: f32 = 24.0;
 
 /// What a panel says when there is nothing in it: what is missing, how to get it, and
 /// a button for that if there is one.
