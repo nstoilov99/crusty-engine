@@ -4164,7 +4164,6 @@ impl App {
             inspector.drive_eyedropper();
             hierarchy.picking = inspector.object_pick.is_some();
             let asset_browser = &mut self.editor.scene.asset_browser;
-            let anim_assets = asset_browser.registry.clip_names();
             let mesh_assets = asset_browser.registry.mesh_names();
             let profiler = &mut self.editor.ui.profiler_panel;
             let sel = &mut self.editor.scene.selection;
@@ -4684,7 +4683,9 @@ impl App {
                                                 rect,
                                                 BlendSpaceEditorPanelCtx {
                                                     state,
-                                                    anim_assets: &anim_assets,
+                                                    assets: &mut *asset_browser,
+                                                    icons,
+                                                    float_thumbs: None,
                                                     mesh_assets: &mesh_assets,
                                                     texture: blend_textures
                                                         .get(&key)
@@ -6942,7 +6943,6 @@ impl App {
         let blend_space_editors = &mut editor.scene.blend_space_editors;
         let table_editors = &mut editor.scene.table_editors;
         let anim_panel = &mut editor.scene.anim_previews;
-        let anim_assets = asset_browser.registry.clip_names();
         let mesh_assets = asset_browser.registry.mesh_names();
         // P6: subgraph resolver + `.subgraph` asset list for float graph panels.
         let graph_resolver_docs = rust_engine::engine::editor::graph_editor::build_resolver_docs(
@@ -7292,7 +7292,9 @@ impl App {
                                             rust_engine::engine::editor::blend_space_editor_crusty::
                                                 BlendSpaceEditorPanelCtx {
                                                     state,
-                                                    anim_assets: &anim_assets,
+                                                    assets: &mut *asset_browser,
+                                                    icons,
+                                                    float_thumbs: Some(thumbs),
                                                     mesh_assets: &mesh_assets,
                                                     texture: mesh_tex.get(tab).copied(),
                                                     selection_outline: graph_sel_outline,
