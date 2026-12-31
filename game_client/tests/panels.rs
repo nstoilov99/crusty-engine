@@ -64,7 +64,7 @@ fn a_wire_gets_a_bend_from_its_menu() {
         return;
     }
     // A long wire with nothing beside it, once the whole graph is in view.
-    let (over, down, up) = ("MoveTo(At(700, 243))", "MouseDown(Right)", "MouseUp(Right)");
+    let (over, down, up) = ("MoveTo(At(700, 233))", "MouseDown(Right)", "MouseUp(Right)");
     on_the_graph(
         "panels-wire",
         &[
@@ -73,19 +73,19 @@ fn a_wire_gets_a_bend_from_its_menu() {
             down,
             up,
             NAMED,
-            r#"Click(widget: "GRAPH/context/Add reroute")"#,
+            r#"Click(widget: "GRAPH/context/Add Reroute")"#,
             r##"AssertWidget(widget: "GRAPH/nodes/reroute#2")"##,
             r#"Tap(key: KeyZ, with: [ControlLeft])"#,
             r##"AssertWidget(widget: "GRAPH/nodes/reroute#2", exists: false)"##,
             over,
             down,
             up,
-            r#"Click(widget: "GRAPH/context/Break link")"#,
+            r#"Click(widget: "GRAPH/context/Break Link")"#,
             // There is no wire any more.
             over,
             down,
             up,
-            r#"AssertWidget(widget: "GRAPH/context/Break link", exists: false)"#,
+            r#"AssertWidget(widget: "GRAPH/context/Break Link", exists: false)"#,
         ],
     );
 }
@@ -133,7 +133,6 @@ fn an_asset_and_a_folder_are_renamed_in_place() {
         r#"Type("leap")"#,
         r#"Tap(key: Enter)"#,
         r#"AssertWidget(widget: "dock/assets/items/curves|duck_hop.curve", exists: false)"#,
-        r#"Click(widget: "dock/assets/folders/Content/expand")"#,
         r#"RightClick(widget: "dock/assets/folders/curves")"#,
         r#"Click(widget: "dock/assets/folders/curves/context/Rename")"#,
         NAMED,
@@ -159,10 +158,10 @@ fn a_plugin_that_others_need_is_not_switched_off_at_once() {
         r#"Click(widget: "Project Settings/categories/Plugins")"#,
         switch,
         NAMED,
-        r#"Click(widget: "Project Settings/Cancel")"#,
+        r#"Click(widget: "Turn off Rapier Physics?/Cancel")"#,
         r#"AssertWidget(widget: "Project Settings/plugins/physics_rapier/enabled", checked: true)"#,
         switch,
-        r#"Click(widget: "Project Settings/Disable anyway")"#,
+        r#"Click(widget: "Turn off Rapier Physics?/Turn Off")"#,
         r#"AssertWidget(widget: "Project Settings/plugins/physics_rapier/enabled", checked: false)"#,
     ];
     run(&dir, &steps);

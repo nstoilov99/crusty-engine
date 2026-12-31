@@ -59,7 +59,7 @@ use super::graph_wire_router::{self as router, point_polyline_distance, RouteMet
 use super::icons::paint_icon;
 use super::input_names::{InputName, InputNameField, InputPick};
 use super::keymap::{Action, ActionStatus, Context, Keymap};
-use super::row_layout::axis_colors;
+use super::row_layout::{axis_colors, icon_button};
 use super::theme::{
     category_tag_color, grid_dot, node_tone, pin_color, ramp, wire_color, NodeTone, Palette,
     GRID_DOT, GRID_MIN_GAP, GRID_STEP,
@@ -10293,7 +10293,7 @@ fn empty_state(ui: &mut Ui, rect: Rect, st: &Style) {
     }
 }
 
-/// A group header: caret, mono name, count, and a hairline out to the edge.
+/// A group header: caret, name, count, and a hairline out to the edge.
 /// `hot` is a drag hovering it — the drop-into affordance, a 1px accent border.
 fn group_header(
     ui: &mut Ui,
@@ -10304,8 +10304,9 @@ fn group_header(
     hot: bool,
     st: &Style,
 ) {
-    let mut p = ui.painter();
     let small = st.fonts.small;
+    let x = rect.min.x + st.spacing.padding * 0.25;
+    let mut p = ui.painter();
     p.rect_filled(rect, Rounding::ZERO, st.palette.window);
     if hot {
         p.rect_stroke(
@@ -10315,28 +10316,19 @@ fn group_header(
             st.palette.accent_active,
         );
     }
-    let caret = if collapsed { "\u{25b8}" } else { "\u{25be}" };
-    let x = rect.min.x + st.spacing.padding * 0.25;
-    let cw = p.measure_text(caret, small, None).x;
-    p.text(
-        Pos2::new(x, rect.center().y - small * 0.62),
-        caret,
-        small,
-        st.palette.text_disabled,
-        None,
-    );
-    let label = name
-        .map(str::to_uppercase)
-        .unwrap_or_else(|| "UNGROUPED".to_string());
+    let cw = small;
+    let middle = Pos2::new(x + cw * 0.5, rect.center().y);
+    super::property_panel::chevron(ui, middle, !collapsed, false);
+    let mut p = ui.painter();
+    let label = name.unwrap_or("No group");
     let lx = x + cw + st.spacing.item * 0.5;
     let lw = p
-        .text_family(
+        .text(
             Pos2::new(lx, rect.center().y - small * 0.62),
-            &label,
+            label,
             small,
             st.palette.text_secondary,
             None,
-            FontFamily::Mono,
         )
         .x;
     let count_x = lx + lw + st.spacing.item * 0.5;
@@ -10712,49 +10704,22 @@ fn footer_inspector(
     let label_w = 52.0 * s;
     let ch = st.metrics.control_height;
 
-    // Header line: the name in small caps, the usage + locate link.
+    // Header line: the name, and how often it is used, which goes there.
     let head = Rect::from_min_size(inner.min, Vec2::new(inner.width(), ch * 0.8));
-    {
-        let mut p = ui.painter();
-        p.text_family(
-            Pos2::new(head.min.x, head.center().y - small * 0.62),
-            &decl.label.to_uppercase(),
-            small,
-            st.palette.text_secondary,
-            None,
-            FontFamily::Mono,
-        );
-    }
-    let usage = if uses == 0 {
-        "0\u{d7} \u{b7} unused".to_string()
-    } else {
-        format!("{uses}\u{d7} \u{b7} locate \u{203a}")
+    let usage = match uses {
+        0 => "Not used".to_string(),
+        1 => "1 use".to_string(),
+        _ => format!("{uses} uses"),
     };
-    let (uw, ux) = {
-        let mut p = ui.painter();
-        let w = p
-            .measure_text_family(&usage, small, None, FontFamily::Mono)
-            .x;
-        p.text_family(
-            Pos2::new(head.max.x - w, head.center().y - small * 0.62),
-            &usage,
-            small,
-            if uses == 0 {
-                st.palette.text_disabled
-            } else {
-                st.palette.accent_active
-            },
-            None,
-            FontFamily::Mono,
-        );
-        (w, head.max.x - w)
-    };
+    let usage_w = ui.painter().measure_text(&usage, small, None).x;
+    let hit = Rect::from_min_max(Pos2::new(head.max.x - usage_w, head.min.y), head.max);
+    let mut usage_color = st.palette.text_secondary;
     if uses > 0 {
-        let hit = Rect::from_min_max(Pos2::new(ux, head.min.y), Pos2::new(head.max.x, head.max.y));
         let id = ui.alloc_id(("graph_var_locate", decl.slug.as_str()));
         ui.name_next("find uses");
         let resp = ui.interact(id, hit);
         if resp.hovered {
+            usage_color = st.palette.text;
             let nodes = if uses == 1 { "node uses" } else { "nodes use" };
             let tip = format!("{uses} {nodes} this variable. Click to go to the next one.");
             ui.tooltip_for(hit, &tip);
@@ -10762,7 +10727,15 @@ fn footer_inspector(
         if resp.clicked {
             *locate = state.next_locate(&decl.slug);
         }
-        let _ = uw;
+    }
+    {
+        let mut p = ui.painter();
+        let body = st.fonts.body;
+        let name_w = (hit.min.x - head.min.x - pad).max(0.0);
+        let name = p.elide(&decl.label, body, name_w, Elide::End);
+        let line = |x: f32, px: f32| Pos2::new(x, head.center().y - px * 0.62);
+        p.text(line(head.min.x, body), &name, body, st.palette.text, None);
+        p.text(line(hit.min.x, small), &usage, small, usage_color, None);
     }
 
     // Name.
@@ -10885,21 +10858,19 @@ fn footer_inspector(
             request = Some(VarRequest::SetDefault(decl.slug.clone(), v));
         }
     }
-    // The one unlabelled control in the block says what it is on hover —
-    // tested by containment rather than a second `interact`, which would
-    // fight the button for the same press.
-    if ui.ctx().input.pointer_pos.is_some_and(|p| del.contains(p)) {
-        ui.tooltip_for(del, "Delete variable");
-    }
     ui.name_next("delete");
-    if strip_button(
-        ui,
-        root.with(("graph_var_del", decl.slug.as_str())),
+    let trash = icon_button(ui, state.library.icon("delete"), "Delete variable");
+    let (deletes, _) = ui.run_at(
         del,
-        "\u{2715}",
-        2,
-    ) && request.is_none()
-    {
+        Direction::TopDown,
+        root.with(("graph_var_del", decl.slug.as_str())),
+        UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        },
+        |ui| trash.exact_size(del.size()).show(ui).clicked,
+    );
+    if deletes && request.is_none() {
         request = Some(VarRequest::ConfirmDelete(decl.slug.clone(), uses));
     }
 

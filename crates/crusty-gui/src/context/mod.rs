@@ -185,7 +185,7 @@ impl Context {
         self.input.detect_double_press(step.time);
         // Rule 1: transient surfaces die here, before any widget reads the
         // input, so the dismissing press can be consumed on the way through.
-        let window_opened = self.memory.modal_window_opened();
+        let window_opened = (self.memory).modal_window_opened(|id| self.modals.is_open(id));
         self.modals.resolve(
             &mut self.input,
             self.focus_lost,

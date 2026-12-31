@@ -543,9 +543,11 @@ impl Memory {
 
     /// Has one been drawn in the frame that just ended, and not in the one before? Must be
     /// called before [`begin_frame`](Self::begin_frame), as [`hovered_area`](Self::hovered_area).
-    pub(super) fn modal_window_opened(&self) -> bool {
+    /// One that is a surface of the stack itself, as `on_stack` tells, does not count: it would
+    /// close itself.
+    pub(super) fn modal_window_opened(&self, on_stack: impl Fn(Id) -> bool) -> bool {
         let mut open = self.areas.iter().filter(|(_, area)| area.is_open_modal());
-        open.any(|(id, _)| !self.modal_windows.contains(id))
+        open.any(|(id, _)| !self.modal_windows.contains(id) && !on_stack(*id))
     }
 
     /// Topmost interactable area at `pointer` using last-frame rects, or

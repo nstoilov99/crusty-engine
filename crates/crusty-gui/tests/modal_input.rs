@@ -728,6 +728,28 @@ fn a_dialog_that_opens_closes_the_menus() {
 }
 
 #[test]
+fn a_dialog_that_is_a_surface_itself_stays() {
+    let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+    let question = crusty_gui::id::Id::ROOT.with("question");
+    let order = crusty_gui::layer::Order::Modal;
+    let mut ctx = Context::new();
+    let mut frame = |events| {
+        ctx.begin_frame(input_at(0.0, events));
+        let dismissed = ctx.modal_dismissed(question);
+        if dismissed.is_none() {
+            ctx.modal_push(question, area);
+            ctx.memory.area_entry(question, Pos2::ZERO, order);
+        }
+        ctx.end_frame();
+        dismissed
+    };
+    assert_eq!(frame(Vec::new()), None);
+    assert_eq!(frame(Vec::new()), None, "it does not close itself");
+    let escape = crusty_gui::context::DismissCause::Escape;
+    assert_eq!(frame(vec![key(Key::Escape, true)]), Some(escape));
+}
+
+#[test]
 fn a_dialog_that_opens_again_is_in_front() {
     let id = |name: &str| crusty_gui::id::Id::ROOT.with(name);
     let [window, question] = [id("window"), id("question")];
