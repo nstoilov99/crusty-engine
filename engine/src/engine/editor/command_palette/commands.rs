@@ -78,6 +78,7 @@ pub(super) fn commands(save: &str) -> Vec<Command> {
         command("view.toggle_hierarchy", "View", "Toggle Hierarchy", "panel entities outliner", none, Do::ToggleHierarchy),
         command("view.toggle_inspector", "View", "Toggle Inspector", "panel details", none, Do::ToggleInspector),
         command("view.toggle_asset_browser", "View", "Toggle Assets", "panel content browser files", none, Do::ToggleAssetBrowser),
+        command("view.graph_outline", "View", "Show Graph Outline", "variables panel events timelines states", none, menu(MenuAction::ShowTab(crate::engine::editor::EditorTab::GraphVariables))),
         command("view.toggle_console", "View", "Toggle Console", "panel log", none, Do::ToggleConsole),
         command("view.toggle_profiler", "View", "Toggle Profiler", "panel fps", none, Do::ToggleProfiler),
         command("view.toggle_bottom_panel", "View", "Toggle Bottom Panel", "drawer assets console profiler", map(Action::TOGGLE_BOTTOM_PANEL), Do::ToggleBottomPanel),

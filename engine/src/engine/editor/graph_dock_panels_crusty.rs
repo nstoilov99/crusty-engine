@@ -35,18 +35,20 @@ use super::graph_pickers::Pick;
 use super::graph_problems::{problems, Problem};
 use super::graph_variable_crusty::variable_body;
 use super::icons::paint_icon;
-use super::property_panel::field_edges;
+use super::property_panel::{field_edges, Bar, BAR_H};
 use super::theme::tokens::{neutral_tone, node_tone, NodeTone};
 use super::theme::Palette;
 use crate::engine::animation::graph::machine::ParamValue;
 use crate::engine::animation::graph::plan::{
     ANIM_ENTRY_TYPE_ID, ANIM_STATE_ALIAS_TYPE_ID, ANIM_STATE_TYPE_ID, ANIM_TRANSITION_TYPE_ID,
 };
-use crate::engine::animation::graph::{ANIM_CATEGORY, ANIM_FLOW_DOMAIN};
+use crate::engine::animation::graph::{
+    ANIM_CATEGORY, ANIM_FLOW_DOMAIN, ANIM_PIPE_MACHINE_TYPE_ID, ANIM_PIPE_OUTPUT_TYPE_ID,
+};
 use crate::engine::assets::import::asset_label;
 use crate::engine::node_graph::{
     CurveResolver, DocDescriptors, GraphDoc, GraphResolver, NodeInst, NodeRegistry, PinType,
-    REROUTE_TYPE_ID,
+    REROUTE_TYPE_ID, TIMELINE_TYPE_ID,
 };
 
 /// The row pitch the label column is scaled against.
@@ -81,8 +83,85 @@ pub struct GraphVariablesPanelCtx<'a> {
     pub registry: &'a NodeRegistry,
 }
 
-/// The Variables panel: the tab's strip, docked. A locate raised here has no
-/// canvas to frame on, so it is parked on the state for the tab's next draw.
+fn destination(
+    node: &NodeInst,
+    domain: GraphDomain,
+    registry: &NodeRegistry,
+) -> Option<&'static str> {
+    match (domain, node.type_id.as_str()) {
+        (GraphDomain::Animation, ANIM_PIPE_MACHINE_TYPE_ID | ANIM_PIPE_OUTPUT_TYPE_ID) => {
+            Some("Pose")
+        }
+        (GraphDomain::Animation, ANIM_STATE_TYPE_ID | ANIM_STATE_ALIAS_TYPE_ID) => Some("States"),
+        (GraphDomain::Script, TIMELINE_TYPE_ID) => Some("Timelines"),
+        (GraphDomain::Script, ty) if ty != REROUTE_TYPE_ID => {
+            // Like the canvas, count flow sources, including plugin events.
+            let d = registry.get(ty)?;
+            (d.outputs.iter().any(|p| p.ty == PinType::Exec)
+                && !d.inputs.iter().any(|p| p.ty == PinType::Exec))
+            .then_some("Events")
+        }
+        _ => None,
+    }
+}
+
+impl GraphEditorState {
+    /// Keep the saved tab id. Its title depends on what the focused graph has.
+    pub fn has_outline(&self, registry: &NodeRegistry) -> bool {
+        self.doc
+            .nodes
+            .iter()
+            .any(|node| destination(node, self.domain, registry).is_some())
+    }
+}
+
+type OutlineGroup = (&'static str, Vec<(u64, String)>);
+
+fn outline(state: &GraphEditorState, registry: &NodeRegistry) -> Vec<OutlineGroup> {
+    let groups = if state.domain.is_animation() {
+        ["Pose", "States"]
+    } else {
+        ["Events", "Timelines"]
+    };
+    let docd = DocDescriptors::new(&state.doc, registry);
+    let mut rows = groups.map(|title| (title, Vec::new()));
+    for node in &state.doc.nodes {
+        if let Some(group) = destination(node, state.domain, registry) {
+            let name = node_identity(state, registry, node, &docd).0;
+            rows[usize::from(group == groups[1])]
+                .1
+                .push((node.id, name));
+        }
+    }
+    let mut rows: Vec<_> = rows
+        .into_iter()
+        .filter(|(_, group)| !group.is_empty())
+        .collect();
+    for (_, group) in &mut rows {
+        group.sort_by_key(|(id, _)| *id);
+        let names = unique_segments(group.iter().map(|(_, name)| name.as_str()));
+        for ((_, name), unique) in group.iter_mut().zip(names) {
+            *name = unique;
+        }
+    }
+    rows
+}
+
+/// Enter the right canvas before its next draw. A jump preserves the zoom
+/// even on the first visit, when a scope would normally fit all its nodes.
+fn jump(state: &mut GraphEditorState, registry: &NodeRegistry, node: u64) {
+    if state.doc.node(node).is_none() {
+        return;
+    }
+    state.close_rule_scope(registry);
+    let zoom = state.view.zoom;
+    state.reveal(node, registry);
+    state.view.zoom = zoom;
+    state.frame_all_on_open = false;
+    state.locate_request = Some(node);
+}
+
+/// Variables stay at the top. Each list owns its scroll and keyboard focus.
 pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCtx) {
     let GraphVariablesPanelCtx { state, registry } = ctx;
     // Same beat as the tab: a default drag closes when the pointer does,
@@ -90,19 +169,79 @@ pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCt
     if !ui.ctx().input.pointer_down {
         state.flush_var_default_edit(registry);
     }
+    let groups = outline(state, registry);
+    let root = Id::new(("graph_vars_dock", state.path.as_str()));
+    let mut vars = rect;
+    if !groups.is_empty() {
+        let style = ui.style();
+        let rows = state.doc.variables.len().max(3) as f32;
+        let wanted = style.metrics.control_height
+            + 2.0 * style.spacing.padding
+            + rows * style.metrics.row_height;
+        let half = (rect.height() * 0.5).floor();
+        vars.max.y = vars.min.y
+            + if state.vars.new_var.is_some() {
+                half
+            } else {
+                wanted.min(half)
+            };
+    }
     let mut locate = None;
-    variables_panel(
-        ui,
-        rect,
-        state,
-        registry,
-        Id::new("graph_vars_dock"),
-        true,
-        &mut locate,
-    );
+    variables_panel(ui, vars, state, registry, root, true, &mut locate);
     if locate.is_some() {
         state.locate_request = locate;
     }
+    if groups.is_empty() {
+        return;
+    }
+    let area = Rect::from_min_max(Pos2::new(rect.min.x, vars.max.y), rect.max);
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    ui.run_at(
+        area,
+        Direction::TopDown,
+        root.with("outline"),
+        options,
+        |ui| {
+            let mut left = groups.len();
+            for (title, rows) in groups {
+                let bar = Bar {
+                    id: Some(root.with(title)),
+                    ..Bar::new(None, title)
+                };
+                let section = bar.show(ui);
+                let room = ui.available_size().y - BAR_H * (left - 1) as f32;
+                let height = (room / left as f32 - 2.0).max(0.0);
+                left -= 1;
+                section.body(ui, |ui| {
+                    let style = ui.style();
+                    let h = style.metrics.control_height;
+                    let scroll = ScrollArea::new(height.min(rows.len() as f32 * h))
+                        .inset(0.0)
+                        .spacing(0.0);
+                    scroll.show(ui, |ui| {
+                        for (node, name) in rows {
+                            let mut selected = state.selection.contains(&node);
+                            let room = (ui.available().width() - 16.0).max(0.0);
+                            let text =
+                                ui.text_mut()
+                                    .elide(&name, style.fonts.body, room, Elide::End);
+                            ui.name_next(&name);
+                            let hit = SelectableValue::new(&mut selected, true, text).show(ui);
+                            if hit.hovered {
+                                ui.tooltip_for(hit.rect, &name);
+                            }
+                            if hit.clicked {
+                                jump(state, registry, node);
+                            }
+                        }
+                    });
+                });
+            }
+        },
+    );
 }
 
 /// The Details panel: the selection's properties, or the document's summary.
@@ -1210,6 +1349,54 @@ mod tests {
             to_node,
             to_pin: "in".into(),
         }
+    }
+
+    #[test]
+    fn outline_numbers_duplicate_events_in_id_order_and_omits_empty_groups() {
+        let mut reg = NodeRegistry::new();
+        node_graph_types::register_std_nodes(&mut reg).unwrap();
+        node_graph_types::register_std_events(&mut reg).unwrap();
+        let mut state = super::super::graph_editor::test_state("graphs/test.graph");
+        state.doc.nodes = vec![
+            node(7, "event_tick"),
+            node(2, "event_tick"),
+            node(3, "print"),
+        ];
+        assert_eq!(
+            outline(&state, &reg),
+            vec![("Events", vec![(2, "Tick".into()), (7, "Tick#2".into())])]
+        );
+        state.doc.nodes.push(node(8, TIMELINE_TYPE_ID));
+        assert_eq!(outline(&state, &reg)[1].0, "Timelines");
+    }
+
+    #[test]
+    fn outline_jumps_between_canvases_without_zooming_or_editing() {
+        let mut state = super::super::graph_editor::test_state("graphs/test.animgraph");
+        let reg = NodeRegistry::new();
+        state.doc.nodes = vec![
+            node(1, ANIM_PIPE_MACHINE_TYPE_ID),
+            node(2, ANIM_STATE_TYPE_ID),
+        ];
+        assert_eq!(outline(&state, &reg).len(), 2);
+        state.view.zoom = 0.75;
+        for (node, scope) in [
+            (2, CanvasScope::Machine),
+            (1, CanvasScope::Pipeline),
+            (2, CanvasScope::Machine),
+        ] {
+            jump(&mut state, &reg, node);
+            assert_eq!(state.scope, scope);
+            assert_eq!(state.view.zoom, 0.75);
+            assert_eq!(state.locate_request.take(), Some(node));
+            assert!(!state.frame_all_on_open);
+        }
+        assert!(state.has_outline(&reg));
+        state.doc.nodes.clear();
+        assert!(!state.has_outline(&reg));
+        jump(&mut state, &reg, 1);
+        assert!(state.locate_request.is_none());
+        assert_eq!(state.stack.undo_len(), 0);
     }
 
     #[test]

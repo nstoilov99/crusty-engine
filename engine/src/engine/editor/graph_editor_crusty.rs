@@ -3126,7 +3126,9 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     }
     // The Variables dock panel has no canvas; it leaves its locate here for
     // the tab to frame on its next draw (per-document layouts ticket 02).
-    let locate = locate.or_else(|| state.locate_request.take());
+    let locate = locate
+        .or_else(|| state.locate_request.take())
+        .filter(|&id| state.doc.node(id).is_some());
     if let Some(id) = locate.filter(|&id| state.reveal(id, registry)) {
         // The node is on the other canvas (Task 41.7 D6): the scope just
         // switched and this frame's geometry is the old canvas's, so the
