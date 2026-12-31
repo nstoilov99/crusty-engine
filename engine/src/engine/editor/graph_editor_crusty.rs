@@ -28,9 +28,9 @@ use crusty_gui::style::Style;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    format_number, quantity, Button, Canvas, CanvasScope, CanvasView, Checkbox, ComboBox,
-    DragValue, FormRow, HintStrip, Popup, ScrollArea, SearchField, SelectableValue, TextEdit,
-    Tooltip,
+    format_number, marked_text, quantity, Button, Canvas, CanvasScope, CanvasView, Checkbox,
+    ComboBox, DragValue, FormRow, HintStrip, Popup, ScrollArea, SearchField, SelectableValue,
+    TextEdit, Tooltip,
 };
 
 use super::anim_graph_preview::PANEL_INSTANCE_NAME;
@@ -7672,8 +7672,8 @@ fn palette_body(
     let under = under.filter(|at| at.y >= rows_top && at.y < rows_top + list_h);
     let under = under.map(|at| first + ((at.y - rows_top) / row_h) as usize);
     {
-        let mut pt = ui.painter();
         for (at, line) in lines.iter().enumerate().skip(first).take(shown) {
+            let mut pt = ui.painter();
             let row = Rect::from_min_size(
                 Pos2::new(rect.min.x + pad, y),
                 Vec2::new(w - pad * 2.0, row_h),
@@ -7738,15 +7738,11 @@ fn palette_body(
             } else {
                 String::new()
             };
-            pt.text(
-                Pos2::new(text_x, row.center().y - st.fonts.body * 0.62),
-                &label,
-                st.fonts.body,
-                color.with_alpha(alpha),
-                None,
-            );
+            let at = Pos2::new(text_x, row.center().y - st.fonts.body * 0.62);
+            let color = color.with_alpha(alpha);
+            marked_text(ui, at, &label, search.trim(), st.fonts.body, color);
             if let Some((tag, tw)) = tag {
-                pt.text(
+                ui.painter().text(
                     Pos2::new(row.max.x - pad - tw, row.center().y - PALETTE_TEXT * 0.62),
                     &tag,
                     PALETTE_TEXT,
@@ -7761,7 +7757,7 @@ fn palette_body(
             let list = rect.min.y + head_h + pad;
             let part = |i: usize| list + list_h * i as f32 / lines.len() as f32;
             let x = rect.max.x - pad * 0.5;
-            pt.rect_filled(
+            ui.painter().rect_filled(
                 Rect::from_min_max(
                     Pos2::new(x - st.metrics.edge_accent, part(first)),
                     Pos2::new(x, part(first + shown)),
