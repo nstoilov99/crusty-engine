@@ -3,12 +3,14 @@
 //! from `dialogs/mod.rs`, `import_dialog.rs` and `game_client/src/app.rs`.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use super::command_palette::EditorAction;
 use super::dialogs::{DialogButtons, DialogStack};
 use super::icons::paint_icon;
 use super::import_dialog::{ImportDialogAction, ImportDialogState};
 use super::make_prefab::NewPrefab;
+use super::path_field::{Browse, PathField};
 use super::scene_tab::{SaveAsCommit, SaveAsConflict, SaveAsDialog};
 use super::settings_rows::choice;
 use crate::engine::assets::asset_source;
@@ -19,7 +21,7 @@ use crusty_gui::math::{Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, ButtonBar, Checkbox, DragValue, FormRow, Label, TextEdit, Window,
+    Button, ButtonBar, Checkbox, DragValue, FormRow, Label, Note, ReadSlot, TextEdit, Window,
 };
 
 /// Between two rows of a dialog.
@@ -184,7 +186,19 @@ pub(super) enum NameAnswer {
 /// [`Context::clear_focus`]: crusty_gui::context::Context::clear_focus
 pub(super) fn name_dialog<D>(
     ui: &mut Ui,
+    texts: [&str; 3],
+    dialog: &mut D,
+    field: impl FnOnce(&mut D) -> (&mut String, &mut bool),
+    state: impl FnOnce(&D) -> NameState,
+) -> Option<NameAnswer> {
+    file_dialog(ui, texts, None, dialog, field, state)
+}
+
+/// [`name_dialog`] for a file of the computer, which can also be looked for.
+pub(super) fn file_dialog<D>(
+    ui: &mut Ui,
     [title, does, prompt]: [&str; 3],
+    browse: Option<Browse<'_>>,
     dialog: &mut D,
     field: impl FnOnce(&mut D) -> (&mut String, &mut bool),
     state: impl FnOnce(&D) -> NameState,
@@ -196,11 +210,18 @@ pub(super) fn name_dialog<D>(
         Label::new(prompt).color(dim).show(ui);
         ui.name_next("name");
         let (name, just_opened) = field(dialog);
-        let out = TextEdit::new(name)
-            .width(ui.available_size().x)
-            .keep_focus_on_submit(true)
-            .request_focus(std::mem::take(just_opened))
-            .show_full(ui);
+        let just_opened = std::mem::take(just_opened);
+        let out = match browse {
+            Some(browse) => PathField::new(title, name, browse)
+                .relative_to(Path::new("."))
+                .alone(just_opened)
+                .show(ui),
+            None => TextEdit::new(name)
+                .width(ui.available_size().x)
+                .keep_focus_on_submit(true)
+                .request_focus(just_opened)
+                .show_full(ui),
+        };
         // Also when the name does not have the focus.
         if out.cancelled || ui.ctx().input.key_pressed(Key::Escape) {
             answer = Some(NameAnswer::Cancel);
@@ -211,9 +232,8 @@ pub(super) fn name_dialog<D>(
             answer = Some(NameAnswer::Save);
         }
         if let NameState::Blocked(text) | NameState::Taken(text) = &state {
-            let warning = super::theme::Palette::invariant_status().warning;
             ui.add_space(4.0);
-            Label::new(text).color(warning).show(ui);
+            Note::new(text).warning().show(ui);
         }
         if let NameState::Goes(path) = &state {
             ui.add_space(4.0);
@@ -387,19 +407,13 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
         let path = state.target_folder.join(state.current_file_name());
         let path = path.to_string_lossy().replace('\\', "/");
         row("Goes to", "The folder that the Assets panel shows").show(ui, |ui| {
-            let room = ui.available_size().x;
-            let font = ui.style().fonts.body;
             let whole = format!("content/{path}");
-            let shown = ui.painter().elide(&whole, font, room, Elide::Start);
-            let label = Label::new(shown).wrap(false).show(ui);
-            if label.hovered {
-                show_tooltip_for(ui, label.rect, &whole);
-            }
+            ReadSlot::new(&whole).cut(Elide::Start).show(ui);
         });
         if asset_source::exists(&path) {
-            let warning = super::theme::Palette::invariant_status().warning;
+            ui.add_space(ROW_GAP);
             let text = "This file is there already, and will be replaced.";
-            Label::new(text).color(warning).show(ui);
+            Note::new(text).warning().show(ui);
         }
         ui.add_space(12.0);
         let bar = ButtonBar::new()

@@ -149,6 +149,8 @@ mod object_values;
 #[cfg(feature = "editor")]
 mod object_values_crusty;
 #[cfg(feature = "editor")]
+pub mod path_field;
+#[cfg(feature = "editor")]
 mod pick_list;
 mod picture;
 pub mod play_mode;

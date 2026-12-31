@@ -1,6 +1,8 @@
 //! The pages of Project Settings. Input is in `input_editors_crusty`, Plugins in
 //! `plugin_manager`.
 
+use std::path::Path;
+
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::math::{Rect, Vec2};
@@ -11,6 +13,7 @@ use super::build_dialog::BuildTarget;
 use super::input_editors_crusty::draw_input_page;
 use super::input_labels::pretty_name;
 use super::input_page::InputPage;
+use super::path_field::{Browse, PathField};
 use super::plugin_manager::{plugin_manager_page, PluginManagerState};
 use super::project_config::{ProjectConfig, SERVER_WORLD_SCENE};
 use super::settings_crusty::{scrolling, ProjectCtx, ProjectPage};
@@ -131,19 +134,31 @@ fn project(
         "Usual target",
         "What Build Game builds if you do not choose another",
     ];
-    let targets = [
-        BuildTarget::Standalone,
-        BuildTarget::MpClient,
-        BuildTarget::MpServer,
-    ];
-    let label = |target: BuildTarget| target.label();
     let target = &mut c.build_target;
-    rows.choice(ui, words, target, saved.build_target, &targets, label);
+    let targets = BuildTarget::ALL;
+    let usual = saved.build_target;
+    rows.choice(ui, words, target, usual, &targets, BuildTarget::label);
     let words = [
         "Output folder",
         "Where the built game goes, from the folder of the project",
     ];
-    rows.text(ui, words, &mut c.build_output_dir, &saved.build_output_dir);
+    let now = &mut c.build_output_dir;
+    let saved = &saved.build_output_dir;
+    let is_changed = now != saved;
+    let back = rows.row(
+        ui,
+        words,
+        is_changed,
+        || saved.clone(),
+        |ui| {
+            PathField::new("project output", now, Browse::Folder)
+                .relative_to(Path::new("."))
+                .show(ui);
+        },
+    );
+    if back {
+        now.clone_from(saved);
+    }
     if let Ok(folder) = std::path::absolute(&c.build_output_dir) {
         rows.note(ui, &folder.display().to_string(), false);
         // Not everybody has built it yet.

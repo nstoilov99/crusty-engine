@@ -1174,6 +1174,8 @@ impl App {
                     bd.settings.module = project_config.net_module.clone();
                     if headless.is_some() {
                         bd.forbid("A headless run does not build.");
+                    } else {
+                        rust_engine::engine::editor::path_field::allow_dialogs();
                     }
                     bd
                 },
@@ -2147,7 +2149,7 @@ impl App {
                 let ps = &self.editor.ui.settings.prefs.play;
                 let (host, module) = (ps.host.clone(), ps.module.clone());
                 self.editor.console.messages.push(LogMessage::info(format!(
-                    "Listen Server ready: connecting to {host} / {module}"
+                    "The server is up. Joining {module} at {host}"
                 )));
                 self.join_server(&host, &module);
             }
@@ -2155,7 +2157,7 @@ impl App {
                 self.editor
                     .console
                     .messages
-                    .push(LogMessage::error(format!("Listen Server failed: {e}")));
+                    .push(LogMessage::error(format!("The server did not start: {e}")));
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {
                 self.listen_server_rx = Some(rx);
@@ -8584,7 +8586,7 @@ impl App {
 
     // === Play Mode Management ===
 
-    /// A Listen Server runs on this PC; the settings may name another one.
+    /// To host a game runs a server on this PC; the settings may name another one.
     fn can_listen(&self) -> bool {
         let play = &self.editor.ui.settings.prefs.play;
         play.mode != NetPlayMode::ListenServer
@@ -8611,12 +8613,12 @@ impl App {
         self.editor.ui.start_screen = None;
 
         // M9.6 P4: a listen server is by definition local — refuse before
-        // any play state changes (use Play As Client for remote servers).
+        // any play state changes: to join a server is for the others.
         if !self.can_listen() {
             let host = &self.editor.ui.settings.prefs.play.host;
             self.editor.console.messages.push(LogMessage::error(format!(
-                "Listen Server requires a local host (got '{host}') — use Play As Client \
-                 for remote servers"
+                "Host a game runs the server on this computer, and '{host}' is another one. \
+                 Choose Join a server for that"
             )));
             return;
         }
@@ -8696,15 +8698,16 @@ impl App {
         match ps.mode {
             NetPlayMode::Client => {
                 let (host, module) = (ps.host.clone(), ps.module.clone());
-                self.editor.console.messages.push(LogMessage::info(format!(
-                    "Play As Client: connecting to {host} / {module}"
-                )));
+                self.editor
+                    .console
+                    .messages
+                    .push(LogMessage::info(format!("Joining {module} at {host}")));
                 self.join_server(&host, &module);
                 self.editor.play.net_scene_warned = false;
             }
             NetPlayMode::ListenServer => {
                 self.editor.console.messages.push(LogMessage::info(format!(
-                    "Listen Server: ensuring local SpacetimeDB + publishing '{}'…",
+                    "Starting a server on this computer, with '{}'…",
                     ps.module
                 )));
                 self.listen_server_rx = game_shared::net::local::local_port(&ps.host)
