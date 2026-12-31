@@ -313,13 +313,14 @@ only reads those, through `vulkano_shaders::shader! { bytes: … }`, so it needs
 no shader compiler.
 
 - **Run it after every change to GLSL,** also to a file that others include.
-  The build does not notice that a compiled file is old: `cargo xtask shaders
-  --check`, a step of the Linux gate, does.
+  The build does not notice that a compiled file is old. A test of `xtask` does
+  on every system, by the fingerprints in `spirv/sources.txt`, and `cargo xtask
+  shaders --check`, a step of the Linux gate, compiles again and compares.
 - **The version of `glslc` is pinned** (`glslc::PINNED`, Ubuntu 24.04's
   package), for another one writes other code. With another, as that of the
   Vulkan SDK on Windows, the command works and says so: good to try a change
   with, but what is committed comes from the pinned one.
-- **After a merge with a conflict in a `.spv`** take either side and run the
+- **After a merge with a conflict in `spirv/`** take either side and run the
   command: the file follows from the GLSL.
 - File names are the names of the compiled files, so two folders cannot have a
   shader of the same name. A file that is only included ends in `.glsl`.

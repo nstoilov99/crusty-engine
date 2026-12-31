@@ -129,6 +129,24 @@ impl MacroInput {
     }
 }
 
+/// What `ty` can be.
+const STAGES: [&str; 14] = [
+    "vertex",
+    "tess_ctrl",
+    "tess_eval",
+    "geometry",
+    "task",
+    "mesh",
+    "fragment",
+    "compute",
+    "raygen",
+    "anyhit",
+    "closesthit",
+    "miss",
+    "intersection",
+    "callable",
+];
+
 impl Parse for MacroInput {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         let mut root_path_env = None;
@@ -186,6 +204,7 @@ impl Parse for MacroInput {
 
                         let in_shader_definition;
                         braced!(in_shader_definition in in_braces);
+                        let mut stage = None;
 
                         while !in_shader_definition.is_empty() {
                             let field_ident = in_shader_definition.parse::<Ident>()?;
@@ -197,8 +216,17 @@ impl Parse for MacroInput {
                                     shaders.entry(name.clone()).or_default(),
                                     &in_shader_definition,
                                 )?,
-                                // The original asks for it. The SPIR-V says it itself.
-                                "ty" => drop(in_shader_definition.parse::<LitStr>()?),
+                                // Asked for as in the original, though the SPIR-V says it.
+                                "ty" => {
+                                    let lit = in_shader_definition.parse::<LitStr>()?;
+                                    if stage.is_some() {
+                                        bail!(lit, "field `ty` is already defined");
+                                    }
+                                    if !STAGES.contains(&lit.value().as_str()) {
+                                        bail!(lit, "expected one of {STAGES:?}");
+                                    }
+                                    stage = Some(lit);
+                                }
                                 field => bail!(
                                     field_ident,
                                     "expected `bytes` or `ty` as a field, found `{field}`",
@@ -216,6 +244,9 @@ impl Parse for MacroInput {
 
                         if shaders.get(&name).is_none_or(Option::is_none) {
                             bail!(name_ident, "please specify the `bytes` of shader `{name}`");
+                        }
+                        if stage.is_none() {
+                            bail!(name_ident, "please specify the `ty` of shader `{name}`");
                         }
                     }
 
@@ -349,3 +380,22 @@ macro_rules! bail {
     };
 }
 use bail;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_named_shader_has_one_stage() {
+        let refused = |fields: &str| {
+            let input = format!("shaders: {{ first: {{ {fields} }} }}");
+            let input = syn::parse_str::<MacroInput>(&input);
+            input.err().map(|e| e.to_string()).unwrap_or_default()
+        };
+        assert_eq!(refused(r#"ty: "compute", bytes: "a""#), "");
+        assert!(refused(r#"bytes: "a""#).contains("specify the `ty`"));
+        assert!(refused(r#"ty: "pixel", bytes: "a""#).contains("expected one of"));
+        let twice = refused(r#"ty: "compute", ty: "compute", bytes: "a""#);
+        assert!(twice.contains("already defined"));
+    }
+}

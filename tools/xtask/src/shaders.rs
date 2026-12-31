@@ -9,6 +9,9 @@ use crate::at;
 use crate::project::root;
 
 const SHADERS: &str = "engine/src/engine/rendering/shaders";
+/// What the SPIR-V was made from: the fingerprint of each source, also of those
+/// that are only included. It tells without a compiler that one has changed.
+const SOURCES: &str = "sources.txt";
 
 pub fn run(args: &[String]) -> Result<bool, String> {
     let check = match args {
@@ -31,7 +34,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
 
     let shaders = root().join(SHADERS);
     let folder = shaders.join("spirv");
-    let compiled = compile_all(&shaders)?;
+    let mut compiled = compile_all(&shaders)?;
+    let count = compiled.len();
+    compiled.insert(SOURCES.to_string(), sources(&shaders)?.into_bytes());
     let mut changed = 0;
     for (name, spirv) in &compiled {
         let path = folder.join(name);
@@ -47,7 +52,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     }
     for path in files(&folder)? {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if compiled.contains_key(name.as_ref()) {
+        // Any other file here is not ours to remove.
+        let ours = path.parent() == Some(&folder) && name.ends_with(".spv");
+        if !ours || compiled.contains_key(name.as_ref()) {
             continue;
         }
         changed += 1;
@@ -56,7 +63,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             std::fs::remove_file(&path).map_err(at(&path))?;
         }
     }
-    println!("{} shaders, {changed} changed", compiled.len());
+    println!("{count} shaders, {changed} files changed");
     if check && changed > 0 {
         println!("`cargo xtask shaders` compiles them again.");
     }
@@ -97,18 +104,57 @@ fn compile_all(shaders: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     })
 }
 
-/// Every file under the folder. None if it is not there.
+/// The text of [`SOURCES`]: a line for each, `<fingerprint> <path from here>`.
+fn sources(shaders: &Path) -> Result<String, String> {
+    let mut lines = Vec::new();
+    for path in files(shaders)? {
+        let kind = path.extension().and_then(|extension| extension.to_str());
+        if !matches!(kind, Some("vert" | "frag" | "comp" | "glsl")) {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).map_err(at(&path))?;
+        let name = path.strip_prefix(shaders).unwrap_or(&path);
+        let name = name.to_string_lossy().replace('\\', "/");
+        lines.push((name, glslc::fingerprint(&source)));
+    }
+    lines.sort();
+    let lines = lines.iter().map(|(name, hash)| format!("{hash} {name}\n"));
+    Ok(lines.collect())
+}
+
+/// Every file under the folder, without following a link. None if it is not there.
 fn files(folder: &Path) -> Result<Vec<PathBuf>, String> {
     let mut found = Vec::new();
     if !folder.exists() {
         return Ok(found);
     }
     for entry in std::fs::read_dir(folder).map_err(at(folder))? {
-        let path = entry.map_err(at(folder))?.path();
-        match path.is_dir() {
-            true => found.extend(files(&path)?),
-            false => found.push(path),
+        let entry = entry.map_err(at(folder))?;
+        let kind = entry.file_type().map_err(at(folder))?;
+        if kind.is_dir() {
+            found.extend(files(&entry.path())?);
+        } else if kind.is_file() {
+            found.push(entry.path());
         }
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The build does not notice that a source has changed since. This does,
+    /// also where there is no `glslc`.
+    #[test]
+    fn the_sources_are_those_that_were_compiled() {
+        let shaders = root().join(SHADERS);
+        let compiled = std::fs::read_to_string(shaders.join("spirv").join(SOURCES));
+        let compiled = compiled.expect("the list is in Git");
+        let now = sources(&shaders).expect("readable");
+        assert!(
+            now.lines().eq(compiled.lines()),
+            "run `cargo xtask shaders`"
+        );
+    }
 }

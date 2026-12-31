@@ -8,3 +8,4 @@ engine/tests/data/* text eol=lf
 tools/big_world/src/*.ron text eol=lf
 # Compiled shaders.
 *.spv binary
+engine/src/engine/rendering/shaders/spirv/sources.txt text eol=lf

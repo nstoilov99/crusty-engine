@@ -22,9 +22,9 @@ pub fn shader_dir() -> PathBuf {
 pub struct ShaderSources {
     pub vertex: PathBuf,
     pub fragment: PathBuf,
-    /// Files that a shader which is not rebuilt shares with these, and what was in them
-    /// when the editor was built: with another content the two would not agree.
-    fixed: Vec<(PathBuf, &'static str)>,
+    /// Files that a shader which is not rebuilt shares with these. With another content than
+    /// that one was compiled from, the two would not agree.
+    fixed: Vec<&'static str>,
 }
 
 #[cfg(feature = "editor")]
@@ -39,20 +39,24 @@ impl ShaderSources {
         }
     }
 
-    /// `built` is what the editor was built with (`include_str!`).
-    pub fn with_fixed(mut self, file: &str, built: &'static str) -> Self {
-        self.fixed.push((shader_dir().join(file), built));
+    pub fn with_fixed(mut self, files: &[&'static str]) -> Self {
+        self.fixed.extend(files);
         self
     }
 
-    fn check_fixed(&self) -> Result<(), glslc::ShaderError> {
-        for (path, built) in &self.fixed {
-            let now = std::fs::read_to_string(path);
-            if !now.is_ok_and(|now| now.lines().eq(built.lines())) {
+    /// `compiled` is the list that `cargo xtask shaders` writes.
+    fn check_fixed(&self, compiled: &str) -> Result<(), glslc::ShaderError> {
+        for file in &self.fixed {
+            let path = shader_dir().join(file);
+            let now = std::fs::read_to_string(&path).unwrap_or_default();
+            let now = format!("{} {file}", glslc::fingerprint(&now));
+            if !compiled.lines().any(|line| line == now) {
                 return Err(glslc::ShaderError {
-                    path: path.clone(),
+                    path,
                     line: None,
-                    message: "a change here needs a rebuild of the editor".to_string(),
+                    message: "after a change here run `cargo xtask shaders` and build the editor \
+                              again"
+                        .to_string(),
                 });
             }
         }
@@ -78,13 +82,9 @@ fn add_with_includes(path: &Path, files: &mut Vec<PathBuf>) {
     if files.contains(&path) {
         return;
     }
-    let source = std::fs::read_to_string(&path).unwrap_or_default();
     files.push(path.clone());
-    for line in source.lines() {
-        let include = line.trim().strip_prefix("#include");
-        if let Some(name) = include.and_then(|rest| rest.split('"').nth(1)) {
-            add_with_includes(&path.with_file_name(name), files);
-        }
+    for (_, included) in glslc::includes(&path) {
+        add_with_includes(&included, files);
     }
 }
 
@@ -146,7 +146,10 @@ impl RegistryEntry {
     /// Compiles the sources and swaps the pipeline in. On failure the old
     /// pipeline stays in place.
     fn rebuild(&self, device: &Arc<vulkano::device::Device>) -> Result<(), PipelineError> {
-        self.sources.check_fixed().map_err(PipelineError::Shader)?;
+        let compiled = include_str!("shaders/spirv/sources.txt");
+        self.sources
+            .check_fixed(compiled)
+            .map_err(PipelineError::Shader)?;
         let vs = glslc::compile(&self.sources.vertex).map_err(PipelineError::Shader)?;
         let fs = glslc::compile(&self.sources.fragment).map_err(PipelineError::Shader)?;
         let pipeline = (self.build)(device, &vs, &fs)?;
@@ -289,17 +292,17 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_others_were_built_with_must_not_change() {
-        let sources = || ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag");
+    fn a_file_that_others_were_compiled_from_must_not_change() {
         let file = "deferred/local_lights.glsl";
-        let built = include_str!("shaders/deferred/local_lights.glsl");
-        assert!(sources().with_fixed(file, built).check_fixed().is_ok());
-        let error = sources().with_fixed(file, "another").check_fixed();
-        let error = error
-            .expect_err("it is not what it was built with")
-            .to_string();
+        let sources = ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag")
+            .with_fixed(&[file]);
+        let compiled = include_str!("shaders/spirv/sources.txt");
+        assert!(sources.check_fixed(compiled).is_ok());
+        let another = format!("{} {file}\n", glslc::fingerprint("another"));
+        let error = sources.check_fixed(&another);
+        let error = error.expect_err("it was compiled from another").to_string();
         assert!(
-            error.contains("local_lights.glsl") && error.contains("rebuild"),
+            error.contains("local_lights.glsl") && error.contains("cargo xtask shaders"),
             "{error}"
         );
     }

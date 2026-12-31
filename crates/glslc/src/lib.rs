@@ -44,16 +44,67 @@ pub fn compile(path: &Path) -> Result<Vec<u32>, ShaderError> {
         line: None,
         message,
     };
+    // `glslc` would go round until the memory is full.
+    check_includes(path, &mut Vec::new())?;
     let output = run(&[path, "-o".as_ref(), "-".as_ref()]).map_err(error)?;
     if !output.status.success() {
         let text = String::from_utf8_lossy(&output.stderr);
-        return Err(first_error(&text).unwrap_or_else(|| error(text.trim().to_string())));
+        let whole = || error(format!("glslc: {}: {}", output.status, text.trim()));
+        return Err(first_error(&text).unwrap_or_else(whole));
     }
     let (words, rest) = output.stdout.as_chunks::<4>();
     if words.is_empty() || !rest.is_empty() {
         return Err(error("glslc wrote no SPIR-V".to_string()));
     }
     Ok(words.iter().map(|word| u32::from_le_bytes(*word)).collect())
+}
+
+/// What the file includes, with the line of each. Empty if it cannot be read:
+/// the compiler reports that.
+pub fn includes(path: &Path) -> Vec<(u32, PathBuf)> {
+    let source = std::fs::read_to_string(path).unwrap_or_default();
+    let include = |line: &str| {
+        let directive = line.trim_start().strip_prefix('#')?.trim_start();
+        let name = directive.strip_prefix("include")?.split('"').nth(1)?;
+        Some(path.with_file_name(name))
+    };
+    let lines = (1..).zip(source.lines());
+    lines
+        .filter_map(|(number, line)| Some((number, include(line)?)))
+        .collect()
+}
+
+/// Refuses a file that comes to include itself. `open` has those that lead to it.
+fn check_includes(path: &Path, open: &mut Vec<PathBuf>) -> Result<(), ShaderError> {
+    let Ok(file) = path.canonicalize() else {
+        return Ok(());
+    };
+    open.push(file);
+    for (line, included) in includes(path) {
+        if included
+            .canonicalize()
+            .is_ok_and(|file| open.contains(&file))
+        {
+            return Err(ShaderError {
+                path: path.to_path_buf(),
+                line: Some(line),
+                message: format!("{} comes to include itself", included.display()),
+            });
+        }
+        check_includes(&included, open)?;
+    }
+    open.pop();
+    Ok(())
+}
+
+/// Tells one content of a source from another (FNV-1a), whatever its line
+/// endings are.
+pub fn fingerprint(source: &str) -> String {
+    let bytes = source.lines().flat_map(|line| line.bytes().chain(*b"\n"));
+    let hash = bytes.fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:016x}")
 }
 
 /// Whether a test can compile. Without `glslc` it skips, as one that needs a
@@ -125,9 +176,20 @@ mod tests {
         let words = compile(&shader).expect("corrected");
         assert_eq!(words[0], 0x0723_0203, "SPIR-V starts with this number");
 
+        std::fs::write(&included, "\n #  include \"main.frag\"\n").expect("written");
+        let error = compile(&shader).expect_err("it would never end");
+        assert_eq!(error.path.file_name(), included.file_name(), "{error}");
+        assert_eq!(error.line, Some(2), "{error}");
+
         std::fs::remove_dir_all(dir).expect("removed");
         let error = compile(&shader).expect_err("no such file");
         assert!(error.message.contains("main.frag"), "{error}");
+    }
+
+    #[test]
+    fn a_fingerprint_is_the_same_on_windows() {
+        assert_eq!(fingerprint("a\nb\n"), fingerprint("a\r\nb\r\n"));
+        assert_ne!(fingerprint("a\nb\n"), fingerprint("ab\n"));
     }
 
     #[test]
