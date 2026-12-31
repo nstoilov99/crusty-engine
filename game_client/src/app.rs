@@ -5257,6 +5257,14 @@ impl App {
         if graphs.any(|it| std::mem::take(&mut it.asks_input_settings)) {
             self.editor.ui.settings.open_project(ProjectPage::Input);
         }
+        // A variable was chosen: it is edited in Details, wherever that is.
+        let graphs = self.editor.scene.graph_editors.values_mut();
+        let asks_details = graphs.fold(false, |asks, it| {
+            asks | std::mem::take(&mut it.vars.asks_details)
+        });
+        if asks_details {
+            self.show_graph_details();
+        }
         // "Clear trace" (GS-3): the taken-path tint and the pulse history are
         // one session's statement, and the recorder that owns them lives on
         // the instance — so the panel names the graph and the host does it.
@@ -8520,6 +8528,19 @@ impl App {
             self.editor.ui.crusty_dock.close_tab(&tab);
         }
         self.write_layout();
+    }
+
+    /// Bring the Details panel of graphs to the front, or open it. One in a window of its
+    /// own is there already.
+    #[cfg(feature = "editor")]
+    fn show_graph_details(&mut self) {
+        let tab = EditorTab::GraphDetails;
+        let id = dock_crusty::tab_id(&tab);
+        let mut windows = self.crusty_floats.values();
+        let dock = &mut self.editor.ui.crusty_dock;
+        if !dock.is_tab_showing(&tab) && !windows.any(|it| it.tree.contains_tab(&id)) {
+            dock.open_tab(tab);
+        }
     }
 
     /// Write the layout file, so that a choice in the layout menu is there

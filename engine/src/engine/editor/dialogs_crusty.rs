@@ -167,6 +167,26 @@ pub(super) fn confirm_dialog_with(
     answer
 }
 
+/// A question before something that takes nothing away for good.
+pub(super) fn question_dialog(ui: &mut Ui, [title, message, does]: [&str; 3]) -> Option<bool> {
+    let mut open = true;
+    let mut answer = None;
+    dialog_window(title, 400.0).open(&mut open).show(ui, |ui| {
+        message_lines(ui, message);
+        ui.add_space(12.0);
+        let bar = ButtonBar::new().right(Button::new("Cancel"));
+        let clicked = bar.right(Button::new(does).primary()).show(ui);
+        answer = clicked.map(|at| at == 1);
+    });
+    let answer = answer.or((!open).then_some(false));
+    if answer.is_some() {
+        // The button has the keys, and is not drawn again.
+        ui.ctx_mut().clear_focus();
+        ui.ctx_mut().input.consume_keys_and_presses();
+    }
+    answer
+}
+
 /// What the name in a [`name_dialog`] is good for.
 pub(super) enum NameState {
     Free,
