@@ -49,10 +49,14 @@ fn dirty_keys<T>(
     keys.into_iter()
 }
 
+fn save_question(name: &str) -> String {
+    format!("Save changes to “{name}”?")
+}
+
 fn exit_message(unsaved: &[String]) -> String {
     if let [one] = unsaved {
         let name = one.split_once(": ").map_or(one.as_str(), |(_, name)| name);
-        return format!("Save changes to “{name}”?");
+        return save_question(name);
     }
     let mut lines = vec!["Save changes to these items?".to_string(), String::new()];
     lines.extend(listed(unsaved));
@@ -402,7 +406,7 @@ impl App {
         self.editor.services.dialogs.save_discard_cancel(
             ("close_scene", id),
             "Save Changes?",
-            exit_message(std::slice::from_ref(&scene.name)),
+            save_question(&scene.name),
             EditorAction::SaveAndClose(CloseTarget::Scene(id)),
             EditorAction::DiscardAndClose(CloseTarget::Scene(id)),
         );
@@ -489,7 +493,7 @@ impl App {
         self.editor.services.dialogs.save_discard_cancel(
             ("close_document", tab),
             "Save Changes?",
-            exit_message(std::slice::from_ref(&key)),
+            save_question(&key),
             EditorAction::SaveAndClose(target.clone()),
             EditorAction::DiscardAndClose(target),
         );
@@ -650,6 +654,10 @@ mod tests {
             "Save changes to these items?\n\nScene: a\nb.graph"
         );
         assert_eq!(exit_message(&few[..1]), "Save changes to “a”?");
+        assert_eq!(
+            exit_message(&["Scene: Map: east".into()]),
+            save_question("Map: east")
+        );
         let many: Vec<String> = (0..LISTED + 3).map(|n| n.to_string()).collect();
         let message = exit_message(&many);
         assert!(message.ends_with("\n7\nand 3 more"), "{message}");
