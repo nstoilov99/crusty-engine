@@ -131,7 +131,7 @@ impl Terrain {
         mut read: impl FnMut(&str) -> Result<Vec<u8>, String>,
     ) -> (Self, Vec<String>) {
         let (mut terrain, mut missing) = (Self::default(), Vec::new());
-        for SectorEntry { coord, heights } in sectors {
+        for SectorEntry { coord, heights, .. } in sectors {
             let sector = read(heights)
                 .and_then(|bytes| Sector::read(&bytes).map_err(|e| format!("{heights}: {e}")));
             match sector {

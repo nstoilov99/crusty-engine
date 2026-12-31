@@ -7,6 +7,7 @@
 //! naming conventions.
 
 use crate::collision::heights::is_in_reach;
+use crate::props::{PropKind, PropList};
 use crate::terrain::SECTOR_CELLS;
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +29,12 @@ pub struct WorldManifest {
     pub cells: Vec<CellEntry>,
     pub zones: Vec<ZoneEntry>,
     pub spawn_points: Vec<SpawnPoint>,
+    /// What the props of all lists are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prop_kinds: Vec<PropKind>,
+    /// Those that are always there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub large_props: Option<PropList>,
 }
 
 impl content_format::Content for WorldManifest {
@@ -53,12 +60,29 @@ impl WorldManifest {
             return Err(format!("cell {x}, {y} is too far away"));
         }
         // Spelled in the one way that the client, the cook and a package all understand.
-        let is_good = |path: &str| path.ends_with(".heights") && is_below_the_root(path);
-        if let Some(sector) = self.sectors.iter().find(|it| !is_good(&it.heights)) {
-            let path = &sector.heights;
-            return Err(format!(
-                "'{path}' is no path of a .heights file below `content`"
-            ));
+        let is_file = |path: &str, kind: &str| match path.ends_with(kind) && is_below_the_root(path)
+        {
+            true => Ok(()),
+            false => Err(format!(
+                "'{path}' is no path of a {kind} file below `content`"
+            )),
+        };
+        for sector in &self.sectors {
+            is_file(&sector.heights, ".heights")?;
+        }
+        for kind in &self.prop_kinds {
+            is_file(&kind.material, ".material")?;
+            if !is_below_the_root(&kind.mesh) {
+                return Err(format!("'{}' is no path below `content`", kind.mesh));
+            }
+        }
+        let of_sectors = self.sectors.iter().filter_map(|it| it.props.as_ref());
+        for list in of_sectors.chain(&self.large_props) {
+            is_file(&list.path, ".props")?;
+            let (counts, kinds) = (list.counts.len(), self.prop_kinds.len());
+            if counts != kinds {
+                return Err(format!("'{}' counts {counts} kinds of {kinds}", list.path));
+            }
         }
         let is_id = |cell: &CellEntry| uuid::Uuid::parse_str(&cell.root_entity_guid).is_ok();
         if let Some(cell) = self.cells.iter().find(|cell| !is_id(cell)) {
@@ -88,6 +112,9 @@ pub struct SectorEntry {
     pub coord: [i32; 2],
     /// Content-relative path of a `terrain::Sector`.
     pub heights: String,
+    /// Those that are there as long as the sector shows its cells.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub props: Option<PropList>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -135,6 +162,7 @@ mod tests {
             sectors: vec![SectorEntry {
                 coord: sector,
                 heights: heights.into(),
+                props: None,
             }],
             cells: vec![CellEntry {
                 coord: cell,
@@ -144,6 +172,8 @@ mod tests {
             }],
             zones: Vec::new(),
             spawn_points: Vec::new(),
+            prop_kinds: Vec::new(),
+            large_props: None,
         };
         const ID: &str = "67e55044-10b1-426f-9247-bb680e5fe0c8";
         let check = |sector, heights, cell, id| {
@@ -167,6 +197,31 @@ mod tests {
             "C:/terrain/a.heights",
         ] {
             assert!(check([0, 0], path, [0, 0], ID).is_some(), "{path}");
+        }
+
+        let list = |path: &str, counts: &[u32]| {
+            Some(PropList {
+                path: path.into(),
+                counts: counts.into(),
+            })
+        };
+        let check = |mesh: &str, material: &str, large, small| {
+            let mut manifest = manifest([0, 0], good, [0, 0], ID);
+            let (mesh, material) = (mesh.into(), material.into());
+            manifest.prop_kinds = vec![PropKind { mesh, material }];
+            manifest.large_props = large;
+            manifest.sectors[0].props = small;
+            manifest.check("scenes/a.scene").is_ok()
+        };
+        let (mesh, material) = ("models/a.mesh", "materials/a.material");
+        let props = || list("props/a.props", &[3]);
+        assert!(check(mesh, material, props(), props()));
+        assert!(check(mesh, material, None, None));
+        assert!(!check("../a.mesh", material, props(), props()));
+        assert!(!check(mesh, "", props(), props()));
+        for wrong in [list("props/a.bin", &[3]), list("props/a.props", &[3, 4])] {
+            assert!(!check(mesh, material, wrong.clone(), None));
+            assert!(!check(mesh, material, None, wrong));
         }
     }
 }

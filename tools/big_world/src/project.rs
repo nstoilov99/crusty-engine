@@ -2,6 +2,7 @@
 
 use crate::{height, props, random, textures};
 use game_shared::collision::heights::{SPACING, SQUARES};
+use game_shared::props::{counts, to_bytes, Prop, PropKind, PropList};
 use game_shared::terrain::{Sector, SECTOR_CELLS};
 use game_shared::world_grid::CHUNK_SIZE;
 use game_shared::world_manifest::{
@@ -17,6 +18,7 @@ use rust_engine::engine::ecs::components::{
 };
 use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::scene::{EntityData, SceneFile};
+use rust_engine::engine::world::ground::cells_of;
 use serde::Serialize;
 
 pub const SCENE: &str = "scenes/big_world.scene";
@@ -55,19 +57,47 @@ pub fn files(cells: i32, change: Change) -> Result<impl Iterator<Item = File>, S
             ));
         }
     }
+    let height = if change.rough {
+        height::rough
+    } else {
+        height::height
+    };
+    let mut large = Vec::new();
+    let mut small = Vec::new();
+    for at in square(cells / SECTOR_CELLS) {
+        let props = cells_of(at).flat_map(|cell| props::in_cell(cell, height));
+        let (these, others): (Vec<_>, Vec<_>) = props.partition(props::is_large);
+        large.extend(these);
+        small.push(list(&format!("{}_{}", at.x, at.y), &others));
+    }
+    let (large, large_file) = list("large", &large);
+    let (small, small_files): (Vec<_>, Vec<_>) = small.into_iter().unzip();
     let content = |(path, bytes): File| (format!("content/{path}"), bytes);
     let sectors = square(cells / SECTOR_CELLS).map(move |at| (sector_path(at), sector(at, change)));
     let mut files = vec![
         (
             "project.ron".to_string(),
             // Nothing names the props yet.
-            format!("(\n    name: \"Big World\",\n    default_scene: \"{SCENE}\",\n    always_packed: [\"models/\"],\n)\n").into(),
+            format!("(\n    name: \"Big World\",\n    default_scene: \"{SCENE}\",\n)\n").into(),
         ),
         content(("input/default.input".into(), INPUT.to_vec())),
-        content((SCENE.into(), scene().to_text(&ComponentRegistry::engine()).into())),
-        content((PROPS_SCENE.into(), props_scene().to_text(&ComponentRegistry::engine()).into())),
-        (PROPS_PATH.into(), include_bytes!("props.camera.ron").to_vec()),
-        content(("world/big_world.world.ron".into(), text(&manifest(cells))?)),
+        content((
+            SCENE.into(),
+            scene().to_text(&ComponentRegistry::engine()).into(),
+        )),
+        content((
+            PROPS_SCENE.into(),
+            props_scene().to_text(&ComponentRegistry::engine()).into(),
+        )),
+        (
+            PROPS_PATH.into(),
+            include_bytes!("props.camera.ron").to_vec(),
+        ),
+        content((
+            "world/big_world.world.ron".into(),
+            text(&manifest(cells, small, large))?,
+        )),
+        content(large_file),
     ];
     for material in 0..textures::EACH * 2 {
         files.extend(material_files(material)?.map(content));
@@ -82,7 +112,10 @@ pub fn files(cells: i32, change: Change) -> Result<impl Iterator<Item = File>, S
         files.push(content((ImportFile::path(&path), text(&import)?)));
         files.push(content((path, mesh_binary_bytes(mesh))));
     }
-    Ok(files.into_iter().chain(sectors.map(content)))
+    let files = files
+        .into_iter()
+        .chain(small_files.into_iter().map(content));
+    Ok(files.chain(sectors.map(content)))
 }
 
 /// A package has to have one, and it is the same for every project of this engine.
@@ -248,16 +281,31 @@ fn props_scene() -> SceneFile {
     }
 }
 
-fn manifest(cells: i32) -> WorldManifest {
+fn list(name: &str, props: &[Prop]) -> (PropList, File) {
+    let list = PropList {
+        path: format!("props/big_world/{name}.props"),
+        counts: counts(props, props::KINDS * 2),
+    };
+    let file = (list.path.clone(), to_bytes(props));
+    (list, file)
+}
+
+/// `small` are those of the sectors, row by row.
+fn manifest(cells: i32, small: Vec<PropList>, large: PropList) -> WorldManifest {
     let cell = |at: IVec2| CellEntry {
         coord: at.into(),
         zone_id: 0,
         root_entity_guid: id(at, 2),
         collision_chunk: format!("collision/big_world/{}_{}.ccol", at.x, at.y),
     };
-    let sector = |at: IVec2| SectorEntry {
+    let sector = |(at, props): (IVec2, PropList)| SectorEntry {
         coord: at.into(),
         heights: sector_path(at),
+        props: Some(props),
+    };
+    let kind = |kind: usize| PropKind {
+        mesh: props::mesh_path(kind),
+        material: material_path(textures::EACH + kind % textures::EACH),
     };
     let ground = height::height(IVec2::ZERO);
     WorldManifest {
@@ -269,7 +317,10 @@ fn manifest(cells: i32) -> WorldManifest {
             step_height: 0.4,
             jump_gap: 3.0,
         },
-        sectors: square(cells / SECTOR_CELLS).map(sector).collect(),
+        sectors: square(cells / SECTOR_CELLS)
+            .zip(small)
+            .map(sector)
+            .collect(),
         cells: square(cells).map(cell).collect(),
         // No server has this world.
         zones: Vec::new(),
@@ -277,6 +328,8 @@ fn manifest(cells: i32) -> WorldManifest {
             name: "default_spawn".into(),
             position: [0.0, 0.0, ground + 0.5],
         }],
+        prop_kinds: (0..props::KINDS * 2).map(kind).collect(),
+        large_props: Some(large),
     }
 }
 
@@ -284,7 +337,7 @@ fn manifest(cells: i32) -> WorldManifest {
 mod tests {
     use super::*;
     use game_shared::hash::fnv1a_64;
-    use game_shared::terrain::Terrain;
+    use game_shared::terrain::{sector_of, Terrain};
     use game_shared::world_grid::chunk_coord;
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -313,21 +366,15 @@ mod tests {
             hashes.extend(fnv1a_64(path.as_bytes()).to_le_bytes());
             hashes.extend(fnv1a_64(&bytes).to_le_bytes());
         }
-        assert_eq!(hashes.len(), (5 + 8 * 3 + 16 * 2 + 1024) * 16);
+        assert_eq!(hashes.len(), (6 + 8 * 3 + 16 * 2 + 1024 * 2) * 16);
         for cell in square(height::CELLS) {
-            let props = props::in_cell(cell);
+            let props = props::in_cell(cell, height::height);
             assert!(
                 props.iter().all(|it| chunk_coord(it.place) == cell),
                 "{cell}"
             );
-            let numbers = props.into_iter().flat_map(|prop| {
-                let [x, y, z] = prop.place.to_array();
-                [prop.kind as f32, x, y, z, prop.turn, prop.size].map(f32::to_le_bytes)
-            });
-            let numbers: Vec<u8> = numbers.flatten().collect();
-            hashes.extend(fnv1a_64(&numbers).to_le_bytes());
         }
-        assert_eq!(format!("{:016x}", fnv1a_64(&hashes)), "d5ac2e0effce475a");
+        assert_eq!(format!("{:016x}", fnv1a_64(&hashes)), "51e8b0b3416d9047");
     }
 
     #[test]
@@ -343,8 +390,31 @@ mod tests {
         for cell in &manifest.cells {
             assert!(terrain.cell(cell.coord.into()).is_some(), "{cell:?}");
         }
+        // Each list has what the manifest says, where its sector is.
+        let read = |list: &PropList| {
+            let bytes = &small[&format!("content/{}", list.path)];
+            game_shared::props::read(bytes, &list.counts).expect("a list")
+        };
+        assert_eq!(
+            read(manifest.large_props.as_ref().expect("a list")).len(),
+            256 * 16
+        );
+        for sector in &manifest.sectors {
+            let props = read(sector.props.as_ref().expect("a list"));
+            assert_eq!(props.len(), 16 * 64);
+            let is_there = |it: &Prop| sector_of(chunk_coord(it.place)) == sector.coord.into();
+            assert!(props.iter().all(is_there), "{:?}", sector.coord);
+        }
+        for kind in &manifest.prop_kinds {
+            for path in [&kind.mesh, &kind.material] {
+                assert!(small.contains_key(&format!("content/{path}")), "{path}");
+            }
+        }
         for (path, bytes) in files(height::CELLS, Change::default()).expect("all made") {
-            if let Some(same) = small.get(&path).filter(|_| !path.contains("/world/")) {
+            if let Some(same) = small
+                .get(&path)
+                .filter(|_| !path.contains("/world/") && !path.ends_with("large.props"))
+            {
                 assert!(*same == bytes, "{path}");
             }
         }

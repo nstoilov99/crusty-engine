@@ -535,6 +535,8 @@ mod tests {
                 cells,
                 zones: Vec::new(),
                 spawn_points: Vec::new(),
+                prop_kinds: Vec::new(),
+                large_props: None,
             },
         }
     }

@@ -138,6 +138,7 @@ mod tests {
         let sectors = [[0, 0], [1, 0]].map(|coord| SectorEntry {
             coord,
             heights: String::new(),
+            props: None,
         });
         let ground = |piece| DrawnGround {
             piece,

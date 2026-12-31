@@ -1,8 +1,8 @@
 //! What stands on the ground: eight large and eight small rocks, and where each is.
 
-use crate::height::height;
 use crate::random;
 use game_shared::collision::heights::ground_under;
+use game_shared::props::Prop;
 use game_shared::world_grid::CHUNK_SIZE;
 use glam::{IVec2, Vec2, Vec3, Vec4};
 use rust_engine::engine::assets::model_loader::{ImportedMaterial, LoadedMesh, Model};
@@ -15,16 +15,8 @@ pub const KINDS: usize = 8;
 const LARGE: i32 = 4;
 const SMALL: i32 = 8;
 
-/// One that stands somewhere.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Prop {
-    /// Which of the meshes: below [`KINDS`] a large one, and a small one from there on.
-    pub kind: usize,
-    pub place: Vec3,
-    /// Around Z, in turns.
-    pub turn: f32,
-    /// Its longest side in metres. That of its mesh is 1.
-    pub size: f32,
+pub fn is_large(prop: &Prop) -> bool {
+    prop.kind < KINDS as u32
 }
 
 pub fn mesh_path(kind: usize) -> String {
@@ -35,8 +27,10 @@ pub fn mesh_path(kind: usize) -> String {
     format!("models/{sort}_{number}.mesh")
 }
 
-/// Those of a cell: 16 large ones of 2 to 12 m, and 64 small ones of 0.3 to 1 m.
-pub fn in_cell(cell: IVec2) -> Vec<Prop> {
+/// Those of a cell: 16 large ones of 2 to 12 m, and 64 small ones of 0.3 to 1 m. The kinds
+/// below [`KINDS`] are large. The longest side of each mesh is 1 m.
+/// They stand on the ground that `height` gives.
+pub fn in_cell(cell: IVec2, height: fn(IVec2) -> f32) -> Vec<Prop> {
     let mut props = Vec::with_capacity((LARGE * LARGE + SMALL * SMALL) as usize);
     for (row, first_kind, from, times) in [(LARGE, 0, 2.0, 6.0), (SMALL, KINDS, 0.3, 10.0 / 3.0)] {
         for i in 0..row * row {
@@ -48,9 +42,9 @@ pub fn in_cell(cell: IVec2) -> Vec<Prop> {
             // Far from the origin it can be rounded up into the next cell.
             let place = place.min((cell + 1).as_vec2() * CHUNK_SIZE - 0.001);
             props.push(Prop {
-                kind: first_kind + chance(2) as usize % KINDS,
-                place: place.extend(ground(place)),
-                turn: part(3),
+                kind: (first_kind + chance(2) as usize % KINDS) as u32,
+                place: place.extend(ground(place, height)),
+                heading: heading(part(3)),
                 size: from * power(times, chance(4)),
             });
         }
@@ -58,8 +52,23 @@ pub fn in_cell(cell: IVec2) -> Vec<Prop> {
     props
 }
 
+/// Where X points after so many turns. Systems do not agree on a sine, so it is the sum of its
+/// series.
+fn heading(turns: f32) -> Vec2 {
+    let angle = (f64::from(turns) - 0.5) * std::f64::consts::TAU;
+    let (mut cosine, mut sine, mut term) = (0.0, 0.0, 1.0);
+    for i in 0..15 {
+        cosine += term;
+        term *= angle / f64::from(i * 2 + 1);
+        sine += term;
+        term *= -angle / f64::from(i * 2 + 2);
+    }
+    // Half a turn was taken off.
+    Vec2::new(-cosine as f32, -sine as f32)
+}
+
 /// How high it is under a place.
-pub fn ground(place: Vec2) -> f32 {
+fn ground(place: Vec2, height: fn(IVec2) -> f32) -> f32 {
     ground_under(place, |at| Some(height(at))).unwrap_or(0.0)
 }
 
@@ -205,6 +214,7 @@ fn mesh(kind: usize) -> Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::height::height;
 
     #[test]
     fn the_meshes_are_closed_and_have_as_many_triangles_as_the_gate_says() {
@@ -263,17 +273,17 @@ mod tests {
     #[test]
     fn a_cell_has_as_many_props_as_the_gate_says_of_all_kinds_and_sizes() {
         let cells = (0..64).map(|i| IVec2::new(i % 8 * 16 - 64, i / 8 * 16 - 64));
-        let all: Vec<_> = cells.clone().map(in_cell).collect();
+        let all: Vec<_> = cells.clone().map(|cell| in_cell(cell, height)).collect();
         let mut kinds = [0; KINDS * 2];
         for (cell, props) in cells.zip(&all) {
-            let large = props.iter().filter(|prop| prop.kind < KINDS).count();
+            let large = props.iter().filter(|prop| is_large(prop)).count();
             assert_eq!((large, props.len()), (16, 80));
             for prop in props {
-                kinds[prop.kind] += 1;
+                kinds[prop.kind as usize] += 1;
                 let from = cell.as_vec2() * CHUNK_SIZE;
                 let within = prop.place.truncate() - from;
                 assert!(within.min_element() >= 0.0 && within.max_element() < CHUNK_SIZE);
-                let sizes = if prop.kind < KINDS {
+                let sizes = if is_large(prop) {
                     2.0..=12.0
                 } else {
                     0.3..=1.0
@@ -283,17 +293,26 @@ mod tests {
         }
         assert!(kinds.iter().all(|count| *count > 60), "{kinds:?}");
         // As many below the middle of the scale, which is the geometric one, as above it.
-        for (first, middle) in [(0, 24f32.sqrt()), (KINDS, 0.3f32.sqrt())] {
-            let props = all
-                .iter()
-                .flatten()
-                .filter(|prop| prop.kind / KINDS * KINDS == first);
+        for (large, middle) in [(true, 24f32.sqrt()), (false, 0.3f32.sqrt())] {
+            let props = all.iter().flatten().filter(|prop| is_large(prop) == large);
             let sizes: Vec<_> = props.map(|prop| prop.size).collect();
             let below = sizes.iter().filter(|size| **size < middle).count() as f32;
             let part = below / sizes.len() as f32;
             assert!((part - 0.5).abs() < 0.04, "{part}");
         }
+        for (turns, x, y) in [
+            (0.0, 1.0, 0.0),
+            (0.125, 0.5f32.sqrt(), 0.5f32.sqrt()),
+            (0.25, 0.0, 1.0),
+            (0.75, 0.0, -1.0),
+        ] {
+            let off = heading(turns).distance(Vec2::new(x, y));
+            assert!(off < 1e-6, "{turns}: {off}");
+        }
         // On the ground, which at a height that is stored is that height.
-        assert_eq!(ground(Vec2::new(-30.0, 46.0)), height(IVec2::new(-15, 23)));
+        assert_eq!(
+            ground(Vec2::new(-30.0, 46.0), height),
+            height(IVec2::new(-15, 23))
+        );
     }
 }
