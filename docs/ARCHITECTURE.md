@@ -2217,8 +2217,8 @@ A piece of ground's entity stands at its corner, and its mesh begins there. The 
 
 All sectors' meshes are made in the first update of a world and stay, so the ground reaches to the horizon from the first frame on, and a
 cell that is late or fails is coarse, never a hole. What to load is decided from the frame's **views**: `render_loop::streaming_views` gives the
-camera and the cascades as the renderer will have them. Collision has its own ring around the player and goes first, and the small props of a sector go last: the ground does not wait
-for them. The meshes and the arena of the props are made in the first update, too. Their materials have no entity that names them, so whoever draws the world hands
+camera and the cascades as the renderer will have them. Collision has its own ring around the player and goes first. Then come the sectors, the nearest first, and of each its
+cells and then its small props: the ground of a sector does not wait for its props, and the props of the nearest do not wait for all ground. The meshes and the arena of the props are made in the first update, too. Their materials have no entity that names them, so whoever draws the world hands
 `WorldStreamer::prop_materials` to `resolve_materials` in every frame, and puts `WorldStreamer::frame_props` into the packet.
 
 The cull chooses a level of the ground for each piece and view as for any mesh, but the camera's is off by at most half a pixel (`Detail::of_ground`).
@@ -2231,7 +2231,7 @@ M16's gate is measured in a world of 128 × 128 cells that nobody commits: `carg
 |---|---|---|
 | Generator | `tools/big_world` | Heights, materials, prop meshes and the places of the props from a seed, as a project of its own in `<target>/big-world`; then the cook and the pak |
 | The path | `engine/src/engine/world/flight.rs` | The camera at a second of the path, from the heights of the world |
-| What is missing | `engine/src/engine/world/detail.rs` | Which parts of the 5 × 5 cells around the camera a frame does not have: its ground from the list of what is drawn, its textures from the material table, its collision from the store, its sector's props from the packet. The streamer is not asked. `uncovered` finds the ground that nothing draws, or that is drawn twice, in the whole world |
+| What is missing | `engine/src/engine/world/detail.rs` | Which parts of the 5 × 5 cells around the camera a frame does not have: its ground from the list of what is drawn, its textures from the material table, its collision from the store, its sector's props from the packet and their textures from the material table. The streamer is not asked. `uncovered` finds the ground that nothing draws, or that is drawn twice, in the whole world |
 | `cargo xtask fly --headless` | `--flight`, `game_client/src/headless.rs` | 535 frames that wait for everything, or with `--slow` get it later. `tools/xtask/src/fly.rs` holds each to the gate: calls, triangles, memory, missing cells, holes |
 | `cargo xtask fly` | `--fly`, `game_client/src/fly.rs` | The path in a window by the clock, with a release build. It waits for the start and then for nothing |
 | The count | `tools/big_world/src/count.rs`, a test | Triangles, calls and geometry blocks along the path by the rules of M16.10 to M16.12, before they are built |
