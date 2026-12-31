@@ -29,10 +29,6 @@ pub(super) const MARGIN: f32 = 8.0;
 /// How wide the column of the labels is in rows of this width.
 pub(super) use crusty_gui::widgets::label_width;
 
-/// The picture of the way back to what the prefab has. Another shape than the way back to the
-/// default, as a colour alone would not tell them apart.
-pub(super) const TO_PREFAB: &str = "arrow-left";
-
 /// What the button at the end of a row does with the whole of it.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum End<'a> {
@@ -60,8 +56,8 @@ impl End<'_> {
 
     pub fn icon(self) -> &'static str {
         match self {
-            Self::Reset(_) => "undo",
-            Self::Prefab { .. } => TO_PREFAB,
+            // One picture for every way back: the tooltip says to what.
+            Self::Reset(_) | Self::Prefab { .. } => "undo",
             Self::Remove => "delete",
         }
     }
@@ -247,7 +243,7 @@ pub(super) fn draw_label(ui: &mut Ui, line: Rect, all: Rect, label: LabelOf<'_>,
     let font = style.fonts.body;
     let color = match label.is_changed {
         true => style.palette.text,
-        false => style.palette.text_secondary,
+        false => style.palette.label(),
     };
     let name = Rect::from_min_size(line.min, Vec2::new((width - GAP).max(0.0), FIELD_H));
     let (small, mono) = (style.fonts.small, FontFamily::Mono);

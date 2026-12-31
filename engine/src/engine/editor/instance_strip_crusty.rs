@@ -25,7 +25,7 @@ use super::pick_list::line_text;
 use super::prefab_apply::{part_there, Applied};
 use super::property_panel::{chevron, section, Bar};
 use super::read_rows::{read_out, slot, word, ReadRows};
-use super::row_layout::{icon_button, END_W, FIELD_H, GAP, TO_PREFAB};
+use super::row_layout::{icon_button, END_W, FIELD_H, GAP};
 use super::theme::Palette;
 use crate::engine::assets::asset_source::file_name;
 use crate::engine::assets::asset_type::AssetType;
@@ -415,7 +415,7 @@ impl Strip<'_> {
             Rect::from_min_size(at, Vec2::splat(ARROW))
         };
         let (icon, tip) = match line.is_used {
-            true => (TO_PREFAB, "Back to the prefab"),
+            true => ("undo", "Back to the prefab"),
             false => ("delete", "Remove this change"),
         };
         let back = icon_button(ui, self.icon(icon), tip).at(slot(row));

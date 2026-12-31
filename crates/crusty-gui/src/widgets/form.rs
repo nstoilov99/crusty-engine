@@ -245,7 +245,7 @@ impl<'a> FormRow<'a> {
         let color = match (self.enabled, self.reset.is_some()) {
             (false, _) => palette.text_disabled,
             (true, true) => palette.text,
-            (true, false) => palette.text_secondary,
+            (true, false) => palette.label(),
         };
         let at = Pos2::new(label.min.x, label.center().y - line * 0.5);
         marked_text(ui, at, &shown, self.mark, style.fonts.body, color);

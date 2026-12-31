@@ -177,9 +177,8 @@ rows share, and 24px at the end for the way back.
 - Labels are sentences: "Linear damping", "UI scale". The engine makes them with `sentence(key)`.
   Names of components, panels, assets, menus and buttons are in Title Case.
 - A value that is not the default has its label in `text` and the arrow back, always in sight:
-  `.reset(Some("0.5"))`. No dot and no outline: dots are for tabs and pages. In an instance the way
-  back to the prefab is a straight arrow (`row_layout::TO_PREFAB`), as quiet as the bent one that
-  leads to the default: the shape tells them apart. In a wide window with fields of different
+  `.reset(Some("0.5"))`. No dot and no outline: dots are for tabs and pages. The way back
+  to the prefab or to the parent has the same picture: the tooltip says to what. In a wide window with fields of different
   widths the arrow stands 8 px after its field: `.resets_beside()`.
 - Something is wrong: `.warning(Some("This name is taken")).fix(Some("Use the other"))` gives the
   field a `warning` border (also while it is typed in: `Painter::warning_edge`), and the icon, the
@@ -190,6 +189,30 @@ rows share, and 24px at the end for the way back.
 - A number that is typed out of its range: `DragValueOutput::becomes` says what it will be. In a
   row, `ui.is_typed_wrong(why, "Use 1000")` shows that as its warning.
 - A list that would cover the message below its row opens above it: `Popup::upward(true)`.
+
+## One look for one thing
+
+- **On, off, not usable.** On: gray fill and a 2 px orange line over the whole width. Off: no
+  fill, the picture and the words in `text_secondary`. Not usable: `text_disabled`, with the reason
+  as the tooltip. A count of 0 changes the number and not the look of the switch. A switch that is
+  only a word, with no picture, is a checkbox with that word.
+- **Dots.** Orange: not saved. Gray: differs from the prefab, or not the default. Never in a row.
+- **Red.** A filled red button only confirms that files are deleted. What opens such a question,
+  or throws away work that is not saved, is red text on the normal button. No red outlines.
+- **A row of a list** has its bin 8 px after its last field, under the pointer and on the
+  selected row.
+- **A pop-up** is as wide as its words. It starts at the left edge of its button; if it would leave
+  the panel, the right edges meet. The current value, or what Enter takes, has the gray fill and the
+  orange mark; the row under the pointer has the fill of `hover` alone. Why a row is off is its
+  tooltip: the key of a command stays in its place.
+- **A search field** has the magnifier and says "Search assets", without dots.
+- **A picture slot** (mesh, material, character, parent) has one shape, also when it is empty or
+  mixed: label above, 44 px picture, list. A map, a clip or a curve is always one row.
+- **What cannot be edited** stands on `read_ground()`: `ReadSlot`.
+- **No heading** that says again what the title of the page or of the section says.
+- **Words.** Entity, not object. "Frame" in 3D and "Fit" in 2D, never "Focus". "Scroll to zoom". "Open
+  Folder". Color, Meters, Center, License. 49,112. Curly quotes around a name. A path has the font of
+  the other fields.
 
 ## Nothing there, and what cannot be done
 

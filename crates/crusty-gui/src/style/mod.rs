@@ -93,6 +93,14 @@ pub struct Palette {
     pub scrim_alpha: f32,
 }
 
+impl Palette {
+    /// The label of a field that has its default: quieter than one that was changed, and
+    /// not as gray as what cannot be used.
+    pub fn label(&self) -> Color {
+        self.text_secondary.lerp(self.text, 0.45)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Spacing {
     /// Vertical space between widgets in a column layout.
@@ -233,11 +241,11 @@ impl Style {
             },
             motion: Motion {
                 // Editor rows / buttons want near-instant hover/press
-                // feedback. Smooth state transitions (check, collapse)
-                // stay slower for polish.
+                // feedback. A box that is being checked must not look half
+                // checked for longer than a blink.
                 hover_half_life: 0.012,
                 press_half_life: 0.012,
-                state_half_life: 0.06,
+                state_half_life: 0.025,
             },
             slot_fields: false,
         }
