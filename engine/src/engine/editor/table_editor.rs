@@ -191,6 +191,8 @@ pub struct TableEditorState {
     hidden: Vec<Name>,
     stack: EditStack<TableEdit>,
     pub view: View,
+    /// The details of the marked row are put away: the grid has the whole tab.
+    pub details_hidden: bool,
     /// The cell on which the arrow keys work. Its row is the one with the details.
     pub marked: Option<CellId>,
     open: Option<OpenCell>,
@@ -252,6 +254,7 @@ impl TableEditorState {
             table,
             stack: EditStack::new(),
             view: View::default(),
+            details_hidden: false,
             open: None,
             shown: None,
             shape: 0,
@@ -576,6 +579,13 @@ impl TableEditorState {
             self.messages
                 .push(Ok(format!("Table reloaded: {}", self.path)));
         }
+    }
+
+    /// Shows only the rows with a mistake, or all again. What is wrong in a row is said in
+    /// its details, so they come back with it.
+    pub fn show_only_mistakes(&mut self, only: bool) {
+        self.view.only_mistakes = only;
+        self.details_hidden &= !only;
     }
 
     /// A data asset has one row, so that one is always marked.
@@ -1059,6 +1069,8 @@ impl TableEditorState {
             if let Some(row) = &mistake.row {
                 self.go_to(row);
             }
+            // The details say what is wrong, also in a field that has no column.
+            self.details_hidden = false;
             return Err(mistake.to_string());
         }
         let text = self.table.write();

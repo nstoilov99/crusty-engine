@@ -174,7 +174,8 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
             );
             Vec::new()
         } else {
-            frame.split(
+            let has_details = !state.details_hidden;
+            frame.split_some(
                 ui,
                 rect,
                 state,
@@ -192,7 +193,7 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                     )
                     .0
                 },
-                |ui, state| {
+                has_details.then_some(|ui: &mut Ui, state: &mut TableEditorState| {
                     let mut body = |ui: &mut Ui, state: &mut TableEditorState| {
                         details(ui, id, icons, assets, state)
                     };
@@ -201,7 +202,7 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                     } else {
                         frame.details(ui, ui.available(), |ui| body(ui, state));
                     }
-                },
+                }),
             )
         };
         for act in acts {
@@ -329,6 +330,13 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
                     Act::Duplicate.run(state);
                 }
                 ui.separator();
+                // Also where the bar has no room for its button.
+                let mut is_on = !state.details_hidden;
+                ui.name_next("show details");
+                if ui.menu_check("Row Details", None, &mut is_on) {
+                    state.details_hidden = !is_on;
+                }
+                ui.separator();
             }
             for (name, label, writes) in [
                 ("Export", "Export CSV…", true),
@@ -391,7 +399,9 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
             0.0
         };
         let columns = Button::new("Columns").caret();
-        let columns_w = columns.desired_size(ui).x + 12.0;
+        let details = Button::new("Row Details").toggled(!state.details_hidden);
+        let details_w = details.desired_size(ui).x + 4.0;
+        let columns_w = columns.desired_size(ui).x + 12.0 + details_w;
         // With the gaps between them.
         let rest = start.max.x - ui.cursor().x - only_w - MARGIN - columns_w - SEARCH_LEAST - 16.0;
         // In a narrow tab the number of rows gives way first.
@@ -431,11 +441,17 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
                 Popup::toggle(ui, list);
             }
             column_list(ui, list, columns.rect, state);
+            ui.name_next("Row Details");
+            let tip = "Row Details\nThe fields of the marked row beside the grid. \
+                       Without them the grid has room for more columns";
+            if details.tooltip(tip).show(ui).clicked {
+                state.details_hidden ^= true;
+            }
         }
         if has_only {
             ui.name_next("mistakes");
             if only.show(ui).clicked {
-                state.view.only_mistakes ^= true;
+                state.show_only_mistakes(!state.view.only_mistakes);
             }
         }
     });

@@ -57,6 +57,19 @@ impl DocumentFrame<'_> {
         canvas: impl FnOnce(&mut Ui, Rect, &mut T) -> R,
         details: impl FnOnce(&mut Ui, &mut T),
     ) -> R {
+        self.split_some(ui, rect, state, canvas, Some(details))
+    }
+
+    /// [`split`](Self::split), or the canvas over the whole tab while the details are put
+    /// away: `None`.
+    pub fn split_some<T, R>(
+        &self,
+        ui: &mut Ui,
+        rect: Rect,
+        state: &mut T,
+        canvas: impl FnOnce(&mut Ui, Rect, &mut T) -> R,
+        details: Option<impl FnOnce(&mut Ui, &mut T)>,
+    ) -> R {
         let st = ui.style();
         let id = Id::new(("document_frame", self.path));
         let s = st.metrics.control_height / 24.0;
@@ -71,7 +84,7 @@ impl DocumentFrame<'_> {
             Splitter::horizontal("Details")
                 .default_ratio(default)
                 .min_sizes(180.0 * s, 260.0 * s)
-                .show(
+                .show_some(
                     ui,
                     |ui| {
                         let room = ui.available();
@@ -92,7 +105,7 @@ impl DocumentFrame<'_> {
                         })
                         .0
                     },
-                    |ui| details(ui, &mut shared.borrow_mut()),
+                    details.map(|details| |ui: &mut Ui| details(ui, &mut shared.borrow_mut())),
                 )
                 .0
         })
