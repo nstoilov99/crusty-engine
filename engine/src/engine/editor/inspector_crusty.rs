@@ -2313,7 +2313,8 @@ fn add_component(
         empty: "No component found",
         mixed: false,
         // As many as there is room for below it.
-        rows: ((ui.ctx().screen_rect().max.y - rect.max.y - 60.0) / pick_list::ROW_H)
+        rows: ((ui.ctx().screen_rect().max.y - rect.max.y - 40.0 - pick_list::FOOTER_H)
+            / pick_list::ROW_H)
             .clamp(8.0, 24.0) as usize,
     };
     let picked = ui.named("add component", |ui| list.show(ui, &picks, None, |_, _| {}));

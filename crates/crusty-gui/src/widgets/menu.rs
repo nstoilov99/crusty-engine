@@ -326,21 +326,42 @@ impl Ui<'_> {
         why: Option<&str>,
         color: Option<Color>,
     ) -> bool {
-        let top = self.cursor();
-        let clicked = self.menu_row_marked(label, shortcut, why.is_none(), None, color);
-        if let Some(why) = why {
-            let size = Vec2::new(self.available().width(), MENU_ROW_H);
-            let rect = Rect::from_min_size(top, size);
-            super::show_tooltip_for(self, rect, why);
-            // The arrow keys stop at it too, or nobody without a pointer learns the reason.
-            let id = self.alloc_id(("menu_reason", label));
-            self.ctx_mut().memory.skip_on_entry.push(id);
-            let (focused, _) = super::focus_interact(self, id, false);
-            self.row_keys(focused);
-            if focused {
-                self.focus_ring(rect);
-                super::Tooltip::new(why).show_focused(self, rect);
-            }
+        let Some(why) = why else {
+            return self.menu_row_marked(label, shortcut, true, None, color);
+        };
+        let rect = Rect::from_min_size(
+            self.cursor(),
+            Vec2::new(self.available().width(), MENU_ROW_H),
+        );
+        // The arrow keys stop at it too, or nobody without a pointer learns the reason.
+        let id = self.alloc_id(("menu_reason", label));
+        self.ctx_mut().memory.skip_on_entry.push(id);
+        let (focused, _) = super::focus_interact(self, id, false);
+        self.row_keys(focused);
+        // The reason is in the row, where its keys are else. The menu is always as wide as it
+        // needs: nothing moves when the pointer comes.
+        let style = self.style();
+        let font = style.fonts.small;
+        let text_w = self.text_mut().measure(label, style.fonts.body, None).x;
+        let why_w = self.text_mut().measure(why, font, None).x;
+        self.menu_asks(text_w + MENU_KEY_GAP + why_w, false);
+        let says = focused || self.contains_pointer(rect);
+        let clicked = self.menu_row_marked(label, shortcut.filter(|_| !says), false, None, color);
+        if says {
+            let room = rect.width() - 2.0 * MENU_INSET;
+            let why = self
+                .painter()
+                .elide(why, font, room, crate::text::Elide::End);
+            let size = self.painter().measure_text(&why, font, None);
+            let at = Pos2::new(
+                rect.max.x - MENU_INSET - size.x,
+                rect.center().y - size.y * 0.5,
+            );
+            let color = style.palette.text_secondary;
+            self.painter().text(at, &why, font, color, None);
+        }
+        if focused {
+            self.focus_ring(rect);
         }
         clicked
     }
@@ -610,9 +631,7 @@ impl Ui<'_> {
             return;
         }
         let style = self.style();
-        let shape = RectShape::fill_translucent(rect, style.rounding.small, Color::TRANSPARENT);
-        let ring = shape.with_stroke(style.metrics.border, style.palette.focus_ring);
-        self.ctx_mut().paint.push(PaintCmd::Rrect(ring));
+        (self.painter()).row_focus_ring(rect, style.rounding.small, &style);
     }
 }
 

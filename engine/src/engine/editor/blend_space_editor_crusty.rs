@@ -1353,6 +1353,7 @@ fn top_bar(
     let has_samples = !state.doc.samples.is_empty();
     let transport = Transport {
         id: panel_id.with("transport"),
+        what: "preview",
         is_running: pv.playing,
         is_looped: pv.looping,
         now: time,

@@ -9,8 +9,8 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    marked_text, paint_field_chevron, paint_slot, show_tooltip_for, EmptyState, Popup, ScrollArea,
-    SearchField,
+    marked_text, paint_field_chevron, paint_slot, show_tooltip_for, EmptyState, HintStrip, Popup,
+    ScrollArea, SearchField,
 };
 
 use super::icons::{own_colors, paint_icon};
@@ -22,6 +22,8 @@ pub(super) const GROUP_H: f32 = 20.0;
 /// From the edge of a row to what is in it, also of the rows below the list.
 pub(super) const ROW_PAD: f32 = 8.0;
 const ICON: f32 = 16.0;
+/// The least width of a list: its footer has room then.
+pub(super) const LIST_W: f32 = 264.0;
 /// Of what a list says that has no rows.
 const NOTHING_H: f32 = 72.0;
 
@@ -181,7 +183,54 @@ pub(super) fn start_at_first(ui: &mut Ui, id: Id) {
     ui.ctx_mut().memory.data_insert(id.with("pointed"), first);
 }
 
+/// What is below the rows of a list: the line, the footer and the edge of the popup.
+pub(super) const FOOTER_H: f32 = HintStrip::HEIGHT + 12.0;
+
+/// The last line of every list with a search: how many there are, and the keys. `enter`: what
+/// Enter does with the row that is marked.
+pub(super) fn list_footer(ui: &mut Ui, count: &str, enter: Option<&str>) {
+    let rect = ui.allocate(Vec2::new(ui.available().width(), HintStrip::HEIGHT));
+    paint_list_footer(ui, rect, count, enter);
+}
+
+/// The same in `rect`, for a list that places its own parts.
+pub(super) fn paint_list_footer(ui: &mut Ui, rect: Rect, count: &str, enter: Option<&str>) {
+    let style = ui.style();
+    let (font, dim) = (style.fonts.body, style.palette.text_secondary);
+    let keys = [("Enter", enter), ("Esc", Some("Close"))];
+    let keys: Vec<(&str, &str)> = keys
+        .into_iter()
+        .filter_map(|(key, does)| Some((key, does?)))
+        .collect();
+    let keys = HintStrip::new(&keys);
+    let left = rect.max.x - ROW_PAD - keys.width(ui).ceil();
+    keys.show_in(
+        ui,
+        Rect::from_min_max(Pos2::new(left, rect.min.y), rect.max),
+    );
+    // Only the numbers if the words have no room.
+    let x = rect.min.x + ROW_PAD;
+    let room = left - 12.0 - x;
+    let fits = ui.painter().measure_text(count, font, None).x <= room;
+    let count = match (fits, count.rsplit_once(|c: char| c.is_ascii_digit())) {
+        (false, Some((_, words))) => &count[..count.len() - words.len()],
+        _ => count,
+    };
+    let count = ui.painter().elide(count, font, room, Elide::End);
+    let at = Pos2::new(x, rect.center().y - font * 0.625);
+    ui.painter().text(at, &count, font, dim, None);
+}
+
 impl PickList<'_> {
+    /// `12 materials`, and `2 of 12 materials` with a search.
+    fn count(&self, found: usize, all: usize) -> String {
+        let what = self.hint.strip_prefix("Search ").unwrap_or_default();
+        match found == all {
+            true => format!("{all} {what}"),
+            false => format!("{found} of {all} {what}"),
+        }
+    }
+
     /// `None` while the user has not picked. `below` draws under the list, and gets how
     /// many the search found.
     pub fn show<K: Clone + PartialEq>(
@@ -191,7 +240,7 @@ impl PickList<'_> {
         current: Option<&K>,
         below: impl FnOnce(&mut Ui, usize),
     ) -> Option<Picked<K>> {
-        let popup = Popup::new(self.id, self.anchor, self.anchor.width().max(220.0));
+        let popup = Popup::new(self.id, self.anchor, self.anchor.width().max(LIST_W));
         self.show_in(ui, popup, picks, current, below)
     }
 
@@ -307,6 +356,9 @@ impl PickList<'_> {
                 }
             });
             below(ui, found.len());
+            ui.separator();
+            let enter = at.is_some_and(is_free).then_some("Select");
+            list_footer(ui, &self.count(found.len(), picks.len()), enter);
         });
         let memory = &mut ui.ctx_mut().memory;
         memory.data_insert(search_id, search);

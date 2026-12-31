@@ -4423,10 +4423,6 @@ impl App {
             let (titles, dirty_tabs) = dock_crusty::tab_titles(
                 &self.editor.ui.crusty_dock.tree,
                 dock_crusty::TabTitlesCtx {
-                    graph_outline: focused_graph_key
-                        .as_ref()
-                        .and_then(|k| graph_editors.get(k))
-                        .is_some_and(|state| state.has_outline(graph_registry)),
                     active_id: active_scene_id,
                     active_name: &current_scene_name,
                     active_dirty,
@@ -5184,7 +5180,14 @@ impl App {
                         icons,
                         place,
                         // The one of the entity whose values the Inspector shows.
-                        |ty| ty.read(world, sel.primary()?),
+                        |ty| {
+                            let entity = sel.primary()?;
+                            let value = ty.read(world, entity)?;
+                            let name = world
+                                .get::<&rust_engine::engine::ecs::components::Name>(entity)
+                                .ok();
+                            Some((value, name.map_or(String::new(), |it| it.0.clone())))
+                        },
                     );
                     if asks_shortcuts {
                         crusty_menu_action = MenuAction::OpenKeyboardShortcuts;
@@ -7484,10 +7487,6 @@ impl App {
             let (titles, _) = dock_crusty::tab_titles(
                 &fw.tree,
                 dock_crusty::TabTitlesCtx {
-                    graph_outline: focused_graph_key
-                        .as_ref()
-                        .and_then(|k| graph_editors.get(k))
-                        .is_some_and(|state| state.has_outline(graph_registry)),
                     active_id: active_scene_id,
                     active_name: &scene_name,
                     active_dirty: false,

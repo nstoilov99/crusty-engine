@@ -76,7 +76,7 @@ impl EditorTab {
                 stem.map_or(key.clone(), |name| name.to_string_lossy().to_string())
             }
             EditorTab::GraphDetails => "Details".to_string(),
-            EditorTab::GraphVariables => "Variables".to_string(),
+            EditorTab::GraphVariables => "Outline".to_string(),
             EditorTab::AnimPreview => "Preview".to_string(),
             // Fallback only: the registered title wins wherever the live
             // plugin set is reachable (`dock_crusty::tab_titles`).

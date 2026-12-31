@@ -23,8 +23,8 @@ use super::asset_docs::{
 use super::document_frame::{section, section_named, DocumentFrame};
 use super::file_menu::FileMenu;
 use super::row_layout::{icon_button, END_W};
+use super::snap::{SnapTool, SNAP_GAP};
 use super::value_chip::{moment, ValueChip};
-use super::viewport_crusty::SnapTool;
 use crate::engine::assets::asset_type::AssetType;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -190,6 +190,7 @@ pub fn curve_editor_panel(
                 && ui.ctx().input.modifiers.is_empty();
             let (wish, mut left) = Transport {
                 id,
+                what: "curve",
                 is_running: state.playing,
                 is_looped: state.looping,
                 now: state.playhead,
@@ -334,23 +335,18 @@ fn snap_group(ui: &mut Ui, at: Pos2, state: &mut CurveEditorState, icons: &Icons
         ),
     ];
     for ([name, tooltip, word], unit, on, step) in kinds {
-        let word_w = ui.painter().measure_text(word, font, None).x;
         let tool = SnapTool {
             id: Id::new(("curve_snap", &state.path, name)),
             name,
             tooltip,
             icon: "",
-            fallback: word,
+            word,
             unit,
             steps: &SNAP_STEPS,
             range: 0.01..=100.0,
             speed: 0.01,
-            switch_w: word_w.ceil() + 14.0,
-            width: 0.0,
         };
-        let width = tool.width_for(ui, *step);
-        tool.show(ui, at, width, icons, on, step, None);
-        at.x += width + 2.0;
+        at.x += tool.show(ui, at, icons, on, step, None) + SNAP_GAP;
     }
 }
 

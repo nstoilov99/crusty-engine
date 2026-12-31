@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use super::command_palette::{Chosen, CommandPalette, Entry};
 use super::icons::{paint_icon, row_colors};
+use super::pick_list::list_footer;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::layer::Order;
@@ -12,7 +13,7 @@ use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, RectShape, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{marked_text, EmptyState, HintStrip, ScrollArea, TextEdit};
+use crusty_gui::widgets::{marked_text, EmptyState, ScrollArea, TextEdit};
 
 const WIDTH: f32 = 560.0;
 const ROW_H: f32 = 26.0;
@@ -21,7 +22,8 @@ const ICON: f32 = 16.0;
 const PAD: f32 = 8.0;
 /// The list while it has no row: what says so, and its button.
 const NOTHING_H: f32 = 72.0;
-/// From the right edge of a row to where the group of a command begins.
+/// From the right edge of a row to the column with the group of a command, the folder of an
+/// asset or what an entity is in.
 const GROUP_X: f32 = 230.0;
 
 /// Whether a dialog was open already when the palette opened.
@@ -201,36 +203,16 @@ pub fn command_palette_panel(
     Some(chosen)
 }
 
-/// The keys, for the row that is selected, and how many rows there are.
+/// How many rows there are, and the keys for the row that is selected.
 fn footer(ui: &mut Ui, palette: &CommandPalette) {
-    let style = ui.style();
-    let (small, dim) = (style.fonts.small, style.palette.text_secondary);
-    let rect = ui.allocate(Vec2::new(ui.available().width(), HintStrip::HEIGHT));
     let count = palette.rows().len();
     let count = match (palette.more, count) {
         (0, 1) => "1 result".to_string(),
         (0, count) => format!("{count} results"),
         (more, count) => format!("{count} of {} results", count + more),
     };
-    let top = rect.center().y - small * 0.625;
-    let count_w = ui.painter().measure_text(&count, small, None).x;
-    let at = Pos2::new(rect.max.x - count_w, top);
-    ui.painter().text(at, &count, small, dim, None);
-
     let enter = palette.rows().nth(palette.selected).and_then(Entry::enter);
-    // With no row there is nowhere to move to.
-    let moves = (palette.rows().len() != 0).then_some("Move");
-    let keys = [
-        ("\u{2191}\u{2193}", moves),
-        ("Enter", enter),
-        ("Esc", Some("Close")),
-    ];
-    let keys: Vec<(&str, &str)> = keys
-        .into_iter()
-        .filter_map(|(key, does)| Some((key, does?)))
-        .collect();
-    let room = Rect::from_min_max(rect.min, Pos2::new(at.x - 12.0, rect.max.y));
-    HintStrip::new(&keys).show_in(ui, room);
+    list_footer(ui, &count, enter);
 }
 
 /// Icon, name and what tells it from others. On the right its keys, or why it cannot be done.
@@ -290,32 +272,35 @@ fn entry_row(
         (true, false) => style.palette.text,
     };
     // Only a list with icons keeps room for them: commands have none.
-    let mut x = match entry.is_command() {
+    let x = match entry.is_command() {
         true => rect.min.x + PAD,
         false => rect.min.x + PAD + ICON + 6.0,
     };
-    // The groups of the commands are one column, before the keys.
+    // One column for all kinds of rows, before the keys.
     let group_x = rect.max.x - GROUP_X;
-    let has_column = entry.is_command() && group_x + 60.0 < right_x;
+    let room = if right.is_empty() {
+        rect.max.x
+    } else {
+        right_x
+    } - PAD
+        - group_x;
+    let has_column = room >= 60.0 && !entry.detail.is_empty();
     let name_end = if has_column { group_x } else { right_x };
     let name = painter.elide(&entry.name, body, name_end - PAD - x, Elide::End);
-    let name_w = painter.measure_text(&name, body, None).x;
-    let at = Pos2::new(x, mid - body * 0.625);
-    marked_text(ui, at, &name, query, body, color);
-    x += name_w + PAD;
-    let mut painter = ui.painter();
+    marked_text(
+        ui,
+        Pos2::new(x, mid - body * 0.625),
+        &name,
+        query,
+        body,
+        color,
+    );
     if has_column {
-        let at = Pos2::new(group_x, mid - small * 0.625);
-        let color = if is_enabled { dim } else { color };
-        painter.text(at, &entry.detail, small, color, None);
-        return pointer_released && is_active && hovered;
-    }
-    let detail_w = right_x - PAD - x;
-    if detail_w > 24.0 && !entry.detail.is_empty() {
+        let mut painter = ui.painter();
         // The end of a path says the most.
-        let detail = painter.elide(&entry.detail, small, detail_w, Elide::Start);
-        let at = Pos2::new(x, mid - small * 0.625);
+        let detail = painter.elide(&entry.detail, small, room, Elide::Start);
         let color = if is_enabled { dim } else { color };
+        let at = Pos2::new(group_x, mid - small * 0.625);
         painter.text(at, &detail, small, color, None);
     }
     pointer_released && is_active && hovered

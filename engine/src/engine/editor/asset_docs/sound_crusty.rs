@@ -162,6 +162,7 @@ fn paint_wave(ui: &mut Ui, line: &Timeline, place: Rect, wave: &[(f32, f32)], no
 fn tools(ui: &mut Ui, bar: Rect, doc: &mut SoundDoc, panel: &Panel) {
     let transport = Transport {
         id: Id::new(("sound now", &doc.path)),
+        what: "sound",
         is_running: doc.playing == Playing::Runs,
         is_looped: doc.is_looped,
         now: doc.now,

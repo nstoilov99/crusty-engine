@@ -216,7 +216,10 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
     let enabled = mode != PlayMode::Edit;
     let button = icon_button(ctx.icons, "pause", "II")
         .at(pause)
-        .icon_tint(own_colors(!enabled))
+        .icon_tint(match enabled {
+            true => own_colors(false),
+            false => ui.style().palette.text_disabled,
+        })
         .tooltip(tooltip);
     show(ui, "pause", button, enabled, does);
 
@@ -235,12 +238,11 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
         });
     show(ui, "stop", button, running, MenuAction::Stop);
 
-    // As bright as its neighbours, which have colours of their own.
-    let eject_color = ui.style().palette.text;
+    let palette = ui.style().palette;
     let eject_color = match (running, ejected) {
-        (false, _) => eject_color.with_alpha(own_colors(true).a),
-        (true, false) => eject_color,
-        (true, true) => ui.style().palette.accent_active,
+        (false, _) => palette.text_disabled,
+        (true, false) => palette.text,
+        (true, true) => palette.accent_active,
     };
     let button = icon_button(ctx.icons, "eject", "E")
         .at(eject)

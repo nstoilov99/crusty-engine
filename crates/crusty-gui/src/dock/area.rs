@@ -17,8 +17,8 @@ const SPLITTER_HIT_PADDING: f32 = 2.0;
 const DRAG_ACTIVATION_PX: f32 = 4.0;
 /// What a click on the cross of a tab has to hit, which is more than is drawn.
 const CLOSE_BUTTON_W: f32 = 22.0;
-/// Before the name of a tab, and after it if tabs cannot be closed. Else each one has room
-/// for the cross there, also while it is not to be seen: it never covers a name.
+/// Before the name of a tab, and after it. The cross comes over the end of the tab that the
+/// pointer is on.
 const TAB_PAD: f32 = 12.0;
 const TAB_ICON: f32 = 16.0;
 const TAB_ICON_GAP: f32 = 6.0;
@@ -289,13 +289,7 @@ fn tab_width(text: &mut TextRenderer, tab: &str, font: f32, opts: &LayoutOpts) -
         0.0
     };
     let title_w = text.measure(opts.title(tab), font, None).x + dirty_w;
-    // The cross has its own room at the end, a little away from the name.
-    let end = if opts.close_buttons {
-        4.0 + CLOSE_BUTTON_W + 3.0
-    } else {
-        TAB_PAD
-    };
-    (TAB_PAD + icon_w + title_w + end).max(opts.min_tab_width)
+    (TAB_PAD + icon_w + title_w + TAB_PAD).max(opts.min_tab_width)
 }
 
 pub struct DockArea<'a> {
@@ -1357,6 +1351,19 @@ fn draw_tabs(
                 );
             }
             over_close = ctx.pointer_over(None, close_rect.intersect(tab_bar_rect));
+            if hovered {
+                // Over the end of the name, in the fill of the tab.
+                let under = Rect::from_min_max(
+                    Pos2::new(close_rect.min.x, tab_rect.min.y + 2.0),
+                    tab_rect.max,
+                );
+                let fill = match is_active {
+                    true => style.palette.panel,
+                    false => style.palette.hover,
+                };
+                let under = RectShape::fill(under, style.rounding.small, fill);
+                ctx.paint.push(PaintCmd::Rrect(under));
+            }
             if over_close {
                 // Lighter than the tab under it, which the pointer has lit too.
                 let lit = match is_active {
@@ -1369,7 +1376,7 @@ fn draw_tabs(
                     lit,
                 )));
             }
-            if is_active || hovered {
+            if hovered {
                 let g = Rect::from_center_size(close_rect.center(), Vec2::splat(8.0));
                 let col = if over_close {
                     style.palette.text

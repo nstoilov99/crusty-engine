@@ -32,7 +32,6 @@ pub fn layout_menu(
         .painter()
         .elide(current.label(), size, NAME_W, Elide::End);
     let button = Button::new(format!("Layout: {name}"))
-        .ghost()
         .caret()
         .takes_focus(false)
         // The last stop of the menu bar: Right goes to it from Help.
@@ -88,9 +87,9 @@ fn layout_rows(
             });
         });
     }
-    // What destroys comes last, after a line.
+    // What destroys comes last, after a line. Not in red: it asks first.
     ui.separator();
-    if ui.menu_item_danger("Reset All Layouts\u{2026}", None, None) {
+    if ui.menu_item("Reset All Layouts\u{2026}") {
         *action = MenuAction::ResetAllLayouts;
     }
     if let LayoutName::Own(name) = current {

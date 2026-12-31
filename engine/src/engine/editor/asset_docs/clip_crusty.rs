@@ -105,6 +105,7 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut ClipDoc, panel: &mut Panel) {
 fn tools(ui: &mut Ui, bar: Rect, doc: &mut ClipDoc, panel: &Panel) {
     let transport = Transport {
         id: Id::new(("clip now", &doc.path)),
+        what: "clip",
         is_running: doc.is_playing,
         is_looped: doc.is_looped,
         now: doc.now,

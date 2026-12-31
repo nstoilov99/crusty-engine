@@ -289,7 +289,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
                 // Those of a graph, while one is in front or they are open.
                 let of_graph = [
                     (EditorTab::GraphDetails, "Graph Details"),
-                    (EditorTab::GraphVariables, "Graph Variables"),
+                    (EditorTab::GraphVariables, "Graph Outline"),
                     (EditorTab::AnimPreview, "Anim Preview"),
                 ];
                 for (tab, name) in of_graph {

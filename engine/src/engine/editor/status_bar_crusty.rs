@@ -3,8 +3,8 @@
 //! 28px strip: on the left a chip for each bottom panel while that panel is
 //! hidden (its own tabs do the same while it shows), the errors and warnings
 //! of the Console, then what the mouse and the keys do in the canvas under the
-//! pointer ([`hints`](super::hints)); on the right what runs in the background,
-//! how much is unsaved with Save beside it, and whether the game runs.
+//! pointer ([`hints`](super::hints)); on the right what runs in the background, whether the
+//! game runs, and how much is unsaved with Save beside it.
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
@@ -14,6 +14,7 @@ use crusty_gui::response::Response;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Label, Popup};
+use std::f32::consts::TAU;
 
 use super::console::{ConsoleLog, LogFilter, LogLevel};
 use super::dock_crusty::{CrustyDockLayout, BOTTOM_PANELS};
@@ -68,6 +69,12 @@ const CHIP_GAP: f32 = 8.0;
 const MONO_SIZE: f32 = 11.0;
 /// Words, where a number beside them is in `MONO_SIZE`.
 const WORD_SIZE: f32 = 12.0;
+/// Save, which is there always: nothing beside it moves when there is something to save.
+const SAVE_SIZE: Vec2 = Vec2::new(64.0, 24.0);
+/// Across the ring that turns while something runs.
+const RING: f32 = 10.0;
+/// Between what stands beside each other at the right.
+const PART_GAP: f32 = 16.0;
 /// Across the dot before how much is unsaved, as in a tab.
 const UNSAVED_DOT: f32 = 6.0;
 /// Unsaved items in the list before it only counts the rest.
@@ -77,6 +84,8 @@ const UNSAVED_MENU_W: f32 = 280.0;
 const REASON_MAX_W: f32 = 260.0;
 /// The least room the running task needs.
 const TASK_MIN_W: f32 = 60.0;
+/// From the chips to the line after them.
+const DIVIDER_GAP: f32 = 6.0;
 /// Between the hints and what is beside them.
 const HINTS_GAP: f32 = 16.0;
 
@@ -119,65 +128,40 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
             x = message_counts(ui, &mut ctx, x, cy);
         }
     }
+    let line = x - CHIP_GAP + DIVIDER_GAP;
+    if chips {
+        x = line + CHIP_GAP;
+    }
     let hints_x = x + HINTS_GAP - CHIP_GAP;
 
-    // ── right clusters (right-to-left): state · Save · unsaved
-    let mut rx = rect.max.x - 10.0;
+    // ── right clusters (right-to-left): Save · unsaved · state · what runs
+    let right = rect.max.x - 6.0;
+    let (left, mut action) = save_button(ui, right, cy, &ctx);
+    let left = save_reason(ui, left - 8.0, cy, &ctx);
+    let left = unsaved_button(ui, left - 4.0, chip_y, &ctx, &mut action);
+    let mut left = left - PART_GAP + 4.0;
+    let mut says = false;
 
-    // The bar does not say that all is ready beside a build that runs. A game that is
-    // played goes before it: that has the mouse.
-    let palette = style.palette;
-    let (state, state_col, dot_col) = match ctx.play.mode {
-        PlayMode::Edit if ctx.builds => {
-            let label = if ctx.stops_build { BUILDING } else { STOPPING };
-            (label, palette.text, palette.accent_active)
-        }
-        mode => (state_label(ctx.play), play_color(mode), play_color(mode)),
-    };
-    // At the right edge, with its dot before it. The room is that of the
-    // widest, so that Save does not move.
-    let labels = STATE_LABELS.into_iter().chain([BUILDING, STOPPING]);
-    let widest = labels.map(|label| word_width(ui, label));
-    let widest = widest.fold(0.0, f32::max);
-    let at = Pos2::new(rx - word_width(ui, state), cy - WORD_SIZE * 1.25 * 0.5);
-    ui.painter().text(at, state, WORD_SIZE, state_col, None);
-    let state_rect = Rect::from_min_max(at, Pos2::new(rect.max.x, cy + WORD_SIZE));
-    ui.name_next("state");
-    ui.record(
-        Id::new("status_state"),
-        WidgetKind::Label,
-        state,
-        state_rect,
-    );
-    let dot_r = 3.0;
-    ui.painter().rect_filled(
-        Rect::from_center_size(Pos2::new(at.x - 6.0 - dot_r, cy), Vec2::splat(dot_r * 2.0)),
-        dot_r,
-        dot_col,
-    );
-    rx -= widest + 6.0 + dot_r * 2.0;
-
-    // No FPS/frame-time cluster — perf lives in the Profiler panel (mockup).
-    rx = hairline(ui, rx, cy);
-
-    let (left, mut action) = save_button(ui, rx + 4.0, chip_y, &ctx);
-    let left = save_reason(ui, left - 4.0, cy, &ctx);
-    let mut left = unsaved_button(ui, left - 4.0, chip_y, &ctx, &mut action);
-
+    // The bar does not say that all is ready beside a build that runs, whose words are those
+    // of the task. A game that is played is told too: that has the mouse.
+    if ctx.play.mode != PlayMode::Edit || !ctx.builds {
+        left = state_text(ui, left, cy, ctx.play) - PART_GAP;
+    }
     if let Some(task) = ctx.task {
         // A build is ended here as in its window, which may be hidden. The button is
         // behind the words, which get the room that it leaves.
-        let palette = ui.style().palette;
+        let danger = style.palette.danger_text;
         let stop = ctx.stops_build.then(|| {
             bar_button(None, "Stop Build")
-                .text_color(palette.danger_text)
+                .text_color(danger)
                 .tooltip("Stops the running build.")
         });
         let stop_w = stop.as_ref().map_or(0.0, |it| it.desired_size(ui).x + 8.0);
         // It goes before the hints, which are the same tomorrow.
-        let end = left - 12.0 - stop_w;
+        let end = left - stop_w;
         let begin = task_text(ui, hints_x, end, cy, task);
         left = begin.unwrap_or(left);
+        says = begin.is_some();
         if let Some(stop) = stop.filter(|_| begin.is_some()) {
             let size = Vec2::new(stop_w - 8.0, CHIP_H);
             let rect = Rect::from_min_size(Pos2::new(end + 8.0, chip_y), size);
@@ -189,27 +173,69 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     }
     let (top, bottom) = (rect.min.y, rect.max.y);
     let place = Rect::from_min_max(Pos2::new(hints_x, top), Pos2::new(left - HINTS_GAP, bottom));
-    show_hints(ui, place);
+    says |= show_hints(ui, place);
+    if chips && says {
+        // They are buttons, and what follows them only says something.
+        let (from, to) = (Pos2::new(line, cy - 7.0), Pos2::new(line, cy + 7.0));
+        let stroke = style.palette.stroke_strong;
+        ui.painter().line_segment(from, to, 1.0, stroke);
+    }
     action
 }
 
-/// The running task, with its end at `right` and not beyond `left`. Returns where its
-/// words begin, if there was room for them.
+/// Whether the game runs, with its end at `right` and a dot before it. Returns its left edge.
+fn state_text(ui: &mut Ui, right: f32, cy: f32, play: PlayView) -> f32 {
+    let (state, color) = (state_label(play), play_color());
+    let at = Pos2::new(
+        (right - word_width(ui, state)).floor(),
+        cy - WORD_SIZE * 1.25 * 0.5,
+    );
+    ui.painter().text(at, state, WORD_SIZE, color, None);
+    let place = Rect::from_min_max(at, Pos2::new(right, cy + WORD_SIZE));
+    ui.name_next("state");
+    let id = Id::new("status_state");
+    ui.record(id, WidgetKind::Label, state, place);
+    let dot = UNSAVED_DOT * 0.5;
+    let center = Pos2::new(at.x - 6.0 - dot, cy);
+    ui.painter().circle_filled(center, dot, color);
+    center.x - dot
+}
+
+/// A ring with a bright part that goes around: something runs. A dot means unsaved here.
+fn turning_ring(ui: &mut Ui, center: Pos2) {
+    const POINTS: usize = 24;
+    let turn = (ui.ctx().time().fract() as f32) * TAU;
+    let palette = ui.style().palette;
+    let radius = RING * 0.5 - 1.0;
+    let point = |angle: f32| center + Vec2::new(angle.cos(), angle.sin()) * radius;
+    let bright = |i: usize| point(turn + i as f32 / POINTS as f32 * TAU);
+    let mut painter = ui.painter();
+    painter.circle_stroke(center, radius, 1.5, palette.stroke_strong);
+    let part: Vec<Pos2> = (0..=POINTS / 3).map(bright).collect();
+    painter.polyline(&part, 1.5, palette.text);
+    ui.ctx_mut().request_repaint();
+}
+
+/// The running task, with its end at `right` and not beyond `left`, and a turning ring before
+/// it. Returns where that begins, if there was room for them.
 fn task_text(ui: &mut Ui, left: f32, right: f32, cy: f32, task: &str) -> Option<f32> {
     if right - left < TASK_MIN_W {
         return None;
     }
     let style = ui.style();
-    let size = style.fonts.body;
-    let text = ui.painter().elide(task, size, right - left, Elide::End);
+    let size = WORD_SIZE;
+    let ring = RING + 6.0;
+    let room = right - left - ring;
+    let text = ui.painter().elide(task, size, room, Elide::End);
     let width = ui.painter().measure_text(&text, size, None).x;
     let at = Pos2::new((right - width).floor(), cy - size * 1.25 * 0.5);
-    let color = style.palette.text_secondary;
+    let color = style.palette.text;
     let used = ui.painter().text(at, &text, size, color, None);
     let id = ui.alloc_id("task");
     ui.name_next("task");
     ui.record(id, WidgetKind::Label, task, Rect::from_min_size(at, used));
-    Some(at.x)
+    turning_ring(ui, Pos2::new(at.x - ring + RING * 0.5, cy));
+    Some(at.x - ring)
 }
 
 /// How much is unsaved, with its right edge at `right`: a click lists it.
@@ -318,7 +344,7 @@ fn message_counts(ui: &mut Ui, ctx: &mut StatusBarCtx, mut x: f32, cy: f32) -> f
 
 /// Save, with its right edge at `right`. Returns its left edge and what a
 /// click asks for.
-fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, MenuAction) {
+fn save_button(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx) -> (f32, MenuAction) {
     let save = &ctx.save;
     let key = save.key.map(|key| format!(" ({key})")).unwrap_or_default();
     let tooltip = match (save.blocked, save.unsaved) {
@@ -332,13 +358,12 @@ fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, Men
     if !save.unsaved {
         // As something that cannot be used, since there is nothing to save. A click still
         // saves: a scene without a file gets its name that way.
-        let quiet = ui.style().palette.text_disabled;
-        button = button.ghost().text_color(quiet);
+        button = button.text_color(ui.style().palette.text_disabled);
     } else if save.blocked.is_none() {
         button = button.text_color(ui.style().palette.text);
     }
-    let width = button.desired_size(ui).x;
-    let rect = Rect::from_min_size(Pos2::new(right - width, y), Vec2::new(width, CHIP_H));
+    let at = Pos2::new(right - SAVE_SIZE.x, (cy - SAVE_SIZE.y * 0.5).round());
+    let rect = Rect::from_min_size(at, SAVE_SIZE);
     ui.name_next("save");
     let action = match button.at(rect).show(ui).clicked {
         true => MenuAction::Save,
@@ -403,8 +428,8 @@ fn panel_chip(
         ui.painter()
             .rect_filled(chip, style.rounding.small, style.palette.hover);
     }
-    // As bright as Save beside them: a button, where the gray words of the bar
-    // only say what goes on.
+    // In the font of tabs and as bright: a button, where the gray words of the bar only say
+    // what goes on.
     let text_col = style.palette.text;
     ui.painter().text(
         Pos2::new(chip.min.x + 9.0, chip.center().y - font * 1.25 * 0.5),
@@ -471,15 +496,6 @@ fn count_pill(ui: &mut Ui, x: f32, cy: f32, name: &str, count: usize, color: Col
     resp
 }
 
-/// 1×14px vertical separator; returns the next right-edge x.
-fn hairline(ui: &mut Ui, rx: f32, cy: f32) -> f32 {
-    let stroke = ui.style().palette.stroke;
-    let x = rx - 10.0;
-    ui.painter()
-        .line_segment(Pos2::new(x, cy - 7.0), Pos2::new(x, cy + 7.0), 1.0, stroke);
-    x - 10.0
-}
-
 fn mono_text(ui: &mut Ui, pos: Pos2, s: &str, color: Color) {
     ui.painter()
         .text_family(pos, s, MONO_SIZE, color, None, FontFamily::Mono);
@@ -495,11 +511,7 @@ fn mono_width(ui: &mut Ui, s: &str) -> f32 {
         .x
 }
 
-/// While the game is being built.
-const BUILDING: &str = "Building";
-const STOPPING: &str = "Stopping…";
-
-/// Everything `state_label` can say, to leave room for the widest.
+/// Everything `state_label` can say.
 const STATE_LABELS: [&str; 5] = [
     "Ready",
     "Playing",
