@@ -104,9 +104,9 @@ fn a_variable_that_is_dropped_asks_and_one_in_use_is_not_gone_at_once() {
             r#"Click(widget: "GRAPH/Set Steps")"#,
             r#"AssertWidget(widget: "GRAPH/nodes/Set Steps#2")"#,
             r#"Click(widget: "dock/graph_variables/steps")"#,
-            r#"Click(widget: "dock/graph_variables/details/delete")"#,
+            r#"Click(widget: "dock/graph_details/Delete Variable")"#,
             NAMED,
-            r#"Click(widget: "GRAPH/Delete Variable")"#,
+            r#"Click(widget: "Delete “Steps”?/Delete Variable")"#,
             r#"AssertWidget(widget: "dock/graph_variables/steps", exists: false)"#,
             // Its nodes are left, and the list of errors leads to them.
             r#"Click(widget: "GRAPH/errors")"#,

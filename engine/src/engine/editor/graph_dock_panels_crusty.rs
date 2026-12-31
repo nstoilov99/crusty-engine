@@ -1233,4 +1233,26 @@ mod tests {
         doc.edges.push(wire(1, 3));
         assert_eq!(ends_of(&doc, 1, "out", true), [5, 3]);
     }
+    #[test]
+    fn details_show_what_was_chosen_last_and_take_a_typed_name() {
+        let mut reg = NodeRegistry::new();
+        node_graph_types::register_std_nodes(&mut reg).unwrap();
+        let mut state = super::super::graph_editor::test_state("graphs/test.graph");
+        state.doc.nodes.push(node(7, "print"));
+        let score = state.add_variable("Score", PinType::Int, &reg);
+        state.select_only(7);
+        assert_eq!(shown_here(&state), Some(Renamed::Node(7)));
+        state.choose_variable(Some(score.clone()));
+        let shown = Renamed::Variable(score.clone());
+        assert_eq!(shown_here(&state).as_ref(), Some(&shown));
+        assert!(state.vars.asks_details, "opens Details");
+
+        let depth = state.stack.undo_len();
+        commit_name(&mut state, &reg, &shown, " Points ");
+        // The same again, or nothing, is no edit.
+        commit_name(&mut state, &reg, &shown, "Points");
+        commit_name(&mut state, &reg, &shown, "  ");
+        assert_eq!(state.doc.variable(&score).unwrap().label, "Points");
+        assert_eq!(state.stack.undo_len(), depth + 1);
+    }
 }

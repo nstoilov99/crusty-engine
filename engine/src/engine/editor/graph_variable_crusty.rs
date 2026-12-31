@@ -218,7 +218,10 @@ fn entry_rows(
             if let Some(value) = literal(ui, cell, ty, entry, id) {
                 edit = Some((i, EntryEdit::Set(value)));
             }
-            let up = icon_button(ui, state.library.icon("arrow-up"), "Move up").enabled(i > 0);
+            let mut up = icon_button(ui, state.library.icon("arrow-up"), "Move up");
+            if i == 0 {
+                up = up.enabled(false).icon_tint(st.palette.text_disabled);
+            }
             let remove = icon_button(ui, state.library.icon("delete"), "Remove");
             let size = Vec2::splat(key);
             in_cell(ui, keys, id.with("keys"), |ui| {
