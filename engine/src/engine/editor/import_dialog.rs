@@ -106,13 +106,10 @@ impl ImportDialogState {
         let Some(preview) = &self.preview else {
             return self.format_name().to_string();
         };
-        // In a line of words the groups of a number have a comma: the thin space of the
-        // tables is one pixel wide in this face, and "49112" is what one reads.
-        let grouped = |count: usize| group_digits(count as u64).replace('\u{2009}', ",");
         let count = |count: usize, one: &str| match count {
             0 => None,
             1 => Some(format!("1 {one}")),
-            count => Some(format!("{} {one}s", grouped(count))),
+            count => Some(format!("{} {one}s", group_digits(count as u64))),
         };
         let parts = [
             Some(self.format_name().to_string()),

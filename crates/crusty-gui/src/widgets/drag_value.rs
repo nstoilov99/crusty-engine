@@ -941,13 +941,13 @@ pub fn format_number(number: f32, min_decimals: usize, max_decimals: usize) -> S
     }
 }
 
-/// A large number in groups of three, with a thin space between them: `147 336`.
+/// A large number in groups of three, with a comma between them: `147,336`.
 pub fn group_digits(number: u64) -> String {
     let digits = number.to_string();
     let mut grouped = String::with_capacity(digits.len() * 2);
     for (at, digit) in digits.char_indices() {
         if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            grouped.push('\u{2009}');
+            grouped.push(',');
         }
         grouped.push(digit);
     }
@@ -1034,9 +1034,9 @@ mod tests {
         for (number, text) in [
             (0, "0"),
             (999, "999"),
-            (1000, "1\u{2009}000"),
-            (147_336, "147\u{2009}336"),
-            (1_000_000, "1\u{2009}000\u{2009}000"),
+            (1000, "1,000"),
+            (147_336, "147,336"),
+            (1_000_000, "1,000,000"),
         ] {
             assert_eq!(group_digits(number), text);
         }

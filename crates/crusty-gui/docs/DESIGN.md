@@ -123,7 +123,7 @@ Every control is `metrics.control_height` (24) high, on `input`, with a 1px `str
 - **Number** — `DragValue`: mono digits at the left, the unit (`.unit("m")`) small and gray inside
   the right end. No steppers and no caps. `.range_line(true)` only for a real closed range (0 to 1,
   0 to 180°): gray at rest, accent under the pointer and while it is dragged, nothing at the lowest
-  value. Large numbers that are only read have thin spaces: `group_digits(12_345)`.
+  value. Large numbers that are only read have commas: `group_digits(12_345)`.
 - **The same quantity looks the same everywhere** — the unit decides the digits, `decimals_of(unit)`:
   metres and degrees one (more if they are there), seconds three, milliseconds two. A field takes
   them by itself; for any other text there is `quantity(1.5, "s")`: `1.500 s`.
