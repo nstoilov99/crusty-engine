@@ -128,6 +128,8 @@ pub(super) struct AssetSlot<'a> {
     pub more: &'a str,
     /// One line of the height of a control, for a list of them.
     pub is_compact: bool,
+    /// The row that it is in has the picture.
+    pub has_no_picture: bool,
     /// A row of a window with settings: the name and its list, without a picture and without
     /// keys. The asset browser is behind that window, so there is nothing to take or to show.
     pub in_window: bool,
@@ -161,6 +163,7 @@ impl<'a> AssetSlot<'a> {
             mixed: false,
             more: "",
             is_compact: false,
+            has_no_picture: false,
             in_window: false,
             is_read_only: false,
             parent: None,
@@ -355,8 +358,9 @@ impl<'a> AssetSlot<'a> {
             script_value: if self.mixed { MIXED } else { path },
             shown: text,
             color,
-            picture: (layout == Layout::Compact && !self.in_window && !path.is_empty())
-                .then_some(picture),
+            picture: (layout == Layout::Compact && !path.is_empty())
+                .then_some(picture)
+                .filter(|_| !self.in_window && !self.has_no_picture),
             note: match (missing, self.parent) {
                 (true, _) => Some("missing"),
                 (false, Some(_)) => Some("inherited"),
@@ -603,7 +607,9 @@ impl<'a> AssetField<'a> {
         let is_shown = !self.is_quiet_end || ui.contains_pointer(row);
         let show = |end: End<'_>| {
             let tip = end.tip_for(label, self.count);
-            ui.named(label, |ui| end.show_with(ui, pid, line, icons, tip, is_shown))
+            ui.named(label, |ui| {
+                end.show_with(ui, pid, line, icons, tip, is_shown)
+            })
         };
         let clicked = self.end.is_some_and(show);
         let at = Rect::from_min_size(

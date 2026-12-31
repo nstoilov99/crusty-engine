@@ -86,6 +86,8 @@ pub struct SculptMode {
     /// so ask [`Self::selected`].
     pub layer: usize,
     pub asked: Option<MaterialRequest>,
+    /// The last frame in which the pointer or the keyboard was at the list of materials.
+    list_used: Option<u64>,
     /// In metres.
     pub radius: f32,
     /// In percent, as the two below: how much of the brush fades out.
@@ -103,6 +105,7 @@ impl Default for SculptMode {
             paint_tool: PaintTool::Paint,
             layer: 0,
             asked: None,
+            list_used: None,
             radius: 10.0,
             falloff: 50.0,
             strength: 30.0,
@@ -205,6 +208,18 @@ impl SculptMode {
     /// What it paints with, of so many materials of the ground.
     pub fn selected(&self, materials: usize) -> usize {
         self.layer.min(materials.saturating_sub(1))
+    }
+
+    /// The pointer or the keyboard is at the list of the materials in this frame.
+    pub fn list_has_keys(&mut self, frame: u64) {
+        self.list_used = Some(frame);
+    }
+
+    /// Whether Del, pressed in this frame, is for the list of the materials and not for what is
+    /// selected in the scene: the frame before was the last one that drew the list.
+    pub fn takes_delete(&self, frame: u64) -> bool {
+        let is_now = |used| frame.wrapping_sub(used) <= 1;
+        self.paints && self.list_used.is_some_and(is_now)
     }
 
     /// The material `layer` is gone. The brush keeps its own one, whose number may be another.
@@ -545,6 +560,21 @@ mod tests {
         let kept = [at(0.0), at(4.0), None, at(5.0), at(6.0)];
         assert_eq!(thinned(&way), kept);
         assert_eq!(thinned(&[]), []);
+    }
+
+    #[test]
+    fn del_is_for_the_list_of_materials_only_while_somebody_is_at_it() {
+        let mut mode = SculptMode {
+            paints: true,
+            ..Default::default()
+        };
+        assert!(!mode.takes_delete(0));
+        mode.list_has_keys(7);
+        assert!(mode.takes_delete(7) && mode.takes_delete(8));
+        // Since then something else was drawn there.
+        assert!(!mode.takes_delete(9));
+        mode.paints = false;
+        assert!(!mode.takes_delete(8));
     }
 
     #[test]

@@ -1854,6 +1854,14 @@ impl App {
             }
             EditorAction::Delete => {
                 if self.play_mode() == PlayMode::Edit {
+                    let frame = self.crusty_gui.context().frame_index();
+                    let layers = self.editor.scene.roots.paint().materials().len();
+                    let sculpt = &mut self.editor.viewport.sculpt;
+                    if sculpt.takes_delete(frame) {
+                        let layer = sculpt.selected(layers);
+                        sculpt.asked = Some(MaterialRequest::Remove { layer });
+                        return;
+                    }
                     self.delete_selection();
                     return;
                 }

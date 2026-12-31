@@ -204,3 +204,48 @@ fn the_first_list_is_refused_if_a_sector_has_another_material_by_then() {
     assert!(!exists(&dir, LIST));
     assert!(content(&dir, SCENE) == scene, "the scene was written");
 }
+
+/// A material goes with its paint, by the bin and by Del: the ground is as if nobody had ever
+/// painted with it, an undo brings all of it back, and the world itself is never what Del means.
+#[test]
+fn a_material_is_removed_with_its_paint_and_comes_back() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = grey_hills("paint-remove");
+    let row = "dock/inspector/Landscape/Layer 2";
+    let there = format!(r#"AssertWidget(widget: "{row}", text: "red", checked: true)"#);
+    let gone = format!(r#"AssertWidget(widget: "{row}", exists: false)"#);
+    let bin = format!(r#"Click(widget: "{row}/remove")"#);
+    let base = "dock/inspector/Landscape/Layer 1";
+    let no_bin = format!(r#"AssertWidget(widget: "{base}/remove", exists: false)"#);
+    let to_base = format!(r#"MoveTo(Widget("{base}"))"#);
+    let (delete, world) = (
+        "Tap(key: Delete)",
+        r#"AssertWidget(widget: "dock/inspector/Landscape")"#,
+    );
+    let steps = [
+        &PAINT[..],
+        &[AWAY, r#"Capture("grey")"#],
+        &add_red(),
+        &[STROKE, SAVE, SAVED, AWAY, r#"Capture("red")"#],
+        &[&bin, &gone, &no_bin, UNSAVED, AWAY, r#"Capture("without")"#],
+        &[UNDO, &there, SAVED, AWAY, r#"Capture("back")"#],
+        // The base cannot go, and Del over the list is for the list.
+        &[&to_base, delete, &gone, &to_base, delete, world],
+        &[SAVE, SAVED, AWAY, r#"Capture("saved")"#],
+    ];
+    run(&dir, &steps.concat());
+    let [grey, red, without, back, saved] =
+        ["grey", "red", "without", "back", "saved"].map(|name| view(&dir, name));
+    assert!(grey != red, "no paint");
+    assert!(without == grey, "some of the paint is left");
+    assert!(back == red, "the undo brought something else");
+    assert!(saved == grey, "the save changed the ground");
+    let list = content(&dir, LIST);
+    assert!(list.contains("grey.material") && !list.contains("red.material"));
+
+    std::fs::remove_dir_all(dir.join("captures")).expect("captured");
+    run(&dir, &[&PAINT[..], &[AWAY, r#"Capture("again")"#]].concat());
+    assert!(view(&dir, "again") == grey, "the files have something else");
+}

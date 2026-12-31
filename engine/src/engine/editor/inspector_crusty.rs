@@ -853,7 +853,7 @@ pub(super) fn help_row<R>(
 
 /// The same for a value that needs a room as wide as `least`: if there is less beside the
 /// label, the value is below it.
-fn row_with_room<R>(
+pub(super) fn row_with_room<R>(
     ui: &mut Ui,
     label: &str,
     help: &str,
@@ -1636,8 +1636,8 @@ fn say_playing(ui: &mut Ui, line: Rect, fixed: Option<&str>, changed: usize) {
     let fits = |text: &&String| painter.measure_text(text, font, None).x <= line.width();
     let text = texts.iter().find(fits).unwrap_or(&texts[1]);
     let height = painter.measure_text(text, font, None).y;
-    // Larger than the line below a name is: up from where that ends.
-    let at = Pos2::new(line.min.x, line.max.y - height);
+    // Larger than the line below a name is, and on the line of the number at its right.
+    let at = Pos2::new(line.min.x, line.max.y + 1.0 - height);
     let all = Rect::from_min_max(at, line.max);
     painter.text(at, text, font, color, None);
     ui.name_next(name);
