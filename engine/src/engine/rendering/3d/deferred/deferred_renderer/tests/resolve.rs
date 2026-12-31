@@ -90,13 +90,14 @@ fn a_still_picture_gets_smooth_edges_and_then_stands() {
 
     let brightest = last.iter().map(|light| light.max_element());
     let brightest = brightest.fold(0.0, f32::max);
+    let mut moved = 0.0f32;
     for _ in 0..8 {
         let next = scene.draw(&camera, Some(0.0));
-        let moved = farthest(&next, &last) / brightest;
-        println!("moved {moved}");
-        assert!(moved < 0.06, "{moved}");
+        moved = moved.max(farthest(&next, &last) / brightest);
         last = next;
     }
+    println!("moved {moved}");
+    assert!(moved < 0.05, "{moved}");
 }
 
 #[test]
