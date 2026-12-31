@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use game_shared::combat::{ability_of_key, Ability, ABILITIES};
+use game_shared::combat::{Abilities, Ability, ABILITIES, SLOTS};
 use game_shared::table::{types, CheckedTable, Mistake, Table, TableRow, TableType};
 use schema::{Data, Node, Schema, Value};
 
@@ -336,6 +336,11 @@ fn the_hash_never_changes() {
     assert_eq!(checked(WOLF).hash(), 0xcfdf_cf83_fabf_1231);
     let abilities = CheckedTable::parse(ABILITY_FILE, types()).unwrap();
     assert_eq!(abilities.hash(), 0x6ca7_259b_3721_f845);
+    // Rows that are equal have one hash: whoever has it asks for no others.
+    let minus = ABILITY_FILE.replacen("cast_secs: 0.0", "cast_secs: -0.0", 1);
+    assert_ne!(minus, ABILITY_FILE);
+    let minus = CheckedTable::parse(&minus, types()).unwrap();
+    assert_eq!(minus.hash(), abilities.hash());
 }
 
 /// The first form of these files had `asleep: true` in place of a mood.
@@ -481,30 +486,28 @@ fn every_table_has_its_own_name_and_file() {
     }
 }
 
-/// Until the game reads the table (M18.7), the numbers are in two places.
+/// The file has every ability, each on a key.
 #[test]
-fn the_abilities_are_those_of_the_code() {
-    let table = CheckedTable::parse(ABILITY_FILE, types()).unwrap();
-    assert_eq!(table.table().write(), ABILITY_FILE);
-    let rows = table.rows::<Ability>().unwrap();
-    assert_eq!(rows.len(), ABILITIES.len());
-    for (key, row) in rows {
-        let (id, kind) = ability_of_key(&key).unwrap();
-        let place = ABILITIES.iter().position(|def| def.id == id).unwrap();
-        let def = &ABILITIES[place];
-        let wanted = Ability {
-            name: def.name.into(),
-            kind: def.kind,
-            slot: place as u8 + 1,
-            cast_secs: def.cast_secs,
-            cooldown_secs: def.cooldown_secs,
-            mana_cost: def.mana_cost,
-            range_m: def.range_m,
-            amount: def.amount,
-            projectile_speed_mps: def.projectile_speed_mps,
-        };
-        assert_eq!((kind, row), (def.kind, wanted));
-    }
+fn the_abilities_of_the_game() {
+    let abilities = Abilities::read(ABILITY_FILE).unwrap();
+    assert_eq!(abilities.taken_away().count(), 0);
+    let keys = (1..=SLOTS).map(|slot| abilities.in_slot(slot).unwrap().0.key);
+    assert_eq!(
+        keys.collect::<Vec<_>>(),
+        ["strike", "firebolt", "nova", "heal"]
+    );
+    assert_eq!(
+        Table::of(&abilities.rows).checked().unwrap().hash(),
+        abilities.hash
+    );
+    let (table, _) = Table::parse(ABILITY_FILE, types()).unwrap();
+    assert_eq!(table.write(), ABILITY_FILE);
+
+    // The key of one that was taken away does nothing.
+    let mut rows = abilities.rows;
+    rows.remove("nova");
+    let abilities = Abilities::of(rows).unwrap();
+    assert!(abilities.in_slot(3).is_none() && abilities.in_slot(4).is_some());
 }
 
 /// The server stops at some of these.
@@ -590,12 +593,53 @@ fn no_ability_has_numbers_that_its_kind_cannot_have() {
 }
 
 #[test]
-fn every_ability_of_the_game_has_a_row_and_no_other_has() {
+fn an_ability_may_lack_a_row_and_no_other_may_have_one() {
     let text = ABILITY_FILE.replacen("\"nova\"", "\"meteor\"", 1);
     let found = CheckedTable::parse(&text, types()).err().unwrap();
     let found: Vec<_> = found.iter().map(|it| &*it.message).collect();
-    let missing = "the game has the ability 'nova', and here is no row for it";
-    assert_eq!(found, [missing, "the game has no such ability"]);
+    assert_eq!(found, ["the game has no such ability"]);
+
+    let mut table = CheckedTable::parse(ABILITY_FILE, types())
+        .unwrap()
+        .table()
+        .clone();
+    let nova = table.rows().iter().position(|row| row.0 == "nova");
+    table.put_row(nova.unwrap(), "nova", None);
+    let short = Abilities::read(&table.write()).ok().unwrap();
+    assert_eq!(short.taken_away().collect::<Vec<_>>(), ["nova"]);
+}
+
+/// What is published is a whole table that this program knows all of, with the hash of the
+/// file.
+#[test]
+fn abilities_to_publish_are_known_and_some() {
+    let all = Abilities::read(ABILITY_FILE).ok().unwrap();
+    assert_eq!(all.hash, 0x6ca7_259b_3721_f845);
+    assert_eq!(all.rows.len(), ABILITIES.len());
+    assert_eq!(all.taken_away().count(), 0);
+
+    let messages = |text: &str| -> Vec<String> {
+        let mistakes = Abilities::read(text).expect_err("refused");
+        mistakes.iter().map(|it| it.to_string()).collect()
+    };
+    let mut table = CheckedTable::parse(ABILITY_FILE, types())
+        .unwrap()
+        .table()
+        .clone();
+    while let Some(row) = table.rows().first().map(|it| it.0.clone()) {
+        table.put_row(0, &row, None);
+    }
+    assert!(messages(&table.write())[0].contains("a game without an ability"));
+    let typo = messages(&ABILITY_FILE.replacen("mana_cost", "mana_cots", 1));
+    assert_eq!(typo.len(), 2, "{typo:?}");
+    assert!(typo.iter().any(|it| it.contains("mana_cots")), "{typo:?}");
+    let odd = ABILITY_FILE.replacen("mana_cost", "spirit: 3, mana_cost", 1);
+    let odd = messages(&odd);
+    assert_eq!(odd.len(), 1);
+    assert!(
+        odd[0].contains("spirit") && odd[0].contains("does not know"),
+        "{odd:?}"
+    );
 }
 
 #[test]

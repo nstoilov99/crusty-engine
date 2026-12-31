@@ -47,6 +47,7 @@ use rust_engine::engine::editor::instances::{
     has_changed_prefabs, update_instances, RelinkCommand, RevertCommand, UnlinkCommand,
 };
 use rust_engine::engine::editor::keymap;
+use rust_engine::engine::editor::local_server::host_command;
 use rust_engine::engine::editor::make_prefab::NewPrefab;
 #[cfg(feature = "editor")]
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
@@ -520,7 +521,12 @@ pub struct App {
     net: Option<crate::net::NetSession>,
     /// M9.6 P4: pending listen-server launcher (spacetime start + publish
     /// off-thread); yields once, then the editor connects as a client.
-    listen_server_rx: Option<std::sync::mpsc::Receiver<Result<(), String>>>,
+    listen_server_rx: Option<std::sync::mpsc::Receiver<crate::listen_server::Ended>>,
+    /// Publish Data of the table editor, while it runs, and the file at its start.
+    data_rx: Option<(
+        std::sync::mpsc::Receiver<crate::listen_server::Ended>,
+        Vec<u8>,
+    )>,
     /// M9.6 P5: extra client child processes (Number of Players > 1),
     /// killed on play-exit.
     play_clients: Vec<std::process::Child>,
@@ -1213,6 +1219,7 @@ impl App {
             local_lights: Default::default(),
             net: None,
             listen_server_rx: None,
+            data_rx: None,
             play_clients: Vec::new(),
             #[cfg(feature = "editor")]
             crusty_gui,
@@ -2112,7 +2119,7 @@ impl App {
         let Some(rx) = self.listen_server_rx.take() else {
             return;
         };
-        match rx.try_recv() {
+        match rx.try_recv().map(|ended| ended.result) {
             Ok(Ok(())) => {
                 let ps = &self.editor.ui.settings.prefs.play;
                 let (host, module) = (ps.host.clone(), ps.module.clone());
@@ -2138,6 +2145,7 @@ impl App {
         rust_engine::profile_function!();
 
         self.keep_copies();
+        self.poll_data();
         self.process_hot_reload();
         // Ejected, the keys and the mouse move the editor's camera, and the
         // game must not move with it. Nor by what the Input page listens to.
@@ -8673,7 +8681,7 @@ impl App {
                     ps.module
                 )));
                 self.listen_server_rx = game_shared::net::local::local_port(&ps.host)
-                    .map(|port| crate::listen_server::spawn_launcher(port, ps.module.clone()));
+                    .map(|port| crate::listen_server::run(host_command(port, &ps.module)));
                 self.editor.play.net_scene_warned = false;
             }
             NetPlayMode::Standalone => {}
