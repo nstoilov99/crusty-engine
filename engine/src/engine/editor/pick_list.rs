@@ -17,6 +17,8 @@ use super::icons::{own_colors, paint_icon};
 pub(super) const ROW_H: f32 = 24.0;
 /// The name above those of one group.
 pub(super) const GROUP_H: f32 = 20.0;
+/// From the edge of a row to what is in it, also of the rows below the list.
+pub(super) const ROW_PAD: f32 = 8.0;
 const ICON: f32 = 16.0;
 /// Of what a list says that has no rows.
 const NOTHING_H: f32 = 72.0;
@@ -255,7 +257,7 @@ impl PickList<'_> {
                 }
             }
             let height = height.min(self.rows as f32 * ROW_H);
-            let mut area = ScrollArea::new(height).spacing(0.0);
+            let mut area = ScrollArea::new(height).inset(0.0).spacing(0.0);
             if let Some(at) = at.filter(|_| moved) {
                 let above = (0..found.len()).filter(|it| it + head <= at && is_first(*it));
                 let top = at as f32 * ROW_H + above.count() as f32 * GROUP_H;
@@ -345,8 +347,8 @@ fn nothing_row(ui: &mut Ui, id: Id, name: &str, marks: (bool, bool)) -> bool {
         true => palette.selection_text,
         false => palette.text_secondary,
     };
-    let x = rect.min.x + 8.0;
-    line_text(ui, x, rect, rect.max.x - 8.0 - x, name, color);
+    let x = rect.min.x + ROW_PAD;
+    line_text(ui, x, rect, rect.max.x - ROW_PAD - x, name, color);
     clicked
 }
 
@@ -358,7 +360,7 @@ pub(super) fn group_row(ui: &mut Ui, name: &str) {
     let (font, dim) = (style.fonts.small, style.palette.text_secondary);
     let (name, mono) = (name.to_uppercase(), FontFamily::Mono);
     let size = ui.painter().measure_text_family(&name, font, None, mono);
-    let at = Pos2::new(rect.min.x + 8.0, rect.max.y - 3.0 - size.y);
+    let at = Pos2::new(rect.min.x + ROW_PAD, rect.max.y - 3.0 - size.y);
     ui.painter().text_family(at, &name, font, dim, None, mono);
 }
 
@@ -371,7 +373,7 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, marks: (bool, bool)) -> bool
         show_tooltip_for(ui, rect, why);
     }
     let style = ui.style();
-    let mut x = rect.min.x + 8.0;
+    let mut x = rect.min.x + ROW_PAD;
     let center = Pos2::new(x + ICON * 0.5, rect.center().y);
     match pick.picture {
         Picture::Icon(Some(icon)) => paint_icon(ui, icon, center, ICON, own_colors(false)),
@@ -379,7 +381,7 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, marks: (bool, bool)) -> bool
         Picture::Framed { image, icon, color } => framed(ui, center, image, icon, color),
     }
     x += ICON + 8.0;
-    let mut end = rect.max.x - 8.0;
+    let mut end = rect.max.x - ROW_PAD;
     // Why it cannot be picked is on the row: nobody has to point at each to learn it.
     let note = pick.note.as_deref().or(pick.blocked);
     if let Some(note) = note {

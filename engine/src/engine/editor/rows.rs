@@ -25,7 +25,7 @@ use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_de
 use super::pick_list::{line_text, Pick, PickField, PickList, Picked};
 use super::row_layout::{
     axis_colors, center_checkbox, draw_label, label_width, sentence, End, LabelOf, END_W, FIELD_H,
-    GAP,
+    GAP, LABEL_ABOVE_H,
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
@@ -38,8 +38,6 @@ const RANGE_SPAN: f64 = 200.0;
 /// A field with less room than this shows too little of its number. Three of them have
 /// that much beside the label in a panel that is 340 wide.
 const NARROW: f32 = 50.0;
-/// Of the line that a label has above its numbers.
-const LABEL_ABOVE_H: f32 = 20.0;
 /// The same for a checkbox with a letter.
 const NARROW_SWITCH: f32 = 34.0;
 

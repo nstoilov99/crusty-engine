@@ -22,12 +22,7 @@ pub(crate) struct FieldError {
 
 impl FieldError {
     /// `None` if nothing is wrong.
-    pub fn when(
-        is_wrong: bool,
-        page: usize,
-        field: &'static str,
-        why: &str,
-    ) -> Option<Self> {
+    pub fn when(is_wrong: bool, page: usize, field: &'static str, why: &str) -> Option<Self> {
         is_wrong.then(|| Self {
             page,
             field,
