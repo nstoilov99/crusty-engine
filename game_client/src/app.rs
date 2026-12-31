@@ -4504,7 +4504,7 @@ impl App {
                         assets: &asset_browser.registry,
                         scene_in_front,
                         scene_name: &current_scene_name,
-                        has_sky: rust_engine::engine::ecs::sky::has_own_sky(scene_view.world()),
+                        scene: scene_view,
                     },
                 );
                 if toolbar_action != MenuAction::None {

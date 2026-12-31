@@ -24,6 +24,7 @@ use super::theme::EditorTheme;
 use super::widgets::{bar_button, segmented_control};
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::resources::PlayMode;
+use crate::engine::ecs::{sky, SceneView};
 
 pub const HEIGHT: f32 = 36.0;
 
@@ -60,8 +61,8 @@ pub struct MainToolbarCtx<'a> {
     pub scene_in_front: bool,
     /// The scene that Play starts.
     pub scene_name: &'a str,
-    /// The scene has a Sky, and can have one only.
-    pub has_sky: bool,
+    /// What Add adds to: it can have one Sky only.
+    pub scene: SceneView<'a>,
 }
 
 pub fn main_toolbar(ui: &mut Ui, rect: Rect, ctx: MainToolbarCtx) -> MenuAction {
@@ -228,7 +229,8 @@ fn new_entities(ctx: &MainToolbarCtx) -> Vec<Pick<NewEntity>> {
     };
     // The same words as in Add Component, which will not add a second either.
     let blocked = |entity: &NewEntity| {
-        (*entity == NewEntity::Sky && ctx.has_sky).then_some("The scene has a Sky")
+        let has_sky = sky::has_own_sky(ctx.scene.world());
+        (*entity == NewEntity::Sky && has_sky).then_some("The scene has a Sky")
     };
     // In the order of their groups: those of one group are one after the other.
     let mut built_in = NewEntity::BUILT_IN.to_vec();
