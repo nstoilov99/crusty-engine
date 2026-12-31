@@ -31,15 +31,15 @@ use crate::engine::editor::theme::tokens::asset_color;
 
 /// While the pointer is not over the timeline.
 const HINTS: &[(&str, &str)] = &[
+    ("Space", "Play or pause"),
     ORBIT_FRAME_HINTS[0],
     ORBIT_FRAME_HINTS[1],
     ORBIT_FRAME_HINTS[2],
     ORBIT_FRAME_HINTS[3],
-    ("Space", "Play or pause"),
 ];
 const LINE_HINTS: &[(&str, &str)] = &[
-    ("Drag", "Move playhead"),
-    ("Wheel", "Zoom"),
+    ("Space", "Play or pause"),
+    ("", "Drag to move playhead"),
     ("F", "Fit"),
     ("M", "Add marker"),
     ("Del", "Delete marker"),
@@ -119,12 +119,12 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut ClipDoc, panel: &Panel) {
     let (pad, height) = (style.spacing.padding, style.metrics.control_height);
     let button = bar.max.x - pad - height;
     let min = Pos2::new(left, bar.center().y - height * 0.5);
-    let add = Button::new("Add Marker").icon(panel.icon("add"));
+    let add = Button::add(ui, "Add Marker");
     let add = add.tooltip(ADD_TIP);
     let add = add.takes_focus(false);
     let size = Vec2::new(add.desired_size(ui).x, height);
     let place = Rect::from_min_size(min, size);
-    // In a narrow tab the key and the button of the list are left.
+    // In a narrow tab the key and the timeline menu are still available.
     let view = button - pad - VIEW_W;
     if left <= view {
         let at = Pos2::new(view, min.y);
@@ -204,11 +204,21 @@ fn timeline(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc) {
         }
     }
     line.paint_bounds(ui);
-    flags(ui, &line, doc);
     line.playhead(ui, id.with("playhead"), doc.now, &mut doc.seen);
+    flags(ui, &line, doc);
     line.bar(ui, id.with("bar"), &mut doc.seen);
     ui.ctx_mut().paint.push(PaintCmd::PopClip);
     ui.set_clip(before);
+    ui.named("timeline", |ui| {
+        ui.context_menu_for(id, rect, |ui| {
+            if ui.menu_item_shortcut("Add Marker", "M", true) {
+                doc.add_marker(doc.now);
+            }
+            if ui.menu_item_shortcut("Fit", "F", true) {
+                doc.seen = Seen::default();
+            }
+        });
+    });
 }
 
 /// Where the flag of each marker is.
@@ -395,7 +405,7 @@ fn details(ui: &mut Ui, doc: &mut ClipDoc, panel: &mut Panel, to_name: Option<us
         let frames = (doc.length() / STEP).round() as u32;
         let facts = [
             ("Length", time_in_words(doc.length())),
-            ("Frames", frames.to_string()),
+            ("Frames (30 fps)", frames.to_string()),
             ("Moving bones", doc.count_moved().to_string()),
         ];
         facts::tiles(ui, &facts);
@@ -446,8 +456,7 @@ fn markers(ui: &mut Ui, doc: &mut ClipDoc, panel: &Panel, to_name: Option<usize>
     let style = ui.style();
     let secondary = style.palette.text_secondary;
     if doc.markers().is_empty() {
-        let text = "No markers yet. A marker tells the graph of the character that a moment \
-                    has come, such as a foot on the ground.";
+        let text = "No markers yet. Press M to mark a moment such as a foot touching the ground.";
         note(ui, Note::new(text));
     } else {
         let head = ui.allocate(Vec2::new(ui.available_size().x, style.fonts.body * 1.5));
@@ -470,17 +479,13 @@ fn markers(ui: &mut Ui, doc: &mut ClipDoc, panel: &Panel, to_name: Option<usize>
     if let Some(at) = delete {
         doc.delete_marker(at);
     }
-    let button = Button::add(ui, "Add Marker").takes_focus(false);
-    if button.tooltip(ADD_TIP).show(ui).clicked {
-        doc.add_marker(doc.now);
-    }
 }
 
 /// Returns whether it is to be deleted.
 fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named: bool) -> bool {
     let style = ui.style();
     let (height, pad) = (style.metrics.control_height, style.spacing.padding);
-    let row = ui.allocate(Vec2::new(ui.available_size().x, height + 4.0));
+    let row = ui.allocate(Vec2::new(ui.available_size().x, height));
     let id = Id::new(("marker row", &doc.path, doc.shown(), at));
     ui.name_next("row");
     let response = ui.interact(id, row);
@@ -499,8 +504,8 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named
     let marker = doc.markers()[at].clone();
     let (mut time, mut name) = (marker.time_seconds, marker.name);
     let place = Rect::from_min_max(
-        Pos2::new(row.min.x + pad, row.min.y + 2.0),
-        Pos2::new(row.max.x - END_W, row.max.y - 2.0),
+        Pos2::new(row.min.x + pad, row.min.y),
+        Pos2::new(row.max.x - END_W, row.max.y),
     );
     let length = doc.length();
     let (moved, field) = in_place(ui, id.with("fields"), place, |ui| {
@@ -524,7 +529,7 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named
         let button = button.exact_size(end.size()).icon_tint(color);
         // It goes with the click, and Ctrl+Z must still undo.
         let button = button.takes_focus(false);
-        let button = button.tooltip("Delete Marker (Delete)");
+        let button = button.tooltip("Delete Marker (Del)");
         button.show(ui).clicked
     });
     if field.focused && doc.selected() != Some(at) {
