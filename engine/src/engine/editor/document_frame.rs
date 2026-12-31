@@ -149,10 +149,15 @@ pub fn reveal(ui: &mut Ui, path: &str, rect: Rect) {
 }
 
 pub fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+    section_that_is(ui, title, true, body);
+}
+
+/// `is_open` until somebody folds it, or opens it.
+pub fn section_that_is(ui: &mut Ui, title: &str, is_open: bool, body: impl FnOnce(&mut Ui)) {
     // Folding one section must not change the IDs of all the following fields.
     let id = ui.alloc_id(("properties", title));
     CollapsingHeader::new(title)
-        .default_open(true)
+        .default_open(is_open)
         .band()
         .show(ui, |ui| {
             let opts = UiOptions {

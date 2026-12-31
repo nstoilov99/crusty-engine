@@ -525,6 +525,7 @@ fn target_of<'a>(
         if let Some((_, before)) = &before {
             target.size = before.size;
             (target.orbit_yaw, target.orbit_pitch) = (before.orbit_yaw, before.orbit_pitch);
+            target.light = before.light;
         }
         before = Some((doc.shape, target));
     }
