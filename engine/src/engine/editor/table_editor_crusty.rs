@@ -33,7 +33,7 @@ use super::theme::Palette;
 const TOOLBAR_H: f32 = 34.0;
 const STRIP_H: f32 = 30.0;
 const ROW_H: f32 = 28.0;
-const KEY_W: f32 = 132.0;
+const KEY_W: f32 = 106.0;
 const CELL_PAD: f32 = 6.0;
 /// A narrower toolbar has only the pictures of its buttons.
 const NARROW_W: f32 = 780.0;
@@ -106,28 +106,38 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
     ui.run_at(rect, Direction::TopDown, id, options, |ui| {
         toolbar(ui, icons, state);
         strips(ui, state);
-        let room = Rect::from_min_max(ui.cursor(),rect.max);
-        let path=state.path.clone();
-        let frame=DocumentFrame{
-            path:&path,
-            kind:if state.is_one_row() {"Data asset"} else {"Table"},
-            icon:icons.get("list-view").copied(),
-            color:"scripting",
-            hint:"F2 to edit    ·    Tab for next cell    ·    Click heading to sort    ·    Drag edge to resize",
+        let room = Rect::from_min_max(ui.cursor(), rect.max);
+        let path = state.path.clone();
+        let frame = DocumentFrame {
+            path: &path,
+            kind: if state.is_one_row() {
+                "Data asset"
+            } else {
+                "Table"
+            },
+            icon: icons.get("list-view").copied(),
+            color: "scripting",
+            hint: "F2 edit   ·   Tab next   ·   Click heading to sort   ·   Drag edge to resize",
         };
         let acts = if state.is_one_row() {
-            frame.details(ui,room,|ui|details(ui,id,icons,assets,state));
+            frame.details(ui, room, |ui| details(ui, id, icons, assets, state));
             Vec::new()
         } else {
-            frame.show(ui,room,state,|ui,_,state|grid(ui,state,has_keys,step),|ui,state|details(ui,id,icons,assets,state))
+            frame.show(
+                ui,
+                room,
+                state,
+                |ui, _, state| grid(ui, state, has_keys, step),
+                |ui, state| details(ui, id, icons, assets, state),
+            )
         };
         for act in acts {
             act.run(state);
         }
         if has_keys && handle_shortcuts {
             shortcuts(ui, state);
-            let input=&ui.ctx().input;
-            wants_save=input.modifiers==Modifiers::CTRL && input.key_pressed(Key::Char('s'));
+            let input = &ui.ctx().input;
+            wants_save = input.modifiers == Modifiers::CTRL && input.key_pressed(Key::Char('s'));
         }
         dialog(ui, state);
     });
@@ -642,13 +652,13 @@ fn header(field: &Field) -> String {
 
 fn width_of(field: &Field) -> f32 {
     let least = match inner_kind(&field.kind) {
-        Kind::Text => 160.0,
+        Kind::Text => 116.0,
         Kind::Bool => 80.0,
-        Kind::Type(_) => 130.0,
-        _ => 90.0,
+        Kind::Type(_) => 104.0,
+        _ => 76.0,
     };
     // Room for the mark of the sort.
-    (header(field).chars().count() as f32 * 7.5 + 28.0).max(least)
+    (header(field).chars().count() as f32 * 6.7 + 24.0).max(least)
 }
 
 fn key_cell(ui: &mut Ui, cells: &Cells, key: &str, first: Option<&Field>, acts: &mut Vec<Act>) {
@@ -1014,6 +1024,7 @@ fn details(
     };
     let is_one_row = state.is_one_row();
     let id = id.with(("details", row.as_str()));
+    let heading = ui.available();
     ui.name_next("details");
     section(ui, if is_one_row { "Fields" } else { "Row" }, |ui| {
         if !is_one_row {
@@ -1024,19 +1035,17 @@ fn details(
                 .data_get::<String>(key_id)
                 .cloned()
                 .unwrap_or_else(|| row.clone());
-            let reset = state.row(&row) != Some(&state.table().new_row());
             let edit = FormRow::new("Key")
                 .help("Lowercase letters, digits and _")
-                .reset(reset.then_some("Reset row"))
+                .label_width(super::row_layout::label_width(
+                    ui.available_size().x.min(DETAILS_W),
+                ))
                 .show(ui, |ui| {
                     ui.name_next("Row key");
                     TextEdit::new(&mut key)
                         .width(ui.available_size().x)
                         .show_full(ui)
                 });
-            if edit.reset {
-                state.reset_row(&row);
-            }
             let wrong = (key != row).then(|| state.wrong_key(&key)).flatten();
             if edit.inner.cancelled {
                 key = row.clone();
@@ -1070,10 +1079,6 @@ fn details(
             return;
         };
         if value.fields().is_none() {
-            let reset = Button::new("Reset the row to the defaults").takes_focus(false);
-            if reset.show(ui).clicked {
-                state.reset_row(&row);
-            }
             return;
         }
         let (mut swatches, mut eye) = (Vec::new(), EyedropperState::default());
@@ -1106,6 +1111,26 @@ fn details(
         unknown_fields(ui, icons, state, &row);
         ui.add_space(6.0);
     });
+    if state
+        .row(&row)
+        .is_some_and(|value| value != &state.table().new_row())
+    {
+        let h = ui.style().metrics.control_height;
+        let reset = Button::new("Reset row")
+            .icon(icons.get("undo").copied())
+            .ghost()
+            .tooltip("Restore all fields in this row to their defaults")
+            .takes_focus(false);
+        let w = reset.desired_size(ui).x;
+        let pos = Pos2::new(heading.max.x - w, heading.min.y + 1.0);
+        if reset
+            .at(Rect::from_min_size(pos, Vec2::new(w, h)))
+            .show(ui)
+            .clicked
+        {
+            state.reset_row(&row);
+        }
+    }
 }
 
 /// What a newer version or a slip of the pen left in the row. The game goes without it.
