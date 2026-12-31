@@ -12391,7 +12391,7 @@ fn draw_nodes(
                     None,
                 );
                 if let Some(sub) = &card.subtitle {
-                    let spx = node_px(&st, zoom);
+                    let spx = node_px(st, zoom);
                     let sub_c = srect.min.y + (m.header_h + m.row_h * 0.5) * zoom;
                     p.text(
                         Pos2::new(srect.min.x + m.pad_x * zoom, sub_c - spx * TEXT_MID),
@@ -12685,7 +12685,7 @@ fn draw_nodes(
             continue;
         }
 
-        let label_px = node_px(&st, zoom);
+        let label_px = node_px(st, zoom);
         let node = state.doc.node(g.id);
         let type_id = node.map_or("", |n| n.type_id.as_str()).to_string();
         let unit_of = |slug: &str| field_unit(&type_id, slug);

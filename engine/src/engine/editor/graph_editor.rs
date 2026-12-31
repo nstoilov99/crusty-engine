@@ -6475,8 +6475,9 @@ pub fn below_tools(top: f32, viewport: Vec2, view: impl FnOnce(Vec2) -> CanvasVi
     view
 }
 
-/// `view` moved up or down by the least that leaves none of `nodes` under `tools`, a place on
-/// the canvas in pixels. `start` stays in sight; where that cannot be, the view stays too.
+/// `view` moved up or down by the least that leaves none of `nodes` under `tools`, a place at
+/// the top of the canvas in pixels. `start` stays in sight and below them; where that cannot
+/// be, the view stays too.
 pub fn clear_of(
     view: CanvasView,
     tools: Rect,
@@ -6491,7 +6492,7 @@ pub fn clear_of(
     };
     let is_free = |by: f32| {
         let start = on_canvas(start, by);
-        let is_seen = start.min.y >= STEP && start.max.y <= viewport.y;
+        let is_seen = start.min.y >= tools.max.y && start.max.y <= viewport.y;
         is_seen
             && !nodes
                 .iter()
