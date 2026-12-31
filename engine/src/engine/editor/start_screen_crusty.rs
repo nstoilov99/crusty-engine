@@ -20,8 +20,6 @@ use super::scene_template::SceneTemplate;
 use crate::engine::assets::asset_source::file_name;
 
 const WIDTH: f32 = 1024.0;
-/// Darker than behind other dialogs: nothing behind it matters yet.
-const SCRIM: f32 = 0.7;
 /// Free space left around it in a small window.
 const MARGIN: f32 = 24.0;
 
@@ -155,7 +153,6 @@ pub fn start_screen_panel(
     Window::new("Start")
         .open(&mut open)
         .modal(true)
-        .scrim(SCRIM)
         .title_bar(false)
         .resizable(false)
         .anchor_center(true)

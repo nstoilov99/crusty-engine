@@ -195,6 +195,13 @@ impl<'a> Painter<'a> {
         self.rect_filled(line, 0.0, style.palette.accent_active);
     }
 
+    /// Around a field with a wrong value. As thick as the edge of one that is typed in, which
+    /// it covers: what is wrong matters more.
+    pub fn warning_edge(&mut self, field: Rect, style: &Style) {
+        let width = style.metrics.border * 1.5;
+        self.rect_stroke(field, style.rounding.widget, width, style.palette.warning);
+    }
+
     /// Behind a row that the pointer is on and that is not selected: weaker than the selection,
     /// and without its line, on a panel as in a list that floats.
     pub fn hovered_row(&mut self, rect: Rect, rounding: impl Into<Rounding>, style: &Style) {

@@ -365,6 +365,18 @@ impl Memory {
         }
     }
 
+    /// How many widgets have registered in this frame.
+    pub(crate) fn focusable_count(&self) -> usize {
+        self.focusable.len()
+    }
+
+    /// The first widget that registered after so many gets the keyboard.
+    pub(crate) fn focus_first_after(&mut self, count: usize) {
+        if let Some((id, _)) = self.focusable.get(count).copied() {
+            self.move_focus(id);
+        }
+    }
+
     /// The widgets drawn under `scope` so far that can have the keyboard.
     pub(crate) fn focusable_in(&self, scope: Id) -> Vec<Id> {
         let inside = self.focusable.iter().filter(|(_, s)| *s == Some(scope));

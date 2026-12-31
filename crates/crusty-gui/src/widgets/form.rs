@@ -257,9 +257,7 @@ impl<'a> FormRow<'a> {
         ui.allocate(row.size());
         let mut fix = false;
         if let Some(text) = self.warning {
-            let edge = style.metrics.border;
-            ui.painter()
-                .rect_stroke(place, style.rounding.widget, edge, palette.warning);
+            ui.painter().warning_edge(place, &style);
             let note = Note::new(text).warning().button(self.fix);
             // As wide as the field, so that the button is near. A narrow one has no room for text.
             const ENOUGH: f32 = 240.0;
@@ -283,6 +281,33 @@ impl<'a> FormRow<'a> {
             rect: row,
         }
     }
+}
+
+/// Two fields beside each other in the column of one, equally wide.
+///
+/// ```ignore
+/// FormRow::new("Range").show(ui, |ui| {
+///     field_pair(ui, |ui| from.show(ui), |ui| to.show(ui))
+/// });
+/// ```
+pub fn field_pair<A, B>(
+    ui: &mut Ui,
+    left: impl FnOnce(&mut Ui) -> A,
+    right: impl FnOnce(&mut Ui) -> B,
+) -> (A, B) {
+    const GAP: f32 = 4.0;
+    let height = ui.style().metrics.control_height;
+    let all = Vec2::new(ui.available_size().x, height);
+    let all = Rect::from_min_size(ui.cursor(), all);
+    let half = Vec2::new(((all.width() - GAP) * 0.5).max(0.0), height);
+    let id = ui.alloc_id("field pair");
+    let row = Direction::LeftToRight;
+    let place = Rect::from_min_size(all.min, half);
+    let (left, _) = ui.run_at(place, row, id.with(0), NO_ROOM, left);
+    let place = Rect::from_min_size(Pos2::new(all.max.x - half.x, all.min.y), half);
+    let (right, _) = ui.run_at(place, row, id.with(1), NO_ROOM, right);
+    ui.allocate(all.size());
+    (left, right)
 }
 
 /// A line of text in which the letters that a search is for are on a ground of their own.
@@ -893,7 +918,7 @@ impl<'a> EmptyState<'a> {
         if shown.len() < text.len() {
             shown.push('\u{2026}');
         }
-        let mut state = Self::new("").button(Button::new("Clear search"));
+        let mut state = Self::new("").button(Button::new("Clear Search"));
         state.title = Cow::Owned(format!("Nothing matches \u{201C}{shown}\u{201D}"));
         state.names = Some(["nothing_found", "clear_search"]);
         state

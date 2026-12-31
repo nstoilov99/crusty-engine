@@ -219,6 +219,15 @@ impl<'a> Ui<'a> {
         self.ctx.memory.scroll_to = Some(rect);
     }
 
+    /// Gives the keyboard to the first widget in `body` that can have it: for a link that
+    /// leads to a field.
+    pub fn focus_first<R>(&mut self, body: impl FnOnce(&mut Ui) -> R) -> R {
+        let before = self.ctx.memory.focusable_count();
+        let result = body(self);
+        self.ctx.memory.focus_first_after(before);
+        result
+    }
+
     /// Raw-rect interaction for custom-drawn widgets (tree rows, plot
     /// regions): hover / press / click against `rect` with the standard
     /// active-widget protocol, without allocating layout space or painting

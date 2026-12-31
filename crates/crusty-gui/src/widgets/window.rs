@@ -32,7 +32,6 @@ pub struct Window<'open> {
     auto_size: bool,
     anchor_center: bool,
     title_bar: bool,
-    scrim: Option<f32>,
     padding: Option<Vec2>,
 }
 
@@ -59,7 +58,6 @@ impl<'open> Window<'open> {
             auto_size: false,
             anchor_center: false,
             title_bar: true,
-            scrim: None,
             padding: None,
         }
     }
@@ -111,13 +109,6 @@ impl<'open> Window<'open> {
     /// interaction with the UI beneath.
     pub fn modal(mut self, v: bool) -> Self {
         self.modal = v;
-        self
-    }
-
-    /// How dark a [`modal`](Self::modal) makes what is behind it, 0..1,
-    /// instead of the style's.
-    pub fn scrim(mut self, alpha: f32) -> Self {
-        self.scrim = Some(alpha);
         self
     }
 
@@ -374,7 +365,7 @@ impl<'open> Window<'open> {
         if self.modal {
             ui.ctx_mut().paint.push(PaintCmd::Rect {
                 rect: screen,
-                color: Color::BLACK.with_alpha(self.scrim.unwrap_or(style.palette.scrim_alpha)),
+                color: Color::BLACK.with_alpha(style.palette.scrim_alpha),
             });
         }
 
@@ -385,10 +376,11 @@ impl<'open> Window<'open> {
         };
         // E4: opaque elevated surface, no shadow — depth reads from the
         // scrim (modals) or the strong front stroke (floating windows).
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(
-            RectShape::fill(rect, style.rounding.panel, style.palette.elevated)
-                .with_stroke(style.metrics.border, stroke_color),
-        ));
+        ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
+            rect,
+            style.rounding.panel,
+            style.palette.elevated,
+        )));
 
         // Title bar: round only the top corners (bottom ones too while
         // collapsed, so the bar doesn't poke out of the rounded frame).
@@ -559,6 +551,13 @@ impl<'open> Window<'open> {
             }
         }
 
+        // Last, so that no pane of the body covers a part of it.
+        ui.painter().rect_stroke(
+            rect,
+            style.rounding.panel,
+            style.metrics.border,
+            stroke_color,
+        );
         ui.ctx_mut().end_layer(id, order);
 
         // ── Persist
