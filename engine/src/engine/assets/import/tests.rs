@@ -603,3 +603,41 @@ fn a_clip_is_labelled_by_its_own_name() {
     assert_eq!(asset_label("anims/moves.fbx"), "moves");
     assert_eq!(asset_label("anims/Idle.anim"), "Idle");
 }
+
+#[test]
+fn replacement_is_bound_to_the_reviewed_file_and_settings() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("replace");
+    let root = project.dir.join("content");
+    let input = project.write("tree.obj", TRIANGLE);
+    let old = project.write("content/tree.obj", "old");
+    let review = Replacement::review(&root, &input, &old)?;
+    let replace = || review.model(&project.files(), &Default::default());
+    project.write("content/tree.obj", "another editor's work");
+    assert!(replace().is_err());
+    assert_eq!(project.text("content/tree.obj"), "another editor's work");
+    project.write("content/tree.obj", "old");
+    project.write("content/tree.obj.import", "new settings");
+    assert!(replace().is_err());
+    assert_eq!(project.text("content/tree.obj.import"), "new settings");
+    assert_eq!(project.text("content/tree.obj"), "old");
+    assert!(Replacement::review(&root, &old, &old).is_err());
+    assert!(Replacement::review(&root, &old, &input).is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn replacement_refuses_links_out_of_content() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("replace_link");
+    let root = project.dir.join("content");
+    let input = project.write("tree.ron", "new");
+    let target = project.write("content/tree.ron", "old");
+    let other = project.write("other.ron", "other");
+    let review = Replacement::review(&root, &input, &target)?;
+    std::fs::remove_file(&target)?;
+    std::os::unix::fs::symlink(&other, &target)?;
+    assert!(review.copy().is_err());
+    assert!(Replacement::review(&root, &input, &target).is_err());
+    assert_eq!(project.text("other.ron"), "other");
+    Ok(())
+}

@@ -2,7 +2,10 @@
 //! source is added, moved or deleted, and its `.import` file changes with it.
 
 use super::rule::{check_model, files_named_in, name_clips, settings_for};
-use super::{contents, is_source, Contents, ImportFile};
+use super::{contents, is_source, Contents, ImportFile, Replacement};
+
+// The editor saves here while it imports in the background.
+static EDITS: Mutex<()> = Mutex::new(());
 use crate::engine::assets::asset_source::{beside, clean, free_file_name, stem, AssetFiles};
 use crate::engine::assets::mesh_import::{export_materials, MeshImportSettings};
 use crate::engine::assets::model_loader::load_model_with_pictures;
@@ -22,8 +25,6 @@ impl ImportFile {
         asset: &str,
         change: impl FnOnce(&mut Self),
     ) -> Result<(), Box<dyn Error>> {
-        // The editor saves here while it imports in the background.
-        static EDITS: Mutex<()> = Mutex::new(());
         let _one_at_a_time = EDITS.lock();
         let folder = files.folder().ok_or("a pak cannot be written to")?;
         let mut import = Self::read(files, asset)?;
@@ -111,6 +112,17 @@ pub fn add_as(
     to: &str,
     settings: &MeshImportSettings,
 ) -> Result<Added, Box<dyn Error>> {
+    add_model(files, from, as_name, to, settings, None)
+}
+
+pub(super) fn add_model(
+    files: &AssetFiles,
+    from: &Path,
+    as_name: Option<&str>,
+    to: &str,
+    settings: &MeshImportSettings,
+    replace: Option<&Replacement>,
+) -> Result<Added, Box<dyn Error>> {
     let folder = files.folder().ok_or("a pak cannot be written to")?;
     let name = from.file_name().unwrap_or_default().to_string_lossy();
     if !is_source(&name) {
@@ -144,8 +156,17 @@ pub fn add_as(
         copies.insert(copy, bytes);
     }
 
-    let source = free_source(&folder, to, as_name.unwrap_or(&name), &bytes);
-    let clips = name_clips(&[], &model.animations, stem(&source))?;
+    let (source, previous) = match replace {
+        Some(review) => (
+            review.asset().to_owned(),
+            ImportFile::read(files, review.asset())?,
+        ),
+        None => (
+            free_source(&folder, to, as_name.unwrap_or(&name), &bytes),
+            ImportFile::default(),
+        ),
+    };
+    let clips = name_clips(&previous.clips, &model.animations, stem(&source))?;
     std::fs::create_dir_all(folder.join(to))?;
     for (copy, bytes) in &copies {
         put(copy, bytes)?;
@@ -156,14 +177,27 @@ pub fn add_as(
         true => export_materials(&folder, &source, &model, &pictures)?,
         false => Default::default(),
     };
-    ImportFile::edit(files, &source, |import| {
-        import.settings = settings;
-        import.materials = materials;
-        import.clips = clips;
-    })?;
-    // Last: without its settings, whoever finds it would import it in another way.
-    put(&folder.join(&source), &bytes)
-        .inspect_err(|_| drop(std::fs::remove_file(folder.join(ImportFile::path(&source)))))?;
+    if let Some(review) = replace {
+        let _one_at_a_time = EDITS.lock();
+        review.write_model(
+            &bytes,
+            &ImportFile {
+                settings,
+                materials,
+                clips,
+                ..previous
+            },
+        )?;
+    } else {
+        ImportFile::edit(files, &source, |import| {
+            import.settings = settings;
+            import.materials = materials;
+            import.clips = clips;
+        })?;
+        // Last: without its settings, whoever finds it would import it in another way.
+        put(&folder.join(&source), &bytes)
+            .inspect_err(|_| drop(std::fs::remove_file(folder.join(ImportFile::path(&source)))))?;
+    }
     Ok(Added {
         contents: contents(files, &source)?,
         source,

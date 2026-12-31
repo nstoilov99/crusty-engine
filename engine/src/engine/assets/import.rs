@@ -21,6 +21,10 @@ mod clips;
 #[cfg(feature = "asset-disk")]
 mod content;
 #[cfg(feature = "asset-disk")]
+mod replacement;
+#[cfg(feature = "asset-disk")]
+pub use replacement::Replacement;
+#[cfg(feature = "asset-disk")]
 mod pack;
 #[cfg(feature = "asset-disk")]
 mod rule;
