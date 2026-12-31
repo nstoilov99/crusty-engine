@@ -1,15 +1,16 @@
 //! `cargo xtask big-world`: writes the world into a folder and cooks it.
 
-use big_world::project::{files, Change, SCENE};
+use big_world::project::{files, sculpted_path, Change, SCENE};
 use cook::{collision, Package};
 use glam::IVec2;
 use rust_engine::engine::assets::asset_source::{self, AssetFiles};
+use rust_engine::engine::utils::save_together::Saving;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
 const USAGE: &str = "usage: cargo xtask big-world [--cells <along each side>] [--no-pak] \
-[--raise <x>,<y>] [--rough]";
+[--raise <x>,<y>] [--rough] [--force]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -30,6 +31,8 @@ struct Options {
     pak: bool,
     /// `--raise` gives a place on the grid of the heights: to see what a change to one costs.
     change: Change,
+    /// Also over ground that somebody has sculpted.
+    force: bool,
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -39,6 +42,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         cells: big_world::height::CELLS,
         pak: true,
         change: Change::default(),
+        force: false,
     };
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(USAGE);
@@ -51,6 +55,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 options.change.raised = Some(IVec2::new(number(x)?, number(y)?));
             }
             "--rough" => options.change.rough = true,
+            "--force" => options.force = true,
             _ => return Err(USAGE.into()),
         }
     }
@@ -65,8 +70,20 @@ fn make(options: &Options) -> Result<(), String> {
     let start = Instant::now();
     let rough = if options.change.rough { "-rough" } else { "" };
     let folder = options.folder.join(format!("{}{rough}", options.cells));
+    let files = files(options.cells, options.change)?;
+    let content = folder.join("content");
+    std::fs::create_dir_all(&content).map_err(at(&content))?;
+    let saving = Saving::start(&content).map_err(|e| e.to_string())?;
+    let sculpted = folder.join(sculpted_path());
+    let is_sculpted = sculpted.exists();
+    if is_sculpted && !options.force {
+        return Err(format!(
+            "somebody has sculpted this ground ({} is there): --force writes over it",
+            sculpted.display()
+        ));
+    }
     let (mut count, mut new) = (0, 0);
-    for (path, bytes) in files(options.cells, options.change)? {
+    for (path, bytes) in files {
         let file = folder.join(path);
         count += 1;
         if std::fs::read(&file).is_ok_and(|old| old == bytes) {
@@ -79,6 +96,11 @@ fn make(options: &Options) -> Result<(), String> {
     }
     let seconds = || start.elapsed().as_secs_f32();
     println!("{:.1} s: {count} files, {new} of them new", seconds());
+    // Last: ground that is half written still counts as sculpted.
+    if is_sculpted {
+        std::fs::remove_file(&sculpted).map_err(at(&sculpted))?;
+    }
+    drop(saving);
 
     asset_source::init_filesystem(folder.join("content"));
     if options.pak {
@@ -90,6 +112,7 @@ fn make(options: &Options) -> Result<(), String> {
             server: None,
         };
         let content = cook::content(&package, &|line| println!("{line}"))?;
+        content.check_current(&package)?;
         std::fs::create_dir_all(&output).map_err(at(&output))?;
         // One that is cut short is not taken for a pak.
         let (pak, unfinished) = (output.join("game.pak"), output.join("unfinished.pak"));
@@ -131,10 +154,11 @@ mod tests {
             cells: 128,
             pak: true,
             change: Change::default(),
+            force: false,
         };
         assert_eq!(parse("out"), Ok(all));
-        let some = parse("out --raise -3,40 --rough --no-pak --cells 32").expect("good");
-        assert_eq!((some.cells, some.pak), (32, false));
+        let some = parse("out --raise -3,40 --rough --no-pak --cells 32 --force").expect("good");
+        assert_eq!((some.cells, some.pak, some.force), (32, false, true));
         let change = Change {
             raised: Some(IVec2::new(-3, 40)),
             rough: true,

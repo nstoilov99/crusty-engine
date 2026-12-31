@@ -115,6 +115,11 @@ pub struct WorldLoadReport {
     pub disabled: Option<String>,
 }
 
+/// Whether a scene has a world to stream, also if that cannot be loaded.
+pub fn has_world(scene_relative: &str) -> bool {
+    world_manifest_rel(scene_relative).is_some_and(|it| asset_source::exists(&it))
+}
+
 /// Loads and validates the world manifest for a scene. Returns `None` in the
 /// report-disabled case; the caller logs and keeps the monolithic path.
 pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport) {
@@ -134,6 +139,11 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
         collision_dir_rel(scene_relative),
     ) else {
         return disabled(format!("'{scene_relative}' is not in `scenes`"));
+    };
+    // Until all is read, or some heights would be of before a save and others of after it.
+    let saves = match asset_source::finish_saves() {
+        Ok(saves) => saves,
+        Err(e) => return disabled(e.to_string()),
     };
     if !asset_source::exists(&manifest_rel) {
         return disabled(format!("no world manifest ({manifest_rel})"));
@@ -193,6 +203,7 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
     let (terrain, missing) = Terrain::read(&manifest.sectors, |path| {
         asset_source::read_bytes(path).map_err(|e| e.to_string())
     });
+    drop(saves);
     warnings.extend(missing.iter().map(|e| format!("{e} — no ground there")));
 
     (

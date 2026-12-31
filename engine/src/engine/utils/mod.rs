@@ -4,6 +4,7 @@ pub mod clock;
 pub mod file_manager;
 pub mod game_loop;
 pub mod run_seed;
+pub mod save_together;
 pub mod user_files;
 pub mod window_config;
 

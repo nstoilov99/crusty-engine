@@ -49,6 +49,8 @@ nul
 editor_graph_state.ron
 # Pictures of the scenes, for their cards
 /.thumbnails/
+# A save of files that belong together, while it goes on
+/.saving/
 # Copies of unsaved work
 /.autosave/
 .p2_play*

@@ -7,6 +7,7 @@
 //! with the feature `asset-disk`, which the editor and the tools turn on.
 
 use super::pak::PakReader;
+use crate::engine::utils::save_together::{self, NoSaves};
 use content_format::Content;
 use std::collections::BTreeSet;
 use std::io;
@@ -99,6 +100,12 @@ pub fn read_bytes(relative: &str) -> io::Result<Vec<u8>> {
 /// Reads a content-relative file of either form.
 pub fn read_content<T: Content>(relative: &str) -> Result<T, String> {
     AssetFiles::game().read_content(relative)
+}
+
+/// To be called before reading files that belong together, as a world and its heights: see
+/// [`save_together::finish_saves`]. A pak has none that are half saved.
+pub fn finish_saves() -> io::Result<NoSaves> {
+    AssetFiles::game().finish_saves()
 }
 
 /// Check if a content-relative file exists.
@@ -208,6 +215,14 @@ impl AssetFiles {
     #[cfg(feature = "asset-disk")]
     pub fn folder(&self) -> Option<PathBuf> {
         self.folder.clone().or_else(content_root_path)
+    }
+
+    /// [`finish_saves`] for these.
+    pub fn finish_saves(&self) -> io::Result<NoSaves> {
+        match self.place() {
+            Place::Folder(folder) => save_together::finish_saves(folder),
+            Place::Pak(_) => Ok(NoSaves::needed()),
+        }
     }
 
     fn place(&self) -> Place<'_> {

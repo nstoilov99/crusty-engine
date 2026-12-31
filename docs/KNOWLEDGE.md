@@ -501,6 +501,9 @@ press for the game.
   frame after it starts, so that it stays the same twice.
 - **A save writes with `utils::atomic_file::atomic_write`**, so that a write that fails halfway
   keeps the old file.
+- **Files that belong together are saved with `utils::save_together::save_together`,** as the sectors of a world and its scene. It writes them to
+  `.saving/content/` beside `content` first, then a list of them, and only then puts each into its place. A crash leaves all of the old ones or the list,
+  and whoever reads such files next ends the save: call `asset_source::finish_saves` before, and keep what it gives while you read.
 - **A save function returns its error** and the caller reports it. One that only logs lets
   "Save" close a document that was never written.
 - **An Inspector row edits only when the user does.** A row that normalizes, clamps or
@@ -700,6 +703,8 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
   further, so the picture of the next cell can change where its collision does not.
 - **The two highest bits of a triangle's id say what it is of:** 0 the ground, 1 a prop, 2 an entity. The lowest id wins a tie, so the ground does.
 - `greybox_gen` writes the heights of the servers' world. Cook its collision after that: `cargo xtask cook scenes/greybox.scene`.
+- **A file `sculpted` beside the heights says that somebody changed them by hand.** Then `greybox_gen` and `cargo xtask big-world` write over them
+  with `--force` alone, and `greybox_gen --check` leaves them out. It belongs into Git with the heights.
 
 ### Levels of a mesh (M16.11)
 

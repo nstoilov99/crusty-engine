@@ -101,6 +101,7 @@ use rust_engine::engine::scene::prefab::save_prefab;
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_subtree};
 use rust_engine::engine::scene::{is_prefab, load_scene, save_scene, EntityData, LoadedScene};
 use rust_engine::engine::utils::file_manager;
+use rust_engine::engine::world::streamer::{has_world, WorldLoadReport};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::mpsc::Receiver;
@@ -5558,6 +5559,7 @@ impl App {
         let relative = self.editor.scene.current_scene_relative.clone();
         if !relative.is_empty() && !is_prefab(&relative) {
             let report = self.core.world_streamer.load_for_scene(&relative);
+            self.warn_of_unread_world(&relative, &report);
             if report.disabled.is_none() {
                 if let Some(collision) = self.core.game_world.resource_mut::<CollisionWorld>() {
                     collision.begin_streaming(&relative);
@@ -7826,10 +7828,21 @@ impl App {
         }
     }
 
+    /// That a scene has no ground is only right if it has no world.
+    fn warn_of_unread_world(&mut self, scene_relative: &str, report: &WorldLoadReport) {
+        let unread = report.disabled.as_ref();
+        if let Some(reason) = unread.filter(|_| has_world(scene_relative)) {
+            let text = format!("The world of {scene_relative} could not be loaded: {reason}");
+            self.editor.services.toasts.error(text.clone());
+            self.editor.console.messages.push(LogMessage::error(text));
+        }
+    }
+
     /// Sets up world streaming for a newly active scene, falling back to the
     /// monolithic collision load for manifest-less scenes.
     fn init_streaming_for_scene(&mut self, scene_relative: &str) {
         let report = self.core.world_streamer.load_for_scene(scene_relative);
+        self.warn_of_unread_world(scene_relative, &report);
         for warning in &report.warnings {
             self.editor
                 .console
@@ -7983,6 +7996,9 @@ impl App {
     fn open_save_as_dialog(&mut self) {
         if self.play_mode() != PlayMode::Edit {
             self.push_action_unavailable("Save Scene As", "stop play mode first");
+        } else if has_world(&self.editor.scene.current_scene_relative) {
+            // Its ground and its cells are listed for the path that it has.
+            self.push_action_unavailable("Save Scene As", "a streamed world stays in its file");
         } else if !self.refused_in_prefab("Save Scene As")
             && self.editor.scene.save_as_dialog.is_none()
         {
@@ -8155,6 +8171,8 @@ impl App {
         if self.core.offset != glam::Vec2::ZERO {
             return Err("--offset has moved the scene".into());
         }
+        // Or a save that was cut short would come over this one.
+        let saves = asset_source::finish_saves()?;
         let scene_path = asset_source::resolve(&relative);
         save_scene(
             &self.editor.scene.components,
@@ -8164,6 +8182,7 @@ impl App {
             self.editor.scene.roots.order(),
             self.editor.scene.roots.editor(),
         )?;
+        drop(saves);
         println!("Scene saved to {}", scene_path.display());
         self.editor.scene.current_scene_relative = relative.clone();
         self.editor.scene.current_scene_name = name;
