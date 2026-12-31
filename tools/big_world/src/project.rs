@@ -3,7 +3,7 @@
 use crate::{height, props, random, textures};
 use game_shared::collision::heights::{SPACING, SQUARES};
 use game_shared::props::{counts, to_bytes, Prop, PropKind, PropList};
-use game_shared::terrain::{Sector, SECTOR_CELLS};
+use game_shared::terrain::{Sector, SCULPTED, SECTOR_CELLS};
 use game_shared::world_grid::CHUNK_SIZE;
 use game_shared::world_manifest::{
     CellEntry, ControllerRef, SectorEntry, SpawnPoint, WorldManifest, WORLD_MANIFEST_VERSION,
@@ -138,6 +138,11 @@ fn square(side: i32) -> impl Iterator<Item = IVec2> {
 
 fn sector_path(at: IVec2) -> String {
     format!("terrain/big_world/{}_{}.heights", at.x, at.y)
+}
+
+/// Of the file that is there once somebody has changed the heights by hand.
+pub fn sculpted_path() -> String {
+    format!("content/terrain/big_world/{SCULPTED}")
 }
 
 fn sector(at: IVec2, Change { raised, rough }: Change) -> Vec<u8> {

@@ -2,9 +2,12 @@
 //! Windows, which have to give the same.
 
 use cook::collision::{cook, cook_with_cache, kept, Cooked};
+use game_shared::brush::Brush;
 use game_shared::collision::cooked::CookedWorld;
+use game_shared::hash::fnv1a_64;
 use game_shared::props::{self, Prop};
-use game_shared::terrain::Sector;
+use game_shared::sculpt::{Sculpt, Stroke, Tool};
+use game_shared::terrain::{Sector, Terrain};
 use glam::{Vec2, Vec3};
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::assets::mesh_import::mesh_binary_bytes;
@@ -82,6 +85,64 @@ fn world(scene: &str, sectors: &[(i32, i32)]) -> String {
     )
 }
 
+/// A brush over the corner of four cells and the edge of the two sectors.
+#[test]
+fn a_stroke_cooks_exactly_the_cells_that_it_names() {
+    const SCENE: &str = "scenes/a.scene";
+    let project = Folder::new("stroke");
+    let files = AssetFiles::in_folder(project.0.join("content"));
+    project.write("content/scenes/a.scene", br#"(name: "a", entities: [])"#);
+    let manifest = world(SCENE, &[(0, 0), (1, 0)]);
+    project.write("content/world/a.world.ron", manifest.as_bytes());
+
+    let mut ground = Terrain::default();
+    for x in 0..2 {
+        let from = x * 128;
+        let bumps = move |x: i32, y: i32| ((from + x) * 3 + y * 7).rem_euclid(11) as f32 * 0.25;
+        ground.insert((x, 0).into(), Sector::new("", bumps));
+    }
+    // The cells that the cook writes with the heights of now.
+    let cook = |ground: &Terrain| {
+        for (at, sector) in ground.sectors() {
+            let file = format!("content/terrain/{}_{}.heights", at.x, at.y);
+            project.write(&file, &sector.to_bytes());
+        }
+        let written = cook(&files, SCENE, &|_| {}).expect("cooked").written;
+        let cells = written.iter().filter_map(|name| name.strip_suffix(".ccol"));
+        let mut cells: Vec<_> = cells.map(str::to_string).collect();
+        cells.sort();
+        cells
+    };
+    assert_eq!(cook(&ground).len(), 32);
+
+    for (tool, place) in [
+        (Tool::Raise, (12_800, 6_400)),
+        (Tool::Lower, (25_600, 0)),
+        (Tool::Smooth, (12_900, 3_300)),
+        (Tool::Flatten, (3_200, 6_390)),
+    ] {
+        let brush = Brush {
+            radius: 900,
+            falloff: 0.5,
+        };
+        let sculpt = Sculpt {
+            tool,
+            brush,
+            strength: 1.0,
+        };
+        let mut stroke = Stroke::new(sculpt, &ground);
+        stroke.press(&mut ground, place.into());
+        let change = stroke.change(&ground);
+        let named = change.cells(&ground).into_iter();
+        let mut named: Vec<_> = named.map(|at| format!("{}_{}", at.x, at.y)).collect();
+        named.sort();
+        assert!((1..=4).contains(&named.len()), "{tool:?}: {named:?}");
+        assert_eq!(cook(&ground), named, "{tool:?}");
+        change.revert(&mut ground);
+        assert_eq!(cook(&ground), named, "{tool:?}, taken back");
+    }
+}
+
 fn flat(height: f32) -> Sector {
     Sector::new("", |_, _| height)
 }
@@ -135,6 +196,26 @@ fn a_changed_height_cooks_only_the_cells_that_have_it() {
         write(None, &[0, 1]);
         // The other way round it is the same cells.
         assert_eq!(written(), (cells.to_string(), level), "{at:?}");
+    }
+
+    // A save that a crash cut short, with none or one of its files in place: the cook ends
+    // it first.
+    for old in [&[0, 1][..], &[1]] {
+        write(Some((128, 40)), &[0, 1]);
+        let mut list = String::new();
+        for sector in 0..2 {
+            let file = format!("content/terrain/{sector}_0.heights");
+            let new = std::fs::read(project.0.join(file)).expect("written");
+            project.write(&format!(".saving/content/files/{sector}"), &new);
+            let hash = fnv1a_64(&new);
+            list += &format!(r#"("terrain/{sector}_0.heights",{hash}),"#);
+        }
+        let list = format!("[{list}]");
+        project.write(".saving/content/list.ron", list.as_bytes());
+        write(None, old);
+        assert_eq!(written().0, "3_1 4_1", "{old:?}");
+        write(None, &[0, 1]);
+        assert_eq!(written().1, level);
     }
 
     write(Some((128, 40)), &[1]);

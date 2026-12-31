@@ -501,6 +501,9 @@ press for the game.
   frame after it starts, so that it stays the same twice.
 - **A save writes with `utils::atomic_file::atomic_write`**, so that a write that fails halfway
   keeps the old file.
+- **Files that belong together are saved with `utils::save_together::save_together`,** as the sectors of a world and its scene. It writes them to
+  `.saving/content/` beside `content` first, then a list of them, and only then puts each into its place. A crash leaves all of the old ones or the list,
+  and whoever reads such files next ends the save: call `asset_source::finish_saves` before, and keep what it gives while you read.
 - **A save function returns its error** and the caller reports it. One that only logs lets
   "Save" close a document that was never written.
 - **An Inspector row edits only when the user does.** A row that normalizes, clamps or
@@ -700,6 +703,13 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
   further, so the picture of the next cell can change where its collision does not.
 - **The two highest bits of a triangle's id say what it is of:** 0 the ground, 1 a prop, 2 an entity. The lowest id wins a tie, so the ground does.
 - `greybox_gen` writes the heights of the servers' world. Cook its collision after that: `cargo xtask cook scenes/greybox.scene`.
+- **A file `sculpted` beside the heights says that somebody changed them by hand.** Then `greybox_gen` and `cargo xtask big-world` write over them
+  with `--force` alone, and `greybox_gen --check` leaves them out. It belongs into Git with the heights.
+- **In the editor the heights of now are those of the document,** `Roots::ground`, and not those of the files. Who loads or replaces a world there calls
+  `App::load_streamed_world`, or `ground_was_read` after it, or work that is not saved is gone from the picture.
+- **The step of a stroke has the heights themselves, before and after it.** Its undo leaves out the places that have neither, because somebody else has changed them since.
+- **The mouse is on the ground of before the stroke** (`GroundEdits::under_the_mouse`), or a hill that grows under the pointer would pull the brush towards the camera.
+- **A client or a listen server does not start while the ground is unsaved:** the server has that of the files, and players would hang above it.
 
 ### Collision of props (M16.12)
 

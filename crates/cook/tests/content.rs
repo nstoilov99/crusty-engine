@@ -2,8 +2,13 @@
 //! project.
 
 use cook::{content, Content, Package};
+use game_shared::hash::fnv1a_64;
+use game_shared::terrain::Sector;
 use rust_engine::engine::assets::asset_source;
 use rust_engine::engine::assets::pak::PakReader;
+use rust_engine::engine::ecs::ComponentRegistry;
+use rust_engine::engine::scene::scene_serializer::load_scene;
+use rust_engine::engine::world::streamer::load_world;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -136,5 +141,46 @@ fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
         error.contains("'scenes/bench' in `always_packed`"),
         "{error}"
     );
+    fs::write(&settings_file, &settings).expect("written");
+
+    // Whoever reads the scene or its world ends a save that was cut short.
+    let saving = project.join(".saving/content");
+    let cut_short = |path: &str, bytes: &[u8]| {
+        fs::create_dir_all(saving.join("files")).expect("made");
+        fs::write(saving.join("files/0"), bytes).expect("written");
+        fs::write(
+            saving.join("list.ron"),
+            format!("[(\"{path}\",{})]", fnv1a_64(bytes)),
+        )
+        .expect("written");
+    };
+    let is_ended = || !saving.join("list.ron").exists();
+    let streamed = "scenes/greybox.scene";
+    let sector = "terrain/greybox/0_0.heights";
+    let files = [streamed, sector].map(|path| project.join("content").join(path));
+    let before = files.clone().map(|file| fs::read(file).expect("read"));
+    let raised = Sector::new("", |_, _| 77.0).to_bytes();
+    cut_short(sector, &raised);
+    let (loaded, _) = load_world(streamed);
+    let heights = loaded
+        .expect("a world")
+        .ground
+        .heights()
+        .height((9, 9).into());
+    assert!(heights == Some(77.0) && is_ended(), "{heights:?}");
+
+    cut_short(streamed, br#"(name: "after", entities: [])"#);
+    let mut world = hecs::World::new();
+    let loaded = load_scene(&ComponentRegistry::engine(), &mut world, streamed);
+    assert_eq!(loaded.expect("a scene").name, "after");
+    assert!(is_ended());
+
+    for (file, bytes) in files.iter().zip(before) {
+        fs::write(file, bytes).expect("as it was");
+    }
+    let old = fs::read(table("abilities.table")).expect("read");
+    fs::remove_file(table("abilities.table")).expect("removed");
+    cut_short("data/abilities.table", &old);
+    assert!(cook().pak == first.pak && is_ended());
     fs::remove_dir_all(&project).expect("removed");
 }

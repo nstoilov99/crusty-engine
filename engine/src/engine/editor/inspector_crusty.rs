@@ -45,8 +45,10 @@ use super::row_layout::{
 use super::rows::{
     field_label, is_hidden, is_pointed, unknown, Back, Colors, Edit, OfPrefab, Request, Rows,
 };
+use super::sculpt_mode::{SculptMode, RADIUS_RANGE, TOOLS};
 use super::search_field::{search_field, SEARCH_H};
 use super::theme::Palette;
+use super::widgets::segmented_control;
 use super::{HierarchyPanel, Selection};
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
 use crate::engine::assets::model_loader::BoneData;
@@ -58,6 +60,7 @@ use crate::engine::physics::Collider;
 use crate::engine::scene::instance::{part_of, without_case, Instance};
 use crate::engine::scene::is_prefab;
 use crate::engine::scene::links::{Override, Part, TRANSFORM};
+use game_shared::sculpt::Tool;
 
 const HEADER_H: f32 = 40.0;
 /// How far right the rows of a section begin, below its picture.
@@ -104,6 +107,8 @@ pub struct InspectorPanelCtx<'a> {
     /// Streamed-world object info, shown read-only when the world row is
     /// selected in the hierarchy.
     pub world_object: Option<&'a super::world_object::WorldObjectInfo>,
+    /// The brush for the ground of that. `None` while it cannot be sculpted.
+    pub sculpt: Option<&'a mut SculptMode>,
     /// `true` when `physics_rapier` is not running this session (39.8 D7).
     /// Physics components still edit, save and load exactly as before — they
     /// just do nothing — so the inspector says so rather than pretending.
@@ -149,6 +154,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 keymap,
                 graph_editors,
                 world_object,
+                sculpt,
                 physics_inactive,
                 scripting_inactive,
                 claw_inactive,
@@ -162,7 +168,13 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
 
             if selection.world_selected() {
                 match world_object {
-                    Some(info) => render_world_info(ui, info),
+                    Some(info) => {
+                        world_title(ui, &info.name);
+                        if let Some(sculpt) = sculpt {
+                            render_brush(ui, icons.get("terrain").copied(), sculpt, keymap);
+                        }
+                        render_world_info(ui, info);
+                    }
                     None => render_empty_state(ui),
                 }
                 return;
@@ -473,46 +485,23 @@ fn render_empty_state(ui: &mut Ui) {
     }
 }
 
-/// Read-only streamed-world details (UE Landscape "Information" style).
-fn render_world_info(ui: &mut Ui, info: &super::world_object::WorldObjectInfo) {
-    let style = ui.style();
-    let text = style.palette.text;
-    let dim = style.palette.text_secondary;
-    let width = ui.available().width();
-
+fn world_title(ui: &mut Ui, name: &str) {
     ui.add_space(6.0);
-    let row_top = ui.cursor();
-    Label::new(info.name.clone()).size(16.0).show(ui);
-    let id_text = "Streamed World";
-    let id_w = ui
-        .painter()
-        .measure_text(id_text, style.fonts.small, None)
-        .x;
-    ui.painter().text(
-        Pos2::new(row_top.x + width - id_w - 6.0, row_top.y + 4.0),
-        id_text,
-        style.fonts.small,
-        dim,
-        None,
-    );
+    ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.vertical(|ui| title_row(ui, name, "Streamed World"));
+    });
     ui.separator();
     ui.add_space(4.0);
+}
 
-    let bar = ui.allocate(Vec2::new(width, 22.0));
-    ui.painter().rect_filled(bar, 2.0, style.palette.header);
-    ui.painter().text(
-        Pos2::new(bar.min.x + 8.0, bar.min.y + 4.0),
-        "Information",
-        style.fonts.body,
-        text,
-        None,
-    );
-    ui.add_space(4.0);
-
+/// Read-only streamed-world details (UE Landscape "Information" style).
+fn render_world_info(ui: &mut Ui, info: &super::world_object::WorldObjectInfo) {
     let zones = match info.current_zone {
         Some(z) => format!("{} (current: {z})", info.zone_count),
         None => info.zone_count.to_string(),
     };
+    let worst = info.worst_ms.map(|ms| format!("{ms:.2} ms"));
     let rows = [
         ("Cell Size", format!("{:.0} m", info.cell_size)),
         (
@@ -526,28 +515,93 @@ fn render_world_info(ui: &mut Ui, info: &super::world_object::WorldObjectInfo) {
         ("Zones", zones),
         ("IO In Flight", info.in_flight.to_string()),
         ("Ready Queue", info.ready.to_string()),
-        ("Worst Frame", format!("{:.2} ms", info.worst_ms)),
+        ("Worst Frame", worst.unwrap_or("n/a".into())),
     ];
-    for (label, value) in rows {
-        let row = ui.allocate(Vec2::new(width, 20.0));
-        ui.painter().text(
-            Pos2::new(row.min.x + 12.0, row.min.y + 3.0),
-            label,
-            style.fonts.body,
-            dim,
-            None,
-        );
-        ui.painter().text(
-            Pos2::new(row.min.x + 150.0, row.min.y + 3.0),
-            &value,
-            style.fonts.body,
-            text,
-            None,
-        );
-        let id = ui.alloc_id(label);
-        ui.name_next(label);
-        ui.record(id, WidgetKind::Label, &value, row);
-    }
+    component_section(ui, Bar::new(None, "Information"), |ui| {
+        for (label, value) in rows {
+            property_row(ui, label, |ui| {
+                let (id, room) = (ui.alloc_id("value"), ui.available());
+                if let Some(node) = ui.record(id, WidgetKind::Label, "", room) {
+                    node.text = value.clone();
+                }
+                row_text(ui, &value, None);
+            });
+        }
+    });
+}
+
+/// The tools that shape the ground.
+fn render_brush(ui: &mut Ui, icon: Option<TextureId>, mode: &mut SculptMode, keymap: &Keymap) {
+    component_section(ui, Bar::new(icon, "Landscape"), |ui| {
+        let line = ui.allocate(Vec2::new(ui.available_size().x - END_W, FIELD_H));
+        let labels = TOOLS.map(|(_, label)| label);
+        let at = TOOLS.iter().position(|(tool, _)| *tool == mode.tool);
+        let active = at.filter(|_| mode.is_on()).unwrap_or(usize::MAX);
+        if let Some(clicked) = segmented_control(ui, "sculpt tool", line, &labels, active, true) {
+            match clicked == active {
+                true => mode.turn_off(),
+                false => mode.turn_on(),
+            }
+            mode.tool = TOOLS[clicked].0;
+        }
+        ui.add_space(4.0);
+        let radius = "How far the brush reaches from its middle";
+        let falloff = "How much of the brush fades out towards its edge";
+        let strength = "How much it does each time that it comes down. It does while it moves, \
+                        and while the button is held";
+        let percent = 0.0..=100.0;
+        for (label, value, range, unit, tip, less, more) in [
+            (
+                "Radius",
+                &mut mode.radius,
+                RADIUS_RANGE,
+                "m",
+                radius,
+                Action::BRUSH_SMALLER,
+                Action::BRUSH_LARGER,
+            ),
+            (
+                "Falloff",
+                &mut mode.falloff,
+                percent.clone(),
+                "%",
+                falloff,
+                Action::BRUSH_HARDER,
+                Action::BRUSH_SOFTER,
+            ),
+            (
+                "Strength",
+                &mut mode.strength,
+                percent,
+                "%",
+                strength,
+                Action::BRUSH_WEAKER,
+                Action::BRUSH_STRONGER,
+            ),
+        ] {
+            property_row(ui, label, |ui| {
+                let width = ui.available_size().x;
+                let field = DragValue::new(value).range(range).speed(0.5).unit(unit);
+                let field = field.decimals(0).width(width).height(FIELD_H);
+                let field = field.range_line(true).fill(ui.style().palette.input);
+                let field = field.show(ui);
+                if field.hovered {
+                    let key = |action| keymap.chord_label(action).unwrap_or_default();
+                    let tip = format!("{tip} ({} and {})", key(less), key(more));
+                    show_tooltip_for(ui, field.rect, &tip);
+                }
+            });
+            ui.add_space(4.0);
+        }
+        let what = match mode.tool {
+            Tool::Raise | Tool::Lower => "Drag to sculpt. Shift swaps Raise and Lower.",
+            Tool::Smooth => "Drag to even out the ground.",
+            Tool::Flatten => "Drag to level the ground to where the drag begins.",
+        };
+        hint(ui, what);
+        hint(ui, "Escape takes a stroke back, then ends sculpting.");
+        hint(ui, "Objects on the ground stay where they are.");
+    });
 }
 
 /// The name of what the panel shows, with a dim note at the right end.
@@ -635,12 +689,7 @@ fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> O
         .get(sid)
         .map(|m| m.bool_state)
         .unwrap_or(true);
-    if let Some(node) = ui.record(
-        sid,
-        crusty_gui::ui_tree::WidgetKind::Header,
-        title,
-        header_rect,
-    ) {
+    if let Some(node) = ui.record(sid, WidgetKind::Header, title, header_rect) {
         node.checked = Some(open);
     }
 
@@ -2036,7 +2085,6 @@ mod tests {
     use crusty_gui::context::Context;
     use crusty_gui::input::{Event, Key, Modifiers, MouseButton, RawInput};
     use crusty_gui::text::TextRenderer;
-    use crusty_gui::ui_tree::WidgetKind;
     use game_shared::components::CharacterMovement;
     use glam::Vec3;
     use hecs::World;
@@ -2147,6 +2195,7 @@ mod tests {
                 keymap: &Default::default(),
                 graph_editors: &self.graphs,
                 world_object: None,
+                sculpt: None,
                 physics_inactive: false,
                 scripting_inactive: false,
                 claw_inactive: false,

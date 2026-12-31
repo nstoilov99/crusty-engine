@@ -221,7 +221,10 @@ pub fn load_scene(
         );
     }
 
-    let file = asset_source::read_bytes(relative)?;
+    let file = {
+        let _saves = asset_source::finish_saves()?;
+        asset_source::read_bytes(relative)?
+    };
     let loaded = spawn_scene(registry, world, read_scene(registry, file, relative)?);
     for message in &loaded.messages {
         println!("{relative}: {message}");

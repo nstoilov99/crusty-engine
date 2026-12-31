@@ -27,6 +27,7 @@
 
 mod components;
 pub mod debug_render;
+mod ground;
 mod settings;
 pub mod system;
 mod world;
@@ -57,6 +58,7 @@ pub fn rebuild_bodies_from_world(physics_world: &mut PhysicsWorld, world: &mut h
     physics_world.query_pipeline = rapier3d::prelude::QueryPipeline::new();
     physics_world.prev_poses.clear();
     physics_world.made.clear();
+    physics_world.ground.clear();
     physics_world.reset_accumulator();
     // The handles that the components have are dangling now, and it gives them new ones.
     physics_world.follow(world);

@@ -108,6 +108,7 @@ pub mod graph_state_store;
 #[cfg(test)]
 mod graph_variables_tests;
 pub mod graph_wire_router;
+pub mod ground_edits;
 #[cfg(feature = "editor")]
 pub mod hierarchy_crusty;
 #[cfg(all(test, feature = "editor"))]
@@ -165,6 +166,8 @@ mod rows;
 pub mod scene_pictures;
 pub mod scene_tab;
 pub mod scene_template;
+#[cfg(feature = "editor")]
+pub mod sculpt_mode;
 #[cfg(feature = "editor")]
 mod search_field;
 pub mod secondary_kind;

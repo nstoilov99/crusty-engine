@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use game_shared::terrain::{sector_of, Sector, SECTOR_HEIGHTS};
+use game_shared::terrain::{sector_of, Sector, SCULPTED, SECTOR_HEIGHTS};
 use glam::IVec2;
 
 use crate::height::height_at;
@@ -26,6 +26,11 @@ pub fn sectors() -> Vec<IVec2> {
 /// Content-relative.
 pub fn sector_path(at: IVec2) -> String {
     format!("terrain/greybox/{}_{}.heights", at.x, at.y)
+}
+
+/// Of the file that is there once somebody has changed the heights by hand.
+pub fn sculpted_path() -> String {
+    format!("terrain/greybox/{SCULPTED}")
 }
 
 pub fn sector(at: IVec2) -> Sector {

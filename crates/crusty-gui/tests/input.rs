@@ -548,3 +548,24 @@ fn moves_do_not_wait_for_a_frame_of_their_own() {
     let expected = [0.0, 0.0, 2.0, 3.0, 4.0, 5.0];
     assert_eq!(seen, expected.map(Some));
 }
+
+/// A brush that a slow frame gives many moves goes where the pointer went.
+#[test]
+fn a_frame_has_the_whole_way_of_the_pointer() {
+    let mut ctx = Context::new();
+    let moved = |x: f32| Event::PointerMoved(Pos2::new(x, 10.0));
+    let release = primary(Pos2::new(4.0, 10.0), false);
+    let batches = vec![
+        input_at(
+            0.0,
+            vec![moved(1.0), Event::PointerGone, moved(3.0), release],
+        ),
+        input_at(0.1, vec![]),
+    ];
+    let way = |ctx: &Context| {
+        let way = ctx.input.pointer_path.iter();
+        way.map(|at| at.map(|at| at.x)).collect::<Vec<_>>()
+    };
+    let seen = run(&mut ctx, batches, way);
+    assert_eq!(seen, [vec![Some(1.0), None, Some(3.0), Some(4.0)], vec![]]);
+}
