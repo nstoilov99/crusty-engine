@@ -421,10 +421,27 @@ fn summary_body(
     );
     paragraph(ui, &size, st.palette.text_secondary, st);
 
+    use crate::engine::node_graph::GraphRealm;
+    let runs_on = match state.doc.realm {
+        GraphRealm::Shared => "Client and server",
+        GraphRealm::Server => "Server",
+        GraphRealm::Client => "Client",
+        GraphRealm::Editor => "Editor",
+    };
+    let cell = labelled_row(ui, "Runs on", st);
+    plain_value(ui, cell, runs_on, st, st.palette.text);
+    ui.name_next("realm");
+    ui.record(
+        ctx.root.with("realm"),
+        crusty_gui::ui_tree::WidgetKind::Label,
+        runs_on,
+        cell,
+    );
     let found = ctx.problems(state);
-    section(ui, "Problems", st);
     if found.is_empty() {
         paragraph(ui, "Ready to run", st.palette.text, st);
+    } else {
+        section(ui, "Problems", st);
     }
     for (i, mut p) in found.into_iter().enumerate() {
         if let Some(node) = p.node {

@@ -2912,29 +2912,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
         handle_panel_keys(ui, state, registry, clipboard, keymap, exec);
     }
 
-    // The graph toolbar sits above the canvas and takes its row out of the
-    // available space, so the canvas shrinks by exactly the toolbar height and
-    // everything measured off the canvas rect (F/A framing, the error overlay)
-    // follows automatically.
-    let mut clear_trace = false;
-    let mut live_chip_rect: Option<(Rect, bool)> = None;
-    ui.tab_group("graph toolbar", |ui| {
-        graph_toolbar(
-            ui,
-            state,
-            keymap,
-            exec,
-            exec_instances,
-            &mut clear_trace,
-            &mut live_chip_rect,
-        )
-    });
-    if clear_trace {
-        *exec_clear = Some(state.path.clone());
-    }
-    // The PAUSED banner takes its row the same way the toolbar does, so the
-    // canvas below shrinks by exactly its height and every overlay measured
-    // off the canvas rect follows without knowing it exists.
+    // A paused instance and a navigation path each keep their own band.
     paused_banner(ui, state, registry, resolver, keymap, exec);
 
     // The breadcrumb band (tickets 05/09): the file chain this tab was
@@ -2989,10 +2967,8 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     // with a canvas ends in.
     let foot_h = preview_h + HintStrip::HEIGHT;
 
-    // The variables strip takes its column out of the available space the same
-    // way the toolbar takes its row: the cursor moves right by the strip's
-    // width before the canvas allocates, so the canvas shrinks by exactly that
-    // much and every overlay measured off `out.rect` follows. Painted after
+    // The variables strip takes its column out of the available space.
+    // The canvas and its overlays all use the remaining width. Painted after
     // the canvas (the two rects are disjoint, so paint order only decides who
     // draws over a shared edge, and the strip should).
     let strip = {
@@ -3037,6 +3013,11 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
             (ui.style().metrics.row_height / BASE_ROW_H).max(0.1),
         ))
         .size(Vec2::new(room.x.max(1.0), (room.y - foot_h).max(1.0)));
+    let tools = graph_tools(ui, state, keymap, exec, exec_instances);
+    let live_chip_rect = tools.instance;
+    if tools.clear_trace {
+        *exec_clear = Some(state.path.clone());
+    }
     let out = canvas.show(ui, &mut view, |ui, scope| {
         draw_and_interact(
             ui,
@@ -3059,6 +3040,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
             &mut frame_request,
             keymap,
             exec,
+            live_chip_rect.map(|(rect, _)| rect),
             None,
         )
     });
@@ -3081,6 +3063,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     // side of an in-flight fade, and the transition that fired. Above the
     // scrim, so it stays readable while a rule peek is open.
     anim_live_highlight(ui, out.rect, state, &out.inner, anim);
+    tools.above_canvas(ui);
 
     // A row released over the canvas: remember where, and ask Get or Set.
     // Taken here rather than inside the canvas body because the body runs
@@ -3516,6 +3499,7 @@ fn draw_and_interact(
     frame_request: &mut Option<CanvasView>,
     keymap: &Keymap,
     exec: Option<&GraphExecViz>,
+    instance: Option<Rect>,
     // The modal surface this canvas lives inside, when it lives inside one
     // (the rule peek, ticket 05): excluded from the modal gates so the
     // surface does not shield its own body.
@@ -5036,10 +5020,14 @@ fn draw_and_interact(
         }
     }
 
-    // Validation chrome last, so it paints over the canvas it describes.
+    // Keep warnings and their list below the live instance picker.
+    let mut error_area = scope.rect();
+    if let Some(chip) = instance {
+        error_area.min.y = chip.max.y + super::viewport_crusty::GROUP_PAD;
+    }
     error_chip(
         ui,
-        scope.rect(),
+        error_area,
         state,
         &errors,
         &geoms,
@@ -6064,6 +6052,7 @@ fn rule_canvas_pass(
                         &mut frame_request,
                         keymap,
                         None,
+                        None,
                         own_modal,
                     )
                 })
@@ -6574,6 +6563,10 @@ fn rule_scope_full(
     let esc_busy = state.rule_scope.as_ref().is_some_and(|sc| {
         sc.child.interaction_in_flight() || overlay_has_focus_excl(ui, &sc.child, None)
     });
+    let tools = state
+        .rule_scope
+        .as_mut()
+        .map(|scope| graph_tools(ui, &mut scope.child, keymap, None, &[]));
     // The rule is a second canvas in this tab: `rule/nodes/Result`.
     let pass = ui.named("rule", |ui| {
         rule_canvas_pass(
@@ -6592,6 +6585,9 @@ fn rule_scope_full(
         )
     });
 
+    if let Some(tools) = tools {
+        tools.above_canvas(ui);
+    }
     let mut locate = None;
     // The docked panel lists the same variables already.
     if !state.vars.docked {
@@ -7911,10 +7907,22 @@ fn place_palette_pick(
 // Toolbar
 // ---------------------------------------------------------------------------
 
-/// Height of the graph toolbar row, base units at ui_scale 1.0.
-const TOOLBAR_H: f32 = 30.0;
-/// A command of the toolbar that is an icon.
-const TOOLBAR_ICON: f32 = 24.0;
+/// Handle the tools before the canvas so a click cannot also edit a node.
+/// Paint them after the canvas, below the popups.
+struct ToolLayer {
+    start: usize,
+    count: usize,
+    pointer: Option<Pos2>,
+    instance: Option<(Rect, bool)>,
+    clear_trace: bool,
+}
+
+impl ToolLayer {
+    fn above_canvas(self, ui: &mut Ui) {
+        ui.ctx_mut().paint[self.start..].rotate_left(self.count);
+        ui.ctx_mut().input.pointer_pos = self.pointer;
+    }
+}
 
 /// What a button of the toolbar asks of the canvas, which alone knows where
 /// the nodes are: it reads this when it is drawn, in the same frame.
@@ -7935,7 +7943,11 @@ fn toolbar_zoom(ui: &mut Ui, rect: Rect, text: &str, tip: &str) -> bool {
     let st = ui.style();
     let id = ui.alloc_id("graph_toolbar_zoom");
     ui.name_next("zoom");
-    let resp = ui.interact(id, rect);
+    let (resp, focused) = ui.interact_tab_stop(id, rect);
+    if focused {
+        ui.painter()
+            .rect_stroke(rect, st.rounding.small, 1.0, st.palette.focus_ring);
+    }
     ui.record(id, WidgetKind::Button, text, rect);
     let color = match resp.hovered {
         true => st.palette.text,
@@ -7986,120 +7998,94 @@ fn canvas_hints(ui: &mut Ui, rect: Rect, state: &GraphEditorState, keymap: &Keym
 }
 
 /// Height of the PAUSED banner's row (GS-4), base units — the mockup's 32px
-/// bar plus the half-pad of breathing room that keeps it off the toolbar rule.
+/// bar plus breathing room.
 const BANNER_H: f32 = 40.0;
 /// Breakpoint octagon radius, as a multiple of the pin radius (GS-4).
 const BREAK_BADGE_R: f32 = 1.15;
 
-/// The graph tab's toolbar: the zoom on the left, where the document runs and
-/// Fit on the right.
-///
-/// **No setting goes here.** A control from the Preferences ▸ Graph sections
-/// would become a competing settings surface — the panels doc's explicit
-/// rule. The style of the wires is there, and in the menu of the canvas.
-#[allow(clippy::too_many_arguments)]
-fn graph_toolbar(
+fn graph_tools(
     ui: &mut Ui,
     state: &mut GraphEditorState,
     keymap: &Keymap,
     exec: Option<&GraphExecViz>,
     instances: &[ExecInstance],
-    clear_trace: &mut bool,
-    chip_rect: &mut Option<(Rect, bool)>,
-) {
+) -> ToolLayer {
+    use super::viewport_crusty::{group, GROUP_PAD};
     let st = ui.style();
-    let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
-    let w = ui.available().width();
-    let rect = ui.allocate(Vec2::new(w, TOOLBAR_H * s));
-    ui.painter()
-        .rect_filled(rect, Rounding::ZERO, st.palette.window);
-    ui.painter().line_segment(
-        Pos2::new(rect.min.x, rect.max.y),
-        Pos2::new(rect.max.x, rect.max.y),
-        st.metrics.border,
-        st.palette.stroke,
-    );
-
-    let pad = BASE_PAD_X * s;
-    let seg_h = st.metrics.control_height.min(rect.height() - 6.0 * s);
-
-    let side = TOOLBAR_ICON * s;
-    let mut asked = None;
-    let place = |x: f32, width: f32| {
-        let at = Pos2::new(x, rect.center().y - side * 0.5);
-        Rect::from_min_size(at, Vec2::new(width, side))
-    };
-    // How large the nodes are now. A click makes them their own size.
-    let zoom = format!("{:.0} %", state.view.zoom * 100.0);
-    let zoom_w = ui
-        .painter()
-        .measure_text_family("100 %", st.fonts.small, None, FontFamily::Mono)
-        .x;
-    let button = place(rect.min.x + pad * 0.5, zoom_w + 12.0 * s);
-    if toolbar_zoom(ui, button, &zoom, "Zoom\nClick for 100 %.") {
-        asked = Some(FrameAsk::ActualSize);
-    }
-    // At the right end, where it is above every flat canvas.
+    let start = ui.ctx().paint.len();
+    let pointer = ui.ctx().input.pointer_pos;
+    let corner = ui.cursor() + Vec2::splat(8.0);
+    let right = ui.available().max.x - 8.0;
+    let h = st.metrics.control_height;
     let title = match keymap.chord_label(Action::FIT_GRAPH) {
         Some(key) => format!("Fit All ({key})"),
         None => "Fit All".to_string(),
     };
-    let fit = Button::new("Fit").tooltip(format!("{title}\nShows the whole graph."));
+    let fit = Button::new("Fit")
+        .ghost()
+        .tooltip(format!("{title}\nShows the whole graph."));
     let fit_w = fit.desired_size(ui).x;
-    let place = place(rect.max.x - pad * 0.5 - fit_w, fit_w);
-    ui.name_next("Fit all");
-    if fit.at(place).show(ui).clicked {
-        asked = Some(FrameAsk::All);
-    }
-    if let Some(ask) = asked {
+    let zoom_w = ui
+        .painter()
+        .measure_text_family("100 %", st.fonts.small, None, FontFamily::Mono)
+        .x
+        + 12.0;
+    let size = Vec2::new(zoom_w + fit_w, h) + Vec2::splat(GROUP_PAD * 2.0);
+    let tools = Rect::from_min_size(Pos2::new(right - size.x, corner.y), size);
+    let mut covered = ui.contains_pointer(tools);
+    let mut instance = None;
+    let mut clear_trace = false;
+    ui.tab_group("graph toolbar", |ui| {
+        let at = group(ui, tools);
+        let zoom = format!("{:.0} %", state.view.zoom * 100.0);
+        let button = Rect::from_min_size(at, Vec2::new(zoom_w, h));
         let id = frame_ask_id(state);
-        ui.ctx_mut().memory.data_insert(id, ask);
-    }
-    // Realm chip. A *node's* Shared realm prints nothing; the graph's realm
-    // always shows — it is the document's authority statement, not a
-    // per-node annotation.
-    let label = state.doc.realm.label();
-    let px = st.fonts.body;
-    // Said in full, and as text: it is a fact and no button.
-    let shown = {
-        use crate::engine::node_graph::GraphRealm;
-        match state.doc.realm {
-            GraphRealm::Shared => "Runs on client and server",
-            GraphRealm::Server => "Runs on the server",
-            GraphRealm::Client => "Runs on the client",
-            GraphRealm::Editor => "Runs in the editor",
+        if toolbar_zoom(ui, button, &zoom, "Zoom\nClick for 100 %.") {
+            ui.ctx_mut().memory.data_insert(id, FrameAsk::ActualSize);
         }
-    };
-    let tw = ui.painter().measure_text(shown, px, None).x;
-    let chip = Rect::from_min_size(
-        Pos2::new(place.min.x - pad - tw - pad, rect.center().y - seg_h * 0.5),
-        Vec2::new(tw + pad, seg_h),
-    );
-    ui.painter().text(
-        Pos2::new(chip.min.x + pad * 0.5, chip.center().y - px * 0.62),
-        shown,
-        px,
-        st.palette.text_secondary,
-        None,
-    );
-
-    let chip_id = ui.alloc_id("graph_realm_chip");
-    ui.name_next("realm");
-    let resp = ui.interact(chip_id, chip);
-    ui.record(chip_id, WidgetKind::Label, label, chip);
-    if resp.hovered {
-        use crate::engine::node_graph::GraphRealm;
-        ui.tooltip_for(
-            chip,
-            match state.doc.realm {
-                GraphRealm::Shared => "This graph runs on the server and on every player's game.",
-                GraphRealm::Server => "This graph runs on the server only.",
-                GraphRealm::Client => "This graph runs in the player's game only.",
-                GraphRealm::Editor => "This graph runs in the editor only.",
-            },
-        );
+        let place = Rect::from_min_size(at + Vec2::new(zoom_w, 0.0), Vec2::new(fit_w, h));
+        ui.name_next("Fit all");
+        if fit.at(place).show(ui).clicked {
+            ui.ctx_mut().memory.data_insert(id, FrameAsk::All);
+        }
+        let room = tools.min.x - corner.x - 8.0;
+        let y = if room < 260.0 {
+            tools.max.y + 4.0
+        } else {
+            corner.y
+        };
+        let width = if room < 260.0 { right - corner.x } else { room };
+        let left = Rect::from_min_size(Pos2::new(corner.x, y), Vec2::new(width, size.y));
+        if let Some((chip, opened, clear)) = instance_tools(ui, left, state, exec, instances) {
+            covered |= ui.contains_pointer(chip.union(clear.rect).expand(GROUP_PAD));
+            instance = Some((chip, opened));
+            clear_trace = clear.clicked;
+        }
+    });
+    if covered {
+        ui.ctx_mut().input.pointer_pos = None;
     }
+    ToolLayer {
+        start,
+        count: ui.ctx().paint.len() - start,
+        pointer,
+        instance,
+        clear_trace,
+    }
+}
 
+fn instance_tools(
+    ui: &mut Ui,
+    room: Rect,
+    state: &mut GraphEditorState,
+    exec: Option<&GraphExecViz>,
+    instances: &[ExecInstance],
+) -> Option<(Rect, bool, crusty_gui::response::Response)> {
+    use super::viewport_crusty::{group, GROUP_PAD};
+    let st = ui.style();
+    let px = st.fonts.body;
+    let pad = st.spacing.padding;
+    let seg_h = st.metrics.control_height;
     // Live chip (45-A P7, extended in GS-3): which running instance the canvas
     // is showing, and the picker for choosing another. It answers "whose
     // execution am I looking at" — without it a pulsing wire is a mystery,
@@ -8117,7 +8103,7 @@ fn graph_toolbar(
         match chip_state(exec.is_some(), killed, instances.len()) {
             ChipState::Absent => {
                 state.exec_picker = false;
-                return;
+                return None;
             }
             ChipState::Killed => (
                 "\u{2715} KILLED".to_string(),
@@ -8151,19 +8137,31 @@ fn graph_toolbar(
         .painter()
         .measure_text_family(&word, px, None, FontFamily::Mono)
         .x;
+    let clear = Button::new("Clear Trace")
+        .ghost()
+        .tooltip("Clear the execution trace");
+    let clear_w = clear.desired_size(ui).x;
+    let dot_r = px * 0.28;
+    let fixed = pad * 2.5 + dot_r * 2.0 + state_w;
+    let room_for_name = (room.width() - 2.0 * GROUP_PAD - clear_w - fixed).max(0.0);
+    let shown = ui.painter().elide_family(
+        &format!("{sep}{who}"),
+        px,
+        room_for_name,
+        Elide::End,
+        FontFamily::Mono,
+    );
     let who_w = ui
         .painter()
-        .measure_text_family(&format!("{sep}{who}"), px, None, FontFamily::Mono)
+        .measure_text_family(&shown, px, None, FontFamily::Mono)
         .x;
-    let dot_r = px * 0.28;
-    let inner = pad + dot_r * 2.0 + pad * 0.5 + state_w + who_w + pad;
-    // Two pads from the realm chip: they are different statements (what is
-    // running vs. what authority the document declares) and should not read as
-    // one segmented control.
-    let live_chip = Rect::from_min_size(
-        Pos2::new(chip.min.x - pad * 2.0 - inner, chip.min.y),
-        Vec2::new(inner, seg_h),
+    let inner = fixed + who_w;
+    let bounds = Rect::from_min_size(
+        room.min,
+        Vec2::new(inner + clear_w + GROUP_PAD * 2.0, room.height()),
     );
+    let at = group(ui, bounds);
+    let live_chip = Rect::from_min_size(at, Vec2::new(inner, seg_h));
     ui.painter()
         .rect_filled(live_chip, st.rounding.small, chip_fill);
     ui.painter()
@@ -8190,7 +8188,7 @@ fn graph_toolbar(
     if !who.is_empty() {
         ui.painter().text_family(
             Pos2::new(text_x + state_w, text_y),
-            &format!("{sep}{who}"),
+            &shown,
             px,
             st.palette.text,
             None,
@@ -8200,7 +8198,11 @@ fn graph_toolbar(
     // The chip is the picker's button.
     let chip_id = ui.alloc_id("graph_live_chip");
     ui.name_next("instance");
-    let resp = ui.interact(chip_id, live_chip);
+    let (resp, focused) = ui.interact_tab_stop(chip_id, live_chip);
+    if focused {
+        ui.painter()
+            .rect_stroke(live_chip, st.rounding.small, 1.0, st.palette.focus_ring);
+    }
     if let Some(node) = ui.record(chip_id, WidgetKind::Button, &word, live_chip) {
         node.value = Some(who.to_string());
     }
@@ -8216,25 +8218,12 @@ fn graph_toolbar(
         );
     }
 
-    // Clear trace: the taken-path tint and the pulse history are one session's
-    // statement, and sometimes the session should start *here*.
-    let clear_w = ui.painter().measure_text("Clear Trace", px, None).x + pad * 2.0;
-    let clear = Rect::from_min_size(
-        Pos2::new(live_chip.min.x - pad - clear_w, live_chip.min.y),
-        Vec2::new(clear_w, seg_h),
-    );
-    if strip_button(ui, Id::new("graph_clear_trace"), clear, "Clear Trace", 0) {
-        *clear_trace = true;
-    }
-
-    // The dropdown itself is drawn by the panel *after* the canvas: the
-    // toolbar paints before it, so a surface opened here would be buried
-    // under the grid it is supposed to float over.
-    *chip_rect = Some((live_chip, just_opened));
+    let clear_at = Rect::from_min_size(at + Vec2::new(inner, 0.0), Vec2::new(clear_w, seg_h));
+    ui.name_next("Clear Trace");
+    Some((live_chip, just_opened, clear.at(clear_at).show(ui)))
 }
 
-/// The PAUSED banner (GS-4) — **inside the tab**, docked under the graph
-/// toolbar, never global chrome.
+/// The PAUSED banner (GS-4) stays inside the graph tab.
 ///
 /// A pause belongs to one instance of one document; a window-level bar would
 /// claim the whole editor is stopped, and with two graph tabs open it would
@@ -8460,7 +8449,7 @@ fn instance_picker(
     let w = (VARS_W * s).max(anchor.width());
     let h = row_h * (instances.len() as f32 + 1.0) + row_h * 0.9;
     let panel = Rect::from_min_size(
-        Pos2::new(anchor.max.x - w, anchor.max.y + pad * 0.25),
+        Pos2::new(anchor.min.x, anchor.max.y + pad * 0.25),
         Vec2::new(w, h),
     );
     // Rule 1: a transient surface registers, so the press that dismisses it is
