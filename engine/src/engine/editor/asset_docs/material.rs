@@ -346,7 +346,13 @@ impl MaterialDoc {
 
     pub fn save(&mut self) -> Result<(), String> {
         let folder = self.files.folder().ok_or("the game files are packed")?;
-        atomic_write(&folder.join(&self.path), self.text()?).map_err(|e| e.to_string())?;
+        let path = folder.join(&self.path);
+        let mut text = self.text()?;
+        // Files written by hand end with a line break, imported ones do not: it stays as it was.
+        if std::fs::read(&path).is_ok_and(|old| old.ends_with(b"\n")) {
+            text.push('\n');
+        }
+        atomic_write(&path, text).map_err(|e| e.to_string())?;
         self.stack.mark_saved();
         self.changed_on_disk = false;
         Ok(())
@@ -772,6 +778,20 @@ mod tests {
         doc.undo();
         assert_eq!(doc.glow(), ([0.0; 3], 1.0));
         assert_eq!(split_glow([2.0, 1.0, 0.0]), ([1.0, 0.5, 0.0], 2.0));
+    }
+
+    #[test]
+    fn the_end_of_the_file_stays_as_it_was() {
+        let (folder, files) = content();
+        let path = folder.0.join("materials/floor.material");
+        for ending in ["", "\n"] {
+            std::fs::write(&path, format!("{FLOOR}{ending}")).unwrap();
+            let mut doc = open(&files, "materials/floor.material");
+            doc.change(MaterialField::Metallic, |it| it.metallic = 0.4);
+            doc.save().unwrap();
+            let saved = std::fs::read_to_string(&path).unwrap();
+            assert!(saved.ends_with(&format!("){ending}")), "{saved}");
+        }
     }
 
     #[test]
