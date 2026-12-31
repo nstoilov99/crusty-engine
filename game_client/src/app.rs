@@ -3199,7 +3199,9 @@ impl App {
             .game_world
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
-        let outlined = if is_editing {
+        // Also while the game stands still or runs beside the editor: the panels show it.
+        let has_outline = self.play_mode() != PlayMode::Playing || self.editor.play.ejected;
+        let outlined = if has_outline {
             let world = self.core.game_world.hecs();
             self.editor.scene.selection.outlined(world)
         } else {
