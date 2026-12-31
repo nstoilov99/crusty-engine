@@ -19,6 +19,9 @@ const CLOSE_BUTTON_W: f32 = 22.0;
 const TAB_PAD: f32 = 10.0;
 const TAB_ICON: f32 = 16.0;
 const TAB_ICON_GAP: f32 = 6.0;
+/// The dot before the name of a tab with unsaved changes, and its gap.
+const DIRTY_DOT: f32 = 6.0;
+const DIRTY_GAP: f32 = 6.0;
 
 /// Persistent dock state — drag-in-progress info that has to survive
 /// across frames. Construct once in your app, pass `&mut` to
@@ -268,7 +271,12 @@ fn tab_width(text: &mut TextRenderer, tab: &str, font: f32, opts: &LayoutOpts) -
     } else {
         0.0
     };
-    let title_w = text.measure(opts.title(tab), font, None).x;
+    let dirty_w = if opts.dirty_tabs.is_some_and(|dirty| dirty.contains(tab)) {
+        DIRTY_DOT + DIRTY_GAP
+    } else {
+        0.0
+    };
+    let title_w = dirty_w + text.measure(opts.title(tab), font, None).x;
     // The cross has its own room at the end, a little away from the name.
     let end = if opts.close_buttons {
         4.0 + close_w + 3.0
@@ -366,8 +374,8 @@ impl<'a> DockArea<'a> {
         self
     }
 
-    /// Tabs with unsaved changes: each shows a 5px dot (in `dirty_color`)
-    /// in its close-button slot, swapping back to × while hovered.
+    /// Tabs with unsaved changes: each shows a dot (in `dirty_color`) before
+    /// its name. The cross keeps its place at the end.
     pub fn dirty_tabs(mut self, tabs: &'a std::collections::HashSet<TabId>, color: Color) -> Self {
         self.dirty_tabs = Some(tabs);
         self.dirty_color = color;
@@ -1227,6 +1235,17 @@ fn draw_tabs(
             });
             left += TAB_ICON + TAB_ICON_GAP;
         }
+        // Unsaved: a dot before the name. The cross keeps its place.
+        if opts.dirty_tabs.is_some_and(|dirty| dirty.contains(tab)) {
+            let center = Pos2::new(left + DIRTY_DOT * 0.5, tab_rect.center().y);
+            let dot = Rect::from_center_size(center, Vec2::splat(DIRTY_DOT));
+            ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
+                dot,
+                Rounding::same(DIRTY_DOT * 0.5),
+                opts.dirty_color,
+            )));
+            left += DIRTY_DOT + DIRTY_GAP;
+        }
         let text_pos = Pos2::new(
             left,
             tab_rect.min.y + (tab_rect.height() - label_size.y) * 0.5,
@@ -1273,19 +1292,7 @@ fn draw_tabs(
                     style.palette.hover,
                 )));
             }
-            let dirty = opts.dirty_tabs.is_some_and(|d| d.contains(tab));
-            // A dirty tab shows a 5px warning dot in the close slot; hovering
-            // the tab swaps it back to × so the close action stays reachable.
-            if dirty && !hovered {
-                let dot = Rect::from_center_size(close_rect.center(), Vec2::splat(5.0));
-                ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
-                    dot,
-                    Rounding::same(2.5),
-                    opts.dirty_color,
-                )));
-            }
-            let show_glyph = (is_active || hovered) && !(dirty && !hovered);
-            if show_glyph {
+            if is_active || hovered {
                 let g = Rect::from_center_size(close_rect.center(), Vec2::splat(8.0));
                 let col = if over_close {
                     style.palette.text
