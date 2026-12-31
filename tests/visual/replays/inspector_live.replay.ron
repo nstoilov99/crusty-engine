@@ -5,7 +5,7 @@
     (frame: 40, do: KeyDown(KeyW)),
     (frame: 74, do: AssertWidget(widget: "dock/inspector/Live/Character Movement/Grounded", checked: true)),
     (frame: 74, do: AssertWidget(widget: "dock/inspector/Live/Character Movement/Speed", text: "1.6 m/s")),
-    (frame: 74, do: AssertWidget(widget: "dock/inspector/add component", exists: false)),
+    (frame: 74, do: AssertWidget(widget: "dock/inspector/add component", enabled: false)),
     (frame: 75, do: Capture("runs")),
     (frame: 76, do: KeyUp(KeyW)),
     (frame: 77, do: Tap(key: F8)),

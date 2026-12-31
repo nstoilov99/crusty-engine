@@ -44,6 +44,10 @@ use crate::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
 
 /// How wide the dot is that says that an instance is not as its prefab.
 pub(super) const CHANGED_DOT: f32 = 6.0;
+/// Between the edge of the field that renames a row and the text in it: that of a field.
+const RENAME_PAD: f32 = 6.0;
+/// Between that field and the lock.
+const RENAME_GAP: f32 = 6.0;
 /// The line below the rows that says how many there are.
 const FOOTER_H: f32 = 22.0;
 /// The room of what the panel says when it has no rows.
@@ -64,6 +68,9 @@ struct Tree<'a> {
     icons: &'a HashMap<String, TextureId>,
     keymap: &'a Keymap,
     read_only: bool,
+    /// All rows have room: the fill of one goes to the edge of the panel, where the scroll
+    /// bar would be.
+    to_edge: bool,
 }
 
 impl<'a> Tree<'a> {
@@ -151,6 +158,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
                 icons,
                 keymap,
                 read_only,
+                to_edge: false,
             };
             // Whole rows: the line below them cuts none.
             let rows = ((tree.max.y - ui.cursor().y) / ROW_HEIGHT).floor();
@@ -195,10 +203,11 @@ fn render_tools(
     search_field(ui, "search", &mut panel.search_text, hint, width);
     panel.filter_active = !panel.search_text.is_empty();
     ui.name_next("add");
+    let why = read_only.then_some("The game is running. Stop it to add entities");
     let button = Button::new("")
         .icon(icons.get("add").copied())
-        .enabled(!read_only)
         .tooltip("Add Entity")
+        .blocked(why)
         .at(add);
     if button.show(ui).clicked {
         panel.requests.push(HierarchyRequest::Add);
@@ -209,11 +218,14 @@ fn render_tools(
 fn render_tree(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
-    tree: Tree<'_>,
+    mut tree: Tree<'_>,
     selection: &mut Selection,
     world_object: Option<&super::world_object::WorldObjectInfo>,
     height: f32,
 ) {
+    // With the row that is left free below the last one.
+    let rows = panel.flat_rows.len() + usize::from(world_object.is_some()) + 1;
+    tree.to_edge = rows as f32 * ROW_HEIGHT <= height;
     // The way down to the selected row, for the lines that lead to it.
     let primary = selection.primary();
     let to_selected = primary.map_or(Vec::new(), |it| panel.rows_down_to(it));
@@ -233,7 +245,7 @@ fn render_tree(
         .spacing(0.0)
         .show(ui, |ui| {
             if let Some(info) = world_object {
-                render_world_row(ui, selection, tree.icons, &info.name, panel.picking);
+                render_world_row(ui, selection, tree, &info.name, panel.picking);
             }
             if panel.flat_rows.is_empty() {
                 if panel.filter_active {
@@ -453,15 +465,26 @@ fn drop_in_folder(
     Some(HierarchyRequest::Outliner(vec![change], what))
 }
 
+/// What the fill of a selected or pointed row covers. It ends where the scroll bar begins:
+/// under it, it would look as if it went on. Without a bar it goes to the edge of the panel.
+fn fill_of(ui: &Ui, row: Rect, to_edge: bool) -> Rect {
+    let end = match to_edge {
+        true => ui.clip_rect().max.x.max(row.max.x),
+        false => row.max.x,
+    };
+    Rect::from_min_max(row.min, Pos2::new(end, row.max.y))
+}
+
 /// Synthetic streamed-world row pinned above the entity tree (UE
 /// Landscape-style): selectable, no chevron / rename / drag / visibility.
 fn render_world_row(
     ui: &mut Ui,
     selection: &mut Selection,
-    icons: &HashMap<String, TextureId>,
+    tree: Tree<'_>,
     name: &str,
     picking: bool,
 ) {
+    let icons = tree.icons;
     let is_selected = selection.world_selected();
     let width = ui.available().width();
     let row_rect = ui.allocate(Vec2::new(width, ROW_HEIGHT));
@@ -477,12 +500,11 @@ fn render_world_row(
         node.checked = Some(is_selected);
     }
     let style = ui.style();
+    let fill = fill_of(ui, row_rect, tree.to_edge);
     if is_selected {
-        ui.painter()
-            .selected_row(row_rect, style.rounding.small, &style);
+        ui.painter().selected_row(fill, 0.0, &style);
     } else if resp.hovered {
-        ui.painter()
-            .hovered_row(row_rect, style.rounding.small, &style);
+        ui.painter().hovered_row(fill, 0.0, &style);
     }
 
     let center_y = 0.5 * (row_rect.min.y + row_rect.max.y);
@@ -571,11 +593,11 @@ fn render_row(
     // row's guides, icons and text. Selected uses the preset-invariant
     // selection pair; hover stays neutral (never combined with selection).
     let style = ui.style();
-    // It ends where the scroll bar begins: under it, it would look as if it went on.
+    let fill = fill_of(ui, row_rect, tree.to_edge);
     if is_selected {
-        ui.painter().selected_row(row_rect, 0.0, &style);
+        ui.painter().selected_row(fill, 0.0, &style);
     } else if row_resp.hovered && !dragging && !is_renaming {
-        ui.painter().hovered_row(row_rect, 0.0, &style);
+        ui.painter().hovered_row(fill, 0.0, &style);
     }
 
     // Whole-row drag source, same id as the row interact so a completed
@@ -721,10 +743,11 @@ fn render_row(
     // Label / rename editor. Label x layout: icon + 8px spacing + 4px.
     let label_x = icon_rect.max.x + 12.0;
     if is_renaming {
-        let edit_right = (label_x + 108.0).min(row_rect.max.x - 2.0 * FLAG_WIDTH);
+        // From where the name is to the lock: a long name has all the room that there is.
+        let edit_right = row_rect.max.x - 2.0 * FLAG_WIDTH - RENAME_GAP;
         let edit_rect = Rect::from_min_max(
-            Pos2::new(label_x, row_rect.min.y),
-            Pos2::new(edit_right, row_rect.max.y),
+            Pos2::new(label_x - RENAME_PAD, row_rect.min.y),
+            Pos2::new(edit_right.max(label_x + 40.0), row_rect.max.y),
         );
         let request_focus = std::mem::take(&mut panel.rename_needs_focus);
         let (out, _) = ui.run_at(
@@ -738,7 +761,8 @@ fn render_row(
             |ui| {
                 ui.name_next("rename");
                 TextEdit::new(&mut panel.rename_buffer)
-                    .width(100.0)
+                    .width(edit_rect.width())
+                    .height(ROW_HEIGHT)
                     .request_focus(request_focus)
                     .show_full(ui)
             },
@@ -774,9 +798,17 @@ fn render_row(
         };
         let room = row_rect.max.x - end - label_x;
         let mut painter = ui.painter();
-        let shown = painter.elide_family(&name, size, room, Elide::End, family);
+        // Many names end in a number, which is what tells them apart.
+        let shown = painter.elide_family(&name, size, room, Elide::Middle, family);
         let text_h = painter.measure_text(&shown, size, None).y;
         let at = Pos2::new(label_x, center_y - text_h * 0.5);
+        let name_rect = Rect::from_min_max(
+            Pos2::new(label_x, row_rect.min.y),
+            Pos2::new(label_x + room.max(0.0), row_rect.max.y),
+        );
+        if shown != name && mark.is_none() && ui.contains_pointer(name_rect) && !dragging {
+            ui.tooltip_for(row_rect, &name);
+        }
         // While something is searched for, what was found is what stands out: the rest of
         // a name, and the rows that only lead to one, are paler.
         let wanted = panel.search_text.to_lowercase();

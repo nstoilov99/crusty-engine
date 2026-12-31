@@ -23,8 +23,8 @@ use super::inspector_panel::quaternion_to_euler_degrees;
 use super::pick_list::Picture;
 use super::row_layout::{axis_colors, sentence, FIELD_H, GAP};
 use super::rows::{
-    alone, cell_widths, field_label, is_hidden, is_pointed, is_vector, line, numbers, screen_color,
-    unit_room, unknown, About, Objects, INDENT,
+    alone, cell_widths, field_label, is_hidden, is_pointed, is_vector, line, mixed_fits, numbers,
+    screen_color, unit_room, unknown, About, Objects, INDENT,
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
@@ -34,6 +34,10 @@ const CHIP_H: f32 = 20.0;
 const STATE_GAP: f32 = 16.0;
 /// What an empty slot says, as that of an asset does.
 const NOTHING: &str = "None";
+/// What a value says that the game has only at times, while it has none.
+const NOT_NOW: &str = "Not now";
+/// What a setting says that can be left out, as the button of its field does.
+const NOT_SET: &str = "Not set";
 /// Between the edge of a slot and the text in it, as in a field.
 const SLOT_PAD: f32 = 6.0;
 
@@ -54,6 +58,8 @@ pub(super) struct ReadRows<'a> {
     path: Vec<Step>,
     /// The field below the pointer.
     pub pointed: Option<Vec<Step>>,
+    /// The values are what the game does right now, and no settings.
+    pub is_live: bool,
 }
 
 /// A piece of a row's text.
@@ -61,6 +67,16 @@ pub(super) struct Piece {
     text: String,
     family: FontFamily,
     color: Color,
+}
+
+impl Piece {
+    pub fn new(text: &str, family: FontFamily, color: Color) -> Self {
+        Self {
+            text: text.into(),
+            family,
+            color,
+        }
+    }
 }
 
 impl<'a> ReadRows<'a> {
@@ -72,6 +88,7 @@ impl<'a> ReadRows<'a> {
             others: Cow::Borrowed(others),
             path: Vec::new(),
             pointed: None,
+            is_live: false,
         }
     }
 
@@ -112,8 +129,8 @@ impl<'a> ReadRows<'a> {
         self.others = others;
     }
 
-    /// What is on or off, side by side: a tick or an empty ring before each, so that it does
-    /// not hang on a colour. They have no box: nobody is to take one for a button.
+    /// What is on or off, side by side: before each the box of a switch that nobody can click,
+    /// with or without its tick, as the rows of the components below have it.
     pub fn switches(&mut self, ui: &mut Ui, fields: &[&Field], value: &Value) {
         let style = ui.style();
         let font = style.fonts.body;
@@ -132,27 +149,25 @@ impl<'a> ReadRows<'a> {
                 false => label.clone(),
             };
             let size = ui.painter().measure_text(&shown, font, None);
-            let width = size.x + 18.0;
+            let lead = style.sizes.checkbox + style.spacing.box_label_gap;
+            let width = lead + size.x;
             if at.x > start && at.x + width > end {
                 at = Pos2::new(start, at.y + CHIP_H + GAP);
             }
             let chip = Rect::from_min_size(at, Vec2::new(width, CHIP_H));
             at.x += width + STATE_GAP;
 
-            let palette = &style.palette;
-            let mark = Pos2::new(chip.min.x + 6.0, chip.center().y);
-            let text = match on {
-                true => {
-                    tick(ui, mark, 12.0, Palette::invariant_status().success);
-                    palette.text
-                }
-                false => {
-                    ui.painter()
-                        .circle_stroke(mark, 4.0, 1.5, palette.text_secondary);
-                    palette.text_secondary
-                }
+            let state = match is_mixed {
+                true => None,
+                false => Some(on),
             };
-            let text_at = Pos2::new(chip.min.x + 18.0, chip.center().y - size.y * 0.5);
+            read_box(ui, chip, state);
+            // What is on stands out; what is off is still to be read.
+            let text = match on {
+                true => style.palette.text,
+                false => style.palette.text_secondary,
+            };
+            let text_at = Pos2::new(chip.min.x + lead, chip.center().y - size.y * 0.5);
             ui.painter().text(text_at, &shown, font, text, None);
             let id = ui.alloc_id(&field.key);
             ui.name_next(&label);
@@ -378,6 +393,15 @@ impl<'a> ReadRows<'a> {
                 });
             }
             (_, Value::Raw(text)) => self.row(ui, about, |_, ui, room| unknown(ui, room, text)),
+            // The row stays, so that nothing below it moves when there is a value again.
+            (Kind::Optional(_), Value::None) if self.is_live => {
+                self.words(ui, about, NOT_NOW, true);
+            }
+            (Kind::Optional(inner), Value::None)
+                if !matches!(**inner, Kind::Entity { .. } | Kind::Asset(_)) =>
+            {
+                self.words(ui, about, NOT_SET, true);
+            }
             (_, Value::None) => self.words(ui, about, NOTHING, true),
             (Kind::Entity { .. } | Kind::Asset(_), Value::Text(text)) if text.is_empty() => {
                 self.words(ui, about, NOTHING, true);
@@ -483,6 +507,12 @@ impl<'a> ReadRows<'a> {
             let palette = ui.style().palette;
             let dim = palette.text_secondary;
             let (each, most) = cell_widths(ui, room.width(), count as f32, unit);
+            // As in the fields: the dash in all, where the word has no room in one.
+            let mixed = if mixed_fits(ui, each) {
+                MIXED
+            } else {
+                "\u{2014}"
+            };
             let is_angle = unit == "\u{b0}";
             let last = numbers.len().saturating_sub(1);
             for (place, number) in numbers.iter().enumerate() {
@@ -503,15 +533,14 @@ impl<'a> ReadRows<'a> {
                     Vec2::new(3.0, cell.height() - 2.0),
                 );
                 ui.painter().rect_filled(strip, 0.0, color);
-                let letter = Piece {
-                    text: name.into(),
-                    family: FontFamily::Mono,
-                    color,
-                };
-                let at = Pos2::new(strip.max.x + 4.0, cell.min.y);
+                // As in its field: a small letter needs more light than a strip.
+                let light = color.lerp(Color::WHITE, 0.12);
+                let letter = Piece::new(name, FontFamily::Mono, light);
+                // Where the field has them: nothing moves when the game starts.
+                let at = Pos2::new(strip.max.x + 3.0, cell.min.y);
                 let end = paint_piece_at(ui, Rect::from_min_max(at, cell.max), &letter, 10.0);
                 let inner = Rect::from_min_max(
-                    Pos2::new(end + 4.0, cell.min.y),
+                    Pos2::new(end + 3.0, cell.min.y),
                     Pos2::new(cell.max.x - 3.0, cell.max.y),
                 );
                 let same = |other: &Option<Vec<f32>>| {
@@ -528,7 +557,8 @@ impl<'a> ReadRows<'a> {
                 };
                 ui.name_next(&name.to_lowercase());
                 if !others.iter().all(same) {
-                    read_out(ui, inner, &[word(MIXED, dim)], MIXED);
+                    let piece = Piece::new(mixed, FontFamily::Mono, dim);
+                    read_out(ui, inner, &[piece], MIXED);
                     continue;
                 }
                 // The unit of all of them stands once: at the end of the last, as in its

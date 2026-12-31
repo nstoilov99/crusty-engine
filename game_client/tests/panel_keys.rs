@@ -1040,7 +1040,7 @@ fn the_world_stays_with_the_game_while_the_editor_flies() {
     }
     let zone = |current: u32| {
         format!(
-            r#"AssertWidget(widget: "dock/inspector/Information/Zones", text: "4 (current: {current})")"#
+            r#"AssertWidget(widget: "dock/inspector/Information/Zones", text: "4, now in zone {current}")"#
         )
     };
     let fly = [

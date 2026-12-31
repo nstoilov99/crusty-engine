@@ -125,7 +125,9 @@ Every control is `metrics.control_height` (24) high, on `input`, with a 1px `str
 - **X Y Z** — `.axis("X", colour)`: a 3px edge and the letter in the colour of the axis. Never on
   the border, never as a fill. The unit stands once, in the last field. In a narrow field the unit
   goes first, then digits after the point (the tooltip has them), then the text is 1px smaller. The
-  letter never goes, and "Mixed" is behind it, or a dash where the word does not fit.
+  letter never goes, and "Mixed" is behind it, or a dash where the word does not fit. One row says
+  it in one way: where the word does not fit in one of its fields, `.mixed_dash(true)` gives all of
+  them the dash (`DragValue::width_with_axis` is the room that the word needs).
 - **One of a few** — `segmented_control(ui, id, rect, &labels, active, enabled)`. One Tab stop,
   Left and Right choose. If `segmented_width(ui, &labels)` is more than the room: a `ComboBox`.
 - **Colour** — `ColorField::new(id, &mut colour).alpha(false)`: a swatch that opens the picker, and

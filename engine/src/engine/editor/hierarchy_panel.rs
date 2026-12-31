@@ -139,9 +139,10 @@ pub(crate) const COL_PAD: f32 = 14.0;
 pub(crate) const ICON_X: f32 = 24.0;
 /// Pixel size icons are drawn at inside the row.
 pub(crate) const ICON_SIZE: f32 = 16.0;
-/// Of each of the two columns at the right edge: the lock and the eye. Keeps their icons away
-/// from the edge itself, where a click would grab the line between two panels.
-pub(crate) const FLAG_WIDTH: f32 = 22.0;
+/// Of each of the two columns at the right edge: the lock and the eye. As wide as a control is
+/// high, so that a click on one does not hit the other. Keeps their icons away from the edge
+/// itself, where a click would grab the line between two panels.
+pub(crate) const FLAG_WIDTH: f32 = 24.0;
 
 /// Scene Hierarchy Panel state
 pub struct HierarchyPanel {

@@ -136,8 +136,10 @@ impl Strip<'_> {
             is_compact: true,
             ..AssetField::new(self.id("prefab of"), "Prefab", &[AssetType::Prefab])
         };
-        let line = Vec2::new(ui.available_size().x, FIELD_H);
-        let line = Rect::from_min_size(ui.cursor(), line);
+        // In a narrow panel the label is above: the button is in the line of the field.
+        let width = ui.available_size().x;
+        let at = ui.cursor() + Vec2::new(0.0, AssetField::label_above(width));
+        let line = Rect::from_min_size(at, Vec2::new(width, FIELD_H));
         let (_, new) = field.show(ui, self.prefab, assets, self.icons);
         // Somebody can paste nothing.
         let new = new.filter(|new| !new.is_empty() && new != self.prefab);
@@ -154,7 +156,7 @@ impl Strip<'_> {
         let file = file_name(self.prefab);
         let open = Button::new("").icon(self.icon("arrow-right")).ghost();
         let open = open.icon_tint(ui.style().palette.text_secondary);
-        let open = open.tooltip(format!("Open {file} in a tab of its own"));
+        let open = open.tooltip(format!("Open Prefab\nOpens {file} in a tab of its own."));
         let open = open.takes_focus(false).at(at);
         let open = open.enabled(trouble.is_none_or(|it| it.path() != self.prefab));
         let options = UiOptions {
@@ -218,7 +220,6 @@ impl Strip<'_> {
     /// How many there are, and a line for each if that is open.
     fn changes(&mut self, ui: &mut Ui, is_open: &mut bool) {
         let count = self.changes.len();
-        let row = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
         let options = UiOptions {
             padding: Vec2::ZERO,
             spacing: GAP,
@@ -229,31 +230,42 @@ impl Strip<'_> {
             count => changes(count),
         };
         // No button here has the keys after a click: Ctrl+Z must still undo.
-        let revert = Button::new("Revert all").ghost().takes_focus(false);
-        let revert = revert.tooltip("Make all of it as it is in the prefab");
-        let revert_w = revert.desired_size(ui).x;
+        let revert = Button::new("Revert All").takes_focus(false);
+        let revert = revert.tooltip("Revert All\nMakes all of it as it is in the prefab.");
+        let revert_w = revert.desired_size(ui).x.ceil();
         // Into the prefab around it, if it is inside one.
         let file = file_name(&self.instance.link.prefab);
-        let apply = Button::new("Apply all").ghost().takes_focus(false);
-        let apply = apply.tooltip(format!("Make {file} as this is"));
+        let apply = Button::new("Apply All").takes_focus(false);
+        let apply = apply.tooltip(format!("Apply All\nMakes {file} as this is."));
         let unused = self.unused();
         let can_apply = |it: &&Override| {
             let is_unused = unused.contains(&std::ptr::from_ref(*it));
             part_there(it, is_unused, file).is_ok() && !self.waits(it)
         };
         let apply = apply.enabled(self.changes.iter().any(can_apply));
-        let apply_w = apply.desired_size(ui).x;
+        let apply_w = apply.desired_size(ui).x.ceil();
+        let font = ui.style().fonts.body;
+        let text_w = ui.painter().measure_text(&text, font, None).x;
+        let width = ui.available_size().x;
+        // In a narrow panel the two buttons are below the count: nothing of them is cut.
+        let buttons_w = apply_w + GAP + revert_w;
+        let is_below = count > 0 && text_w + 2.0 * GAP + buttons_w > width - END_W;
+        let lines = if is_below { 2.0 } else { 1.0 };
+        let all = ui.allocate(Vec2::new(width, lines * FIELD_H + (lines - 1.0) * GAP));
+        let row = Rect::from_min_size(all.min, Vec2::new(width, FIELD_H));
         let end = row.max.x - END_W;
         let more = Pos2::new(end + 2.0, row.min.y);
         let more = Rect::from_min_size(more, Vec2::new(END_W - 4.0, FIELD_H));
-        let revert_at = Pos2::new(end - revert_w, row.min.y);
+        let buttons_y = all.max.y - FIELD_H;
+        let revert_at = Pos2::new(end - revert_w, buttons_y);
         let revert_at = Rect::from_min_size(revert_at, Vec2::new(revert_w, FIELD_H));
-        let apply_at = Pos2::new(revert_at.min.x - apply_w, row.min.y);
+        let apply_at = Pos2::new(revert_at.min.x - GAP - apply_w, buttons_y);
         let apply_at = Rect::from_min_size(apply_at, Vec2::new(apply_w, FIELD_H));
         // Left of the words, as in the title of a section.
         let fold = Pos2::new(row.min.x - BODY_X, row.min.y);
         let buttons_x = match count {
             0 => end,
+            _ if is_below => end,
             _ => apply_at.min.x,
         };
         let fold = Rect::from_min_max(fold, Pos2::new(buttons_x - GAP, row.max.y));
@@ -263,9 +275,8 @@ impl Strip<'_> {
         let resp = ui.interact(fold_id, fold);
         let style = ui.style();
         let color = match (count, resp.hovered) {
-            (0, _) => style.palette.text_disabled,
-            (_, true) => style.palette.text,
-            (_, false) => style.palette.text_secondary,
+            (count, true) if count > 0 => style.palette.text,
+            _ => style.palette.text_secondary,
         };
         if count > 0 {
             let at = Pos2::new(row.min.x - BODY_X + CHEVRON_X, fold.center().y);
@@ -280,7 +291,7 @@ impl Strip<'_> {
         }
 
         let buttons = self.id("buttons");
-        let ((applies, does_revert), _) = ui.run_at(row, across, buttons, options, |ui| {
+        let ((applies, does_revert), _) = ui.run_at(all, across, buttons, options, |ui| {
             if self.at.is_empty() {
                 self.more(ui, more);
             }
@@ -360,7 +371,8 @@ impl Strip<'_> {
         let style = ui.style();
         let (place, value) = match line.is_used {
             true => (style.palette.text_secondary, style.palette.text),
-            false => (style.palette.text_disabled, style.palette.text_disabled),
+            // Still to be read: it says what is left over.
+            false => (style.palette.text_secondary, style.palette.text_secondary),
         };
         let shown = match line.is_used {
             true => &*line.value,
