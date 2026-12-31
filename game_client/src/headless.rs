@@ -79,15 +79,46 @@ const SAMPLE_TABLES: &str = "--sample-tables";
 pub static BEGAN: std::sync::Mutex<Option<(Instant, f64)>> = std::sync::Mutex::new(None);
 
 /// The computing time of this thread, in ms.
+#[cfg(not(windows))]
 pub fn cpu() -> f64 {
     let text = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
     let ns = text.split(' ').next().and_then(|it| it.parse::<f64>().ok());
     ns.unwrap_or(0.0) / 1e6
 }
 
+/// The same from the cycles of this thread, which Windows counts at the rate of the clock of
+/// the processor's time stamps. The rate is measured once, over 50 ms of work.
+#[cfg(windows)]
+pub fn cpu() -> f64 {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentThread() -> isize;
+        fn QueryThreadCycleTime(thread: isize, cycles: *mut u64) -> i32;
+    }
+    fn cycles() -> u64 {
+        let mut cycles = 0;
+        // SAFETY: the handle is this thread's own, and the number is there for the call.
+        unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut cycles) };
+        cycles
+    }
+    static RATE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    let rate = RATE.get_or_init(|| {
+        let (began, before) = (Instant::now(), cycles());
+        while began.elapsed().as_millis() < 50 {}
+        let rate = (cycles() - before) as f64 / (began.elapsed().as_secs_f64() * 1e3);
+        eprintln!("RATE {rate:.0} cycles in a ms");
+        rate
+    });
+    cycles() as f64 / rate
+}
+
 pub fn step(what: &str) {
     if let Some((began, before)) = *BEGAN.lock().expect("one thread") {
-        eprintln!("  STEP {what} {:.2} {:.2}", began.elapsed().as_secs_f64() * 1e3, cpu() - before);
+        eprintln!(
+            "  STEP {what} {:.2} {:.2}",
+            began.elapsed().as_secs_f64() * 1e3,
+            cpu() - before
+        );
     }
 }
 

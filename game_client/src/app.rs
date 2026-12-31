@@ -2229,7 +2229,9 @@ impl App {
         }
         self.update_world_streaming();
         self.resolve_mesh_paths();
+        crate::headless::step("resolved meshes");
         self.resolve_materials();
+        crate::headless::step("resolved materials");
         self.save_mesh_documents();
 
         // Task 41.5 P4: the previous frame's viewport camera feeds animation
@@ -2244,6 +2246,7 @@ impl App {
             });
         }
 
+        crate::headless::step("before schedule");
         with_input_hidden(hide_input, &mut self.core.game_world, |world| {
             world.run_schedule(&mut self.core.schedule)
         });
@@ -2272,6 +2275,7 @@ impl App {
 
         // Update debug draw persistent line lifetimes
         self.core.debug_draw_buffer.update(delta_time);
+        crate::headless::step("updated");
     }
 
     /// Open the scene or the prefab at `relative`, or bring its tab to the front.
@@ -3050,6 +3054,7 @@ impl App {
 
     pub fn render(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         rust_engine::profile_function!();
+        crate::headless::step("render begins");
 
         // Poll render thread events
         if let Some(ref rt) = self.core.render_thread {
@@ -3138,6 +3143,7 @@ impl App {
         } else {
             Default::default()
         };
+        crate::headless::step("before prepare");
         let prepared = render_loop::prepare_mesh_data(
             self.core.game_world.hecs(),
             &self.core.asset_manager,
@@ -3150,6 +3156,7 @@ impl App {
             false,
             &outlined,
         )?;
+        crate::headless::step("prepared");
         let (light_data, sky) = self.outdoor_light.prepare(self.core.game_world.hecs());
         // Here and not after the interface: what that adds has no transform yet.
         let (local_lights, warning) = self.local_lights.gather(
@@ -3208,6 +3215,7 @@ impl App {
         }
 
         // What the viewport's View menu shows.
+        crate::headless::step("before debug lines");
         let shows = &self.editor.viewport.settings;
         let world = self.core.game_world.hecs();
         let lines = &mut self.core.debug_draw_buffer;
@@ -3280,6 +3288,7 @@ impl App {
             data
         };
 
+        crate::headless::step("debug lines");
         let window_size = self.core.output.size();
         let (vp_w, vp_h) = self.editor.viewport.size;
         let mut packet = FramePacket::build_editor(
@@ -3295,6 +3304,7 @@ impl App {
             std::mem::take(&mut self.core.plankton_emitter_buffer),
         );
         packet.sky = sky;
+        crate::headless::step("packet");
         let drawn_scene = self.scene_as_saved();
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
@@ -3329,13 +3339,16 @@ impl App {
         let scene = &mut self.editor.scene;
         scene.hierarchy_panel.in_prefab = in_prefab;
         scene.hierarchy_panel.can_paste = !scene.clipboard.is_empty();
+        crate::headless::step("before prefabs");
         self.look_for_prefabs();
+        crate::headless::step("prefabs");
         let can_show_wireframe = self.core.can_show_wireframe();
 
         // Derive dirty flag from the active command history each frame so it stays in sync.
         // Done BEFORE we take the mutable borrow of command_history below.
         self.editor.scene.active_dirty = self.editor.scene.is_dirty();
         let active_dirty = self.editor.scene.active_dirty;
+        crate::headless::step("before dirty");
         let editor_dirty = self.dirty_document_tabs();
         let active_scene_id = self.editor.scene.registry.active_id;
         let current_scene_name = self.editor.scene.current_scene_name.clone();
@@ -3364,6 +3377,7 @@ impl App {
         {
             self.applied_ui_scale = ui_scale;
         }
+        crate::headless::step("begin ui");
         let crusty_screen_rect = self.crusty_gui.screen_rect();
         let CPos2 {
             x: screen_w,
@@ -3402,6 +3416,7 @@ impl App {
             self.apply_project_settings();
         }
 
+        crate::headless::step("before background");
         self.poll_background();
 
         // Detect tab switch: if the dock's currently-focused viewport tab is
@@ -3415,6 +3430,7 @@ impl App {
 
         // Menu and toolbar actions are recorded after this runs (the crusty layout is at the
         // end of the frame), so apply last frame's.
+        crate::headless::step("background");
         let action = std::mem::replace(&mut self.crusty_menu_action, MenuAction::None);
         self.handle_menu_action(action);
 
@@ -3425,6 +3441,7 @@ impl App {
         }
 
         // Process asset browser events
+        crate::headless::step("before asset events");
         let asset_events: Vec<_> = self.editor.scene.asset_browser.events.drain().collect();
         for event in asset_events {
             self.editor.scene.cooked_collision.invalidate();
@@ -3995,6 +4012,7 @@ impl App {
         // crusty-gui layout pass — the editor's sole UI. Runs before
         // `handle_frame_input` so its wants_* flags can gate game input
         // (camera, hotkeys) for the same frame.
+        crate::headless::step("before layout block");
         let mut crusty_close_tab: Option<String> = None;
         let mut crusty_ctx_close: Vec<String> = Vec::new();
         let mut crusty_docked = false;
@@ -4099,6 +4117,7 @@ impl App {
             // Restored tabs get their documents before anything reads them —
             // and before `revalidate_graph_refs`, so a hydrated subgraph host
             // shows its cross-asset errors on this frame rather than the next.
+            crate::headless::step("before tabs");
             self.hydrate_restored_tabs();
             let GraphResolverDocs {
                 docs: graph_resolver_docs,
@@ -4125,6 +4144,7 @@ impl App {
             // Graph selection outline: preset-invariant except for Graphite's
             // achromatic carve-out, so it must come from the live theme.
             let graph_sel_outline = self.editor.services.theme.palette.selection.outline;
+            crate::headless::step("subgraphs");
             self.keep_palette_to_its_scene();
             self.keep_sculpting_to_its_world();
             let can_sculpt = self.can_sculpt().is_ok();
@@ -4133,10 +4153,13 @@ impl App {
             // The graph side panels (Details, Variables) show the focused
             // graph document (per-document layouts ticket 02).
             let focused_graph_key = self.focused_graph_key();
+            crate::headless::step("before cooked");
             let cooked_collision = self.cooked_collision();
+            crate::headless::step("cooked");
             let unsaved = self.unsaved_work();
             let running_task = self.running_task();
             let waiting = self.waiting_in_front();
+            crate::headless::step("unsaved");
             let console = &mut self.editor.console;
             let fps = self.core.game_loop.fps();
             let delta_ms = self.core.game_loop.delta_ms();
@@ -4175,6 +4198,7 @@ impl App {
             }
             // Not undone: panels get a view of the scene. Only the previews below write, into
             // graphs that run.
+            crate::headless::step("synced");
             let (world, world_resources) = self.core.game_world.world_and_resources_mut();
             let scene_view = SceneView::new(world);
             let show_stat_fps = &mut self.editor.ui.show_stat_fps;
@@ -4287,6 +4311,7 @@ impl App {
                 .is_active(crate::plugin::GAME_CLIENT_ID);
             // Owned snapshot: the manager needs to read the plugin set while
             // the settings window holds its plugin *pages* mutably.
+            crate::headless::step("before plugins");
             let plugin_model =
                 rust_engine::engine::editor::plugin_manager::PluginManagerModel::build(
                     &self.core.plugin_set,
@@ -4340,6 +4365,7 @@ impl App {
                 bd.settings.scene.clone_from(scene);
                 bd.settings.project_dirty = dirty;
             }
+            crate::headless::step("plugins");
             let plugin_set = &mut self.core.plugin_set;
             let crusty_dock = &mut self.editor.ui.crusty_dock;
             let dock_drag = &mut self.crusty_dock_drag;
@@ -4369,6 +4395,7 @@ impl App {
             let mut save_as_cancel = false;
             let mut new_prefab_cancel = false;
             let mut crusty_menu_action = MenuAction::None;
+            crate::headless::step("before ui layout");
             let crusty_result = self.crusty_gui.layout(|ui| {
                 use rust_engine::engine::gui::crusty::{Key as CKey, Modifiers as CMods};
                 let mut key_state = keymap::HostKeyState {
@@ -5009,6 +5036,7 @@ impl App {
                     ui.ctx_mut().drop_absent_focus();
                 }
             });
+            crate::headless::step("ui layout");
             if let Some(answer) = save_layout_answer {
                 use rust_engine::engine::editor::layout_menu_crusty::SaveLayoutAnswer;
                 *save_layout_dialog = None;
