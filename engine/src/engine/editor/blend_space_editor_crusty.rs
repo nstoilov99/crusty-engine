@@ -58,8 +58,7 @@ pub struct BlendSpaceEditorPanelCtx<'a> {
     pub icons: &'a HashMap<String, TextureId>,
     pub assets: &'a mut AssetBrowserPanel,
     pub float_thumbs: Option<&'a HashMap<AssetId, TextureId>>,
-    /// Content-relative `.mesh` paths — the Preview Mesh dropdown's rows and
-    /// the auto-pick candidates.
+    /// Mesh paths used for automatic preview selection.
     pub mesh_assets: &'a [String],
     /// The preview render target's id in *this window's* crusty registry
     /// (`None` until the host registered it).
@@ -308,7 +307,10 @@ fn samples(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFie
                 state.clip_names(&sample.clip).to_vec()
             };
             let top = ui.cursor();
-            let height = 52.0 + gap + h + if names.len() > 1 { h + gap } else { 0.0 };
+            let count = if two { 3 } else { 2 };
+            let stacked = w - h - 6.0 < count as f32 * 96.0;
+            let lines = if stacked { count } else { 1 };
+            let height = 52.0 + (gap + h) * (lines + usize::from(names.len() > 1)) as f32;
             let row = Rect::from_min_size(top, Vec2::new(w, height));
             let hover = ui.contains_pointer(row);
             if hover {
@@ -395,12 +397,16 @@ fn samples(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFie
                     controls.push((state.doc.axes[1].name.clone(), Field::SampleY(i), sample.y));
                 }
                 controls.push(("Rate".into(), Field::SampleRate(i), sample.rate_scale));
-                let count = controls.len() as f32;
-                let width = (rect.width() - gap * (count - 1.0)) / count;
-                let line = ui.allocate(Vec2::new(rect.width(), h));
+                let cols = if stacked { 1 } else { count };
+                let width = (rect.width() + gap) / cols as f32 - gap;
+                let line = ui.allocate(Vec2::new(rect.width(), (h + gap) * lines as f32 - gap));
                 for (j, (label, field, value)) in controls.into_iter().enumerate() {
                     let cell = Rect::from_min_size(
-                        line.min + Vec2::new((width + gap) * j as f32, 0.0),
+                        line.min
+                            + Vec2::new(
+                                (width + gap) * (j % cols) as f32,
+                                (h + gap) * (j / cols) as f32,
+                            ),
                         Vec2::new(width, h),
                     );
                     let (ev, _) = ui.run_at(cell, Direction::TopDown, id.with(j), opts, |ui| {
@@ -420,7 +426,7 @@ fn samples(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFie
                             state.record_sample(
                                 i,
                                 before,
-                                if j + 1 == count as usize {
+                                if j + 1 == count {
                                     "Set rate"
                                 } else {
                                     "Move sample"
@@ -492,7 +498,7 @@ fn number(
 
 // ── preview pane + splitter (ticket 08) ─────────────────────────────────────
 
-/// Split the right-hand column into (preview pane, splitter bar, plot) at
+/// Split the canvas into (preview pane, splitter bar, plot) at
 /// `split` (clamped so both panes keep [`MIN_PANE`]).
 pub fn split_column(column: Rect, split: f32, s: f32) -> (Rect, Rect, Rect) {
     let frac = clamp_split(split, column.height(), (MIN_PANE + SPLITTER_H * 0.5) * s);

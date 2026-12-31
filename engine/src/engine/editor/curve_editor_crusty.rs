@@ -249,6 +249,12 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             }
         });
     }
+    if state.doc.tracks.is_empty() && !state.adding_track {
+        Label::new("Add a track to start drawing a curve.")
+            .color(st.palette.text_secondary)
+            .wrap(true)
+            .show(ui);
+    }
     let mut delete = None;
     for i in 0..state.doc.tracks.len() {
         let t = &state.doc.tracks[i];
@@ -413,7 +419,10 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
         } else {
             "Click a key to edit it, or drag a box to select several."
         };
-        Label::new(hint).color(st.palette.text_secondary).show(ui);
+        Label::new(hint)
+            .color(st.palette.text_secondary)
+            .wrap(true)
+            .show(ui);
     } else {
         for (which, label, value) in [
             (FooterField::Time, "Time (s)", f.t),
@@ -436,7 +445,9 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
                         .show_full(ui)
                 })
                 .inner;
-            if edit.submitted && !edit.cancelled {
+            if (edit.submitted || (focused && !edit.focused && *buf != footer_field_text(value)))
+                && !edit.cancelled
+            {
                 match buf.trim().parse::<f32>().ok().filter(|v| v.is_finite()) {
                     Some(v) => match which {
                         FooterField::Time => state.set_selection_time(v),
