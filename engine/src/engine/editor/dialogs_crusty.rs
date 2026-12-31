@@ -11,7 +11,7 @@ use super::icons::paint_icon;
 use super::import_dialog::{ImportDialogAction, ImportDialogState};
 use super::import_settings::{ImportRows, ImportWhat};
 use super::make_prefab::NewPrefab;
-use super::path_field::{Browse, PathField};
+use super::path_field::{content_folder, Browse, PathField};
 use super::scene_tab::{SaveAsCommit, SaveAsConflict, SaveAsDialog};
 use super::settings_rows::below;
 use crate::engine::assets::asset_source;
@@ -308,13 +308,6 @@ fn save_row(label: &str) -> FormRow<'_> {
     FormRow::new(label).label_width(SAVE_LABEL_W).no_reset()
 }
 
-/// The field for a folder below the content folder.
-fn content_folder(ui: &mut Ui, id: &str, folder: &mut String) {
-    PathField::new(id, folder, Browse::Folder)
-        .relative_to(&asset_source::resolve(""))
-        .show(ui);
-}
-
 /// Save Scene As: folder and filename entry. Sets `dlg.commit` on Save, Replace or Enter;
 /// returns true when the dialog should close without saving (Cancel/Escape).
 pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
@@ -335,12 +328,12 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
         |dlg| (&mut dlg.filename, &mut dlg.just_opened),
         |dlg| match (dlg.relative_path(), dlg.conflict()) {
             (None, _) => NameState::Incomplete,
-            (Some(path), None) => NameState::Goes(format!("content/{path}")),
+            (Some(path), None) => NameState::Goes(format!("Content/{path}")),
             (Some(path), Some(SaveAsConflict::Exists)) => {
-                NameState::Taken(format!("content/{path} already exists. Replace it?"))
+                NameState::Taken(format!("Content/{path} already exists. Replace it?"))
             }
             (Some(path), Some(SaveAsConflict::OpenInAnotherTab)) => NameState::Blocked(format!(
-                "content/{path} is open in another tab. Choose another name."
+                "Content/{path} is open in another tab. Choose another name."
             )),
         },
     );
@@ -364,8 +357,8 @@ pub fn new_prefab_panel(ui: &mut Ui, dialog: &mut NewPrefab) -> bool {
         |dialog| match dialog.path() {
             None => NameState::Incomplete,
             Some(path) => match dialog.taken {
-                Some(why) => NameState::Blocked(format!("content/{path} {why}.")),
-                None => NameState::Goes(format!("content/{path}")),
+                Some(why) => NameState::Blocked(format!("Content/{path} {why}.")),
+                None => NameState::Goes(format!("Content/{path}")),
             },
         },
     );
@@ -409,8 +402,8 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
         }
         .show(ui, &mut state.settings);
 
-        let why = "It has to be a folder in the content folder.";
-        let folder = row("Folder", "Below the content folder").name("folder");
+        let why = "It has to be a folder in Content";
+        let folder = row("Folder", "A folder in Content").name("folder");
         let folder = folder.warning(state.target().is_none().then_some(why));
         folder.show(ui, |ui| {
             content_folder(ui, "folder of an import", &mut state.target_folder);
@@ -420,7 +413,7 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
         let is_there = target.as_deref().is_some_and(asset_source::exists);
         if let Some(path) = &target {
             below(ui, IMPORT_LABEL_W, f32::MAX, |ui| {
-                Note::new(&format!("content/{path}")).show(ui);
+                Note::new(&format!("Content/{path}")).show(ui);
                 if is_there {
                     ui.add_space(ROW_GAP);
                     let text = "A file with this name exists. Importing replaces it.";
@@ -429,9 +422,7 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
             });
         }
         ui.add_space(4.0);
-        let why = target
-            .is_none()
-            .then_some("Choose a folder in the content folder");
+        let why = target.is_none().then_some("Choose a folder in Content");
         let imports = match is_there {
             true => Button::new("Replace File").danger(),
             false => Button::new("Import").primary(),

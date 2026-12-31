@@ -5,7 +5,7 @@
 //! The old rendering fn was removed; the crusty analog lives in
 //! `dialogs_crusty::import_dialog_panel`.
 
-use crate::engine::assets::asset_source::folder_in_content;
+use crate::engine::assets::asset_source::{folder_in_content, folder_shown};
 use crate::engine::assets::mesh_import::MeshImportSettings;
 use crusty_gui::widgets::group_digits;
 use glam::Vec3;
@@ -48,7 +48,7 @@ impl ImportDialogState {
             source_files,
             current_file_index: 0,
             settings: MeshImportSettings::default(),
-            target_folder: target_folder.to_string_lossy().replace('\\', "/"),
+            target_folder: folder_shown(&target_folder.to_string_lossy()),
             preview: None,
             preview_attempted: false,
         }
