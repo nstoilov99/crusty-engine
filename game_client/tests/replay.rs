@@ -944,7 +944,7 @@ mod editor {
     }
 
     /// The dialogs: Build Game, the command palette, Save Scene As, a
-    /// toast, Anim Events, and Import, which a dropped model file opens.
+    /// toast, and Import, which a dropped model file opens. Then the tab of a clip.
     /// Each is opened, checked and closed without its action.
     #[test]
     fn the_dialogs_are_named() {
@@ -985,7 +985,7 @@ mod editor {
             (frame: 69, do: Click(widget: \"Import Model/Cancel\")),
             (frame: 74, do: AssertWidget(widget: \"Import Model\", exists: false)),
 
-            // Anim Events is opened from the Assets tab.
+            // The clips of a model are opened from the Assets tab.
             (frame: 75, do: Click(widget: \"dock/tabs/assets\")),
             (frame: 79, do: AssertWidget(widget: \"dock/tabs/assets\", checked: true)),
             (frame: 80, do: Click(widget: \"dock/assets/search\")),
@@ -993,13 +993,46 @@ mod editor {
             (frame: 86, do: RightClick(widget: \"dock/assets/items/Defeated.fbx\")),
             (frame: 91, do: Click(widget: \"dock/assets/items/Defeated.fbx/context/Animation Events\")),
             (frame: 98, do: AssertNamed),
-            (frame: 99, do: Click(widget: \"Anim Events/Add Marker\")),
+            (frame: 99, do: Click(widget: \"dock/clip:Defeated.fbx/Add marker\")),
             (frame: 104, do: AssertNamed),
-            (frame: 104, do: AssertWidget(widget: \"Anim Events/markers/1/time\")),
-            (frame: 105, do: Click(widget: \"Anim Events/Cancel\")),
-            (frame: 110, do: AssertWidget(widget: \"Anim Events\", exists: false)),
+            (frame: 104, do: AssertWidget(widget: \"dock/clip:Defeated.fbx/Markers/markers/1/time\")),
         ])";
-        dump("walk-dialogs", "112", Some(steps));
+        dump("walk-dialogs", "108", Some(steps));
+    }
+
+    /// The tabs that a double click on a material, a texture, a sound and an animation opens.
+    #[test]
+    fn the_tabs_of_assets_are_named() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let assets = [
+            ("materials|floor.material", "material", "Surface/Roughness"),
+            ("models|Duck_red.matinst", "material", "Parent/open parent"),
+            ("textures|sprite.png", "texture", "1:1"),
+            ("sounds|gold.mp3", "sound", "Listen/Volume"),
+            ("anims|Walking.anim", "clip", "Markers/markers/4/delete"),
+        ];
+        let mut steps = String::from("(steps: [");
+        for ((item, kind, widget), at) in assets.iter().zip((0..).map(|n| 3 + n * 30)) {
+            let name = item.rsplit('|').next().unwrap_or(item);
+            steps += &format!(
+                "(frame: {}, do: Click(widget: \"dock/assets/search\")),
+                 (frame: {}, do: Tap(key: KeyA, with: [ControlLeft])),
+                 (frame: {}, do: Type({name:?})),
+                 (frame: {}, do: DoubleClick(widget: \"dock/assets/items/{item}\")),
+                 (frame: {}, do: AssertNamed),
+                 (frame: {}, do: AssertWidget(widget: \"dock/{kind}:{item}/{widget}\")),",
+                at,
+                at + 4,
+                at + 6,
+                at + 10,
+                at + 28,
+                at + 28,
+            );
+        }
+        steps += "])";
+        dump("walk-asset-tabs", "160", Some(&steps));
     }
 
     /// What is behind the start screen gets no key and no click, and the

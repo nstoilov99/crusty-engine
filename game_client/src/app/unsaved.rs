@@ -108,6 +108,7 @@ impl App {
             .chain(dirty_keys(K::Table, &scene.table_editors, |d| {
                 d.is_dirty() || d.is_editing()
             }))
+            .chain(scene.asset_docs.dirty())
             .collect()
     }
 
@@ -173,14 +174,6 @@ impl App {
                 text: "Project settings".to_string(),
                 show: Some(MenuAction::OpenProjectSettings),
             });
-        }
-        if let Some(dialog) = &self.editor.scene.anim_events_dialog {
-            if dialog.is_dirty() {
-                unsaved.push(UnsavedItem {
-                    text: format!("Anim Events: {}", dialog.relative),
-                    show: None,
-                });
-            }
         }
         unsaved
     }
@@ -277,13 +270,6 @@ impl App {
                 for (kind, key) in self.documents_to_save(true) {
                     if let Err(error) = self.save_secondary_editor(kind, &key) {
                         self.report_save_failure(&key, &error.to_string());
-                        return;
-                    }
-                }
-                let dialog = self.editor.scene.anim_events_dialog.as_ref();
-                if dialog.is_some_and(|dialog| dialog.is_dirty()) {
-                    if let Err(error) = self.save_anim_events() {
-                        self.report_save_failure("Anim Events", &error.to_string());
                         return;
                     }
                 }
@@ -545,6 +531,7 @@ impl App {
             SecondaryWindowKind::Table => {
                 scene.table_editors.remove(key);
             }
+            SecondaryWindowKind::Asset(kind) => scene.asset_docs.close(&(kind, key.into())),
             // `prune_closed_editors` drops it after the frame.
             SecondaryWindowKind::Mesh => {
                 if let Some(data) = scene.mesh_editors.get_mut(key) {

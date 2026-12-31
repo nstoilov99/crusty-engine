@@ -443,6 +443,7 @@ impl App {
         for space in scene.blend_space_editors.values_mut() {
             space.forget_files(&files);
         }
+        scene.asset_docs.clips_changed(&files);
         for (path, editor) in &mut scene.mesh_editors {
             if files.contains(&asset_source::content_key(path)) {
                 editor.preview = None;

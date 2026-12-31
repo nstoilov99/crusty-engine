@@ -15,7 +15,7 @@ use crate::engine::assets::asset_source::AssetFiles;
 ///     emissive_factor: (0.0, 0.0, 0.0),
 /// )
 /// ```
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MaterialInstanceDef {
     /// Content-relative path to the base material asset.
     pub base_material: String,

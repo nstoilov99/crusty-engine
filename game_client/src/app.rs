@@ -3,6 +3,7 @@
 //! Split into CoreApp (engine core) and EditorApp (editor UI).
 //! The App struct composes both, with EditorApp only present in editor builds.
 
+mod asset_docs;
 mod autosave;
 mod background;
 mod palette;
@@ -63,7 +64,7 @@ use rust_engine::engine::editor::table_editor_crusty::{table_editor_panel, Table
 use rust_engine::engine::editor::viewport::CameraPose;
 use rust_engine::engine::editor::viewport_crusty::{PictureBox, PictureClick, ViewportAction};
 use rust_engine::engine::editor::{
-    AssetBrowserEvent, AssetBrowserPanel, BuildDialog, ChangeCommand, CommandHistory,
+    AssetBrowserEvent, AssetBrowserPanel, AssetDocKind, BuildDialog, ChangeCommand, CommandHistory,
     ConsoleCommandSystem, ConsoleLog, DeleteCommand, Done, DormantScene, EditorAction,
     EditorCamera, EditorServices, EditorTab, Edits, GizmoHandler, GpuThumbnailContext,
     HierarchyPanel, HierarchyRequest, ImportDialogAction, ImportDialogState, ImportPreview,
@@ -272,10 +273,6 @@ pub struct SceneEditorState {
     pub registry: SceneRegistry,
     /// Model import dialog state (shown when model files are dropped).
     pub import_dialog: Option<ImportDialogState>,
-    /// Anim event marker list for a `.anim` asset (Task 41; opened by
-    /// double-clicking the asset).
-    pub anim_events_dialog:
-        Option<rust_engine::engine::editor::anim_events_dialog::AnimEventsDialog>,
     /// Open mesh editors keyed by content-relative mesh path.
     pub mesh_editors:
         std::collections::HashMap<String, rust_engine::engine::editor::mesh_editor::MeshEditorData>,
@@ -296,6 +293,8 @@ pub struct SceneEditorState {
     >,
     /// Open `.table` editors keyed by content-relative path.
     pub table_editors: std::collections::HashMap<String, TableEditorState>,
+    /// Open viewers of single assets, such as materials.
+    asset_docs: asset_docs::AssetDocs,
     /// What the project has for a graph node to name.
     pub graph_lists: rust_engine::engine::editor::graph_pickers::GraphLists,
     /// The Anim Preview panel's machines, keyed by `.animgraph` path
@@ -1135,12 +1134,12 @@ impl App {
                 active_dirty: false,
                 registry: SceneRegistry::new(SceneId(0)),
                 import_dialog: None,
-                anim_events_dialog: None,
                 mesh_editors: std::collections::HashMap::new(),
                 graph_editors: std::collections::HashMap::new(),
                 curve_editors: std::collections::HashMap::new(),
                 blend_space_editors: std::collections::HashMap::new(),
                 table_editors: std::collections::HashMap::new(),
+                asset_docs: Default::default(),
                 graph_lists: Default::default(),
                 anim_previews: std::collections::HashMap::new(),
                 node_registry,
@@ -1636,6 +1635,9 @@ impl App {
                     table.save(&std::path::Path::new("content").join(key))?;
                 }
             }
+            SecondaryWindowKind::Asset(kind) => {
+                self.save_asset_document(&(kind, key.to_string()))?;
+            }
             _ if self.editor.services.dirty.is_asset_dirty(key) => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::Unsupported,
@@ -1704,6 +1706,10 @@ impl App {
                         _ => {}
                     }
                 }
+                return;
+            }
+            if let Some(doc) = self.active_asset_document() {
+                doc.edit(action);
                 return;
             }
             // Nor is the scene behind another document what the user means.
@@ -2516,6 +2522,7 @@ impl App {
             match &texture.result {
                 Ok(_) => {
                     self.core.materials.file_changed(&texture.path);
+                    self.asset_files_changed(&texture.path);
                 }
                 Err(error) => {
                     let error = format!("Failed to cook '{}': {error}", texture.path);
@@ -2553,6 +2560,7 @@ impl App {
                 }
                 ReloadEvent::AudioChanged { path } => {
                     self.core.asset_manager.audio.evict(&path);
+                    self.asset_files_changed(&path);
                     // Push into AudioReloadQueue — AudioSystem drains it each frame
                     for world in self.open_worlds() {
                         if let Some(queue) = world.resource_mut::<AudioReloadQueue>() {
@@ -2566,6 +2574,7 @@ impl App {
                 ReloadEvent::TextureChanged { path } | ReloadEvent::MaterialChanged { path } => {
                     let file = asset_source::content_key(&path);
                     self.core.asset_manager.textures.picture_changed(&file);
+                    self.asset_files_changed(&file);
                     if self.core.materials.file_changed(&file) {
                         changed_materials.insert(file);
                     }
@@ -3075,6 +3084,8 @@ impl App {
                                 if let Some(entry) = self.crusty_blend_textures.get_mut(k) {
                                     entry.id = Some(tid);
                                 }
+                            } else if key.starts_with(asset_docs::PICTURE) {
+                                self.editor.scene.asset_docs.picture_has_id(&key, tid);
                             } else if key == ANIM_PREVIEW_TAB {
                                 if let Some(entry) = self.crusty_anim_texture.as_mut() {
                                     entry.id = Some(tid);
@@ -3409,7 +3420,10 @@ impl App {
         for event in asset_events {
             self.editor.scene.cooked_collision.invalidate();
             match event {
-                AssetBrowserEvent::ClipsOpened { path } => self.open_anim_events(&path),
+                AssetBrowserEvent::ClipsOpened { path } => {
+                    let path = asset_source::with_slashes(&path);
+                    self.open_asset_document(AssetDocKind::Clip, path);
+                }
                 AssetBrowserEvent::AssetOpened { id } => {
                     // Extract metadata fields before mutating self
                     let meta_info = self
@@ -3439,27 +3453,6 @@ impl App {
                         };
                         if matches!(asset_type, AssetType::Scene | AssetType::Prefab) {
                             self.open_scene(&asset_source::with_slashes(&meta_path));
-                        } else if asset_type == AssetType::Audio {
-                            // Play audio preview on dedicated preview track
-                            let relative = meta_path.to_string_lossy().to_string();
-                            let load_result = self.core.asset_manager.audio.load(&relative);
-                            match load_result {
-                                Ok(handle) => {
-                                    let data = handle.get().clone();
-                                    if let Some(engine) = self
-                                        .core
-                                        .game_world
-                                        .resource_mut::<rust_engine::engine::audio::AudioEngine>(
-                                    ) {
-                                        if let Err(e) = engine.play_preview(data) {
-                                            log::warn!("Audio preview failed: {e}");
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    log::warn!("Failed to load audio for preview: {e}");
-                                }
-                            }
                         } else if opens_as_mesh {
                             // Open mesh editor tab
                             let relative =
@@ -3513,12 +3506,12 @@ impl App {
                             self.open_blend_space_document(relative);
                             #[cfg(not(feature = "editor"))]
                             let _ = relative;
+                        } else if let Some(kind) = AssetDocKind::of_asset(asset_type) {
+                            let path = asset_source::with_slashes(&meta_path);
+                            self.open_asset_document(kind, path);
                         } else if asset_type == AssetType::Table {
                             #[cfg(feature = "editor")]
                             self.open_table_document(asset_source::with_slashes(&meta_path));
-                        } else if matches!(asset_type, AssetType::Animation | AssetType::Model) {
-                            // Anim event markers, as a minimal list (Task 41).
-                            self.open_anim_events(&meta_path);
                         } else if asset_source::to_content_relative(&meta_path.to_string_lossy())
                             == INPUT_FILE
                         {
@@ -3985,8 +3978,6 @@ impl App {
         let mut crusty_dialog_actions = Vec::new();
         let (mut opens_palette, mut chosen) = (false, None);
         let mut crusty_import_action = ImportDialogAction::None;
-        let mut anim_events_action =
-            rust_engine::engine::editor::anim_events_dialog::AnimEventsAction::None;
         // Graph-file descend (subgraph node, nested `.animgraph` state) in a
         // docked graph this frame (P6 / ticket 09); declared out here so it
         // outlives the layout block and can be applied once the panel borrows
@@ -4178,6 +4169,7 @@ impl App {
             let curve_editors = &mut self.editor.scene.curve_editors;
             let blend_space_editors = &mut self.editor.scene.blend_space_editors;
             let table_editors = &mut self.editor.scene.table_editors;
+            let asset_docs = &mut self.editor.scene.asset_docs;
             let anim_panel = &mut self.editor.scene.anim_previews;
             let graph_registry = &self.editor.scene.node_registry;
             let anim_graph_registry = &self.editor.scene.anim_node_registry;
@@ -4332,7 +4324,6 @@ impl App {
             let dialog_stack = &mut self.editor.services.dialogs;
             let palette = &mut self.editor.services.palette;
             let import_dialog = &mut self.editor.scene.import_dialog;
-            let anim_events_dialog = &mut self.editor.scene.anim_events_dialog;
             let save_as_dialog = &mut self.editor.scene.save_as_dialog;
             let new_prefab = &mut self.editor.scene.new_prefab;
             let save_layout_dialog = &mut self.editor.ui.save_layout_dialog;
@@ -4731,6 +4722,18 @@ impl App {
                                         dock_crusty::missing_document_panel(ui, "Table", &key, None)
                                     }
                                 },
+                                Some(EditorTab::Asset(kind, key)) => {
+                                    let about = asset_docs::AssetTab {
+                                        tab,
+                                        key: (kind, key),
+                                        assets: &mut *asset_browser,
+                                        inspector: &mut *inspector,
+                                        icons,
+                                        focused: graph_focused_tab.as_deref() == Some(tab),
+                                        float: None,
+                                    };
+                                    asset_docs.show(ui, rect, about);
+                                }
                                 Some(EditorTab::Plugin(id)) => match plugin_set.panel_mut(&id) {
                                     Some(entry) => entry.draw(
                                         ui,
@@ -4918,10 +4921,6 @@ impl App {
                 if let Some(state) = import_dialog.as_mut() {
                     crusty_import_action = dialogs_crusty::import_dialog_panel(ui, state);
                 }
-                if let Some(dlg) = anim_events_dialog.as_mut() {
-                    use rust_engine::engine::editor::anim_events_dialog;
-                    anim_events_action = anim_events_dialog::anim_events_dialog_panel(ui, dlg);
-                }
                 if let Some(dlg) = save_as_dialog.as_mut() {
                     save_as_cancel = dialogs_crusty::save_as_dialog_panel(ui, dlg);
                 }
@@ -5065,6 +5064,7 @@ impl App {
             self.save_document(SecondaryWindowKind::BlendSpace, &key);
         }
         self.after_table_panels(table_save_requests);
+        self.play_sounds();
 
         // Commit (or veto) a crusty dock tab-close request.
         if let Some(tab) = crusty_close_tab.take() {
@@ -5096,7 +5096,6 @@ impl App {
         }
 
         self.handle_import_dialog_action(crusty_import_action);
-        self.handle_anim_events_action(anim_events_action);
         for action in crusty_dialog_actions {
             self.handle_editor_action(action);
         }
@@ -5247,6 +5246,8 @@ impl App {
                     }
                 }
             }
+            let previews = &self.crusty_docked_previews;
+            self.editor.scene.asset_docs.register(&mut packet, previews);
             // The Anim Preview panel (ticket 03): one registration for the
             // focused graph's target; re-pointed when that target changes
             // (another graph took the focus, the mesh changed), dropped when
@@ -5976,7 +5977,7 @@ impl App {
                 has_deletable: it.can_clear(),
                 ..menu!(it.stack())
             }),
-            _ => None,
+            _ => scene.asset_docs.edit_state(document),
         };
         // One without a history: that of the scene is not for it.
         menu.unwrap_or_default()
@@ -6202,6 +6203,13 @@ impl App {
                         continue;
                     }
                     Some(("Table", key.clone(), self.hydrate_table(key)))
+                }
+                EditorTab::Asset(kind, key) => {
+                    let doc = (*kind, key.clone());
+                    if self.editor.scene.asset_docs.open.contains_key(&doc) {
+                        continue;
+                    }
+                    Some((kind.name(), key.clone(), self.hydrate_asset(&doc)))
                 }
                 EditorTab::MeshEditor(key) => {
                     if self.editor.scene.mesh_editors.contains_key(key) {
@@ -6947,6 +6955,7 @@ impl App {
         let curve_editors = &mut editor.scene.curve_editors;
         let blend_space_editors = &mut editor.scene.blend_space_editors;
         let table_editors = &mut editor.scene.table_editors;
+        let asset_docs = &mut editor.scene.asset_docs;
         let anim_panel = &mut editor.scene.anim_previews;
         let mesh_assets = asset_browser.registry.mesh_names();
         // P6: subgraph resolver + `.subgraph` asset list for float graph panels.
@@ -7074,6 +7083,11 @@ impl App {
                         {
                             mesh_tex.insert(tab.clone(), id);
                         }
+                    }
+                } else if let Some((view, is_drawn)) = asset_docs.picture(tab) {
+                    let has_preview = !is_drawn || preview_keys.contains(tab);
+                    if let Some(id) = fw.ensure_mesh_texture(tab, view, has_preview) {
+                        mesh_tex.insert(tab.clone(), id);
                     }
                 } else if tab == ANIM_PREVIEW_TAB {
                     // The Anim Preview panel floated here (ticket 03): the
@@ -7334,6 +7348,18 @@ impl App {
                             }
                             None => dock_crusty::missing_document_panel(ui, "Table", &key, None),
                         },
+                        Some(EditorTab::Asset(kind, key)) => {
+                            let about = asset_docs::AssetTab {
+                                tab,
+                                key: (kind, key),
+                                assets: &mut *asset_browser,
+                                inspector: &mut *inspector,
+                                icons,
+                                focused: !carries_tab,
+                                float: Some(&mesh_tex),
+                            };
+                            asset_docs.show(ui, rect, about);
+                        }
                         Some(EditorTab::Plugin(id)) => match plugin_set.panel_mut(&id) {
                             Some(entry) => entry.draw(
                                 ui,
@@ -8511,54 +8537,6 @@ impl App {
                 }
             }
         }
-    }
-
-    /// Apply the anim events dialog's result: Save rewrites the `.anim` and
-    /// invalidates the clip + plan caches, so running graph machines re-arm
-    /// against the edited markers on their next tick.
-    fn handle_anim_events_action(
-        &mut self,
-        action: rust_engine::engine::editor::anim_events_dialog::AnimEventsAction,
-    ) {
-        use rust_engine::engine::editor::anim_events_dialog::AnimEventsAction;
-        match action {
-            AnimEventsAction::None => {}
-            AnimEventsAction::Cancel => {
-                self.editor.scene.anim_events_dialog = None;
-            }
-            AnimEventsAction::Save => match self.save_anim_events() {
-                Ok(()) => self.editor.scene.anim_events_dialog = None,
-                Err(error) => self.report_save_failure("Animation markers", &error.to_string()),
-            },
-        }
-    }
-
-    /// Open the Anim Events dialog for the clips of a source or an `.anim`.
-    fn open_anim_events(&mut self, path: &std::path::Path) {
-        use rust_engine::engine::editor::anim_events_dialog::AnimEventsDialog;
-        let relative = asset_source::to_content_relative(&path.to_string_lossy());
-        match AnimEventsDialog::load(asset_source::AssetFiles::game(), relative) {
-            Ok(dialog) => self.editor.scene.anim_events_dialog = Some(dialog),
-            Err(e) => {
-                let text = format!("Cannot open anim events: {e}");
-                self.editor.console.messages.push(LogMessage::error(text));
-            }
-        }
-    }
-
-    /// Write the markers of the open Anim Events dialog.
-    fn save_anim_events(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let Some(dlg) = self.editor.scene.anim_events_dialog.as_mut() else {
-            return Ok(());
-        };
-        dlg.save()?;
-        let (relative, names) = (dlg.relative.clone(), dlg.clip_names());
-        for name in names {
-            self.content_changed(&name);
-        }
-        let text = format!("Anim events saved: {relative}");
-        self.editor.console.messages.push(LogMessage::info(text));
-        Ok(())
     }
 
     fn rebuild_all_shaders(&mut self) {

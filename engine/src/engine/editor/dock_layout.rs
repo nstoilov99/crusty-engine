@@ -9,6 +9,7 @@
 //! `editor_layout_crusty.ron` (see `dock_crusty`).
 
 use super::scene_tab::SceneId;
+use super::AssetDocKind;
 use serde::{Deserialize, Serialize};
 
 /// All available editor panels/tabs
@@ -36,6 +37,8 @@ pub enum EditorTab {
     BlendSpace(String),
     /// Per-file `.table` editor (keyed by content-relative path).
     Table(String),
+    /// The viewer of an asset that needs no other panel, by its path below the content folder.
+    Asset(AssetDocKind, String),
     /// Properties of the focused graph document's selection (doc-layouts 02).
     GraphDetails,
     /// The focused graph document's variables (doc-layouts 02).
@@ -94,6 +97,11 @@ impl EditorTab {
                 let name = stem.map_or(key.into(), |name| name.to_string_lossy());
                 format!("Table \u{2014} {name}")
             }
+            EditorTab::Asset(kind, key) => {
+                let stem = std::path::Path::new(key).file_stem();
+                let name = stem.map_or(key.into(), |name| name.to_string_lossy());
+                format!("{} \u{2014} {name}", kind.name())
+            }
             EditorTab::GraphDetails => "Details".to_string(),
             EditorTab::GraphVariables => "Variables".to_string(),
             EditorTab::AnimPreview => "Preview".to_string(),
@@ -122,6 +130,7 @@ impl EditorTab {
             EditorTab::CurveEditor(key) => format!("tab_curve_{}", key),
             EditorTab::BlendSpace(key) => format!("tab_blendspace_{}", key),
             EditorTab::Table(key) => format!("tab_table_{key}"),
+            EditorTab::Asset(kind, key) => format!("tab_{}_{key}", kind.prefix()),
             EditorTab::GraphDetails => "tab_graph_details".to_string(),
             EditorTab::GraphVariables => "tab_graph_variables".to_string(),
             EditorTab::AnimPreview => "tab_anim_preview".to_string(),
@@ -148,6 +157,7 @@ impl EditorTab {
             EditorTab::CurveEditor(key) => Some((K::Curve, key.clone())),
             EditorTab::BlendSpace(key) => Some((K::BlendSpace, key.clone())),
             EditorTab::Table(key) => Some((K::Table, key.clone())),
+            EditorTab::Asset(kind, key) => Some((K::Asset(*kind), key.clone())),
             EditorTab::Plugin(id) => Some((K::Plugin, id.clone())),
         }
     }
@@ -163,6 +173,7 @@ impl EditorTab {
             K::Curve => EditorTab::CurveEditor(key),
             K::BlendSpace => EditorTab::BlendSpace(key),
             K::Table => EditorTab::Table(key),
+            K::Asset(kind) => EditorTab::Asset(kind, key),
             K::Plugin => EditorTab::Plugin(key),
         })
     }

@@ -335,6 +335,7 @@ fn editor_frame(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         .build_blend_space_previews()
         .into_iter()
         .chain(app.build_anim_previews())
+        .chain(app.build_asset_previews())
     {
         if app.crusty_float_hosts_tab(&tab) {
             app.crusty_float_previews.push((tab, preview));

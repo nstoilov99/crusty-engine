@@ -23,13 +23,18 @@ use std::error::Error;
 /// Decodes a picture. Its extension says what it is, like `image::open`: not every format
 /// can be told by its bytes. If that is wrong, the bytes do.
 #[cfg(feature = "asset-disk")]
-pub(super) fn picture_of(path: &str, bytes: &[u8]) -> Result<image::RgbaImage, Box<dyn Error>> {
-    let picture = match image::ImageFormat::from_path(path) {
+pub(crate) fn decoded(path: &str, bytes: &[u8]) -> image::ImageResult<image::DynamicImage> {
+    match image::ImageFormat::from_path(path) {
         Ok(format) => image::load_from_memory_with_format(bytes, format)
-            .or_else(|e| image::load_from_memory(bytes).map_err(|_| e))?,
-        Err(_) => image::load_from_memory(bytes)?,
-    };
-    Ok(picture.to_rgba8())
+            .or_else(|e| image::load_from_memory(bytes).map_err(|_| e)),
+        Err(_) => image::load_from_memory(bytes),
+    }
+}
+
+/// The texels of [`decoded`], as every picture has them here.
+#[cfg(feature = "asset-disk")]
+pub(super) fn picture_of(path: &str, bytes: &[u8]) -> Result<image::RgbaImage, Box<dyn Error>> {
+    Ok(decoded(path, bytes)?.to_rgba8())
 }
 
 /// What a cooked texture is called: its path in the pak, and its job in the cache.

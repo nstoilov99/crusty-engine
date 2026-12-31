@@ -59,7 +59,7 @@ pub struct Entry {
 pub fn has_editor(kind: AssetType, path: &str) -> bool {
     use AssetType as Is;
     match kind {
-        Is::Texture | Is::Material | Is::Shader | Is::Unknown => false,
+        Is::Shader | Is::Unknown => false,
         // The project settings show the one that the game reads.
         Is::Input => path == INPUT_FILE,
         _ => true,
