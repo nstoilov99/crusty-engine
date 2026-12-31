@@ -7,7 +7,7 @@ use std::ops::RangeInclusive;
 use glam::{DVec2, IVec2};
 
 use crate::brush::{Brush, DabPath};
-use crate::paint::{rounded, Paint, PaintChange, Texel, FARTHEST_MEAN, LAYERS, SECTOR_METRES};
+use crate::paint::{rounded, Paint, PaintChange, Texel, FARTHEST_MEAN, LAYERS};
 
 /// Between two texels, in centimetres.
 const GRID: i32 = 100;
@@ -80,38 +80,62 @@ impl Painting {
     }
 }
 
-/// The places of a sector without its last edges, which the next ones have.
-struct Tile(Vec<Option<Fine>>);
+/// Along one side of a [`Tile`], in metres.
+const TILE: i32 = 32;
 
-/// The weights of the places where the brush was, as fine as it needs them.
+/// What a place was before the stroke, and what it is now, as fine as the brush needs it.
+type Known = (Texel, [u32; LAYERS]);
+
+/// A square of places.
+struct Tile(Vec<Option<Known>>);
+
+/// The places where the brush was.
 #[derive(Default)]
 struct Work {
     tiles: HashMap<IVec2, Tile>,
 }
 
 impl Work {
+    /// Where a place is.
+    fn find(at: IVec2) -> (IVec2, usize) {
+        let place = at.rem_euclid(IVec2::splat(TILE));
+        let index = (place.y * TILE + place.x) as usize;
+        (at.div_euclid(IVec2::splat(TILE)), index)
+    }
+
+    /// `None` where there is no ground, or none that is read.
     fn get(&mut self, paint: &Paint, at: IVec2) -> Option<Fine> {
-        if let Some(known) = *self.slot(at) {
-            return Some(known);
+        let (tile, index) = Self::find(at);
+        let known = self.tiles.get(&tile).and_then(|tile| tile.0[index]);
+        let (_, now) = match known {
+            Some(known) => known,
+            None => {
+                let texel = paint.texel(at)?;
+                let read = (texel, texel.map(|weight| u32::from(weight) << BITS));
+                let empty = || Tile(vec![None; (TILE * TILE) as usize]);
+                let tile = self.tiles.entry(tile).or_insert_with(empty);
+                *tile.0[index].insert(read)
+            }
+        };
+        Some(now.map(i64::from))
+    }
+
+    /// Of a place that was there when it was asked for.
+    fn set(&mut self, at: IVec2, new: [u32; LAYERS]) {
+        let (tile, index) = Self::find(at);
+        let known = self.tiles.get_mut(&tile).map(|tile| &mut tile.0[index]);
+        if let Some(Some((_, now))) = known {
+            *now = new;
         }
-        let read = paint.texel(at)?.map(|weight| i64::from(weight) * ONE);
-        *self.slot(at) = Some(read);
-        Some(read)
     }
 
-    fn slot(&mut self, at: IVec2) -> &mut Option<Fine> {
-        let size = IVec2::splat(SECTOR_METRES);
-        let place = at.rem_euclid(size);
-        let empty = || Tile(vec![None; (SECTOR_METRES * SECTOR_METRES) as usize]);
-        let tile = self.tiles.entry(at.div_euclid(size)).or_insert_with(empty);
-        &mut tile.0[(place.y * SECTOR_METRES + place.x) as usize]
-    }
-
-    fn places(&self) -> impl Iterator<Item = IVec2> + '_ {
+    /// What they were before.
+    fn before(&self) -> impl Iterator<Item = (IVec2, Texel)> + '_ {
         self.tiles.iter().flat_map(|(tile, places)| {
-            let known = (0..).zip(&places.0).filter(|(_, it)| it.is_some());
-            known.map(|(i, _)| {
-                *tile * SECTOR_METRES + IVec2::new(i % SECTOR_METRES, i / SECTOR_METRES)
+            let known = (0..).zip(&places.0);
+            known.filter_map(|(i, known)| {
+                let at = *tile * TILE + IVec2::new(i % TILE, i / TILE);
+                known.map(|(before, _)| (at, before))
             })
         })
     }
@@ -189,29 +213,22 @@ fn towards(old: Fine, goal: Fine, part: i64) -> Fine {
 pub struct PaintStroke {
     painting: Painting,
     path: DabPath,
-    before: Paint,
     work: Work,
 }
 
 impl PaintStroke {
-    /// `paint` is that of now.
-    pub fn new(mut painting: Painting, paint: &Paint) -> Self {
+    pub fn new(mut painting: Painting) -> Self {
         let radius = &mut painting.brush.radius;
         *radius = (*radius).clamp(*RADIUS.start(), *RADIUS.end());
         Self {
             painting,
             path: DabPath::new(&painting.brush),
-            before: paint.clone(),
             work: Work::default(),
         }
     }
 
     pub fn painting(&self) -> Painting {
         self.painting
-    }
-
-    pub fn before(&self) -> &Paint {
-        &self.before
     }
 
     /// The mouse goes in a straight line to a place in metres. Where the brush is to come down
@@ -252,15 +269,16 @@ impl PaintStroke {
                 Some(sums) => towards(old, sums.mean(at), part),
                 None => self.painting.changed(old, part),
             };
-            *self.work.slot(at) = Some(new);
-            texels.push((at, rounded(new.map(|weight| weight as u32), BITS)));
+            let new = new.map(|weight| weight as u32);
+            self.work.set(at, new);
+            texels.push((at, rounded(new, BITS)));
         }
         paint.set(&texels);
     }
 
     /// All that it did.
     pub fn end(self, paint: &mut Paint) -> PaintChange {
-        let change = PaintChange::new(self.work.places().collect(), &self.before, paint);
+        let change = PaintChange::new(self.work.before(), paint);
         paint.forget_base(change.places());
         change
     }
@@ -270,7 +288,7 @@ impl PaintStroke {
 mod tests {
     use super::*;
     use crate::hash::fnv1a_64;
-    use crate::paint::{Weights, BASE};
+    use crate::paint::{Weights, BASE, SECTOR_METRES};
 
     const FOUR: [IVec2; 4] = [IVec2::NEG_ONE, IVec2::NEG_Y, IVec2::NEG_X, IVec2::ZERO];
 
@@ -303,7 +321,7 @@ mod tests {
 
     /// The brush comes down at each of these places in centimetres.
     fn stroke(paint: &mut Paint, painting: Painting, places: &[(i32, i32)]) -> PaintChange {
-        let mut stroke = PaintStroke::new(painting, paint);
+        let mut stroke = PaintStroke::new(painting);
         for at in places {
             stroke.press(paint, (*at).into());
         }
@@ -420,6 +438,45 @@ mod tests {
         let weight = paint.texel(IVec2::new(50, 50)).expect("there")[1];
         // What is left is 0.9975 a hundred times: 56.5 of 255 are painted.
         assert!((56..=57).contains(&weight), "{weight}");
+    }
+
+    #[test]
+    fn a_sector_that_is_read_during_a_stroke_is_undone_too() {
+        let mut paint = halves();
+        let whole = paint.clone();
+        assert!(paint.set_unread(IVec2::ZERO));
+        let mut stroke = PaintStroke::new(painting(PaintTool::Paint, 2, 1_300));
+        stroke.press(&mut paint, (-450, 5_000).into());
+        assert_eq!(
+            paint.texel(IVec2::new(0, 50)),
+            None,
+            "another one has it too"
+        );
+        assert!(paint.insert(IVec2::ZERO, Weights::default()));
+        assert_eq!(
+            paint.texel(IVec2::new(0, 50)),
+            Some(BASE),
+            "it did nothing there"
+        );
+        stroke.press(&mut paint, (500, 5_000).into());
+        let change = stroke.end(&mut paint);
+        assert_eq!(paint.check_edges(), Ok(()));
+        let after = paint.clone();
+        assert!(change.revert(&mut paint));
+        assert_eq!(paint, whole);
+
+        // With a sector that nobody has read, an undo leaves out its edge, and says so.
+        let mut paint = after;
+        assert!(change.unread(&paint).is_empty());
+        assert!(paint.set_unread(IVec2::ZERO));
+        assert_eq!(change.unread(&paint), [IVec2::ZERO]);
+        assert!(!change.revert(&mut paint));
+        assert_eq!(
+            paint.texel(IVec2::new(-1, 50)),
+            whole.texel(IVec2::new(-1, 50))
+        );
+        let edge = paint.sector(IVec2::NEG_X).expect("painted");
+        assert_ne!(edge.texel(IVec2::new(SECTOR_METRES, 50)), BASE);
     }
 
     #[test]

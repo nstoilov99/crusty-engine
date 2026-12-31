@@ -60,13 +60,27 @@ pub struct PaintedSector {
     pub hash: u64,
 }
 
+impl PaintedSector {
+    /// Of a scene that is called so, and whose file of weights has this hash.
+    pub fn new(scene: &str, coord: [i32; 2], hash: u64) -> Self {
+        let path = |kind| format!("paint/{scene}/{}_{}.{kind}", coord[0], coord[1]);
+        Self {
+            coord,
+            weights: path("weights"),
+            far: path("far"),
+            hash,
+        }
+    }
+}
+
 impl content_format::Content for PaintList {
     const KIND: &'static str = "paint list";
 }
 
 impl PaintList {
-    /// What is wrong with it, without a look into other files.
-    pub fn check(&self) -> Result<(), String> {
+    /// What is wrong with it, without a look into other files. `scene` is `sub/demo` for
+    /// `scenes/sub/demo.scene`.
+    pub fn check(&self, scene: &str) -> Result<(), String> {
         if self.version != PAINT_LIST_VERSION {
             let version = self.version;
             return Err(format!(
@@ -90,17 +104,15 @@ impl PaintList {
                 return Err(format!("'{material}' cannot be {metres} m wide"));
             }
         }
-        let (mut places, mut files) = (HashSet::new(), HashSet::new());
+        let mut places = HashSet::new();
         for sector in &self.sectors {
-            for (path, kind) in [(&sector.weights, ".weights"), (&sector.far, ".far")] {
-                if !path.ends_with(kind) || !is_below_the_root(path) {
-                    return Err(format!(
-                        "'{path}' is no path of a {kind} file below `content`"
-                    ));
-                }
-                if !files.insert(path.to_uppercase()) {
-                    return Err(format!("'{path}' is there twice"));
-                }
+            // Files of its own: two scenes would change or delete those of each other.
+            let wanted = PaintedSector::new(scene, sector.coord, sector.hash);
+            if *sector != wanted {
+                return Err(format!(
+                    "the files of sector {:?} have to be {} and {}",
+                    sector.coord, wanted.weights, wanted.far
+                ));
             }
             if !places.insert(sector.coord) {
                 return Err(format!("sector {:?} is there twice", sector.coord));
@@ -115,13 +127,23 @@ impl PaintList {
             return Err("it is not the file that the list was saved with".into());
         }
         let weights = Weights::read(file)?;
-        let mut others = weights
-            .0
-            .iter()
-            .flat_map(|texel| &texel[self.materials.len()..]);
+        self.check_layers(&weights.0)?;
+        Ok(weights)
+    }
+
+    /// The same for the weights of far away.
+    pub fn far(&self, file: &[u8]) -> Result<Far, String> {
+        let far = Far::read(file)?;
+        self.check_layers(&far.0)?;
+        Ok(far)
+    }
+
+    fn check_layers(&self, texels: &[Texel]) -> Result<(), String> {
+        let count = self.materials.len();
+        let mut others = texels.iter().flat_map(|texel| texel.iter().skip(count));
         match others.any(|weight| *weight > 0) {
             true => Err("it is painted with a material that the list does not have".into()),
-            false => Ok(weights),
+            false => Ok(()),
         }
     }
 }
@@ -192,12 +214,7 @@ impl Weights {
     }
 
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
-        let texels = read(*b"RWGT", bytes, SIDE * SIDE, "weights")?;
-        if let Some(at) = texels.iter().position(|texel| !is_whole(texel)) {
-            let (x, y, texel) = (at % SIDE, at / SIDE, texels[at]);
-            return Err(format!("the weights at {x}, {y} are {texel:?}, not 255"));
-        }
-        Ok(Self(texels))
+        Ok(Self(read(*b"RWGT", bytes, SIDE * SIDE, "weights")?))
     }
 }
 
@@ -301,6 +318,10 @@ fn read(magic: [u8; 4], bytes: &[u8], count: usize, what: &str) -> Result<Vec<Te
         let (size, wanted) = (rest.len(), count * LAYERS);
         return Err(format!("{size} bytes of {what} and not {wanted}"));
     }
+    if let Some(at) = texels.iter().position(|texel| !is_whole(texel)) {
+        let texel = texels[at];
+        return Err(format!("the {what} number {at} are {texel:?}, not 255"));
+    }
     Ok(texels.to_vec())
 }
 
@@ -355,14 +376,14 @@ impl Paint {
         let at = at.div_euclid(IVec2::splat(100));
         let size = IVec2::splat(SECTOR_METRES);
         let (first, last) = ((at - reach).div_euclid(size), (at + reach).div_euclid(size));
-        let unread = self
-            .sectors
-            .iter()
-            .filter(|(_, slot)| **slot == Slot::Unread);
-        let places = unread.map(|((y, x), _)| IVec2::new(*x, *y));
-        places
-            .filter(|at| at.cmpge(first).all() && at.cmple(last).all())
+        let rows = (first.y..=last.y).flat_map(|y| (first.x..=last.x).map(move |x| (x, y)));
+        rows.map(IVec2::from)
+            .filter(|at| self.is_unread(*at))
             .collect()
+    }
+
+    fn is_unread(&self, at: IVec2) -> bool {
+        self.sectors.get(&(at.y, at.x)) == Some(&Slot::Unread)
     }
 
     /// The weights of a sector that has some and is read.
@@ -381,61 +402,58 @@ impl Paint {
         })
     }
 
-    /// The texel at a place, in metres. `None` beside the world, and where nothing is read.
+    /// The texel at a place, in metres. `None` beside the world, and where a sector that has it
+    /// is not read: whoever changed it in the others would leave a line.
     pub fn texel(&self, at: IVec2) -> Option<Texel> {
-        self.all(at).next()
+        self.all(at)?.next()
     }
 
-    /// That of each sector that has the place.
-    fn all(&self, at: IVec2) -> impl Iterator<Item = Texel> + '_ {
-        holders(at, SECTOR_METRES).filter_map(|(sector, place)| {
-            match self.sectors.get(&(sector.y, sector.x))? {
-                Slot::Base => Some(BASE),
-                Slot::Unread => None,
-                Slot::Read(weights) => Some(weights.texel(place)),
-            }
-        })
+    /// That of each sector that has the place. `None` if one of them is not read.
+    fn all(&self, at: IVec2) -> Option<impl Iterator<Item = Texel> + '_> {
+        let mut holders_of_it = holders(at, SECTOR_METRES);
+        if holders_of_it.any(|(sector, _)| self.is_unread(sector)) {
+            return None;
+        }
+        let all = holders(at, SECTOR_METRES);
+        Some(all.filter_map(|(sector, place)| self.in_sector(sector, place)))
+    }
+
+    fn in_sector(&self, sector: IVec2, place: IVec2) -> Option<Texel> {
+        match self.sectors.get(&(sector.y, sector.x))? {
+            Slot::Base => Some(BASE),
+            Slot::Unread => None,
+            Slot::Read(weights) => Some(weights.texel(place)),
+        }
     }
 
     /// In every sector that has the place, so that no line comes of it. One that had nothing
-    /// painted on it gets its weights. Sectors that are not read stay as they are.
+    /// painted on it gets its weights. Sectors that are not read stay as they are: a place of
+    /// them has no [`Self::texel`].
     pub fn set(&mut self, texels: &[(IVec2, Texel)]) {
         debug_assert!(texels.iter().all(|(_, texel)| is_whole(texel)));
-        let places = || texels.iter().map(|(at, _)| *at);
-        let Some((least, most)) = places()
-            .map(|at| (at, at))
-            .reduce(|(least, most), (at, _)| (least.min(at), most.max(at)))
-        else {
-            return;
-        };
-        let size = IVec2::splat(SECTOR_METRES);
-        let (first, last) = ((least - 1).div_euclid(size), most.div_euclid(size));
-        // A sector after the other: a large brush has a hundred thousand places.
-        for ((y, x), slot) in self
-            .sectors
-            .range_mut((first.y, i32::MIN)..=(last.y, i32::MAX))
-        {
-            if !(first.x..=last.x).contains(x) || *slot == Slot::Unread {
-                continue;
+        // A sector after the other: a large brush has a hundred thousand places, and a long
+        // stroke goes through many sectors.
+        let mut of_sectors: BTreeMap<(i32, i32), Vec<(usize, Texel)>> = BTreeMap::new();
+        for (at, texel) in texels {
+            for (sector, place) in holders(*at, SECTOR_METRES) {
+                let of_sector = of_sectors.entry((sector.y, sector.x)).or_default();
+                of_sector.push((index(place), *texel));
             }
-            let from = IVec2::new(*x, *y) * SECTOR_METRES;
-            for (at, texel) in texels {
-                let place = *at - from;
-                if place.min_element() < 0 || place.max_element() > SECTOR_METRES {
-                    continue;
-                }
-                if let Slot::Base = slot {
-                    if *texel == BASE {
-                        continue;
-                    }
-                    *slot = Slot::Read(Arc::default());
-                }
-                if let Slot::Read(weights) = slot {
-                    // Whoever shares it goes on doing so if nothing changes.
-                    if weights.texel(place) != *texel {
-                        Arc::make_mut(weights).0[index(place)] = *texel;
-                    }
-                }
+        }
+        for (at, texels) in of_sectors {
+            let Some(slot) = self.sectors.get_mut(&at) else {
+                continue;
+            };
+            if *slot == Slot::Base && texels.iter().any(|(_, texel)| *texel != BASE) {
+                *slot = Slot::Read(Arc::default());
+            }
+            let Slot::Read(weights) = slot else {
+                continue;
+            };
+            // Whoever shares it goes on doing so if nothing changes.
+            if texels.iter().any(|(at, texel)| weights.0[*at] != *texel) {
+                let weights = &mut Arc::make_mut(weights).0;
+                texels.iter().for_each(|(at, texel)| weights[*at] = *texel);
             }
         }
     }
@@ -471,12 +489,7 @@ impl Paint {
         let all = self.sectors.iter();
         let known = all.filter(|(_, slot)| **slot != Slot::Unread);
         let known = known.map(|((y, x), _)| IVec2::new(*x, *y));
-        let texel = |sector: IVec2, place| match self.sectors.get(&(sector.y, sector.x))? {
-            Slot::Base => Some(BASE),
-            Slot::Unread => None,
-            Slot::Read(weights) => Some(weights.texel(place)),
-        };
-        match differing_edge(known, SECTOR_METRES, texel) {
+        match differing_edge(known, SECTOR_METRES, |at, place| self.in_sector(at, place)) {
             None => Ok(()),
             Some(it) => Err(format!(
                 "sector {} has the weights {:?} at {}, and sector {} has {:?}",
@@ -497,10 +510,10 @@ pub struct PaintChange(
 );
 
 impl PaintChange {
-    /// These places as they are now, with what they were in `before`.
-    pub(crate) fn new(places: Vec<IVec2>, before: &Paint, now: &Paint) -> Self {
-        let both = |at| Some((at, (before.texel(at)?, now.texel(at)?)));
-        let all = places.into_iter().filter_map(both);
+    /// These places as they are now, each with what it was before.
+    pub(crate) fn new(before: impl IntoIterator<Item = (IVec2, Texel)>, now: &Paint) -> Self {
+        let both = |(at, old)| Some((at, (old, now.texel(at)?)));
+        let all = before.into_iter().filter_map(both);
         let mut others: Vec<_> = all.filter(|(_, (old, new))| old != new).collect();
         others.sort_unstable_by_key(|(at, _)| (at.y, at.x));
         Self(others)
@@ -514,8 +527,21 @@ impl PaintChange {
         self.0.iter().map(|(at, _)| *at)
     }
 
-    /// Leaves out the places that something else has changed since, and says whether there was
-    /// none.
+    /// The sectors that have to be read before it can be done again or undone.
+    pub fn unread(&self, paint: &Paint) -> Vec<IVec2> {
+        let sectors = paint.sectors.keys().map(|(y, x)| IVec2::new(*x, *y));
+        let mut unread: HashSet<IVec2> = sectors.filter(|at| paint.is_unread(*at)).collect();
+        if unread.is_empty() {
+            return Vec::new();
+        }
+        let holders = self.places().flat_map(|at| holders(at, SECTOR_METRES));
+        let own: HashSet<IVec2> = holders.map(|(sector, _)| sector).collect();
+        unread.retain(|at| own.contains(at));
+        unread.into_iter().collect()
+    }
+
+    /// Leaves out the places that something else has changed since, or that are not read, and
+    /// says whether there was none.
     pub fn apply(&self, paint: &mut Paint) -> bool {
         self.set(paint, |(_, new)| new)
     }
@@ -527,7 +553,9 @@ impl PaintChange {
 
     fn set(&self, paint: &mut Paint, wanted: impl Fn((Texel, Texel)) -> Texel) -> bool {
         let is_known = |(at, (old, new)): &(IVec2, (Texel, Texel))| {
-            let mut all = paint.all(*at).peekable();
+            let Some(mut all) = paint.all(*at).map(Iterator::peekable) else {
+                return false;
+            };
             all.peek().is_some() && all.all(|texel| texel == *old || texel == *new)
         };
         let known = self.0.iter().filter(|it| is_known(it));
@@ -586,7 +614,7 @@ mod tests {
         assert!(other(4, &[2]).contains("version 2"));
         assert!(other(8, &[8]).contains("8 layers"));
         let last = other(bytes.len() - 4, &[255, 1, 0, 0]);
-        assert!(last.contains("at 256, 256"), "{last}");
+        assert!(last.contains("number 66048 are [255, 1, 0, 0]"), "{last}");
         for wrong in [
             &bytes[..3],
             &bytes[..11],
@@ -655,12 +683,8 @@ mod tests {
     fn weights_that_do_not_go_with_the_list_are_refused() {
         let weights = weights(IVec2::ZERO);
         let file = weights.to_bytes();
-        let sector = PaintedSector {
-            coord: [0, 0],
-            weights: "a.weights".into(),
-            far: "a.far".into(),
-            hash: fnv1a_64(&file),
-        };
+        let far = Far::of(&weights).to_bytes();
+        let sector = PaintedSector::new("a", [0, 0], fnv1a_64(&file));
         let of = |count: usize| PaintMaterial {
             material: format!("{count}.material"),
             metres: 2.0,
@@ -670,12 +694,19 @@ mod tests {
             materials: (0..4).map(of).collect(),
             sectors: vec![],
         };
+        assert_eq!(list.far(&far), Ok(Far::of(&weights)));
         assert_eq!(list.weights(&sector, &file), Ok(weights));
+        let empty = [&far[..far.len() - 4], &[0; 4]].concat();
+        assert!(list.far(&empty).expect_err("no weight").contains("5721"));
         let error = list.weights(&sector, &file[1..]).expect_err("another file");
         assert!(error.contains("saved with"), "{error}");
         list.materials.pop();
         let error = list.weights(&sector, &file).expect_err("three materials");
         assert!(error.contains("does not have"), "{error}");
+        assert_eq!(list.far(&far), Err(error));
+        // More than there can be: `check` refuses it, and nothing panics without it.
+        list.materials.extend((4..9).map(of));
+        assert!(list.weights(&sector, &file).is_ok());
     }
 
     #[test]
@@ -729,7 +760,7 @@ mod tests {
             "both that have the edge"
         );
         assert_eq!(paint.painted().count(), 2);
-        let change = PaintChange::new(vec![IVec2::new(0, 5)], &old, &paint);
+        let change = PaintChange::new([(IVec2::new(0, 5), BASE)], &paint);
         assert!(change.revert(&mut paint));
         assert_eq!(paint, nothing);
         assert!(change.apply(&mut paint));
@@ -743,7 +774,8 @@ mod tests {
         let mut paint = before.clone();
         let places = [IVec2::new(0, 5), IVec2::new(9, 9)];
         paint.set(&places.map(|at| (at, BASE)));
-        let change = PaintChange::new(places.to_vec(), &before, &paint);
+        let was = |at| (at, before.texel(at).expect("read"));
+        let change = PaintChange::new(places.map(was), &paint);
         paint.set(&[(places[0], [0, 0, 0, 255])]);
         assert!(!change.revert(&mut paint));
         assert_eq!(paint.texel(places[0]), Some([0, 0, 0, 255]));
@@ -771,22 +803,21 @@ mod tests {
             material: path.into(),
             metres,
         };
-        let sector = |coord, name: &str| PaintedSector {
-            coord,
-            weights: format!("paint/a/{name}.weights"),
-            far: format!("paint/a/{name}.far"),
-            hash: 7,
-        };
         let good = PaintList {
             version: PAINT_LIST_VERSION,
             materials: vec![material("a.material", 64.0), material("b.material", 2.0)],
-            sectors: vec![sector([0, 0], "0_0"), sector([1, 0], "1_0")],
+            sectors: [[0, 0], [-1, 0]]
+                .map(|coord| PaintedSector::new("sub/a", coord, 7))
+                .into(),
         };
-        assert_eq!(good.check(), Ok(()));
+        assert_eq!(good.sectors[1].far, "paint/sub/a/-1_0.far");
+        assert_eq!(good.check("sub/a"), Ok(()));
+        let error = good.check("b").expect_err("the files of another scene");
+        assert!(error.contains("paint/b/0_0.weights"), "{error}");
         let with = |change: &dyn Fn(&mut PaintList)| {
             let mut list = good.clone();
             change(&mut list);
-            list.check().expect_err("a mistake")
+            list.check("sub/a").expect_err("a mistake")
         };
         assert!(with(&|it| it.version = 2).contains("v2"));
         assert!(with(&|it| it.materials.clear()).contains("0 materials"));
@@ -795,9 +826,8 @@ mod tests {
         for metres in [0.0, -1.0, f32::NAN, f32::INFINITY] {
             assert!(with(&|it| it.materials[0].metres = metres).contains("wide"));
         }
-        assert!(with(&|it| it.sectors[1].coord = [0, 0]).contains("twice"));
-        assert!(with(&|it| it.sectors[1].weights = "paint/A/0_0.weights".into()).contains("twice"));
-        assert!(with(&|it| it.sectors[1].far = "paint/a/1_0.weights".into()).contains(".far"));
+        assert!(with(&|it| it.sectors[1] = it.sectors[0].clone()).contains("twice"));
+        assert!(with(&|it| it.sectors[1].coord = [2, 0]).contains("2_0.far"));
         let many = |it: &mut PaintList| {
             let more = (0..4).map(|i| material(&format!("{i}.material"), 64.0));
             it.materials.extend(more);

@@ -170,12 +170,7 @@ fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
         let list = PaintList {
             version: PAINT_LIST_VERSION,
             materials: vec![of(GROUND), of(moss)],
-            sectors: vec![PaintedSector {
-                coord: [0, 0],
-                weights: "paint/greybox/0_0.weights".into(),
-                far: "paint/greybox/0_0.far".into(),
-                hash: fnv1a_64(&bytes),
-            }],
+            sectors: vec![PaintedSector::new("greybox", [0, 0], fnv1a_64(&bytes))],
         };
         write("paint/greybox/0_0.weights", &bytes);
         write("paint/greybox/0_0.far", &Far::of(weights).to_bytes());
@@ -196,7 +191,9 @@ fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
         })
     };
     paint(&spot(40));
-    fs::write(&file, pack().expect("cooked").pak).expect("written");
+    let packed = pack().expect("cooked");
+    assert_eq!(packed.check_current(&of_greybox), Ok(()));
+    fs::write(&file, &packed.pak).expect("written");
     let pak = PakReader::open(&file).expect("a pak");
     for path in [
         moss,
@@ -207,6 +204,7 @@ fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
         assert!(pak.contains(path), "{path}");
     }
     let list = pak.read("world/greybox.paint.ron").expect("read");
+    assert!(content_format::is_binary(&list));
     let list: PaintList = content_format::read(&list).expect("a list");
     assert_eq!(list.materials[1].material, moss);
 
@@ -214,6 +212,15 @@ fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
         let error = pack().err().expect("they do not go together");
         assert!(error.contains(what), "{error}");
     };
+    paint(&spot(41));
+    let error = packed
+        .check_current(&of_greybox)
+        .expect_err("painted since");
+    assert!(error.contains("greybox.paint.ron changed"), "{error}");
+    let old = fs::read(content_dir.join(moss)).expect("read");
+    fs::remove_file(content_dir.join(moss)).expect("removed");
+    refused("materials/moss.material is not there");
+    write(moss, &old);
     // On an edge, so the next sector would have to have it too.
     paint(&spot(0));
     refused("greybox.paint.ron: sector [-1, 0] has the weights");

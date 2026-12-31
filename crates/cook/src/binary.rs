@@ -57,7 +57,7 @@ fn converter(path: &str) -> Option<Convert> {
 }
 
 /// The extension that says what is in the file.
-fn kind_of(path: &str) -> Option<String> {
+pub fn kind_of(path: &str) -> Option<String> {
     let path = path.to_lowercase();
     // The files of before each kind had an extension of its own.
     let name = path.strip_suffix(".ron").unwrap_or(&path);
@@ -212,6 +212,7 @@ mod tests {
                     format!("{:016x}\n{}", table.hash(), table.write_known())
                 }),
                 "input" => is_same::<InputActionSet>(path, &file),
+                "paint" => is_same::<PaintList>(path, &file),
                 _ if path.starts_with("collision/") => is_same::<CollisionManifest>(path, &file),
                 _ => is_same::<WorldManifest>(path, &file),
             }
