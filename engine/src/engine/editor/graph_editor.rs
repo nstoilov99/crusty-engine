@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
 
-use crusty_gui::math::Vec2;
+use crusty_gui::math::{Rect, Vec2};
 use crusty_gui::widgets::CanvasView;
 use serde::{Deserialize, Serialize};
 
@@ -794,6 +794,11 @@ pub struct VarListView {
     pub total: usize,
     /// `total - matches` — what the "N hidden by filter" line reports.
     pub hidden: usize,
+}
+
+/// Does what is called `name` match `filter`? As [`variable_matches`].
+pub fn name_matches(name: &str, filter: &str) -> bool {
+    name.to_lowercase().contains(&filter.trim().to_lowercase())
 }
 
 /// Does this declaration match `filter`? Substring, case-insensitive, over the
@@ -1601,9 +1606,6 @@ pub struct GraphEditorState {
     pub vars: VarPanel,
     /// The Details panel's Name entry, while one is being typed.
     pub details_rename: Option<DetailsRename>,
-    /// A node the panel just framed, and when — it flashes for a moment so
-    /// the eye lands on it after the view moves (GS-2 locate).
-    pub flash: Option<(u64, Instant)>,
     /// A locate raised by the Variables dock panel (per-document layouts
     /// ticket 02), which has no canvas of its own: the tab takes it on its
     /// next draw and frames the node. Session-only and one-shot.
@@ -1964,7 +1966,7 @@ pub struct DomainError {
     pub node: Option<u64>,
     /// Region-local node id when the refusal names a node *inside* `node`'s
     /// embedded region ("transition 5: rule node 3 …"). F8 descends: it opens
-    /// the rule peek on `node` and flashes this node in it (ticket 05).
+    /// the rule peek on `node` and selects this node in it (ticket 05).
     pub region_node: Option<u64>,
     pub message: String,
     /// A compiler *warning* (Task 41.7 D6: an unreachable pipeline node, a
@@ -2549,7 +2551,6 @@ impl GraphEditorState {
         if let Some(scope) = &mut self.rule_scope {
             if scope.child.doc.node(region_node).is_some() {
                 scope.child.select_only(region_node);
-                scope.child.flash = Some((region_node, crate::engine::utils::clock::now()));
             }
         }
         true
@@ -3420,7 +3421,6 @@ impl GraphEditorState {
                 ..Default::default()
             },
             details_rename: None,
-            flash: None,
             locate_request: None,
             exec_bind: None,
             exec_picker: false,
@@ -6423,6 +6423,61 @@ pub fn centered_view(bbox_min: Vec2, bbox_max: Vec2, viewport_size: Vec2, zoom: 
     CanvasView { pan, zoom }
 }
 
+/// The view after going to a node: as it is now if all of the node is in it, else moved just far
+/// enough. `own` is the box of the node, and `around` with those that belong to it, which are
+/// in view too where they fit: for them the view may get smaller, but not below the zoom at
+/// which nodes can be read. `covers` are the tools over the canvas, from its top left.
+pub fn shown_view(
+    mut view: CanvasView,
+    own: (Vec2, Vec2),
+    mut around: (Vec2, Vec2),
+    viewport: Vec2,
+    covers: &[Rect],
+) -> CanvasView {
+    /// Free on every side of the node, screen pixels.
+    const FREE: f32 = 24.0;
+    let room = viewport - Vec2::splat(2.0 * FREE);
+    let size = around.1 - around.0;
+    let fit = (room.x / size.x.max(1.0)).min(room.y / size.y.max(1.0));
+    if fit < view.zoom {
+        if fit >= OPENING_LEAST_ZOOM {
+            view.pan = view.pan + viewport * (0.5 / view.zoom - 0.5 / fit);
+            view.zoom = fit;
+        } else {
+            around = own;
+        }
+    }
+    // How far `from..to` has to move to lie in 0..`end`. The start of what is too long.
+    let shift = |from: f32, to: f32, end: f32| match () {
+        _ if from < FREE || to - from > end - 2.0 * FREE => FREE - from,
+        _ if to > end - FREE => end - FREE - to,
+        _ => 0.0,
+    };
+    let on_screen = |view: &CanvasView, (min, max): (Vec2, Vec2)| {
+        ((min - view.pan) * view.zoom, (max - view.pan) * view.zoom)
+    };
+    let (min, max) = on_screen(&view, around);
+    let by = Vec2::new(
+        shift(min.x, max.x, viewport.x),
+        shift(min.y, max.y, viewport.y),
+    );
+    view.pan = view.pan - by * (1.0 / view.zoom);
+    for cover in covers {
+        let (min, max) = on_screen(&view, own);
+        let beside = max.x + FREE <= cover.min.x || min.x >= cover.max.x + FREE;
+        let (down, left) = (cover.max.y + FREE - min.y, max.x + FREE - cover.min.x);
+        if beside || down <= 0.0 {
+            continue;
+        }
+        let by = match max.y + down <= viewport.y - FREE {
+            true => Vec2::new(0.0, down),
+            false => Vec2::new(-left, 0.0),
+        };
+        view.pan = view.pan - by * (1.0 / view.zoom);
+    }
+    view
+}
+
 /// Which side of the canvas the node is at that a graph opens on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum OpensAt {
@@ -6434,7 +6489,7 @@ pub enum OpensAt {
 
 /// The view a graph without a saved one opens on: all of it, with room around
 /// it, at 100% at most. A graph that would be smaller than [`OPENING_LEAST_ZOOM`]
-/// opens at 100%, where everything can be read, on `start`, the node that it begins
+/// opens at that zoom, where all of a node is still drawn, on `start`, the node that it begins
 /// or ends with: that is at the side `at`, and the nodes beside it are in the middle of
 /// the height. `nodes` are the boxes of all of them. ([`frame_view`] answers
 /// `Home`: always all.)
@@ -6445,14 +6500,14 @@ pub fn opening_view(
     viewport: Vec2,
 ) -> CanvasView {
     /// Free space around the content, screen pixels.
-    const MARGIN: f32 = 48.0;
+    const MARGIN: f32 = 40.0;
     let size = content.1 - content.0;
     let room = viewport - Vec2::splat(2.0 * MARGIN);
     let fit = (room.x / size.x.max(1.0)).min(room.y / size.y.max(1.0));
     if fit >= OPENING_LEAST_ZOOM {
         return centered_view(content.0, content.1, viewport, fit.min(1.0));
     }
-    let zoom = 1.0;
+    let zoom = OPENING_LEAST_ZOOM;
     let (margin, seen) = (MARGIN / zoom, viewport / zoom);
     let left = match at {
         OpensAt::Left => start.0.x - margin,
@@ -6471,9 +6526,9 @@ pub fn opening_view(
     CanvasView { pan, zoom }
 }
 
-/// The smallest zoom at which a graph opens with all of it in view: smaller, the
-/// names of its pins are hard to read.
-pub const OPENING_LEAST_ZOOM: f32 = 0.8;
+/// The smallest zoom at which a graph opens: smaller, nodes are blocks with a name
+/// ([`super::graph_editor_crusty::ZoomLod`]).
+pub const OPENING_LEAST_ZOOM: f32 = 0.65;
 
 /// Read-only display string for a stored input constant.
 pub fn prop_display(v: &PropValue) -> String {
@@ -6520,6 +6575,7 @@ mod tests {
     use super::*;
     use crate::engine::node_graph::doc::GraphDoc;
     use crate::engine::node_graph::{validate_doc, GraphError, NodeDescriptor};
+    use crusty_gui::math::Pos2;
 
     fn node(id: u64, pos: [f32; 2]) -> NodeInst {
         NodeInst {
@@ -8945,6 +9001,43 @@ mod tests {
         assert!((sx - 400.0).abs() < 1e-3 && (sy - 300.0).abs() < 1e-3);
     }
 
+    /// Going to a node moves the view no further than it has to, and not at all if the node is
+    /// in it.
+    #[test]
+    fn a_jump_shows_all_of_the_node_beside_the_tools() {
+        let viewport = Vec2::new(800.0, 600.0);
+        let start = CanvasView {
+            pan: Vec2::ZERO,
+            zoom: 1.0,
+        };
+        let node = |x: f32, y: f32| (Vec2::new(x, y), Vec2::new(x + 200.0, y + 100.0));
+        let zoom_group = Rect::from_min_max(Pos2::new(600.0, 10.0), Pos2::new(790.0, 40.0));
+        let on_screen = |view: &CanvasView, at: Vec2| (at - view.pan) * view.zoom;
+
+        let seen = node(300.0, 300.0);
+        let view = shown_view(start, seen, seen, viewport, &[zoom_group]);
+        assert_eq!((view.pan, view.zoom), (start.pan, 1.0));
+
+        let right = node(2000.0, 300.0);
+        let view = shown_view(start, right, right, viewport, &[zoom_group]);
+        assert_eq!(on_screen(&view, right.1).x, 800.0 - 24.0);
+        assert_eq!(view.pan.y, 0.0);
+
+        // Under the tools at the top right.
+        let under = node(560.0, 30.0);
+        let view = shown_view(start, under, under, viewport, &[zoom_group]);
+        assert!(on_screen(&view, under.0).y >= 40.0 + 24.0);
+
+        // With those beside it if that leaves them large enough to read, else alone.
+        let around = (Vec2::new(-300.0, 0.0), Vec2::new(700.0, 400.0));
+        let view = shown_view(start, seen, around, viewport, &[]);
+        assert!(view.zoom < 1.0 && view.zoom >= OPENING_LEAST_ZOOM);
+        assert!(on_screen(&view, around.0).x >= 23.9);
+        assert!(on_screen(&view, around.1).x <= 800.0 - 23.9);
+        let wide = (Vec2::new(-3000.0, 0.0), Vec2::new(3000.0, 400.0));
+        assert_eq!(shown_view(start, seen, wide, viewport, &[]).zoom, 1.0);
+    }
+
     /// A graph opens with all of its nodes in view and room around them, and
     /// no larger than they are.
     #[test]
@@ -8957,11 +9050,11 @@ mod tests {
             let (left, right) = (on_screen(0.0, view.pan.x), on_screen(width, view.pan.x));
             let (top, bottom) = (on_screen(0.0, view.pan.y), on_screen(height, view.pan.y));
             assert!(
-                left >= 47.9 && right <= vp.x - 47.9,
+                left >= 39.9 && right <= vp.x - 39.9,
                 "{width}: {left} {right}"
             );
             assert!(
-                top >= 47.9 && bottom <= vp.y - 47.9,
+                top >= 39.9 && bottom <= vp.y - 39.9,
                 "{height}: {top} {bottom}"
             );
             assert!(view.zoom >= OPENING_LEAST_ZOOM);
@@ -8987,9 +9080,9 @@ mod tests {
         ];
         let content = (Vec2::new(500.0, 800.0), Vec2::new(6200.0, 5100.0));
         let view = opening_view(content, (start, OpensAt::Left), &nodes, vp);
-        assert_eq!(view.zoom, 1.0);
+        assert_eq!(view.zoom, OPENING_LEAST_ZOOM);
         let on_screen = |at: Vec2| (at - view.pan) * view.zoom;
-        assert!((on_screen(start.0).x - 48.0).abs() < 1e-3);
+        assert!((on_screen(start.0).x - 40.0).abs() < 1e-3);
         // The rows beside it, from 800 to 1400, are in the middle of the height.
         let (top, bottom) = (
             on_screen(Vec2::new(0.0, 800.0)).y,
@@ -9001,7 +9094,7 @@ mod tests {
         let nodes = [start, node(900.0, 1000.0), node(900.0, 4000.0)];
         let view = opening_view(content, (start, OpensAt::Left), &nodes, vp);
         let bottom = (start.1.y - view.pan.y) * view.zoom;
-        assert!(bottom <= vp.y - 47.9, "{bottom}");
+        assert!(bottom <= vp.y - 39.9, "{bottom}");
     }
 
     /// One that only just does not fit gets smaller, so that all of it is in view.
@@ -9011,7 +9104,7 @@ mod tests {
         let content = (Vec2::ZERO, Vec2::new(800.0, 300.0));
         let start = (Vec2::ZERO, Vec2::new(200.0, 100.0));
         let view = opening_view(content, (start, OpensAt::Left), &[content], vp);
-        assert!((view.zoom - 0.88).abs() < 1e-3, "{}", view.zoom);
+        assert!((view.zoom - 0.9).abs() < 1e-3, "{}", view.zoom);
     }
 
     /// An animation graph that is too wide opens on the node that gives the pose, at the right:
@@ -9023,9 +9116,9 @@ mod tests {
         let nodes = [node(0.0), node(400.0), node(800.0), node(1200.0)];
         let content = (Vec2::new(-400.0, 0.0), Vec2::new(1400.0, 100.0));
         let view = opening_view(content, (nodes[3], OpensAt::Right), &nodes, vp);
-        assert_eq!(view.zoom, 1.0);
+        assert_eq!(view.zoom, OPENING_LEAST_ZOOM);
         let right = (nodes[3].1.x - view.pan.x) * view.zoom;
-        assert!((right - (vp.x - 48.0)).abs() < 1e-3, "{right}");
+        assert!((right - (vp.x - 40.0)).abs() < 1e-3, "{right}");
     }
 
     /// The panel's count and the delete dialog see every use, not only Get and
@@ -10636,7 +10729,6 @@ mod rule_scope_tests {
         assert!(st.open_rule_scope_at(3, 7, &reg));
         let scope = st.rule_scope.as_ref().unwrap();
         assert!(scope.child.selection.contains(&7));
-        assert!(scope.child.flash.is_some());
         // The projection's own compiler anchors the same refusal directly.
         assert_eq!(scope.child.domain_errors.len(), 1);
         assert_eq!(scope.child.domain_errors[0].node, Some(7));

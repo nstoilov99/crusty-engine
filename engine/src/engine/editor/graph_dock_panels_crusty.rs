@@ -17,14 +17,15 @@ use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::style::Style;
-use crusty_gui::text::Elide;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::unique_segments;
-use crusty_gui::widgets::{ComboBox, ScrollArea, SelectableValue, TextEdit};
+use crusty_gui::widgets::{ComboBox, EmptyState, ScrollArea, SelectableValue, TextEdit};
 
 use super::anim_preview::AnimPreview;
 use super::graph_bone_figure::{moved_bones, paint_figure};
 use super::graph_editor::{
-    alias_name, CanvasScope, DetailsRename, GraphDomain, GraphEditorState, Renamed,
+    alias_name, name_matches, variable_matches, CanvasScope, DetailsRename, GraphDomain,
+    GraphEditorState, Renamed,
 };
 use super::graph_editor_crusty::{
     anim_state_name, config_rows, inline_widget, is_changed, is_input_changed, node_doc, pick_of,
@@ -35,6 +36,7 @@ use super::graph_pickers::Pick;
 use super::graph_problems::{problems, Problem};
 use super::graph_variable_crusty::variable_body;
 use super::icons::paint_icon;
+use super::pick_list::found_text;
 use super::property_panel::{field_edges, Bar, BAR_H};
 use super::theme::tokens::{neutral_tone, node_tone, NodeTone};
 use super::theme::Palette;
@@ -105,15 +107,10 @@ fn destination(
     }
 }
 
-impl GraphEditorState {
-    /// Keep the saved tab id. Its title depends on what the focused graph has.
-    pub fn has_outline(&self, registry: &NodeRegistry) -> bool {
-        self.doc
-            .nodes
-            .iter()
-            .any(|node| destination(node, self.domain, registry).is_some())
-    }
-}
+/// The name at the top of Details.
+const TITLE: f32 = 15.0;
+/// The blue among the tones of the nodes.
+const AZURE: u8 = 7;
 
 type OutlineGroup = (&'static str, Vec<(u64, String)>);
 
@@ -172,9 +169,16 @@ pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCt
     let groups = outline(state, registry);
     let root = Id::new(("graph_vars_dock", state.path.as_str()));
     let mut vars = rect;
-    if !groups.is_empty() {
+    let query = state.vars.filter.trim().to_string();
+    let found = (state.doc.variables.iter()).filter(|v| variable_matches(v, &query));
+    let found = found.count();
+    if !groups.is_empty() || !query.is_empty() {
         let style = ui.style();
-        let rows = state.doc.variables.len().max(3) as f32;
+        // While it searches, as high as what it found: the rest follows right below.
+        let rows = match query.is_empty() {
+            true => found.max(3) as f32,
+            false => found as f32,
+        };
         let wanted = style.metrics.control_height
             + 2.0 * style.spacing.padding
             + rows * style.metrics.row_height;
@@ -191,10 +195,23 @@ pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCt
     if locate.is_some() {
         state.locate_request = locate;
     }
+    let groups: Vec<OutlineGroup> = groups
+        .into_iter()
+        .map(|(title, rows)| {
+            let rows = rows
+                .into_iter()
+                .filter(|(_, name)| name_matches(name, &query));
+            (title, rows.collect::<Vec<_>>())
+        })
+        .filter(|(_, rows)| !rows.is_empty())
+        .collect();
+    let area = Rect::from_min_max(Pos2::new(rect.min.x, vars.max.y), rect.max);
     if groups.is_empty() {
+        if found == 0 && !query.is_empty() {
+            EmptyState::nothing_matches(&query).show(ui, area);
+        }
         return;
     }
-    let area = Rect::from_min_max(Pos2::new(rect.min.x, vars.max.y), rect.max);
     let options = UiOptions {
         padding: Vec2::ZERO,
         spacing: 0.0,
@@ -225,11 +242,18 @@ pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCt
                         for (node, name) in rows {
                             let mut selected = state.selection.contains(&node);
                             let room = (ui.available().width() - 16.0).max(0.0);
-                            let text =
-                                ui.text_mut()
-                                    .elide(&name, style.fonts.body, room, Elide::End);
                             ui.name_next(&name);
-                            let hit = SelectableValue::new(&mut selected, true, text).show(ui);
+                            // The row without its text: a search marks the letters it found.
+                            let hit = SelectableValue::new(&mut selected, true, "").show(ui);
+                            found_text(
+                                ui,
+                                hit.rect.min.x + 8.0,
+                                hit.rect,
+                                room,
+                                &name,
+                                &query,
+                                style.palette.text,
+                            );
                             if hit.hovered {
                                 ui.tooltip_for(hit.rect, &name);
                             }
@@ -395,8 +419,18 @@ fn summary_body(
     st: &Style,
     locate: &mut Option<u64>,
 ) {
+    // A script graph has the icon that it has in Assets and on its tab.
     let (icon, tone) = match state.domain {
-        GraphDomain::Script => ("script", node_tone("Flow", None)),
+        GraphDomain::Script => {
+            let icon = Color::WHITE;
+            (
+                "graph",
+                NodeTone {
+                    icon,
+                    ..node_tone("", Some(AZURE))
+                },
+            )
+        }
         _ => ("anim-graph", node_tone(ANIM_CATEGORY, None)),
     };
     let icon = state.library.icon(icon);
@@ -443,16 +477,14 @@ fn summary_body(
     } else {
         section(ui, "Problems", st);
     }
-    for (i, mut p) in found.into_iter().enumerate() {
-        if let Some(node) = p.node {
-            p.text = format!("{}: {}", ctx.link(state, node).name, p.text);
-        }
+    for (i, p) in found.into_iter().enumerate() {
+        let name = p.node.map(|node| ctx.link(state, node).name);
         let id = ctx.root.with(("graph_details_problem", i));
         let go = p.node.is_some().then_some((id, &mut *locate));
         if go.is_some() {
             ui.name_next(&format!("problem {}", i + 1));
         }
-        problem_row(ui, state, &p, go, st);
+        problem_row(ui, state, &p, name.as_deref(), go, st);
     }
     let entry = |n: &NodeInst| n.type_id == ANIM_ENTRY_TYPE_ID;
     if state.doc.nodes.iter().any(entry) {
@@ -486,7 +518,7 @@ fn node_body(
         paragraph(ui, &doc, st.palette.text_secondary, st);
     }
     for p in ctx.problems(state).iter().filter(|p| p.node == Some(n.id)) {
-        problem_row(ui, state, p, None, st);
+        problem_row(ui, state, p, None, None, st);
     }
     // The ENTRY node carries the document's preview mesh (ticket 03): the
     // one row the Preview panel is configured from, so it lives where the
@@ -1119,13 +1151,18 @@ pub(super) fn header(
         x = tile.max.x + 10.0 * s;
     }
     let room = row.max.x - x;
-    let (big, small) = (st.fonts.title, st.fonts.small);
+    let (big, small) = (TITLE, st.fonts.body);
     let title_y = match kind {
-        Some(_) => tile.min.y - 4.0 * s,
+        Some(_) => tile.min.y - 3.0 * s,
         None => tile.center().y - big * TEXT_MID,
     };
     let color = st.palette.text;
-    line(ui, Pos2::new(x, title_y), title, big, color, room);
+    let bold = FontFamily::Medium;
+    let title = ui
+        .text_mut()
+        .elide_family(title, big, room.max(1.0), Elide::End, bold);
+    let at = Pos2::new(x, title_y);
+    ui.painter().text_family(at, &title, big, color, None, bold);
     if let Some(kind) = kind {
         let at = Pos2::new(x, tile.max.y - small * 1.1);
         line(ui, at, kind, small, st.palette.text_secondary, room);
@@ -1251,12 +1288,13 @@ impl NodeLink {
     }
 }
 
-/// One problem: its sign, and what to do about it. With a `go`, a click shows
-/// the node it is about.
+/// One problem: its sign, what it is about if that is not the node shown here, and what to do.
+/// With a `go`, a click shows the node.
 fn problem_row(
     ui: &mut Ui,
     state: &GraphEditorState,
     problem: &Problem,
+    name: Option<&str>,
     go: Option<(Id, &mut Option<u64>)>,
     st: &Style,
 ) {
@@ -1271,6 +1309,8 @@ fn problem_row(
     let (w, px) = (ui.available().width(), st.fonts.body);
     let text_w = Some((w - inset).max(1.0));
     let h = ui.painter().measure_text(&problem.text, px, text_w).y;
+    let name_h = name.map_or(0.0, |_| (px * 1.5).round());
+    let h = h + name_h;
     let pad = 4.0 * s;
     let row = ui.allocate(Vec2::new(w, h + pad * 2.0));
     if let Some((id, locate)) = go {
@@ -1289,7 +1329,13 @@ fn problem_row(
         paint_icon(ui, icon, at, ROW_ICON * s, color);
     }
     let at = Pos2::new(row.min.x + inset, row.min.y + pad);
-    ui.painter().text(at, &problem.text, px, color, text_w);
+    // Only the name has the colour of the sign: a paragraph in red is hard to read.
+    if let Some(name) = name {
+        line(ui, at, name, px, color, w - inset);
+    }
+    let at = Pos2::new(at.x, at.y + name_h);
+    let text = st.palette.text;
+    ui.painter().text(at, &problem.text, px, text, text_w);
 }
 
 /// Wrapped text over the whole width: what a node does, what is wrong with it.
@@ -1408,9 +1454,8 @@ mod tests {
             assert_eq!(state.locate_request.take(), Some(node));
             assert!(!state.frame_all_on_open);
         }
-        assert!(state.has_outline(&reg));
         state.doc.nodes.clear();
-        assert!(!state.has_outline(&reg));
+        assert!(outline(&state, &reg).is_empty());
         jump(&mut state, &reg, 1);
         assert!(state.locate_request.is_none());
         assert_eq!(state.stack.undo_len(), 0);

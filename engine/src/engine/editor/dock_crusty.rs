@@ -1187,7 +1187,6 @@ fn tab_leaf_mut<'a>(node: &'a mut DockNode, tab: &str) -> Option<&'a mut Leaf> {
 /// tab strip.
 /// Everything [`tab_titles`] needs besides the tree itself.
 pub struct TabTitlesCtx<'a> {
-    pub graph_outline: bool,
     pub active_id: SceneId,
     pub active_name: &'a str,
     pub active_dirty: bool,
@@ -1208,7 +1207,6 @@ pub fn tab_titles(
     ctx: TabTitlesCtx<'_>,
 ) -> (HashMap<String, String>, std::collections::HashSet<String>) {
     let TabTitlesCtx {
-        graph_outline,
         active_id,
         active_name,
         active_dirty,
@@ -1248,7 +1246,6 @@ pub fn tab_titles(
                     // The icon of the tab says that it is a prefab.
                     name.strip_suffix(".prefab").unwrap_or(name).to_string()
                 }
-                Some(EditorTab::GraphVariables) if graph_outline => "Outline".into(),
                 Some(EditorTab::Plugin(_)) => plugin_titles
                     .get(&id)
                     .cloned()

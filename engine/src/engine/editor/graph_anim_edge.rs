@@ -20,9 +20,8 @@
 //! per (from, to) direction**. A→B and B→A part to the two sides of the
 //! centerline, each to the **right of its travel direction**; every further
 //! same-direction transition rides the *same* line. Each transition is a
-//! circular arrow badge in a row beside its line — centred on the midpoint,
-//! laid along the line in ascending node-id order, offset right-of-travel by
-//! radius + gap so the row never sits on the stroke. Rule text is not on the
+//! circular arrow badge on its line — the row of them centred on the midpoint,
+//! laid along the line in ascending node-id order. Rule text is not on the
 //! canvas at all (tooltip + unfolded card).
 
 use std::collections::BTreeMap;
@@ -34,13 +33,12 @@ use crate::engine::animation::graph::plan::{
 use crate::engine::node_graph::GraphDoc;
 
 /// Distance between the two opposite-direction lines of a state pair, world
-/// units. Wide enough that both arrowheads and a badge row on each outer
-/// side read as two separate arrows at a glance.
+/// units. Wide enough that both arrowheads and a badge row on each
+/// line read as two separate arrows at a glance.
 pub const LANE_GAP: f32 = 36.0;
 
 /// Badge sizing the layout needs from the canvas, world units: the badge
-/// diameter (the chip row height) and the gap between badges — also the
-/// air between the row and its line.
+/// diameter (the chip row height) and the gap between badges.
 #[derive(Debug, Clone, Copy)]
 pub struct BadgeMetrics {
     pub d: f32,
@@ -305,9 +303,8 @@ pub fn anim_flow_layout(
         let mid = lerp(a, b, 0.5);
 
         // The badge row: ascending node id (explicit — doc order is not a
-        // contract), centred on the midpoint, pushed right of travel so it
-        // clears the stroke. With an opposite line present that side is
-        // already the one facing away from it.
+        // contract), centred on the midpoint: on the line, so that nobody
+        // has to guess to which of two a badge belongs.
         let mut badges: Vec<(u64, usize)> = members
             .iter()
             .filter_map(|&li| links[li].transition.map(|t| (t, li)))
@@ -315,13 +312,9 @@ pub fn anim_flow_layout(
         badges.sort_by_key(|&(t, _)| t);
         let pitch = badge.d + badge.gap;
         let start = -(badges.len() as f32 - 1.0) * 0.5 * pitch;
-        let side = badge.d * 0.5 + badge.gap;
         for (i, &(t, li)) in badges.iter().enumerate() {
             let s = start + i as f32 * pitch;
-            let c = [
-                mid[0] + u[0] * s + right[0] * side,
-                mid[1] + u[1] * s + right[1] * side,
-            ];
+            let c = [mid[0] + u[0] * s, mid[1] + u[1] * s];
             let sz = size(rects[&t]);
             out.chip_min
                 .insert(t, [c[0] - sz[0] * 0.5, c[1] - sz[1] * 0.5]);
@@ -438,8 +431,8 @@ mod tests {
         (doc, rects)
     }
 
-    /// The badge metrics every test lays out with: D = 22, gap = 4, so a
-    /// badge centre sits 15 off its line and consecutive badges 26 apart.
+    /// The badge metrics every test lays out with: D = 22, gap = 4, so
+    /// consecutive badges are 26 apart.
     const BADGE: BadgeMetrics = BadgeMetrics { d: 22.0, gap: 4.0 };
 
     fn layout(doc: &GraphDoc, rects: &BTreeMap<u64, [f32; 4]>) -> AnimFlowLayout {
@@ -455,8 +448,7 @@ mod tests {
 
     /// A fully wired transition renders as two collinear halves — border to
     /// midpoint, midpoint to border — with the arrow on the landing half,
-    /// and its badge beside the midpoint, right of travel, pointing with
-    /// the flow.
+    /// and its badge on the midpoint, pointing with the flow.
     #[test]
     fn a_wired_transition_becomes_one_direct_edge_with_a_midpoint_chip() {
         let (doc, rects) = machine();
@@ -474,9 +466,8 @@ mod tests {
         assert_eq!(h1.a, [120.0, 30.0]);
         assert_eq!(h2.b, [400.0, 30.0]);
         assert_eq!(h1.b, [260.0, 30.0], "a lone line rides the centerline");
-        // Badge beside the midpoint: east-bound, so right of travel is +y,
-        // by radius + gap; its own rect size centres it.
-        assert_eq!(chip_center(&l, &rects, 10), [260.0, 45.0]);
+        // Badge on the midpoint: its own rect size centres it.
+        assert_eq!(chip_center(&l, &rects, 10), [260.0, 30.0]);
         assert_eq!(l.chip_dir[&10], [1.0, 0.0]);
     }
 
@@ -513,10 +504,9 @@ mod tests {
         // Each line is level (parallel to the horizontal centerline).
         assert_eq!(f.a[1], l.segs[&2].b[1]);
         assert_eq!(r.a[1], l.segs[&4].b[1]);
-        // Each badge sits on the outer side of its own line — away from the
-        // other line — and points with its own flow.
-        assert_eq!(chip_center(&l, &rects, 10), [260.0, 48.0 + 15.0]);
-        assert_eq!(chip_center(&l, &rects, 11), [260.0, 12.0 - 15.0]);
+        // Each badge sits on its own line and points with its own flow.
+        assert_eq!(chip_center(&l, &rects, 10), [260.0, 48.0]);
+        assert_eq!(chip_center(&l, &rects, 11), [260.0, 12.0]);
         assert_eq!(l.chip_dir[&10], [1.0, 0.0]);
         assert_eq!(l.chip_dir[&11], [-1.0, 0.0]);
     }
@@ -539,15 +529,15 @@ mod tests {
         // Two badges, one pitch (D + gap) apart, centred on the midpoint.
         let c10 = chip_center(&l, &rects, 10);
         let c11 = chip_center(&l, &rects, 11);
-        assert_eq!(c10, [260.0 - 13.0, 45.0]);
-        assert_eq!(c11, [260.0 + 13.0, 45.0]);
+        assert_eq!(c10, [260.0 - 13.0, 30.0]);
+        assert_eq!(c11, [260.0 + 13.0, 30.0]);
     }
 
     /// Badge order along the line is ascending node id whatever the
-    /// document's node order, and the row sits right of travel — so on a
-    /// west-bound line it is above the line and runs east-to-west by id.
+    /// document's node order: on a west-bound line the row runs
+    /// east-to-west by id.
     #[test]
-    fn badges_order_by_node_id_on_the_right_of_travel() {
+    fn badges_order_by_node_id_along_the_line() {
         let (mut doc, mut rects) = machine();
         // Reverse the existing transition (2 → 10 → 1) and add two more of
         // the same direction with ids pushed out of order.
@@ -566,9 +556,8 @@ mod tests {
             chip_center(&l, &rects, 11),
             chip_center(&l, &rects, 12),
         );
-        // West-bound: travel is -x, right of travel is -y (above the line).
         for c in [c10, c11, c12] {
-            assert_eq!(c[1], 30.0 - 15.0);
+            assert_eq!(c[1], 30.0);
         }
         // Ascending id runs along the flow: 10 first (east), 12 last (west).
         assert_eq!(c11[0], 260.0);
