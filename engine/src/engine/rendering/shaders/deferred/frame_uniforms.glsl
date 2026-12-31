@@ -8,6 +8,8 @@
 layout(set = FRAME_SET, binding = FRAME_BINDING) uniform FrameUniforms {
     mat4 clip_from_relative;
     mat4 relative_from_clip;
+    // `clip_from_relative` without the jitter: for what is drawn over the finished picture.
+    mat4 still_clip_from_relative;
     // To the clip space of each cascade of the shadow map (`shadow::Cascade`).
     mat4 shadow_from_relative[SHADOW_CASCADES];
     // How wide a texel of each cascade is, in metres. 0 if there is no shadow.
@@ -26,6 +28,7 @@ layout(set = FRAME_SET, binding = FRAME_BINDING) uniform FrameUniforms {
     uint has_last;              // 0: nothing is known of the last frame
     vec3 last_camera_position;
     vec2 render_size;           // in pixels
+    vec2 jitter;                // so many pixels to the right and down
 } frame;
 
 // Where the pixel at `uv` is, from the camera, given its stored depth.

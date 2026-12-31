@@ -957,7 +957,7 @@ fn props_have_the_same_picture_motion_and_shadow_as_entities() {
     assert!(reference[0].2.iter().any(|&s| s > 0.9));
     assert!(super::longest(&reference[1].1) > 1.0);
 
-    stage.renderer.forget_last_frame();
+    stage.shot.cut += 1;
     let world = || {
         PropArena::new(
             stage.gpu.geometry.clone(),

@@ -199,8 +199,8 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
 ### The Scene's Depth Is Reversed (M14.2)
 
 - **1 is the near plane, 0 the far one,** and the buffer is cleared to 0. A pass
-  that tests against it takes `SCENE_DEPTH_NEARER` or
-  `SCENE_DEPTH_NEARER_OR_EQUAL` (`rendering/common`), never `CompareOp::Less`;
+  that tests against it takes `SCENE_DEPTH_NEARER` (`rendering/common`), never
+  `CompareOp::Less`;
   `DepthState::simple()` is `Less`. A depth bias that pushes away is negative.
 - **Every camera that draws the scene uses `camera::scene_projection`.** With
   the default planes (0.1 and 1,000 m), a step of the old depth was 15 cm at 500 m, and
@@ -2105,8 +2105,14 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **A particle takes the fog, and the sun's colour if it is `lit`.** The fog only takes its
   light: particles are added to the picture, which has the fog's own colour already. Fire
   shines by itself, so `lit` is off unless somebody sets it. No shadow falls on a particle.
-- **Particles, the grid and debug lines write no velocity.** Grid and debug lines
-  are drawn over the finished picture, with the jitter in it.
+- **Particles, the grid and debug lines write no velocity.**
+- **The grid, debug lines and outline have no jitter, and the scene's depth has.** They are
+  drawn over the finished picture, without a depth attachment, with
+  `frame.still_clip_from_relative`. What the scene hides of them they ask `scene_depth.glsl`,
+  which reads the depth between the texels: on a flat surface that is exact, so nothing
+  flickers on a floor. Where the four texels are more than a tenth of the depth apart it takes
+  the pixel's own. So at the edge of something in front, or on ground that is seen from
+  nearly along it, a pixel may still go on and off. A new pass over the picture does the same.
 
 ## Local Server Gotchas (M12.5)
 

@@ -1,18 +1,15 @@
 //! Debug draw GPU pipeline and data types.
 //!
-//! Provides `DebugDrawPass` (two Vulkan line-list pipelines) and
+//! Provides `DebugDrawPass` (a Vulkan line-list pipeline) and
 //! `DebugDrawData` (vertex buffers ready for rendering).
 
-use crate::engine::rendering::common::SCENE_DEPTH_NEARER_OR_EQUAL;
 use crate::engine::rendering::rendering_3d::deferred::pass_pipeline::PassPipelineBuilder;
 use std::sync::Arc;
 use vulkano::buffer::Subbuffer;
 use vulkano::device::Device;
 use vulkano::pipeline::graphics::{
     color_blend::AttachmentBlend,
-    depth_stencil::{CompareOp, DepthState},
     input_assembly::PrimitiveTopology,
-    rasterization::{CullMode, RasterizationState},
     vertex_input::{Vertex as VertexTrait, VertexDefinition},
 };
 use vulkano::pipeline::{GraphicsPipeline, PipelineLayout};
@@ -87,13 +84,11 @@ impl DebugDrawData {
     }
 }
 
-/// Debug draw rendering pass with two pipelines (depth-tested + overlay).
+/// Debug draw rendering pass. The lines that something can hide and those over everything
+/// differ in a push constant.
 pub struct DebugDrawPass {
-    depth_pipeline: Arc<GraphicsPipeline>,
-    overlay_pipeline: Arc<GraphicsPipeline>,
+    pipeline: Arc<GraphicsPipeline>,
     layout: Arc<PipelineLayout>,
-    #[allow(dead_code)]
-    render_pass: Arc<RenderPass>,
 }
 
 impl DebugDrawPass {
@@ -112,46 +107,16 @@ impl DebugDrawPass {
         // Vertex input from DebugLineVertex
         let vertex_input_state = DebugLineVertex::per_vertex().definition(&vs)?;
 
-        let line_pipeline = |depth: DepthState| {
-            PassPipelineBuilder::new(device.clone(), render_pass.clone(), vs.clone(), fs.clone())
-                .vertex_input(vertex_input_state.clone())
-                .topology(PrimitiveTopology::LineList)
-                .rasterization(RasterizationState {
-                    cull_mode: CullMode::None,
-                    ..Default::default()
-                })
-                .depth(depth)
-                .blend(AttachmentBlend::alpha())
-                .build()
-        };
-
-        // Depth-tested pipeline: no depth writes
-        let (depth_pipeline, layout) = line_pipeline(DepthState {
-            compare_op: SCENE_DEPTH_NEARER_OR_EQUAL,
-            write_enable: false,
-        })?;
-
-        // Overlay pipeline: the render pass has a depth attachment so state
-        // must be declared, but Always compare + no writes skips depth testing.
-        let (overlay_pipeline, _overlay_layout) = line_pipeline(DepthState {
-            compare_op: CompareOp::Always,
-            write_enable: false,
-        })?;
-
-        Ok(Self {
-            depth_pipeline,
-            overlay_pipeline,
-            layout,
-            render_pass,
-        })
+        let (pipeline, layout) = PassPipelineBuilder::new(device, render_pass, vs, fs)
+            .vertex_input(vertex_input_state)
+            .topology(PrimitiveTopology::LineList)
+            .blend(AttachmentBlend::alpha())
+            .build()?;
+        Ok(Self { pipeline, layout })
     }
 
-    pub fn depth_pipeline(&self) -> Arc<GraphicsPipeline> {
-        self.depth_pipeline.clone()
-    }
-
-    pub fn overlay_pipeline(&self) -> Arc<GraphicsPipeline> {
-        self.overlay_pipeline.clone()
+    pub fn pipeline(&self) -> Arc<GraphicsPipeline> {
+        self.pipeline.clone()
     }
 
     pub fn layout(&self) -> Arc<PipelineLayout> {

@@ -4,7 +4,8 @@ use super::debug_view_pass::{debug_view_fs, DebugView, DebugViewPass};
 use super::frame_uniforms::{FrameSetRing, FrameUniforms, FRAME_SLOTS};
 use super::gbuffer::GBuffer;
 use super::geometry_pass::GeometryPass;
-use super::grid_pass::{GridPass, GridPushConstants};
+use super::grid_pass::GridPass;
+use super::last_frame::{Drawing, LastFrame};
 use super::light_clusters::{DrawnClusters, LightClusterPass};
 use super::lighting_pass::LightingPass;
 use super::luminance_pass::{LuminancePass, LuminancePush};
@@ -14,9 +15,9 @@ use super::plankton::PlanktonSystem;
 use super::shadow_pass::{shadow_vs, ShadowPass};
 use super::sky_pass::SkyPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
-use super::supersample::{Supersample, SAMPLES};
-use crate::engine::camera::CameraView;
-use crate::engine::debug_draw::{DebugDrawData, DebugDrawPass};
+use super::supersample::Supersample;
+use crate::engine::camera::{CameraView, Shot};
+use crate::engine::debug_draw::{renderer::debug_lines_fs, DebugDrawData, DebugDrawPass};
 use crate::engine::math::Frustum;
 use crate::engine::rendering::common::{GpuAllocator, SCENE_DEPTH_CLEAR};
 use crate::engine::rendering::counters::RenderCounters;
@@ -58,7 +59,7 @@ use vulkano::device::{Device, Queue};
 use vulkano::format::Format;
 use vulkano::image::sampler::{Filter, Sampler, SamplerAddressMode, SamplerCreateInfo};
 use vulkano::image::view::ImageView;
-use vulkano::image::{Image, ImageCreateInfo, ImageType, ImageUsage};
+use vulkano::image::{Image, ImageCreateInfo, ImageLayout, ImageType, ImageUsage};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::pipeline::graphics::rasterization::PolygonMode;
 use vulkano::pipeline::graphics::viewport::{Scissor, Viewport};
@@ -95,9 +96,10 @@ pub struct DeferredRenderer {
     /// `PresentSrc` layout does not exist there.
     composite_present_render_pass: Option<Arc<RenderPass>>,
     framebuffer_cache: HashMap<usize, Arc<Framebuffer>>,
-    grid_framebuffer_cache: HashMap<usize, Arc<Framebuffer>>,
-    grid_render_pass: Arc<RenderPass>,
-    grid_present_render_pass: Option<Arc<RenderPass>>,
+    overlay_render_pass: Arc<RenderPass>,
+    overlay_present_render_pass: Option<Arc<RenderPass>>,
+    /// Set 1 of what is drawn over the picture (`scene_depth.glsl`).
+    scene_depth_set: Arc<DescriptorSet>,
     plankton_system: PlanktonSystem,
     mesh_sets: MeshSetCache,
     cull: GpuCull,
@@ -107,10 +109,10 @@ pub struct DeferredRenderer {
     light_cluster_frame_sets: Vec<Arc<DescriptorSet>>,
     lighting_frame_sets: Vec<Arc<DescriptorSet>>,
     debug_view_frame_sets: Vec<Arc<DescriptorSet>>,
+    grid_frame_sets: Vec<Arc<DescriptorSet>>,
     debug_draw_frame_sets: Vec<Arc<DescriptorSet>>,
     plankton_frame_sets: Vec<Arc<DescriptorSet>>,
-    /// The camera of the last frame, unless the next one cannot go on from it.
-    last_camera: Option<CameraView>,
+    last_frame: LastFrame,
     /// Made when a frame is supersampled, for its size.
     supersample: Option<Supersample>,
 }
@@ -356,6 +358,12 @@ fn whole(framebuffer: &Framebuffer) -> (Viewport, Scissor) {
     (viewport, scissor)
 }
 
+/// The one resource of [`DeferredRenderer::scene_depth_set`].
+fn scene_depth(gbuffer: &GBuffer, sampler: &Arc<Sampler>) -> WriteDescriptorSet {
+    // It does not filter, which not every GPU can do with a depth.
+    WriteDescriptorSet::image_view_sampler(0, gbuffer.depth.clone(), sampler.clone())
+}
+
 const NO_SWAPCHAIN: &str = "swapchain target on a device without khr_swapchain";
 
 fn create_hdr_target(
@@ -481,7 +489,7 @@ impl DeferredRenderer {
                     samples: 1,
                     load_op: Clear,
                     store_op: Store,
-                    final_layout: vulkano::image::ImageLayout::ShaderReadOnlyOptimal,
+                    final_layout: ImageLayout::ShaderReadOnlyOptimal,
                 }
             },
             pass: {
@@ -504,7 +512,7 @@ impl DeferredRenderer {
                         samples: 1,
                         load_op: Clear,
                         store_op: Store,
-                        final_layout: vulkano::image::ImageLayout::PresentSrc,
+                        final_layout: ImageLayout::PresentSrc,
                     }
                 },
                 pass: {
@@ -525,79 +533,51 @@ impl DeferredRenderer {
 
         let hdr_target = create_hdr_target(allocator.clone(), width, height)?;
 
-        // Grid/debug-draw render pass — must match the G-buffer depth's
-        // final_layout (DepthStencilReadOnlyOptimal) as initial_layout so the
-        // depth values survive the layout transition for correct depth testing.
-        let make_grid_render_pass = |color_layout: vulkano::image::ImageLayout| {
-            use vulkano::image::{ImageLayout, SampleCount};
+        // For the grid, the outline and the debug lines, over the finished picture: it is in
+        // the layout that the pass before left it in, and stays in it.
+        let over_picture = |layout| {
             use vulkano::render_pass::{
                 AttachmentDescription, AttachmentLoadOp, AttachmentReference, AttachmentStoreOp,
                 RenderPassCreateInfo, SubpassDescription,
             };
+            let picture = AttachmentDescription {
+                format: Format::B8G8R8A8_SRGB,
+                load_op: AttachmentLoadOp::Load,
+                store_op: AttachmentStoreOp::Store,
+                initial_layout: layout,
+                final_layout: layout,
+                ..Default::default()
+            };
+            let subpass = SubpassDescription {
+                color_attachments: vec![Some(AttachmentReference {
+                    attachment: 0,
+                    layout: ImageLayout::ColorAttachmentOptimal,
+                    ..Default::default()
+                })],
+                ..Default::default()
+            };
             RenderPass::new(
                 device.clone(),
                 RenderPassCreateInfo {
-                    attachments: vec![
-                        // Color (composite output): in/out layout matches what the
-                        // preceding composite variant left the target in
-                        // (ShaderReadOnlyOptimal for editor textures, PresentSrc
-                        // for swapchain images).
-                        AttachmentDescription {
-                            format: Format::B8G8R8A8_SRGB,
-                            samples: SampleCount::Sample1,
-                            load_op: AttachmentLoadOp::Load,
-                            store_op: AttachmentStoreOp::Store,
-                            initial_layout: color_layout,
-                            final_layout: color_layout,
-                            ..Default::default()
-                        },
-                        // Attachment 1: depth (G-buffer depth, read-only for depth testing)
-                        // Store so the depth survives between grid and debug-draw
-                        // render passes that share this framebuffer.
-                        AttachmentDescription {
-                            format: Format::D32_SFLOAT,
-                            samples: SampleCount::Sample1,
-                            load_op: AttachmentLoadOp::Load,
-                            store_op: AttachmentStoreOp::Store,
-                            initial_layout: ImageLayout::DepthStencilReadOnlyOptimal,
-                            final_layout: ImageLayout::DepthStencilReadOnlyOptimal,
-                            ..Default::default()
-                        },
-                    ],
-                    subpasses: vec![SubpassDescription {
-                        color_attachments: vec![Some(AttachmentReference {
-                            attachment: 0,
-                            layout: ImageLayout::ColorAttachmentOptimal,
-                            ..Default::default()
-                        })],
-                        depth_stencil_attachment: Some(AttachmentReference {
-                            attachment: 1,
-                            layout: ImageLayout::DepthStencilAttachmentOptimal,
-                            ..Default::default()
-                        }),
-                        ..Default::default()
-                    }],
+                    attachments: vec![picture],
+                    subpasses: vec![subpass],
                     ..Default::default()
                 },
             )
         };
-        let grid_render_pass =
-            make_grid_render_pass(vulkano::image::ImageLayout::ShaderReadOnlyOptimal)?;
-        let grid_present_render_pass = if can_present {
-            Some(make_grid_render_pass(
-                vulkano::image::ImageLayout::PresentSrc,
-            )?)
-        } else {
-            None
+        let overlay_render_pass = over_picture(ImageLayout::ShaderReadOnlyOptimal)?;
+        let overlay_present_render_pass = match can_present {
+            true => Some(over_picture(ImageLayout::PresentSrc)?),
+            false => None,
         };
 
-        let grid_pass = GridPass::new(device.clone(), grid_render_pass.clone())?;
+        let grid_pass = GridPass::new(device.clone(), overlay_render_pass.clone())?;
         let outline_pass = OutlinePass::new(
             device.clone(),
             geometry_pass.layout().set_layouts()[0].clone(),
-            grid_render_pass.clone(),
+            overlay_render_pass.clone(),
         )?;
-        let debug_draw_pass = DebugDrawPass::new(device.clone(), grid_render_pass.clone())?;
+        let debug_draw_pass = DebugDrawPass::new(device.clone(), overlay_render_pass.clone())?;
 
         let ssao_pass = SsaoPass::new(
             device.clone(),
@@ -730,12 +710,20 @@ impl DeferredRenderer {
             frame_set.sets(&descriptor_set_allocator, &lighting_pass.layout(), 3)?;
         let debug_view_frame_sets =
             frame_set.sets(&descriptor_set_allocator, &debug_view_pass.layout(), 1)?;
+        let grid_frame_sets = frame_set.sets(&descriptor_set_allocator, &grid_pass.layout(), 0)?;
         let debug_draw_frame_sets =
             frame_set.sets(&descriptor_set_allocator, &debug_draw_pass.layout(), 0)?;
         let plankton_frame_sets = frame_set.sets(
             &descriptor_set_allocator,
             plankton_system.render_layout(),
             2,
+        )?;
+
+        let scene_depth_set = DescriptorSet::new(
+            descriptor_set_allocator.clone(),
+            outline_pass.mask_layout().set_layouts()[1].clone(),
+            [scene_depth(&gbuffer, &ssao_sampler)],
+            [],
         )?;
 
         let mut renderer = Self {
@@ -766,9 +754,9 @@ impl DeferredRenderer {
             composite_render_pass,
             composite_present_render_pass,
             framebuffer_cache: HashMap::new(),
-            grid_framebuffer_cache: HashMap::new(),
-            grid_render_pass,
-            grid_present_render_pass,
+            overlay_render_pass,
+            overlay_present_render_pass,
+            scene_depth_set,
             plankton_system,
             mesh_sets,
             cull,
@@ -777,9 +765,10 @@ impl DeferredRenderer {
             light_cluster_frame_sets,
             lighting_frame_sets,
             debug_view_frame_sets,
+            grid_frame_sets,
             debug_draw_frame_sets,
             plankton_frame_sets,
-            last_camera: None,
+            last_frame: LastFrame::default(),
             supersample: None,
         };
 
@@ -884,39 +873,8 @@ impl DeferredRenderer {
         Ok(framebuffer)
     }
 
-    fn get_or_create_grid_framebuffer(
-        &mut self,
-        target_image: Arc<Image>,
-        present: bool,
-    ) -> Result<Arc<Framebuffer>, Box<dyn std::error::Error>> {
-        let cache_key = Arc::as_ptr(&target_image) as usize;
-
-        if let Some(fb) = self.grid_framebuffer_cache.get(&cache_key) {
-            return Ok(fb.clone());
-        }
-
-        let render_pass = if present {
-            self.grid_present_render_pass.clone().ok_or(NO_SWAPCHAIN)?
-        } else {
-            self.grid_render_pass.clone()
-        };
-        let target_view = ImageView::new_default(target_image)?;
-        let framebuffer = Framebuffer::new(
-            render_pass,
-            FramebufferCreateInfo {
-                attachments: vec![target_view, self.gbuffer.depth.clone()],
-                ..Default::default()
-            },
-        )?;
-
-        self.grid_framebuffer_cache
-            .insert(cache_key, framebuffer.clone());
-        Ok(framebuffer)
-    }
-
     pub fn clear_framebuffer_cache(&mut self) {
         self.framebuffer_cache.clear();
-        self.grid_framebuffer_cache.clear();
     }
 
     /// Recreate all size-dependent GPU state. Runs in three steps:
@@ -934,11 +892,19 @@ impl DeferredRenderer {
             return Ok(());
         }
 
-        self.last_camera = None;
+        self.last_frame.forget();
         self.supersample = None;
 
         // Shared resources every pass samples from: recreate first.
-        self.gbuffer = GBuffer::new(self.device.clone(), self.allocator.clone(), width, height)?;
+        let gbuffer = GBuffer::new(self.device.clone(), self.allocator.clone(), width, height)?;
+        self.scene_depth_set = DescriptorSet::new(
+            self.descriptor_set_allocator.clone(),
+            self.scene_depth_set.layout().clone(),
+            [scene_depth(&gbuffer, &self.ssao_sampler)],
+            [],
+        )
+        .map_err(|e| RenderError::from(Box::<dyn std::error::Error>::from(e)))?;
+        self.gbuffer = gbuffer;
         self.hdr_target = create_hdr_target(self.allocator.clone(), width, height)?;
 
         // Phase 1: each pass recreates its own size-dependent targets.
@@ -958,10 +924,8 @@ impl DeferredRenderer {
         // Phase 2: rebind cross-pass references against the new resources.
         self.rebind_passes()?;
 
-        // Composite/grid framebuffers are keyed to external target images
-        // and reference the old G-buffer depth — drop them.
+        // They are of target images of the old size.
         self.framebuffer_cache.clear();
-        self.grid_framebuffer_cache.clear();
 
         Ok(())
     }
@@ -1088,11 +1052,19 @@ impl DeferredRenderer {
         })
     }
 
-    /// The next frame does not follow the last one that was rendered: that one was
-    /// not shown, or one between them was not rendered.
-    pub fn forget_last_frame(&mut self) {
-        self.last_camera = None;
-        self.outline_pass.forget_mask();
+    /// Before a frame is drawn, and once for each: decides whether it goes on from the last
+    /// one.
+    pub fn begin_frame(&mut self, number: u64, shot: Shot, palette: Option<&SkinnedPaletteFrame>) {
+        let has_last_places = palette.is_some_and(|palette| palette.last.is_some());
+        if self.last_frame.begin(number, shot, has_last_places) {
+            self.outline_pass.forget_mask();
+        }
+    }
+
+    /// The GPU got the commands of the last [`render`](Self::render), and nothing about the
+    /// frame failed. The next one goes on from it only then.
+    pub fn frame_submitted(&mut self) {
+        self.last_frame.submit();
     }
 
     /// Whoever submits the command buffer keeps `materials` until the GPU is
@@ -1100,10 +1072,8 @@ impl DeferredRenderer {
     /// With `every_light` a pixel goes through all of `local_lights` rather than those of
     /// its cluster: to compare with.
     ///
-    /// With a `sample` this is one of the [`supersample::SAMPLES`] drawings of one frame, in
-    /// order, each with its jitter in `camera`. The last one leaves the whole frame in `target`.
-    /// The GPU must have finished one before the next is recorded: they share the frame's slot.
-    /// Only the picture is of use: the velocity of a new page of props is right in the first alone.
+    /// Of a frame in samples only the picture is of use: the velocity of a new page of props is
+    /// right in the first alone.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
@@ -1126,7 +1096,7 @@ impl DeferredRenderer {
         outline: &Outline,
         plankton_emitters: &[crate::engine::rendering::frame_packet::PlanktonEmitterFrameData],
         palette: Option<&SkinnedPaletteFrame>,
-        sample: Option<u32>,
+        drawing: Drawing,
         mut timer: Option<&mut GpuTimer>,
     ) -> Result<RecordedFrame, RenderError> {
         crate::profile_function!();
@@ -1135,19 +1105,15 @@ impl DeferredRenderer {
 
         let extent = self.gbuffer.framebuffer.extent();
         let render_size = Vec2::new(extent[0] as f32, extent[1] as f32);
-        let last_camera = self.last_camera;
-        // All samples of a frame follow the same one.
-        if sample.is_none_or(|sample| sample + 1 == SAMPLES) {
-            self.last_camera = Some(*camera);
-        }
-        let last_camera = last_camera
-            .filter(|last| last.shot == camera.shot && palette.is_some_and(|p| p.last.is_some()));
+        let Drawing { jitter, sample } = drawing;
+        self.last_frame.record(camera);
+        let last_camera = self.last_frame.camera().copied();
         self.render_counters.has_last_frame = last_camera.is_some().into();
-        // The jitter goes into every pass, so that what they draw agrees with
+        // The jitter goes into every pass of the scene, so that what they draw agrees with
         // the depth (`FrameUniforms::new` puts it into the mesh passes' own).
         let camera_pos = camera.position;
         let clip_from_relative =
-            camera.jittered_projection(camera.jitter, render_size) * camera.camera_from_relative;
+            camera.jittered_projection(jitter, render_size) * camera.camera_from_relative;
         // Once, for the shadow passes and the cull alike.
         let cascades = (light.shadow_enabled > 0.5).then(|| {
             let direction = light.directional_light_dir.into();
@@ -1155,7 +1121,6 @@ impl DeferredRenderer {
             cascades_around(direction, up, camera_pos, shadows)
         });
         let has_outline = !outline.is_empty();
-        let needs_depth_framebuffer = grid_visible || has_outline || !debug_draw.is_empty();
 
         if has_outline {
             self.outline_pass.make_mask(
@@ -1165,23 +1130,21 @@ impl DeferredRenderer {
             )?;
         }
 
-        let (target_framebuffer, depth_framebuffer, mut builder) = {
+        let (target_framebuffer, overlay_render_pass, mut builder) = {
             crate::profile_scope!("command_buffer_setup");
             let present = matches!(target, RenderTarget::Swapchain { .. });
-            let target_image = target.image().clone();
             let target_framebuffer =
-                self.get_or_create_framebuffer(target_image.clone(), present)?;
-            let depth_framebuffer = if needs_depth_framebuffer {
-                Some(self.get_or_create_grid_framebuffer(target_image, present)?)
-            } else {
-                None
+                self.get_or_create_framebuffer(target.image().clone(), present)?;
+            let overlay_render_pass = match present {
+                true => (self.overlay_present_render_pass.clone()).ok_or(NO_SWAPCHAIN)?,
+                false => self.overlay_render_pass.clone(),
             };
             let builder = AutoCommandBufferBuilder::primary(
                 self.command_buffer_allocator.clone(),
                 self.queue.queue_family_index(),
                 CommandBufferUsage::OneTimeSubmit,
             )?;
-            (target_framebuffer, depth_framebuffer, builder)
+            (target_framebuffer, overlay_render_pass, builder)
         };
 
         let views = cull_views(
@@ -1190,9 +1153,14 @@ impl DeferredRenderer {
             camera_pos,
             cascades.as_ref(),
         );
-        let uniforms =
-            FrameUniforms::new(camera, cascades.as_ref(), last_camera.as_ref(), render_size)
-                .with_paint(paint);
+        let uniforms = FrameUniforms::new(
+            camera,
+            jitter,
+            cascades.as_ref(),
+            last_camera.as_ref(),
+            render_size,
+        )
+        .with_paint(paint);
         // Whether the pass that writes the clusters runs, for the picture or the view of
         // them. The shader has to know: without it they are those of an older frame.
         let has_clusters = !local_lights.is_empty()
@@ -1264,7 +1232,12 @@ impl DeferredRenderer {
         // Shared state enters as Copy references instead.
         let this: &Self = &*self;
         let target_fb_ref = &target_framebuffer;
-        let depth_fb_ref = &depth_framebuffer;
+        // What is drawn over the picture begins with this.
+        let over_picture = &RenderPassBeginInfo {
+            render_pass: overlay_render_pass,
+            clear_values: vec![None],
+            ..RenderPassBeginInfo::framebuffer(target_framebuffer.clone())
+        };
         let draws_ref = &draws;
         let geometry_set_ref = &geometry_set;
         let shadow_sets_ref = &shadow_sets;
@@ -1594,10 +1567,7 @@ impl DeferredRenderer {
                         // Alpha-blends over the composited target: modify.
                         ctx.mark_read(target_res);
                         ctx.mark_write(target_res);
-                        let fb = depth_fb_ref
-                            .as_ref()
-                            .ok_or("grid pass requires the depth framebuffer")?;
-                        this.record_grid_pass(ctx.builder, fb, clip_from_relative, camera_pos)
+                        this.record_grid_pass(ctx.builder, over_picture, slot)
                     },
                 );
             }
@@ -1633,10 +1603,7 @@ impl DeferredRenderer {
                         // Alpha-blends over the composited target: modify.
                         ctx.mark_read(target_res);
                         ctx.mark_write(target_res);
-                        let fb = depth_fb_ref
-                            .as_ref()
-                            .ok_or("outline pass requires the depth framebuffer")?;
-                        this.record_outline_pass(ctx.builder, fb, outline)
+                        this.record_outline_pass(ctx.builder, over_picture, outline)
                     },
                 );
             }
@@ -1653,10 +1620,7 @@ impl DeferredRenderer {
                         // Alpha-blends over the composited target: modify.
                         ctx.mark_read(target_res);
                         ctx.mark_write(target_res);
-                        let fb = depth_fb_ref
-                            .as_ref()
-                            .ok_or("debug_draw pass requires the depth framebuffer")?;
-                        this.record_debug_draw_pass(ctx.builder, fb, debug_draw, slot)
+                        this.record_debug_draw_pass(ctx.builder, over_picture, debug_draw, slot)
                     },
                 );
             }
@@ -2066,43 +2030,24 @@ impl DeferredRenderer {
     fn record_grid_pass(
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
-        grid_fb: &Arc<Framebuffer>,
-        clip_from_relative: Mat4,
-        camera_pos: Vec3,
+        over_picture: &RenderPassBeginInfo,
+        slot: usize,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::profile_scope!("grid_pass");
 
-        let grid_extent = grid_fb.extent();
-        let grid_viewport = vulkano::pipeline::graphics::viewport::Viewport {
-            offset: [0.0, 0.0],
-            extent: [grid_extent[0] as f32, grid_extent[1] as f32],
-            depth_range: 0.0..=1.0,
-        };
-        let grid_scissor = vulkano::pipeline::graphics::viewport::Scissor {
-            offset: [0, 0],
-            extent: [grid_extent[0], grid_extent[1]],
-        };
-
-        let grid_extent_size = 500.0;
-        let grid_push =
-            GridPushConstants::new(clip_from_relative, camera_pos, grid_extent_size, 100.0);
-
+        let (viewport, scissor) = whole(&over_picture.framebuffer);
+        let sets = [&self.grid_frame_sets[slot], &self.scene_depth_set].map(Clone::clone);
         builder
-            .begin_render_pass(
-                RenderPassBeginInfo {
-                    clear_values: vec![None, None],
-                    ..RenderPassBeginInfo::framebuffer(grid_fb.clone())
-                },
-                SubpassBeginInfo {
-                    contents: SubpassContents::Inline,
-                    ..Default::default()
-                },
-            )?
+            .begin_render_pass(over_picture.clone(), SubpassBeginInfo::default())?
             .bind_pipeline_graphics(self.grid_pass.pipeline())?
-            .set_viewport(0, smallvec![grid_viewport])?
-            .set_scissor(0, smallvec![grid_scissor])?
-            .push_constants(self.grid_pass.layout(), 0, grid_push)?;
-
+            .set_viewport(0, smallvec![viewport])?
+            .set_scissor(0, smallvec![scissor])?
+            .bind_descriptor_sets(
+                PipelineBindPoint::Graphics,
+                self.grid_pass.layout(),
+                0,
+                sets.to_vec(),
+            )?;
         unsafe {
             builder.draw(4, 1, 0, 0)?;
         }
@@ -2123,7 +2068,6 @@ impl DeferredRenderer {
 
         let pass = &self.outline_pass;
         let mask = pass.mask().ok_or("outline mask not made")?;
-        let depth_set = pass.depth_set().ok_or("outline depth set not prepared")?;
         let (viewport, scissor) = whole(&mask.framebuffer);
         builder
             .begin_render_pass(
@@ -2140,7 +2084,7 @@ impl DeferredRenderer {
                 PipelineBindPoint::Graphics,
                 pass.mask_layout(),
                 0,
-                (mesh_set.clone(), depth_set.clone()),
+                (mesh_set.clone(), self.scene_depth_set.clone()),
             )?
             .bind_vertex_buffers(1, outlined.instances.clone())?;
         let mut bound = None;
@@ -2168,24 +2112,18 @@ impl DeferredRenderer {
     fn record_outline_pass(
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
-        framebuffer: &Arc<Framebuffer>,
+        over_picture: &RenderPassBeginInfo,
         outline: &Outline,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::profile_scope!("outline_pass");
 
         let pass = &self.outline_pass;
         let mask = pass.mask().ok_or("outline mask not made")?;
-        let (viewport, scissor) = whole(framebuffer);
+        let (viewport, scissor) = whole(&over_picture.framebuffer);
         let [r, g, b] = outline.first_color;
         let [other_r, other_g, other_b] = outline.others_color;
         builder
-            .begin_render_pass(
-                RenderPassBeginInfo {
-                    clear_values: vec![None, None],
-                    ..RenderPassBeginInfo::framebuffer(framebuffer.clone())
-                },
-                SubpassBeginInfo::default(),
-            )?
+            .begin_render_pass(over_picture.clone(), SubpassBeginInfo::default())?
             .bind_pipeline_graphics(pass.pipeline())?
             .set_viewport(0, smallvec![viewport])?
             .set_scissor(0, smallvec![scissor])?
@@ -2214,74 +2152,41 @@ impl DeferredRenderer {
     fn record_debug_draw_pass(
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
-        debug_fb: &Arc<Framebuffer>,
-        debug_draw: &DebugDrawData,
+        over_picture: &RenderPassBeginInfo,
+        lines: &DebugDrawData,
         slot: usize,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::profile_scope!("debug_draw_pass");
 
-        let debug_extent = debug_fb.extent();
-        let debug_viewport = vulkano::pipeline::graphics::viewport::Viewport {
-            offset: [0.0, 0.0],
-            extent: [debug_extent[0] as f32, debug_extent[1] as f32],
-            depth_range: 0.0..=1.0,
-        };
-        let debug_scissor = vulkano::pipeline::graphics::viewport::Scissor {
-            offset: [0, 0],
-            extent: [debug_extent[0], debug_extent[1]],
-        };
-
-        builder.begin_render_pass(
-            RenderPassBeginInfo {
-                clear_values: vec![None, None],
-                ..RenderPassBeginInfo::framebuffer(debug_fb.clone())
-            },
-            SubpassBeginInfo {
-                contents: SubpassContents::Inline,
-                ..Default::default()
-            },
-        )?;
-
-        builder.bind_descriptor_sets(
-            PipelineBindPoint::Graphics,
-            self.debug_draw_pass.layout(),
-            0,
-            self.debug_draw_frame_sets[slot].clone(),
-        )?;
-
-        if let Some(ref depth_buf) = debug_draw.depth_buffer {
+        let pass = &self.debug_draw_pass;
+        let (viewport, scissor) = whole(&over_picture.framebuffer);
+        let sets = [&self.debug_draw_frame_sets[slot], &self.scene_depth_set].map(Clone::clone);
+        builder
+            .begin_render_pass(over_picture.clone(), SubpassBeginInfo::default())?
+            .bind_pipeline_graphics(pass.pipeline())?
+            .set_viewport(0, smallvec![viewport])?
+            .set_scissor(0, smallvec![scissor])?
+            .bind_descriptor_sets(PipelineBindPoint::Graphics, pass.layout(), 0, sets.to_vec())?;
+        for (vertices, count, is_hidden) in [
+            (&lines.depth_buffer, lines.depth_vertex_count, true),
+            (
+                &lines.static_depth_buffer,
+                lines.static_depth_vertex_count,
+                true,
+            ),
+            (&lines.overlay_buffer, lines.overlay_vertex_count, false),
+        ] {
+            let Some(vertices) = vertices else { continue };
+            let params = debug_lines_fs::DebugLineParams {
+                is_hidden: is_hidden.into(),
+            };
             builder
-                .bind_pipeline_graphics(self.debug_draw_pass.depth_pipeline())?
-                .set_viewport(0, smallvec![debug_viewport.clone()])?
-                .set_scissor(0, smallvec![debug_scissor])?
-                .bind_vertex_buffers(0, depth_buf.clone())?;
+                .push_constants(pass.layout(), 0, params)?
+                .bind_vertex_buffers(0, vertices.clone())?;
             unsafe {
-                builder.draw(debug_draw.depth_vertex_count, 1, 0, 0)?;
+                builder.draw(count, 1, 0, 0)?;
             }
         }
-
-        if let Some(ref static_buf) = debug_draw.static_depth_buffer {
-            builder
-                .bind_pipeline_graphics(self.debug_draw_pass.depth_pipeline())?
-                .set_viewport(0, smallvec![debug_viewport.clone()])?
-                .set_scissor(0, smallvec![debug_scissor])?
-                .bind_vertex_buffers(0, static_buf.clone())?;
-            unsafe {
-                builder.draw(debug_draw.static_depth_vertex_count, 1, 0, 0)?;
-            }
-        }
-
-        if let Some(ref overlay_buf) = debug_draw.overlay_buffer {
-            builder
-                .bind_pipeline_graphics(self.debug_draw_pass.overlay_pipeline())?
-                .set_viewport(0, smallvec![debug_viewport])?
-                .set_scissor(0, smallvec![debug_scissor])?
-                .bind_vertex_buffers(0, overlay_buf.clone())?;
-            unsafe {
-                builder.draw(debug_draw.overlay_vertex_count, 1, 0, 0)?;
-            }
-        }
-
         builder.end_render_pass(SubpassEndInfo::default())?;
         Ok(())
     }
@@ -2747,6 +2652,7 @@ mod tests {
     mod far_away;
     mod ground;
     mod local_lights;
+    mod overlays;
     mod paint;
     mod particles;
     mod shadow;
@@ -2754,6 +2660,7 @@ mod tests {
     mod supersample;
     mod textures;
 
+    use super::super::supersample::SAMPLES;
     use super::*;
     use crate::engine::camera::Camera3D;
     use crate::engine::math::Aabb;
@@ -2820,6 +2727,9 @@ mod tests {
         every_light: bool,
         emitters: Vec<PlanktonEmitterFrameData>,
         grid: bool,
+        lines: DebugDrawData,
+        shot: Shot,
+        jitter: Vec2,
         /// Draws a frame in samples, each with this jitter, as the render thread does.
         supersample: Option<fn(u32) -> Vec2>,
         /// What everything is made of.
@@ -2885,6 +2795,9 @@ mod tests {
                 every_light: false,
                 emitters: Vec::new(),
                 grid: false,
+                lines: DebugDrawData::empty(),
+                shot: Shot::default(),
+                jitter: Vec2::ZERO,
                 supersample: None,
                 material: 0,
                 not_casting: Vec::new(),
@@ -2951,6 +2864,7 @@ mod tests {
             self.record(camera, things);
             let (recorded, ..) = self.last.as_ref().expect("a frame");
             Self::submit(&self.gpu, recorded);
+            self.renderer.frame_submitted();
         }
 
         fn submit(gpu: &GpuContext, recorded: &RecordedFrame) {
@@ -3004,7 +2918,9 @@ mod tests {
                 .expect("written");
             let palette = self.skinning.end_frame();
             self.slot = palette.slot;
-            let mut render = |camera: &CameraView, sample| {
+            self.renderer
+                .begin_frame(self.frame, self.shot, Some(&palette));
+            let mut render = |jitter, sample| {
                 let recorded = self.renderer.render(
                     &drawn.meshes,
                     self.props.as_ref(),
@@ -3020,25 +2936,22 @@ mod tests {
                     false,
                     self.grid,
                     camera,
-                    &DebugDrawData::empty(),
+                    &self.lines,
                     &self.settings,
                     &self.shadows,
                     self.debug_view,
                     &self.outline,
                     &self.emitters,
                     Some(&palette),
-                    sample,
+                    Drawing { jitter, sample },
                     None,
                 );
                 recorded.expect("recorded")
             };
             let recorded = match self.supersample {
-                None => render(camera, None),
+                None => render(self.jitter, None),
                 Some(of) => {
-                    let mut render = |sample| {
-                        let jitter = of(sample);
-                        render(&CameraView { jitter, ..*camera }, Some(sample))
-                    };
+                    let mut render = |sample| render(of(sample), Some(sample));
                     for sample in 0..SAMPLES - 1 {
                         Self::submit(&self.gpu, &render(sample));
                     }
@@ -3242,7 +3155,7 @@ mod tests {
                 );
             }
             // The next case is another scene.
-            stage.renderer.forget_last_frame();
+            stage.shot.cut += 1;
         }
     }
 
@@ -3267,7 +3180,7 @@ mod tests {
             palette: &[],
         };
         let mut velocity_after = |last: Camera3D| {
-            stage.renderer.forget_last_frame();
+            stage.shot.cut += 1;
             stage.draw(&last.view(), &[thing]);
             stage.draw(&front().view(), &[thing]);
             assert_eq!(stage.renderer.render_counters().has_last_frame, 1);
@@ -3296,7 +3209,7 @@ mod tests {
         };
         let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
         let [entity, other, late] = some_entities();
-        let mut camera = front().view();
+        let camera = front().view();
         let mut offset = 0.0;
         let mut moves = move |stage: &mut Stage, camera: &CameraView, entities: &[hecs::Entity]| {
             offset += 0.5;
@@ -3329,10 +3242,10 @@ mod tests {
         let (has_last, usual) = moves(&mut stage, &camera, &both);
         assert!(has_last == 1 && usual.contains(&true), "then they move");
 
-        camera.shot.camera = Some(other);
+        stage.shot.camera = Some(other);
         assert!(still(&moves(&mut stage, &camera, &both)), "another camera");
         assert!(!still(&moves(&mut stage, &camera, &both)));
-        camera.shot.cut += 1;
+        stage.shot.cut += 1;
         assert!(still(&moves(&mut stage, &camera, &both)), "another cut");
         assert!(!still(&moves(&mut stage, &camera, &both)));
 
@@ -3340,7 +3253,7 @@ mod tests {
         stage.renderer.resize(SIZE[0], SIZE[1]).expect("resized");
         assert!(still(&moves(&mut stage, &camera, &both)), "another size");
         assert!(!still(&moves(&mut stage, &camera, &both)));
-        stage.renderer.forget_last_frame();
+        stage.record(&camera, &[]);
         assert!(still(&moves(&mut stage, &camera, &both)), "a lost frame");
         assert!(!still(&moves(&mut stage, &camera, &both)));
         // One that the renderer was not told about.
@@ -3389,14 +3302,14 @@ mod tests {
         ];
         let mut camera = front();
         camera.look_at(PLACE + Vec3::new(-10.0, 1.0, 3.0), PLACE);
-        let mut camera = camera.view();
+        let camera = camera.view();
         stage.draw(&camera, &things);
         let plain = stage.picture();
         assert!(plain.iter().any(|p| *p != plain[0]), "there is a picture");
 
         let [width, height] = SIZE.map(|n| n as usize);
         for (x, y) in [(1, 0), (0, 1)] {
-            camera.jitter = Vec2::new(x as f32, y as f32);
+            stage.jitter = Vec2::new(x as f32, y as f32);
             stage.draw(&camera, &things);
             assert_eq!(stage.renderer.render_counters().has_last_frame, 1);
             assert_eq!(longest(&stage.velocity()), 0.0);
@@ -3479,7 +3392,7 @@ mod tests {
             let depth = stage.depth();
 
             let size = Vec2::new(SIZE[0] as f32, SIZE[1] as f32);
-            let uniforms = FrameUniforms::new(&camera, None, None, size);
+            let uniforms = FrameUniforms::new(&camera, Vec2::ZERO, None, None, size);
             let relative_from_clip = Mat4::from_cols_array_2d(&uniforms.relative_from_clip);
             let surface = ahead - camera.position;
             let (mut seen, mut worst) = (0, 0.0f32);
@@ -3541,7 +3454,7 @@ mod tests {
         let views = DebugView::ALL.map(|(view, _, _)| view);
         let pictures = views.map(|view| {
             stage.debug_view = view;
-            stage.renderer.forget_last_frame();
+            stage.shot.cut += 1;
             stage.draw(&camera, &things(0.0));
             stage.draw(&camera, &things(0.2));
             stage.picture()
@@ -3784,11 +3697,15 @@ mod tests {
             scale: 1.0,
             ..Default::default()
         };
+        let mask = |stage: &Stage| {
+            let mask = stage.renderer.outline_pass.mask().expect("a mask");
+            mask.framebuffer.clone()
+        };
         stage.record(&camera, &things);
-        stage.renderer.forget_last_frame();
-        // Only Vulkan's validation layer sees what is wrong with a kept one.
-        assert!(stage.renderer.outline_pass.mask().is_none());
+        let lost = mask(&stage);
         stage.draw(&camera, &things);
+        // Only Vulkan's validation layer sees what is wrong with a kept one.
+        assert!(!Arc::ptr_eq(&lost, &mask(&stage)));
         assert!(stage.picture() != plain);
     }
 
