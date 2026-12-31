@@ -265,7 +265,7 @@ the list; footer = mono count + key hints.
 
 Edit menu: History (undo/redo label the verb + object, Undo History…) · Edit (clipboard) ·
 Configuration (Editor Preferences… ⌘, / Keyboard Shortcuts… / Project Settings… ⇧⌘, / Plugins…).
-No in-menu search — the command palette (the main toolbar's search field) is the searchable command surface.
+No in-menu search — the command palette (the search field in the first row) is the searchable command surface.
 Unavailable items disable, never hide.
 
 One settings-window shell, two documents, told apart only by the title-bar scope chip:
