@@ -1153,6 +1153,7 @@ impl<'a> EmptyState<'a> {
 #[derive(Default)]
 pub struct ButtonBar {
     left: Vec<Button>,
+    note: &'static str,
     right: Vec<Button>,
 }
 
@@ -1164,6 +1165,12 @@ impl ButtonBar {
     /// Away from the others.
     pub fn left(mut self, button: Button) -> Self {
         self.left.push(button);
+        self
+    }
+
+    /// Gray words right before the buttons at the right: what comes of the first of them.
+    pub fn note(mut self, note: &'static str) -> Self {
+        self.note = note;
         self
     }
 
@@ -1192,6 +1199,22 @@ impl ButtonBar {
         let wide = rights.iter().map(|size| size.x).sum::<f32>();
         let wide = wide + GAP * rights.len().saturating_sub(1) as f32;
         let count = self.left.len();
+        if !self.note.is_empty() {
+            let style = ui.style();
+            let (font, color) = (style.fonts.body, style.palette.text_secondary);
+            let from = lefts.iter().map(|size| size.x + GAP).sum::<f32>();
+            let room = row.width() - wide - GAP - from;
+            let shown = ui.painter().elide(self.note, font, room, Elide::End);
+            let size = ui.painter().measure_text(&shown, font, None);
+            let at = Pos2::new(
+                row.max.x - wide - GAP - size.x,
+                row.center().y - size.y * 0.5,
+            );
+            ui.painter().text(at, &shown, font, color, None);
+            ui.name_next("note");
+            let area = Rect::from_min_size(at, size);
+            ui.record(id.with("note"), WidgetKind::Label, self.note, area);
+        }
         let mut clicked = None;
         ui.run_at(row, Direction::LeftToRight, id, NO_ROOM, |ui| {
             let mut x = row.min.x;
