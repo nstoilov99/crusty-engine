@@ -23,20 +23,28 @@ layout(location = 0) out vec4 out_picture;
 // The farthest that the scene is around the pixel, and how many frames are in the mean.
 layout(location = 1) out vec2 out_surface;
 
-// More frames than this are not worth more: the mean has to follow the light.
-const float MOST_FRAMES = 10.0;
+// What moves and what stands still. More frames than this are not worth more: the mean has
+// to follow the light. The fewer they are, the more a still edge flickers.
+const vec2 MOST_FRAMES = vec2(10.0, 20.0);
+// How far from the mean of the pixels around it a colour may be, in their standard deviations.
+const vec2 MOST_SPREAD = vec2(1.0, 1.5);
+// It stands still if it moves by less than about this share of a pixel.
+const float STILL = 0.25;
 // Something else was there if all of it was so much nearer than what is there now.
 const float NEARER = 0.9;
 // The sky's distance: the largest number that a half float has.
 const float SKY = 65504.0;
 
-// A bright pixel counts less, or a single one would flicker through the whole mean.
+// A bright pixel counts less, or a single one would flicker through the whole mean. By more
+// than this the edges of all that is bright would be too dark.
+const float LESS_BY_LUMA = 0.25;
+
 vec3 weighted(vec3 color) {
-    return color / (1.0 + luma(color));
+    return color / (1.0 + LESS_BY_LUMA * luma(color));
 }
 
 vec3 unweighted(vec3 color) {
-    return color / max(1.0 - luma(color), 1e-4);
+    return color / max(1.0 - LESS_BY_LUMA * luma(color), 1e-4);
 }
 
 vec3 to_ycocg(vec3 c) {
@@ -132,9 +140,11 @@ void main() {
             vec3 before = to_ycocg(weighted(sharp(last_picture, last_uv, size)));
             // Along the line to the colours of now, up to the box around them.
             vec3 off = before - mean;
-            vec3 over = abs(off) / max(spread, vec3(1e-5));
+            float still = max(1.0 - length(moved) / STILL, 0.0);
+            float most_spread = mix(MOST_SPREAD.x, MOST_SPREAD.y, still);
+            vec3 over = abs(off) / max(most_spread * spread, vec3(1e-5));
             before = mean + off / max(max(over.x, max(over.y, over.z)), 1.0);
-            frames = min(surface.g + 1.0, MOST_FRAMES);
+            frames = min(surface.g + 1.0, mix(MOST_FRAMES.x, MOST_FRAMES.y, still));
             // Particles have no velocity, so where they are or were the mean is of little use.
             float shine = max(particles, textureLod(last_picture, last_uv, 0.0).a);
             result = mix(before, now, max(1.0 / frames, shine));

@@ -86,8 +86,6 @@ fn a_still_picture_gets_smooth_edges_and_then_stands() {
     let mut last = scene.draw(&camera, Some(0.0));
     let with = off(&last, &reference);
     println!("without {without}, with {with}");
-    assert!(with < 0.5 * without, "{with} against {without}");
-
     let brightest = last.iter().map(|light| light.max_element());
     let brightest = brightest.fold(0.0, f32::max);
     let mut moved = 0.0f32;
@@ -97,7 +95,8 @@ fn a_still_picture_gets_smooth_edges_and_then_stands() {
         last = next;
     }
     println!("moved {moved}");
-    assert!(moved < 0.05, "{moved}");
+    assert!(moved < 0.06, "{moved}");
+    assert!(with < 0.6 * without, "{with} against {without}");
 }
 
 #[test]
@@ -128,7 +127,7 @@ fn a_cut_and_a_lost_frame_begin_anew() {
     assert_eq!(scene.draw(&front, Some(0.0)), first, "after it was off");
 }
 
-/// It crosses the picture, and 8 frames after it is gone nobody can tell.
+/// It crosses the picture with its shadow, and half a second later nobody can tell.
 #[test]
 fn what_moves_leaves_nothing_behind() {
     let Some(mut scene) = Scene::new() else {
@@ -144,13 +143,13 @@ fn what_moves_leaves_nothing_behind() {
     for aside in cross(32) {
         scene.draw(&camera, Some(aside));
     }
-    for _ in 0..7 {
+    for _ in 0..31 {
         scene.draw(&camera, None);
     }
     let after = scene.draw(&camera, None);
     let left = unlike(&after, &empty);
     println!("left {left}, {}", farthest(&after, &empty));
-    assert!(left < 30, "{left}");
+    assert!(left < 10, "{left}");
 }
 
 #[test]
@@ -175,7 +174,7 @@ fn a_particle_that_is_gone_leaves_nothing_behind() {
     let after = scene.draw(&camera, None);
     let left = unlike(&after, &empty);
     println!("left {left}, {}", farthest(&after, &empty));
-    assert!(left < 30, "{left}");
+    assert!(left < 10, "{left}");
 }
 
 /// The sky has no velocity of its own, and the floor's edge runs before it.

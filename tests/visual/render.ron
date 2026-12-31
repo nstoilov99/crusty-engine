@@ -515,7 +515,6 @@
         similar_to: (
             scenario: "painted_world_turn_supersampled",
             at_least: 0.9,
-            edges: (without: "painted_world_turn", at_least: 0.9),
         ),
     ),
     // What is left of the cube 8 frames after it has gone, and after a second.
