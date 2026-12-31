@@ -609,12 +609,14 @@ impl BlendSpaceEditorState {
     }
 
     /// The new sample stays: one "Add Sample" entry, with the clip if it has one by now.
+    /// Its list of clips has closed, so the list of samples goes to it.
     pub fn settle_fresh(&mut self) {
         let Some(Fresh { index, .. }) = self.fresh.take() else {
             return;
         };
         if let Some(sample) = self.doc.samples.get(index).cloned() {
             self.commit(BlendSpaceEdit::AddSample { index, sample });
+            self.reveal = Some(index);
         }
     }
 
@@ -1226,6 +1228,8 @@ mod canvas_tests {
         assert_eq!(s.doc.samples.len(), 3);
         s.redo();
         assert_eq!(s.doc.samples[3].clip, "d.anim");
+
+        assert_eq!(s.reveal, Some(i), "the list of samples goes to it");
 
         // Left without a clip, by a click elsewhere or the next edit: it stays, as one step.
         let j = s.begin_sample_at([1.0, 0.0], true);

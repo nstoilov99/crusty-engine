@@ -679,6 +679,8 @@ fn sample_rows(
     columns: &Columns,
 ) {
     let mut delete = None;
+    // A sample that was to be shown can be gone by now.
+    state.reveal = state.reveal.filter(|i| *i < state.doc.samples.len());
     for i in 0..state.doc.samples.len() {
         ui.named(&(i + 1).to_string(), |ui| {
             sample_row(ui, state, fields, columns, i, &mut delete);
@@ -774,7 +776,7 @@ fn sample_row(
     // view with it: several are added one after the other.
     let is_last = i + 1 == state.doc.samples.len();
     let shown = match !is_table && is_last {
-        true => Rect::from_min_max(row.min, row.max + Vec2::new(0.0, air + gap + h)),
+        true => Rect::from_min_max(row.min, row.max + Vec2::new(0.0, h + 4.0 * gap)),
         false => row,
     };
     if state.reveal == Some(i) {
@@ -844,9 +846,9 @@ fn sample_row(
             index: i,
             is_open: true,
         });
-        // Once more in the next frame: only then the panel knows how high it is now.
+        // The list that opens now scrolls by itself: the panel goes to the sample when
+        // the list has closed.
         ui.scroll_to(shown);
-        state.reveal = Some(i);
     }
     let (pick, _) = ui.run_at(
         clip_area,
