@@ -546,3 +546,38 @@ fn a_field_that_tab_goes_to_takes_the_next_key_before_it_is_left() {
     assert_eq!(name, "a");
     assert_eq!(h.ctx.memory.focused_widget, None);
 }
+
+/// A toolbar is one stop for Tab. Left and Right go through its widgets, and
+/// Tab comes back to the one of them that had the keyboard.
+#[test]
+fn a_toolbar_is_one_stop_for_tab() {
+    let mut h = harness_or_skip!([300, 200]);
+    let mut on = [false; 4];
+    let mut frame = |h: &mut common::Harness, events| {
+        h.frame(events, |ui: &mut Ui| {
+            let [first, left, right, last] = &mut on;
+            Checkbox::new(first, "First").show(ui);
+            ui.tab_group("bar", |ui| {
+                Checkbox::new(left, "Left").show(ui);
+                Checkbox::new(right, "Right").show(ui);
+            });
+            Checkbox::new(last, "Last").show(ui);
+        });
+        on
+    };
+    frame(&mut h, Vec::new());
+    let back = vec![Event::Key {
+        key: Key::Tab,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::SHIFT,
+    }];
+    // To the first box, to the bar and its second box, past it, and back.
+    let to_the_bar = [Key::Tab, Key::Tab, Key::ArrowRight, Key::Space];
+    for pressed in to_the_bar.into_iter().chain([Key::Tab, Key::Space]) {
+        frame(&mut h, key(pressed));
+    }
+    assert_eq!(frame(&mut h, back), [false, false, true, true]);
+    assert_eq!(frame(&mut h, key(Key::Space)), [false, false, false, true]);
+    frame(&mut h, key(Key::Escape));
+}

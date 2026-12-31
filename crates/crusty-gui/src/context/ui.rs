@@ -287,6 +287,42 @@ impl<'a> Ui<'a> {
         (response, focused)
     }
 
+    /// Draws a toolbar: Tab stops at it once, at the widget of it that had the
+    /// keyboard last, and Left and Right go through its widgets. A toolbar
+    /// inside another is a part of it.
+    pub fn tab_group<R>(
+        &mut self,
+        id_source: impl std::hash::Hash,
+        f: impl FnOnce(&mut Ui) -> R,
+    ) -> R {
+        use crate::input::Key;
+        // Not `alloc_id`: the widgets after it keep their ids.
+        let id = self.root_id.with(&("tab_group", id_source));
+        let scope = self.area();
+        let is_outer = self.ctx_mut().memory.tab_group_starts(id, scope);
+        let result = f(self);
+        if !is_outer {
+            return result;
+        }
+        let members = self.ctx_mut().memory.tab_group_ends();
+        let focused = self.ctx().memory.focused_widget;
+        let Some(at) = members.iter().position(|id| Some(*id) == focused) else {
+            return result;
+        };
+        let input = &self.ctx().input;
+        let to = if input.key_pressed(Key::ArrowRight) {
+            members.get(at + 1)
+        } else if input.key_pressed(Key::ArrowLeft) {
+            at.checked_sub(1).and_then(|at| members.get(at))
+        } else {
+            None
+        };
+        if let Some(&to) = to {
+            self.ctx_mut().memory.focused_widget = Some(to);
+        }
+        result
+    }
+
     /// Draw `f` inside the name scope `name`: every widget in it gets
     /// `name` as a segment of its path (see [`ui_tree`](crate::ui_tree)).
     pub fn named<R>(&mut self, name: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
