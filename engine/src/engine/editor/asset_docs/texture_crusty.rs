@@ -4,6 +4,7 @@ use crusty_gui::context::{CursorIcon, Ui};
 use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::paint::PaintCmd;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, FormRow, Label};
@@ -59,8 +60,7 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
         power: doc.power_for(doc.zoom_in(view), scale),
     });
     // Zoomed in, it is larger than its place.
-    let before = ui.clip_rect();
-    ui.set_clip(view.intersect(before));
+    ui.ctx_mut().paint.push(PaintCmd::PushClip(view));
     if doc.has_alpha && doc.channels == Channels::All {
         checkers(ui, place, view);
     }
@@ -70,7 +70,7 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
     // Else nobody sees where a dark one ends.
     let edge = ui.style().palette.stroke_strong;
     ui.painter().rect_stroke(place, 0.0, 1.0, edge);
-    ui.set_clip(before);
+    ui.ctx_mut().paint.push(PaintCmd::PopClip);
 }
 
 fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel) {

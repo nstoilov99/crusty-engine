@@ -5,6 +5,7 @@ use crusty_gui::context::{CursorIcon, Ui};
 use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::paint::PaintCmd;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
@@ -181,6 +182,7 @@ fn timeline(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc) {
     line.paint_ruler(ui);
     let before = ui.clip_rect();
     ui.set_clip(rect.intersect(before));
+    ui.ctx_mut().paint.push(PaintCmd::PushClip(rect));
     // Below the flags, which take the pointer from it.
     let id = Id::new(("clip timeline", &doc.path));
     let is_grabbed = doc.grab.is_some();
@@ -193,6 +195,7 @@ fn timeline(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc) {
     }
     flags(ui, &line, doc);
     line.paint_now(ui, doc.now);
+    ui.ctx_mut().paint.push(PaintCmd::PopClip);
     ui.set_clip(before);
 }
 
