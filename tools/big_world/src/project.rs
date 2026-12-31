@@ -1,6 +1,6 @@
 //! The files of the world, which are a project of their own.
 
-use crate::{height, props, random, textures};
+use crate::{height, paint, props, random, textures};
 use game_shared::collision::heights::{SPACING, SQUARES};
 use game_shared::props::{counts, to_bytes, Prop, PropKind, PropList};
 use game_shared::terrain::{Sector, SCULPTED, SECTOR_CELLS};
@@ -37,6 +37,8 @@ pub struct Change {
     pub raised: Option<IVec2>,
     /// [`height::rough`].
     pub rough: bool,
+    /// Its sectors show four materials, and not one each.
+    pub painted: bool,
 }
 
 /// All files of the middle of the world, `cells` along each side.
@@ -73,7 +75,22 @@ pub fn files(cells: i32, change: Change) -> Result<impl Iterator<Item = File>, S
     let (large, large_file) = list("large", &large);
     let (small, small_files): (Vec<_>, Vec<_>) = small.into_iter().unzip();
     let content = |(path, bytes): File| (format!("content/{path}"), bytes);
-    let sectors = square(cells / SECTOR_CELLS).map(move |at| (sector_path(at), sector(at, change)));
+    let sectors = square(cells / SECTOR_CELLS);
+    let sectors = sectors.map(move |at| (sector_path(at), sector(at, change)));
+    let painted = if change.painted {
+        cells / SECTOR_CELLS
+    } else {
+        0
+    };
+    let mut lists = Vec::new();
+    let painted: Vec<File> = square(painted)
+        .flat_map(|at| {
+            let (listed, [weights, far]) = paint::sector("big_world", at);
+            let files = [(listed.weights.clone(), weights), (listed.far.clone(), far)];
+            lists.push(listed);
+            files
+        })
+        .collect();
     let mut files = vec![
         (
             "project.ron".to_string(),
@@ -98,6 +115,10 @@ pub fn files(cells: i32, change: Change) -> Result<impl Iterator<Item = File>, S
         )),
         content(large_file),
     ];
+    if change.painted {
+        let list = text(&paint::list(lists))?;
+        files.push(content(("world/big_world.paint.ron".into(), list)));
+    }
     for material in 0..textures::EACH * 2 {
         files.extend(material_files(material)?.map(content));
     }
@@ -117,7 +138,8 @@ pub fn files(cells: i32, change: Change) -> Result<impl Iterator<Item = File>, S
     }
     let files = files
         .into_iter()
-        .chain(small_files.into_iter().map(content));
+        .chain(small_files.into_iter().map(content))
+        .chain(painted.into_iter().map(content));
     Ok(files.chain(sectors.map(content)))
 }
 
@@ -145,7 +167,7 @@ pub fn sculpted_path() -> String {
     format!("content/terrain/big_world/{SCULPTED}")
 }
 
-fn sector(at: IVec2, Change { raised, rough }: Change) -> Vec<u8> {
+fn sector(at: IVec2, Change { raised, rough, .. }: Change) -> Vec<u8> {
     let material = material_path(random(at.x, at.y, 50) as usize % textures::EACH);
     let height = if rough { height::rough } else { height::height };
     let height = height::in_sector(height, at);
@@ -164,7 +186,7 @@ fn material_name(material: usize) -> String {
     }
 }
 
-fn material_path(material: usize) -> String {
+pub(crate) fn material_path(material: usize) -> String {
     format!("materials/{}.material", material_name(material))
 }
 
@@ -347,6 +369,7 @@ mod tests {
     use super::*;
     use game_shared::collision::heights::ground_under;
     use game_shared::hash::fnv1a_64;
+    use game_shared::paint::{Far, Paint, PaintList};
     use game_shared::terrain::{sector_of, Terrain};
     use game_shared::world_grid::chunk_coord;
     use std::collections::{BTreeMap, BTreeSet};
@@ -448,6 +471,39 @@ mod tests {
                 assert_eq!(files(16, raise(raised)).is_ok(), is_there, "{raised}");
             }
         }
+    }
+
+    #[test]
+    fn the_painted_world_has_the_ground_of_the_other_and_no_line_in_it() {
+        let painted = Change {
+            painted: true,
+            ..Default::default()
+        };
+        let plain: BTreeMap<_, _> = files(8, Change::default()).expect("all made").collect();
+        let files: BTreeMap<_, _> = files(8, painted).expect("all made").collect();
+        assert!(plain.iter().all(|(path, bytes)| files[path] == *bytes));
+        assert_eq!(files.len(), plain.len() + 1 + 2 * 4);
+        let file = |path: &str| &files[&format!("content/{path}")];
+        let list = file("world/big_world.paint.ron");
+        let list: PaintList = content_format::read(list).expect("a list");
+        assert_eq!(list.check("big_world"), Ok(()));
+        let sectors = list.sectors.iter().map(|it| it.coord.into());
+        let mut paint = Paint::new(sectors);
+        let mut hashes = Vec::new();
+        for sector in &list.sectors {
+            let weights = list.weights(sector, file(&sector.weights));
+            let weights = weights.expect("weights");
+            assert_eq!(list.far(file(&sector.far)), Ok(Far::of(&weights)));
+            hashes.extend(sector.hash.to_le_bytes());
+            // All four are there.
+            for layer in 0..4 {
+                let is_there = |texel: &[u8; 4]| texel[layer] == 255;
+                assert!(weights.texels().iter().any(is_there), "{layer}");
+            }
+            assert!(paint.insert(sector.coord.into(), weights));
+        }
+        assert_eq!(paint.check_edges(), Ok(()));
+        assert_eq!(format!("{:016x}", fnv1a_64(&hashes)), "fe2b59e8df4c6e31");
     }
 
     #[test]
