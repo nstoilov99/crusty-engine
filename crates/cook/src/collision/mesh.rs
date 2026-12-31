@@ -93,6 +93,17 @@ mod tests {
     }
 
     #[test]
+    fn a_joined_part_keeps_its_own_corners() {
+        let [one, other] = [1.0, 2.0].map(|x| {
+            let mesh = mesh_with(&[[x; 3], [x, 0.0, 0.0], [0.0, x, 0.0]], false);
+            mesh_collision_geometry(&mesh).unwrap()
+        });
+        let all = joined(vec![one.clone(), other.clone()]);
+        assert_eq!(all.indices, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(all.positions, [one.positions, other.positions].concat());
+    }
+
+    #[test]
     fn rejects_skinned() {
         let mesh = mesh_with(&[[0.0; 3]], true);
         assert!(mesh_collision_geometry(&mesh).is_none());

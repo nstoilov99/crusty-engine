@@ -10,6 +10,7 @@ use crate::collision::heights::is_in_reach;
 use crate::props::{PropKind, PropList};
 use crate::terrain::SECTOR_CELLS;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// The version that is supported.
 pub const WORLD_MANIFEST_VERSION: u32 = 2;
@@ -78,8 +79,13 @@ impl WorldManifest {
             }
         }
         let of_sectors = self.sectors.iter().filter_map(|it| it.props.as_ref());
+        let mut paths = HashSet::new();
         for list in of_sectors.chain(&self.large_props) {
             is_file(&list.path, ".props")?;
+            // All of it would be there twice.
+            if !paths.insert(list.path.to_lowercase()) {
+                return Err(format!("'{}' is there twice", list.path));
+            }
             let (counts, kinds) = (list.counts.len(), self.prop_kinds.len());
             if counts != kinds {
                 return Err(format!("'{}' counts {counts} kinds of {kinds}", list.path));
@@ -220,10 +226,12 @@ mod tests {
         };
         let (mesh, material) = ("models/a.mesh", "materials/a.material");
         let props = || list("props/a.props", &[3]);
-        assert!(check(mesh, material, None, props(), props()));
+        let others = || list("props/b.props", &[3]);
+        assert!(check(mesh, material, None, props(), others()));
+        assert!(!check(mesh, material, None, props(), props()));
         assert!(check(mesh, material, None, None, None));
-        assert!(!check("../a.mesh", material, None, props(), props()));
-        assert!(!check(mesh, "", None, props(), props()));
+        assert!(!check("../a.mesh", material, None, props(), others()));
+        assert!(!check(mesh, "", None, props(), others()));
         assert!(check(mesh, material, Some(mesh), None, None));
         assert!(!check(mesh, material, Some("../a.mesh"), None, None));
         for wrong in [list("props/a.bin", &[3]), list("props/a.props", &[3, 4])] {

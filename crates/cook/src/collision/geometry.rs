@@ -96,6 +96,7 @@ pub fn cook_scene(
     let mut warnings = Vec::new();
     let mut tris = gather_mesh_triangles(world, load_model, progress, &mut warnings);
     tris.extend(gather_primitive_triangles(world, &mut warnings));
+    tris.extend(gather_prop_triangles(&streamed));
 
     let tris = subdivide_oversized(drop_degenerate(tris, &mut warnings), &mut warnings);
     let (positions, tris) = weld(tris);
@@ -103,7 +104,7 @@ pub fn cook_scene(
         true => TRIANGLES_VERSION,
         false => HEIGHTS_VERSION,
     };
-    let chunks = assign_and_emit(&positions, &tris, streamed)?;
+    let chunks = assign_and_emit(&positions, &tris, streamed.ground)?;
 
     let manifest = CollisionManifest {
         scene: scene_name.to_string(),
@@ -261,6 +262,26 @@ fn gather_primitive_triangles(world: &World, warnings: &mut Vec<String>) -> Vec<
     out
 }
 
+fn gather_prop_triangles(streamed: &Streamed) -> Vec<SourceTri> {
+    let mut out = Vec::new();
+    for (list, props) in &streamed.props {
+        for (i, prop) in props.iter().enumerate() {
+            let Some(shape) = &streamed.shapes[prop.kind as usize] else {
+                continue;
+            };
+            let matrix = prop.matrix();
+            for (number, tri) in shape.indices.as_chunks::<3>().0.iter().enumerate() {
+                let name = format!("{list}#{i}#{number}");
+                out.push(SourceTri {
+                    v: tri.map(|i| matrix.transform_point3(shape.positions[i as usize])),
+                    id: prop_id(fnv1a_64(name.as_bytes())),
+                });
+            }
+        }
+    }
+    out
+}
+
 /// The entity's GUID and the number of the triangle in it, hashed.
 fn stable_id(guid: &uuid::Uuid, tri_index: u32) -> u64 {
     let mut bytes = [0u8; 20];
@@ -271,14 +292,15 @@ fn stable_id(guid: &uuid::Uuid, tri_index: u32) -> u64 {
 
 // -------------------------------------------------------------- filtering
 
-fn is_degenerate(v: &[Vec3; 3]) -> bool {
-    let has_area = (v[1] - v[0]).cross(v[2] - v[0]).length_squared() > 1e-12;
-    !has_area || !v.iter().all(|p| p.is_finite())
-}
-
 fn drop_degenerate(tris: Vec<SourceTri>, warnings: &mut Vec<String>) -> Vec<SourceTri> {
     let before = tris.len();
-    let out: Vec<SourceTri> = tris.into_iter().filter(|t| !is_degenerate(&t.v)).collect();
+    let out: Vec<SourceTri> = tris
+        .into_iter()
+        .filter(|t| {
+            t.v.iter().all(|p| p.is_finite())
+                && (t.v[1] - t.v[0]).cross(t.v[2] - t.v[0]).length_squared() > 1e-12
+        })
+        .collect();
     let dropped = before - out.len();
     if dropped > 0 {
         warnings.push(format!(
@@ -408,11 +430,11 @@ impl ChunkBuild {
 fn assign_and_emit(
     positions: &[Vec3],
     tris: &[WeldedTri],
-    streamed: Streamed,
+    ground: Ground,
 ) -> Result<Vec<(IVec2, Vec<u8>)>, String> {
     // By row and column, as they are written.
     let mut chunks: BTreeMap<(i32, i32), ChunkBuild> = BTreeMap::new();
-    for (cell, heights) in streamed.ground {
+    for (cell, heights) in ground {
         chunks.entry((cell.y, cell.x)).or_default().ground = Some(heights);
     }
     for tri in tris {
@@ -442,14 +464,6 @@ fn assign_and_emit(
         }
     }
 
-    for (list, props) in &streamed.props {
-        for (i, prop) in props.iter().enumerate() {
-            if let Some(shape) = &streamed.shapes[prop.kind as usize] {
-                add_prop(&mut chunks, shape, prop, &format!("{list}#{i}"));
-            }
-        }
-    }
-
     let chunks = chunks.into_iter().map(|((y, x), build)| {
         let coord = IVec2::new(x, y);
         let data = ChunkData {
@@ -464,42 +478,6 @@ fn assign_and_emit(
         Ok((coord, bytes.map_err(|e| format!("cell {coord}: {e}"))?))
     });
     chunks.collect()
-}
-
-/// Its triangles, each in the chunks that it overlaps. They are not welded: a prop touches no
-/// other, and its mesh is made for this. `name` is another one for each prop.
-fn add_prop(
-    chunks: &mut BTreeMap<(i32, i32), ChunkBuild>,
-    shape: &CollisionMeshGeometry,
-    prop: &Prop,
-    name: &str,
-) {
-    let matrix = prop.matrix();
-    let place = |at: &Vec3| matrix.transform_point3(*at);
-    let positions: Vec<Vec3> = shape.positions.iter().map(place).collect();
-    // The number of each corner in the chunks that have it.
-    let mut remap: HashMap<(IVec2, u32), u32> = HashMap::new();
-    for (number, tri) in shape.indices.as_chunks::<3>().0.iter().enumerate() {
-        let p = tri.map(|i| positions[i as usize]);
-        if is_degenerate(&p) {
-            continue;
-        }
-        let id = prop_id(fnv1a_64(format!("{name}#{number}").as_bytes()));
-        let (min, max) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
-        for coord in world_grid::chunks_overlapping(min, max) {
-            let trimesh = &mut chunks.entry((coord.y, coord.x)).or_default().trimesh;
-            let local = tri.map(|i| {
-                *remap.entry((coord, i)).or_insert_with(|| {
-                    let at = world_grid::world_to_local(coord, positions[i as usize]);
-                    trimesh.vertices.push(at.to_array());
-                    trimesh.vertices.len() as u32 - 1
-                })
-            });
-            trimesh.indices.push(local);
-            trimesh.triangle_ids.push(id);
-            trimesh.triangle_flags.push(0);
-        }
-    }
 }
 
 // ------------------------------------------------------------ tessellation
@@ -702,7 +680,7 @@ mod tests {
                     "a".into(),
                     vec![prop(0, 200.0), prop(1, 20.0), prop(1, 64.0)],
                 ),
-                ("b".into(), vec![prop(1, 20.0)]),
+                ("b".into(), vec![prop(0, 200.0), prop(1, 30.0)]),
             ],
         };
         let cook = || {
@@ -721,6 +699,7 @@ mod tests {
             let chunk = read_chunk(&cooked.chunks[i].1).unwrap();
             chunk.trimesh.unwrap()
         });
+        assert_eq!(cooked.warnings.len(), 1, "{:?}", cooked.warnings);
         // One triangle of the prop on the border only touches it, and that counts for the east.
         assert_eq!(
             (west.vertices.len(), west.indices.len()),

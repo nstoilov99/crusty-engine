@@ -233,9 +233,11 @@ fn make(work: &mut Work, scene: &str, progress: &dyn Fn(f32)) -> Result<(), Erro
         });
         model.ok()
     };
-    let mut skinned = Vec::new();
-    for kind in kinds {
-        let path = kind.collision;
+    let (mut skinned, mut empty) = (Vec::new(), Vec::new());
+    for (i, kind) in kinds.into_iter().enumerate() {
+        let mut props = streamed.props.iter().flat_map(|it| &it.1);
+        let is_there = props.any(|prop| prop.kind as usize == i);
+        let path = kind.collision.filter(|_| is_there);
         let model = path.and_then(|path| Some((read_model(&path)?, path)));
         let shape = model.map(|(model, path)| {
             let (shape, skipped) = mesh::model_collision_geometry(&model);
@@ -244,12 +246,17 @@ fn make(work: &mut Work, scene: &str, progress: &dyn Fn(f32)) -> Result<(), Erro
                     "mesh '{path}' of a prop has {skipped} skinned submesh(es) — skipped"
                 ));
             }
-            mesh::joined(shape)
+            let shape = mesh::joined(shape);
+            if shape.indices.is_empty() {
+                empty.push(format!("'{path}' has nothing to collide with"));
+            }
+            shape
         });
         streamed.shapes.push(shape);
     }
     let name = scene_name(scene).unwrap_or_default();
     let cooked = geometry::cook_scene(&world, &name, streamed, &mut read_model, progress)?;
+    report.missing.extend(empty);
     report.warnings.extend(skinned);
     report.warnings.extend(cooked.warnings);
 

@@ -203,7 +203,9 @@ fn cook_props(project: &Folder) -> Cooked {
     const SCENE: &str = "scenes/a.scene";
     let write = |path: &str, bytes: &[u8]| project.write(&format!("content/{path}"), bytes);
     write(SCENE, br#"(name: "a", entities: [])"#);
-    write("terrain/0_0.heights", &flat(0.0).to_bytes());
+    for sector in ["0_0", "1_0"] {
+        write(&format!("terrain/{sector}.heights"), &flat(0.0).to_bytes());
+    }
     write(
         "rock.mesh",
         &mesh_binary_bytes(&pillar(8, [1.0, 0.5], 0.45)),
@@ -218,22 +220,37 @@ fn cook_props(project: &Folder) -> Cooked {
         size,
         heading,
     };
-    let list = [
-        prop(0, 10.0, 2.0, Vec2::new(0.6, 0.8)),
-        prop(1, 16.0, 0.5, Vec2::Y),
-        // Nobody bumps into a flower.
-        prop(2, 14.0, 1.0, Vec2::X),
-    ];
-    write("props/a.props", &props::to_bytes(&list));
+    let rock = prop(0, 10.0, 2.0, Vec2::new(0.6, 0.8));
+    let tree = prop(1, 16.0, 0.5, Vec2::Y);
+    // Nobody bumps into a flower.
+    let flower = |x| prop(2, x, 1.0, Vec2::X);
+    let list = |name: &str, props: &[Prop]| {
+        let path = format!("props/{name}.props");
+        write(&path, &props::to_bytes(props));
+        let counts = props::counts(props, 4);
+        format!(r#"Some((path: "{path}", counts: {counts:?}))"#)
+    };
+    let large = list("large", &[rock, flower(14.0)]);
+    let [west, east] = [list("west", &[tree]), list("east", &[flower(300.0)])];
     let kind = |collision| {
         format!(r#"(mesh: "no.mesh", material: "no.material", collision: {collision}),"#)
     };
-    let kinds = [r#"Some("rock.mesh")"#, r#"Some("tree.mesh")"#, "None"].map(kind);
-    let manifest = world(SCENE, &[(0, 0)]);
+    let kinds = [
+        r#"Some("rock.mesh")"#,
+        r#"Some("tree.mesh")"#,
+        "None",
+        // There is none of this one.
+        r#"Some("house.mesh")"#,
+    ];
+    let mut manifest = world(SCENE, &[(0, 0), (1, 0)]);
+    for (sector, props) in [("0_0", west), ("1_0", east)] {
+        let heights = format!(r#"heights: "terrain/{sector}.heights""#);
+        manifest = manifest.replace(&heights, &format!("{heights}, props: {props}"));
+    }
     let manifest = format!(
-        r#"{}, prop_kinds: [{}], large_props: Some((path: "props/a.props", counts: [1, 1, 1])))"#,
+        "{}, prop_kinds: [{}], large_props: {large})",
         manifest.strip_suffix(')').expect("a bracket"),
-        kinds.concat()
+        kinds.map(kind).concat()
     );
     write("world/a.world.ron", manifest.as_bytes());
     let files = AssetFiles::in_folder(project.0.join("content"));
@@ -256,23 +273,38 @@ fn props_are_cooked_into_the_cell_of_the_trace_and_again_when_a_list_or_a_mesh_c
     // Nothing of what is drawn: the meshes are not there.
     let inputs: Vec<_> = cooked.inputs().collect();
     for (input, is_read) in [
-        ("props/a.props", true),
+        ("props/large.props", true),
+        ("props/west.props", true),
+        ("props/east.props", false),
         ("rock.mesh", true),
+        ("house.mesh", false),
         ("no.mesh", false),
     ] {
         assert_eq!(inputs.contains(&input), is_read, "{input}: {inputs:?}");
     }
     assert!(cooked.is_current());
 
-    project.write("content/props/a.props", b"no list");
+    // What is broken is missing, and the rest is there.
     let files = AssetFiles::in_folder(project.0.join("content"));
-    let broken = cook(&files, "scenes/a.scene", &|_| {}).expect("cooked without them");
-    assert!(
-        broken.missing[0].contains("props/a.props"),
-        "{:?}",
-        broken.missing
-    );
-    assert!(broken.written.contains("0_0.ccol"), "{:?}", broken.written);
+    let mut bad_index = pillar(4, [1.0; 2], 1.0);
+    bad_index.meshes[0].indices[4] = 9999;
+    let nothing = mesh_binary_bytes(&Model::new(String::new()));
+    for (file, bytes, says) in [
+        ("rock.mesh", mesh_binary_bytes(&bad_index), "9999"),
+        ("rock.mesh", nothing, "nothing to collide with"),
+        ("props/large.props", b"no list".to_vec(), "no list of props"),
+    ] {
+        project.write(&format!("content/{file}"), &bytes);
+        let broken = cook(&files, "scenes/a.scene", &|_| {}).expect("cooked without it");
+        let [missing] = &broken.missing[..] else {
+            panic!("{file}: {:?}", broken.missing);
+        };
+        assert!(
+            missing.contains(file) && missing.contains(says),
+            "{missing}"
+        );
+        assert!(broken.files()["0_0.ccol"] != cooked.files()["0_0.ccol"]);
+    }
 }
 
 /// Run after a change of the format, and then `record_props_trace` in `game_shared`.

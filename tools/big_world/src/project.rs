@@ -77,7 +77,6 @@ pub fn files(cells: i32, change: Change) -> Result<impl Iterator<Item = File>, S
     let mut files = vec![
         (
             "project.ron".to_string(),
-            // Nothing names the props yet.
             format!("(\n    name: \"Big World\",\n    default_scene: \"{SCENE}\",\n)\n").into(),
         ),
         content(("input/default.input".into(), INPUT.to_vec())),
@@ -341,6 +340,7 @@ fn manifest(cells: i32, small: Vec<PropList>, large: PropList) -> WorldManifest 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_shared::collision::heights::ground_under;
     use game_shared::hash::fnv1a_64;
     use game_shared::terrain::{sector_of, Terrain};
     use game_shared::world_grid::chunk_coord;
@@ -442,6 +442,25 @@ mod tests {
             for raised in [IVec2::new(at, 0), IVec2::new(0, -at.max(-i32::MAX))] {
                 assert_eq!(files(16, raise(raised)).is_ok(), is_there, "{raised}");
             }
+        }
+    }
+
+    #[test]
+    fn the_props_of_the_rough_world_stand_on_its_ground() {
+        let rough = Change {
+            rough: true,
+            ..Default::default()
+        };
+        let files: BTreeMap<_, _> = files(16, rough).expect("all made").collect();
+        let manifest = &files["content/world/big_world.world.ron"];
+        let manifest: WorldManifest = content_format::read(manifest).expect("a manifest");
+        let read = |path: &str| Ok(files[&format!("content/{path}")].clone());
+        let (terrain, _) = Terrain::read(&manifest.sectors, read);
+        let large = manifest.large_props.expect("a list");
+        let bytes = &files[&format!("content/{}", large.path)];
+        for prop in game_shared::props::read(bytes, &large.counts).expect("a list") {
+            let ground = ground_under(prop.place.truncate(), |at| terrain.height(at));
+            assert_eq!(ground, Some(prop.place.z));
         }
     }
 
