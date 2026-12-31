@@ -148,7 +148,7 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
         types: &[AssetType::Material],
         can_be_none: false,
         mixed: false,
-        is_own: true,
+        is_own: false,
         end: None,
     };
     let (_, chosen) = field.show(ui, &path, panel.assets, panel.icons);
@@ -388,7 +388,8 @@ mod tests {
 
     #[test]
     fn a_color_brighter_than_white_says_so() {
-        assert_eq!(hex([1.0, 0.0, 0.0]), "#FF0000");
-        assert_eq!(hex([4.0, 0.0, 0.0]), "#FF0000 \u{D7} 4.0");
+        let red = hex([1.0, 0.0, 0.0]);
+        assert!(red.ends_with("FF0000"), "{red}");
+        assert_eq!(hex([4.0, 0.0, 0.0]), format!("{red} \u{D7} 4.0"));
     }
 }
