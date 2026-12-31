@@ -9180,8 +9180,16 @@ impl App {
                 continue;
             };
 
-            // Copy the file
-            match std::fs::copy(source_path, &dest_path) {
+            // A file can appear between choosing a free name and writing it.
+            let copy = || -> std::io::Result<u64> {
+                let mut source = std::fs::File::open(source_path)?;
+                let mut dest = std::fs::File::create_new(&dest_path)?;
+                std::io::copy(&mut source, &mut dest).inspect_err(|_| {
+                    drop(dest);
+                    let _ = std::fs::remove_file(&dest_path);
+                })
+            };
+            match copy() {
                 Ok(bytes) => {
                     let display_name = dest_path
                         .file_name()
