@@ -34,7 +34,7 @@ use super::edit_stack::{EditStack, ReversibleEdit};
 use super::viewport_texture::ViewportTexture;
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::import::ImportFile;
-use crate::engine::assets::mesh_import::MaterialSlot;
+use crate::engine::assets::mesh_import::{MaterialSlot, MeshImportSettings};
 use crate::engine::assets::model_loader::Model;
 use crate::engine::rendering::frame_packet::PreviewPass;
 use crate::engine::rendering::rendering_3d::SkinningBackend;
@@ -269,6 +269,7 @@ impl MeshPreviewRenderer {
 /// indexes *every* joint, so one identity for the whole skeleton is invalid.
 pub struct BindPose {
     pub palette: Vec<Mat4>,
+    pub skeleton: Vec<(Vec3, Vec3)>,
     pub vertices: usize,
     pub triangles: usize,
     pub size: Vec3,
@@ -286,6 +287,18 @@ impl BindPose {
         }
         Some(Self {
             palette: vec![Mat4::IDENTITY; model.bones.len()],
+            skeleton: model
+                .bones
+                .iter()
+                .filter_map(|bone| {
+                    let parent = model.bones.get(bone.parent_index?)?;
+                    let joint = |matrix: Mat4| matrix.inverse().transform_point3(Vec3::ZERO);
+                    Some((
+                        joint(parent.inverse_bind_matrix),
+                        joint(bone.inverse_bind_matrix),
+                    ))
+                })
+                .collect(),
             vertices: model.meshes.iter().map(|m| m.vertices.len()).sum(),
             triangles: model.meshes.iter().map(|m| m.indices.len() / 3).sum(),
             size: max - min,
@@ -513,13 +526,27 @@ impl MeshPreviewState {
 // MeshEditorData
 // ---------------------------------------------------------------------------
 
-pub struct SlotEdit {
-    before: Vec<MaterialSlot>,
-    after: Vec<MaterialSlot>,
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum MeshView {
+    #[default]
+    Material,
+    Clay,
+    Wireframe,
 }
 
-impl ReversibleEdit for SlotEdit {
-    type Doc = Vec<MaterialSlot>;
+#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct MeshChanges {
+    pub slots: Vec<MaterialSlot>,
+    pub settings: MeshImportSettings,
+}
+
+pub struct MeshEdit {
+    before: MeshChanges,
+    after: MeshChanges,
+}
+
+impl ReversibleEdit for MeshEdit {
+    type Doc = MeshChanges;
     fn apply(&self, doc: &mut Self::Doc) {
         doc.clone_from(&self.after);
     }
@@ -527,7 +554,10 @@ impl ReversibleEdit for SlotEdit {
         doc.clone_from(&self.before);
     }
     fn description(&self) -> String {
-        match self.before.len().cmp(&self.after.len()) {
+        if self.before.settings != self.after.settings {
+            return "Change import settings".into();
+        }
+        match self.before.slots.len().cmp(&self.after.slots.len()) {
             std::cmp::Ordering::Less => "Add material slot",
             std::cmp::Ordering::Greater => "Remove material slot",
             std::cmp::Ordering::Equal => "Change material",
@@ -540,10 +570,14 @@ impl ReversibleEdit for SlotEdit {
 pub struct MeshEditorData {
     /// Content-relative path (e.g. "Defeated.fbx").
     pub mesh_path: String,
-    pub material_slots: Vec<MaterialSlot>,
-    pub original: Vec<MaterialSlot>,
-    pub scale: f32,
-    pub stack: EditStack<SlotEdit>,
+    pub changes: MeshChanges,
+    pub original: MeshChanges,
+    pub stack: EditStack<MeshEdit>,
+    pub view: MeshView,
+    pub has_clips: bool,
+    pub highlight: Option<usize>,
+    pub show_skeleton: bool,
+    pub import_error: Option<String>,
     pub show_bounds: bool,
     /// Unsaved changes flag.
     pub dirty: bool,
@@ -559,12 +593,20 @@ pub struct MeshEditorData {
 
 impl MeshEditorData {
     pub fn new(mesh_path: String, import: ImportFile) -> Self {
+        let changes = MeshChanges {
+            slots: import.materials,
+            settings: import.settings,
+        };
         Self {
             mesh_path,
-            original: import.materials.clone(),
-            material_slots: import.materials,
-            scale: import.settings.scale,
+            original: changes.clone(),
+            changes,
             stack: EditStack::new(),
+            view: MeshView::Material,
+            has_clips: !import.clips.is_empty(),
+            highlight: None,
+            show_skeleton: false,
+            import_error: None,
             dirty: false,
             preview: None,
             preview_dirty: true,
@@ -575,53 +617,77 @@ impl MeshEditorData {
     }
 
     pub fn refresh(&mut self, import: ImportFile) {
-        self.scale = import.settings.scale;
-        if import.materials != self.material_slots {
-            self.original.clone_from(&import.materials);
-            self.material_slots = import.materials;
+        self.has_clips = !import.clips.is_empty();
+        let changes = MeshChanges {
+            slots: import.materials,
+            settings: import.settings,
+        };
+        if changes != self.changes {
+            self.original = changes.clone();
+            self.changes = changes;
             self.stack = EditStack::new();
         }
     }
 
-    pub fn set_slots(&mut self, after: Vec<MaterialSlot>) {
-        if after == self.material_slots {
+    pub fn edit(&mut self, after: MeshChanges) {
+        if after == self.changes {
             return;
         }
-        let before = std::mem::replace(&mut self.material_slots, after.clone());
-        self.stack.record(SlotEdit { before, after });
-        self.dirty = true;
+        let before = std::mem::replace(&mut self.changes, after.clone());
+        self.stack.record(MeshEdit { before, after });
+        self.changed();
+    }
+
+    fn changed(&mut self) {
+        self.dirty = self.changes != self.original;
         self.preview_dirty = true;
+        self.import_error = None;
     }
 
     pub fn undo(&mut self) {
-        self.stack.undo(&mut self.material_slots);
-        self.dirty = self.stack.is_dirty();
-        self.preview_dirty = true;
+        self.stack.undo(&mut self.changes);
+        self.changed();
     }
     pub fn redo(&mut self) {
-        self.stack.redo(&mut self.material_slots);
-        self.dirty = self.stack.is_dirty();
-        self.preview_dirty = true;
+        self.stack.redo(&mut self.changes);
+        self.changed();
     }
 
-    /// The slots, for a copy of unsaved work.
     pub fn text(&self) -> Result<String, String> {
-        ron::to_string(&self.material_slots).map_err(|e| e.to_string())
+        ron::to_string(&self.changes).map_err(|e| e.to_string())
     }
 
-    /// Takes the slots of such a copy, as an unsaved change.
     pub fn restore(&mut self, text: &str) -> Result<(), String> {
-        self.set_slots(ron::from_str(text).map_err(|e| e.to_string())?);
+        // Older recovery files contain only the slots.
+        let changes = ron::from_str(text)
+            .or_else(|_| {
+                ron::from_str(text).map(|slots| MeshChanges {
+                    slots,
+                    settings: self.original.settings.clone(),
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        self.edit(changes);
         self.stack.mark_unsaved();
         (self.dirty, self.preview_dirty) = (true, true);
         Ok(())
     }
 
-    /// Write the material slots to the `.import` file of the mesh.
-    pub fn save(&self) -> Result<(), Box<dyn std::error::Error>> {
+    /// Keep unrelated edits, including clip events, in the same import file.
+    pub fn save(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
+        let reimport = self.changes.settings != self.original.settings;
         ImportFile::edit(&AssetFiles::game(), &self.mesh_path, |import| {
-            import.materials = self.material_slots.clone();
-        })
+            if self.changes.slots != self.original.slots {
+                import.materials.clone_from(&self.changes.slots);
+            }
+            if reimport {
+                import.settings.clone_from(&self.changes.settings);
+            }
+        })?;
+        self.original.clone_from(&self.changes);
+        self.stack.mark_saved();
+        self.dirty = false;
+        Ok(reimport)
     }
 }
 
@@ -635,18 +701,49 @@ mod tests {
             name: "Body".into(),
             material_path: "Red.material".into(),
         };
-        data.set_slots(vec![slot.clone()]);
+        data.edit(MeshChanges {
+            slots: vec![slot.clone()],
+            ..data.changes.clone()
+        });
+        data.original.clone_from(&data.changes);
         data.stack.mark_saved();
-        data.set_slots(vec![]);
+        data.edit(MeshChanges {
+            slots: vec![],
+            ..data.changes.clone()
+        });
         data.undo();
-        assert_eq!(data.material_slots, [slot]);
+        assert_eq!(data.changes.slots, [slot]);
         assert!(!data.dirty);
         data.undo();
         assert!(data.dirty);
         data.redo();
         assert!(!data.dirty);
-        data.set_slots(vec![]);
+        data.edit(MeshChanges {
+            slots: vec![],
+            ..data.changes.clone()
+        });
         assert!(!data.stack.can_redo());
+    }
+
+    #[test]
+    fn settings_survive_recovery_and_undo_after_reimport() {
+        let mut data = MeshEditorData::new("x.obj".into(), ImportFile::default());
+        let mut changed = data.changes.clone();
+        changed.settings.scale = 0.01;
+        data.edit(changed.clone());
+        let text = data.text().unwrap();
+        data.original.clone_from(&data.changes);
+        data.stack.mark_saved();
+        data.undo();
+        assert_eq!(data.changes.settings.scale, 1.0);
+        assert!(data.dirty);
+        data.redo();
+        assert!(!data.dirty);
+        data.restore("[]").unwrap();
+        let mut fresh = MeshEditorData::new("x.obj".into(), ImportFile::default());
+        fresh.restore(&text).unwrap();
+        assert_eq!(fresh.changes.settings, changed.settings);
+        assert!(fresh.dirty);
     }
 
     #[test]
