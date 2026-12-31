@@ -1791,6 +1791,15 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 
 ## Windows Harness Gotchas (M11.5)
 
+- **A headless editor commits about 1.2 GB, so the tests run 8 at once.** One
+  per test thread took 34 GB on the PC with 32 threads and a commit limit of
+  74 GB. When Windows refuses to commit more, no message says so. A client ends
+  with `0xC0000005` inside `nvoglv64.dll` while it makes the device, with
+  `0xC00000FD` (a stack that cannot grow) or `0xC0000409` (Rust's own
+  allocation failed), or it waits in vain for its render thread (CRU-235).
+  Start clients through `client()` in `game_client/tests/common`, which waits
+  for a place. It counts within one test program: two gates at the same time
+  need twice the memory.
 - **The hosted Windows runner has no GPU.** `scripts/ci_install_vulkan.ps1`
   gives it one: the LunarG SDK (the loader, which the installer puts in
   `System32`, and the validation layer) and Mesa's lavapipe from

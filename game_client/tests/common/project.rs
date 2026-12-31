@@ -1,9 +1,9 @@
 //! The editor in a small project of its own, for tests that save files or
 //! need a scene short enough to see whole.
 
-use super::{client, repo_root, scratch, stderr};
+use super::{client, repo_root, scratch, stderr, Client};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 /// Frames between two steps: enough for a click to land and a dialog or a
 /// panel to open.
@@ -29,7 +29,7 @@ pub fn project(name: &str, files: &[&str]) -> PathBuf {
 }
 
 /// The editor on `project`'s scene, driven by `steps`.
-pub fn editor(project: &Path, steps: &[&str]) -> Command {
+pub fn editor(project: &Path, steps: &[&str]) -> Client {
     let mut command = editor_on("scenes/demo.scene", project, steps);
     command.current_dir(project);
     command
@@ -37,7 +37,7 @@ pub fn editor(project: &Path, steps: &[&str]) -> Command {
 
 /// The editor in the repository on one of its scenes, driven by `steps`. The
 /// script goes into `project`. The lines of one step are all on its frame.
-pub fn editor_on(scene: &str, project: &Path, steps: &[&str]) -> Command {
+pub fn editor_on(scene: &str, project: &Path, steps: &[&str]) -> Client {
     let script: Vec<String> = (1..)
         .zip(steps)
         .flat_map(|(n, step)| step.lines().map(move |line| (n * GAP, line)))

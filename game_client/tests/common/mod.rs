@@ -5,8 +5,10 @@
 pub mod hills;
 pub mod project;
 
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::{Condvar, Mutex};
 
 pub fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -43,16 +45,53 @@ pub fn vulkan_support() -> Option<bool> {
     found
 }
 
+/// An editor commits about 1.2 GB. With one per test thread, a PC with 32 threads
+/// ran out of memory to commit, and a client crashes where that happens to it: in
+/// the driver, in a system library or in our code (CRU-235).
+pub const CLIENTS_AT_ONCE: usize = 8;
+
+static RUNNING: Mutex<usize> = Mutex::new(0);
+static ONE_ENDED: Condvar = Condvar::new();
+
+/// A command that starts the client. It has one of the [`CLIENTS_AT_ONCE`] places
+/// until it is dropped, so keep it for as long as a `spawn`ed client runs, and
+/// never make a second one meanwhile: all the places could be waiting.
+pub struct Client(Command);
+
+impl Deref for Client {
+    type Target = Command;
+    fn deref(&self) -> &Command {
+        &self.0
+    }
+}
+
+impl DerefMut for Client {
+    fn deref_mut(&mut self) -> &mut Command {
+        &mut self.0
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        *RUNNING.lock().expect("nothing panics with it") -= 1;
+        ONE_ENDED.notify_one();
+    }
+}
+
 /// The client, headless, started in the repository root with lavapipe's
-/// vector width pinned as `verify` pins it.
-pub fn client() -> Command {
+/// vector width pinned as `verify` pins it. Waits for a place to run.
+pub fn client() -> Client {
+    let running = RUNNING.lock().expect("nothing panics with it");
+    *ONE_ENDED
+        .wait_while(running, |running| *running >= CLIENTS_AT_ONCE)
+        .expect("nothing panics with it") += 1;
     let mut command = Command::new(env!("CARGO_BIN_EXE_game"));
     command
         // The content directory is found from the working directory.
         .current_dir(repo_root())
         .env("LP_NATIVE_VECTOR_WIDTH", "256")
         .arg("--headless");
-    command
+    Client(command)
 }
 
 /// A fresh directory for one test's files.

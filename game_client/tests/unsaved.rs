@@ -212,7 +212,8 @@ fn a_curve_that_cannot_be_saved_stays_open() {
         ],
     ]
     .concat();
-    let child = editor(&dir, &steps).spawn().expect("the client starts");
+    let mut editor = editor(&dir, &steps);
+    let child = editor.spawn().expect("the client starts");
     // A folder where the save puts its temporary file makes it fail on
     // every platform.
     let in_the_way = format!("content/curves/duck_hop.curve.{}.tmp", child.id());
@@ -1109,7 +1110,8 @@ fn a_scene_that_cannot_be_saved_comes_to_the_front() {
         ],
     ]
     .concat();
-    let child = editor(&dir, &steps).spawn().expect("the client starts");
+    let mut editor = editor(&dir, &steps);
+    let child = editor.spawn().expect("the client starts");
     // A folder where the save puts its temporary file.
     let in_the_way = format!("content/scenes/demo.scene.{}.tmp", child.id());
     std::fs::create_dir(dir.join(in_the_way)).expect("writable");
