@@ -74,6 +74,10 @@ puffin = "0.19"
 # Tracy profiler integration
 tracy-client = { version = "0.17", optional = true, default-features = false, features = ["enable", "manual-lifetime"] }
 
+# How much memory `--timings` saw.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+
 [dev-dependencies]
 # The tests read the shipped content by its path in the checkout.
 rust_engine = { path = "../engine", features = ["asset-disk"] }

@@ -56,6 +56,9 @@ pub struct Scenario {
     /// the project then.
     #[serde(default)]
     pub writes: Vec<String>,
+    /// The scene is that of `cargo xtask big-world`, in its small size.
+    #[serde(default)]
+    pub big_world: bool,
 }
 
 /// The flags that [`Scenario::client_args`] sets.
@@ -71,8 +74,8 @@ const OWN_FLAGS: [&str; 8] = [
 ];
 
 impl Scenario {
-    /// Whether a packaged game can run it: it is without the editor, and the
-    /// files of the harness are not in it.
+    /// Whether a packaged game can run it: it is without the editor, and of
+    /// this project without the files of the harness.
     pub fn runs_packaged(&self) -> bool {
         let flags = |arg: &String| arg.split('=').next() == Some("--camera-path");
         let of_the_harness = self.args.iter().any(flags);
@@ -80,6 +83,7 @@ impl Scenario {
             && self.preset.is_none()
             && self.replay.is_none()
             && self.writes.is_empty()
+            && !self.big_world
             && !of_the_harness
     }
 

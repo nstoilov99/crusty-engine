@@ -258,7 +258,7 @@ pub(crate) const FIRST_CASCADE_VIEW: u32 = 1;
 /// What a frame's meshes are culled for: the camera (`clip_from_relative`, as the
 /// passes draw with it, at `camera_position`), and the shadow's cascades unless the
 /// light casts none.
-fn cull_views(
+pub fn cull_views(
     clip_from_relative: Mat4,
     camera_position: Vec3,
     cascades: Option<&[Cascade; CASCADES]>,

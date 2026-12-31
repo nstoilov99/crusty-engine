@@ -5,7 +5,9 @@
 //! monolithic load path — the streamer stays inert. Failure policy mirrors
 //! M2 collision loading: warn + degrade, never crash.
 
+use super::ground::cell_model;
 use crate::engine::assets::asset_source;
+use crate::engine::assets::Model;
 use crate::engine::collision::{collision_dir_rel, scene_name, world_manifest_rel};
 use crate::engine::ecs::events::Event;
 use game_shared::collision::format::CollisionManifest;
@@ -14,6 +16,9 @@ use game_shared::world_manifest::{CellEntry, WorldManifest};
 use glam::{IVec2, Vec2};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+/// How the mesh names of all streamed ground begin.
+const GROUND: &str = "__terrain__/";
 
 /// Emitted when the streaming center crosses into a different zone.
 /// `None` = outside all manifest cells. M4 only logs it; M5 subscription
@@ -79,14 +84,42 @@ impl LoadedWorld {
             .map(|&i| &self.manifest.cells[i])
     }
 
-    /// Of the cells that have ground. A sector that could not be read stays that way.
-    pub fn cell_coords(&self) -> HashSet<IVec2> {
-        let all = self.cell_by_coord.keys().copied();
-        all.filter(|cell| self.terrain.sector(sector_of(*cell)).is_some())
-            .collect()
+    /// Whether there is a cell with ground. A sector that could not be read stays that way.
+    pub fn has_cell(&self, coord: IVec2) -> bool {
+        #[cfg(test)]
+        tests::VISITED.set(tests::VISITED.get() + 1);
+        self.cell_by_coord.contains_key(&coord) && self.terrain.sector(sector_of(coord)).is_some()
     }
 
+    /// All that [`Self::has_cell`] is true of. Not for something that runs in every frame.
+    pub fn cell_coords(&self) -> HashSet<IVec2> {
+        let all = self.cell_by_coord.keys().copied();
+        all.filter(|cell| self.has_cell(*cell)).collect()
+    }
+
+    /// The name of the mesh of a cell's ground. There is no file of it.
+    pub fn ground_path(&self, coord: IVec2) -> String {
+        format!("{GROUND}{}/{}_{}", self.name, coord.x, coord.y)
+    }
+
+    /// Makes the mesh again that has this name. `None` for any other mesh.
+    pub fn ground(&self, path: &str) -> Option<Model> {
+        let cell = path.strip_prefix(GROUND)?.strip_prefix(&self.name)?;
+        let (x, y) = cell.strip_prefix('/')?.split_once('_')?;
+        cell_model(&self.terrain, IVec2::new(x.parse().ok()?, y.parse().ok()?))
+    }
+
+    /// Whether there is cooked collision for a cell.
+    pub fn has_chunk(&self, coord: IVec2) -> bool {
+        #[cfg(test)]
+        tests::VISITED.set(tests::VISITED.get() + 1);
+        self.cooked_chunks.contains_key(&coord)
+    }
+
+    /// Not for something that runs in every frame.
     pub fn chunk_coords(&self) -> HashSet<IVec2> {
+        #[cfg(test)]
+        tests::VISITED.set(tests::VISITED.get() + self.cooked_chunks.len());
         self.cooked_chunks.keys().copied().collect()
     }
 
@@ -142,6 +175,7 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
     // Cooked collision manifest: source of the streamable chunk set
     // (includes border slivers the world manifest doesn't list).
     let collision_rel = format!("{collision_dir}/manifest.ron");
+    let mut has_collision = true;
     let cooked_chunks: HashMap<IVec2, u64> =
         match asset_source::read_content::<CollisionManifest>(&collision_rel) {
             Ok(m) => m
@@ -153,22 +187,27 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
                 warnings.push(format!(
                     "{collision_rel}: {e} — streaming without collision chunks"
                 ));
+                has_collision = false;
                 HashMap::new()
             }
         };
 
     let mut cell_by_coord = HashMap::new();
+    let mut without_collision = Vec::new();
     for (i, cell) in manifest.cells.iter().enumerate() {
         let coord = IVec2::new(cell.coord[0], cell.coord[1]);
         if cell_by_coord.insert(coord, i).is_some() {
             warnings.push(format!("duplicate cell {coord} in {manifest_rel}"));
         }
-        if !cooked_chunks.is_empty() && !cooked_chunks.contains_key(&coord) {
-            warnings.push(format!(
-                "cell {coord}: collision chunk '{}' not in cooked manifest — cell collision degraded",
-                cell.collision_chunk
-            ));
+        if has_collision && !cooked_chunks.contains_key(&coord) {
+            without_collision.push(coord);
         }
+    }
+    if let Some(first) = without_collision.first() {
+        let count = without_collision.len();
+        warnings.push(format!(
+            "{count} cells are not in {collision_rel} and have no collision; the first is {first}"
+        ));
     }
 
     let (terrain, missing) = Terrain::read(&manifest.sectors, |path| {
@@ -204,19 +243,21 @@ fn chebyshev(a: IVec2, b: IVec2) -> i32 {
     (a.x - b.x).abs().max((a.y - b.y).abs())
 }
 
-/// Pure desired-set diff with hysteresis. `available` bounds what can load
-/// (manifest cells or cooked chunk coords); `resident` is what currently is.
+/// Pure desired-set diff with hysteresis. `resident` is what is there now, `is_resident` says
+/// so of a place, and `exists` whether the world has something for it. Asks for the places
+/// around `center` alone, however large the world is.
 pub fn diff_ops(
     center: IVec2,
-    resident: &HashSet<IVec2>,
-    available: &HashSet<IVec2>,
+    resident: impl Iterator<Item = IVec2>,
+    is_resident: impl Fn(IVec2) -> bool,
+    exists: impl Fn(IVec2) -> bool,
     config: &StreamingConfig,
 ) -> StreamOps {
     let mut loads: Vec<IVec2> = Vec::new();
     for dy in -config.r_load..=config.r_load {
         for dx in -config.r_load..=config.r_load {
             let coord = center + IVec2::new(dx, dy);
-            if available.contains(&coord) && !resident.contains(&coord) {
+            if !is_resident(coord) && exists(coord) {
                 loads.push(coord);
             }
         }
@@ -225,8 +266,6 @@ pub fn diff_ops(
     loads.sort_by_key(|c| (chebyshev(*c, center), c.y, c.x));
 
     let mut unloads: Vec<IVec2> = resident
-        .iter()
-        .copied()
         .filter(|c| chebyshev(*c, center) > config.r_unload)
         .collect();
     unloads.sort_by_key(|c| (-chebyshev(*c, center), c.y, c.x));
@@ -245,6 +284,40 @@ pub fn full_ops(center: IVec2, resident: &HashSet<IVec2>, available: &HashSet<IV
     StreamOps { loads, unloads }
 }
 
+/// What a cell is made of, of which a [`Fault`] holds back one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Ground,
+    Textures,
+    Collision,
+}
+
+/// Makes a part of a cell late, to see that a flight over the world tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fault {
+    pub part: Part,
+    pub cell: IVec2,
+    /// For how many frames, from the first that asks for it. `None` if it never comes.
+    pub frames: Option<u32>,
+}
+
+impl Fault {
+    /// Whether this part cannot be had yet. To be asked once in each frame that wants it.
+    pub fn holds_back(&mut self, part: Part, cell: IVec2) -> bool {
+        if (self.part, self.cell) != (part, cell) {
+            return false;
+        }
+        match &mut self.frames {
+            None => true,
+            Some(0) => false,
+            Some(frames) => {
+                *frames -= 1;
+                true
+            }
+        }
+    }
+}
+
 /// World streamer resource. This package carries the manifest + zone
 /// tracking + pure desired-set core; lifecycle execution (IO worker, budget,
 /// spawn/despawn) lands in package 3.
@@ -260,6 +333,8 @@ pub struct WorldStreamer {
     /// Headless, `--offset`: how far the cells stand from where they were baked. The
     /// cooked collision stays there.
     pub offset: Vec2,
+    /// Headless, `--late`: keeps a part of one cell from being there in time.
+    pub fault: Option<Fault>,
     pub(super) world: Option<LoadedWorld>,
     current_zone: Option<u32>,
     /// Lifecycle execution state (IO worker, residency, in-flight tokens).
@@ -326,6 +401,8 @@ impl WorldStreamer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_shared::terrain::Sector;
+    use game_shared::world_manifest::{ControllerRef, WORLD_MANIFEST_VERSION};
 
     fn grid(min: i32, max: i32) -> HashSet<IVec2> {
         let mut s = HashSet::new();
@@ -341,10 +418,27 @@ mod tests {
         StreamingConfig::default() // r_load = 2, r_unload = 3
     }
 
+    fn ops(
+        center: IVec2,
+        resident: &HashSet<IVec2>,
+        available: &HashSet<IVec2>,
+        config: &StreamingConfig,
+    ) -> StreamOps {
+        let is_resident = |at: IVec2| resident.contains(&at);
+        let exists = |at: IVec2| available.contains(&at);
+        diff_ops(
+            center,
+            resident.iter().copied(),
+            is_resident,
+            exists,
+            config,
+        )
+    }
+
     #[test]
     fn loads_ring_nearest_first_clamped_to_available() {
         let available = grid(-4, 3);
-        let ops = diff_ops(IVec2::new(-4, -4), &HashSet::new(), &available, &config());
+        let ops = ops(IVec2::new(-4, -4), &HashSet::new(), &available, &config());
 
         // Corner center: only the in-world quadrant of the 5×5 ring exists
         assert_eq!(ops.loads.len(), 9);
@@ -366,14 +460,14 @@ mod tests {
     fn hysteresis_keeps_lingering_ring_resident() {
         let available = grid(-4, 3);
         let center = IVec2::new(0, 0);
-        let resident: HashSet<IVec2> = diff_ops(center, &HashSet::new(), &available, &config())
+        let resident: HashSet<IVec2> = ops(center, &HashSet::new(), &available, &config())
             .loads
             .into_iter()
             .collect();
 
         // Step one cell right: old -2 column is now at distance 3 = r_unload
         // → must NOT unload (hysteresis), but new +3 column loads.
-        let ops = diff_ops(IVec2::new(1, 0), &resident, &available, &config());
+        let ops = ops(IVec2::new(1, 0), &resident, &available, &config());
         assert!(ops.unloads.is_empty());
         assert!(ops.loads.iter().all(|c| c.x == 3));
     }
@@ -386,7 +480,7 @@ mod tests {
 
         for i in 0..10 {
             let center = IVec2::new(i % 2, 0); // hop between two cells
-            let ops = diff_ops(center, &resident, &available, &cfg);
+            let ops = ops(center, &resident, &available, &cfg);
             assert!(ops.unloads.is_empty(), "oscillation caused unloads");
             resident.extend(ops.loads);
         }
@@ -396,14 +490,13 @@ mod tests {
     fn far_jump_unloads_farthest_first() {
         let available = grid(-4, 3);
         let cfg = config();
-        let resident: HashSet<IVec2> =
-            diff_ops(IVec2::new(-4, -4), &HashSet::new(), &available, &cfg)
-                .loads
-                .into_iter()
-                .collect();
+        let resident: HashSet<IVec2> = ops(IVec2::new(-4, -4), &HashSet::new(), &available, &cfg)
+            .loads
+            .into_iter()
+            .collect();
 
         let center = IVec2::new(3, 3);
-        let ops = diff_ops(center, &resident, &available, &cfg);
+        let ops = ops(center, &resident, &available, &cfg);
         // Whole old corner is beyond r_unload from (3,3)
         assert_eq!(ops.unloads.len(), resident.len());
 
@@ -422,49 +515,115 @@ mod tests {
         // Cells can leave `available` (e.g. hot reload shrank the manifest)
         let mut resident = HashSet::new();
         resident.insert(IVec2::new(9, 9));
-        let ops = diff_ops(IVec2::new(0, 0), &resident, &grid(-4, 3), &config());
+        let ops = ops(IVec2::new(0, 0), &resident, &grid(-4, 3), &config());
         assert_eq!(ops.unloads, vec![IVec2::new(9, 9)]);
     }
 
-    #[test]
-    fn zone_transition_emits_event_once() {
-        let mut streamer = WorldStreamer::default();
-        streamer.world = Some(LoadedWorld {
+    thread_local! {
+        /// The places of a world that were looked at.
+        pub(super) static VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// With flat ground and collision, `size` cells each way. Those east of the origin are in
+    /// zone 1.
+    fn world(size: i32) -> LoadedWorld {
+        let places = -size / 2..size / 2;
+        let cells = places
+            .clone()
+            .flat_map(|y| places.clone().map(move |x| [x, y]));
+        let cells: Vec<CellEntry> = cells
+            .map(|coord| CellEntry {
+                coord,
+                zone_id: u32::from(coord[0] > 0),
+                root_entity_guid: String::new(),
+                collision_chunk: String::new(),
+            })
+            .collect();
+        let coords = cells.iter().map(|cell| IVec2::from(cell.coord));
+        let mut terrain = Terrain::default();
+        for sector in coords.clone().map(sector_of).collect::<HashSet<_>>() {
+            terrain.insert(sector, Sector::new("", |_, _| 0.0));
+        }
+        LoadedWorld {
             name: "test".into(),
             collision_dir: "collision/test".into(),
+            cell_by_coord: coords.clone().zip(0..).collect(),
+            cooked_chunks: coords.map(|at| (at, 0)).collect(),
+            terrain: Arc::new(terrain),
             manifest: WorldManifest {
-                version: game_shared::world_manifest::WORLD_MANIFEST_VERSION,
+                version: WORLD_MANIFEST_VERSION,
                 scene: "scenes/test.scene".into(),
                 cell_size: 64.0,
-                controller_ref: game_shared::world_manifest::ControllerRef {
+                controller_ref: ControllerRef {
                     slope_limit_deg: 45.0,
                     step_height: 0.4,
                     jump_gap: 3.0,
                 },
                 sectors: Vec::new(),
-                cells: vec![
-                    game_shared::world_manifest::CellEntry {
-                        coord: [0, 0],
-                        zone_id: 0,
-                        root_entity_guid: String::new(),
-                        collision_chunk: String::new(),
-                    },
-                    game_shared::world_manifest::CellEntry {
-                        coord: [1, 0],
-                        zone_id: 1,
-                        root_entity_guid: String::new(),
-                        collision_chunk: String::new(),
-                    },
-                ],
+                cells,
                 zones: Vec::new(),
                 spawn_points: Vec::new(),
             },
-            cell_by_coord: [(IVec2::new(0, 0), 0), (IVec2::new(1, 0), 1)]
-                .into_iter()
-                .collect(),
-            cooked_chunks: HashMap::new(),
-            terrain: Arc::default(),
-        });
+        }
+    }
+
+    #[test]
+    fn the_ground_is_found_again_by_the_name_of_its_mesh() {
+        let world = world(8);
+        for cell in [IVec2::new(-4, 3), IVec2::ZERO] {
+            let model = world.ground(&world.ground_path(cell)).expect("ground");
+            assert_eq!(model.name, format!("cell_{}_{}", cell.x, cell.y));
+        }
+        assert!(world.ground(&world.ground_path(IVec2::splat(4))).is_none());
+        for other in [
+            "models/cube.mesh",
+            "__terrain__/other/0_0",
+            "__terrain__/test",
+        ] {
+            assert!(world.ground(other).is_none(), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_fault_holds_back_its_own_part_of_its_own_cell() {
+        let cell = IVec2::new(3, -4);
+        let fault = |frames| Fault {
+            part: Part::Ground,
+            cell,
+            frames,
+        };
+        let mut late = fault(Some(2));
+        assert!(!late.holds_back(Part::Collision, cell));
+        assert!(!late.holds_back(Part::Ground, cell + 1));
+        let frames = [(); 4].map(|()| late.holds_back(Part::Ground, cell));
+        assert_eq!(frames, [true, true, false, false]);
+        let mut never = fault(None);
+        assert!((0..100).all(|_| never.holds_back(Part::Ground, cell)));
+    }
+
+    #[test]
+    fn a_frame_looks_at_as_many_cells_in_a_large_world_as_in_a_small_one() {
+        let visited = |size: i32| {
+            let mut streamer = WorldStreamer {
+                world: Some(world(size)),
+                ..Default::default()
+            };
+            VISITED.set(0);
+            streamer.update_zone(IVec2::ZERO);
+            let (cells, chunks) = streamer.wanted(IVec2::ZERO).expect("a world");
+            assert_eq!((cells.loads.len(), chunks.loads.len()), (25, 25));
+            VISITED.get()
+        };
+        assert_eq!(visited(32), 50);
+        assert_eq!(visited(128), 50);
+    }
+
+    #[test]
+    fn zone_transition_emits_event_once() {
+        let mut streamer = WorldStreamer {
+            world: Some(world(4)),
+            ..Default::default()
+        };
 
         // Entering zone 0 from nowhere
         let e = streamer.update_zone(IVec2::new(0, 0)).unwrap();

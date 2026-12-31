@@ -163,11 +163,16 @@ pub fn resolve_materials(
     let fallback = store.fallback().clone();
     for path in &paths {
         let mut files = Vec::new();
+        let known = errors.len();
         let material = load_material(path, asset_manager, &fallback, &mut files, &mut errors)
             .inspect(|_| println!("✅ Loaded material: {path}"))
             .inspect_err(|e| errors.push(format!("Failed to load material '{path}': {e}")))
             .ok();
+        let lacks_texture = material.is_some() && errors.len() > known;
         store.insert(path, material, files);
+        if lacks_texture {
+            store.lacks_texture(path);
+        }
     }
     match store.update() {
         Ok(without) if !without.is_empty() => errors.push(format!(
