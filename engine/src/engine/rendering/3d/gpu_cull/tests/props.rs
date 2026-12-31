@@ -59,7 +59,7 @@ fn prop_pages_have_one_place_and_one_copy() {
             }]
         )
         .is_err());
-    assert!(arena.show(0).is_err());
+    assert!(!arena.show(0));
     for id in [1, 0] {
         let page = stager
             .stage(id, vec![prop(10.0 + 80.0 * id as f32)])
@@ -69,7 +69,7 @@ fn prop_pages_have_one_place_and_one_copy() {
     assert!(arena
         .add(stager.stage(0, vec![prop(1.0)]).unwrap())
         .is_err());
-    assert!(arena.show(0).is_err());
+    assert!(arena.show(0));
     let mut list = DrawList::default();
     let owner = Owner {
         entity: hecs::World::new().spawn(()),
@@ -83,9 +83,9 @@ fn prop_pages_have_one_place_and_one_copy() {
     assert!(Arc::ptr_eq(&first.snapshot, &again.snapshot));
     for frame in 0..=2000 {
         if frame % 2 == 1 {
-            arena.hide(0).unwrap();
+            arena.hide(0);
         } else if frame > 0 {
-            arena.show(0).unwrap();
+            arena.show(0);
         }
         let props = arena.frame(None, vec![0]).unwrap();
         if frame == 1 {
@@ -158,7 +158,7 @@ fn the_check_misses_a_page_that_is_not_drawn() {
             Some(error) => assert!(is_seen && error.contains("wrong about prop 0"), "{error}"),
             None => assert!(!is_seen, "nobody sees the other one"),
         }
-        arena.hide(1 - id).unwrap();
+        arena.hide(1 - id);
     }
 }
 
