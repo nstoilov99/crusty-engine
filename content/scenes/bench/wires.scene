@@ -1,0 +1,1276 @@
+(
+    version: "1.0",
+    name: "Wires",
+    entities: [
+        (
+            name: "Sun",
+            guid: Some("4810c1fc-cf60-56b2-9117-3633ac0d3fe9"),
+            components: [
+                (type: "DirectionalLight", direction: (0.6, -0.4, -0.7), color: (1.0, 1.0, 1.0), intensity: 1.5, shadow_enabled: true, shadow_normal_offset: 4.0),
+            ],
+        ),
+        (
+            name: "Wires sky",
+            guid: Some("5236f31b-6153-54aa-8a9e-47500a5bc17f"),
+            components: [
+                (type: "Sky", hour: 14.0, day_minutes: 0.0, tilt: 30.0, air: 1.0, haze: 1.0, fog: 0.0, fog_base: 6.0, fog_falloff: 15.0),
+            ],
+        ),
+        (
+            name: "Ground",
+            guid: Some("3c8bc2ce-bafa-5b04-9b8c-c609212823bc"),
+            components: [
+                (type: "Transform", position: (4.0, 0.0, -0.25), rotation: (0.0, 0.0, 0.0, 1.0), scale: (24.0, 24.0, 0.5)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/01.material"]),
+            ],
+        ),
+        (
+            name: "Wire 1",
+            guid: Some("cd19f232-aec1-5c36-a047-b1ab16cc3495"),
+            components: [
+                (type: "Transform", position: (0.0, 5.5, 2.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.0303, 0.0303, 4.4)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/dark.material"]),
+            ],
+        ),
+        (
+            name: "Wire 2",
+            guid: Some("020b1fa5-d8d0-5fb9-aeac-c94b56eb35ea"),
+            components: [
+                (type: "Transform", position: (0.0, 5.15, 2.0), rotation: (0.025, 0.0, 0.0, 0.99969), scale: (0.0303, 0.0303, 4.4)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/00.material"]),
+            ],
+        ),
+        (
+            name: "Wire 3",
+            guid: Some("da2022d5-2f41-5d12-be29-767d36f4ad00"),
+            components: [
+                (type: "Transform", position: (0.0, 4.8, 2.0), rotation: (0.05996, 0.0, 0.0, 0.9982), scale: (0.0303, 0.0303, 4.4)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/dark.material"]),
+            ],
+        ),
+        (
+            name: "Wire 4",
+            guid: Some("8ff728d7-f4dc-53e4-b23b-b4e024344557"),
+            components: [
+                (type: "Transform", position: (0.0, 4.45, 2.0), rotation: (-0.14944, 0.0, 0.0, 0.98877), scale: (0.0303, 0.0303, 4.4)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/00.material"]),
+            ],
+        ),
+        (
+            name: "Wire 5",
+            guid: Some("311261b9-3c7c-52eb-9b2e-826b3669e654"),
+            components: [
+                (type: "Transform", position: (0.5, 0.5, 3.6), rotation: (0.01, 0.0, 0.0, 0.99995), scale: (0.0303, 11.0, 0.0303)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/dark.material"]),
+            ],
+        ),
+        (
+            name: "Wire 6",
+            guid: Some("3fe723c3-94bb-522d-a072-0931f2d5c19d"),
+            components: [
+                (type: "Transform", position: (0.0, 3.5, 2.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.01515, 0.01515, 4.4)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/dark.material"]),
+            ],
+        ),
+        (
+            name: "Wire 7",
+            guid: Some("89512625-f20d-5dd9-8e2c-0ec78b3b7a32"),
+            components: [
+                (type: "Transform", position: (0.0, 3.15, 2.0), rotation: (0.025, 0.0, 0.0, 0.99969), scale: (0.01515, 0.01515, 4.4)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/00.material"]),
+            ],
+        ),
+        (
+            name: "Wire 8",
+            guid: Some("6c4e197d-38c4-5cb8-bb7b-9206447641ae"),
+            components: [
+                (type: "Transform", position: (0.0, 2.8, 2.0), rotation: (0.05996, 0.0, 0.0, 0.9982), scale: (0.01515, 0.01515, 4.4)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/dark.material"]),
+            ],
+        ),
+        (
+            name: "Wire 9",
+            guid: Some("59e03e0c-f148-5a77-a6d1-6d7329a77b15"),
+            components: [
+                (type: "Transform", position: (0.0, 2.45, 2.0), rotation: (-0.14944, 0.0, 0.0, 0.98877), scale: (0.01515, 0.01515, 4.4)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/00.material"]),
+            ],
+        ),
+        (
+            name: "Wire 10",
+            guid: Some("11555e57-7f76-53c6-8cbb-fb25ed85e751"),
+            components: [
+                (type: "Transform", position: (0.5, 0.5, 3.85), rotation: (0.01, 0.0, 0.0, 0.99995), scale: (0.01515, 11.0, 0.01515)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/dark.material"]),
+            ],
+        ),
+        (
+            name: "Wire 11",
+            guid: Some("bd5d6138-4c45-5177-bd35-fe0712d4abcc"),
+            components: [
+                (type: "Transform", position: (0.0, 1.5, 2.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.00758, 0.00758, 4.4)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/dark.material"]),
+            ],
+        ),
+        (
+            name: "Wire 12",
+            guid: Some("fbd7b557-b5aa-59eb-ba7e-56b3b4da7e84"),
+            components: [
+                (type: "Transform", position: (0.0, 1.15, 2.0), rotation: (0.025, 0.0, 0.0, 0.99969), scale: (0.00758, 0.00758, 4.4)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/00.material"]),
+            ],
+        ),
+        (
+            name: "Wire 13",
+            guid: Some("f4a63a34-6683-5bd3-a160-d065326d934d"),
+            components: [
+                (type: "Transform", position: (0.0, 0.8, 2.0), rotation: (0.05996, 0.0, 0.0, 0.9982), scale: (0.00758, 0.00758, 4.4)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/dark.material"]),
+            ],
+        ),
+        (
+            name: "Wire 14",
+            guid: Some("b6e8e4b0-3f18-5783-913e-2f998f2a9a9a"),
+            components: [
+                (type: "Transform", position: (0.0, 0.45, 2.0), rotation: (-0.14944, 0.0, 0.0, 0.98877), scale: (0.00758, 0.00758, 4.4)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/00.material"]),
+            ],
+        ),
+        (
+            name: "Wire 15",
+            guid: Some("e1bb0d4a-4961-5676-985d-1dc27269b8ef"),
+            components: [
+                (type: "Transform", position: (0.5, 0.5, 4.1), rotation: (0.01, 0.0, 0.0, 0.99995), scale: (0.00758, 11.0, 0.00758)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/dark.material"]),
+            ],
+        ),
+        (
+            name: "Trunk",
+            guid: Some("04500633-6c48-5ccd-b1f0-3ebcc06b3814"),
+            components: [
+                (type: "Transform", position: (0.5, -3.2, 0.8), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.12, 0.12, 1.6)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/dark.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 1",
+            guid: Some("56b8b6ca-a06c-5441-99fb-3f6b2ad980ac"),
+            components: [
+                (type: "Transform", position: (0.19535, -3.25075, 1.95051), rotation: (-0.00911, -0.31926, 0.4089, 0.85486), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 2",
+            guid: Some("6a903bda-d9ac-57c6-8c8f-4ef998080b3d"),
+            components: [
+                (type: "Transform", position: (0.0645, -3.62884, 1.45551), rotation: (0.67184, 0.20249, 0.70993, 0.06023), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 3",
+            guid: Some("495788ed-eedd-5e3f-bb7a-0dc60ce314c0"),
+            components: [
+                (type: "Transform", position: (0.40493, -2.87045, 1.73321), rotation: (-0.70766, 0.16931, -0.67959, 0.09327), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 4",
+            guid: Some("1ddb98bb-866d-5b4f-b071-64ac3bca96b6"),
+            components: [
+                (type: "Transform", position: (1.13322, -3.59577, 1.96162), rotation: (0.59395, 0.66508, -0.42922, -0.14375), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 5",
+            guid: Some("9f4c5940-fb50-5ffd-a7f0-889a11cd4ddc"),
+            components: [
+                (type: "Transform", position: (1.13873, -3.13923, 1.62264), rotation: (-0.74997, -0.1786, -0.55318, 0.31565), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 6",
+            guid: Some("e0d5e4cb-c8de-50d6-bfa7-9c9962030126"),
+            components: [
+                (type: "Transform", position: (0.39939, -2.90613, 2.09862), rotation: (-0.33844, 0.28206, -0.62134, -0.64795), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 7",
+            guid: Some("22dc09a1-0304-5db3-9b70-ccecba044733"),
+            components: [
+                (type: "Transform", position: (0.29368, -3.53995, 2.1706), rotation: (0.23928, -0.47395, -0.32337, 0.78329), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 8",
+            guid: Some("1a00c3a0-9fbd-50ae-9a85-d0c6d7019e30"),
+            components: [
+                (type: "Transform", position: (0.84189, -2.37583, 1.61006), rotation: (-0.37908, 0.14312, -0.42237, -0.81081), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 9",
+            guid: Some("e2b1dc76-8afa-5a50-a5a2-d5217a857108"),
+            components: [
+                (type: "Transform", position: (1.08384, -4.10173, 2.34903), rotation: (-0.62198, 0.34734, -0.40218, -0.57511), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 10",
+            guid: Some("e7270b23-1db8-58b6-b81b-ed4c8d08a7d2"),
+            components: [
+                (type: "Transform", position: (0.42181, -2.60135, 2.02936), rotation: (-0.15398, 0.00568, -0.58566, -0.79578), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 11",
+            guid: Some("13118e1b-9bf9-5aa0-9ba9-f792ba2dc724"),
+            components: [
+                (type: "Transform", position: (0.86776, -2.09517, 2.10512), rotation: (-0.63894, -0.0844, -0.76462, 0.00051), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 12",
+            guid: Some("9f1f2840-23ab-5c87-ba09-b99a9b0cedc2"),
+            components: [
+                (type: "Transform", position: (1.3274, -3.3746, 1.60478), rotation: (-0.61154, -0.4744, 0.62327, -0.11185), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 13",
+            guid: Some("1bbfa8ed-8c85-54ac-9b70-a62b654d44e8"),
+            components: [
+                (type: "Transform", position: (1.29312, -3.95736, 1.96786), rotation: (-0.67599, 0.45804, -0.49323, -0.29994), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 14",
+            guid: Some("1b976b61-ec54-5e6c-a829-901e7269a4ff"),
+            components: [
+                (type: "Transform", position: (0.07093, -3.20264, 2.16186), rotation: (-0.08593, 0.27571, 0.03154, 0.95687), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 15",
+            guid: Some("28a78fad-08b2-5aad-9e18-72ba9314223d"),
+            components: [
+                (type: "Transform", position: (0.4787, -4.29321, 2.33846), rotation: (0.63011, 0.2514, -0.63662, 0.36671), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 16",
+            guid: Some("5b84339d-0a0c-533c-b0c3-bfe1d4dd4296"),
+            components: [
+                (type: "Transform", position: (0.41721, -2.4036, 2.51019), rotation: (-0.50928, 0.69357, -0.37325, -0.34683), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 17",
+            guid: Some("6f93efe6-5a49-5284-afad-ff10537fe2a4"),
+            components: [
+                (type: "Transform", position: (0.9641, -3.45378, 1.90412), rotation: (-0.52679, -0.55093, 0.31911, 0.56315), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 18",
+            guid: Some("f5cb4328-62ef-58f8-97e2-4f2b9ce874d1"),
+            components: [
+                (type: "Transform", position: (0.7883, -3.92372, 1.91132), rotation: (0.88927, -0.21309, 0.26528, -0.30564), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 19",
+            guid: Some("61666dcd-c6ec-5a7f-b1db-52c26fd39158"),
+            components: [
+                (type: "Transform", position: (0.50793, -2.30183, 2.73735), rotation: (0.06772, 0.57229, 0.39626, 0.71476), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 20",
+            guid: Some("da023cac-bce9-5571-9638-7fa88c29e980"),
+            components: [
+                (type: "Transform", position: (1.4141, -3.16423, 2.30735), rotation: (0.52611, -0.61004, -0.47481, 0.35443), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 21",
+            guid: Some("3e0b992e-b134-5182-91c7-75661053f9a9"),
+            components: [
+                (type: "Transform", position: (0.67716, -3.59174, 2.48552), rotation: (0.70974, 0.0364, -0.41952, -0.56475), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 22",
+            guid: Some("894a31da-45f4-51cd-a5ce-2e4e4e2bc69b"),
+            components: [
+                (type: "Transform", position: (-0.25824, -4.0168, 2.30324), rotation: (0.67666, 0.15382, 0.35503, -0.62644), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 23",
+            guid: Some("50207ccb-580a-5fae-aec9-e4a3144a6cc8"),
+            components: [
+                (type: "Transform", position: (-0.09431, -3.97073, 1.9853), rotation: (-0.56146, 0.09962, -0.34407, -0.74596), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 24",
+            guid: Some("c24a7b16-130c-5004-8be2-2a28ec2bd233"),
+            components: [
+                (type: "Transform", position: (1.11582, -2.49092, 1.95149), rotation: (0.7012, -0.03975, 0.50087, -0.50584), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 25",
+            guid: Some("401158de-bfd6-5964-9010-9bf078ccf78b"),
+            components: [
+                (type: "Transform", position: (0.30197, -4.18072, 1.88985), rotation: (-0.3954, 0.59273, 0.36491, 0.59932), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 26",
+            guid: Some("2b8c994b-3559-52a8-b199-8127fc8e1df9"),
+            components: [
+                (type: "Transform", position: (0.7058, -3.42788, 2.51788), rotation: (0.97725, 0.00435, 0.13743, -0.16145), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 27",
+            guid: Some("e62e214c-aa73-5b55-aeb1-40ea26fc28b7"),
+            components: [
+                (type: "Transform", position: (0.16748, -2.80552, 1.9505), rotation: (-0.01294, -0.50755, 0.09322, 0.85647), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 28",
+            guid: Some("af62c853-8a46-5141-a176-387975e42d56"),
+            components: [
+                (type: "Transform", position: (-0.17098, -2.98581, 2.30538), rotation: (0.47724, 0.83116, 0.20571, -0.19771), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 29",
+            guid: Some("dca30920-8b13-5bef-94fc-7b4123df8bfe"),
+            components: [
+                (type: "Transform", position: (0.75135, -2.97481, 1.74468), rotation: (-0.74007, 0.47468, -0.42659, 0.21211), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 30",
+            guid: Some("e35b3f42-ce31-5900-865c-5f21307bba69"),
+            components: [
+                (type: "Transform", position: (0.7419, -3.43787, 1.34819), rotation: (-0.16451, 0.79835, -0.43812, 0.37898), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 31",
+            guid: Some("7a059770-f79e-598b-b670-1737f4af6cb1"),
+            components: [
+                (type: "Transform", position: (0.37729, -2.61542, 1.33425), rotation: (0.55598, 0.19381, -0.69922, -0.40549), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 32",
+            guid: Some("e67133e7-f414-5526-83d6-1d74d4b5f3b5"),
+            components: [
+                (type: "Transform", position: (0.38936, -2.32853, 1.59301), rotation: (0.00389, -0.99066, -0.10964, 0.08103), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 33",
+            guid: Some("ca6d7646-5d53-57fe-bcda-94bb26c93a3b"),
+            components: [
+                (type: "Transform", position: (0.29933, -2.49983, 2.53754), rotation: (-0.39233, 0.32438, -0.3883, 0.76816), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 34",
+            guid: Some("e5c3a47c-90e4-5164-90fc-4f24b5bba33e"),
+            components: [
+                (type: "Transform", position: (1.08186, -3.6749, 1.5056), rotation: (0.27973, -0.55817, 0.43645, 0.64784), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 35",
+            guid: Some("591914ff-5464-5ab5-bc48-f6b3820ec505"),
+            components: [
+                (type: "Transform", position: (-0.00831, -4.22245, 2.09591), rotation: (-0.88319, -0.18026, -0.09876, -0.42158), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 36",
+            guid: Some("71036704-4f9e-5eb7-8947-9793603e9ce8"),
+            components: [
+                (type: "Transform", position: (-0.04143, -3.40895, 1.41249), rotation: (-0.00802, -0.25463, 0.93963, 0.22845), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 37",
+            guid: Some("cba01721-c26d-526d-909b-024d46815cde"),
+            components: [
+                (type: "Transform", position: (0.73971, -3.70773, 1.60084), rotation: (0.07293, -0.80687, 0.46127, 0.36176), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 38",
+            guid: Some("24628637-012f-5749-944b-c93304c272cd"),
+            components: [
+                (type: "Transform", position: (0.79324, -4.26382, 1.67527), rotation: (-0.07311, 0.31885, -0.28429, 0.9012), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 39",
+            guid: Some("68d817da-e19a-5d58-bfbf-bf4670ea9efc"),
+            components: [
+                (type: "Transform", position: (0.14114, -2.46673, 2.61846), rotation: (-0.33583, -0.42999, -0.26152, 0.7962), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 40",
+            guid: Some("b7074ab4-5b78-567e-aaf4-3b0188c1dd19"),
+            components: [
+                (type: "Transform", position: (0.69702, -3.12553, 2.45601), rotation: (-0.98311, -0.14046, -0.04588, 0.10802), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 41",
+            guid: Some("e373987e-84e5-5e0e-8363-7b4103e9c84a"),
+            components: [
+                (type: "Transform", position: (0.4936, -4.15997, 2.70434), rotation: (-0.4045, -0.40309, 0.20338, 0.79532), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 42",
+            guid: Some("c17c8d12-7b8c-5ccf-9e86-4b81fd4fd44f"),
+            components: [
+                (type: "Transform", position: (0.98304, -3.86605, 1.94518), rotation: (-0.10522, -0.17642, 0.37745, -0.90296), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 43",
+            guid: Some("ee1ac5a5-7eb2-53a6-a4a5-d3e75c0858d1"),
+            components: [
+                (type: "Transform", position: (1.20206, -3.96759, 2.32879), rotation: (-0.74159, -0.46238, -0.4685, 0.12944), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 44",
+            guid: Some("cda89542-c7aa-5ede-95e5-289c140dccf5"),
+            components: [
+                (type: "Transform", position: (1.31842, -2.91965, 2.27455), rotation: (-0.39351, -0.79051, 0.45822, -0.10138), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 45",
+            guid: Some("56cc3702-5e6a-5505-8073-226d92d45778"),
+            components: [
+                (type: "Transform", position: (0.00235, -3.3033, 2.85171), rotation: (0.28127, -0.63502, 0.01781, 0.71925), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 46",
+            guid: Some("4724e490-86e4-5fa4-bd04-19dcde7c58c5"),
+            components: [
+                (type: "Transform", position: (0.79038, -3.86267, 1.68381), rotation: (-0.65681, 0.11106, 0.73717, 0.11334), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 47",
+            guid: Some("3bae9a54-149f-5a6c-9119-9c80ccc0b01a"),
+            components: [
+                (type: "Transform", position: (0.17639, -2.76844, 1.80809), rotation: (0.54621, -0.21513, 0.79034, 0.1753), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 48",
+            guid: Some("8d64f2a6-16d6-5409-a961-0dbce9644fb5"),
+            components: [
+                (type: "Transform", position: (1.02277, -3.0458, 2.81051), rotation: (-0.64509, -0.02426, -0.6676, -0.37092), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 49",
+            guid: Some("d1a6dd85-c684-58a0-8f89-2cb810e23460"),
+            components: [
+                (type: "Transform", position: (1.01256, -2.94767, 2.15472), rotation: (-0.70005, 0.36902, -0.5072, 0.34131), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 50",
+            guid: Some("1fe89e21-58ef-52d8-bd02-ce19ca8f482d"),
+            components: [
+                (type: "Transform", position: (1.14438, -3.52689, 2.7084), rotation: (0.49003, 0.49072, 0.45793, -0.5562), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 51",
+            guid: Some("b1c2f38f-ae11-5488-a302-ff3eccc29734"),
+            components: [
+                (type: "Transform", position: (0.07322, -3.03807, 1.5231), rotation: (0.61287, 0.1203, -0.45475, 0.63491), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 52",
+            guid: Some("d905634b-b9a6-54d5-9efb-f72be4245bce"),
+            components: [
+                (type: "Transform", position: (1.52396, -2.96029, 2.17709), rotation: (-0.21435, -0.68324, 0.01438, 0.69788), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 53",
+            guid: Some("6f8dc5af-bfbf-582a-b2d2-f6111992a85d"),
+            components: [
+                (type: "Transform", position: (0.16345, -4.21903, 1.95421), rotation: (-0.65837, -0.61567, -0.33008, 0.28026), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 54",
+            guid: Some("2becafa5-a332-5605-894c-31a1d4d958dd"),
+            components: [
+                (type: "Transform", position: (1.06846, -2.8252, 1.55239), rotation: (0.34083, -0.90569, 0.20731, 0.14347), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 55",
+            guid: Some("29bc8d81-a1c6-5943-9b62-d2ad57f34486"),
+            components: [
+                (type: "Transform", position: (0.57998, -4.23241, 2.12936), rotation: (-0.35591, -0.61958, 0.61981, -0.32448), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 56",
+            guid: Some("13b7c5af-fec7-542c-8ae0-06b8139fab96"),
+            components: [
+                (type: "Transform", position: (0.61231, -2.11523, 1.71053), rotation: (-0.82412, 0.31972, -0.46449, 0.05345), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 57",
+            guid: Some("f3679033-074f-5a0e-9e95-b7df13e071c8"),
+            components: [
+                (type: "Transform", position: (1.07355, -3.36646, 1.69133), rotation: (0.1315, 0.53719, -0.34279, 0.75936), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 58",
+            guid: Some("513e9fc6-7cc8-5c3c-b5d1-467b99124c99"),
+            components: [
+                (type: "Transform", position: (1.22273, -3.3154, 1.63626), rotation: (0.397, 0.82291, -0.19635, 0.3559), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 59",
+            guid: Some("11e7c9e8-ddd0-5359-a370-35a85d56a51d"),
+            components: [
+                (type: "Transform", position: (0.09494, -3.16901, 2.91153), rotation: (0.70624, -0.16657, -0.68723, -0.03452), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 60",
+            guid: Some("461e5843-d118-5dd0-8831-c575683a9c3a"),
+            components: [
+                (type: "Transform", position: (0.74768, -2.749, 1.73854), rotation: (0.85428, -0.19316, 0.47927, 0.05662), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 61",
+            guid: Some("7f1f44cd-3359-5099-be31-69e3b5a1fc4d"),
+            components: [
+                (type: "Transform", position: (0.87173, -2.81283, 2.67112), rotation: (0.7174, -0.08216, 0.52966, 0.44502), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 62",
+            guid: Some("94cadf8e-24b1-5cea-8551-e0c598a45ce2"),
+            components: [
+                (type: "Transform", position: (-0.32327, -2.72116, 1.8702), rotation: (0.54942, 0.65992, -0.36348, 0.36129), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 63",
+            guid: Some("3011603d-a872-5878-83bd-38f8f7921b79"),
+            components: [
+                (type: "Transform", position: (-0.18509, -2.42295, 1.7223), rotation: (0.35797, -0.03598, -0.50191, -0.78655), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 64",
+            guid: Some("21f6a518-5fcc-52fc-ae75-5c43e8cb797d"),
+            components: [
+                (type: "Transform", position: (0.63411, -2.05013, 2.37161), rotation: (0.01093, -0.83934, 0.30097, 0.45255), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 65",
+            guid: Some("338d0baf-f17c-5b51-93d6-0c0daf3840bc"),
+            components: [
+                (type: "Transform", position: (0.07866, -3.76082, 2.70166), rotation: (-0.00095, -0.40006, 0.91645, 0.0088), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 66",
+            guid: Some("bb44c29c-fb87-5dcf-a46e-3273bb86505c"),
+            components: [
+                (type: "Transform", position: (0.42407, -3.21152, 2.93194), rotation: (-0.48741, -0.83203, -0.25729, -0.06301), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 67",
+            guid: Some("31cdc9f8-4798-59a8-a28b-846f59b1c927"),
+            components: [
+                (type: "Transform", position: (1.12742, -2.62763, 2.35405), rotation: (-0.17195, 0.37557, -0.46688, 0.78192), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 68",
+            guid: Some("4f00d1b6-618a-5ebc-9b89-0b0a6c7c1127"),
+            components: [
+                (type: "Transform", position: (0.78156, -2.47119, 1.88527), rotation: (-0.65474, 0.20606, -0.71143, 0.15074), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 69",
+            guid: Some("5dba72a7-6b23-5a51-a4f4-2c554e448a00"),
+            components: [
+                (type: "Transform", position: (-0.37189, -3.19525, 2.56019), rotation: (-0.16754, 0.6923, 0.20406, 0.67157), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 70",
+            guid: Some("3b11c915-8a55-5fe9-b1fc-032b41fa01c3"),
+            components: [
+                (type: "Transform", position: (-0.16543, -2.39822, 2.49256), rotation: (0.08738, 0.62021, -0.25138, 0.73791), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 71",
+            guid: Some("15d9c245-ac9b-5258-84e8-7bdcaf807f65"),
+            components: [
+                (type: "Transform", position: (1.0779, -2.79383, 2.2166), rotation: (-0.124, 0.60813, -0.38078, 0.68542), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 72",
+            guid: Some("692d1675-526b-5b02-8e94-806e5fb37f8b"),
+            components: [
+                (type: "Transform", position: (-0.17926, -3.5121, 2.29038), rotation: (0.53504, -0.40349, 0.72552, -0.15671), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 73",
+            guid: Some("5f55f804-a96a-5771-9c73-0cd977d144f9"),
+            components: [
+                (type: "Transform", position: (0.94809, -3.59249, 1.82793), rotation: (0.7393, -0.02916, -0.52222, -0.42411), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 74",
+            guid: Some("fa256da1-83e6-53f4-95f5-abd3a0283660"),
+            components: [
+                (type: "Transform", position: (0.02592, -2.29417, 2.22415), rotation: (-0.55647, 0.24408, -0.46761, -0.64196), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 75",
+            guid: Some("322f3632-6e00-515c-bab4-16d82fbee5b3"),
+            components: [
+                (type: "Transform", position: (-0.1228, -4.17885, 2.1904), rotation: (0.48079, -0.5676, 0.51177, 0.42985), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 76",
+            guid: Some("201140f8-ce82-596d-b5f6-dc1853bbc8f2"),
+            components: [
+                (type: "Transform", position: (1.19071, -2.78248, 2.3293), rotation: (0.03683, -0.72553, 0.67338, 0.13713), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 77",
+            guid: Some("29199365-8fb9-55ec-ad53-0e87746de718"),
+            components: [
+                (type: "Transform", position: (0.52182, -2.76553, 2.57565), rotation: (0.39967, -0.55254, 0.605, 0.41104), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 78",
+            guid: Some("7cff9b94-3435-5ca4-b031-24aef697d761"),
+            components: [
+                (type: "Transform", position: (0.9491, -4.04214, 2.1558), rotation: (-0.61927, 0.12873, 0.61379, 0.47244), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 79",
+            guid: Some("0197a926-1374-57c6-8a81-7acc7b6398dc"),
+            components: [
+                (type: "Transform", position: (0.54335, -4.21708, 2.03676), rotation: (-0.44773, -0.11687, -0.70039, 0.54344), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 80",
+            guid: Some("1c758a67-9434-5940-90b7-c1e0e068f04d"),
+            components: [
+                (type: "Transform", position: (-0.23792, -3.80605, 2.38268), rotation: (-0.08296, -0.85871, 0.49125, 0.12), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 81",
+            guid: Some("de0f077a-8587-5f74-8825-134df4b62598"),
+            components: [
+                (type: "Transform", position: (0.67673, -3.24786, 2.78867), rotation: (0.89792, -0.36625, 0.08807, 0.22769), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 82",
+            guid: Some("9b861e26-111c-51fd-b477-3b69d71b4576"),
+            components: [
+                (type: "Transform", position: (0.02172, -3.83917, 2.75739), rotation: (0.28601, -0.89862, -0.30737, 0.12733), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 83",
+            guid: Some("7ee619ad-f6f6-5d95-b1ae-cd84d1642001"),
+            components: [
+                (type: "Transform", position: (0.50934, -2.08405, 1.85533), rotation: (0.04285, 0.85822, -0.38358, 0.33836), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 84",
+            guid: Some("c01cb7e6-3ca0-5a66-97d4-5c0f9f921114"),
+            components: [
+                (type: "Transform", position: (0.1587, -2.97072, 1.71074), rotation: (0.65761, 0.13135, 0.68704, -0.27977), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 85",
+            guid: Some("228b7bf0-c6dd-5c13-84ec-094ebd86f9ea"),
+            components: [
+                (type: "Transform", position: (0.55822, -3.914, 2.82473), rotation: (0.30983, -0.34869, 0.73357, 0.49426), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 86",
+            guid: Some("2a8949ee-7236-5e0d-8eb5-3f62905aa1f2"),
+            components: [
+                (type: "Transform", position: (0.05657, -3.28336, 1.75285), rotation: (-0.25639, -0.95626, 0.13392, 0.04353), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 87",
+            guid: Some("297ab3f9-8d17-5562-9028-7deecef70109"),
+            components: [
+                (type: "Transform", position: (-0.05712, -2.85624, 2.1289), rotation: (0.03944, 0.53466, 0.70796, 0.45975), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 88",
+            guid: Some("5ad40107-468c-510e-9e34-a742d532a091"),
+            components: [
+                (type: "Transform", position: (-0.17554, -3.93474, 2.21267), rotation: (0.33279, 0.68591, 0.64576, 0.04217), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 89",
+            guid: Some("9f8e7c54-cfc6-5ce2-827e-bfb129e3bfb2"),
+            components: [
+                (type: "Transform", position: (-0.05382, -2.20651, 2.11283), rotation: (-0.70298, 0.28124, -0.16138, 0.63299), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 90",
+            guid: Some("afc2f60c-0fc1-5959-b275-d88fd0b0aead"),
+            components: [
+                (type: "Transform", position: (1.15168, -2.72034, 1.82919), rotation: (0.54255, 0.38815, -0.05413, 0.743), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 91",
+            guid: Some("00060b27-07dd-5904-8de2-aae990b253b3"),
+            components: [
+                (type: "Transform", position: (1.47393, -3.27923, 1.81839), rotation: (0.42808, 0.81361, -0.35428, 0.1711), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 92",
+            guid: Some("b97cf05a-8300-541f-b885-dda82dbf0934"),
+            components: [
+                (type: "Transform", position: (0.76725, -2.42058, 2.00872), rotation: (-0.3187, 0.23165, 0.90977, 0.13076), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 93",
+            guid: Some("17699179-4bd8-5a59-819c-eb1b58e6ae6a"),
+            components: [
+                (type: "Transform", position: (0.84653, -3.74967, 2.67692), rotation: (-0.30263, -0.82652, 0.47449, 0.01197), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 94",
+            guid: Some("15e92750-4fd9-51c2-89c6-eba109d5bf65"),
+            components: [
+                (type: "Transform", position: (0.01169, -3.00493, 1.45681), rotation: (0.01531, 0.63465, -0.20597, 0.74469), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 95",
+            guid: Some("79e133fc-dceb-5d26-bdc5-fe053987e688"),
+            components: [
+                (type: "Transform", position: (0.74428, -3.41094, 2.1684), rotation: (0.39983, -0.58018, 0.34949, 0.61756), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 96",
+            guid: Some("c1b8b61c-37a0-5a9c-83be-ada2a8f71c1c"),
+            components: [
+                (type: "Transform", position: (0.11459, -3.36464, 2.33433), rotation: (-0.51428, 0.57259, 0.47125, 0.43078), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 97",
+            guid: Some("baa02666-97d2-580e-8a6f-054e97f66448"),
+            components: [
+                (type: "Transform", position: (0.90607, -3.48411, 1.72772), rotation: (0.20544, 0.40694, -0.11622, 0.88243), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 98",
+            guid: Some("220f4e0b-4fde-5ac8-aa40-0d830ac8810b"),
+            components: [
+                (type: "Transform", position: (0.9597, -2.13313, 1.89383), rotation: (-0.68987, 0.09733, 0.69992, 0.15726), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 99",
+            guid: Some("ad59beff-2a47-5c40-9bdb-cf0000e0ffe5"),
+            components: [
+                (type: "Transform", position: (0.74643, -3.14885, 1.35193), rotation: (0.27817, -0.37347, 0.59712, 0.65314), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 100",
+            guid: Some("2a5cc0c6-66d3-5553-b94e-eb5044458bc8"),
+            components: [
+                (type: "Transform", position: (0.2365, -3.41075, 2.38285), rotation: (-0.2004, 0.81111, -0.54949, 0.002), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 101",
+            guid: Some("4ff2847b-40f8-5997-b71d-1b1d320cc473"),
+            components: [
+                (type: "Transform", position: (-0.05415, -3.02226, 2.13366), rotation: (-0.36869, -0.30672, -0.73786, 0.47493), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 102",
+            guid: Some("8e0d1ee0-f4b0-562b-ad4a-71d199d83ef5"),
+            components: [
+                (type: "Transform", position: (0.36557, -2.81094, 2.88951), rotation: (-0.45895, 0.17638, -0.20238, -0.84693), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 103",
+            guid: Some("9c4374de-9432-5026-bfc0-46694cabc57f"),
+            components: [
+                (type: "Transform", position: (0.2343, -3.73188, 1.73873), rotation: (-0.25218, 0.10023, -0.08574, 0.95865), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 104",
+            guid: Some("de67bf0d-f0d0-5d4c-bc41-613e36b85b61"),
+            components: [
+                (type: "Transform", position: (0.25901, -2.1198, 2.10578), rotation: (-0.12222, 0.62984, 0.22414, 0.73357), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 105",
+            guid: Some("0ccb97b6-7c0f-5a18-981e-e845a5c77e71"),
+            components: [
+                (type: "Transform", position: (0.35069, -3.16371, 2.24414), rotation: (-0.01467, -0.87237, 0.18425, 0.45256), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 106",
+            guid: Some("5841437f-a654-5296-81d4-5dc97e36e54b"),
+            components: [
+                (type: "Transform", position: (1.3454, -3.06728, 2.09143), rotation: (0.53763, -0.1745, -0.22751, -0.79293), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 107",
+            guid: Some("fb4cdc62-e40a-5ecc-b031-db11a33ca006"),
+            components: [
+                (type: "Transform", position: (0.96026, -3.13046, 1.31471), rotation: (-0.63741, -0.05156, -0.76242, -0.09883), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 108",
+            guid: Some("c098c804-89c4-563d-ae01-806744df9e6f"),
+            components: [
+                (type: "Transform", position: (-0.11064, -2.81353, 2.46946), rotation: (0.70458, 0.39775, -0.07175, 0.58328), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 109",
+            guid: Some("fc1dacfd-f948-50d1-b2df-5f9d77d8a54d"),
+            components: [
+                (type: "Transform", position: (0.50805, -2.69581, 2.49837), rotation: (-0.19996, -0.56835, 0.15216, -0.78348), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 110",
+            guid: Some("cfcde6cd-d2aa-5005-a1c3-f5aab7b64d67"),
+            components: [
+                (type: "Transform", position: (0.55859, -2.89954, 1.34052), rotation: (0.31751, 0.53331, 0.36283, -0.69507), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 111",
+            guid: Some("ba5cfcc3-d609-5e53-8b09-928482b21c9f"),
+            components: [
+                (type: "Transform", position: (-0.47194, -2.65102, 2.2474), rotation: (0.0476, 0.69821, 0.16094, 0.69595), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 112",
+            guid: Some("c8b15b1c-0c93-5cf3-a504-e2335ab0195f"),
+            components: [
+                (type: "Transform", position: (0.21957, -3.8616, 2.18193), rotation: (0.14549, 0.59848, -0.27347, 0.73883), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 113",
+            guid: Some("8a166355-0ae5-5570-b0cd-07bf5eed38db"),
+            components: [
+                (type: "Transform", position: (1.28973, -2.72726, 1.65116), rotation: (0.15073, -0.21283, 0.15383, 0.95306), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 114",
+            guid: Some("c58f17c6-99b6-5c68-8c2f-80fed51676ac"),
+            components: [
+                (type: "Transform", position: (0.8692, -2.99555, 2.09308), rotation: (-0.12443, 0.90952, -0.39597, 0.02249), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 115",
+            guid: Some("4753c3e3-4c58-56f8-b1c7-9b3a935de119"),
+            components: [
+                (type: "Transform", position: (0.35481, -3.57242, 2.10096), rotation: (-0.69059, -0.45735, -0.27777, 0.48658), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 116",
+            guid: Some("c1bffd50-bd59-5466-950d-4e1f2c2d5d5b"),
+            components: [
+                (type: "Transform", position: (-0.2991, -3.77397, 2.40017), rotation: (-0.20862, 0.83866, -0.48898, -0.11843), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 117",
+            guid: Some("ea71fd1c-34fd-579d-abd0-3c20711afa8b"),
+            components: [
+                (type: "Transform", position: (0.02095, -3.54702, 2.21439), rotation: (0.47914, -0.32432, -0.49809, -0.64587), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 118",
+            guid: Some("2d0d12c5-f4ba-5c0c-8031-e5210868fb45"),
+            components: [
+                (type: "Transform", position: (0.86098, -2.10375, 2.25151), rotation: (0.33516, 0.6251, -0.37884, 0.59447), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 119",
+            guid: Some("8bdbd56a-91f5-5ca0-bbc4-5eb83faeb710"),
+            components: [
+                (type: "Transform", position: (0.38598, -2.65695, 1.6371), rotation: (-0.25542, 0.93343, -0.14522, 0.20589), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 120",
+            guid: Some("d4927746-8e3c-5b40-a491-0fb80c3f5101"),
+            components: [
+                (type: "Transform", position: (1.04412, -3.02103, 1.91888), rotation: (0.27468, -0.93541, 0.1516, 0.16302), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 121",
+            guid: Some("98321f92-57dd-5dc6-b55c-ec66c615bb5b"),
+            components: [
+                (type: "Transform", position: (0.88348, -4.06771, 1.86086), rotation: (0.53075, 0.60106, -0.2485, 0.54339), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 122",
+            guid: Some("783b7ab2-36a5-596d-adfb-381d67e592e8"),
+            components: [
+                (type: "Transform", position: (0.69368, -3.01172, 2.9068), rotation: (0.03043, 0.69729, -0.10679, 0.70814), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 123",
+            guid: Some("c7114c6f-c1dd-58b5-88fc-90bc052993f6"),
+            components: [
+                (type: "Transform", position: (0.40614, -3.50862, 2.12487), rotation: (0.57672, 0.21004, -0.04996, 0.78789), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 124",
+            guid: Some("5451f0fd-d675-50e8-99bd-de8f1ed6a73f"),
+            components: [
+                (type: "Transform", position: (-0.06537, -3.75694, 1.6165), rotation: (0.54817, -0.17866, -0.77343, -0.26343), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 125",
+            guid: Some("0c4a06e9-fb60-5e95-97b9-3adda19004dc"),
+            components: [
+                (type: "Transform", position: (0.82467, -2.95158, 2.7717), rotation: (-0.61094, 0.48266, 0.45899, -0.42793), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 126",
+            guid: Some("5f513550-1625-511d-b023-1f4b2baa08a0"),
+            components: [
+                (type: "Transform", position: (0.72379, -3.63384, 1.34553), rotation: (-0.73593, 0.50527, -0.20172, 0.403), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 127",
+            guid: Some("87de2583-4c74-5e15-baca-8eb0be7edb2c"),
+            components: [
+                (type: "Transform", position: (0.74839, -3.2705, 2.11583), rotation: (-0.37072, 0.8383, -0.08532, 0.39057), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 128",
+            guid: Some("c62814d2-e87b-5dcd-b950-ae82b0fae43d"),
+            components: [
+                (type: "Transform", position: (0.83329, -2.56414, 2.61396), rotation: (0.31686, 0.85215, -0.06507, 0.41134), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 129",
+            guid: Some("3561e7bd-0f2f-588b-994a-98b76177c34b"),
+            components: [
+                (type: "Transform", position: (0.44444, -2.95041, 1.29666), rotation: (0.32249, -0.59284, 0.65918, 0.3317), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 130",
+            guid: Some("2294c2c3-a78d-5708-ab02-a9ad5ba18fa6"),
+            components: [
+                (type: "Transform", position: (-0.04022, -3.44227, 2.0262), rotation: (-0.28513, 0.54944, 0.71016, 0.33539), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 131",
+            guid: Some("9ff8af44-0da5-5725-add9-960853e49f52"),
+            components: [
+                (type: "Transform", position: (0.32847, -2.1002, 1.93748), rotation: (-0.6832, 0.42557, 0.01634, 0.59318), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 132",
+            guid: Some("7b94a840-612c-585e-adf6-c4786f8c3a75"),
+            components: [
+                (type: "Transform", position: (1.38295, -3.03004, 2.00269), rotation: (0.18253, 0.7488, 0.31528, 0.55369), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 133",
+            guid: Some("6dac415e-f620-5bd1-9fa9-b561f0e94be0"),
+            components: [
+                (type: "Transform", position: (0.54648, -2.82368, 1.84213), rotation: (0.41006, -0.18863, -0.59812, -0.66221), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 134",
+            guid: Some("afed2dc4-473e-57b7-ba7f-6b3e5cb7481f"),
+            components: [
+                (type: "Transform", position: (0.61186, -3.68623, 2.21712), rotation: (0.03417, 0.32148, 0.10999, 0.93988), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 135",
+            guid: Some("9d38504a-6946-579f-8fac-7b6cfbd71c66"),
+            components: [
+                (type: "Transform", position: (-0.00889, -3.42288, 1.56233), rotation: (-0.20725, -0.68759, -0.05877, 0.69341), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 136",
+            guid: Some("162e332d-3a4c-533f-8fad-a2812ba92cf6"),
+            components: [
+                (type: "Transform", position: (0.3511, -3.16616, 2.31629), rotation: (-0.02241, 0.73281, -0.13523, 0.66648), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 137",
+            guid: Some("dfd93fba-9c2b-5b56-82f0-a59b966349cd"),
+            components: [
+                (type: "Transform", position: (-0.19131, -2.35398, 1.91361), rotation: (-0.51358, 0.43744, -0.6827, -0.28073), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 138",
+            guid: Some("a1a77b8d-0a04-56bb-aa8d-e0cca56a77a0"),
+            components: [
+                (type: "Transform", position: (1.13806, -2.82864, 2.54714), rotation: (-0.79709, -0.32742, -0.1509, 0.48443), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 139",
+            guid: Some("54902459-3e96-5be8-9d49-0cd229086311"),
+            components: [
+                (type: "Transform", position: (0.16381, -3.4236, 1.55125), rotation: (0.37562, -0.70274, -0.1251, 0.59111), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+        (
+            name: "Leaf 140",
+            guid: Some("a967cf0e-7921-5c9a-8415-ab98900c924a"),
+            components: [
+                (type: "Transform", position: (0.57853, -2.39057, 2.62631), rotation: (-0.69072, 0.32301, 0.64645, 0.02592), scale: (0.14, 0.07, 0.004)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/leaf.material"]),
+            ],
+        ),
+    ],
+)

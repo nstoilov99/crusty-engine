@@ -1415,7 +1415,19 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   new folder under `tests/visual/golden/`.
 - **`--bless` does not get past everything.** A counter above its scenario's
   `limits`, an image that differs from the scenario in `golden_of` and one that
-  looks too little like the scenario in `similar_to` still fail.
+  looks too little like the scenario in `similar_to` still fail, and so does
+  a `trail`.
+- **What anti-aliasing is held to is `--supersample`.** It draws each captured
+  frame 16 times, at the centres of a 4 x 4 grid in the pixel, and takes the
+  mean before bloom and tone mapping. It is one frame, not a frozen game: the
+  render thread draws one packet again and again, and moves the particles in
+  the first drawing only. A new step that goes on from frame to frame needs
+  the same (`sample` in `DeferredRenderer::render`).
+- **The similarity of a whole picture says little about anti-aliasing.** Flat
+  areas are alike in any case: without any, `reference_ssao` has 0.998 with its
+  reference, `greybox` 0.999 and `wires` 0.986. At the edges alone they have
+  0.969, 0.971 and 0.926, so give `similar_to` its `edges`. A limit that the
+  picture without anti-aliasing would pass too fails the scenario.
 - **Bless only what you meant to change.** `--bless` replaces every golden
   that differs, so name the scenarios. A PR that blesses shows the before,
   after and difference images in its description: after a bless they are the

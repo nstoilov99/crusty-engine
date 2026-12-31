@@ -55,6 +55,10 @@ pub struct Scenario {
     /// what it is compared with exactly. `--bless` does not lift it.
     #[serde(default)]
     pub similar_to: Option<Similar>,
+    /// A thing has crossed the picture before the captured frames, and nothing
+    /// of it may be left. `--bless` does not lift it.
+    #[serde(default)]
+    pub trail: Option<Trail>,
     /// The files that the run writes, removes or adds, by their paths in the
     /// project, like `content/scenes/new.scene`; with `/` at the end, a folder of
     /// which it writes some. All of them, and no other. It works on a copy of
@@ -73,6 +77,34 @@ pub struct Similar {
     pub scenario: String,
     /// The least [`golden_image::similarity`] of each captured frame.
     pub at_least: f64,
+    /// Flat areas are alike in any case, so the edges have a limit of their own.
+    #[serde(default)]
+    pub edges: Option<Edges>,
+}
+
+/// The pixels that anti-aliasing changes, and those around them.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Edges {
+    /// The scenario without anti-aliasing: they are where its golden differs
+    /// from that of [`Similar::scenario`].
+    pub without: String,
+    /// More than that golden has itself, or the limit says nothing.
+    pub at_least: f64,
+}
+
+/// Where a thing was, and what is there without it.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Trail {
+    /// The thing crosses the picture in the frames that this scenario captures: all of them,
+    /// without anti-aliasing.
+    pub crossing: String,
+    /// The same without the thing, in one frame.
+    pub empty: String,
+    /// What the frames must be where it was: the golden of the same frames without the thing.
+    pub golden: String,
+    pub tolerance: Tolerance,
 }
 
 /// The flags that [`Scenario::client_args`] sets.
@@ -191,11 +223,26 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
             return Err(format!("scenario {name}: {arg} has a field of its own"));
         }
         let similar = scenario.similar_to.as_ref();
-        if similar.is_some_and(|similar| !(0.0..=1.0).contains(&similar.at_least)) {
+        let edges = similar.and_then(|similar| similar.edges.as_ref());
+        let limits = similar.map(|similar| similar.at_least).into_iter();
+        let mut limits = limits.chain(edges.map(|edges| edges.at_least));
+        if !limits.all(|limit| (0.0..=1.0).contains(&limit)) {
             return Err(format!("scenario {name}: a similarity is from 0 to 1"));
         }
-        let others = scenario.golden_of.iter();
-        for other in others.chain(similar.map(|similar| &similar.scenario)) {
+        let trail = scenario.trail.as_ref();
+        // Whose golden has the same frames.
+        let others = scenario
+            .golden_of
+            .iter()
+            .chain(similar.map(|similar| &similar.scenario))
+            .chain(edges.map(|edges| &edges.without))
+            .chain(trail.map(|trail| &trail.golden));
+        // And those with frames of their own.
+        let places = trail.map(|trail| [&trail.crossing, &trail.empty]);
+        let others = others.map(|other| (other, true));
+        for (other, same_frames) in
+            others.chain(places.into_iter().flatten().map(|other| (other, false)))
+        {
             // Earlier in the list and with the same build it also runs
             // earlier, so `--bless` has written its golden by then.
             let runs_before = |s: &&Scenario| {
@@ -210,7 +257,7 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
             // a replay captures is not known yet.
             let missing = |frame| !other.capture.contains(frame) && other.replay.is_none();
             if (scenario.size, &scenario.preset) != (other.size, &other.preset)
-                || scenario.capture.iter().any(missing)
+                || same_frames && scenario.capture.iter().any(missing)
             {
                 return Err(format!(
                     "scenario {name} needs the size or preset of {} and frames that it captures",
@@ -267,13 +314,42 @@ mod tests {
     fn a_scenario_can_be_held_to_the_look_of_another() {
         let text = ONE.replace(
             "size:",
-            r#"similar_to: (scenario: "reference", at_least: 0.95), size:"#,
+            r#"similar_to: (scenario: "reference", at_least: 0.95,
+               edges: (without: "aliased", at_least: 0.9)), size:"#,
         );
         let scenario = parse(&text).expect("parses").remove(0);
         let mut reference = parse(ONE).expect("parses").remove(0);
         reference.name = "reference".into();
         assert_eq!(scenario.similar_to.as_ref().map(|s| s.at_least), Some(0.95));
-        assert_eq!(validate(&[reference, scenario]), Ok(()));
+        let mut aliased = reference.clone();
+        aliased.name = "aliased".into();
+        let all = [reference, aliased, scenario];
+        assert_eq!(validate(&all), Ok(()));
+        let refused = validate(&all[1..]).expect_err("no reference");
+        assert!(refused.contains("needs reference"), "{refused}");
+        let refused = validate(&[all[0].clone(), all[2].clone()]).expect_err("no aliased one");
+        assert!(refused.contains("needs aliased"), "{refused}");
+    }
+
+    #[test]
+    fn a_trail_is_looked_for_where_other_scenarios_say() {
+        let text = ONE.replace(
+            "size:",
+            r#"trail: (crossing: "crossing", empty: "empty", golden: "still",
+               tolerance: (channel: 2, fraction: 0.0005)), size:"#,
+        );
+        let scenario = parse(&text).expect("parses").remove(0);
+        let other = |name: &str, capture: &[u32]| {
+            let mut other = parse(ONE).expect("parses").remove(0);
+            (other.name, other.capture) = (name.into(), capture.to_vec());
+            other
+        };
+        let crossing = other("crossing", &[3, 4, 5]);
+        let empty = other("empty", &[7]);
+        let all = |still| [crossing.clone(), empty.clone(), still, scenario.clone()];
+        assert_eq!(validate(&all(other("still", &[0, 29]))), Ok(()));
+        let refused = validate(&all(other("still", &[0]))).expect_err("a frame less");
+        assert!(refused.contains("frames that it captures"), "{refused}");
     }
 
     #[test]
@@ -365,6 +441,7 @@ mod tests {
             changed.similar_to = Some(Similar {
                 scenario: scenario.into(),
                 at_least,
+                edges: None,
             });
             let demo = parse(ONE).expect("parses").remove(0);
             let refused = validate(&[demo, changed]).expect_err("refused");

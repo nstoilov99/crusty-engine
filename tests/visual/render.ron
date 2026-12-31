@@ -367,4 +367,73 @@
         golden_of: "big_world_props_above",
         tolerance: (channel: 8, fraction: 0.005),
     ),
+    // What anti-aliasing is held to (M16.14): the mean of 16 places in each pixel.
+    // `similar_to` compares with these.
+    (
+        name: "reference_ssao_supersampled",
+        scene: "scenes/locomotion_demo.scene",
+        frames: 1,
+        capture: [0],
+        preset: "floor_ssao",
+        args: ["--supersample"],
+    ),
+    (
+        name: "greybox_supersampled",
+        scene: "scenes/greybox.scene",
+        frames: 30,
+        capture: [29],
+        size: (960, 540),
+        args: ["--supersample"],
+    ),
+    // Leaves, and wires that are 2, 1 and half a pixel wide.
+    (
+        name: "wires",
+        scene: "scenes/bench/wires.scene",
+        frames: 1,
+        capture: [0],
+        size: (960, 540),
+        args: ["--camera-path", "benchmarks/wires.camera.ron"],
+    ),
+    (
+        name: "wires_supersampled",
+        scene: "scenes/bench/wires.scene",
+        frames: 1,
+        capture: [0],
+        size: (960, 540),
+        args: ["--camera-path", "benchmarks/wires.camera.ron", "--supersample"],
+    ),
+    // A cube falls through the picture. The frames in which it or its shadow is there, and
+    // the place without it, tell where a trail could be.
+    (
+        name: "falling_empty",
+        scene: "scenes/bench/falling_empty.scene",
+        frames: 160,
+        capture: [150],
+        size: (320, 180),
+        args: ["--camera-path", "benchmarks/wires.camera.ron"],
+    ),
+    (
+        name: "falling",
+        scene: "scenes/bench/falling.scene",
+        frames: 143,
+        capture: [86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142],
+        size: (320, 180),
+        args: ["--camera-path", "benchmarks/wires.camera.ron"],
+    ),
+    // Without anti-aliasing nothing is left of it 8 frames later.
+    (
+        name: "falling_after",
+        scene: "scenes/bench/falling.scene",
+        frames: 160,
+        capture: [150],
+        size: (320, 180),
+        args: ["--camera-path", "benchmarks/wires.camera.ron"],
+        golden_of: "falling_empty",
+        trail: (
+            crossing: "falling",
+            empty: "falling_empty",
+            golden: "falling_empty",
+            tolerance: (channel: 2, fraction: 0.0005),
+        ),
+    ),
 ]

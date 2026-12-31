@@ -120,6 +120,9 @@ It runs the standalone client with these flags, which need `--headless`:
 `--every-light`
 - Each pixel goes through every point and spot light, not only through those near it: slow, to compare the picture with
 
+`--supersample`
+- Draws each captured frame 16 times, each time moved by a part of a pixel, and captures the mean: what anti-aliasing is compared with
+
 `--hour <h>`
 - Starts the scene's `Sky` at this hour, 0 to 24; the scene must have one
 
