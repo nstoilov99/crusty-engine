@@ -288,6 +288,8 @@ fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, Men
         // without a file gets its name that way.
         let faded = ui.style().palette.text_disabled;
         button = button.text_color(faded).icon_tint(faded);
+    } else {
+        button = button.text_color(ui.style().palette.text);
     }
     let width = button.desired_size(ui).x;
     let rect = Rect::from_min_size(Pos2::new(right - width, y), Vec2::new(width, CHIP_H));

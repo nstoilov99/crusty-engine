@@ -120,6 +120,7 @@ pub fn commands(
             command.action,
         );
         Entry {
+            icon: COMMAND_ICON,
             keys: command.keys.label(keymap),
             refused,
             rest_key: format!("{} {}", entry.rest_key, command.keywords),
@@ -128,6 +129,9 @@ pub fn commands(
     });
     all.collect()
 }
+
+/// Before each command, as an entity and an asset have the icon of their kind.
+const COMMAND_ICON: &str = "caret-right";
 
 /// The entities of the scene in front that have a name.
 pub fn entities(scene: SceneView<'_>) -> Vec<Entry> {

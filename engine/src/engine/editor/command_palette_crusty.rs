@@ -46,7 +46,9 @@ pub fn command_palette_panel(
 
     let palette_id = ui.alloc_id(words.name);
     let area_id = area_id();
-    if ui.ctx().modal_dismissed(area_id).is_some() {
+    // A dialog that opened after it is in front: the list must not lie over it.
+    let is_behind = !opens && ui.ctx().modal_window_open();
+    if is_behind || ui.ctx().modal_dismissed(area_id).is_some() {
         palette.close();
         return None;
     }
@@ -179,7 +181,7 @@ fn footer(ui: &mut Ui, palette: &CommandPalette) {
     let count = match (palette.more, count) {
         (0, 1) => "1 result".to_string(),
         (0, count) => format!("{count} results"),
-        (more, count) => format!("{} results, the first {count} shown", count + more),
+        (more, count) => format!("{count} of {} results", count + more),
     };
     let mut painter = ui.painter();
     let mono = FontFamily::Mono;
