@@ -1655,8 +1655,8 @@ impl<'a> Rows<'a> {
             id,
             anchor: field,
             nothing: Some("None"),
-            hint: "Search objects",
-            empty: "No objects yet",
+            hint: "Search entities",
+            empty: "No entities yet",
             mixed,
             rows: 10,
         };

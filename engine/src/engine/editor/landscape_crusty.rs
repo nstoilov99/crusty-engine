@@ -70,7 +70,7 @@ pub(super) fn landscape_section(
             note(ui, "Choose a tool to turn the brush on.");
         }
         if !mode.paints {
-            note(ui, "Objects on the ground stay where they are.");
+            note(ui, "Entities on the ground stay where they are.");
         }
     });
 }

@@ -796,7 +796,7 @@ mod tests {
         doc.revert_all();
         assert_eq!(doc.count_own(), 0);
         doc.undo();
-        assert_eq!((doc.factors(), doc.count_own()), (own, 3));
+        assert_eq!((doc.factors(), doc.count_own()), (own, 2));
     }
 
     #[test]

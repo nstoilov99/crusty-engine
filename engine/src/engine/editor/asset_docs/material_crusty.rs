@@ -253,8 +253,11 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
         if more.show(ui).clicked {
             Popup::toggle(ui, popup);
         }
+        if count == 0 {
+            return false;
+        }
         ui.name_next("revert all");
-        count > 0 && revert.at(revert_at).show(ui).clicked
+        revert.at(revert_at).show(ui).clicked
     });
     if reverts {
         doc.revert_all();
@@ -403,6 +406,7 @@ fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
             .speed(0.05)
             .min_decimals(1)
             .width(ui.available_size().x)
+            .enabled(!is_black)
             .show_full(ui)
             .changed
     });

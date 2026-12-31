@@ -518,7 +518,7 @@ fn framed(
     color: Color,
 ) {
     let palette = ui.style().palette;
-    let rect = Rect::from_center_size(center, Vec2::splat(18.0));
+    let rect = Rect::from_center_size(center, Vec2::splat(20.0));
     ui.painter().rect_filled(rect, 2.0, palette.window);
     ui.painter().rect_stroke(rect, 2.0, 1.0, palette.stroke);
     if let Some(texture) = image {

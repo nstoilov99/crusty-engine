@@ -378,8 +378,17 @@ impl Strip<'_> {
             end = at.x - GAP;
             Rect::from_min_size(at, Vec2::new(width, BUTTON))
         };
-        let back_at = place(ui, &back);
-        let apply_at = can_apply.then(|| place(ui, &apply));
+        // What is always there stands at the end: no hole beside it without the pointer.
+        let (apply_at, back_at) = match waits {
+            true => {
+                let apply_at = can_apply.then(|| place(ui, &apply));
+                (apply_at, place(ui, &back))
+            }
+            false => {
+                let back_at = place(ui, &back);
+                (can_apply.then(|| place(ui, &apply)), back_at)
+            }
+        };
 
         let quiet = ui.style().palette.text_secondary;
         let font = ui.style().fonts.small;
