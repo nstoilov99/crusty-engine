@@ -360,6 +360,7 @@ actions! {
     DELETE    => "edit.delete", "Delete", "Selection", Global, Live;
     RENAME_OBJECT => "edit.rename", "Rename Object", "Selection", Global, Live;
     FOCUS_SELECTION => "view.focus_selection", "Focus Selection", "Selection", Global, Live;
+    TOGGLE_HIDDEN => "view.toggle_hidden", "Hide or Show in Editor", "Selection", Global, Live;
 
     // ── History
     UNDO => "edit.undo", "Undo", "History", Global, Live;
@@ -1010,6 +1011,7 @@ fn crusty_bindings() -> Vec<(Action, Vec<Chord>)> {
         (Action::DELETE, c("Del")),
         (Action::RENAME_OBJECT, c("F2")),
         (Action::FOCUS_SELECTION, c("F")),
+        (Action::TOGGLE_HIDDEN, c("H")),
         (Action::CUT, c("Ctrl+X")),
         (Action::COPY, c("Ctrl+C")),
         (Action::PASTE, c("Ctrl+V")),
