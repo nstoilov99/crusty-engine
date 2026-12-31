@@ -719,7 +719,7 @@ mod editor {
             (frame: 49, do: AssertWidget(widget: \"{TAB}/nodes/Upper body\", exists: false)),
             (frame: 50, do: Click(widget: \"{TAB}/nodes/Idle -> Locomotion\")),
             (frame: 55, do: AssertNamed),
-            (frame: 55, do: AssertWidget(widget: \"dock/graph_details/Duration\", value: \"0.15 s\")),
+            (frame: 55, do: AssertWidget(widget: \"dock/graph_details/Duration\", value: \"0.150 s\")),
             // The rule opens over the machine: both canvases are in the tree.
             (frame: 56, do: DoubleClick(widget: \"{TAB}/nodes/Idle -> Locomotion\")),
             (frame: 67, do: AssertNamed),
@@ -770,18 +770,18 @@ mod editor {
                 40,
                 "(frame: 27, do: Click(widget: \"{TAB}/points/2\")),
                  (frame: 32, do: AssertNamed),
-                 (frame: 32, do: AssertWidget(widget: \"{TAB}/Axes/x axis/Maximum/Maximum\", value: \"6.00\")),
-                 (frame: 32, do: AssertWidget(widget: \"{TAB}/samples/2/Rate/Rate\", value: \"1.00 ×\")),
-                 (frame: 33, do: Click(widget: \"{TAB}/samples/2/Clip\")),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/Axes/x axis/Min | max/Maximum\", value: \"6.00\")),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/samples/2/Speed | rate/Rate\", value: \"1.0 ×\")),
+                 (frame: 33, do: Click(widget: \"{TAB}/samples/2/clip/Clip\")),
                  (frame: 38, do: AssertNamed),
-                 (frame: 38, do: AssertWidget(widget: \"{TAB}/samples/2/Clip/anims|Idle.anim\")),",
+                 (frame: 38, do: AssertWidget(widget: \"{TAB}/samples/2/clip/Clip/anims|Idle.anim\")),",
             ),
             (
                 "Defeated.fbx",
                 36,
                 "(frame: 27, do: Click(widget: \"{TAB}/Materials/Beta_HighLimbsGeoSG3\")),
                  (frame: 33, do: AssertNamed),
-                 (frame: 33, do: AssertWidget(widget: \"{TAB}/Materials/Beta_HighLimbsGeoSG3/None\", checked: false)),",
+                 (frame: 33, do: AssertWidget(widget: \"{TAB}/Materials/Beta_HighLimbsGeoSG3/Clear\")),",
             ),
         ];
         for (file, last, steps) in documents {
