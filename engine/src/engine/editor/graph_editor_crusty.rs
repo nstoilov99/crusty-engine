@@ -29,8 +29,7 @@ use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     format_number, quantity, Button, Canvas, CanvasScope, CanvasView, Checkbox, ComboBox,
-    DragValue, FormRow, HintStrip, Popup, ScrollArea, SearchField, SelectableValue, TextEdit,
-    Tooltip,
+    DragValue, FormRow, Popup, ScrollArea, SearchField, SelectableValue, TextEdit, Tooltip,
 };
 
 use super::anim_graph_preview::PANEL_INSTANCE_NAME;
@@ -57,6 +56,7 @@ use super::graph_pickers::{GraphPickField, Pick};
 use super::graph_prefs::{WirePrefs, WireStyle};
 use super::graph_problems::{anchor_node, explain, plain_message, problems, property_of};
 use super::graph_wire_router::{self as router, point_polyline_distance, RouteMeta};
+use super::hints::leave_hints;
 use super::icons::paint_icon;
 use super::input_names::{InputName, InputNameField, InputPick};
 use super::keymap::{Action, ActionStatus, Context, Keymap};
@@ -2985,9 +2985,6 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     } else {
         0.0
     };
-    // Under it, what the mouse does on the canvas: the one line every editor
-    // with a canvas ends in.
-    let foot_h = preview_h + HintStrip::HEIGHT;
 
     // The variables strip takes its column out of the available space the same
     // way the toolbar takes its row: the cursor moves right by the strip's
@@ -3006,7 +3003,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
             VARS_RAIL_W * s
         };
         let c = ui.cursor();
-        let r = Rect::from_min_max(c, Pos2::new(c.x + w, ui.available().max.y - foot_h));
+        let r = Rect::from_min_max(c, Pos2::new(c.x + w, ui.available().max.y - preview_h));
         ui.set_cursor(Pos2::new(c.x + w, c.y));
         r
     };
@@ -3036,7 +3033,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
         .drag_threshold(crusty_gui::input::drag_threshold(
             (ui.style().metrics.row_height / BASE_ROW_H).max(0.1),
         ))
-        .size(Vec2::new(room.x.max(1.0), (room.y - foot_h).max(1.0)));
+        .size(Vec2::new(room.x.max(1.0), (room.y - preview_h).max(1.0)));
     let out = canvas.show(ui, &mut view, |ui, scope| {
         draw_and_interact(
             ui,
@@ -3139,17 +3136,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
             state.view = centered_view(mn, mx, out.rect.size(), state.view.zoom);
         }
     }
-    let right = ui.available().max.x;
-    let hints_top = strip.max.y + preview_h;
-    canvas_hints(
-        ui,
-        Rect::from_min_max(
-            Pos2::new(strip.min.x, hints_top),
-            Pos2::new(right, hints_top + HintStrip::HEIGHT),
-        ),
-        state,
-        keymap,
-    );
+    canvas_hints(ui, out.rect, state, keymap);
     // The preview strip (ticket 06) paints its band under the canvas, then
     // its entity picker floats with the other transient surfaces.
     let mut anim_chip_rect: Option<(Rect, bool)> = None;
@@ -7951,13 +7938,10 @@ fn toolbar_zoom(ui: &mut Ui, rect: Rect, text: &str, tip: &str) -> bool {
     resp.clicked
 }
 
-/// What the mouse and the keys do on the canvas, in the line under it. With a
+/// What the mouse and the keys do on the canvas. With a
 /// node selected that holds a graph of its own, how to get into it comes
 /// first: it is the one of them that cannot be found by trying.
-fn canvas_hints(ui: &mut Ui, rect: Rect, state: &GraphEditorState, keymap: &Keymap) {
-    let st = ui.style();
-    ui.painter()
-        .rect_filled(rect, Rounding::ZERO, st.palette.header);
+fn canvas_hints(ui: &mut Ui, canvas: Rect, state: &GraphEditorState, keymap: &Keymap) {
     let opens = state
         .primary
         .is_some_and(|id| state.file_descend_target(id).is_some() || state.is_inline_machine(id));
@@ -7975,12 +7959,7 @@ fn canvas_hints(ui: &mut Ui, rect: Rect, state: &GraphEditorState, keymap: &Keym
     if let Some(key) = &fit {
         hints.push((key, "Fit"));
     }
-    let pad = st.spacing.padding;
-    let inside = Rect::from_min_max(
-        Pos2::new(rect.min.x + pad, rect.min.y),
-        Pos2::new(rect.max.x - pad, rect.max.y),
-    );
-    HintStrip::new(&hints).show_in(ui, inside);
+    leave_hints(ui, canvas, &hints);
 }
 
 /// Height of the PAUSED banner's row (GS-4), base units — the mockup's 32px

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use super::asset_browser::BrowserKind;
 use super::asset_browser_crusty::type_color;
+use super::hints::leave_hints;
 use super::property_panel::{self, header, rows_area, Bar, Tile};
 use super::row_layout::{END_W, MARGIN};
 use crate::engine::assets::import::asset_label;
@@ -10,14 +11,14 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::widgets::{show_tooltip_for, HintStrip, ScrollArea, Splitter};
+use crusty_gui::widgets::{show_tooltip_for, ScrollArea, Splitter};
 
 pub struct DocumentFrame<'a> {
     pub path: &'a str,
     /// The picture, the colour and the words of the header, as in the asset browser.
     pub kind: BrowserKind,
     pub icons: &'a HashMap<String, TextureId>,
-    /// What the mouse and the keys do in the canvas. See [`HintStrip`].
+    /// What the mouse and the keys do in the canvas. See [`leave_hints`].
     pub hints: &'a [(&'a str, &'a str)],
     /// What the details are about, if that is only a part of the document.
     pub part: Option<Part<'a>>,
@@ -74,17 +75,8 @@ impl DocumentFrame<'_> {
                 .show(
                     ui,
                     |ui| {
-                        let room = ui.available();
-                        let bottom = (room.max.y - HintStrip::HEIGHT).max(room.min.y);
-                        let body = Rect::from_min_max(room.min, Pos2::new(room.max.x, bottom));
-                        let foot = Rect::from_min_max(Pos2::new(room.min.x, bottom), room.max);
-                        let pad = st.spacing.padding;
-                        ui.painter().rect_filled(foot, 0.0, st.palette.header);
-                        let inside = Rect::from_min_max(
-                            Pos2::new(foot.min.x + pad, foot.min.y),
-                            Pos2::new(foot.max.x - pad, foot.max.y),
-                        );
-                        HintStrip::new(self.hints).show_in(ui, inside);
+                        let body = ui.available();
+                        leave_hints(ui, body, self.hints);
                         ui.run_at(body, Direction::TopDown, id.with("canvas"), opts, |ui| {
                             ui.set_clip(body.intersect(ui.clip_rect()));
                             // Small text on a picture or a grid.

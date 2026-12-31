@@ -122,6 +122,8 @@ pub mod hierarchy_crusty;
 #[cfg(all(test, feature = "editor"))]
 mod hierarchy_crusty_tests;
 mod hierarchy_panel;
+#[cfg(feature = "editor")]
+pub mod hints;
 pub mod import_dialog;
 mod import_name;
 #[cfg(feature = "editor")]

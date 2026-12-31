@@ -219,6 +219,19 @@ pub fn key_owner(focused_tab: Option<&str>, focused_document: Option<&str>) -> K
     }
 }
 
+/// The panel whose hints the status bar says while the pointer is over no canvas: the one that
+/// was clicked last if it is about nothing else, or else the document in front.
+pub fn hinted_panel<'a>(focused_tab: Option<&'a str>, document: Option<&'a str>) -> Option<&'a str> {
+    focused_tab.filter(|tab| is_bottom_id(tab)).or(document)
+}
+
+/// A panel that says what the mouse and the keys do in it
+/// ([`leave_hints`](super::hints::leave_hints)).
+pub fn has_canvas(tab: &str) -> bool {
+    let of_panel = |tab| matches!(tab, EditorTab::AnimPreview | EditorTab::Profiler);
+    is_document_id(tab) || parse_tab(tab).is_some_and(of_panel)
+}
+
 /// Layout profile of a document tab; `None` for side panels. A graph's
 /// profile follows its loaded domain; unknown/unloaded → `ScriptGraph`.
 pub fn profile_of(tab: &EditorTab, graph_domain: Option<GraphDomain>) -> Option<LayoutProfile> {

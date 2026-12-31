@@ -210,9 +210,11 @@ break is quieter below it. It is never over what one goes to next, and it finds 
 
 ## Previews and canvases
 
-One line at the bottom says what the mouse and the keys do: `HintStrip::new(ORBIT_HINTS)`, keys as
-caps, what is most useful first. What is no key has only words: `("", "Drag a diamond to move it")`.
-`DocumentFrame { hints }` has it for all asset editors.
+The status bar says what the mouse and the keys do, for the canvas under the pointer, or else the one
+with the keys: a canvas calls `hints::leave_hints(ui, rect, ORBIT_HINTS)` in each frame, and has no line
+of its own. Keys are caps, what is most useful comes first. What is no key has only words:
+`("", "Drag a diamond to move it")`. `DocumentFrame { hints }` does it for all asset editors. A list in a
+popup and the command line of the Console keep a `HintStrip` of their own.
 
 Where a canvas has two parts, the hints are those of the part under the pointer, and so is what F
 does there: "Frame" for the 3D picture, "Fit" for the timeline.

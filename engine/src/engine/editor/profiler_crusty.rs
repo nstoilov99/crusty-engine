@@ -5,6 +5,7 @@
 //! Info / Tracy popups are real floating windows.
 
 use super::dialogs_crusty::dialog_window;
+use super::hints::leave_hints;
 use super::widgets::{bar_button, segmented_control, segmented_width};
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -368,8 +369,8 @@ fn toolbar(
     })
 }
 
-// Room for the hint strip, ruler and a stack of calls.
-const MIN_GRAPH_HEIGHT: f32 = 192.0;
+// Room for the ruler and a stack of calls.
+const MIN_GRAPH_HEIGHT: f32 = 166.0;
 const SUMMARY_LABEL: f32 = 86.0;
 const LANE: f32 = 22.0;
 
@@ -1231,43 +1232,27 @@ fn call_list(
 
 fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let area = Rect::from_min_max(ui.cursor(), ui.available().max);
-    let bottom = if area.height() < MIN_GRAPH_HEIGHT {
-        0.0
-    } else {
-        HintStrip::HEIGHT
-    };
-    let view = Rect::from_min_size(
-        area.min,
-        Vec2::new(area.width(), (area.height() - bottom).max(0.0)),
-    );
+    let hints = [
+        ("", "Click to zoom to a call"),
+        ("F", "Fit"),
+        ("", "Drag to pan"),
+        ("Ctrl+Wheel", "Zoom"),
+        ("Shift+←/→", "Step through calls"),
+    ];
+    leave_hints(ui, area, &hints);
     ui.run_at(
-        view,
+        area,
         Direction::TopDown,
         Id::new("frame canvas"),
         UiOptions {
             padding: Vec2::ZERO,
             spacing: 0.0,
         },
-        |ui| flame_body(ui, s, state, bottom),
+        |ui| flame_body(ui, s, state),
     );
-    if bottom == 0.0 {
-        return;
-    }
-    let strip = Rect::from_min_max(
-        Pos2::new(area.min.x + 4.0, view.max.y),
-        Pos2::new(area.min.x + graph_width(area.width()), area.max.y),
-    );
-    HintStrip::new(&[
-        ("", "Click to zoom to a call"),
-        ("F", "Fit"),
-        ("", "Drag to pan"),
-        ("Ctrl+Wheel", "Zoom"),
-        ("Shift+←/→", "Step through calls"),
-    ])
-    .show_in(ui, strip);
 }
 
-fn flame_body(ui: &mut Ui, s: f32, state: &mut ProfilerState, bottom: f32) {
+fn flame_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let Some(frame) = state.selected_frame().cloned() else {
         return;
     };
@@ -1278,14 +1263,11 @@ fn flame_body(ui: &mut Ui, s: f32, state: &mut ProfilerState, bottom: f32) {
         padding: Vec2::ZERO,
         spacing: 0.0,
     };
-    if bottom == 0.0 {
+    if area.height() < MIN_GRAPH_HEIGHT {
         timeline(ui, s, state, true);
     } else if graph < width && area.height() >= 120.0 {
         let left = Rect::from_min_size(area.min, Vec2::new(graph, area.height()));
-        let right = Rect::from_min_max(
-            Pos2::new(left.max.x + 8.0, area.min.y),
-            area.max + Vec2::new(0.0, bottom),
-        );
+        let right = Rect::from_min_max(Pos2::new(left.max.x + 8.0, area.min.y), area.max);
         ui.run_at(
             left,
             Direction::TopDown,

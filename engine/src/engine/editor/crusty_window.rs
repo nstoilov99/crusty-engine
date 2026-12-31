@@ -15,6 +15,7 @@ use crusty_gui::context::Ui;
 use crusty_gui::dock::{DockNode, DockState};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, RectShape, Stroke, TextureId};
+use crusty_gui::widgets::HintStrip;
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::device::{Device, Queue};
 use vulkano::image::view::ImageView;
@@ -28,6 +29,7 @@ use winit::window::{CursorIcon, ResizeDirection, Window};
 
 use super::dock_crusty::{self, DockArea};
 use super::dock_layout::EditorTab;
+use super::hints;
 use crate::engine::core::swapchain::{create_swapchain, recreate_swapchain};
 use crate::engine::gui::crusty::{CrustyGui, CrustyRenderer};
 use crate::engine::rendering::common::gpu_context::{InFlight, Presents};
@@ -97,6 +99,8 @@ pub struct CrustyFloatWindow {
 /// the tab bar doubles as the title bar, Unreal-style).
 const CAPTION_H: f32 = 28.0;
 const CAPTION_BTN_W: f32 = 34.0;
+/// At both ends of the line of hints.
+const HINTS_MARGIN: f32 = 10.0;
 const RESIZE_BORDER: f32 = 6.0;
 const RESIZE_CORNER: f32 = 14.0;
 
@@ -410,7 +414,13 @@ impl CrustyFloatWindow {
             thumb_ids,
             ..
         } = self;
-        let rect = gui.screen_rect();
+        let window = gui.screen_rect();
+        // It has no status bar: the hints of a canvas have a line of their own.
+        let has_canvas = tabs.iter().any(|tab| dock_crusty::has_canvas(tab));
+        let mut rect = window;
+        if has_canvas {
+            rect.max.y -= HintStrip::HEIGHT;
+        }
         let mut detached = None;
         let mut close_tab = None;
         let mut caption = CaptionAction::default();
@@ -422,7 +432,16 @@ impl CrustyFloatWindow {
                 .show_close_buttons(true)
                 .min_tab_width(120.0)
                 .tab_bar_height(CAPTION_H)
-                .show_in(ui, rect, |ui, tab| panel_fn(ui, tab, icons, thumb_ids));
+                .show_in(ui, rect, |ui, tab| {
+                    hints::begin_panel(ui, true);
+                    panel_fn(ui, tab, icons, thumb_ids)
+                });
+            if has_canvas {
+                let line = Rect::from_min_max(Pos2::new(window.min.x, rect.max.y), window.max);
+                let ground = ui.style().palette.window;
+                ui.painter().rect_filled(line, 0.0, ground);
+                hints::show_hints(ui, line.shrink2(Vec2::new(HINTS_MARGIN, 0.0)));
+            }
             detached = resp.detached;
             close_tab = resp.close_requested;
             let tabs_end_x = resp.tab_bar_slots.first().map_or(rect.min.x, |s| s.end_x);

@@ -4620,6 +4620,11 @@ impl App {
                         .external_drag(ext)
                         .show_in(ui, dock_rect, |ui, tab| {
                             let rect = ui.clip_rect();
+                            let hinted = dock_crusty::hinted_panel(
+                                graph_focused_tab.as_deref(),
+                                focused_document.as_deref(),
+                            );
+                            rust_engine::engine::editor::hints::begin_panel(ui, hinted == Some(tab));
                             match dock_crusty::parse_tab(tab) {
                                 Some(EditorTab::Console) => console_panel(
                                     ui,

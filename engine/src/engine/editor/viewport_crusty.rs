@@ -19,6 +19,7 @@ use crusty_gui::widgets::{
 };
 
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
+use super::hints::leave_hints;
 use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
 use super::sculpt_mode::{brush, BrushInput, BrushSummary, Ground, SculptMode};
@@ -875,22 +876,39 @@ fn cap_width(ui: &mut Ui, key: &str) -> f32 {
 /// The brush, while the Landscape mode is on.
 fn brush_chip(ui: &mut Ui, image: Rect, overlay: &Overlay, brush: &BrushSummary) {
     let slot = |now| Slot { now, others: &[] };
-    let shift = brush.with_shift.map(|does| ("Shift", slot(does)));
-    let esc = match brush.has_stroke {
-        true => "Cancel",
-        false => "Exit",
-    };
-    let others = &["Cancel", "Exit"];
     let chip = Chip {
         name: "brush",
         dot: None,
         state: slot(&brush.what),
         settings: &brush.settings,
-        keys: (shift.into_iter())
-            .chain([("Esc", Slot { now: esc, others })])
-            .collect(),
+        keys: Vec::new(),
     };
     chip.show(ui, image, overlay);
+}
+
+/// What the mouse and the keys do with the brush.
+fn brush_hints(ui: &mut Ui, image: Rect, brush: &BrushSummary) {
+    let esc = match brush.has_stroke {
+        true => "Cancel the stroke",
+        false => "Exit",
+    };
+    let shift = brush.with_shift.map(|does| ("Shift", does));
+    let hints: Vec<_> = [("", "Drag to use the brush")]
+        .into_iter()
+        .chain(shift)
+        .chain([("Esc", esc)])
+        .collect();
+    leave_hints(ui, image, &hints);
+}
+
+/// How to move in the scene. `focus` is the key of Focus Selection.
+fn camera_hints(ui: &mut Ui, image: Rect, focus: Option<&str>) {
+    let mut hints = vec![
+        ("", "Right-drag to look around"),
+        ("WASD", "Fly as you look"),
+    ];
+    hints.extend(focus.map(|key| (key, "Frame the selection")));
+    leave_hints(ui, image, &hints);
 }
 
 /// The line around the picture, broken into dashes.
@@ -950,8 +968,14 @@ fn draw_overlay(
         camera_speed_button(ui, Rect::from_min_size(at, size), icon, speed, settings);
     }
     let brush = ground.and_then(|it| it.summary(shift));
-    if let Some(brush) = brush {
-        brush_chip(ui, image, overlay, &brush);
+    match brush {
+        Some(brush) => {
+            brush_chip(ui, image, overlay, &brush);
+            brush_hints(ui, image, &brush);
+        }
+        // The keys of the game are its own, and the chip has those that leave it.
+        None if off.is_none() => camera_hints(ui, image, ctx.focus_key),
+        None => {}
     }
     let mode = ctx.camera.current_mode();
     camera_mode_chip(ui, overlay.full_size, mode, settings.camera_speed);

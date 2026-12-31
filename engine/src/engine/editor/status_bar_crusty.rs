@@ -2,9 +2,9 @@
 //!
 //! 28px strip: on the left a chip for each bottom panel while that panel is
 //! hidden (its own tabs do the same while it shows), the errors and warnings
-//! of the Console, then what runs in the background; on the right, separated
-//! by hairlines, how much is unsaved with Save beside it, and whether the game
-//! runs.
+//! of the Console, then what the mouse and the keys do in the canvas under the
+//! pointer ([`hints`](super::hints)); on the right what runs in the background,
+//! how much is unsaved with Save beside it, and whether the game runs.
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
@@ -17,6 +17,7 @@ use crusty_gui::widgets::{show_tooltip_for, Label, Popup};
 
 use super::console::{ConsoleLog, LogFilter, LogLevel};
 use super::dock_crusty::{CrustyDockLayout, BOTTOM_PANELS};
+use super::hints::show_hints;
 use super::menu_bar::MenuAction;
 use super::play_mode::PlayView;
 use super::theme::EditorTheme;
@@ -76,6 +77,8 @@ const UNSAVED_MENU_W: f32 = 280.0;
 const REASON_MAX_W: f32 = 260.0;
 /// The least room the running task needs.
 const TASK_MIN_W: f32 = 60.0;
+/// Between the hints and what is beside them.
+const HINTS_GAP: f32 = 16.0;
 
 pub fn status_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: StatusBarCtx) -> MenuAction {
     let mut action = MenuAction::None;
@@ -116,7 +119,7 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
             x = message_counts(ui, &mut ctx, x, cy);
         }
     }
-    let task_x = x + 12.0;
+    let hints_x = x + HINTS_GAP - CHIP_GAP;
 
     // ── right clusters (right-to-left): state · Save · unsaved
     let mut rx = rect.max.x - 10.0;
@@ -159,7 +162,7 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
 
     let (left, mut action) = save_button(ui, rx + 4.0, chip_y, &ctx);
     let left = save_reason(ui, left - 4.0, cy, &ctx);
-    let left = unsaved_button(ui, left - 4.0, chip_y, &ctx, &mut action);
+    let mut left = unsaved_button(ui, left - 4.0, chip_y, &ctx, &mut action);
 
     if let Some(task) = ctx.task {
         // A build is ended here as in its window, which may be hidden. The button is
@@ -171,8 +174,11 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
                 .tooltip("Stops the running build.")
         });
         let stop_w = stop.as_ref().map_or(0.0, |it| it.desired_size(ui).x + 8.0);
-        let end = task_text(ui, task_x, left - 12.0 - stop_w, cy, task);
-        if let Some((stop, end)) = stop.zip(end) {
+        // It goes before the hints, which are the same tomorrow.
+        let end = left - 12.0 - stop_w;
+        let begin = task_text(ui, hints_x, end, cy, task);
+        left = begin.unwrap_or(left);
+        if let Some(stop) = stop.filter(|_| begin.is_some()) {
             let size = Vec2::new(stop_w - 8.0, CHIP_H);
             let rect = Rect::from_min_size(Pos2::new(end + 8.0, chip_y), size);
             ui.name_next("stop build");
@@ -181,11 +187,14 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
             }
         }
     }
+    let (top, bottom) = (rect.min.y, rect.max.y);
+    let place = Rect::from_min_max(Pos2::new(hints_x, top), Pos2::new(left - HINTS_GAP, bottom));
+    show_hints(ui, place);
     action
 }
 
-/// The running task between `left` and `right`. Returns where its words end, if
-/// there was room for them.
+/// The running task, with its end at `right` and not beyond `left`. Returns where its
+/// words begin, if there was room for them.
 fn task_text(ui: &mut Ui, left: f32, right: f32, cy: f32, task: &str) -> Option<f32> {
     if right - left < TASK_MIN_W {
         return None;
@@ -193,13 +202,14 @@ fn task_text(ui: &mut Ui, left: f32, right: f32, cy: f32, task: &str) -> Option<
     let style = ui.style();
     let size = style.fonts.body;
     let text = ui.painter().elide(task, size, right - left, Elide::End);
-    let at = Pos2::new(left, cy - size * 1.25 * 0.5);
+    let width = ui.painter().measure_text(&text, size, None).x;
+    let at = Pos2::new((right - width).floor(), cy - size * 1.25 * 0.5);
     let color = style.palette.text_secondary;
     let used = ui.painter().text(at, &text, size, color, None);
     let id = ui.alloc_id("task");
     ui.name_next("task");
     ui.record(id, WidgetKind::Label, task, Rect::from_min_size(at, used));
-    Some(at.x + used.x)
+    Some(at.x)
 }
 
 /// How much is unsaved, with its right edge at `right`: a click lists it.
