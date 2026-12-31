@@ -174,7 +174,7 @@ mod tests {
                 }
                 continue;
             }
-            match path.rsplit_once('.').expect(path).1 {
+            match kind_of(path).unwrap_or_default().as_str() {
                 "scene" => same_when_read(path, &file, |file| {
                     // The prefabs in it are binary too, as they are in the pak.
                     let mut prefab = |path: &str| {

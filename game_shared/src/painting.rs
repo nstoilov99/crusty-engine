@@ -80,6 +80,10 @@ impl Painting {
     }
 }
 
+fn fine(texel: Texel) -> [u32; LAYERS] {
+    texel.map(|weight| u32::from(weight) << BITS)
+}
+
 /// Along one side of a [`Tile`], in metres.
 const TILE: i32 = 32;
 
@@ -111,7 +115,7 @@ impl Work {
             Some(known) => known,
             None => {
                 let texel = paint.texel(at)?;
-                let read = (texel, texel.map(|weight| u32::from(weight) << BITS));
+                let read = (texel, fine(texel));
                 let empty = || Tile(vec![None; (TILE * TILE) as usize]);
                 let tile = self.tiles.entry(tile).or_insert_with(empty);
                 *tile.0[index].insert(read)
@@ -129,13 +133,14 @@ impl Work {
         }
     }
 
-    /// What they were before.
+    /// What those were before that it changed, and not those that it only looked at.
     fn before(&self) -> impl Iterator<Item = (IVec2, Texel)> + '_ {
         self.tiles.iter().flat_map(|(tile, places)| {
             let known = (0..).zip(&places.0);
             known.filter_map(|(i, known)| {
                 let at = *tile * TILE + IVec2::new(i % TILE, i / TILE);
-                known.map(|(before, _)| (at, before))
+                let written = known.filter(|(before, now)| fine(*before) != *now);
+                written.map(|(before, _)| (at, before))
             })
         })
     }
@@ -477,6 +482,18 @@ mod tests {
         );
         let edge = paint.sector(IVec2::NEG_X).expect("painted");
         assert_ne!(edge.texel(IVec2::new(SECTOR_METRES, 50)), BASE);
+    }
+
+    #[test]
+    fn an_undo_leaves_what_the_brush_only_looked_at() {
+        let mut paint = Paint::new(FOUR);
+        let mut stroke = PaintStroke::new(painting(PaintTool::Smooth, 0, 500));
+        stroke.press(&mut paint, (5_000, 5_000).into());
+        // Just beside it, where the mean of its places goes.
+        let beside = (IVec2::new(57, 50), [0, 255, 0, 0]);
+        paint.set(&[beside]);
+        assert!(stroke.end(&mut paint).is_empty());
+        assert_eq!(paint.texel(beside.0), Some(beside.1));
     }
 
     #[test]

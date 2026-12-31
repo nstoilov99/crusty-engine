@@ -427,14 +427,19 @@ impl Paint {
     }
 
     /// In every sector that has the place, so that no line comes of it. One that had nothing
-    /// painted on it gets its weights. Sectors that are not read stay as they are: a place of
-    /// them has no [`Self::texel`].
+    /// painted on it gets its weights. A place stays as it is if one of its sectors is not
+    /// read: it has no [`Self::texel`].
     pub fn set(&mut self, texels: &[(IVec2, Texel)]) {
         debug_assert!(texels.iter().all(|(_, texel)| is_whole(texel)));
         // A sector after the other: a large brush has a hundred thousand places, and a long
         // stroke goes through many sectors.
         let mut of_sectors: BTreeMap<(i32, i32), Vec<(usize, Texel)>> = BTreeMap::new();
+        let all_are_read = self.sectors.values().all(|slot| *slot != Slot::Unread);
         for (at, texel) in texels {
+            let is_read = |(sector, _)| !self.is_unread(sector);
+            if !all_are_read && !holders(*at, SECTOR_METRES).all(is_read) {
+                continue;
+            }
             for (sector, place) in holders(*at, SECTOR_METRES) {
                 let of_sector = of_sectors.entry((sector.y, sector.x)).or_default();
                 of_sector.push((index(place), *texel));
@@ -792,7 +797,9 @@ mod tests {
         assert_eq!(under(-10_000, 10_000, 1_000), []);
         assert_eq!(paint.texel(IVec2::new(5, 5)), None);
         let before = paint.clone();
-        paint.set(&[(IVec2::new(5, 5), [0, 255, 0, 0])]);
+        // The second one is on the edge to a sector that is read.
+        let both = [IVec2::new(5, 5), IVec2::new(5, 0)];
+        paint.set(&both.map(|at| (at, [0, 255, 0, 0])));
         assert_eq!(paint, before);
         assert_eq!(paint.check_edges(), Ok(()));
     }

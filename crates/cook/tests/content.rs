@@ -212,6 +212,12 @@ fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
         let error = pack().err().expect("they do not go together");
         assert!(error.contains(what), "{error}");
     };
+    let world = "world/greybox.world.ron";
+    let old = fs::read(content_dir.join(world)).expect("read");
+    write(world, &[&*old, b" "].concat());
+    assert!(packed.check_current(&of_greybox).is_err(), "another world");
+    write(world, &old);
+    assert_eq!(packed.check_current(&of_greybox), Ok(()));
     paint(&spot(41));
     let error = packed
         .check_current(&of_greybox)
@@ -221,6 +227,14 @@ fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
     fs::remove_file(content_dir.join(moss)).expect("removed");
     refused("materials/moss.material is not there");
     write(moss, &old);
+    let list = fs::read_to_string(content_dir.join("world/greybox.paint.ron")).expect("read");
+    let list = list.replace("moss.material", "moss.matinst");
+    write("world/greybox.paint.ron", list.as_bytes());
+    write(
+        "materials/moss.matinst",
+        b"(base_material: \"materials/gone.material\")",
+    );
+    refused("materials/moss.matinst: content/materials/gone.material is not there");
     // On an edge, so the next sector would have to have it too.
     paint(&spot(0));
     refused("greybox.paint.ron: sector [-1, 0] has the weights");
