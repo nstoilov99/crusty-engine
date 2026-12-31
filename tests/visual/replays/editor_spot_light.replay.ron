@@ -4,7 +4,7 @@
     (frame: 3, do: Click(widget: "toolbar/add")),
     (frame: 7, do: Click(widget: "toolbar/add/Spot Light")),
     (frame: 12, do: AssertWidget(widget: "dock/hierarchy/entities/Spot Light", checked: true)),
-    (frame: 12, do: AssertWidget(widget: "dock/inspector/Transform/Rotation/y", value: "90°")),
+    (frame: 12, do: AssertWidget(widget: "dock/inspector/Transform/Rotation/y", value: "90")),
     (frame: 13, do: Click(widget: "dock/inspector/Spot Light/Intensity")),
     (frame: 17, do: Type("60")),
     (frame: 19, do: Tap(key: Enter)),

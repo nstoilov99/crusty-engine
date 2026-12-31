@@ -9,8 +9,8 @@
     (frame: 35, do: Capture("open")),
 
     // By mana: the largest is the first after a second click.
-    (frame: 36, do: Click(widget: "dock/table:data|abilities.table/rows/Mana Cost")),
-    (frame: 40, do: Click(widget: "dock/table:data|abilities.table/rows/Mana Cost")),
+    (frame: 36, do: Click(widget: "dock/table:data|abilities.table/rows/Mana cost")),
+    (frame: 40, do: Click(widget: "dock/table:data|abilities.table/rows/Mana cost")),
     (frame: 44, do: DoubleClick(widget: "dock/table:data|abilities.table/rows/heal/mana_cost")),
     (frame: 52, do: AssertNamed),
     (frame: 52, do: Type("many")),

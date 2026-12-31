@@ -109,7 +109,7 @@ fn work_of_each_kind_comes_back_after_a_crash() {
         &[r#"Drag(from: Widget("dock/curve:curves|duck_hop.curve/keys/2"), to: At(640, 300))"#],
         &[r#"Drag(from: Widget("dock/graph:graphs|demo.graph/nodes/calc"), to: At(640, 300))"#],
         &[
-            r#"Click(widget: "dock/blendspace:blendspaces|locomotion.blendspace/samples/1/clip/remove")"#,
+            r#"Click(widget: "dock/blendspace:blendspaces|locomotion.blendspace/samples/1/Clip/remove")"#,
         ],
         &[
             r#"Click(widget: "dock/table:data|abilities.table/rows/heal/mana_cost")"#,
