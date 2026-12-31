@@ -8,7 +8,7 @@ use rust_engine::assets::asset_source;
 use rust_engine::assets::asset_source::AssetFiles;
 use rust_engine::assets::AssetManager;
 use rust_engine::engine::animation::AnimationUpdateSystem;
-use rust_engine::engine::camera::{CameraView, Shot};
+use rust_engine::engine::camera::Shot;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::{Camera, MeshRenderer, Sky};
 use rust_engine::engine::ecs::game_world::GameWorld;
@@ -972,16 +972,14 @@ impl StandaloneApp {
             prepared.meshes,
             self.materials.table().clone(),
             light_data,
-            CameraView {
-                shot,
-                ..self.renderer.camera_3d.view()
-            },
+            self.renderer.camera_3d.view(),
             false,
             debug_draw_data,
             [size.width, size.height],
             self.frame_number,
             std::mem::take(&mut self.plankton_emitter_buffer),
         );
+        packet.shot = shot;
         packet.sky = sky;
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;

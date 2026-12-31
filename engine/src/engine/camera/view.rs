@@ -25,27 +25,22 @@ pub struct CameraView {
     /// shifts by what `position` lacks of its exact place, less than a millimetre: invert
     /// it, do not transpose it.
     pub camera_from_relative: Mat4,
-    /// Camera to clip space, without the jitter
+    /// Camera to clip space, without a jitter
     /// ([`scene_projection`](super::scene_projection)).
     pub projection: Mat4,
     /// For what turns depth into a distance; do not assume the defaults.
     pub near: f32,
     pub far: f32,
-    /// Moves the picture by so many render pixels, right and down. Zero is off.
-    /// The renderer puts it in the projection; `projection` itself has none.
-    pub jitter: Vec2,
-    pub shot: Shot,
 }
 
 impl CameraView {
-    /// To clip space from where something is relative to the camera, without the jitter.
+    /// To clip space from where something is relative to the camera, without a jitter.
     pub fn clip_from_relative(&self) -> Mat4 {
         self.projection * self.camera_from_relative
     }
 
-    /// `projection` with `jitter` in it, for a picture of `render_size` pixels.
-    /// `jitter` rather than the camera's own, because the last frame's camera
-    /// gets this frame's.
+    /// `projection` with `jitter` in it, which moves a picture of `render_size` pixels by so
+    /// many of them, right and down.
     pub fn jittered_projection(&self, jitter: Vec2, render_size: Vec2) -> Mat4 {
         let shift = jitter * 2.0 / render_size;
         let mut projection = self.projection;

@@ -5,6 +5,7 @@ use super::frame_uniforms::{FrameSetRing, FrameUniforms, FRAME_SLOTS};
 use super::gbuffer::GBuffer;
 use super::geometry_pass::GeometryPass;
 use super::grid_pass::{GridPass, GridPushConstants};
+use super::last_frame::{Drawing, LastFrame};
 use super::light_clusters::{DrawnClusters, LightClusterPass};
 use super::lighting_pass::LightingPass;
 use super::luminance_pass::{LuminancePass, LuminancePush};
@@ -14,8 +15,8 @@ use super::plankton::PlanktonSystem;
 use super::shadow_pass::{shadow_vs, ShadowPass};
 use super::sky_pass::SkyPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
-use super::supersample::{Supersample, SAMPLES};
-use crate::engine::camera::CameraView;
+use super::supersample::Supersample;
+use crate::engine::camera::{CameraView, Shot};
 use crate::engine::debug_draw::{DebugDrawData, DebugDrawPass};
 use crate::engine::math::Frustum;
 use crate::engine::rendering::common::{GpuAllocator, SCENE_DEPTH_CLEAR};
@@ -109,8 +110,7 @@ pub struct DeferredRenderer {
     debug_view_frame_sets: Vec<Arc<DescriptorSet>>,
     debug_draw_frame_sets: Vec<Arc<DescriptorSet>>,
     plankton_frame_sets: Vec<Arc<DescriptorSet>>,
-    /// The camera of the last frame, unless the next one cannot go on from it.
-    last_camera: Option<CameraView>,
+    last_frame: LastFrame,
     /// Made when a frame is supersampled, for its size.
     supersample: Option<Supersample>,
 }
@@ -779,7 +779,7 @@ impl DeferredRenderer {
             debug_view_frame_sets,
             debug_draw_frame_sets,
             plankton_frame_sets,
-            last_camera: None,
+            last_frame: LastFrame::default(),
             supersample: None,
         };
 
@@ -934,7 +934,7 @@ impl DeferredRenderer {
             return Ok(());
         }
 
-        self.last_camera = None;
+        self.last_frame.forget();
         self.supersample = None;
 
         // Shared resources every pass samples from: recreate first.
@@ -1088,11 +1088,19 @@ impl DeferredRenderer {
         })
     }
 
-    /// The next frame does not follow the last one that was rendered: that one was
-    /// not shown, or one between them was not rendered.
-    pub fn forget_last_frame(&mut self) {
-        self.last_camera = None;
-        self.outline_pass.forget_mask();
+    /// Before a frame is drawn, and once for each: decides whether it goes on from the last
+    /// one.
+    pub fn begin_frame(&mut self, number: u64, shot: Shot, palette: Option<&SkinnedPaletteFrame>) {
+        let has_last_places = palette.is_some_and(|palette| palette.last.is_some());
+        if self.last_frame.begin(number, shot, has_last_places) {
+            self.outline_pass.forget_mask();
+        }
+    }
+
+    /// The GPU got the commands of the last [`render`](Self::render), and nothing about the
+    /// frame failed. The next one goes on from it only then.
+    pub fn frame_submitted(&mut self) {
+        self.last_frame.submit();
     }
 
     /// Whoever submits the command buffer keeps `materials` until the GPU is
@@ -1100,10 +1108,8 @@ impl DeferredRenderer {
     /// With `every_light` a pixel goes through all of `local_lights` rather than those of
     /// its cluster: to compare with.
     ///
-    /// With a `sample` this is one of the [`supersample::SAMPLES`] drawings of one frame, in
-    /// order, each with its jitter in `camera`. The last one leaves the whole frame in `target`.
-    /// The GPU must have finished one before the next is recorded: they share the frame's slot.
-    /// Only the picture is of use: the velocity of a new page of props is right in the first alone.
+    /// Of a frame in samples only the picture is of use: the velocity of a new page of props is
+    /// right in the first alone.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
@@ -1126,7 +1132,7 @@ impl DeferredRenderer {
         outline: &Outline,
         plankton_emitters: &[crate::engine::rendering::frame_packet::PlanktonEmitterFrameData],
         palette: Option<&SkinnedPaletteFrame>,
-        sample: Option<u32>,
+        drawing: Drawing,
         mut timer: Option<&mut GpuTimer>,
     ) -> Result<RecordedFrame, RenderError> {
         crate::profile_function!();
@@ -1135,19 +1141,15 @@ impl DeferredRenderer {
 
         let extent = self.gbuffer.framebuffer.extent();
         let render_size = Vec2::new(extent[0] as f32, extent[1] as f32);
-        let last_camera = self.last_camera;
-        // All samples of a frame follow the same one.
-        if sample.is_none_or(|sample| sample + 1 == SAMPLES) {
-            self.last_camera = Some(*camera);
-        }
-        let last_camera = last_camera
-            .filter(|last| last.shot == camera.shot && palette.is_some_and(|p| p.last.is_some()));
+        let Drawing { jitter, sample } = drawing;
+        self.last_frame.record(camera);
+        let last_camera = self.last_frame.camera().copied();
         self.render_counters.has_last_frame = last_camera.is_some().into();
         // The jitter goes into every pass, so that what they draw agrees with
         // the depth (`FrameUniforms::new` puts it into the mesh passes' own).
         let camera_pos = camera.position;
         let clip_from_relative =
-            camera.jittered_projection(camera.jitter, render_size) * camera.camera_from_relative;
+            camera.jittered_projection(jitter, render_size) * camera.camera_from_relative;
         // Once, for the shadow passes and the cull alike.
         let cascades = (light.shadow_enabled > 0.5).then(|| {
             let direction = light.directional_light_dir.into();
@@ -1190,9 +1192,14 @@ impl DeferredRenderer {
             camera_pos,
             cascades.as_ref(),
         );
-        let uniforms =
-            FrameUniforms::new(camera, cascades.as_ref(), last_camera.as_ref(), render_size)
-                .with_paint(paint);
+        let uniforms = FrameUniforms::new(
+            camera,
+            jitter,
+            cascades.as_ref(),
+            last_camera.as_ref(),
+            render_size,
+        )
+        .with_paint(paint);
         // Whether the pass that writes the clusters runs, for the picture or the view of
         // them. The shader has to know: without it they are those of an older frame.
         let has_clusters = !local_lights.is_empty()
@@ -2754,6 +2761,7 @@ mod tests {
     mod supersample;
     mod textures;
 
+    use super::super::supersample::SAMPLES;
     use super::*;
     use crate::engine::camera::Camera3D;
     use crate::engine::math::Aabb;
@@ -2820,6 +2828,8 @@ mod tests {
         every_light: bool,
         emitters: Vec<PlanktonEmitterFrameData>,
         grid: bool,
+        shot: Shot,
+        jitter: Vec2,
         /// Draws a frame in samples, each with this jitter, as the render thread does.
         supersample: Option<fn(u32) -> Vec2>,
         /// What everything is made of.
@@ -2885,6 +2895,8 @@ mod tests {
                 every_light: false,
                 emitters: Vec::new(),
                 grid: false,
+                shot: Shot::default(),
+                jitter: Vec2::ZERO,
                 supersample: None,
                 material: 0,
                 not_casting: Vec::new(),
@@ -2951,6 +2963,7 @@ mod tests {
             self.record(camera, things);
             let (recorded, ..) = self.last.as_ref().expect("a frame");
             Self::submit(&self.gpu, recorded);
+            self.renderer.frame_submitted();
         }
 
         fn submit(gpu: &GpuContext, recorded: &RecordedFrame) {
@@ -3004,7 +3017,9 @@ mod tests {
                 .expect("written");
             let palette = self.skinning.end_frame();
             self.slot = palette.slot;
-            let mut render = |camera: &CameraView, sample| {
+            self.renderer
+                .begin_frame(self.frame, self.shot, Some(&palette));
+            let mut render = |jitter, sample| {
                 let recorded = self.renderer.render(
                     &drawn.meshes,
                     self.props.as_ref(),
@@ -3027,18 +3042,15 @@ mod tests {
                     &self.outline,
                     &self.emitters,
                     Some(&palette),
-                    sample,
+                    Drawing { jitter, sample },
                     None,
                 );
                 recorded.expect("recorded")
             };
             let recorded = match self.supersample {
-                None => render(camera, None),
+                None => render(self.jitter, None),
                 Some(of) => {
-                    let mut render = |sample| {
-                        let jitter = of(sample);
-                        render(&CameraView { jitter, ..*camera }, Some(sample))
-                    };
+                    let mut render = |sample| render(of(sample), Some(sample));
                     for sample in 0..SAMPLES - 1 {
                         Self::submit(&self.gpu, &render(sample));
                     }
@@ -3242,7 +3254,7 @@ mod tests {
                 );
             }
             // The next case is another scene.
-            stage.renderer.forget_last_frame();
+            stage.shot.cut += 1;
         }
     }
 
@@ -3267,7 +3279,7 @@ mod tests {
             palette: &[],
         };
         let mut velocity_after = |last: Camera3D| {
-            stage.renderer.forget_last_frame();
+            stage.shot.cut += 1;
             stage.draw(&last.view(), &[thing]);
             stage.draw(&front().view(), &[thing]);
             assert_eq!(stage.renderer.render_counters().has_last_frame, 1);
@@ -3296,7 +3308,7 @@ mod tests {
         };
         let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
         let [entity, other, late] = some_entities();
-        let mut camera = front().view();
+        let camera = front().view();
         let mut offset = 0.0;
         let mut moves = move |stage: &mut Stage, camera: &CameraView, entities: &[hecs::Entity]| {
             offset += 0.5;
@@ -3329,10 +3341,10 @@ mod tests {
         let (has_last, usual) = moves(&mut stage, &camera, &both);
         assert!(has_last == 1 && usual.contains(&true), "then they move");
 
-        camera.shot.camera = Some(other);
+        stage.shot.camera = Some(other);
         assert!(still(&moves(&mut stage, &camera, &both)), "another camera");
         assert!(!still(&moves(&mut stage, &camera, &both)));
-        camera.shot.cut += 1;
+        stage.shot.cut += 1;
         assert!(still(&moves(&mut stage, &camera, &both)), "another cut");
         assert!(!still(&moves(&mut stage, &camera, &both)));
 
@@ -3340,7 +3352,7 @@ mod tests {
         stage.renderer.resize(SIZE[0], SIZE[1]).expect("resized");
         assert!(still(&moves(&mut stage, &camera, &both)), "another size");
         assert!(!still(&moves(&mut stage, &camera, &both)));
-        stage.renderer.forget_last_frame();
+        stage.record(&camera, &[]);
         assert!(still(&moves(&mut stage, &camera, &both)), "a lost frame");
         assert!(!still(&moves(&mut stage, &camera, &both)));
         // One that the renderer was not told about.
@@ -3389,14 +3401,14 @@ mod tests {
         ];
         let mut camera = front();
         camera.look_at(PLACE + Vec3::new(-10.0, 1.0, 3.0), PLACE);
-        let mut camera = camera.view();
+        let camera = camera.view();
         stage.draw(&camera, &things);
         let plain = stage.picture();
         assert!(plain.iter().any(|p| *p != plain[0]), "there is a picture");
 
         let [width, height] = SIZE.map(|n| n as usize);
         for (x, y) in [(1, 0), (0, 1)] {
-            camera.jitter = Vec2::new(x as f32, y as f32);
+            stage.jitter = Vec2::new(x as f32, y as f32);
             stage.draw(&camera, &things);
             assert_eq!(stage.renderer.render_counters().has_last_frame, 1);
             assert_eq!(longest(&stage.velocity()), 0.0);
@@ -3479,7 +3491,7 @@ mod tests {
             let depth = stage.depth();
 
             let size = Vec2::new(SIZE[0] as f32, SIZE[1] as f32);
-            let uniforms = FrameUniforms::new(&camera, None, None, size);
+            let uniforms = FrameUniforms::new(&camera, Vec2::ZERO, None, None, size);
             let relative_from_clip = Mat4::from_cols_array_2d(&uniforms.relative_from_clip);
             let surface = ahead - camera.position;
             let (mut seen, mut worst) = (0, 0.0f32);
@@ -3541,7 +3553,7 @@ mod tests {
         let views = DebugView::ALL.map(|(view, _, _)| view);
         let pictures = views.map(|view| {
             stage.debug_view = view;
-            stage.renderer.forget_last_frame();
+            stage.shot.cut += 1;
             stage.draw(&camera, &things(0.0));
             stage.draw(&camera, &things(0.2));
             stage.picture()
@@ -3784,11 +3796,15 @@ mod tests {
             scale: 1.0,
             ..Default::default()
         };
+        let mask = |stage: &Stage| {
+            let mask = stage.renderer.outline_pass.mask().expect("a mask");
+            mask.framebuffer.clone()
+        };
         stage.record(&camera, &things);
-        stage.renderer.forget_last_frame();
-        // Only Vulkan's validation layer sees what is wrong with a kept one.
-        assert!(stage.renderer.outline_pass.mask().is_none());
+        let lost = mask(&stage);
         stage.draw(&camera, &things);
+        // Only Vulkan's validation layer sees what is wrong with a kept one.
+        assert!(!Arc::ptr_eq(&lost, &mask(&stage)));
         assert!(stage.picture() != plain);
     }
 
