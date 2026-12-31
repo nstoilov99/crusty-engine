@@ -55,9 +55,13 @@ pub(super) fn view_menu(
         });
 }
 
+pub(super) fn has_floor() -> bool {
+    HAS_FLOOR.load(Ordering::Relaxed)
+}
+
 /// The line for the menu of a preview that has one of its own.
 pub(super) fn floor_switch(ui: &mut Ui) {
-    let mut is_on = HAS_FLOOR.load(Ordering::Relaxed);
+    let mut is_on = has_floor();
     if ui.menu_check("Floor", None, &mut is_on) {
         HAS_FLOOR.store(is_on, Ordering::Relaxed);
     }
@@ -84,9 +88,7 @@ fn square(size: f32) -> f32 {
 /// feet.
 pub(super) fn stage(ui: &mut Ui, view: Rect, preview: Option<&MeshPreviewState>, joints: &[Mat4]) {
     ui.painter().rect_filled(view, 0.0, PREVIEW_BG);
-    let Some(preview) =
-        preview.filter(|_| HAS_FLOOR.load(Ordering::Relaxed) && view.height() > 0.0)
-    else {
+    let Some(preview) = preview.filter(|_| has_floor() && view.height() > 0.0) else {
         return;
     };
     let (height, square) = floor_of(preview);
