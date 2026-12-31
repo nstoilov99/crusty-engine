@@ -37,6 +37,10 @@ pub trait Command: Send + Sync {
     fn did_all(&self) -> bool {
         true
     }
+    /// Whether it leaves the objects alone, and with them the file of the scene.
+    fn is_of_ground(&self) -> bool {
+        false
+    }
     /// For the menu and the console.
     fn description(&self) -> &str;
 }
@@ -277,6 +281,25 @@ impl CommandHistory {
     /// Whether the scene has unsaved modifications.
     pub fn is_dirty(&self) -> bool {
         self.state != self.saved
+    }
+
+    /// Whether the file of the scene has all that was done to its objects, whatever became of
+    /// the ground.
+    pub fn is_only_ground_unsaved(&self) -> bool {
+        let undone_from = |entry: &Entry| (entry.command.is_of_ground(), entry.before);
+        let redone_to = |entry: &Entry| (entry.command.is_of_ground(), entry.after);
+        let leads_to_saved = |ways: &mut dyn Iterator<Item = (bool, State)>| {
+            for (is_of_ground, state) in ways {
+                if !is_of_ground || state == self.saved {
+                    return is_of_ground;
+                }
+            }
+            false
+        };
+        !self.is_dirty()
+            || self.open.is_none()
+                && (leads_to_saved(&mut self.undo_stack.iter().rev().map(undone_from))
+                    || leads_to_saved(&mut self.redo_stack.iter().rev().map(redone_to)))
     }
 
     /// Call [`finish`](Self::finish) before the save.

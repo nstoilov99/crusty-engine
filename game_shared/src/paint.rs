@@ -495,7 +495,7 @@ impl Paint {
     }
 
     /// Those of these sectors on which nothing is painted any more are as if nothing ever was.
-    pub(crate) fn forget_base(&mut self, places: impl IntoIterator<Item = IVec2>) {
+    pub fn forget_base(&mut self, places: impl IntoIterator<Item = IVec2>) {
         let holders = places.into_iter().flat_map(|at| holders(at, SECTOR_METRES));
         let sectors: HashSet<IVec2> = holders.map(|(sector, _)| sector).collect();
         for at in sectors {
@@ -563,10 +563,15 @@ impl PaintChange {
         self.0.iter().map(|(at, _)| *at)
     }
 
-    /// Whether it has some of a material after the first `count`, before or after.
-    pub fn uses_more_than(&self, count: usize) -> bool {
-        let both = self.0.iter().flat_map(|(_, (old, new))| [old, new]);
-        has_layer_after(both, count)
+    /// The materials that it has some of, before or after.
+    pub fn layers(&self) -> [bool; LAYERS] {
+        let mut layers = [false; LAYERS];
+        for texel in self.0.iter().flat_map(|(_, (old, new))| [old, new]) {
+            for (is_there, weight) in layers.iter_mut().zip(texel) {
+                *is_there |= *weight > 0;
+            }
+        }
+        layers
     }
 
     /// The sectors that have to be read before it can be done again or undone.
@@ -832,7 +837,7 @@ mod tests {
         assert_eq!(other.painted().count(), 1);
 
         assert!(saved.uses_more_than(3) && !saved.uses_more_than(4));
-        assert!(!change.uses_more_than(4) && change.uses_more_than(3));
+        assert!(change.layers()[3]);
         assert!(!Paint::new(FOUR).uses_more_than(1));
     }
 

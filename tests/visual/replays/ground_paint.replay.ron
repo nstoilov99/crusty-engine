@@ -10,6 +10,7 @@
     (frame: 32, do: Click(widget: "dock/viewport:0/sculpt")),
     (frame: 38, do: Click(widget: "dock/inspector/Landscape/Mode/Paint")),
     (frame: 42, do: AssertWidget(widget: "dock/inspector/Landscape/Layer 1", text: "floor", checked: true)),
+    (frame: 42, do: Capture("first")),
     (frame: 43, do: Click(widget: "dock/inspector/Landscape/Add Material")),
     (frame: 49, do: Type("04")),
     (frame: 55, do: Capture("materials")),

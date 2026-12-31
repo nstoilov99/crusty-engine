@@ -7870,8 +7870,7 @@ impl App {
         }
         let paint = self.editor.scene.roots.paint_mut();
         if let Some((materials, sectors)) = paint.take_new() {
-            // Without a list the view has the materials of the heights, which look the same.
-            if paint.is_unsaved() || self.core.world_streamer.has_paint() {
+            if paint.is_painted() || self.core.world_streamer.has_paint() {
                 self.core.world_streamer.set_paint(materials, sectors);
             }
         }
@@ -8567,7 +8566,22 @@ impl App {
         if paint.is_unsaved() {
             let name = scene_name(scene_relative).ok_or("the scene has no name")?;
             let list = read_list(&name, &manifest)?;
-            told.extend(paint.read_again(Ok(list.as_ref()), &heights, sectors)?);
+            // The first list is drawn in place of the materials that all sectors have now.
+            let ground = match list {
+                Some(_) => heights,
+                None => {
+                    let read = |path: &str| {
+                        let bytes = asset_source::read_bytes(path);
+                        bytes.map_err(|e| format!("{path}: {e}"))
+                    };
+                    let (ground, missing) = Terrain::read(sectors, read);
+                    match missing.into_iter().next() {
+                        Some(why) => return Err(why),
+                        None => ground,
+                    }
+                }
+            };
+            told.extend(paint.read_again(Ok(list.as_ref()), &ground, sectors)?);
             save = paint.files_to_save(sectors)?;
         }
         if let (Some(save), Some(sector)) = (&mut save, sectors.first()) {
@@ -8604,19 +8618,24 @@ impl App {
         let path = asset_source::resolve(relative);
         let saving = saving.filter(|_| !ground.is_empty());
         let saved = if let Some(mut saving) = saving {
-            let text = scene_text(&scene.components, world, name, order, editor);
-            let relative = asset_source::with_slashes(relative.as_ref());
-            // Whoever only painted has changed nothing in it.
-            let text = text.into_bytes();
-            if asset_source::read_bytes(&relative).ok().as_ref() != Some(&text) {
-                ground.push((relative, text));
+            // Somebody else may have changed the objects since.
+            let is_as_saved = scene.command_history.is_only_ground_unsaved();
+            if !is_as_saved || !path.exists() {
+                let text = scene_text(&scene.components, world, name, order, editor);
+                let relative = asset_source::with_slashes(relative.as_ref());
+                ground.push((relative, text.into_bytes()));
             }
             let saved = saving.save(&ground)?;
             let roots = &mut self.editor.scene.roots;
             roots.ground_mut().mark_saved();
             if let Some(paint) = paint {
                 roots.paint_mut().mark_saved(&paint);
-                for gone in &paint.gone {
+                // Until all files are in their places, the list from before may still name them.
+                let gone = paint
+                    .gone
+                    .iter()
+                    .filter(|_| matches!(saved, Saved::InPlace));
+                for gone in gone {
                     // Nothing reads it any more, so it does no harm if it stays.
                     let _ = std::fs::remove_file(asset_source::resolve(gone));
                 }
@@ -9810,8 +9829,7 @@ impl App {
 
         // A drag that Play cut short ends only after Stop.
         let gizmo_active = self.play_mode() == PlayMode::Edit
-            && (self.editor.viewport.gizmo_handler.is_dragging()
-                || self.editor.scene.roots.ground().is_sculpting());
+            && (self.editor.viewport.gizmo_handler.is_dragging() || self.has_stroke());
         let delta_time = self.core.game_loop.delta();
 
         let camera_is_ours = self.camera_is_the_editors();

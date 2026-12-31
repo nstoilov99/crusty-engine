@@ -2253,11 +2253,12 @@ with the material of its heights. With one, every sector is drawn with the list,
 and more between two texels are on the GPU as long as the world is there (23 KB each). Those with 1 and 2 m (331 KB) have one of 48 pages while the camera is within 512 m, by the
 distance alone: the mesh of a sector and those of its cells name the same pages, so nothing changes when they switch. From 240 m to 480 m the shader goes over to the coarse ones,
 so a page is not missed before it comes. The two free words of `InstanceData` say which pages a piece of ground has, or that it is not painted. A page is never written while a
-frame may read it: new weights get another page, and all sectors of a stroke change in one frame. `WorldStreamer::set_paint` gives a world other paint.
+frame may read it: new weights get another page, and the sectors of a stroke change in one frame, up to 128 at once. `WorldStreamer::set_paint` gives a world other paint.
 
 `PaintEdits` reads the weights of a sector once the brush or an undo comes there. If that fails, the stroke does nothing and the user is told. Before a save it reads the list
-again: sectors that somebody else painted are theirs unless they are changed here too, and with other materials on disk nothing is saved over them. A save that only has paint
-writes neither the scene nor starts a cook. The copy for a crash has only the weights that differ from the files.
+again: sectors that somebody else painted are theirs unless they are changed here too, and with other materials on disk nothing is saved over them. The first list takes the
+place of the material that all sectors have, so all of them are read again before that save. A save after nothing but strokes and changes of materials does not write the scene
+(`CommandHistory::is_only_ground_unsaved`), and no cell is cooked because of paint. The copy for a crash has only the weights that differ from the files.
 
 Rapier knows neither the ground nor the cooked collision. While a scene plays, `PhysicsWorld::lay_ground` puts the triangles of the cells
 around each body that can fall under it, from the heights of now: so one walks on a hill that nobody has saved or cooked.

@@ -754,7 +754,7 @@ fn transform_tools(
         x = separator(ui, rect, r.max.x);
         let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W, BUTTON_H));
         let icon = icons.get("terrain").copied();
-        let tooltip = "Sculpt the ground";
+        let tooltip = "Sculpt or paint the ground";
         let colors = Some(own_colors(false));
         if pill_button(ui, r, icon, "\u{25b2}", sculpts, colors, "sculpt", tooltip) {
             sculpt.toggle();

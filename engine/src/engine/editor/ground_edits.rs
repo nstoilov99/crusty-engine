@@ -353,6 +353,10 @@ impl Command for SculptCommand {
         self.did_all
     }
 
+    fn is_of_ground(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Sculpt Ground"
     }

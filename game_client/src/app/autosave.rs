@@ -250,15 +250,17 @@ impl App {
         })?;
         self.editor.scene.command_history.mark_unsaved();
         self.editor.scene.active_dirty = true;
+        match self.editor.scene.roots.paint_mut().restore(paint) {
+            Ok(told) => self.tell_of_ground(told),
+            Err(why) => {
+                // A tab without it would get a newer copy that lacks it, too.
+                self.close_scene(self.editor.scene.registry.active_id);
+                return Err(format!("its paint: {why}"));
+            }
+        }
         let edits = self.editor.scene.roots.ground_mut();
         let told = edits.restore(ground);
         self.tell_of_ground(told);
-        let edits = self.editor.scene.roots.paint_mut();
-        match edits.restore(paint) {
-            Ok(told) => self.tell_of_ground(told),
-            // The objects and the heights are back, and the copy stays.
-            Err(why) => return Err(format!("its paint: {why}")),
-        }
         if let Some(old) = old {
             self.close_scene(old);
         }

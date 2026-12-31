@@ -52,23 +52,33 @@ pub(super) fn landscape_section(
         });
         if let Some(clicked) = what {
             mode.set_paints(clicked == 1);
+            mode.turn_on();
         }
         ui.add_space(4.0);
         if !mode.paints {
             tools(ui, mode);
             sliders(ui, mode, keymap);
-            hint(ui, sculpt_hint(mode.tool));
         } else if let Err(why) = landscape.paint.check() {
             // The mode would do nothing.
-            hint(ui, &format!("It cannot be painted: {why}."));
+            hint(ui, &format!("The ground cannot be painted: {why}."));
             return;
         } else {
             tools(ui, mode);
-            let materials = landscape.paint.materials();
-            layers(ui, mode, materials, assets, icons);
             sliders(ui, mode, keymap);
-            hint(ui, paint_hint(mode.paint_tool));
+            layers(ui, mode, landscape.paint.materials(), assets, icons);
         }
+        let has_one = landscape.paint.materials().len() == 1;
+        hint(
+            ui,
+            match () {
+                _ if !mode.is_on() => "Click a tool to turn the brush on.",
+                _ if !mode.paints => sculpt_hint(mode.tool),
+                _ if has_one => {
+                    "Add a material to paint with. The first one is the ground as it is."
+                }
+                _ => paint_hint(mode.paint_tool),
+            },
+        );
         hint(ui, "Escape takes a stroke back, then ends the brush.");
         if !mode.paints {
             hint(ui, "Objects on the ground stay where they are.");
@@ -193,7 +203,7 @@ fn layers(
         }
     }
     ui.add_space(4.0);
-    add_button(ui, mode, materials.len(), assets, icons);
+    add_button(ui, mode, materials, assets, icons);
     ui.add_space(6.0);
 
     let layer = mode.selected(materials.len());
@@ -203,8 +213,7 @@ fn layers(
     let field = AssetField {
         id: Id::new("ground material"),
         label: "Material",
-        help: "What the selected one of the list looks like. Another one is shown wherever \
-               this one is painted",
+        help: "The material of the selected row. Another one replaces it wherever it is painted",
         indent: 0.0,
         types: &[AssetType::Material],
         can_be_none: false,
@@ -264,34 +273,31 @@ fn layer_row(
         ui.painter().rect_filled(rect, rounding, color);
     }
     let picture = Rect::from_min_size(rect.min + Vec2::new(6.0, 3.0), Vec2::splat(24.0));
-    picture_of(ui, picture, &material.material, assets, icons);
-    let note = match layer {
-        0 => format!("Base \u{b7} {} m", short(material.metres)),
-        _ => format!("{} m", short(material.metres)),
-    };
+    let is_missing = picture_of(ui, picture, &material.material, assets, icons);
+    let note = if layer == 0 { "Base" } else { "" };
     let font = style.fonts.small;
     let end = rect.max.x - 8.0;
-    let note_w = ui.painter().measure_text(&note, font, None).x;
+    let note_w = ui.painter().measure_text(note, font, None).x;
     let at = Pos2::new(end - note_w, rect.center().y - font * 0.625);
     let dim = style.palette.text_secondary;
-    ui.painter().text(at, &note, font, dim, None);
+    ui.painter().text(at, note, font, dim, None);
     let left = picture.max.x + 8.0;
     let room = (end - note_w - 8.0 - left).max(0.0);
     let shown = (ui.painter()).elide(name, style.fonts.body, room, Elide::End);
-    pick_list::line_text(ui, left, rect, room, &shown, style.palette.text);
+    let color = match is_missing {
+        true => super::theme::Palette::invariant_status().error,
+        false => style.palette.text,
+    };
+    pick_list::line_text(ui, left, rect, room, &shown, color);
     if row.hovered {
         let what = match layer {
+            _ if is_missing => "This file is not there",
             0 => "The ground has it where nothing else is painted",
             _ => "Paint with it",
         };
         show_tooltip_for(ui, rect, &format!("{}\n{what}", material.material));
     }
     (row.clicked, dropped_material(ui, rect))
-}
-
-/// Without noughts at its end.
-fn short(metres: f32) -> f32 {
-    (metres * 100.0).round() / 100.0
 }
 
 fn dropped_material(ui: &mut Ui, rect: Rect) -> Option<String> {
@@ -307,13 +313,14 @@ fn dropped_material(ui: &mut Ui, rect: Rect) -> Option<String> {
     dropped.map(|it| with_slashes(&it.path))
 }
 
+/// Whether there is no such material.
 fn picture_of(
     ui: &mut Ui,
     rect: Rect,
     path: &str,
     assets: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
-) {
+) -> bool {
     let style = ui.style();
     ui.painter().rect_filled(rect, 3.0, style.palette.window);
     let asset = assets.registry.get_by_path(std::path::Path::new(path));
@@ -333,18 +340,22 @@ fn picture_of(
     }
     let edge = style.palette.stroke_strong;
     ui.painter().rect_stroke(rect, 3.0, 1.0, edge);
+    is_missing
 }
 
 /// Opens the list of all materials, and takes one that is dropped on it.
 fn add_button(
     ui: &mut Ui,
     mode: &mut SculptMode,
-    count: usize,
+    materials: &[PaintMaterial],
     assets: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
 ) {
-    if count >= LAYERS {
-        return hint(ui, "A world can have four materials.");
+    if materials.len() >= LAYERS {
+        return hint(
+            ui,
+            "A world can have four materials. Change one to use another.",
+        );
     }
     let id = Id::new("add ground material");
     let button = Button::new("Add Material").show(ui);
@@ -365,9 +376,12 @@ fn add_button(
         chosen = picked.or(chosen);
     }
     if let Some(material) = chosen.filter(|it| !it.is_empty()) {
-        // It is what one wants to paint with. One that is refused leaves the last selected.
-        mode.layer = count;
-        let layer = count;
-        mode.asked = Some(MaterialRequest::Use { layer, material });
+        // It is what one wants to paint with.
+        let known = materials.iter().position(|it| it.material == material);
+        let layer = known.unwrap_or(materials.len());
+        mode.layer = layer;
+        if known.is_none() {
+            mode.asked = Some(MaterialRequest::Use { layer, material });
+        }
     }
 }

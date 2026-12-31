@@ -26,6 +26,8 @@ const SHORT: f32 = 4.0;
 /// What one press of a key makes the brush larger by, and how much a percentage goes on.
 const LARGER: f32 = 1.25;
 const PERCENT_STEP: f32 = 5.0;
+/// The most letters of a material's name in the corner of the picture.
+const NAME: usize = 24;
 /// The straight pieces of the circle on the ground.
 const PIECES: usize = 96;
 
@@ -220,11 +222,16 @@ fn summary(work: Work, paint: &PaintEdits) -> String {
             let name = name.map_or("", |(_, name)| *name);
             let material = paint.materials().get(it.layer);
             let material = material.filter(|_| it.tool != PaintTool::Smooth);
-            let material = material.map(|it| format!(" {}", material_name(&it.material)));
-            (
-                name.to_string() + &material.unwrap_or_default(),
-                it.strength,
-            )
+            let material = material.map(|it| material_name(&it.material));
+            let name = match material {
+                Some(it) if it.chars().count() > NAME => {
+                    let short: String = it.chars().take(NAME - 1).collect();
+                    format!("{name} {short}\u{2026}")
+                }
+                Some(it) => format!("{name} {it}"),
+                None => name.to_string(),
+            };
+            (name, it.strength)
         }
     };
     let radius = work.brush().radius as f32 / 100.0;
