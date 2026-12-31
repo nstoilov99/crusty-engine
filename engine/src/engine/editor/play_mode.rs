@@ -3,7 +3,7 @@
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::ComponentRegistry;
-use crate::engine::editor::document::{Roots, SceneDocument};
+use crate::engine::editor::document::SceneDocument;
 use crate::engine::editor::selection::{Selected, Selection};
 use crate::engine::physics::PhysicsWorld;
 use crate::engine::scene::read::ReadScene;
@@ -69,7 +69,7 @@ impl PlayModeSnapshot {
     /// here are stale) and runs plugin `on_world_loaded` callbacks.
     pub fn restore(&self, scene: ReadScene, doc: &mut SceneDocument, selection: &mut Selection) {
         let order = spawn_scene(doc.registry, doc.world, scene).roots;
-        *doc.roots = Roots::with(order, self.editor.clone());
+        doc.roots.put_back(order, self.editor.clone());
         doc.apply_flags();
         self.selected.restore(doc, selection);
     }

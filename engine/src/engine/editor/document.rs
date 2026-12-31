@@ -5,6 +5,7 @@ use hecs::{Component, Entity, World};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
+use super::ground_edits::GroundEdits;
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::ecs::components::{EditorHidden, EditorLocked, EntityGuid, Name};
 use crate::engine::ecs::guid::{ids_in, object_by_id, objects_by_id};
@@ -20,7 +21,7 @@ use crate::engine::scene::scene_serializer::spawn_subtrees;
 use crate::engine::scene::{is_prefab, EntityData};
 
 /// The entities without a parent, in the order that the hierarchy shows and a
-/// save writes, and what is for the editor only.
+/// save writes, what is for the editor only, and the heights of its world.
 #[derive(Debug, Default)]
 pub struct Roots {
     order: Vec<Entity>,
@@ -33,6 +34,7 @@ pub struct Roots {
     is_marked: bool,
     /// Those that have one.
     marked: Vec<Entity>,
+    ground: GroundEdits,
 }
 
 impl Roots {
@@ -47,6 +49,23 @@ impl Roots {
             editor,
             ..Self::default()
         }
+    }
+
+    /// After Play. The ground did not go away, so it is not in the text that was kept.
+    pub(super) fn put_back(&mut self, order: Vec<Entity>, editor: EditorData) {
+        let ground = std::mem::take(&mut self.ground);
+        *self = Self {
+            ground,
+            ..Self::with(order, editor)
+        };
+    }
+
+    pub fn ground(&self) -> &GroundEdits {
+        &self.ground
+    }
+
+    pub fn ground_mut(&mut self) -> &mut GroundEdits {
+        &mut self.ground
     }
 
     pub fn editor(&self) -> &EditorData {

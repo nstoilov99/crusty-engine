@@ -402,13 +402,16 @@ impl WorldStreamer {
     }
 
     /// Goes on with `new`, which is the same world cooked again: its cells stay, and only
-    /// chunks that are others are read again, or that failed. False if more of it changed;
-    /// then it has to be loaded anew.
+    /// chunks that are others are read again, or that failed. It also keeps its heights: give
+    /// it others with [`set_heights`](Self::set_heights). False if more of it changed; then it
+    /// has to be loaded anew.
     pub fn replace_chunks(&mut self, mut new: LoadedWorld, ctx: &mut StreamingCtx<'_>) -> bool {
         let is_same = |old: &&LoadedWorld| {
-            // Maybe they are not drawn yet.
-            let heights = self.heights().unwrap_or(old.ground.heights());
-            old.name == new.name && old.manifest == new.manifest && heights == new.ground.heights()
+            let [now, then] = [*old, &new].map(|world| {
+                let sectors = world.ground.heights().sectors();
+                sectors.map(|(at, sector)| (at, sector.material()))
+            });
+            old.name == new.name && old.manifest == new.manifest && now.eq(then)
         };
         let Some(old) = self.world.as_ref().filter(is_same) else {
             return false;

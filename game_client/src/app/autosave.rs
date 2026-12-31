@@ -240,10 +240,11 @@ impl App {
         })?;
         self.editor.scene.command_history.mark_unsaved();
         self.editor.scene.active_dirty = true;
+        let restored = self.editor.scene.roots.ground_mut().restore(text);
         if let Some(old) = old {
             self.close_scene(old);
         }
-        Ok(())
+        restored
     }
 
     fn restore_prefab(&mut self, path: &str, text: String) -> Result<(), String> {
@@ -386,7 +387,7 @@ impl App {
         let scene = &self.editor.scene;
         let (path, name, world, roots) = if id == scene.registry.active_id {
             if let Some(snapshot) = &self.editor.play.snapshot {
-                return Ok(snapshot.scene_data.clone());
+                return Ok(snapshot.scene_data.clone() + &scene.roots.ground().to_text());
             }
             let (path, name) = (&scene.current_scene_relative, &scene.current_scene_name);
             (path, name, self.core.game_world.hecs(), &scene.roots)
@@ -406,6 +407,7 @@ impl App {
             let prefab = edited_prefab(registry, world, files, path, order, editor)?;
             return Ok(prefab.to_text(registry));
         }
-        Ok(scene_text(registry, world, name, order, editor))
+        let text = scene_text(registry, world, name, order, editor);
+        Ok(text + &roots.ground().to_text())
     }
 }

@@ -15,6 +15,8 @@ use super::{game_setup, input_handler, render_loop, world_setup};
 use crate::systems::player_input::missing_names;
 use crate::viewport_pick::Locked;
 use background::{BackgroundWork, Job};
+use game_shared::terrain::Terrain;
+use game_shared::world_manifest::SectorEntry;
 use rust_engine::assets::asset_source::{self, AssetFiles};
 use rust_engine::assets::import::{self, delete_asset, ImportFile};
 use rust_engine::assets::AssetType;
@@ -99,8 +101,11 @@ use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
 use rust_engine::engine::scene::prefab::save_prefab;
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_subtree};
-use rust_engine::engine::scene::{is_prefab, load_scene, save_scene, EntityData, LoadedScene};
+use rust_engine::engine::scene::{
+    is_prefab, load_scene, save_scene, scene_text, EntityData, LoadedScene,
+};
 use rust_engine::engine::utils::file_manager;
+use rust_engine::engine::utils::save_together::{save_together, Saved};
 use rust_engine::engine::world::streamer::{has_world, WorldLoadReport};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
@@ -5560,6 +5565,7 @@ impl App {
         if !relative.is_empty() && !is_prefab(&relative) {
             let report = self.core.world_streamer.load_for_scene(&relative);
             self.warn_of_unread_world(&relative, &report);
+            self.world_was_read();
             if report.disabled.is_none() {
                 if let Some(collision) = self.core.game_world.resource_mut::<CollisionWorld>() {
                     collision.begin_streaming(&relative);
@@ -7769,6 +7775,9 @@ impl App {
         if !self.core.world_streamer.is_active() {
             return;
         }
+        if let Some(heights) = self.editor.scene.roots.ground_mut().take_new() {
+            self.core.world_streamer.set_heights(heights);
+        }
         // Ejected, the collision stays under the player, wherever the editor flies.
         let game = self.editor.play.ejected.then(|| self.game_camera());
         let center = match game.flatten() {
@@ -7838,11 +7847,42 @@ impl App {
         }
     }
 
+    /// The scene in front takes over the heights that the streamer has read for it.
+    fn world_was_read(&mut self) {
+        if let Some(world) = self.core.world_streamer.world() {
+            let (heights, sectors) = (world.ground.heights().clone(), &world.manifest.sectors);
+            self.ground_was_read(&heights, &sectors.clone());
+        }
+    }
+
+    /// The files of the ground of the scene in front have these heights. Its unsaved ones stay.
+    fn ground_was_read(&mut self, heights: &Terrain, sectors: &[SectorEntry]) {
+        if self.editor.scene.roots.ground().is_other_than(heights) {
+            // A stroke would take what another program did for its own.
+            self.end_stroke();
+        }
+        let what = (self.editor.scene.roots.ground_mut()).loaded(heights, sectors);
+        if let Some(what) = what {
+            let scene = &self.editor.scene.current_scene_relative;
+            let text = format!("The ground of {scene} {what}");
+            self.editor.services.toasts.warning(text.clone());
+            self.editor.console.messages.push(LogMessage::warning(text));
+        }
+    }
+
+    /// Makes a step of the history of a stroke of the brush that still goes on.
+    fn end_stroke(&mut self) {
+        if let Some(command) = self.editor.scene.roots.ground_mut().end_stroke() {
+            self.run_command(command);
+        }
+    }
+
     /// Sets up world streaming for a newly active scene, falling back to the
     /// monolithic collision load for manifest-less scenes.
     fn init_streaming_for_scene(&mut self, scene_relative: &str) {
         let report = self.core.world_streamer.load_for_scene(scene_relative);
         self.warn_of_unread_world(scene_relative, &report);
+        self.world_was_read();
         for warning in &report.warnings {
             self.editor
                 .console
@@ -8012,6 +8052,7 @@ impl App {
     /// go on with it.
     fn interrupt_edit(&mut self) {
         self.editor.viewport.gizmo_handler.cancel_drag();
+        self.end_stroke();
         self.editor.scene.inspector_panel.forget_input();
         self.panel_edits().for_each(Edits::let_go);
         self.commit_edit();
@@ -8171,19 +8212,8 @@ impl App {
         if self.core.offset != glam::Vec2::ZERO {
             return Err("--offset has moved the scene".into());
         }
-        // Or a save that was cut short would come over this one.
-        let saves = asset_source::finish_saves()?;
-        let scene_path = asset_source::resolve(&relative);
-        save_scene(
-            &self.editor.scene.components,
-            self.core.game_world.hecs(),
-            &scene_path.to_string_lossy(),
-            &name,
-            self.editor.scene.roots.order(),
-            self.editor.scene.roots.editor(),
-        )?;
-        drop(saves);
-        println!("Scene saved to {}", scene_path.display());
+        self.write_scene_files(&relative, &name)?;
+        self.editor.scene.roots.ground_mut().mark_saved();
         self.editor.scene.current_scene_relative = relative.clone();
         self.editor.scene.current_scene_name = name;
         self.editor.scene.active_dirty = false;
@@ -8210,6 +8240,42 @@ impl App {
         if !self.editor.background.has_cooked(&relative) {
             self.cook_scene_collision();
         }
+        Ok(())
+    }
+
+    /// The scene, and with it the sectors of its world that are not as in their files.
+    fn write_scene_files(
+        &mut self,
+        relative: &str,
+        name: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (scene, streamer) = (&self.editor.scene, &self.core.world_streamer);
+        let sectors = streamer.world().map(|world| &world.manifest.sectors[..]);
+        let ground = scene.roots.ground();
+        let mut files = ground.files_to_save(sectors.unwrap_or_default())?;
+        let (order, editor) = (scene.roots.order(), scene.roots.editor());
+        let world = self.core.game_world.hecs();
+        let path = asset_source::resolve(relative);
+        if files.is_empty() {
+            // Or a save that was cut short would come over this one.
+            let _saves = asset_source::finish_saves()?;
+            let path = path.to_string_lossy();
+            save_scene(&scene.components, world, &path, name, order, editor)?;
+        } else {
+            let text = scene_text(&scene.components, world, name, order, editor);
+            let relative = asset_source::with_slashes(relative.as_ref());
+            files.push((relative, text.into_bytes()));
+            let content = asset_source::content_folder_on_disk();
+            if let Saved::Later(error) = save_together(&content, &files)? {
+                let text = format!(
+                    "The save is kept, but not all files are in their places yet. They get there when \
+                     the scene is opened again: {error}"
+                );
+                self.editor.services.toasts.warning(text.clone());
+                self.editor.console.messages.push(LogMessage::warning(text));
+            }
+        }
+        println!("Scene saved to {}", path.display());
         Ok(())
     }
 
@@ -8615,6 +8681,13 @@ impl App {
                 "Listen Server requires a local host (got '{host}') — use Play As Client \
                  for remote servers"
             )));
+            return;
+        }
+
+        let online = self.editor.ui.settings.prefs.play.mode != NetPlayMode::Standalone;
+        if online && self.editor.scene.roots.ground().is_unsaved() {
+            let why = "save the scene first, as the server has the ground of its files";
+            self.push_action_unavailable("Play", why);
             return;
         }
 

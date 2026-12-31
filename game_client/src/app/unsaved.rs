@@ -123,11 +123,12 @@ impl App {
     }
 
     /// Whether the active scene has them. While the game runs they are the ones
-    /// made before Play. A gizmo drag counts before it ends.
+    /// made before Play. A drag counts before it ends.
     pub(super) fn has_unsaved_edits(&self) -> bool {
         let editing = self.play_mode() == PlayMode::Edit;
         self.editor.scene.command_history.is_dirty()
             || (editing && self.editor.viewport.gizmo_handler.is_dragging())
+            || self.editor.scene.roots.ground().is_sculpting()
     }
 
     /// Scene and prefab tabs with unsaved edits, in the order to save them: prefabs first, which

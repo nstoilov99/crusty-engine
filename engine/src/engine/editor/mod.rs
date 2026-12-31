@@ -108,6 +108,7 @@ pub mod graph_state_store;
 #[cfg(test)]
 mod graph_variables_tests;
 pub mod graph_wire_router;
+pub mod ground_edits;
 #[cfg(feature = "editor")]
 pub mod hierarchy_crusty;
 #[cfg(all(test, feature = "editor"))]
