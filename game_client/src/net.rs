@@ -165,6 +165,8 @@ impl NetSession {
             self.yaw = wishes.move_dir[1].atan2(wishes.move_dir[0]);
         }
 
+        let epoch = |net: &Self| net.last_ack.map(|(epoch, _)| epoch);
+        let before = epoch(self);
         let world = game_world.hecs_mut();
         self.client.poll(&mut self.events);
         for ev in self.events.drain(..) {
@@ -240,6 +242,10 @@ impl NetSession {
         self.anim
             .update(world, dt, &self.prediction, &self.replication);
         self.update_projectiles(world, server_now);
+        // The server put the player somewhere else: a respawn, or the start.
+        if epoch(self) != before {
+            game_world.camera_cut();
+        }
         ended
     }
 
