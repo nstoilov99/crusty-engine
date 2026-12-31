@@ -1414,8 +1414,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   `cargo xtask verify --bless <name>`, look at the capture, and commit the
   new folder under `tests/visual/golden/`.
 - **`--bless` does not get past everything.** A counter above its scenario's
-  `limits` and an image that differs from the scenario in `golden_of` still
-  fail.
+  `limits`, an image that differs from the scenario in `golden_of` and one that
+  looks too little like the scenario in `similar_to` still fail.
 - **Bless only what you meant to change.** `--bless` replaces every golden
   that differs, so name the scenarios. A PR that blesses shows the before,
   after and difference images in its description: after a bless they are the

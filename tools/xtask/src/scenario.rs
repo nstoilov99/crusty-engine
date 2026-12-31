@@ -51,6 +51,10 @@ pub struct Scenario {
     /// golden of its own then, and its counters are only held to `limits`.
     #[serde(default)]
     pub golden_of: Option<String>,
+    /// Another scenario whose golden images this one must look like, beside
+    /// what it is compared with exactly. `--bless` does not lift it.
+    #[serde(default)]
+    pub similar_to: Option<Similar>,
     /// The files that the run writes, removes or adds, by their paths in the
     /// project, like `content/scenes/new.scene`; with `/` at the end, a folder of
     /// which it writes some. All of them, and no other. It works on a copy of
@@ -60,6 +64,15 @@ pub struct Scenario {
     /// The scene is that of `cargo xtask big-world`, in its small size.
     #[serde(default)]
     pub big_world: Option<Small>,
+}
+
+/// How much a scenario must look like another one.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Similar {
+    pub scenario: String,
+    /// The least [`golden_image::similarity`] of each captured frame.
+    pub at_least: f64,
 }
 
 /// The flags that [`Scenario::client_args`] sets.
@@ -177,7 +190,12 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
         if let Some(arg) = scenario.args.iter().find(own) {
             return Err(format!("scenario {name}: {arg} has a field of its own"));
         }
-        if let Some(other) = &scenario.golden_of {
+        let similar = scenario.similar_to.as_ref();
+        if similar.is_some_and(|similar| !(0.0..=1.0).contains(&similar.at_least)) {
+            return Err(format!("scenario {name}: a similarity is from 0 to 1"));
+        }
+        let others = scenario.golden_of.iter();
+        for other in others.chain(similar.map(|similar| &similar.scenario)) {
             // Earlier in the list and with the same build it also runs
             // earlier, so `--bless` has written its golden by then.
             let runs_before = |s: &&Scenario| {
@@ -243,6 +261,19 @@ mod tests {
             (scenario.tolerance.channel, scenario.tolerance.fraction),
             (2, 0.001)
         );
+    }
+
+    #[test]
+    fn a_scenario_can_be_held_to_the_look_of_another() {
+        let text = ONE.replace(
+            "size:",
+            r#"similar_to: (scenario: "reference", at_least: 0.95), size:"#,
+        );
+        let scenario = parse(&text).expect("parses").remove(0);
+        let mut reference = parse(ONE).expect("parses").remove(0);
+        reference.name = "reference".into();
+        assert_eq!(scenario.similar_to.as_ref().map(|s| s.at_least), Some(0.95));
+        assert_eq!(validate(&[reference, scenario]), Ok(()));
     }
 
     #[test]
@@ -328,6 +359,17 @@ mod tests {
         assert!(
             with(|s| (s.name, s.golden_of) = ("b".into(), Some("c".into()))).contains("needs c")
         );
+        for (scenario, at_least, expected) in [("c", 0.95, "needs c"), ("demo", 1.1, "0 to 1")] {
+            let mut changed = parse(ONE).expect("parses").remove(0);
+            changed.name = "b".into();
+            changed.similar_to = Some(Similar {
+                scenario: scenario.into(),
+                at_least,
+            });
+            let demo = parse(ONE).expect("parses").remove(0);
+            let refused = validate(&[demo, changed]).expect_err("refused");
+            assert!(refused.contains(expected), "{refused}");
+        }
         for arg in ["--size", "--frames=9"] {
             let mut changed = scenario.clone();
             changed.args = vec![arg.into(), "1".into()];

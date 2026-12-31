@@ -14,7 +14,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use golden_image::{Image, Tolerance, compare, read_png, write_png};
+use golden_image::{Image, NoSimilarity, Tolerance, compare, read_png, similarity, write_png};
 use serde::{Deserialize, Serialize};
 
 use crate::package::Packaged;
@@ -59,6 +59,8 @@ struct Dirs {
     /// Its own, or those of the scenario in `golden_of`, which are
     /// never written.
     golden: PathBuf,
+    /// Those of the scenario in `similar_to`.
+    similar: Option<PathBuf>,
 }
 
 /// The images a capture is compared with.
@@ -197,6 +199,10 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             let dirs = Dirs {
                 out: out_root.join(&scenario.name),
                 golden: golden_root.join(scenario.golden_of.as_ref().unwrap_or(&scenario.name)),
+                similar: scenario
+                    .similar_to
+                    .as_ref()
+                    .map(|similar| golden_root.join(&similar.scenario)),
             };
             // A replay can reach a Save: it must leave the project alone.
             let before = match &scenario.replay {
@@ -344,6 +350,9 @@ fn check(
     };
     for frame in actual {
         passed &= check_frame(&frame.image, &dirs.out, &golden)?;
+        if let (Some(dir), Some(similar)) = (&dirs.similar, &scenario.similar_to) {
+            passed &= check_similar(&frame.image, &dirs.out, dir, similar.at_least)?;
+        }
     }
     if bless {
         remove_stale_frames(actual, &dirs.golden)?;
@@ -541,6 +550,29 @@ fn check_frame(name: &str, out: &Path, golden: &Images) -> Result<bool, String> 
     Ok(passed)
 }
 
+/// Holds one captured frame in `out` to the look of the golden of the same name in `dir`.
+fn check_similar(name: &str, out: &Path, dir: &Path, at_least: f64) -> Result<bool, String> {
+    let (actual, golden) = (out.join(name), dir.join(name));
+    let other = dir.file_name().unwrap_or_default().to_string_lossy();
+    let verdict = match read_png(&golden) {
+        Err(e) if e.kind() == ErrorKind::NotFound => no_golden(dir),
+        Err(e) => return Err(at(&golden)(e)),
+        Ok(golden) => match similarity(&read_png(&actual).map_err(at(&actual))?, &golden) {
+            Ok(found) if found >= at_least => {
+                println!("  {name}  looks like {other}: {found:.4}, at least {at_least}");
+                return Ok(true);
+            }
+            Ok(found) => format!("similarity with {other} is {found:.4}, at least {at_least}"),
+            Err(NoSimilarity::Sizes(sizes)) => {
+                format!("is {:?}, {other} is {:?}", sizes.actual, sizes.golden)
+            }
+            Err(NoSimilarity::TooSmall(size)) => format!("is {size:?}, too small to compare"),
+        },
+    };
+    println!("  {name}  FAILED  {verdict}\n    see {}", actual.display());
+    Ok(false)
+}
+
 /// Golden frames the scenario no longer captures would never be compared again.
 fn remove_stale_frames(captured: &[FrameCounters], golden: &Path) -> Result<(), String> {
     for name in frame_images(golden)? {
@@ -728,6 +760,7 @@ mod tests {
             tolerance: Default::default(),
             limits: Default::default(),
             golden_of: None,
+            similar_to: None,
             writes: vec![],
             big_world: None,
         }
@@ -779,6 +812,7 @@ mod tests {
         let dirs = Dirs {
             out: base.join("out"),
             golden: base.join("golden"),
+            similar: None,
         };
         fs::create_dir_all(&dirs.out).expect("out");
         fs::create_dir_all(&dirs.golden).expect("golden");
@@ -1069,6 +1103,41 @@ mod tests {
         // A counter that got another name must not lose its limit.
         assert_eq!(run(&[frame(0, &[("memory", 1)])], bless), Ok(false));
         assert_eq!(run(&[], bless), Ok(false));
+        let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
+    }
+
+    #[test]
+    fn a_frame_must_look_like_another_scenarios_and_bless_does_not_lift_it() {
+        let mut dirs = dirs("similar");
+        let reference = dirs.out.with_file_name("reference");
+        fs::create_dir_all(&reference).expect("reference");
+        dirs.similar = Some(reference.clone());
+        let mut scenario = scenario("near", &[], &[7]);
+        scenario.similar_to = Some(scenario::Similar {
+            scenario: "reference".into(),
+            at_least: 0.95,
+        });
+        let frame = [frame(7, &[])];
+        let grey = |level: u8| {
+            Image::new([12, 12], [level, level, level, 255].repeat(144)).expect("12x12")
+        };
+        write_png(&dirs.out.join(&frame[0].image), &grey(100)).expect("written");
+        let bless = Mode {
+            bless: true,
+            images: true,
+        };
+        assert_eq!(check(&scenario, &frame, &dirs, bless), Ok(false), "missing");
+        // Of flat pictures 2ab / (a² + b²): about 0.98 and 0.92.
+        for (level, passes) in [(100, true), (120, true), (150, false)] {
+            write_png(&reference.join(&frame[0].image), &grey(level)).expect("written");
+            for bless in [true, false] {
+                let mode = Mode {
+                    bless,
+                    images: true,
+                };
+                assert_eq!(check(&scenario, &frame, &dirs, mode), Ok(passes), "{level}");
+            }
+        }
         let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
     }
 
