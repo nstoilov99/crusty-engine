@@ -1468,11 +1468,12 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   apart, so a run with 128 must not use the cache of runs with 256. `verify`
   still asks for 256, or every golden would be another: it happens about once
   in some hundred runs, and more in a large world. So `verify` starts a
-  scenario again, three times in all, after exactly this: a signal, one of
-  the messages in `BROKEN_HEAP` as the last line, and no picture yet. It
-  prints `started again`. A heap that our own code breaks that early could
-  look the same: if the line is there in each run, or on one branch only,
-  look into it. `fly` compares no picture
+  scenario again, three starts at most, if a run looks like exactly this: on
+  Linux, SIGABRT, one of the lines of `BROKEN_HEAP` as the last one, and
+  nothing captured yet. One that saves files or has a server starts once. The
+  log says `started again` with the line. A heap that our own code breaks that
+  early can look the same: if that is in each run, or on one branch only, look
+  into it. `fly` compares no picture
   and uses AVX, which is 256 wide without the variable. Do the same for a run
   by hand.
 - **The goldens belong to one Mesa package.** `reference.json` records it.
