@@ -279,6 +279,7 @@ impl AssetBrowserPanel {
             self.thumbnails.retry_missing();
             let _ = self.registry.scan_directory();
         }
+        self.thumbnails.sync_meshes(&self.registry);
         if let Some((path, rename)) = self.pending_select.take() {
             if let Some(meta) = self.registry.get_by_path(&path) {
                 let (id, name) = (meta.id, meta.display_name.clone());
