@@ -1,12 +1,11 @@
 //! Draws the tab of a material or an instance: the lit preview, and its values.
 
-use crusty_gui::context::Ui;
+use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
-use crusty_gui::widgets::{
-    format_number, Button, ColorField, DragValue, FormRow, Label, Note, ReadSlot,
-};
+use crusty_gui::ui_tree::WidgetKind;
+use crusty_gui::widgets::{format_number, Button, ColorField, DragValue, FormRow, Note, Popup};
 use glam::{Quat, Vec3};
 use schema::Value;
 
@@ -17,11 +16,13 @@ use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::anim_preview_crusty::centred_text;
 use crate::engine::editor::asset_browser::{AssetBrowserEvent, BrowserKind};
 use crate::engine::editor::asset_field_crusty::AssetField;
-use crate::engine::editor::document_frame::{section_that_is, DocumentFrame};
+use crate::engine::editor::document_frame::DocumentFrame;
 use crate::engine::editor::file_menu::FileMenu;
 use crate::engine::editor::inspector_crusty::ground;
+use crate::engine::editor::instance_look::changes;
 use crate::engine::editor::mesh_editor::MeshPreviewState;
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
+use crate::engine::editor::pick_list::line_text;
 use crate::engine::editor::preview_stage::{frame_button, stage, view_menu, VIEW_W};
 use crate::engine::editor::property_panel::{self, beside_bars, Bar};
 use crate::engine::editor::row_layout::{label_width, End, END_W, FIELD_H};
@@ -35,10 +36,6 @@ const HINTS: &[(&str, &str)] = &[
     ORBIT_FRAME_HINTS[2],
     ORBIT_FRAME_HINTS[3],
 ];
-/// With less room than this the maps of the parent are folded at first: below them would be
-/// what can be changed.
-const HIGH: f32 = 520.0;
-
 /// Brighter than any screen, and still not so much that the drag gets coarse.
 const MOST_GLOW: f32 = 100.0;
 
@@ -155,117 +152,45 @@ fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
             log::warn!("{}: {why}", doc.path);
         }
     }
-    let mut go = None;
     if doc.is_instance() {
         let (top, below) = (ui.cursor().y, ui.ctx().paint.len());
         ui.add_space(6.0);
-        let clicked = ui.named("Parent", |ui| beside_bars(ui, |ui| parent(ui, doc, panel)));
+        ui.named("Parent", |ui| beside_bars(ui, |ui| parent(ui, doc, panel)));
         ground(ui, top, below, ui.style().palette.header);
-        if clicked {
-            go = doc.first_change();
-        }
     }
     let key = Id::new(("material section", &doc.path));
-    let bar = |ui: &mut Ui, title: &'static str| {
-        let id = key.with(title);
-        if go.is_some_and(|field| group(field) == title) {
-            ui.ctx_mut().memory.get_or_default(id).bool_state = true;
-        }
-        Bar {
-            id: Some(id),
-            ..Bar::new(None, title)
-        }
+    let bar = |title: &'static str| Bar {
+        id: Some(key.with(title)),
+        ..Bar::new(None, title)
     };
-    let section = bar(ui, "Color");
-    property_panel::section(ui, section, |ui| {
-        visit(ui, go == Some(MaterialField::BaseColor), |ui| {
-            color_row(ui, doc, panel, MaterialField::BaseColor)
-        });
-        if !doc.is_instance() {
-            texture_row(ui, doc, panel, TextureSlot::BaseColor);
-        }
+    property_panel::section(ui, bar("Color"), |ui| {
+        color_row(ui, doc, panel, MaterialField::BaseColor);
+        texture_row(ui, doc, panel, TextureSlot::BaseColor);
     });
-    let section = bar(ui, "Surface");
-    property_panel::section(ui, section, |ui| {
+    property_panel::section(ui, bar("Surface"), |ui| {
         let help =
             "0 is not a metal, 1 is one. The blue of the metal-rough map is taken times this";
-        visit(ui, go == Some(MaterialField::Metallic), |ui| {
-            share_row(ui, doc, "Metallic", help, MaterialField::Metallic)
-        });
+        share_row(ui, doc, "Metallic", help, MaterialField::Metallic);
         let help = "0 is a mirror, 1 has no highlight. The green of the map is taken times this";
-        visit(ui, go == Some(MaterialField::Roughness), |ui| {
-            share_row(ui, doc, "Roughness", help, MaterialField::Roughness)
-        });
-        if !doc.is_instance() {
-            for slot in TextureSlot::ALL.into_iter().skip(1) {
-                texture_row(ui, doc, panel, slot);
-            }
+        share_row(ui, doc, "Roughness", help, MaterialField::Roughness);
+        for slot in TextureSlot::ALL.into_iter().skip(1) {
+            texture_row(ui, doc, panel, slot);
         }
     });
     let section = Bar {
         title: "Glow",
-        ..bar(ui, "Emissive")
+        ..bar("Emissive")
     };
     property_panel::section(ui, section, |ui| {
-        visit(ui, go == Some(MaterialField::Emissive), |ui| {
-            color_row(ui, doc, panel, MaterialField::Emissive);
-            strength_row(ui, doc);
-        });
+        color_row(ui, doc, panel, MaterialField::Emissive);
+        strength_row(ui, doc);
     });
-    if doc.is_instance() {
-        // Nothing to change: last.
-        let is_open = ui.clip_rect().height() >= HIGH;
-        section_that_is(ui, "Maps of the Parent", is_open, |ui| {
-            let (none, set): (Vec<_>, Vec<_>) = TextureSlot::ALL
-                .into_iter()
-                .partition(|slot| doc.texture(*slot).is_empty());
-            for slot in set {
-                texture_row(ui, doc, panel, slot);
-            }
-            if let Some(text) = none_of(&none) {
-                note(ui, Note::new(&text));
-            }
-        });
-    }
     let nothing = "Nothing yet. Choose this material in a Mesh Renderer or in the tab of a mesh.";
     facts::used_by(ui, &doc.path, nothing, panel);
 }
 
-/// The maps that the parent has not, in one line: `No normal, metal-rough or occlusion map`.
-fn none_of(slots: &[TextureSlot]) -> Option<String> {
-    let name = |slot: &TextureSlot| slot.label().trim_end_matches(" map").to_lowercase();
-    let mut names: Vec<_> = slots.iter().map(name).collect();
-    let last = names.pop()?;
-    Some(match names.is_empty() {
-        true => format!("No {last} map"),
-        false => format!("No {} or {last} map", names.join(", ")),
-    })
-}
-
-fn group(field: MaterialField) -> &'static str {
-    match field {
-        MaterialField::BaseColor => "Color",
-        MaterialField::Emissive => "Emissive",
-        _ => "Surface",
-    }
-}
-
-fn visit(ui: &mut Ui, wanted: bool, body: impl FnOnce(&mut Ui)) {
-    if !wanted {
-        return body(ui);
-    }
-    let top = ui.cursor();
-    ui.focus_first(body);
-    ui.scroll_to(Rect::from_min_max(
-        top,
-        Pos2::new(ui.available().max.x, ui.cursor().y),
-    ));
-}
-
-/// Between the words and the buttons below the parent.
-const ROW_GAP: f32 = 8.0;
-
-fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) -> bool {
+/// Which one it is of, and what is different about it: with the words of an instance of a prefab.
+fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
     let path = doc.parent_path().unwrap_or_default().to_string();
     let field = AssetField {
         help: "Its textures are used, and its values wherever this one has none of its own",
@@ -296,35 +221,54 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) -> bool {
     let why = why.or(doc.parent_problem().map(String::from));
     let count = doc.count_own();
     let own = match count {
-        0 => "No overrides".to_string(),
-        1 => "1 override".to_string(),
-        _ => format!("{count} overrides"),
+        0 => "No changes".to_string(),
+        count => changes(count),
     };
-    let changes = Button::new("Show First")
-        .tooltip("Show First Override\nA value that is not that of the parent")
-        .takes_focus(false)
-        .tab_stop();
-    let open = Button::new("Open Parent").blocked(id.is_none().then_some("The parent is missing"));
-    let font = ui.style().fonts.body;
-    let words_w = ui.painter().measure_text(&own, font, None).x;
-    let changes_w = changes.desired_size(ui).x;
-    let all_w = words_w + changes_w + open.desired_size(ui).x + 2.0 * ROW_GAP;
-    let is_one_line = all_w <= ui.available_size().x - END_W;
-    let mut open = Some(open);
-    let mut opens = false;
-    let go = ui.row(FIELD_H, |ui| {
-        ui.set_spacing(ROW_GAP);
-        Label::new(own).show(ui);
-        ui.name_next("changes");
-        let go = count > 0 && changes.show(ui).clicked;
-        if let Some(open) = open.take_if(|_| is_one_line) {
-            opens = open.show(ui).clicked;
+    let width = ui.available_size().x;
+    let row = ui.allocate(Vec2::new(width, FIELD_H));
+    let color = ui.style().palette.text_secondary;
+    line_text(ui, row.min.x, row, width, &own, color);
+    ui.name_next("changes");
+    let changes_id = Id::new(("material changes", &doc.path));
+    ui.record(changes_id, WidgetKind::Label, &own, row);
+    // No button here has the keys after a click: Ctrl+Z must still undo.
+    let revert = Button::new("Revert All").takes_focus(false).tab_stop();
+    let revert = revert.tooltip("Revert All\nMakes this as its parent is again");
+    let end = row.max.x - END_W;
+    let revert_w = revert.desired_size(ui).x.ceil();
+    let revert_at = Pos2::new(end - revert_w, row.min.y);
+    let revert_at = Rect::from_min_size(revert_at, Vec2::new(revert_w, FIELD_H));
+    let more_at = Rect::from_min_max(Pos2::new(end + 2.0, row.min.y), row.max);
+    let more_at = Rect::from_min_size(more_at.min, Vec2::new(END_W - 4.0, FIELD_H));
+    let popup = Id::new(("material more", &doc.path));
+    let more = Button::new("").icon(panel.icon("more")).ghost();
+    let more = more.takes_focus(false).tooltip("More").at(more_at);
+    let across = Direction::LeftToRight;
+    let no_room = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    let (reverts, _) = ui.run_at(row, across, changes_id.with("buttons"), no_room, |ui| {
+        ui.name_next("more");
+        if more.show(ui).clicked {
+            Popup::toggle(ui, popup);
         }
-        go
+        if count == 0 {
+            return false;
+        }
+        ui.name_next("revert all");
+        revert.at(revert_at).show(ui).clicked
     });
-    if let Some(open) = open {
-        opens = open.show(ui).clicked;
+    if reverts {
+        doc.revert_all();
     }
+    let mut opens = false;
+    ui.named("more", |ui| {
+        Popup::new(popup, more_at, 0.0).show(ui, |ui| {
+            let why = id.is_none().then_some("The parent is missing");
+            opens = ui.menu_item_blocked("Open Parent", None, why);
+        });
+    });
     if let Some(id) = id.filter(|_| opens) {
         let opened = AssetBrowserEvent::AssetOpened { id };
         panel.assets.events.push(opened);
@@ -332,7 +276,6 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) -> bool {
     if let Some(why) = why {
         note(ui, Note::new(&why).warning());
     }
-    go
 }
 
 /// A row that goes back to the parent, or to the default.
@@ -454,25 +397,22 @@ fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
     let default = || Some(format_number(doc.default_glow()?.1, 1, 2));
     let row = row(ui, doc, "Glow strength", is_own, default)
         .help("How many times brighter than its color. Bloom shows from about 1 on");
-    if color == [0.0; 3] {
-        // The file has the two multiplied: with black, a strength would be lost.
-        row.enabled(false).show(ui, |ui| {
-            ReadSlot::new("Choose a glow color first")
-                .color(ui.style().palette.text_secondary)
-                .show(ui)
-        });
-        return;
-    }
+    // The file has the two multiplied: with black, a strength would be lost.
+    let is_black = color == [0.0; 3];
+    let row = row.enabled(!is_black);
     let changed = row.show(ui, |ui| {
         DragValue::new(&mut strength)
             .range(0.0..=MOST_GLOW)
             .speed(0.05)
             .min_decimals(1)
             .width(ui.available_size().x)
+            .enabled(!is_black)
             .show_full(ui)
             .changed
     });
-    if changed.reset {
+    if is_black {
+        note(ui, Note::new("Black does not glow"));
+    } else if changed.reset {
         doc.reset_glow(true);
     } else if changed.inner {
         doc.set_glow(color, strength);
@@ -530,14 +470,5 @@ mod tests {
         let red = hex([1.0, 0.0, 0.0]);
         assert!(red.ends_with("FF0000"), "{red}");
         assert_eq!(hex([4.0, 0.0, 0.0]), format!("{red} \u{D7} 4.0"));
-    }
-
-    #[test]
-    fn maps_that_are_none_are_one_line() {
-        let [color, normal, rough, _] = TextureSlot::ALL;
-        assert_eq!(none_of(&[]), None);
-        assert_eq!(none_of(&[color]).as_deref(), Some("No color map"));
-        let all = none_of(&[color, normal, rough]);
-        assert_eq!(all.as_deref(), Some("No color, normal or metal-rough map"));
     }
 }

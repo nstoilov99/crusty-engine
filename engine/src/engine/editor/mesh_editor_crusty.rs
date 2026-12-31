@@ -2,12 +2,12 @@
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, BrowserKind};
 use super::asset_docs::facts::{fact, users};
 use super::asset_field_crusty::AssetField;
-use super::document_frame::{section, DocumentFrame};
+use super::document_frame::{section, section_that_is, DocumentFrame};
 use super::file_menu::{FileAction, FileMenu};
 use super::import_settings::{ImportRows, ImportWhat};
 use super::mesh_editor::{BindPose, MeshEditorData, MeshPreviewState, MeshView};
 use super::preview_stage::{frame_button, stage, view_menu, VIEW_W};
-use super::read_rows::{axis_slot, read_out, Piece};
+use super::read_rows::{axis_slot, read_out, slot, Piece};
 use super::row_layout::{axis_colors, label_width, End, END_W, FIELD_H, GAP};
 use super::rows::{cell_widths, common_decimals};
 use crate::engine::assets::{asset_source::file_name, UpAxis};
@@ -147,7 +147,8 @@ fn details(
     let path = data.mesh_path.clone();
     let mut changes = data.changes.clone();
     data.highlight = None;
-    section(ui, "Materials", |ui| {
+    let count = Some(changes.slots.len());
+    section_that_is(ui, "Materials", None, count, |ui| {
         let slots = &mut changes.slots;
         let mut remove = None;
         if slots.is_empty() {
@@ -218,7 +219,9 @@ fn details(
         }
     });
     if is_source(&path) {
-        section(ui, "Import", |ui| {
+        let is_pending = changes.settings != data.original.settings;
+        let state = is_pending.then_some("Changed");
+        section_that_is(ui, "Import", state, None, |ui| {
             let file = file_name(&path);
             let label = super::row_layout::label_width(ui.available_size().x);
             let was = &data.original.settings;
@@ -256,9 +259,7 @@ fn details(
             }
             if pending || has_more {
                 // The settings are not all that it writes.
-                let why = "Reimport also saves the materials above. It builds the mesh and its \
-                           clips again, and leaves the source file as it is.";
-                super::asset_docs::note(ui, Note::new(why));
+                super::asset_docs::note(ui, Note::new("Also saves the materials."));
             }
             // Below all that they use.
             let row = ui.allocate(Vec2::new(ui.available_size().x - END_W, FIELD_H + 2.0));
@@ -277,8 +278,8 @@ fn details(
             }
         });
     }
-    section(ui, "Used by", |ui| {
-        let files = data.used_by.of(ui, &path, asset_browser);
+    let files = data.used_by.of(ui, &path, asset_browser);
+    section_that_is(ui, "Used by", None, Some(files.len()), |ui| {
         let nothing = "Nothing yet. Drag the mesh into a scene.";
         users(ui, &path, nothing, Some(files), icons, asset_browser);
     });
@@ -298,14 +299,11 @@ fn about(ui: &mut Ui, bind: &BindPose) {
     ] {
         fact(ui, label, &group_digits(count as u64));
     }
-    let row = FormRow::new("Size in metres")
+    let row = FormRow::new("Size in meters")
         .help("In the game, along each axis, as it is imported now")
         .label_width(label_width(ui.available_size().x));
     row.show(ui, |ui| {
         let room = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
-        let ground = ui.style().read_ground();
-        let rounding = ui.style().rounding.widget;
-        ui.painter().rect_filled(room, rounding, ground);
         let (each, last) = cell_widths(room.width(), 3);
         let size = bind.size.to_array();
         let digits = common_decimals(ui, &size, each).unwrap_or(1);
@@ -313,6 +311,7 @@ fn about(ui: &mut Ui, bind: &BindPose) {
             let left = room.min.x + (each + GAP) * i as f32;
             let width = if i == 2 { last } else { each };
             let cell = Rect::from_min_size(Pos2::new(left, room.min.y), Vec2::new(width, FIELD_H));
+            slot(ui, cell);
             let inner = axis_slot(ui, cell, name, axis_colors()[i]);
             ui.name_next(name);
             let shown = format_number(size[i], digits, digits);
@@ -327,7 +326,10 @@ fn about(ui: &mut Ui, bind: &BindPose) {
 
 fn import_actions(ui: &mut Ui, file: &str, pending: bool) -> Option<usize> {
     const REVERT: &str = "Revert Import Settings";
-    let tip = format!("Reads {file} again with these settings, and saves the materials");
+    let tip = format!(
+        "Reimport\nReads {file} again with these settings, builds the mesh and its clips from it, \
+         and saves the materials. The file stays as it is."
+    );
     let reimport = Button::new("Reimport").tooltip(tip);
     let bar = ButtonBar::new();
     if !pending {

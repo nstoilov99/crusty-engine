@@ -39,6 +39,7 @@ impl Factors {
             MaterialField::Metallic => self.metallic == other.metallic,
             MaterialField::Roughness => self.roughness == other.roughness,
             MaterialField::Emissive => self.emissive == other.emissive,
+            MaterialField::All => self == other,
             MaterialField::Texture(_) | MaterialField::Parent => true,
         }
     }
@@ -49,6 +50,7 @@ impl Factors {
             MaterialField::Metallic => self.metallic = other.metallic,
             MaterialField::Roughness => self.roughness = other.roughness,
             MaterialField::Emissive => self.emissive = other.emissive,
+            MaterialField::All => *self = *other,
             MaterialField::Texture(_) | MaterialField::Parent => {}
         }
     }
@@ -115,6 +117,8 @@ pub enum MaterialField {
     Emissive,
     Texture(TextureSlot),
     Parent,
+    /// All of [`FACTORS`](Self::FACTORS), which go back to the parent.
+    All,
 }
 
 impl MaterialField {
@@ -137,6 +141,7 @@ impl MaterialField {
             Self::Texture(TextureSlot::MetalRough) => "Set Metal-Rough Map",
             Self::Texture(TextureSlot::Occlusion) => "Set Occlusion Map",
             Self::Parent => "Set Parent",
+            Self::All => "Revert All",
         }
     }
 }
@@ -468,11 +473,10 @@ impl MaterialDoc {
         others.filter(|what| self.is_own(*what)).count() + glow
     }
 
-    /// In the order of the panel.
-    pub fn first_change(&self) -> Option<MaterialField> {
-        MaterialField::FACTORS
-            .into_iter()
-            .find(|field| self.is_own(*field))
+    /// All that an instance has of its own is as in its parent again: one step back.
+    pub fn revert_all(&mut self) {
+        self.dragged = None;
+        self.reset(MaterialField::All);
     }
 
     fn own_texture(&self, slot: TextureSlot) -> Option<&str> {
@@ -782,15 +786,17 @@ mod tests {
         doc.reset(MaterialField::BaseColor);
         assert_eq!(doc.factors().base_color, [0.5, 0.5, 0.5, 1.0]);
         assert_eq!(doc.count_own(), 0);
-        assert_eq!(doc.first_change(), None);
         doc.undo();
         assert_eq!(doc.count_own(), 1);
-        assert_eq!(doc.first_change(), Some(MaterialField::BaseColor));
         // Two rows, and one value in the file.
         doc.set_glow([0.5; 3], 3.0);
         assert_eq!(doc.count_own(), 3);
         doc.reset(MaterialField::BaseColor);
-        assert_eq!(doc.first_change(), Some(MaterialField::Emissive));
+        let own = doc.factors();
+        doc.revert_all();
+        assert_eq!(doc.count_own(), 0);
+        doc.undo();
+        assert_eq!((doc.factors(), doc.count_own()), (own, 2));
     }
 
     #[test]

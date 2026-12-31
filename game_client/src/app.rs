@@ -4750,7 +4750,8 @@ impl App {
                                             selection: &*sel,
                                             scene: scene_view,
                                             play: play_view,
-                                            changes: play_changes,
+                                            // The list has the same answers.
+                                            changes: play_changes.filter(|it| !it.is_listed()),
                                             icons,
                                             strip_hidden: dock_hidden_tabs.contains(tab),
                                             can_show_wireframe,

@@ -15,11 +15,11 @@ use super::asset_browser::AssetBrowserPanel;
 use super::asset_browser_crusty::DragAsset;
 use super::asset_field_crusty::{asset_picker, AssetSlot};
 use super::icons::{own_colors, paint_icon};
-use super::inspector_crusty::{property_row, row_with_room};
+use super::inspector_crusty::property_row;
 use super::keymap::{Action, Keymap};
 use super::pick_list::{self, line_text};
 use super::property_panel::{section, Bar};
-use super::row_layout::{END_W, FIELD_H};
+use super::row_layout::{draw_label, label_width, LabelOf, END_W, FIELD_H};
 use super::sculpt_mode::{
     material_name, Landscape, MaterialRequest, SculptMode, PAINT_TOOLS, TOOLS,
 };
@@ -52,7 +52,8 @@ pub(super) fn landscape_section(
             mode.set_paints(clicked == 1);
             mode.turn_on();
         }
-        ui.add_space(4.0);
+        // Two rows of choices, of which each is about something else.
+        ui.add_space(8.0);
         if !mode.paints {
             tools(ui, mode);
             sliders(ui, mode, keymap);
@@ -69,7 +70,7 @@ pub(super) fn landscape_section(
             note(ui, "Choose a tool to turn the brush on.");
         }
         if !mode.paints {
-            note(ui, "Objects on the ground stay where they are.");
+            note(ui, "Entities on the ground stay where they are.");
         }
     });
 }
@@ -80,6 +81,33 @@ fn note(ui: &mut Ui, text: &str) {
 
 fn control_line(ui: &mut Ui) -> Rect {
     ui.allocate(Vec2::new(ui.available_size().x - END_W, FIELD_H))
+}
+
+/// The line of the tools, behind the label. It is the same for both modes, whose first field is
+/// as high then: the one with more tools says whether they have room there.
+fn tools_line(ui: &mut Ui) -> Rect {
+    const LABEL: &str = "Brush";
+    // The words can be close to the edges.
+    const CLOSER: f32 = 10.0;
+    let least = segmented_width(ui, &TOOLS.map(|it| it.1)) - CLOSER * TOOLS.len() as f32;
+    let all = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
+    let end = all.max.x - END_W;
+    let mut start = label_width(all.width());
+    if end - all.min.x - start < least {
+        // In a narrow panel they begin right behind the label.
+        let font = ui.style().fonts.body;
+        start = ui.painter().measure_text(LABEL, font, None).x + 12.0;
+    }
+    let about = LabelOf {
+        text: LABEL,
+        help: "What the brush does. A click on the one that is on turns it off",
+        ..Default::default()
+    };
+    draw_label(ui, all, all, about, start);
+    Rect::from_min_max(
+        Pos2::new(all.min.x + start, all.min.y),
+        Pos2::new(end, all.max.y),
+    )
 }
 
 /// A click on the one that is on turns the brush off.
@@ -95,13 +123,7 @@ fn tools(ui: &mut Ui, mode: &mut SculptMode) {
         ),
     };
     let active = at.filter(|_| mode.is_on()).unwrap_or(usize::MAX);
-    // Three of them are beside the label also where their words are close to the edges.
-    const CLOSER: f32 = 10.0;
-    let least = segmented_width(ui, &labels) - CLOSER * labels.len() as f32;
-    let help = "What the brush does. A click on the one that is on turns it off";
-    let line = row_with_room(ui, "Brush", help, least, |ui| {
-        ui.allocate(Vec2::new(ui.available_size().x, FIELD_H))
-    });
+    let line = tools_line(ui);
     // Outside of the row: for scripts a tool is `Landscape/Lower`.
     let clicked = segmented_control(ui, "sculpt tool", line, &labels, active, true);
     if let Some(clicked) = clicked {
@@ -281,7 +303,7 @@ fn layer_row(
             has_no_picture: true,
             ..AssetSlot::new(slot_id, "Material", &[AssetType::Material])
         };
-        let height = slot.height(room);
+        let height = slot.height();
         let at = Pos2::new(left, rect.center().y - height * 0.5);
         let place = Rect::from_min_size(at, Vec2::new(room, height));
         let options = UiOptions {

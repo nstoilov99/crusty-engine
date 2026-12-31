@@ -15,24 +15,31 @@ type Hints = Vec<(String, String)>;
 struct Left {
     /// The panel that is drawn now gets the keys.
     has_keys: bool,
+    /// Of a field that somebody types in.
+    of_field: Option<Hints>,
     of_pointer: Option<Hints>,
     of_keys: Option<Hints>,
 }
 
 impl Left {
+    fn owned(hints: &[(&str, &str)]) -> Hints {
+        let own = |(key, does): &(&str, &str)| (key.to_string(), does.to_string());
+        hints.iter().map(own).collect()
+    }
+
     fn leave(&mut self, has_pointer: bool, hints: &[(&str, &str)]) {
         let place = match (has_pointer, self.has_keys) {
             (true, _) => &mut self.of_pointer,
             (false, true) => &mut self.of_keys,
             (false, false) => return,
         };
-        let own = |(key, does): &(&str, &str)| (key.to_string(), does.to_string());
-        *place = Some(hints.iter().map(own).collect());
+        *place = Some(Self::owned(hints));
     }
 
     /// While the user types in a field no canvas has the keys.
     fn said(self, is_typing: bool) -> Option<Hints> {
-        self.of_pointer.or(self.of_keys.filter(|_| !is_typing))
+        let of_canvas = self.of_pointer.or(self.of_keys.filter(|_| !is_typing));
+        self.of_field.or(of_canvas)
     }
 }
 
@@ -52,6 +59,11 @@ pub fn begin_panel(ui: &mut Ui, has_keys: bool) {
 pub fn leave_hints(ui: &mut Ui, canvas: Rect, hints: &[(&str, &str)]) {
     let has_pointer = ui.contains_pointer(canvas);
     left(ui).leave(has_pointer, hints);
+}
+
+/// Called by a field while somebody types in it: its keys go before those of all canvases.
+pub fn leave_field_hints(ui: &mut Ui, hints: &[(&str, &str)]) {
+    left(ui).of_field = Some(Left::owned(hints));
 }
 
 /// Says what was left, from the left of `rect`; the last ones go when it is too narrow.
@@ -107,6 +119,15 @@ mod tests {
         assert_eq!(said(Some("scene"), false).as_deref(), Some("scene"));
         assert_eq!(said(None, false).as_deref(), Some("scene"));
         assert_eq!(said(None, true), None);
+    }
+
+    #[test]
+    fn the_field_that_somebody_types_in_goes_first() {
+        let mut left = Left::default();
+        left.leave(true, &[("F", "Frame")]);
+        left.of_field = Some(Left::owned(&[("Enter", "Rename")]));
+        let said = left.said(true).expect("hints");
+        assert_eq!(said, Left::owned(&[("Enter", "Rename")]));
     }
 
     #[test]

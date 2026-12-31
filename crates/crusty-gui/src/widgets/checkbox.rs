@@ -93,6 +93,7 @@ impl<'a> Checkbox<'a> {
         let box_rect = Rect::from_min_size(Pos2::new(rect.min.x, box_top), Vec2::splat(box_size));
 
         let state = BoxState {
+            // At once: a box that fades looks like a third state, neither on nor off.
             on: target_check,
             hover: hover_anim,
             focused,

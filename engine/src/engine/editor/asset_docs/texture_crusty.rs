@@ -134,9 +134,9 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
 
 /// Four corners around the pinned pixel: one alone is lost in a picture.
 fn pin_marks(ui: &mut Ui, pixel: Rect) {
-    const LEAST: f32 = 14.0;
-    const LONG: f32 = 6.0;
-    let size = pixel.width().max(pixel.height()).max(LEAST - 6.0) + 6.0;
+    const LEAST: f32 = 9.0;
+    const LONG: f32 = 4.0;
+    let size = pixel.width().max(pixel.height()).max(LEAST - 4.0) + 4.0;
     let around = Rect::from_center_size(pixel.center(), Vec2::splat(size));
     let corners = [
         (around.min, 1.0, 1.0),
@@ -145,8 +145,8 @@ fn pin_marks(ui: &mut Ui, pixel: Rect) {
         (around.max, -1.0, -1.0),
     ];
     // Dark below light: seen on every picture.
-    for (width, color) in [(4.0, Color::BLACK), (2.0, Color::WHITE)] {
-        let more = (width - 2.0) * 0.5;
+    for (width, color) in [(3.0, Color::BLACK), (1.0, Color::WHITE)] {
+        let more = (width - 1.0) * 0.5;
         for (at, x, y) in corners {
             let across = [
                 (at.x - more * x, at.x + (LONG + more) * x),
@@ -171,7 +171,16 @@ fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel
 
     let now = Channels::ALL.iter().position(|it| *it == doc.channels);
     let tip = "Channel\nAll colors, or one alone in gray";
-    let clicked = choice(ui, bar, &mut left, "channels", &Channels::LABELS, now, tip);
+    let clicked = choice(
+        ui,
+        bar,
+        &mut left,
+        "channels",
+        &Channels::LABELS,
+        now,
+        true,
+        tip,
+    );
     if let Some(chosen) = clicked.and_then(|at| Channels::ALL.get(at)) {
         doc.channels = *chosen;
     }
@@ -180,7 +189,7 @@ fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel
     let known = [Look::FIT.zoom, Look::ONE_TO_ONE.zoom];
     let now = known.iter().position(|zoom| *zoom == doc.look.zoom);
     let tip = "Zoom\nFit (F) shows all of it, 1:1 (1) one pixel for each texel";
-    let clicked = choice(ui, bar, &mut left, "zoom", &LOOKS, now, tip);
+    let clicked = choice(ui, bar, &mut left, "zoom", &LOOKS, now, true, tip);
     let is_pressed = |key| panel.has_key(ui, Key::Char(key));
     let by_key = [is_pressed('f'), is_pressed('1')].iter().position(|it| *it);
     match by_key.or(clicked) {
@@ -194,14 +203,18 @@ fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel
         line_text(ui, left, bar, ZOOM_W, &zoom, color);
     }
     left += ZOOM_W;
-    if doc.has_holes() {
-        divider(ui, bar, &mut left);
-        let now = Ground::ALL.iter().position(|it| *it == doc.ground);
-        let tip = "Background\nAround it and behind its transparent parts";
-        let clicked = choice(ui, bar, &mut left, "ground", &Ground::LABELS, now, tip);
-        if let Some(chosen) = clicked.and_then(|at| Ground::ALL.get(at)) {
-            doc.ground = *chosen;
-        }
+    divider(ui, bar, &mut left);
+    // It has its place always: the bar is the same for every picture.
+    let has_holes = doc.has_holes();
+    let now = Ground::ALL.iter().position(|it| *it == doc.ground);
+    let tip = match has_holes {
+        true => "Background\nAround it and behind its transparent parts",
+        false => "The picture has no transparent parts",
+    };
+    let labels = &Ground::LABELS;
+    let clicked = choice(ui, bar, &mut left, "ground", labels, now, has_holes, tip);
+    if let Some(chosen) = clicked.and_then(|at| Ground::ALL.get(at)) {
+        doc.ground = *chosen;
     }
 
     let pointer = ui.ctx().input.pointer_pos;
@@ -237,6 +250,7 @@ fn choice(
     name: &str,
     labels: &[&str],
     now: Option<usize>,
+    can_choose: bool,
     tip: &str,
 ) -> Option<usize> {
     let height = ui.style().metrics.control_height;
@@ -247,7 +261,14 @@ fn choice(
         return None;
     }
     *left = rect.max.x + ui.style().spacing.padding;
-    let clicked = segmented_control(ui, name, rect, labels, now.unwrap_or(labels.len()), true);
+    let clicked = segmented_control(
+        ui,
+        name,
+        rect,
+        labels,
+        now.unwrap_or(labels.len()),
+        can_choose,
+    );
     show_tooltip_for(ui, rect, tip);
     clicked
 }

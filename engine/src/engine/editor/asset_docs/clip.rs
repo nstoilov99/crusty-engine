@@ -326,6 +326,13 @@ impl ClipDoc {
         });
     }
 
+    /// The name that is being typed is not wanted: it is the one from before again.
+    pub fn cancel_rename(&mut self, marker: usize) {
+        if self.open_step == Some(MarkerChange::Rename(marker)) {
+            self.undo();
+        }
+    }
+
     /// In whole milliseconds, which is finer than any pointer.
     fn inside(&self, time: f32) -> f32 {
         ((time * 1000.0).round() / 1000.0).clamp(0.0, self.length())
@@ -604,6 +611,20 @@ mod tests {
         assert_eq!(doc.markers()[0].time_seconds, 0.0);
         doc.add_marker(9.0);
         assert_eq!(doc.markers()[1].time_seconds, 1.0);
+    }
+
+    #[test]
+    fn a_name_that_is_not_wanted_goes_back() {
+        let (_folder, mut doc) = of("cancel", &[("Walk", &[(0.2, "left")])]);
+        doc.rename_marker(0, "le".into());
+        doc.rename_marker(0, "let".into());
+        doc.cancel_rename(0);
+        assert_eq!(doc.markers()[0].name, "left");
+        // Nothing is being typed: a step from before stays.
+        doc.rename_marker(0, "right".into());
+        doc.end_step();
+        doc.cancel_rename(0);
+        assert_eq!(doc.markers()[0].name, "right");
     }
 
     #[test]

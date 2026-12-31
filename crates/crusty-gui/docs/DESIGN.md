@@ -123,7 +123,7 @@ Every control is `metrics.control_height` (24) high, on `input`, with a 1px `str
 - **Number** — `DragValue`: mono digits at the left, the unit (`.unit("m")`) small and gray inside
   the right end. No steppers and no caps. `.range_line(true)` only for a real closed range (0 to 1,
   0 to 180°): gray at rest, accent under the pointer and while it is dragged, nothing at the lowest
-  value. Large numbers that are only read have thin spaces: `group_digits(12_345)`.
+  value. Large numbers that are only read have commas: `group_digits(12_345)`.
 - **The same quantity looks the same everywhere** — the unit decides the digits, `decimals_of(unit)`:
   metres and degrees one (more if they are there), seconds three, milliseconds two. A field takes
   them by itself; for any other text there is `quantity(1.5, "s")`: `1.500 s`.
@@ -138,8 +138,8 @@ Every control is `metrics.control_height` (24) high, on `input`, with a 1px `str
   so that it does not jump. The tooltip has all digits.
 - **One of a few** — `segmented_control(ui, id, rect, &labels, active, enabled)`. One Tab stop,
   Left and Right choose. If `segmented_width(ui, &labels)` is more than the room: a `ComboBox`.
-- **X Y Z, only to read** — one ground for all three, with the letters where the fields have them,
-  and no strips: those say that something can be typed.
+- **X Y Z, only to read** — three grounds in the places of the three fields, with the letters where
+  those have them, and no strips: a strip says that something can be typed.
 - **Colour** — `ColorField::new(id, &mut colour).alpha(false)`: a swatch that opens the picker, and
   the hex digits, which can be typed.
 - **File or folder** — `PathField` of the engine: the path and "Browse…".
@@ -160,6 +160,13 @@ document takes it through `DocumentFrame` and `section(ui, "Tracks", |ui| ..)`.
   nothing can be set, "About this file" is the first.
 - A section that folds is a bar over the full width of the panel, 26px, `Bar::new(icon, title)`. Its
   rows begin 24px from the left, one each 28px, and end 24px before the scroll bar.
+- A bar says more only where it helps: `state` is always there ("Changed"), `count` while it is
+  closed ("Materials 2").
+- What can be done with a row that is read, as Apply and Revert for a change of a prefab, are words
+  at the end of the line that says what it is about: `quiet_button`, painted under the pointer or
+  with the keys, and always there for Tab.
+- In a panel as low as that of a small window three numbers are beside a label with less room, and
+  not below it.
 - A group in a section is `SectionTitle`: a small mono label in capitals with a line. There is no
   other heading, in the settings windows neither.
 - The Details of a graph have their own headings, and their fields the same edges: `field_edges`.

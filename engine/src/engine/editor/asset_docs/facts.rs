@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
-use crusty_gui::math::{Pos2, Vec2};
+use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{tab_stop_interact, FormRow, Note, ReadSlot, Tooltip};
@@ -14,24 +14,28 @@ use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, AssetUses};
 use crate::engine::editor::asset_field_crusty::asset_name;
-use crate::engine::editor::document_frame::section;
+use crate::engine::editor::document_frame::{section, section_that_is};
 use crate::engine::editor::icons::{own_colors, paint_icon};
 use crate::engine::editor::pick_list::{line_text, name_text};
 use crate::engine::editor::row_layout::{label_width, END_W};
 
 /// Of one that has the file in it.
 const ROW_H: f32 = 24.0;
+/// Of each line of one, where the panel has less than `NARROW` for it.
+const LINE_H: f32 = 20.0;
+const NARROW: f32 = 250.0;
 /// The files that are listed. A texture can be in hundreds of materials.
 const MOST: usize = 12;
 
-/// The last section: what there is to know about the file, which nobody can change.
+/// The last section: what there is to know about the file, which nobody can change. `more` is what
+/// it is, in words.
 pub(super) fn about(ui: &mut Ui, facts: &[(&str, String)], more: Option<&str>) {
     section(ui, "About this file", |ui| {
-        for (label, text) in facts {
-            fact(ui, label, text);
-        }
         if let Some(more) = more {
             note(ui, Note::new(more));
+        }
+        for (label, text) in facts {
+            fact(ui, label, text);
         }
     });
 }
@@ -59,7 +63,8 @@ fn is_number(text: &str) -> bool {
 
 /// Who has the file in it, to go there. `nothing`: what to do so that somebody has.
 pub(super) fn used_by(ui: &mut Ui, path: &str, nothing: &str, panel: &mut Panel) {
-    section(ui, "Used by", |ui| {
+    let count = panel.used_by.map(<[_]>::len);
+    section_that_is(ui, "Used by", None, count, |ui| {
         users(ui, path, nothing, panel.used_by, panel.icons, panel.assets);
     });
 }
@@ -116,7 +121,14 @@ type Icons = std::collections::HashMap<String, TextureId>;
 /// The row of one that has it in it. A click opens that.
 fn user(ui: &mut Ui, path: &str, file: &str, icons: &Icons, assets: &mut AssetBrowserPanel) {
     let style = ui.style();
-    let row = ui.allocate(Vec2::new((ui.available_size().x - END_W).max(1.0), ROW_H));
+    let width = (ui.available_size().x - END_W).max(1.0);
+    let name_w = (ui.painter()).measure_text(asset_name(file), style.fonts.body, None);
+    let kind = AssetType::name_of(file);
+    let kind_w = ui.painter().measure_text(kind, style.fonts.body, None).x;
+    // In a narrow panel the kind is below the name, which tells one from the other.
+    let is_two_lines = 24.0 + 8.0 + name_w.x + 8.0 + kind_w + 8.0 > width && width < NARROW;
+    let height = if is_two_lines { 2.0 * LINE_H } else { ROW_H };
+    let row = ui.allocate(Vec2::new(width, height));
     let id = Id::new(("used by", path, file));
     // As the asset browser calls it.
     let name = file.replace('/', "|");
@@ -138,14 +150,22 @@ fn user(ui: &mut Ui, path: &str, file: &str, icons: &Icons, assets: &mut AssetBr
         let at = Pos2::new(left + 8.0, row.center().y);
         paint_icon(ui, icon, at, 16.0, own_colors(false));
     }
-    let kind = AssetType::name_of(file);
     let color = style.palette.text_secondary;
-    let kind_w = ui.painter().measure_text(kind, style.fonts.body, None).x;
-    let end = row.max.x - 8.0 - kind_w;
-    line_text(ui, end, row, kind_w + 1.0, kind, color);
     let left = left + 24.0;
-    let room = (end - 8.0 - left).max(1.0);
-    name_text(ui, left, row, room, asset_name(file), style.palette.text);
+    let mut first = row;
+    let mut end = row.max.x - 8.0;
+    if is_two_lines {
+        let middle = row.center().y;
+        first.max.y = middle + 1.0;
+        let second = Rect::from_min_max(Pos2::new(row.min.x, middle - 1.0), row.max);
+        line_text(ui, left, second, end - left, kind, color);
+    } else {
+        end -= kind_w;
+        line_text(ui, end, row, kind_w + 1.0, kind, color);
+        end -= 8.0;
+    }
+    let room = (end - left).max(1.0);
+    name_text(ui, left, first, room, asset_name(file), style.palette.text);
     if response.hovered {
         Tooltip::new(format!("Open the {}", kind.to_lowercase()))
             .path(file)

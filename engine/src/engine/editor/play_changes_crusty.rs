@@ -96,7 +96,8 @@ pub fn play_changes_window(
         ui.add_space(12.0);
         let bar = ButtonBar::new()
             .left(Button::new("Discard").tooltip(DISCARD).danger_outline())
-            .right(Button::new("Decide Later").tooltip("They wait until the next Play"))
+            .note("The next Play discards them")
+            .right(Button::new("Decide Later"))
             .right(keep_button(changes).primary());
         match bar.show(ui) {
             Some(0) => answer = Some(ChangesAnswer::Discard),

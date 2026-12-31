@@ -700,7 +700,8 @@ impl<'a> ColorPicker<'a> {
         }
     }
 
-    /// The original is a button. Leave a gap even when both colors match.
+    /// The color from before, which is a button, and the one of now right beside it: only side by
+    /// side one sees a small difference.
     fn compare(&mut self, ui: &mut Ui, id: Id, hsv: &mut PickerHsv) {
         let style = ui.style();
         let rect = ui.allocate(Vec2::new(COMPARE_W, style.metrics.control_height));
@@ -713,31 +714,25 @@ impl<'a> ColorPicker<'a> {
             if self.alpha && color.a < 1.0 {
                 push_checker(&mut ui.ctx_mut().paint, place.shrink(1.0), 5.0);
             }
-            ui.painter().rect_filled(place, style.rounding.small, color);
+            ui.painter().rect_filled(place, 0.0, color);
+        };
+        let edge = |ui: &mut Ui| {
             ui.painter()
-                .rect_stroke(place, style.rounding.small, 1.0, style.palette.stroke);
+                .rect_stroke(rect, style.rounding.small, 1.0, style.palette.stroke);
         };
         let Some(before) = before else {
             swatch(ui, rect, *self.color);
+            edge(ui);
             return;
         };
         let middle = rect.center().x;
-        let left = Rect::from_min_max(rect.min, Pos2::new(middle - 2.0, rect.max.y));
-        let right = Rect::from_min_max(Pos2::new(middle + 2.0, rect.min.y), rect.max);
+        let left = Rect::from_min_max(rect.min, Pos2::new(middle, rect.max.y));
+        let right = Rect::from_min_max(Pos2::new(middle, rect.min.y), rect.max);
         swatch(ui, left, before);
         swatch(ui, right, *self.color);
+        edge(ui);
         ui.name_next("before");
         let (back, focused) = ui.interact_tab_stop(id.with("before"), left);
-        if let Some(icon) = ui.ctx().icons.reset {
-            let at = ui.ctx().snap_square(left.center(), 16.0);
-            let light = before.r * 0.213 + before.g * 0.715 + before.b * 0.072;
-            let tint = if light > 0.18 {
-                Color::BLACK
-            } else {
-                Color::WHITE
-            };
-            ui.painter().image(at, icon, tint);
-        }
         let hex = format_hex(before.to_srgb_u8(), self.alpha);
         let tip = Tooltip::new(format!("Before  {hex}\nRevert to this color"));
         if focused {

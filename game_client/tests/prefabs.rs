@@ -335,7 +335,8 @@ fn a_prefab_is_edited_in_a_tab_of_its_own() {
     let steps = [
         &[
             gone,
-            r#"Click(widget: "dock/inspector/Instance/open")"#,
+            r#"Click(widget: "dock/inspector/Instance/more")"#,
+            r#"Click(widget: "dock/inspector/Instance/more/Open Prefab")"#,
             in_front,
             r#"AssertWidget(widget: "dock/tabs/viewport:1", text: "graph_cube")"#,
             // Its root is selected, and the light around it is in no list.
@@ -371,7 +372,8 @@ fn a_prefab_is_edited_in_a_tab_of_its_own() {
             r#"AssertWidget(widget: "dock/inspector/Transform/Scale/x", value: "0.25")"#,
             r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "No changes")"#,
             // A second time it is the same tab.
-            r#"Click(widget: "dock/inspector/Instance/open")"#,
+            r#"Click(widget: "dock/inspector/Instance/more")"#,
+            r#"Click(widget: "dock/inspector/Instance/more/Open Prefab")"#,
             in_front,
             r#"AssertWidget(widget: "dock/tabs/viewport:2", exists: false)"#,
             // A prefab is no scene to stay with.

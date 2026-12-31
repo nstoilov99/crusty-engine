@@ -20,8 +20,6 @@ const LEAST_STEP: f32 = 72.0;
 const LEAST_SEEN: f32 = 0.05;
 /// Of the bar that moves what is seen.
 const BAR_H: f32 = 12.0;
-/// Between the tag with the time of now and a number of the ruler.
-const TAG_GAP: f32 = 4.0;
 
 /// The part of the time that is seen. All of it at first.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -193,11 +191,11 @@ impl Timeline {
         (Rect::from_min_max(min, max), chip)
     }
 
-    /// `now` has its time in a tag of its own: no other number is under it.
+    /// On the ground of what is below it, as in a curve. `now` has its time in a tag of its own: a
+    /// number that this covers is left out.
     pub fn paint_ruler(&self, ui: &mut Ui, now: f32) {
         let style = ui.style();
         let (ruler, below) = (self.ruler(), self.below_ruler());
-        ui.painter().rect_filled(ruler, 0.0, style.palette.header);
         if self.length <= 0.0 {
             return;
         }
@@ -212,12 +210,12 @@ impl Timeline {
             let line = style.palette.stroke;
             let (top, bottom) = (Pos2::new(x, ruler.max.y - 5.0), Pos2::new(x, below.max.y));
             ui.painter().line_segment(top, bottom, 1.0, line);
-            let text = moment(time);
+            let text = step_in_words(time, step);
             let color = style.palette.text_secondary;
             let mut painter = ui.painter();
             let size = painter.measure_text_family(&text, font, None, FontFamily::Mono);
             let (left, right) = (x + 4.0, x + 4.0 + size.x);
-            let is_under = right + TAG_GAP > tag.min.x && left - TAG_GAP < tag.max.x;
+            let is_under = right > tag.min.x && left < tag.max.x;
             // The last one stays inside.
             if right <= ruler.max.x && !is_under {
                 let at = Pos2::new(left, ruler.center().y - size.y * 0.5);
@@ -366,6 +364,12 @@ impl Timeline {
     }
 }
 
+/// A number of the ruler, with as many digits as steps of this length need: `0.2 s`.
+fn step_in_words(time: f32, step: f32) -> String {
+    let digits = (-step.log10().floor()).max(0.0) as usize;
+    format!("{time:.digits$} s")
+}
+
 pub(super) fn time_in_words(seconds: f32) -> String {
     moment(seconds.max(0.0))
 }
@@ -381,6 +385,14 @@ mod tests {
             length,
             seen: Seen::default(),
         }
+    }
+
+    #[test]
+    fn the_ruler_has_no_digits_that_say_nothing() {
+        assert_eq!(step_in_words(0.4, 0.2), "0.4 s");
+        assert_eq!(step_in_words(0.05, 0.05), "0.05 s");
+        assert_eq!(step_in_words(3.0, 1.0), "3 s");
+        assert_eq!(step_in_words(20.0, 10.0), "20 s");
     }
 
     #[test]

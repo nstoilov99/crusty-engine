@@ -9,8 +9,8 @@ use crusty_gui::paint::PaintCmd;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    context_menu_at, context_menu_opens, show_tooltip_for, Button, ComboBox, FormRow, Note,
-    SelectableValue, TextEdit,
+    context_menu_at, context_menu_opens, format_number, show_tooltip_for, Button, ComboBox,
+    FormRow, Note, SelectableValue, TextEdit,
 };
 
 use super::clip::{ClipDoc, Grab};
@@ -24,6 +24,7 @@ use crate::engine::editor::asset_browser::BrowserKind;
 use crate::engine::editor::asset_field_crusty::AssetField;
 use crate::engine::editor::document_frame::{reveal, section, DocumentFrame};
 use crate::engine::editor::file_menu::FileMenu;
+use crate::engine::editor::hints::leave_field_hints;
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
 use crate::engine::editor::pick_list::line_text;
 use crate::engine::editor::preview_stage::{frame_button, stage, view_menu, VIEW_W};
@@ -55,6 +56,9 @@ const LANE_H: f32 = 26.0;
 const LANES: usize = 3;
 /// The name on a flag is cut after this.
 const FLAG_W: f32 = 140.0;
+/// Of the row of a marker above and below its fields: half of the gap between two.
+const ROW_EDGE: f32 = 2.0;
+const NAME_HINTS: &[(&str, &str)] = &[("Enter", "Rename"), ("Esc", "Cancel")];
 const ADD_TIP: &str = "Add Marker (M)\nAt the playhead";
 /// How far the pointer goes before a click is a drag.
 const DRAG_FROM: f32 = 3.0;
@@ -235,6 +239,11 @@ fn timeline(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc) {
     });
 }
 
+/// `Frame 12`, or `Frame 12.5` between two of them.
+fn frame_in_words(time: f32) -> String {
+    format!("Frame {}", format_number(time / STEP, 0, 1))
+}
+
 /// Where the flag of each marker is.
 fn places(ui: &mut Ui, line: &Timeline, doc: &ClipDoc) -> Vec<(Rect, String)> {
     let font = ui.style().fonts.body;
@@ -353,7 +362,8 @@ fn flags(ui: &mut Ui, line: &Timeline, doc: &mut ClipDoc) {
         }
         if response.hovered && !response.pressed {
             let time = time_in_words(marker.time_seconds);
-            show_tooltip_for(ui, *rect, &format!("{} at {time}", marker.name));
+            let frame = frame_in_words(marker.time_seconds);
+            show_tooltip_for(ui, *rect, &format!("{} at {time}\n{frame}", marker.name));
         }
         drag(ui, line, doc, at, &response);
     }
@@ -503,8 +513,12 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named
     let style = ui.style();
     let (height, pad) = (style.metrics.control_height, style.spacing.padding);
     let fields = ui.allocate(Vec2::new(ui.available_size().x, height));
-    // The fields are where those of all rows are, and the mark is beside them.
-    let row = Rect::from_min_max(fields.min - Vec2::new(pad, 0.0), fields.max);
+    // The fields are where those of all rows are, and the mark is beside them. The fill of the
+    // one that is chosen is seen around its fields.
+    let row = Rect::from_min_max(
+        fields.min - Vec2::new(pad, ROW_EDGE),
+        fields.max + Vec2::new(0.0, ROW_EDGE),
+    );
     let id = Id::new(("marker row", &doc.path, doc.shown(), at));
     ui.name_next("row");
     let response = ui.interact(id, row);
@@ -526,15 +540,19 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named
     let length = doc.length();
     let (moved, field) = in_place(ui, id.with("fields"), place, |ui| {
         ui.name_next("time");
+        let left = ui.cursor();
         let moved = time_field(&mut time, length).show_full(ui).changed;
+        let area = Rect::from_min_size(left, Vec2::new(TIME_W, height));
+        show_tooltip_for(ui, area, &frame_in_words(marker.time_seconds));
         ui.name_next("name");
         let room = ui.available_size().x.max(1.0);
         let field = TextEdit::new(&mut name).hint("Name").width(room);
         let field = field.request_focus(is_named);
         (moved, field.show_full(ui))
     });
-    // Where other rows have the way back.
-    let end = Rect::from_min_size(Pos2::new(place.max.x, place.min.y), Vec2::splat(height));
+    // Its picture is 8 px behind the name.
+    let end = Pos2::new(place.max.x + 6.0, place.min.y);
+    let end = Rect::from_min_size(end, Vec2::new(20.0, height));
     let is_shown = doc.selected() == Some(at) || ui.contains_pointer(row);
     let is_deleted = in_place(ui, id.with("end"), end, |ui| {
         ui.name_next("delete");
@@ -550,20 +568,33 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named
         let button = button.tooltip("Delete Marker (Del)");
         button.show(ui).clicked
     });
-    if field.focused && doc.selected() != Some(at) {
-        doc.go_to(at);
+    if field.focused {
+        leave_field_hints(ui, NAME_HINTS);
+        if doc.selected() != Some(at) {
+            doc.go_to(at);
+        }
     }
     if moved {
         doc.move_marker(at, time);
         doc.go_to(at);
     }
-    doc.rename_marker(at, name);
+    match field.cancelled {
+        true => doc.cancel_rename(at),
+        false => doc.rename_marker(at, name),
+    }
     is_deleted
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_between_two_frames_has_one_digit() {
+        assert_eq!(frame_in_words(0.4), "Frame 12");
+        assert_eq!(frame_in_words(0.55), "Frame 16.5");
+        assert_eq!(frame_in_words(0.0), "Frame 0");
+    }
 
     #[test]
     fn flags_that_would_cover_each_other_go_lower() {

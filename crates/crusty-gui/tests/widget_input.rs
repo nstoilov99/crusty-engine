@@ -59,6 +59,33 @@ fn the_callers_button_ends_the_typing_in_a_number_field() {
 }
 
 #[test]
+fn a_number_field_that_is_off_takes_no_click_and_no_drag() {
+    for enabled in [true, false] {
+        let mut h = harness_or_skip!([300, 200]);
+        let mut value = 3.0f32;
+        let mut field = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
+        let mut frame = |h: &mut common::Harness, events| {
+            h.frame(events, |ui: &mut Ui| {
+                let number = DragValue::new(&mut value).width(120.0);
+                field = number.enabled(enabled).show(ui).rect;
+            });
+            (value, field)
+        };
+        let (_, field) = frame(&mut h, Vec::new());
+        let middle = field.center();
+        frame(&mut h, common::click(middle));
+        let there = Pos2::new(middle.x + 20.0, middle.y);
+        frame(&mut h, vec![Event::PointerMoved(there)]);
+        let (dragged, _) = frame(&mut h, common::release(there));
+        assert_eq!(dragged != 3.0, enabled, "drag");
+        frame(&mut h, common::click(middle));
+        frame(&mut h, common::release(middle));
+        frame(&mut h, Vec::new());
+        assert_eq!(h.ctx.memory.focused_widget.is_some(), enabled, "click");
+    }
+}
+
+#[test]
 fn a_number_field_takes_no_nan_and_no_infinity() {
     for text in ["nan", "inf", "-inf", "1e99"] {
         let mut h = harness_or_skip!([300, 200]);

@@ -28,7 +28,7 @@ use super::pick_list::Picture;
 use super::row_layout::{axis_colors, cut_path, sentence, FIELD_H, GAP};
 use super::rows::{
     alone, cell_widths, common_decimals, field_label, is_hidden, is_pointed, is_vector, line,
-    mixed_fits, numbers, screen_color, unknown, About, Line, Objects, INDENT,
+    mixed_fits, note_of, numbers, screen_color, unknown, About, Line, Objects, INDENT,
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
@@ -72,8 +72,6 @@ pub(super) struct ReadRows<'a> {
     pub is_whole: bool,
     /// The value alone, over the whole width: its name stands elsewhere.
     pub is_bare: bool,
-    /// The line of the first value, for a button at its end.
-    pub first: Option<Rect>,
     /// The field below the pointer.
     pub pointed: Option<Vec<Step>>,
     /// The values are what the game does right now, and no settings.
@@ -112,7 +110,6 @@ impl<'a> ReadRows<'a> {
             path: Vec::new(),
             is_whole: false,
             is_bare: false,
-            first: None,
             pointed: None,
             is_live: false,
             is_moving: false,
@@ -326,11 +323,9 @@ impl<'a> ReadRows<'a> {
                     indent: self.indent(),
                     mixed: is_mixed,
                     is_read_only: true,
+                    note: note_of(about),
                     ..AssetField::new(ui.alloc_id(("asset", about.label)), about.label, types)
                 };
-                let line = field.line(ui.available_size().x, path);
-                let line = line.translate(ui.cursor().to_vec2());
-                self.first.get_or_insert(line);
                 if let Some(Pictures { assets, icons }) = &mut self.pictures {
                     field.show(ui, path, assets, icons);
                 }
@@ -448,7 +443,7 @@ impl<'a> ReadRows<'a> {
         about: &About<'_>,
         value: impl FnOnce(&mut Self, &mut Ui, Rect),
     ) {
-        let Line { line, room } = match self.is_bare {
+        let Line { room, .. } = match self.is_bare {
             true => {
                 let all = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
                 Line {
@@ -458,7 +453,6 @@ impl<'a> ReadRows<'a> {
             }
             false => line(ui, about, self.indent()),
         };
-        self.first.get_or_insert(line);
         // Before the value: what that has to say goes before it.
         if !self.why.is_empty() {
             show_tooltip_for(ui, room, self.why);
@@ -541,8 +535,6 @@ impl<'a> ReadRows<'a> {
         };
         let unit = about.unit;
         self.row(ui, about, |rows, ui, room| {
-            // One ground for all of it, as every value that is only read has: no fields.
-            slot(ui, room);
             let [x, y, z] = axis_colors();
             let axes = [("X", x), ("Y", y), ("Z", z)];
             let palette = ui.style().palette;
@@ -569,6 +561,7 @@ impl<'a> ReadRows<'a> {
                     Pos2::new(left, room.min.y),
                     Vec2::new(width, room.height()),
                 );
+                slot(ui, cell);
                 let inner = axis_slot(ui, cell, name, color);
                 let same = |other: &Option<Vec<f32>>| {
                     let other = other.as_ref().and_then(|other| other.get(place));
