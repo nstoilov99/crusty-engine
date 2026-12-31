@@ -5701,7 +5701,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **Each frame is drawn at another of 8 places in the pixel and joins the mean of the last ones** (`resolve_pass.rs`, `resolve.frag`), after the particles and before bloom, exposure and tone mapping. Up to 20 frames count where nothing moves, 10 elsewhere.
 - **The harness has a reference:** `--supersample` draws a captured frame 16 times. A scenario asks for a similarity with it, over the whole picture and at the edges, and that nothing is left where a thing was (`trail`).
 - **`LastFrame` alone decides whether a frame goes on from the last one.** A respawn, and a correction of the own player by more than 5 m, begin a new picture.
-- **Grid, debug lines and outline** are drawn after the resolve, without a jitter, and read the scene's depth.
+- **Grid, debug lines and outline** are drawn after the resolve, without a jitter, and read a depth of the scene that has none either (the meshes are drawn once more for it).
 - **Exposure measures the resolved picture** (CRU-163), and `ssao_intensity`, which nothing read, is gone (CRU-160).
 
 **Decisions**

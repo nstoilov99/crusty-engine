@@ -8,6 +8,10 @@ layout(location = 3) in vec4 tangent;
 layout(location = 4) in uvec4 joint_indices;
 layout(location = 5) in vec4 joint_weights;
 
+// The depth of what is drawn over the picture is without the jitter
+// (`still_depth_pass.rs`, which uses no other output).
+layout(constant_id = 0) const bool STILL = false;
+
 // Bone palette SSBO ring region (LargeSsbo skinning backend). Flat-indexed
 // by the instance's palette_base; element 0 is the identity (static meshes
 // use base 0).
@@ -69,6 +73,10 @@ layout(location = 8) flat out vec2 frag_origin;  // of the mesh, in the world
 
 const uvec2 NO_PAINT = uvec2(0xffffffff);  // `ground_paint.rs`
 
+mat4 clip_from_relative() {
+    return STILL ? frame.still_clip_from_relative : frame.clip_from_relative;
+}
+
 vec3 on_screen(vec4 clip) {
     return vec3(clip.xy * 0.5 * frame.render_size, clip.w);
 }
@@ -87,7 +95,7 @@ void main() {
         frag_paint = NO_PAINT;
         frag_origin = vec2(0.0);
         vec4 point = vec4(position, 1.0);
-        gl_Position = frame.clip_from_relative * relative_from_model(model, point, frame.camera_position);
+        gl_Position = clip_from_relative() * relative_from_model(model, point, frame.camera_position);
         frag_on_screen = on_screen(gl_Position);
         frag_last_on_screen = vec3(0.0);
         if (frame.has_last != 0 && (instance & NEW_PAGE) == 0) {
@@ -125,7 +133,7 @@ void main() {
 
     // Final clip-space position. `outline_mask.vert` and `shadow.vert` place a mesh
     // in the same way: change them too.
-    gl_Position = frame.clip_from_relative *
+    gl_Position = clip_from_relative() *
         relative_from_model(model, skinned_pos, frame.camera_position);
 
     frag_on_screen = on_screen(gl_Position);

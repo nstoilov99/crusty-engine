@@ -16,6 +16,7 @@ use super::resolve_pass::Resolve;
 use super::shadow_pass::{shadow_vs, ShadowPass};
 use super::sky_pass::SkyPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
+use super::still_depth_pass::{StillDepth, StillDepthPass};
 use super::supersample::Supersample;
 use crate::engine::camera::{CameraView, Shot};
 use crate::engine::debug_draw::{renderer::debug_lines_fs, DebugDrawData, DebugDrawPass};
@@ -70,6 +71,7 @@ use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 pub struct DeferredRenderer {
     gbuffer: GBuffer,
     geometry_pass: GeometryPass,
+    still_depth_pass: StillDepthPass,
     light_cluster_pass: LightClusterPass,
     sky_pass: SkyPass,
     lighting_pass: LightingPass,
@@ -577,6 +579,7 @@ impl DeferredRenderer {
             false => None,
         };
 
+        let still_depth_pass = StillDepthPass::new(device.clone(), geometry_pass.layout())?;
         let grid_pass = GridPass::new(device.clone(), overlay_render_pass.clone())?;
         let outline_pass = OutlinePass::new(
             device.clone(),
@@ -735,6 +738,7 @@ impl DeferredRenderer {
         let mut renderer = Self {
             gbuffer,
             geometry_pass,
+            still_depth_pass,
             light_cluster_pass,
             sky_pass,
             lighting_pass,
@@ -792,13 +796,14 @@ impl DeferredRenderer {
     /// list it here.
     ///
     /// Execution order for reference (resize correctness does not depend on
-    /// it — see `pass.rs`): shadow → geometry → ssao (+blur) → lighting →
-    /// plankton → bloom → luminance → composite or debug_view → grid →
-    /// outline → debug_draw.
-    fn passes_mut(&mut self) -> [&mut dyn DeferredPass; 12] {
+    /// it — see `pass.rs`): shadow → geometry → still_depth → ssao (+blur) →
+    /// lighting → plankton → bloom → luminance → composite or debug_view →
+    /// grid → outline → debug_draw.
+    fn passes_mut(&mut self) -> [&mut dyn DeferredPass; 13] {
         [
             &mut self.shadow_pass,
             &mut self.geometry_pass,
+            &mut self.still_depth_pass,
             &mut self.ssao_pass,
             &mut self.lighting_pass,
             &mut self.plankton_system,
@@ -1166,6 +1171,20 @@ impl DeferredRenderer {
             )?;
         }
 
+        // What is drawn over the picture has no jitter, and where the scene has one it needs
+        // a depth that has none either.
+        let over_scene = grid_visible || has_outline || !debug_draw.is_empty();
+        let needs_still_depth = over_scene && is_picture && jitter != Vec2::ZERO;
+        if needs_still_depth {
+            self.still_depth_pass.make_target(
+                &self.allocator,
+                &self.descriptor_set_allocator,
+                self.scene_depth_set.layout(),
+                &self.ssao_sampler,
+                [extent[0], extent[1]],
+            )?;
+        }
+
         let (target_framebuffer, overlay_render_pass, mut builder) = {
             crate::profile_scope!("command_buffer_setup");
             let present = matches!(target, RenderTarget::Swapchain { .. });
@@ -1277,6 +1296,9 @@ impl DeferredRenderer {
         let draws_ref = &draws;
         let geometry_set_ref = &geometry_set;
         let shadow_sets_ref = &shadow_sets;
+        let still_depth = this.still_depth_pass.target().filter(|_| needs_still_depth);
+        // The depth that the grid, the outline and the lines read, as they bind it.
+        let over_depth = still_depth.map_or(&this.scene_depth_set, |still| &still.set);
 
         let has_sky = sky.is_some() && debug_view == DebugView::None;
 
@@ -1338,6 +1360,31 @@ impl DeferredRenderer {
                     )
                 },
             );
+
+            let over_depth_res = match still_depth {
+                Some(still) => {
+                    let still_res = graph.declare_virtual("still_depth");
+                    graph.add_pass_with(
+                        "still_depth",
+                        |b| {
+                            b.write(still_res);
+                        },
+                        move |ctx| {
+                            ctx.mark_write(still_res);
+                            this.record_still_depth_pass(
+                                ctx.builder,
+                                still,
+                                draws_ref,
+                                materials,
+                                geometry_set_ref,
+                                counters_ref,
+                            )
+                        },
+                    );
+                    still_res
+                }
+                None => gbuffer_depth,
+            };
 
             if light.shadow_enabled > 0.5 {
                 graph.add_pass_with(
@@ -1613,15 +1660,15 @@ impl DeferredRenderer {
                 graph.add_pass_with(
                     "grid",
                     |b| {
-                        b.read(gbuffer_depth);
+                        b.read(over_depth_res);
                         b.modify(target_res);
                     },
                     move |ctx| {
-                        ctx.mark_read(gbuffer_depth);
+                        ctx.mark_read(over_depth_res);
                         // Alpha-blends over the composited target: modify.
                         ctx.mark_read(target_res);
                         ctx.mark_write(target_res);
-                        this.record_grid_pass(ctx.builder, over_picture, slot)
+                        this.record_grid_pass(ctx.builder, over_picture, over_depth, slot)
                     },
                 );
             }
@@ -1631,17 +1678,18 @@ impl DeferredRenderer {
                 graph.add_pass_with(
                     "outline_mask",
                     |b| {
-                        b.read(gbuffer_depth);
+                        b.read(over_depth_res);
                         b.write(mask_res);
                     },
                     move |ctx| {
-                        ctx.mark_read(gbuffer_depth);
+                        ctx.mark_read(over_depth_res);
                         ctx.mark_write(mask_res);
                         this.record_outline_mask_pass(
                             ctx.builder,
                             meshes,
                             outline_draws,
                             geometry_set_ref,
+                            over_depth,
                             counters_ref,
                         )
                     },
@@ -1666,15 +1714,21 @@ impl DeferredRenderer {
                 graph.add_pass_with(
                     "debug_draw",
                     |b| {
-                        b.read(gbuffer_depth);
+                        b.read(over_depth_res);
                         b.modify(target_res);
                     },
                     move |ctx| {
-                        ctx.mark_read(gbuffer_depth);
+                        ctx.mark_read(over_depth_res);
                         // Alpha-blends over the composited target: modify.
                         ctx.mark_read(target_res);
                         ctx.mark_write(target_res);
-                        this.record_debug_draw_pass(ctx.builder, over_picture, debug_draw, slot)
+                        this.record_debug_draw_pass(
+                            ctx.builder,
+                            over_picture,
+                            over_depth,
+                            debug_draw,
+                            slot,
+                        )
                     },
                 );
             }
@@ -1854,6 +1908,44 @@ impl DeferredRenderer {
             counters.geometry_indirect_draws += calls;
         }
 
+        builder.end_render_pass(SubpassEndInfo::default())?;
+        Ok(())
+    }
+
+    /// The geometry pass's meshes again, with its sets, for their depth alone.
+    fn record_still_depth_pass(
+        &self,
+        builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
+        still: &StillDepth,
+        draws: &IndirectDraws,
+        materials: &MaterialTable,
+        skin_set: &Arc<DescriptorSet>,
+        counters: &std::cell::RefCell<RenderCounters>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        crate::profile_scope!("still_depth_pass");
+
+        let (viewport, scissor) = whole(&still.framebuffer);
+        builder
+            .begin_render_pass(
+                RenderPassBeginInfo {
+                    clear_values: vec![Some(SCENE_DEPTH_CLEAR.into())],
+                    ..RenderPassBeginInfo::framebuffer(still.framebuffer.clone())
+                },
+                SubpassBeginInfo::default(),
+            )?
+            .bind_pipeline_graphics(self.still_depth_pass.pipeline())?
+            .set_viewport(0, smallvec![viewport])?
+            .set_scissor(0, smallvec![scissor])?
+            .bind_descriptor_sets(
+                PipelineBindPoint::Graphics,
+                self.geometry_pass.layout(),
+                0,
+                (skin_set.clone(), materials.set().clone()),
+            )?;
+        // SAFETY: the pass, its pipeline and both sets, as the geometry pass binds them,
+        // are bound above.
+        let calls = unsafe { draws.draw(builder, CAMERA_VIEW) }?;
+        counters.borrow_mut().draw_calls += calls;
         builder.end_render_pass(SubpassEndInfo::default())?;
         Ok(())
     }
@@ -2088,12 +2180,13 @@ impl DeferredRenderer {
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
         over_picture: &RenderPassBeginInfo,
+        depth: &Arc<DescriptorSet>,
         slot: usize,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::profile_scope!("grid_pass");
 
         let (viewport, scissor) = whole(&over_picture.framebuffer);
-        let sets = [&self.grid_frame_sets[slot], &self.scene_depth_set].map(Clone::clone);
+        let sets = [&self.grid_frame_sets[slot], depth].map(Clone::clone);
         builder
             .begin_render_pass(over_picture.clone(), SubpassBeginInfo::default())?
             .bind_pipeline_graphics(self.grid_pass.pipeline())?
@@ -2119,6 +2212,7 @@ impl DeferredRenderer {
         meshes: &[DrawnMesh],
         outlined: &OutlineDraws,
         mesh_set: &Arc<DescriptorSet>,
+        depth: &Arc<DescriptorSet>,
         counters: &std::cell::RefCell<RenderCounters>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         crate::profile_scope!("outline_mask_pass");
@@ -2141,7 +2235,7 @@ impl DeferredRenderer {
                 PipelineBindPoint::Graphics,
                 pass.mask_layout(),
                 0,
-                (mesh_set.clone(), self.scene_depth_set.clone()),
+                (mesh_set.clone(), depth.clone()),
             )?
             .bind_vertex_buffers(1, outlined.instances.clone())?;
         let mut bound = None;
@@ -2210,6 +2304,7 @@ impl DeferredRenderer {
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
         over_picture: &RenderPassBeginInfo,
+        depth: &Arc<DescriptorSet>,
         lines: &DebugDrawData,
         slot: usize,
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -2217,7 +2312,7 @@ impl DeferredRenderer {
 
         let pass = &self.debug_draw_pass;
         let (viewport, scissor) = whole(&over_picture.framebuffer);
-        let sets = [&self.debug_draw_frame_sets[slot], &self.scene_depth_set].map(Clone::clone);
+        let sets = [&self.debug_draw_frame_sets[slot], depth].map(Clone::clone);
         builder
             .begin_render_pass(over_picture.clone(), SubpassBeginInfo::default())?
             .bind_pipeline_graphics(pass.pipeline())?
