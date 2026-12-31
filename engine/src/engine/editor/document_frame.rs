@@ -5,7 +5,7 @@ use super::theme::tokens::{asset_color, asset_deep_color, NodeTone};
 use crate::engine::assets::import::asset_label;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
-use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::widgets::{show_tooltip_for, CollapsingHeader, HintStrip, ScrollArea, Splitter};
 
@@ -22,6 +22,20 @@ pub struct DocumentFrame<'a> {
 impl DocumentFrame<'_> {
     /// The canvas runs first so its selection is visible in Details this frame.
     pub fn show<T, R>(
+        &self,
+        ui: &mut Ui,
+        rect: Rect,
+        state: &mut T,
+        canvas: impl FnOnce(&mut Ui, Rect, &mut T) -> R,
+        details: impl FnOnce(&mut Ui, &mut T),
+    ) -> R {
+        self.split(ui, rect, state, canvas, |ui, state| {
+            self.details(ui, ui.available(), |ui| details(ui, state))
+        })
+    }
+
+    /// The unscrolled column is also useful for sheets with pinned actions.
+    pub fn split<T, R>(
         &self,
         ui: &mut Ui,
         rect: Rect,
@@ -64,11 +78,7 @@ impl DocumentFrame<'_> {
                             })
                             .0
                         },
-                        |ui| {
-                            self.details(ui, ui.available(), |ui| {
-                                details(ui, &mut shared.borrow_mut())
-                            })
-                        },
+                        |ui| details(ui, &mut shared.borrow_mut()),
                     )
                     .0
             })
@@ -80,6 +90,52 @@ impl DocumentFrame<'_> {
 
     /// Also used alone for a document made of just one property sheet.
     pub fn details(&self, ui: &mut Ui, rect: Rect, body: impl FnOnce(&mut Ui)) {
+        self.sheet(ui, rect, None, body);
+    }
+
+    /// Reserve a button bar outside the scroll area, aligned to the actual field edge
+    /// (the scrollbar takes some of the width only when the sheet overflows).
+    pub fn pinned<T>(
+        &self,
+        ui: &mut Ui,
+        title: Option<(&str, Color)>,
+        state: &mut T,
+        body: impl FnOnce(&mut Ui, &mut T),
+        actions: impl FnOnce(&mut Ui, &mut T),
+    ) {
+        let st = ui.style();
+        let rect = Rect::from_min_size(ui.cursor(), ui.available_size());
+        let height = st.metrics.control_height + 12.0;
+        let y = (rect.max.y - height).max(rect.min.y);
+        let sheet = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, y));
+        let end = self.sheet(ui, sheet, title, |ui| body(ui, state));
+        let foot = Rect::from_min_max(Pos2::new(rect.min.x, y), rect.max);
+        ui.painter().rect_filled(foot, 0.0, st.palette.header);
+        let bar = Rect::from_min_max(
+            foot.min + Vec2::new(st.spacing.padding, 5.0),
+            Pos2::new(end - super::row_layout::END_W, rect.max.y),
+        );
+        let opts = UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        };
+        ui.run_at(
+            bar,
+            Direction::TopDown,
+            details_id(self.path).with("footer"),
+            opts,
+            |ui| actions(ui, state),
+        );
+    }
+
+    fn sheet(
+        &self,
+        ui: &mut Ui,
+        rect: Rect,
+        title: Option<(&str, Color)>,
+        body: impl FnOnce(&mut Ui),
+    ) -> f32 {
+        let mut end = rect.max.x;
         let st = ui.style();
         let pad = st.spacing.padding;
         let opts = UiOptions {
@@ -97,33 +153,39 @@ impl DocumentFrame<'_> {
                     None => area,
                 };
                 area.auto_shrink(false).inset(0.0).show(ui, |ui| {
+                    end = ui.available().max.x;
                     let start = ui.cursor().y;
                     let memory = &mut ui.ctx_mut().memory;
                     memory.data_insert(id.with("start"), start);
                     let tone = NodeTone {
                         line: asset_color(self.color),
-                        deep: asset_deep_color(self.color).with_alpha(0.28),
-                        icon: own_colors(false),
+                        deep: title.map_or_else(
+                            || asset_deep_color(self.color).with_alpha(0.28),
+                            |(_, tint)| st.palette.panel.lerp(tint, 0.12),
+                        ),
+                        icon: title.map_or(own_colors(false), |(_, color)| color),
                     };
                     let top = ui.cursor();
                     header(
                         ui,
                         self.icon,
                         &tone,
-                        asset_label(self.path),
+                        title.map_or_else(|| asset_label(self.path), |(name, _)| name),
                         Some(self.kind),
                         &st,
                     );
+                    let tip = title.map(|(name, _)| format!("{name}\n{}", self.path));
                     show_tooltip_for(
                         ui,
                         Rect::from_min_max(top, Pos2::new(ui.available().max.x, ui.cursor().y)),
-                        self.path,
+                        tip.as_deref().unwrap_or(self.path),
                     );
                     body(ui);
                 });
             })
         });
         ui.ctx_mut().style = st;
+        end
     }
 }
 
@@ -149,10 +211,15 @@ pub fn reveal(ui: &mut Ui, path: &str, rect: Rect) {
 }
 
 pub fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+    section_that_is(ui, title, true, body);
+}
+
+/// `is_open` until somebody folds it, or opens it.
+pub fn section_that_is(ui: &mut Ui, title: &str, is_open: bool, body: impl FnOnce(&mut Ui)) {
     // Folding one section must not change the IDs of all the following fields.
     let id = ui.alloc_id(("properties", title));
     CollapsingHeader::new(title)
-        .default_open(true)
+        .default_open(is_open)
         .band()
         .show(ui, |ui| {
             let opts = UiOptions {

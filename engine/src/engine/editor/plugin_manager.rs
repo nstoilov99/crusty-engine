@@ -772,9 +772,9 @@ fn plugin_detail(
         if row.state != RowState::NotInThisBuild {
             let ships = match row.kind {
                 PluginKind::EditorOnly => "No, only the editor uses it",
-                PluginKind::Runtime => "Yes, while it is on",
+                PluginKind::Runtime => "Yes, while enabled",
             };
-            fact(ui, "Goes into it", ships, palette.text);
+            fact(ui, "Included in build", ships, palette.text);
         }
         for (at, needed) in row.depends_on.iter().enumerate() {
             let label = if at == 0 { "Needs" } else { "" };
@@ -788,7 +788,7 @@ fn plugin_detail(
         }
         ui.add_space(8.0);
 
-        CollapsingHeader::new("For programmers").show(ui, |ui| {
+        CollapsingHeader::new("Technical details").show(ui, |ui| {
             ui.add_space(4.0);
             let none = "Always built in".to_string();
             let feature = row.cargo_feature.as_ref().unwrap_or(&none);

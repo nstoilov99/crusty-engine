@@ -14,6 +14,8 @@ use crusty_gui::widgets::show_tooltip_for;
 pub(crate) struct FieldError {
     /// The page that it is on. A dialog has only one.
     pub page: usize,
+    /// Which of the things on a page with many of them, or empty: `Jump`.
+    pub thing: String,
     /// The label of its row.
     pub field: &'static str,
     /// Why it cannot be saved, for the line under the field.
@@ -25,6 +27,7 @@ impl FieldError {
     pub fn when(is_wrong: bool, page: usize, field: &'static str, why: &str) -> Option<Self> {
         is_wrong.then(|| Self {
             page,
+            thing: String::new(),
             field,
             why: why.into(),
         })
@@ -32,10 +35,10 @@ impl FieldError {
 
     /// `Fix World ▸ Unload radius`. `pages` are the names of the pages; a dialog has none.
     pub fn link(&self, pages: &[&str]) -> String {
-        match pages.get(self.page) {
-            Some(page) => format!("Fix {page} \u{25b8} {}", self.field),
-            None => format!("Fix {}", self.field),
-        }
+        let page = pages.get(self.page).copied().unwrap_or_default();
+        let path = [page, &self.thing, self.field];
+        let path: Vec<&str> = path.into_iter().filter(|it| !it.is_empty()).collect();
+        format!("Fix {}", path.join(" \u{25b8} "))
     }
 }
 

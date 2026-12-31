@@ -65,6 +65,9 @@ rows and toolbars. There are these tints:
 | Has colours of its own (`folder`, `mesh`, `move`, `play`, …) | `icons::own_colors(dimmed)`: as drawn, or faded when the thing is disabled or hidden. Show hover and selection with the background |
 | The same, one in each row of a list (the Hierarchy, the command palette) | `icons::row_colors(dimmed, is_lit)`: quieter, so that the names come first, and as drawn in a row that is selected or under the pointer |
 
+A folder in a row of buttons is gray like its neighbours: `icons::PLAIN_FOLDER`, made from
+`folder-open` when the icons load. Its yellow is for lists.
+
 The button at the end of a row (`row_layout::End`: back to the default, remove) is quieter:
 `text_disabled` at rest, `text` when hovered. There can be one in every row, and none of
 them is ever disabled: one that would do nothing is not there.

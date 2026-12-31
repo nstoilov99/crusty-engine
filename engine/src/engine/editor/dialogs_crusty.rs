@@ -8,20 +8,19 @@ use std::path::Path;
 use super::command_palette::EditorAction;
 use super::dialogs::{DialogButtons, DialogStack};
 use super::icons::paint_icon;
-use super::import_dialog::{FileUnit, ImportDialogAction, ImportDialogState, ImportWhat};
+use super::import_dialog::{ImportDialogAction, ImportDialogState};
+use super::import_settings::{ImportRows, ImportWhat};
 use super::make_prefab::NewPrefab;
 use super::path_field::{Browse, PathField};
 use super::scene_tab::{SaveAsCommit, SaveAsConflict, SaveAsDialog};
-use super::settings_rows::{below, choice};
+use super::settings_rows::below;
 use crate::engine::assets::asset_source;
-use crate::engine::assets::mesh_import::UpAxis;
 use crusty_gui::context::Ui;
+use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::widgets::{
-    format_number, Button, ButtonBar, Checkbox, DragValue, FormRow, Label, Note, TextEdit, Window,
-};
+use crusty_gui::widgets::{Button, ButtonBar, FormRow, Label, Note, TextEdit, Window};
 
 /// Between two rows of a dialog.
 const ROW_GAP: f32 = 4.0;
@@ -128,12 +127,22 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
 /// button says. `None` while the user thinks about it.
 pub(super) fn confirm_dialog(
     ui: &mut Ui,
+    texts: [&str; 3],
+    icons: &HashMap<String, TextureId>,
+) -> Option<bool> {
+    confirm_dialog_with(ui, texts, icons, |_| {})
+}
+
+/// [`confirm_dialog`] with more below its message.
+pub(super) fn confirm_dialog_with(
+    ui: &mut Ui,
     [title, message, does]: [&str; 3],
     icons: &HashMap<String, TextureId>,
+    more: impl FnOnce(&mut Ui),
 ) -> Option<bool> {
     let mut open = true;
     let mut answer = None;
-    dialog_window(title, 380.0).open(&mut open).show(ui, |ui| {
+    dialog_window(title, 400.0).open(&mut open).show(ui, |ui| {
         ui.horizontal(|ui| {
             if let Some(icon) = icons.get("warning") {
                 let place = ui.allocate(Vec2::splat(WARNING_SIZE));
@@ -143,6 +152,7 @@ pub(super) fn confirm_dialog(
             }
             ui.vertical(|ui| message_lines(ui, message));
         });
+        more(ui);
         ui.add_space(12.0);
         let bar = ButtonBar::new().right(Button::new("Cancel"));
         let clicked = bar.right(Button::new(does).danger()).show(ui);
@@ -386,102 +396,18 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
             let row = row.label_width(IMPORT_LABEL_W);
             row.no_reset()
         };
+        let name = state.current_file_name();
         let preview = state.preview.as_ref();
         let has_clips = preview.is_some_and(|preview| preview.animation_count > 0);
-        if has_clips {
-            let help = "Take only the animations if the project has the model already";
-            row("Import", help).show(ui, |ui| {
-                let mut what = state.what();
-                choice(
-                    ui,
-                    "import what",
-                    &mut what,
-                    &ImportWhat::ALL,
-                    ImportWhat::label,
-                );
-                state.set_what(what);
-            });
-            ui.add_space(ROW_GAP);
+        ImportRows {
+            id: Id::new("import of").with((&name, state.current_file_index)),
+            source: &name,
+            what: if has_clips { &ImportWhat::ALL } else { &[] },
+            size: preview.map(|preview| preview.size),
+            was: None,
+            label_w: IMPORT_LABEL_W,
         }
-        let help = "The unit that it was made in. The game counts in metres";
-        row("The file is in", help).show(ui, |ui| {
-            let before = state.unit();
-            let mut unit = before;
-            choice(
-                ui,
-                "import unit",
-                &mut unit,
-                &FileUnit::ALL,
-                FileUnit::label,
-            );
-            if unit != before {
-                state.set_unit(unit);
-            }
-        });
-        ui.add_space(ROW_GAP);
-        if state.unit() == FileUnit::Custom {
-            row("Scale", "So many metres is 1 of the file").show(ui, |ui| {
-                let width = ui.available_size().x;
-                DragValue::new(&mut state.settings.scale)
-                    .speed(0.01)
-                    .range(0.001..=1000.0)
-                    .range_line(false)
-                    .unit("m")
-                    .width(width)
-                    .show(ui);
-            });
-            ui.add_space(ROW_GAP);
-        }
-        let help = "The wrong one leaves the model on its back";
-        row("Up in the file", help).show(ui, |ui| {
-            let axes = [UpAxis::YUp, UpAxis::ZUp];
-            let up = &mut state.settings.up_axis;
-            choice(ui, "import up axis", up, &axes, |axis| match axis {
-                UpAxis::YUp => "Y",
-                UpAxis::ZUp => "Z",
-            });
-        });
-        ui.add_space(ROW_GAP);
-        if let Some(height) = state.height() {
-            let height = format!("{} m high in the game", format_number(height, 2, 2));
-            below(ui, IMPORT_LABEL_W, f32::MAX, |ui| {
-                Note::new(&height).show(ui)
-            });
-            if let Some((why, unit)) = state.other_unit() {
-                let does = format!("Use {}", unit.label());
-                let uses = below(ui, IMPORT_LABEL_W, f32::MAX, |ui| {
-                    let note = Note::new(why).warning().button(Some(&does));
-                    ui.named("height", |ui| note.show(ui))
-                });
-                if uses {
-                    state.set_unit(unit);
-                }
-            }
-        }
-        let settings = &mut state.settings;
-        if !settings.animation_only {
-            let checks = [
-                (
-                    "Import materials",
-                    "Also the colours and the textures of the file",
-                    &mut settings.import_materials,
-                ),
-                (
-                    "Compute tangents",
-                    "Normal maps, which give a surface fine bumps, need them",
-                    &mut settings.generate_tangents,
-                ),
-                (
-                    "Flip textures",
-                    "Turns textures upside down, for files that have them the other way",
-                    &mut settings.flip_uvs,
-                ),
-            ];
-            for (label, help, value) in checks {
-                row(label, help).show(ui, |ui| Checkbox::new(value, "").show(ui));
-                ui.add_space(ROW_GAP);
-            }
-        }
+        .show(ui, &mut state.settings);
 
         let why = "It has to be a folder in the content folder.";
         let folder = row("Folder", "Below the content folder").name("folder");

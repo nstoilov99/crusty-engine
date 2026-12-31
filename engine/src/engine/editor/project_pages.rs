@@ -64,10 +64,7 @@ fn page_rows(ui: &mut Ui, area: Rect, rows: &mut Rows, parts: Parts, ctx: &mut P
     let id = Id::new("project page").with((!rows.is_searching()).then_some(rows.selected()));
     let (c, saved) = (parts.project, parts.saved);
     scrolling(ui, area, id, |ui| {
-        for round in rows.rounds() {
-            rows.begin(*round);
-            all_rows(ui, rows, c, saved, parts.input, parts.plugins, ctx);
-        }
+        all_rows(ui, rows, c, saved, parts.input, parts.plugins, ctx);
     });
 }
 
@@ -232,6 +229,7 @@ fn project(
     let now = &mut c.build_output_dir;
     let saved = &saved.build_output_dir;
     let is_changed = now != saved;
+    rows.whole_width();
     let back = rows.row(
         ui,
         words,

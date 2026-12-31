@@ -198,6 +198,7 @@ pub struct TableEditorState {
     /// Goes up when a row comes or goes, and with `edits` when anything changes.
     shape: u64,
     edits: u64,
+    name_width: Option<(f32, f32)>,
     mistakes: Option<(u64, Rc<[Mistake]>)>,
     /// An edit of this cell goes on: the pointer is down, or somebody types.
     held: Option<CellId>,
@@ -253,6 +254,7 @@ impl TableEditorState {
             shown: None,
             shape: 0,
             edits: 0,
+            name_width: None,
             mistakes: None,
             held: None,
             is_fresh: false,
@@ -280,13 +282,41 @@ impl TableEditorState {
 
     pub fn columns(&self) -> Vec<&'static schema::Field> {
         let fields = self.table.ty().row.fields();
-        if self.abilities() && !self.all_fields {
-            return ["name", "slot", "kind", "amount", "cooldown_secs"]
-                .iter()
-                .filter_map(|name| fields.iter().find(|f| &*f.key == *name))
-                .collect();
+        if !self.abilities() {
+            return fields.iter().collect();
         }
-        fields.iter().collect()
+        let compact = ["name", "slot", "kind", "amount", "cooldown_secs"];
+        let mut columns: Vec<_> = compact
+            .iter()
+            .filter_map(|name| fields.iter().find(|f| f.key == *name))
+            .collect();
+        if self.all_fields {
+            columns.extend(fields.iter().filter(|f| !compact.contains(&&*f.key)));
+        }
+        columns
+    }
+
+    /// Measuring every name on every frame would defeat the grid's virtualization.
+    pub fn name_width(&mut self, font: f32, mut measure: impl FnMut(&str) -> f32) -> f32 {
+        if let Some((size, width)) = self.name_width {
+            if size == font {
+                return width;
+            }
+        }
+        let mut width = measure("Name");
+        for (key, value) in self.table.rows() {
+            width = width.max(measure(key));
+            if let Some(Value::Text(name)) = value.field("name") {
+                width = width.max(measure(name));
+            }
+            if width >= 320.0 {
+                break;
+            }
+        }
+        // The icon and gap are part of the rendered name.
+        let width = (34.0 + width + 24.0).min(320.0);
+        self.name_width = Some((font, width));
+        width
     }
 
     pub fn saved(&self, key: &str) -> Option<&Value> {
@@ -424,6 +454,7 @@ impl TableEditorState {
         self.edits += 1;
         if is_other_shape {
             self.shape = self.edits;
+            self.name_width = None;
         }
     }
 
@@ -438,6 +469,16 @@ impl TableEditorState {
                 ..
             }
         );
+        if let Change::Row {
+            before: Some(old),
+            after: Some(new),
+            ..
+        } = &change
+        {
+            if old.field("name") != new.field("name") {
+                self.name_width = None;
+            }
+        }
         self.stack.record(TableEdit { change, what });
         self.changed(is_other_shape);
     }
@@ -452,6 +493,9 @@ impl TableEditorState {
         let after = self.row(row).cloned();
         if before == after {
             return Ok(());
+        }
+        if &**field == "name" {
+            self.name_width = None;
         }
         let cell = (row.to_string(), field.clone());
         self.is_fresh = true;
@@ -969,6 +1013,12 @@ impl TableEditorState {
         if self.disk.is_some() {
             return Err("it changed on disk: say in its tab which rows are right".into());
         }
+        if let Some(mistake) = self.mistakes().first() {
+            if let Some(row) = &mistake.row {
+                self.go_to(row);
+            }
+            return Err(mistake.to_string());
+        }
         let text = self.table.write();
         atomic_write(file, &text).map_err(|e| format!("{}: {e}", file.display()))?;
         self.on_disk = Some(text);
@@ -976,11 +1026,6 @@ impl TableEditorState {
         self.stack.mark_saved();
         self.is_behind = false;
         self.held = None;
-        let wrong = self.mistakes().len();
-        if wrong > 0 {
-            let text = format!("saved, but the game will not take it. Mistakes: {wrong}");
-            self.messages.push(Err(text));
-        }
         Ok(())
     }
 

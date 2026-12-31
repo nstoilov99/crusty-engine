@@ -690,7 +690,11 @@ impl<'a> DragValue<'a> {
             true => "",
             false => &*self.unit,
         };
-        let small = style.fonts.small;
+        // The sign for "times" is a small one in any font.
+        let small = match unit {
+            "\u{d7}" => style.fonts.body * 1.2,
+            _ => style.fonts.small,
+        };
         let unit_w = match unit {
             "" => 0.0,
             unit => width_of(ui, unit, small) + 3.0 * k,

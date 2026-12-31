@@ -5,6 +5,7 @@
 
 use super::console::LogMessage;
 use super::local_server::publish_command;
+use crate::engine::utils::stoppable::Stop;
 use game_shared::net::protocol::ModuleAddr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -15,13 +16,14 @@ use std::time::Instant;
 pub type Log<'a> = &'a (dyn Fn(String) + Sync);
 
 /// The two steps of packaging the game. Between them the editor finishes writing
-/// the files that the second one reads.
+/// the files that the second one reads. Stopped, each of them ends soon with an error, and
+/// leaves the output folder as it was.
 #[derive(Clone, Copy)]
 pub struct Packager {
     /// Compiles the game and returns the program.
-    pub build: fn(&BuildSettings, Log) -> Result<PathBuf, String>,
+    pub build: fn(&BuildSettings, Log, &Stop) -> Result<PathBuf, String>,
     /// Packs the files with it and returns its size.
-    pub pack: fn(&BuildSettings, &Path, Log) -> Result<u64, String>,
+    pub pack: fn(&BuildSettings, &Path, Log, &Stop) -> Result<u64, String>,
 }
 
 /// UE-style build target (M9 D6). Same binary either way for client
@@ -87,8 +89,14 @@ pub enum BuildState {
     Idle,
     Building,
     Packing,
-    Success { binary_size: u64 },
-    Failed { error: String },
+    Success {
+        binary_size: u64,
+    },
+    Failed {
+        error: String,
+    },
+    /// The user ended it.
+    Stopped,
 }
 
 #[derive(Clone)]
@@ -198,6 +206,8 @@ pub struct BuildDialog {
     packager: Packager,
     build_thread: Option<std::thread::JoinHandle<Result<Built, String>>>,
     pack_thread: Option<std::thread::JoinHandle<Result<u64, String>>>,
+    /// Ends the build that runs.
+    stop: Stop,
     /// Why this run may not build, when it may not.
     forbidden: Option<&'static str>,
     /// The work that has to finish before a build can start, or go on to pack
@@ -208,6 +218,19 @@ pub struct BuildDialog {
 /// So many lines of the log are in the window. The console has all of them.
 const RECENT_LINES: usize = 200;
 
+/// The last line of the log of such a build.
+const STOPPED: &str = "Stopped.";
+
+/// Whether this line of the log says what went wrong, as compilers write it.
+pub fn is_error_line(line: &str) -> bool {
+    let line = line.trim_start();
+    let begins = |word: &str| {
+        let start = line.get(..word.len());
+        start.is_some_and(|start| start.eq_ignore_ascii_case(word))
+    };
+    begins("error:") || begins("error[") || begins("fatal error")
+}
+
 /// The plugins that go into a game are those of the saved file.
 const UNSAVED: &str = "Save Project Settings first: the build reads the saved file.";
 
@@ -215,8 +238,10 @@ const UNSAVED: &str = "Save Project Settings first: the build reads the saved fi
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 pub enum BuildSample {
     Running,
+    Stopping,
     Ready,
     Failed,
+    Stopped,
 }
 
 /// What the first step of a build made.
@@ -239,6 +264,7 @@ impl BuildDialog {
             start_time: None,
             build_thread: None,
             pack_thread: None,
+            stop: Stop::default(),
             forbidden: None,
             wait_for: None,
         }
@@ -268,12 +294,19 @@ impl BuildDialog {
 
         // Check build thread. What it goes on with packs the project's files.
         if let Some(handle) = &self.build_thread {
-            if handle.is_finished() && self.wait_for.is_none() {
+            // One that was stopped has nothing to go on with.
+            let goes_on = self.wait_for.is_none() || self.stop.is_stopped();
+            if handle.is_finished() && goes_on {
                 let handle = self.build_thread.take().expect("checked is_finished");
                 match handle.join() {
                     Ok(Ok(Built::Module(binary_size))) => {
                         messages.push(LogMessage::info("[build] Module publish complete."));
                         self.state = BuildState::Success { binary_size };
+                    }
+                    Ok(result) if self.stop.is_stopped() => {
+                        // The program can have been there already.
+                        drop(result);
+                        self.say_stopped(&mut messages);
                     }
                     Ok(Ok(Built::Game(game, settings))) => {
                         messages.push(LogMessage::info(
@@ -308,6 +341,7 @@ impl BuildDialog {
                         )));
                         self.state = BuildState::Success { binary_size };
                     }
+                    Ok(Err(_)) if self.stop.is_stopped() => self.say_stopped(&mut messages),
                     Ok(Err(e)) => {
                         messages.push(LogMessage::error(format!("[build] Packing failed: {}", e)));
                         self.state = BuildState::Failed { error: e };
@@ -323,6 +357,39 @@ impl BuildDialog {
         }
 
         messages
+    }
+
+    fn say_stopped(&mut self, messages: &mut Vec<LogMessage>) {
+        messages.push(LogMessage::info("[build] Stopped."));
+        self.recent.push(STOPPED.to_string());
+        self.state = BuildState::Stopped;
+    }
+
+    /// Ends the build that runs. It says so once all its programs are gone: [`Self::poll`].
+    pub fn stop_build(&mut self) {
+        if self.running().is_none() || self.is_stopping() {
+            return;
+        }
+        self.stop.stop();
+    }
+
+    /// Starts the game that was built, beside the editor.
+    pub fn run_game(&mut self) {
+        let program = format!("game{}", std::env::consts::EXE_SUFFIX);
+        let started = std::path::absolute(&self.settings.output_dir).and_then(|folder| {
+            let mut game = std::process::Command::new(folder.join(program));
+            game.current_dir(&folder).spawn()
+        });
+        if let Err(error) = started {
+            let error = format!("The game did not start: {error}");
+            push(&self.build_log, format!("ERROR: {error}"));
+            self.state = BuildState::Failed { error };
+        }
+    }
+
+    /// Whether it was told to end and is not there yet.
+    pub fn is_stopping(&self) -> bool {
+        self.running().is_some() && self.stop.is_stopped()
     }
 
     pub fn recent_lines(&self) -> &[String] {
@@ -376,8 +443,17 @@ impl BuildDialog {
         ]
         .map(String::from)
         .to_vec();
+        self.stop = Stop::default();
         self.state = match sample {
             BuildSample::Running => BuildState::Building,
+            BuildSample::Stopping => {
+                self.stop.stop();
+                BuildState::Building
+            }
+            BuildSample::Stopped => {
+                self.recent.push(STOPPED.to_string());
+                BuildState::Stopped
+            }
             BuildSample::Ready => BuildState::Success {
                 binary_size: 48 * 1024 * 1024,
             },
@@ -400,6 +476,9 @@ impl BuildDialog {
     /// What the running build does and for how long.
     pub fn running(&self) -> Option<String> {
         let what = match self.state {
+            BuildState::Building | BuildState::Packing if self.stop.is_stopped() => {
+                return Some("Stopping the build\u{2026}".into());
+            }
             BuildState::Building if self.settings.target == BuildTarget::MpServer => {
                 "Publishing the server module"
             }
@@ -429,6 +508,7 @@ impl BuildDialog {
         let target = self.settings.target;
 
         self.state = BuildState::Building;
+        self.stop = Stop::default();
         self.start_time = Some(Instant::now());
         let build_log = self.build_log.clone();
 
@@ -441,8 +521,9 @@ impl BuildDialog {
             }
             let server_uri = self.settings.server_uri.clone();
             let module = self.settings.module.clone();
+            let stop = self.stop.clone();
             self.build_thread = Some(std::thread::spawn(move || {
-                run_publish(server_uri, module, build_log).map(Built::Module)
+                run_publish(server_uri, module, build_log, &stop).map(Built::Module)
             }));
             return;
         }
@@ -454,18 +535,26 @@ impl BuildDialog {
         }
 
         let (settings, build) = (self.settings.clone(), self.packager.build);
+        let stop = self.stop.clone();
         self.build_thread = Some(std::thread::spawn(move || {
-            let game = build(&settings, &|line| push(&build_log, line))?;
+            let game = build(&settings, &|line| push(&build_log, line), &stop)?;
             Ok(Built::Game(game, Box::new(settings)))
         }));
     }
 
     fn start_pack_thread(&mut self, game: PathBuf, settings: BuildSettings) {
         let pack = self.packager.pack;
-        let build_log = self.build_log.clone();
+        let (build_log, stop) = (self.build_log.clone(), self.stop.clone());
         self.pack_thread = Some(std::thread::spawn(move || {
-            pack(&settings, &game, &|line| push(&build_log, line))
+            pack(&settings, &game, &|line| push(&build_log, line), &stop)
         }));
+    }
+}
+
+/// Nobody is there to read what a build says when the editor is gone.
+impl Drop for BuildDialog {
+    fn drop(&mut self) {
+        self.stop_build();
     }
 }
 
@@ -480,6 +569,7 @@ fn stream_child(
     mut child: std::process::Child,
     build_log: &Arc<Mutex<Vec<String>>>,
     what: &str,
+    stop: &Stop,
 ) -> Result<std::process::ExitStatus, String> {
     let stdout = child.stdout.take();
     let log_stdout = build_log.clone();
@@ -509,12 +599,12 @@ fn stream_child(
         }
     });
 
-    let status = child
-        .wait()
-        .map_err(|e| format!("Failed to wait for {what}: {e}"))?;
+    let status = stop
+        .wait(&mut child)
+        .map_err(|e| format!("Failed to wait for {what}: {e}"));
     let _ = stdout_thread.join();
     let _ = stderr_thread.join();
-    Ok(status)
+    status
 }
 
 /// MP Server target (M9 D6): no exe build — publish the WASM module. Both
@@ -525,14 +615,15 @@ fn run_publish(
     server_uri: String,
     module: String,
     build_log: Arc<Mutex<Vec<String>>>,
+    stop: &Stop,
 ) -> Result<u64, String> {
-    let child = publish_command(&server_uri, &module)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+    let mut command = publish_command(&server_uri, &module);
+    let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let child = stop
+        .spawn(command)
         .map_err(|e| format!("Failed to start the publish: {e}"))?;
 
-    let status = stream_child(child, &build_log, "the publish")?;
+    let status = stream_child(child, &build_log, "the publish", stop)?;
     if !status.success() {
         return Err(format!(
             "publish failed (exit {:?}) — is the spacetime CLI on PATH and the server reachable?",
@@ -562,8 +653,8 @@ mod tests {
     use super::*;
 
     const NEVER: Packager = Packager {
-        build: |_, _| panic!("must not build"),
-        pack: |_, _, _| panic!("must not pack"),
+        build: |_, _, _| panic!("must not build"),
+        pack: |_, _, _, _| panic!("must not pack"),
     };
 
     /// 39.8 D9 review finding: `settings.features` is recomputed every frame
@@ -626,6 +717,109 @@ mod tests {
         assert_eq!(dialog.state, BuildState::Failed { error });
         dialog.forget_result();
         assert_eq!(dialog.state, BuildState::Idle);
+    }
+
+    /// Polls as the editor does, until the build is over.
+    fn finish(dialog: &mut BuildDialog) {
+        for _ in 0..500 {
+            dialog.poll();
+            if dialog.running().is_none() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the build goes on: {:?}", dialog.state);
+    }
+
+    fn until_stopped(stop: &Stop) {
+        while !stop.is_stopped() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_build_that_is_stopped_gives_no_game() {
+        let compiles = Packager {
+            build: |_, _, stop| {
+                until_stopped(stop);
+                Err("cargo was ended".into())
+            },
+            ..NEVER
+        };
+        // It is done in the moment in which it is stopped.
+        let has_compiled = Packager {
+            build: |_, _, stop| {
+                until_stopped(stop);
+                Ok("game".into())
+            },
+            ..NEVER
+        };
+        let packs = Packager {
+            build: |_, _, _| Ok("game".into()),
+            pack: |_, _, _, stop| {
+                until_stopped(stop);
+                Err("stopped".into())
+            },
+        };
+        for (packager, state) in [
+            (compiles, BuildState::Building),
+            (has_compiled, BuildState::Building),
+            (packs, BuildState::Packing),
+        ] {
+            let mut dialog = BuildDialog::new(packager);
+            dialog.start_build();
+            for _ in 0..500 {
+                dialog.poll();
+                if dialog.state == state {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert_eq!(dialog.state, state);
+            dialog.stop_build();
+            // Work in the background keeps a game from being packed, and not from being stopped.
+            dialog.wait_for = Some("Importing tree.fbx".to_string());
+            assert!(dialog.is_stopping() && dialog.running().is_some());
+            finish(&mut dialog);
+            assert_eq!(dialog.state, BuildState::Stopped);
+            assert_eq!(
+                dialog.recent_lines().last().map(String::as_str),
+                Some(STOPPED)
+            );
+            assert!(!dialog.is_stopping());
+        }
+    }
+
+    #[test]
+    fn a_build_after_one_that_was_stopped_goes_through() {
+        let mut dialog = BuildDialog::new(Packager {
+            build: |_, _, stop| match stop.is_stopped() {
+                true => Err("stopped before it began".into()),
+                false => Ok("game".into()),
+            },
+            pack: |_, _, _, _| Ok(7),
+        });
+        dialog.start_build();
+        dialog.stop_build();
+        finish(&mut dialog);
+        assert_eq!(dialog.state, BuildState::Stopped);
+        dialog.start_build();
+        finish(&mut dialog);
+        assert_eq!(dialog.state, BuildState::Success { binary_size: 7 });
+    }
+
+    #[test]
+    fn the_lines_that_say_what_went_wrong_are_known() {
+        for line in [
+            "error: linking failed",
+            "error[E0308]: mismatched",
+            "ERROR: no",
+        ] {
+            assert!(is_error_line(line), "{line}");
+        }
+        for line in ["  Compiling error-code v1", "errors are rare", "é", ""] {
+            assert!(!is_error_line(line), "{line}");
+        }
     }
 
     #[test]

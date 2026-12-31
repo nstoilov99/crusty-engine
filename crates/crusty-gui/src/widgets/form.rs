@@ -315,31 +315,68 @@ pub fn field_pair<A, B>(
 /// A line of text in which the letters that a search is for are on a ground of their own.
 fn paint_marked(ui: &mut Ui, at: Pos2, text: &str, mark: &str, color: Color) {
     let style = ui.style();
-    let font = style.fonts.body;
-    if let Some(found) = find_letters(text, mark) {
-        let x = ui
-            .painter()
-            .measure_text(&text[..found.start], font, None)
-            .x;
-        let size = ui.painter().measure_text(&text[found], font, None);
-        let ground = Rect::from_min_size(at + Vec2::new(x - 1.0, 0.0), size + Vec2::new(2.0, 0.0));
-        ui.painter()
-            .rect_filled(ground, style.rounding.widget, style.palette.active);
-        ui.painter().text(at, text, font, style.palette.text, None);
+    let (font, palette) = (style.fonts.body, style.palette);
+    let mut painter = ui.painter();
+    let Some(found) = find_letters(text, mark) else {
+        painter.text(at, text, font, color, None);
         return;
+    };
+    let mut width = |text: &str| painter.measure_text(text, font, None).x;
+    let (from, to) = (width(&text[..found.start]), width(&text[..found.end]));
+    let height = painter.measure_text(text, font, None).y;
+    // On whole points, or its line of one would be a blur.
+    let top = at.y.round();
+    let bottom = (at.y + height).round();
+    let ground = Rect::from_min_max(
+        Pos2::new(at.x + from - 1.0, top),
+        Pos2::new(at.x + to + 1.0, bottom),
+    );
+    let line = Rect::from_min_max(Pos2::new(ground.min.x, bottom - 1.0), ground.max);
+    // That of a selection, with its orange line.
+    painter.rect_filled(ground, 0.0, palette.selection_fill);
+    painter.rect_filled(line, 0.0, palette.accent_active);
+    for (x, part, color) in [
+        (0.0, &text[..found.start], color),
+        (from, &text[found.clone()], palette.text),
+        (to, &text[found.end..], color),
+    ] {
+        painter.text(at + Vec2::new(x, 0.0), part, font, color, None);
     }
-    ui.painter().text(at, text, font, color, None);
+}
+
+/// The lines of a text that is `room` wide: to draw a line by itself.
+fn lines_of(ui: &mut Ui, text: &str, room: f32) -> Vec<String> {
+    let font = ui.style().fonts.body;
+    let mut lines = vec![String::new()];
+    for word in text.split_whitespace() {
+        let last = lines.last().map_or("", String::as_str);
+        let longer = format!("{last} {word}");
+        let longer = longer.trim_start();
+        if last.is_empty() || ui.painter().measure_text(longer, font, None).x <= room {
+            let longer = longer.to_string();
+            lines.pop();
+            lines.push(longer);
+        } else {
+            lines.push(word.to_string());
+        }
+    }
+    lines
 }
 
 /// Where `wanted` is in `text`, whatever its capitals.
 fn find_letters(text: &str, wanted: &str) -> Option<std::ops::Range<usize>> {
     let wanted = wanted.trim();
-    let mut starts = text.char_indices().map(|(at, _)| at);
+    if wanted.is_empty() {
+        return None;
+    }
     let is_here = |at: &usize| {
         let part = text.get(*at..*at + wanted.len());
         part.is_some_and(|part| part.eq_ignore_ascii_case(wanted))
     };
-    let at = starts.find(is_here).filter(|_| !wanted.is_empty())?;
+    let found = || text.char_indices().map(|(at, _)| at).filter(is_here);
+    // `rate` in "Operate at this rate" is the last word.
+    let begins = |at: &usize| !text[..*at].ends_with(char::is_alphanumeric);
+    let at = found().find(begins).or_else(|| found().next())?;
     Some(at..at + wanted.len())
 }
 
@@ -495,6 +532,7 @@ pub struct Note<'a> {
     text: &'a str,
     is_warning: bool,
     button: Option<&'a str>,
+    mark: &'a str,
 }
 
 impl<'a> Note<'a> {
@@ -503,7 +541,14 @@ impl<'a> Note<'a> {
             text,
             is_warning: false,
             button: None,
+            mark: "",
         }
+    }
+
+    /// What a search is for: these letters stand out in the text.
+    pub fn mark(mut self, searched: &'a str) -> Self {
+        self.mark = searched;
+        self
     }
 
     /// With the icon and the colour of warnings.
@@ -568,7 +613,14 @@ impl<'a> Note<'a> {
             ui.painter().image(place, icon, Color::WHITE);
         }
         let at = Pos2::new(rect.min.x + icon_w, top);
-        ui.painter().text(at, self.text, font, color, Some(room));
+        if find_letters(self.text, self.mark).is_none() {
+            ui.painter().text(at, self.text, font, color, Some(room));
+        } else {
+            for (line, text) in lines_of(ui, self.text, room).iter().enumerate() {
+                let at = at + Vec2::new(0.0, one_line * line as f32);
+                paint_marked(ui, at, text, self.mark, color);
+            }
+        }
         let (Some(button), Some(size)) = (button, button_size) else {
             return false;
         };

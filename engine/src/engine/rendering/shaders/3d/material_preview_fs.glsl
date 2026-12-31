@@ -1,7 +1,7 @@
 #version 450
 
 // A material as `gbuffer.frag` and `lighting.frag` show it, in one pass and with lights
-// that never change.
+// that stay where they are unless the user turns them.
 
 layout(location = 0) in vec3 frag_position;
 layout(location = 1) in vec3 frag_normal;
@@ -18,6 +18,7 @@ layout(push_constant) uniform PushConstants {
     vec4 base_color_metallic;
     vec4 emissive_roughness;
     vec4 eye;
+    vec4 light; // the rotation of the lights, a quaternion
 } pc;
 
 layout(location = 0) out vec4 out_color;
@@ -44,6 +45,12 @@ vec3 reflected(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo, float roughne
     return (diffuse + specular) * radiance * n_l;
 }
 
+vec3 light_from(vec3 direction) {
+    vec3 L = normalize(direction);
+    vec4 q = pc.light;
+    return L + 2.0 * cross(q.xyz, cross(q.xyz, L) + q.w * L);
+}
+
 vec3 aces_film(vec3 x) {
     return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
@@ -65,8 +72,8 @@ void main() {
     vec3 V = normalize(pc.eye.xyz - frag_position);
     vec3 color = mix(vec3(0.10, 0.10, 0.11), vec3(0.34, 0.38, 0.45), N.z * 0.5 + 0.5)
         * albedo * occlusion;
-    color += reflected(N, V, normalize(vec3(-0.55, -0.25, 0.75)), vec3(3.2, 3.1, 2.9), albedo, roughness, metallic);
-    color += reflected(N, V, normalize(vec3(-0.2, 0.95, 0.15)), vec3(0.7, 0.8, 1.0), albedo, roughness, metallic);
-    color += reflected(N, V, normalize(vec3(0.9, 0.1, 0.35)), vec3(1.0, 1.05, 1.2), albedo, roughness, metallic);
+    color += reflected(N, V, light_from(vec3(-0.55, -0.25, 0.75)), vec3(3.2, 3.1, 2.9), albedo, roughness, metallic);
+    color += reflected(N, V, light_from(vec3(-0.2, 0.95, 0.15)), vec3(0.7, 0.8, 1.0), albedo, roughness, metallic);
+    color += reflected(N, V, light_from(vec3(0.9, 0.1, 0.35)), vec3(1.0, 1.05, 1.2), albedo, roughness, metallic);
     out_color = vec4(aces_film(color + pc.emissive_roughness.rgb), 1.0);
 }

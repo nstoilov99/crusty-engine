@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::engine::camera::look_at;
 use crate::engine::rendering::common::GpuAllocator;
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::command_buffer::{
     AutoCommandBufferBuilder, CommandBufferUsage, RenderPassBeginInfo, SubpassBeginInfo,
@@ -205,12 +205,12 @@ impl MeshPreviewRenderer {
             CommandBufferUsage::OneTimeSubmit,
         )?;
 
-        let bg = super::anim_preview_crusty::PREVIEW_BG;
+        // The pane supplies the background, including the blend space floor.
         builder.begin_render_pass(
             RenderPassBeginInfo {
                 clear_values: vec![
-                    Some([bg.r, bg.g, bg.b, 1.0].into()), // dark gray background
-                    Some(1.0f32.into()),                  // depth
+                    Some([0.0_f32; 4].into()),
+                    Some(1.0f32.into()), // depth
                 ],
                 ..RenderPassBeginInfo::framebuffer(framebuffer.clone())
             },
@@ -269,7 +269,7 @@ impl MeshPreviewRenderer {
 /// indexes *every* joint, so one identity for the whole skeleton is invalid.
 pub struct BindPose {
     pub palette: Vec<Mat4>,
-    pub skeleton: Vec<(Vec3, Vec3)>,
+    pub skeleton: Vec<(Vec3, Vec3, String)>,
     pub vertices: usize,
     pub triangles: usize,
     pub size: Vec3,
@@ -296,6 +296,7 @@ impl BindPose {
                     Some((
                         joint(parent.inverse_bind_matrix),
                         joint(bone.inverse_bind_matrix),
+                        bone.name.clone(),
                     ))
                 })
                 .collect(),
@@ -331,6 +332,8 @@ pub struct MeshPreviewState {
     pub orbit_pitch: f32,
     pub orbit_distance: f32,
     pub orbit_target: Vec3,
+    /// How the lights of a material preview are turned.
+    pub light: Quat,
     // Mesh references
     pub mesh_indices: Vec<usize>,
     pub mesh_center: Vec3,
@@ -412,6 +415,7 @@ impl MeshPreviewState {
             orbit_pitch: 30.0_f32.to_radians(),
             orbit_distance: distance,
             orbit_target: center,
+            light: Quat::IDENTITY,
             mesh_indices: indices,
             mesh_center: center,
             mesh_radius: radius,

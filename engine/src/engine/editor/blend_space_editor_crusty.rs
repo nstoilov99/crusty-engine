@@ -1,11 +1,15 @@
 //! Blend space preview, draggable input and sample points, and editable axis and sample rows.
 
-use super::anim_preview_crusty::PREVIEW_BAR_H;
 use super::asset_browser::AssetBrowserPanel;
+use super::asset_docs::{
+    split_bar,
+    transport::{Transport, Wish},
+};
 use super::asset_field_crusty::AssetSlot;
 use super::document_frame::{section, DocumentFrame};
 use super::graph_editor::GraphEditorState;
 use super::mesh_editor_crusty::ORBIT_FRAME_HINTS;
+use super::row_layout::{label_width, END_W};
 use crate::engine::assets::{asset_type::AssetType, AssetId};
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -16,8 +20,8 @@ use crusty_gui::style::Style;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    splitter_color, Button, ComboBox, DragValue, FormRow, Label, Note, Popup, SelectableValue,
-    TextEdit,
+    field_pair, quantity, splitter_color, Button, CollapsingHeader, ComboBox, DragValue, FormRow,
+    Label, Note, Popup, SelectableValue, TextEdit,
 };
 use std::collections::HashMap;
 
@@ -25,7 +29,6 @@ use super::anim_preview_crusty::{skinned_preview_pane, PreviewPaneCtx};
 use super::blend_space_editor::{BlendSpaceEditorState, CanvasMenu, Field, FieldEvent};
 use super::blend_space_preview::{clamp_split, DEFAULT_SPLIT, MIN_PANE};
 use super::theme::tokens::{asset_color, grid_major, grid_minor};
-use super::theme::Palette;
 use super::widgets::segmented_control;
 use crate::engine::animation::blend_space::{BlendAxis, BlendSample, BlendSpaceDoc};
 use crate::engine::assets::import::asset_label;
@@ -106,25 +109,24 @@ pub fn blend_space_editor_panel(
         icon: icons.get("blend-space").copied(),
         color: "animation",
         hints: &[
-            ("Diamond", "Drag to preview"),
+            ("", "Drag the diamond to preview"),
             ("Shift", "Move freely"),
             ("Esc", "Clear preview"),
             ORBIT_FRAME_HINTS[0],
-            ORBIT_FRAME_HINTS[1],
-            ORBIT_FRAME_HINTS[2],
             ORBIT_FRAME_HINTS[3],
         ],
     };
-    let mut fields = AssetFields {
+    let fields = AssetFields {
         icons,
         assets,
         float_thumbs,
     };
+    let mut both = (state, fields);
     frame.show(
         ui,
         tab_rect,
-        state,
-        |ui, column, state| {
+        &mut both,
+        |ui, column, (state, fields)| {
             let s = ui.style().metrics.row_height / 22.0;
             let split = if !state.doc.is_2d() && state.preview.split == DEFAULT_SPLIT {
                 1.0 - 170.0 * s / column.height().max(1.0)
@@ -132,37 +134,34 @@ pub fn blend_space_editor_panel(
                 state.preview.split
             };
             let (pane, bar, plot) = split_column(column, split, s);
-            preview_pane(ui, pane, s, panel_id, state, texture, icons);
+            preview_pane(ui, pane, panel_id, state, texture, fields, focused);
             splitter(ui, bar, column, s, state);
             canvas(ui, plot, s, selection_outline, state);
             draw_toast(ui, plot, state);
         },
-        |ui, state| {
+        |ui, (state, fields)| {
             let h = ui.style().metrics.control_height;
             section(ui, "Axes", |ui| {
                 let mut count = state.doc.axis_count;
-                FormRow::new("Dimensions")
-                    .label_width(90.0)
-                    .no_reset()
-                    .show(ui, |ui| {
-                        let wide = ui.available_size().x >= 192.0;
-                        let labels = if wide {
-                            ["1D (one value)", "2D (two values)"]
-                        } else {
-                            ["1D", "2D"]
-                        };
-                        let rect = ui.allocate(Vec2::new(ui.available_size().x, h));
-                        if let Some(i) = segmented_control(
-                            ui,
-                            "bs_axis_count",
-                            rect,
-                            &labels,
-                            usize::from(state.doc.is_2d()),
-                            true,
-                        ) {
-                            count = i as u32 + 1;
-                        }
-                    });
+                FormRow::new("Dimensions").show(ui, |ui| {
+                    let wide = ui.available_size().x >= 192.0;
+                    let labels = if wide {
+                        ["1D (one value)", "2D (two values)"]
+                    } else {
+                        ["1D", "2D"]
+                    };
+                    let rect = ui.allocate(Vec2::new(ui.available_size().x, h));
+                    if let Some(i) = segmented_control(
+                        ui,
+                        "bs_axis_count",
+                        rect,
+                        &labels,
+                        usize::from(state.doc.is_2d()),
+                        true,
+                    ) {
+                        count = i as u32 + 1;
+                    }
+                });
                 state.set_axis_count(count);
                 for axis in 0..state.doc.active_axes().len() {
                     ui.named(if axis == 0 { "x axis" } else { "y axis" }, |ui| {
@@ -175,45 +174,11 @@ pub fn blend_space_editor_panel(
             }
             state.row_hover = None;
             ui.name_next("samples");
-            section(ui, "Samples", |ui| samples(ui, state, &mut fields));
-            section(ui, "Preview", |ui| {
-                let before = state.doc.input_smoothing;
-                match number(ui, state, "Smoothing", Field::Smoothing, before, 0.0..=5.0) {
-                    FieldEvent::Live(v) => state.doc.input_smoothing = v,
-                    FieldEvent::Commit { from, to } => {
-                        state.doc.input_smoothing = to;
-                        state.record_smoothing(from);
-                    }
-                    FieldEvent::None => {}
-                }
-                let label = if state.doc.preview_mesh.is_empty() {
-                    "Preview mesh · Automatic"
-                } else {
-                    "Preview mesh"
-                };
-                Label::new(label)
-                    .color(ui.style().palette.text_secondary)
-                    .show(ui);
-                let shown = if state.doc.preview_mesh.is_empty() {
-                    state.preview.mesh.as_deref().unwrap_or_default()
-                } else {
-                    &state.doc.preview_mesh
-                };
-                let slot = AssetSlot {
-                    window_thumbs: fields.float_thumbs,
-                    ..AssetSlot::new(
-                        ui.alloc_id("mesh"),
-                        "mesh",
-                        &[AssetType::Mesh, AssetType::Model],
-                    )
-                };
-                if let Some(mesh) = slot.show(ui, shown, fields.assets, fields.icons) {
-                    state.set_preview_mesh(mesh);
-                }
-            });
+            section(ui, "Samples", |ui| samples(ui, state, fields));
         },
     );
     if focused {
+        let state = both.0;
         handle_panel_keys(ui, state, handle_shortcuts, &mut out);
     }
     out
@@ -230,136 +195,139 @@ fn axis_fields(
     axis: usize,
     graphs: &HashMap<String, GraphEditorState>,
 ) {
-    let title = if axis == 0 { "X axis" } else { "Y axis" };
-    for (label, field) in [
-        (title, Field::AxisName(axis)),
-        ("Parameter", Field::AxisParam(axis)),
-    ] {
-        let mut a = state.doc.axes[axis].clone();
-        let name = matches!(field, Field::AxisName(_));
-        let current = if name { &a.name } else { &a.param };
-        let mut text = state.text_buffer(field, current);
-        let mut row = FormRow::new(label).label_width(90.0).no_reset();
-        if !name {
-            row = row
-                .help("Float parameter in the animation graph. Leave blank to use the axis name.");
-        }
-        let mut picked = None;
-        let o = row
-            .show(ui, |ui| {
-                let h = ui.style().metrics.control_height;
-                let width = ui.available_size().x;
-                ui.name_next(label);
-                let edit = TextEdit::new(&mut text)
-                    .hint(if name { "" } else { &a.name })
-                    .width(if name { width } else { width - h - 6.0 })
+    let mut a = state.doc.axes[axis].clone();
+    let label = match (state.doc.is_2d(), axis) {
+        (false, _) => "Driven by",
+        (true, 0) => "X driven by",
+        _ => "Y driven by",
+    };
+    let mut picked = None;
+    let field = Field::AxisParam(axis);
+    let edit_id = ui.alloc_id(("custom parameter", axis));
+    let editing = ui.ctx().memory.data_get::<bool>(edit_id).copied();
+    FormRow::new(label)
+        .name("Driven by")
+        .help("Float parameter in the animation graph")
+        .show(ui, |ui| {
+            if let Some(first) = editing {
+                let mut text = state.text_buffer(field, a.param_name());
+                let o = TextEdit::new(&mut text)
+                    .request_focus(first)
+                    .width(ui.available_size().x)
                     .show_full(ui);
-                if !name {
-                    let menu = ui.alloc_id(("parameters", axis));
-                    ui.name_next("parameters");
-                    let button = Button::new("")
-                        .caret()
-                        .tooltip("Float parameters in open animation graphs")
-                        .exact_size(Vec2::splat(h))
-                        .show(ui);
-                    if button.clicked {
-                        Popup::toggle(ui, menu);
-                    }
-                    Popup::new(menu, button.rect, 200.0).show(ui, |ui| {
-                        let options: std::collections::BTreeSet<_> = graphs
-                            .values()
-                            .filter(|g| g.domain.is_animation())
-                            .flat_map(|g| g.doc.variables.iter())
-                            .filter(|v| v.ty == node_graph_types::PinType::Float)
-                            .map(|v| &v.slug)
-                            .collect();
-                        if options.is_empty() {
-                            ui.menu_item_blocked(
-                                "No parameters",
-                                None,
-                                Some("Open an animation graph or type a parameter name"),
-                            );
-                        }
-                        for slug in options {
-                            if ui.menu_item(slug) {
-                                picked = Some(slug.clone());
-                            }
-                        }
-                        if ui.menu_item("Use Axis Name") {
-                            picked = Some(String::new());
-                        }
-                    });
+                let value = state.text_event(
+                    field,
+                    a.param_name(),
+                    text,
+                    o.focused,
+                    o.submitted,
+                    o.cancelled,
+                );
+                if o.cancelled || o.submitted || (!first && !o.focused) {
+                    ui.ctx_mut().memory.data_remove::<bool>(edit_id);
+                    picked = value;
+                } else {
+                    ui.ctx_mut().memory.data_insert(edit_id, false);
                 }
-                edit
-            })
-            .inner;
-        if let Some(param) = picked {
-            a.param = param;
-            state.set_axis(axis, a, "Set parameter");
-            continue;
-        }
-        if let Some(value) =
-            state.text_event(field, current, text, o.focused, o.submitted, o.cancelled)
-        {
-            if name {
-                a.name = value;
-            } else {
-                a.param = value;
+                return;
             }
-            state.set_axis(axis, a, &format!("Set {label}"));
+            let current = a.param_name();
+            ComboBox::new("parameters")
+                .selected_text(current)
+                .width(ui.available_size().x)
+                .show_ui(ui, |ui| {
+                    let mut options: std::collections::BTreeSet<&str> = graphs
+                        .values()
+                        .filter(|g| g.domain.is_animation())
+                        .flat_map(|g| g.doc.variables.iter())
+                        .filter(|v| v.ty == node_graph_types::PinType::Float)
+                        .map(|v| v.slug.as_str())
+                        .collect();
+                    options.insert(current);
+                    let mut chosen = current;
+                    for slug in options {
+                        if SelectableValue::new(&mut chosen, slug, slug)
+                            .show(ui)
+                            .clicked
+                            && slug != current
+                        {
+                            picked = Some(slug.to_owned());
+                        }
+                    }
+                    ui.separator();
+                    if ui.menu_item("Enter Name") {
+                        ui.ctx_mut().memory.data_insert(edit_id, true);
+                    }
+                    if ui.menu_item("Use Axis Label") {
+                        picked = Some(String::new());
+                    }
+                });
+        });
+    if let Some(param) = picked {
+        if a.name == a.param_name() && !param.is_empty() {
+            a.name.clone_from(&param);
         }
+        a.param = param;
+        state.set_axis(axis, a.clone(), "Set graph parameter");
     }
-    let a = state.doc.axes[axis].clone();
-    let st = ui.style();
-    let w = ui.available_size().x;
-    let h = st.metrics.control_height;
-    let line = ui.allocate(Vec2::new(w, h));
-    for (label, field, value) in [
-        ("Minimum", Field::AxisMin(axis), a.min),
-        ("Maximum", Field::AxisMax(axis), a.max),
-        (
-            "Grid divisions",
-            Field::AxisGrid(axis),
-            a.grid_divisions as f32,
-        ),
+    let linked = a.param_name() == a.name;
+    let label = if axis == 0 {
+        "Axis Label"
+    } else {
+        "Y Axis Label"
+    };
+    let field_x = ui.cursor().x + label_width(ui.available_size().x);
+    CollapsingHeader::new(label)
+        .default_open(!linked)
+        .show(ui, |ui| {
+            let field = Field::AxisName(axis);
+            let current = if linked { "" } else { &a.name };
+            let mut text = state.text_buffer(field, current);
+            let o = FormRow::new("Label")
+                .label_width(field_x - ui.cursor().x)
+                .help("Leave blank to use the graph parameter")
+                .show(ui, |ui| {
+                    TextEdit::new(&mut text)
+                        .hint("Same as parameter")
+                        .width(ui.available_size().x)
+                        .show_full(ui)
+                })
+                .inner;
+            if let Some(name) =
+                state.text_event(field, current, text, o.focused, o.submitted, o.cancelled)
+            {
+                let param = a.param_name().to_owned();
+                a.name = if name.is_empty() { param.clone() } else { name };
+                a.param = param;
+                state.set_axis(axis, a.clone(), "Set axis label");
+            }
+        });
+    let min = Field::AxisMin(axis);
+    let max = Field::AxisMax(axis);
+    let (lo, hi) = pair(
+        ui,
+        "Min / max",
+        ("Minimum", min, a.min),
+        ("Maximum", max, a.max),
+    );
+    let grid = Field::AxisGrid(axis);
+    let divisions = FormRow::new("Grid divisions")
+        .help("Snap positions along the axis. 1 to 32 divisions.")
+        .show(ui, |ui| {
+            number(ui, "Grid divisions", grid, a.grid_divisions as f32)
+        })
+        .inner;
+    for (field, label, input) in [
+        (min, "minimum", lo),
+        (max, "maximum", hi),
+        (grid, "grid divisions", divisions),
     ] {
-        let range = if matches!(field, Field::AxisGrid(_)) {
-            1.0..=32.0
-        } else {
-            -1.0e6..=1.0e6
-        };
         let write = |a: &mut BlendAxis, v: f32| match field {
             Field::AxisMin(_) => a.min = v,
             Field::AxisMax(_) => a.max = v,
             _ => a.grid_divisions = v.round().max(1.0) as u32,
         };
-        let event = if matches!(field, Field::AxisGrid(_)) {
-            number(ui, state, label, field, value, range)
-        } else {
-            let at = line.min
-                + Vec2::new(
-                    if matches!(field, Field::AxisMax(_)) {
-                        w * 0.5 + 3.0
-                    } else {
-                        0.0
-                    },
-                    0.0,
-                );
-            let rect = Rect::from_min_size(at, Vec2::new(w * 0.5 - 3.0, h));
-            let id = ui.alloc_id(("axis", axis, label));
-            ui.run_at(
-                rect,
-                Direction::TopDown,
-                id,
-                UiOptions {
-                    padding: Vec2::ZERO,
-                    spacing: 0.0,
-                },
-                |ui| number(ui, state, label, field, value, range),
-            )
-            .0
-        };
-        match event {
+        match input.event(state) {
             FieldEvent::Live(v) => write(&mut state.doc.axes[axis], v),
             FieldEvent::Commit { from, to } => {
                 let mut before = state.doc.axes[axis].clone();
@@ -376,26 +344,19 @@ fn samples(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFie
     let st = ui.style();
     let w = ui.available_size().x;
     let h = st.metrics.control_height;
-    let gap = st.spacing.item;
     let two = state.doc.is_2d();
     let mut delete = None;
     if state.doc.samples.is_empty() {
-        Label::new("Add a sample and choose an animation clip.")
+        Label::new("Use Add Sample above the preview to choose a clip.")
+            .wrap(true)
             .color(st.palette.text_secondary)
             .show(ui);
     }
     for i in 0..state.doc.samples.len() {
         ui.named(&(i + 1).to_string(), |ui| {
             let sample = state.doc.samples[i].clone();
-            let names = if sample.clip.is_empty() {
-                vec![]
-            } else {
-                state.clip_names(&sample.clip).to_vec()
-            };
-            let top = ui.cursor();
-            let count = if two { 3 } else { 2 };
-            let height = 2.0 * h + gap + 4.0;
-            let row = Rect::from_min_size(top, Vec2::new(w, height));
+            let id = ui.alloc_id(("sample", i));
+            let row = Rect::from_min_size(ui.cursor(), Vec2::new(w, h));
             let hover = ui.contains_pointer(row);
             if hover {
                 state.row_hover = Some(i);
@@ -408,10 +369,29 @@ fn samples(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFie
             } else if hover || state.hovered == Some(i) {
                 ui.painter().hovered_row(row, st.rounding.small, &st);
             }
-            let button = Rect::from_min_size(top + Vec2::new(4.0, 2.0), Vec2::splat(h));
+            let left = label_width(w);
+            let compact = w - left - END_W < 150.0;
+            let name_w = if compact { 42.0 } else { left };
+            let button =
+                Rect::from_min_size(row.min + Vec2::new(4.0, 0.0), Vec2::new(name_w - 8.0, h));
+            let summary = if compact {
+                (i + 1).to_string()
+            } else {
+                caption(&sample, i, two)
+            };
+            let shown = ui.painter().elide(
+                &summary,
+                st.fonts.body,
+                button.width() - 12.0,
+                crusty_gui::text::Elide::End,
+            );
             ui.name_next("select");
-            if Button::new((i + 1).to_string())
-                .tooltip(format!("Select sample {}", i + 1))
+            if Button::new(shown)
+                .tooltip(format!(
+                    "Edit Sample {}\n{}",
+                    i + 1,
+                    caption(&sample, i, two)
+                ))
                 .at(button)
                 .ghost()
                 .show(ui)
@@ -419,230 +399,220 @@ fn samples(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFie
             {
                 state.selection = Some(i);
             }
-            let id = ui.alloc_id(("sample", i));
-            let rect =
-                Rect::from_min_max(top + Vec2::new(h + 6.0, 2.0), row.max - Vec2::new(4.0, 2.0));
-            let opts = UiOptions {
-                padding: Vec2::ZERO,
-                spacing: gap,
-            };
-            ui.run_at(rect, Direction::TopDown, id, opts, |ui| {
-                let first = ui.allocate(Vec2::new(rect.width(), h));
-                let delete_rect = Rect::from_min_size(first.max - Vec2::splat(h), Vec2::splat(h));
-                ui.named("Clip", |ui| {
-                    ui.name_next("remove");
-                    let tint = if ui.contains_pointer(delete_rect) {
-                        Palette::invariant_status().error
-                    } else {
-                        st.palette.text_secondary
-                    };
-                    if Button::new("")
-                        .icon(fields.icons.get("delete").copied())
-                        .icon_tint(tint)
-                        .ghost()
-                        .at(delete_rect)
-                        .tooltip("Delete sample (Delete)")
-                        .show(ui)
-                        .clicked
-                    {
-                        delete = Some(i);
-                    }
-                });
-                let take_w = if names.len() > 1 {
-                    (first.width() * 0.32).min(100.0)
+            let delete_rect = Rect::from_min_size(row.max - Vec2::splat(h), Vec2::splat(h));
+            ui.named("Clip", |ui| {
+                ui.name_next("remove");
+                let tint = if ui.contains_pointer(delete_rect) {
+                    st.palette.danger_text
                 } else {
-                    0.0
+                    st.palette.text_secondary
                 };
-                let slot_rect = Rect::from_min_max(
-                    first.min,
-                    Pos2::new(delete_rect.min.x - take_w - gap, first.max.y),
+                if Button::new("")
+                    .icon(fields.icons.get("delete").copied())
+                    .icon_tint(tint)
+                    .ghost()
+                    .at(delete_rect)
+                    .tooltip("Delete Sample (Delete)")
+                    .show(ui)
+                    .clicked
+                {
+                    delete = Some(i);
+                }
+            });
+            let slot = AssetSlot {
+                is_compact: true,
+                window_thumbs: fields.float_thumbs,
+                ..AssetSlot::new(id.with("clip"), "Clip", &[AssetType::Animation])
+            };
+            let pick = FormRow::new("")
+                .warning(
+                    sample
+                        .clip
+                        .is_empty()
+                        .then_some("Choose a clip for this sample"),
+                )
+                .label_width(name_w)
+                .name("clip")
+                .show(ui, |ui| {
+                    slot.show(ui, &sample.clip, fields.assets, fields.icons)
+                })
+                .inner;
+            if let Some(clip) = pick.filter(|x| *x != sample.clip) {
+                state.set_sample(
+                    i,
+                    BlendSample {
+                        clip,
+                        clip_name: None,
+                        ..sample.clone()
+                    },
+                    "Set sample clip",
                 );
-                let slot = AssetSlot {
-                    is_compact: true,
-                    window_thumbs: fields.float_thumbs,
-                    ..AssetSlot::new(id.with("clip"), "Clip", &[AssetType::Animation])
-                };
-                let pick = ui
-                    .run_at(slot_rect, Direction::TopDown, id.with("slot"), opts, |ui| {
-                        slot.show(ui, &sample.clip, fields.assets, fields.icons)
-                    })
-                    .0;
-                if let Some(clip) = pick.filter(|x| *x != sample.clip) {
+            }
+            if state.selection != Some(i) {
+                return;
+            }
+            let names = state.clip_names(&sample.clip);
+            if names.len() > 1 {
+                let current = sample.clip_name.clone().unwrap_or_else(|| names[0].clone());
+                let mut new = current.as_str();
+                FormRow::new("Clip name").show(ui, |ui| {
+                    ComboBox::new("take")
+                        .selected_text(&current)
+                        .width(ui.available_size().x)
+                        .show_ui(ui, |ui| {
+                            for n in names {
+                                SelectableValue::new(&mut new, n.as_str(), n).show(ui);
+                            }
+                        });
+                });
+                if current != new {
+                    let clip_name = (new != names[0]).then(|| new.to_string());
                     state.set_sample(
                         i,
                         BlendSample {
-                            clip,
-                            clip_name: None,
+                            clip_name,
                             ..sample.clone()
                         },
-                        "Set sample clip",
+                        "Set clip name",
                     );
                 }
-                if names.len() > 1 {
-                    let current = sample.clip_name.clone().unwrap_or_else(|| names[0].clone());
-                    let mut new = current.as_str();
-                    let take = Rect::from_min_max(
-                        Pos2::new(slot_rect.max.x + gap, first.min.y),
-                        Pos2::new(delete_rect.min.x - gap, first.max.y),
-                    );
-                    ui.run_at(take, Direction::TopDown, id.with("take"), opts, |ui| {
-                        ui.name_next("clip name");
-                        ComboBox::new("take")
-                            .selected_text(current.clone())
-                            .width(ui.available_size().x)
-                            .show_ui(ui, |ui| {
-                                for n in &names {
-                                    SelectableValue::new(&mut new, n.as_str(), n).show(ui);
-                                }
-                            });
-                    });
-                    if current != new {
-                        let clip_name = (new != names[0]).then(|| new.to_string());
-                        state.set_sample(
-                            i,
-                            BlendSample {
-                                clip_name,
-                                ..sample.clone()
-                            },
-                            "Set clip name",
-                        );
-                    }
-                }
-                let mut controls =
-                    vec![(state.doc.axes[0].name.clone(), Field::SampleX(i), sample.x)];
-                if two {
-                    controls.push((state.doc.axes[1].name.clone(), Field::SampleY(i), sample.y));
-                }
-                controls.push(("Rate".into(), Field::SampleRate(i), sample.rate_scale));
-                let cols = count;
-                let width = (rect.width() + gap) / cols as f32 - gap;
-                let line = ui.allocate(Vec2::new(rect.width(), h));
-                for (j, (label, field, value)) in controls.into_iter().enumerate() {
-                    let cell = Rect::from_min_size(
-                        line.min
-                            + Vec2::new(
-                                (width + gap) * (j % cols) as f32,
-                                (h + gap) * (j / cols) as f32,
-                            ),
-                        Vec2::new(width, h),
-                    );
-                    let (ev, _) = ui.run_at(cell, Direction::TopDown, id.with(j), opts, |ui| {
-                        number(ui, state, &label, field, value, -1.0e6..=1.0e6)
-                    });
-                    let write = |sm: &mut BlendSample, v: f32| match field {
-                        Field::SampleX(_) => sm.x = v,
-                        Field::SampleY(_) => sm.y = v,
-                        _ => sm.rate_scale = v,
-                    };
-                    match ev {
-                        FieldEvent::Live(v) => write(&mut state.doc.samples[i], v),
-                        FieldEvent::Commit { from, to } => {
-                            let mut before = state.doc.samples[i].clone();
-                            write(&mut before, from);
-                            write(&mut state.doc.samples[i], to);
-                            state.record_sample(
-                                i,
-                                before,
-                                if j + 1 == count {
-                                    "Set rate"
-                                } else {
-                                    "Move sample"
-                                },
-                            );
-                        }
-                        FieldEvent::None => {}
-                    }
-                }
+            }
+            let x = ("X", Field::SampleX(i), sample.x);
+            let y = ("Y", Field::SampleY(i), sample.y);
+            let rate = ("Rate", Field::SampleRate(i), sample.rate_scale);
+            let label = if two {
+                "X / Y".into()
+            } else {
+                format!("{} / rate", state.doc.axes[0].name)
+            };
+            let (first, second) = pair(ui, &label, x, if two { y } else { rate });
+            let extra = two.then(|| {
+                FormRow::new("Rate")
+                    .show(ui, |ui| number(ui, rate.0, rate.1, rate.2))
+                    .inner
             });
-            ui.allocate(Vec2::new(w, height));
+            for input in [Some(first), Some(second), extra].into_iter().flatten() {
+                let write = |sm: &mut BlendSample, v: f32| match input.field {
+                    Field::SampleX(_) => sm.x = v,
+                    Field::SampleY(_) => sm.y = v,
+                    _ => sm.rate_scale = v,
+                };
+                match input.event(state) {
+                    FieldEvent::Live(v) => write(&mut state.doc.samples[i], v),
+                    FieldEvent::Commit { from, to } => {
+                        let mut before = state.doc.samples[i].clone();
+                        write(&mut before, from);
+                        write(&mut state.doc.samples[i], to);
+                        let label = if input.field == rate.1 {
+                            "Set rate"
+                        } else {
+                            "Move sample"
+                        };
+                        state.record_sample(i, before, label);
+                    }
+                    FieldEvent::None => {}
+                }
+            }
         });
     }
     if let Some(i) = delete {
         state.remove_sample(i);
     }
-    ui.name_next("Add sample");
-    if Button::new("Add Sample")
-        .icon(fields.icons.get("add").copied())
-        .show(ui)
-        .clicked
-    {
-        state.add_sample();
+}
+
+struct NumberEdit {
+    field: Field,
+    before: f32,
+    after: f32,
+    pressed: bool,
+}
+
+impl NumberEdit {
+    fn event(&self, state: &mut BlendSpaceEditorState) -> FieldEvent {
+        state.numeric_event(self.field, self.before, self.after, self.pressed)
     }
 }
 
-fn number(
+fn pair(
     ui: &mut Ui,
-    state: &mut BlendSpaceEditorState,
     label: &str,
-    field: Field,
-    value: f32,
-    range: std::ops::RangeInclusive<f32>,
-) -> FieldEvent {
-    let grid = matches!(field, Field::AxisGrid(_));
-    let rate = matches!(field, Field::SampleRate(_));
-    let unit = if rate {
-        "×"
-    } else if matches!(field, Field::Smoothing) {
-        "s"
-    } else {
-        ""
-    };
-    let short = matches!(field, Field::SampleX(_) | Field::SampleY(_)) || rate;
-    let width = ui.available_size().x;
-    let narrow = width < 114.0;
-    let caption = match field {
-        Field::SampleX(_) if narrow => "X",
-        Field::SampleY(_) if narrow => "Y",
-        Field::SampleRate(_) if narrow => "×",
-        Field::AxisMin(_) if width < 152.0 => "Min",
-        Field::AxisMax(_) if width < 152.0 => "Max",
-        _ => label,
-    };
-    let label_width = if short {
-        if narrow {
-            18.0
-        } else {
-            (width * 0.38).min(58.0)
-        }
-    } else if matches!(field, Field::AxisMin(_) | Field::AxisMax(_)) {
-        if width < 152.0 {
-            36.0
-        } else {
-            68.0
-        }
-    } else {
-        90.0
-    };
-    let mut row = FormRow::new(caption)
-        .name(label)
-        .label_width(label_width)
-        .no_reset();
-    if caption != label {
-        row = row.help(label);
-    }
-    if grid {
-        row = row.help("Snap positions along the axis. 1 to 32 divisions.");
-    }
-    let mut v = value;
-    let resp = row
+    a: (&str, Field, f32),
+    b: (&str, Field, f32),
+) -> (NumberEdit, NumberEdit) {
+    FormRow::new(label)
+        .warning(
+            (matches!(a.1, Field::AxisMin(_)) && a.2 >= b.2)
+                .then_some("Maximum must be greater than minimum"),
+        )
         .show(ui, |ui| {
-            ui.name_next(match field {
-                Field::SampleX(_) => "X",
-                Field::SampleY(_) => "Y",
-                _ => label,
-            });
-            DragValue::new(&mut v)
-                .unit(unit)
-                .width(ui.available_size().x)
-                .height(ui.style().metrics.control_height)
-                .range(range)
-                .range_line(grid || matches!(field, Field::Smoothing))
-                .decimals(if grid { 0 } else { 2 })
-                .speed(if grid { 0.1 } else { 0.01 })
-                .show(ui)
+            field_pair(
+                ui,
+                |ui| number(ui, a.0, a.1, a.2),
+                |ui| number(ui, b.0, b.1, b.2),
+            )
         })
+        .inner
+}
+
+fn number(ui: &mut Ui, label: &str, field: Field, before: f32) -> NumberEdit {
+    let mut after = before;
+    let value = DragValue::new(&mut after)
+        .speed(0.01)
+        .width(ui.available_size().x);
+    let value = match field {
+        Field::AxisGrid(_) => value
+            .range(1.0..=32.0)
+            .range_line(true)
+            .speed(0.1)
+            .decimals(0),
+        Field::SampleRate(_) => value.unit("×"),
+        Field::Smoothing => value.unit("s").range(0.0..=5.0).range_line(true),
+        _ => value.range(-1.0e6..=1.0e6).decimals(2),
+    };
+    ui.name_next(label);
+    let pressed = value.show(ui).pressed;
+    NumberEdit {
+        field,
+        before,
+        after,
+        pressed,
+    }
+}
+
+fn preview_settings(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFields) {
+    let before = state.doc.input_smoothing;
+    let edit = FormRow::new("Smoothing")
+        .help("Time to smooth changes in the input, in seconds")
+        .show(ui, |ui| number(ui, "Smoothing", Field::Smoothing, before))
         .inner;
-    state.numeric_event(field, value, v, resp.pressed)
+    match edit.event(state) {
+        FieldEvent::Live(v) => state.doc.input_smoothing = v,
+        FieldEvent::Commit { from, to } => {
+            state.doc.input_smoothing = to;
+            state.record_smoothing(from);
+        }
+        FieldEvent::None => {}
+    }
+    let tip = state.preview.mesh.as_deref().map_or_else(
+        || "Choose a mesh with a matching skeleton".to_string(),
+        |p| format!("Currently previewing {p}"),
+    );
+    let chosen = FormRow::new("Preview mesh").help(&tip).show(ui, |ui| {
+        let slot = AssetSlot {
+            window_thumbs: fields.float_thumbs,
+            is_compact: true,
+            empty_label: "Automatic",
+            ..AssetSlot::new(
+                ui.alloc_id("mesh"),
+                "mesh",
+                &[AssetType::Mesh, AssetType::Model],
+            )
+        };
+        slot.show(ui, &state.doc.preview_mesh, fields.assets, fields.icons)
+    });
+    if let Some(mesh) = chosen.inner {
+        state.set_preview_mesh(mesh);
+    }
 }
 
 // ── preview pane + splitter (ticket 08) ─────────────────────────────────────
@@ -708,18 +678,185 @@ fn splitter(ui: &mut Ui, bar: Rect, column: Rect, s: f32, state: &mut BlendSpace
 fn preview_pane(
     ui: &mut Ui,
     rect: Rect,
-    s: f32,
     panel_id: Id,
     state: &mut BlendSpaceEditorState,
     texture: Option<TextureId>,
-    icons: &HashMap<String, TextureId>,
+    fields: &mut AssetFields,
+    focused: bool,
 ) {
+    let st = ui.style();
+    let h = st.metrics.control_height;
+    let s = st.metrics.row_height / 22.0;
+    let icons = fields.icons;
     let mut input = state.preview_input();
+    let (bar, mut view) = split_bar(ui, rect);
     let pv = &mut state.preview;
     let time = pv.time();
+    let keys = focused
+        && !ui.ctx().input_blocked_by_modal()
+        && !ui.ctx().text_was_focused()
+        && ui.ctx().input.modifiers.is_empty();
+    let (wish, mut left) = Transport {
+        id: panel_id.with("transport"),
+        is_running: pv.playing,
+        is_looped: pv.looping,
+        now: time,
+        length: pv.length,
+        blocked: (pv.status.is_some() || pv.length <= 0.0)
+            .then_some("Choose a playable clip and matching mesh"),
+    }
+    .controls(ui, bar, icons, keys, false);
+    match wish {
+        Some(Wish::PlayOrPause) => {
+            if !pv.playing && time >= pv.length {
+                pv.seek(0.0, input);
+            }
+            pv.playing ^= true;
+        }
+        Some(Wish::Loop(on)) => {
+            if !on {
+                let running = pv.playing;
+                pv.seek(time, input);
+                pv.playing = running;
+            }
+            pv.looping = on;
+        }
+        Some(Wish::ToStart) => pv.seek(0.0, input),
+        Some(Wish::GoTo(t)) => pv.seek(t, input),
+        None => {}
+    }
+    let frame = Rect::from_center_size(
+        Pos2::new(rect.max.x - h * 0.5 - 8.0, bar.center().y),
+        Vec2::splat(h),
+    );
+    ui.name_next("frame");
+    let pressed = Button::new("")
+        .at(frame)
+        .icon(icons.get("focus").copied())
+        .ghost()
+        .tooltip("Frame (F)")
+        .blocked(pv.status.as_deref())
+        .show(ui)
+        .clicked;
+    let mut controls = bar;
+    let axes = state.doc.active_axes();
+    if frame.min.x - left < 220.0 + axes.len() as f32 * 120.0 {
+        (controls, view) = split_bar(ui, view);
+        left = controls.min.x + 8.0;
+    }
+    let right = if controls == bar {
+        frame.min.x
+    } else {
+        controls.max.x - 4.0
+    };
+    let top = controls.center().y - h * 0.5;
+    let settings = panel_id.with("settings");
+    ui.name_next("Preview");
+    let menu = Button::new("Preview")
+        .caret()
+        .open(Popup::is_open(ui, settings))
+        .at(Rect::from_min_size(
+            Pos2::new(right - 88.0, top),
+            Vec2::new(84.0, h),
+        ))
+        .tooltip("Preview Settings\nSmoothing and preview mesh")
+        .show(ui);
+    if menu.clicked {
+        Popup::toggle(ui, settings);
+    }
+    let x = right - 202.0;
+    ui.name_next("Add sample");
+    let add = Button::new("Add Sample")
+        .tooltip("Add at the preview point or in the widest gap if occupied")
+        .blocked(
+            axes.iter()
+                .any(|a| a.min >= a.max)
+                .then_some("Fix the axis range first"),
+        )
+        .icon(icons.get("add").copied())
+        .at(Rect::from_min_size(Pos2::new(x, top), Vec2::new(108.0, h)))
+        .show(ui);
+    let width = ((x - left) / axes.len() as f32).min(172.0);
+    let mut edited = false;
+    for (i, axis) in axes.iter().enumerate() {
+        let start = left + i as f32 * width;
+        let area = Rect::from_min_size(Pos2::new(start, top), Vec2::new((width - 8.0).max(0.0), h));
+        let label = if width >= 136.0 {
+            &axis.name
+        } else if i == 0 {
+            "X"
+        } else {
+            "Y"
+        };
+        let label_w = (width - 100.0).clamp(16.0, 68.0);
+        super::pick_list::name_text(
+            ui,
+            start,
+            area,
+            label_w - 4.0,
+            label,
+            st.palette.text_secondary,
+        );
+        let field = Rect::from_min_max(area.min + Vec2::new(label_w, 0.0), area.max);
+        ui.run_at(
+            field,
+            Direction::TopDown,
+            panel_id.with(("preview axis", i)),
+            UiOptions {
+                padding: Vec2::ZERO,
+                spacing: 0.0,
+            },
+            |ui| {
+                let speed = if ui.ctx().input.modifiers.contains(Modifiers::SHIFT) {
+                    0.01
+                } else {
+                    0.1
+                };
+                ui.name_next(if i == 0 { "preview X" } else { "preview Y" });
+                edited |= DragValue::new(&mut input[i])
+                    .range(axis.min.min(axis.max)..=axis.min.max(axis.max))
+                    .range_line(true)
+                    .speed(speed)
+                    .width(ui.available_size().x)
+                    .decimals(2)
+                    .min_decimals(2)
+                    .show_full(ui)
+                    .changed;
+            },
+        );
+    }
+    if let Some(gpu) = &mut pv.gpu {
+        let first = gpu.size.0 == 0 || gpu.size.1 == 0;
+        if first || pressed || (keys && ui.ctx().input.key_pressed(UiKey::Char('f'))) {
+            gpu.size = ui.ctx().pixel_size(view);
+            gpu.orbit_pitch = 10.0_f32.to_radians();
+            gpu.frame();
+            if let Some(skeleton) = &pv.skeleton {
+                let (min, max) = skeleton
+                    .model_space
+                    .iter()
+                    .map(|m| m.w_axis.truncate())
+                    .fold(
+                        (glam::Vec3::splat(f32::MAX), glam::Vec3::splat(f32::MIN)),
+                        |(lo, hi), pos| (lo.min(pos), hi.max(pos)),
+                    );
+                let size = max - min;
+                let aspect = view.width() / view.height().max(1.0);
+                if size.is_finite() && size.z > 0.01 {
+                    gpu.orbit_target = (min + max) * 0.5;
+                    gpu.orbit_distance = size.z.max(size.x.hypot(size.y) / aspect.max(0.1)) * 1.6;
+                }
+            }
+        }
+    }
+    ui.painter()
+        .rect_filled(view, 0.0, super::anim_preview_crusty::PREVIEW_BG);
+    if let (Some(gpu), Some(skeleton)) = (&pv.gpu, &pv.skeleton) {
+        ground(ui, view, gpu, &skeleton.model_space);
+    }
     skinned_preview_pane(
         ui,
-        rect,
+        view,
         s,
         panel_id.with("bs_preview"),
         PreviewPaneCtx {
@@ -730,83 +867,84 @@ fn preview_pane(
             icons,
             camera_hints: false,
             chip_sub: None,
-            playing: Some(&mut pv.playing),
+            playing: None,
             time,
         },
     );
-    let h = ui.style().metrics.control_height;
-    let bar_y = rect.max.y - PREVIEW_BAR_H * s * 0.5;
-    let frame =
-        Rect::from_center_size(Pos2::new(rect.max.x - h * 0.5 - 8.0, bar_y), Vec2::splat(h));
-    if let Some(gpu) = pv.gpu.as_mut().filter(|_| pv.status.is_none()) {
-        ui.name_next("frame");
-        if Button::new("")
-            .at(frame)
-            .icon(icons.get("focus").copied())
-            .ghost()
-            .tooltip("Frame (F)")
-            .show(ui)
-            .clicked
-        {
-            gpu.frame();
-        }
-    }
-    let axes = state.doc.active_axes();
-    let available = (frame.min.x - rect.min.x - 110.0).max(0.0) / axes.len() as f32;
-    let width = available.min(172.0);
-    let mut edited = false;
-    for (i, axis) in axes.iter().enumerate() {
-        let x = rect.min.x + 104.0 + i as f32 * width;
-        let area = Rect::from_min_size(
-            Pos2::new(x, bar_y - h * 0.5),
-            Vec2::new((width - 6.0).max(0.0), h),
-        );
-        ui.run_at(
-            area,
-            Direction::TopDown,
-            panel_id.with(("preview axis", i)),
-            UiOptions {
-                padding: Vec2::ZERO,
-                spacing: 0.0,
-            },
-            |ui| {
-                let label = if width < 136.0 {
-                    if i == 0 {
-                        "X"
-                    } else {
-                        "Y"
-                    }
-                } else {
-                    &axis.name
-                };
-                let speed = if ui.ctx().input.modifiers.contains(Modifiers::SHIFT) {
-                    0.01
-                } else {
-                    0.1
-                };
-                let row = FormRow::new(label)
-                    .name(if i == 0 { "preview X" } else { "preview Y" })
-                    .no_reset()
-                    .label_width((width - 94.0).max(16.0))
-                    .help("Preview value. Up and Down step, Shift for finer steps.");
-                edited |= row
-                    .show(ui, |ui| {
-                        DragValue::new(&mut input[i])
-                            .range(axis.min.min(axis.max)..=axis.min.max(axis.max))
-                            .range_line(true)
-                            .speed(speed)
-                            .width(ui.available_size().x)
-                            .decimals(2)
-                            .show_full(ui)
-                            .changed
-                    })
-                    .inner;
-            },
-        );
-    }
     if edited {
         state.set_preview(input);
     }
+    if add.clicked {
+        state.add_at_preview(input);
+    }
+    Popup::new(settings, menu.rect, 358.0)
+        .opener(menu.id)
+        .show(ui, |ui| preview_settings(ui, state, fields));
+}
+
+/// A metre grid in the same camera as the preview. The transparent target
+/// goes over it so grid lines never cross the character.
+fn ground(
+    ui: &mut Ui,
+    view: Rect,
+    gpu: &super::mesh_editor::MeshPreviewState,
+    joints: &[glam::Mat4],
+) {
+    use crusty_gui::paint::PaintCmd;
+    use glam::Vec3;
+
+    if gpu.camera_position().z <= 0.0 || view.height() <= 0.0 {
+        return;
+    }
+    let project = gpu.compute_view_projection(view.width() / view.height());
+    let screen = |point| {
+        let p = project.project_point3(point);
+        (0.0..1.0)
+            .contains(&p.z)
+            .then(|| view.center() + Vec2::new(p.x * view.width(), p.y * view.height()) * 0.5)
+    };
+    let tint = ui.style().palette.text_secondary;
+    ui.ctx_mut().paint.push(PaintCmd::PushClip(view));
+    let mut painter = ui.painter();
+    for x in -6..=6 {
+        for y in -6..=6 {
+            let at = Vec3::new(x as f32, y as f32, 0.0);
+            let Some(a) = screen(at) else { continue };
+            for step in [Vec3::X, Vec3::Y] {
+                let fade = (1.0 - (at + step * 0.5).length() / 6.0).max(0.0);
+                if let Some(b) = screen(at + step).filter(|_| fade > 0.0) {
+                    painter.line_segment(a, b, 1.0, tint.with_alpha(0.16 * fade));
+                }
+            }
+        }
+    }
+    // A soft contact patch follows the low joints and fades when they lift.
+    let mut center = Vec3::ZERO;
+    let mut weight = 0.0;
+    for joint in joints {
+        let p = joint.w_axis.truncate();
+        let contact = (1.0 - p.z.abs() / 0.2).max(0.0);
+        center += p * contact;
+        weight += contact;
+    }
+    if weight > 0.0 {
+        center /= weight;
+        center.z = 0.0;
+        for ring in 1..=12 {
+            let radius = ring as f32 * 0.045;
+            let points = (0..32)
+                .map(|i| {
+                    let (s, c) = (std::f32::consts::TAU * i as f32 / 32.0).sin_cos();
+                    screen(center + Vec3::new(c, s, 0.0) * radius)
+                })
+                .collect::<Option<Vec<_>>>();
+            if let Some(points) = points {
+                painter
+                    .convex_polygon_filled(points, Color::BLACK.with_alpha(0.06 * weight.min(1.0)));
+            }
+        }
+    }
+    ui.ctx_mut().paint.push(PaintCmd::PopClip);
 }
 
 // ── canvas ──────────────────────────────────────────────────────────────────
@@ -1048,7 +1186,8 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
             format!("{name}  \u{00B7}  {} {:.2}", state.doc.axes[0].name, sm.x)
         };
         if let Some((_, b)) = hits.iter().find(|(k, _)| *k == i) {
-            crusty_gui::widgets::show_tooltip_for(ui, *b, &text);
+            let rate = quantity(sm.rate_scale, "×");
+            crusty_gui::widgets::show_tooltip_for(ui, *b, &format!("{text}\nRate {rate}"));
         }
     }
 
@@ -1122,14 +1261,16 @@ fn canvas_menu(ui: &mut Ui, state: &mut BlendSpaceEditorState) {
         ("bs_canvas_menu", state.path.as_str()),
         open_at,
         |ui| {
-            match m.sample {
-                Some(_) => delete = ui.menu_item("Delete sample"),
-                None => add = ui.menu_item("Add sample here"),
+            if m.sample.is_none() {
+                add = ui.menu_item("Add Sample Here");
             }
-            ui.separator();
-            preview = ui.menu_item("Set preview point here");
+            preview = ui.menu_item("Set Preview Point Here");
             if has_preview {
-                clear = ui.menu_item("Clear preview point");
+                clear = ui.menu_item("Clear Preview Point");
+            }
+            if m.sample.is_some() {
+                ui.separator();
+                delete = ui.menu_item_danger("Delete Sample", Some("Delete"), None);
             }
         },
     );
@@ -1232,12 +1373,22 @@ fn draw_frame_and_grid(
             mono,
         );
     }
-    let tw = p.measure_text(&ax.name, st.fonts.body, None).x;
+    let title = param_note(ax).map_or_else(
+        || ax.name.clone(),
+        |driver| format!("{} · {driver}", ax.name),
+    );
+    let title = p.elide(
+        &title,
+        st.fonts.body,
+        (frame.width() - 70.0 * s).max(0.0),
+        crusty_gui::text::Elide::Middle,
+    );
+    let tw = p.measure_text(&title, st.fonts.body, None).x;
     let ty = below + small * 1.3;
     let tx = frame.center().x - tw * 0.5;
     p.text(
         Pos2::new(tx, ty),
-        &ax.name,
+        &title,
         st.fonts.body,
         st.palette.text,
         None,
@@ -1259,18 +1410,6 @@ fn draw_frame_and_grid(
         s,
         secondary,
     );
-    if let Some(param) = param_note(ax) {
-        let pw = p.measure_text_family(&param, small, None, mono).x;
-        p.text_family(
-            Pos2::new(frame.center().x - pw * 0.5, ty + st.fonts.body * 1.25),
-            &param,
-            small,
-            secondary,
-            None,
-            mono,
-        );
-    }
-
     if doc.is_2d() {
         let ay = &doc.axes[1];
         let cx = y_labels.center().x;
@@ -1365,7 +1504,7 @@ fn arrow(p: &mut crusty_gui::paint::Painter, from: Pos2, to: Pos2, s: f32, color
 
 /// The parameter an axis reads, when it is not simply the axis name.
 fn param_note(a: &BlendAxis) -> Option<String> {
-    (!a.param.is_empty() && a.param != a.name).then(|| format!("\u{2190} {}", a.param))
+    (!a.param.is_empty() && a.param != a.name).then(|| format!("Driven by {}", a.param))
 }
 
 /// Interior Delaunay edges in the quiet stroke, the hull loop stronger —
@@ -1394,18 +1533,15 @@ fn draw_triangulation(ui: &mut Ui, plot: Rect, s: f32, state: &BlendSpaceEditorS
 }
 
 fn caption(sample: &BlendSample, index: usize, two: bool) -> String {
-    let name = if sample.clip.is_empty() {
-        "No clip"
-    } else {
-        sample
-            .clip_name
-            .as_deref()
-            .unwrap_or_else(|| asset_label(&sample.clip))
-    };
     if two {
-        format!("{} · {name}", index + 1)
+        format!("{} · {:.2}, {:.2}", index + 1, sample.x, sample.y)
     } else {
-        format!("{} · {name}   {:.2}", index + 1, sample.x)
+        format!(
+            "{} · {:.2}   {}",
+            index + 1,
+            sample.x,
+            quantity(sample.rate_scale, "×")
+        )
     }
 }
 
@@ -1443,10 +1579,53 @@ fn draw_samples(
     let weights = state.preview_weights();
     let marker = preview_marker(state, plot, s);
     let at = doc_to_screen(doc, plot, state.preview_input());
-    let accent = selection;
+    let accent = st.palette.text;
     let mut occupied = vec![Rect::from_center_size(marker, Vec2::splat(18.0 * s))];
     let mut p = ui.painter();
-    p.line_segment(marker, at - Vec2::new(0.0, 12.0 * s), 1.0, accent);
+    let [x, y] = state.preview_input();
+    let text = if doc.is_2d() {
+        format!("{x:.2}, {y:.2}")
+    } else {
+        format!("{x:.2}")
+    };
+    let size = p.measure_text_family(&text, label_px, None, FontFamily::Mono);
+    let above = marker - Vec2::new(0.0, 21.0 * s);
+    let cover = Rect::from_center_size(above, size).expand(18.0 * s);
+    let overlaps = doc
+        .samples
+        .iter()
+        .any(|sm| cover.contains(doc_to_screen(doc, plot, [sm.x, sm.y])));
+    let place = if marker.y - plot.min.y < -4.0 * s || overlaps {
+        marker
+            + Vec2::new(
+                (size.x * 0.5 + 18.0 * s)
+                    * if marker.x < plot.center().x {
+                        1.0
+                    } else {
+                        -1.0
+                    },
+                0.0,
+            )
+    } else {
+        above
+    };
+    let chip = Rect::from_center_size(place, size + Vec2::new(12.0 * s, 4.0 * s));
+    occupied.push(chip);
+    p.line_segment(
+        marker,
+        at - Vec2::new(0.0, 12.0 * s),
+        st.metrics.border,
+        accent,
+    );
+    p.rect_filled(chip, st.rounding.small, accent);
+    p.text_family(
+        place - size * 0.5,
+        &text,
+        label_px,
+        st.palette.input,
+        None,
+        FontFamily::Mono,
+    );
     for (i, sm) in doc.samples.iter().enumerate() {
         let c = doc_to_screen(doc, plot, [sm.x, sm.y]);
         let hovered = state.hovered == Some(i) || state.row_hover == Some(i);
@@ -1483,7 +1662,7 @@ fn draw_samples(
         let c = doc_to_screen(doc, plot, [sm.x, sm.y]);
         let pct = format!("{:.0}%", weight * 100.0);
         let size = p.measure_text_family(&pct, label_px, None, FontFamily::Mono);
-        let w = size.x.max(36.0 * s);
+        let w = size.x.max(48.0 * s);
         let mut x = c.x - w * 0.5;
         if (marker.x - c.x).abs() < w * 0.5 + 12.0 * s {
             x += if c.x < plot.center().x { w } else { -w };
@@ -1592,11 +1771,6 @@ fn handle_panel_keys(
     let input = &ui.ctx().input;
     if ui.ctx().text_focused() || ui.ctx().modal_any_open() {
         return;
-    }
-    if input.modifiers.is_empty() && input.key_pressed(UiKey::Char('f')) {
-        if let Some(gpu) = &mut state.preview.gpu {
-            gpu.frame();
-        }
     }
     if !handle_shortcuts {
         return;

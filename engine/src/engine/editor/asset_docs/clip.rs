@@ -15,7 +15,7 @@ use crate::engine::utils::clock;
 /// What Mixamo calls every clip.
 const NO_NAME: &str = "mixamo.com";
 /// The name of a new marker, until the user types another one.
-const NEW_MARKER: &str = "New event";
+const NEW_MARKER: &str = "New marker";
 
 /// What a step does, and to which marker if it can go on for some frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +95,8 @@ pub struct ClipDoc {
     pub preview: ClipPreview,
     /// The tab was drawn, so it wants a picture.
     pub is_drawn: bool,
+    /// The pointer is over the timeline and not over the character: keys and hints are for that.
+    pub is_over_line: bool,
     /// Another program changed the markers, and here are changes that are not saved.
     pub changed_on_disk: bool,
     /// The file changed and cannot be read any more.
@@ -124,6 +126,7 @@ impl ClipDoc {
             last_frame: None,
             preview: ClipPreview::default(),
             is_drawn: false,
+            is_over_line: false,
             changed_on_disk: false,
             problem: None,
         })
@@ -284,7 +287,7 @@ impl ClipDoc {
         self.to_name = Some(at);
     }
 
-    /// `New event`, `New event 2` and so on: two of the same name cannot be told apart.
+    /// `New marker`, `New marker 2` and so on: two of the same name cannot be told apart.
     fn free_name(&self) -> String {
         let is_free = |name: &String| self.markers().iter().all(|it| it.name != *name);
         let more = (2..).map(|count| format!("{NEW_MARKER} {count}"));
@@ -582,7 +585,7 @@ mod tests {
         doc.add_marker(0.4);
         assert_eq!((doc.to_name.take(), doc.reveals), (Some(1), true));
         doc.add_marker(0.6);
-        assert_eq!(names(&doc), ["left", "New event", "New event 2"]);
+        assert_eq!(names(&doc), ["left", "New marker", "New marker 2"]);
         doc.delete_marker(2);
         assert_eq!(doc.to_name, None);
         doc.delete_marker(1);

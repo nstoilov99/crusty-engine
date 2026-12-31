@@ -355,11 +355,26 @@ impl BlendSpaceEditorState {
         self.preview_stale = true;
     }
 
+    pub fn save_blocked(&self) -> Option<&'static str> {
+        if self.doc.active_axes().iter().any(|a| a.min >= a.max) {
+            Some("Maximum must be greater than minimum")
+        } else if self.doc.samples.iter().any(|s| s.clip.is_empty()) {
+            Some("Choose a clip for each sample")
+        } else {
+            self.compiled
+                .is_err()
+                .then_some("Fix the samples in the blend space")
+        }
+    }
+
     /// Write the doc back to disk, clearing dirty. Cache invalidation is the
     /// host's job (it owns the resources).
     pub fn save(&mut self, abs_path: &Path) -> Result<(), String> {
         self.field_text = None;
         self.field_drag = None;
+        if let Some(reason) = self.save_blocked() {
+            return Err(reason.into());
+        }
         let text = serialize_blend_space(&self.doc)?;
         crate::engine::utils::atomic_file::atomic_write(abs_path, &text)
             .map_err(|e| format!("{}: {e}", abs_path.display()))?;
@@ -470,6 +485,32 @@ impl BlendSpaceEditorState {
         }
     }
 
+    /// Avoid covering a sample when the preview is already on it. Use the
+    /// widest free interval on the same line, preferring the lower one on ties.
+    pub fn add_at_preview(&mut self, mut p: [f32; 2]) {
+        let axis = &self.doc.axes[0];
+        let mut xs: Vec<_> = self
+            .doc
+            .samples
+            .iter()
+            .filter(|s| !self.doc.is_2d() || s.y == p[1])
+            .map(|s| s.x)
+            .filter(|&x| x >= axis.min && x <= axis.max)
+            .collect();
+        if xs.contains(&p[0]) {
+            xs.extend([axis.min, axis.max]);
+            xs.sort_by(f32::total_cmp);
+            let mut gap = 0.0;
+            for ends in xs.windows(2) {
+                if ends[1] - ends[0] > gap {
+                    gap = ends[1] - ends[0];
+                    p[0] = ends[0] + gap * 0.5;
+                }
+            }
+        }
+        self.add_sample_at(p, false);
+    }
+
     /// Append a sample at `p` (snapped unless bypassed) and select it; the
     /// clip is picked afterwards in the details column.
     pub fn add_sample_at(&mut self, p: [f32; 2], snap: bool) -> usize {
@@ -573,12 +614,7 @@ impl BlendSpaceEditorState {
     /// finds it centred). Returns its index.
     pub fn add_sample(&mut self) -> usize {
         let mid = |a: &BlendAxis| (a.min + a.max) * 0.5;
-        let sample = BlendSample::new(mid(&self.doc.axes[0]), mid(&self.doc.axes[1]), "");
-        let index = self.doc.samples.len();
-        self.doc.samples.push(sample.clone());
-        self.commit(BlendSpaceEdit::AddSample { index, sample });
-        self.selection = Some(index);
-        index
+        self.add_sample_at([mid(&self.doc.axes[0]), mid(&self.doc.axes[1])], false)
     }
 
     pub fn remove_sample(&mut self, index: usize) {
@@ -816,7 +852,12 @@ mod tests {
 
         let mut s = state();
         s.set_axis_count(2);
-        s.add_sample();
+        let sample = s.add_sample();
+        assert!(s.save(&path).is_err());
+        assert!(!path.exists());
+        let mut with_clip = s.doc.samples[sample].clone();
+        with_clip.clip = "anims/walk.anim".into();
+        s.set_sample(sample, with_clip, "Set sample clip");
         assert!(s.dirty);
         s.save(&path).expect("save");
         assert!(!s.dirty);
@@ -959,6 +1000,17 @@ mod canvas_tests {
         s.begin_drag(2);
         s.drag_to([2.0, 0.0], true);
         assert_eq!((s.doc.samples[2].x, s.doc.samples[2].y), (2.0, 1.0));
+    }
+
+    #[test]
+    fn toolbar_adds_at_the_preview_or_in_a_gap() {
+        let mut s = state();
+        s.add_at_preview([0.0, 0.0]);
+        assert_eq!(s.doc.samples[3].x, 3.0);
+        s.add_at_preview([4.5, 0.0]);
+        assert_eq!(s.doc.samples[4].x, 4.5);
+        s.add_at_preview([3.0, 0.0]);
+        assert_eq!(s.doc.samples[5].x, 1.5);
     }
 
     #[test]

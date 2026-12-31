@@ -201,6 +201,7 @@ impl MaterialPreviewRenderer {
                     base_color_metallic: [r, g, b, material.metallic_factor],
                     emissive_roughness: [glow_r, glow_g, glow_b, material.roughness_factor],
                     eye: target.camera_position().extend(1.0).to_array(),
+                    light: target.light.to_array(),
                 };
                 builder
                     .bind_descriptor_sets(PipelineBindPoint::Graphics, layout.clone(), 0, set)?

@@ -407,7 +407,12 @@ impl Ui<'_> {
     /// One of a group of menu entries, `on` for the one that is chosen now. The
     /// menu closes. Returns whether it was clicked.
     pub fn menu_choice(&mut self, label: &str, on: bool) -> bool {
-        let clicked = self.menu_row_marked(label, None, true, Some(Mark::Radio(on)), None);
+        self.menu_choice_with_key(label, on, None)
+    }
+
+    /// Like `menu_choice`, with the shortcut that selects this option.
+    pub fn menu_choice_with_key(&mut self, label: &str, on: bool, key: Option<&str>) -> bool {
+        let clicked = self.menu_row_marked(label, key, true, Some(Mark::Radio(on)), None);
         self.ctx_mut().memory.popup_close_requested |= clicked;
         clicked
     }

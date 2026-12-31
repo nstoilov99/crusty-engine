@@ -10,19 +10,19 @@ use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Button, Note, ReadSlot, Tooltip};
 
-use super::Panel;
+use super::{note, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::asset_browser::AssetBrowserEvent;
 use crate::engine::editor::asset_field_crusty::asset_name;
 use crate::engine::editor::document_frame::section;
-use crate::engine::editor::icons::{own_colors, paint_icon};
+use crate::engine::editor::icons::{own_colors, paint_icon, PLAIN_FOLDER};
 use crate::engine::editor::pick_list::{line_text, name_text};
 use crate::engine::editor::row_layout::END_W;
 use crate::engine::utils::file_manager::REVEAL_LABEL;
 
 const TILE_H: f32 = 42.0;
 /// A tile is at least this wide, or there are fewer in a line.
-const TILE_W: f32 = 100.0;
+const TILE_W: f32 = 92.0;
 const GAP: f32 = 4.0;
 /// Of one that has the file in it.
 const ROW_H: f32 = 24.0;
@@ -56,10 +56,10 @@ fn place_of(ui: &mut Ui, path: &str, panel: &mut Panel) {
             let button = button.exact_size(Vec2::splat(height)).takes_focus(false);
             button.blocked(missing).show(ui).clicked
         };
-        let shows = button("locate", "locate", "Show it in the asset browser");
-        let reveals = button("reveal", "folder-open", REVEAL_LABEL);
-        let tip = "Open it in the program that the system has for it. What you save there shows \
-                   here at once";
+        let shows = button("locate", "locate", "Show in Assets");
+        let reveals = button("reveal", PLAIN_FOLDER, REVEAL_LABEL);
+        let tip = "Open in Its Program\nThe one that the system has for such files. What you save \
+                   there shows here at once";
         let opens = button("open file", "file", tip);
         let events = &mut panel.assets.events;
         if reveals {
@@ -135,17 +135,17 @@ fn tile(ui: &mut Ui, rect: Rect, label: &str, text: &str) {
 pub(super) fn used_by(ui: &mut Ui, path: &str, nothing: &str, panel: &mut Panel) {
     section(ui, "Used by", |ui| {
         let Some(files) = panel.used_by else {
-            Note::new("Looking for it\u{2026}").show(ui);
+            note(ui, Note::new("Looking for it\u{2026}"));
             return;
         };
         if files.is_empty() {
-            Note::new(nothing).show(ui);
+            note(ui, Note::new(nothing));
         }
         for file in files.iter().take(MOST) {
             user(ui, path, file, panel);
         }
         if let Some(more) = files.len().checked_sub(MOST).filter(|more| *more > 0) {
-            Note::new(&format!("and {more} more")).show(ui);
+            note(ui, Note::new(&format!("and {more} more")));
         }
     });
 }
@@ -153,7 +153,7 @@ pub(super) fn used_by(ui: &mut Ui, path: &str, nothing: &str, panel: &mut Panel)
 /// The row of one that has it in it. A click opens that.
 fn user(ui: &mut Ui, path: &str, file: &str, panel: &mut Panel) {
     let style = ui.style();
-    let row = ui.allocate(Vec2::new(ui.available_size().x, ROW_H));
+    let row = ui.allocate(Vec2::new((ui.available_size().x - END_W).max(1.0), ROW_H));
     let id = Id::new(("used by", path, file));
     // As the asset browser calls it.
     let name = file.replace('/', "|");

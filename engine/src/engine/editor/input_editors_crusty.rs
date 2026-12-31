@@ -17,15 +17,16 @@ use crusty_gui::widgets::{
 };
 
 use super::dialogs_crusty::{name_dialog, NameAnswer, NameState};
-use super::icons::paint_icon;
+use super::icons::{own_colors, paint_icon};
 use super::input_binding::{binding_row, hear_mouse, is_picking};
+use super::input_errors::{errors, header_id};
 use super::input_labels::{
     pretty_name, source_label, value_type_help, value_type_label, VALUE_TYPES,
 };
 use super::input_modifiers::{modifier_list, trigger_list};
-use super::input_page::{BindingAt, InputPage, Named, Selected, CHANGED_OUTSIDE};
+use super::input_page::{BindingAt, InputPage, Named, Place, Selected, CHANGED_OUTSIDE};
 use super::settings_crusty::scrolling;
-use super::settings_rows::{below, choice};
+use super::settings_rows::{below, choice, label_toggles};
 use crate::engine::input::enhanced_action::{EnhancedBinding, InputActionSet};
 use crate::engine::input::input_file::INPUT_FILE;
 use crate::engine::input::value::InputValueType;
@@ -348,7 +349,23 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
         false => (palette.text, palette.text_secondary),
     };
     let middle = rect.center().y;
+    let wrong = errors(page.edited()).into_iter();
+    let wrong = wrong
+        .filter(|it| it.owner() == *row)
+        .map(|it| it.why)
+        .next();
+    let clash = match row {
+        Selected::Action(name) => clash_of(page, name),
+        Selected::Context(_) => None,
+    };
+    let warning = wrong.map(ToString::to_string).or(clash);
     let mut right = rect.max.x - 6.0;
+    if let (Some(_), Some(icon)) = (&warning, icons.get("warning")) {
+        let center = Pos2::new(right - ICON * 0.5, middle);
+        paint_icon(ui, *icon, center, ICON, own_colors(false));
+    }
+    // Also without the icon: the keys stay in their column when it comes.
+    right -= ICON + 4.0;
     match row {
         Selected::Context(name) => {
             let priority = page.edited().context(name).map_or(0, |it| it.priority);
@@ -359,25 +376,6 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
         }
         Selected::Action(name) => {
             let bindings = bindings_of(page.edited(), name);
-            let clash = bindings.iter().find_map(|(context, at, binding)| {
-                let at = BindingAt {
-                    context: *context,
-                    action: name.clone(),
-                    binding: *at,
-                };
-                let others = page.others_with(&at, &binding.source);
-                let other = pretty_name(others.first()?);
-                Some(format!(
-                    "{} also triggers {other}",
-                    source_label(&binding.source)
-                ))
-            });
-            if let (Some(_), Some(icon)) = (&clash, icons.get("warning")) {
-                let warning = super::theme::Palette::invariant_status().warning;
-                let center = Pos2::new(right - ICON * 0.5, middle);
-                paint_icon(ui, *icon, center, ICON, warning);
-                right -= ICON + 4.0;
-            }
             // The first ones: the name needs room, too.
             let least = rect.min.x + 100.0;
             let labels: Vec<String> = bindings
@@ -428,14 +426,33 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
                     true => "No key yet".to_string(),
                     false => labels.join(", "),
                 };
-                let clash = clash.map_or(String::new(), |clash| format!("\n{clash}"));
-                show_tooltip_for(ui, rect, &format!("{name}\n{keys}{clash}"));
+                let warning = warning.map_or(String::new(), |why| format!("\n{why}"));
+                show_tooltip_for(ui, rect, &format!("{name}\n{keys}{warning}"));
             }
         }
     }
     let at = Pos2::new(rect.min.x + 8.0, middle);
     line_at(ui, at, &pretty_name(name), text, right - 6.0 - at.x);
     resp.clicked
+}
+
+/// Another action that one of its keys does, too.
+fn clash_of(page: &InputPage, action: &str) -> Option<String> {
+    let bindings = bindings_of(page.edited(), action).into_iter();
+    let mut clashes = bindings.filter_map(|(context, binding, it)| {
+        let at = BindingAt {
+            context,
+            action: action.into(),
+            binding,
+        };
+        let others = page.others_with(&at, &it.source);
+        let other = pretty_name(others.first()?);
+        Some(format!(
+            "{} also triggers {other}",
+            source_label(&it.source)
+        ))
+    });
+    clashes.next()
 }
 
 /// A line of text whose middle is at the height of `at`, cut at `room`.
@@ -518,9 +535,12 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
     let value_type = action.value_type;
     ui.add_space(2.0);
     explain(ui, value_type_help(value_type));
-    row("Block other actions", "").show(ui, |ui| {
+    let start = ui.cursor();
+    let label = "Block other actions";
+    row(label, "").show(ui, |ui| {
         Checkbox::new(&mut action.consumes_input, "").show(ui);
     });
+    label_toggles(ui, start, (LABEL_W, label), &mut action.consumes_input);
     explain(
         ui,
         match action.consumes_input {
@@ -551,13 +571,19 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
         return;
     };
     let count = action.triggers.len() + action.modifiers.len();
+    let goes_to = page.goes_to.take();
+    let [to_trigger, to_modifier] = match &goes_to {
+        Some(Place::Trigger(of, item)) if of == name => [Some(*item), None],
+        Some(Place::Modifier(of, item)) if of == name => [None, Some(*item)],
+        _ => [None, None],
+    };
     let others: Vec<String> = page.edited().actions.keys().cloned().collect();
     ui.name_next(TRIGGERS);
     CollapsingHeader::new(match count {
         0 => TRIGGERS.to_string(),
         count => format!("{TRIGGERS} \u{b7} {count}"),
     })
-    .id(Id::new("triggers and modifiers").with(name))
+    .id(header_id(name))
     .show(ui, |ui| {
         if let Some(action) = page.edited_mut().actions.get_mut(name) {
             let says = |ui: &mut Ui, text: &str| {
@@ -567,12 +593,19 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
             ui.add_space(GAP);
             says(ui, "A trigger decides when the action happens. Without one it does while a key is held.");
             ui.named("triggers", |ui| {
-                trigger_list(ui, &mut action.triggers, &others, icons);
+                trigger_list(
+                    ui,
+                    &mut action.triggers,
+                    name,
+                    &others,
+                    icons,
+                    to_trigger,
+                );
             });
             ui.add_space(PAD);
             says(ui, "A modifier changes the value of all its keys together.");
             ui.named("modifiers", |ui| {
-                modifier_list(ui, &mut action.modifiers, value_type, icons);
+                modifier_list(ui, &mut action.modifiers, value_type, icons, to_modifier);
             });
         }
     });

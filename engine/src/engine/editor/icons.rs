@@ -72,6 +72,24 @@ pub struct IconImage {
     pub mip_levels: u32,
 }
 
+/// The open folder without its yellow, for a row of buttons whose other icons are gray:
+/// colours are for kinds in lists.
+pub const PLAIN_FOLDER: &str = "folder-open-plain";
+
+impl IconImage {
+    /// Shades of the gray-blue that tools are drawn in.
+    pub fn in_gray(mut self) -> Self {
+        for texel in self.rgba.as_chunks_mut::<4>().0 {
+            let [r, g, b] = [texel[0], texel[1], texel[2]].map(f32::from);
+            let light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            texel[0] = (light * 0.92) as u8;
+            texel[1] = (light * 0.96) as u8;
+            texel[2] = light as u8;
+        }
+        self
+    }
+}
+
 /// Load one icon file.
 pub fn load_icon(path: &Path) -> Result<IconImage, String> {
     if path.extension().is_some_and(|e| e == "png") {
@@ -223,6 +241,22 @@ mod tests {
             errors.push(format!("{} colours", families.len()));
         }
         errors
+    }
+
+    #[test]
+    fn a_folder_among_buttons_has_no_yellow() {
+        let rgba = vec![255, 197, 70, 200, 0, 0, 0, 0];
+        let icon = IconImage {
+            rgba,
+            edge_px: 1,
+            mip_levels: 1,
+        };
+        let gray = icon.in_gray().rgba;
+        assert!(
+            gray[..3].iter().all(|it| (180..=205).contains(it)),
+            "{gray:?}"
+        );
+        assert_eq!(gray[3..], [200, 0, 0, 0, 0]);
     }
 
     #[test]

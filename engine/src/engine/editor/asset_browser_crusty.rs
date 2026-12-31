@@ -7,7 +7,7 @@
 use crate::engine::assets::asset_source::with_slashes;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
@@ -18,7 +18,8 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    group_digits, paint_chevron, splitter_color, ChevronDirection, EmptyState, Label, Tooltip,
+    group_digits, paint_chevron, show_tooltip_for, splitter_color, ChevronDirection, EmptyState,
+    Label, Note, SectionTitle, Tooltip,
 };
 use crusty_gui::widgets::{Button, ScrollArea, Splitter, TextEdit};
 
@@ -27,8 +28,9 @@ use super::asset_browser::{
     DeleteTarget, DragPayload, Duplicate, FolderNode, RenameTarget, ViewMode,
 };
 use super::asset_toolbar_crusty::{asset_toolbar, FOLDERS_MIN_W};
-use super::dialogs_crusty::confirm_dialog;
+use super::dialogs_crusty::confirm_dialog_with;
 use super::icons::{own_colors, paint_icon};
+use super::pick_list::{line_text, name_text};
 use super::scene_pictures;
 use crate::engine::assets::{AssetId, AssetType};
 use crate::engine::utils::file_manager::REVEAL_LABEL;
@@ -2076,7 +2078,7 @@ fn render_delete_confirmation(
         DeleteTarget::Folder { .. } => (format!("Delete the folder {name}?"), "Delete Folder"),
     };
 
-    let warning = match &confirmation.target {
+    let message = match &confirmation.target {
         DeleteTarget::Asset { .. } => {
             format!("content/{path}\n\nThis deletes the file from disk. You can’t undo it.")
         }
@@ -2086,28 +2088,20 @@ fn render_delete_confirmation(
             item_count(confirmation.file_count)
         ),
     };
-    let mut message = format!("Content/{path}\n\n{warning}");
-    if !users.is_empty() {
-        message.push_str("\n\nUsed by");
-        for user in users.iter().take(5) {
-            message.push('\n');
-            message.push_str(user);
+    let more = |ui: &mut Ui| {
+        if !users.is_empty() {
+            used_by(ui, users, icons);
         }
-        if users.len() > 5 {
-            message.push_str(&format!(
-                "\nand {} more",
-                group_digits((users.len() - 5) as u64)
-            ));
+        if confirmation.unreadable > 0 {
+            ui.add_space(8.0);
+            let count = group_digits(confirmation.unreadable as u64);
+            let text = format!("Couldn’t check {count} files for references.");
+            Note::new(&text).warning().show(ui);
         }
-    }
-    if confirmation.unreadable > 0 {
-        message.push_str(&format!(
-            "\n\nCouldn’t check {} files for references.",
-            group_digits(confirmation.unreadable as u64)
-        ));
-    }
+    };
     ui.name_next(called);
-    match confirm_dialog(ui, [&title, &message, "Delete Permanently"], icons) {
+    let texts = [title.as_str(), &message, "Delete Permanently"];
+    match confirm_dialog_with(ui, texts, icons, more) {
         Some(true) => confirm_delete(panel),
         Some(false) => panel.delete_confirmation = None,
         None => {
@@ -2116,6 +2110,49 @@ fn render_delete_confirmation(
             }
         }
     }
+}
+
+/// All that will miss what is deleted. The list scrolls, so that nothing is left out.
+fn used_by(ui: &mut Ui, users: &[String], icons: &HashMap<String, TextureId>) {
+    const USER_H: f32 = 24.0;
+    const PAD: f32 = 8.0;
+    /// The half of one says that there are more.
+    const MOST: f32 = 5.5;
+    let count = group_digits(users.len() as u64);
+    let title = SectionTitle::new("Used by").note(&count);
+    title.show(ui);
+    let style = ui.style();
+    let height = USER_H * (users.len() as f32).min(MOST);
+    let slot = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, height));
+    ui.painter()
+        .rect_filled(slot, style.rounding.widget, style.read_ground());
+    let list = ScrollArea::new(height).auto_shrink(false).inset(0.0);
+    list.spacing(0.0).show(ui, |ui| {
+        for user in users {
+            let row = ui.allocate(Vec2::new(ui.available_size().x, USER_H));
+            // An entity of an open scene, or else a file.
+            let (icon, kind) = match AssetType::from_path(Path::new(user)) {
+                AssetType::Unknown => ("entity", "Entity"),
+                _ => (AssetType::icon_of(user), AssetType::name_of(user)),
+            };
+            if let Some(icon) = icons.get(icon) {
+                let center = Pos2::new(row.min.x + PAD + 8.0, row.center().y);
+                paint_icon(ui, *icon, center, 16.0, own_colors(false));
+            }
+            let dim = style.palette.text_secondary;
+            let kind_w = ui.painter().measure_text(kind, style.fonts.body, None).x;
+            let end = row.max.x - PAD - kind_w;
+            line_text(ui, end, row, kind_w + 1.0, kind, dim);
+            let left = row.min.x + PAD + 24.0;
+            let room = end - PAD - left;
+            name_text(ui, left, row, room, user, style.palette.text);
+            ui.record_named(Id::new(("user", user)), WidgetKind::Label, user, row);
+            let is_cut = ui.painter().measure_text(user, style.fonts.body, None).x > room;
+            if is_cut && ui.contains_pointer(row) {
+                show_tooltip_for(ui, row, user);
+            }
+        }
+    });
 }
 
 // ─── drag payload sync ──────────────────────────────────────────────────

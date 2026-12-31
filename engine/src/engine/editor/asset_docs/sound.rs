@@ -315,7 +315,7 @@ mod tests {
     fn it_says_what_the_file_is() {
         let mono = doc(1);
         assert_eq!(mono.length, 1.0);
-        assert_eq!(mono.facts[0].1, "1.00 s");
+        assert_eq!(mono.facts[0].1, "1.000 s");
         assert_eq!(mono.facts[1].1, "8\u{2009}000 Hz");
         assert_eq!(mono.facts[2].1, "Mono");
         assert!(mono.wave[1].is_empty());

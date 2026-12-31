@@ -16,10 +16,11 @@ use game_shared::net::local::{LOCAL_HOST, LOCAL_MODULE};
 
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetSlot;
-use super::build_dialog::{BuildDialog, BuildProfile, BuildState, BuildTarget};
+use super::build_dialog::{is_error_line, BuildDialog, BuildProfile, BuildState, BuildTarget};
 use super::dialogs_crusty::dialog_window;
 use super::icons::paint_icon;
 use super::path_field::{Browse, PathField};
+use super::pick_list::line_text;
 use super::settings_crusty::{ProjectPage, SettingsState};
 use super::settings_rows::{address_problem, below, choice, module_problem, GAP};
 use super::theme::Palette;
@@ -48,41 +49,122 @@ pub fn build_window(
         .open(&mut open)
         .show(ui, |ui| {
             let is_running = build.running().is_some();
-            let before = (build.settings.target, build.settings.profile);
+            let before = built_with(build);
             what_and_where(ui, build, is_running);
             if build.settings.target != BuildTarget::MpServer {
                 from_the_project(ui, build, project, assets, icons, is_running);
             }
-            if before != (build.settings.target, build.settings.profile) {
+            if before != built_with(build) {
                 build.forget_result();
             }
             ui.add_space(8.0);
-            how_far(ui, build, project, icons);
+            let error = field_error(build, project);
+            how_far(ui, build, project, icons, error);
             ui.add_space(12.0);
+            footer(ui, build, error);
+        });
+    build.open &= open;
+}
 
-            let publishes = build.settings.target == BuildTarget::MpServer;
-            let does = match (&build.state, publishes) {
+/// What came of a build is only about these.
+fn built_with(build: &BuildDialog) -> (BuildTarget, BuildProfile, String) {
+    let settings = &build.settings;
+    (
+        settings.target,
+        settings.profile,
+        settings.output_dir.clone(),
+    )
+}
+
+/// What is wrong in a field, which says it itself.
+fn field_error(build: &BuildDialog, project: &SettingsState) -> Option<&'static str> {
+    let settings = &build.settings;
+    let joins = settings.target != BuildTarget::Standalone;
+    let server = || {
+        let host = address_problem(&settings.server_uri);
+        host.or_else(|| module_problem(&settings.module))
+    };
+    let has_scene = settings.target == BuildTarget::MpServer
+        || asset_source::exists(&project.project.default_scene);
+    let server = joins.then(server).flatten();
+    server.or((!has_scene).then_some(NO_SCENE))
+}
+
+const NO_SCENE: &str = "This scene is not there. The game needs one to start with.";
+
+/// What a button of the footer does.
+#[derive(Clone, Copy)]
+enum Does {
+    Close,
+    Build,
+    Stop,
+    Reveal,
+    Run,
+}
+
+fn footer(ui: &mut Ui, build: &mut BuildDialog, error: Option<&str>) {
+    let publishes = build.settings.target == BuildTarget::MpServer;
+    let why = error.map(str::to_string).or_else(|| build.blocked());
+    let start = |name: &str| Button::new(name).blocked(why.clone());
+    let close = || (Button::new("Close"), Does::Close);
+    let (left, right) = match &build.state {
+        BuildState::Building | BuildState::Packing => {
+            let ends = build.is_stopping().then_some("It ends in a moment");
+            let name = if publishes {
+                "Stop Publishing"
+            } else {
+                "Stop Build"
+            };
+            let stop = Button::new(name).danger_outline().blocked(ends);
+            let hide = Button::new("Hide").tooltip("The build goes on. The status bar shows it");
+            (vec![(stop, Does::Stop)], vec![(hide, Does::Close)])
+        }
+        BuildState::Success { .. } if publishes => {
+            let again = start("Publish Again");
+            let close = Button::new("Close").primary();
+            (vec![], vec![(again, Does::Build), (close, Does::Close)])
+        }
+        BuildState::Success { .. } => {
+            let run = Button::new("Run Game").primary();
+            let run = run.tooltip("Starts the game that was built, in a window of its own");
+            let right = vec![
+                close(),
+                (start("Build Again"), Does::Build),
+                (run, Does::Run),
+            ];
+            (vec![(Button::new(REVEAL_LABEL), Does::Reveal)], right)
+        }
+        state => {
+            let name = match (state, publishes) {
                 (BuildState::Failed { .. }, _) => "Try Again",
-                (BuildState::Success { .. }, true) => "Publish Again",
-                (BuildState::Success { .. }, false) => "Build Again",
+                (BuildState::Stopped, true) => "Publish Again",
+                (BuildState::Stopped, false) => "Build Again",
                 (_, true) => "Publish",
                 (_, false) => "Build",
             };
-            let why = match is_running {
-                true => Some("A build is going on".to_string()),
-                false => build.blocked(),
-            };
-            let close = if is_running { "Hide" } else { "Close" };
-            let bar = ButtonBar::new()
-                .right(Button::new(close))
-                .right(Button::new(does).primary().blocked(why));
-            match bar.show(ui) {
-                Some(0) => build.open = false,
-                Some(_) => build.start_build(),
-                None => {}
+            let build = (start(name).primary(), Does::Build);
+            (vec![], vec![close(), build])
+        }
+    };
+    let does: Vec<Does> = left.iter().chain(&right).map(|(_, does)| *does).collect();
+    let bar = left
+        .into_iter()
+        .fold(ButtonBar::new(), |bar, (button, _)| bar.left(button));
+    let bar = right
+        .into_iter()
+        .fold(bar, |bar, (button, _)| bar.right(button));
+    match bar.show(ui).map(|at| does[at]) {
+        None => {}
+        Some(Does::Close) => build.open = false,
+        Some(Does::Build) => build.start_build(),
+        Some(Does::Stop) => build.stop_build(),
+        Some(Does::Reveal) => {
+            if let Ok(folder) = std::path::absolute(&build.settings.output_dir) {
+                reveal(&folder);
             }
-        });
-    build.open &= open;
+        }
+        Some(Does::Run) => build.run_game(),
+    }
 }
 
 fn row<'a>(label: &'a str, help: &'a str) -> FormRow<'a> {
@@ -199,8 +281,7 @@ fn from_the_project(
     const NAME: &str = "Start scene";
     let scene = &mut project.project.default_scene;
     let is_missing = !asset_source::exists(scene);
-    let problem =
-        is_missing.then_some("This scene is not there. The game needs one to start with.");
+    let problem = is_missing.then_some(NO_SCENE);
     let mut chosen = None;
     let help = "The game starts with it. This changes Project Settings";
     row(NAME, help).warning(problem).show(ui, |ui| {
@@ -269,15 +350,19 @@ fn how_far(
     build: &BuildDialog,
     project: &mut SettingsState,
     icons: &HashMap<String, TextureId>,
+    error: Option<&str>,
 ) {
     let status = Palette::invariant_status();
     let icon = |name: &str| icons.get(name).copied();
-    // What stands in the way comes first.
-    if let (None, Some(why)) = (build.running(), build.blocked()) {
+    // What stands in the way comes first, if no field says it.
+    let blocked = build.blocked().filter(|_| error.is_none());
+    if let (None, Some(why)) = (build.running(), blocked) {
         let save = build.waits_for_save().then_some("Save Project Settings");
         if Note::new(&why).warning().button(save).show(ui) {
-            // The settings window says why it could not, and so does the console.
-            let _ = project.save_project();
+            // If it could not, the settings window shows the field that is wrong.
+            if project.save_project().is_err() {
+                project.open_at_error(ui);
+            }
         }
         if build.state == BuildState::Idle {
             return;
@@ -304,16 +389,29 @@ fn how_far(
             };
             let text = format!("{done} \u{b7} {megabytes:.1} MB");
             state_line(ui, icon("success"), status.success, &text);
-            let folder = std::path::absolute(&build.settings.output_dir);
-            if let (true, Ok(folder)) = (build.settings.target != BuildTarget::MpServer, folder) {
-                ui.add_space(6.0);
-                if Button::new(REVEAL_LABEL).show(ui).clicked {
-                    reveal(&folder);
-                }
-            }
         }
         BuildState::Failed { error } => {
             state_line(ui, icon("error"), status.error, error);
+            // The first one is what the others come from.
+            let cause = build.recent_lines().iter().find(|line| is_error_line(line));
+            let cause = cause.and_then(|line| line.split_once(": "));
+            if let Some((_, cause)) = cause.filter(|(_, cause)| *cause != error) {
+                ui.add_space(2.0);
+                let words = Label::new(cause).color(ui.style().palette.text_secondary);
+                ui.horizontal(|ui| {
+                    ui.add_space(ICON + 6.0);
+                    ui.vertical(|ui| ui.named("cause", |ui| words.show(ui)));
+                });
+            }
+            log(ui, build);
+        }
+        BuildState::Stopped => {
+            let dim = ui.style().palette.text_secondary;
+            let text = match build.settings.target {
+                BuildTarget::MpServer => "You stopped it. Players may still join the old server.",
+                _ => "You stopped the build. The output folder has what it had before.",
+            };
+            state_line(ui, icon("info"), dim, text);
             log(ui, build);
         }
     }
@@ -328,16 +426,45 @@ fn log(ui: &mut Ui, build: &BuildDialog) {
     }
     ui.add_space(8.0);
     let style = ui.style();
-    let slot = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, LOG_H));
-    let fill = style.palette.input;
-    let (dim, small) = (style.palette.text_secondary, style.fonts.small);
-    ui.painter().rect_filled(slot, 4.0, fill);
+    let palette = style.palette;
+    let width = ui.available_size().x;
+    let height = style.metrics.control_height;
+    let head = ui.allocate(Vec2::new(width, height));
+    let dim = palette.text_secondary;
+    line_text(ui, head.min.x, head, width * 0.5, "Log", dim);
+    let copy = Button::new("Copy Log").ghost();
+    let copy = copy.tooltip("Copy the lines below").takes_focus(false);
+    let copy_w = copy.desired_size(ui).x;
+    let at = Pos2::new(head.max.x - copy_w, head.min.y);
+    let at = Rect::from_min_size(at, Vec2::new(copy_w, height));
+    if copy.at(at).show(ui).clicked {
+        crusty_gui::clipboard::set_text(lines.join("\n"));
+    }
+    ui.add_space(GAP);
+
+    let slot = Rect::from_min_size(ui.cursor(), Vec2::new(width, LOG_H));
+    let small = style.fonts.small;
+    ui.painter().rect_filled(slot, 4.0, palette.input);
+    // Once it is over, the first line that says what went wrong comes into view, one time.
+    let is_running = build.running().is_some();
+    let goes_to = lines.iter().position(|line| is_error_line(line));
+    let goes_to = goes_to.filter(|_| !is_running);
+    let shown = Id::new("log of a build that failed");
+    let was_shown = ui.ctx().memory.data_get(shown).copied();
+    let is_new = was_shown != Some(goes_to);
+    ui.ctx_mut().memory.data_insert(shown, goes_to);
+    let red = Palette::invariant_status().error;
     let area = ScrollArea::new(LOG_H).auto_shrink(false);
-    area.inset(8.0).stick_to_bottom(true).show(ui, |ui| {
+    area.inset(8.0).stick_to_bottom(is_running).show(ui, |ui| {
         ui.add_space(6.0);
-        for line in lines {
-            let line = Label::new(line).size(small).color(dim);
-            line.mono().show(ui);
+        for (at, line) in lines.iter().enumerate() {
+            let color = if is_error_line(line) { red } else { dim };
+            let start = ui.cursor();
+            Label::new(line).size(small).color(color).mono().show(ui);
+            if is_new && goes_to == Some(at) {
+                let height = ui.cursor().y - start.y;
+                ui.scroll_to(Rect::from_min_size(start, Vec2::new(1.0, height)));
+            }
         }
         ui.add_space(6.0);
     });

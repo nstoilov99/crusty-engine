@@ -41,6 +41,26 @@ pub(super) fn asset_name(path: &str) -> &str {
     }
 }
 
+/// From the edge of a slot that is only read to its text.
+const READ_PAD: f32 = 6.0;
+/// One of two lines in it.
+const READ_LINE: f32 = 16.0;
+
+/// As much of a name as there is room for, up to the end of a word if there is one, and the
+/// rest of it.
+fn in_two_lines(name: &str, mut fits: impl FnMut(&str) -> bool) -> (&str, &str) {
+    if fits(name) {
+        return (name, "");
+    }
+    let ends = name.char_indices().map(|(at, _)| at).skip(1);
+    let most = ends.take_while(|at| fits(&name[..*at])).last();
+    let Some(most) = most else {
+        return (name, "");
+    };
+    let word = name[..most].rfind(['_', '-', ' ']).map(|at| at + 1);
+    name.split_at(word.unwrap_or(most))
+}
+
 /// As people count: `wood 2` is before `wood 10`.
 fn in_order(a: &str, b: &str) -> std::cmp::Ordering {
     fn parts(name: &str) -> Vec<(u64, String)> {
@@ -113,6 +133,8 @@ pub(super) struct AssetSlot<'a> {
     pub window_thumbs: Option<&'a HashMap<AssetId, TextureId>>,
     /// It ends where the fields of the rows around it do, which have a reset arrow behind them.
     pub ends_like_rows: bool,
+    /// What an empty reference means, e.g. automatic preview selection.
+    pub empty_label: &'a str,
 }
 
 impl<'a> AssetSlot<'a> {
@@ -129,6 +151,7 @@ impl<'a> AssetSlot<'a> {
             parent: None,
             window_thumbs: None,
             ends_like_rows: false,
+            empty_label: "None",
         }
     }
 
@@ -267,37 +290,44 @@ impl<'a> AssetSlot<'a> {
         let shown = clip.unwrap_or(asset_name(path));
         let (text, color) = match shown {
             "" if self.mixed => (MIXED, style.palette.text_secondary),
-            "" => ("None", style.palette.text_secondary),
+            "" => (self.empty_label, style.palette.text_secondary),
             name if missing => (name, status.error),
             name => (name, style.palette.text),
         };
         if self.is_read_only {
             let whole = Rect::from_min_max(name_rect.min, Pos2::new(rect.max.x, name_rect.max.y));
             let is_line = layout == Layout::Line;
-            let slot = ReadSlot::new(text).color(color);
-            let slot = slot.icon(icon.filter(|_| is_line));
-            // With the room of the second line it says from whom.
-            let note = self.parent.filter(|_| is_line).map_or("", |_| "inherited");
-            slot.note(note).show_in(ui, whole);
+            // Beside a big picture a long name has two lines: there are no buttons here.
+            let slot = match is_line {
+                true => rect,
+                false => Rect::from_min_max(whole.min, rect.max),
+            };
+            let (first, rest) = match is_line {
+                true => (text, ""),
+                false => in_two_lines(text, |text| {
+                    let size = ui.painter().measure_text(text, style.fonts.body, None);
+                    size.x <= slot.width() - 2.0 * READ_PAD
+                }),
+            };
+            let shown = if rest.is_empty() { first } else { "" };
+            let read = ReadSlot::new(shown).color(color);
+            read.icon(icon.filter(|_| is_line)).show_in(ui, slot);
             ui.name_next(self.name);
-            if let Some(node) = ui.record(pid.with("read"), WidgetKind::Label, "", whole) {
+            if let Some(node) = ui.record(pid.with("read"), WidgetKind::Label, "", slot) {
                 node.text = path.into();
             }
-            if let (Some(parent), false) = (self.parent, is_line) {
-                let below = Rect::from_min_max(Pos2::new(whole.min.x, buttons.y), rect.max);
-                let from = format!("From {parent}");
-                let dim = style.palette.text_secondary;
-                pick_list::name_text(
-                    ui,
-                    below.min.x + 6.0,
-                    below,
-                    below.width() - 6.0,
-                    &from,
-                    dim,
-                );
+            if !rest.is_empty() {
+                let (left, room) = (slot.min.x + READ_PAD, slot.width() - 2.0 * READ_PAD);
+                let middle = slot.center().y;
+                let line = |top: f32| {
+                    let size = Vec2::new(slot.width(), READ_LINE);
+                    Rect::from_min_size(Pos2::new(slot.min.x, top), size)
+                };
+                pick_list::name_text(ui, left, line(middle - READ_LINE), room, first, color);
+                pick_list::name_text(ui, left, line(middle), room, rest, color);
             }
             let title = match self.parent {
-                Some(parent) => format!("{text}, from {parent}. Open the parent to change it"),
+                Some(parent) => format!("{text}\nFrom {parent}. Open the parent to change it"),
                 None => shown.to_string(),
             };
             if !title.is_empty() {
@@ -717,6 +747,18 @@ fn footer(ui: &mut Ui, count: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_name_goes_on_at_a_word() {
+        let split = |name, most: usize| in_two_lines(name, |text: &str| text.len() <= most);
+        assert_eq!(split("Duck_albedo", 20), ("Duck_albedo", ""));
+        assert_eq!(
+            split("Duck_blinn3-fx_albedo", 18),
+            ("Duck_blinn3-fx_", "albedo")
+        );
+        assert_eq!(split("Wallpaper", 4), ("Wall", "paper"));
+        assert_eq!(split("Wallpaper", 0), ("Wallpaper", ""));
+    }
 
     #[test]
     fn names_with_numbers_are_in_the_order_of_the_numbers() {
