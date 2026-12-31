@@ -76,10 +76,11 @@ impl Splitter {
         let id = ui.alloc_id(("splitter", &self.id_source));
         let bar_id = id.with("bar");
 
+        // Read as its user: that keeps where the divider was put for as long as it is shown.
         let mut ratio = ui
-            .ctx()
+            .ctx_mut()
             .memory
-            .data_get::<SplitterState>(id)
+            .data_get_mut::<SplitterState>(id)
             .map(|s| s.ratio)
             .unwrap_or(self.default_ratio);
 

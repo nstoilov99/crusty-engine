@@ -11,7 +11,7 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Event, Key, Modifiers, MouseButton};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::widgets::{
-    Checkbox, ComboBox, DragValue, SelectableValue, TextEdit, context_menu_for,
+    Checkbox, ComboBox, DragValue, SelectableValue, Splitter, TextEdit, context_menu_for,
 };
 
 fn key(key: Key) -> Vec<Event> {
@@ -580,4 +580,31 @@ fn a_toolbar_is_one_stop_for_tab() {
     assert_eq!(frame(&mut h, back), [false, false, true, true]);
     assert_eq!(frame(&mut h, key(Key::Space)), [false, false, false, true]);
     frame(&mut h, key(Key::Escape));
+}
+
+#[test]
+fn a_divider_stays_where_it_was_put() {
+    let mut h = harness_or_skip!([400, 200]);
+    let mut frame = |h: &mut common::Harness, events| {
+        let mut left = 0.0;
+        h.frame(events, |ui: &mut Ui| {
+            let sides = Splitter::horizontal("sides").min_sizes(20.0, 20.0);
+            sides.show(ui, |ui| left = ui.available_size().x, |_| {});
+        });
+        left
+    };
+    let default = frame(&mut h, Vec::new());
+    let middle = Pos2::new(200.0, 100.0);
+    let to = Pos2::new(100.0, 100.0);
+    frame(&mut h, vec![Event::PointerMoved(middle)]);
+    frame(&mut h, common::click(middle));
+    frame(&mut h, vec![Event::PointerMoved(to)]);
+    let put = frame(&mut h, common::release(to));
+    assert!(put < default - 80.0, "{put} of {default}");
+    // Long after the drag, with nothing that touches it.
+    let mut later = put;
+    for _ in 0..30 {
+        later = frame(&mut h, Vec::new());
+    }
+    assert_eq!(later, put);
 }
