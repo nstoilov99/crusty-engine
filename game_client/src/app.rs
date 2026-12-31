@@ -4585,7 +4585,6 @@ impl App {
                                         sculpt: can_sculpt.then_some(&mut vp.sculpt),
                                         physics_inactive,
                                         scripting_inactive,
-                                        game_has_mouse,
                                         claw_inactive,
                                         settings: scene_settings,
                                         waiting: &waiting,
@@ -6990,7 +6989,6 @@ impl App {
         let memory_allocator = self.core.renderer.gpu.memory_allocator.clone();
         let command_buffer_allocator = self.core.renderer.gpu.command_buffer_allocator.clone();
         let play_mode = self.play_mode();
-        let game_has_mouse = self.game_has_mouse();
         let active_scene_id = self.editor.scene.registry.active_id;
         let scene_name = self.editor.scene.current_scene_name.clone();
         // A floated Details/Variables panel follows the main dock's focused
@@ -7304,7 +7302,6 @@ impl App {
                                 sculpt: can_sculpt.then_some(&mut editor.viewport.sculpt),
                                 physics_inactive: float_physics_inactive,
                                 scripting_inactive: float_scripting_inactive,
-                                game_has_mouse,
                                 claw_inactive: float_claw_inactive,
                                 settings: scene_settings,
                                 waiting: &waiting,

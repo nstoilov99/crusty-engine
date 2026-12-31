@@ -15,16 +15,15 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    context_menu_at, context_menu_opens, format_number, show_tooltip_for, Button, Checkbox,
-    CollapsingHeader, ComboBox, DragValue, EmptyState, HintStrip, Label, Popup, ScrollArea,
-    SelectableValue, TextEdit,
+    context_menu_at, context_menu_opens, format_number, group_digits, show_tooltip_for, Button,
+    Checkbox, CollapsingHeader, ComboBox, DragValue, EmptyState, HintStrip, Label, Popup,
+    ScrollArea, SelectableValue, TextEdit,
 };
 use hecs::Entity;
 use schema::{Field, Kind, Schema, Step, Type, Value};
 use uuid::Uuid;
 
 use super::asset_browser::AssetBrowserPanel;
-use super::asset_field_crusty::asset_name;
 use super::commands::ChangeCommand;
 use super::component_looks::{has_no_effect, icon_of, look_of, notes, other_names, Note, PRESETS};
 use super::edits::Targets;
@@ -40,7 +39,7 @@ use super::object_values_crusty::{object_value_rows, read_object_values, SceneOb
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
 use super::prefab_apply::Applied;
-use super::read_rows::{number_slot, read_out, slot, word, Pictures, ReadRows};
+use super::read_rows::{number_slot, read_out, slot, word, Pictures, Piece, ReadRows};
 use super::row_layout::{
     center_checkbox, draw_label, label_of, label_width, End, LabelOf, END_W, FIELD_H, MARGIN,
 };
@@ -69,6 +68,10 @@ const HEADER_H: f32 = 40.0;
 const LIVE: &str = "Live";
 /// Of what it says when the search finds nothing.
 const NOTHING_H: f32 = 150.0;
+/// Of the line that says that the game runs: that of the bar of a section.
+const STRIP_H: f32 = 26.0;
+/// What a search field needs beside its hint: the glass, the edges and the \u{d7}.
+const HINT_ROOM: f32 = 56.0;
 /// Below the last row, so that the edge of the panel does not touch it.
 const END_PAD: f32 = 8.0;
 /// How far right the rows of a section begin, below its picture.
@@ -122,8 +125,6 @@ pub struct InspectorPanelCtx<'a> {
     /// just do nothing — so the inspector says so rather than pretending.
     pub physics_inactive: bool,
     pub scripting_inactive: bool,
-    /// The game that runs has the mouse and the keys: the editor gets them with a key.
-    pub game_has_mouse: bool,
     /// Claw scripts do not run in this world: the plugin is off, or it is not
     /// the world the editor started with.
     pub claw_inactive: bool,
@@ -167,7 +168,6 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 sculpt,
                 physics_inactive,
                 scripting_inactive,
-                game_has_mouse,
                 claw_inactive,
                 settings,
                 waiting,
@@ -186,7 +186,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
             }
 
             if read_only {
-                live_strip(ui, *play_mode, *game_has_mouse, icons);
+                live_strip(ui, *play_mode);
             }
             let Some(entity) = selection.primary() else {
                 let request = render_scene_settings(ui, *scene, settings, icons, read_only);
@@ -299,8 +299,13 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, rea
             [entity] => scene.name_of(*entity),
             all => format!("{} Entities", all.len()),
         };
+        // Where the field of the name is, on the ground of what can only be read.
+        let room = match read_only && shown.is_one() {
+            true => slot(ui, line),
+            false => line,
+        };
         let color = style.palette.text;
-        pick_list::line_text(ui, left, line, line.width(), &name, color);
+        pick_list::line_text(ui, room.min.x, line, room.width(), &name, color);
     }
 
     let entities = shown.targets.entities;
@@ -349,17 +354,26 @@ fn render_tools(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, read
     let id = Id::new("inspector tools");
     ui.run_at(row, Direction::LeftToRight, id, options, |ui| {
         let add = Button::new("Add").icon(shown.icons.get("add").copied());
-        let add_w = match read_only {
-            true => 0.0,
-            false => add.desired_size(ui).x + 4.0,
-        };
+        let add_w = add.desired_size(ui).x + 4.0;
         let width = (row.width() - add_w).max(40.0);
-        let hint = "Search components";
+        // It finds both. The list of Add Component has "Search components": only those.
+        let long = "Search components and fields";
+        let font = ui.style().fonts.body;
+        let long_w = ui.painter().measure_text(long, font, None).x;
+        let hint = match long_w + HINT_ROOM <= width {
+            true => long,
+            false => "Search fields",
+        };
         let search = &mut panel.search_filter;
         search_field(ui, "filter", search, hint, width);
-        if !read_only {
-            let at = Pos2::new(row.max.x - add_w + 4.0, row.min.y);
-            let rect = Rect::from_min_max(at, row.max);
+        let at = Pos2::new(row.max.x - add_w + 4.0, row.min.y);
+        let rect = Rect::from_min_max(at, row.max);
+        if read_only {
+            // It stays where it is, so that the search is as wide as before.
+            let why = "The game is running. Stop it to add components";
+            ui.name_next("add component");
+            add.blocked(Some(why)).at(rect).show(ui);
+        } else {
             add_component(ui, panel, shown, add, rect);
         }
     });
@@ -454,12 +468,10 @@ fn scene_rows(
             match settings.file {
                 "" => read_out(ui, room, &[word("Not saved yet", dim)], ""),
                 file => {
-                    // All of the path if it has room, and else the name, as that of an
-                    // asset. Both ends of a long one stay.
+                    // Always the path below the content folder, with its ending. Of one
+                    // that does not fit, the end is what counts.
                     let font = ui.style().fonts.body;
-                    let fits = ui.painter().measure_text(file, font, None).x <= room.width();
-                    let short = if fits { file } else { asset_name(file) };
-                    let shown = ui.painter().elide(short, font, room.width(), Elide::Middle);
+                    let shown = ui.painter().elide(file, font, room.width(), Elide::Start);
                     read_out(ui, room, &[word(&shown, text)], file);
                     if shown != file && ui.contains_pointer(room) {
                         show_tooltip_for(ui, room, file);
@@ -477,7 +489,7 @@ fn scene_rows(
             let all = ui.available();
             let room = slot(ui, all);
             let Some(entity) = camera else {
-                state_text(ui, room, Some(false), "No active camera", icons);
+                state_text(ui, room, Some(false), "No active camera", "", icons);
                 return;
             };
             let name = scene.name_of(entity);
@@ -488,7 +500,7 @@ fn scene_rows(
             }
             let room = Rect::from_min_max(Pos2::new(left, room.min.y), room.max);
             read_out(ui, room, &[word(&name, text)], &name);
-            let tip = format!("Select {name}. The game starts with this camera.");
+            let tip = format!("Select {name}\nThe game starts with this camera.");
             if row_action(ui, all, icon("locate"), "Select", &tip) {
                 *request = Some(InspectorRequest::Select(entity));
             }
@@ -499,7 +511,7 @@ fn scene_rows(
             let all = ui.available();
             let number = format_number(settings.gravity_z, 1, 2);
             number_slot(ui, all, &number, "m/s\u{b2}");
-            let tip = "The same in every scene. Opens Project Settings \u{25b8} Physics.";
+            let tip = "Open Project Settings \u{25b8} Physics\nGravity is the same in every scene.";
             if !read_only && row_action(ui, all, icon("settings"), "Change\u{2026}", tip) {
                 *request = Some(InspectorRequest::OpenPhysicsSettings);
             }
@@ -509,13 +521,30 @@ fn scene_rows(
         let cooks = property_row(ui, "Collision", |ui| {
             let all = ui.available();
             let room = slot(ui, all);
-            let (state, text) = match settings.collision {
-                CookedCollision::Current => (Some(true), "Cooked"),
-                CookedCollision::Missing => (Some(false), "Needs cooking"),
-                CookedCollision::Unsaved => (None, "Cooked when you save"),
-                CookedCollision::Cooking => (None, "Cooking\u{2026}"),
+            // Short enough for a narrow panel: the tooltip has the sentence.
+            let (state, text, tip) = match settings.collision {
+                CookedCollision::Current => (
+                    Some(true),
+                    "Cooked",
+                    "The game's collision is built from the scene as it is saved.",
+                ),
+                CookedCollision::Missing => (
+                    Some(false),
+                    "Needs cooking",
+                    "The scene has no collision for the game yet.",
+                ),
+                CookedCollision::Unsaved => (
+                    None,
+                    "On save",
+                    "The collision is cooked when you save the scene.",
+                ),
+                CookedCollision::Cooking => (
+                    None,
+                    "Cooking\u{2026}",
+                    "The game's collision is being built.",
+                ),
             };
-            state_text(ui, room, state, text, icons);
+            state_text(ui, room, state, text, tip, icons);
             if !needs_cook {
                 return false;
             }
@@ -539,12 +568,14 @@ fn scene_rows(
 }
 
 /// A state in a row that cannot be changed: its picture and its word, so that the colour
-/// is not all that says it. `None` is one that is neither good nor bad.
+/// is not all that says it. `None` is one that is neither good nor bad. `tip` says more
+/// about it to somebody who points at it.
 fn state_text(
     ui: &mut Ui,
     room: Rect,
     state: Option<bool>,
     text: &str,
+    tip: &str,
     icons: &HashMap<String, TextureId>,
 ) {
     let palette = ui.style().palette;
@@ -558,10 +589,18 @@ fn state_text(
         paint_icon(ui, icon, at, 16.0, own_colors(false));
     }
     let words = [word(text, words)];
+    let all = room;
     let room = Rect::from_min_max(Pos2::new(room.min.x + 20.0, room.min.y), room.max);
     // What a narrow panel cuts is whole in the tooltip.
-    if read_out(ui, room, &words, text) && ui.contains_pointer(room) {
-        show_tooltip_for(ui, room, text);
+    let is_cut = read_out(ui, room, &words, text);
+    let tip = match (is_cut, tip) {
+        (false, "") => return,
+        (true, "") => text.to_string(),
+        (true, tip) => format!("{text}\n{tip}"),
+        (false, tip) => tip.to_string(),
+    };
+    if ui.contains_pointer(all) {
+        show_tooltip_for(ui, all, &tip);
     }
 }
 
@@ -678,26 +717,54 @@ fn render_world_info(
     ui.add_space(4.0);
 
     let zones = match info.current_zone {
-        Some(z) => format!("{} (current: {z})", info.zone_count),
+        Some(zone) => format!("{}, now in zone {zone}", info.zone_count),
         None => info.zone_count.to_string(),
     };
     let of = |now: usize, all: usize| format!("{now} of {all}");
     let (worst, worst_unit) = match info.worst_ms {
-        Some(ms) => (format!("{ms:.2}"), "ms"),
+        Some(ms) => (format_number(ms, 2, 2), "ms"),
         None => ("Not measured yet".to_string(), ""),
     };
+    let chunks = of(info.chunks_resident, info.chunks_total);
+    // What each row is called, its value and unit, and what it means.
     let rows = [
-        ("Cell size", format!("{:.0}", info.cell_size), "m"),
-        ("Detailed cells", of(info.cells_shown, info.cells_total), ""),
         (
-            "Collision chunks",
-            of(info.chunks_resident, info.chunks_total),
-            "",
+            "Cell size",
+            format_number(info.cell_size, 1, 3),
+            "m",
+            "How long each side of a cell of the world is.",
         ),
-        ("Zones", zones, ""),
-        ("IO in flight", info.in_flight.to_string(), ""),
-        ("Ready queue", info.ready.to_string(), ""),
-        ("Worst frame", worst, worst_unit),
+        (
+            "Detailed cells",
+            of(info.cells_shown, info.cells_total),
+            "",
+            "The cells near the camera, which are shown in full detail.",
+        ),
+        (
+            "Collision loaded",
+            chunks,
+            "",
+            "The pieces of the collision that are loaded now.",
+        ),
+        ("Zones", zones, "", "The zones of the world."),
+        (
+            "Loading now",
+            info.in_flight.to_string(),
+            "",
+            "The pieces that are being read from the disk.",
+        ),
+        (
+            "Waiting to show",
+            info.ready.to_string(),
+            "",
+            "The pieces that are read and not yet in the scene.",
+        ),
+        (
+            "Slowest load",
+            worst,
+            worst_unit,
+            "The most time that loading took in one frame.",
+        ),
     ];
     let area = ScrollArea::new(ui.available_size().y).auto_shrink(false);
     let area = area.keep_gutter().inset(0.0).spacing(4.0);
@@ -706,8 +773,8 @@ fn render_world_info(
             render_brush(ui, icon("terrain"), sculpt, keymap);
         }
         component_section(ui, Bar::new(icon("info"), "Information"), |ui| {
-            for (label, value, unit) in rows {
-                property_row(ui, label, |ui| match unit {
+            for (label, value, unit, help) in rows {
+                help_row(ui, label, help, |ui| match unit {
                     "" => {
                         let room = slot(ui, ui.available());
                         read_out(ui, room, &[word(&value, text)], &value);
@@ -974,11 +1041,17 @@ pub(super) fn chevron(ui: &mut Ui, center: Pos2, open: bool, hovered: bool) {
 
 /// A row that is no field of a component: its label, then what `value` draws.
 fn property_row<R>(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui) -> R) -> R {
+    help_row(ui, label, "", value)
+}
+
+/// The same, with what the row is for in the tooltip of its label.
+fn help_row<R>(ui: &mut Ui, label: &str, help: &str, value: impl FnOnce(&mut Ui) -> R) -> R {
     let width = ui.available_size().x;
     let line = ui.allocate(Vec2::new(width, FIELD_H));
     let start = label_width(width);
     let text = LabelOf {
         text: label,
+        help,
         ..Default::default()
     };
     draw_label(ui, line, line, text, start);
@@ -1355,13 +1428,10 @@ fn read_components(
         }
     }
     if !lives.is_empty() {
-        // One name for what the game does right now, whether it runs or stands still.
+        // One name for what the game does right now, whether it runs or stands still: its
+        // picture says which, and so does the line at the top of the panel.
         let icon = if paused { "pause" } else { "play" };
-        let bar = Bar {
-            state: paused.then_some("Paused"),
-            ..Bar::new(shown.icon(icon), LIVE)
-        };
-        component_section(ui, bar, |ui| {
+        component_section(ui, Bar::new(shown.icon(icon), LIVE), |ui| {
             for live in &lives {
                 live_rows(ui, panel, shown, &objects, live);
             }
@@ -1435,6 +1505,7 @@ fn live_rows(
     group_label(ui, &live.title);
     let mut rows = ReadRows::new(objects, others);
     rows.help_key = &shown.help_key;
+    rows.is_live = true;
     let is_switch = |it: &&&Field| it.kind == Kind::Bool;
     let switches: Vec<&Field> = live.fields.iter().filter(is_switch).copied().collect();
     ui.named(&live.title, |ui| {
@@ -1600,36 +1671,35 @@ fn shown_fields<'a>(
 }
 
 /// Says once for the whole panel why nothing in it can be changed, and the key that ends
-/// that. The button for it is in the toolbar and in the viewport.
-fn live_strip(ui: &mut Ui, mode: PlayMode, has_mouse: bool, icons: &HashMap<String, TextureId>) {
+/// that: the same key at the same place, whether the game runs or stands still. A quiet
+/// line: the frame of the viewport, its chip and the status bar say the state as well.
+fn live_strip(ui: &mut Ui, mode: PlayMode) {
     let status = Palette::invariant_status();
     let (state, about, color) = match mode {
-        PlayMode::Paused => ("Paused", "Read-only, also while paused", status.warning),
+        PlayMode::Paused => ("Paused", "Read-only until you stop", status.warning),
         _ => ("Playing", "Read-only while the game runs", status.success),
     };
     let style = ui.style();
     let font = style.fonts.body;
     let width = ui.available_size().x;
-    let strip = ui.allocate(Vec2::new(width, FIELD_H + 6.0));
-    ui.painter().rect_filled(strip, 0.0, color.with_alpha(0.05));
+    let strip = ui.allocate(Vec2::new(width, STRIP_H));
+    ui.painter().rect_filled(strip, 0.0, style.palette.header);
     let (from, to) = (Pos2::new(strip.min.x, strip.max.y), strip.max);
     ui.painter()
         .line_segment(from, to, 1.0, style.palette.stroke);
-    let mut left = strip.min.x + MARGIN;
-    if let Some(&icon) = icons.get("lock") {
-        let at = Pos2::new(left + 8.0, strip.center().y);
-        paint_icon(ui, icon, at, 16.0, color);
-        left += 22.0;
-    }
-    // Neither key is in the key map: they are the same in every project.
-    let hints: &[(&str, &str)] = match has_mouse {
-        true => &[("F8", "Eject")],
-        false => &[("F5", "Stop")],
-    };
-    let hint = HintStrip::new(hints);
+    // The dot of the chip in the viewport and of the status bar.
+    let dot = Pos2::new(strip.min.x + MARGIN + 4.0, strip.center().y);
+    ui.painter().circle_filled(dot, 4.0, color);
+    let left = dot.x + 4.0 + 8.0;
+    // The key is not in the key map: it is the same in every project.
+    let hint = HintStrip::new(&[("F5", "Stop")]);
     let hint_w = hint.width(ui);
     let mut end = strip.max.x - MARGIN;
-    let state_w = ui.painter().measure_text(state, font, None).x + 8.0;
+    let medium = FontFamily::Medium;
+    let state_w = ui
+        .painter()
+        .measure_text_family(state, font, None, medium)
+        .x;
     // In a narrow panel the key goes first: the toolbar has it, too.
     if end - left >= state_w + hint_w + MARGIN {
         let at = Pos2::new(end - hint_w, strip.min.y);
@@ -1637,13 +1707,14 @@ fn live_strip(ui: &mut Ui, mode: PlayMode, has_mouse: bool, icons: &HashMap<Stri
         end = at.x - MARGIN;
     }
     let about_w = ui.painter().measure_text(about, font, None).x;
-    let about = match end - left >= state_w + about_w {
+    let about = match end - left >= state_w + 8.0 + about_w {
         true => about,
         false => "Read-only",
     };
     let room = Rect::from_min_max(Pos2::new(left, strip.min.y), Pos2::new(end, strip.max.y));
     let words = [
-        word(&format!("{state}  "), color),
+        Piece::new(state, medium, style.palette.text),
+        word("  ", style.palette.text),
         word(about, style.palette.text_secondary),
     ];
     ui.name_next("state");
@@ -2250,7 +2321,8 @@ fn show_skeleton(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
         let bar = Bar::new(shown.icon("skeleton"), "Skeleton");
         component_section(ui, bar, |ui| {
             property_row(ui, "Bones", |ui| {
-                row_text(ui, &skeleton.bones.len().to_string(), None);
+                let count = group_digits(skeleton.bones.len() as u64);
+                number_slot(ui, ui.available(), &count, "");
             });
             let mut now = skeleton.debug_draw_visible;
             property_row(ui, "Debug draw", |ui| row_checkbox(ui, &mut now, false));
@@ -2313,10 +2385,14 @@ fn show_animation_player(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<
     let mut now = before;
     let icon = shown.icon("animation");
     component_section(ui, Bar::new(icon, "Animation Player"), |ui| {
-        property_row(ui, "Clip", |ui| row_text(ui, &player.clip.name, None));
+        property_row(ui, "Clip", |ui| {
+            let room = slot(ui, ui.available());
+            let name = &player.clip.name;
+            read_out(ui, room, &[word(name, ui.style().palette.text)], name);
+        });
         let duration = player.clip.duration_seconds;
-        property_row(ui, "Duration", |ui| {
-            row_text(ui, &format!("{duration:.2} s"), None)
+        property_row(ui, "Length", |ui| {
+            number_slot(ui, ui.available(), &format_number(duration, 3, 3), "s");
         });
         property_row(ui, "Playback", |ui| {
             let is_playing = now.state == PlaybackState::Playing;
@@ -2337,7 +2413,7 @@ fn show_animation_player(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<
             }
         });
         drag_row(ui, "Time", &mut now.time, duration.max(0.001), "s");
-        drag_row(ui, "Speed", &mut now.speed, 10.0, "");
+        drag_row(ui, "Speed", &mut now.speed, 10.0, "\u{d7}");
         property_row(ui, "Loop", |ui| row_checkbox(ui, &mut now.looping, false));
     });
     if now != before {
@@ -2572,7 +2648,6 @@ mod tests {
                 sculpt: None,
                 physics_inactive: false,
                 scripting_inactive: false,
-                game_has_mouse: false,
                 claw_inactive: false,
                 settings: SceneSettings {
                     name: "s",
@@ -3965,7 +4040,10 @@ mod tests {
                         has_no_effect(&ty.key, &plain.key, &value, SceneView::new(&screen.world));
                     assert!(is_there || is_dead, "{name}: {fields:?}");
                 }
-                assert!(!screen.has("add component") && !screen.has("Name/Name"));
+                // The button stays where it is, and is off.
+                let tree = screen.ctx.ui_tree().expect("recorded");
+                let add = tree.find("add component").expect("there");
+                assert!(!add.enabled && !screen.has("Name/Name"));
             }
         }
     }
@@ -4111,7 +4189,7 @@ mod tests {
             ("Live/Character Movement/Grounded", "Grounded"),
             ("Live/Character Movement/Speed", "1.6 m/s"),
             ("Live/Character Movement/Velocity/z", "-0.25"),
-            ("Live/Character Movement/Climbing to", "None"),
+            ("Live/Character Movement/Climbing to", "Not now"),
             ("Character Movement/Walk speed", "1.6 m/s"),
             ("Character Movement/Turn rate", "720.0 °/s"),
         ] {
