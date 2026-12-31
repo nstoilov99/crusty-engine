@@ -7,6 +7,7 @@ use rust_engine::engine::editor::autosave::{self, Autosave, CopyOf, Left, LeftCo
 use rust_engine::engine::editor::blend_space_editor::BlendSpaceEditorState;
 use rust_engine::engine::editor::curve_editor::CurveEditorState;
 use rust_engine::engine::editor::graph_editor::GraphEditorState;
+use rust_engine::engine::editor::ground_edits::CopiedGround;
 use rust_engine::engine::editor::start_screen_crusty::ago;
 use rust_engine::engine::editor::table_samples;
 use rust_engine::engine::scene::load_scene_from_string;
@@ -234,17 +235,25 @@ impl App {
 
     /// In a tab of its own, in place of the one that has the scene as its file is.
     fn restore_scene(&mut self, path: &str, text: &str) -> Result<(), String> {
+        // Before a tab opens: it would have no ground, and get a newer copy without that.
+        let ground = CopiedGround::read(text)?;
+        let sectors = match ground.is_empty() {
+            true => Vec::new(),
+            false => read_manifest(path)?.sectors,
+        };
         let old = self.open_scene_on_file(path);
         self.open_in_new_tab(path, |registry, world| {
             load_scene_from_string(registry, world, text, path)
         })?;
         self.editor.scene.command_history.mark_unsaved();
         self.editor.scene.active_dirty = true;
-        let restored = self.editor.scene.roots.ground_mut().restore(text);
+        let edits = self.editor.scene.roots.ground_mut();
+        let told = edits.restore(ground, &sectors);
+        self.tell_of_ground(told);
         if let Some(old) = old {
             self.close_scene(old);
         }
-        restored
+        Ok(())
     }
 
     fn restore_prefab(&mut self, path: &str, text: String) -> Result<(), String> {

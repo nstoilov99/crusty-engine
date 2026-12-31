@@ -9,6 +9,7 @@
 use crate::collision::heights::is_in_reach;
 use crate::terrain::SECTOR_CELLS;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// The version that is supported.
 pub const WORLD_MANIFEST_VERSION: u32 = 2;
@@ -59,6 +60,13 @@ impl WorldManifest {
             return Err(format!(
                 "'{path}' is no path of a .heights file below `content`"
             ));
+        }
+        let (mut places, mut files) = (HashSet::new(), HashSet::new());
+        for SectorEntry { coord, heights } in &self.sectors {
+            // Windows does not tell capital letters apart.
+            if !places.insert(coord) || !files.insert(heights.to_ascii_lowercase()) {
+                return Err(format!("sector {coord:?} or '{heights}' is there twice"));
+            }
         }
         let is_id = |cell: &CellEntry| uuid::Uuid::parse_str(&cell.root_entity_guid).is_ok();
         if let Some(cell) = self.cells.iter().find(|cell| !is_id(cell)) {
@@ -168,5 +176,15 @@ mod tests {
         ] {
             assert!(check([0, 0], path, [0, 0], ID).is_some(), "{path}");
         }
+        // Two sectors, of which a save would write one file for both.
+        let two = |coord, heights: &str| {
+            let mut manifest = manifest([0, 0], good, [0, 0], ID);
+            let heights = heights.to_string();
+            manifest.sectors.push(SectorEntry { coord, heights });
+            manifest.check("scenes/a.scene").err()
+        };
+        assert_eq!(two([1, 0], "terrain/a/1_0.heights"), None);
+        assert!(two([0, 0], "terrain/a/1_0.heights").is_some());
+        assert!(two([1, 0], "terrain/A/0_0.heights").is_some());
     }
 }

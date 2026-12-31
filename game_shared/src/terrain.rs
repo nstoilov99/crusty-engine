@@ -215,6 +215,10 @@ impl Terrain {
         new.filter(|(at, sector)| before.sector(*at) != Some(sector))
     }
 
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.sectors.len() == other.sectors.len() && self.others_than(other).next().is_none()
+    }
+
     /// Has the sectors that are the same in `other` together with it, as a copy of it would.
     pub fn share(&mut self, other: &Self) {
         for (at, sector) in &mut self.sectors {
@@ -316,16 +320,27 @@ impl HeightChange {
         self.0.iter().map(|(at, _)| *at)
     }
 
-    pub fn apply(&self, terrain: &mut Terrain) {
-        for (at, (_, new)) in &self.0 {
-            terrain.set(*at, *new);
-        }
+    /// Leaves out the places that something else has changed since, and says whether there
+    /// was none.
+    pub fn apply(&self, terrain: &mut Terrain) -> bool {
+        self.set(terrain, |(_, new)| new)
     }
 
-    pub fn revert(&self, terrain: &mut Terrain) {
-        for (at, (old, _)) in &self.0 {
-            terrain.set(*at, *old);
+    /// The same.
+    pub fn revert(&self, terrain: &mut Terrain) -> bool {
+        self.set(terrain, |(old, _)| old)
+    }
+
+    fn set(&self, terrain: &mut Terrain, wanted: impl Fn((f32, f32)) -> f32) -> bool {
+        let mut is_all = true;
+        for (at, both) in &self.0 {
+            let now = terrain.height(*at);
+            match now.is_some_and(|now| now == both.0 || now == both.1) {
+                true => terrain.set(*at, wanted(*both)),
+                false => is_all = false,
+            }
         }
+        is_all
     }
 
     /// The cells of these sectors that have one of the places, row by row: those whose

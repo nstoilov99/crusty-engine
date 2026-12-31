@@ -16,7 +16,7 @@ use crate::systems::player_input::missing_names;
 use crate::viewport_pick::Locked;
 use background::{BackgroundWork, Job};
 use game_shared::terrain::Terrain;
-use game_shared::world_manifest::SectorEntry;
+use game_shared::world_manifest::{SectorEntry, WorldManifest};
 use rust_engine::assets::asset_source::{self, AssetFiles};
 use rust_engine::assets::import::{self, delete_asset, ImportFile};
 use rust_engine::assets::AssetType;
@@ -105,8 +105,8 @@ use rust_engine::engine::scene::{
     is_prefab, load_scene, save_scene, scene_text, EntityData, LoadedScene,
 };
 use rust_engine::engine::utils::file_manager;
-use rust_engine::engine::utils::save_together::{save_together, Saved};
-use rust_engine::engine::world::streamer::{has_world, WorldLoadReport};
+use rust_engine::engine::utils::save_together::{Saved, Saving};
+use rust_engine::engine::world::streamer::{has_world, read_manifest, WorldLoadReport};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::mpsc::Receiver;
@@ -334,6 +334,23 @@ pub struct SceneEditorState {
     pub close_after_save: Option<CloseTarget>,
     /// Entity clipboard: serialized subtrees from Copy/Cut.
     pub clipboard: Vec<Vec<EntityData>>,
+}
+
+impl SceneEditorState {
+    /// Whether the active scene has something that its files do not have. An undo can lead back
+    /// to what was saved and another program can have changed the ground since.
+    fn is_dirty(&self) -> bool {
+        self.command_history.is_dirty() || self.roots.ground().is_unsaved()
+    }
+}
+
+/// What became of the files of a scene that was saved.
+enum Written {
+    All,
+    /// They are saved, and get into their places when somebody reads them.
+    Later,
+    /// The unsaved ground still is, and why.
+    WithoutGround(String),
 }
 
 /// What waits until each window has taken what somebody types in it: see
@@ -3291,7 +3308,7 @@ impl App {
 
         // Derive dirty flag from the active command history each frame so it stays in sync.
         // Done BEFORE we take the mutable borrow of command_history below.
-        self.editor.scene.active_dirty = self.editor.scene.command_history.is_dirty();
+        self.editor.scene.active_dirty = self.editor.scene.is_dirty();
         let active_dirty = self.editor.scene.active_dirty;
         let editor_dirty = self.dirty_document_tabs();
         let active_scene_id = self.editor.scene.registry.active_id;
@@ -5535,7 +5552,7 @@ impl App {
             view,
             relative_path: std::mem::take(&mut self.editor.scene.current_scene_relative),
             display_name: std::mem::take(&mut self.editor.scene.current_scene_name),
-            dirty: parked_history.is_dirty(),
+            dirty: parked_history.is_dirty() || parked_roots.ground().is_unsaved(),
             world: parked_world,
             selection: parked_selection,
             command_history: parked_history,
@@ -5563,14 +5580,7 @@ impl App {
         // Manifest-less scenes keep their parked CollisionWorld as-is.
         let relative = self.editor.scene.current_scene_relative.clone();
         if !relative.is_empty() && !is_prefab(&relative) {
-            let report = self.core.world_streamer.load_for_scene(&relative);
-            self.warn_of_unread_world(&relative, &report);
-            self.world_was_read();
-            if report.disabled.is_none() {
-                if let Some(collision) = self.core.game_world.resource_mut::<CollisionWorld>() {
-                    collision.begin_streaming(&relative);
-                }
-            }
+            self.load_streamed_world(&relative);
         }
     }
 
@@ -7650,9 +7660,7 @@ impl App {
             refusals.push("Stop play mode before relaunching");
         }
         let scene = &self.editor.scene;
-        if scene.active_dirty
-            || scene.command_history.is_dirty()
-            || scene.registry.dormant.iter().any(|d| d.dirty)
+        if scene.active_dirty || scene.is_dirty() || scene.registry.dormant.iter().any(|d| d.dirty)
         {
             refusals.push("Save scenes before relaunching");
         }
@@ -7847,12 +7855,18 @@ impl App {
         }
     }
 
-    /// The scene in front takes over the heights that the streamer has read for it.
-    fn world_was_read(&mut self) {
+    /// Reads the world of the scene in front, which takes over its heights.
+    fn load_streamed_world(&mut self, scene_relative: &str) -> WorldLoadReport {
+        let report = self.core.world_streamer.load_for_scene(scene_relative);
+        self.warn_of_unread_world(scene_relative, &report);
         if let Some(world) = self.core.world_streamer.world() {
             let (heights, sectors) = (world.ground.heights().clone(), &world.manifest.sectors);
             self.ground_was_read(&heights, &sectors.clone());
+            if let Some(collision) = self.core.game_world.resource_mut::<CollisionWorld>() {
+                collision.begin_streaming(scene_relative);
+            }
         }
+        report
     }
 
     /// The files of the ground of the scene in front have these heights. Its unsaved ones stay.
@@ -7861,9 +7875,13 @@ impl App {
             // A stroke would take what another program did for its own.
             self.end_stroke();
         }
-        let what = (self.editor.scene.roots.ground_mut()).loaded(heights, sectors);
-        if let Some(what) = what {
-            let scene = &self.editor.scene.current_scene_relative;
+        let told = (self.editor.scene.roots.ground_mut()).loaded(heights, sectors);
+        self.tell_of_ground(told);
+    }
+
+    fn tell_of_ground(&mut self, told: Vec<&str>) {
+        let scene = &self.editor.scene.current_scene_relative;
+        for what in told {
             let text = format!("The ground of {scene} {what}");
             self.editor.services.toasts.warning(text.clone());
             self.editor.console.messages.push(LogMessage::warning(text));
@@ -7880,9 +7898,7 @@ impl App {
     /// Sets up world streaming for a newly active scene, falling back to the
     /// monolithic collision load for manifest-less scenes.
     fn init_streaming_for_scene(&mut self, scene_relative: &str) {
-        let report = self.core.world_streamer.load_for_scene(scene_relative);
-        self.warn_of_unread_world(scene_relative, &report);
-        self.world_was_read();
+        let report = self.load_streamed_world(scene_relative);
         for warning in &report.warnings {
             self.editor
                 .console
@@ -7895,9 +7911,6 @@ impl App {
             )));
             self.reload_collision_world(scene_relative);
             return;
-        }
-        if let Some(collision) = self.core.game_world.resource_mut::<CollisionWorld>() {
-            collision.begin_streaming(scene_relative);
         }
         let world = self.core.world_streamer.world().expect("just loaded");
         self.editor.console.messages.push(LogMessage::info(format!(
@@ -7952,7 +7965,7 @@ impl App {
         let scene = &self.editor.scene;
         !scene.current_scene_relative.is_empty()
             && !scene.active_dirty
-            && !scene.command_history.is_dirty()
+            && !scene.is_dirty()
             && asset_source::exists(&scene.current_scene_relative)
     }
 
@@ -8212,8 +8225,11 @@ impl App {
         if self.core.offset != glam::Vec2::ZERO {
             return Err("--offset has moved the scene".into());
         }
-        self.write_scene_files(&relative, &name)?;
-        self.editor.scene.roots.ground_mut().mark_saved();
+        let has_ground = self.editor.scene.roots.ground().heights().sectors().next();
+        if has_ground.is_some() && relative != self.editor.scene.current_scene_relative {
+            return Err("a streamed world stays in its file".into());
+        }
+        let written = self.write_scene_files(&relative, &name)?;
         self.editor.scene.current_scene_relative = relative.clone();
         self.editor.scene.current_scene_name = name;
         self.editor.scene.active_dirty = false;
@@ -8237,10 +8253,18 @@ impl App {
         );
         self.editor.scene.pictures.saved(&relative);
         self.editor.scene.cooked_collision.invalidate();
-        if !self.editor.background.has_cooked(&relative) {
+        // Files that are not in their places yet get there when the cook reads them.
+        let is_late = matches!(written, Written::Later);
+        if is_late || !self.editor.background.has_cooked(&relative) {
             self.cook_scene_collision();
         }
-        Ok(())
+        match written {
+            Written::WithoutGround(why) => Err(format!(
+                "The objects are saved, but not the ground, as its world cannot be read: {why}"
+            )
+            .into()),
+            _ => Ok(()),
+        }
     }
 
     /// The scene, and with it the sectors of its world that are not as in their files.
@@ -8248,35 +8272,56 @@ impl App {
         &mut self,
         relative: &str,
         name: &str,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let (scene, streamer) = (&self.editor.scene, &self.core.world_streamer);
-        let sectors = streamer.world().map(|world| &world.manifest.sectors[..]);
-        let ground = scene.roots.ground();
-        let mut files = ground.files_to_save(sectors.unwrap_or_default())?;
+    ) -> Result<Written, Box<dyn std::error::Error>> {
+        let content = asset_source::content_folder_on_disk();
+        let (mut ground, mut without) = (Vec::new(), None);
+        let mut saving = None;
+        if self.editor.scene.roots.ground().is_unsaved() {
+            // From here on nobody else saves, and what somebody saved before is not lost unsaid.
+            saving = Some(Saving::start(&content)?);
+            match read_manifest(relative) {
+                Ok(WorldManifest { sectors, .. }) => {
+                    let read = |path: &str| {
+                        asset_source::read_bytes(path).map_err(|error| error.to_string())
+                    };
+                    let edits = self.editor.scene.roots.ground_mut();
+                    let told = edits.read_again(&sectors, read);
+                    ground = edits.files_to_save(&sectors)?;
+                    self.tell_of_ground(told);
+                }
+                Err(error) => without = Some(error),
+            }
+        }
+        let scene = &self.editor.scene;
         let (order, editor) = (scene.roots.order(), scene.roots.editor());
         let world = self.core.game_world.hecs();
         let path = asset_source::resolve(relative);
-        if files.is_empty() {
+        let saving = saving.filter(|_| !ground.is_empty());
+        let saved = if let Some(mut saving) = saving {
+            let text = scene_text(&scene.components, world, name, order, editor);
+            let relative = asset_source::with_slashes(relative.as_ref());
+            ground.push((relative, text.into_bytes()));
+            let saved = saving.save(&ground)?;
+            self.editor.scene.roots.ground_mut().mark_saved();
+            saved
+        } else {
             // Or a save that was cut short would come over this one.
             let _saves = asset_source::finish_saves()?;
             let path = path.to_string_lossy();
             save_scene(&scene.components, world, &path, name, order, editor)?;
-        } else {
-            let text = scene_text(&scene.components, world, name, order, editor);
-            let relative = asset_source::with_slashes(relative.as_ref());
-            files.push((relative, text.into_bytes()));
-            let content = asset_source::content_folder_on_disk();
-            if let Saved::Later(error) = save_together(&content, &files)? {
-                let text = format!(
-                    "The save is kept, but not all files are in their places yet. They get there when \
-                     the scene is opened again: {error}"
-                );
-                self.editor.services.toasts.warning(text.clone());
-                self.editor.console.messages.push(LogMessage::warning(text));
-            }
-        }
+            Saved::InPlace
+        };
         println!("Scene saved to {}", path.display());
-        Ok(())
+        if let Saved::Later(error) = saved {
+            let text = format!(
+                "The save is kept, but not all files are in their places yet. They get there when \
+                 the scene is opened again: {error}"
+            );
+            self.editor.services.toasts.warning(text.clone());
+            self.editor.console.messages.push(LogMessage::warning(text));
+            return Ok(Written::Later);
+        }
+        Ok(without.map_or(Written::All, Written::WithoutGround))
     }
 
     fn write_active_prefab(&mut self, relative: &str) -> Result<(), Box<dyn std::error::Error>> {

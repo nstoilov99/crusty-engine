@@ -2,10 +2,12 @@
 //! its objects. The files have those of the last save, and the view shows them a few frames later.
 
 use base64::prelude::{Engine, BASE64_STANDARD};
+use game_shared::hash::fnv1a_64;
 use game_shared::sculpt::{Sculpt, Stroke};
 use game_shared::terrain::{HeightChange, Sector, Terrain, SCULPTED, SECTOR_SQUARES};
 use game_shared::world_manifest::SectorEntry;
 use glam::{DVec2, IVec2};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 use super::commands::Command;
@@ -41,30 +43,50 @@ impl GroundEdits {
 
     /// Whether a save or another program changed the files since they were read.
     pub fn is_other_than(&self, files: &Terrain) -> bool {
-        files.others_than(&self.saved).next().is_some()
+        !files.is_same(&self.saved)
     }
 
-    /// The files of the world were read, again maybe, and have these heights. What is not saved
-    /// stays, if `sectors`, the list of the world, still has its place. Gives what to tell the
-    /// user when somebody else changed such a sector.
-    pub fn loaded(&mut self, files: &Terrain, sectors: &[SectorEntry]) -> Option<&'static str> {
+    /// The files of the world were read, again maybe, and have these heights. `sectors` is the
+    /// list of the world: a sector stays as it was known if its file cannot be read now, and
+    /// what is not saved stays. Gives what to tell the user if somebody else changed that.
+    pub fn loaded(&mut self, files: &Terrain, sectors: &[SectorEntry]) -> Vec<&'static str> {
+        let places: HashSet<IVec2> = sectors.iter().map(|it| it.coord.into()).collect();
+        let mut files = files.clone();
+        for (at, sector) in self.saved.sectors() {
+            if files.sector(at).is_none() && places.contains(&at) {
+                files.insert(at, sector.clone());
+            }
+        }
         let unsaved = self.now.others_than(&self.saved);
-        let unsaved: Vec<_> = unsaved.map(|(at, it)| (at, it.clone())).collect();
+        let unsaved = unsaved.map(|(at, sector)| (at, sector.clone()));
+        let (unsaved, gone): (Vec<_>, Vec<_>) = unsaved.partition(|(at, _)| places.contains(at));
         let is_other = |at: IVec2| files.sector(at) != self.saved.sector(at);
         let was_changed = unsaved.iter().any(|(at, _)| is_other(*at));
-        let count = unsaved.len();
-        let is_listed = |at: IVec2| sectors.iter().any(|it| IVec2::from(it.coord) == at);
-        let unsaved: Vec<_> = (unsaved.into_iter())
-            .filter(|(at, _)| is_listed(*at))
-            .collect();
-        let are_gone = unsaved.len() < count;
         self.saved = files.clone();
-        self.now = files.clone();
+        self.now = files;
         self.lay_over(unsaved);
-        if are_gone {
-            return Some("has fewer sectors on disk; your unsaved edits there are gone");
+        told(was_changed, !gone.is_empty())
+    }
+
+    /// The same before a save, of those files alone that it may write.
+    pub fn read_again(
+        &mut self,
+        sectors: &[SectorEntry],
+        read: impl FnMut(&str) -> Result<Vec<u8>, String>,
+    ) -> Vec<&'static str> {
+        let unsaved = self.now.others_than(&self.saved);
+        let around = |(at, _)| (0..9).map(move |i| at + IVec2::new(i % 3 - 1, i / 3 - 1));
+        let around: HashSet<IVec2> = unsaved.flat_map(around).collect();
+        let near = sectors
+            .iter()
+            .filter(|it| around.contains(&it.coord.into()));
+        let near: Vec<_> = near.cloned().collect();
+        let (near, _) = Terrain::read(&near, read);
+        let mut files = self.saved.clone();
+        for (at, sector) in near.others_than(&self.saved) {
+            files.insert(at, sector.clone());
         }
-        was_changed.then_some("changed on disk; keeping your unsaved edits")
+        self.loaded(&files, sectors)
     }
 
     /// Puts these in place of the same sectors. Those beside them take over their edges, or
@@ -95,7 +117,7 @@ impl GroundEdits {
         for (at, sector) in self.now.others_than(&self.saved) {
             let entry = sectors.iter().find(|it| IVec2::from(it.coord) == at);
             let path = &entry
-                .ok_or("the world of the scene is not loaded, so its ground has no files")?
+                .ok_or("the world has no file for some of the ground")?
                 .heights;
             let folder = path.rfind('/').map_or("", |end| &path[..=end]);
             let mark = (format!("{folder}{SCULPTED}"), Vec::new());
@@ -111,34 +133,25 @@ impl GroundEdits {
         self.saved = self.now.clone();
     }
 
-    /// The unsaved ones, to be put after the text of the scene in its copy.
+    /// The unsaved ones, to be put after the text of the scene in its copy. Each has the hash
+    /// of what its file had.
     pub fn to_text(&self) -> String {
         let line = |(at, sector): (IVec2, &Sector)| {
             let bytes = BASE64_STANDARD.encode(sector.to_bytes());
-            format!("\n{LINE}{} {} {bytes}", at.x, at.y)
+            let saved = hash(self.saved.sector(at));
+            format!("\n{LINE}{} {} {saved:x} {bytes}", at.x, at.y)
         };
         self.now.others_than(&self.saved).map(line).collect()
     }
 
-    /// Takes back what [`to_text`](Self::to_text) made, after [`loaded`](Self::loaded).
-    pub fn restore(&mut self, text: &str) -> Result<(), String> {
-        let sector = |line: &str| {
-            let [x, y, bytes] = line.split(' ').collect::<Vec<_>>()[..] else {
-                return Err("a line is cut off".to_string());
-            };
-            let number = |text: &str| text.parse::<i32>().map_err(|e| e.to_string());
-            let at = IVec2::new(number(x)?, number(y)?);
-            let bytes = BASE64_STANDARD.decode(bytes).map_err(|e| e.to_string())?;
-            if self.now.sector(at).is_none() {
-                return Err(format!("the world has no sector {at} now"));
-            }
-            Ok((at, Sector::read(&bytes)?))
-        };
-        // The scene itself may have such a text.
-        let lines = text.lines().rev().map_while(|line| line.strip_prefix(LINE));
-        let sectors: Result<Vec<_>, String> = lines.map(sector).collect();
-        self.lay_over(sectors.map_err(|e| format!("its ground: {e}"))?);
-        Ok(())
+    /// Lays a copy over the ground of the files. Tells the same as [`loaded`](Self::loaded).
+    pub fn restore(&mut self, copy: CopiedGround, sectors: &[SectorEntry]) -> Vec<&'static str> {
+        let is_listed = |at: IVec2| sectors.iter().any(|it| IVec2::from(it.coord) == at);
+        let (copied, gone): (Vec<_>, Vec<_>) = copy.0.into_iter().partition(|it| is_listed(it.at));
+        let is_other = |it: &CopiedSector| hash(self.saved.sector(it.at)) != it.saved;
+        let was_changed = copied.iter().any(is_other);
+        self.lay_over(copied.into_iter().map(|it| (it.at, it.sector)).collect());
+        told(was_changed, !gone.is_empty())
     }
 
     pub fn is_sculpting(&self) -> bool {
@@ -168,7 +181,10 @@ impl GroundEdits {
     /// What it did, for the undo history. Nothing if all is as before it.
     pub fn end_stroke(&mut self) -> Option<SculptCommand> {
         let change = self.stroke.take()?.change(&self.now);
-        (!change.is_empty()).then_some(SculptCommand(change))
+        (!change.is_empty()).then_some(SculptCommand {
+            change,
+            did_all: true,
+        })
     }
 
     /// The ground is as before it.
@@ -180,21 +196,78 @@ impl GroundEdits {
     }
 }
 
-pub struct SculptCommand(HeightChange);
+fn told(was_changed: bool, are_gone: bool) -> Vec<&'static str> {
+    let changed = "changed on disk; keeping your unsaved edits, which a save writes over it";
+    let gone = "has fewer sectors on disk; your unsaved edits there are gone";
+    let all = [(was_changed, changed), (are_gone, gone)];
+    let told = all.into_iter().filter(|(is_so, _)| *is_so);
+    told.map(|(_, text)| text).collect()
+}
+
+/// Of no file: that of no bytes.
+fn hash(sector: Option<&Sector>) -> u64 {
+    fnv1a_64(&sector.map(Sector::to_bytes).unwrap_or_default())
+}
+
+struct CopiedSector {
+    at: IVec2,
+    /// The hash of its file when the copy was made.
+    saved: u64,
+    sector: Sector,
+}
+
+/// The ground in the copy of a scene.
+pub struct CopiedGround(Vec<CopiedSector>);
+
+impl CopiedGround {
+    /// From the lines that [`GroundEdits::to_text`] made.
+    pub fn read(text: &str) -> Result<Self, String> {
+        let sector = |line: &str| {
+            let [x, y, saved, bytes] = line.split(' ').collect::<Vec<_>>()[..] else {
+                return Err("a line is cut off".to_string());
+            };
+            let number = |text: &str| text.parse::<i32>().map_err(|e| e.to_string());
+            let bytes = BASE64_STANDARD.decode(bytes).map_err(|e| e.to_string())?;
+            Ok(CopiedSector {
+                at: IVec2::new(number(x)?, number(y)?),
+                saved: u64::from_str_radix(saved, 16).map_err(|e| e.to_string())?,
+                sector: Sector::read(&bytes)?,
+            })
+        };
+        // The scene itself may have such a text.
+        let lines = text.lines().rev().map_while(|line| line.strip_prefix(LINE));
+        let sectors: Result<_, String> = lines.map(sector).collect();
+        Ok(Self(sectors.map_err(|e| format!("its ground: {e}"))?))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+/// `did_all`: whether nothing else had changed the ground since.
+pub struct SculptCommand {
+    change: HeightChange,
+    did_all: bool,
+}
 
 impl Command for SculptCommand {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         let ground = doc.roots.ground_mut();
-        self.0.apply(&mut ground.now);
+        self.did_all = self.change.apply(&mut ground.now);
         ground.is_new = true;
         Ok(Vec::new())
     }
 
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         let ground = doc.roots.ground_mut();
-        self.0.revert(&mut ground.now);
+        self.did_all = self.change.revert(&mut ground.now);
         ground.is_new = true;
         Ok(Vec::new())
+    }
+
+    fn did_all(&self) -> bool {
+        self.did_all
     }
 
     fn description(&self) -> &str {
@@ -243,7 +316,7 @@ mod tests {
 
     fn opened() -> GroundEdits {
         let mut ground = GroundEdits::default();
-        assert_eq!(ground.loaded(&flat(0.0), &list()), None);
+        assert_eq!(ground.loaded(&flat(0.0), &list()), [""; 0]);
         assert!(!ground.is_unsaved());
         ground
     }
@@ -347,13 +420,15 @@ mod tests {
         stroke(&mut ground, INSIDE);
         let raised = ground.heights().clone();
         assert!(!ground.is_other_than(&flat(0.0)));
-        assert_eq!(ground.loaded(&flat(0.0), &list()), None);
+        assert_eq!(ground.loaded(&flat(0.0), &list()), [""; 0]);
         assert_eq!(ground.heights(), &raised);
 
         // Another program wrote over both files. Only the one beside it is taken.
         assert!(ground.is_other_than(&flat(3.0)));
-        let what = ground.loaded(&flat(3.0), &list()).expect("a word");
-        assert!(what.contains("keeping"), "{what}");
+        let told = ground.loaded(&flat(3.0), &list());
+        assert!(told.len() == 1 && told[0].contains("keeping"), "{told:?}");
+        // It is known now.
+        assert_eq!(ground.loaded(&flat(3.0), &list()), [""; 0]);
         assert_eq!(
             ground.heights().sector(IVec2::ZERO),
             raised.sector(IVec2::ZERO)
@@ -365,16 +440,85 @@ mod tests {
         assert_eq!(paths(&ground).len(), 3);
 
         // One file cannot be read, and then the world has no such sector any more.
-        let mut one = Terrain::default();
-        one.insert(IVec2::X, flat(3.0).sector(IVec2::X).expect("there").clone());
-        assert!(ground.loaded(&one, &list()).is_some());
+        let one = only(&flat(3.0), IVec2::X);
+        assert_eq!(ground.loaded(&one, &list()), [""; 0]);
         assert_eq!(
             ground.heights().sector(IVec2::ZERO),
             raised.sector(IVec2::ZERO)
         );
-        let what = ground.loaded(&one, &list()[1..]).expect("a word");
-        assert!(what.contains("gone"), "{what}");
+        let told = ground.loaded(&one, &list()[1..]);
+        assert!(told.len() == 1 && told[0].contains("gone"), "{told:?}");
         assert_eq!(ground.heights().sector(IVec2::ZERO), None);
+        assert_eq!(ground.heights().check_edges(), Ok(()));
+    }
+
+    fn only(terrain: &Terrain, at: IVec2) -> Terrain {
+        let mut one = Terrain::default();
+        one.insert(at, terrain.sector(at).expect("there").clone());
+        one
+    }
+
+    #[test]
+    fn a_saved_sector_stays_while_its_file_cannot_be_read() {
+        let mut ground = opened();
+        ground.loaded(&only(&flat(0.0), IVec2::ZERO), &list());
+        assert_eq!(ground.heights(), &flat(0.0));
+        assert!(!ground.is_unsaved());
+        stroke(&mut ground, EDGE);
+        assert_eq!(ground.heights().check_edges(), Ok(()));
+        assert_eq!(paths(&ground).len(), 3, "no crack on disk");
+    }
+
+    /// It says so, and the history then takes the scene for unsaved.
+    #[test]
+    fn an_undo_leaves_out_what_another_program_changed() {
+        let registry = ComponentRegistry::engine();
+        let (mut world, mut roots) = (hecs::World::new(), Roots::default());
+        roots.ground_mut().loaded(&flat(0.0), &list());
+        let mut command = stroke(roots.ground_mut(), INSIDE);
+        roots.ground_mut().mark_saved();
+        roots.ground_mut().loaded(&flat(3.0), &list());
+        let mut doc = SceneDocument {
+            world: &mut world,
+            roots: &mut roots,
+            registry: &registry,
+            files: &AssetFiles::game(),
+            path: "",
+        };
+        assert!(command.did_all());
+        command.revert(&mut doc).expect("undone");
+        assert!(!command.did_all());
+        assert_eq!(doc.roots.ground().heights(), &flat(3.0));
+        assert!(!doc.roots.ground().is_unsaved());
+    }
+
+    /// Another program wrote the sector beside an unsaved one, and nobody noticed yet.
+    #[test]
+    fn a_save_makes_no_crack_beside_what_another_program_wrote() {
+        let on_disk = flat(3.0);
+        let read = |path: &str| {
+            let at = list().into_iter().find(|it| it.heights == path);
+            let at = at.expect("a file of the world").coord.into();
+            Ok(on_disk.sector(at).expect("there").to_bytes())
+        };
+        let mut ground = opened();
+        assert_eq!(ground.read_again(&list(), read), [""; 0]);
+        assert_eq!(ground.heights(), &flat(0.0), "nothing is to be saved");
+
+        stroke(&mut ground, INSIDE);
+        let raised = ground.heights().clone();
+        let told = ground.read_again(&list(), read);
+        assert!(told.len() == 1 && told[0].contains("keeping"), "{told:?}");
+        let sector = |ground: &GroundEdits| ground.heights().sector(IVec2::ZERO).cloned();
+        assert_eq!(sector(&ground).as_ref(), raised.sector(IVec2::ZERO));
+        assert_eq!(ground.heights().check_edges(), Ok(()));
+        assert_eq!(paths(&ground).len(), 3, "the edge of the other one, too");
+
+        // It cannot read any: what is known stays.
+        let mut ground = opened();
+        stroke(&mut ground, INSIDE);
+        assert_eq!(ground.read_again(&list(), |_| Err("no".into())), [""; 0]);
+        assert_eq!(ground.heights(), &raised);
     }
 
     #[test]
@@ -389,8 +533,14 @@ mod tests {
             "RON reads over it"
         );
 
+        let restore = |ground: &mut GroundEdits, text: &str, sectors: &[SectorEntry]| {
+            ground.restore(
+                CopiedGround::read(text).expect("as it was written"),
+                sectors,
+            )
+        };
         let mut restored = opened();
-        restored.restore(&scene).expect("as it was written");
+        assert_eq!(restore(&mut restored, &scene, &list()), [""; 0]);
         assert_eq!(restored.heights(), ground.heights());
         assert_eq!(restored.take_new().as_ref(), Some(ground.heights()));
         assert!(restored.is_unsaved());
@@ -398,19 +548,29 @@ mod tests {
         // One of its two sectors is lost: no crack comes of it.
         let (rest, _) = scene.rsplit_once('\n').expect("lines");
         let mut half = opened();
-        half.restore(rest).expect("one sector");
+        assert_eq!(restore(&mut half, rest, &list()), [""; 0]);
         assert_eq!(half.heights().check_edges(), Ok(()));
         assert_ne!(half.heights(), &flat(0.0));
 
+        // Since the crash the files became others, or one sector went.
+        let mut other = GroundEdits::default();
+        other.loaded(&flat(3.0), &list());
+        let told = restore(&mut other, &scene, &list());
+        assert!(told.len() == 1 && told[0].contains("keeping"), "{told:?}");
+        assert_eq!(other.heights(), ground.heights());
+        let mut other = GroundEdits::default();
+        other.loaded(&only(&flat(0.0), IVec2::ZERO), &list()[..1]);
+        let told = restore(&mut other, &scene, &list()[..1]);
+        assert!(told.len() == 1 && told[0].contains("gone"), "{told:?}");
+        assert_eq!(other.heights().sectors().count(), 1);
+
+        assert!(CopiedGround::read("(\n1,\n)").is_ok_and(|it| it.is_empty()));
         for (bad, why) in [
             (&scene[..scene.len() - 9], "its ground"),
             (&scene.replace("ground 1 0", "ground 1"), "cut off"),
-            (&scene.replace("ground 1 0", "ground 7 0"), "no sector"),
         ] {
-            let mut ground = opened();
-            let error = ground.restore(bad).expect_err(why);
+            let error = CopiedGround::read(bad).err().expect(why);
             assert!(error.contains(why), "{error}");
-            assert!(!ground.is_unsaved(), "nothing of it is used");
         }
     }
 }

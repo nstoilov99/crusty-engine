@@ -15,28 +15,36 @@ use game_shared::world_manifest::{
     ControllerRef, SectorEntry, WorldManifest, WORLD_MANIFEST_VERSION,
 };
 use glam::{DVec2, IVec2};
+use golden_image::read_png;
 use rust_engine::engine::editor::ground_edits::GroundEdits;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
 const SCENE: &str = "scenes/hills.scene";
+const WORLD: &str = "world/hills.world.ron";
+const SECTORS: [i32; 2] = [-1, 0];
 const RESTORE: &str = r#"Click(widget: "Unsaved Work Found/Restore")"#;
 const UNSAVED: &str = r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#;
 const SAVED: &str = r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#;
 const SAVE: &str = "Tap(key: KeyS, with: [ControlLeft])";
 
+fn flat(height: f32) -> Sector {
+    Sector::new("", |_, _| height)
+}
+
 fn heights(sector: i32) -> String {
     format!("terrain/hills/{sector}.heights")
 }
 
-/// A project with a flat world of two sectors, and in its folder of copies a hill on their edge.
-/// The second is what the ground is with that.
+/// A project with a flat world of two sectors, and in its folder of copies a hill on their edge,
+/// before the camera, and a scene with another name for the duck. The second is what the ground
+/// is with that.
 fn crashed(name: &str) -> (PathBuf, GroundEdits) {
     let dir = project(name, &[]);
     let scene = content(&dir, "scenes/demo.scene");
     let mut terrain = Terrain::default();
-    for at in [IVec2::ZERO, IVec2::X] {
-        terrain.insert(at, Sector::new("", |_, _| 1.0));
+    for x in SECTORS {
+        terrain.insert(IVec2::new(x, 0), flat(1.0));
     }
     let manifest = WorldManifest {
         version: WORLD_MANIFEST_VERSION,
@@ -47,12 +55,12 @@ fn crashed(name: &str) -> (PathBuf, GroundEdits) {
             step_height: 0.3,
             jump_gap: 2.0,
         },
-        sectors: (0..2)
+        sectors: SECTORS
             .map(|x| SectorEntry {
                 coord: [x, 0],
                 heights: heights(x),
             })
-            .collect(),
+            .into(),
         cells: Vec::new(),
         zones: Vec::new(),
         spawn_points: Vec::new(),
@@ -62,12 +70,12 @@ fn crashed(name: &str) -> (PathBuf, GroundEdits) {
     ground.begin_stroke(Sculpt {
         tool: Tool::Raise,
         brush: Brush {
-            radius: 2_000,
+            radius: 600,
             falloff: 0.5,
         },
         strength: 1.0,
     });
-    ground.move_stroke(Some(DVec2::new(256.0, 60.0)));
+    ground.move_stroke(Some(DVec2::new(0.0, 2.0)));
     ground.end_stroke();
 
     let write = |file: &str, bytes: &[u8]| {
@@ -77,11 +85,11 @@ fn crashed(name: &str) -> (PathBuf, GroundEdits) {
     };
     write(&format!("content/{SCENE}"), scene.as_bytes());
     let text = ron::to_string(&manifest).expect("a text");
-    write("content/world/hills.world.ron", text.as_bytes());
+    write(&format!("content/{WORLD}"), text.as_bytes());
     for (at, sector) in terrain.sectors() {
         write(&format!("content/{}", heights(at.x)), &sector.to_bytes());
     }
-    let copy = scene + &ground.to_text();
+    let copy = scene.replace("\"Duck\"", "\"Goose\"") + &ground.to_text();
     write(&format!(".autosave/1-1/content/{SCENE}"), copy.as_bytes());
     (dir, ground)
 }
@@ -90,8 +98,9 @@ fn crashed(name: &str) -> (PathBuf, GroundEdits) {
 fn run(project: &Path, steps: &[&str]) -> Output {
     let mut editor = editor_on(SCENE, project, steps);
     editor.current_dir(project).args(["--autosave", "0"]);
+    editor.arg("--capture").arg(project.join("captures"));
     let output = editor.output().expect("the client starts");
-    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(output.status.success(), "{steps:?}: {}", stderr(&output));
     output
 }
 
@@ -103,9 +112,32 @@ fn copied(project: &Path) -> Option<String> {
     Some(text[text.find("\n// ground ")?..].to_string())
 }
 
-fn sector(project: &Path, x: i32) -> Sector {
-    let bytes = std::fs::read(project.join("content").join(heights(x)));
-    Sector::read(&bytes.expect("a file")).expect("a sector")
+fn on_disk(project: &Path) -> Terrain {
+    let mut terrain = Terrain::default();
+    for x in SECTORS {
+        let bytes = std::fs::read(project.join("content").join(heights(x)));
+        let sector = Sector::read(&bytes.expect("a file")).expect("a sector");
+        terrain.insert(IVec2::new(x, 0), sector);
+    }
+    terrain
+}
+
+/// Of the capture with this name: the middle of the viewport, without what lies over it.
+fn view(project: &Path, name: &str) -> Vec<u8> {
+    let mut files = std::fs::read_dir(project.join("captures")).expect("captured");
+    let end = format!("_{name}.png");
+    let file = files.find_map(|file| {
+        let path = file.expect("readable").path();
+        path.to_string_lossy().ends_with(&end).then_some(path)
+    });
+    let picture = read_png(&file.expect(name)).expect("a picture");
+    let row = picture.size()[0] as usize * 4;
+    let rows = picture.rgba().chunks(row).skip(200).take(200);
+    let view: Vec<u8> = rows
+        .flat_map(|row| row[400 * 4..800 * 4].to_vec())
+        .collect();
+    assert_eq!(view.len(), 200 * 400 * 4);
+    view
 }
 
 #[test]
@@ -114,8 +146,9 @@ fn unsaved_ground_comes_back_and_is_saved_with_its_scene() {
         return;
     }
     let (dir, ground) = crashed("ground-save");
-    let flat = Sector::new("", |_, _| 1.0);
+    let before = on_disk(&dir);
     let marked = || dir.join("content/terrain/hills/sculpted").exists();
+    let restored = r#"Capture("restored")"#;
 
     // While the game runs, and behind another tab, and in front again.
     let play = "Tap(key: F5)";
@@ -123,7 +156,7 @@ fn unsaved_ground_comes_back_and_is_saved_with_its_scene() {
     let other = r#"Click(widget: "dock/new tab")"#;
     let back = r#"Click(widget: "dock/tabs/viewport:1")"#;
     for steps in [
-        &[RESTORE, UNSAVED][..],
+        &[r#"Capture("flat")"#, RESTORE, UNSAVED, restored][..],
         &[RESTORE, play, playing, UNSAVED],
         &[RESTORE, play, playing, play, UNSAVED],
         // The server would have the ground of the files.
@@ -141,22 +174,69 @@ fn unsaved_ground_comes_back_and_is_saved_with_its_scene() {
     ] {
         run(&dir, steps);
         assert_eq!(copied(&dir), Some(ground.to_text()), "{steps:?}");
-        assert_eq!(
-            [0, 1].map(|x| sector(&dir, x)),
-            [flat.clone(), flat.clone()]
-        );
+        assert_eq!(on_disk(&dir), before);
         assert!(!marked());
     }
 
-    run(&dir, &[RESTORE, SAVE, SAVED]);
+    run(&dir, &[RESTORE, SAVE, SAVED, r#"Capture("saved")"#]);
     assert_eq!(copied(&dir), None);
-    for (at, sector_now) in ground.heights().sectors() {
-        assert_eq!(&sector(&dir, at.x), sector_now, "{at}");
-    }
+    assert_eq!(&on_disk(&dir), ground.heights());
     assert!(marked());
-    assert!(!content(&dir, SCENE).contains("// ground"));
+    let scene = content(&dir, SCENE);
+    assert!(scene.contains("Goose") && !scene.contains("// ground"));
     // The next start reads all of it.
-    let output = run(&dir, &[SAVED]);
-    let said = String::from_utf8_lossy(&output.stdout);
-    assert!(!said.contains("ERROR"), "{said}");
+    run(&dir, &[SAVED, r#"Capture("opened")"#]);
+    let [flat, restored, saved, opened] =
+        ["flat", "restored", "saved", "opened"].map(|name| view(&dir, name));
+    assert!(flat != restored, "no hill");
+    assert!(restored == opened, "not that of the files");
+    assert!(saved == opened, "another one after the cook");
+}
+
+/// Before the editor hears of it, as here, where nothing watches the files.
+#[test]
+fn a_save_goes_with_what_another_program_did_to_the_ground() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let (dir, ground) = crashed("ground-others");
+    let whole = content(&dir, WORLD);
+    let file = |name: &str, bytes: &[u8]| std::fs::write(dir.join(name), bytes).expect("writable");
+    file("higher", &flat(3.0).to_bytes());
+    file("broken", b"(version:");
+    file("whole", whole.as_bytes());
+    let replace = |file: &str, with| format!(r#"Replace(file: "content/{file}", with: "{with}")"#);
+
+    // What the world is made of cannot be read: the objects alone are saved.
+    let told = r#"Click(widget: "Could Not Save/OK")"#;
+    let steps = [
+        RESTORE,
+        &replace(WORLD, "broken"),
+        SAVE,
+        r#"Capture("without")"#,
+        told,
+        UNSAVED,
+    ];
+    let before = on_disk(&dir);
+    run(&dir, &steps);
+    assert!(content(&dir, SCENE).contains("Goose"));
+    assert_eq!(on_disk(&dir), before);
+    assert_eq!(copied(&dir), Some(ground.to_text()));
+    file(&format!("content/{WORLD}"), whole.as_bytes());
+
+    // It can again, and one sector is another now. The unsaved ground is written over that.
+    let steps = [
+        RESTORE,
+        &replace(WORLD, "broken"),
+        SAVE,
+        told,
+        &replace(WORLD, "whole"),
+        &replace(&heights(0), "higher"),
+        SAVE,
+        r#"Capture("others")"#,
+        SAVED,
+    ];
+    run(&dir, &steps);
+    assert_eq!(copied(&dir), None);
+    assert_eq!(&on_disk(&dir), ground.heights());
 }

@@ -118,7 +118,7 @@ impl WorldStreamer {
     /// them at once, and may have other sectors.
     pub fn set_heights(&mut self, heights: Terrain) {
         let now = self.heights();
-        if now.is_none_or(|now| heights.others_than(now).next().is_none()) {
+        if now.is_none_or(|now| heights.is_same(now)) {
             return;
         }
         if let Some(world) = self.world.as_mut().filter(|_| self.runtime.is_empty()) {

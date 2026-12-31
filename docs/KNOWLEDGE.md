@@ -706,7 +706,8 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
 - **A file `sculpted` beside the heights says that somebody changed them by hand.** Then `greybox_gen` and `cargo xtask big-world` write over them
   with `--force` alone, and `greybox_gen --check` leaves them out. It belongs into Git with the heights.
 - **In the editor the heights of now are those of the document,** `Roots::ground`, and not those of the files. Who loads or replaces a world there calls
-  `App::world_was_read` or `ground_was_read` after it, or work that is not saved is gone from the picture.
+  `App::load_streamed_world`, or `ground_was_read` after it, or work that is not saved is gone from the picture.
+- **The step of a stroke has the heights themselves, before and after it.** Its undo leaves out the places that have neither, because somebody else has changed them since.
 - **A client or a listen server does not start while the ground is unsaved:** the server has that of the files, and players would hang above it.
 
 ### Levels of a mesh (M16.11)

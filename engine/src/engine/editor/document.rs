@@ -54,10 +54,8 @@ impl Roots {
     /// After Play. The ground did not go away, so it is not in the text that was kept.
     pub(super) fn put_back(&mut self, order: Vec<Entity>, editor: EditorData) {
         let ground = std::mem::take(&mut self.ground);
-        *self = Self {
-            ground,
-            ..Self::with(order, editor)
-        };
+        *self = Self::with(order, editor);
+        self.ground = ground;
     }
 
     pub fn ground(&self) -> &GroundEdits {
