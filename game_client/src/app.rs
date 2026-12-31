@@ -2201,6 +2201,26 @@ impl App {
         }
     }
 
+    /// Whether what is typed is for a part of the editor, such as a text field.
+    fn editor_has_keys(&self) -> bool {
+        self.editor.ui.settings.is_listening()
+            || self.crusty_gui.context().text_focused()
+            || self.editor.services.palette.is_open()
+    }
+
+    /// A key that is still held when they are the game's again was for the editor, and is none
+    /// of the game. Once the editor is laid out, which can end that: what is pressed from then
+    /// on is for the game.
+    fn release_typed_keys(&mut self) {
+        let has_keys = self.editor_has_keys();
+        let had_keys = std::mem::replace(&mut self.editor.play.had_keys, has_keys);
+        if had_keys && !has_keys && !self.camera_is_the_editors() {
+            if let Some(input) = self.core.game_world.resource_mut::<InputManager>() {
+                input.release_all();
+            }
+        }
+    }
+
     pub fn update(&mut self) {
         rust_engine::profile_function!();
 
@@ -2211,16 +2231,7 @@ impl App {
         // game must not move with it. Nor by what the Input page listens to.
         let steps = std::mem::take(&mut self.editor.play.steps);
         let steps = steps && self.play_mode() == PlayMode::Paused;
-        let has_keys = self.editor.ui.settings.is_listening()
-            || self.crusty_gui.context().text_focused()
-            || self.editor.services.palette.is_open();
-        let had_keys = std::mem::replace(&mut self.editor.play.had_keys, has_keys);
-        if had_keys && !has_keys && !self.camera_is_the_editors() {
-            // One that is still held was for the editor, and is none of the game.
-            if let Some(input) = self.core.game_world.resource_mut::<InputManager>() {
-                input.release_all();
-            }
-        }
+        let has_keys = self.editor_has_keys();
         let hide_input = steps || self.editor.play.ejected || has_keys;
         let mut delta_time = self.core.game_loop.tick();
         if steps {
@@ -5087,6 +5098,7 @@ impl App {
             self.add_entity(&NewEntity::Prefab(prefab), at);
         }
         self.take_panel_edits();
+        self.release_typed_keys();
         if layout_saved {
             self.write_layout();
         }

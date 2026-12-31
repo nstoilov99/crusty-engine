@@ -307,9 +307,6 @@ impl System for AudioSystem {
             };
 
             if needs_restart {
-                // Stop old playback
-                self.stop_entity(snap.key);
-
                 // Load audio data
                 let sound_data = {
                     let asset_mgr = resources.get::<Arc<AssetManager>>();
@@ -331,6 +328,7 @@ impl System for AudioSystem {
                         }
                         Err(e) => {
                             log::warn!("Failed to load audio '{}': {e}", snap.clip_path);
+                            self.stop_entity(snap.key);
                             continue;
                         }
                     }
@@ -353,6 +351,7 @@ impl System for AudioSystem {
 
                 match play_result {
                     Ok((handle, spatial_track)) => {
+                        self.stop_entity(snap.key);
                         self.playback.insert(
                             snap.key,
                             EmitterPlaybackState {

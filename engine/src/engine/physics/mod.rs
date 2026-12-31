@@ -38,7 +38,7 @@ pub use settings::PhysicsSettings;
 pub use system::{PhysicsFollowSystem, PhysicsHoldSystem, PhysicsStepSystem};
 pub use world::{PhysicsWorld, RayHit};
 
-use crate::engine::ecs::hierarchy::{children_of, WorldPlace};
+use crate::engine::ecs::hierarchy::{children_of, mark_transform_dirty, WorldPlace};
 
 /// Clear every Rapier body/collider and re-register the ECS world's physics
 /// entities from scratch.
@@ -136,32 +136,33 @@ pub fn deregister_entity(
 }
 
 /// Makes the bodies of entities what their components say after somebody edited those while
-/// the simulation runs. Each comes with where it was drawn before that. The static bodies
-/// below one that moved go along. A dynamic one below it stays where physics has it, with all
-/// that is below that.
+/// the simulation runs. Each comes with where it was drawn before that.
 ///
-/// Does nothing for what has no body, so also while physics does not run.
+/// What is below one that moved goes along, but no dynamic body: its transform is put back to
+/// where physics has it, and with it all that is below that. A kinematic one is there at once,
+/// and does not hit what is on its way.
 pub fn bodies_edited(
     physics_world: &mut PhysicsWorld,
-    world: &hecs::World,
+    world: &mut hecs::World,
     edited: &[(hecs::Entity, WorldPlace)],
 ) {
-    let body_type = |entity| world.get::<&RigidBody>(entity).map(|it| it.body_type);
+    // First, as the place of the others can depend on it.
+    let is_edited = |entity| edited.iter().any(|(it, _)| *it == entity);
+    for entity in physics_world.hold_children_but(world, is_edited) {
+        mark_transform_dirty(world, entity);
+    }
     let mut is_new = false;
     for (entity, before) in edited {
-        is_new |= physics_world.make_again(world, *entity, before);
+        is_new |= physics_world.make_again(world, *entity, Some(before));
         if WorldPlace::of(world, *entity) == *before {
             continue;
         }
         let mut below = children_of(world, *entity);
         while let Some(child) = below.pop() {
-            match body_type(child) {
-                Ok(RigidBodyType::Dynamic) => continue,
-                Ok(RigidBodyType::Static) => {
-                    is_new |= physics_world.make_again(world, child, before);
-                }
-                _ => {}
+            if physics_world.is_dynamic(world, child) {
+                continue;
             }
+            is_new |= physics_world.make_again(world, child, None);
             below.extend(children_of(world, child));
         }
     }
