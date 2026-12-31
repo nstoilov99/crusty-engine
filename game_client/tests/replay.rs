@@ -629,8 +629,8 @@ mod editor {
             (frame: 53, do: AssertNamed),
             (frame: 53, do: AssertWidget(widget: \"{TAB}/context/Break all links\", enabled: true)),
             (frame: 54, do: Tap(key: Escape)),
-            // A spot with no node and no wire under it.
-            (frame: 57, do: MoveTo(At(900, 450))),
+            // Empty canvas below Begin Play, clear of the Delay node on the right.
+            (frame: 57, do: MoveTo(At(400, 360))),
             (frame: 58, do: MouseDown(Right)),
             (frame: 59, do: MouseUp(Right)),
             (frame: 62, do: AssertNamed),
