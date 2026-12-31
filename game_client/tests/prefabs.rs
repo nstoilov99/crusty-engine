@@ -16,10 +16,9 @@ const CUBE: &str = "prefabs/graph_cube.prefab";
 const LAMP: &str = "prefabs/lamp.prefab";
 const SCENE: &str = "scenes/demo.scene";
 const SAVE: &str = r#"Tap(key: KeyS, with: [ControlLeft])"#;
-const ADD_THE_CUBE: [&str; 3] = [
+const ADD_THE_CUBE: [&str; 2] = [
     r#"Click(widget: "toolbar/add")"#,
-    r#"Click(widget: "toolbar/add/Prefab")"#,
-    r#"Click(widget: "toolbar/add/Prefab/prefabs|graph_cube.prefab")"#,
+    r#"Click(widget: "toolbar/add/prefabs|graph_cube.prefab")"#,
 ];
 
 /// How often `text` is in the scene's file.
@@ -314,8 +313,10 @@ fn a_prefab_is_edited_in_a_tab_of_its_own() {
         r#"Type("0.25")"#,
         r#"Tap(key: Enter)"#,
     ];
-    let says = |unsaved: &str| {
-        format!(r#"AssertWidget(widget: "status/unsaved", text: "{unsaved} unsaved")"#)
+    // With nothing unsaved the status bar does not say so.
+    let says = |unsaved: &str| match unsaved {
+        "0" => r#"AssertWidget(widget: "status/unsaved", exists: false)"#.to_string(),
+        _ => format!(r#"AssertWidget(widget: "status/unsaved", text: "{unsaved} unsaved")"#),
     };
     let [none, one, two] = ["0", "1", "2"].map(says);
     let in_front = r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#;
@@ -484,8 +485,11 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
     let changes = |text: &str| {
         format!(r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "{text}")"#)
     };
-    let unsaved =
-        |count: u32| format!(r#"AssertWidget(widget: "status/unsaved", text: "{count} unsaved")"#);
+    // With nothing unsaved the status bar does not say so.
+    let unsaved = |count: u32| match count {
+        0 => r#"AssertWidget(widget: "status/unsaved", exists: false)"#.to_string(),
+        _ => format!(r#"AssertWidget(widget: "status/unsaved", text: "{count} unsaved")"#),
+    };
     let apply = r#"Click(widget: "dock/inspector/Instance/Transform | Scale/apply")"#;
     let add = ADD_THE_CUBE.map(String::from);
     let mut steps = [add.clone(), add.clone(), add].concat();
@@ -567,7 +571,7 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
         height[5],
         r#"Click(widget: "status/unsaved")"#,
         r#"Click(widget: "status/unsaved/Save All")"#,
-        r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
+        r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
         r#"AssertWidget(widget: "dock/inspector/Instance/changes", text: "No changes")"#,
     ];
     run(&dir, &all);

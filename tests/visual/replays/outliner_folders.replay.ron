@@ -49,6 +49,6 @@
     (frame: 87, do: Tap(key: KeyZ, with: [ControlLeft])),
     (frame: 89, do: Tap(key: KeyZ, with: [ControlLeft])),
     (frame: 91, do: Tap(key: KeyZ, with: [ControlLeft])),
-    (frame: 95, do: AssertWidget(widget: "status/unsaved", text: "0 unsaved")),
+    (frame: 95, do: AssertWidget(widget: "status/unsaved", exists: false)),
     (frame: 95, do: AssertWidget(widget: "dock/hierarchy/entities/Block 11/visible", checked: true)),
 ])

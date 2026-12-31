@@ -423,7 +423,7 @@ mod editor {
         for known in [
             "menu/File",
             "toolbar/play",
-            "status/Console",
+            "status/save",
             "toolbar/search",
             "dock/tabs/hierarchy",
             "dock/tabs/inspector/close",
@@ -1059,7 +1059,7 @@ mod editor {
                 (frame: 16, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
                 (frame: 20, do: Type(\"{query}\")),
                 (frame: 23, do: Tap(key: Enter)),
-                (frame: 30, do: AssertWidget(widget: \"toolbar/pause\", enabled: false)),
+                (frame: 30, do: AssertWidget(widget: \"status/state\", text: \"Paused\")),
             ])"
             );
             let file = dir.join("ui.json");
@@ -1143,7 +1143,7 @@ mod editor {
                 (frame: 13, do: Tap(key: Space, with: [ControlLeft])),
                 (frame: 21, do: Click(widget: \"toolbar/play settings\")),
                 (frame: 26, do: AssertNamed),
-                (frame: 26, do: AssertWidget(widget: \"toolbar/play settings/Mode\")),
+                (frame: 26, do: AssertWidget(widget: \"toolbar/play settings/Mode/Standalone\", checked: true)),
                 (frame: 27, do: Tap(key: Escape)),
                 (frame: 28, do: MoveTo(Widget(\"dock/hierarchy/entities/Floor\"))),
                 (frame: 29, do: Scroll(-20)),

@@ -153,7 +153,7 @@ fn a_quick_ctrl_s_in_a_field_saves() {
             "KeyDown(ControlLeft)",
             "KeyDown(KeyS)\nKeyUp(ControlLeft)",
             "KeyUp(KeyS)",
-            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
+            r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
         ],
     );
 }
@@ -206,7 +206,7 @@ fn a_key_pressed_with_the_enter_of_a_rename_is_the_fields() {
             r#"Tap(key: F2)"#,
             "KeyDown(Delete)\nKeyDown(Enter)",
             "KeyUp(Delete)\nKeyUp(Enter)",
-            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
+            r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
             r#"Tap(key: Delete)"#,
             r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
         ],
@@ -225,8 +225,11 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
     let y = |value: &str| {
         format!(r#"AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "{value}")"#)
     };
-    let unsaved =
-        |n: u32| format!(r#"AssertWidget(widget: "status/unsaved", text: "{n} unsaved")"#);
+    // With nothing unsaved the status bar does not say so.
+    let unsaved = |n: u32| match n {
+        0 => r#"AssertWidget(widget: "status/unsaved", exists: false)"#.to_string(),
+        _ => format!(r#"AssertWidget(widget: "status/unsaved", text: "{n} unsaved")"#),
+    };
     let (at_0, at_1, none, one) = (y("0.0"), y("1.067"), unsaved(0), unsaved(1));
     let steps = [
         r#"Click(widget: "dock/hierarchy/entities/Stair 8")"#,
@@ -480,7 +483,7 @@ fn letters_typed_in_a_field_do_not_choose_a_tool() {
     );
 }
 
-/// A project with more prefabs than fit under the Add menu: the last one is
+/// A project with more prefabs than fit in the Add list: the last one is
 /// reached by scrolling.
 #[test]
 fn a_long_prefab_list_scrolls() {
@@ -497,10 +500,9 @@ fn a_long_prefab_list_scrolls() {
         &dir,
         &[
             r#"Click(widget: "toolbar/add")"#,
-            r#"Click(widget: "toolbar/add/Prefab")"#,
-            r#"MoveTo(Widget("toolbar/add/Prefab/prefabs|crate_12.prefab"))"#,
+            r#"MoveTo(Widget("toolbar/add/Cube"))"#,
             "Scroll(-60)",
-            r#"Click(widget: "toolbar/add/Prefab/prefabs|graph_cube.prefab")"#,
+            r#"Click(widget: "toolbar/add/prefabs|graph_cube.prefab")"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/GraphCube", checked: true)"#,
         ],
     );

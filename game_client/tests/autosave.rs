@@ -182,7 +182,7 @@ fn work_of_each_kind_comes_back_after_a_crash() {
         ALL,
         r#"Type("new")"#,
         ENTER,
-        r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#,
+        r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
     ];
     run(&dir, &save);
     for (place, text) in &first {
@@ -311,7 +311,7 @@ fn the_user_can_wait_with_it_or_delete_it() {
     let dir = project("autosave-answers", &[]);
     let answer = |button: &str| {
         let click = format!("Click(widget: \"Unsaved Work Found/{button}\")");
-        let clean = r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#;
+        let clean = r#"AssertWidget(widget: "status/unsaved", exists: false)"#;
         run(&dir, &[&click, clean]);
         copies(&dir).len()
     };
