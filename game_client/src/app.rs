@@ -3912,6 +3912,7 @@ impl App {
                         }
                     }
                 }
+                AssetBrowserEvent::ImportFile { path } => self.import_dropped_files(vec![path]),
                 AssetBrowserEvent::CreateAsset {
                     asset_type,
                     parent_path,

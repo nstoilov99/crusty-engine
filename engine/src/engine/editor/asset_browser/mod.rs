@@ -116,6 +116,7 @@ pub enum DragPayload {
 
 /// Main asset browser panel
 pub struct AssetBrowserPanel {
+    pub(crate) import_path: Option<String>,
     /// Asset registry with metadata
     pub registry: AssetRegistry,
     /// Thumbnail cache
@@ -168,6 +169,7 @@ impl AssetBrowserPanel {
         let _ = registry.scan_directory();
 
         Self {
+            import_path: None,
             registry,
             thumbnails: ThumbnailCache::new(assets_root, gpu_ctx),
             selection: AssetSelection::new(),

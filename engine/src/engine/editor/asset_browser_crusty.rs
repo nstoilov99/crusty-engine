@@ -318,7 +318,9 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             let asset_count = rows.len();
             panel.forget_hidden(&visible_ids);
 
-            handle_keyboard(ui, panel, &visible_ids, has_keys);
+            if panel.import_path.is_none() {
+                handle_keyboard(ui, panel, &visible_ids, has_keys);
+            }
 
             // ── chrome ──────────────────────────────────────────────────
             asset_toolbar(ui, panel, icons, asset_count);
@@ -366,6 +368,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             }
 
             render_delete_confirmation(ui, panel);
+            super::asset_toolbar_crusty::import_file(ui, panel);
             sync_drag_payload(ui, panel);
         },
     );
@@ -959,7 +962,7 @@ fn handle_asset_click(ui: &Ui, panel: &mut AssetBrowserPanel, id: AssetId, visib
 }
 
 /// The `Create ▸` entries: label and the asset type (`None` is a folder).
-const CREATE_ENTRIES: [(&str, Option<AssetType>); 7] = [
+pub(super) const CREATE_ENTRIES: [(&str, Option<AssetType>); 8] = [
     ("Folder", None),
     ("Scene", Some(AssetType::Scene)),
     ("Material", Some(AssetType::Material)),
@@ -967,13 +970,14 @@ const CREATE_ENTRIES: [(&str, Option<AssetType>); 7] = [
     ("Animation Graph", Some(AssetType::AnimGraph)),
     ("Blend Space", Some(AssetType::BlendSpace)),
     ("Curve", Some(AssetType::Curve)),
+    ("Ability Table", Some(AssetType::Table)),
 ];
 
 /// `Create ▸` submenu shared by the folder-tree and grid-background menus.
 /// Returns the picked entry (`Some(None)` = folder) on the click frame.
 fn create_submenu(ui: &mut Ui) -> Option<Option<AssetType>> {
     let mut picked = None;
-    ui.submenu("Create", |ui| {
+    ui.submenu("New", |ui| {
         for (label, ty) in CREATE_ENTRIES {
             if ui.menu_item(label) {
                 picked = Some(ty);
@@ -983,7 +987,7 @@ fn create_submenu(ui: &mut Ui) -> Option<Option<AssetType>> {
     picked
 }
 
-fn push_create_event(
+pub(super) fn push_create_event(
     panel: &mut AssetBrowserPanel,
     choice: Option<AssetType>,
     parent_path: PathBuf,
@@ -1021,8 +1025,7 @@ fn background_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, rect: Rec
     }
 }
 
-/// Context menu shared by grid cards and list rows. "Copy Path" is omitted —
-/// crusty has no clipboard API yet.
+/// Context menu shared by grid cards and list rows.
 fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow, rect: Rect) {
     let mut open = false;
     let mut rename = false;
@@ -1034,7 +1037,11 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
     let is_source = row.asset_type == AssetType::Model;
     let has_clips = panel.registry.has_clips(&row.path);
     ui.context_menu_for(("ab_asset_ctx", hash_key(&row.id)), rect, |ui| {
-        if ui.menu_item("Open") {
+        if let Some(choice) = create_submenu(ui) {
+            push_create_event(panel, choice, panel.current_folder.clone());
+        }
+        ui.separator();
+        if ui.menu_item_shortcut("Open", "Enter", true) {
             open = true;
         }
         if has_clips && ui.menu_item("Animation Events") {
@@ -1043,7 +1050,7 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
         if row.asset_type == AssetType::Prefab && ui.menu_item("Create Prefab Variant") {
             variant = true;
         }
-        if ui.menu_item("Rename") {
+        if ui.menu_item_shortcut("Rename", "F2", true) {
             rename = true;
         }
         ui.separator();
@@ -1054,11 +1061,14 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
             true => "Show Source File",
             false => REVEAL_LABEL,
         };
+        if ui.menu_item("Copy Path") {
+            crusty_gui::clipboard::set_text(with_slashes(&row.path));
+        }
         if ui.menu_item(label) {
             reveal = true;
         }
         ui.separator();
-        if ui.menu_item("Delete") {
+        if ui.menu_item_shortcut("Delete", "Del", true) {
             delete = true;
         }
     });

@@ -1,6 +1,6 @@
 use super::checkbox::{BoxState, paint_box};
 use crate::context::Ui;
-use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
+use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
 
