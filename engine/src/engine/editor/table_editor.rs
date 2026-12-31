@@ -28,6 +28,11 @@ pub struct TableEdit {
 }
 
 enum Change {
+    Rename {
+        at: usize,
+        old: String,
+        new: String,
+    },
     /// `None` is a row that is not there.
     Row {
         at: usize,
@@ -48,6 +53,11 @@ impl TableEdit {
 
     fn put(&self, table: &mut Table, is_after: bool) {
         match &self.change {
+            Change::Rename { at, old, new } => {
+                let (from, to) = if is_after { (old, new) } else { (new, old) };
+                let value = table.put_row(*at, from, None);
+                table.put_row(*at, to, value);
+            }
             Change::Row {
                 at,
                 key,
@@ -455,6 +465,34 @@ impl TableEditorState {
             true if self.row(key).is_some() => Some(format!("there is a row '{key}' already")),
             true => None,
         }
+    }
+
+    pub fn rename_row(&mut self, old: &str, new: &str) -> Result<(), String> {
+        if old == new {
+            return Ok(());
+        }
+        if let Some(wrong) = self.wrong_key(new) {
+            return Err(wrong);
+        }
+        self.finish_cell()?;
+        let at = self
+            .table
+            .rows()
+            .iter()
+            .position(|(key, _)| key == old)
+            .ok_or("Row no longer exists")?;
+        let value = self.table.put_row(at, old, None);
+        self.table.put_row(at, new, value);
+        self.record(
+            Change::Rename {
+                at,
+                old: old.into(),
+                new: new.into(),
+            },
+            format!("Rename {old} to {new}"),
+        );
+        self.go_to(new);
+        Ok(())
     }
 
     /// A row with this key below the marked one, like `like` or as new ones are.

@@ -676,3 +676,18 @@ fn no_two_fields_of_a_table_have_one_label() {
         assert_eq!(labels.len(), count, "{}: {labels:?}", ty.path);
     }
 }
+
+#[test]
+fn rename_preserves_row_order_and_undo() {
+    let mut tab = open("rename", ABILITIES);
+    let before = tab.state.table().write();
+    assert!(tab.state.rename_row("strike", "heal").is_err());
+    assert!(tab.state.rename_row("strike", "Not a key").is_err());
+    tab.state.rename_row("strike", "quick_hit").unwrap();
+    assert_eq!(tab.keys()[0], "quick_hit");
+    assert_eq!(tab.state.selected(), Some("quick_hit"));
+    tab.state.undo();
+    assert_eq!(tab.state.table().write(), before);
+    tab.state.redo();
+    assert_eq!(tab.keys()[0], "quick_hit");
+}

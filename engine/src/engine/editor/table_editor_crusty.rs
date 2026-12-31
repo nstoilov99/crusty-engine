@@ -1,4 +1,4 @@
-//! The tab of a `.table` file: the grid with all rows above the details of the marked one,
+//! The tab of a `.table` file: the grid with all rows beside the details of the marked one,
 //! and the dialogs for a new key and for CSV files. It says which click or key asks for what;
 //! `table_editor` does it.
 
@@ -13,14 +13,15 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, ButtonBar, Checkbox, Column, ComboBox, EyedropperState, Label,
-    ScrollArea, SelectableValue, SortDir, Splitter, Table, TextEdit,
+    show_tooltip_for, Button, ButtonBar, Checkbox, Column, ComboBox, EyedropperState, FormRow,
+    Label, ScrollArea, SelectableValue, SortDir, Table, TextEdit,
 };
 use game_shared::table::{inner_kind, Mistake};
 use schema::{Angle, Case, Field, Kind, Name, Value};
 
 use super::asset_browser::AssetBrowserPanel;
 use super::dialogs_crusty::{dialog_window, message_lines, name_dialog, NameAnswer, NameState};
+use super::document_frame::{section, DocumentFrame};
 use super::pick_list::line_text;
 use super::row_layout::{center_checkbox, label_of, FIELD_H, MARGIN};
 use super::rows::{field_label, Back, Colors, Object, Objects, Request, Rows};
@@ -31,8 +32,8 @@ use super::theme::Palette;
 
 const TOOLBAR_H: f32 = 34.0;
 const STRIP_H: f32 = 30.0;
-const ROW_H: f32 = 26.0;
-const KEY_W: f32 = 160.0;
+const ROW_H: f32 = 28.0;
+const KEY_W: f32 = 132.0;
 const CELL_PAD: f32 = 6.0;
 /// A narrower toolbar has only the pictures of its buttons.
 const NARROW_W: f32 = 780.0;
@@ -103,40 +104,30 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
     let step = take_tab(ui, state, has_keys, is_typing);
     let has_keys = has_keys && !is_typing;
     ui.run_at(rect, Direction::TopDown, id, options, |ui| {
-        wants_save = toolbar(ui, icons, state);
+        toolbar(ui, icons, state);
         strips(ui, state);
-        let acts = match state.is_one_row() {
-            true => {
-                let room = Rect::from_min_max(ui.cursor(), rect.max);
-                ui.run_at(room, Direction::TopDown, id.with("asset"), options, |ui| {
-                    details(ui, id, icons, assets, state);
-                });
-                Vec::new()
-            }
-            false => {
-                let splitter = Splitter::vertical("details").default_ratio(0.6);
-                let mut acts = Vec::new();
-                // Both sides need the state, one after the other.
-                let shared = std::cell::RefCell::new(&mut *state);
-                let splitter = splitter.min_sizes(ROW_H * 3.0, ROW_H * 2.0);
-                // A strip that comes or goes above gives them no other ids: the open cell and
-                // the place in the scroll are known by those.
-                let room = Rect::from_min_max(ui.cursor(), rect.max);
-                ui.run_at(room, Direction::TopDown, id.with("parts"), options, |ui| {
-                    splitter.show(
-                        ui,
-                        |ui| acts = grid(ui, &mut shared.borrow_mut(), has_keys, step),
-                        |ui| details(ui, id, icons, assets, &mut shared.borrow_mut()),
-                    );
-                });
-                acts
-            }
+        let room = Rect::from_min_max(ui.cursor(),rect.max);
+        let path=state.path.clone();
+        let frame=DocumentFrame{
+            path:&path,
+            kind:if state.is_one_row() {"Data asset"} else {"Table"},
+            icon:icons.get("list-view").copied(),
+            color:"scripting",
+            hint:"F2 to edit    ·    Tab for next cell    ·    Click heading to sort    ·    Drag edge to resize",
+        };
+        let acts = if state.is_one_row() {
+            frame.details(ui,room,|ui|details(ui,id,icons,assets,state));
+            Vec::new()
+        } else {
+            frame.show(ui,room,state,|ui,_,state|grid(ui,state,has_keys,step),|ui,state|details(ui,id,icons,assets,state))
         };
         for act in acts {
             act.run(state);
         }
         if has_keys && handle_shortcuts {
             shortcuts(ui, state);
+            let input=&ui.ctx().input;
+            wants_save=input.modifiers==Modifiers::CTRL && input.key_pressed(Key::Char('s'));
         }
         dialog(ui, state);
     });
@@ -181,8 +172,7 @@ fn open_marked(state: &mut TableEditorState) -> bool {
 
 // ── above the grid ───────────────────────────────────────────────────────
 
-fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEditorState) -> bool {
-    let mut wants_save = false;
+fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEditorState) {
     let style = ui.style();
     let bar = ui.allocate(Vec2::new(ui.available().width(), TOOLBAR_H));
     ui.painter().rect_filled(bar, 0.0, style.palette.header);
@@ -201,13 +191,8 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
     };
     let export = button("Export", "arrow-up", "Write all rows to a CSV file");
     let import = button("Import", "import", "Replace all rows with a CSV file");
-    let save = button("Save", "save", "Save the table");
-    let save = match state.is_dirty() || state.is_editing() {
-        true => save.primary(),
-        false => save,
-    };
     // The end first: it keeps its room in a narrow panel.
-    let widths = [&export, &import, &save].map(|it| it.desired_size(ui).x + options.spacing);
+    let widths = [&import, &export].map(|it| it.desired_size(ui).x + options.spacing);
     let end_w = widths.iter().sum::<f32>() - options.spacing + MARGIN * 2.0;
     let end = Rect::from_min_max(Pos2::new(bar.max.x - end_w, bar.min.y), bar.max);
     let id = ui.alloc_id("end");
@@ -229,11 +214,9 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         if import.show(ui).clicked {
             csv(false);
         }
-        ui.name_next("Save");
-        wants_save = save.show(ui).clicked;
     });
     if state.is_one_row() {
-        return wants_save;
+        return;
     }
     let start = Rect::from_min_max(bar.min, Pos2::new(end.min.x, bar.max.y));
     let id = ui.alloc_id("start");
@@ -242,19 +225,23 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         let selected = state.selected().map(String::from);
         let is_some = selected.is_some();
         ui.name_next("Add");
-        let add = button("Add", "add", "Add a row below the selected one");
+        let add = button("Add row", "add", "Add a row below the selected one");
         if add.show(ui).clicked {
             state.leave_cell();
             state.dialog = Some(TableDialog::new_row(state, None));
         }
         ui.name_next("Duplicate");
-        let copy = button("Duplicate", "duplicate", "Add a row like the selected one");
+        let copy = button(
+            "Duplicate row",
+            "duplicate",
+            "Add a row like the selected one",
+        );
         if copy.enabled(is_some).show(ui).clicked {
             state.leave_cell();
             state.dialog = Some(TableDialog::new_row(state, selected.clone()));
         }
         ui.name_next("Delete");
-        let delete = button("Delete", "delete", "Delete the selected row");
+        let delete = button("", "delete", "Delete the selected row").ghost();
         if delete.enabled(is_some).show(ui).clicked {
             if let Some(row) = &selected {
                 state.remove_row(row);
@@ -300,7 +287,6 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
             }
         }
     });
-    wants_save
 }
 
 fn count(number: usize, what: &str) -> String {
@@ -505,6 +491,7 @@ fn grid(
     });
     let room = ui.available();
     let mut table = Table::new("rows")
+        .striped(false)
         .row_height(ROW_H)
         .max_height(room.height() - ROW_H)
         .max_width(room.width())
@@ -513,7 +500,11 @@ fn grid(
         .reveal_column(column.map(|at| at + 1))
         .column(sortable("Key", KEY_W));
     for field in fields {
-        table = table.column(sortable(header(field), width_of(field)));
+        let numeric = matches!(
+            inner_kind(&field.kind),
+            Kind::Int(_) | Kind::F32 | Kind::Angle(_)
+        );
+        table = table.column(sortable(header(field), width_of(field)).numeric(numeric));
     }
 
     let mut acts = Vec::new();
@@ -524,12 +515,18 @@ fn grid(
                 |at| rows[shown[at]].0.clone(),
                 |at, row| {
                     let (key, value) = &rows[shown[at]];
-                    if marked.as_ref().is_some_and(|(marked, _)| marked == key) {
-                        row.background(|ui, rect| {
-                            let style = ui.style();
+                    row.background(|ui, rect| {
+                        let style = ui.style();
+                        if marked.as_ref().is_some_and(|(marked, _)| marked == key) {
                             ui.painter().selected_row(rect, 0.0, &style);
-                        });
-                    }
+                        }
+                        ui.painter().line_segment(
+                            Pos2::new(rect.min.x, rect.max.y - 0.5),
+                            Pos2::new(rect.max.x, rect.max.y - 0.5),
+                            1.0,
+                            style.palette.stroke,
+                        );
+                    });
                     row.cell(|ui| key_cell(ui, &cells, key, fields.first(), &mut acts));
                     for field in fields {
                         row.cell(|ui| {
@@ -556,6 +553,26 @@ fn grid(
         })
     });
 
+    if shown.is_empty() {
+        let filtered = !state.view.filter.is_empty() || state.view.only_mistakes;
+        let (title, action) = if filtered {
+            ("No matching rows", "Clear filters")
+        } else {
+            ("No rows", "Add row")
+        };
+        let rest = Rect::from_min_max(ui.cursor(), room.max);
+        if crusty_gui::widgets::EmptyState::new(title)
+            .button(Button::new(action))
+            .show(ui, rest)
+        {
+            if filtered {
+                state.view.filter.clear();
+                state.view.only_mistakes = false;
+            } else {
+                state.dialog = Some(TableDialog::new_row(state, None));
+            }
+        }
+    }
     let sorted = output.sort.map(|(column, dir)| {
         let by = match column.checked_sub(1) {
             None => SortBy::Key,
@@ -710,7 +727,7 @@ fn cell(
         None => "Missing".into(),
     };
     let color = match value {
-        Some(Value::None) => style.palette.text_disabled,
+        Some(Value::None) => style.palette.text_secondary,
         _ => style.palette.text,
     };
     let held = value.and_then(|value| text_of(&field.kind, value));
@@ -719,9 +736,18 @@ fn cell(
         Some(Value::Int(_) | Value::F32(_)) => FontFamily::Mono,
         _ => FontFamily::Ui,
     };
+    if is_marked {
+        ui.painter()
+            .rect_filled(around(room), style.rounding.small, style.palette.input);
+    }
     let (response, _) = text_cell(ui, &text, &held, (color, family), wrong);
     if is_marked {
         mark(ui, room);
+        if response.hovered && wrong.is_none() {
+            ui.tooltip_for(room, "F2 to edit");
+        }
+    } else if !options(field).is_empty() {
+        crusty_gui::widgets::paint_field_chevron(ui, room, false);
     }
     if response.clicked {
         acts.push(Act::Mark(id()));
@@ -734,7 +760,7 @@ fn cell(
 /// A value as people read it, in one line.
 fn shown_text(field: &Field, value: &Value) -> String {
     match value {
-        Value::Choice(case, _) => label_of(case),
+        Value::Choice(case, _) => label_of(case).replace("Aoe", "AoE"),
         Value::Text(text) => text.replace(['\n', '\r'], " "),
         value => text_of(&field.kind, value).unwrap_or_default(),
     }
@@ -762,7 +788,7 @@ fn text_cell(
         _ => {
             let font = ui.style().fonts.body;
             let size = ui.painter().measure_text_family(text, font, None, family);
-            let at = Pos2::new(room.min.x, room.center().y - size.y * 0.5);
+            let at = Pos2::new(room.max.x - size.x, room.center().y - size.y * 0.5);
             ui.painter()
                 .text_family(at, text, font, color, None, family);
         }
@@ -797,7 +823,7 @@ fn options(field: &Field) -> Vec<(String, Value)> {
         Kind::Type(ty) => {
             let of = |case: &Case| Value::Choice(case.key.clone(), Vec::new());
             let cases = ty.cases().iter();
-            options.extend(cases.map(|case| (label_of(&case.key), of(case))));
+            options.extend(cases.map(|case| (label_of(&case.key).replace("Aoe", "AoE"), of(case))));
         }
         _ => {}
     }
@@ -823,7 +849,7 @@ fn list_cell(
         .open_now(opens)
         .selected_text(shown)
         .width(width)
-        .height(ROW_H - 6.0)
+        .height(ui.style().metrics.control_height)
         .show_ui(ui, |ui| {
             for (place, (label, _)) in options.iter().enumerate() {
                 SelectableValue::new(&mut new, Some(place), label.as_str()).show(ui);
@@ -974,14 +1000,10 @@ fn details(
     assets: &mut AssetBrowserPanel,
     state: &mut TableEditorState,
 ) {
-    let room = ui.available();
-    let style = ui.style();
-    ui.painter().rect_filled(room, 0.0, style.palette.panel);
     let Some(row) = state.selected().map(String::from) else {
-        let text = "Click a row to see all of it.";
-        let color = style.palette.text_disabled;
-        let line = Rect::from_min_size(room.min, Vec2::new(room.width(), ROW_H));
-        line_text(ui, line.min.x + MARGIN, line, room.width(), text, color);
+        Label::new("Select a row to edit its fields.")
+            .color(ui.style().palette.text_secondary)
+            .show(ui);
         return;
     };
     let mistakes = state.mistakes();
@@ -992,12 +1014,44 @@ fn details(
     };
     let is_one_row = state.is_one_row();
     let id = id.with(("details", row.as_str()));
-    let area = ScrollArea::new(room.height()).inset(MARGIN).spacing(3.0);
-    let draw = |ui: &mut Ui| {
-        ui.add_space(6.0);
+    ui.name_next("details");
+    section(ui, if is_one_row { "Fields" } else { "Row" }, |ui| {
         if !is_one_row {
-            // The tab has the name of a data asset.
-            Label::new(row.as_str()).size(style.fonts.title).show(ui);
+            let key_id = id.with("key");
+            let mut key = ui
+                .ctx()
+                .memory
+                .data_get::<String>(key_id)
+                .cloned()
+                .unwrap_or_else(|| row.clone());
+            let reset = state.row(&row) != Some(&state.table().new_row());
+            let edit = FormRow::new("Key")
+                .help("Lowercase letters, digits and _")
+                .reset(reset.then_some("Reset row"))
+                .show(ui, |ui| {
+                    ui.name_next("Row key");
+                    TextEdit::new(&mut key)
+                        .width(ui.available_size().x)
+                        .show_full(ui)
+                });
+            if edit.reset {
+                state.reset_row(&row);
+            }
+            let wrong = (key != row).then(|| state.wrong_key(&key)).flatten();
+            if edit.inner.cancelled {
+                key = row.clone();
+            } else if edit.inner.submitted || !edit.inner.focused {
+                if key != row {
+                    let result = state.rename_row(&row, &key);
+                    tell(state, result);
+                    key = row.clone();
+                }
+            } else if let Some(wrong) = wrong {
+                Label::new(wrong)
+                    .color(Palette::invariant_status().error)
+                    .show(ui);
+            }
+            ui.ctx_mut().memory.data_insert(key_id, key);
         }
         let of_row = mistakes.iter().filter(|it| it.row.as_deref() == Some(&row));
         for mistake in of_row {
@@ -1051,9 +1105,6 @@ fn details(
         }
         unknown_fields(ui, icons, state, &row);
         ui.add_space(6.0);
-    };
-    ui.run_at(room, Direction::TopDown, id, options, |ui| {
-        ui.named("details", |ui| area.auto_shrink(false).show(ui, draw))
     });
 }
 
@@ -1326,7 +1377,10 @@ fn line_list(ui: &mut Ui, header: &str, lines: &[String]) {
     let most = ((room / ROW_H) as usize).clamp(1, LIST_ROWS);
     let width = ui.available().width();
     let color = ui.style().palette.text;
-    let table = Table::new("lines").row_height(ROW_H).max_width(width);
+    let table = Table::new("lines")
+        .striped(false)
+        .row_height(ROW_H)
+        .max_width(width);
     let table = table.max_height(ROW_H * lines.len().min(most) as f32);
     let table = table.column(Column::new(header, width - ScrollArea::GUTTER));
     ui.named("lines", |ui| {
