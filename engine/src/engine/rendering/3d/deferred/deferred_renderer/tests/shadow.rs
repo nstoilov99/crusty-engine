@@ -977,10 +977,10 @@ fn props_have_the_same_picture_motion_and_shadow_as_entities() {
     }
     for (frame, (color, velocity, shadow)) in reference.into_iter().enumerate() {
         if frame == 2 {
-            arena.hide(0).unwrap();
+            arena.hide(0);
         }
         if frame == 3 {
-            arena.show(0).unwrap();
+            arena.show(0);
         }
         stage.props = Some(
             arena

@@ -244,17 +244,8 @@ impl PropArena {
             staged.world.store.queue_props(copy);
         }
         self.loaded[id] = Some(Arc::new(staged.page));
-        self.show(id)
-    }
-
-    /// A page that has arrived once needs only [`Self::show`] when it comes back.
-    pub fn is_loaded(&self, id: usize) -> bool {
-        self.loaded.get(id).is_some_and(Option::is_some)
-    }
-
-    /// Whether the next frame draws it.
-    pub fn is_shown(&self, id: usize) -> bool {
-        self.snapshot.find(id).is_ok()
+        self.show(id);
+        Ok(())
     }
 
     /// How many props are on the pages that show.
@@ -262,31 +253,27 @@ impl PropArena {
         self.snapshot.count
     }
 
-    pub fn show(&mut self, id: usize) -> Result<(), Box<dyn Error>> {
-        let page = self
-            .loaded
-            .get(id)
-            .and_then(Option::as_ref)
-            .ok_or("prop page not loaded")?;
-        let at = self
-            .snapshot
-            .find(id)
-            .err()
-            .ok_or("prop page already shown")?;
-        let snapshot = Arc::make_mut(&mut self.snapshot);
-        snapshot.count += page.props.len() as u32;
-        snapshot.groups += page.bounds.len() as u32;
-        snapshot.pages.insert(at, page.clone());
-        Ok(())
+    /// For a page that was added once and hidden since. False if it never was.
+    pub fn show(&mut self, id: usize) -> bool {
+        let Some(Some(page)) = self.loaded.get(id) else {
+            return false;
+        };
+        if let Err(at) = self.snapshot.find(id) {
+            let snapshot = Arc::make_mut(&mut self.snapshot);
+            snapshot.count += page.props.len() as u32;
+            snapshot.groups += page.bounds.len() as u32;
+            snapshot.pages.insert(at, page.clone());
+        }
+        true
     }
 
-    pub fn hide(&mut self, id: usize) -> Result<(), Box<dyn Error>> {
-        let at = self.snapshot.find(id).map_err(|_| "prop page not shown")?;
-        let snapshot = Arc::make_mut(&mut self.snapshot);
-        let page = snapshot.pages.remove(at);
-        snapshot.count -= page.props.len() as u32;
-        snapshot.groups -= page.bounds.len() as u32;
-        Ok(())
+    pub fn hide(&mut self, id: usize) {
+        if let Ok(at) = self.snapshot.find(id) {
+            let snapshot = Arc::make_mut(&mut self.snapshot);
+            let page = snapshot.pages.remove(at);
+            snapshot.count -= page.props.len() as u32;
+            snapshot.groups -= page.bounds.len() as u32;
+        }
     }
 
     /// For `FramePacket::props`. Give the material indices in kind order, after
