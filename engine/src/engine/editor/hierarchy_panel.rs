@@ -9,6 +9,7 @@
 use super::component_looks::icon_of;
 use super::document::{is_between_parts, taken_ids, DropMode, DropTarget, Roots};
 use super::instance_look::Role;
+use super::new_entity::NewEntity;
 use super::selection::Selection;
 use crate::engine::animation::{AnimationPlayer, SkeletonInstance};
 use crate::engine::audio::AudioEmitter;
@@ -31,8 +32,10 @@ use uuid::Uuid;
 /// command that can be undone.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HierarchyRequest {
-    Add,
-    AddChild(Entity),
+    /// In front of the camera.
+    Add(NewEntity),
+    /// An empty one at the origin of this one, or of the scene.
+    AddEmpty(Option<Entity>),
     Rename(Entity, String),
     /// These are for what is selected.
     Cut,

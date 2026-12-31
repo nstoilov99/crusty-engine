@@ -14,10 +14,11 @@ use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
-use crusty_gui::widgets::{Button, HintStrip};
+use crusty_gui::widgets::Button;
 use std::collections::HashMap;
 
 use super::anim_graph_preview::AnimGraphPreview;
+use super::hints::leave_hints;
 use super::mesh_editor::MeshPreviewState;
 use super::mesh_editor_crusty::{orbit_controls, ORBIT_HINTS};
 use super::preview_stage::{stage, view_menu, PREVIEW_BG, VIEW_W};
@@ -109,6 +110,9 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
         tint: Color::WHITE,
         texture: tex,
     });
+    if camera_hints {
+        leave_hints(ui, view, ORBIT_HINTS);
+    }
     if let Some(g) = gpu {
         orbit_controls(ui, view, id.with("orbit"), g);
     }
@@ -150,7 +154,7 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
     if !has_bar {
         return;
     }
-    // Control bar: play/pause, the clock, the camera hint.
+    // Control bar: play/pause, the clock, the View menu.
     ui.painter()
         .rect_filled(bar, 0.0, st.palette.panel.with_alpha(0.85));
     let bh = (bar.height() - 6.0 * s).min(st.metrics.control_height);
@@ -197,20 +201,11 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
     let color = st.palette.text_secondary;
     ui.painter()
         .text_family(at, &clock, small, color, None, mono);
-    // The room of a long clock, so that the hints stand still while it runs.
-    let clock_w = ui
-        .painter()
-        .measure_text_family("000.00 s", small, None, mono);
-    // As many of the hints as the bar has room for, the most useful first: a
-    // narrow pane said nothing of how to turn the camera.
     if camera_hints {
         let button_h = st.metrics.control_height;
         let at = Pos2::new(bar.max.x - pad - VIEW_W, bar.center().y - button_h * 0.5);
         let (menu, tip) = (id.with("view menu"), "What the preview shows");
         view_menu(ui, menu, at, tip, |_| ());
-        let left = Pos2::new(clock_x + clock_w.x + pad * 2.0, bar.min.y);
-        let room = Rect::from_min_max(left, Pos2::new(at.x - pad, bar.max.y));
-        HintStrip::new(ORBIT_HINTS).show_in(ui, room);
     }
 }
 

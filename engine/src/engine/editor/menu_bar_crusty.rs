@@ -7,7 +7,6 @@ use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::text::Elide;
 use crusty_gui::widgets::{Button, ButtonBar, Label, SectionTitle};
 
 use super::build_dialog::BuildDialog;
@@ -48,8 +47,6 @@ pub struct MenuBarCtx<'a> {
     pub build_dialog: &'a mut BuildDialog,
     pub console_messages: &'a mut ConsoleLog,
     pub icons: &'a HashMap<String, TextureId>,
-    /// The title in the middle: what is open has its name in its tab.
-    pub project_name: &'a str,
     /// For File ▸ Open Recent.
     pub recent_scenes: &'a [RecentScene],
     /// What the Debug menu switches, as it is now.
@@ -80,21 +77,28 @@ pub struct DebugToggles {
     pub collision_grid: bool,
 }
 
+/// How high the top row is.
+pub const HEIGHT: f32 = 36.0;
+/// The room of a menu's title in it.
+const MENUS_H: f32 = 26.0;
+
 /// The name of the program, wherever it is written.
 pub const PROGRAM: &str = "Crusty Engine";
 
-pub fn menu_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
+/// The menus at the left and the button of the layout at the right. Returns also what is
+/// free between them.
+pub fn menu_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, Rect) {
     let icons = ctx.icons;
     // Everything in the bar is under `menu`: `menu/File/Exit`.
     // One stop for Tab: Left and Right go through the menus.
-    let action = ui.named("menu", |ui| {
+    let answer = ui.named("menu", |ui| {
         ui.tab_group("menu bar", |ui| menu_bar_body(ui, bar_rect, ctx))
     });
     about_window(ui, icons);
-    action
+    answer
 }
 
-fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
+fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, Rect) {
     let mut action = MenuAction::None;
     // Historical scale factor; 1.0 under the pure-crusty path (pixel-space
     // rects). Kept so the constants below stay in the same units.
@@ -126,15 +130,18 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
         padding: Vec2::new(4.0 * s, 0.0),
         spacing: 0.0,
     };
+    // The menus are as high as their words, and stand at the top of what they get.
+    let mut free = rect;
+    let menus = rect.shrink2(Vec2::new(0.0, (rect.height() - MENUS_H) * 0.5));
     ui.run_at(
-        rect,
+        menus,
         Direction::LeftToRight,
         Id::new("crusty_menu_bar"),
         opts,
         |ui| {
             // 16px logo mark ahead of the menus.
             if let Some(&tex) = icons.get("logo") {
-                let slot = ui.allocate(Vec2::new(24.0, rect.height()));
+                let slot = ui.allocate(Vec2::new(24.0, MENUS_H));
                 let tint = ui.style().palette.text_secondary;
                 ui.ctx_mut().paint.push(PaintCmd::Image {
                     rect: Rect::from_center_size(slot.center(), Vec2::splat(16.0)),
@@ -339,37 +346,12 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
 
             let menus_end = ui.cursor().x;
             let layout = layout_menu(ui, rect, menus_end, dock_state, &mut action);
-            window_title(ui, rect, ctx.project_name, menus_end, layout);
+            free.min.x = menus_end;
+            free.max.x = layout;
         },
     );
 
-    action
-}
-
-/// The name of the project, in the middle of the bar. It gives way to the menus at its
-/// left and to the layout's button at its right: `layout_left` is where that
-/// begins.
-fn window_title(ui: &mut Ui, bar: Rect, title: &str, menus_end: f32, layout_left: f32) {
-    const GAP: f32 = 16.0;
-    let style = ui.style();
-    let size = style.fonts.body;
-    let room = layout_left - menus_end - 2.0 * GAP;
-    if room < 60.0 {
-        return;
-    }
-    let shown = ui.painter().elide(title, size, room, Elide::End);
-    let width = ui.painter().measure_text(&shown, size, None).x;
-    // In the middle of the window while there is room for that.
-    let x = (bar.center().x - width * 0.5)
-        .min(layout_left - GAP - width)
-        .max(menus_end + GAP);
-    let at = Pos2::new(x.round(), bar.center().y - size * 1.25 * 0.5);
-    let color = style.palette.text_secondary;
-    ui.painter().text(at, &shown, size, color, None);
-    let rect = Rect::from_min_size(at, Vec2::new(width, size * 1.25));
-    ui.name_next("title");
-    let id = ui.alloc_id("window_title");
-    ui.record(id, crusty_gui::ui_tree::WidgetKind::Label, title, rect);
+    (action, free)
 }
 
 /// A panel in View: ticked while it is open, and a click opens or closes it.

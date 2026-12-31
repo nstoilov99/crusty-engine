@@ -17,8 +17,8 @@ const LAMP: &str = "prefabs/lamp.prefab";
 const SCENE: &str = "scenes/demo.scene";
 const SAVE: &str = r#"Tap(key: KeyS, with: [ControlLeft])"#;
 const ADD_THE_CUBE: [&str; 2] = [
-    r#"Click(widget: "toolbar/add")"#,
-    r#"Click(widget: "toolbar/add/prefabs|graph_cube.prefab")"#,
+    r#"Click(widget: "dock/hierarchy/add")"#,
+    r#"Click(widget: "dock/hierarchy/add/prefabs|graph_cube.prefab")"#,
 ];
 
 /// How often `text` is in the scene's file.

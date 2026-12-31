@@ -424,14 +424,17 @@ impl<'a> AssetSlot<'a> {
             clicked
         };
         if self.has_keys() {
-            let (tip, can_use) = match &browser_pick {
-                Some(pick) => (format!("Use {} from Assets", asset_name(pick)), true),
-                None => (
-                    format!("Select {} in Assets to use it", a(primary_type)),
-                    false,
+            let tip = match &browser_pick {
+                Some(pick) => format!("Use {} from Assets", asset_name(pick)),
+                None => format!(
+                    "Pick in Assets\nSelect {} there, then click here again.",
+                    a(primary_type)
                 ),
             };
-            if button(ui, "use selection", &tip, "eyedropper", can_use) {
+            if button(ui, "use selection", &tip, "eyedropper", true) {
+                if browser_pick.is_none() {
+                    asset_browser.show_panel();
+                }
                 chosen = browser_pick;
             }
         }

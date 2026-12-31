@@ -296,8 +296,8 @@ fn save_as_gives_the_keys_back() {
     let dir = project("unsaved-keys", &["scenes/main.scene"]);
     let ask = [
         r#"Click(widget: "dock/new tab")"#,
-        r#"Click(widget: "toolbar/add")"#,
-        r#"Click(widget: "toolbar/add/Sphere")"#,
+        r#"Click(widget: "dock/hierarchy/add")"#,
+        r#"Click(widget: "dock/hierarchy/add/Sphere")"#,
         r#"Tap(key: KeyS, with: [ControlLeft])"#,
         r#"Tap(key: KeyA, with: [ControlLeft])"#,
         r#"Type("main")"#,
@@ -603,7 +603,7 @@ fn edits_in_the_inspector_and_the_hierarchy_are_unsaved_work() {
         "a moved entity"
     );
     assert!(
-        asks(&[r#"Click(widget: "dock/hierarchy/add")"#]),
+        asks(&[r#"Click(widget: "dock/hierarchy/add")"#, ENTER]),
         "a new entity"
     );
     assert!(
@@ -726,10 +726,10 @@ fn a_move_that_play_cuts_short_can_be_undone() {
         r#"MoveTo(At(640, 400))"#,
         r#"Tap(key: KeyF)"#,
         // The Y arrow.
-        r#"MoveTo(At(645, 308))"#,
+        r#"MoveTo(At(615, 293))"#,
         "MouseDown(Left)",
-        r#"MoveTo(At(745, 308))"#,
-        &y("0.83"),
+        r#"MoveTo(At(715, 293))"#,
+        &y("0.79"),
         r#"Tap(key: F5)"#,
         "MouseUp(Left)",
         // Another selection while the game runs: Stop selects the Duck again.
@@ -738,7 +738,7 @@ fn a_move_that_play_cuts_short_can_be_undone() {
         r#"AssertWidget(widget: "dock/hierarchy/entities/Sun", checked: true)"#,
         r#"Tap(key: F5)"#,
         r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", checked: true)"#,
-        &y("0.83"),
+        &y("0.79"),
         r#"Tap(key: KeyZ, with: [ControlLeft])"#,
         &y("0.0"),
     ];

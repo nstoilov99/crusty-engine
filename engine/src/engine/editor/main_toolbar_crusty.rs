@@ -1,32 +1,24 @@
-//! The strip between the menu bar and the dock: Add on the left, the play
-//! controls in the middle, search on the right.
+//! What stands beside the menus in the top row: the play controls in the middle
+//! of the window, the search before the layout's button.
 
-use crate::engine::assets::asset_source::with_slashes;
 use std::collections::HashMap;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::text::FontFamily;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{Button, Label, Popup, TextEdit};
 
-use super::asset_browser::{AssetFilter, AssetRegistry};
 use super::form_row_crusty::{form_row, form_row_value};
 use super::icons::{own_colors, paint_icon};
 use super::menu_bar::MenuAction;
-use super::new_entity::NewEntity;
-use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::play_mode::PlayView;
 use super::play_settings::{NetPlayMode, PlaySettings};
 use super::theme::EditorTheme;
 use super::widgets::{bar_button, segmented_control};
-use crate::engine::assets::AssetType;
 use crate::engine::ecs::resources::PlayMode;
-use crate::engine::ecs::{sky, SceneView};
-
-pub const HEIGHT: f32 = 36.0;
 
 const BUTTON_H: f32 = 26.0;
 const ICON_BUTTON_W: f32 = 28.0;
@@ -36,6 +28,8 @@ const CARET_W: f32 = 26.0;
 const ICON: f32 = 16.0;
 const MARGIN: f32 = 8.0;
 const SEARCH_W: f32 = 310.0;
+/// A search narrower than this is only its icon.
+const SEARCH_MIN_W: f32 = 80.0;
 /// A play control: an icon alone, so wider than high to be easy to hit.
 const PLAY_W: f32 = 32.0;
 /// The popup of the play settings: with the fields of a server, and with the
@@ -55,26 +49,15 @@ pub struct MainToolbarCtx<'a> {
     /// The project's gameplay systems are not running because their plugin
     /// did not build (39.8 D7 cascade). Shows a hint beside the play controls.
     pub gameplay_disabled: bool,
-    /// The project's assets, for the prefabs of the Add menu.
-    pub assets: &'a AssetRegistry,
-    /// A scene or a prefab is in front, and no other document: Add is for it.
+    /// A scene or a prefab is in front, and no other document.
     pub scene_in_front: bool,
     /// The scene that Play starts.
     pub scene_name: &'a str,
-    /// What Add adds to: it can have one Sky only.
-    pub scene: SceneView<'a>,
 }
 
+/// `rect` is what the menus and the layout's button leave of the top row.
 pub fn main_toolbar(ui: &mut Ui, rect: Rect, ctx: MainToolbarCtx) -> MenuAction {
     let mut action = MenuAction::None;
-    let style = ui.style();
-    ui.painter().rect_filled(rect, 0.0, style.palette.window);
-    ui.painter().line_segment(
-        Pos2::new(rect.min.x, rect.max.y),
-        rect.max,
-        style.metrics.border,
-        style.palette.stroke,
-    );
     let opts = UiOptions {
         padding: Vec2::ZERO,
         spacing: 0.0,
@@ -92,18 +75,12 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
     let top = bar.center().y - BUTTON_H * 0.5;
     let slot = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, BUTTON_H));
 
-    // ── left. Add is as wide as its label. A material or a sound has nothing to add to.
-    let left = Pos2::new(bar.min.x + MARGIN, top);
-    let add = match ctx.scene_in_front {
-        true => add_menu(ui, left, &ctx, action),
-        false => Rect::from_min_size(left, Vec2::ZERO),
-    };
-
-    // ── middle. In a narrow window it gives way to Add.
+    // ── the middle of the window, for as long as the menus leave that free
     let widths = [PLAY_W, PLAY_W, PLAY_W, PLAY_W, CARET_W];
     let transport_w = widths.iter().sum::<f32>();
-    let x = (bar.center().x - transport_w * 0.5).max(add.max.x + MARGIN);
-    let controls = slot(x.floor(), transport_w);
+    let middle = ui.ctx().screen_rect().center().x;
+    let [x, search] = places(bar, middle, transport_w);
+    let controls = slot(x[0], transport_w);
     let mut x = controls.min.x;
     let [play, pause, stop, eject, options] = widths.map(|w| {
         x += w;
@@ -127,24 +104,25 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
     play_options(ui, options, play.mode, icons, play_settings);
 
     // ── right
-    let left = (bar.max.x - MARGIN - SEARCH_W).max(controls.max.x + MARGIN);
-    let search = slot(left, bar.max.x - MARGIN - left);
-    if search.width() > ICON_BUTTON_W && search_field(ui, search, icons) {
+    let search = slot(search[0], search[1] - search[0]);
+    if search.width() >= ICON_BUTTON_W && search_field(ui, search, icons) {
         *action = MenuAction::OpenCommandPalette;
     }
 
     // A hint, not a modal, and driven by the *active* runtime plugin set:
     // before a restart, gameplay may still be live even though the manifest
     // already says otherwise.
-    let room = search.min.x - controls.max.x - 2.0 * MARGIN;
+    let room = controls.min.x - bar.min.x - 2.0 * MARGIN;
     if gameplay_disabled && room > ICON_BUTTON_W {
         let size = ui.style().fonts.small;
         let text = "Gameplay disabled by plugin configuration";
-        let shown = ui
-            .painter()
-            .elide(text, size, room, crusty_gui::text::Elide::End);
+        let shown = ui.painter().elide(text, size, room, Elide::End);
+        let width = ui.painter().measure_text(&shown, size, None).x;
         ui.painter().text(
-            Pos2::new(controls.max.x + MARGIN, bar.center().y - size * 0.625),
+            Pos2::new(
+                (controls.min.x - MARGIN - width).round(),
+                bar.center().y - size * 0.625,
+            ),
             &shown,
             size,
             theme.palette.status.warning,
@@ -153,133 +131,18 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
     }
 }
 
-/// Returns the rect its button took.
-fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuAction) -> Rect {
-    let usable = ctx.play.mode == PlayMode::Edit;
-    let list = ui.alloc_id("add_popup");
-    let button = Button::add(ui, "Add")
-        .takes_focus(false)
-        .tab_stop()
-        .enabled(usable)
-        .open(usable && Popup::is_open(ui, list))
-        .tooltip(match (usable, ctx.in_prefab) {
-            (true, false) => "Add an entity to the scene",
-            (true, true) => "Add an entity to the prefab",
-            (false, _) => "Add\nStop the game first.",
-        });
-    let rect = fit(ui, &button, min);
-    ui.name_next("add");
-    if button.at(rect).show(ui).clicked {
-        pick_list::toggle(ui, list);
-    }
-    if !usable {
-        Popup::close(ui, list);
-    }
-    if !Popup::is_open(ui, list) {
-        return rect;
-    }
-    // The same list as Add Component: pictures, groups and a search.
-    let picks = new_entities(ctx);
-    let room = ui.ctx().screen_rect().max.y - rect.max.y - 60.0;
-    let list = PickList {
-        id: list,
-        anchor: rect,
-        nothing: None,
-        hint: "Search objects",
-        empty: "Nothing to add",
-        mixed: false,
-        rows: (room / pick_list::ROW_H).clamp(8.0, 24.0) as usize,
+/// Where the play controls and the search begin and end in `bar`. The controls are around
+/// `middle` as long as they do not touch the menus. The search ends where the bar does, and gets
+/// narrower for them; without the room for a word it is its icon.
+fn places(bar: Rect, middle: f32, controls_w: f32) -> [[f32; 2]; 2] {
+    let x = (middle - controls_w * 0.5).max(bar.min.x + MARGIN).floor();
+    let end = bar.max.x - MARGIN;
+    let room = (end - x - controls_w - MARGIN).max(0.0);
+    let width = match room {
+        room if room < SEARCH_MIN_W => room.min(ICON_BUTTON_W),
+        room => room.min(SEARCH_W),
     };
-    let picked = ui.named("add", |ui| list.show(ui, &picks, None, |_, _| {}));
-    if let Some(Picked::This(entity)) = picked {
-        *action = MenuAction::AddEntity(entity);
-    }
-    rect
-}
-
-/// The group of a built-in entity in the Add list, and the name of its icon.
-fn entity_look(entity: &NewEntity) -> (&'static str, &'static str) {
-    match entity {
-        NewEntity::Empty => ("Basic", "empty"),
-        NewEntity::Cube | NewEntity::Sphere | NewEntity::Plane => ("Shapes", "mesh"),
-        NewEntity::PointLight => ("Lights", "point-light"),
-        NewEntity::SpotLight => ("Lights", "light"),
-        NewEntity::DirectionalLight => ("Lights", "directional-light"),
-        NewEntity::Sky => ("Environment", "directional-light"),
-        NewEntity::Camera => ("Cameras", "camera"),
-        NewEntity::Prefab(_) => ("Prefabs", "prefab"),
-    }
-}
-
-/// What Add offers: the built-in entities by group, then the project's prefabs.
-fn new_entities(ctx: &MainToolbarCtx) -> Vec<Pick<NewEntity>> {
-    let pick = |entity: NewEntity, name: &str, widget: String, words: String| {
-        let (group, icon) = entity_look(&entity);
-        Pick {
-            key: entity,
-            name: name.to_string(),
-            note: None,
-            picture: Picture::Icon(ctx.icons.get(icon).copied()),
-            widget,
-            words,
-            group: group.to_string(),
-            blocked: None,
-        }
-    };
-    // The same words as in Add Component, which will not add a second either.
-    let blocked = |entity: &NewEntity| {
-        let has_sky = sky::has_own_sky(ctx.scene.world());
-        (*entity == NewEntity::Sky && has_sky).then_some("The scene has a Sky")
-    };
-    // In the order of their groups: those of one group are one after the other.
-    let mut built_in = NewEntity::BUILT_IN.to_vec();
-    let group_at = |entity: &NewEntity| {
-        let group = entity_look(entity).0;
-        let first = |other: &NewEntity| entity_look(other).0 == group;
-        NewEntity::BUILT_IN.iter().position(first)
-    };
-    built_in.sort_by_key(group_at);
-    let mut picks: Vec<_> = built_in
-        .into_iter()
-        .map(|entity| {
-            let name = entity.label().to_string();
-            let blocked = blocked(&entity);
-            Pick {
-                blocked,
-                ..pick(entity, &name, name.clone(), String::new())
-            }
-        })
-        .collect();
-    let filter = AssetFilter {
-        asset_types: Some(vec![AssetType::Prefab]),
-        sort_ascending: true,
-        ..Default::default()
-    };
-    for prefab in ctx.assets.query(&filter) {
-        let path = with_slashes(&prefab.path);
-        // Two folders may each have a prefab of one name: a script names it
-        // by its path, and the search finds it by that too.
-        let entity = NewEntity::Prefab(path.clone());
-        // `lamp_pair` as a name: Lamp Pair.
-        let name = title_case(&prefab.display_name);
-        picks.push(pick(entity, &name, path.clone(), path));
-    }
-    picks
-}
-
-/// Each word of a file's name with a capital, and spaces between them.
-fn title_case(name: &str) -> String {
-    let word = |word: &str| {
-        let mut letters = word.chars();
-        let first = letters.next().map(|first| first.to_uppercase());
-        first
-            .into_iter()
-            .flatten()
-            .chain(letters)
-            .collect::<String>()
-    };
-    let words = name.split(['_', '-', ' ']).filter(|word| !word.is_empty());
-    words.map(word).collect::<Vec<_>>().join(" ")
+    [[x, x + controls_w], [end - width, end]]
 }
 
 /// The one box the play controls are in, a line between each two of `slots`.
@@ -498,13 +361,21 @@ fn search_field(ui: &mut Ui, rect: Rect, icons: &HashMap<String, TextureId>) -> 
     let dim = style.palette.text_secondary;
     let mid = rect.center().y;
     if let Some(&icon) = icons.get("search") {
-        let center = Pos2::new(rect.min.x + MARGIN + ICON * 0.5, mid);
+        let left = MARGIN.min((rect.width() - ICON) * 0.5);
+        let center = Pos2::new(rect.min.x + left + ICON * 0.5, mid);
         paint_icon(ui, icon, center, ICON, dim);
     }
     let text_x = rect.min.x + MARGIN + ICON + 6.0;
-    let (label, keys) = ("Commands, entities, assets", "Ctrl+Shift+P");
+    let keys = "Ctrl+Shift+P";
     let (body, small) = (style.fonts.body, style.fonts.small);
-    let label_w = ui.painter().measure_text(label, body, None).x;
+    let width = |ui: &mut Ui, label: &str| ui.painter().measure_text(label, body, None).x;
+    // The long words where they and the keys have room.
+    let long = "Commands, entities, assets";
+    let label = match text_x + width(ui, long) <= rect.max.x - MARGIN {
+        true => long,
+        false => "Search",
+    };
+    let label_w = width(ui, label);
     let keys_w = ui
         .painter()
         .measure_text_family(keys, small, None, FontFamily::Mono)
@@ -528,8 +399,41 @@ fn icon_button(icons: &HashMap<String, TextureId>, icon: &str, fallback: &str) -
     bar_button(icon, if icon.is_some() { "" } else { fallback })
 }
 
-/// The rect for `button` at `min`: as wide as the button wants, as high as
-/// the strip's row.
-fn fit(ui: &mut Ui, button: &Button, min: Pos2) -> Rect {
-    Rect::from_min_size(min, Vec2::new(button.desired_size(ui).x, BUTTON_H))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The places in a window this wide, with the menus and the layout's button of an ordinary
+    /// width at its ends.
+    fn places_in(window: f32) -> [[f32; 2]; 2] {
+        let bar = Rect::from_min_max(Pos2::new(240.0, 0.0), Pos2::new(window - 150.0, 36.0));
+        places(bar, window * 0.5, 154.0)
+    }
+
+    #[test]
+    fn the_play_controls_stay_in_the_middle_and_the_search_gives_way() {
+        for window in [900.0, 1280.0, 1600.0, 2560.0] {
+            let [controls, search] = places_in(window);
+            assert_eq!((controls[0] + controls[1]) * 0.5, window * 0.5, "{window}");
+            assert!(search[0] >= controls[1] + MARGIN, "{window}");
+            assert_eq!(search[1], window - 150.0 - MARGIN);
+        }
+        let width = |window: f32| places_in(window)[1][1] - places_in(window)[1][0];
+        assert_eq!(width(1600.0), SEARCH_W);
+        assert_eq!(width(1280.0), SEARCH_W);
+        assert!(width(900.0) < SEARCH_W);
+    }
+
+    #[test]
+    fn in_a_narrow_window_the_controls_go_beside_the_menus() {
+        let [controls, search] = places_in(600.0);
+        assert_eq!(controls[0], 248.0);
+        assert_eq!(search[1] - search[0], ICON_BUTTON_W);
+        let [controls, search] = places_in(560.0);
+        assert!(search[0] >= controls[1]);
+        assert!(
+            search[1] - search[0] < ICON_BUTTON_W,
+            "too narrow to be drawn"
+        );
+    }
 }

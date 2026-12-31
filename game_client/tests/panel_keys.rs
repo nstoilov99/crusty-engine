@@ -233,7 +233,7 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
         0 => r#"AssertWidget(widget: "status/unsaved", exists: false)"#.to_string(),
         _ => format!(r#"AssertWidget(widget: "status/unsaved", text: "{n} unsaved")"#),
     };
-    let (at_0, at_1, none, one) = (y("0.0"), y("1.067"), unsaved(0), unsaved(1));
+    let (at_0, at_1, none, one) = (y("0.0"), y("1.016"), unsaved(0), unsaved(1));
     let steps = [
         r#"Click(widget: "dock/hierarchy/entities/Stair 8")"#,
         r#"Tap(key: F2)"#,
@@ -241,11 +241,11 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
         r#"Type("Step")"#,
         r#"Tap(key: Enter)"#,
         // On the green arrow of the gizmo.
-        r#"MoveTo(At(650, 198))"#,
+        r#"MoveTo(At(620, 174))"#,
         r#"Tap(key: KeyW)"#,
         r#"MouseDown(Left)"#,
-        r#"MoveTo(At(665, 198))"#,
-        r#"MoveTo(At(682, 198))"#,
+        r#"MoveTo(At(635, 174))"#,
+        r#"MoveTo(At(652, 174))"#,
         &at_1,
         undo,
         r#"Tap(key: Delete)"#,
@@ -260,10 +260,10 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
         r#"AssertWidget(widget: "dock/hierarchy/entities/Stair 8", checked: true)"#,
         &none,
         // Play ends the drag, and what it did can be undone after Stop.
-        r#"MoveTo(At(650, 198))"#,
+        r#"MoveTo(At(620, 174))"#,
         r#"MouseDown(Left)"#,
-        r#"MoveTo(At(665, 198))"#,
-        r#"MoveTo(At(682, 198))"#,
+        r#"MoveTo(At(635, 174))"#,
+        r#"MoveTo(At(652, 174))"#,
         r#"Tap(key: F5)"#,
         r#"MouseUp(Left)"#,
         r#"Tap(key: F5)"#,
@@ -275,16 +275,16 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
         // Nor has an edit from the palette the rest of it: what is new stays
         // where it was made, with the button still down.
         r#"Tap(key: KeyC, with: [ControlLeft])"#,
-        r#"MoveTo(At(650, 198))"#,
+        r#"MoveTo(At(620, 174))"#,
         r#"MouseDown(Left)"#,
-        r#"MoveTo(At(665, 198))"#,
-        r#"MoveTo(At(682, 198))"#,
+        r#"MoveTo(At(635, 174))"#,
+        r#"MoveTo(At(652, 174))"#,
         r#"Tap(key: KeyP, with: [ControlLeft, ShiftLeft])"#,
         r#"Type("paste")"#,
         r#"Tap(key: Enter)"#,
         r#"AssertWidget(widget: "dock/hierarchy/entities/Stair 8#2", checked: true)"#,
-        r#"MoveTo(At(700, 198))"#,
-        r#"MoveTo(At(720, 198))"#,
+        r#"MoveTo(At(670, 174))"#,
+        r#"MoveTo(At(690, 174))"#,
         &at_0,
         r#"MouseUp(Left)"#,
         &at_0,
@@ -296,10 +296,10 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
         "Scroll(100)",
         r#"Click(widget: "dock/hierarchy/entities/Stair 8")"#,
         // Neither a tool's key nor Escape loses it, and no other object gets it.
-        r#"MoveTo(At(650, 198))"#,
+        r#"MoveTo(At(620, 174))"#,
         r#"MouseDown(Left)"#,
-        r#"MoveTo(At(665, 198))"#,
-        r#"MoveTo(At(682, 198))"#,
+        r#"MoveTo(At(635, 174))"#,
+        r#"MoveTo(At(652, 174))"#,
         r#"Tap(key: KeyQ)"#,
         r#"Tap(key: Escape)"#,
         r#"MouseUp(Left)"#,
@@ -356,10 +356,10 @@ fn add_is_over_a_scene_and_gives_it_the_keys() {
             r#"Type("duck_hop")"#,
             r#"DoubleClick(widget: "dock/assets/items/curves|duck_hop.curve")"#,
             r#"AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve", checked: true)"#,
-            r#"AssertWidget(widget: "toolbar/add", exists: false)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/add", exists: false)"#,
             r#"Click(widget: "dock/tabs/viewport:0")"#,
-            r#"Click(widget: "toolbar/add")"#,
-            r#"Click(widget: "toolbar/add/Point Light")"#,
+            r#"Click(widget: "dock/hierarchy/add")"#,
+            r#"Click(widget: "dock/hierarchy/add/Point Light")"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/Point Light", checked: true)"#,
             r#"Tap(key: KeyZ, with: [ControlLeft])"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/Point Light", exists: false)"#,
@@ -377,8 +377,8 @@ fn ctrl_z_still_undoes_after_a_click_on_save() {
     run(
         &dir,
         &[
-            r#"Click(widget: "toolbar/add")"#,
-            r#"Click(widget: "toolbar/add/Cube")"#,
+            r#"Click(widget: "dock/hierarchy/add")"#,
+            r#"Click(widget: "dock/hierarchy/add/Cube")"#,
             r#"Click(widget: "status/save")"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/Cube")"#,
             r#"Tap(key: KeyZ, with: [ControlLeft])"#,
@@ -395,8 +395,8 @@ fn ctrl_z_still_undoes_after_a_choice_of_layout() {
     }
     let dir = project("keys-layout", &[]);
     let add = [
-        r#"Click(widget: "toolbar/add")"#,
-        r#"Click(widget: "toolbar/add/Cube")"#,
+        r#"Click(widget: "dock/hierarchy/add")"#,
+        r#"Click(widget: "dock/hierarchy/add/Cube")"#,
         r#"Click(widget: "menu/layout")"#,
     ];
     let undo = [
@@ -506,10 +506,10 @@ fn a_long_prefab_list_scrolls() {
     run(
         &dir,
         &[
-            r#"Click(widget: "toolbar/add")"#,
-            r#"MoveTo(Widget("toolbar/add/Cube"))"#,
+            r#"Click(widget: "dock/hierarchy/add")"#,
+            r#"MoveTo(Widget("dock/hierarchy/add/Cube"))"#,
             "Scroll(-60)",
-            r#"Click(widget: "toolbar/add/prefabs|graph_cube.prefab")"#,
+            r#"Click(widget: "dock/hierarchy/add/prefabs|graph_cube.prefab")"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/GraphCube", checked: true)"#,
         ],
     );

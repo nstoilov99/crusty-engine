@@ -401,7 +401,7 @@
         name: "table_samples",
         scene: "scenes/demo.scene",
         features: ["editor"],
-        frames: 150,
+        frames: 156,
         replay: "tests/visual/replays/table_samples.replay.ron",
         args: ["--sample-tables"],
         writes: ["content/data/beasts.table", "content/data/climate.table"],

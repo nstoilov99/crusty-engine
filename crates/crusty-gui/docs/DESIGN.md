@@ -213,9 +213,11 @@ break is quieter below it. It is never over what one goes to next, and it finds 
 
 ## Previews and canvases
 
-One line at the bottom says what the mouse and the keys do: `HintStrip::new(ORBIT_HINTS)`, keys as
-caps, what is most useful first. What is no key has only words: `("", "Drag a diamond to move it")`.
-`DocumentFrame { hints }` has it for all asset editors.
+The status bar says what the mouse and the keys do, for the canvas under the pointer, or else the one
+with the keys: a canvas calls `hints::leave_hints(ui, rect, ORBIT_HINTS)` in each frame, and has no line
+of its own. Keys are caps, what is most useful comes first. What is no key has only words:
+`("", "Drag a diamond to move it")`. `DocumentFrame { hints }` does it for all asset editors. A list in a
+popup and the command line of the Console keep a `HintStrip` of their own.
 
 Where a canvas has two parts, the hints are those of the part under the pointer, and so is what F
 does there: "Frame" for the 3D picture, "Fit" for the timeline.
@@ -266,7 +268,7 @@ the list; footer = mono count + key hints.
 
 Edit menu: History (undo/redo label the verb + object, Undo History…) · Edit (clipboard) ·
 Configuration (Editor Preferences… ⌘, / Keyboard Shortcuts… / Project Settings… ⇧⌘, / Plugins…).
-No in-menu search — the command palette (the main toolbar's search field) is the searchable command surface.
+No in-menu search — the command palette (the search field in the first row) is the searchable command surface.
 Unavailable items disable, never hide.
 
 One settings-window shell, two documents, told apart only by the title-bar scope chip:

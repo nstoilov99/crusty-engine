@@ -9,10 +9,8 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, HintStrip, Note, Popup, Tooltip};
+use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, Note, Popup, Tooltip};
 use game_shared::paint::{PaintMaterial, LAYERS, METRES};
-use game_shared::painting::PaintTool;
-use game_shared::sculpt::Tool;
 
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_browser_crusty::DragAsset;
@@ -69,10 +67,10 @@ pub(super) fn landscape_section(
             layers(ui, mode, landscape.paint.materials(), assets, icons);
         }
         let has_one = landscape.paint.materials().len() == 1;
-        match () {
-            _ if !mode.is_on() => note(ui, "Choose a tool to turn the brush on."),
-            _ if mode.paints && has_one => note(ui, "Add a material to paint with."),
-            _ => brush_hints(ui, mode),
+        if !mode.is_on() {
+            note(ui, "Choose a tool to turn the brush on.");
+        } else if mode.paints && has_one {
+            note(ui, "Add a material to paint with.");
         }
         if !mode.paints {
             note(ui, "Objects on the ground stay where they are.");
@@ -86,22 +84,6 @@ fn note(ui: &mut Ui, text: &str) {
 
 fn control_line(ui: &mut Ui) -> Rect {
     ui.allocate(Vec2::new(ui.available_size().x - END_W, FIELD_H))
-}
-
-/// What the mouse does with the brush that is on, as the keys of every other view are said.
-fn brush_hints(ui: &mut Ui, mode: &SculptMode) {
-    let back = ("Esc", "Cancel the stroke, then exit");
-    let hints: &[(&str, &str)] = match (mode.paints, mode.tool, mode.paint_tool) {
-        (false, Tool::Raise, _) => &[("Drag", "Raise"), ("Shift", "Lower"), back],
-        (false, Tool::Lower, _) => &[("Drag", "Lower"), ("Shift", "Raise"), back],
-        (false, Tool::Smooth, _) => &[("Drag", "Even out"), back],
-        (false, Tool::Flatten, _) => &[("Drag", "Level to where it begins"), back],
-        (true, _, PaintTool::Paint) => &[("Drag", "Paint"), ("Shift", "Erase"), back],
-        (true, _, PaintTool::Erase) => &[("Drag", "Erase"), ("Shift", "Paint"), back],
-        (true, _, PaintTool::Smooth) => &[("Drag", "Blend the materials"), back],
-    };
-    let width = ui.available_size().x - END_W;
-    HintStrip::new(hints).show_wrapped(ui, width);
 }
 
 /// A click on the one that is on turns the brush off.

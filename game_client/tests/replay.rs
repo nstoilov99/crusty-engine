@@ -630,7 +630,7 @@ mod editor {
             (frame: 53, do: AssertWidget(widget: \"{TAB}/context/Break all links\", enabled: true)),
             (frame: 54, do: Tap(key: Escape)),
             // A spot with no node and no wire under it.
-            (frame: 57, do: MoveTo(At(900, 450))),
+            (frame: 57, do: MoveTo(At(600, 400))),
             (frame: 58, do: MouseDown(Right)),
             (frame: 59, do: MouseUp(Right)),
             (frame: 62, do: AssertNamed),
@@ -723,18 +723,20 @@ mod editor {
             // The rule opens over the machine: both canvases are in the tree.
             (frame: 56, do: DoubleClick(widget: \"{TAB}/nodes/Idle -> Locomotion\")),
             (frame: 67, do: AssertNamed),
-            (frame: 67, do: AssertWidget(widget: \"{TAB}/rule/nodes/Result/in/value\", checked: true)),
-            (frame: 67, do: AssertWidget(widget: \"{TAB}/nodes/Idle\")),
-            (frame: 68, do: Click(widget: \"{TAB}/close rule\")),
-            (frame: 73, do: AssertWidget(widget: \"{TAB}/rule/nodes/Result\", exists: false)),
+            // It opens at full size on its first node: see all of it.
+            (frame: 68, do: Tap(key: Home)),
+            (frame: 73, do: AssertWidget(widget: \"{TAB}/rule/nodes/Result/in/value\", checked: true)),
+            (frame: 73, do: AssertWidget(widget: \"{TAB}/nodes/Idle\")),
+            (frame: 74, do: Click(widget: \"{TAB}/close rule\")),
+            (frame: 79, do: AssertWidget(widget: \"{TAB}/rule/nodes/Result\", exists: false)),
             // Back out by the breadcrumb.
-            (frame: 74, do: Click(widget: \"{TAB}/breadcrumb/locomotion_demo.animgraph\")),
-            (frame: 79, do: AssertWidget(widget: \"{TAB}/nodes/Upper body\")),
-            (frame: 79, do: AssertNamed),
+            (frame: 80, do: Click(widget: \"{TAB}/breadcrumb/locomotion_demo.animgraph\")),
+            (frame: 85, do: AssertWidget(widget: \"{TAB}/nodes/Upper body\")),
+            (frame: 85, do: AssertNamed),
         ])",
             open = open_asset(8, "graphs/locomotion_demo.animgraph"),
         );
-        dump("walk-anim", "81", Some(&steps));
+        dump("walk-anim", "87", Some(&steps));
     }
 
     /// The other document editors, each on a file of its kind: the first
@@ -992,15 +994,17 @@ mod editor {
             ("anims|Walking.anim", "clip", "Markers/markers/4/delete"),
         ];
         let mut steps = String::from("(steps: [");
-        for ((item, kind, widget), at) in assets.iter().zip((0..).map(|n| 3 + n * 30)) {
+        for ((item, kind, widget), at) in assets.iter().zip((0..).map(|n| 8 + n * 35)) {
             let name = item.rsplit('|').next().unwrap_or(item);
             steps += &format!(
-                "(frame: {}, do: Click(widget: \"dock/assets/search\")),
+                "(frame: {}, do: Click(widget: \"dock/tabs/viewport:0\")),
+                 (frame: {}, do: Click(widget: \"dock/assets/search\")),
                  (frame: {}, do: Tap(key: KeyA, with: [ControlLeft])),
                  (frame: {}, do: Type({name:?})),
                  (frame: {}, do: DoubleClick(widget: \"dock/assets/items/{item}\")),
                  (frame: {}, do: AssertNamed),
                  (frame: {}, do: AssertWidget(widget: \"dock/{kind}:{item}/{widget}\")),",
+                at - 5,
                 at,
                 at + 4,
                 at + 6,
@@ -1010,7 +1014,7 @@ mod editor {
             );
         }
         steps += "])";
-        dump("walk-asset-tabs", "160", Some(&steps));
+        dump("walk-asset-tabs", "180", Some(&steps));
     }
 
     /// What is behind the start screen gets no key and no click, and the
@@ -1025,6 +1029,8 @@ mod editor {
             "(steps: [
             {open}
             // Behind it: a graph, and an asset that is selected.
+            // Beside a graph the bottom panel is hidden.
+            (frame: 21, do: Tap(key: Space, with: [ControlLeft])),
             (frame: 26, do: Click(widget: \"dock/assets/items/graphs|runner_demo.graph\")),
             (frame: 30, do: Click(widget: \"menu/Help\")),
             (frame: 35, do: Click(widget: \"menu/Help/Start Screen\")),

@@ -3484,6 +3484,7 @@ impl App {
 
         // Compute layout rects for the crusty pass, in points.
         use rust_engine::engine::editor::dock_crusty::{Pos2 as CPos2, Rect as CRect};
+        use rust_engine::engine::editor::menu_bar_crusty;
         let ui_scale = self.editor.ui.settings.prefs.ui_scale;
         let size = self.core.output.size();
         self.crusty_gui
@@ -3500,7 +3501,10 @@ impl App {
             y: screen_h,
         } = crusty_screen_rect.max;
         let crusty_menu_bar_rect =
-            CRect::from_min_max(CPos2::new(0.0, 0.0), CPos2::new(screen_w, 30.0));
+            CRect::from_min_max(CPos2::ZERO, CPos2::new(screen_w, menu_bar_crusty::HEIGHT));
+        if self.editor.scene.asset_browser.take_wants_to_show() {
+            self.show_tab(EditorTab::AssetBrowser);
+        }
         // The document tabs, over everything that belongs to the open one.
         // Not while a tab is carried: the strip it left empty keeps its place,
         // which would go to a document docked beside it.
@@ -3514,17 +3518,13 @@ impl App {
                 crusty_menu_bar_rect.max.y + self.editor.ui.crusty_dock.strip_height(),
             ),
         );
-        let crusty_toolbar_rect = CRect::from_min_max(
-            CPos2::new(0.0, crusty_strip_rect.max.y),
-            CPos2::new(
-                screen_w,
-                crusty_strip_rect.max.y + rust_engine::engine::editor::main_toolbar_crusty::HEIGHT,
-            ),
-        );
         let crusty_status_bar_rect = CRect::from_min_max(
             CPos2::new(0.0, screen_h - 28.0),
             CPos2::new(screen_w, screen_h),
         );
+        let dock_h = crusty_status_bar_rect.min.y - crusty_strip_rect.max.y;
+        let window = crusty_screen_rect.size();
+        self.editor.ui.crusty_dock.fit(window, dock_h);
 
         let is_hovering_files = self.crusty_gui.is_hovering_external_files();
 
@@ -4569,7 +4569,7 @@ impl App {
                 if toggled {
                     crusty_dock.toggle_bottom_panel();
                 }
-                crusty_menu_action = menu_bar_panel(
+                let (menu_action, free) = menu_bar_panel(
                     ui,
                     crusty_menu_bar_rect,
                     MenuBarCtx {
@@ -4578,7 +4578,6 @@ impl App {
                         build_dialog,
                         console_messages: &mut console.messages,
                         icons,
-                        project_name: &settings.project.name,
                         recent_scenes: &settings.prefs.recent_scenes,
                         debug: debug_toggles,
                         in_prefab,
@@ -4591,12 +4590,10 @@ impl App {
                         save_name: save_row,
                     },
                 );
-                // The document tabs are the row below the menus, and are drawn with the
-                // dock: Tab goes to them from here.
-                let strip_tab_place = ui.ctx().memory.tab_place();
+                crusty_menu_action = menu_action;
                 let toolbar_action = main_toolbar(
                     ui,
-                    crusty_toolbar_rect,
+                    free,
                     MainToolbarCtx {
                         play: play_view,
                         in_prefab,
@@ -4604,18 +4601,19 @@ impl App {
                         theme: &theme,
                         play_settings: &mut settings.prefs.play,
                         gameplay_disabled,
-                        assets: &asset_browser.registry,
                         scene_in_front,
                         scene_name: &current_scene_name,
-                        scene: scene_view,
                     },
                 );
+                // The document tabs are the next row, and are drawn with the dock: Tab goes
+                // to them from here.
+                let strip_tab_place = ui.ctx().memory.tab_place();
                 if toolbar_action != MenuAction::None {
                     crusty_menu_action = toolbar_action;
                 }
-                // Dock: everything between the toolbar and status strips.
+                // Dock: everything between the document tabs and the status bar.
                 let dock_rect = CRect::from_min_max(
-                    CPos2::new(crusty_screen_rect.min.x, crusty_toolbar_rect.max.y),
+                    CPos2::new(crusty_screen_rect.min.x, crusty_strip_rect.max.y),
                     CPos2::new(crusty_screen_rect.max.x, crusty_status_bar_rect.min.y),
                 );
                 let ext = float_ext.take().or_else(|| {
@@ -4647,6 +4645,14 @@ impl App {
                         .external_drag(ext)
                         .show_in(ui, dock_rect, |ui, tab| {
                             let rect = ui.clip_rect();
+                            let hinted = dock_crusty::hinted_panel(
+                                graph_focused_tab.as_deref(),
+                                focused_document.as_deref(),
+                            );
+                            rust_engine::engine::editor::hints::begin_panel(
+                                ui,
+                                hinted == Some(tab),
+                            );
                             match dock_crusty::parse_tab(tab) {
                                 Some(EditorTab::Console) => console_panel(
                                     ui,
@@ -4675,6 +4681,7 @@ impl App {
                                         world_object: world_object_info.as_ref(),
                                         has_keys: !keys_taken && key_owner == KeyOwner::Scene,
                                         keymap: graph_keymap,
+                                        assets: &asset_browser.registry,
                                     },
                                 ),
                                 Some(EditorTab::Inspector) => {
@@ -6179,8 +6186,11 @@ impl App {
     #[cfg(feature = "editor")]
     fn hierarchy_request(&mut self, request: HierarchyRequest) {
         match request {
-            HierarchyRequest::Add => self.add_empty(None),
-            HierarchyRequest::AddChild(parent) => self.add_empty(Some(parent)),
+            HierarchyRequest::Add(what) => {
+                let at = Placement::in_view(&self.editor.viewport.camera);
+                self.add_entity(&what, at);
+            }
+            HierarchyRequest::AddEmpty(parent) => self.add_empty(parent),
             HierarchyRequest::Rename(entity, name) => {
                 if let Some(id) = id_of(self.core.game_world.hecs(), entity) {
                     self.run_command(ChangeCommand::rename(id, name));
@@ -7509,6 +7519,7 @@ impl App {
                                 world_object: world_object_info.as_ref(),
                                 has_keys: !carries_tab,
                                 keymap: graph_keymap,
+                                assets: &asset_browser.registry,
                             },
                         ),
                         Some(EditorTab::Inspector) => inspector_panel(
@@ -8111,6 +8122,9 @@ impl App {
             if let Some(subsystem) = world.resource_mut::<InputSubsystem>() {
                 subsystem.set_action_set(input.clone());
             }
+        }
+        if let Some(window) = self.core.output.window() {
+            window.set_title(&pc.name);
         }
         let cfg = &mut self.core.world_streamer.config;
         cfg.r_load = pc.stream_r_load;
@@ -9967,7 +9981,7 @@ impl App {
         self.spawn("Paste", &subtrees, places);
     }
 
-    /// Add an entry of the toolbar's Add menu to the scene, or a prefab that was dropped there.
+    /// Add an entry of the Add list to the scene, or a prefab that was dropped there.
     fn add_entity(&mut self, what: &NewEntity, at: Placement) {
         if self.play_mode() != PlayMode::Edit {
             self.push_action_unavailable("Add", "stop play mode first");

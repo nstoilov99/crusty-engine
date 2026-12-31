@@ -326,7 +326,7 @@ Rapier has no up axis of its own: gravity is `(0, 0, -9.81)` and capsules are
 Panels are tabs in a crusty-gui dock tree (`DockNode` splits/leaves, persisted as
 `editor_layout_crusty.ron` by `dock_crusty::CrustyDockLayout`). Documents (scene viewports,
 graphs, curves, blend spaces, meshes, tables) share one **document strip** leaf, whose tabs
-are a row across the window, between the menu bar and the main toolbar (`DockArea::strip`);
+are a row across the window, below the menus and the play controls (`DockArea::strip`);
 everything else is a side panel. The dock keeps one tree per **layout profile** (`LayoutProfile`:
 `Scene`, `AnimGraph`, `ScriptGraph`, `BlendSpace`, `Curve`, `Mesh`, `Table`) and swaps the surrounding
 panels when the focused document's kind changes — Unreal-style asset editors inside the main window. Each
@@ -336,8 +336,8 @@ end of the menu bar (`ReadyLayout`, or one the user saved); gotchas in `docs/KNO
 ```
 Scene (default)                          AnimGraph (default)
 ┌─────────────────────────────────────┐  ┌──────────────────────────────────────┐
+│ menus, play controls, search        │  │ menus, play controls, search         │
 │ document tabs                       │  │ document tabs                        │
-│ main toolbar                        │  │ main toolbar                         │
 ├──────────┬───────────────┬──────────┤  ├─────────┬────────────────┬───────────┤
 │Hierarchy │  documents    │Inspector │  │Variables│   documents    │  Preview  │
 │   17%    │  (viewports…) │   23%    │  │   18%   │   (graphs…)    │           │
@@ -348,7 +348,9 @@ Scene (default)                          AnimGraph (default)
 
 `ScriptGraph` is Variables 18% | documents 62% | Details 20% (Details alone on the
 right); `BlendSpace`, `Curve`, `Mesh` and `Table` are documents over Assets | Console (those
-tabs embed their own details/preview).
+tabs embed their own details/preview). Beside a graph or an asset the bottom panel starts hidden.
+In a window of 1200 to 1700 px the side panels of a ready layout have widths in pixels, and each
+panel of the bottom dock has its own height (`dock_sizes`); a layout from an older file keeps its own.
 
 ### Graph side panels
 

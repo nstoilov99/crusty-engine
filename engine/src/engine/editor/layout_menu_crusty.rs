@@ -1,4 +1,4 @@
-//! The layout menu at the right end of the menu bar, and the dialog that asks
+//! The layout menu at the right end of the top row, and the dialog that asks
 //! for the name of a layout.
 
 use crusty_gui::context::Ui;

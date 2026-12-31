@@ -1,12 +1,14 @@
-//! What the main toolbar's Add menu creates.
+//! What Add creates.
 
-use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::assets::asset_source::{with_slashes, AssetFiles};
+use crate::engine::assets::AssetType;
 use std::collections::HashSet;
 
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 use uuid::Uuid;
 
+use super::asset_browser::{AssetFilter, AssetRegistry};
 use super::viewport::EditorCamera;
 use crate::engine::ecs::components::{
     Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, Sky, SpotLight, Transform,
@@ -26,7 +28,7 @@ const FAR: f32 = 50.0;
 /// How far ahead a new entity goes when the camera looks at no ground.
 const AHEAD: f32 = 10.0;
 
-/// One entry of the Add menu.
+/// One entry of the Add list.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NewEntity {
     Empty,
@@ -40,6 +42,56 @@ pub enum NewEntity {
     Camera,
     /// A prefab, by its path in the content folder.
     Prefab(String),
+}
+
+/// Something that Add offers.
+pub struct Addition {
+    pub entity: NewEntity,
+    /// Its row in the list.
+    pub name: String,
+    /// Why it cannot be added now.
+    pub blocked: Option<&'static str>,
+}
+
+/// All that Add offers: the entities that need no asset, then the prefabs of the project.
+pub fn additions(assets: &AssetRegistry, world: &World) -> Vec<Addition> {
+    let has_sky = sky::has_own_sky(world);
+    let built_in = NewEntity::BUILT_IN.map(|entity| Addition {
+        name: match entity {
+            NewEntity::Empty => "Empty Entity".to_string(),
+            _ => entity.label().to_string(),
+        },
+        // The same words as in Add Component, which will not add a second either.
+        blocked: (entity == NewEntity::Sky && has_sky).then_some("The scene has a Sky"),
+        entity,
+    });
+    let filter = AssetFilter {
+        asset_types: Some(vec![AssetType::Prefab]),
+        sort_ascending: true,
+        ..Default::default()
+    };
+    let prefabs = assets.query(&filter).into_iter().map(|prefab| Addition {
+        // `lamp_pair` as a name: Lamp Pair.
+        name: title_case(&prefab.display_name),
+        entity: NewEntity::Prefab(with_slashes(&prefab.path)),
+        blocked: None,
+    });
+    built_in.into_iter().chain(prefabs).collect()
+}
+
+/// Each word of a file's name with a capital, and spaces between them.
+fn title_case(name: &str) -> String {
+    let word = |word: &str| {
+        let mut letters = word.chars();
+        let first = letters.next().map(|first| first.to_uppercase());
+        first
+            .into_iter()
+            .flatten()
+            .chain(letters)
+            .collect::<String>()
+    };
+    let words = name.split(['_', '-', ' ']).filter(|word| !word.is_empty());
+    words.map(word).collect::<Vec<_>>().join(" ")
 }
 
 /// Where it is to stand.
@@ -65,7 +117,8 @@ impl Placement {
 }
 
 impl NewEntity {
-    /// The entries that need no asset, in menu order.
+    /// The entries that need no asset, in the order of the list: those of one group are one
+    /// after the other.
     pub const BUILT_IN: [Self; 9] = [
         Self::Empty,
         Self::Cube,
