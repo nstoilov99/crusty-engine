@@ -415,9 +415,11 @@ fn a_world_loads_until_its_last_cell_is_there() {
 
 // ---------------------------------------------------------------- props
 
+type Files = std::collections::BTreeMap<String, Vec<u8>>;
+
 /// Greybox once more, with 3 large props, and 100, 101, 102 and 103 small ones in its sectors.
-/// Gives its scene. `broken` is the sector whose list no file has.
-fn with_props(name: &str, broken: Option<usize>) -> String {
+/// Gives its scene. `change` can take away what it needs.
+fn with_props(name: &str, change: impl FnOnce(&mut WorldManifest, &mut Files)) -> String {
     let mut manifest: WorldManifest =
         asset_source::read_content("world/greybox.world.ron").expect("greybox");
     let scene = format!("scenes/{name}.scene");
@@ -427,7 +429,7 @@ fn with_props(name: &str, broken: Option<usize>) -> String {
         material: "none.material".into(),
         collision: None,
     }];
-    let mut files = std::collections::BTreeMap::new();
+    let mut files = Files::new();
     let mut list = |file: String, count: u32| {
         let prop = |i: u32| Prop {
             kind: 0,
@@ -445,9 +447,6 @@ fn with_props(name: &str, broken: Option<usize>) -> String {
     for (i, sector) in manifest.sectors.iter_mut().enumerate() {
         sector.props = list(format!("{i}.props"), 100 + i as u32);
     }
-    if let Some(broken) = broken {
-        files.remove(&format!("{broken}.props"));
-    }
     let (vertices, indices) = create_sphere(8, 4);
     let mut model = Model::new("ball".into());
     model.meshes.push(LoadedMesh {
@@ -462,11 +461,11 @@ fn with_props(name: &str, broken: Option<usize>) -> String {
         levels: None,
     });
     files.insert("ball.mesh".into(), mesh_binary_bytes(&model));
+    change(&mut manifest, &mut files);
     asset_source::use_made(name, Arc::new(files));
     let text = ron::to_string(&manifest).expect("a manifest");
     // Nobody else has a folder in memory for the worlds.
-    static WORLDS: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>> =
-        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    static WORLDS: std::sync::Mutex<Files> = std::sync::Mutex::new(Files::new());
     let mut worlds = WORLDS.lock().unwrap_or_else(PoisonError::into_inner);
     worlds.insert(format!("{name}.world.ron"), text.into_bytes());
     asset_source::use_made("world", Arc::new(worlds.clone()));
@@ -479,7 +478,7 @@ fn small_props_come_and_go_with_their_sector_and_large_ones_stay() {
     let Some(geometry) = headless_geometry() else {
         return;
     };
-    let mut h = Harness::of(&with_props("props_near", None), geometry);
+    let mut h = Harness::of(&with_props("props_near", |_, _| ()), geometry);
     h.streamer.synchronous = true;
     let coords = |h: &Harness| -> Vec<IVec2> {
         let sectors = &h.streamer.world().expect("a world").manifest.sectors;
@@ -520,7 +519,8 @@ fn a_sector_whose_props_are_gone_shows_its_ground() {
     let Some(geometry) = headless_geometry() else {
         return;
     };
-    let mut h = Harness::of(&with_props("props_gone", Some(1)), geometry);
+    let scene = with_props("props_gone", |_, files| drop(files.remove("1.props")));
+    let mut h = Harness::of(&scene, geometry);
     h.converge(HOME, CELLS);
     assert_eq!(h.streamer.shown_props(), 3 + 100 + 102 + 103);
     let warnings: Vec<&str> = h.streamer.recent_warnings().collect();
@@ -534,6 +534,117 @@ fn a_sector_whose_props_are_gone_shows_its_ground() {
     h.flush();
 }
 
+/// What stays as long as the world is loaded once, even if there is no ground.
+#[test]
+fn a_world_without_its_heights_loads_its_props_once() {
+    let _beside = beside_others();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let scene = with_props("props_bare", |manifest, _| {
+        for sector in &mut manifest.sectors {
+            sector.heights = "props_bare/none.heights".into();
+        }
+    });
+    let mut h = Harness::of(&scene, geometry);
+    h.streamer.synchronous = true;
+    for _ in 0..2 {
+        for _ in 0..3 {
+            h.tick(HOME);
+            assert_eq!((h.streamer.shown_props(), h.meshes.mesh_count()), (3, 1));
+        }
+        h.flush();
+        assert_eq!(h.meshes.mesh_count(), 0);
+        assert_eq!(h.meshes.paths().count(), 0);
+    }
+}
+
+/// The camera goes to and fro, and never stays for the ground of the sectors that it leaves
+/// again. The one that is always near has its props all the same.
+#[test]
+fn ground_that_never_ends_does_not_keep_props_from_coming() {
+    let _beside = beside_others();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let mut h = Harness::of(&with_props("props_wait", |_, _| ()), geometry);
+    h.streamer.config.max_in_flight = 1;
+    let sectors = &h.streamer.world().expect("a world").manifest.sectors;
+    let always = sectors.iter().position(|it| it.coord == [0, 0]);
+    let always = 100 + always.expect("one") as u32;
+    let north = Vec3::new(EAST.y, EAST.x, EAST.z);
+    for round in 0.. {
+        assert!(round < 2000, "its props never came");
+        h.tick(if round % 2 == 0 { EAST } else { north });
+        if h.streamer.shown_props() == 3 + always {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    h.flush();
+}
+
+/// What `--late` and the flight tell of, by what a frame draws.
+#[test]
+fn a_frame_lacks_the_props_that_it_does_not_draw_with_all_their_textures() {
+    use rust_engine::engine::rendering::rendering_3d::{DeferredRenderer, DrawList, MaterialStore};
+    let _beside = beside_others();
+    let Some(renderer) = headless_renderer() else {
+        return;
+    };
+    let gpu = &renderer.gpu;
+    let deferred = DeferredRenderer::new(
+        gpu.device.clone(),
+        gpu.queue.clone(),
+        gpu.memory_allocator.clone(),
+        gpu.command_buffer_allocator.clone(),
+        gpu.descriptor_set_allocator.clone(),
+        64,
+        48,
+    )
+    .expect("a renderer");
+    let mut materials =
+        MaterialStore::new(gpu.clone(), deferred.material_layout()).expect("the materials");
+    let scene = with_props("props_drawn", |manifest, _| {
+        // Nobody has a prop of the other kind, whose material cannot be read.
+        let mut other = manifest.prop_kinds[0].clone();
+        other.material = "unread.material".into();
+        manifest.prop_kinds.push(other);
+        let lists = manifest
+            .sectors
+            .iter_mut()
+            .filter_map(|it| it.props.as_mut());
+        for list in lists.chain(&mut manifest.large_props) {
+            list.counts.push(0);
+        }
+    });
+    let mut h = Harness::of(&scene, gpu.geometry.clone());
+    h.streamer.synchronous = true;
+    let lacks = |h: &Harness, materials: &MaterialStore| {
+        let frame = h.streamer.frame_props(&DrawList::default(), materials);
+        let frame = frame.expect("a frame");
+        let lacks = h.streamer.without_props(frame.as_ref(), materials);
+        lacks.into_iter().collect::<HashSet<_>>()
+    };
+    let all: HashSet<IVec2> = [(-1, -1), (0, -1), (-1, 0), (0, 0)].map(IVec2::from).into();
+    let west: HashSet<IVec2> = [(-1, -1), (-1, 0)].map(IVec2::from).into();
+    let good = Some(materials.fallback().clone());
+    materials.insert("unread.material", None, Vec::new());
+    materials.insert("none.material", None, Vec::new());
+    materials.update().expect("a table");
+    h.tick(HOME);
+    assert_eq!(lacks(&h, &materials), all, "their material cannot be read");
+    materials.insert("none.material", good, Vec::new());
+    materials.update().expect("a table");
+    assert_eq!(lacks(&h, &materials), HashSet::new());
+    h.tick(EAST);
+    assert_eq!(lacks(&h, &materials), west);
+    materials.lacks_texture("none.material");
+    materials.update().expect("a table");
+    assert_eq!(lacks(&h, &materials), all);
+    h.flush();
+}
+
 /// `--slow` and `--late`.
 #[test]
 fn props_can_be_late() {
@@ -541,7 +652,7 @@ fn props_can_be_late() {
     let Some(geometry) = headless_geometry() else {
         return;
     };
-    let mut h = Harness::of(&with_props("props_late", None), geometry);
+    let mut h = Harness::of(&with_props("props_late", |_, _| ()), geometry);
     h.streamer.synchronous = true;
     h.streamer.slow = 1;
     h.streamer.fault = Some(Fault {

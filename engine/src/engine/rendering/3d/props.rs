@@ -1,7 +1,7 @@
 //! A world's props have fixed places, both in the arena and among those of each kind.
 //! Only the list of pages to draw changes as the camera moves.
 
-use super::{DrawList, DrawnMesh, GeometryStore, GpuMesh};
+use super::{DrawList, DrawnMesh, GeometryStore, GpuMesh, MaterialStore};
 use crate::engine::math::Aabb;
 use game_shared::props::Prop;
 use glam::Vec3;
@@ -150,9 +150,11 @@ pub struct FrameProps {
 }
 
 impl FrameProps {
-    /// Whether it draws this page.
-    pub fn contains(&self, id: usize) -> bool {
-        self.snapshot.find(id).is_ok()
+    /// Whether it draws this page, with all that the materials of its props have.
+    pub fn is_whole(&self, id: usize, materials: &MaterialStore) -> bool {
+        let counts = || self.snapshot.world.layouts[id].counts.iter();
+        let mut used = counts().zip(&self.materials).filter(|(n, _)| **n > 0);
+        self.snapshot.find(id).is_ok() && used.all(|(_, index)| materials.is_whole(*index))
     }
 }
 

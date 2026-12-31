@@ -32,6 +32,7 @@ enum State {
 
 struct Page {
     id: usize,
+    list: PropList,
     state: State,
 }
 
@@ -78,9 +79,9 @@ impl Props {
         let mut meshes = Vec::new();
         let arena = arena(world, offset, ctx.meshes, ctx.geometry, &mut meshes);
         let arena = arena.inspect_err(|_| release(&meshes, ctx.meshes))?;
-        let pages = pages(world).map(|(at, id, _)| {
-            let state = State::Absent;
-            (at, Page { id, state })
+        let pages = pages(world).map(|(at, id, list)| {
+            let (list, state) = (list.clone(), State::Absent);
+            (at, Page { id, list, state })
         });
         Ok(Self {
             arena,
@@ -123,13 +124,12 @@ impl Props {
         page.is_some_and(|it| matches!(it.state, State::Absent | State::Asked(_)))
     }
 
-    pub(super) fn job(&self, at: IVec2, world: &LoadedWorld) -> Option<PropJob> {
-        let sectors = &world.manifest.sectors;
-        let sector = sectors.iter().find(|it| at == it.coord.into())?;
+    pub(super) fn job(&self, at: IVec2) -> Option<PropJob> {
+        let page = self.pages.get(&at)?;
         Some(PropJob {
             stager: self.arena.stager(),
-            id: self.pages.get(&at)?.id,
-            list: sector.props.clone()?,
+            id: page.id,
+            list: page.list.clone(),
         })
     }
 
@@ -257,12 +257,17 @@ impl WorldStreamer {
         Ok(Some(props.arena.frame(list, indices.collect())?))
     }
 
-    /// The sectors of which a frame lacks props that the world has: its own or the large ones.
-    pub fn without_props(&self, drawn: Option<&FrameProps>) -> Vec<IVec2> {
+    /// The sectors of which a frame lacks props that the world has, or textures of them: its
+    /// own or the large ones. `materials` is what [`Self::frame_props`] got.
+    pub fn without_props(
+        &self,
+        drawn: Option<&FrameProps>,
+        materials: &MaterialStore,
+    ) -> Vec<IVec2> {
         let Some(world) = &self.world else {
             return Vec::new();
         };
-        let is_drawn = |id| drawn.is_some_and(|it| it.contains(id));
+        let is_drawn = |id| drawn.is_some_and(|it| it.is_whole(id, materials));
         let lacks_large = world.manifest.large_props.is_some() && !is_drawn(LARGE);
         let sectors = world.manifest.sectors.iter().map(|it| it.coord.into());
         let mut lacks: Vec<IVec2> = sectors.filter(|_| lacks_large).collect();

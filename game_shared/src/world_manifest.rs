@@ -60,6 +60,10 @@ impl WorldManifest {
         if let Some([x, y]) = cells.find(|&cell| !is_in_reach(cell.into())) {
             return Err(format!("cell {x}, {y} is too far away"));
         }
+        let mut coords = HashSet::new();
+        if let Some(sector) = self.sectors.iter().find(|it| !coords.insert(it.coord)) {
+            return Err(format!("sector {:?} is there twice", sector.coord));
+        }
         // Spelled in the one way that the client, the cook and a package all understand.
         let is_file = |path: &str, kind: &str| match path.ends_with(kind) && is_below_the_root(path)
         {
@@ -205,6 +209,12 @@ mod tests {
         ] {
             assert!(check([0, 0], path, [0, 0], ID).is_some(), "{path}");
         }
+
+        let mut twice = manifest([0, 0], good, [0, 0], ID);
+        twice.sectors.push(twice.sectors[0].clone());
+        assert!(twice.check("scenes/a.scene").is_err());
+        twice.sectors[1].coord = [1, 0];
+        assert!(twice.check("scenes/a.scene").is_ok());
 
         let list = |path: &str, counts: &[u32]| {
             Some(PropList {

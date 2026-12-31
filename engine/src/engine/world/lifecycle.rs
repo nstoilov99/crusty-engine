@@ -26,12 +26,13 @@ use std::time::Instant;
 
 use super::ground::{Ground, Piece};
 use super::props::{PropJob, Props};
-use super::sectors::Sectors;
+use super::sectors::{Sectors, Wanted};
 use super::streamer::{diff_ops, Fault, LoadedWorld, Part, StreamOps, WorldStreamer, ZoneChanged};
 
 // ---------------------------------------------------------------- workers
 
-/// What a worker makes of one cell, or of one sector if it is the props. The main thread is left with giving it its place.
+/// What a worker makes of one cell, or of one sector if it is the props. The main thread is
+/// left with giving it its place.
 enum Work {
     /// The mesh of the ground.
     CellMesh {
@@ -203,6 +204,8 @@ pub struct Runtime {
     workers: Option<Workers>,
     next_request_id: u64,
 
+    /// Whether what stays as long as the world was loaded, even if none of it could be.
+    has_begun: bool,
     pub(super) sectors: Sectors,
     /// If the world has some, and they could be loaded.
     pub(super) props: Option<Props>,
@@ -226,7 +229,7 @@ pub struct Runtime {
 
 impl Runtime {
     pub(super) fn is_empty(&self) -> bool {
-        self.sectors.is_empty() && self.resident_chunks.is_empty()
+        !self.has_begun && self.resident_chunks.is_empty()
     }
 
     pub(super) fn warn(&mut self, msg: String) {
@@ -260,12 +263,9 @@ impl Runtime {
         }
     }
 
-    /// The sectors to ask for theirs, the nearest first.
-    fn wanted_props(&self, camera: Vec3) -> Vec<IVec2> {
-        let Some(props) = &self.props else {
-            return Vec::new();
-        };
-        self.sectors.near(camera, |at| props.is_absent(at))
+    fn wanted(&self, camera: Vec3) -> Vec<Wanted> {
+        let lacks_props = |at| self.props.as_ref().is_some_and(|it| it.is_absent(at));
+        self.sectors.wanted(camera, lacks_props)
     }
 
     fn waiting(&self) -> usize {
@@ -345,7 +345,7 @@ impl WorldStreamer {
         let center_cell = world_grid::chunk_coord(center - self.offset.extend(0.0));
 
         let zone_changed = self.update_zone(center_cell);
-        if self.runtime.sectors.is_empty() {
+        if !std::mem::replace(&mut self.runtime.has_begun, true) {
             self.show_sectors(ctx);
             self.show_props(ctx);
         }
@@ -361,9 +361,8 @@ impl WorldStreamer {
         }
         self.forget_undesired(&chunks.loads);
         let camera = views.first().map_or(center, |view| view.camera_position);
-        let cells = self.runtime.sectors.wanted(camera);
-        let props = self.runtime.wanted_props(camera);
-        self.dispatch(&cells, &props, &chunks.loads, ctx.geometry);
+        let wanted = self.runtime.wanted(camera);
+        self.dispatch(&wanted, &chunks.loads, ctx.geometry);
         self.collect_results();
         self.apply_effects(start, &chunks.unloads, ctx);
 
@@ -435,8 +434,7 @@ impl WorldStreamer {
     /// first, and the collision before what is only seen: it is small, and one stands on it.
     fn dispatch(
         &mut self,
-        cell_loads: &[IVec2],
-        prop_loads: &[IVec2],
+        wanted: &[Wanted],
         chunk_loads: &[IVec2],
         geometry: &Arc<GeometryStore>,
     ) {
@@ -468,35 +466,35 @@ impl WorldStreamer {
         }
         // What waits for a frame with time left has its memory, too.
         room = room.saturating_sub(rt.ready.len());
-        for &coord in cell_loads {
+        for &wanted in wanted {
             if room == 0 {
                 return;
             }
-            if is_held_back(&mut self.fault, Part::Ground, coord) {
-                continue;
-            }
-            let work = Work::CellMesh {
-                ground: world.ground.clone(),
-                whole: self.whole_ground,
-                geometry: geometry.clone(),
+            let (part, coord) = match wanted {
+                Wanted::Cell(at) => (Part::Ground, at),
+                Wanted::Props(at) => (Part::Props, at),
             };
-            let id = rt.start(coord, work);
-            rt.sectors.asked(coord, id);
-            room -= 1;
-        }
-        // Last, since one sees them last: the camera is still far away from them.
-        for &sector in prop_loads {
-            if room == 0 {
-                return;
-            }
-            if is_held_back(&mut self.fault, Part::Props, sector) {
+            if is_held_back(&mut self.fault, part, coord) {
                 continue;
             }
-            let job = rt.props.as_ref().and_then(|it| it.job(sector, world));
-            let Some(job) = job else { continue };
-            let id = rt.start(sector, Work::Props(job));
-            if let Some(props) = &mut rt.props {
-                props.asked(sector, id);
+            match wanted {
+                Wanted::Cell(_) => {
+                    let work = Work::CellMesh {
+                        ground: world.ground.clone(),
+                        whole: self.whole_ground,
+                        geometry: geometry.clone(),
+                    };
+                    let id = rt.start(coord, work);
+                    rt.sectors.asked(coord, id);
+                }
+                Wanted::Props(_) => {
+                    let job = rt.props.as_ref().and_then(|it| it.job(coord));
+                    let Some(job) = job else { continue };
+                    let id = rt.start(coord, Work::Props(job));
+                    if let Some(props) = &mut rt.props {
+                        props.asked(coord, id);
+                    }
+                }
             }
             room -= 1;
         }
@@ -598,6 +596,7 @@ impl WorldStreamer {
     pub fn flush(&mut self, ctx: &mut StreamingCtx<'_>) {
         self.remove_sectors(ctx);
         self.remove_props(ctx);
+        self.runtime.has_begun = false;
         let mut chunks: Vec<IVec2> = self.runtime.resident_chunks.iter().copied().collect();
         chunks.sort_by_key(|c| (c.y, c.x));
         for coord in chunks {

@@ -1011,7 +1011,9 @@ impl StandaloneApp {
                     camera,
                     &prepared.ground,
                     self.collision.store(),
-                    &self.world_streamer.without_props(packet.props.as_ref()),
+                    &self
+                        .world_streamer
+                        .without_props(packet.props.as_ref(), &self.materials),
                 ),
                 uncovered: detail::uncovered(&prepared.ground, &world.manifest.sectors),
                 waiting: self.world_streamer.waiting_sectors(),

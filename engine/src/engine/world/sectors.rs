@@ -70,6 +70,14 @@ impl Sector {
     }
 }
 
+/// What to ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Wanted {
+    Cell(IVec2),
+    /// The small ones of this sector.
+    Props(IVec2),
+}
+
 /// In a sector.
 const CELLS: usize = (SECTOR_CELLS * SECTOR_CELLS) as usize;
 
@@ -89,10 +97,6 @@ pub(super) struct Sectors {
 }
 
 impl Sectors {
-    pub(super) fn is_empty(&self) -> bool {
-        self.all.is_empty()
-    }
-
     fn cells(&self) -> impl Iterator<Item = (IVec2, &Cell)> {
         let cells = self.all.values().flat_map(|sector| &sector.cells);
         cells.map(|(at, cell)| (place(*at), cell))
@@ -121,30 +125,33 @@ impl Sectors {
         }
     }
 
-    /// The cells to ask for, those of the nearest sector first.
-    pub(super) fn wanted(&self, camera: Vec3) -> Vec<IVec2> {
-        let sectors = self.all.values().filter(|sector| sector.wants_cells());
-        let mut sectors: Vec<_> = sectors
-            .filter(|sector| !sector.shows_cells())
-            .map(|sector| (sector.squared_distance(camera), sector))
+    /// What to ask for, the nearest sector first, and of each its cells before its props.
+    pub(super) fn wanted(&self, camera: Vec3, lacks_props: impl Fn(IVec2) -> bool) -> Vec<Wanted> {
+        let all = self.all.iter().map(|(at, sector)| (place(*at), sector));
+        let mut sectors: Vec<_> = all
+            .filter_map(|(at, sector)| {
+                let wants_cells = sector.wants_cells() && !sector.shows_cells();
+                let props = (sector.is_near && lacks_props(at)).then_some(Wanted::Props(at));
+                let distance = sector.squared_distance(camera);
+                (wants_cells || props.is_some()).then_some((distance, sector, wants_cells, props))
+            })
             .collect();
-        sectors.sort_by(|(a, _), (b, _)| a.total_cmp(b));
-        let cells = sectors.iter().flat_map(|(_, sector)| &sector.cells);
-        let absent = cells.filter(|(_, cell)| matches!(cell, Cell::Absent));
-        absent.map(|(at, _)| place(*at)).collect()
+        sectors.sort_by(|(a, ..), (b, ..)| a.total_cmp(b));
+        let of_sector = |(_, sector, wants_cells, props): (_, &Sector, bool, _)| {
+            let absent = |(at, cell): (_, &Cell)| {
+                let is_absent = wants_cells && matches!(cell, Cell::Absent);
+                is_absent.then_some(Wanted::Cell(place(at)))
+            };
+            let cells = sector.cells.iter().map(|(at, cell)| (*at, cell));
+            let mut wanted: Vec<_> = cells.filter_map(absent).collect();
+            wanted.extend(props);
+            wanted
+        };
+        sectors.into_iter().flat_map(of_sector).collect()
     }
 
     pub(super) fn is_near(&self, at: IVec2) -> bool {
         self.all.get(&key(at)).is_some_and(|it| it.is_near)
-    }
-
-    /// The near ones for which it is so, the nearest first.
-    pub(super) fn near(&self, camera: Vec3, is_so: impl Fn(IVec2) -> bool) -> Vec<IVec2> {
-        let near = self.all.iter().filter(|(_, it)| it.is_near);
-        let near = near.map(|(at, it)| (it.squared_distance(camera), place(*at)));
-        let mut near: Vec<_> = near.filter(|(_, at)| is_so(*at)).collect();
-        near.sort_by(|(a, _), (b, _)| a.total_cmp(b));
-        near.into_iter().map(|(_, at)| at).collect()
     }
 
     pub(super) fn asked(&mut self, at: IVec2, id: u64) {
@@ -391,19 +398,33 @@ mod tests {
 
     /// One at the origin, with flat ground.
     fn one() -> Sectors {
-        let sector = Sector {
-            bounds: Aabb::new(Vec3::ZERO, Vec3::new(256.0, 256.0, 1.0)),
+        Sectors {
+            all: [((0, 0), sector(0.0))].into(),
+            guids: HashMap::new(),
+        }
+    }
+
+    fn sector(west: f32) -> Sector {
+        let from = Vec3::X * west;
+        Sector {
+            bounds: Aabb::new(from, from + Vec3::new(256.0, 256.0, 1.0)),
             error: 0.0,
             has_mesh: true,
             is_near: false,
             has_failed: false,
             own: None,
             cells: BTreeMap::new(),
-        };
-        Sectors {
-            all: [((0, 0), sector)].into(),
-            guids: HashMap::new(),
         }
+    }
+
+    /// The cells to ask for.
+    fn wanted(sectors: &Sectors) -> Vec<IVec2> {
+        let wanted = sectors.wanted(Vec3::ZERO, |_| false);
+        let cells = wanted.into_iter().map(|it| match it {
+            Wanted::Cell(at) => at,
+            Wanted::Props(at) => panic!("sector {at} has its props"),
+        });
+        cells.collect()
     }
 
     fn look_from(sectors: &mut Sectors, x: f32) {
@@ -416,20 +437,17 @@ mod tests {
     fn a_cell_that_fails_leaves_the_sector_with_its_own_mesh_until_the_camera_was_away() {
         let mut sectors = one();
         look_from(&mut sectors, 0.0);
-        let cells = sectors.wanted(Vec3::ZERO);
+        let cells = wanted(&sectors);
         assert_eq!((cells.len(), sectors.waiting(|_| false)), (16, 1));
         for (id, at) in (0..).zip(&cells) {
             sectors.asked(*at, id);
         }
-        assert!(
-            sectors.wanted(Vec3::ZERO).is_empty(),
-            "each is asked for once"
-        );
+        assert!(wanted(&sectors).is_empty(), "each is asked for once");
         *sectors.cell(cells[0]).expect("one") = Cell::Loaded;
         sectors.failed(cells[1]);
         for _ in 0..3 {
             look_from(&mut sectors, 0.0);
-            assert!(sectors.wanted(Vec3::ZERO).is_empty());
+            assert!(wanted(&sectors).is_empty());
             assert_eq!(sectors.waiting(|_| false), 0, "nothing more comes");
             assert!(!sectors.is_asked(cells[2], 2));
             assert!(sectors.to_unload().eq([cells[0]]));
@@ -438,7 +456,36 @@ mod tests {
         *sectors.cell(cells[0]).expect("one") = Cell::Absent;
         look_from(&mut sectors, 5_000.0);
         look_from(&mut sectors, 0.0);
-        assert_eq!(sectors.wanted(Vec3::ZERO), cells);
+        assert_eq!(wanted(&sectors), cells);
+    }
+
+    #[test]
+    fn the_nearest_sector_is_asked_for_all_that_it_has_before_the_next_one() {
+        let mut sectors = one();
+        sectors.all.insert((0, -1), sector(-256.0));
+        look_from(&mut sectors, 300.0);
+        let [near, far] = [IVec2::ZERO, IVec2::NEG_X];
+        let all = |at| {
+            let cells = cells_of(at).map(Wanted::Cell);
+            cells.chain([Wanted::Props(at)]).collect::<Vec<_>>()
+        };
+        let camera = Vec3::X * 300.0;
+        assert_eq!(
+            sectors.wanted(camera, |_| true),
+            [all(near), all(far)].concat()
+        );
+        // Its cells have come, and its props have not.
+        for cell in sectors
+            .all
+            .get_mut(&key(near))
+            .expect("one")
+            .cells
+            .values_mut()
+        {
+            *cell = Cell::Loaded;
+        }
+        let first = sectors.wanted(camera, |at| at == near)[0];
+        assert_eq!(first, Wanted::Props(near));
     }
 
     #[test]
@@ -448,7 +495,7 @@ mod tests {
         assert_eq!(sectors.cells().count(), 0);
         look_from(&mut sectors, 0.0);
         assert_eq!(sectors.cells().count(), CELLS);
-        let cells = sectors.wanted(Vec3::ZERO);
+        let cells = wanted(&sectors);
         sectors.asked(cells[0], 0);
         *sectors.cell(cells[1]).expect("one") = Cell::Loaded;
         look_from(&mut sectors, 5_000.0);
@@ -462,13 +509,13 @@ mod tests {
         sectors.all.get_mut(&(0, 0)).expect("one").has_mesh = false;
         for x in [50_000.0, 0.0, 50_000.0] {
             look_from(&mut sectors, x);
-            let cells = sectors.wanted(Vec3::ZERO);
+            let cells = wanted(&sectors);
             assert_eq!(cells.len(), CELLS);
             // One that fails is not asked for in every frame, but again once the camera comes
             // near or goes away.
             sectors.failed(cells[0]);
             look_from(&mut sectors, x);
-            assert!(sectors.wanted(Vec3::ZERO).is_empty());
+            assert!(wanted(&sectors).is_empty());
         }
     }
 
