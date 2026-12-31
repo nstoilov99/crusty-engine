@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use super::{paint_cross, show_tooltip_for, Button, TextEdit};
+use super::{Button, TextEdit, paint_cross, show_tooltip_for};
 use crate::context::{Direction, Ui, UiOptions};
 use crate::id::Id;
 use crate::math::{Color, Pos2, Rect, Vec2};

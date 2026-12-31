@@ -170,7 +170,7 @@ pub(super) fn section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) {
 /// What came of a [`Bar`].
 pub(super) struct Section<'a> {
     name: &'a str,
-    is_open: bool,
+    pub is_open: bool,
     row: Rect,
     /// Below the button of its menu, when that was clicked.
     clicked: Option<Pos2>,
