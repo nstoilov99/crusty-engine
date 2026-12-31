@@ -5,14 +5,14 @@ use glam::{Mat4, Quat, Vec3};
 use schema::{Is, Node, Schema};
 use std::sync::Arc;
 
-/// Position, rotation and scale of the object.
+/// Position, rotation and scale of the entity.
 #[derive(Debug, Clone, Copy, Schema)]
 #[schema(group = "Object")]
 pub struct Transform {
     /// Position in the world, or relative to the parent.
     #[schema(unit = "m")]
     pub position: Vec3,
-    /// Rotation around X, then Y, then Z. Child objects rotate relative to the parent.
+    /// Rotation around X, then Y, then Z. Child entities rotate relative to the parent.
     pub rotation: Quat,
     /// Size multiplier per axis. Children scale too.
     #[schema(range(0.001..=1000.0))]
@@ -64,7 +64,7 @@ pub struct ModelMaterials {
     pub material_paths: Vec<String>,
 }
 
-/// Draws a mesh at the object's position.
+/// Draws a mesh at the entity's position.
 #[derive(Debug, Clone, Schema)]
 #[schema(gone("mesh_index", "material_path", "material_index"), upgrade = one_material, group = "Rendering")]
 pub struct MeshRenderer {
@@ -185,10 +185,10 @@ pub struct EditorLocked;
 #[derive(Debug, Clone, Copy, PartialEq, Default, Schema)]
 #[schema(braces, upgrade = projection_by_its_size)]
 pub enum CameraProjection {
-    /// Distant objects look smaller, as the eye sees them.
+    /// Distant entities look smaller, as the eye sees them.
     #[default]
     Perspective,
-    /// Objects keep their size at any distance, as on a plan.
+    /// Entities keep their size at any distance, as on a plan.
     Orthographic {
         /// Height of the view in the world.
         #[schema(default = 10.0, range(0.1..=1000.0), unit = "m")]
@@ -204,7 +204,7 @@ fn projection_by_its_size(node: &mut Node) {
     }
 }
 
-/// The game's view. It looks along the object's X axis.
+/// The game's view. It looks along the entity's X axis.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Cameras")]
 pub struct Camera {
@@ -221,7 +221,7 @@ pub struct Camera {
     pub active: bool,
     /// How depth is drawn. Not used yet: the game is always in perspective.
     pub projection: CameraProjection,
-    /// Background colour. Not used yet: a Sky draws the background.
+    /// Background color. Not used yet: a Sky draws the background.
     #[schema(color)]
     pub clear_color: [f32; 3],
     /// Which camera wins if several are active. Not used yet.
@@ -243,23 +243,23 @@ impl Default for Camera {
     }
 }
 
-/// The sun: lights everything from one direction. The object's position does not matter.
+/// The sun: lights everything from one direction. The entity's position does not matter.
 #[derive(Debug, Clone, Copy, Schema)]
 #[schema(gone("shadow_bias"), group = "Lights")]
 pub struct DirectionalLight {
     /// The direction the light shines in. In a scene with a Sky, its hour sets this.
     pub direction: Vec3,
-    /// The colour of the light.
+    /// The color of the light.
     #[schema(color)]
     pub color: Vec3,
     /// Brightness. 0 is off.
     #[schema(range(0.0..=10.0))]
     pub intensity: f32,
-    /// Objects in its light cast shadows.
+    /// Entities in its light cast shadows.
     #[schema(label = "Cast Shadows", group = "Shadow")]
     pub shadow_enabled: bool,
     /// Raise it if surfaces show dark stripes, lower it if shadows start away from their
-    /// objects. In texels of the shadow map.
+    /// entities. In texels of the shadow map.
     #[schema(range(0.0..=10.0), unit = "texels", label = "Normal Offset", group = "Shadow")]
     pub shadow_normal_offset: f32,
 }
@@ -294,11 +294,11 @@ pub enum LightFalloff {
     InverseSquare = 2,
 }
 
-/// Shines from the object in all directions, like a lamp. Casts no shadows yet.
+/// Shines from the entity in all directions, like a lamp. Casts no shadows yet.
 #[derive(Debug, Clone, Copy, Schema)]
 #[schema(group = "Lights")]
 pub struct PointLight {
-    /// The colour of the light.
+    /// The color of the light.
     #[schema(color)]
     pub color: Vec3,
     /// Brightness. 0 is off.
@@ -327,11 +327,11 @@ impl Default for PointLight {
     }
 }
 
-/// Shines in a cone along the object's X axis. Casts no shadows yet.
+/// Shines in a cone along the entity's X axis. Casts no shadows yet.
 #[derive(Debug, Clone, Copy, PartialEq, Schema)]
 #[schema(group = "Lights")]
 pub struct SpotLight {
-    /// The colour of the light.
+    /// The color of the light.
     #[schema(color)]
     pub color: Vec3,
     /// Brightness. 0 is off.
@@ -365,8 +365,8 @@ impl Default for SpotLight {
 
 /// The sky and the time of day. A scene uses only one.
 ///
-/// The hour sets the sun's position and the colour of the daylight. The Directional Light
-/// still sets the sun's colour and brightness at noon, and its shadows.
+/// The hour sets the sun's position and the color of the daylight. The Directional Light
+/// still sets the sun's color and brightness at noon, and its shadows.
 #[derive(Debug, Clone, Copy, PartialEq, Schema)]
 #[schema(group = "Lights")]
 pub struct Sky {
@@ -416,12 +416,12 @@ impl Default for Sky {
 #[derive(Debug, Clone, Copy, PartialEq, Default, Schema)]
 #[schema(tag = "shape", braces)]
 pub enum SpawnShape {
-    /// From the object's position.
+    /// From the entity's position.
     #[default]
     Point,
-    /// Anywhere inside a sphere around the object.
+    /// Anywhere inside a sphere around the entity.
     Sphere {
-        /// From the centre to the edge.
+        /// From the center to the edge.
         #[schema(default = 1.0, range(0.0..), unit = "m")]
         radius: f32,
     },
@@ -430,13 +430,13 @@ pub enum SpawnShape {
         /// The widest angle from straight up, before Velocity Variance is added.
         #[schema(default = 0.5, radians)]
         angle_rad: f32,
-        /// From the centre of the disk to its edge.
+        /// From the center of the disk to its edge.
         #[schema(default = 0.5, range(0.0..), unit = "m")]
         radius: f32,
     },
-    /// Anywhere inside a box around the object.
+    /// Anywhere inside a box around the entity.
     Box {
-        /// From the centre to each side, so half the size of the box.
+        /// From the center to each side, so half the size of the box.
         #[schema(default = [0.5; 3], unit = "m")]
         half_extents: [f32; 3],
     },
@@ -477,7 +477,7 @@ pub enum UpdateModule {
         #[schema(default = 0.5, missing = 0.0)]
         speed: f32,
     },
-    /// Fades from one colour to another, with opacity.
+    /// Fades from one color to another, with opacity.
     ColorOverLife {
         /// Colour at the start of its life.
         #[schema(default = [1.0; 4], color, flags("srgb"))]
@@ -771,7 +771,7 @@ impl ParticleEffect {
 #[derive(Debug, Clone, Copy)]
 pub struct TransformDirty;
 
-/// Marks the object that the player controls. The engine does not use it: your scripts can.
+/// Marks the entity that the player controls. The engine does not use it: your scripts can.
 #[derive(Debug, Clone, Copy, Default, Schema)]
 #[schema(group = "Gameplay")]
 pub struct Player;
