@@ -21,13 +21,13 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key as UiKey, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
-use crusty_gui::paint::{Painter, TextureId};
+use crusty_gui::paint::{PaintCmd, Painter, TextureId};
 type Icons = std::collections::HashMap<String, TextureId>;
 use crusty_gui::style::Style;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, Canvas, CanvasScope, Checkbox, ColorField, ComboBox, DragValue,
+    show_tooltip_for, Button, Canvas, CanvasScope, Checkbox, ColorPicker, ComboBox, DragValue,
     FormRow, Label, ReadSlot, SelectableValue, TextEdit,
 };
 use curve_asset::{Interp, Track};
@@ -288,10 +288,6 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
         });
     }
     let start = state.adding_track && state.new_track.is_empty() && !ui.ctx().text_focused();
-    if start {
-        state.adding_track = true;
-        state.new_track.clear();
-    }
     if state.adding_track {
         ui.row(h, |ui| {
             ui.name_next("new track");
@@ -404,23 +400,30 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             |ui| {
                 ui.named_in(&["tracks", &slug], |ui| {
                     ui.name_next("color");
-                    ColorField::new("track color", color).alpha(false).show(ui);
+                    ColorPicker::new("track color", color)
+                        .alpha(false)
+                        .width(h)
+                        .height(h)
+                        .show_with_swatch(ui, |ui, rect, tint, hovered, open| {
+                            if hovered || open {
+                                ui.painter().hovered_row(rect, st.rounding.small, &st);
+                            }
+                            track_mark(
+                                &mut ui.painter(),
+                                i,
+                                rect.center(),
+                                5.0,
+                                tint,
+                                st.palette.window,
+                                None,
+                            );
+                        });
                 })
             },
         );
         if ui.contains_pointer(swatch) {
             ui.tooltip_for(swatch, "Track color in this view");
         }
-        let center = Pos2::new(name.min.x + 8.0, name.center().y);
-        track_mark(
-            &mut ui.painter(),
-            i,
-            center,
-            5.0,
-            *color,
-            st.palette.window,
-            None,
-        );
         let width = (name.width() * 0.43).min(76.0);
         let value = Rect::from_min_size(
             Pos2::new(name.max.x - width, name.min.y + 2.0),
@@ -428,9 +431,9 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
         );
         super::pick_list::name_text(
             ui,
-            name.min.x + 20.0,
+            name.min.x,
             name,
-            (name.width() - width - 26.0).max(0.0),
+            (name.width() - width - 6.0).max(0.0),
             &label,
             st.palette.text,
         );
@@ -546,14 +549,17 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
                     };
                     let label = format!("{} · {:.3} s · {:.3}", tr.label, key.t, key.value);
                     ui.name_next(&format!("{} {}", tr.slug, index + 1));
-                    if Button::new(label)
-                        .ghost()
-                        .toggled(ti == track && state.is_selected(index))
-                        .tooltip("Pick key · Tab cycles while pointing at the keys")
-                        .show(ui)
-                        .clicked
-                    {
-                        picked = Some((ti, index));
+                    let mut selected = state.selected_key();
+                    let choice =
+                        SelectableValue::new(&mut selected, Some((ti, index)), label).show(ui);
+                    if choice.hovered {
+                        ui.tooltip_for(
+                            choice.rect,
+                            "Pick key · Tab cycles while pointing at the keys",
+                        );
+                    }
+                    if choice.clicked {
+                        picked = selected;
                     }
                 }
             });
@@ -622,7 +628,21 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
                     .width(ui.available_size().x)
                     .show_ui(ui, |ui| {
                         for mode in Shape::ALL {
-                            SelectableValue::new(&mut shape, Some(mode), mode.label()).show(ui);
+                            let row =
+                                SelectableValue::new(&mut shape, Some(mode), mode.label()).show(ui);
+                            if row.hovered {
+                                let tip = match mode {
+                                    Shape::Smooth => {
+                                        "Round the curve through the key automatically"
+                                    }
+                                    Shape::Flat => "Level the curve as it passes the key",
+                                    Shape::Linear => "Draw a straight line to the next key",
+                                    Shape::Step => "Hold this value until the next key",
+                                    Shape::Free => "Drag the handles to set the slope",
+                                    Shape::Straighten => "Aim each handle at the neighbouring key",
+                                };
+                                ui.tooltip_for(row.rect, tip);
+                            }
                         }
                     });
             });
@@ -729,13 +749,13 @@ fn plot(
                     let menu = interact(ui, scope, s, state);
                     ui.set_clip(full);
                     draw_axes(ui, scope, state.value_px, s, &st);
-                    ui.set_clip(graph);
+                    ui.ctx_mut().paint.push(PaintCmd::PushClip(graph));
                     draw_loop_extent(ui, scope, s, state, &st);
                     draw_snap_guides(ui, scope, s, state, &st);
                     draw_playhead(ui, scope, s, state, &st);
                     draw_tracks(ui, scope, s, selection, state, &st);
                     draw_marquee(ui, scope, state, &st);
-                    ui.set_clip(full);
+                    ui.ctx_mut().paint.push(PaintCmd::PopClip);
                     menu
                 });
             menu_at = out.inner;
@@ -1747,9 +1767,9 @@ fn key_menu(ui: &mut Ui, state: &mut CurveEditorState, open_at: Option<Pos2>) {
     let active = state.shape();
     crusty_gui::widgets::context_menu_at(ui, "curve_key_menu", open_at, |ui| {
         ui.menu_group_header("Shape");
-        for (shape, key) in Shape::ALL.into_iter().zip(["4", "7", "2", "1", "5", "9"]) {
+        for (shape, key) in Shape::ALL.into_iter().zip(SHAPE_KEYS) {
             let mut checked = active == Some(shape);
-            if ui.menu_check(shape.label(), Some(key), &mut checked) {
+            if ui.menu_check(shape.label(), Some(&key.to_string()), &mut checked) {
                 picked = Some(shape);
             }
         }
@@ -1854,38 +1874,30 @@ fn draw_toast(ui: &mut Ui, rect: Rect, state: &mut CurveEditorState) {
 
 // ── keyboard ────────────────────────────────────────────────────────────────
 
-/// The key menu's numeric shortcut for `key`, if it has one.
-///
-/// Pure so the gating is testable: digits mean nothing without a selection,
-/// and the tangent digits mean nothing on a key no cubic segment touches —
-/// exactly the rows the menu greys.
-pub fn numeric_shortcut(key: char, f: &FooterState) -> Option<CurveShortcut> {
+const SHAPE_KEYS: [char; 6] = ['4', '7', '2', '1', '5', '9'];
+
+/// Keep the old shortcuts for cubic interpolation and tangent operations.
+fn numeric_shortcut(key: char, f: &FooterState) -> Option<CurveShortcut> {
     if f.count == 0 {
         return None;
     }
-    let tangent = |m: TangentMode| f.tangent_enabled.then_some(CurveShortcut::Tangent(m));
+    if let Some(i) = SHAPE_KEYS.iter().position(|k| key == *k) {
+        return Some(CurveShortcut::Shape(Shape::ALL[i]));
+    }
     match key {
-        '1' => Some(CurveShortcut::Interp(Interp::Constant)),
-        '2' => Some(CurveShortcut::Interp(Interp::Linear)),
-        '3' => Some(CurveShortcut::Interp(Interp::Cubic)),
-        '4' => tangent(TangentMode::Auto),
-        '5' => tangent(TangentMode::User),
-        '6' => tangent(TangentMode::Break),
-        '7' => tangent(TangentMode::Flat),
-        '8' => f.tangent_enabled.then_some(CurveShortcut::Flatten),
-        '9' => f.tangent_enabled.then_some(CurveShortcut::Straighten),
+        '3' => Some(CurveShortcut::Cubic),
+        '6' if f.tangent_enabled => Some(CurveShortcut::Break),
+        '8' if f.tangent_enabled => Some(CurveShortcut::Flatten),
         _ => None,
     }
 }
 
-/// What a numeric shortcut does — the menu's rows, addressable from the
-/// keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CurveShortcut {
-    Interp(Interp),
-    Tangent(TangentMode),
+enum CurveShortcut {
+    Shape(Shape),
+    Cubic,
+    Break,
     Flatten,
-    Straighten,
 }
 
 fn handle_panel_keys(
@@ -1913,22 +1925,11 @@ fn handle_panel_keys(
         let f = state.footer();
         for d in ['1', '2', '3', '4', '5', '6', '7', '8', '9'] {
             if input.key_pressed(UiKey::Char(d)) {
-                let shape = match d {
-                    '4' => Some(Shape::Smooth),
-                    '5' => Some(Shape::Free),
-                    '7' => Some(Shape::Flat),
-                    '9' => Some(Shape::Straighten),
-                    _ => None,
-                };
-                if let Some(shape) = shape {
-                    state.set_shape(shape);
-                    continue;
-                }
                 match numeric_shortcut(d, &f) {
-                    Some(CurveShortcut::Interp(i)) => state.set_selection_interp(i),
-                    Some(CurveShortcut::Tangent(m)) => state.set_selection_tangent(m),
+                    Some(CurveShortcut::Shape(shape)) => state.set_shape(shape),
+                    Some(CurveShortcut::Cubic) => state.set_selection_interp(Interp::Cubic),
+                    Some(CurveShortcut::Break) => state.set_selection_tangent(TangentMode::Break),
                     Some(CurveShortcut::Flatten) => state.flatten_selection(),
-                    Some(CurveShortcut::Straighten) => state.straighten_selection(),
                     None => {}
                 }
             }
@@ -2035,7 +2036,12 @@ mod tests {
             );
         }
         assert!(view.zoom <= ZOOM_MAX + 1e-4);
-        assert!((view.zoom * st.doc.duration() * PX_PER_SECOND / size.x - 0.90).abs() < 0.001);
+        // The first key's full target must clear the value labels even in a small panel.
+        let margin = -scope_min.x * view.zoom;
+        assert!((margin - 50.0).abs() < 0.001);
+        let wide = Vec2::new(1400.0, 600.0);
+        let (wide_view, _) = fit_view(&st, wide);
+        assert!((wide_view.zoom * st.doc.duration() * PX_PER_SECOND / wide.x - 0.90).abs() < 0.001);
 
         // An empty document still gets a usable scale rather than NaN.
         let empty = CurveEditorState::from_doc(CurveDoc::default(), "e.curve");
@@ -2121,46 +2127,23 @@ mod tests {
         }
     }
 
-    /// The numeric shortcuts are exactly the menu's rows, and they are gated
-    /// the same way the menu greys them.
     #[test]
-    fn numeric_shortcuts_match_the_menu_and_its_gating() {
+    fn numeric_shortcuts_match_the_menu_even_on_a_linear_key() {
         let mut f = FooterState::empty();
-        assert_eq!(numeric_shortcut('1', &f), None, "no selection, no shortcut");
-
+        assert_eq!(numeric_shortcut('1', &f), None);
         f.count = 1;
-        f.tangent_enabled = false;
-        assert_eq!(
-            numeric_shortcut('1', &f),
-            Some(CurveShortcut::Interp(Interp::Constant))
-        );
-        assert_eq!(
-            numeric_shortcut('3', &f),
-            Some(CurveShortcut::Interp(Interp::Cubic))
-        );
-        for d in ['4', '5', '6', '7', '8', '9'] {
-            assert_eq!(numeric_shortcut(d, &f), None, "{d} needs a cubic segment");
+        for (digit, shape) in SHAPE_KEYS.into_iter().zip(Shape::ALL) {
+            assert_eq!(
+                numeric_shortcut(digit, &f),
+                Some(CurveShortcut::Shape(shape))
+            );
         }
-
+        assert_eq!(numeric_shortcut('3', &f), Some(CurveShortcut::Cubic));
+        assert_eq!(numeric_shortcut('6', &f), None);
+        assert_eq!(numeric_shortcut('8', &f), None);
         f.tangent_enabled = true;
-        assert_eq!(
-            numeric_shortcut('4', &f),
-            Some(CurveShortcut::Tangent(TangentMode::Auto))
-        );
-        assert_eq!(
-            numeric_shortcut('5', &f),
-            Some(CurveShortcut::Tangent(TangentMode::User))
-        );
-        assert_eq!(
-            numeric_shortcut('6', &f),
-            Some(CurveShortcut::Tangent(TangentMode::Break))
-        );
-        assert_eq!(
-            numeric_shortcut('7', &f),
-            Some(CurveShortcut::Tangent(TangentMode::Flat))
-        );
+        assert_eq!(numeric_shortcut('6', &f), Some(CurveShortcut::Break));
         assert_eq!(numeric_shortcut('8', &f), Some(CurveShortcut::Flatten));
-        assert_eq!(numeric_shortcut('9', &f), Some(CurveShortcut::Straighten));
         assert_eq!(numeric_shortcut('0', &f), None);
     }
 }
