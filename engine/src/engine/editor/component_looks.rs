@@ -26,6 +26,8 @@ const PLACED: [&str; 2] = ["PointLight", "SpotLight"];
 #[derive(PartialEq)]
 pub(super) enum Note {
     Dim(&'static str),
+    /// As `Dim`, and it is about what the Sky of the scene sets.
+    OfSky(&'static str),
     Warning(&'static str),
 }
 
@@ -67,9 +69,8 @@ pub(super) fn notes(
             ));
         }
         "DirectionalLight" if sky::sky(scene.world()).is_some() => {
-            notes.push(Note::Dim("The hour of the Sky gives the direction"));
-            notes.push(Note::Dim(
-                "Color and intensity are those of a high sun on a clear day",
+            notes.push(Note::OfSky(
+                "The Sky's time of day sets the direction. Color and Intensity are those at noon.",
             ));
         }
         "StaticCollision" => notes.push(Note::Dim("Its mesh is in the scene's cooked collision")),
@@ -89,7 +90,7 @@ pub(super) fn icon_of(key: &str) -> &'static str {
         "SpotLight" => "light",
         "RigidBody" => "physics",
         "Collider" | "StaticCollision" => "collider",
-        "CharacterMovement" => "character",
+        "CharacterMovement" | "Player" => "character",
         "PlayerInput" => "input-mapping",
         "ParticleEffect" => "particles",
         "AudioEmitter" | "AudioListener" => "audio",

@@ -15,14 +15,16 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    format_number, show_tooltip_for, Button, Checkbox, CollapsingHeader, ComboBox, DragValue,
-    EmptyState, Label, Popup, ScrollArea, SelectableValue, TextEdit,
+    context_menu_at, context_menu_opens, format_number, show_tooltip_for, Button, Checkbox,
+    CollapsingHeader, ComboBox, DragValue, EmptyState, HintStrip, Label, Popup, ScrollArea,
+    SelectableValue, TextEdit,
 };
 use hecs::Entity;
 use schema::{Field, Kind, Schema, Step, Type, Value};
 use uuid::Uuid;
 
 use super::asset_browser::AssetBrowserPanel;
+use super::asset_field_crusty::asset_name;
 use super::commands::ChangeCommand;
 use super::component_looks::{has_no_effect, icon_of, look_of, notes, other_names, Note, PRESETS};
 use super::edits::Targets;
@@ -52,7 +54,7 @@ use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance}
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::{
-    ComponentRegistry, KeptData, MeshRenderer, Name, ParticleEffect, SceneView, Transform,
+    sky, ComponentRegistry, KeptData, MeshRenderer, Name, ParticleEffect, SceneView, Transform,
 };
 use crate::engine::physics::Collider;
 use crate::engine::scene::instance::{part_of, without_case, Instance};
@@ -60,6 +62,12 @@ use crate::engine::scene::is_prefab;
 use crate::engine::scene::links::{Override, Part, TRANSFORM};
 
 const HEADER_H: f32 = 40.0;
+/// The section with what the game does right now.
+const LIVE: &str = "Live";
+/// Of what it says when the search finds nothing.
+const NOTHING_H: f32 = 150.0;
+/// Below the last row, so that the edge of the panel does not touch it.
+const END_PAD: f32 = 8.0;
 /// How far right the rows of a section begin, below its picture.
 pub(super) const BODY_X: f32 = 24.0;
 /// Where the mark is that opens and closes one.
@@ -109,6 +117,8 @@ pub struct InspectorPanelCtx<'a> {
     /// just do nothing — so the inspector says so rather than pretending.
     pub physics_inactive: bool,
     pub scripting_inactive: bool,
+    /// The game that runs has the mouse and the keys: the editor gets them with a key.
+    pub game_has_mouse: bool,
     /// Claw scripts do not run in this world: the plugin is off, or it is not
     /// the world the editor started with.
     pub claw_inactive: bool,
@@ -151,6 +161,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 world_object,
                 physics_inactive,
                 scripting_inactive,
+                game_has_mouse,
                 claw_inactive,
                 settings,
                 waiting,
@@ -168,8 +179,8 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 return;
             }
 
-            if read_only && live_strip(ui, *play_mode, icons) {
-                panel.request = Some(InspectorRequest::StopGame);
+            if read_only {
+                live_strip(ui, *play_mode, *game_has_mouse, icons);
             }
             let Some(entity) = selection.primary() else {
                 let request = render_scene_settings(ui, *scene, settings, icons, read_only);
@@ -218,8 +229,12 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 // Also while the game runs: the rows stay where they are.
                 .spacing(4.0)
                 .show(ui, |ui| {
+                    let top = ui.cursor().y;
                     if read_only {
-                        read_components(ui, panel, &shown, asset_browser);
+                        let paused = *play_mode == PlayMode::Paused;
+                        read_components(ui, panel, &shown, asset_browser, paused);
+                        say_nothing_found(ui, panel, top);
+                        ui.add_space(END_PAD);
                         return;
                     }
                     if panel.matches_filter("Prefab") {
@@ -237,9 +252,27 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                         }
                     }
                     render_components(ui, panel, &shown, asset_browser);
+                    say_nothing_found(ui, panel, top);
+                    ui.add_space(END_PAD);
                 });
         },
     );
+}
+
+/// Instead of the components, when the search left none since the cursor was at `top`:
+/// what was searched for, and the way back to all of them.
+fn say_nothing_found(ui: &mut Ui, panel: &mut InspectorPanel, top: f32) {
+    if panel.search_filter.is_empty() || ui.cursor().y > top {
+        return;
+    }
+    let room = ui.available();
+    let rect = Rect::from_min_size(room.min, Vec2::new(room.width(), NOTHING_H));
+    ui.allocate(rect.size());
+    let state = EmptyState::nothing_matches(&panel.search_filter);
+    let state = state.hint("Components and their fields are searched by name.");
+    if state.show(ui, rect) {
+        panel.search_filter.clear();
+    }
 }
 
 /// What is selected: its picture, its name and how much there is of it.
@@ -415,8 +448,12 @@ fn scene_rows(
             match settings.file {
                 "" => read_out(ui, room, &[word("Not saved yet", dim)], ""),
                 file => {
+                    // All of the path if it has room, and else the name, as that of an
+                    // asset. Both ends of a long one stay.
                     let font = ui.style().fonts.body;
-                    let shown = ui.painter().elide(file, font, room.width(), Elide::Start);
+                    let fits = ui.painter().measure_text(file, font, None).x <= room.width();
+                    let short = if fits { file } else { asset_name(file) };
+                    let shown = ui.painter().elide(short, font, room.width(), Elide::Middle);
                     read_out(ui, room, &[word(&shown, text)], file);
                     if shown != file && ui.contains_pointer(room) {
                         show_tooltip_for(ui, room, file);
@@ -514,8 +551,12 @@ fn state_text(
         let at = Pos2::new(room.min.x + 8.0, room.center().y);
         paint_icon(ui, icon, at, 16.0, own_colors(false));
     }
+    let words = [word(text, words)];
     let room = Rect::from_min_max(Pos2::new(room.min.x + 20.0, room.min.y), room.max);
-    read_out(ui, room, &[word(text, words)], text);
+    // What a narrow panel cuts is whole in the tooltip.
+    if read_out(ui, room, &words, text) && ui.contains_pointer(room) {
+        show_tooltip_for(ui, room, text);
+    }
 }
 
 /// A button at the end of a row, where the arrow of a field is: it leads to where the
@@ -607,16 +648,33 @@ struct Bar<'a> {
     title: &'a str,
     /// With the dot of something that is not as in the prefab.
     is_changed: bool,
+    /// Behind the title, quieter: the state that it is in.
+    state: Option<&'a str>,
     /// The key of its help, for one that has any.
     help: Option<&'a str>,
     removable: bool,
+    /// What its menu does with the values of a component.
+    values: Option<Values>,
+    /// Its menu has a button, with this picture. Without one a right-click opens it.
+    more: Option<Option<TextureId>>,
 }
 
-/// What was chosen in the menu that a right-click on a bar opens.
-#[derive(PartialEq)]
+/// Why the menu of a component cannot do something with its values: `None` if it can.
+#[derive(Clone, Copy, Default)]
+struct Values {
+    no_reset: Option<&'static str>,
+    no_copy: Option<&'static str>,
+    no_paste: Option<&'static str>,
+}
+
+/// What was chosen in the menu of a bar, which its button and a right-click open.
+#[derive(Clone, Copy, PartialEq)]
 enum Chosen {
     Help,
     Remove,
+    Reset,
+    Copy,
+    Paste,
 }
 
 impl<'a> Bar<'a> {
@@ -625,8 +683,11 @@ impl<'a> Bar<'a> {
             icon,
             title,
             is_changed: false,
+            state: None,
             help: None,
             removable: false,
+            values: None,
+            more: None,
         }
     }
 }
@@ -637,8 +698,11 @@ fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> O
         icon,
         title,
         is_changed,
+        state,
         help,
         removable,
+        values,
+        more,
     } = bar;
     let style = ui.style();
     let panel_rect = ui.available();
@@ -647,10 +711,22 @@ fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> O
     let header_h = 26.0;
     let header_rect = ui.allocate(Vec2::new(panel_rect.width(), header_h));
     let sid = Id::new("inspector_section").with(title);
+    // The button of the menu is where the arrows of the rows are, and no part of what
+    // opens and closes the section.
+    let has_menu = removable || help.is_some() || values.is_some();
+    let menu_rect = Rect::from_min_size(
+        Pos2::new(right - END_W + 4.0, header_rect.min.y + 3.0),
+        Vec2::splat(FIELD_H - 4.0),
+    );
+    let title_end = match more {
+        Some(_) => menu_rect.min.x - 2.0,
+        None => right - MARGIN,
+    };
+    let fold = Rect::from_min_max(header_rect.min, Pos2::new(title_end, header_rect.max.y));
     // Before `interact`, which itself creates the memory entry.
     let first_time = ui.ctx().memory.get(sid).is_none();
     ui.name_next(title);
-    let resp = ui.interact(sid, header_rect);
+    let resp = ui.interact(sid, fold);
     {
         let mem = ui.ctx_mut().memory.get_or_default(sid);
         if first_time {
@@ -682,15 +758,17 @@ fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> O
     } else {
         style.palette.header
     };
+    // To the edge of the panel, below the scroll bar: all bars end at one edge.
+    let edge = ui.clip_rect().max.x.max(right);
     let header_bg_rect = Rect::from_min_max(
         Pos2::new(left, header_rect.min.y),
-        Pos2::new(right, header_rect.max.y),
+        Pos2::new(edge, header_rect.max.y),
     );
     ui.painter().rect_filled(header_bg_rect, 0.0, bg);
     for y in [header_rect.min.y, header_rect.max.y] {
         ui.painter().line_segment(
             Pos2::new(left, y),
-            Pos2::new(right, y),
+            Pos2::new(edge, y),
             1.0,
             style.palette.stroke,
         );
@@ -708,30 +786,46 @@ fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> O
         paint_icon(ui, icon, center, 16.0, own_colors(false));
         x += 22.0;
     }
-    let (room, color) = (right - x - MARGIN, style.palette.text);
+    let dot = match is_changed {
+        true => CHANGED_DOT + 8.0,
+        false => 0.0,
+    };
+    let (room, color) = (title_end - dot - x, style.palette.text);
     pick_list::line_text(ui, x, header_rect, room, title, color);
+    if let Some(state) = state {
+        let font = style.fonts.body;
+        let x = x + ui.painter().measure_text(title, font, None).x + 8.0;
+        let dim = style.palette.text_secondary;
+        pick_list::line_text(ui, x, header_rect, title_end - x, state, dim);
+        let id = ui.alloc_id(("state", title));
+        ui.named(title, |ui| {
+            ui.name_next("state");
+            ui.record(id, WidgetKind::Label, state, header_rect);
+        });
+    }
     if is_changed {
-        // Above the arrows.
-        let at = Pos2::new(right - END_W * 0.5, header_rect.center().y);
+        // Beside the button of the menu, above the arrows.
+        let at = Pos2::new(title_end - CHANGED_DOT, header_rect.center().y);
         let color = style.palette.accent_active;
         ui.painter().circle_filled(at, CHANGED_DOT * 0.5, color);
     }
 
     let mut chosen = None;
-    if removable || help.is_some() {
-        ui.context_menu_for(("inspector_section_ctx", title), header_rect, |ui| {
+    if has_menu {
+        let clicked = more.is_some_and(|icon| {
+            let button = Button::new("").icon(icon).ghost();
+            // The keys stay where they are: Ctrl+Z must still undo.
+            let button = button.tooltip("Component Menu").takes_focus(false);
             ui.named(title, |ui| {
-                if removable && ui.menu_item("Remove Component") {
-                    chosen = Some(Chosen::Remove);
-                }
-                if let Some(key) = help {
-                    if removable {
-                        ui.separator();
-                    }
-                    if ui.menu_item_shortcut("Component Help", key, true) {
-                        chosen = Some(Chosen::Help);
-                    }
-                }
+                ui.name_next("menu");
+                button.at(menu_rect).show(ui).clicked
+            })
+        });
+        let below = Pos2::new(menu_rect.min.x, menu_rect.max.y);
+        let at = context_menu_opens(ui, header_rect).or(clicked.then_some(below));
+        context_menu_at(ui, ("inspector_section_ctx", title), at, |ui| {
+            ui.named(title, |ui| {
+                chosen = section_menu(ui, values, removable, help);
             });
         });
     }
@@ -745,6 +839,45 @@ fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> O
         ui.add_space(2.0);
     }
 
+    chosen
+}
+
+/// The menu of a section: what can be done with the values of the component, the way to
+/// take it away, and its help.
+fn section_menu(
+    ui: &mut Ui,
+    values: Option<Values>,
+    removable: bool,
+    help: Option<&str>,
+) -> Option<Chosen> {
+    let mut chosen = None;
+    if let Some(values) = values {
+        for (label, why, does) in [
+            ("Reset to Defaults", values.no_reset, Chosen::Reset),
+            ("Copy Values", values.no_copy, Chosen::Copy),
+            ("Paste Values", values.no_paste, Chosen::Paste),
+        ] {
+            if ui.menu_item_blocked(label, None, why) {
+                chosen = Some(does);
+            }
+        }
+    }
+    if removable {
+        if values.is_some() {
+            ui.separator();
+        }
+        if ui.menu_item("Remove Component") {
+            chosen = Some(Chosen::Remove);
+        }
+    }
+    if let Some(key) = help {
+        if removable || values.is_some() {
+            ui.separator();
+        }
+        if ui.menu_item_shortcut("Component Help", key, true) {
+            chosen = Some(Chosen::Help);
+        }
+    }
     chosen
 }
 
@@ -959,19 +1092,23 @@ fn render_components(
         in_groups(&mut fields);
         // Each object has a place.
         let removable = !component.is::<Transform>();
+        let back = shown.back_of(key);
         let bar = Bar {
             is_changed: shown.is_changed(ty),
             help: Some(&shown.help_key),
             removable,
+            values: Some(values_menu(panel, ty, &values, &back)),
+            more: Some(shown.icon("more")),
             ..Bar::new(shown.icon(icon_of(key)), &title)
         };
         let top = ui.cursor();
         let chosen = component_section(ui, bar, |ui| {
-            note_strips(ui, shown, &notes_of_all(key, panel, shown));
+            if let Some(entity) = note_strips(ui, shown, &notes_of_all(key, panel, shown)) {
+                panel.request = Some(InspectorRequest::Select(entity));
+            }
             if component.is::<ParticleEffect>() && all {
                 preset_row(ui, panel, shown);
             }
-            let back = shown.back_of(key);
             component_rows(ui, panel, shown, assets, key, &fields, &values, &back);
             if all {
                 unknown_fields(ui, ty, &values);
@@ -994,8 +1131,24 @@ fn render_components(
                 }
             }
         });
-        if chosen == Some(Chosen::Remove) {
-            panel.edits.extend(shown.targets.remove(key));
+        let whole = |value: &Value| vec![(Vec::new(), value.clone())];
+        let names = shown.targets.names();
+        match chosen {
+            Some(Chosen::Remove) => panel.edits.extend(shown.targets.remove(key)),
+            Some(Chosen::Reset) => {
+                let what = format!("Reset {title} of {names}");
+                let new = whole(&ty.default_value());
+                panel.edits.push(shown.targets.set_all(key, new, what));
+            }
+            Some(Chosen::Copy) => panel.copied = values.first().map(|it| (key.clone(), it.clone())),
+            Some(Chosen::Paste) => {
+                if let Some((_, copied)) = &panel.copied {
+                    let what = format!("Paste Values of {title} to {names}");
+                    let edit = shown.targets.set_all(key, whole(copied), what);
+                    panel.edits.push(edit);
+                }
+            }
+            Some(Chosen::Help) | None => {}
         }
         after_section(ui, panel, key, top, chosen);
     }
@@ -1037,6 +1190,31 @@ fn render_components(
     }
 }
 
+/// What the menu of the component `ty` can do with these values, one of each object.
+fn values_menu(panel: &InspectorPanel, ty: &Type, values: &[Value], back: &Back) -> Values {
+    let default = ty.default_value();
+    let first = values.first();
+    let is_copied = |(key, _): &(schema::Name, Value)| *key == ty.key;
+    Values {
+        no_reset: match back {
+            Back::ToDefault if values.iter().all(|it| *it == default) => {
+                Some("All of it is as in a new one")
+            }
+            Back::ToDefault => None,
+            _ => Some("It follows its prefab: the arrows of the rows lead back to that"),
+        },
+        no_copy: match values.iter().all(|it| Some(it) == first) {
+            true => None,
+            false => Some("They do not have the same values. Select one entity"),
+        },
+        no_paste: match &panel.copied {
+            Some(copied) if is_copied(copied) => None,
+            Some(_) => Some("The values that were copied are of another component"),
+            None => Some("Copy the values of such a component first"),
+        },
+    }
+}
+
 /// Notes that the pointer is in the section of the component `key`, which began at `top`, if
 /// it is in none of its fields. Opens its help if that was chosen.
 fn after_section(
@@ -1070,6 +1248,7 @@ fn read_components(
     panel: &mut InspectorPanel,
     shown: &Shown<'_>,
     assets: &mut AssetBrowserPanel,
+    paused: bool,
 ) {
     let scene = shown.scene;
     let objects = SceneObjects::new(shown.scene, shown.targets.registry, shown.icons);
@@ -1102,7 +1281,12 @@ fn read_components(
         }
     }
     if !lives.is_empty() {
-        let bar = Bar::new(shown.icon("play"), "Live");
+        // One name for what the game does right now, whether it runs or stands still.
+        let icon = if paused { "pause" } else { "play" };
+        let bar = Bar {
+            state: paused.then_some("Paused"),
+            ..Bar::new(shown.icon(icon), LIVE)
+        };
         component_section(ui, bar, |ui| {
             for live in &lives {
                 live_rows(ui, panel, shown, &objects, live);
@@ -1114,6 +1298,7 @@ fn read_components(
             return;
         };
         let key = &ty.key;
+        // Without the button of its menu: nothing of it can be changed now.
         let bar = Bar {
             help: Some(&shown.help_key),
             ..Bar::new(shown.icon(icon_of(key)), &title)
@@ -1121,7 +1306,9 @@ fn read_components(
         let top = ui.cursor();
         let chosen = component_section(ui, bar, |ui| {
             // What the rows say while the game does not run is true now, too.
-            note_strips(ui, shown, &notes_of_all(key, panel, shown));
+            if let Some(entity) = note_strips(ui, shown, &notes_of_all(key, panel, shown)) {
+                panel.request = Some(InspectorRequest::Select(entity));
+            }
             let mut rows = ReadRows::new(&objects, others);
             rows.help_key = &shown.help_key;
             rows.pictures = Some(Pictures {
@@ -1338,15 +1525,16 @@ fn shown_fields<'a>(
     (all || !fields.is_empty()).then_some(fields)
 }
 
-/// Says once for the whole panel why nothing in it can be changed, with the button that
-/// ends that. Returns whether it was clicked.
-fn live_strip(ui: &mut Ui, mode: PlayMode, icons: &HashMap<String, TextureId>) -> bool {
+/// Says once for the whole panel why nothing in it can be changed, and the key that ends
+/// that. The button for it is in the toolbar and in the viewport.
+fn live_strip(ui: &mut Ui, mode: PlayMode, has_mouse: bool, icons: &HashMap<String, TextureId>) {
     let status = Palette::invariant_status();
     let (state, about, color) = match mode {
-        PlayMode::Paused => ("Paused", "Read-only until the game stops", status.warning),
-        _ => ("Live", "Read-only while the game runs", status.success),
+        PlayMode::Paused => ("Paused", "Read-only, also while paused", status.warning),
+        _ => ("Playing", "Read-only while the game runs", status.success),
     };
     let style = ui.style();
+    let font = style.fonts.body;
     let width = ui.available_size().x;
     let strip = ui.allocate(Vec2::new(width, FIELD_H + 6.0));
     ui.painter().rect_filled(strip, 0.0, color.with_alpha(0.05));
@@ -1359,27 +1547,25 @@ fn live_strip(ui: &mut Ui, mode: PlayMode, icons: &HashMap<String, TextureId>) -
         paint_icon(ui, icon, at, 16.0, color);
         left += 22.0;
     }
-    // F5 is not in the key map: it is the same key in every project.
-    let stop = Button::new("Stop").icon(icons.get("stop").copied());
-    let stop = stop.tooltip("Stop the game (F5)");
-    let stop_w = stop.desired_size(ui).x.ceil();
-    let end = strip.max.x - MARGIN;
-    let at = Pos2::new(end - stop_w, strip.center().y - FIELD_H * 0.5);
-    let at = Rect::from_min_size(at, Vec2::new(stop_w, FIELD_H));
-    let options = UiOptions {
-        padding: Vec2::ZERO,
-        spacing: 0.0,
+    // Neither key is in the key map: they are the same in every project.
+    let hints: &[(&str, &str)] = match has_mouse {
+        true => &[("F8", "Eject")],
+        false => &[("F5", "Stop")],
     };
-    let id = Id::new("inspector stop");
-    let (is_clicked, _) = ui.run_at(at, Direction::LeftToRight, id, options, |ui| {
-        ui.name_next("stop");
-        stop.at(at).show(ui).clicked
-    });
-    let end = at.min.x - MARGIN;
-    let about = if end - left > 230.0 {
-        about
-    } else {
-        "Read-only"
+    let hint = HintStrip::new(hints);
+    let hint_w = hint.width(ui);
+    let mut end = strip.max.x - MARGIN;
+    let state_w = ui.painter().measure_text(state, font, None).x + 8.0;
+    // In a narrow panel the key goes first: the toolbar has it, too.
+    if end - left >= state_w + hint_w + MARGIN {
+        let at = Pos2::new(end - hint_w, strip.min.y);
+        hint.show_in(ui, Rect::from_min_max(at, Pos2::new(end, strip.max.y)));
+        end = at.x - MARGIN;
+    }
+    let about_w = ui.painter().measure_text(about, font, None).x;
+    let about = match end - left >= state_w + about_w {
+        true => about,
+        false => "Read-only",
     };
     let room = Rect::from_min_max(Pos2::new(left, strip.min.y), Pos2::new(end, strip.max.y));
     let words = [
@@ -1388,27 +1574,40 @@ fn live_strip(ui: &mut Ui, mode: PlayMode, icons: &HashMap<String, TextureId>) -
     ];
     ui.name_next("state");
     read_out(ui, room, &words, state);
-    is_clicked
 }
 
 /// Above the rows of a component: why it does nothing, or where its values come from. What
-/// is only to know is one strip, and each thing that is wrong has its own.
-fn note_strips(ui: &mut Ui, shown: &Shown<'_>, notes: &[Note]) {
+/// is only to know is one strip, and each thing that is wrong has its own. Returns the
+/// object that a button in them leads to, when it was clicked.
+fn note_strips(ui: &mut Ui, shown: &Shown<'_>, notes: &[Note]) -> Option<Entity> {
     let text_of = |note: &Note| match note {
-        Note::Dim(text) | Note::Warning(text) => *text,
+        Note::Dim(text) | Note::OfSky(text) | Note::Warning(text) => *text,
     };
-    let is_dim = |note: &&Note| matches!(note, Note::Dim(_));
+    let is_dim = |note: &&Note| !matches!(note, Note::Warning(_));
     let dim: Vec<&str> = notes.iter().filter(is_dim).map(text_of).collect();
-    if !dim.is_empty() {
-        note_strip(ui, shown, "info", &dim);
+    let sky = match notes.iter().any(|note| matches!(note, Note::OfSky(_))) {
+        true => sky::sky_entity(shown.scene.world()),
+        false => None,
+    };
+    let mut leads_to = None;
+    if !dim.is_empty() && note_strip(ui, shown, "info", &dim, sky.map(|_| "Select Sky")) {
+        leads_to = sky;
     }
     for note in notes.iter().filter(|note| !is_dim(note)) {
-        note_strip(ui, shown, "warning", &[text_of(note)]);
+        note_strip(ui, shown, "warning", &[text_of(note)], None);
     }
+    leads_to
 }
 
-/// Some lines on one quiet ground, with the picture that says what kind they are.
-fn note_strip(ui: &mut Ui, shown: &Shown<'_>, icon: &str, lines: &[&str]) {
+/// Some lines on one quiet ground, with the picture that says what kind they are, and
+/// below them a button if they name a place to go to. Returns whether it was clicked.
+fn note_strip(
+    ui: &mut Ui,
+    shown: &Shown<'_>,
+    icon: &str,
+    lines: &[&str],
+    button: Option<&str>,
+) -> bool {
     const ICON: f32 = 16.0;
     const PAD: f32 = 6.0;
     let style = ui.style();
@@ -1425,8 +1624,9 @@ fn note_strip(ui: &mut Ui, shown: &Shown<'_>, icon: &str, lines: &[&str]) {
         .map(|line| ui.painter().measure_text(line, font, wrap).y)
         .collect();
     let gaps = 2.0 * lines.len().saturating_sub(1) as f32;
-    let height = (heights.iter().sum::<f32>() + gaps).max(ICON) + 2.0 * PAD;
-    let strip = ui.allocate(Vec2::new(width, height));
+    let text_h = (heights.iter().sum::<f32>() + gaps).max(ICON);
+    let button_h = button.map_or(0.0, |_| PAD + FIELD_H);
+    let strip = ui.allocate(Vec2::new(width, text_h + button_h + 2.0 * PAD));
     ui.painter()
         .rect_filled(strip, style.rounding.widget, style.palette.header);
     if let Some(icon) = shown.icon(icon) {
@@ -1446,6 +1646,22 @@ fn note_strip(ui: &mut Ui, shown: &Shown<'_>, icon: &str, lines: &[&str]) {
         ui.record(id, WidgetKind::Label, line, row);
         y += height + 2.0;
     }
+    let Some(label) = button else {
+        return false;
+    };
+    let button = Button::new(label);
+    let size = Vec2::new(button.desired_size(ui).x.ceil(), FIELD_H);
+    let at = Pos2::new(strip.min.x + left, strip.max.y - PAD - FIELD_H);
+    let at = Rect::from_min_size(at, size);
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    let id = ui.alloc_id(("note button", label));
+    let (is_clicked, _) = ui.run_at(at, Direction::LeftToRight, id, options, |ui| {
+        button.at(at).show(ui).clicked
+    });
+    is_clicked
 }
 
 /// What there is to say about the component `key` of any of them.
@@ -1480,6 +1696,7 @@ fn kept_component(
     };
     let bar = Bar {
         removable: true,
+        more: Some(shown.icon("more")),
         ..Bar::new(shown.icon("file"), &title)
     };
     let chosen = component_section(ui, bar, |ui| {
@@ -2150,6 +2367,7 @@ fn new_components(shown: &Shown<'_>) -> Vec<NewComponent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::ecs::DirectionalLight;
     use crate::engine::ecs::{
         Camera, EntityGuid, ModelMaterials, SpotLight, TransformDirty, UpdateModule,
     };
@@ -2158,7 +2376,7 @@ mod tests {
     use crate::engine::editor::graph_editor::GraphDomain;
     use crate::engine::editor::{Change, CommandHistory};
     use crate::engine::node_graph::{PinType, VarDecl};
-    use crate::engine::physics::ColliderShape;
+    use crate::engine::physics::{ColliderShape, RigidBody};
     use crate::engine::rendering::GpuContext;
     use crate::engine::scene::links::{self, Link};
     use crate::engine::scene::scene_format::SceneFile;
@@ -2280,6 +2498,7 @@ mod tests {
                 world_object: None,
                 physics_inactive: false,
                 scripting_inactive: false,
+                game_has_mouse: false,
                 claw_inactive: false,
                 settings: SceneSettings {
                     name: "s",
@@ -3723,7 +3942,9 @@ mod tests {
                     .any(|rest| rest.is_empty() || rest.starts_with('/'))
             };
             only_one.extend(read.iter().filter(|row| !is_in(row, &edit)).cloned());
-            for row in &edit {
+            // The button of the bar is no row.
+            let menu = format!("{title}/menu");
+            for row in edit.iter().filter(|row| **row != menu) {
                 // A button of the row, whose name is not one of a field.
                 let row = match row.rsplit_once('/') {
                     Some((above, button)) if buttons.contains(&button) => above,
@@ -3735,6 +3956,65 @@ mod tests {
             }
         }
         assert!(only_one.is_empty(), "in one of them only: {only_one:#?}");
+    }
+
+    #[test]
+    fn the_button_of_a_component_resets_copies_and_pastes_it() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show_text("RigidBody", "(gravity_scale: 0.5)");
+        let scale = |screen: &Screen| {
+            let value = screen.value("RigidBody").expect("there");
+            value.field("gravity_scale").cloned()
+        };
+        let default = RigidBody::default().gravity_scale;
+        let choose = |screen: &mut Screen, entry: &str| {
+            screen.click("Rigid Body/menu");
+            screen.click(&format!("context/Rigid Body/{entry}"));
+        };
+        // Nothing is copied yet: the entry says so, and does nothing.
+        choose(&mut screen, "Paste Values");
+        assert_eq!(scale(&screen), Some(Value::F32(0.5)));
+        screen.key(Key::Escape);
+
+        choose(&mut screen, "Copy Values");
+        let before = screen.text();
+        choose(&mut screen, "Reset to Defaults");
+        assert_eq!(scale(&screen), Some(Value::F32(default)));
+        screen.is_one_entry(&before, "reset");
+        choose(&mut screen, "Paste Values");
+        assert_eq!(scale(&screen), Some(Value::F32(0.5)));
+    }
+
+    #[test]
+    fn a_search_that_finds_nothing_says_so_and_leads_back() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show("RigidBody", &RigidBody::default().to_value());
+        screen.panel.search_filter = "zzz".into();
+        screen.at("filter");
+        assert!(!screen.has("Rigid Body") && screen.has("nothing_found"));
+        screen.click("clear_search");
+        assert!(screen.panel.search_filter.is_empty() && screen.has("Rigid Body"));
+    }
+
+    #[test]
+    fn the_note_of_a_sun_leads_to_the_sky_that_turns_it() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show("DirectionalLight", &DirectionalLight::default().to_value());
+        screen.at("filter");
+        assert!(!screen.has("Directional Light/Select Sky"));
+        let sky = crate::engine::ecs::Sky::default();
+        let sky = screen
+            .world
+            .spawn((sky, Name::new("sky"), EntityGuid::new()));
+        screen.click("Directional Light/Select Sky");
+        let asked = screen.panel.request.take();
+        assert!(matches!(asked, Some(InspectorRequest::Select(it)) if it == sky));
     }
 
     #[test]
@@ -3753,21 +4033,19 @@ mod tests {
         screen.world.insert_one(entity, movement).expect("there");
         screen.at("filter");
         for (field, says) in [
-            ("state", "Live"),
+            ("state", "Playing"),
             ("Live/Character Movement/Grounded", "Grounded"),
             ("Live/Character Movement/Speed", "1.6 m/s"),
             ("Live/Character Movement/Velocity/z", "-0.25"),
-            ("Live/Character Movement/Step lift target", "Not set"),
+            ("Live/Character Movement/Climbing to", "None"),
             ("Character Movement/Walk speed", "1.6 m/s"),
             ("Character Movement/Turn rate", "720.0 °/s"),
         ] {
             assert_eq!(screen.says(field), says, "{field}");
         }
 
-        // The way out of it is where it says why nothing can be changed.
-        screen.click("stop");
-        let asked = screen.panel.request.take();
-        assert!(matches!(asked, Some(InspectorRequest::StopGame)));
+        // The button that ends it is in the toolbar and the viewport: one is enough.
+        assert!(!screen.has("stop"));
 
         // A file can have something with the name of what is live.
         screen.mode = PlayMode::Edit;

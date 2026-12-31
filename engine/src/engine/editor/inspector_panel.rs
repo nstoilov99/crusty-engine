@@ -52,6 +52,9 @@ pub struct InspectorPanel {
     /// The component below the pointer, and where in it.
     #[cfg(feature = "editor")]
     pub(crate) pointed: Option<(schema::Name, Vec<schema::Step>)>,
+    /// The values of a component that its menu copied, for another one of its kind.
+    #[cfg(feature = "editor")]
+    pub(crate) copied: Option<(schema::Name, schema::Value)>,
     /// A button of the scene settings that only the host can act on.
     pub(crate) request: Option<InspectorRequest>,
     /// Unreal-style saved color swatches shared by all inspector color pickers.
@@ -72,8 +75,6 @@ pub enum InspectorRequest {
     CookCollision,
     /// Project Settings, on its Physics page.
     OpenPhysicsSettings,
-    /// End the game that runs.
-    StopGame,
 }
 
 impl Default for InspectorPanel {
@@ -113,6 +114,8 @@ impl InspectorPanel {
             help: Default::default(),
             #[cfg(feature = "editor")]
             pointed: None,
+            #[cfg(feature = "editor")]
+            copied: None,
             request: None,
             #[cfg(feature = "editor")]
             crusty_swatches: Vec::new(),

@@ -23,13 +23,17 @@ use super::inspector_panel::quaternion_to_euler_degrees;
 use super::pick_list::Picture;
 use super::row_layout::{axis_colors, sentence, FIELD_H, GAP};
 use super::rows::{
-    alone, field_label, is_hidden, is_pointed, is_vector, line, numbers, screen_color, unknown,
-    About, Objects, INDENT,
+    alone, cell_widths, field_label, is_hidden, is_pointed, is_vector, line, numbers, screen_color,
+    unit_room, unknown, About, Objects, INDENT,
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
 
 const CHIP_H: f32 = 20.0;
+/// Between two states in a line: they have no box that would part them.
+const STATE_GAP: f32 = 16.0;
+/// What an empty slot says, as that of an asset does.
+const NOTHING: &str = "None";
 /// Between the edge of a slot and the text in it, as in a field.
 const SLOT_PAD: f32 = 6.0;
 
@@ -108,11 +112,11 @@ impl<'a> ReadRows<'a> {
         self.others = others;
     }
 
-    /// What is on or off, side by side: a tick or a dash before each, so that it does not
-    /// hang on a colour.
+    /// What is on or off, side by side: a tick or an empty ring before each, so that it does
+    /// not hang on a colour. They have no box: nobody is to take one for a button.
     pub fn switches(&mut self, ui: &mut Ui, fields: &[&Field], value: &Value) {
         let style = ui.style();
-        let (font, border) = (style.fonts.body, style.metrics.border);
+        let font = style.fonts.body;
         let mut at = ui.cursor();
         let (start, end) = (at.x, ui.available().max.x);
         for field in fields {
@@ -128,32 +132,27 @@ impl<'a> ReadRows<'a> {
                 false => label.clone(),
             };
             let size = ui.painter().measure_text(&shown, font, None);
-            let width = size.x + 30.0;
+            let width = size.x + 18.0;
             if at.x > start && at.x + width > end {
                 at = Pos2::new(start, at.y + CHIP_H + GAP);
             }
             let chip = Rect::from_min_size(at, Vec2::new(width, CHIP_H));
-            at.x += width + GAP;
+            at.x += width + STATE_GAP;
 
             let palette = &style.palette;
-            let good = Palette::invariant_status().success;
-            let round = style.rounding.widget;
-            ui.painter().rect_filled(chip, round, palette.input);
-            ui.painter()
-                .rect_stroke(chip, round, border, palette.stroke);
-            let mark = Pos2::new(chip.min.x + 12.0, chip.center().y);
+            let mark = Pos2::new(chip.min.x + 6.0, chip.center().y);
             let text = match on {
                 true => {
-                    tick(ui, mark, 12.0, good);
+                    tick(ui, mark, 12.0, Palette::invariant_status().success);
                     palette.text
                 }
                 false => {
-                    let dash = Rect::from_center_size(mark, Vec2::new(7.0, 1.5));
-                    ui.painter().rect_filled(dash, 0.0, palette.text_secondary);
+                    ui.painter()
+                        .circle_stroke(mark, 4.0, 1.5, palette.text_secondary);
                     palette.text_secondary
                 }
             };
-            let text_at = Pos2::new(chip.min.x + 22.0, chip.center().y - size.y * 0.5);
+            let text_at = Pos2::new(chip.min.x + 18.0, chip.center().y - size.y * 0.5);
             ui.painter().text(text_at, &shown, font, text, None);
             let id = ui.alloc_id(&field.key);
             ui.name_next(&label);
@@ -379,9 +378,9 @@ impl<'a> ReadRows<'a> {
                 });
             }
             (_, Value::Raw(text)) => self.row(ui, about, |_, ui, room| unknown(ui, room, text)),
-            (_, Value::None) => self.words(ui, about, "Not set", true),
+            (_, Value::None) => self.words(ui, about, NOTHING, true),
             (Kind::Entity { .. } | Kind::Asset(_), Value::Text(text)) if text.is_empty() => {
-                self.words(ui, about, "Not set", true);
+                self.words(ui, about, NOTHING, true);
             }
             (Kind::Asset(_), Value::Text(path)) => {
                 // As in the field: the whole path is in the tooltip.
@@ -483,15 +482,17 @@ impl<'a> ReadRows<'a> {
             let axes = [("X", x), ("Y", y), ("Z", z)];
             let palette = ui.style().palette;
             let dim = palette.text_secondary;
-            let step = (room.width() + GAP) / count as f32;
+            let (each, most) = cell_widths(ui, room.width(), count as f32, unit);
             let is_angle = unit == "\u{b0}";
             let last = numbers.len().saturating_sub(1);
             for (place, number) in numbers.iter().enumerate() {
                 let (name, color) = axes.get(place).copied().unwrap_or(("W", dim));
-                let left = room.min.x + step * place as f32;
-                let cell = Rect::from_min_max(
+                let left = room.min.x + (each + GAP) * place as f32;
+                // As in its field: the one with the unit has the room of it more.
+                let width = if place == last { most } else { each };
+                let cell = Rect::from_min_size(
                     Pos2::new(left, room.min.y),
-                    Pos2::new(left + step - GAP, room.max.y),
+                    Vec2::new(width, room.height()),
                 );
                 // As the field of an axis: its strip and its letter, then the number.
                 let style = ui.style();
@@ -525,12 +526,8 @@ impl<'a> ReadRows<'a> {
                     true => degrees(*number),
                     false => exact(*number),
                 };
-                ui.name_next(&name.to_lowercase());
-                if !others.iter().all(same) {
-                    read_out(ui, inner, &[word(MIXED, dim)], MIXED);
-                    continue;
-                }
-                // The unit of all of them stands once: at the end of the last, as in its field.
+                // The unit of all of them stands once: at the end of the last, as in its
+                // field. Those that are not the same have it, too.
                 let mut inner = inner;
                 if place == last && !unit.is_empty() {
                     let small = ui.style().fonts.small;
@@ -539,17 +536,15 @@ impl<'a> ReadRows<'a> {
                         family: FontFamily::Mono,
                         color: dim,
                     };
-                    let size = |ui: &mut Ui| {
-                        let mut painter = ui.painter();
-                        painter.measure_text_family(unit, small, None, FontFamily::Mono)
-                    };
-                    let left = inner.max.x - size(ui).x;
-                    let rest = Rect::from_min_max(inner.min, Pos2::new(left - 3.0, inner.max.y));
-                    if fitted(ui, *number, "", rest).is_some() {
-                        let at = Rect::from_min_max(Pos2::new(left, inner.min.y), inner.max);
-                        paint_piece_at(ui, at, &piece, small);
-                        inner = rest;
-                    }
+                    let left = inner.max.x - (unit_room(ui, unit) - 3.0);
+                    let at = Rect::from_min_max(Pos2::new(left, inner.min.y), inner.max);
+                    paint_piece_at(ui, at, &piece, small);
+                    inner.max.x = left - 3.0;
+                }
+                ui.name_next(&name.to_lowercase());
+                if !others.iter().all(same) {
+                    read_out(ui, inner, &[word(MIXED, dim)], MIXED);
+                    continue;
                 }
                 let shown =
                     fitted(ui, *number, "", inner).unwrap_or_else(|| with_unit(ui, &whole, ""));
