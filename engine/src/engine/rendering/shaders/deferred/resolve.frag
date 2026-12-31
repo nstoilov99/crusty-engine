@@ -39,6 +39,8 @@ const float STILL = 0.25;
 const float APART = 0.1;
 // Something else was there if all of it was so much nearer than what is there now.
 const float NEARER = 0.9;
+// Two depths are of one side of an edge if one is at least so much of the other.
+const float SAME = 0.97;
 // The largest number that a half float has, and the sky's distance.
 const float MOST = 65504.0;
 const float SKY = MOST;
@@ -148,14 +150,19 @@ void main() {
     }
 
     // What the nearest surface did, so that an edge moves with it and not with what is behind.
-    // The sky has no velocity and no place: only the turn of the camera moves it.
-    vec4 sky = frame.last_clip_from_relative * vec4(relative_position(uv, 1.0), 0.0);
+    // The sky has no velocity and no place: only the turn of the camera moves it. Its direction
+    // is that of the farthest point: the editor's camera is not quite at zero.
+    vec4 sky = frame.last_clip_from_relative * vec4(relative_position(uv, 0.0), 0.0);
     vec2 sky_moved = gl_FragCoord.xy - (sky.xy / sky.w * 0.5 + 0.5) * size;
     vec2 moved = nearest > 0.0 ? texelFetch(velocity, nearest_at, 0).rg : sky_moved;
     vec2 behind = farthest > 0.0 ? texelFetch(velocity, farthest_at, 0).rg : sky_moved;
+    // At an edge the pixel has one of the two depths, and on a slope, such as the ground at the
+    // horizon, one between them.
+    float middle = texelFetch(scene_depth, pixel, 0).r;
+    bool is_edge = farthest < NEARER * nearest
+        && (middle > SAME * nearest || farthest > SAME * middle);
     // The velocity's own steps are a thousandth of it.
-    bool moves = farthest < NEARER * nearest
-        && distance(moved, behind) > APART + 0.002 * length(moved);
+    bool moves = is_edge && distance(moved, behind) > APART + 0.002 * length(moved);
     float was_ahead = SKY;
     bool is_known = params.has_last != 0 && (nearest > 0.0 || sky.w > 0.0);
     if (nearest > 0.0) {

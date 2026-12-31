@@ -226,7 +226,7 @@ fn a_thin_wire_stays() {
     let Some(mut scene) = Scene::new() else {
         return;
     };
-    let mut draw = |frame: i32, pan: f32, supersample: bool| {
+    let mut draw = |frame: i32, (pan, rest): (f32, f32), supersample: bool| {
         let mut camera = front();
         camera.look_at(
             camera.position,
@@ -247,7 +247,9 @@ fn a_thin_wire_stays() {
             thing(1, wire(Vec3::new(0.02, 12.0, 0.022))),
         ];
         scene.stage.supersample = supersample.then_some(jitter as _);
-        scene.stage.draw(&camera.view(), &things);
+        let mut view = camera.view();
+        view.camera_from_relative *= Mat4::from_translation(Vec3::Y * rest);
+        scene.stage.draw(&view, &things);
         scene.stage.supersample = None;
         scene
             .stage
@@ -257,15 +259,56 @@ fn a_thin_wire_stays() {
             .sum::<f32>()
     };
     let mut all = true;
-    for pan in [0.0, 0.01, 0.04, 0.15] {
-        let light: Vec<f32> = (0..40).map(|frame| draw(frame, pan, false)).collect();
-        let whole = draw(39, pan, true);
+    // The last is what the place of the editor's camera lacks.
+    for turn in [
+        (0.0, 0.0),
+        (0.01, 0.0),
+        (0.04, 0.0),
+        (0.15, 0.0),
+        (0.0, 0.0004),
+    ] {
+        let light: Vec<f32> = (0..40).map(|frame| draw(frame, turn, false)).collect();
+        let whole = draw(39, turn, true);
         let light = light[32..].iter().map(|light| light / whole);
         let (least, most) = light.fold((f32::MAX, 0.0f32), |(a, b), l| (a.min(l), b.max(l)));
-        println!("pan {pan}: {least} to {most} of its light");
+        println!("pan {turn:?}: {least} to {most} of its light");
         all &= least > 0.8 && most < 1.1;
     }
     assert!(all);
+}
+
+/// The camera goes to the side in uneven steps, and the ground's rows go apart by nearly as
+/// much as an edge does.
+#[test]
+fn the_ground_at_the_horizon_keeps_its_mean() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let ground = Thing {
+        entity: scene.entities[0],
+        mesh: &scene.cube,
+        model: Mat4::from_translation(PLACE - Vec3::Z * 0.5)
+            * Mat4::from_scale(Vec3::new(4000.0, 4000.0, 1.0)),
+        palette: &[],
+    };
+    let mut camera = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
+    let mut eye = PLACE + Vec3::Z * 1.5;
+    for frame in 0..24 {
+        eye.y += [0.04, 0.12][frame % 2];
+        camera.look_at(eye, eye + Vec3::X);
+        scene.stage.draw(&camera.view(), &[ground]);
+    }
+    let resolve = scene.stage.renderer.resolve.as_ref().expect("it resolves");
+    let surface = read_back(&scene.stage.gpu, resolve.surface()).expect("read");
+    let surface: Vec<[u16; 4]> = bytemuck::pod_collect_to_vec(&surface);
+    // The horizon is in the middle, and new ground comes in at the side.
+    let [width, height] = SIZE.map(|side| side as usize);
+    let rows = surface.chunks(width).skip(height / 2 + 2).take(18);
+    let inner = rows.flat_map(|row| &row[32..width - 32]);
+    let least = inner
+        .map(|surface| half(surface[1]))
+        .fold(f32::MAX, f32::min);
+    assert!(least >= 8.0, "{least} frames in the mean");
 }
 
 /// The sky has no velocity of its own, and the floor's edge runs before it.

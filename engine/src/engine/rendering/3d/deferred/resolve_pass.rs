@@ -203,6 +203,15 @@ impl Resolve {
         self.frames += 1;
     }
 
+    /// `resolve.frag`'s `out_surface` of the last frame.
+    #[cfg(test)]
+    pub fn surface(&self) -> &Arc<Image> {
+        self.turns[(self.frames as usize + 1) % 2]
+            .writes
+            .attachments()[1]
+            .image()
+    }
+
     /// Takes the picture into the mean, and puts the mean in its place.
     pub fn record<L>(
         &self,
