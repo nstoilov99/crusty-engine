@@ -396,14 +396,14 @@ fn ctrl_z_still_undoes_after_a_choice_of_layout() {
     ];
     let choose = [r#"Click(widget: "menu/layout/Debug")"#];
     let save = [
-        r#"Click(widget: "menu/layout/Save layout as...")"#,
+        r#"Click(widget: "menu/layout/Save Layout As…")"#,
         r#"Type("Mine")"#,
         r#"Tap(key: Enter)"#,
         r#"AssertWidget(widget: "menu/layout", text: "Layout: Mine")"#,
     ];
     // Escape, also when the name does not have the focus.
     let cancel = [
-        r#"Click(widget: "menu/layout/Save layout as...")"#,
+        r#"Click(widget: "menu/layout/Save Layout As…")"#,
         r#"AssertWidget(widget: "Save Layout As/name")"#,
         r#"Tap(key: Tab)"#,
         r#"Tap(key: Escape)"#,
@@ -436,7 +436,7 @@ fn the_name_of_a_layout_does_not_edit_the_graph_behind_the_dialog() {
     ];
     let named = [
         r#"Click(widget: "menu/layout")"#,
-        r#"Click(widget: "menu/layout/Save layout as...")"#,
+        r#"Click(widget: "menu/layout/Save Layout As…")"#,
         delete,
         r#"Tap(key: Escape)"#,
     ];

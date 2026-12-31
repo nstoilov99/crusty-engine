@@ -33,6 +33,8 @@ pub enum MenuAction {
     OpenComponentHelp,
     /// Save the current scene
     SaveScene,
+    /// Ask for a name and save the current scene under it
+    SaveSceneAs,
     /// Save what Ctrl+S saves: the focused document, else the scene
     Save,
     /// Save everything that is unsaved

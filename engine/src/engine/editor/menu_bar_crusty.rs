@@ -4,18 +4,23 @@ use std::collections::HashMap;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
+use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::text::FontFamily;
-use crusty_gui::widgets::{Button, ComboBox, Label, SelectableValue, TextEdit};
+use crusty_gui::text::Elide;
+use crusty_gui::widgets::{
+    Button, ButtonBar, ComboBox, Label, SectionTitle, SelectableValue, TextEdit,
+};
 
 use super::build_dialog::{BuildDialog, BuildProfile, BuildState, BuildTarget};
 use super::console::ConsoleLog;
+use super::dialogs_crusty::dialog_window;
 use super::dock_crusty::CrustyDockLayout;
 use super::form_row_crusty::{form_row, form_row_value};
 use super::keymap::{Action, Keymap};
 use super::layout_menu_crusty::layout_menu;
 use super::menu_bar::MenuAction;
+use super::recent_scenes::RecentScene;
 use super::scene_template::SceneTemplate;
 use super::theme::EditorTheme;
 use super::EditorTab;
@@ -43,8 +48,13 @@ pub struct MenuBarCtx<'a> {
     pub console_messages: &'a mut ConsoleLog,
     pub icons: &'a HashMap<String, TextureId>,
     pub theme: &'a EditorTheme,
-    /// Active scene name for the centered "<scene> — Crusty" identity.
+    /// What is open in front, a scene or another document, for the
+    /// "<name> — Crusty Engine" in the middle.
     pub scene_name: &'a str,
+    /// For File ▸ Open Recent.
+    pub recent_scenes: &'a [RecentScene],
+    /// What the Debug menu switches, as it is now.
+    pub debug: DebugToggles,
     /// A prefab is in front, and no scene.
     pub in_prefab: bool,
     /// `(tab id, title)` for each live plugin panel (39.8 D6). Listed under
@@ -60,9 +70,22 @@ pub struct MenuBarCtx<'a> {
     pub focused_document: Option<&'a str>,
 }
 
+/// The state of what the Debug menu switches on and off.
+#[derive(Clone, Copy, Default)]
+pub struct DebugToggles {
+    pub collision_grid: bool,
+    pub stream_around_camera: bool,
+}
+
+/// The name of the program, wherever it is written.
+pub const PROGRAM: &str = "Crusty Engine";
+
 pub fn menu_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
+    let icons = ctx.icons;
     // Everything in the bar is under `menu`: `menu/File/Exit`.
-    ui.named("menu", |ui| menu_bar_body(ui, bar_rect, ctx))
+    let action = ui.named("menu", |ui| menu_bar_body(ui, bar_rect, ctx));
+    about_window(ui, icons);
+    action
 }
 
 fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
@@ -90,30 +113,11 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
     } = ctx;
     let key = |action| keymap.chord_label(action).unwrap_or_default();
 
-    // Opaque strip + centered "<scene> — Crusty" identity (mono, tertiary),
-    // per the mockup menu-bar row.
     let strip_bg = ui.style().palette.window;
     ui.painter().rect_filled(rect, 0.0, strip_bg);
-    {
-        let text = format!("{scene_name} \u{2014} Crusty");
-        let size = 11.0;
-        let tw = ui
-            .painter()
-            .measure_text_family(&text, size, None, FontFamily::Mono)
-            .x;
-        let color = ui.style().palette.text_disabled;
-        ui.painter().text_family(
-            Pos2::new(
-                rect.center().x - tw * 0.5,
-                rect.center().y - size * 1.25 * 0.5,
-            ),
-            &text,
-            size,
-            color,
-            None,
-            FontFamily::Mono,
-        );
-    }
+    let title = format!("{scene_name} \u{2014} {PROGRAM}");
+    let recent_scenes = ctx.recent_scenes;
+    let debug = ctx.debug;
 
     let opts = UiOptions {
         padding: Vec2::new(4.0 * s, 0.0),
@@ -147,6 +151,18 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 if ui.menu_item("Open Scene\u{2026}") {
                     action = MenuAction::OpenScene;
                 }
+                ui.submenu("Open Recent", |ui| {
+                    if recent_scenes.is_empty() {
+                        let _ = ui.menu_item_enabled("No scene opened yet", false);
+                    }
+                    ui.menu_list(recent_scenes, |ui, scene| {
+                        // Two folders may each have a scene of one name.
+                        ui.name_next(&scene.path);
+                        if ui.menu_item(recent_label(scene)) {
+                            action = MenuAction::OpenSceneFile(scene.path.clone());
+                        }
+                    });
+                });
                 ui.separator();
                 let save = match in_prefab {
                     true => "Save Prefab",
@@ -155,13 +171,16 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 if ui.menu_item_shortcut(save, key(Action::SAVE), true) {
                     action = MenuAction::SaveScene;
                 }
+                if ui.menu_item_enabled("Save Scene As\u{2026}", !in_prefab) {
+                    action = MenuAction::SaveSceneAs;
+                }
                 if ui.menu_item("Save All") {
                     action = MenuAction::SaveAll;
                 }
+                ui.separator();
                 if ui.menu_item_enabled("Cook Collision", !in_prefab) {
                     action = MenuAction::CookCollision;
                 }
-                ui.separator();
                 ui.submenu_width("Build Game", 260.0 * s, |ui| {
                     build_game_menu(ui, build_dialog, theme);
                 });
@@ -171,7 +190,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 }
             });
 
-            ui.menu_button_width("Edit", 250.0, |ui| {
+            ui.menu_button("Edit", |ui| {
                 ui.menu_group_header("History");
                 // The labels name the command ("Undo Delete Player").
                 ui.name_next("Undo");
@@ -182,8 +201,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 if ui.menu_item_shortcut(edit.redo_label, key(Action::REDO), edit.redo) {
                     action = MenuAction::Redo;
                 }
-                // Ships disabled until the undo-history browser lands (post-M10).
-                let _ = ui.menu_item_enabled("Undo History\u{2026}", false);
 
                 ui.separator();
                 ui.menu_group_header("Edit");
@@ -225,9 +242,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
             });
 
             ui.menu_button("View", |ui| {
-                Label::new("Panels").show(ui);
-                ui.separator();
-
+                ui.menu_group_header("Panels");
                 let panels = [
                     (EditorTab::Hierarchy, "Hierarchy"),
                     (EditorTab::Inspector, "Inspector"),
@@ -238,43 +253,31 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                     (EditorTab::GraphVariables, "Graph Variables"),
                     (EditorTab::AnimPreview, "Anim Preview"),
                 ];
-                for (tab, name) in &panels {
-                    if ui.menu_item(format!(" {}", name)) {
-                        dock_state.open_tab(tab.clone());
-                    }
+                for (tab, name) in panels {
+                    panel_row(ui, dock_state, tab, name);
                 }
-
-                let key = ctx.bottom_panel_key.as_deref().unwrap_or_default();
-                let row = match dock_state.is_bottom_panel_showing() {
-                    true => " Hide Bottom Panel",
-                    false => " Show Bottom Panel",
-                };
-                if ui.menu_item_shortcut(row, key, true) {
-                    dock_state.toggle_bottom_panel();
-                }
-                let key = ctx.full_size_key.as_deref().unwrap_or_default();
-                let row = match dock_state.is_full_size() {
-                    true => " Leave Full Size",
-                    false => " Full Size",
-                };
-                if ui.menu_item_shortcut(row, key, true) {
-                    dock_state.toggle_full_size(ctx.focused_document);
-                }
-
                 // Plugin-contributed panels (39.8 D6), below the built-ins.
-                if !ctx.plugin_panels.is_empty() {
-                    ui.separator();
-                    for (tab_id, title) in ctx.plugin_panels {
-                        let Some(tab) = super::dock_crusty::parse_tab(tab_id) else {
-                            continue;
-                        };
-                        if ui.menu_item(format!(" {}", title)) {
-                            dock_state.open_tab(tab);
-                        }
+                for (tab_id, title) in ctx.plugin_panels {
+                    if let Some(tab) = super::dock_crusty::parse_tab(tab_id) {
+                        panel_row(ui, dock_state, tab, title);
                     }
                 }
 
                 ui.separator();
+                ui.menu_group_header("Window");
+                let key = ctx.bottom_panel_key.as_deref();
+                let mut shown = dock_state.is_bottom_panel_showing();
+                if ui.menu_check("Bottom Panel", key, &mut shown) {
+                    dock_state.toggle_bottom_panel();
+                }
+                let key = ctx.full_size_key.as_deref();
+                let mut full = dock_state.is_full_size();
+                if ui.menu_check("Full Size", key, &mut full) {
+                    dock_state.toggle_full_size(ctx.focused_document);
+                }
+
+                ui.separator();
+                ui.menu_group_header("Layout");
                 if ui.menu_item("Save Layout") {
                     action = MenuAction::SaveLayout;
                 }
@@ -287,15 +290,18 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
             });
 
             ui.menu_button("Debug", |ui| {
-                if ui.menu_item("Rebuild All Shaders") {
-                    action = MenuAction::RebuildShaders;
-                }
-                ui.separator();
-                if ui.menu_item("Collision Chunk Grid") {
+                ui.menu_group_header("Show");
+                let mut on = debug.collision_grid;
+                if ui.menu_check("Collision Chunk Grid", None, &mut on) {
                     action = MenuAction::ToggleCollisionGridDraw;
                 }
-                if ui.menu_item("Stream Around Camera") {
+                let mut on = debug.stream_around_camera;
+                if ui.menu_check("Stream Around Camera", None, &mut on) {
                     action = MenuAction::ToggleStreamAroundCamera;
+                }
+                ui.separator();
+                if ui.menu_item("Rebuild All Shaders") {
+                    action = MenuAction::RebuildShaders;
                 }
             });
 
@@ -306,19 +312,126 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 if ui.menu_item_shortcut("Component Help", key(Action::COMPONENT_HELP), true) {
                     action = MenuAction::OpenComponentHelp;
                 }
-                let _ = ui.menu_item("About");
                 ui.separator();
-                let dim = ui.style().palette.text_secondary;
-                Label::new("Rust Game Engine").color(dim).show(ui);
+                if ui.menu_item(format!("About {PROGRAM}")) {
+                    ui.ctx_mut().memory.get_or_default(about_id()).bool_state = true;
+                }
             });
 
             let menus_end = ui.cursor().x;
-            layout_menu(ui, rect, menus_end, dock_state, &mut action);
+            let layout = layout_menu(ui, rect, menus_end, dock_state, &mut action);
+            window_title(ui, rect, &title, menus_end, layout);
         },
     );
 
     action
 }
+
+/// What is open, in the middle of the bar. It gives way to the menus at its
+/// left and to the layout's button at its right: `layout_left` is where that
+/// begins.
+fn window_title(ui: &mut Ui, bar: Rect, title: &str, menus_end: f32, layout_left: f32) {
+    const GAP: f32 = 16.0;
+    let style = ui.style();
+    let size = style.fonts.body;
+    let room = layout_left - menus_end - 2.0 * GAP;
+    if room < 60.0 {
+        return;
+    }
+    let shown = ui.painter().elide(title, size, room, Elide::End);
+    let width = ui.painter().measure_text(&shown, size, None).x;
+    // In the middle of the window while there is room for that.
+    let x = (bar.center().x - width * 0.5)
+        .min(layout_left - GAP - width)
+        .max(menus_end + GAP);
+    let at = Pos2::new(x.round(), bar.center().y - size * 1.25 * 0.5);
+    let color = style.palette.text_secondary;
+    ui.painter().text(at, &shown, size, color, None);
+    let rect = Rect::from_min_size(at, Vec2::new(width, size * 1.25));
+    ui.name_next("title");
+    let id = ui.alloc_id("window_title");
+    ui.record(id, crusty_gui::ui_tree::WidgetKind::Label, title, rect);
+}
+
+/// A panel in View: ticked while it is open, and a click opens or closes it.
+fn panel_row(ui: &mut Ui, dock: &mut CrustyDockLayout, tab: EditorTab, name: &str) {
+    let mut open = dock.is_tab_open(&tab);
+    if !ui.menu_check(name, None, &mut open) {
+        return;
+    }
+    match open {
+        true => dock.open_tab(tab),
+        false => {
+            dock.remove_tab(&tab);
+        }
+    }
+}
+
+/// The row of a scene in Open Recent: its name, and its file when the name
+/// does not say it.
+fn recent_label(scene: &RecentScene) -> String {
+    match scene.name.is_empty() {
+        true => scene.path.clone(),
+        false => format!("{}  \u{2013}  {}", scene.name, scene.path),
+    }
+}
+
+fn about_id() -> Id {
+    Id::new("about_window")
+}
+
+/// Help ▸ About: what this program is, its version and the licences of what
+/// comes with it.
+fn about_window(ui: &mut Ui, icons: &HashMap<String, TextureId>) {
+    if !ui
+        .ctx()
+        .memory
+        .get(about_id())
+        .is_some_and(|m| m.bool_state)
+    {
+        return;
+    }
+    let mut open = true;
+    let mut close = ui.ctx().input.key_pressed(Key::Escape);
+    let window = dialog_window(&format!("About {PROGRAM}"), 380.0).open(&mut open);
+    window.show(ui, |ui| {
+        ui.horizontal(|ui| {
+            if let Some(&logo) = icons.get("logo") {
+                let slot = ui.allocate(Vec2::splat(40.0));
+                let tint = ui.style().palette.text;
+                let rect = Rect::from_center_size(slot.center(), Vec2::splat(32.0));
+                ui.painter().image(rect, logo, tint);
+                ui.add_space(8.0);
+            }
+            ui.vertical(|ui| {
+                let style = ui.style();
+                Label::new(PROGRAM).size(style.fonts.title).show(ui);
+                let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
+                ui.name_next("version");
+                Label::new(version)
+                    .color(style.palette.text_secondary)
+                    .show(ui);
+            });
+        });
+        SectionTitle::new("Licences").show(ui);
+        for line in LICENCES {
+            Label::new(line).wrap(true).show(ui);
+        }
+        ui.add_space(12.0);
+        let bar = ButtonBar::new().right(Button::new("Close").primary());
+        close |= bar.show(ui).is_some();
+    });
+    if close || !open {
+        ui.ctx_mut().memory.get_or_default(about_id()).bool_state = false;
+    }
+}
+
+/// What the editor comes with, and under which terms.
+const LICENCES: [&str; 3] = [
+    "IBM Plex Sans and JetBrains Mono, the fonts of the editor: SIL Open Font License 1.1.",
+    "Vulkano, Rapier, hecs, cosmic-text and the other Rust libraries: MIT or Apache 2.0.",
+    "The full texts are in the folder of each library.",
+];
 
 /// Body of the `File > Build Game` flyout: settings while idle, progress /
 /// result while building. While a build runs the settings render read-only.

@@ -1945,6 +1945,7 @@ impl App {
             }
             MenuAction::OpenComponentHelp => self.editor.scene.inspector_panel.help.open(),
             MenuAction::SaveScene => self.save_active_scene(),
+            MenuAction::SaveSceneAs => self.open_save_as_dialog(),
             MenuAction::Save => self.save_focused(),
             MenuAction::SaveAll => self.save_all(),
             MenuAction::ShowTab(tab) => self.show_tab(tab),
@@ -3300,6 +3301,10 @@ impl App {
         let editor_dirty = self.dirty_document_tabs();
         let active_scene_id = self.editor.scene.registry.active_id;
         let current_scene_name = self.editor.scene.current_scene_name.clone();
+        let debug_toggles = rust_engine::engine::editor::menu_bar_crusty::DebugToggles {
+            collision_grid: self.editor.viewport.settings.collision_grid_visible,
+            stream_around_camera: !self.core.world_streamer.full_world,
+        };
         let (save_name, save_unsaved, save_blocked) = match self.save_target(self.key_owner()) {
             SaveTarget::Document(_, key) => {
                 let tab = self.edit_target_document().unwrap_or_default();
@@ -4382,7 +4387,12 @@ impl App {
                         console_messages: &mut console.messages,
                         icons,
                         theme: &theme,
-                        scene_name: &current_scene_name,
+                        // The document in front, which is not always a scene.
+                        scene_name: (focused_document.as_ref())
+                            .and_then(|id| titles.get(id))
+                            .unwrap_or(&current_scene_name),
+                        recent_scenes: &settings.prefs.recent_scenes,
+                        debug: debug_toggles,
                         in_prefab,
                         plugin_panels: &plugin_panel_entries,
                         keymap: graph_keymap,
