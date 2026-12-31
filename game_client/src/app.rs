@@ -1432,8 +1432,18 @@ impl App {
     /// edits (toolbar snap toggles, console chips, G-key grid) from being
     /// stomped by unrelated pref fields.
     fn apply_editor_prefs(&mut self, force: bool) {
-        let new = self.editor.ui.settings.prefs.clone();
         let old = self.editor.ui.settings.prefs_applied.clone();
+        let prefs = &mut self.editor.ui.settings.prefs;
+        let profiler = &mut self.editor.ui.profiler_panel.state;
+        // The profiler's own window edits the live settings. A preferences
+        // reset or a new session takes precedence over that local copy.
+        if force || prefs.profiler != old.profiler {
+            profiler.settings = prefs.profiler.clone();
+            profiler.resize_history(prefs.profiler.history_capacity);
+        } else if profiler.settings != prefs.profiler {
+            prefs.profiler = profiler.settings.clone();
+        }
+        let new = prefs.clone();
         if !force && new == old {
             return;
         }

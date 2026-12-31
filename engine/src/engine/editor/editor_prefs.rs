@@ -100,6 +100,7 @@ pub struct EditorPrefs {
 
     // Graph editor (Task 40) — canvas zoom limits and wire routing.
     pub graph: GraphPrefs,
+    pub profiler: super::profiler::ProfilerSettings,
     /// Pre-Phase-3 flat zoom fields. Read once on load, folded into `graph`
     /// by [`EditorPrefs::normalize`], never written back — so an existing
     /// prefs file keeps its canvas limits across the nesting change. `0.0`
@@ -153,6 +154,7 @@ impl Default for EditorPrefs {
             undo_limit: 100,
             autosave_minutes: 5,
             graph: GraphPrefs::default(),
+            profiler: Default::default(),
             legacy_graph_zoom_min: 0.0,
             legacy_graph_zoom_max: 0.0,
             thumbnail_size: 96.0,
@@ -204,6 +206,9 @@ impl EditorPrefs {
     /// Repair values a stored file may hold that the current build no longer
     /// offers. Never fails — a pref file is not worth a crash.
     fn normalize(&mut self) {
+        if !self.profiler.valid() {
+            self.profiler = Default::default();
+        }
         if !self.theme_preset.user_selectable() {
             // Rusty was pickable before it became brand-demo-only.
             println!(
@@ -314,6 +319,19 @@ mod tests {
         };
         bad.normalize();
         assert_eq!(bad.graph.zoom_min, GraphPrefs::default().zoom_min);
+    }
+
+    #[test]
+    fn profiler_budget_survives_reload_and_invalid_settings_are_repaired() {
+        let mut prefs = EditorPrefs::default();
+        prefs.profiler.slow_threshold_ms = 33.33;
+        let text = ron::to_string(&prefs).expect("write preferences");
+        let mut read: EditorPrefs = ron::from_str(&text).expect("reload preferences");
+        read.normalize();
+        assert_eq!(read.profiler, prefs.profiler);
+        read.profiler.warning_threshold_ms = 45.0;
+        read.normalize();
+        assert_eq!(read.profiler, EditorPrefs::default().profiler);
     }
 
     #[test]
