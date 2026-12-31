@@ -1345,7 +1345,6 @@ impl<'a> Rows<'a> {
             nothing: Some("Not set"),
             hint: "Search objects",
             empty: "No objects yet",
-            chip: None,
             mixed,
             rows: 10,
         };

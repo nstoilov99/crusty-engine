@@ -10,7 +10,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{Button, Popup, ReadSlot, Tooltip, MIXED};
+use crusty_gui::widgets::{show_tooltip_for, Button, Popup, ReadSlot, Tooltip, MIXED};
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::asset_browser_crusty::{type_color, DragAsset};
@@ -377,7 +377,8 @@ impl<'a> AssetSlot<'a> {
                     allowed_types,
                     asset_browser,
                     icons,
-                    name_rect,
+                    // Below all of the slot: the list covers no part of its picture.
+                    Rect::from_min_max(Pos2::new(name_rect.min.x, rect.min.y), rect.max),
                     self.window_thumbs,
                     of_browser,
                 )
@@ -574,32 +575,41 @@ fn asset_picker(
         nothing: can_be_none.then_some("None"),
         hint: &format!("Search {}", ty.plural()),
         empty: &format!("No {} yet", ty.plural()),
-        chip: Some((ty.display_name().to_uppercase(), color)),
         mixed: current.is_none(),
         rows: 10,
     };
     let path = current.filter(|path| !path.is_empty());
     let picked = list.show(ui, &picks, path.map(String::from).as_ref(), |ui, found| {
         ui.separator();
+        let unless = |is_there: bool, why: &'static str| (!is_there).then_some(why);
         if let Some(OfBrowser { pick, shown }) = of_browser {
             let label = "Use the Selected Asset";
-            if action_row(ui, id.with("use selection"), label, pick.is_some()) {
+            let why = format!("Select {} in the asset browser first", a(ty));
+            let why = pick.is_none().then_some(&*why);
+            if action_row(ui, id.with("use selection"), label, why) {
                 chosen = pick;
             }
             let label = "Show in the Asset Browser";
-            if action_row(ui, id.with("locate"), label, shown.is_some()) {
+            let why = unless(shown.is_some(), "There is no file of it to show");
+            if action_row(ui, id.with("locate"), label, why) {
                 shows = shown;
             }
         }
         let paste = asset_browser.copied_reference.clone();
-        if action_row(ui, id.with("copy_ref"), "Copy Reference", path.is_some()) {
+        let nothing = "Nothing is set here";
+        let why = unless(path.is_some(), nothing);
+        if action_row(ui, id.with("copy_ref"), "Copy Reference", why) {
             asset_browser.copied_reference = path.map(String::from);
         }
-        if action_row(ui, id.with("paste_ref"), "Paste Reference", paste.is_some()) {
+        let why = unless(paste.is_some(), "Copy a reference first");
+        if action_row(ui, id.with("paste_ref"), "Paste Reference", why) {
             chosen = paste;
         }
-        let can_clear = can_be_none && current != Some("");
-        if action_row(ui, id.with("clear_ref"), "Clear", can_clear) {
+        let why = match can_be_none {
+            true => unless(current != Some(""), nothing),
+            false => Some("This cannot be empty"),
+        };
+        if action_row(ui, id.with("clear_ref"), "Clear", why) {
             chosen = Some(String::new());
         }
         ui.separator();
@@ -619,10 +629,16 @@ fn asset_picker(
     chosen
 }
 
-fn action_row(ui: &mut Ui, id: Id, label: &str, enabled: bool) -> bool {
+/// A row below the list that does something. `blocked`: why it cannot now, which its
+/// tooltip says.
+fn action_row(ui: &mut Ui, id: Id, label: &str, blocked: Option<&str>) -> bool {
+    let enabled = blocked.is_none();
     let width = ui.available().width();
     let rect = ui.allocate(Vec2::new(width, ROW_H));
     let resp = ui.interact(id, rect);
+    if let Some(why) = blocked.filter(|_| resp.hovered) {
+        show_tooltip_for(ui, rect, why);
+    }
     if let Some(node) = ui.record(id, WidgetKind::MenuItem, label, rect) {
         node.enabled = enabled;
     }

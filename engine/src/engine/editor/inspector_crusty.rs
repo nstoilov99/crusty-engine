@@ -2097,7 +2097,6 @@ fn add_component(
         nothing: None,
         hint: "Search components",
         empty: "No component found",
-        chip: None,
         mixed: false,
         // As many as there is room for below it.
         rows: ((ui.ctx().screen_rect().max.y - rect.max.y - 60.0) / pick_list::ROW_H)
