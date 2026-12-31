@@ -48,6 +48,7 @@ use super::picture::PictureChange;
 use super::row_layout::label_of;
 use super::rows::words_of;
 use crate::engine::ecs::{ComponentRegistry, KeptData, SceneView, Transform};
+use crate::engine::scene::instance::Instance;
 
 const UNKNOWN: &str = "This build has no such component";
 const HAS_NONE: &str = "An object does not have the component";
@@ -243,16 +244,20 @@ impl Targets<'_> {
         Ok(ChangeCommand::new(changes, what))
     }
 
-    /// Without the component `key`, also one that this build does not know.
+    /// Without the component `key`, also one that this build does not know, and without those
+    /// that need it.
     pub fn remove(&self, key: &str) -> Result<ChangeCommand, &'static str> {
-        if self
-            .registry
-            .get(key)
-            .is_some_and(|it| it.is::<Transform>())
+        let is_place = self.registry.get(key);
+        let is_place = is_place.is_some_and(|it| it.is::<Transform>());
+        if is_place
+            && self
+                .entities
+                .iter()
+                .any(|it| self.scene.has::<Instance>(*it))
         {
-            return Err("Each object has a place");
+            return Err("An instance of a prefab always has a place");
         }
-        let change = |&entity: &Entity| {
+        let change = |entity: Entity, key: &str| -> Result<Change, &'static str> {
             let id = self.scene.id_of(entity).ok_or(NOT_IN_SCENE)?;
             let known = self.registry.get(key);
             let known = known.filter(|it| it.read(self.scene.world(), entity).is_some());
@@ -271,12 +276,23 @@ impl Targets<'_> {
                 value: None,
             })
         };
-        let changes = self.entities.iter().map(change);
-        let changes = changes.collect::<Result<Vec<Change>, &'static str>>()?;
+        let mut changes = Vec::new();
+        for &entity in self.entities {
+            changes.push(change(entity, key)?);
+            let all = self.registry.iter().map(|it| &*it.ty.key);
+            let with = all.filter(|it| comes_with(it).contains(&key) && self.has(entity, it));
+            for with in with {
+                changes.push(change(entity, with)?);
+            }
+        }
         if changes.is_empty() {
             return Err(NO_OBJECT);
         }
-        let what = format!("Remove {} from {}", label_of(key), self.names());
+        let more = match changes.len() > self.entities.len() {
+            true => " and what needs it",
+            false => "",
+        };
+        let what = format!("Remove {}{more} from {}", label_of(key), self.names());
         Ok(ChangeCommand::new(changes, what))
     }
 

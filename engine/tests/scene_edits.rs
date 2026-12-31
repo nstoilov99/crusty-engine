@@ -1057,9 +1057,7 @@ fn any_change_of_a_component_can_be_undone() {
                     ..whole(id, key, Some(value.clone()))
                 });
             }
-            if key != "Transform" {
-                changes.push(whole(id, key, None));
-            }
+            changes.push(whole(id, key, None));
             for change in changes {
                 scene.edit(ChangeCommand::new(vec![change], "Change"));
                 if !scene.finish().is_empty() {
@@ -1712,13 +1710,6 @@ fn several_objects_are_edited_together() {
     let runner = scene.registry.get("GraphRunner").expect("known").ty;
     let graph = |text: &str| Some(Value::Text(text.into()));
     let path = || vec![Step::Field("graph".into())];
-    fn targets<'a>(scene: &'a Scene, entities: &'a [Entity]) -> Targets<'a> {
-        Targets {
-            scene: SceneView::new(&scene.world),
-            registry: &scene.registry,
-            entities,
-        }
-    }
     assert!(targets(&scene, &entities[..1]).add("Sky").is_ok());
     assert!(
         targets(&scene, &entities).add("Sky").is_err(),
@@ -1753,11 +1744,50 @@ fn several_objects_are_edited_together() {
     scene.undo();
     assert_eq!(scene.text(), before);
 
-    let place = targets(&scene, &entities).remove("Transform");
-    assert_eq!(place.err(), Some("Each object has a place"));
     let not_there = [entities[0], Entity::DANGLING];
     let remove = targets(&scene, &not_there).remove("GraphRunner");
     assert!(remove.is_err(), "all of them, or none");
+}
+
+fn targets<'a>(scene: &'a Scene, entities: &'a [Entity]) -> Targets<'a> {
+    Targets {
+        scene: SceneView::new(&scene.world),
+        registry: &scene.registry,
+        entities,
+    }
+}
+
+/// The lights of an object go with its place, and come back with it.
+#[test]
+fn a_component_goes_with_those_that_need_it() {
+    let mut scene = some_scene(20);
+    let entities = [scene.find("a"), scene.find("b")];
+    let run = |scene: &mut Scene, command: Result<ChangeCommand, _>| {
+        let command = command.expect("both can");
+        scene.run(command).expect("done").description
+    };
+    let light = targets(&scene, &entities[..1]).add("PointLight");
+    run(&mut scene, light);
+    let before = scene.text();
+    let places = before.matches("type: \"Transform\"").count();
+    let remove = targets(&scene, &entities).remove("Transform");
+    let what = run(&mut scene, remove);
+    assert_eq!(what, "Remove Transform and what needs it from 2 Entities");
+    let without = scene.text();
+    assert_eq!(without.matches("type: \"Transform\"").count(), places - 2);
+    assert!(!without.contains("PointLight"));
+    scene.undo();
+    assert_eq!(scene.text(), before);
+    scene.redo();
+    assert_eq!(scene.text(), without);
+
+    // And one brings the other.
+    let light = targets(&scene, &entities[1..]).add("SpotLight");
+    assert_eq!(run(&mut scene, light), "Add Spot Light to b");
+    let with = scene.text();
+    assert_eq!(with.matches("type: \"Transform\"").count(), places - 1);
+    scene.undo();
+    assert_eq!(scene.text(), without);
 }
 
 /// What the gizmo does with a selection: each step is of all of them, and the drag is one edit.

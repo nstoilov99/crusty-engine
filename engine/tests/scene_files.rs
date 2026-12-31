@@ -11,6 +11,7 @@ use rust_engine::engine::ecs::components::{EntityGuid, Name};
 use rust_engine::engine::ecs::hierarchy::{set_parent, MissingParent, Parent};
 use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::scene::prefab::spawn_prefab;
+use rust_engine::engine::scene::scene_serializer::scene_text;
 use rust_engine::engine::scene::{
     load_scene_from_string, read_scene, read_scene_with, serialize_scene_to_string, ParentInFile,
     Prefab, SceneFile,
@@ -329,21 +330,32 @@ fn a_scene_that_is_refused_leaves_the_world_alone() {
 
 const KEPT: &str = include_str!("data/kept.scene");
 
+/// As the editor saves it.
+fn saved_in_editor(text: &str) -> String {
+    let mut world = World::new();
+    let scene = load_scene_from_string(&engine(), &mut world, text, "").expect("loads");
+    scene_text(&engine(), &world, &scene.name, &scene.roots, &scene.editor)
+}
+
 /// What this engine does not know is in the file, and said to the user.
 #[test]
 fn what_nobody_knows_stays_in_the_file() {
-    let once = saved(KEPT);
+    let once = saved_in_editor(KEPT);
     for kept in KEPT.lines().filter(|line| line.contains("// kept")) {
         let kept = kept.split("// kept").next().expect("a part").trim();
         assert!(once.contains(kept), "{kept} is not in {once}");
     }
-    assert_eq!(saved(&once), once);
+    assert_eq!(KEPT.matches("// kept").count(), 13);
+    assert_eq!(saved_in_editor(&once), once);
 
     let mut world = World::new();
     let scene = load_scene_from_string(&engine(), &mut world, KEPT, "").expect("loads");
     let expected = [
-        "the scene has 'weather', which this engine does not know: it is gone when this is saved",
-        "'Odd' has 'layer', which this engine does not know: it is gone when this is saved",
+        "the scene has 'weather', which this engine does not know: it does nothing, and it stays in the file",
+        "'Odd' has 'layer', which this engine does not know: it does nothing, and it stays in the file",
+        "the parent of 'Below' has 'bone', which this engine does not know: it does nothing, and it stays in the file",
+        "'editor' has 'zoom', which this engine does not know: it does nothing, and it stays in the file",
+        "the folder 'Trees' has 'tint', which this engine does not know: it does nothing, and it stays in the file",
         "this engine does not know the component 'Wings' ('Odd' has it): it does nothing, and it stays in the file",
     ];
     for message in expected {

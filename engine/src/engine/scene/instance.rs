@@ -287,6 +287,7 @@ impl Instance {
                     part: Part::Entity,
                     path: Vec::new(),
                     change: Change::Remove,
+                    unknown: Vec::new(),
                 });
             }
         }
@@ -602,6 +603,7 @@ impl Compared<'_> {
                         part: part.clone(),
                         path,
                         change,
+                        unknown: Vec::new(),
                     },
                 }),
             }

@@ -19,8 +19,17 @@ use crate::engine::scripting::normalize_graph_path;
 /// The components of which an entity has one at most: it is a camera or one light.
 const ONE_OF: [&str; 4] = ["Camera", "DirectionalLight", "PointLight", "SpotLight"];
 
-/// Those that need a place to do something.
-const PLACED: [&str; 2] = ["PointLight", "SpotLight"];
+/// Those that do nothing without a place.
+const PLACED: [&str; 8] = [
+    "MeshRenderer",
+    "Camera",
+    "PointLight",
+    "SpotLight",
+    "RigidBody",
+    "Collider",
+    "AudioEmitter",
+    "AudioListener",
+];
 
 /// A line above the rows.
 #[derive(PartialEq)]
@@ -238,7 +247,7 @@ pub(super) fn conflict(
     (key == ONE_IN_SCENE && sky::has_own_sky(scene.world())).then_some("The scene has a Sky")
 }
 
-/// What an entity gets together with this component.
+/// What an entity gets together with this component, and what takes it along when it goes.
 pub(super) fn comes_with(key: &str) -> &'static [&'static str] {
     match PLACED.contains(&key) {
         true => &["Transform"],
@@ -277,7 +286,7 @@ mod tests {
     #[test]
     fn every_name_here_is_one_of_the_engine() {
         let registry = ComponentRegistry::engine();
-        let fields: [(&str, &[&str]); 14] = [
+        let fields: [(&str, &[&str]); 16] = [
             ("Camera", &["fov", "projection", "near", "far"]),
             (
                 "DirectionalLight",
@@ -291,6 +300,8 @@ mod tests {
                 "AudioEmitter",
                 &["spatial", "max_distance", "hide_range_in_game"],
             ),
+            ("AudioListener", &[]),
+            ("MeshRenderer", &[]),
             ("GraphRunner", &["graph", "values"]),
             ("AnimGraphRunner", &["graph"]),
             ("ClawScript", &["script"]),

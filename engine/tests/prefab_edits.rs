@@ -138,7 +138,7 @@ impl Scene {
         let mut world = World::new();
         let loaded = load_prefab(&self.registry, &mut world, &self.files, path);
         let loaded = loaded.map_err(|error| error.to_string())?;
-        (self.world, self.roots) = (world, Roots::new(loaded.roots));
+        (self.world, self.roots) = (world, Roots::with(loaded.roots, loaded.editor));
         self.path = path.into();
         doc!(self).sync();
         Ok(())
@@ -475,6 +475,91 @@ fn a_changed_prefab_reaches_every_instance_and_each_keeps_its_own() {
     scene.undo();
     assert_eq!(scene.intensity(bulb), 150.0);
     assert_eq!(scene.text(), before);
+}
+
+/// The gate of M18: the innermost of three prefabs changes, and 100 instances of the outermost
+/// follow, in the scene that is open, in one behind another tab and in one that was closed.
+#[test]
+fn a_hundred_instances_of_three_prefabs_follow_the_innermost() {
+    const STREET: &str = "street.prefab";
+    const AT: [u128; 3] = [4, 3, 2];
+    let bulb = |own: u128| part(id(own), &AT);
+    let light = |radius: f32, intensity: f32| {
+        lamp(&format!(
+            r#"(type: "PointLight", intensity: {intensity:?}, radius: {radius:?}),"#
+        ))
+    };
+    let check = |scene: &mut Scene, radius: f32| {
+        for own in 100..200 {
+            let bulb = scene.find(bulb(own));
+            let light = scene.world.get::<&PointLight>(bulb).expect("a light");
+            assert_eq!((light.radius, light.intensity), (radius, own as f32));
+        }
+    };
+    let mut scenes = ["open", "parked", "closed"].map(|name| {
+        let scene = Scene::new(&format!("hundred_{name}"));
+        scene.prefab(LAMP, &light(1.0, 10.0));
+        let root = |name| entity(name, 1, None, TRANSFORM);
+        scene.prefab(
+            POST,
+            &(root("post") + &link("lamp", 3, Some(id(1)), LAMP, "")),
+        );
+        scene.prefab(
+            STREET,
+            &(root("street") + &link("post", 4, Some(id(1)), POST, "")),
+        );
+        scene
+    });
+    // Each has another value. Half of them are in the file, and half are not saved.
+    let is_saved = |own: &u128| own.is_multiple_of(2);
+    let all = |own: u128| {
+        let change = is_saved(&own).then(|| bright(&AT, own as f32));
+        link("street", own, None, STREET, &change.unwrap_or_default())
+    };
+    let all: String = (100..200).map(all).collect();
+    let mut saved = String::new();
+    for scene in &mut scenes {
+        saved = scene.open(&all);
+        for own in (100..200).filter(|own| !is_saved(own)) {
+            scene.shine(bulb(own), own as f32);
+        }
+        check(scene, 1.0);
+    }
+    let edited = scenes[0].text();
+    assert_eq!(edited.matches("Set(").count(), 100);
+    assert_eq!(saved.matches("Set(").count(), 50);
+
+    // It gets the value of one that is saved, and then that of one that is not.
+    let steps = [(3.0, 150.0), (4.0, 151.0), (5.0, 30.0)];
+    for (radius, intensity) in steps {
+        for scene in &scenes {
+            scene.prefab(LAMP, &light(radius, intensity));
+        }
+        let [open, _, closed] = &mut scenes;
+        assert!(open.update());
+        check(open, radius);
+        assert_eq!(open.text(), edited);
+        closed.open_text(&edited);
+        check(closed, radius);
+        assert_eq!(closed.text(), edited);
+    }
+    // Nobody looked at this one meanwhile.
+    let [open, parked, _] = &mut scenes;
+    check(parked, 1.0);
+    assert!(parked.update());
+    check(parked, 5.0);
+    assert_eq!(parked.text(), edited);
+
+    for scene in [open, parked] {
+        for _ in 0..50 {
+            scene.undo();
+        }
+        assert_eq!(scene.text(), saved);
+        for own in 100..200 {
+            let expected = if is_saved(&own) { own as f32 } else { 30.0 };
+            assert_eq!(scene.intensity(bulb(own)), expected);
+        }
+    }
 }
 
 /// Of a plugin, say.
@@ -2629,6 +2714,63 @@ fn a_prefab_that_is_opened_and_saved_is_the_same_file() {
         scene.open_prefab(&path).expect("opens");
         assert_eq!(scene.save_prefab().expect("saved"), before, "{path}");
     }
+}
+
+/// Each level of a file has a field that nobody knows.
+#[test]
+fn what_nobody_knows_stays_beside_an_instance_and_in_a_prefab() {
+    let mut scene = Scene::new("unknown_fields");
+    scene.prefab(LAMP, &lamp(&light(10.0)));
+    let change = bright(&[2], 40.0);
+    let change = change.strip_suffix("),").expect("one change");
+    let change = format!("{change}, because: Dark(1 /* so */)),");
+    let text = format!(
+        r#"{} (name: "lamp", guid: Some("{}"), prefab: "{LAMP}", tint: (1, 2),
+            parent: (parent_name: "top", parent_guid: Some("{}"), bone: "hand"),
+            overrides: [{change}]),"#,
+        entity("top", 1, None, ""),
+        id(9),
+        id(1),
+    );
+    let first = scene.open(&text);
+    let kept = [
+        "because: Dark(1 /* so */)",
+        "tint: (1, 2)",
+        "bone: \"hand\"",
+    ];
+    let has_all = |text: &str| kept.iter().all(|it| text.matches(it).count() == 1);
+    assert!(has_all(&first), "{first}");
+    scene.reopen();
+    scene.play_and_stop();
+    assert_eq!(scene.text(), first);
+
+    // Another value of the change that has one, and an edit beside it.
+    let bulb = part(id(9), &[2]);
+    scene.shine(bulb, 50.0);
+    let text = scene.text();
+    assert!(has_all(&text) && text != first, "{text}");
+    scene.undo();
+    scene.delete(id(9));
+    assert!(!scene.text().contains("tint"));
+    scene.undo();
+    assert_eq!(scene.text(), first);
+    scene.prefab(LAMP, &lamp(&light(20.0)));
+    assert!(scene.update());
+    assert_eq!(scene.text(), first);
+
+    let file = scene.files.read_bytes(LAMP).expect("there");
+    let file = String::from_utf8(file).expect("a text");
+    let file = file.replacen("entities:", "season: Winter,\n entities:", 1);
+    let file = file.replacen("components:", "layer: 7, components:", 1);
+    std::fs::write(scene.folder.join(LAMP), file).expect("written");
+    scene.open_prefab(LAMP).expect("opens");
+    let saved = scene.save_prefab().expect("saved");
+    assert!(
+        saved.contains("season: Winter,") && saved.contains("layer: 7,"),
+        "{saved}"
+    );
+    scene.open_prefab(LAMP).expect("opens");
+    assert_eq!(scene.save_prefab().expect("saved"), saved);
 }
 
 #[test]
