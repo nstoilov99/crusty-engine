@@ -3,7 +3,7 @@
 use super::budget::FRAME_BUDGET;
 use crate::engine::editor::theme;
 
-pub(super) fn scope_category(name: &str) -> (theme::Hue, Option<f64>) {
+pub(in crate::engine::editor) fn scope_category(name: &str) -> (theme::Hue, Option<f64>) {
     let budget = FRAME_BUDGET
         .categories
         .iter()

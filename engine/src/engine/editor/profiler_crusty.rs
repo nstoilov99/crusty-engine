@@ -4,17 +4,19 @@
 //! and Budget views are redesigned (user-approved deviation). Settings /
 //! Info / Tracy popups are real floating windows.
 
+use super::dialogs_crusty::dialog_window;
 use super::widgets::{bar_button, segmented_control};
-use crusty_gui::context::{Align, Direction, Ui, UiOptions};
+use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::paint::{PaintCmd, Painter, RectShape};
+use crusty_gui::paint::{PaintCmd, Painter};
 use crusty_gui::text::Elide;
 use crusty_gui::widgets::{
-    paint_chevron, show_tooltip_for, Button, ChevronDirection, ComboBox, DragValue, EmptyState,
-    Label, Popup, ScrollArea, SearchField, SelectableValue, Window,
+    paint_chevron, show_tooltip_for, Button, ButtonBar, ChevronDirection, ComboBox, DragValue,
+    EmptyState, FormRow, KeyCaps, Label, Popup, ScrollArea, SearchField, SectionTitle,
+    SelectableValue,
 };
 use std::collections::HashMap;
 
@@ -43,22 +45,6 @@ fn time_color(ms: f64, settings: &ProfilerSettings) -> Color {
 /// Top-left y so text of `font` px sits vertically centered in `rect`.
 fn text_y(rect: Rect, font: f32) -> f32 {
     rect.min.y + (rect.height() - font * 1.25) * 0.5
-}
-
-/// A label vertically centered against button-height rows. A plain `Label`
-/// allocates only its text height and so rides high next to padded buttons.
-fn row_label(ui: &mut Ui, text: &str, font: f32, color: Color) {
-    let style = ui.style();
-    let row_h = style.fonts.body * 1.25 + style.spacing.button_padding.y * 2.0;
-    let w = ui.text_mut().measure(text, font, None).x;
-    let rect = ui.allocate(Vec2::new(w, row_h));
-    ui.painter().text(
-        Pos2::new(rect.min.x, text_y(rect, font)),
-        text,
-        font,
-        color,
-        None,
-    );
 }
 
 fn fmt_thousands(n: u64) -> String {
@@ -99,12 +85,12 @@ pub fn profiler_panel(
         opts,
         |ui| {
             if !puffin::are_scopes_on() {
-                disabled_screen(ui, s);
+                disabled_screen(ui);
                 return;
             }
             let state = &mut panel.state;
 
-            let anchor = toolbar(ui, state, icons);
+            toolbar(ui, state, icons);
             frame_history(ui, s, state);
             if state.frame_history.is_empty() {
                 let rect = Rect::from_min_max(ui.cursor(), ui.available().max);
@@ -122,36 +108,27 @@ pub fn profiler_panel(
                     ProfilerView::Budget => budget_view(ui, s, state),
                 }
             }
-            settings_popup(ui, s, state, anchor);
-            info_popup(ui, s, state, anchor);
-            tracy_popup(ui, s, state, anchor);
+            settings_popup(ui, state);
+            info_popup(ui, state);
+            tracy_popup(ui, state);
         },
     );
 }
 
-fn disabled_screen(ui: &mut Ui, s: f32) {
-    let style = ui.style();
-    ui.add_space((ui.available_size().y * 0.35).max(20.0 * s));
-    ui.horizontal_aligned(Align::Center, |ui| {
-        Label::new("Profiling is disabled").size(16.0 * s).show(ui);
-    });
-    ui.add_space(10.0 * s);
-    ui.horizontal_aligned(Align::Center, |ui| {
-        Label::new("Press F12 to enable profiling")
-            .color(style.palette.text_secondary)
-            .show(ui);
-    });
-    ui.add_space(10.0 * s);
-    ui.horizontal_aligned(Align::Center, |ui| {
-        if Button::new("Enable Profiling").show(ui).clicked {
-            puffin::set_scopes_on(true);
-        }
-    });
+fn disabled_screen(ui: &mut Ui) {
+    let area = Rect::from_min_max(ui.cursor(), ui.available().max);
+    if EmptyState::new("Profiling is disabled")
+        .hint("Press F12 to enable profiling")
+        .button(Button::new("Enable profiling"))
+        .show(ui, area)
+    {
+        puffin::set_scopes_on(true);
+    }
 }
 
 // ── toolbar ─────────────────────────────────────────────────────────────────
 
-fn toolbar(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId>) -> Pos2 {
+fn toolbar(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId>) {
     let style = ui.style();
     let size = style.metrics.control_height;
     let width = ui.available_size().x;
@@ -310,7 +287,6 @@ fn toolbar(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, Textu
                 state.show_tracy_popup = true;
             }
         });
-        Pos2::new(button.rect.max.x, button.rect.max.y + 4.0)
     })
 }
 
@@ -584,14 +560,16 @@ fn nice_spacing(zoom: f64) -> f64 {
 fn fmt_axis(ms: f64, spacing: f64) -> String {
     if ms.abs() < 1e-9 {
         "0 ms".into()
-    } else if ms >= 1000.0 {
+    } else if ms >= 1000.0 && spacing >= 100.0 {
         format!("{:.1} s", ms / 1000.0)
     } else if spacing >= 1.0 {
         format!("{ms:.0} ms")
     } else if spacing >= 0.1 {
         format!("{ms:.1} ms")
-    } else {
+    } else if spacing >= 0.01 {
         format!("{ms:.2} ms")
+    } else {
+        format!("{ms:.3} ms")
     }
 }
 
@@ -781,6 +759,13 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let fg_thread_text = ui.style().palette.text_secondary;
     let font = ui.style().fonts.body;
 
+    // When zoomed into a single interval, keep subdivisions readable.
+    let minimum = f64::from(state.settings.grid_spacing_ms);
+    let spacing = if minimum * zoom > width as f64 * 0.5 {
+        nice_spacing(zoom)
+    } else {
+        nice_spacing(zoom).max(minimum)
+    };
     // ── content pass
     ui.ctx_mut().paint.push(PaintCmd::PushClip(content));
     {
@@ -788,7 +773,6 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         p.rect_filled(content, 0.0, fg_bg);
 
         // Grid lines.
-        let spacing = nice_spacing(zoom).max(state.settings.grid_spacing_ms as f64);
         let sub = state.settings.sub_grid_divisions;
         let first = (start_ms / spacing).floor() * spacing;
         let visible_range = width as f64 / zoom;
@@ -889,7 +873,6 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             1.0,
             ax_stroke,
         );
-        let spacing = nice_spacing(zoom).max(state.settings.grid_spacing_ms as f64);
         let first = (start_ms / spacing).floor() * spacing;
         let visible_range = width as f64 / zoom;
         let mut t = first;
@@ -1287,34 +1270,44 @@ fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         .map(|f| f.duration_ms())
         .unwrap_or(0.0);
 
-    // (label, fraction of width, right-aligned, sort key)
+    let avail_w = (ui.available_size().x - ScrollArea::GUTTER).max(1.0);
+    let time = if avail_w >= 480.0 {
+        (avail_w * 0.12).max(86.0)
+    } else {
+        0.0
+    };
+    let calls = if avail_w > 300.0 { 60.0 } else { 0.0 };
+    let location = if avail_w >= 686.0 {
+        avail_w * 0.25
+    } else {
+        0.0
+    };
+    let total = (avail_w * 0.14).max(90.0);
+    let name = avail_w - location - calls - 2.0 * time - total;
     let columns: [(&str, f32, bool, SortColumn); 6] = [
-        ("Name", 0.28, false, SortColumn::Name),
-        ("Location", 0.26, false, SortColumn::Location),
-        ("Calls", 0.08, true, SortColumn::CallCount),
-        ("Total", 0.14, true, SortColumn::TotalTime),
-        ("Mean", 0.12, true, SortColumn::MeanTime),
-        ("Max", 0.12, true, SortColumn::MaxTime),
+        ("Name", name, false, SortColumn::Name),
+        ("Location", location, false, SortColumn::Location),
+        ("Calls", calls, true, SortColumn::CallCount),
+        ("Total", total, true, SortColumn::TotalTime),
+        ("Mean", time, true, SortColumn::MeanTime),
+        ("Max", time, true, SortColumn::MaxTime),
     ];
 
-    let avail_w = ui.available_size().x;
     let header_h = 22.0 * s;
     let header = ui.allocate(Vec2::new(avail_w, header_h));
-    let pointer = ui.ctx().input.pointer_pos;
-    ui.name_next("table header");
-    let clicked = ui
-        .interact(Id::new("profiler_table_header"), header)
-        .clicked;
-
     // Header cells: flat labels, hover highlight, accent + arrow when sorted.
     {
         let mut x = header.min.x;
-        for (label, frac, right, key) in columns {
-            let w = frac * avail_w;
+        for (label, w, right, key) in columns {
+            if w <= 0.0 {
+                continue;
+            }
             let cell = Rect::from_min_size(Pos2::new(x, header.min.y), Vec2::new(w, header_h));
-            let hover = pointer.is_some_and(|pt| cell.contains(pt));
+            ui.name_next(&format!("sort by {label}"));
+            let (response, _) = ui.interact_focusable(Id::new("profiler_header").with(label), cell);
+            let hover = response.hovered;
             let sorted = state.sort_column == key;
-            if clicked && hover {
+            if response.clicked {
                 if sorted {
                     state.sort_direction = match state.sort_direction {
                         SortDirection::Descending => SortDirection::Ascending,
@@ -1398,11 +1391,28 @@ fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let row_h = 22.0 * s;
     ScrollArea::new(list_h)
         .auto_shrink(false)
+        .keep_gutter()
+        .spacing(0.0)
         .inset(0.0)
         .show(ui, |ui| {
             for (i, st) in stats.iter().enumerate() {
                 let row = ui.allocate(Vec2::new(ui.available_size().x.max(avail_w), row_h));
+                if row.max.y < ui.clip_rect().min.y || row.min.y > ui.clip_rect().max.y {
+                    continue;
+                }
                 let hover = ui.contains_pointer(row);
+                if hover {
+                    let info = format!(
+                        "{} · {} calls\n{}\nTotal {:.3} ms · Mean {:.3} ms · Max {:.3} ms",
+                        st.name,
+                        st.call_count,
+                        st.location,
+                        st.total_time_ms(),
+                        st.mean_time_ms(),
+                        st.max_time_ms()
+                    );
+                    ui.tooltip_for(row, &info);
+                }
                 let mut p = ui.painter();
                 if hover {
                     p.rect_filled(row, 0.0, tv_hover_overlay);
@@ -1410,8 +1420,10 @@ fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                     p.rect_filled(row, 0.0, tv_stripe_overlay);
                 }
                 let mut x = row.min.x;
-                for (ci, (_, frac, right, _)) in columns.iter().enumerate() {
-                    let w = frac * avail_w;
+                for (ci, &(_, w, right, _)) in columns.iter().enumerate() {
+                    if w <= 0.0 {
+                        continue;
+                    }
                     let cell = Rect::from_min_size(Pos2::new(x, row.min.y), Vec2::new(w, row_h));
                     let (text, color, font) = match ci {
                         0 => (st.name.to_string(), style.palette.text, style.fonts.body),
@@ -1446,8 +1458,9 @@ fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                             p.rect_filled(bar, Rounding::same(2.0 * s), bc);
                         }
                     }
+                    let text = p.elide(&text, font, w - 12.0, Elide::End);
                     let tw = p.measure_text(&text, font, None).x;
-                    let tx = if *right {
+                    let tx = if right {
                         cell.max.x - tw - 6.0 * s
                     } else {
                         cell.min.x + 6.0 * s
@@ -1506,7 +1519,7 @@ fn budget_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let bv_status = Palette::invariant_status();
     let bv_track_bg = style.palette.header;
     let bv_marker = style.palette.text_secondary;
-    let bv_label_col = style.palette.text_secondary;
+
     let bv_card_label_col = style.palette.text_secondary;
     let Some(frame) = state.selected_frame().cloned() else {
         centered_message(ui, "Select a captured frame to inspect budgets");
@@ -1567,10 +1580,7 @@ fn budget_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     }
 
     ui.add_space(10.0 * s);
-    Label::new("Category Budgets")
-        .color(bv_label_col)
-        .size(style.fonts.small)
-        .show(ui);
+    SectionTitle::new("Category budgets").show(ui);
     ui.add_space(4.0 * s);
 
     let label_w = 96.0 * s;
@@ -1624,10 +1634,7 @@ fn budget_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     }
 
     ui.add_space(10.0 * s);
-    Label::new("Runtime Counters")
-        .color(bv_label_col)
-        .size(style.fonts.small)
-        .show(ui);
+    SectionTitle::new("Runtime counters").show(ui);
     ui.add_space(4.0 * s);
 
     // 4-across stat cards.
@@ -1682,412 +1689,229 @@ fn budget_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
 
 // ── popups ──────────────────────────────────────────────────────────────────
 
-/// Framed group inside a popup: content on a `surface`-colored rounded card.
-fn section<R>(ui: &mut Ui, s: f32, id: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
-    let style = ui.style();
-    let top = ui.cursor();
-    let avail = ui.available();
-    let insert_at = ui.ctx().paint.len();
-    let pad = 8.0 * s;
-    let inner = Rect::from_min_max(top, Pos2::new(avail.max.x, avail.max.y));
-    let opts = UiOptions {
-        padding: Vec2::new(pad, pad),
-        spacing: style.spacing.item,
-    };
-    let (r, used) = ui.run_at(
-        inner,
-        Direction::TopDown,
-        Id::new(("profiler_section", id)),
-        opts,
-        f,
-    );
-    let bg = Rect::from_min_max(top, Pos2::new(avail.max.x, used.max.y + pad));
-    let sec_bg = ui.style().palette.header;
-    ui.ctx_mut().paint.insert(
-        insert_at,
-        PaintCmd::Rrect(RectShape::fill(bg, Rounding::same(4.0 * s), sec_bg)),
-    );
-    ui.allocate(Vec2::new(bg.width(), bg.height()));
-    r
-}
-
-fn popup_heading(ui: &mut Ui, s: f32, text: &str) {
-    let style = ui.style();
-    Label::new(text).size(style.fonts.body + 1.0 * s).show(ui);
-    ui.add_space(2.0 * s);
-}
-
-fn settings_popup(ui: &mut Ui, s: f32, state: &mut ProfilerState, anchor: Pos2) {
+fn settings_popup(ui: &mut Ui, state: &mut ProfilerState) {
     if !state.show_settings {
         return;
     }
-    let style = ui.style();
-    let mut close = false;
-    let mut resize_to: Option<usize> = None;
-    let width = 330.0 * s;
-    let pos = Pos2::new(anchor.x - width, anchor.y);
     let settings = &mut state.settings;
-    let show = &mut state.show_settings;
-    Window::new("Profiler Settings")
-        .open(show)
-        .default_pos(pos)
-        .default_size(Vec2::new(width, 470.0 * s))
-        .resizable(false)
-        .collapsible(false)
-        .auto_size(true)
-        .show(ui, |ui| {
-            popup_heading(ui, s, "Frame History");
-            section(ui, s, "history", |ui| {
-                ui.horizontal(|ui| {
-                    {
-                        let (f, c) = {
-                            let st = ui.style();
-                            (st.fonts.body, st.palette.text)
-                        };
-                        row_label(ui, "Capacity:", f, c);
-                    }
-                    let mut cap = settings.history_capacity as f32;
-                    DragValue::new(&mut cap)
-                        .speed(50.0)
-                        .range(100.0..=10000.0)
+    let defaults = ProfilerSettings::default();
+    let before = settings.history_capacity;
+    let mut close = false;
+    dialog_window("Profiler Settings", 390.0).show(ui, |ui| {
+        SectionTitle::new("Frame history").first().show(ui);
+        for (name, value, default, range, step, unit) in [
+            (
+                "Capacity",
+                &mut settings.history_capacity,
+                defaults.history_capacity,
+                100.0..=10000.0,
+                50.0,
+                "frames",
+            ),
+            (
+                "Maximum bars",
+                &mut settings.max_display_bars,
+                defaults.max_display_bars,
+                50.0..=500.0,
+                10.0,
+                "bars",
+            ),
+        ] {
+            let help = format!("{}–{} {unit}", range.start(), range.end());
+            let mut field = *value as f32;
+            let response = FormRow::new(name)
+                .help(&help)
+                .reset((*value != default).then(|| default.to_string()))
+                .show(ui, |ui| {
+                    DragValue::new(&mut field)
+                        .range(range)
+                        .unit(unit)
                         .decimals(0)
-                        .unit("frames")
-                        .width(110.0 * s)
-                        .show(ui);
-                    if cap as usize != settings.history_capacity {
-                        resize_to = Some(cap as usize);
-                    }
+                        .speed(step)
+                        .width(ui.available_size().x)
+                        .show(ui)
                 });
-                ui.horizontal(|ui| {
-                    {
-                        let (f, c) = {
-                            let st = ui.style();
-                            (st.fonts.body, st.palette.text)
-                        };
-                        row_label(ui, "Max bars:", f, c);
-                    }
-                    let mut mb = settings.max_display_bars as f32;
-                    DragValue::new(&mut mb)
-                        .speed(10.0)
-                        .range(50.0..=500.0)
-                        .decimals(0)
-                        .width(80.0 * s)
-                        .show(ui);
-                    settings.max_display_bars = mb as usize;
-                });
-            });
-            ui.add_space(8.0 * s);
-
-            popup_heading(ui, s, "Performance Thresholds");
-            Label::new("Affects bar colors + flamegraph")
-                .size(style.fonts.small)
-                .color(style.palette.text_secondary)
-                .show(ui);
-            ui.add_space(2.0 * s);
-            section(ui, s, "thresholds", |ui| {
-                ui.horizontal(|ui| {
-                    {
-                        let (f, c) = {
-                            let st = ui.style();
-                            (st.fonts.body, st.palette.text)
-                        };
-                        row_label(ui, "Presets:", f, c);
-                    }
-                    if Button::new("60 FPS").show(ui).clicked {
-                        settings.fast_threshold_ms = 1.0;
-                        settings.warning_threshold_ms = 5.0;
-                        settings.slow_threshold_ms = 16.67;
-                    }
-                    if Button::new("30 FPS").show(ui).clicked {
-                        settings.fast_threshold_ms = 5.0;
-                        settings.warning_threshold_ms = 16.0;
-                        settings.slow_threshold_ms = 33.33;
-                    }
-                    if Button::new("144 FPS").show(ui).clicked {
-                        settings.fast_threshold_ms = 0.5;
-                        settings.warning_threshold_ms = 2.0;
-                        settings.slow_threshold_ms = 6.9;
-                    }
-                });
-                ui.add_space(4.0 * s);
-                let tr_status = Palette::invariant_status();
-                let warn = settings.warning_threshold_ms;
-                threshold_row(
+            *value = if response.reset {
+                default
+            } else {
+                field as usize
+            };
+        }
+        let fixed = settings.frame_bar_scale == FrameBarScale::Fixed;
+        let row = FormRow::new("Scale")
+            .reset(fixed.then_some("Automatic"))
+            .show(ui, |ui| {
+                let rect = ui.allocate(Vec2::new(
+                    ui.available_size().x,
+                    ui.style().metrics.control_height,
+                ));
+                if let Some(i) = segmented_control(
                     ui,
-                    s,
-                    tr_status.success,
-                    "Fast <",
-                    &mut settings.fast_threshold_ms,
-                    0.1,
-                    0.1..=(warn - 0.1).max(0.2),
-                );
-                let fast = settings.fast_threshold_ms;
-                let slow = settings.slow_threshold_ms;
-                threshold_row(
-                    ui,
-                    s,
-                    tr_status.warning,
-                    "Warning <",
-                    &mut settings.warning_threshold_ms,
-                    0.5,
-                    (fast + 0.1)..=(slow - 0.1).max(fast + 0.2),
-                );
-                let warn = settings.warning_threshold_ms;
-                threshold_row(
-                    ui,
-                    s,
-                    tr_status.error,
-                    "Slow >=",
-                    &mut settings.slow_threshold_ms,
-                    1.0,
-                    (warn + 0.1)..=100.0,
-                );
-            });
-            ui.add_space(8.0 * s);
-
-            popup_heading(ui, s, "Flamegraph Grid");
-            section(ui, s, "grid", |ui| {
-                ui.horizontal(|ui| {
-                    {
-                        let (f, c) = {
-                            let st = ui.style();
-                            (st.fonts.body, st.palette.text)
-                        };
-                        row_label(ui, "Major grid:", f, c);
-                    }
-                    ComboBox::new("profiler_grid_major")
-                        .selected_text(format!("{} ms", settings.grid_spacing_ms))
-                        .width(90.0 * s)
-                        .show_ui(ui, |ui| {
-                            for v in [0.1f32, 0.5, 1.0, 2.0, 5.0, 10.0] {
-                                SelectableValue::new(
-                                    &mut settings.grid_spacing_ms,
-                                    v,
-                                    format!("{v} ms"),
-                                )
-                                .show(ui);
-                            }
-                        });
-                });
-                ui.horizontal(|ui| {
-                    {
-                        let (f, c) = {
-                            let st = ui.style();
-                            (st.fonts.body, st.palette.text)
-                        };
-                        row_label(ui, "Sub-div:", f, c);
-                    }
-                    let cur = if settings.sub_grid_divisions == 0 {
-                        "None".to_string()
-                    } else {
-                        settings.sub_grid_divisions.to_string()
-                    };
-                    ComboBox::new("profiler_grid_sub")
-                        .selected_text(cur)
-                        .width(70.0 * s)
-                        .show_ui(ui, |ui| {
-                            for (v, label) in
-                                [(0u8, "None"), (2, "2"), (4, "4"), (5, "5"), (10, "10")]
-                            {
-                                SelectableValue::new(&mut settings.sub_grid_divisions, v, label)
-                                    .show(ui);
-                            }
-                        });
-                });
-            });
-            ui.add_space(10.0 * s);
-
-            ui.horizontal(|ui| {
-                if Button::new("Reset to Defaults").show(ui).clicked {
-                    *settings = ProfilerSettings::default();
-                    resize_to = Some(settings.history_capacity);
-                }
-                if Button::new("Close").show(ui).clicked {
-                    close = true;
+                    "history scale",
+                    rect,
+                    &["Automatic", "50 ms"],
+                    usize::from(fixed),
+                    true,
+                ) {
+                    settings.frame_bar_scale = [FrameBarScale::Auto, FrameBarScale::Fixed][i];
                 }
             });
+        if row.reset {
+            settings.frame_bar_scale = FrameBarScale::Auto;
+        }
+        SectionTitle::new("Time thresholds").show(ui);
+        ui.row(ui.style().metrics.control_height, |ui| {
+            for (name, fast, warn, slow) in [
+                ("60 FPS", 1.0, 5.0, 16.67),
+                ("30 FPS", 5.0, 16.0, 33.33),
+                ("144 FPS", 0.5, 2.0, 6.9),
+            ] {
+                if Button::new(name).show(ui).clicked {
+                    settings.fast_threshold_ms = fast;
+                    settings.warning_threshold_ms = warn;
+                    settings.slow_threshold_ms = slow;
+                }
+            }
         });
-    if close {
+        let fast = settings.fast_threshold_ms;
+        let warn = settings.warning_threshold_ms;
+        let slow = settings.slow_threshold_ms;
+        for (name, value, default, range) in [
+            (
+                "Fast below",
+                &mut settings.fast_threshold_ms,
+                defaults.fast_threshold_ms,
+                0.1..=(warn - 0.1).max(0.1),
+            ),
+            (
+                "Warning below",
+                &mut settings.warning_threshold_ms,
+                defaults.warning_threshold_ms,
+                (fast + 0.1)..=(slow - 0.1).max(fast + 0.1),
+            ),
+            (
+                "Slow from",
+                &mut settings.slow_threshold_ms,
+                defaults.slow_threshold_ms,
+                (warn + 0.1)..=100.0,
+            ),
+        ] {
+            let help = format!("{:.2}–{:.2} ms", range.start(), range.end());
+            let reset = default.clamp(*range.start(), *range.end());
+            let row = FormRow::new(name)
+                .help(&help)
+                .reset((*value != reset).then(|| format!("{reset:.2} ms")))
+                .show(ui, |ui| {
+                    DragValue::new(value)
+                        .speed(0.1)
+                        .range(range)
+                        .unit("ms")
+                        .decimals(2)
+                        .width(ui.available_size().x)
+                        .show(ui)
+                });
+            if row.reset {
+                *value = reset;
+            }
+        }
+        SectionTitle::new("Flamegraph grid").show(ui);
+        let row = FormRow::new("Minimum interval")
+            .reset((settings.grid_spacing_ms != defaults.grid_spacing_ms).then_some("1 ms"))
+            .show(ui, |ui| {
+                ComboBox::new("profiler_grid_major")
+                    .selected_text(format!("{} ms", settings.grid_spacing_ms))
+                    .width(ui.available_size().x)
+                    .show_ui(ui, |ui| {
+                        for v in [0.1f32, 0.5, 1.0, 2.0, 5.0, 10.0] {
+                            SelectableValue::new(
+                                &mut settings.grid_spacing_ms,
+                                v,
+                                format!("{v} ms"),
+                            )
+                            .show(ui);
+                        }
+                    });
+            });
+        if row.reset {
+            settings.grid_spacing_ms = defaults.grid_spacing_ms;
+        }
+        let row = FormRow::new("Subdivisions")
+            .reset((settings.sub_grid_divisions != defaults.sub_grid_divisions).then_some("4"))
+            .show(ui, |ui| {
+                let cur = if settings.sub_grid_divisions == 0 {
+                    "None".into()
+                } else {
+                    settings.sub_grid_divisions.to_string()
+                };
+                ComboBox::new("profiler_grid_sub")
+                    .selected_text(cur)
+                    .width(ui.available_size().x)
+                    .show_ui(ui, |ui| {
+                        for (v, label) in [(0u8, "None"), (2, "2"), (4, "4"), (5, "5"), (10, "10")]
+                        {
+                            SelectableValue::new(&mut settings.sub_grid_divisions, v, label)
+                                .show(ui);
+                        }
+                    });
+            });
+        if row.reset {
+            settings.sub_grid_divisions = defaults.sub_grid_divisions;
+        }
+        ui.add_space(10.0);
+        match ButtonBar::new()
+            .left(Button::new("Reset to defaults"))
+            .right(Button::new("Close"))
+            .show(ui)
+        {
+            Some(0) => *settings = defaults,
+            Some(_) => close = true,
+            None => {}
+        }
+    });
+    let capacity = settings.history_capacity;
+    if before != capacity {
+        state.resize_history(capacity);
+    }
+    if close || ui.ctx().input.key_pressed(Key::Escape) {
         state.show_settings = false;
     }
-    if let Some(cap) = resize_to {
-        state.resize_history(cap);
-    }
 }
 
-fn threshold_row(
-    ui: &mut Ui,
-    s: f32,
-    color: Color,
-    label: &str,
-    value: &mut f32,
-    speed: f64,
-    range: std::ops::RangeInclusive<f32>,
-) {
-    ui.horizontal(|ui| {
-        let (font, tc, row_h) = {
-            let st = ui.style();
-            (
-                st.fonts.body,
-                st.palette.text,
-                st.fonts.body * 1.25 + st.spacing.button_padding.y * 2.0,
-            )
-        };
-        // Swatch centered in the row (a bare 12px allocation would top-align).
-        let slot = ui.allocate(Vec2::new(12.0 * s, row_h));
-        let cy = (slot.min.y + slot.max.y) * 0.5;
-        let sw = Rect::from_min_max(
-            Pos2::new(slot.min.x, cy - 6.0 * s),
-            Pos2::new(slot.max.x, cy + 6.0 * s),
-        );
-        let mut p = ui.painter();
-        p.rect_filled(sw, Rounding::same(2.0 * s), color);
-        row_label(ui, label, font, tc);
-        DragValue::new(value)
-            .speed(speed)
-            .range(range)
-            .unit("ms")
-            .width(80.0 * s)
-            .show(ui);
-    });
-}
-
-fn info_popup(ui: &mut Ui, s: f32, state: &mut ProfilerState, anchor: Pos2) {
+fn info_popup(ui: &mut Ui, state: &mut ProfilerState) {
     if !state.show_info {
         return;
     }
-    let style = ui.style();
-    let mut close = false;
-    let width = 300.0 * s;
-    let pos = Pos2::new(anchor.x - width, anchor.y);
-    let dim = style.palette.text_secondary;
-    let show = &mut state.show_info;
-    Window::new("Profiler Help")
-        .open(show)
-        .default_pos(pos)
-        .default_size(Vec2::new(width, 360.0 * s))
-        .resizable(false)
-        .collapsible(false)
-        .auto_size(true)
-        .show(ui, |ui| {
-            popup_heading(ui, s, "Keyboard Shortcuts");
-            section(ui, s, "keys", |ui| {
-                Label::new("Space - Pause/Resume capture")
-                    .color(dim)
-                    .show(ui);
-                Label::new("F12 - Toggle profiler visibility")
-                    .color(dim)
-                    .show(ui);
-            });
-            ui.add_space(6.0 * s);
-            popup_heading(ui, s, "Flamegraph Controls");
-            section(ui, s, "flame", |ui| {
-                Label::new("Drag - Pan the view").color(dim).show(ui);
-                Label::new("Ctrl+Scroll - Zoom at cursor")
-                    .color(dim)
-                    .show(ui);
-                Label::new("Shift+Left or Right - Step through scopes")
-                    .color(dim)
-                    .show(ui);
-                Label::new("Click scope - Zoom to fit").color(dim).show(ui);
-                Label::new("Double-click - Reset view").color(dim).show(ui);
-            });
-            ui.add_space(6.0 * s);
-            popup_heading(ui, s, "Frame History");
-            section(ui, s, "hist", |ui| {
-                Label::new("Click bar - Select frame and pause")
-                    .color(dim)
-                    .show(ui);
-            });
-            ui.add_space(6.0 * s);
-            popup_heading(ui, s, "Table View");
-            section(ui, s, "table", |ui| {
-                Label::new("Click header - Sort by column")
-                    .color(dim)
-                    .show(ui);
-                Label::new("Type in filter - Search scopes")
-                    .color(dim)
-                    .show(ui);
-            });
-            ui.add_space(8.0 * s);
-            if Button::new("Close").show(ui).clicked {
-                close = true;
-            }
-            let _ = style;
-        });
-    if close {
-        state.show_info = false;
-    }
+    dialog_window("Profiler Help",420.0).show(ui,|ui|{
+        SectionTitle::new("Capture").first().show(ui);
+        for (key,help) in [("Space","Pause or resume capture"),("F12","Toggle profiler visibility")] {
+            ui.row(ui.style().metrics.control_height,|ui| {KeyCaps::new(key).show(ui); Label::new(help).show(ui);});
+        }
+        Label::new("Select a history bar to pause on its frame. Scroll back for older frames. A red cap marks a slow frame.").show(ui);
+        SectionTitle::new("Flamegraph").show(ui);
+        Label::new("Click a scope to zoom, drag to move and double-click to fit the frame. The red edge marks scopes over budget.").show(ui);
+        for (key,help) in [("Ctrl+wheel","Zoom at the pointer"),("Shift+Left","Previous scope"),("Shift+Right","Next scope"),("R","Fit frame")] {
+            ui.row(ui.style().metrics.control_height,|ui| {KeyCaps::new(key).show(ui); Label::new(help).show(ui);});
+        }
+        SectionTitle::new("Table").show(ui);
+        Label::new("Click a header to sort. Search by scope name or location.").show(ui);
+        ui.add_space(10.0);
+        if ButtonBar::new().right(Button::new("Close")).show(ui).is_some() || ui.ctx().input.key_pressed(Key::Escape) { state.show_info=false; }
+    });
 }
 
-fn tracy_popup(ui: &mut Ui, s: f32, state: &mut ProfilerState, anchor: Pos2) {
+fn tracy_popup(ui: &mut Ui, state: &mut ProfilerState) {
     if !state.show_tracy_popup {
         return;
     }
-    let style = ui.style();
-    let tp_status = Palette::invariant_status();
-    let mut close = false;
-    let width = 330.0 * s;
-    let pos = Pos2::new(anchor.x - width, anchor.y);
-    let connected = state.tracy_state.is_connected();
-    let dim = style.palette.text_secondary;
-    let dim2 = style.palette.text_secondary;
-    let label_col = style.palette.text_secondary;
-    let show = &mut state.show_tracy_popup;
-    Window::new("Tracy Profiler")
-        .open(show)
-        .default_pos(pos)
-        .default_size(Vec2::new(width, 330.0 * s))
-        .resizable(false)
-        .collapsible(false)
-        .auto_size(true)
-        .show(ui, |ui| {
-            popup_heading(ui, s, "Status");
-            let style2 = ui.style();
-            section(ui, s, "status", |ui| {
-                if connected {
-                    Label::new("Tracy active").color(tp_status.success).show(ui);
-                } else {
-                    Label::new("Tracy is unavailable in this build")
-                        .color(style2.palette.text_secondary)
-                        .show(ui);
-                    Label::new("Build with the tracy feature to connect")
-                        .size(style2.fonts.small)
-                        .color(style2.palette.text_secondary)
-                        .show(ui);
-                }
-            });
-            ui.add_space(6.0 * s);
-            popup_heading(ui, s, "About Tracy");
-            section(ui, s, "about", |ui| {
-                Label::new("- Nanosecond-precision timing")
-                    .color(dim)
-                    .show(ui);
-                Label::new("- Memory allocation tracking")
-                    .color(dim)
-                    .show(ui);
-                Label::new("- GPU profiling support").color(dim).show(ui);
-                Label::new("- Lock contention analysis").color(dim).show(ui);
-                ui.add_space(4.0 * s);
-                Label::new("Puffin").color(label_col).show(ui);
-                Label::new("Quick in-app overview")
-                    .size(style2.fonts.small)
-                    .color(dim2)
-                    .show(ui);
-                Label::new("Tracy").color(label_col).show(ui);
-                Label::new("Deep investigation tool")
-                    .size(style2.fonts.small)
-                    .color(dim2)
-                    .show(ui);
-            });
-            ui.add_space(8.0 * s);
-            if Button::new("Close").show(ui).clicked {
-                close = true;
-            }
-        });
-    if close {
-        state.show_tracy_popup = false;
-    }
+    dialog_window("Tracy Profiler",380.0).show(ui,|ui|{
+        let message = if state.tracy_state.is_connected() {"Tracy is active. Connect from the Tracy desktop app."}
+            else {"Build with the tracy feature to connect."};
+        Label::new(message).show(ui);
+        SectionTitle::new("About Tracy").show(ui);
+        Label::new("Use Puffin for an in-app overview. Tracy adds nanosecond timing, memory allocation tracking, GPU profiling and lock contention analysis.").show(ui);
+        ui.add_space(10.0);
+        if ButtonBar::new().right(Button::new("Close")).show(ui).is_some() || ui.ctx().input.key_pressed(Key::Escape) {state.show_tracy_popup=false;}
+    });
 }
 
 #[cfg(test)]

@@ -4527,7 +4527,9 @@ impl App {
                                         has_keys: !keys_taken && key_owner == KeyOwner::Assets,
                                     },
                                 ),
-                                Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler, icons),
+                                Some(EditorTab::Profiler) => {
+                                    profiler_panel(ui, rect, profiler, icons)
+                                }
                                 Some(EditorTab::Viewport(id)) if id == active_scene_id => {
                                     viewport_tab = Some(tab.to_string());
                                     viewport_action = viewport_panel(
