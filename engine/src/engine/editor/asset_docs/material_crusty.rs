@@ -9,7 +9,7 @@ use glam::{Quat, Vec3};
 use schema::Value;
 
 use super::material::{MaterialDoc, MaterialField, PreviewShape, TextureSlot};
-use super::{bar_button, note, read_again, split_bar, Panel};
+use super::{note, read_again, split_bar, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::anim_preview_crusty::centred_text;
 use crate::engine::editor::asset_browser::{AssetBrowserEvent, BrowserKind};
@@ -18,9 +18,9 @@ use crate::engine::editor::document_frame::{section_that_is, DocumentFrame};
 use crate::engine::editor::inspector_crusty::ground;
 use crate::engine::editor::mesh_editor::MeshPreviewState;
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
-use crate::engine::editor::preview_stage::PREVIEW_BG;
+use crate::engine::editor::preview_stage::{frame_button, PREVIEW_BG};
 use crate::engine::editor::property_panel::{self, beside_bars, Bar};
-use crate::engine::editor::row_layout::{icon_button, label_width, End, END_W, FIELD_H};
+use crate::engine::editor::row_layout::{label_width, End, FIELD_H};
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
 use crate::engine::math::axes::right_of;
 
@@ -68,7 +68,8 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
     let pad = style.spacing.padding;
     let height = style.metrics.control_height;
     let left = bar.min + Vec2::new(pad, (bar.height() - height) * 0.5);
-    let button = bar.max.x - pad - height;
+    let frame = frame_button(ui, bar, "Frame");
+    let button = frame.rect.min.x;
     let labels = &PreviewShape::LABELS;
     let turned = doc
         .preview
@@ -83,17 +84,13 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
     if let Some(shape) = clicked.and_then(|at| PreviewShape::ALL.get(at)) {
         doc.shape = *shape;
     }
-    let icon = panel.icon("focus");
-    let frame = bar_button(ui, bar, button, "Frame", icon, "Frame (F)").show(ui);
     if let Some((_, target)) = &mut doc.preview {
         target.size = ui.ctx().pixel_size(view);
         if frame.clicked || panel.has_key(ui, Key::Char('f')) {
             target.frame();
         }
         if turned {
-            let reset = Button::new("Reset Light")
-                .icon(panel.icon("undo"))
-                .tooltip("Reset Light");
+            let reset = Button::new("Reset Light");
             let size = reset.desired_size(ui);
             let reset = if button - pad - size.x < shapes.max.x {
                 Button::new("")
@@ -260,27 +257,12 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) -> bool {
             &[AssetType::Material],
         )
     };
-    let width = ui.available_size().x;
-    let at = ui.cursor() + Vec2::new(width - END_W, field.label_above(width));
     let (_, chosen) = field.show(ui, &path, panel.assets, panel.icons);
     let id = panel
         .assets
         .registry
         .get_by_path(path.as_ref())
         .map(|meta| meta.id);
-    let open = icon_button(ui, panel.icon("arrow-right"), "Open Parent").tab_stop();
-    ui.name_next("Open Parent");
-    let open = open.at(Rect::from_min_size(at, Vec2::splat(FIELD_H)));
-    let clicked = open
-        .blocked(id.is_none().then_some("The parent is missing"))
-        .show(ui)
-        .clicked;
-    if let Some(id) = id.filter(|_| clicked) {
-        panel
-            .assets
-            .events
-            .push(AssetBrowserEvent::AssetOpened { id });
-    }
     // Of this frame only: a click on one that cannot be is a short way.
     let refused = Id::new(("refused parent", &doc.path));
     if let Some(chosen) = chosen {
@@ -293,25 +275,36 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) -> bool {
     let why = ui.ctx().memory.data_get::<Option<String>>(refused).cloned();
     let why = why.flatten();
     let why = why.or(doc.parent_problem().map(String::from));
-    if let Some(why) = why {
-        note(ui, Note::new(&why).warning());
-        return false;
-    }
     let count = doc.count_own();
     let own = format!("{count} of {} values changed", MaterialField::FACTORS.len());
-    if count == 0 {
-        note(ui, Note::new(&own));
-        return false;
-    }
-    ui.name_next("changes");
-    Button::new(own)
-        .icon(panel.icon("arrow-right"))
-        .ghost()
+    let changes = Button::new(own)
         .tooltip("Show First Change")
         .takes_focus(false)
         .tab_stop()
-        .show(ui)
-        .clicked
+        .blocked((count == 0).then_some("No changes to show"));
+    let open = Button::new("Open Parent").blocked(id.is_none().then_some("The parent is missing"));
+    let width = changes.desired_size(ui).x + open.desired_size(ui).x + 8.0;
+    let actions = |ui: &mut Ui| {
+        ui.name_next("changes");
+        let go = changes.show(ui).clicked;
+        let clicked = open.show(ui).clicked;
+        if let Some(id) = id.filter(|_| clicked) {
+            panel
+                .assets
+                .events
+                .push(AssetBrowserEvent::AssetOpened { id });
+        }
+        go
+    };
+    let go = if ui.available_size().x >= width {
+        ui.row(FIELD_H, actions)
+    } else {
+        actions(ui)
+    };
+    if let Some(why) = why {
+        note(ui, Note::new(&why).warning());
+    }
+    go
 }
 
 /// A row that goes back to the parent, or to the default.

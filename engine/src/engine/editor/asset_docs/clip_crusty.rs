@@ -16,7 +16,7 @@ use super::clip::{ClipDoc, Grab};
 use super::facts;
 use super::timeline::{time_in_words, Seen, Timeline, RULER_H};
 use super::transport::{time_field, Transport, Wish, STEP, TIME_W};
-use super::{bar_button, in_place, note, read_again, split_bar, top_note, Panel};
+use super::{in_place, note, read_again, split_bar, top_note, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::anim_preview_crusty::centred_text;
 use crate::engine::editor::asset_browser::BrowserKind;
@@ -24,7 +24,7 @@ use crate::engine::editor::asset_field_crusty::AssetField;
 use crate::engine::editor::document_frame::{reveal, section, DocumentFrame};
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
 use crate::engine::editor::pick_list::line_text;
-use crate::engine::editor::preview_stage::{stage, view_menu, VIEW_W};
+use crate::engine::editor::preview_stage::{frame_button, stage, view_menu, VIEW_W};
 use crate::engine::editor::row_layout::{label_width, END_W};
 use crate::engine::editor::theme;
 use crate::engine::editor::theme::tokens::asset_color;
@@ -117,7 +117,7 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut ClipDoc, panel: &Panel) {
 
     let style = ui.style();
     let (pad, height) = (style.spacing.padding, style.metrics.control_height);
-    let button = bar.max.x - pad - height;
+    let frame = frame_button(ui, bar, "Frame");
     let min = Pos2::new(left, bar.center().y - height * 0.5);
     let add = Button::add(ui, "Add Marker");
     let add = add.tooltip(ADD_TIP);
@@ -125,11 +125,11 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut ClipDoc, panel: &Panel) {
     let size = Vec2::new(add.desired_size(ui).x, height);
     let place = Rect::from_min_size(min, size);
     // In a narrow tab the key and the timeline menu are still available.
-    let view = button - pad - VIEW_W;
+    let view = frame.rect.min.x - pad - VIEW_W;
     if left <= view {
         let at = Pos2::new(view, min.y);
         let id = Id::new(("clip view menu", &doc.path));
-        view_menu(ui, id, at, "What the preview shows", panel.icons, |_| ());
+        view_menu(ui, id, at, "What the preview shows", |_| ());
     }
     let has_room = place.max.x + pad <= view;
     if has_room {
@@ -140,8 +140,6 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut ClipDoc, panel: &Panel) {
         doc.add_marker(doc.now);
     }
 
-    let icon = panel.icon("focus");
-    let frame = bar_button(ui, bar, button, "Frame", icon, "Frame (F)").show(ui);
     let is_pressed = panel.has_key(ui, Key::Char('f'));
     if is_pressed && doc.is_over_line {
         doc.seen = Seen::default();

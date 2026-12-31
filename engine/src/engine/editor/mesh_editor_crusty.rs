@@ -4,7 +4,7 @@ use super::asset_field_crusty::AssetField;
 use super::document_frame::{section, DocumentFrame};
 use super::import_settings::{ImportRows, ImportWhat};
 use super::mesh_editor::{MeshEditorData, MeshPreviewState, MeshView};
-use super::preview_stage::{has_floor, stage, view_menu, VIEW_W};
+use super::preview_stage::{frame_button, has_floor, stage, view_menu, VIEW_W};
 use super::read_rows::axis_slot;
 use super::row_layout::{axis_colors, draw_label, End, LabelOf, END_W, FIELD_H, GAP};
 use crate::engine::assets::{
@@ -80,7 +80,7 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
         data,
         |ui, rect, data| {
             let (bar, view) = super::asset_docs::split_bar(ui, rect);
-            let frame = view_toolbar(ui, bar, data, icons, id, fit);
+            let frame = view_toolbar(ui, bar, data, id, fit);
             preview(ui, view, id, data, texture, frame);
         },
         |ui, data| {
@@ -96,31 +96,14 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
     );
 }
 
-fn view_toolbar(
-    ui: &mut Ui,
-    bar: Rect,
-    data: &mut MeshEditorData,
-    icons: &HashMap<String, TextureId>,
-    id: Id,
-    fit: bool,
-) -> bool {
+fn view_toolbar(ui: &mut Ui, bar: Rect, data: &mut MeshEditorData, id: Id, fit: bool) -> bool {
     let h = ui.style().metrics.control_height;
-    let frame = Rect::from_center_size(
-        Pos2::new(bar.max.x - 8.0 - h * 0.5, bar.center().y),
-        Vec2::splat(h),
-    );
-    ui.name_next("frame");
-    let clicked = Button::new("")
-        .at(frame)
-        .icon(icons.get("focus").copied())
-        .ghost()
-        .tooltip("Frame (F)")
-        .show(ui)
-        .clicked;
+    let button = frame_button(ui, bar, "frame");
+    let (frame, clicked) = (button.rect, button.clicked);
     let menu = id.with("view menu");
     let at = Pos2::new(bar.min.x + 8.0, frame.min.y);
     let tip = "Shading and overlays";
-    view_menu(ui, menu, at, tip, icons, |ui| {
+    view_menu(ui, menu, at, tip, |ui| {
         ui.menu_group_header("Shading");
         ui.menu_radio("Material", &mut data.view, MeshView::Material);
         ui.menu_radio("Clay", &mut data.view, MeshView::Clay);
@@ -278,15 +261,13 @@ fn details(
                 .name("Source")
                 .help(&full)
                 .show(ui, |ui| {
-                    let icon = icons.get(super::icons::PLAIN_FOLDER).copied();
                     let font = ui.style().fonts.body;
-                    let room = (ui.available_size().x - 40.0).max(0.0);
+                    let room = (ui.available_size().x - 2.0 * ui.style().spacing.button_padding.x)
+                        .max(0.0);
                     let name = ui.painter().elide(&folder, font, room, Elide::Middle);
                     ui.name_next("reveal source");
                     if Button::new(name)
-                        .icon(icon)
-                        .ghost()
-                        .tooltip(format!("Open Folder\\n{full}"))
+                        .tooltip(format!("Open Folder\n{full}"))
                         .tab_stop()
                         .show(ui)
                         .clicked
@@ -306,7 +287,7 @@ fn details(
             };
             let (actions, _) =
                 ui.run_at(row, Direction::TopDown, id.with("actions"), options, |ui| {
-                    import_actions(ui, file, pending, icons)
+                    import_actions(ui, file, pending)
                 });
             if actions == Some(0) && pending {
                 changes.settings.clone_from(&data.original.settings);
@@ -357,18 +338,11 @@ fn details(
     reimport
 }
 
-fn import_actions(
-    ui: &mut Ui,
-    file: &str,
-    pending: bool,
-    icons: &HashMap<String, TextureId>,
-) -> Option<usize> {
+fn import_actions(ui: &mut Ui, file: &str, pending: bool) -> Option<usize> {
     let tip = format!(
         "Reads {file} again with these settings\nSaves import settings and material assignments."
     );
-    let reimport = Button::new("Reimport")
-        .icon(icons.get("refresh").copied())
-        .tooltip(tip);
+    let reimport = Button::new("Reimport").tooltip(tip);
     let bar = ButtonBar::new();
     if pending {
         let revert = Button::new("Revert").tooltip("Revert import settings");
