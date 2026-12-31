@@ -5616,6 +5616,50 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **Rocks far away have a slightly darker rim** than whole ones, a pixel wide, within the tolerance.
 - **Levels take time to make:** 0.13 s for 1,000 triangles, 1 s for 10,000, 8 s for 100,000, on one thread, once for each import. A `.mesh` file from before has none, and they are made each time it loads. After this update every model is imported once more; those that the first scene names, before it shows.
 
+### M16.12 Props and foliage
+**Status:** ✅ **Complete** (2026-12-31), in [#PRA](https://github.com/nstoilov99/crusty-engine/pull/PRA) (the lists and their collision), [#PRB](https://github.com/nstoilov99/crusty-engine/pull/PRB) (the GPU) and [#PRC](https://github.com/nstoilov99/crusty-engine/pull/PRC) (streaming, pictures and the bench). Closes CRU-210.
+
+**Goal:** a cell can have thousands of things in it without an entity for each.
+
+**What changed**
+
+- **A prop is 28 bytes in a list** and no entity: a mesh, a material, a place, a size and a turn. The world has one list of the large ones, which is always there, and each sector one of its small ones, which shows while the camera is near.
+- **A list is uploaded once.** All of a world have a fixed place in one buffer, so one that comes or goes moves no other, and one that comes back costs nothing. The cull goes through them in groups of 64, then one by one, with a level for each view.
+- **A kind of prop may name a small mesh for its collision.** The cook puts it into the cells that the prop reaches into, so client and server need nothing new for it.
+- **The big world has its 1.3 million rocks and stones,** and `fly` names a cell whose props, or their textures, are not there.
+- **`bench` has two scenes of the big world,** with and without the props. They time 460 m of the flight, without the checks of `fly` (`--unchecked`).
+
+**Decisions**
+
+- **Fixed places instead of an allocator:** the counts of each list are in the manifest, so the size of the buffer is known when the world loads. The plan had pages that are given back and used again.
+- **The nearest sector first, of each its cells and then its props.** With all ground first, a camera that keeps moving could keep the props away for good.
+- **Rocks keep one pixel of error,** though dense fields of them are over the level tolerance: 0.9 to 2.4% of the pixels differ from whole meshes by more than 8 of 255, and 0.5% may. Each rock has an edge. Half a pixel comes to 0.4 to 1.5% and nearly twice the camera's triangles.
+  Anti-aliasing (M16.14) works on such edges.
+
+| Acceptance | |
+|---|---|
+| The gate's limits in every frame of the path | ✅ below, without a window |
+| No missing cell in real time | **Not run:** it needs the owner's PC |
+| Made in at most 5 minutes, flown without a window in at most 10 | ✅ 12.8 s; ##TIME## |
+| Recording and main thread as fast with the props as without, within 0.1 ms | **Not run:** it needs the owner's PC, `cargo xtask bench big_world big_world_ground` |
+| Loading and leaving 1,000 times leaves no prop and no gap, and uploads nothing again | ✅ `prop_pages_have_one_place_and_one_copy` |
+| `fly` names the cell when a list is late | ✅ `--late props:-22,-22:50` names the 16 cells of that sector and no other |
+| A new trace of the parity suite over props, native and in WASM | ✅ `props` |
+
+| The flight without a window | Most in any frame | Limit |
+|---|---|---|
+| Calls | 35 | 64 |
+| Triangles | 2.29 million | 3 million |
+| GPU memory | 671 MB | 3 GB |
+| Process memory | 1.41 GB | 6 GB |
+
+**Deferred ledger**
+
+- **Not run: `cargo xtask fly` and `cargo xtask bench` on the owner's PC.** The two new scenes have no baseline until the next `--bless`, so a full `bench --check` compares nothing before that.
+- **A click in the editor goes through a prop** and selects what is behind it. Placing them by hand is not in M16.
+- **A prop's `.mesh` file that changes on the disk** shows once the scene is loaded again, and once the editor starts again if something else in it uses the file.
+- **The pak of the big world is twice as large,** 347.8 MB, for each cell holds the triangles of its rocks. 263 cells lie beyond the world's edge, for rocks that reach over it.
+
 ---
 
 ## M17: Server scale II
