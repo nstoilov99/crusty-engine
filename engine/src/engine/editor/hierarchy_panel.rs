@@ -172,8 +172,13 @@ pub(crate) fn shorter_name(
             if !fits(&shown) {
                 continue;
             }
-            let is_same =
-                |other: &String| other != name && other.starts_with(start) && other.ends_with(&end);
+            // One that is as short as this is written in full.
+            let is_same = |other: &String| {
+                other != name
+                    && other.len() > start.len() + end.len() + 1
+                    && other.starts_with(start)
+                    && other.ends_with(&end)
+            };
             let same = siblings.iter().filter(|it| is_same(it)).count();
             let kept = start.len() + end.len();
             let is_better = best
