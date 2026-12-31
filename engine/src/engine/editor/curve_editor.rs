@@ -995,7 +995,7 @@ impl CurveEditorState {
     /// one where there is one, or the first.
     pub fn key_track(&self) -> Option<usize> {
         let count = self.doc.tracks.len();
-        (count > 0).then(|| match self.selected_track < count {
+        (count > 0).then_some(match self.selected_track < count {
             true => self.selected_track,
             false => 0,
         })
