@@ -8,10 +8,11 @@ use crusty_gui::widgets::{Button, ColorPicker, DragValue, FormRow};
 use schema::Value;
 
 use super::material::{MaterialDoc, MaterialField, PreviewShape, TextureSlot};
+use super::material_preview::BACKDROP;
 use super::{bar_button, note, split_bar, Panel};
 use crate::engine::assets::asset_source::file_name;
 use crate::engine::assets::asset_type::AssetType;
-use crate::engine::editor::anim_preview_crusty::{centred_text, PREVIEW_BG};
+use crate::engine::editor::anim_preview_crusty::centred_text;
 use crate::engine::editor::asset_browser::AssetBrowserEvent;
 use crate::engine::editor::asset_field_crusty::AssetField;
 use crate::engine::editor::document_frame::{section, DocumentFrame};
@@ -75,7 +76,7 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
         doc.preview = None;
     }
 
-    ui.painter().rect_filled(view, 0.0, PREVIEW_BG);
+    ui.painter().rect_filled(view, 0.0, BACKDROP);
     let Some((_, target)) = &mut doc.preview else {
         return;
     };
@@ -169,14 +170,13 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
         return;
     }
     let own = match doc.count_own() {
-        0 => "All values are those of the parent".to_string(),
-        1 => "1 of 4 values is its own".to_string(),
-        own => format!("{own} of 4 values are its own"),
+        0 => "None".to_string(),
+        own => format!("{own} of {}", MaterialField::FACTORS.len()),
     };
     let secondary = ui.style().palette.text_secondary;
     let width = label_width(ui.available_size().x);
     FormRow::new("Own values")
-        .help("Those that are not as in the parent. The arrow at the end of a row goes back")
+        .help("How many values are not those of the parent. The arrow in their rows goes back")
         .label_width(width)
         .show(ui, |ui| {
             crusty_gui::widgets::Label::new(own)

@@ -4,6 +4,7 @@
 use std::error::Error;
 use std::sync::Arc;
 
+use crusty_gui::math::Color;
 use glam::Mat4;
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::command_buffer::{
@@ -46,6 +47,9 @@ mod fs {
         path: "src/engine/rendering/shaders/3d/material_preview_fs.glsl",
     }
 }
+
+/// Dark, so that a dark material and one that gives light both stand out from it.
+pub(super) const BACKDROP: Color = Color::rgb(0.025, 0.026, 0.031);
 
 pub struct MaterialPreviewRenderer {
     queue: Arc<Queue>,
@@ -142,8 +146,10 @@ impl MaterialPreviewRenderer {
             CommandBufferUsage::OneTimeSubmit,
         )?;
         let begin = RenderPassBeginInfo {
-            // As behind a mesh in its editor.
-            clear_values: vec![Some([0.16, 0.16, 0.18, 1.0].into()), Some(1.0.into())],
+            clear_values: vec![
+                Some([BACKDROP.r, BACKDROP.g, BACKDROP.b, 1.0].into()),
+                Some(1.0.into()),
+            ],
             ..RenderPassBeginInfo::framebuffer(target.framebuffer.clone())
         };
         let viewport = Viewport {
