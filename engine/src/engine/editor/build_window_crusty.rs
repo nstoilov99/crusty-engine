@@ -16,13 +16,17 @@ use game_shared::net::local::{LOCAL_HOST, LOCAL_MODULE};
 
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetSlot;
-use super::build_dialog::{is_error_line, BuildDialog, BuildProfile, BuildState, BuildTarget};
+use super::build_dialog::{
+    in_plain_words, is_error_line, BuildDialog, BuildProfile, BuildState, BuildTarget,
+};
 use super::dialogs_crusty::dialog_window;
 use super::icons::paint_icon;
 use super::path_field::{Browse, PathField};
 use super::pick_list::line_text;
 use super::settings_crusty::{ProjectPage, SettingsState};
-use super::settings_rows::{address_problem, below, choice, module_problem, GAP};
+use super::settings_rows::{
+    address_problem, below, choice, module_problem, with_https, ADD_HTTPS, GAP,
+};
 use super::theme::Palette;
 use crate::engine::assets::asset_source;
 use crate::engine::assets::asset_type::AssetType;
@@ -30,8 +34,10 @@ use crate::engine::utils::file_manager::{reveal, REVEAL_LABEL};
 
 const WIDTH: f32 = 540.0;
 const LABEL_W: f32 = 110.0;
-const LOG_H: f32 = 120.0;
 const ICON: f32 = 16.0;
+/// How the build goes and its log have this much in every state, so that the buttons below
+/// stay where they are from the first click to the last line.
+const STATE_H: f32 = 184.0;
 
 /// The start scene and the plugins are of the project, so `project` is where they are changed.
 pub fn build_window(
@@ -127,11 +133,8 @@ fn footer(ui: &mut Ui, build: &mut BuildDialog, error: Option<&str>) {
         BuildState::Success { .. } => {
             let run = Button::new("Run Game").primary();
             let run = run.tooltip("Starts the game that was built, in a window of its own");
-            let right = vec![
-                close(),
-                (start("Build Again"), Does::Build),
-                (run, Does::Run),
-            ];
+            let again = (start("Build Again"), Does::Build);
+            let right = vec![close(), again, (run, Does::Run)];
             (vec![(Button::new(REVEAL_LABEL), Does::Reveal)], right)
         }
         state => {
@@ -201,12 +204,15 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
             choice(ui, "build target", target, &targets, BuildTarget::label);
         }
     });
-    // Nobody chooses while it runs, and the log needs the room.
-    let about = |ui: &mut Ui, text: &str| match is_running {
-        true => ui.add_space(GAP),
-        false => says(ui, text),
-    };
-    about(ui, settings.target.about());
+    // The one line of the window: what one gets, or why nothing here can be changed now.
+    // It is there in both, so the rows below do not move when a build starts.
+    says(
+        ui,
+        match is_running {
+            true => "These settings are fixed until the build ends.",
+            false => settings.target.about(),
+        },
+    );
 
     let target = settings.target;
     if target != BuildTarget::Standalone {
@@ -214,14 +220,19 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
             BuildTarget::MpServer => "Where the server is published to",
             _ => "The server that the game joins",
         };
+        // A host alone gets its beginning, and stays the host that was typed.
+        let complete = with_https(&settings.server_uri);
         let address = row("Server", help)
             .warning(address_problem(&settings.server_uri))
             .fix(Some("Use This Computer"))
+            .also_fix(complete.as_ref().map(|_| ADD_HTTPS))
             .show(ui, |ui| text(ui, &mut settings.server_uri));
         if address.fix {
             settings.server_uri = LOCAL_HOST.to_string();
         }
-        ui.add_space(GAP);
+        if let (true, Some(complete)) = (address.also_fix, complete) {
+            settings.server_uri = complete;
+        }
         let default = format!("Use {LOCAL_MODULE}");
         let module = row("Module", "What the game is called on that server")
             .warning(module_problem(&settings.module))
@@ -230,46 +241,54 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
         if module.fix {
             settings.module = LOCAL_MODULE.to_string();
         }
-        ui.add_space(GAP);
     }
     // The server is published, and is no program in a folder.
     if target == BuildTarget::MpServer {
         return;
     }
-    row("Profile", "").show(ui, |ui| match is_running {
+    let [release, shipping] = [BuildProfile::Release, BuildProfile::Shipping];
+    let help = format!(
+        "{}: {}\n{}: {}",
+        release.label(),
+        release.about(),
+        shipping.label(),
+        shipping.about()
+    );
+    row("Profile", &help).show(ui, |ui| match is_running {
         true => fixed(ui, settings.profile.label(), Elide::End),
         false => {
-            let profiles = [BuildProfile::Release, BuildProfile::Shipping];
             let label = |profile: BuildProfile| profile.label();
+            let profiles = [release, shipping];
             choice(ui, "build profile", &mut settings.profile, &profiles, label);
         }
     });
-    about(ui, settings.profile.about());
-    row("Platform", "").show(ui, |ui| {
+    row("Platform", "Builds only for this system").show(ui, |ui| {
         fixed(ui, platform(), Elide::End);
     });
-    about(
-        ui,
-        "The system that the editor runs on. To build for another one, run it there.",
-    );
     row(
         "Output folder",
         "Where the game goes, from the folder of the project",
     )
     .show(ui, |ui| match is_running {
-        true => fixed(ui, &settings.output_dir, Elide::Start),
+        true => {
+            let whole = std::path::absolute(&settings.output_dir).ok();
+            let said = whole.as_ref().map(|whole| whole.display().to_string());
+            fixed(
+                ui,
+                said.as_deref().unwrap_or(&settings.output_dir),
+                Elide::Start,
+            );
+        }
         false => {
             PathField::new("build output", &mut settings.output_dir, Browse::Folder)
                 .relative_to(Path::new("."))
+                .whole_path()
                 .show(ui);
         }
     });
-    if let Ok(folder) = std::path::absolute(&settings.output_dir) {
-        says(ui, &folder.display().to_string());
-    }
 }
 
-/// What the project's settings have, and not the build.
+/// What the project's settings have, and not the build./// What the project's settings have, and not the build.
 fn from_the_project(
     ui: &mut Ui,
     build: &mut BuildDialog,
@@ -297,7 +316,6 @@ fn from_the_project(
     if let Some(chosen) = chosen {
         *scene = chosen;
     }
-    ui.add_space(GAP);
 
     let names = build.settings.exported_plugins.iter();
     let names: Vec<_> = names.map(|plugin| plugin.name.as_str()).collect();
@@ -306,6 +324,10 @@ fn from_the_project(
         false => names.join(", "),
     };
     row("Plugins", "What goes into the game").show(ui, |ui| {
+        // A build that runs has read them: a button here would promise what it cannot do.
+        if is_running {
+            return fixed(ui, &names, Elide::End);
+        }
         let button =
             Button::new("Change\u{2026}").tooltip("Opens Project Settings \u{25b8} Plugins");
         let width = button.desired_size(ui).x;
@@ -354,22 +376,30 @@ fn how_far(
 ) {
     let status = Palette::invariant_status();
     let icon = |name: &str| icons.get(name).copied();
+    let top = ui.cursor().y;
     // What stands in the way comes first, if no field says it.
     let blocked = build.blocked().filter(|_| error.is_none());
-    if let (None, Some(why)) = (build.running(), blocked) {
+    let blocked = blocked.filter(|_| build.running().is_none());
+    if let Some(why) = &blocked {
         let save = build.waits_for_save().then_some("Save Project Settings");
-        if Note::new(&why).warning().button(save).show(ui) {
+        if Note::new(why).warning().button(save).show(ui) {
             // If it could not, the settings window shows the field that is wrong.
             if project.save_project().is_err() {
                 project.open_at_error(ui);
             }
         }
-        if build.state == BuildState::Idle {
-            return;
-        }
-        ui.add_space(8.0);
     }
+    // The first line says how it is, the second one more about it.
+    let dim = ui.style().palette.text_secondary;
+    let second = |ui: &mut Ui, text: &str| {
+        let words = Label::new(text).color(dim);
+        ui.horizontal(|ui| {
+            ui.add_space(ICON + 6.0);
+            ui.vertical(|ui| ui.named("cause", |ui| words.show(ui)));
+        });
+    };
     match &build.state {
+        BuildState::Idle if blocked.is_some() => {}
         BuildState::Idle => {
             let text = "The first build takes some minutes. You can go on working meanwhile.";
             Note::new(text).show(ui);
@@ -379,7 +409,6 @@ fn how_far(
             Label::new(build.running().unwrap_or_default()).show(ui);
             ui.add_space(GAP);
             ProgressBar::new(0.0).indeterminate().width(width).show(ui);
-            log(ui, build);
         }
         BuildState::Success { binary_size } => {
             let megabytes = *binary_size as f64 / (1024.0 * 1024.0);
@@ -391,39 +420,35 @@ fn how_far(
             state_line(ui, icon("success"), status.success, &text);
         }
         BuildState::Failed { error } => {
-            state_line(ui, icon("error"), status.error, error);
-            // The first one is what the others come from.
+            // First what happened, in words that need no compiler. Then the first line that
+            // says so, which is what the others come from.
+            let plain = in_plain_words(build.recent_lines());
+            state_line(ui, icon("error"), status.error, plain.unwrap_or(error));
             let cause = build.recent_lines().iter().find(|line| is_error_line(line));
             let cause = cause.and_then(|line| line.split_once(": "));
-            if let Some((_, cause)) = cause.filter(|(_, cause)| *cause != error) {
-                ui.add_space(2.0);
-                let words = Label::new(cause).color(ui.style().palette.text_secondary);
-                ui.horizontal(|ui| {
-                    ui.add_space(ICON + 6.0);
-                    ui.vertical(|ui| ui.named("cause", |ui| words.show(ui)));
-                });
+            match cause.filter(|(_, cause)| *cause != error) {
+                Some((_, cause)) => second(ui, cause),
+                None if plain.is_some() => second(ui, error),
+                None => {}
             }
-            log(ui, build);
         }
         BuildState::Stopped => {
-            let dim = ui.style().palette.text_secondary;
             let text = match build.settings.target {
                 BuildTarget::MpServer => "You stopped it. Players may still join the old server.",
                 _ => "You stopped the build. The output folder has what it had before.",
             };
             state_line(ui, icon("info"), dim, text);
-            log(ui, build);
         }
     }
+    // The log has what is left, so that it ends at the same height whatever was said.
+    let used = ui.cursor().y - top;
+    log(ui, build, STATE_H - used);
 }
 
-/// The last lines of what the build says.
-fn log(ui: &mut Ui, build: &BuildDialog) {
+/// The last lines of what the build says, in `room`. It is there before the first build too:
+/// a window that grows when the build starts moves its buttons away from the pointer./// The last lines of what the build says.
+fn log(ui: &mut Ui, build: &BuildDialog, room: f32) {
     let lines = build.recent_lines();
-    // One line is only what the state says already.
-    if lines.len() < 2 {
-        return;
-    }
     ui.add_space(8.0);
     let style = ui.style();
     let palette = style.palette;
@@ -432,7 +457,8 @@ fn log(ui: &mut Ui, build: &BuildDialog) {
     let head = ui.allocate(Vec2::new(width, height));
     let dim = palette.text_secondary;
     line_text(ui, head.min.x, head, width * 0.5, "Log", dim);
-    let copy = Button::new("Copy Log").ghost();
+    let nothing = lines.is_empty().then_some("Nothing was built yet");
+    let copy = Button::new("Copy Log").ghost().blocked(nothing);
     let copy = copy.tooltip("Copy the lines below").takes_focus(false);
     let copy_w = copy.desired_size(ui).x;
     let at = Pos2::new(head.max.x - copy_w, head.min.y);
@@ -442,9 +468,20 @@ fn log(ui: &mut Ui, build: &BuildDialog) {
     }
     ui.add_space(GAP);
 
-    let slot = Rect::from_min_size(ui.cursor(), Vec2::new(width, LOG_H));
+    // What is above took its part of the room.
+    let log_h = (room - 8.0 - height - 2.0 * GAP - style.spacing.item).max(60.0);
+    let slot = Rect::from_min_size(ui.cursor(), Vec2::new(width, log_h));
     let small = style.fonts.small;
-    ui.painter().rect_filled(slot, 4.0, palette.input);
+    ui.painter()
+        .rect_filled(slot, style.rounding.widget, palette.input);
+    if lines.is_empty() {
+        let text = "What the build says shows here";
+        let size = ui.painter().measure_text(text, small, None);
+        let middle = slot.center();
+        let at = Pos2::new(middle.x - size.x * 0.5, middle.y - size.y * 0.5);
+        ui.painter()
+            .text(at, text, small, palette.text_disabled, None);
+    }
     // Once it is over, the first line that says what went wrong comes into view, one time.
     let is_running = build.running().is_some();
     let goes_to = lines.iter().position(|line| is_error_line(line));
@@ -454,7 +491,7 @@ fn log(ui: &mut Ui, build: &BuildDialog) {
     let is_new = was_shown != Some(goes_to);
     ui.ctx_mut().memory.data_insert(shown, goes_to);
     let red = Palette::invariant_status().error;
-    let area = ScrollArea::new(LOG_H).auto_shrink(false);
+    let area = ScrollArea::new(log_h).auto_shrink(false);
     area.inset(8.0).stick_to_bottom(is_running).show(ui, |ui| {
         ui.add_space(6.0);
         for (at, line) in lines.iter().enumerate() {

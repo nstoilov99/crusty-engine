@@ -78,7 +78,7 @@ impl BuildProfile {
 
     pub fn about(self) -> &'static str {
         match self {
-            BuildProfile::Release => "As fast as for players, and quicker to build. For trying it.",
+            BuildProfile::Release => "Optimized, builds faster. For testing.",
             BuildProfile::Shipping => "The smallest program, for players. Takes longer to build.",
         }
     }
@@ -229,6 +229,40 @@ pub fn is_error_line(line: &str) -> bool {
         start.is_some_and(|start| start.eq_ignore_ascii_case(word))
     };
     begins("error:") || begins("error[") || begins("fatal error")
+}
+
+/// What went wrong in words that need no compiler, if a line of the log says something that
+/// is known. The line itself comes after it.
+pub fn in_plain_words(lines: &[String]) -> Option<&'static str> {
+    const KNOWN: [(&[&str], &str); 4] = [
+        (
+            &["No space left on device", "not enough space on the disk"],
+            "The disk is full. Free some space and try again.",
+        ),
+        (
+            &["Permission denied", "Access is denied"],
+            "A file could not be written. Close the game if it still runs, then try again.",
+        ),
+        (
+            &["linker `cc` not found", "linker `link.exe` not found"],
+            "The build tools of this system are missing. Install them and try again.",
+        ),
+        (
+            &["Connection refused", "error sending request"],
+            "The server did not answer. Start it, then try again.",
+        ),
+    ];
+    let wrong = lines.iter().filter(|line| is_error_line(line));
+    let mut said = wrong.flat_map(|line| {
+        let known = KNOWN.iter();
+        known.filter_map(move |(parts, plain)| {
+            parts
+                .iter()
+                .any(|part| line.contains(part))
+                .then_some(*plain)
+        })
+    });
+    said.next()
 }
 
 /// The plugins that go into a game are those of the saved file.
@@ -820,6 +854,25 @@ mod tests {
         for line in ["  Compiling error-code v1", "errors are rare", "é", ""] {
             assert!(!is_error_line(line), "{line}");
         }
+    }
+
+    #[test]
+    fn a_known_failure_is_said_in_plain_words() {
+        let lines = |text: &[&str]| text.iter().map(|line| line.to_string()).collect::<Vec<_>>();
+        let full = lines(&[
+            "   Compiling game v0.1.0",
+            "error: linking with `cc` failed: No space left on device",
+        ]);
+        assert_eq!(
+            in_plain_words(&full),
+            Some("The disk is full. Free some space and try again.")
+        );
+        // A line that is no error, and an error that nobody has words for.
+        assert_eq!(in_plain_words(&lines(&["Permission denied is rare"])), None);
+        assert_eq!(
+            in_plain_words(&lines(&["error[E0308]: mismatched types"])),
+            None
+        );
     }
 
     #[test]
