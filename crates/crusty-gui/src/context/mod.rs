@@ -741,6 +741,12 @@ impl Context {
         self.predicted_dt
     }
     #[inline]
+    /// No tooltip appears while this is called in each frame: for a window
+    /// that took the keyboard and left the pointer on something behind it.
+    pub fn hold_tooltips(&mut self) {
+        self.tooltip.hover_start = self.time;
+    }
+
     pub fn time(&self) -> f64 {
         self.time
     }
