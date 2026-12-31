@@ -1,5 +1,5 @@
 //! The list of what was changed while the game ran, which the chip on the picture opens after
-//! Stop: what each value was, and what it would be.
+//! Stop: what each value was, what it would be, and a check for those that the scene gets.
 
 use std::collections::HashMap;
 
@@ -8,7 +8,9 @@ use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
-use crusty_gui::widgets::{show_tooltip_for, Button, ButtonBar, ScrollArea, SectionTitle};
+use crusty_gui::widgets::{
+    show_tooltip_for, Button, ButtonBar, Checkbox, ScrollArea, SectionTitle,
+};
 use schema::Value;
 
 use super::dialogs_crusty::dialog_window;
@@ -23,16 +25,46 @@ const WIDTH: f32 = 600.0;
 const NAME_W: f32 = 180.0;
 const GAP: f32 = 8.0;
 const LIST_H: f32 = 320.0;
+/// What the buttons that discard say.
+pub(super) const DISCARD: &str = "The scene stays as it was before Play";
 
 /// What is to become of the changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangesAnswer {
+    /// Those that have their check.
     Keep,
     /// Opens the list.
     Show,
-    /// Closes it.
+    /// Closes it: they wait.
     Close,
     Discard,
+    /// Gives this row of the list its check, or takes it away.
+    Check {
+        row: usize,
+        is_kept: bool,
+    },
+    /// Undoes `Discard`.
+    BringBack,
+}
+
+/// The button that keeps them, which says how many of them that are.
+pub(super) fn keep_button(changes: &PlayChanges) -> Button {
+    let (kept, all) = (changes.kept(), changes.len());
+    let label = match (kept, all) {
+        (1, 1) => "Keep".to_string(),
+        _ if kept == all => format!("Keep All {all}"),
+        _ => format!("Keep {kept} of {all}"),
+    };
+    let why = match (kept, changes.can_keep()) {
+        (0, 0) => Some("The scene has no place for any of them"),
+        (0, _) => Some("Check a value to keep it"),
+        _ => None,
+    };
+    let button = Button::new(label).name("Keep").blocked(why);
+    match why {
+        Some(_) => button,
+        None => button.tooltip("Puts them into the scene, as one step that Undo takes back"),
+    }
 }
 
 pub fn play_changes_window(
@@ -50,21 +82,22 @@ pub fn play_changes_window(
         let list = ScrollArea::new(LIST_H).keep_gutter().inset(0.0);
         list.show(ui, |ui| {
             let mut last = None;
-            for change in changes.iter() {
+            for (at, change) in changes.iter().enumerate() {
                 let of = (&change.object, &change.component);
                 if last.replace(of) != Some(of) {
                     let title = format!("{} / {}", change.object, change.component);
                     SectionTitle::new(&title).show(ui);
                 }
-                row(ui, &objects, change);
+                if let Some(is_kept) = row(ui, &objects, change) {
+                    answer = Some(ChangesAnswer::Check { row: at, is_kept });
+                }
             }
         });
         ui.add_space(12.0);
-        let keep = "Puts them into the scene, as one step that Undo takes back.";
         let bar = ButtonBar::new()
-            .left(Button::new("Discard").danger_outline())
-            .right(Button::new("Close"))
-            .right(Button::new("Keep").tooltip(keep).primary());
+            .left(Button::new("Discard").tooltip(DISCARD).danger_outline())
+            .right(Button::new("Decide Later").tooltip("They wait until the next Play"))
+            .right(keep_button(changes).primary());
         match bar.show(ui) {
             Some(0) => answer = Some(ChangesAnswer::Discard),
             Some(1) => answer = Some(ChangesAnswer::Close),
@@ -78,7 +111,8 @@ pub fn play_changes_window(
     if !open {
         answer = answer.or(Some(ChangesAnswer::Close));
     }
-    if answer.is_some() {
+    let is_done = |answer| !matches!(answer, ChangesAnswer::Check { .. });
+    if answer.is_some_and(is_done) {
         // The button has the keys, and is not drawn again.
         ui.ctx_mut().clear_focus();
     }
@@ -112,32 +146,50 @@ fn heads(ui: &mut Ui) {
     }
 }
 
-fn row(ui: &mut Ui, objects: &SceneObjects<'_>, change: &PlayChange) {
+/// Returns whether it is to be kept, when somebody clicked its check.
+fn row(ui: &mut Ui, objects: &SceneObjects<'_>, change: &PlayChange) -> Option<bool> {
     let width = ui.available_size().x;
     let [name, old, new] = columns(ui, width);
-    let (font, color) = (ui.style().fonts.body, ui.style().palette.text);
-    let shown = ui
-        .painter()
-        .elide(&change.field, font, name.width(), Elide::End);
-    super::pick_list::line_text(ui, name.min.x, name, name.width(), &shown, color);
+    let style = ui.style();
+    let (font, color) = (style.fonts.body, style.palette.text);
+    let lead = style.sizes.checkbox + style.spacing.box_label_gap;
+    let room = name.width() - lead;
+    let shown = ui.painter().elide(&change.field, font, room, Elide::End);
+    let no_room = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    let of = (&change.object, &change.component, &change.field);
+    let mut is_kept = change.is_kept;
+    let mut clicked = false;
+    if change.left_out.is_none() {
+        let id = ui.alloc_id((of, "keep"));
+        ui.run_at(name, Direction::LeftToRight, id, no_room, |ui| {
+            // In the middle of the row, whose fields are higher.
+            let high = ui.painter().measure_text(&shown, font, None).y;
+            let high = high.max(style.sizes.checkbox);
+            let top = name.min.y + ((name.height() - high) * 0.5).round();
+            ui.set_cursor(Pos2::new(name.min.x, top));
+            ui.name_next(&change.field);
+            clicked = Checkbox::new(&mut is_kept, &shown).show(ui).clicked;
+        });
+    } else {
+        super::pick_list::line_text(ui, name.min.x + lead, name, room, &shown, color);
+    }
     if shown != change.field && ui.contains_pointer(name) {
         show_tooltip_for(ui, name, &change.field);
     }
     if let Some(why) = change.left_out {
         left_out(ui, Rect::from_min_max(old.min, new.max), change, why);
         ui.add_space(4.0);
-        return;
+        return None;
     }
     for (rect, what, value) in [
         (old, "before", change.old.as_ref()),
         (new, "now", change.now.as_ref()),
     ] {
-        let options = UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        };
-        let id = ui.alloc_id((&change.object, &change.component, &change.field, what));
-        ui.run_at(rect, Direction::TopDown, id, options, |ui| {
+        let id = ui.alloc_id((of, what));
+        ui.run_at(rect, Direction::TopDown, id, no_room, |ui| {
             ui.named(&change.field, |ui| {
                 ui.named(what, |ui| {
                     value_in(ui, objects, change, value.unwrap_or(&Value::None));
@@ -146,6 +198,7 @@ fn row(ui: &mut Ui, objects: &SceneObjects<'_>, change: &PlayChange) {
         });
     }
     ui.add_space(4.0);
+    clicked.then_some(is_kept)
 }
 
 /// In the place of both values: why the scene cannot have the new one.

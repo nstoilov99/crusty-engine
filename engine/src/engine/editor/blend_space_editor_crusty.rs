@@ -2,7 +2,7 @@
 //! the table of samples under them, and beside them the axes and who plays the blend space.
 //! In a tab that is too low for all three the table is in the panel at the side.
 
-use super::asset_browser::{file_ref, AssetBrowserPanel, AssetRegistry, AssetUses, BrowserKind};
+use super::asset_browser::{file_ref, AssetBrowserPanel, AssetRegistry, BrowserKind};
 use super::asset_docs::{
     facts::users,
     split_bar,
@@ -241,21 +241,10 @@ struct AssetFields<'a> {
 
 /// Who has the blend space in it, to go there.
 fn used_by(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFields) {
-    let frame = ui.ctx().frame_index();
-    // Looked for again when the tab comes back: meanwhile a graph may have been saved.
-    let is_new = |(drawn, _): &(u64, Vec<String>)| frame.wrapping_sub(*drawn) <= 1;
-    let (drawn, files) = match state.used_by.take().filter(is_new) {
-        Some(known) => known,
-        None => {
-            let mut uses = AssetUses::default();
-            uses.saved(&state.path, &AssetFiles::game(), &fields.assets.registry);
-            (frame, uses.files())
-        }
-    };
     let nothing = "Nothing plays it yet. An animation graph does, with a Blend Space node";
     let (icons, assets) = (fields.icons, &mut *fields.assets);
-    users(ui, &state.path, nothing, Some(&files), icons, assets);
-    state.used_by = Some((drawn.max(frame), files));
+    let files = state.used_by.of(ui, &state.path, assets);
+    users(ui, &state.path, nothing, Some(files), icons, assets);
 }
 
 // ── the axes ────────────────────────────────────────────────────────────────

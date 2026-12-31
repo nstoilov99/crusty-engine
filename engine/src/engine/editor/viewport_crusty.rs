@@ -20,8 +20,8 @@ use crusty_gui::widgets::{
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
 use super::hints::leave_hints;
 use super::icons::own_colors;
-use super::play_changes_crusty::ChangesAnswer;
-use super::play_edits::PlayChanges;
+use super::play_changes_crusty::{keep_button, ChangesAnswer, DISCARD};
+use super::play_edits::AfterPlay;
 use super::play_mode::PlayView;
 use super::sculpt_mode::{brush, BrushInput, BrushSummary, Ground, SculptMode};
 use super::snap::{
@@ -82,7 +82,7 @@ pub struct ViewportPanelCtx<'a> {
     pub scene: SceneView<'a>,
     pub play: PlayView,
     /// What was changed while it ran, until somebody keeps it or lets it go.
-    pub changes: Option<&'a PlayChanges>,
+    pub changes: Option<&'a AfterPlay>,
     /// SVG file stem → crusty texture id.
     pub icons: &'a HashMap<String, TextureId>,
     /// The host leaf's tab strip is hidden — the corner triangle occupies
@@ -389,7 +389,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     }
     let changes = ctx.changes.filter(|_| ctx.play.mode == PlayMode::Edit);
     if let Some(changes) = changes {
-        let width = changes_width(ui, changes.len());
+        let width = changes_width(ui, changes);
         // At one place in every width: it has buttons.
         overlay.changes = overlay.chip_below(image_rect, width);
     }
@@ -678,7 +678,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
 
     play_frame(ui, image_rect, &overlay, ctx.play);
     if let Some((changes, rect)) = changes.zip(overlay.changes) {
-        action.changes = changes_chip(ui, rect, changes.len());
+        action.changes = changes_chip(ui, rect, changes);
     }
     // With the pointer over the picture, Tab starts at its tools.
     if *ctx.viewport_hovered {
@@ -903,43 +903,47 @@ fn play_chip(play: PlayView, color: Color) -> Chip<'static> {
     }
 }
 
-const KEEP: [(&str, ChangesAnswer, &str); 3] = [
-    (
-        "Keep",
-        ChangesAnswer::Keep,
-        "Keep\nPuts them into the scene, as one step that Undo takes back.",
-    ),
-    ("Show", ChangesAnswer::Show, "Show what was changed"),
-    (
-        "Discard",
-        ChangesAnswer::Discard,
-        "Discard (Esc)\nThe scene stays as it was before Play.",
-    ),
-];
-
-/// How many values were changed while the game ran.
-fn changes_text(count: usize) -> String {
-    match count {
-        1 => "1 value changed while playing".into(),
-        count => format!("{count} values changed while playing"),
+/// What the chip says about the values that were changed while the game ran, and its buttons.
+fn changes_parts(after: &AfterPlay) -> (String, Vec<(Button, ChangesAnswer)>) {
+    let values = match after.changes.len() {
+        1 => "1 value".to_string(),
+        count => format!("{count} values"),
+    };
+    if after.is_discarded() {
+        let undo = Button::new("Undo").tooltip("Brings back what you discarded");
+        let text = format!("{values} discarded");
+        return (text, vec![(undo, ChangesAnswer::BringBack)]);
     }
+    let show = Button::new("Show").tooltip("Show what was changed");
+    let discard = Button::new("Discard").tooltip(format!("{DISCARD} (Esc)"));
+    let buttons = vec![
+        (keep_button(&after.changes), ChangesAnswer::Keep),
+        (show, ChangesAnswer::Show),
+        (discard.danger_outline(), ChangesAnswer::Discard),
+    ];
+    (format!("{values} changed while playing"), buttons)
 }
 
-fn changes_width(ui: &mut Ui, count: usize) -> f32 {
+fn changes_width(ui: &mut Ui, after: &AfterPlay) -> f32 {
     let font = ui.style().fonts.body;
-    let text = changes_text(count);
+    let (text, buttons) = changes_parts(after);
     let mut painter = ui.painter();
     let text = painter.measure_text_family(&text, font, None, FontFamily::Medium);
-    let buttons = KEEP.map(|(label, ..)| Button::new(label).desired_size(ui).x + CHIP_GAP);
-    (CHIP_PAD + text.x + CHIP_PART - CHIP_GAP + buttons.iter().sum::<f32>() + GROUP_PAD).ceil()
+    let buttons = buttons
+        .iter()
+        .map(|(it, _)| it.desired_size(ui).x + CHIP_GAP);
+    (CHIP_PAD + text.x + CHIP_PART - CHIP_GAP + buttons.sum::<f32>() + GROUP_PAD).ceil()
 }
 
 /// After Stop, where the state of the game was: the way to keep what was changed.
-fn changes_chip(ui: &mut Ui, rect: Rect, count: usize) -> Option<ChangesAnswer> {
+fn changes_chip(ui: &mut Ui, rect: Rect, after: &AfterPlay) -> Option<ChangesAnswer> {
     let style = ui.style();
-    let text = changes_text(count);
+    let (text, buttons) = changes_parts(after);
     let id = ui.alloc_id("vp_changes");
-    ui.name_next("play changes");
+    ui.name_next(match after.is_discarded() {
+        true => "discarded changes",
+        false => "play changes",
+    });
     ui.record(id, crusty_gui::ui_tree::WidgetKind::Label, &text, rect);
     group(ui, rect);
     let font = style.fonts.body;
@@ -950,8 +954,7 @@ fn changes_chip(ui: &mut Ui, rect: Rect, count: usize) -> Option<ChangesAnswer> 
         .text_family(at, &text, font, color, None, medium);
     let mut x = at.x + used.x + CHIP_PART;
     let mut answer = None;
-    for (label, does, tip) in KEEP {
-        let button = Button::new(label).tooltip(tip);
+    for (button, does) in buttons {
         let size = Vec2::new(button.desired_size(ui).x, BUTTON_H);
         let at = Rect::from_min_size(Pos2::new(x, rect.min.y + GROUP_PAD), size);
         if button.at(at).show(ui).clicked {

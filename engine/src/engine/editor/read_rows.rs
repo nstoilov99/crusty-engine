@@ -13,7 +13,8 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    decimals_of, format_number, hex_of, show_tooltip_for, unit_suffix, ColorField, MIXED,
+    decimals_of, format_number, hex_of, show_tooltip_for, unit_suffix, with_unit_of, ColorField,
+    MIXED,
 };
 use glam::Quat;
 use schema::{Angle, Field, Kind, Step, Value};
@@ -24,19 +25,14 @@ use super::icons::{own_colors, paint_icon};
 use super::input_labels::pretty_name;
 use super::inspector_panel::quaternion_to_euler_degrees;
 use super::pick_list::Picture;
-use super::row_layout::{
-    axis_colors, cut_path, draw_label, label_width, sentence, LabelOf, END_W, FIELD_H, GAP,
-    LABEL_ABOVE_H,
-};
+use super::row_layout::{axis_colors, cut_path, sentence, FIELD_H, GAP};
 use super::rows::{
-    alone, cell_widths, field_label, is_hidden, is_pointed, is_vector, line, mixed_fits, numbers,
-    screen_color, unknown, About, Line, Objects, INDENT,
+    alone, cell_widths, common_decimals, field_label, is_hidden, is_pointed, is_vector, line,
+    mixed_fits, numbers, screen_color, unknown, About, Line, Objects, INDENT,
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
 
-/// Between two that are on or off in a line.
-const STATE_GAP: f32 = 12.0;
 /// What an empty slot says, as that of an asset does.
 const NOTHING: &str = "None";
 /// What a value says that the game has only at times, while it has none.
@@ -164,73 +160,6 @@ impl<'a> ReadRows<'a> {
         let others = std::mem::replace(&mut self.others, others);
         self.called(ui, label, field, value);
         self.others = others;
-    }
-
-    /// What is on or off, in one row: before each its tick, as the rows of the components
-    /// below have it. One alone is a row like any other.
-    pub fn switches(&mut self, ui: &mut Ui, fields: &[&Field], value: &Value) {
-        if let [field] = fields {
-            self.field(ui, field, value.field(&field.key));
-            return;
-        }
-        let style = ui.style();
-        let font = style.fonts.body;
-        let lead = style.sizes.checkbox + style.spacing.box_label_gap;
-        let mut states = Vec::new();
-        let mut widest = 0.0_f32;
-        for field in fields {
-            let Some(Value::Bool(on)) = value.field(&field.key) else {
-                continue;
-            };
-            let label = field_label(field);
-            let same = |other: &Value| other.field(&field.key) == Some(&Value::Bool(*on));
-            let state = self.others.iter().all(same).then_some(*on);
-            let shown = match state {
-                None => format!("{label}: {MIXED}"),
-                Some(_) => label.clone(),
-            };
-            widest = widest.max(lead + ui.painter().measure_text(&shown, font, None).x);
-            states.push((field, label, shown, state));
-        }
-        let width = ui.available_size().x;
-        let grid = StateGrid::of(width, states.len(), widest);
-        let all = ui.allocate(Vec2::new(width, grid.height()));
-        let line = Rect::from_min_size(all.min, Vec2::new(width, FIELD_H));
-        let about = LabelOf {
-            text: "State",
-            ..Default::default()
-        };
-        draw_label(ui, line, line, about, label_width(width));
-        for (place, (field, label, shown, state)) in states.into_iter().enumerate() {
-            let cell = grid.cell(place).translate(all.min.to_vec2());
-            read_box(ui, cell, state);
-            // What is on stands out; what is off is still to be read.
-            let text = match state {
-                Some(true) => style.palette.text,
-                _ => style.palette.text_secondary,
-            };
-            let size = ui.painter().measure_text(&shown, font, None);
-            let text_at = Pos2::new(cell.min.x + lead, cell.center().y - size.y * 0.5);
-            ui.painter().text(text_at, &shown, font, text, None);
-            let id = ui.alloc_id(&field.key);
-            ui.name_next(&label);
-            if let Some(node) = ui.record(id, WidgetKind::Label, &shown, cell) {
-                node.checked = Some(state == Some(true));
-            }
-            if ui.contains_pointer(cell) {
-                self.pointed = Some(vec![Step::Field(field.key.clone())]);
-                let now = match state {
-                    None => "Not the same for all",
-                    Some(true) => "Yes",
-                    Some(false) => "No",
-                };
-                let tip = match field.help.is_empty() {
-                    true => format!("{label}: {now}"),
-                    false => format!("{label}: {now}\n{}", field.help),
-                };
-                show_tooltip_for(ui, cell, &tip);
-            }
-        }
     }
 
     fn below(&mut self, step: Step, draw: impl FnOnce(&mut Self)) {
@@ -399,7 +328,7 @@ impl<'a> ReadRows<'a> {
                     is_read_only: true,
                     ..AssetField::new(ui.alloc_id(("asset", about.label)), about.label, types)
                 };
-                let line = field.line(ui.available_size().x);
+                let line = field.line(ui.available_size().x, path);
                 let line = line.translate(ui.cursor().to_vec2());
                 self.first.get_or_insert(line);
                 if let Some(Pictures { assets, icons }) = &mut self.pictures {
@@ -472,6 +401,22 @@ impl<'a> ReadRows<'a> {
                 self.row(ui, about, |_, ui, room| {
                     let room = slot(ui, room);
                     path_text(ui, room, text);
+                });
+            }
+            // What the game does is no switch, on or off.
+            (_, Value::Bool(on)) if self.is_live => {
+                let palette = ui.style().palette;
+                let (text, color) = match on {
+                    true => ("Yes", palette.text),
+                    false => ("No", palette.text_secondary),
+                };
+                self.row(ui, about, |_, ui, room| {
+                    let room = slot(ui, room);
+                    super::pick_list::line_text(ui, room.min.x, room, room.width(), text, color);
+                    let id = ui.alloc_id("value");
+                    if let Some(node) = ui.record(id, WidgetKind::Label, "", room) {
+                        (node.text, node.checked) = (text.into(), Some(*on));
+                    }
                 });
             }
             (_, Value::Bool(on)) => {
@@ -611,6 +556,10 @@ impl<'a> ReadRows<'a> {
             };
             let is_angle = unit == "\u{b0}";
             let last = numbers.len().saturating_sub(1);
+            let digits = match rows.is_moving {
+                true => None,
+                false => common_decimals(ui, numbers, each),
+            };
             for (place, number) in numbers.iter().enumerate() {
                 let (name, color) = axes.get(place).copied().unwrap_or(("W", dim));
                 let left = room.min.x + (each + GAP) * place as f32;
@@ -634,7 +583,10 @@ impl<'a> ReadRows<'a> {
                     read_out(ui, inner, &[word(mixed, dim)], MIXED);
                     continue;
                 }
-                let whole = rows.shown(*number, unit);
+                let whole = match digits {
+                    Some(digits) => format_number(*number, digits, digits),
+                    None => rows.shown(*number, unit),
+                };
                 let shown = fitted(ui, *number, &whole, inner);
                 // A script sees the small step that one decimal hides.
                 read_out(ui, inner, &[shown], &at_rest(*number, unit));
@@ -891,63 +843,29 @@ pub(super) fn path_text(ui: &mut Ui, room: Rect, text: &str) {
     }
 }
 
-/// Where the states of a component are in their row, which begins at 0, 0.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct StateGrid {
-    start: Pos2,
-    columns: usize,
-    lines: usize,
-    column: f32,
-}
-
-impl StateGrid {
-    /// All in one line of equal columns: beside the label, or below it where there is more
-    /// room. If that is not enough either, one below the other. The widest state is this
-    /// `widest`.
-    fn of(width: f32, count: usize, widest: f32) -> Self {
-        let count = count.max(1);
-        let beside = label_width(width);
-        let each = |start: f32| {
-            let room = width - start - END_W + STATE_GAP;
-            room / count as f32 - STATE_GAP
-        };
-        let (start, columns) = match (each(beside) >= widest, each(0.0) >= widest) {
-            (true, _) => (Pos2::new(beside, 0.0), count),
-            (false, true) => (Pos2::new(0.0, LABEL_ABOVE_H), count),
-            (false, false) => (Pos2::new(beside, 0.0), 1),
-        };
-        let column = match columns {
-            1 => (width - start.x - END_W).max(1.0),
-            _ => each(start.x),
-        };
-        Self {
-            start,
-            columns,
-            lines: count.div_ceil(columns),
-            column,
-        }
+/// What [`swatch`] shows of a colour: itself and its digits. Of a light that is brighter than
+/// white that is the colour of it, and how many times it is so bright, as in the material editor.
+fn color_shown(numbers: &[f32], srgb: bool) -> Option<(Color, String)> {
+    let has_alpha = numbers.len() > 3;
+    let most = numbers
+        .iter()
+        .take(3)
+        .fold(1.0_f32, |most, it| most.max(*it));
+    let is_color = numbers.iter().all(|it| it.is_finite() && *it >= 0.0);
+    if !is_color || most > 1.0 && has_alpha {
+        return Some((screen_color(numbers, srgb)?, parts_of(numbers)));
     }
-
-    fn height(self) -> f32 {
-        self.start.y + self.lines as f32 * FIELD_H
-    }
-
-    fn cell(self, place: usize) -> Rect {
-        let at = Vec2::new(
-            (place % self.columns) as f32 * (self.column + STATE_GAP),
-            (place / self.columns) as f32 * FIELD_H,
-        );
-        Rect::from_min_size(self.start + at, Vec2::new(self.column, FIELD_H))
-    }
-}
-
-/// What [`swatch`] says of a colour: its digits, or its numbers where those cannot say of a
-/// light that it is brighter than white.
-fn color_text(color: Color, numbers: &[f32]) -> String {
-    match numbers.iter().all(|part| (0.0..=1.0).contains(part)) {
-        true => hex_of(color, numbers.len() > 3),
-        false => parts_of(numbers),
-    }
+    let of_most: Vec<_> = numbers.iter().map(|it| it / most).collect();
+    let color = screen_color(&of_most, srgb)?;
+    let digits = hex_of(color, has_alpha);
+    let text = match most > 1.0 {
+        true => format!(
+            "{digits} {}",
+            with_unit_of(&format_number(most, 1, 2), "\u{d7}")
+        ),
+        false => digits,
+    };
+    Some((color, text))
 }
 
 fn parts_of(numbers: &[f32]) -> String {
@@ -957,12 +875,11 @@ fn parts_of(numbers: &[f32]) -> String {
 
 /// The room that all of a [`swatch`] needs.
 fn swatch_width(ui: &mut Ui, numbers: &[f32], srgb: bool) -> f32 {
-    let Some(color) = screen_color(numbers, srgb) else {
+    let Some((_, text)) = color_shown(numbers, srgb) else {
         return 0.0;
     };
     let (width, gap) = ColorField::SWATCH;
     let font = ui.style().fonts.body;
-    let text = color_text(color, numbers);
     let text = ui
         .painter()
         .measure_text_family(&text, font, None, FontFamily::Mono);
@@ -970,7 +887,7 @@ fn swatch_width(ui: &mut Ui, numbers: &[f32], srgb: bool) -> f32 {
 }
 
 fn swatch(ui: &mut Ui, room: Rect, numbers: &[f32], srgb: bool) {
-    let Some(color) = screen_color(numbers, srgb) else {
+    let Some((color, text)) = color_shown(numbers, srgb) else {
         return;
     };
     let style = ui.style();
@@ -981,7 +898,7 @@ fn swatch(ui: &mut Ui, room: Rect, numbers: &[f32], srgb: bool) {
     ui.painter().rect_filled(chip, round, color);
     let (border, line) = (style.metrics.border, style.palette.stroke);
     ui.painter().rect_stroke(chip, round, border, line);
-    let (parts, text) = (parts_of(numbers), color_text(color, numbers));
+    let parts = parts_of(numbers);
     let left = Rect::from_min_max(Pos2::new(chip.max.x + gap, room.min.y), room.max);
     let left = slot(ui, left);
     let mono = Piece::new(&text, FontFamily::Mono, style.palette.text);
@@ -996,20 +913,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn states_are_in_one_line_or_one_below_the_other() {
-        // Beside the label, in columns of one width that end where the fields do.
-        let wide = StateGrid::of(600.0, 3, 80.0);
-        assert_eq!((wide.columns, wide.lines, wide.start.y), (3, 1, 0.0));
-        assert!((wide.cell(2).max.x - (600.0 - END_W)).abs() < 0.01);
-        assert_eq!(wide.cell(1).width(), wide.cell(0).width());
-        // Below it, where all three have room there.
-        let panel = StateGrid::of(326.0, 3, 80.0);
-        assert_eq!((panel.columns, panel.start.x), (3, 0.0));
-        assert_eq!(panel.height(), LABEL_ABOVE_H + FIELD_H);
-        // Never two and one.
-        let narrow = StateGrid::of(212.0, 3, 80.0);
-        assert_eq!((narrow.columns, narrow.lines), (1, 3));
-        assert_eq!(narrow.cell(1).min.x, narrow.cell(0).min.x);
-        assert_eq!(narrow.height(), 3.0 * FIELD_H);
+    fn a_light_brighter_than_white_has_its_color_and_how_many_times() {
+        let text = |numbers: &[f32]| color_shown(numbers, false).map(|(_, text)| text);
+        let red = hex_of(Color::rgb(1.0, 0.0, 0.0), false);
+        assert_eq!(text(&[1.0, 0.0, 0.0]).as_ref(), Some(&red));
+        assert_eq!(text(&[3.0, 0.0, 0.0]), Some(format!("{red} \u{d7}3.0")));
+        let [bright, plain] = [[3.0, 1.5, 0.0], [1.0, 0.5, 0.0]].map(|it| color_shown(&it, false));
+        assert_eq!(bright.map(|it| it.0), plain.map(|it| it.0));
+        // What is no light has its numbers.
+        assert_eq!(text(&[-1.0, 0.0, 0.0]), Some(parts_of(&[-1.0, 0.0, 0.0])));
     }
 }

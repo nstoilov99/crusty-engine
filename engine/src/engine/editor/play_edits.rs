@@ -3,6 +3,7 @@
 //! changed can then go into the scene as one edit, see [`PlayChanges::keep`].
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use glam::Quat;
 use hecs::Entity;
@@ -17,8 +18,9 @@ use super::inspector_crusty::material_of;
 use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
 use super::instance_look::field_at;
 use super::row_layout::label_of;
+use super::scene_tab::SceneId;
 use crate::engine::ecs::components::MeshRenderer;
-use crate::engine::ecs::{Name, SceneView};
+use crate::engine::ecs::{ComponentRegistry, Name, SceneView};
 use crate::engine::physics::RigidBody;
 use crate::engine::scene::links::TRANSFORM;
 
@@ -46,6 +48,9 @@ enum Given {
     Turn(Turn),
 }
 
+/// Where a row of the list is: the object, the component, and the path in it.
+type Place = (Uuid, Part, Vec<Step>);
+
 /// What somebody gave for one place of an object.
 #[derive(Debug, Clone)]
 struct Asked {
@@ -60,6 +65,43 @@ struct Asked {
 impl Asked {
     fn is_at(&self, other: &Self) -> bool {
         (self.id, &self.part, &self.path) == (other.id, &other.part, &other.path)
+    }
+
+    /// One for each item of a list, which has a row of its own.
+    fn each_item(self, doc: &SceneDocument) -> Vec<Self> {
+        let Part::Component(key) = &self.part else {
+            return vec![self];
+        };
+        let ty = doc.registry.get(key).map(|it| it.ty);
+        let is_list = ty.is_some_and(|ty| matches!(ty.kind_at(&self.path), Some(Kind::List(_))));
+        let Given::Items(items) = &self.given else {
+            return vec![self];
+        };
+        let given: Vec<_> = (0..items.len()).filter(|at| items[*at].is_some()).collect();
+        if !is_list || given.len() < 2 {
+            return vec![self];
+        }
+        let alone = |at: usize| {
+            let mut only = vec![None; items.len()];
+            only[at] = items[at].clone();
+            Self {
+                given: Given::Items(only),
+                ..self.clone()
+            }
+        };
+        given.into_iter().map(alone).collect()
+    }
+
+    /// Whether it is about what the row at `place` shows, about more, or about a part of it.
+    fn is_about(&self, (id, part, path): &Place) -> bool {
+        let mut own = self.path.clone();
+        if let Given::Items(items) = &self.given {
+            let mut given = (0..items.len()).filter(|at| items[*at].is_some());
+            if let (Some(only), None) = (given.next(), given.next()) {
+                own.push(Step::Index(only));
+            }
+        }
+        (self.id, &self.part) == (*id, part) && (own.starts_with(path) || path.starts_with(&own))
     }
 
     /// `later` was given for the same place.
@@ -85,7 +127,16 @@ impl Asked {
         };
         let ty = doc.registry.get(key).ok_or(NO_PLACE)?.ty;
         let old = now.value().ok_or(NO_PLACE)?;
-        let value = match (&self.given, old.at(&self.path)) {
+        // The slots of a mesh that names no material show those of its file.
+        let of_mesh = match (&self.given, old.at(&self.path)) {
+            (Given::Items(new), Some(Value::List(list)))
+                if self.own.len() == new.len() && is_unset(list) =>
+            {
+                Some(Value::List(shown_materials(list, &self.own)))
+            }
+            _ => None,
+        };
+        let value = match (&self.given, of_mesh.as_ref().or(old.at(&self.path))) {
             (Given::Whole(value), _) => value.clone(),
             (Given::Items(new), Some(Value::List(own))) if own.len() == new.len() => {
                 let each = own.iter().zip(new);
@@ -140,8 +191,16 @@ fn asked_by(step: &ChangeCommand, doc: &SceneDocument) -> Vec<Asked> {
         let component = doc.registry.get(key)?;
         // Its four numbers say nothing alone.
         let is_one = component.ty.kind_at(&put.path) == Some(&Kind::Rotation);
-        let now = component.read(doc.world, *found.get(id)?)?;
+        let entity = *found.get(id)?;
+        let now = component.read(doc.world, entity)?;
+        let own = match put.path == materials() {
+            true => own_materials(doc, entity),
+            false => Vec::new(),
+        };
         match (value, now.at(&put.path)?) {
+            (Value::List(new), Value::List(old)) if own.len() == new.len() && is_unset(old) => {
+                Some((new, shown_materials(old, &own)))
+            }
             (Value::List(new), Value::List(old)) if !is_one && new.len() == old.len() => {
                 Some((new, old.clone()))
             }
@@ -178,17 +237,34 @@ fn asked_by(step: &ChangeCommand, doc: &SceneDocument) -> Vec<Asked> {
             _ => Given::Whole(None),
         };
         let entity = found.get(id).filter(|_| put.path == materials());
-        let mesh = entity.and_then(|it| doc.world.get::<&MeshRenderer>(*it).ok());
-        let own = mesh.as_ref().and_then(|it| it.own_materials());
         Asked {
             id: *id,
             part: part.clone(),
             path: put.path.clone(),
             given,
-            own: own.unwrap_or_default().to_vec(),
+            own: entity.map_or_else(Vec::new, |it| own_materials(doc, *it)),
         }
     });
     asked.collect()
+}
+
+/// The materials in the file of its mesh.
+fn own_materials(doc: &SceneDocument, entity: Entity) -> Vec<String> {
+    let mesh = doc.world.get::<&MeshRenderer>(entity).ok();
+    let own = mesh.as_ref().and_then(|it| it.own_materials());
+    own.unwrap_or_default().to_vec()
+}
+
+/// Whether the materials of a mesh are those of its file.
+fn is_unset(list: &[Value]) -> bool {
+    let mut all = list.iter();
+    all.all(|it| it.as_text().is_some_and(str::is_empty))
+}
+
+/// What the slots of a mesh show that has so many in its file.
+fn shown_materials(list: &[Value], own: &[String]) -> Vec<Value> {
+    let shown = |at| Value::Text(material_of(list, own, at).into());
+    (0..own.len()).map(shown).collect()
 }
 
 /// Where a mesh has its materials.
@@ -203,12 +279,12 @@ struct Outcome<'a> {
 }
 
 impl<'a> Outcome<'a> {
-    fn of(doc: &SceneDocument, asked: &'a [Asked]) -> Self {
+    fn of(doc: &SceneDocument, asked: &[&'a Asked]) -> Self {
         let found = doc.find_all(&asked.iter().map(|it| it.id).collect());
         let mut parts: Vec<(Uuid, Edited)> = Vec::new();
         let mut places: HashMap<Uuid, Vec<usize>> = HashMap::new();
         let mut left_out: Vec<(&Asked, _)> = Vec::new();
-        for asked in asked {
+        for &asked in asked {
             // The last word on a place counts.
             left_out.retain(|(it, _)| !it.is_at(asked));
             let Some(&entity) = found.get(&asked.id) else {
@@ -372,7 +448,7 @@ impl PlayEdits {
     pub fn redo(&mut self, doc: &mut SceneDocument) -> Result<Option<Done>, String> {
         self.finish();
         while let Some(mut edit) = self.undone.pop() {
-            let outcome = Outcome::of(doc, &edit.asked);
+            let outcome = Outcome::of(doc, &edit.asked.iter().collect::<Vec<_>>());
             let is_gone = outcome.parts.is_empty();
             let description = edit.back.description().to_string();
             edit.back = outcome.command(description.clone());
@@ -385,6 +461,47 @@ impl PlayEdits {
             }
         }
         Ok(None)
+    }
+
+    /// What was there in these objects before somebody changed it, where that is not so now.
+    pub fn was_before(
+        &self,
+        scene: SceneView<'_>,
+        registry: &ComponentRegistry,
+        of: &[Entity],
+    ) -> Vec<WasBefore> {
+        let edits = self.done.iter().chain(&self.open);
+        let mut all: Vec<WasBefore> = Vec::new();
+        for (id, part, put) in edits.flat_map(|edit| edit.back.changes()) {
+            let Part::Component(key) = part else {
+                continue;
+            };
+            let is_known = |it: &WasBefore| {
+                it.id == *id && it.component == *key && put.path.starts_with(&it.path)
+            };
+            // The first edit of a place has what was there when the game began.
+            if all.iter().any(is_known) {
+                continue;
+            }
+            all.push(WasBefore {
+                id: *id,
+                component: key.clone(),
+                path: put.path.clone(),
+                old: match &put.new {
+                    New::Value { value, .. } => Some(value.clone()),
+                    _ => None,
+                },
+            });
+        }
+        let ids: Vec<_> = of.iter().map(|it| scene.id_of(*it)).collect();
+        let is_so = |it: &WasBefore| {
+            let at = ids.iter().position(|id| *id == Some(it.id))?;
+            let component = registry.get(&it.component)?;
+            let now = component.read(scene.world(), of[at])?;
+            Some(now.at(&it.path) == it.old.as_ref())
+        };
+        all.retain(|it| is_so(it) == Some(false));
+        all
     }
 
     /// What is different with them from the scene `doc`, which is as it was before the game.
@@ -400,7 +517,7 @@ impl PlayEdits {
                 {
                     last.take_in(next);
                 }
-                _ => asked.push(next),
+                _ => asked.extend(next.each_item(doc)),
             }
         }
         // The game made the others.
@@ -415,6 +532,7 @@ impl PlayEdits {
         };
         let names = found.into_iter().map(name).collect();
         let mut changes = PlayChanges {
+            is_dropped: vec![false; asked.len()],
             asked,
             names,
             rows: Vec::new(),
@@ -422,6 +540,15 @@ impl PlayEdits {
         changes.look_again(doc);
         changes
     }
+}
+
+/// A place that somebody changed while the game runs, and what was there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WasBefore {
+    pub id: Uuid,
+    pub component: schema::Name,
+    pub path: Vec<Step>,
+    pub old: Option<Value>,
 }
 
 /// A field that has another value since the game.
@@ -436,14 +563,31 @@ pub struct PlayChange {
     pub now: Option<Value>,
     /// Why the scene cannot have it. Then it is as before.
     pub left_out: Option<&'static str>,
+    /// It has its check: [`PlayChanges::keep`] brings it into the scene.
+    pub is_kept: bool,
+    place: Place,
     /// If one line has room for its values: how they are written.
     pub(super) kind: Option<Field>,
+}
+
+impl PlayChange {
+    /// The object, the component, and the path in that.
+    pub fn place(&self) -> (Uuid, &str, &[Step]) {
+        let (id, part, path) = &self.place;
+        let key = match part {
+            Part::Component(key) => key,
+            _ => "",
+        };
+        (*id, key, path)
+    }
 }
 
 /// What was changed while the game ran, until somebody keeps it or lets it go.
 #[derive(Debug, Clone, Default)]
 pub struct PlayChanges {
     asked: Vec<Asked>,
+    /// Those of them that somebody took the check from.
+    is_dropped: Vec<bool>,
     /// Those of the objects, also once they are gone.
     names: HashMap<Uuid, String>,
     rows: Vec<PlayChange>,
@@ -462,9 +606,110 @@ impl PlayChanges {
         self.rows.iter()
     }
 
+    /// How many [`keep`](Self::keep) brings into the scene.
+    pub fn kept(&self) -> usize {
+        self.iter().filter(|it| it.is_kept).count()
+    }
+
+    /// How many it could bring in.
+    pub fn can_keep(&self) -> usize {
+        self.iter().filter(|it| it.left_out.is_none()).count()
+    }
+
     /// Finds out what is different from the scene as it is now.
     pub fn look_again(&mut self, doc: &SceneDocument) {
-        let outcome = Outcome::of(doc, &self.asked);
+        let all: Vec<&Asked> = self.asked.iter().collect();
+        let mut rows = self.rows_of(doc, &all);
+        rows.iter_mut().for_each(|it| it.is_kept = false);
+        // The list keeps all rows, and each says what Keep would do now.
+        for row in self.rows_of(doc, &self.wanted()) {
+            if row.left_out.is_some() {
+                continue;
+            }
+            match rows.iter_mut().find(|it| it.place == row.place) {
+                Some(it) => *it = row,
+                None => rows.push(row),
+            }
+        }
+        self.rows = rows;
+    }
+
+    /// Those that have their check.
+    fn wanted(&self) -> Vec<&Asked> {
+        let all = self.asked.iter().zip(&self.is_dropped);
+        all.filter_map(|(it, is_dropped)| (!is_dropped).then_some(it))
+            .collect()
+    }
+
+    /// Gives a row its check, or takes it away. What cannot be without the others comes and
+    /// goes with them: [`PlayChange::is_kept`] says what became of each.
+    pub fn set_kept(&mut self, row: usize, is_kept: bool, doc: &SceneDocument) {
+        let Some(row) = self.rows.get(row) else {
+            return;
+        };
+        if row.left_out.is_some() || row.is_kept == is_kept {
+            return;
+        }
+        let place = row.place.clone();
+        let count = self.asked.len();
+        let is_beside = |at: &usize| {
+            let asked = &self.asked[*at];
+            (asked.id, &asked.part) == (place.0, &place.1)
+        };
+        // Those of the row itself, and then what may have taken it along. The last word first.
+        let own: Vec<usize> = (0..count)
+            .filter(|at| self.asked[*at].is_about(&place))
+            .rev()
+            .collect();
+        let beside: Vec<usize> = (0..count).filter(is_beside).rev().collect();
+        if is_kept {
+            let whole = self.rows_of(doc, &self.asked.iter().collect::<Vec<_>>());
+            let wanted = whole.into_iter().find(|it| it.place == place);
+            for group in [own, beside] {
+                group.iter().for_each(|at| self.is_dropped[*at] = false);
+                let now = self.now_at(doc, &place);
+                if now == wanted.as_ref().map(|it| it.now.clone()) {
+                    break;
+                }
+            }
+        } else {
+            self.drop_at(doc, &place, [own, beside]);
+        }
+        self.look_again(doc);
+    }
+
+    /// As few as it takes for the scene to stay as it is there.
+    fn drop_at(&mut self, doc: &SceneDocument, place: &Place, groups: [Vec<usize>; 2]) {
+        for group in &groups {
+            let group = group.iter().copied().filter(|at| !self.is_dropped[*at]);
+            for at in group.collect::<Vec<_>>() {
+                self.is_dropped[at] = true;
+                if self.now_at(doc, place).is_none() {
+                    return;
+                }
+                self.is_dropped[at] = false;
+            }
+        }
+        for at in groups.into_iter().flatten() {
+            self.is_dropped[at] = true;
+            if self.now_at(doc, place).is_none() {
+                return;
+            }
+        }
+    }
+
+    /// What Keep would write there now. `None`: nothing.
+    fn now_at(&self, doc: &SceneDocument, place: &Place) -> Option<Option<Value>> {
+        let beside = |it: &&Asked| (it.id, &it.part) == (place.0, &place.1);
+        let wanted: Vec<&Asked> = self.wanted().into_iter().filter(beside).collect();
+        let mut rows = self.rows_of(doc, &wanted).into_iter();
+        let row = rows.find(|it| it.place == *place && it.left_out.is_none());
+        row.map(|it| it.now)
+    }
+
+    /// What `asked` makes of the scene, and what of it that cannot have.
+    fn rows_of(&self, doc: &SceneDocument, asked: &[&Asked]) -> Vec<PlayChange> {
+        let outcome = Outcome::of(doc, asked);
         let mut rows = Vec::new();
         for (id, part) in &outcome.parts {
             let Part::Component(key) = part.part() else {
@@ -484,7 +729,9 @@ impl PlayChanges {
                 old,
                 now,
                 left_out: None,
+                is_kept: true,
                 kind: line_of(component.ty, &path),
+                place: (*id, part.part().clone(), path),
             }));
         }
         for (asked, why) in &outcome.left_out {
@@ -499,7 +746,9 @@ impl PlayChanges {
                 old: None,
                 now: None,
                 left_out: Some(why),
+                is_kept: false,
                 kind: None,
+                place: (asked.id, asked.part.clone(), asked.path.clone()),
             };
             // With the others of its component.
             let is_beside =
@@ -510,25 +759,25 @@ impl PlayChanges {
                 .map_or(rows.len(), |at| at + 1);
             rows.insert(at, row);
         }
-        self.rows = rows;
+        rows
     }
 
     fn name_of(&self, id: Uuid) -> String {
         self.names.get(&id).cloned().unwrap_or_default()
     }
 
-    /// The edit of the scene that brings in all that it has a place for and that is
-    /// different: `None` if nothing is. What each does is as if somebody did it in the
+    /// The edit of the scene that brings in all that has its check, that it has a place for and
+    /// that is different: `None` if nothing is. What each does is as if somebody did it in the
     /// Inspector now, so the values fit together, and what was changed since Stop stays.
     pub fn keep(&mut self, doc: &SceneDocument) -> Option<ChangeCommand> {
         self.look_again(doc);
-        let mut kept = self.iter().filter(|it| it.left_out.is_none());
+        let mut kept = self.iter().filter(|it| it.is_kept);
         let first = kept.next()?;
         let what = match kept.count() {
             0 => format!("Keep {} of {}", first.field, first.object),
             others => format!("Keep {} Values from Play", others + 1),
         };
-        Some(Outcome::of(doc, &self.asked).command(what))
+        Some(Outcome::of(doc, &self.wanted()).command(what))
     }
 
     /// What to tell about the values that are left out, if there are any.
@@ -546,6 +795,79 @@ impl PlayChanges {
         Some(format!(
             "{field} of {object} is left out: {why}{end}{others}"
         ))
+    }
+}
+
+/// How long something that was discarded can come back.
+const DISCARDED: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Stage {
+    /// For an answer.
+    Waits,
+    /// The same, with the list of them open.
+    Listed,
+    /// Since then.
+    Discarded(Instant),
+}
+
+/// What was changed while the game ran in a scene, from Stop until somebody has decided. Only
+/// [`PlayChanges::keep`] makes an edit of it: nothing here writes to the scene.
+#[derive(Debug)]
+pub struct AfterPlay {
+    scene: SceneId,
+    pub changes: PlayChanges,
+    stage: Stage,
+}
+
+impl AfterPlay {
+    pub fn new(scene: SceneId, changes: PlayChanges) -> Self {
+        Self {
+            scene,
+            changes,
+            stage: Stage::Waits,
+        }
+    }
+
+    pub fn is_in(&self, scene: SceneId) -> bool {
+        self.scene == scene
+    }
+
+    pub fn show(&mut self) {
+        self.stage = Stage::Listed;
+    }
+
+    /// Closes the list, for an answer later.
+    pub fn close(&mut self) {
+        self.stage = Stage::Waits;
+    }
+
+    pub fn is_listed(&self) -> bool {
+        self.stage == Stage::Listed
+    }
+
+    pub fn discard(&mut self, now: Instant) {
+        if !self.is_discarded() {
+            self.stage = Stage::Discarded(now);
+        }
+    }
+
+    pub fn is_discarded(&self) -> bool {
+        matches!(self.stage, Stage::Discarded(_))
+    }
+
+    /// The scene may be another one by now.
+    pub fn bring_back(&mut self, doc: &SceneDocument) {
+        self.changes.look_again(doc);
+        self.stage = Stage::Waits;
+    }
+
+    /// Whether it is too late to bring it back.
+    pub fn is_over(&self, now: Instant) -> bool {
+        match self.stage {
+            Stage::Discarded(since) => now.duration_since(since) >= DISCARDED,
+            _ => false,
+        }
     }
 }
 

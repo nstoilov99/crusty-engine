@@ -1,13 +1,15 @@
 //! Mesh asset preview and material assignments.
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, BrowserKind};
+use super::asset_docs::facts::{fact, users};
 use super::asset_field_crusty::AssetField;
 use super::document_frame::{section, DocumentFrame};
 use super::file_menu::{FileAction, FileMenu};
 use super::import_settings::{ImportRows, ImportWhat};
-use super::mesh_editor::{MeshEditorData, MeshPreviewState, MeshView};
-use super::preview_stage::{frame_button, has_floor, stage, view_menu, VIEW_W};
-use super::read_rows::axis_slot;
-use super::row_layout::{axis_colors, draw_label, End, LabelOf, END_W, FIELD_H, GAP};
+use super::mesh_editor::{BindPose, MeshEditorData, MeshPreviewState, MeshView};
+use super::preview_stage::{frame_button, stage, view_menu, VIEW_W};
+use super::read_rows::{axis_slot, read_out, Piece};
+use super::row_layout::{axis_colors, label_width, End, END_W, FIELD_H, GAP};
+use super::rows::{cell_widths, common_decimals};
 use crate::engine::assets::{asset_source::file_name, UpAxis};
 use crate::engine::assets::{
     asset_type::AssetType, import::is_source, mesh_import::MaterialSlot, AssetId,
@@ -20,7 +22,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
-    format_number, group_digits, Button, ButtonBar, EmptyState, Label, Note, Popup, ReadSlot,
+    format_number, group_digits, Button, ButtonBar, EmptyState, FormRow, Label, Note, Popup,
 };
 use glam::Vec3;
 use std::collections::HashMap;
@@ -99,11 +101,13 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
 }
 
 fn view_toolbar(ui: &mut Ui, bar: Rect, data: &mut MeshEditorData, id: Id, fit: bool) -> bool {
-    let h = ui.style().metrics.control_height;
     let button = frame_button(ui, bar, "frame", None);
     let (frame, clicked) = (button.rect, button.clicked);
     let menu = id.with("view menu");
-    let at = Pos2::new(bar.min.x + 8.0, frame.min.y);
+    let at = Pos2::new(
+        frame.min.x - ui.style().spacing.padding - VIEW_W,
+        frame.min.y,
+    );
     let tip = "Shading and overlays";
     view_menu(ui, menu, at, tip, |ui| {
         ui.menu_group_header("Shading");
@@ -128,38 +132,7 @@ fn view_toolbar(ui: &mut Ui, bar: Rect, data: &mut MeshEditorData, id: Id, fit: 
             ui.menu_check("Skeleton", None, &mut data.show_skeleton);
         }
     });
-    let summary = view_summary(data.view, data.show_bounds, data.show_skeleton, has_floor());
-    let left = at.x + VIEW_W + 10.0;
-    let room = (frame.min.x - left - 8.0).max(0.0);
-    let color = ui.style().palette.text_secondary;
-    super::pick_list::line_text(ui, left, bar, room, &summary, color);
-    let area = Rect::from_min_size(Pos2::new(left, at.y), Vec2::new(room, h));
-    ui.name_next("view settings");
-    ui.record_named(
-        id.with("summary"),
-        crusty_gui::ui_tree::WidgetKind::Label,
-        &summary,
-        area,
-    );
-    if ui.contains_pointer(area) {
-        ui.tooltip_for(area, &summary);
-    }
     fit || clicked
-}
-
-fn view_summary(view: MeshView, bounds: bool, skeleton: bool, floor: bool) -> String {
-    let shading = match view {
-        MeshView::Material => "Material",
-        MeshView::Clay => "Clay",
-        MeshView::Wireframe => "Wireframe",
-    };
-    let mut shown = vec![shading];
-    for (enabled, label) in [(bounds, "Bounds"), (skeleton, "Skeleton"), (floor, "Floor")] {
-        if enabled {
-            shown.push(label);
-        }
-    }
-    shown.join(" · ")
 }
 
 fn details(
@@ -277,12 +250,14 @@ fn details(
             }
             .show(ui, &mut changes.settings);
             let pending = changes.settings != data.original.settings;
+            let has_more = changes.slots != data.original.slots;
             if let Some(why) = &data.import_error {
                 Note::new(why).warning().show(ui);
             }
-            if pending {
-                let why = "Saving or reimporting rebuilds the mesh and clips. The source stays \
-                           intact.";
+            if pending || has_more {
+                // The settings are not all that it writes.
+                let why = "Reimport also saves the materials above. It builds the mesh and its \
+                           clips again, and leaves the source file as it is.";
                 super::asset_docs::note(ui, Note::new(why));
             }
             // Below all that they use.
@@ -302,22 +277,70 @@ fn details(
             }
         });
     }
+    section(ui, "Used by", |ui| {
+        let files = data.used_by.of(ui, &path, asset_browser);
+        let nothing = "Nothing yet. Drag the mesh into a scene.";
+        users(ui, &path, nothing, Some(files), icons, asset_browser);
+    });
+    if let Some(bind) = data.preview.as_ref().and_then(|it| it.bind.as_ref()) {
+        section(ui, "About this file", |ui| about(ui, bind));
+    }
     data.edit_settings(changes, ui.ctx().input.pointer_down);
     reimport
 }
 
+/// How large it is, of all of its parts.
+fn about(ui: &mut Ui, bind: &BindPose) {
+    for (label, count) in [
+        ("Triangles", bind.triangles),
+        ("Vertices", bind.vertices),
+        ("Bones", bind.palette.len()),
+    ] {
+        fact(ui, label, &group_digits(count as u64));
+    }
+    let row = FormRow::new("Size in metres")
+        .help("In the game, along each axis, as it is imported now")
+        .label_width(label_width(ui.available_size().x));
+    row.show(ui, |ui| {
+        let room = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
+        let ground = ui.style().read_ground();
+        let rounding = ui.style().rounding.widget;
+        ui.painter().rect_filled(room, rounding, ground);
+        let (each, last) = cell_widths(room.width(), 3);
+        let size = bind.size.to_array();
+        let digits = common_decimals(ui, &size, each).unwrap_or(1);
+        for (i, name) in ["X", "Y", "Z"].into_iter().enumerate() {
+            let left = room.min.x + (each + GAP) * i as f32;
+            let width = if i == 2 { last } else { each };
+            let cell = Rect::from_min_size(Pos2::new(left, room.min.y), Vec2::new(width, FIELD_H));
+            let inner = axis_slot(ui, cell, name, axis_colors()[i]);
+            ui.name_next(name);
+            let shown = format_number(size[i], digits, digits);
+            let piece = Piece::new(&shown, FontFamily::Mono, ui.style().palette.text);
+            read_out(ui, inner, &[piece], &shown);
+            if ui.contains_pointer(cell) {
+                ui.tooltip_for(cell, &format!("{name}  {} m", size[i]));
+            }
+        }
+    });
+}
+
 fn import_actions(ui: &mut Ui, file: &str, pending: bool) -> Option<usize> {
-    let tip = format!(
-        "Reads {file} again with these settings\nSaves import settings and material assignments."
-    );
+    const REVERT: &str = "Revert Import Settings";
+    let tip = format!("Reads {file} again with these settings, and saves the materials");
     let reimport = Button::new("Reimport").tooltip(tip);
     let bar = ButtonBar::new();
-    if pending {
-        let revert = Button::new("Revert").tooltip("Revert import settings");
-        bar.right(revert).right(reimport.primary()).show(ui)
-    } else {
-        bar.right(reimport).show(ui)
+    if !pending {
+        return bar.right(reimport).show(ui);
     }
+    let room = ui.available_size().x - reimport.desired_size(ui).x - 8.0;
+    let label = match Button::new(REVERT).desired_size(ui).x <= room {
+        true => REVERT,
+        false => "Revert",
+    };
+    let tip = "Revert Import Settings\nThe materials stay as they are";
+    let revert = Button::new(label).name("Revert").tooltip(tip);
+    bar.right(revert).right(reimport.primary()).show(ui)
 }
 
 fn preview(
@@ -332,12 +355,6 @@ fn preview(
         EmptyState::new("Loading preview").show(ui, rect);
         return;
     };
-    let stats_h = if rect.width() < 696.0 { 62.0 } else { 34.0 };
-    let bottom = rect.max.y;
-    let rect = Rect::from_min_max(
-        rect.min,
-        Pos2::new(rect.max.x, (bottom - stats_h).max(rect.min.y)),
-    );
     let first = preview.size.0 == 0 || preview.size.1 == 0;
     preview.size = ui.ctx().pixel_size(rect);
     if first || frame {
@@ -412,54 +429,6 @@ fn preview(
                 ui.tooltip_for(Rect::from_center_size(*point, Vec2::splat(22.0)), name);
             }
             ui.ctx_mut().paint.push(PaintCmd::PopClip);
-        }
-        let top = rect.max.y + 5.0;
-        let width = rect.width() - 16.0;
-        let wrap = stats_h > 34.0;
-        let counts_w = if wrap { width } else { width - 310.0 };
-        let mut left = rect.min.x + 8.0;
-        for (caption, count) in [
-            ("triangles", bind.triangles as u64),
-            ("vertices", bind.vertices as u64),
-            ("bones", bind.palette.len() as u64),
-        ] {
-            let text = format!("{} {caption}", group_digits(count));
-            let mono = FontFamily::Mono;
-            let natural = ui
-                .painter()
-                .measure_text_family(&text, st.fonts.mono, None, mono)
-                .x;
-            let w = (natural + 14.0).min((counts_w - 2.0 * GAP) / 3.0);
-            let tile = Rect::from_min_size(Pos2::new(left, top), Vec2::new(w, FIELD_H));
-            ui.name_next(caption);
-            ReadSlot::number(&text, "").show_in(ui, tile);
-            left += w + GAP;
-        }
-        let start = if wrap {
-            Pos2::new(rect.min.x + 8.0, top + FIELD_H + GAP)
-        } else {
-            Pos2::new(left + 12.0, top)
-        };
-        let row = Rect::from_min_size(start, Vec2::new(width.min(292.0), FIELD_H));
-        let label = LabelOf {
-            text: "Size",
-            unit: "m",
-            ..Default::default()
-        };
-        draw_label(ui, row, row, label, 46.0);
-        let (w, last) = super::rows::cell_widths(row.width() - 46.0, 3);
-        for (i, name) in ["X", "Y", "Z"].into_iter().enumerate() {
-            let at = Pos2::new(start.x + 46.0 + (w + GAP) * i as f32, start.y);
-            let cell = Rect::from_min_size(at, Vec2::new(if i == 2 { last } else { w }, FIELD_H));
-            let inner = axis_slot(ui, cell, name, axis_colors()[i]);
-            ui.name_next(name);
-            let value = bind.size[i];
-            let shown = format_number(value, 1, 3);
-            let piece = super::read_rows::Piece::new(&shown, FontFamily::Mono, st.palette.text);
-            super::read_rows::read_out(ui, inner, &[piece], &shown);
-            if ui.contains_pointer(cell) {
-                ui.tooltip_for(cell, &format!("{name}  {value} m"));
-            }
         }
     }
     data.preview_dirty |= frame || orbit_controls(ui, rect, id.with("preview"), preview);
@@ -581,25 +550,4 @@ pub fn orbit_controls(ui: &mut Ui, rect: Rect, id: Id, preview: &mut MeshPreview
         moved = true;
     }
     moved
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_enabled_overlays_are_named() {
-        assert_eq!(
-            view_summary(MeshView::Clay, true, false, true),
-            "Clay · Bounds · Floor"
-        );
-        assert_eq!(
-            view_summary(MeshView::Wireframe, false, true, false),
-            "Wireframe · Skeleton"
-        );
-        assert_eq!(
-            view_summary(MeshView::Material, false, false, false),
-            "Material"
-        );
-    }
 }

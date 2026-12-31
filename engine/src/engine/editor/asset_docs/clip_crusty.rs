@@ -34,6 +34,7 @@ use crate::engine::editor::theme::tokens::asset_color;
 /// While the pointer is not over the timeline.
 const HINTS: &[(&str, &str)] = &[
     ("Space", "Play or pause"),
+    STEP_HINT,
     ORBIT_FRAME_HINTS[0],
     ORBIT_FRAME_HINTS[1],
     ORBIT_FRAME_HINTS[2],
@@ -41,11 +42,13 @@ const HINTS: &[(&str, &str)] = &[
 ];
 const LINE_HINTS: &[(&str, &str)] = &[
     ("Space", "Play or pause"),
-    ("", "Drag to move playhead"),
-    ("F", "Fit"),
+    STEP_HINT,
     ("M", "Add marker"),
     ("Del", "Delete marker"),
+    ("F", "Frame"),
+    ("", "Drag to move playhead"),
 ];
+const STEP_HINT: (&str, &str) = ("\u{2190}/\u{2192}", "Step 1 frame");
 const FLAG_H: f32 = 24.0;
 const LANE_H: f32 = 26.0;
 /// Room for this many flags above each other. More than that are drawn over the last ones.
@@ -225,7 +228,7 @@ fn timeline(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc) {
             if ui.menu_item(label) {
                 doc.add_marker(doc.menu_at);
             }
-            if ui.menu_item_shortcut("Fit", "F", true) {
+            if ui.menu_item_shortcut("Frame", "F", true) {
                 doc.seen = Seen::default();
             }
         });
@@ -418,10 +421,14 @@ fn details(ui: &mut Ui, doc: &mut ClipDoc, panel: &mut Panel, to_name: Option<us
     facts::used_by(ui, &doc.path, nothing, panel);
     // As many as the arrow keys go through.
     let frames = (doc.length() / STEP).round() as u32;
+    let bones = match &doc.preview.skeleton {
+        Some(all) => format!("{} of {}", doc.count_moved(), all.bones.len()),
+        None => doc.count_moved().to_string(),
+    };
     let facts = [
         ("Length", time_in_words(doc.length())),
         ("Frames (30 fps)", frames.to_string()),
-        ("Moving bones", doc.count_moved().to_string()),
+        ("Bones that move", bones),
     ];
     facts::about(ui, &facts, None);
 }
@@ -470,7 +477,7 @@ fn markers(ui: &mut Ui, doc: &mut ClipDoc, panel: &Panel, to_name: Option<usize>
         note(ui, Note::new(text));
     } else {
         let head = ui.allocate(Vec2::new(ui.available_size().x, style.fonts.body * 1.5));
-        let left = head.min.x + style.spacing.padding;
+        let left = head.min.x;
         line_text(ui, left, head, TIME_W, "Time", secondary);
         let left = left + TIME_W + 6.0;
         let room = (head.max.x - left).max(1.0);
@@ -495,7 +502,9 @@ fn markers(ui: &mut Ui, doc: &mut ClipDoc, panel: &Panel, to_name: Option<usize>
 fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named: bool) -> bool {
     let style = ui.style();
     let (height, pad) = (style.metrics.control_height, style.spacing.padding);
-    let row = ui.allocate(Vec2::new(ui.available_size().x, height));
+    let fields = ui.allocate(Vec2::new(ui.available_size().x, height));
+    // The fields are where those of all rows are, and the mark is beside them.
+    let row = Rect::from_min_max(fields.min - Vec2::new(pad, 0.0), fields.max);
     let id = Id::new(("marker row", &doc.path, doc.shown(), at));
     ui.name_next("row");
     let response = ui.interact(id, row);
@@ -513,10 +522,7 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named
     }
     let marker = doc.markers()[at].clone();
     let (mut time, mut name) = (marker.time_seconds, marker.name);
-    let place = Rect::from_min_max(
-        Pos2::new(row.min.x + pad, row.min.y),
-        Pos2::new(row.max.x - END_W, row.max.y),
-    );
+    let place = Rect::from_min_max(fields.min, Pos2::new(fields.max.x - END_W, fields.max.y));
     let length = doc.length();
     let (moved, field) = in_place(ui, id.with("fields"), place, |ui| {
         ui.name_next("time");
@@ -529,13 +535,15 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named
     });
     // Where other rows have the way back.
     let end = Rect::from_min_size(Pos2::new(place.max.x, place.min.y), Vec2::splat(height));
+    let is_shown = doc.selected() == Some(at) || ui.contains_pointer(row);
     let is_deleted = in_place(ui, id.with("end"), end, |ui| {
         ui.name_next("delete");
         let color = match ui.contains_pointer(end) {
             true => theme::Palette::invariant_status().error,
             false => ui.style().palette.text_secondary,
         };
-        let button = Button::new("").icon(panel.icon("delete")).ghost();
+        let icon = panel.icon("delete").filter(|_| is_shown);
+        let button = Button::new("").icon(icon).ghost();
         let button = button.exact_size(end.size()).icon_tint(color);
         // It goes with the click, and Ctrl+Z must still undo.
         let button = button.takes_focus(false);

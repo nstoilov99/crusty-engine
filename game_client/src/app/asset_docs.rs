@@ -271,8 +271,6 @@ impl App {
     pub(super) fn look_for_uses(&mut self) {
         let uses = &self.editor.scene.asset_docs.uses;
         let new = uses.iter().filter(|(_, uses)| uses.files.is_none());
-        // A material has no list of them.
-        let new = new.filter(|((kind, _), _)| *kind != AssetDocKind::Material);
         let new: Vec<DocKey> = new.map(|(key, _)| key.clone()).collect();
         for key in new {
             let files = self.uses_of(&key.1).files();

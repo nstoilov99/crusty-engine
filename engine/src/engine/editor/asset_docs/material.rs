@@ -131,7 +131,7 @@ impl MaterialField {
             Self::BaseColor => "Set Base Color",
             Self::Metallic => "Set Metallic",
             Self::Roughness => "Set Roughness",
-            Self::Emissive => "Set Emissive Color",
+            Self::Emissive => "Set Glow Color",
             Self::Texture(TextureSlot::BaseColor) => "Set Color Map",
             Self::Texture(TextureSlot::Normal) => "Set Normal Map",
             Self::Texture(TextureSlot::MetalRough) => "Set Metal-Rough Map",
@@ -269,6 +269,15 @@ impl PreviewShape {
             Self::Sphere => PRIMITIVE_SPHERE,
             Self::Cube => PRIMITIVE_CUBE,
             Self::Plane => PRIMITIVE_PLANE,
+        }
+    }
+
+    /// Where the floor is, for one around the origin that reaches this far from it.
+    pub fn lowest(self, radius: f32) -> f32 {
+        match self {
+            Self::Sphere => -radius,
+            Self::Cube => -radius / 3.0_f32.sqrt(),
+            Self::Plane => 0.0,
         }
     }
 }

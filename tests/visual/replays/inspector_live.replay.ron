@@ -12,6 +12,6 @@
     // The end of the row, where an eye is while the game does not run.
     (frame: 79, do: Click(widget: "dock/hierarchy/entities/Floor/visible")),
     (frame: 82, do: Tap(key: F6)),
-    (frame: 86, do: AssertWidget(widget: "dock/inspector/playing", text: "Playing. Values go back at Stop")),
+    (frame: 86, do: AssertWidget(widget: "dock/inspector/playing", text: "Stop resets what you change")),
     (frame: 87, do: Capture("paused")),
 ])

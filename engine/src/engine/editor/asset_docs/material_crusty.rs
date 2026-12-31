@@ -4,10 +4,13 @@ use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
-use crusty_gui::widgets::{format_number, Button, ColorField, DragValue, FormRow, Label, Note};
+use crusty_gui::widgets::{
+    format_number, Button, ColorField, DragValue, FormRow, Label, Note, ReadSlot,
+};
 use glam::{Quat, Vec3};
 use schema::Value;
 
+use super::facts;
 use super::material::{MaterialDoc, MaterialField, PreviewShape, TextureSlot};
 use super::{note, read_again, split_bar, Panel};
 use crate::engine::assets::asset_type::AssetType;
@@ -19,7 +22,7 @@ use crate::engine::editor::file_menu::FileMenu;
 use crate::engine::editor::inspector_crusty::ground;
 use crate::engine::editor::mesh_editor::MeshPreviewState;
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
-use crate::engine::editor::preview_stage::{frame_button, PREVIEW_BG};
+use crate::engine::editor::preview_stage::{frame_button, stage, view_menu, VIEW_W};
 use crate::engine::editor::property_panel::{self, beside_bars, Bar};
 use crate::engine::editor::row_layout::{label_width, End, END_W, FIELD_H};
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
@@ -73,14 +76,21 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
     let height = style.metrics.control_height;
     let left = bar.min + Vec2::new(pad, (bar.height() - height) * 0.5);
     let frame = frame_button(ui, bar, "Frame", None);
-    let button = frame.rect.min.x;
+    let button = frame.rect.min.x - pad - VIEW_W;
     let labels = &PreviewShape::LABELS;
-    let turned = doc
-        .preview
-        .as_ref()
-        .is_some_and(|(_, target)| target.light != Quat::IDENTITY);
-    let reserve = if turned { height + pad } else { 0.0 };
-    let width = segmented_width(ui, labels).min((button - pad - left.x - reserve).max(1.0));
+    let mut resets = false;
+    let has_room = left.x <= button;
+    if has_room {
+        let is_turned = doc.preview.as_ref();
+        let is_turned = is_turned.is_some_and(|(_, target)| target.light != Quat::IDENTITY);
+        let why = (!is_turned).then_some("Hold Ctrl and drag in the preview to turn the light");
+        let id = Id::new(("material view menu", &doc.path));
+        let at = Pos2::new(button, left.y);
+        view_menu(ui, id, at, "What the preview shows", |ui| {
+            resets = ui.menu_item_blocked("Reset Light", None, why);
+        });
+    }
+    let width = segmented_width(ui, labels).min((button - pad - left.x).max(1.0));
     let shapes = Rect::from_min_size(left, Vec2::new(width, height));
     let now = PreviewShape::ALL.iter().position(|it| *it == doc.shape);
     let now = now.unwrap_or_default();
@@ -93,33 +103,13 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
         if frame.clicked || panel.has_key(ui, Key::Char('f')) {
             target.frame();
         }
-        if turned {
-            let reset = Button::new("Reset Light");
-            let size = reset.desired_size(ui);
-            let reset = if button - pad - size.x < shapes.max.x {
-                Button::new("")
-                    .icon(panel.icon("undo"))
-                    .tooltip("Reset Light")
-                    .exact_size(Vec2::splat(height))
-            } else {
-                reset
-            };
-            let size = reset.desired_size(ui);
-            let at = Pos2::new(button - pad - size.x, left.y);
-            ui.name_next("Reset Light");
-            if reset
-                .takes_focus(false)
-                .tab_stop()
-                .at(Rect::from_min_size(at, size))
-                .show(ui)
-                .clicked
-            {
-                target.light = Quat::IDENTITY;
-            }
+        if resets {
+            target.light = Quat::IDENTITY;
         }
+        target.floor = doc.shape.lowest(target.mesh_radius);
     }
 
-    ui.painter().rect_filled(view, 0.0, PREVIEW_BG);
+    stage(ui, view, doc.preview.as_ref().map(|(_, it)| it), &[]);
     let Some((_, target)) = &mut doc.preview else {
         return;
     };
@@ -212,7 +202,10 @@ fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
             }
         }
     });
-    let section = bar(ui, "Emissive");
+    let section = Bar {
+        title: "Glow",
+        ..bar(ui, "Emissive")
+    };
     property_panel::section(ui, section, |ui| {
         visit(ui, go == Some(MaterialField::Emissive), |ui| {
             color_row(ui, doc, panel, MaterialField::Emissive);
@@ -223,11 +216,30 @@ fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
         // Nothing to change: last.
         let is_open = ui.clip_rect().height() >= HIGH;
         section_that_is(ui, "Maps of the Parent", is_open, |ui| {
-            for slot in TextureSlot::ALL {
+            let (none, set): (Vec<_>, Vec<_>) = TextureSlot::ALL
+                .into_iter()
+                .partition(|slot| doc.texture(*slot).is_empty());
+            for slot in set {
                 texture_row(ui, doc, panel, slot);
+            }
+            if let Some(text) = none_of(&none) {
+                note(ui, Note::new(&text));
             }
         });
     }
+    let nothing = "Nothing yet. Choose this material in a Mesh Renderer or in the tab of a mesh.";
+    facts::used_by(ui, &doc.path, nothing, panel);
+}
+
+/// The maps that the parent has not, in one line: `No normal, metal-rough or occlusion map`.
+fn none_of(slots: &[TextureSlot]) -> Option<String> {
+    let name = |slot: &TextureSlot| slot.label().trim_end_matches(" map").to_lowercase();
+    let mut names: Vec<_> = slots.iter().map(name).collect();
+    let last = names.pop()?;
+    Some(match names.is_empty() {
+        true => format!("No {last} map"),
+        false => format!("No {} or {last} map", names.join(", ")),
+    })
 }
 
 fn group(field: MaterialField) -> &'static str {
@@ -283,9 +295,13 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) -> bool {
     let why = why.flatten();
     let why = why.or(doc.parent_problem().map(String::from));
     let count = doc.count_own();
-    let own = format!("{count} of {} values changed", MaterialDoc::ROWS);
-    let changes = Button::new("Show")
-        .tooltip("Show First Change")
+    let own = match count {
+        0 => "No overrides".to_string(),
+        1 => "1 override".to_string(),
+        _ => format!("{count} overrides"),
+    };
+    let changes = Button::new("Show First")
+        .tooltip("Show First Override\nA value that is not that of the parent")
         .takes_focus(false)
         .tab_stop();
     let open = Button::new("Open Parent").blocked(id.is_none().then_some("The parent is missing"));
@@ -441,9 +457,8 @@ fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
     if color == [0.0; 3] {
         // The file has the two multiplied: with black, a strength would be lost.
         row.enabled(false).show(ui, |ui| {
-            Label::new("Choose a glow color first")
+            ReadSlot::new("Choose a glow color first")
                 .color(ui.style().palette.text_secondary)
-                .wrap(false)
                 .show(ui)
         });
         return;
@@ -515,5 +530,14 @@ mod tests {
         let red = hex([1.0, 0.0, 0.0]);
         assert!(red.ends_with("FF0000"), "{red}");
         assert_eq!(hex([4.0, 0.0, 0.0]), format!("{red} \u{D7} 4.0"));
+    }
+
+    #[test]
+    fn maps_that_are_none_are_one_line() {
+        let [color, normal, rough, _] = TextureSlot::ALL;
+        assert_eq!(none_of(&[]), None);
+        assert_eq!(none_of(&[color]).as_deref(), Some("No color map"));
+        let all = none_of(&[color, normal, rough]);
+        assert_eq!(all.as_deref(), Some("No color, normal or metal-rough map"));
     }
 }

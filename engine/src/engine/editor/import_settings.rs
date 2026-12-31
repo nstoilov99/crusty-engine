@@ -4,6 +4,7 @@ use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::widgets::{
     format_number, segmented_control_named, segmented_width, Checkbox, DragValue, FormRow, Note,
+    ReadSlot,
 };
 use glam::Vec3;
 
@@ -158,10 +159,11 @@ impl ImportRows<'_> {
             self.up_row(ui, settings);
         }
         if let Some(height) = self.height(settings) {
-            let height = format!("{} m high in the game", format_number(height, 1, 2));
-            let end = if self.was.is_some() { END_W } else { 0.0 };
-            let field_w = ui.available_size().x - self.label_w - end;
-            below(ui, self.label_w, field_w, |ui| Note::new(&height).show(ui));
+            let height = format_number(height, 1, 2);
+            let help = "How high the model is with these units";
+            self.row("Height in the game", help).show(ui, |ui| {
+                ReadSlot::number(&height, "m").show(ui);
+            });
         }
         // Clips alone have none of this.
         if !settings.animation_only {
@@ -216,11 +218,10 @@ impl ImportRows<'_> {
         let font = ui.style().fonts.body;
         let text = ui.painter().measure_text(what.label(), font, None).x;
         let above = self.width(ui) - self.label_w < text + LIST_ROOM;
-        // The button of the dialog is "Import" too.
-        let row = self.row("Import", help).name("what");
+        let row = self.row("Contents", help).name("what");
         let mut row = row.reset(was.map(ImportWhat::label));
         if above {
-            self.label_above(ui, "Import", help, was.is_some());
+            self.label_above(ui, "Contents", help, was.is_some());
             row = row.label_width(0.0);
         }
         let row = row.show(ui, |ui| {
@@ -254,8 +255,10 @@ impl ImportRows<'_> {
         let does = other.map(|unit| format!("Use {}", unit.label()));
         let help = "The units used by the source file. The game uses metres.";
         let labels = FileUnit::ALL.map(FileUnit::label);
+        let short = ["m", "cm", "Custom"];
         let full = segmented_width(ui, &labels);
-        let above = full > self.width(ui) - self.label_w;
+        // Beside its label if it can be, as the rows around it.
+        let above = segmented_width(ui, &short) > self.width(ui) - self.label_w;
         let label = "Units in file";
         if above {
             self.label_above(ui, label, help, was.is_some());
@@ -270,11 +273,7 @@ impl ImportRows<'_> {
         let row = row.show(ui, |ui| {
             let size = Vec2::new(ui.available_size().x, ui.style().metrics.control_height);
             let rect = ui.allocate(size);
-            let words = if size.x < full {
-                ["m", "cm", "Custom"]
-            } else {
-                labels
-            };
+            let words = if size.x < full { short } else { labels };
             let named = std::array::from_fn::<_, 3, _>(|i| (labels[i], words[i]));
             let active = FileUnit::ALL
                 .iter()
@@ -344,20 +343,24 @@ impl ImportRows<'_> {
 
     fn mesh_rows(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
         let was = self.was;
-        for (label, help, value, was) in [
+        for (label, name, help, value, was) in [
             (
+                "Import materials",
                 "Import materials",
                 "Also the colours and the textures of the file",
                 &mut settings.import_materials,
                 was.map(|was| was.import_materials),
             ),
             (
+                "Fix normal maps",
                 "Compute tangents",
-                "Normal maps, which give a surface fine bumps, need them",
+                "Computes the tangents of the mesh. Without them the fine bumps of a normal map \
+                 get the light from the wrong side",
                 &mut settings.generate_tangents,
                 was.map(|was| was.generate_tangents),
             ),
             (
+                "Flip textures",
                 "Flip textures",
                 "Turns textures upside down, for files that have them the other way",
                 &mut settings.flip_uvs,
@@ -366,7 +369,7 @@ impl ImportRows<'_> {
         ] {
             let was = was.filter(|was| was != value);
             let default = was.map(|was| if was { "on" } else { "off" });
-            let row = self.row(label, help).reset(default);
+            let row = self.row(label, help).name(name).reset(default);
             let row = row.show(ui, |ui| Checkbox::new(value, "").show(ui));
             if let Some(was) = was.filter(|_| row.reset) {
                 *value = was;

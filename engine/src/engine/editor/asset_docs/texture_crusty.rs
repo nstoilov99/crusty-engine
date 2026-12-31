@@ -110,8 +110,8 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
     });
     // Zoomed in, it is larger than its place.
     ui.ctx_mut().paint.push(PaintCmd::PushClip(view));
-    let has_holes = doc.has_alpha && doc.flat[3] != Some(255);
-    if let Some(colors) = checks.filter(|_| has_holes && doc.channels == Channels::All) {
+    let is_checked = doc.has_holes() && doc.channels == Channels::All;
+    if let Some(colors) = checks.filter(|_| is_checked) {
         checkers(ui, place, view, colors);
     }
     if let Some(texture) = panel.texture {
@@ -120,6 +120,9 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
     // Else nobody sees where a dark one ends.
     let edge = ui.style().palette.stroke_strong;
     ui.painter().rect_stroke(place, 0.0, 1.0, edge);
+    if let Some((x, y)) = doc.pinned {
+        pin_marks(ui, doc.pixel_rect(view, x, y));
+    }
     if let Some((x, y, _)) = doc.sample(view, point).filter(|_| doc.zoom_in(view) >= 4.0) {
         let cell = doc.pixel_rect(view, x, y);
         let mut painter = ui.painter();
@@ -127,6 +130,40 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
         painter.rect_stroke(cell, 0.0, 1.0, Color::WHITE);
     }
     ui.ctx_mut().paint.push(PaintCmd::PopClip);
+}
+
+/// Four corners around the pinned pixel: one alone is lost in a picture.
+fn pin_marks(ui: &mut Ui, pixel: Rect) {
+    const LEAST: f32 = 14.0;
+    const LONG: f32 = 6.0;
+    let size = pixel.width().max(pixel.height()).max(LEAST - 6.0) + 6.0;
+    let around = Rect::from_center_size(pixel.center(), Vec2::splat(size));
+    let corners = [
+        (around.min, 1.0, 1.0),
+        (Pos2::new(around.max.x, around.min.y), -1.0, 1.0),
+        (Pos2::new(around.min.x, around.max.y), 1.0, -1.0),
+        (around.max, -1.0, -1.0),
+    ];
+    // Dark below light: seen on every picture.
+    for (width, color) in [(4.0, Color::BLACK), (2.0, Color::WHITE)] {
+        let more = (width - 2.0) * 0.5;
+        for (at, x, y) in corners {
+            let across = [
+                (at.x - more * x, at.x + (LONG + more) * x),
+                (at.y - width * 0.5, at.y + width * 0.5),
+            ];
+            let down = [
+                (at.x - width * 0.5, at.x + width * 0.5),
+                (at.y - more * y, at.y + (LONG + more) * y),
+            ];
+            for [(left, right), (top, bottom)] in [across, down] {
+                let min = Pos2::new(left.min(right), top.min(bottom));
+                let max = Pos2::new(left.max(right), top.max(bottom));
+                let rect = Rect::from_min_max(min, max);
+                ui.painter().rect_filled(rect, 0.0, color);
+            }
+        }
+    }
 }
 
 fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel) {
@@ -157,13 +194,14 @@ fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel
         line_text(ui, left, bar, ZOOM_W, &zoom, color);
     }
     left += ZOOM_W;
-    divider(ui, bar, &mut left);
-
-    let now = Ground::ALL.iter().position(|it| *it == doc.ground);
-    let tip = "Background\nAround it and behind its transparent parts";
-    let clicked = choice(ui, bar, &mut left, "ground", &Ground::LABELS, now, tip);
-    if let Some(chosen) = clicked.and_then(|at| Ground::ALL.get(at)) {
-        doc.ground = *chosen;
+    if doc.has_holes() {
+        divider(ui, bar, &mut left);
+        let now = Ground::ALL.iter().position(|it| *it == doc.ground);
+        let tip = "Background\nAround it and behind its transparent parts";
+        let clicked = choice(ui, bar, &mut left, "ground", &Ground::LABELS, now, tip);
+        if let Some(chosen) = clicked.and_then(|at| Ground::ALL.get(at)) {
+            doc.ground = *chosen;
+        }
     }
 
     let pointer = ui.ctx().input.pointer_pos;
@@ -246,11 +284,19 @@ fn readout(
     let place_w = most.len() as f32 * digit.x;
     let channel_w = 5.0 * digit.x + GAP;
     let end = bar.max.x - style.spacing.padding;
+    const PINNED: &str = "Pinned";
+    let body = style.fonts.body;
+    // Always with its room: nothing moves with a click.
+    let pinned_w = ui.painter().measure_text(PINNED, body, None).x + GAP;
     let start = end - 4.0 * channel_w - place_w - GAP - SWATCH;
     let Some((x, y, texel)) = texel.filter(|_| start > left) else {
         return start.max(left);
     };
     let middle = bar.center().y;
+    if doc.pinned.is_some() && start - pinned_w > left {
+        let at = start - pinned_w;
+        line_text(ui, at, bar, pinned_w, PINNED, palette.text);
+    }
     let [r, g, b, _] = texel;
     let swatch =
         Rect::from_center_size(Pos2::new(start + SWATCH * 0.5, middle), Vec2::splat(SWATCH));
@@ -275,7 +321,7 @@ fn readout(
         let at = Pos2::new(at.x + 2.0 * digit.x, top);
         painter.text_family(at, &value.to_string(), font, color, None, mono);
     }
-    start - GAP
+    (start - pinned_w - GAP).max(left)
 }
 
 fn texel_in_words((x, y, [r, g, b, a]): (u32, u32, [u8; 4])) -> String {
@@ -362,10 +408,11 @@ fn details(ui: &mut Ui, doc: &mut TextureDoc, panel: &mut Panel) {
     if let Some(why) = &doc.problem {
         top_note(ui, Note::new(why).warning());
     }
-    let nothing = "Nothing yet. Open a material and choose this texture as one of its maps.";
-    facts::used_by(ui, &doc.path, nothing, panel);
+    // There is nothing to set, so this is what one comes for.
     let text = "Compressed on import. The material decides whether it is color or data.";
     facts::about(ui, &doc.facts, Some(text));
+    let nothing = "Nothing yet. Open a material and choose this texture as one of its maps.";
+    facts::used_by(ui, &doc.path, nothing, panel);
 }
 
 #[cfg(test)]

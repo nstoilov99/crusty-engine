@@ -13,7 +13,7 @@ use super::hierarchy_panel::HierarchyPanel;
 use super::object_values::{describe, entry_after, shown};
 use super::pick_list::Picture;
 use super::read_rows::ReadRows;
-use super::rows::{Edit, Object, Objects, Request, Rows};
+use super::rows::{Edit, Object, Objects, Request, Rows, Was};
 use crate::engine::ecs::components::{EntityGuid, Name};
 use crate::engine::ecs::guid::objects_by_id;
 use crate::engine::ecs::hierarchy::NotInScene;
@@ -140,6 +140,7 @@ pub(super) fn object_value_rows(
     let mut asked = Vec::new();
     let place = |slug: &str| vec![Step::Field(field.key.clone()), Step::Key(slug.into())];
     let earlier = rows.eyedropper_at.take();
+    let was = std::mem::take(&mut rows.was);
     // A variable can have the key of a field of the component.
     let id = rows.id;
     rows.id = id.with("values");
@@ -169,6 +170,7 @@ pub(super) fn object_value_rows(
             known_value(variable, all.at(&at)).unwrap_or(row.default.clone())
         });
         let label = &variable.label;
+        rows.was = Was::of_stand_in(&was, &at, &row);
         for request in rows.stand_in(ui, label, &row, first.as_ref(), others, back) {
             let path = at.clone();
             asked.push(match request {
@@ -202,6 +204,7 @@ pub(super) fn object_value_rows(
         }
     }
     rows.id = id;
+    rows.was = was;
     rows.eyedropper_at = earlier;
     asked
 }

@@ -87,6 +87,7 @@ pub struct DragValue<'a> {
     whole: bool,
     mixed: bool,
     mixed_dash: bool,
+    shown_decimals: Option<usize>,
     changed: bool,
     becomes: Option<String>,
 }
@@ -156,6 +157,7 @@ impl<'a> DragValue<'a> {
             whole: false,
             mixed: false,
             mixed_dash: false,
+            shown_decimals: None,
             changed: false,
             becomes: None,
         }
@@ -191,15 +193,32 @@ impl<'a> DragValue<'a> {
         self
     }
 
+    /// Exactly so many decimals, while nobody types: the fields of one row have the same. The
+    /// tooltip and a script have all of the number.
+    pub fn shown_decimals(mut self, decimals: Option<usize>) -> Self {
+        self.shown_decimals = decimals;
+        self
+    }
+
+    /// How wide a field with the letter of an [`axis`](Self::axis) is that has room for this
+    /// number.
+    pub fn axis_width(ui: &mut Ui, number: &str) -> f32 {
+        Self::width_with_axis(ui, number, FontFamily::Mono)
+    }
+
     /// How wide a [`mixed`](Self::mixed) field with the letter of an [`axis`](Self::axis) is
     /// that has room for the word.
     pub fn mixed_width(ui: &mut Ui) -> f32 {
+        Self::width_with_axis(ui, MIXED, FontFamily::Medium)
+    }
+
+    fn width_with_axis(ui: &mut Ui, text: &str, family: FontFamily) -> f32 {
         let style = ui.style();
         let font = style.fonts.body;
         let k = font / 12.0;
         let mut painter = ui.painter();
         let letter = painter.measure_text_family("X", 10.0 * k, None, FontFamily::Mono);
-        let word = painter.measure_text_family(MIXED, font, None, FontFamily::Ui);
+        let word = painter.measure_text_family(text, font, None, family);
         style.metrics.border + 12.0 * k + letter.x + word.x
     }
 
@@ -650,7 +669,15 @@ impl<'a> DragValue<'a> {
         }
         self.paint_range(ui, rect, hover_anim);
         let number = self.shown(min_dec, max_dec);
-        let is_whole = self.paint_value(ui, rect, &number, [min_dec, max_dec]);
+        let digits = self.shown_decimals.filter(|_| !self.mixed);
+        let is_whole = match digits {
+            Some(digits) => {
+                let painted = self.text(digits, digits);
+                let is_same = painted.parse::<f32>().ok() == number.parse::<f32>().ok();
+                self.paint_value(ui, rect, &painted, [digits, digits]) && is_same
+            }
+            None => self.paint_value(ui, rect, &number, [min_dec, max_dec]),
+        };
         let with_unit = |has_unit: bool| match has_unit && !self.mixed {
             true => with_unit_of(&number, &self.unit),
             false => number.clone(),
@@ -676,10 +703,7 @@ impl<'a> DragValue<'a> {
     /// The line of [`range_line`](Self::range_line). `lit`: from 0 to 1, how much the pointer
     /// is at the field.
     fn paint_range(&self, ui: &mut Ui, rect: Rect, lit: f32) {
-        let Some(part) = self
-            .part()
-            .filter(|part| self.range_line && *part >= SHORTEST_RANGE)
-        else {
+        let Some(part) = self.part().filter(|_| self.range_line) else {
             return;
         };
         let style = ui.style();
@@ -688,10 +712,14 @@ impl<'a> DragValue<'a> {
             Pos2::new(rect.min.x + border, rect.max.y - border - 2.0),
             Pos2::new(rect.max.x - border, rect.max.y - border),
         );
-        let to = Pos2::new(line.min.x + line.width() * part, line.max.y);
-        let color = palette.text_disabled.lerp(palette.accent_active, lit);
-        ui.painter()
-            .rect_filled(Rect::from_min_max(line.min, to), 0.0, color);
+        // All that it can be, so that one at its least is a slider, too.
+        ui.painter().rect_filled(line, 0.0, palette.stroke);
+        if part >= SHORTEST_RANGE {
+            let to = Pos2::new(line.min.x + line.width() * part, line.max.y);
+            let color = palette.text_disabled.lerp(palette.text_secondary, lit);
+            ui.painter()
+                .rect_filled(Rect::from_min_max(line.min, to), 0.0, color);
+        }
     }
 
     /// The number at the left, after the letter of its axis, and its unit at the right end.
@@ -760,8 +788,8 @@ impl<'a> DragValue<'a> {
         };
 
         if self.mixed {
-            // It is a word, and not a number: in the letters that it has in every other field.
-            let font_of = FontFamily::Ui;
+            // It is a word, and not a number. As strong as one: the letters of a number are wider.
+            let font_of = FontFamily::Medium;
             let word = ui.painter().measure_text_family(MIXED, font, None, font_of);
             // The dash is whole where the word would be cut.
             let text = match self.mixed_dash || word.x > end - left {
