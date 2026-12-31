@@ -405,8 +405,7 @@ fn modifier_fields(
 /// Each of two numbers that do not fit together has an edge. The row draws that of the last.
 fn wrong_edge(ui: &mut Ui, field: Rect, is_wrong: bool) {
     if is_wrong {
-        let style = ui.style();
-        ui.painter().warning_edge(field, &style);
+        crusty_gui::widgets::warning_sign(ui, field);
         ui.is_the_field(field);
     }
 }

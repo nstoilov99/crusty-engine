@@ -8155,7 +8155,7 @@ fn graph_tools(
     let fit_w = fit.desired_size(ui).x;
     let zoom_w = ui
         .painter()
-        .measure_text_family("100 %", st.fonts.small, None, FontFamily::Mono)
+        .measure_text_family("100%", st.fonts.small, None, FontFamily::Mono)
         .x
         + 12.0;
     let size = Vec2::new(zoom_w + fit_w, h) + Vec2::splat(GROUP_PAD * 2.0);
@@ -8164,10 +8164,10 @@ fn graph_tools(
     let mut instance = None;
     ui.tab_group("graph toolbar", |ui| {
         let at = group(ui, tools);
-        let zoom = format!("{:.0} %", state.view.zoom * 100.0);
+        let zoom = format!("{:.0}%", state.view.zoom * 100.0);
         let button = Rect::from_min_size(at, Vec2::new(zoom_w, h));
         let id = frame_ask_id(state);
-        if toolbar_zoom(ui, button, &zoom, "Zoom\nClick for 100 %.") {
+        if toolbar_zoom(ui, button, &zoom, "Zoom\nClick for 100%") {
             ui.ctx_mut().memory.data_insert(id, FrameAsk::ActualSize);
         }
         let place = Rect::from_min_size(at + Vec2::new(zoom_w, 0.0), Vec2::new(fit_w, h));

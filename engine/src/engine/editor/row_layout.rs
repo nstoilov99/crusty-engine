@@ -83,7 +83,7 @@ impl End<'_> {
         line: Rect,
         icons: &HashMap<String, TextureId>,
         tip: String,
-        is_shown: bool,
+        is_loud: bool,
     ) -> bool {
         // Where `FormRow` has it.
         let at = Pos2::new(line.max.x - END_W + 4.0, line.min.y + 2.0);
@@ -98,10 +98,11 @@ impl End<'_> {
         let tint = match self {
             Self::Remove if is_pointed => Palette::invariant_status().error,
             _ if is_pointed => palette.text,
+            _ if !is_loud => palette.text_disabled,
             _ => palette.text_secondary,
         };
         let button = Button::new("")
-            .icon(icons.get(self.icon()).copied().filter(|_| is_shown))
+            .icon(icons.get(self.icon()).copied())
             .ghost()
             .icon_tint(tint)
             .tooltip(tip)

@@ -1362,7 +1362,7 @@ fn key_field(
     let typed_wrong = (text != key).then(|| wrong_key(&text)).flatten();
     if let Some(wrong) = typed_wrong.as_deref().or(wrong) {
         let style = ui.style();
-        ui.painter().warning_edge(room, &style);
+        crusty_gui::widgets::warning_sign(ui, room);
         if edit.focused || ui.contains_pointer(room) {
             show_tooltip_for(ui, room, wrong);
         }
@@ -1415,7 +1415,7 @@ fn cell(
     }
     if let Some(wrong) = wrong {
         // Also where there is no text that could be red.
-        ui.painter().warning_edge(around(room), &style);
+        crusty_gui::widgets::warning_sign(ui, around(room));
         if ui.contains_pointer(room) {
             show_tooltip_for(ui, room, wrong);
         }
@@ -1678,7 +1678,7 @@ fn open_cell(ui: &mut Ui, open: &mut OpenCell, field: &Field) -> Option<Leave> {
     open.has_keys = edit.focused || is_new;
     if let Some(wrong) = &open.wrong {
         let style = ui.style();
-        ui.painter().warning_edge(room, &style);
+        crusty_gui::widgets::warning_sign(ui, room);
         show_tooltip_for(ui, room, wrong);
     }
     match (edit.submitted, edit.cancelled, open.has_keys) {
@@ -1924,7 +1924,7 @@ fn details(
                                 style.metrics.control_height,
                             ),
                         );
-                        ui.painter().warning_edge(rect, &style);
+                        crusty_gui::widgets::warning_sign(ui, rect);
                     }
                 }
             });

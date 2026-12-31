@@ -110,7 +110,7 @@ disableable via `popover_alpha`.
   with the words in the light `danger_text` (4.5:1 or more): `Button::danger_outline()`. In a menu it
   is the last row, after a divider, with the same words: `ui.menu_item_danger(label, keys, why)`.
 - An *error* cannot be saved: it breaks something (`FieldError` of the engine). The field has the
-  warning edge and the reason below it, its page has the icon, Save and Ctrl+S are off, and the
+  reason below it, its page has the icon, Save and Ctrl+S are off, and the
   footer has a link to the field ("Fix World ▸ Unload radius"): `error_link`. A *warning* is advice,
   looks the same at the field, and never stops anybody.
 - Count chips are filters: one that shows its lines is on, and has the mark of a segment that is
@@ -184,12 +184,13 @@ rows share, and 24px at the end for the way back.
 - Labels are sentences: "Linear damping", "UI scale". The engine makes them with `sentence(key)`.
   Names of components, panels, assets, menus and buttons are in Title Case.
 - A value that is not the default has its label in `text` and the arrow back, always in sight:
-  `.reset(Some("0.5"))`. No dot and no outline: dots are for tabs and pages. The way back
+  `.reset(Some("0.5"))`. In the Inspector it is dim until the pointer is in the row. No dot and no outline: dots are for tabs and pages. The way back
   to the prefab or to the parent has the same picture: the tooltip says to what. In a wide window with fields of different
   widths the arrow stands 8 px after its field: `.resets_beside()`.
 - Something is wrong: `.warning(Some("This name is taken")).fix(Some("Use the other"))` gives the
-  field a `warning` border (also while it is typed in: `Painter::warning_edge`), and the icon, the
-  words and the button below it. Alone:
+  field the icon, the words and the button below it, and no edge: orange is the field that is typed
+  in, yellow what is selected. A cell or a field in a list has no room below: `warning_sign(ui, field)`
+  puts the icon inside it, and the tooltip has the words. Alone:
   `Note::new(text).warning().button(Some("Fix")).show(ui)`. A second repair that keeps more of
   what was typed stands before the first: `.also_fix(Some("Add https://"))`, `Note::also(..)` with
   `show_both()`.
@@ -204,8 +205,29 @@ rows share, and 24px at the end for the way back.
   as the tooltip. A count of 0 changes the number and not the look of the switch. A switch that is
   only a word, with no picture, is a checkbox with that word.
 - **Dots.** Orange: not saved. Gray: differs from the prefab, or not the default. Never in a row.
-- **Red.** A filled red button only confirms that files are deleted. What opens such a question,
-  or throws away work that is not saved, is red text on the normal button. No red outlines.
+- **Red.** A filled red button only confirms that a file is deleted or overwritten. What opens such
+  a question, or throws away work that is not saved, is red text on the normal button. No red
+  outlines, and never orange. If it cannot be undone: "This cannot be undone."
+- **Yellow** is what is selected, in a graph, a curve, a map or the 3D view. A warning is the icon and
+  its words. Nothing else is yellow: not slow, not missing, not wrong.
+- **Orange** is what has the keyboard, the mark of what is chosen, and what is not saved.
+- **Words for what differs.** "Change" and "unsaved" are about the file. "Override" is a value that is
+  not as in the prefab or the parent. A name that is not used yet: "Will be saved as".
+- **Is it saved?** The title, the dots, the rows, the footer and the status bar ask the same function,
+  in the frame of the edit. A value that is put back by hand is saved again.
+- **A name that is taken** is one block everywhere: below the field the icon and "This name is taken",
+  under it "Use lamp_1" and "Replace…". The footer has Cancel and the main button.
+- **An underline** is a link, under the pointer. What a search found has a gray ground.
+- **Above or beside** is chosen by the width of a panel and never by its height.
+- **A name that is too long** is cut in the middle, a path at a "/" at the front. Nothing is cut
+  without "…".
+- **Numbers.** `87%`, `0.7 s`, `×1.0`, `1.81 m`. Text is at least 11 px, the letter of an axis 10 px.
+- **A bare icon** has 24 px to hit, a ground under the pointer and a tooltip.
+- **An asset** is chosen in one field: a picture slot, or one row of at most 360 px with a small
+  picture, the name, the list and the find icon.
+- **A file that opens** (Used by, a scene in a list) has the find icon at its end, and the underline
+  under the pointer.
+- **Undone** and what is like it stands at the middle of the bottom of the document.
 - **A row of a list** has its bin 8 px after its last field, under the pointer and on the
   selected row.
 - **A pop-up** is as wide as its words. It starts at the left edge of its button; if it would leave

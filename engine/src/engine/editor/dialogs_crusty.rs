@@ -315,10 +315,6 @@ fn question_with_name<D>(
         if out.submitted && free {
             answer = Some(NameAnswer::Save);
         }
-        if let NameState::Blocked(_) | NameState::Taken(_) | NameState::SceneTaken(_, _) = &state {
-            let style = ui.style();
-            ui.painter().warning_edge(out.response.rect, &style);
-        }
         ui.add_space(4.0);
         below(ui, label_w, f32::MAX, |ui| match &state {
             NameState::Blocked(text) | NameState::Taken(text) | NameState::SceneTaken(text, _) => {

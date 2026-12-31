@@ -414,15 +414,14 @@ fn more_of(about: &About<'_>) -> String {
     parts.join("  \u{b7}  ")
 }
 
-/// How wide the label of numbers side by side is in a row of this width. In a panel as low as that
-/// of a small window they are beside a label with less room, so that what is below them is in
-/// view: `Position`, `Rotation` and `Scale` take three lines and not six.
+/// How wide the label of numbers side by side is in a row of this width. If they do not fit beside
+/// a whole one, but beside a shorter one, the label has less room: `Position`, `Rotation` and
+/// `Scale` take three lines and not six.
 fn beside_numbers(ui: &mut Ui, about: &About<'_>, width: f32, indent: f32) -> f32 {
-    const LOW: f32 = 460.0;
     const SHORT: f32 = 88.0;
     let whole = label_width(width);
     let each = |start: f32| cell_widths(width - start - END_W, about.numbers).0;
-    if ui.clip_rect().height() >= LOW || each(whole) >= NARROW || each(SHORT) < NARROW {
+    if each(whole) >= NARROW || each(SHORT) < NARROW {
         return whole;
     }
     let font = ui.style().fonts.body;
@@ -654,9 +653,9 @@ fn in_unit(value: &Value, unit: &str) -> String {
     }
 }
 
-/// Whether the button at the end of a row is there only while the pointer is in the row. Most
-/// objects are made with other values than the defaults of their components: an arrow in each
-/// of these rows would say that somebody changed them, as the one to the prefab does.
+/// Whether the button at the end of a row is dim until the pointer is in the row. Most
+/// objects are made with other values than the defaults of their components: a loud arrow in
+/// each of these rows would say that somebody changed them, as the one to the prefab does.
 fn is_quiet(end: Option<End<'_>>) -> bool {
     matches!(end, Some(End::Reset(_)))
 }
@@ -1314,10 +1313,10 @@ impl<'a> Rows<'a> {
                 show_tooltip_for(ui, room, &format!("{MIXED}\n{}", more_of(about)));
             }
             let result = value(self, ui, room);
-            let is_shown = !is_quiet(end) || ui.contains_pointer(line);
+            let is_loud = !is_quiet(end) || ui.contains_pointer(line);
             let show = |end: End<'_>| {
                 let tip = end.tip_for(about.label, about.count);
-                end.show_with(ui, self.id, line, self.icons, tip, is_shown)
+                end.show_with(ui, self.id, line, self.icons, tip, is_loud)
             };
             (end.is_some_and(show), result)
         })

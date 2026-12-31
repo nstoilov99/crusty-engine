@@ -136,7 +136,7 @@ impl InputNameField<'_> {
         };
         field.show(ui);
         if is_missing {
-            ui.painter().warning_edge(rect, &style);
+            crusty_gui::widgets::warning_sign(ui, rect);
         }
     }
 

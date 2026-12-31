@@ -51,7 +51,7 @@ pub use drag_value::{
 pub use form::{
     ButtonBar, EmptyState, FormRow, FormRowOutput, HintStrip, KeyCaps, Note, RESET_BESIDE_W,
     ReadSlot, SearchField, SectionTitle, WidgetIcons, field_pair, label_width, marked_text,
-    marked_text_family,
+    marked_text_family, warning_sign,
 };
 pub use grid::{Grid, GridUi};
 pub use image::{Image, ImageButton};

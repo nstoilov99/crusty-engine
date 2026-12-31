@@ -197,7 +197,7 @@ fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel
         Some(_) => doc.look = Look::ONE_TO_ONE,
         None => {}
     }
-    let zoom = format!("{:.0} %", doc.zoom_in(view) * 100.0);
+    let zoom = format!("{:.0}%", doc.zoom_in(view) * 100.0);
     let color = ui.style().palette.text_secondary;
     if left + ZOOM_W < bar.max.x {
         line_text(ui, left, bar, ZOOM_W, &zoom, color);

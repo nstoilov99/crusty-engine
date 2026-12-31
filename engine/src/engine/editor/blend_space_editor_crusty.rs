@@ -771,7 +771,7 @@ fn sample_row(
         },
     );
     if sample.clip.is_empty() && !Popup::is_open(ui, slot_id) {
-        ui.painter().warning_edge(clip_area, &st);
+        crusty_gui::widgets::warning_sign(ui, clip_area);
     }
     let mut picked = pick.filter(|clip| *clip != sample.clip);
     if is_fresh && picked.is_none() && !Popup::is_open(ui, slot_id) {

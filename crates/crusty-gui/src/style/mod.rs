@@ -224,7 +224,7 @@ impl Style {
             fonts: Fonts {
                 body: 12.0,
                 title: 18.0,
-                small: 10.5,
+                small: 11.0,
                 mono: 12.0,
             },
             rounding: RoundingSet {

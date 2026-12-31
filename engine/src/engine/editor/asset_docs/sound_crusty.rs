@@ -238,7 +238,7 @@ fn details(ui: &mut Ui, doc: &mut SoundDoc, panel: &mut Panel) {
         let row = FormRow::new("Volume")
             .help("How loud you hear it in this tab")
             .label_width(label_width(ui.available_size().x))
-            .reset((!is_full).then_some("100 %"));
+            .reset((!is_full).then_some("100%"));
         let row = row.show(ui, |ui| {
             DragValue::new(&mut doc.volume)
                 .range(0.0..=100.0)

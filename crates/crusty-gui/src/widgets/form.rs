@@ -313,8 +313,10 @@ impl<'a> FormRow<'a> {
             None => (self.warning, self.fix),
         };
         if let Some(text) = text {
-            let wrong = ui.ctx_mut().memory.field_of_row.take().unwrap_or(place);
-            ui.painter().warning_edge(wrong, &style);
+            // The sign is below the field. Of several fields the one that is wrong has it, too.
+            if let Some(wrong) = ui.ctx_mut().memory.field_of_row.take() {
+                warning_sign(ui, wrong);
+            }
             let note = Note::new(text).warning().button(answer);
             let mut note = note.also(self.also_fix.filter(|_| !is_typed));
             note.destructive = self.destructive;
@@ -401,9 +403,11 @@ pub fn marked_text_family(
     let mut width = |text: &str| painter.measure_text_family(text, font, None, family).x;
     let (from, to) = (width(&text[..found.start]), width(&text[..found.end]));
     let height = painter.measure_text_family(text, font, None, family).y;
-    let line = Pos2::new(at.x + from, (at.y + height).round() - 1.0);
-    let line = Rect::from_min_size(line, Vec2::new(to - from, 1.0));
-    painter.rect_filled(line, 0.0, palette.text_secondary);
+    let ground = Rect::from_min_size(
+        at + Vec2::new(from - 1.0, 0.0),
+        Vec2::new(to - from + 2.0, height),
+    );
+    painter.rect_filled(ground, 2.0, palette.text_secondary.with_alpha(0.3));
     let color = color.lerp(palette.text_secondary, 0.6);
     for (x, part, color) in [
         (0.0, &text[..found.start], color),
@@ -412,6 +416,27 @@ pub fn marked_text_family(
     ] {
         painter.text_family(at + Vec2::new(x, 0.0), part, font, color, None, family);
     }
+}
+
+/// The sign of a wrong value, inside its field at the right end. For one that has no [`Note`]
+/// below it: a cell of a table, a field in a list. An edge would look like that of the field
+/// that is typed in.
+pub fn warning_sign(ui: &mut Ui, field: Rect) {
+    const SIGN: f32 = 14.0;
+    let Some(icon) = ui.ctx().icons.warning else {
+        return;
+    };
+    let center = Pos2::new(field.max.x - SIGN * 0.5 - 4.0, field.center().y);
+    // Over the end of a long text.
+    let ground = Rect::from_min_max(
+        Pos2::new(center.x - SIGN * 0.5 - 3.0, field.min.y + 1.0),
+        field.max - Vec2::splat(1.0),
+    );
+    let style = ui.style();
+    let place = ui.ctx().snap_square(center, SIGN);
+    let mut painter = ui.painter();
+    painter.rect_filled(ground, style.rounding.widget, style.palette.input);
+    painter.image(place, icon, Color::WHITE);
 }
 
 /// The lines of a text that is `room` wide: to draw a line by itself.

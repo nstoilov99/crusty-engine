@@ -479,7 +479,7 @@ pub(super) struct AssetField<'a> {
     pub end: Option<End<'a>>,
     /// How many objects the row stands for, which the button at the end says.
     pub count: usize,
-    /// The button at the end is there while the pointer is in the row.
+    /// The button at the end is dim until the pointer is in the row.
     pub is_quiet_end: bool,
     /// What is wrong with it: an edge around the field, and the words below it.
     pub warning: Option<&'a str>,
@@ -574,11 +574,11 @@ impl<'a> AssetField<'a> {
         };
         draw_label(ui, name, row, about, label_room);
         let (label, pid) = (self.label, self.id);
-        let is_shown = !self.is_quiet_end || ui.contains_pointer(row);
+        let is_loud = !self.is_quiet_end || ui.contains_pointer(row);
         let show = |end: End<'_>| {
             let tip = end.tip_for(label, self.count);
             ui.named(label, |ui| {
-                end.show_with(ui, pid, line, icons, tip, is_shown)
+                end.show_with(ui, pid, line, icons, tip, is_loud)
             })
         };
         let clicked = self.end.is_some_and(show);
@@ -595,8 +595,6 @@ impl<'a> AssetField<'a> {
             slot.show(ui, path, asset_browser, icons)
         });
         if let Some(why) = self.warning {
-            let style = ui.style();
-            ui.painter().warning_edge(at, &style);
             let below = Rect::from_min_size(
                 Pos2::new(at.min.x, row.max.y + GAP),
                 Vec2::new(row.max.x - at.min.x, 0.0),
