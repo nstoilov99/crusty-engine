@@ -6269,6 +6269,49 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 - **Fields of components that nothing reads:** CRU-248.
 - **A start scene that cannot be read:** CRU-247.
 
+### M18.13 The whole gate
+**Status:** ✅ **Complete** (2026-12-31), in [#PRNUM](https://github.com/nstoilov99/crusty-engine/pull/PRNUM). Closes CRU-220 and CRU-143.
+
+**Goal:** the demo runs, and nothing was forgotten.
+
+**What changed**
+
+- **The demo is one replay with a game server:** `cargo xtask verify --server`. A light is changed, one lamp of a prefab gets its own
+  brightness, Nova gets another cooldown, all is saved, and Publish Data gives it to the server.
+- **A scene loses nothing any more that this build does not know,** also beside the components: at the scene, an
+  entity, its parent, a folder, an override. So far only what was inside a component stayed.
+- **The Transform can be removed.** What does nothing without a place goes with it, as one step of undo.
+- **Tests for parts of the editor that nothing opened:** comments, the sheet of keys and the menus in the graph editor, renaming in the content browser, a plugin that others need.
+
+**Decisions**
+
+- **`verify` leaves out what needs a server,** because CI has no SpacetimeDB. `server-gate` begins with it.
+- **Remove takes along, and never refuses, but for the root of an instance,** whose place belongs to the instance.
+
+**The gate of M18, line by line**
+
+| Gate | What proves it |
+|---|---|
+| Every component round-trips through the schema | `engine/tests/component_files.rs`: `any_value_is_the_same_after_a_file` for each of the registry, `an_entity_with_all_components_is_saved_as_with_each_alone` against the list from before |
+| An edit, an add and a remove of each is one entry that restores identical bytes | `inspector_crusty.rs`: `each_component_comes_is_edited_and_goes_through_the_panel`, with the text of the whole scene; `scene_edits.rs`: `any_change_of_a_component_can_be_undone` |
+| A component of `game_shared` is in Add Component without a change to the editor | The same panel test, which goes through what `game_shared::components::register` has and through a type that only the test knows |
+| Prefabs nest three deep; the base updates 100 instances, which keep their overrides | `prefab_edits.rs`: `a_hundred_instances_of_three_prefabs_follow_the_innermost`, in an open scene, a parked tab and a closed scene; on the built editor `game_client/tests/prefabs.rs` |
+| 10,000 rows: only the visible ones are laid out | `table_editor_crusty_tests.rs`: `only_the_rows_in_view_are_laid_out`, by their keys, at both ends and in the middle; scenario `table_samples` |
+| CSV out and in is lossless | `table_editor_tests.rs`: `a_table_is_the_same_bytes_after_csv`; `a_table_with_an_unknown_field_says_why_it_has_no_csv` |
+| Publishing what is there already does nothing | `cargo xtask collision-check`: `only_a_new_table_of_the_owner_is_written` |
+| A cooldown changes without a publish of the module | Scenario `data_demo`: the row changed, the hash of the module did not. `collision-check`: `a_cooldown_changes_while_people_play`, and no client loses its connection |
+| A stroke matches its golden heightfield, and undo restores the bytes | `game_shared/src/sculpt.rs` and `painting.rs`, with the hashes of the files; `an_undo_of_what_was_saved_brings_the_files_back` in `game_client/tests/sculpting.rs` and `painting.rs` |
+| Only the touched cells are cooked | `crates/cook/tests/collision.rs`: `a_stroke_cooks_exactly_the_cells_that_it_names` |
+| Each surface has a golden | `inspector`, `inspector_live` (Details), `asset_filter` (content browser), `outliner_folders`, `viewport_view`, `document_tabs`, `prefab_instance`, `prefab_tab`, `prefab_make`, `prefab_apply`, `table_editor`, `table_samples`, `ground_sculpt`, `ground_paint`, `command_palette`, `component_help` |
+| Nothing in a file is lost by opening and saving it | `engine/tests/scene_files.rs`: `what_nobody_knows_stays_in_the_file`, all committed scenes and prefabs; `prefab_edits.rs`: `what_nobody_knows_stays_beside_an_instance_and_in_a_prefab`; `game_shared/tests/tables.rs`: `a_save_keeps_what_the_program_does_not_know` |
+| The demo, with a golden at each step | Scenario `data_demo` |
+
+**Deferred ledger**
+
+- **On the owner's RTX 5080:** the brush at 50 m (M18.9), painted ground in `fly` (M18.10) and a letter in the palette (M18.12).
+- **A value of the wrong kind in the scene's `editor` part** (a folder without a name, for example) is left out with a message, and not kept.
+- **No test opens** a plugin's panel in the gate, the Animation Player in the Inspector, or the questions about the fields of an event: `docs/KNOWLEDGE.md`, Replay Gotchas.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice
