@@ -16,7 +16,7 @@ use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     format_number, show_tooltip_for, Button, Checkbox, CollapsingHeader, ComboBox, DragValue,
-    Label, Popup, ScrollArea, SelectableValue, TextEdit,
+    EmptyState, Label, Popup, ScrollArea, SelectableValue, TextEdit,
 };
 use hecs::Entity;
 use schema::{Field, Kind, Schema, Step, Type, Value};
@@ -162,7 +162,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
 
             if selection.world_selected() {
                 match world_object {
-                    Some(info) => render_world_info(ui, info),
+                    Some(info) => render_world_info(ui, info, icons),
                     None => render_empty_state(ui),
                 }
                 return;
@@ -462,27 +462,35 @@ fn scene_rows(
             }
         });
 
-        let collision = settings.collision;
-        property_row(ui, "Collision", |ui| {
-            let room = slot(ui, ui.available());
-            let (state, text) = match collision {
+        let needs_cook = settings.collision == CookedCollision::Missing && !read_only;
+        let cooks = property_row(ui, "Collision", |ui| {
+            let all = ui.available();
+            let room = slot(ui, all);
+            let (state, text) = match settings.collision {
                 CookedCollision::Current => (Some(true), "Cooked"),
                 CookedCollision::Missing => (Some(false), "Needs cooking"),
                 CookedCollision::Unsaved => (None, "Cooked when you save"),
                 CookedCollision::Cooking => (None, "Cooking\u{2026}"),
             };
             state_text(ui, room, state, text, icons);
-        });
-        if collision == CookedCollision::Missing && !read_only {
-            // Below its state, as the buttons of an asset: both have room in no panel.
-            let cooks = property_row(ui, "", |ui| {
-                let tip = "Build the game's collision from this scene's meshes. \
-                           Saving the scene does it too.";
-                ui.named_field("Collision", |ui| button_with_tip(ui, "Cook", tip))
-            });
-            if cooks {
-                *request = Some(InspectorRequest::CookCollision);
+            if !needs_cook {
+                return false;
             }
+            // Below its state, as the buttons of an asset: both side by side have room in
+            // no narrow panel.
+            let cook = Button::new("Cook").tooltip(
+                "Build the game's collision from this scene's meshes. \
+                 Saving the scene does it too.",
+            );
+            let size = Vec2::new(cook.desired_size(ui).x, FIELD_H);
+            let at = Pos2::new(all.min.x, all.max.y + 4.0);
+            cook.at(Rect::from_min_size(at, size)).show(ui).clicked
+        });
+        if needs_cook {
+            ui.allocate(Vec2::new(0.0, FIELD_H));
+        }
+        if cooks {
+            *request = Some(InspectorRequest::CookCollision);
         }
     });
 }
@@ -515,117 +523,80 @@ fn state_text(
 fn row_action(ui: &mut Ui, room: Rect, icon: Option<TextureId>, name: &str, tip: &str) -> bool {
     let at = Pos2::new(room.max.x + 4.0, room.min.y + 2.0);
     let rect = Rect::from_min_size(at, Vec2::splat(FIELD_H - 4.0));
-    let button = Button::new("").icon(icon).ghost().takes_focus(false);
+    let button = Button::new("").icon(icon).ghost();
     ui.name_next(name);
     button.tooltip(tip).at(rect).show(ui).clicked
 }
 
-fn button_with_tip(ui: &mut Ui, label: impl Into<String>, tip: &str) -> bool {
-    let button = Button::new(label).show(ui);
-    if button.hovered {
-        show_tooltip_for(ui, button.rect, tip);
-    }
-    button.clicked
-}
-
+/// When the world is selected, but there is nothing to say about it.
 fn render_empty_state(ui: &mut Ui) {
-    let dim = ui.style().palette.text_secondary;
-    let font = ui.style().fonts.body;
-    ui.add_space(50.0);
-    let avail = ui.available().width();
-    for (text, gap) in [
-        ("No entity selected", 10.0),
-        ("Select an entity in the Hierarchy", 0.0),
-    ] {
-        let w = ui.painter().measure_text(text, font, None).x;
-        let x = ui.cursor().x + ((avail - w) * 0.5).max(0.0);
-        let y = ui.cursor().y;
-        ui.painter().text(Pos2::new(x, y), text, font, dim, None);
-        ui.add_space(font + 4.0 + gap);
-    }
+    let room = ui.available();
+    let rect = Rect::from_min_size(ui.cursor(), Vec2::new(room.width(), 140.0));
+    ui.allocate(rect.size());
+    EmptyState::new("Nothing to show")
+        .hint("Select an entity in the Hierarchy.")
+        .show(ui, rect);
 }
 
 /// Read-only streamed-world details (UE Landscape "Information" style).
-fn render_world_info(ui: &mut Ui, info: &super::world_object::WorldObjectInfo) {
+fn render_world_info(
+    ui: &mut Ui,
+    info: &super::world_object::WorldObjectInfo,
+    icons: &HashMap<String, TextureId>,
+) {
     let style = ui.style();
-    let text = style.palette.text;
-    let dim = style.palette.text_secondary;
-    let width = ui.available().width();
-
-    ui.add_space(6.0);
-    let row_top = ui.cursor();
-    Label::new(info.name.clone()).size(16.0).show(ui);
-    let id_text = "Streamed World";
-    let id_w = ui
-        .painter()
-        .measure_text(id_text, style.fonts.small, None)
-        .x;
-    ui.painter().text(
-        Pos2::new(row_top.x + width - id_w - 6.0, row_top.y + 4.0),
-        id_text,
-        style.fonts.small,
-        dim,
-        None,
-    );
-    ui.separator();
-    ui.add_space(4.0);
-
-    let bar = ui.allocate(Vec2::new(width, 22.0));
-    ui.painter().rect_filled(bar, 2.0, style.palette.header);
-    ui.painter().text(
-        Pos2::new(bar.min.x + 8.0, bar.min.y + 4.0),
-        "Information",
-        style.fonts.body,
-        text,
-        None,
-    );
+    let (text, dim) = (style.palette.text, style.palette.text_secondary);
+    let icon = |name: &str| icons.get(name).copied();
+    let (tile, line) = header_tile(ui, icon("terrain"));
+    pick_list::line_text(ui, line.min.x, line, line.width(), &info.name, text);
+    let small = style.fonts.small;
+    let at = Pos2::new(line.min.x, tile.max.y - small - 3.0);
+    ui.painter().text(at, "Streamed world", small, dim, None);
     ui.add_space(4.0);
 
     let mode = if info.full_world {
-        "Full World"
+        "Full world"
     } else {
-        "Around Camera"
+        "Around camera"
     };
     let zones = match info.current_zone {
         Some(z) => format!("{} (current: {z})", info.zone_count),
         None => info.zone_count.to_string(),
     };
+    let of = |now: usize, all: usize| format!("{now} of {all}");
     let rows = [
-        ("Streaming Mode", mode.to_string()),
-        ("Cell Size", format!("{:.0} m", info.cell_size)),
+        ("Streaming Mode", mode.to_string(), ""),
+        ("Cell Size", format!("{:.0}", info.cell_size), "m"),
         (
             "Cells Resident",
-            format!("{} / {}", info.cells_resident, info.cells_total),
+            of(info.cells_resident, info.cells_total),
+            "",
         ),
         (
             "Collision Chunks",
-            format!("{} / {}", info.chunks_resident, info.chunks_total),
+            of(info.chunks_resident, info.chunks_total),
+            "",
         ),
-        ("Zones", zones),
-        ("IO In Flight", info.in_flight.to_string()),
-        ("Ready Queue", info.ready.to_string()),
-        ("Worst Frame", format!("{:.2} ms", info.worst_ms)),
+        ("Zones", zones, ""),
+        ("IO In Flight", info.in_flight.to_string(), ""),
+        ("Ready Queue", info.ready.to_string(), ""),
+        ("Worst Frame", format!("{:.2}", info.worst_ms), "ms"),
     ];
-    for (label, value) in rows {
-        let row = ui.allocate(Vec2::new(width, 20.0));
-        ui.painter().text(
-            Pos2::new(row.min.x + 12.0, row.min.y + 3.0),
-            label,
-            style.fonts.body,
-            dim,
-            None,
-        );
-        ui.painter().text(
-            Pos2::new(row.min.x + 150.0, row.min.y + 3.0),
-            &value,
-            style.fonts.body,
-            text,
-            None,
-        );
-        let id = ui.alloc_id(label);
-        ui.name_next(label);
-        ui.record(id, WidgetKind::Label, &value, row);
-    }
+    let area = ScrollArea::new(ui.available_size().y).auto_shrink(false);
+    let area = area.keep_gutter().inset(0.0).spacing(4.0);
+    area.show(ui, |ui| {
+        component_section(ui, Bar::new(icon("info"), "Information"), |ui| {
+            for (label, value, unit) in rows {
+                property_row(ui, label, |ui| match unit {
+                    "" => {
+                        let room = slot(ui, ui.available());
+                        read_out(ui, room, &[word(&value, text)], &value);
+                    }
+                    unit => number_slot(ui, ui.available(), &value, unit),
+                });
+            }
+        });
+    });
 }
 
 // ── Section / row helpers ────────────────────────────────────────────────
@@ -1390,7 +1361,7 @@ fn live_strip(ui: &mut Ui, mode: PlayMode, icons: &HashMap<String, TextureId>) -
     }
     // F5 is not in the key map: it is the same key in every project.
     let stop = Button::new("Stop").icon(icons.get("stop").copied());
-    let stop = stop.takes_focus(false).tooltip("Stop the game (F5)");
+    let stop = stop.tooltip("Stop the game (F5)");
     let stop_w = stop.desired_size(ui).x.ceil();
     let end = strip.max.x - MARGIN;
     let at = Pos2::new(end - stop_w, strip.center().y - FIELD_H * 0.5);
@@ -1470,8 +1441,8 @@ fn note_strip(ui: &mut Ui, shown: &Shown<'_>, icon: &str, lines: &[&str]) {
         let at = Pos2::new(strip.min.x + left, y);
         ui.painter().text(at, line, font, color, wrap);
         let row = Rect::from_min_size(at, Vec2::new(width - left, height));
+        // Called by what it says: a component can have several.
         let id = ui.alloc_id(("note", line));
-        ui.name_next("note");
         ui.record(id, WidgetKind::Label, line, row);
         y += height + 2.0;
     }

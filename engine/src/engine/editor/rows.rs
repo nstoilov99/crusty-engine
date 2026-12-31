@@ -208,6 +208,8 @@ pub(super) struct About<'a> {
     pub is_changed: bool,
     /// The key that opens the whole help, which the help of the row names.
     pub help_key: &'a str,
+    /// How many objects the row stands for, if they do not have the same in it. Else 0.
+    pub mixed: usize,
 }
 
 impl<'a> About<'a> {
@@ -222,6 +224,7 @@ impl<'a> About<'a> {
             switches: false,
             is_changed: false,
             help_key: "",
+            mixed: 0,
         }
     }
 
@@ -236,6 +239,7 @@ impl<'a> About<'a> {
             switches: false,
             is_changed: false,
             help_key: "",
+            mixed: 0,
         }
     }
 }
@@ -317,7 +321,12 @@ fn more_of(about: &About<'_>) -> String {
         ("", _) | (_, "") => String::new(),
         (_, key) => format!("{key} for more"),
     };
-    let parts = [limits, key];
+    // What somebody types in a row of several is for all of them.
+    let mixed = match about.mixed {
+        0 => String::new(),
+        count => format!("A new value replaces those of all {count}"),
+    };
+    let parts = [mixed, limits, key];
     let parts: Vec<_> = parts.iter().filter(|it| !it.is_empty()).cloned().collect();
     parts.join("  \u{b7}  ")
 }
@@ -539,6 +548,10 @@ impl<'a> Rows<'a> {
                 // Also what is not the default: its way back is only there for the pointer.
                 is_changed: is_own || matches!(end, Some(End::Reset(_))),
                 help_key: rows.help_key,
+                mixed: match rows.is_mixed(shown) {
+                    true => rows.others.len() + 1,
+                    false => 0,
+                },
                 ..About::of(label, field)
             };
             if rows.node(ui, &about, &field.kind, shown, end) {
