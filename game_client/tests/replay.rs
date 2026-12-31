@@ -772,16 +772,16 @@ mod editor {
                  (frame: 32, do: AssertNamed),
                  (frame: 32, do: AssertWidget(widget: \"{TAB}/Axes/x axis/Min | max/Maximum\", value: \"6.00\")),
                  (frame: 32, do: AssertWidget(widget: \"{TAB}/samples/2/Speed | rate/Rate\", value: \"1.0 ×\")),
-                 (frame: 33, do: Click(widget: \"{TAB}/samples/2/Clip\")),
+                 (frame: 33, do: Click(widget: \"{TAB}/samples/2/clip/Clip\")),
                  (frame: 38, do: AssertNamed),
-                 (frame: 38, do: AssertWidget(widget: \"{TAB}/samples/2/Clip/anims|Idle.anim\")),",
+                 (frame: 38, do: AssertWidget(widget: \"{TAB}/samples/2/clip/Clip/anims|Idle.anim\")),",
             ),
             (
                 "Defeated.fbx",
                 36,
                 "(frame: 27, do: Click(widget: \"{TAB}/Materials/Beta_HighLimbsGeoSG3\")),
                  (frame: 33, do: AssertNamed),
-                 (frame: 33, do: AssertWidget(widget: \"{TAB}/Materials/Beta_HighLimbsGeoSG3/None\", checked: false)),",
+                 (frame: 33, do: AssertWidget(widget: \"{TAB}/Materials/Beta_HighLimbsGeoSG3/Defeated_Beta_HighLimbsGeoSG3.material\", checked: true)),",
             ),
         ];
         for (file, last, steps) in documents {
