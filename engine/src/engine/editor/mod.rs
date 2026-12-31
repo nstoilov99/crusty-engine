@@ -81,6 +81,8 @@ pub mod editor_prefs;
 #[cfg(feature = "editor")]
 mod edits;
 #[cfg(feature = "editor")]
+pub mod field_errors;
+#[cfg(feature = "editor")]
 mod form_row_crusty;
 pub mod graph_anim_chip;
 pub mod graph_anim_edge;
@@ -153,7 +155,6 @@ mod new_entity;
 mod object_values;
 #[cfg(feature = "editor")]
 mod object_values_crusty;
-#[cfg(feature = "editor")]
 pub mod path_field;
 #[cfg(feature = "editor")]
 mod pick_list;
