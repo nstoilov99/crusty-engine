@@ -187,6 +187,7 @@ struct LayoutOpts<'t> {
     dirty_color: Color,
     min_panel_width: Option<&'t dyn Fn(&str) -> f32>,
     strip: Option<Rect>,
+    strip_tab_place: Option<usize>,
     can_join: Option<&'t dyn Fn(&str, Option<&str>) -> bool>,
     /// [`DockState::maximized`].
     maximized: Option<TabId>,
@@ -297,6 +298,7 @@ pub struct DockArea<'a> {
     dirty_color: Color,
     min_panel_width: Option<&'a dyn Fn(&str) -> f32>,
     strip: Option<Rect>,
+    strip_tab_place: Option<usize>,
     can_join: Option<&'a dyn Fn(&str, Option<&str>) -> bool>,
 }
 
@@ -316,6 +318,7 @@ impl<'a> DockArea<'a> {
             dirty_color: Color::rgb(0.9, 0.75, 0.31),
             min_panel_width: None,
             strip: None,
+            strip_tab_place: None,
             can_join: None,
         }
     }
@@ -326,6 +329,15 @@ impl<'a> DockArea<'a> {
     /// empty rect leaves the bar where it is.
     pub fn strip(mut self, rect: Rect) -> Self {
         self.strip = Some(rect);
+        self
+    }
+
+    /// Where the bar of the [`strip`](Self::strip) is in the order of Tab: a
+    /// [`Memory::tab_place`](crate::context::Memory::tab_place), taken where its row is
+    /// on the screen. Without one it comes where the dock is drawn, after the rows
+    /// between the two.
+    pub fn strip_tab_place(mut self, place: usize) -> Self {
+        self.strip_tab_place = Some(place);
         self
     }
 
@@ -450,6 +462,7 @@ impl<'a> DockArea<'a> {
             dirty_color: self.dirty_color,
             min_panel_width: self.min_panel_width,
             strip: self.strip,
+            strip_tab_place: self.strip_tab_place,
             can_join: self.can_join,
             maximized: self.state.maximized.clone(),
         };
@@ -1162,7 +1175,10 @@ fn draw_tabs(
 
     // One stop for Tab, as a segmented control: Left and Right choose the tab.
     // A click leaves the keyboard where it is.
-    ctx.memory.register_focusable(bar, None);
+    match opts.strip_tab_place.filter(|_| strip) {
+        Some(place) => ctx.memory.register_focusable_at(place, bar, None),
+        None => ctx.memory.register_focusable(bar, None),
+    }
     let node = ctx.memory.get_or_default(bar);
     (node.seen_this_frame, node.last_rect) = (true, tab_bar_rect);
     let has_keys = ctx.memory.focused_widget == Some(bar);
@@ -1868,6 +1884,7 @@ mod tests {
             dirty_color: Color::TRANSPARENT,
             min_panel_width: Some(min_of),
             strip: None,
+            strip_tab_place: None,
             can_join: None,
             maximized: None,
         }
