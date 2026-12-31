@@ -1,4 +1,4 @@
-use super::checkbox::{BoxState, paint_box};
+use super::checkbox::{BoxState, paint_box_tinted};
 use crate::context::Ui;
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
@@ -44,7 +44,7 @@ impl CountChip {
         let fill = if response.hovered { p.hover } else { p.header };
         ui.painter().rect_filled(rect, style.rounding.small, fill);
         let center = Pos2::new(rect.min.x + pad + size * 0.5, rect.center().y);
-        paint_box(
+        paint_box_tinted(
             ui,
             Rect::from_center_size(center, Vec2::splat(size)),
             BoxState {
@@ -52,6 +52,8 @@ impl CountChip {
                 focused,
                 ..BoxState::default()
             },
+            p.text_secondary,
+            p.input,
         );
         let dot = Pos2::new(rect.max.x - pad - 3.0, center.y);
         ui.painter().circle_filled(dot, 3.0, self.color);

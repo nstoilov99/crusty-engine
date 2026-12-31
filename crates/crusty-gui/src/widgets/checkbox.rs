@@ -1,6 +1,6 @@
 use crate::animation::approach_half_life;
 use crate::context::Ui;
-use crate::math::{Pos2, Rect, Vec2};
+use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
 
@@ -156,6 +156,10 @@ pub(crate) struct BoxState {
 }
 
 pub(crate) fn paint_box(ui: &mut Ui, rect: Rect, state: BoxState) {
+    paint_box_tinted(ui, rect, state, ui.style().palette.accent_active, ui.style().palette.accent_text);
+}
+
+pub(crate) fn paint_box_tinted(ui: &mut Ui, rect: Rect, state: BoxState, active: Color, mark: Color) {
     let style = ui.style();
     let p = &style.palette;
     let size = rect.width();
@@ -173,14 +177,14 @@ pub(crate) fn paint_box(ui: &mut Ui, rect: Rect, state: BoxState) {
         let outline = if state.focused {
             p.focus_ring
         } else {
-            off_outline.lerp(p.accent_active, accent)
+            off_outline.lerp(active, accent)
         };
         let mark = if state.mixed {
             p.text_secondary
         } else {
-            p.accent_text
+            mark
         };
-        (p.input.lerp(p.accent_active, accent), outline, mark)
+        (p.input.lerp(active, accent), outline, mark)
     };
     let rounding = style.rounding.small;
     let shape = RectShape::fill(rect, rounding, fill).with_stroke(style.metrics.border, outline);
