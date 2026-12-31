@@ -190,6 +190,7 @@ pub fn curve_editor_panel(
                 && ui.ctx().input.modifiers.is_empty();
             let (wish, mut left) = Transport {
                 id,
+                what: "curve",
                 is_running: state.playing,
                 is_looped: state.looping,
                 now: state.playhead,

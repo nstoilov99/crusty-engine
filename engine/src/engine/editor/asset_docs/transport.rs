@@ -29,6 +29,8 @@ pub(super) struct Step {
 
 pub(crate) struct Transport {
     pub id: Id,
+    /// What it plays, for the tooltip: the toolbar of the editor plays the scene.
+    pub what: &'static str,
     pub is_running: bool,
     pub is_looped: bool,
     /// In seconds.
@@ -104,10 +106,10 @@ impl Transport {
 
         // Not the green one of the toolbar, which plays the game.
         let (icon, tip) = match self.is_running {
-            true => ("pause", "Pause (Space)"),
-            false => ("caret-right", "Play (Space)"),
+            true => ("pause", format!("Pause {} (Space)", self.what)),
+            false => ("caret-right", format!("Play {} (Space)", self.what)),
         };
-        let play = bar_button(ui, bar, left, "Play", icon_for(icon), tip);
+        let play = bar_button(ui, bar, left, "Play", icon_for(icon), &tip);
         if play.blocked(self.blocked).show(ui).clicked {
             wish = Some(Wish::PlayOrPause);
         }
