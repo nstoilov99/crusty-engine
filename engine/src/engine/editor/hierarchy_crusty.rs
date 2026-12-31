@@ -17,8 +17,8 @@ use crusty_gui::text::Elide;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{
-    context_menu_at, context_menu_opens, group_digits, marked_text, Button, EmptyState, ScrollArea,
-    TextEdit, Tooltip,
+    context_menu_at, context_menu_opens, group_digits, marked_text_family, Button, EmptyState,
+    ScrollArea, TextEdit, Tooltip,
 };
 use hecs::Entity;
 use uuid::Uuid;
@@ -46,8 +46,8 @@ use crate::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
 pub(super) const CHANGED_DOT: f32 = 6.0;
 /// Between the edge of the field that renames a row and the text in it: that of a field.
 const RENAME_PAD: f32 = 6.0;
-/// Between that field and the lock.
-const RENAME_GAP: f32 = 6.0;
+/// Between that field and the end of the row.
+const RENAME_GAP: f32 = 2.0;
 /// The line below the rows that says how many there are.
 const FOOTER_H: f32 = 22.0;
 /// The room of what the panel says when it has no rows.
@@ -353,7 +353,6 @@ fn say_empty(ui: &mut Ui, panel: &mut HierarchyPanel, tree: Tree<'_>) {
         false => ("Nothing here yet", "Add an entity, or drop a prefab here."),
     };
     let state = EmptyState::new(title).hint(hint);
-    let state = state.icon(tree.icons.get("entity").copied());
     if tree.read_only {
         state.show(ui, rect);
         return;
@@ -704,7 +703,9 @@ fn render_row(
         // What a script made while the game runs is nothing that somebody added.
         None => role.mark().filter(|it| !(read_only && *it == Mark::Added)),
     };
-    if let Some(mark) = mark {
+    // The field of a new name goes over it.
+    if let Some(mark) = mark.filter(|_| !is_renaming) {
+        // Left of the keys, whether they are there now or not: it is in one column.
         let x = row_rect.max.x - 2.0 * FLAG_WIDTH - 0.5 * GAP - ICON_SIZE * 0.5;
         let at = Pos2::new(x, center_y);
         let icon = |stem| icons.get(stem).copied();
@@ -715,17 +716,8 @@ fn render_row(
                 }
             }
             Mark::Changed => {
-                // Past the corner of the icon that it is about, with a rim so that it is
-                // not a part of the picture.
-                let at = Pos2::new(icon_rect.max.x + 2.0, icon_rect.min.y + 1.0);
-                let rim = match is_selected {
-                    true => style.palette.selection_fill,
-                    false => style.palette.panel,
-                };
-                let half = CHANGED_DOT * 0.5;
-                ui.painter().circle_filled(at, half + 1.5, rim);
-                ui.painter()
-                    .circle_filled(at, half, style.palette.accent_active);
+                let color = style.palette.accent_active;
+                ui.painter().circle_filled(at, CHANGED_DOT * 0.5, color);
             }
             Mark::Added => {
                 if let Some(tex) = icon("add") {
@@ -733,18 +725,22 @@ fn render_row(
                 }
             }
         }
-        if row_resp.hovered {
-            if let Some(tip) = lost.or_else(|| role.tip()) {
-                ui.tooltip_for(row_rect, &tip);
-            }
-        }
     }
+    let mark_says = mark.and_then(|_| lost.or_else(|| role.tip()));
+    let locked = panel.flag_of(tree.editor(), Flag::Locked, row_idx);
+    let keys = [(Flag::Locked, locked), (Flag::Hidden, hidden)];
+    // One that is on is always there. The same open eye in each row says nothing: it is
+    // there to click, in the row that is selected or pointed at. Neither is there beside
+    // the field of a new name.
+    let is_pointed_at = ui.contains_pointer(row_rect) && !dragging;
+    let has_keys = !read_only && (is_pointed_at || is_selected);
+    let is_shown = |by: Option<usize>| !is_renaming && (by.is_some() || has_keys);
 
     // Label / rename editor. Label x layout: icon + 8px spacing + 4px.
     let label_x = icon_rect.max.x + 12.0;
     if is_renaming {
-        // From where the name is to the lock: a long name has all the room that there is.
-        let edit_right = row_rect.max.x - 2.0 * FLAG_WIDTH - RENAME_GAP;
+        // From where the name is to the end of the row: a long name has all the room.
+        let edit_right = row_rect.max.x - RENAME_GAP;
         let edit_rect = Rect::from_min_max(
             Pos2::new(label_x - RENAME_PAD, row_rect.min.y),
             Pos2::new(edit_right.max(label_x + 40.0), row_rect.max.y),
@@ -792,9 +788,12 @@ fn render_row(
             false => FontFamily::Ui,
         };
         let size = style.fonts.body;
+        // A name has the room of the keys that are not there.
         let end = match mark {
-            Some(Mark::Trouble | Mark::Added) => 2.0 * FLAG_WIDTH + ICON_SIZE + 1.5 * GAP,
-            Some(Mark::Changed) | None => 2.0 * FLAG_WIDTH,
+            Some(_) => 2.0 * FLAG_WIDTH + ICON_SIZE + 1.5 * GAP,
+            None if is_shown(locked) => 2.0 * FLAG_WIDTH,
+            None if is_shown(hidden) => FLAG_WIDTH,
+            None => MARGIN,
         };
         let room = row_rect.max.x - end - label_x;
         let mut painter = ui.painter();
@@ -802,12 +801,14 @@ fn render_row(
         let shown = painter.elide_family(&name, size, room, Elide::Middle, family);
         let text_h = painter.measure_text(&shown, size, None).y;
         let at = Pos2::new(label_x, center_y - text_h * 0.5);
-        let name_rect = Rect::from_min_max(
-            Pos2::new(label_x, row_rect.min.y),
-            Pos2::new(label_x + room.max(0.0), row_rect.max.y),
-        );
-        if shown != name && mark.is_none() && ui.contains_pointer(name_rect) && !dragging {
-            ui.tooltip_for(row_rect, &name);
+        // Left of the keys, which say something themselves.
+        let says_end = Pos2::new(row_rect.max.x - 2.0 * FLAG_WIDTH, row_rect.max.y);
+        if ui.contains_pointer(Rect::from_min_max(row_rect.min, says_end)) && !dragging {
+            let whole = (shown != name).then(|| name.clone());
+            let tip: Vec<String> = whole.into_iter().chain(mark_says).collect();
+            if !tip.is_empty() {
+                ui.tooltip_for(row_rect, &tip.join("\n"));
+            }
         }
         // While something is searched for, what was found is what stands out: the rest of
         // a name, and the rows that only lead to one, are paler.
@@ -815,19 +816,22 @@ fn render_row(
             true => style.palette.text_secondary,
             false => color,
         };
-        match panel.filter_active {
-            true => marked_text(ui, at, &shown, &panel.search_text, size, rest),
-            false => {
-                let mut painter = ui.painter();
-                painter.text_family(at, &shown, size, rest, None, family);
-            }
-        }
+        let wanted = if panel.filter_active {
+            panel.search_text.as_str()
+        } else {
+            ""
+        };
+        marked_text_family(ui, at, &shown, wanted, size, rest, family);
     }
 
-    let locked = panel.flag_of(tree.editor(), Flag::Locked, row_idx);
-    for (flag, now) in [(Flag::Locked, locked), (Flag::Hidden, hidden)] {
+    for (flag, now) in keys.into_iter().filter(|_| !is_renaming) {
         let by = now.map(|by| (by == row_idx, panel.flat_rows[by]));
-        if flag_button(ui, tree, row_id, row_rect, flag, by, is_selected) {
+        let look = match (is_shown(now), is_pointed_at) {
+            (false, _) => KeyLook::Away,
+            (true, false) => KeyLook::Quiet,
+            (true, true) => KeyLook::Ready,
+        };
+        if flag_button(ui, tree, row_id, row_rect, flag, by, look) {
             let is_on = tree.editor().has(flag, id);
             let request = set_flag(tree, selection, &row, flag, !is_on);
             panel.requests.push(request);
@@ -1331,6 +1335,15 @@ fn draw_insertion_line(ui: &mut Ui, line_y: f32, rect: Rect) {
     );
 }
 
+/// How much of the lock and the eye of a row there is to see.
+#[derive(Clone, Copy, PartialEq)]
+enum KeyLook {
+    Away,
+    /// The pointer is elsewhere: the row is the one that the keys work on.
+    Quiet,
+    Ready,
+}
+
 /// The eye, or the lock left of it. `by`: the row that is marked, and whether it is this one or
 /// one that it is under. Returns whether it was clicked.
 fn flag_button(
@@ -1340,7 +1353,7 @@ fn flag_button(
     row_rect: Rect,
     flag: Flag,
     by: Option<(bool, VisibleRow)>,
-    is_selected: bool,
+    look: KeyLook,
 ) -> bool {
     let is_marked = by.is_some();
     let own = by.is_some_and(|(own, _)| own);
@@ -1382,10 +1395,7 @@ fn flag_button(
         node.enabled = is_live;
     }
 
-    // One that is on is always there. The same open eye in each row says nothing: it is
-    // there to click, in the row that is selected or pointed at.
-    let is_pointed_at = ui.contains_pointer(row_rect) && !ui.ctx().dnd.is_dragging();
-    if !is_marked && (tree.read_only || !(is_pointed_at || is_selected)) {
+    if look == KeyLook::Away {
         return false;
     }
     let is_hovered = resp.as_ref().is_some_and(|resp| resp.hovered);
@@ -1394,6 +1404,7 @@ fn flag_button(
     let tint = match own || !is_marked && is_hovered {
         true => palette.text,
         false if is_marked => palette.text_secondary.with_alpha(0.6),
+        false if look == KeyLook::Quiet => palette.text_disabled,
         false => palette.text_secondary,
     };
     if let Some(&tex) = tree.icons.get(stems[usize::from(is_marked)]) {

@@ -3208,7 +3208,9 @@ impl App {
             .game_world
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
-        let outlined = if is_editing {
+        // Also while the game stands still or runs beside the editor: the panels show it.
+        let has_outline = self.play_mode() != PlayMode::Playing || self.editor.play.ejected;
+        let outlined = if has_outline {
             let world = self.core.game_world.hecs();
             self.editor.scene.selection.outlined(world)
         } else {
@@ -4653,6 +4655,7 @@ impl App {
                                         scripting_inactive,
                                         claw_inactive,
                                         settings: scene_settings,
+                                        input: settings.saved_input(),
                                         waiting: &waiting,
                                     },
                                 ),
@@ -5293,6 +5296,9 @@ impl App {
             Some(InspectorRequest::CookCollision) => self.cook_scene_collision(),
             Some(InspectorRequest::OpenPhysicsSettings) => {
                 self.editor.ui.settings.open_project(ProjectPage::World)
+            }
+            Some(InspectorRequest::OpenInputSettings) => {
+                self.editor.ui.settings.open_project(ProjectPage::Input)
             }
         }
         // Before the camera, which leaves the mouse to a stroke.
@@ -7101,6 +7107,7 @@ impl App {
             gravity_z: editor.ui.settings.project.gravity_z,
             collision: cooked_collision,
         };
+        let saved_input = editor.ui.settings.saved_input();
         // Not undone: panels get a view of the scene.
         let (world, world_resources) = core.game_world.world_and_resources_mut();
         let scene_view = SceneView::new(world);
@@ -7379,6 +7386,7 @@ impl App {
                                 scripting_inactive: float_scripting_inactive,
                                 claw_inactive: float_claw_inactive,
                                 settings: scene_settings,
+                                input: saved_input,
                                 waiting: &waiting,
                             },
                         ),

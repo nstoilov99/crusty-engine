@@ -40,7 +40,7 @@ pub use canvas::{Canvas, CanvasOutput, CanvasScope, CanvasView};
 pub use checkbox::Checkbox;
 pub use chip::{CountChip, FilterChip};
 pub use collapsing::CollapsingHeader;
-pub use color_field::ColorField;
+pub use color_field::{ColorField, hex_of};
 pub use color_picker::{ColorPicker, ColorPickerOutput, EyedropperState};
 pub use combo_box::{ComboBox, paint_field_chevron};
 pub use context_menu::{context_menu_at, context_menu_for, context_menu_opens};
@@ -50,7 +50,7 @@ pub use drag_value::{
 };
 pub use form::{
     ButtonBar, EmptyState, FormRow, FormRowOutput, HintStrip, KeyCaps, Note, ReadSlot, SearchField,
-    SectionTitle, WidgetIcons, field_pair, label_width, marked_text,
+    SectionTitle, WidgetIcons, field_pair, label_width, marked_text, marked_text_family,
 };
 pub use grid::{Grid, GridUi};
 pub use image::{Image, ImageButton};

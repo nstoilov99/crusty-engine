@@ -325,13 +325,27 @@ pub fn field_pair<A, B>(
 /// heavier or in another colour. `mark` is what is typed, as it is; with nothing in it, or if
 /// it is not in the text, it is a line as every other.
 pub fn marked_text(ui: &mut Ui, at: Pos2, text: &str, mark: &str, font: f32, color: Color) {
+    marked_text_family(ui, at, text, mark, font, color, FontFamily::Ui);
+}
+
+/// [`marked_text`] in another font: the name of the row that is selected is bold, whatever was
+/// found in it.
+pub fn marked_text_family(
+    ui: &mut Ui,
+    at: Pos2,
+    text: &str,
+    mark: &str,
+    font: f32,
+    color: Color,
+    family: FontFamily,
+) {
     let palette = ui.style().palette;
     let mut painter = ui.painter();
     let Some(found) = find_letters(text, mark) else {
-        painter.text(at, text, font, color, None);
+        painter.text_family(at, text, font, color, None, family);
         return;
     };
-    let mut width = |text: &str| painter.measure_text(text, font, None).x;
+    let mut width = |text: &str| painter.measure_text_family(text, font, None, family).x;
     let (from, to) = (width(&text[..found.start]), width(&text[..found.end]));
     let height = painter.measure_text(text, font, None).y;
     // On whole points, or its line of one would be a blur.
@@ -350,7 +364,7 @@ pub fn marked_text(ui: &mut Ui, at: Pos2, text: &str, mark: &str, font: f32, col
         (from, &text[found.clone()], palette.text),
         (to, &text[found.end..], color),
     ] {
-        painter.text(at + Vec2::new(x, 0.0), part, font, color, None);
+        painter.text_family(at + Vec2::new(x, 0.0), part, font, color, None, family);
     }
 }
 

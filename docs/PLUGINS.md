@@ -123,6 +123,10 @@ fn components(&self, registry: &mut ComponentRegistry) {
 A field marked `transient` is shown read-only while the game runs. Give it a `label` and a
 `unit`, or `flags("hidden")` if it means nothing to a user, such as a handle.
 
+A `String` with the name of an action or a mapping context gets the list of those in
+Project Settings ▸ Input: `flags("input_action", "Axis2D")`, with the kind of value that
+your code asks for, or `flags("input_context")`.
+
 Asked of every plugin that is compiled in, **on or off**: a scene keeps the
 data of a disabled plugin's components instead of dropping it. A type with the
 key of another component, an enum, or a struct with a field called `type` stops

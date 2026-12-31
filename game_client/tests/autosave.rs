@@ -218,7 +218,7 @@ fn animation_markers_come_back_in_their_tab() {
     let steps = [
         r#"RightClick(widget: "dock/assets/items/Defeated.fbx")"#,
         r#"Click(widget: "dock/assets/items/Defeated.fbx/context/Open Animation")"#,
-        r#"Click(widget: "dock/clip:Defeated.fbx/Markers/Add Marker")"#,
+        r#"Click(widget: "dock/clip:Defeated.fbx/Add Marker")"#,
     ];
     run(&dir, &steps);
     assert!(content(&dir, "Defeated.fbx.import").contains("events: []"));

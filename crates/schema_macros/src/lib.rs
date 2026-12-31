@@ -34,7 +34,7 @@
 //! | `unit = "m/s"`, `range(0.0..=1.0)`, `group = "Shadow"` | for the editor |
 //! | `at_most = "max_speed"` | another number of the same type, which an edit keeps at or above this one |
 //! | `label = "Day Length"` | what the editor calls it, if the key does not say it |
-//! | `flags("a")` | any other mark. The editor knows `hidden`, without a row, and `srgb`, for a colour that is stored that way |
+//! | `flags("a")` | any other mark. The editor knows `hidden`, without a row, and `srgb`, for a colour that is stored that way. A text with `input_context` is the name of one of the project's mapping contexts, and one with `input_action` that of an action; with `Digital`, `Axis1D`, `Axis2D` or `Axis3D` beside it, those with such a value come first |
 //!
 //! An edit of a component leaves its `transient` and `skip` fields alone. Those of a struct
 //! or a list in it start anew, so runtime state belongs to the component itself.

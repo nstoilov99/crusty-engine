@@ -395,7 +395,8 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, search: &str, marks: (bool, 
     let center = Pos2::new(x + ICON * 0.5, rect.center().y);
     match pick.picture {
         Picture::Icon(Some(icon)) => paint_icon(ui, icon, center, ICON, own_colors(false)),
-        Picture::Icon(None) => {}
+        // Nothing to make room for.
+        Picture::Icon(None) => x -= ICON + 8.0,
         Picture::Framed { image, icon, color } => framed(ui, center, image, icon, color),
     }
     x += ICON + 8.0;
