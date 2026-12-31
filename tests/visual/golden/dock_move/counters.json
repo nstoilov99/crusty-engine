@@ -4,7 +4,7 @@
     "counters": {
       "draw_calls": 7,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 153699439,
+      "gpu_memory_bytes": 153720943,
       "has_last_frame": 1,
       "lights": 0,
       "lights_in_view": 0,
@@ -38,7 +38,7 @@
     "counters": {
       "draw_calls": 7,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 158313231,
+      "gpu_memory_bytes": 158334735,
       "has_last_frame": 1,
       "lights": 0,
       "lights_in_view": 0,
@@ -72,7 +72,7 @@
     "counters": {
       "draw_calls": 7,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 158313231,
+      "gpu_memory_bytes": 158334735,
       "has_last_frame": 1,
       "lights": 0,
       "lights_in_view": 0,

@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 
 use golden_image::{
     Image, Mask, NoSimilarity, SizeMismatch, Tolerance, compare, compare_in, read_png,
@@ -257,7 +257,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 false => Some(GameServer::start()?),
             };
             args.extend(server.iter().flat_map(GameServer::client_args));
-            let captured = capture(from, &client, &args, &dirs.out);
+            let leaves_nothing = copy.is_none() && server.is_none();
+            let captured = capture(from, &client, &args, &dirs.out, leaves_nothing);
             let captured = match &server {
                 Some(server) => captured.and_then(|capture| {
                     server.check(&scenario.server)?;
@@ -841,9 +842,53 @@ pub fn use_lavapipe(command: &mut Command) {
     }
 }
 
-/// Runs the client with these arguments, which have it capture into `out`.
-fn capture(from: &Path, client: &Path, args: &[String], out: &Path) -> Result<Capture, String> {
-    let _ = fs::remove_dir_all(out);
+/// How often a scenario starts at most while lavapipe [breaks its heap](broke_its_heap).
+const STARTS: u32 = 3;
+
+/// What glibc says when that happens, each a whole line.
+const BROKEN_HEAP: [&str; 5] = [
+    "corrupted double-linked list (not small)",
+    "double free or corruption (!prev)",
+    "double free or corruption (out)",
+    "free(): corrupted unsorted chunks",
+    "malloc(): invalid size (unsorted)",
+];
+
+/// If the run ended as with the known fault of lavapipe (CRU-255), what glibc said: a race in
+/// Mesa, which the vector width of [`use_lavapipe`] sets off while shaders are compiled. Only
+/// as long as the client has not made its folder `out`, for a picture or for what a script saw.
+fn broke_its_heap<'a>(signal: Option<i32>, stderr: &'a str, out: &Path) -> Option<&'a str> {
+    const SIGABRT: i32 = 6;
+    let last = stderr.lines().rfind(|line| !line.trim().is_empty())?;
+    let is_known = signal == Some(SIGABRT) && BROKEN_HEAP.contains(&last);
+    let is_empty = matches!(out.try_exists(), Ok(false));
+    (REFERENCE_PLATFORM && is_known && is_empty).then_some(last)
+}
+
+/// What ended a process that did not end by itself.
+fn signal_of(status: &ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    return std::os::unix::process::ExitStatusExt::signal(status);
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        None
+    }
+}
+
+/// Runs the client with these arguments, which have it capture into `out`. `leaves_nothing`:
+/// a run that is stopped changes nothing that the next one could see.
+fn capture(
+    from: &Path,
+    client: &Path,
+    args: &[String],
+    out: &Path,
+    leaves_nothing: bool,
+) -> Result<Capture, String> {
+    match fs::remove_dir_all(out) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(at(out)(error)),
+        _ => {}
+    }
     let mut command = Command::new(client);
     command.current_dir(from).args(args);
     // What the editor runs of it is that of this checkout, also from the copy of a project.
@@ -856,7 +901,17 @@ fn capture(from: &Path, client: &Path, args: &[String], out: &Path) -> Result<Ca
         ),
     );
     use_lavapipe(&mut command);
-    let output = command.output().map_err(at(client))?;
+    let mut starts = 1;
+    let output = loop {
+        let output = command.output().map_err(at(client))?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let fault = broke_its_heap(signal_of(&output.status), &stderr, out);
+        let Some(fault) = fault.filter(|_| leaves_nothing && starts < STARTS) else {
+            break output;
+        };
+        println!("  started again, as lavapipe broke its heap (CRU-255): {fault}");
+        starts += 1;
+    };
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let last: Vec<&str> = stderr.lines().rev().take(5).collect();
@@ -891,6 +946,86 @@ mod tests {
         bless: false,
         images: true,
     };
+
+    /// The client is a script. `$2` counts its runs, and `$1` is the folder of the captures.
+    #[cfg(target_os = "linux")]
+    fn run_script(name: &str, script: &str, leaves_nothing: bool) -> (Result<(), String>, usize) {
+        let dirs = dirs(name);
+        let runs = dirs.out.with_extension("runs");
+        let _ = fs::remove_file(&runs);
+        let script = format!(
+            r#"say() {{ echo "$1" >&2; }}
+            run=$(($(cat "$2" 2>/dev/null | wc -l) + 1)); echo >> "$2"
+            {script}
+            mkdir -p "$1"
+            echo '{{"device": "d", "driver": "v", "frames": []}}' > "$1/counters.json""#
+        );
+        let folders = [&dirs.out, &runs].map(|it| it.display().to_string());
+        let args = ["-c", &script, "sh"].map(String::from);
+        let args: Vec<_> = args.into_iter().chain(folders).collect();
+        let (from, client) = (Path::new("/"), Path::new("/bin/sh"));
+        let result = capture(from, client, &args, &dirs.out, leaves_nothing);
+        let starts = fs::read_to_string(&runs).expect("it ran").lines().count();
+        (result.map(|_| ()), starts)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_scenario_starts_again_after_the_known_fault_of_the_driver() {
+        let twice = "[ $run -gt 2 ] || { say 'double free or corruption (!prev)'; kill -ABRT $$; }";
+        assert_eq!(run_script("starts_again", twice, true), (Ok(()), 3));
+        // Not where the first run may have left something behind.
+        let (result, starts) = run_script("starts_once", twice, false);
+        assert!(result.is_err());
+        assert_eq!(starts, 1);
+
+        let always = "say 'malloc(): invalid size (unsorted)'; kill -ABRT $$";
+        let (result, starts) = run_script("starts_no_more", always, true);
+        assert!(result.expect_err("broken").contains("invalid size"));
+        assert_eq!(starts, 3);
+
+        // The second failure is another one, and that is what is said.
+        let other = "[ $run = 1 ] || { say 'an assert failed'; exit 3; }
+            say 'malloc(): invalid size (unsorted)'; kill -ABRT $$";
+        let (result, starts) = run_script("fails_then", other, true);
+        assert!(result.expect_err("failed").contains("an assert failed"));
+        assert_eq!(starts, 2);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_scenario_that_fails_in_another_way_starts_once() {
+        let known = "say 'malloc(): invalid size (unsorted)'";
+        let scripts = [
+            (
+                "another_text",
+                "say 'free(): invalid pointer'; kill -ABRT $$".to_string(),
+            ),
+            (
+                "more_text",
+                "say 'malloc(): invalid size (unsorted) x'; kill -ABRT $$".into(),
+            ),
+            (
+                "not_last",
+                format!("{known}; say 'it panicked'; kill -ABRT $$"),
+            ),
+            ("another_signal", format!("{known}; kill -SEGV $$")),
+            ("by_itself", format!("{known}; exit 3")),
+            (
+                "a_picture",
+                format!(r#"mkdir "$1"; echo > "$1/frame_00001.png"; {known}; kill -ABRT $$"#),
+            ),
+            (
+                "its_ui",
+                format!(r#"mkdir "$1"; echo > "$1/ui.json"; {known}; kill -ABRT $$"#),
+            ),
+        ];
+        for (name, script) in scripts {
+            let (result, starts) = run_script(name, &script, true);
+            assert!(result.is_err(), "{name}");
+            assert_eq!(starts, 1, "{name}");
+        }
+    }
 
     #[test]
     fn a_run_writes_what_its_scenario_names_and_no_more() {
