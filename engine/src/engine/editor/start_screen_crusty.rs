@@ -38,13 +38,15 @@ const ACTION_H: f32 = 32.0;
 /// "Open Scene…", which has the edge of the cards above it: it is what one does most.
 const OPEN_H: f32 = 36.0;
 const FOOT_H: f32 = 48.0;
+/// Before the words of a row.
+const ACTION_PAD: f32 = 8.0;
 
 /// The right side, with scenes to open.
 const PAD: f32 = 24.0;
 /// So that the first heading is on the line of the way back.
 const TOP: f32 = 11.0;
-const RECENT_COLUMNS: usize = 4;
-const SAMPLE_COLUMNS: usize = 3;
+/// Of both lists, so that their cards are in line.
+const COLUMNS: usize = 3;
 const GAP: f32 = 12.0;
 /// Below a list, and its last row has the gap to the next row too.
 const LIST_GAP: f32 = 10.0;
@@ -225,13 +227,10 @@ fn rail_height() -> f32 {
 }
 
 fn scenes_height(screen: &StartScreen, width: f32) -> f32 {
-    let lists = [
-        (screen.recent.len(), RECENT_COLUMNS),
-        (screen.samples.len(), SAMPLE_COLUMNS),
-    ];
-    let lists = lists.into_iter().filter(|&(cards, _)| cards > 0);
-    let heights = lists.map(|(cards, columns)| {
-        let columns = self::columns(width, columns);
+    let lists = [screen.recent.len(), screen.samples.len()];
+    let lists = lists.into_iter().filter(|cards| *cards > 0);
+    let heights = lists.map(|cards| {
+        let columns = columns(width);
         let rows = cards.div_ceil(columns) as f32;
         let card = card_size(width, columns, screen.square());
         TITLE_H + rows * (card.y + GAP) + LIST_GAP
@@ -240,9 +239,9 @@ fn scenes_height(screen: &StartScreen, width: f32) -> f32 {
 }
 
 /// Fewer in a narrow window.
-fn columns(width: f32, most: usize) -> usize {
+fn columns(width: f32) -> usize {
     let fit = (width + GAP) / (MIN_CARD_W + GAP);
-    (fit as usize).clamp(1, most)
+    (fit as usize).clamp(1, COLUMNS)
 }
 
 fn card_size(width: f32, columns: usize, square: bool) -> Vec2 {
@@ -308,7 +307,7 @@ fn rail_side(
                 *action = MenuAction::NewScene(template);
             }
         }
-        if open_row(ui, ctx.icons, screen.keys).clicked {
+        if open_row(ui, screen.keys).clicked {
             *action = MenuAction::OpenScene;
         }
         ui.add_space(8.0);
@@ -320,15 +319,11 @@ fn rail_side(
             .line_segment(Pos2::new(from, y), Pos2::new(to, y), 1.0, stroke);
         ui.add_space(8.0);
         let actions = [
-            (
-                "settings",
-                "Project Settings\u{2026}",
-                MenuAction::OpenProjectSettings,
-            ),
-            ("info", "Component Help", MenuAction::OpenComponentHelp),
+            ("Project Settings\u{2026}", MenuAction::OpenProjectSettings),
+            ("Component Help", MenuAction::OpenComponentHelp),
         ];
-        for (icon, label, does) in actions {
-            if action_row(ui, ctx.icons, icon, label, screen.keys).clicked {
+        for (label, does) in actions {
+            if action_row(ui, label, screen.keys).clicked {
                 *action = does;
             }
         }
@@ -375,14 +370,14 @@ fn scenes_side(
                 key: &scene.path,
                 name: scene_name(scene),
                 about: match i == 0 && is_first_open {
-                    true => "Open now".to_string(),
+                    true => "Currently open".to_string(),
                     false => ago(now.saturating_sub(scene.used)),
                 },
                 tooltip: Some(&scene.path),
                 picture: &scene.path,
                 ring: screen.keys,
             });
-            let picked = card_grid(ui, "recent", (width, RECENT_COLUMNS), false, cards, ctx);
+            let picked = card_grid(ui, "recent", width, false, cards, ctx);
             if let Some(scene) = picked.and_then(|i| screen.recent.get(i)) {
                 *action = MenuAction::OpenSceneFile(scene.path.clone());
             }
@@ -402,7 +397,7 @@ fn scenes_side(
                 },
                 ring: screen.keys,
             });
-            let picked = card_grid(ui, "samples", (width, SAMPLE_COLUMNS), square, cards, ctx);
+            let picked = card_grid(ui, "samples", width, square, cards, ctx);
             if let Some(sample) = picked.and_then(|i| screen.samples.get(i)) {
                 *action = MenuAction::OpenSample(sample);
             }
@@ -428,13 +423,13 @@ struct Card<'a> {
 fn card_grid<'a>(
     ui: &mut Ui,
     list: &str,
-    (width, most): (f32, usize),
+    width: f32,
     square: bool,
     cards: impl Iterator<Item = Card<'a>>,
     ctx: &mut StartScreenCtx,
 ) -> Option<usize> {
     let left = ui.available().min.x;
-    let columns = columns(width, most);
+    let columns = columns(width);
     let size = card_size(width, columns, square);
     let mut row = Rect::from_min_size(Pos2::new(left, 0.0), Vec2::ZERO);
     let mut picked = None;
@@ -595,21 +590,15 @@ fn template_row(
     row
 }
 
-fn action_row(
-    ui: &mut Ui,
-    icons: &HashMap<String, TextureId>,
-    icon: &str,
-    label: &str,
-    ring: bool,
-) -> Response {
+fn action_row(ui: &mut Ui, label: &str, ring: bool) -> Response {
     let rect = ui.allocate(Vec2::new(ui.available().width(), ACTION_H));
     let row = rail_choice(ui, "actions", label, rect, ring);
-    action_words(ui, icons, icon, label, rect, row.hovered);
+    action_words(ui, label, rect);
     row
 }
 
 /// A scene from a file, right below the cards that make a new one.
-fn open_row(ui: &mut Ui, icons: &HashMap<String, TextureId>, ring: bool) -> Response {
+fn open_row(ui: &mut Ui, ring: bool) -> Response {
     let style = ui.style();
     let (pal, rounding) = (style.palette, style.rounding.widget);
     let rect = ui.allocate(Vec2::new(ui.available().width(), OPEN_H));
@@ -631,31 +620,15 @@ fn open_row(ui: &mut Ui, icons: &HashMap<String, TextureId>, ring: bool) -> Resp
     ui.painter().rect_filled(rect, rounding, fill);
     ui.painter()
         .rect_stroke(rect, rounding, style.metrics.border, edge);
-    // A file: the folder has the colours of a kind in a list.
-    action_words(ui, icons, "file", label, rect, row.hovered);
+    action_words(ui, label, rect);
     row
 }
 
-fn action_words(
-    ui: &mut Ui,
-    icons: &HashMap<String, TextureId>,
-    icon: &str,
-    label: &str,
-    rect: Rect,
-    is_hovered: bool,
-) {
+/// Words alone: the pictures of the rail are those of the scenes that one can make.
+fn action_words(ui: &mut Ui, label: &str, rect: Rect) {
     let style = ui.style();
-    // All in one colour: beside a command a folder is a sign, not a thing.
-    let color = match is_hovered {
-        true => style.palette.text,
-        false => style.palette.text_secondary,
-    };
-    if let Some(&texture) = icons.get(icon) {
-        let center = Pos2::new(rect.min.x + 16.0, rect.center().y);
-        paint_icon(ui, texture, center, 16.0, color);
-    }
     let body = style.fonts.body;
-    let at = Pos2::new(rect.min.x + 34.0, rect.center().y - body * 0.625);
+    let at = Pos2::new(rect.min.x + ACTION_PAD, rect.center().y - body * 0.625);
     ui.painter().text(at, label, body, style.palette.text, None);
 }
 
