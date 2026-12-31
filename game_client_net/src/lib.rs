@@ -10,6 +10,7 @@
 pub mod module_bindings;
 
 mod client;
+mod clock;
 pub mod collision;
 pub mod prediction;
 
@@ -17,3 +18,4 @@ pub use client::{
     local_time_us, ActiveCastView, Cooldown, OnlinePlayer, OwnCombat, ProjectileView,
     SpacetimeNetClient,
 };
+pub use clock::NetClock;

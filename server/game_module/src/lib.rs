@@ -1136,29 +1136,28 @@ fn new_player(
 }
 
 /// For `cargo xtask server-gate`, owner only: `count` players who have logged
-/// out, spread evenly over the square of `2 × extent` meters around the
-/// origin, which has to be in this zone. Each leaves what a real one does, its player rows and a coarse row.
+/// out, spread evenly over the part of the zone that lies in the square of
+/// `2 × extent` meters around the origin. Each leaves what a real one does, its
+/// player rows and a coarse row.
 #[reducer]
 pub fn seed_offline_players(ctx: &ReducerContext, count: u32, extent: f32) -> Result<(), String> {
     require_owner(ctx)?;
     let zone = this_zone(ctx).ok_or("this database is no zone yet")?;
     // The plastic number's two powers: a sequence that fills a square evenly.
     const STEP: [f64; 2] = [0.754_877_666_246_693, 0.569_840_290_998_053_2];
+    // It ends, for a zone that has nothing in the square.
+    let mut places = (1..=u64::from(count) * 1000)
+        .map(|n| STEP.map(|step| (2.0 * (n as f64 * step).fract() as f32 - 1.0) * extent))
+        .filter(|[x, y]| zone.cells.contains(&cell_id_from_position(*x, *y)));
     for _ in 0..count {
+        let [x, y] = places.next().ok_or("too little of the zone is in there")?;
         let entity_id = alloc_entity_id(ctx);
         let character_id = test_character_id(zone.zone_id, alloc_character_id(ctx));
-        let [x, y] = STEP.map(|step| {
-            let unit = (entity_id as f64 * step).fract() as f32;
-            (2.0 * unit - 1.0) * extent
-        });
         // Nobody logs in with it: a real identity starts with the bytes c200.
         let mut owner = [0; 32];
         owner[..8].copy_from_slice(&character_id.to_le_bytes());
         let owner = Identity::from_byte_array(owner);
         let at = Vec3::new(x, y, zone.spawn().z);
-        if !zone.cells.contains(&cell_id_from_position(x, y)) {
-            return Err(format!("{at} is outside zone {}", zone.zone_id));
-        }
         let (p, own) = new_player(entity_id, owner, character_id, at);
         write_coarse(ctx, entity_id, 1, character_id, at, now_micros(ctx));
         insert_player(ctx, p, own);

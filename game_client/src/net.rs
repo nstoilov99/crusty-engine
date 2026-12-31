@@ -2,14 +2,13 @@
 //! the main thread and routes drained `NetEvent`s into cache-diff
 //! replication. Enabled with `--connect`.
 
-use crate::interp::NetClock;
 use crate::net_anim_bridge::AnimBridge;
 #[cfg(not(feature = "editor"))]
 use crate::net_config;
-use crate::replication::{self, Replication};
+use crate::replication::Replication;
 use crate::systems::player_input::clamp_move;
 use game_client_net::prediction::Prediction;
-use game_client_net::{local_time_us, SpacetimeNetClient};
+use game_client_net::{local_time_us, NetClock, SpacetimeNetClient};
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::ChunkStore;
 use game_shared::combat::SLOTS;
@@ -181,7 +180,7 @@ impl NetSession {
                     {
                         why +=
                             ". `cargo xtask cook` and then `cargo xtask host` give a local server \
-                                this one, `cargo xtask fill-collision` one elsewhere";
+                                this one, `cargo xtask fill-world` one elsewhere";
                     }
                     println!("net: disconnected: {why}");
                     ended = Some(why);
@@ -269,7 +268,7 @@ impl NetSession {
                 None => sorted[0].0,
             };
             self.target = Some(next);
-            println!("net: target {}", replication::label(next.id));
+            println!("net: target {}", next.id);
         }
         if let Some(slot) = wishes.ability {
             // The key of an ability that is taken away does nothing.
@@ -277,8 +276,7 @@ impl NetSession {
             if let Some((def, _)) = abilities.as_ref().and_then(|all| all.in_slot(slot)) {
                 let target = self.target.filter(|_| def.kind.hostile_targeted());
                 let row = target.and_then(|target| self.replication.row(target));
-                self.client
-                    .cast_ability(def.id.0, row.map_or(0, |row| row.entity_id));
+                self.client.cast_ability(def.id.0, row);
             }
         }
     }
@@ -346,11 +344,11 @@ impl NetSession {
             let row = self.replication.row(target)?;
             let combat = self.replication.combat_state(target)?;
             Some(HudTarget {
-                label: replication::label(target.id),
+                label: target.id.to_string(),
                 hp: combat.hp,
                 hp_max: combat.hp_max,
                 alive: combat.alive,
-                cast: self.client.active_cast_of(row.entity_id),
+                cast: self.client.active_cast_of(row),
             })
         });
         HudState {

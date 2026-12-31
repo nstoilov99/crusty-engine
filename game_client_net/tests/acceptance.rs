@@ -156,6 +156,12 @@ impl Bot {
             .find(|e| e.row.entity_id == entity_id)
     }
 
+    /// At somebody in sight.
+    fn cast(&mut self, ability_id: u16, target: u64) {
+        let row = self.entity(target).expect("the target in sight").row;
+        self.client.cast_ability(ability_id, Some(row));
+    }
+
     /// Teleports via the dev reducer and waits until the own row lands.
     fn teleport_and_settle(&mut self, pos: [f32; 3]) {
         self.client.dev_teleport(pos);
@@ -473,8 +479,8 @@ fn gcd_blocks_back_to_back_strikes() {
         [15.0, 15.0, 9.0],
     );
     let hp0 = a.hp_of(target);
-    a.client.cast_ability(STRIKE, target);
-    a.client.cast_ability(STRIKE, target);
+    a.cast(STRIKE, target);
+    a.cast(STRIKE, target);
     a.wait("exactly one strike lands", |a| {
         (a.hp_of(target) - (hp0 - 15.0)).abs() < 0.01
     });
@@ -494,12 +500,12 @@ fn cooldown_blocks_early_nova_recast() {
     a.teleport_and_settle([70.0, 70.0, 9.0]); // alone: nova needs no target
     a.wait_mana_full();
     let mana0 = a.combat().mana;
-    a.client.cast_ability(NOVA, 0);
+    a.client.cast_ability(NOVA, None);
     a.wait("nova commits mana", |a| a.combat().mana <= mana0 - 39.0);
     let mana1 = a.combat().mana;
     a.settle_secs(1.2); // GCD over, 8 s cooldown very much not
     let gcd0 = a.gcd();
-    a.client.cast_ability(NOVA, 0);
+    a.client.cast_ability(NOVA, None);
     a.settle_secs(1.0);
     assert_eq!(a.gcd(), gcd0, "recast inside the cooldown started a GCD");
     assert!(
@@ -521,8 +527,8 @@ fn out_of_range_cast_lands_nothing() {
     );
     let hp0 = a.hp_of(target);
     let gcd0 = a.gcd();
-    a.client.cast_ability(STRIKE, target);
-    a.client.cast_ability(FIREBOLT, target);
+    a.cast(STRIKE, target);
+    a.cast(FIREBOLT, target);
     a.settle_secs(2.5);
     assert_eq!(a.gcd(), gcd0, "out-of-range cast started a GCD");
     assert!(
@@ -548,7 +554,7 @@ fn offline_target_rejected() {
         a.client
             .online_players()
             .iter()
-            .any(|p| p.entity_id == target)
+            .any(|p| p.row.entity_id == target)
     };
     assert!(online(&a));
     b.leave(); // row persists, session gone
@@ -556,7 +562,7 @@ fn offline_target_rejected() {
     assert!(a.sees(target), "its row stays in scope");
     let hp0 = a.hp_of(target);
     let gcd0 = a.gcd();
-    a.client.cast_ability(STRIKE, target);
+    a.cast(STRIKE, target);
     a.settle_secs(1.0);
     assert_eq!(a.gcd(), gcd0, "strike on an offline row started a GCD");
     assert!(
@@ -580,7 +586,7 @@ fn dead_target_and_dead_caster_rejected() {
         a.entity(target).is_some_and(|e| !e.alive)
     });
     let gcd0 = a.gcd();
-    a.client.cast_ability(STRIKE, target);
+    a.cast(STRIKE, target);
     a.settle_secs(1.0); // inside the 5 s corpse window
     assert_eq!(a.gcd(), gcd0, "strike on a corpse started a GCD");
 
@@ -589,7 +595,7 @@ fn dead_target_and_dead_caster_rejected() {
     a.wait("caster dead", |a| a.entity(own).is_some_and(|e| !e.alive));
     let gcd1 = a.gcd();
     let mana1 = a.combat().mana; // regen skips the dead: must hold exactly
-    a.client.cast_ability(NOVA, 0);
+    a.client.cast_ability(NOVA, None);
     a.settle_secs(1.0);
     assert_eq!(a.gcd(), gcd1, "dead caster started a GCD");
     assert_eq!(a.combat().mana, mana1, "dead caster's mana changed");
@@ -615,14 +621,14 @@ fn mana_floor_stops_casts() {
     let mana0 = a.combat().mana; // 100
 
     // Nova (instant, −40) hits the adjacent target too (−15 hp).
-    a.client.cast_ability(NOVA, 0);
+    a.client.cast_ability(NOVA, None);
     a.wait("nova commits mana", |a| a.combat().mana <= mana0 - 39.0);
     a.settle_secs(1.1); // GCD
 
     // Two firebolts (1.5 s cast, −30 at completion, 25 dmg on hit).
     for round in 0..2 {
         let before = a.combat().mana;
-        a.client.cast_ability(FIREBOLT, target);
+        a.cast(FIREBOLT, target);
         a.wait("firebolt cast started", |a| {
             a.combat().active_cast.is_some()
         });
@@ -640,7 +646,7 @@ fn mana_floor_stops_casts() {
     // The actual exploit check: a cast the caster cannot afford must not
     // start, commit mana, or touch the GCD.
     let gcd0 = a.gcd();
-    a.client.cast_ability(FIREBOLT, target);
+    a.cast(FIREBOLT, target);
     a.settle_secs(1.0);
     assert_eq!(a.gcd(), gcd0, "unaffordable cast started a GCD");
     assert!(a.combat().mana >= mana_low, "unaffordable cast burned mana");
@@ -664,7 +670,7 @@ fn movement_input_interrupts_cast() {
     a.teleport_and_settle([70.0, 70.0, 9.0]);
     a.wait_mana_full();
     let mana0 = a.combat().mana;
-    a.client.cast_ability(HEAL, 0);
+    a.client.cast_ability(HEAL, None);
     a.wait("heal cast started", |a| a.combat().active_cast.is_some());
     let (epoch, seq) = a.ack.expect("own-row ack seen");
     a.client
@@ -838,7 +844,7 @@ fn a_neighbour_does_not_hear_of_mana() {
     let other = b.own_id();
     a.wait("the other in scope", |a| a.sees(other));
     b.wait_mana_full();
-    b.client.cast_ability(HEAL, 0);
+    b.client.cast_ability(HEAL, None);
     b.wait("mana spent", |b| {
         let own = b.combat();
         own.mana < own.mana_max - 5.0

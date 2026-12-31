@@ -413,7 +413,7 @@ impl Replication {
                     } else {
                         "out of scope"
                     };
-                    println!("net: despawn {} ({kind})", label(actor));
+                    println!("net: despawn {actor} ({kind})");
                 }
                 DiffOp::Replace(state) => {
                     self.remove_proxy(world, state.actor);
@@ -458,9 +458,8 @@ impl Replication {
                 self.index.map.insert(own, (entity, state.row));
                 self.local_player = Some(entity);
                 println!(
-                    "net: local player bound to entity {} ({})",
-                    state.row.entity_id,
-                    label(own)
+                    "net: local player bound to entity {} ({own})",
+                    state.row.entity_id
                 );
             }
             Some(entity) => {
@@ -478,11 +477,10 @@ impl Replication {
     }
 
     fn spawn_proxy(&mut self, world: &mut World, s: &EntityState) {
-        let label = label(s.actor);
         let proxy = shown(s.actor, s.row);
         let entity = world.spawn((
             transform_from(s),
-            Name::new(format!("Net {label}")),
+            Name::new(format!("Net {}", s.actor)),
             EntityGuid(derive_proxy_guid(proxy)),
             NetProxy(proxy),
         ));
@@ -493,18 +491,17 @@ impl Replication {
         buf.push(s.server_time_us, s.pos, s.yaw);
         self.buffers.insert(s.actor, buf);
         self.push_combat(s);
-        println!("net: spawn {label} gen {}", s.row.generation);
+        println!("net: spawn {} gen {}", s.actor, s.row.generation);
     }
 
     /// M8 D3: far-tier light proxy — same visual and GUID scheme as a full
     /// proxy (tier hand-offs keep the entity), but no interp buffer and no
     /// combat state, so it is untargetable and HUD-invisible by construction.
     fn spawn_coarse_proxy(&mut self, world: &mut World, c: &CoarseState) {
-        let label = label(c.actor);
         let proxy = shown(c.actor, c.row);
         let entity = world.spawn((
             Transform::new(Vec3::new(c.pos[0], c.pos[1], c.pos[2])),
-            Name::new(format!("Net {label} (far)")),
+            Name::new(format!("Net {} (far)", c.actor)),
             EntityGuid(derive_proxy_guid(proxy)),
             NetProxy(proxy),
         ));
@@ -512,7 +509,7 @@ impl Replication {
         self.index.map.insert(c.actor, (entity, c.row));
         let track = CoarseTrack::new(c.pos, c.server_time_us);
         self.coarse.insert(c.actor, track);
-        println!("net: spawn {label} gen {} (far)", c.row.generation);
+        println!("net: spawn {} gen {} (far)", c.actor, c.row.generation);
     }
 }
 
@@ -521,14 +518,6 @@ fn shown(id: ActorId, row: NetId) -> ActorRef {
     ActorRef {
         id,
         generation: row.generation,
-    }
-}
-
-/// What the log, the entity list and the target frame call them.
-pub fn label(actor: ActorId) -> String {
-    match actor {
-        ActorId::Player(character_id) => format!("Player {character_id}"),
-        ActorId::Npc { zone_id, entity_id } => format!("NPC {zone_id}/{entity_id}"),
     }
 }
 

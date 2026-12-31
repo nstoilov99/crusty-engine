@@ -25,10 +25,28 @@ pub enum ActorId {
 }
 
 impl ActorId {
+    /// Who a row of a zone is. The `character_id` of an NPC is 0.
+    pub fn of_row(zone_id: u32, entity_id: u64, character_id: u64) -> Self {
+        match character_id {
+            0 => Self::Npc { zone_id, entity_id },
+            _ => Self::Player(character_id),
+        }
+    }
+
     pub fn kind(self) -> EntityKind {
         match self {
             Self::Player(_) => EntityKind::Player,
             Self::Npc { .. } => EntityKind::Npc,
+        }
+    }
+}
+
+/// What the log, the entity list and the target frame call them.
+impl std::fmt::Display for ActorId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Player(character_id) => write!(f, "Player {character_id}"),
+            Self::Npc { zone_id, entity_id } => write!(f, "NPC {zone_id}/{entity_id}"),
         }
     }
 }

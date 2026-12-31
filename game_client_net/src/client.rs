@@ -67,7 +67,8 @@ pub struct ProjectileView {
 /// See [`SpacetimeNetClient::online_players`].
 #[derive(Debug, Clone, Copy)]
 pub struct OnlinePlayer {
-    pub entity_id: u64,
+    pub row: NetId,
+    pub actor: ActorId,
     pub alive: bool,
     /// When the server last moved this player.
     pub server_time_us: u64,
@@ -395,9 +396,16 @@ impl SpacetimeNetClient {
 
     /// M7 D6: request a cast. Fire-and-forget — rejections are server-side
     /// only; the client observes effects (hp/mana/cooldown rows).
-    pub fn cast_ability(&mut self, ability_id: u16, target_entity_id: u64) {
-        if let Some(conn) = &self.conn {
-            let _ = conn.reducers.cast_ability(ability_id, target_entity_id);
+    ///
+    /// A target in another zone is not sent: its number may be somebody else's in
+    /// this one (contract §1.1).
+    pub fn cast_ability(&mut self, ability_id: u16, target: Option<NetId>) {
+        let Some(conn) = &self.conn else {
+            return;
+        };
+        if target.is_none_or(|row| zone_id(&conn.db) == Some(row.zone_id)) {
+            let entity_id = target.map_or(0, |row| row.entity_id);
+            let _ = conn.reducers.cast_ability(ability_id, entity_id);
         }
     }
 
@@ -462,12 +470,15 @@ impl SpacetimeNetClient {
     }
 
     /// Active cast of any entity in scope (target frame cast bar).
-    pub fn active_cast_of(&self, entity_id: u64) -> Option<ActiveCastView> {
+    pub fn active_cast_of(&self, row: NetId) -> Option<ActiveCastView> {
         let conn = self.conn.as_ref()?;
+        if zone_id(&conn.db)? != row.zone_id {
+            return None;
+        }
         conn.db
             .active_cast()
             .entity_id()
-            .find(&entity_id)
+            .find(&row.entity_id)
             .map(|c| ActiveCastView {
                 ability_id: c.ability_id,
                 target_entity_id: c.target_entity_id,
@@ -526,6 +537,9 @@ impl SpacetimeNetClient {
         let Some(conn) = &self.conn else {
             return Vec::new();
         };
+        let Some(zone_id) = zone_id(&conn.db) else {
+            return Vec::new();
+        };
         let own = conn.try_identity();
         conn.db
             .player()
@@ -534,7 +548,12 @@ impl SpacetimeNetClient {
             .filter_map(|p| {
                 let pos = conn.db.player_pos().entity_id().find(&p.entity_id)?;
                 Some(OnlinePlayer {
-                    entity_id: p.entity_id,
+                    row: NetId {
+                        zone_id,
+                        entity_id: p.entity_id,
+                        generation: p.generation,
+                    },
+                    actor: ActorId::of_row(zone_id, p.entity_id, p.character_id),
                     alive: p.alive,
                     server_time_us: pos.at_micros.max(0) as u64,
                 })
@@ -958,7 +977,7 @@ impl SpacetimeNetClient {
                 entity_id: p.entity_id,
                 generation: p.generation,
             },
-            actor: ActorId::Player(p.character_id),
+            actor: ActorId::of_row(zone_id, p.entity_id, p.character_id),
             pos: at.to_array(),
             yaw,
             cell_id: pos.cell_id,
@@ -977,7 +996,7 @@ impl SpacetimeNetClient {
                 entity_id: p.entity_id,
                 generation: p.generation,
             },
-            actor: ActorId::Player(p.character_id),
+            actor: ActorId::of_row(zone_id, p.entity_id, p.character_id),
             pos: [own.x, own.y, own.z],
             yaw: own.yaw,
             cell_id: p.cell_id,
@@ -995,10 +1014,7 @@ impl SpacetimeNetClient {
                 entity_id: n.entity_id,
                 generation: n.generation,
             },
-            actor: ActorId::Npc {
-                zone_id,
-                entity_id: n.entity_id,
-            },
+            actor: ActorId::of_row(zone_id, n.entity_id, 0),
             pos: [n.x, n.y, n.z],
             yaw: n.yaw,
             cell_id: n.cell_id,
@@ -1034,13 +1050,7 @@ impl SpacetimeNetClient {
                     entity_id: c.entity_id,
                     generation: c.generation,
                 },
-                actor: match c.character_id {
-                    0 => ActorId::Npc {
-                        zone_id,
-                        entity_id: c.entity_id,
-                    },
-                    character_id => ActorId::Player(character_id),
-                },
+                actor: ActorId::of_row(zone_id, c.entity_id, c.character_id),
                 pos: [c.x, c.y, c.z],
                 server_time_us: c.updated_micros.max(0) as u64,
             })
