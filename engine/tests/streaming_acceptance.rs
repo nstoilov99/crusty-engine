@@ -6,7 +6,7 @@
 //! Vulkan driver they skip with a message instead of failing.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Once, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
 use game_shared::collision::LoadedChunk;
@@ -36,9 +36,19 @@ const EAST: Vec3 = Vec3::new(700.0, 32.0, 10.0);
 const WEST: Vec3 = Vec3::new(-700.0, 32.0, 10.0);
 const FAR: Vec3 = Vec3::new(2000.0, 2000.0, 10.0);
 
+/// The test that measures time holds it alone: on a small computer the others take the
+/// processor away from it.
+static BUSY: RwLock<()> = RwLock::new(());
+
 fn init_content() {
     static INIT: Once = Once::new();
     INIT.call_once(|| asset_source::init_filesystem("../content".into()));
+}
+
+/// To be kept until the test ends.
+fn beside_others() -> RwLockReadGuard<'static, ()> {
+    init_content();
+    BUSY.read().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// `None` without a Vulkan device (`skip_device_test`).
@@ -172,7 +182,7 @@ impl Harness {
 /// nothing pending, so no frame depends on how fast IO was.
 #[test]
 fn synchronous_streaming_finishes_inside_one_update() {
-    init_content();
+    let _beside = beside_others();
     let Some(geometry) = headless_geometry() else {
         return;
     };
@@ -205,7 +215,7 @@ fn synchronous_streaming_finishes_inside_one_update() {
 /// `--slow`: what is asked for in a frame comes so many later.
 #[test]
 fn slow_loads_come_as_many_frames_later() {
-    init_content();
+    let _beside = beside_others();
     let Some(geometry) = headless_geometry() else {
         return;
     };
@@ -226,7 +236,7 @@ fn slow_loads_come_as_many_frames_later() {
 /// comes in the frame in which another leaves.
 #[test]
 fn moved_ground_stays_moved_while_the_camera_flies() {
-    init_content();
+    let _beside = beside_others();
     let Some(geometry) = headless_geometry() else {
         return;
     };
@@ -254,7 +264,7 @@ fn moved_ground_stays_moved_while_the_camera_flies() {
 /// The camera left before there was time to use what had been loaded for it.
 #[test]
 fn what_was_loaded_for_a_place_left_behind_is_not_used() {
-    init_content();
+    let _beside = beside_others();
     let Some(geometry) = headless_geometry() else {
         return;
     };
@@ -306,7 +316,7 @@ fn what_was_loaded_for_a_place_left_behind_is_not_used() {
 /// what it needs would wait for that.
 #[test]
 fn work_for_a_place_left_behind_counts_until_it_is_done() {
-    init_content();
+    let _beside = beside_others();
     let Some(geometry) = headless_geometry() else {
         return;
     };
@@ -324,7 +334,7 @@ fn work_for_a_place_left_behind_counts_until_it_is_done() {
 /// The scene was cooked again. What is drawn stays, and so do the chunks that are the same.
 #[test]
 fn a_world_that_is_cooked_again_keeps_its_cells() {
-    init_content();
+    let _beside = beside_others();
     let Some(geometry) = headless_geometry() else {
         return;
     };
@@ -377,7 +387,7 @@ fn a_world_that_is_cooked_again_keeps_its_cells() {
 /// Between two requests nothing is pending, and the world is not there yet.
 #[test]
 fn a_world_loads_until_its_last_cell_is_there() {
-    init_content();
+    let _beside = beside_others();
     let Some(geometry) = headless_geometry() else {
         return;
     };
@@ -427,7 +437,7 @@ fn compare_ray(
 /// raycasts identically to the monolithic full load.
 #[test]
 fn streamed_collision_matches_full_load() {
-    init_content();
+    let _beside = beside_others();
 
     let mut full = CollisionWorld::new();
     let report = full.load_for_scene(SCENE);
@@ -494,7 +504,7 @@ fn streamed_collision_matches_full_load() {
 /// streamed-cell GUID map tracks the live entity.
 #[test]
 fn streamed_cell_guids_stable_across_reload() {
-    init_content();
+    let _beside = beside_others();
     let Some(geometry) = headless_geometry() else {
         return;
     };
@@ -563,6 +573,7 @@ fn p99(samples: &[f32]) -> f32 {
 #[test]
 fn flythrough_streaming_stays_within_budget() {
     init_content();
+    let _alone = BUSY.write().unwrap_or_else(PoisonError::into_inner);
     const FLIGHTS: usize = 3;
     for flight in 1..=FLIGHTS {
         let Some(geometry) = headless_geometry() else {
@@ -632,7 +643,7 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
     };
 
     const SIZE: [u32; 2] = [64, 48];
-    init_content();
+    let _beside = beside_others();
     let Some(renderer) = headless_renderer() else {
         return;
     };
