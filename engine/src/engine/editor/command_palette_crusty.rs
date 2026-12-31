@@ -288,7 +288,11 @@ fn entry_row(
         (true, true) => style.palette.selection_text,
         (true, false) => style.palette.text,
     };
-    let mut x = rect.min.x + PAD + ICON + 6.0;
+    // Only a list with icons keeps room for them: commands have none.
+    let mut x = match entry.is_command() {
+        true => rect.min.x + PAD,
+        false => rect.min.x + PAD + ICON + 6.0,
+    };
     // The groups of the commands are one column, before the keys.
     let group_x = rect.max.x - GROUP_X;
     let has_column = entry.is_command() && group_x + 60.0 < right_x;

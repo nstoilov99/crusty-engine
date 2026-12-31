@@ -10,11 +10,11 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::response::Response;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{show_tooltip_for, Checkbox, KeyCaps, ScrollArea, Window};
+use crusty_gui::widgets::{show_tooltip_for, Checkbox, ScrollArea, Window};
 
 use super::icons::{own_colors, paint_icon};
 use super::menu_bar::MenuAction;
-use super::recent_scenes::{now, RecentScene};
+use super::recent_scenes::{now, remember_scene, RecentScene};
 use super::scene_pictures::{GRAPH_SQUARE, SQUARE_CUT};
 use super::scene_template::SceneTemplate;
 use crate::engine::assets::asset_source::file_name;
@@ -35,6 +35,8 @@ const TEMPLATE_H: f32 = 76.0;
 const TEMPLATE_GAP: f32 = 6.0;
 const TEMPLATE_PICTURE: Vec2 = Vec2::new(96.0, 54.0);
 const ACTION_H: f32 = 32.0;
+/// "Open Scene…", which has the edge of the cards above it: it is what one does most.
+const OPEN_H: f32 = 36.0;
 const FOOT_H: f32 = 48.0;
 
 /// The right side, with scenes to open.
@@ -58,8 +60,6 @@ const NAME: f32 = 14.0;
 const ABOUT: f32 = 13.0;
 /// The way back, at the top right: as high as a heading beside it.
 const BACK_H: f32 = 28.0;
-/// The side has to be this wide for the way back to say what it is.
-const BACK_WORDS_FROM: f32 = 320.0;
 /// The row at the bottom, where the check box of the rail is.
 const FOOT_ROW: f32 = 32.0;
 /// Shown where a scene has no picture yet.
@@ -90,7 +90,7 @@ static SAMPLES: [Sample; 3] = [
     },
     Sample {
         name: "Graph Demo",
-        about: "Open the scene and its script graph",
+        about: "A graph that makes a duck hop",
         scene: "scenes/main.scene",
         graph: Some("graphs/runner_demo.graph"),
     },
@@ -99,6 +99,8 @@ static SAMPLES: [Sample; 3] = [
 /// What the open start screen lists. Read once, when it opens.
 pub struct StartScreen {
     recent: Vec<RecentScene>,
+    /// The first of them is the one that is open.
+    is_first_open: bool,
     samples: Vec<&'static Sample>,
     /// What had the keyboard in the last frame.
     focused: Option<Id>,
@@ -120,14 +122,25 @@ impl StartScreen {
     }
 
     /// Lists only what `exists` says is there, and drops the rest from
-    /// `recent`, where it would take the place of another scene.
-    pub fn new(recent: &mut Vec<RecentScene>, exists: impl Fn(&str) -> bool) -> Self {
+    /// `recent`, where it would take the place of another scene. `open`: the path and the
+    /// name of the scene that is open, which comes first.
+    pub fn new(
+        recent: &mut Vec<RecentScene>,
+        open: (&str, &str),
+        exists: impl Fn(&str) -> bool,
+    ) -> Self {
         recent.retain(|scene| exists(&scene.path));
+        let mut shown = recent.clone();
+        let is_first_open = exists(open.0);
+        if is_first_open {
+            remember_scene(&mut shown, open.0, open.1);
+        }
         let samples = SAMPLES
             .iter()
             .filter(|sample| exists(sample.scene) && sample.graph.is_none_or(&exists));
         Self {
-            recent: recent.clone(),
+            recent: shown,
+            is_first_open,
             samples: samples.collect(),
             focused: None,
             opens: true,
@@ -190,8 +203,7 @@ pub fn start_screen_panel(
             scenes_side(ui, shown, &mut ctx, right, height, &mut action);
             shown.focused = ui.ctx().memory.focused_widget;
             shown.opens = false;
-            let words = right.width() >= BACK_WORDS_FROM;
-            close = close_button(ui, ctx.icons, Pos2::new(body.max.x, body.min.y), words);
+            close = close_button(ui, ctx.icons, Pos2::new(body.max.x, body.min.y));
             // The window adds its padding again.
             ui.set_cursor(Pos2::new(
                 body.min.x,
@@ -208,7 +220,7 @@ pub fn start_screen_panel(
 
 fn rail_height() -> f32 {
     let templates = TEMPLATE_H * SceneTemplate::ALL.len() as f32;
-    HEAD_H + TITLE_H + templates + 17.0 + ACTION_H * 2.0 + FOOT_H
+    HEAD_H + TITLE_H + templates + OPEN_H + 17.0 + ACTION_H * 2.0 + FOOT_H
 }
 
 fn scenes_height(screen: &StartScreen, width: f32) -> f32 {
@@ -223,12 +235,7 @@ fn scenes_height(screen: &StartScreen, width: f32) -> f32 {
         let card = card_size(width, columns, screen.square());
         TITLE_H + rows * (card.y + GAP) + LIST_GAP
     });
-    // Without recent scenes their heading stays, over a line that says so.
-    let no_recent = match screen.recent.is_empty() {
-        true => TITLE_H + FOOT_ROW,
-        false => 0.0,
-    };
-    TOP + heights.sum::<f32>() + no_recent
+    TOP + heights.sum::<f32>()
 }
 
 /// Fewer in a narrow window.
@@ -300,6 +307,9 @@ fn rail_side(
                 *action = MenuAction::NewScene(template);
             }
         }
+        if open_row(ui, ctx.icons, screen.keys).clicked {
+            *action = MenuAction::OpenScene;
+        }
         ui.add_space(8.0);
         // As wide as the cards over it.
         let line = ui.allocate(Vec2::new(ui.available().width(), 1.0));
@@ -309,14 +319,12 @@ fn rail_side(
             .line_segment(Pos2::new(from, y), Pos2::new(to, y), 1.0, stroke);
         ui.add_space(8.0);
         let actions = [
-            // The folder has the colours of a kind in a list: beside the gear a file
-            // in one colour is the sign of opening one.
-            ("file", "Open Scene\u{2026}", MenuAction::OpenScene),
             (
                 "settings",
                 "Project Settings\u{2026}",
                 MenuAction::OpenProjectSettings,
             ),
+            ("info", "Component Help", MenuAction::OpenComponentHelp),
         ];
         for (icon, label, does) in actions {
             if action_row(ui, ctx.icons, icon, label, screen.keys).clicked {
@@ -358,15 +366,17 @@ fn scenes_side(
     let mut reveal = screen.reveal[1].take();
     scrolled(ui, "scenes", rect, screen.focused, &mut reveal, |ui| {
         ui.add_space(TOP);
-        // Without recent scenes the samples come first, and the place of the list
-        // is kept below them.
         if !screen.recent.is_empty() {
             section(ui, "Recent scenes");
             let now = now();
-            let cards = screen.recent.iter().map(|scene| Card {
+            let is_first_open = screen.is_first_open;
+            let cards = screen.recent.iter().enumerate().map(|(i, scene)| Card {
                 key: &scene.path,
                 name: scene_name(scene),
-                about: ago(now.saturating_sub(scene.used)),
+                about: match i == 0 && is_first_open {
+                    true => "Open now".to_string(),
+                    false => ago(now.saturating_sub(scene.used)),
+                },
                 tooltip: Some(&scene.path),
                 picture: &scene.path,
                 ring: screen.keys,
@@ -396,18 +406,6 @@ fn scenes_side(
                 *action = MenuAction::OpenSample(sample);
             }
             ui.add_space(LIST_GAP);
-        }
-        if screen.recent.is_empty() {
-            section(ui, "Recent scenes");
-            let style = ui.style();
-            let (font, dim) = (style.fonts.body, style.palette.text_secondary);
-            let row = ui.allocate(Vec2::new(ui.available().width(), FOOT_ROW));
-            let text = "Scenes you open will be listed here";
-            let line = ui.painter().measure_text(text, font, None).y;
-            // On the line of the check box, when the list ends where the rail does.
-            let middle = row.min.y + style.metrics.control_height * 0.5;
-            let at = Pos2::new(row.min.x, middle - line * 0.5);
-            ui.painter().text(at, text, font, dim, None);
         }
     });
     screen.reveal[1] = reveal;
@@ -603,11 +601,51 @@ fn action_row(
     label: &str,
     ring: bool,
 ) -> Response {
-    let style = ui.style();
     let rect = ui.allocate(Vec2::new(ui.available().width(), ACTION_H));
     let row = rail_choice(ui, "actions", label, rect, ring);
-    // Both in one colour: beside a command a folder is a sign, not a thing.
-    let color = match row.hovered {
+    action_words(ui, icons, icon, label, rect, row.hovered);
+    row
+}
+
+/// A scene from a file, right below the cards that make a new one.
+fn open_row(ui: &mut Ui, icons: &HashMap<String, TextureId>, ring: bool) -> Response {
+    let style = ui.style();
+    let (pal, rounding) = (style.palette, style.rounding.widget);
+    let rect = ui.allocate(Vec2::new(ui.available().width(), OPEN_H));
+    let rect = Rect::from_min_max(
+        Pos2::new(rect.min.x + RAIL_INSET, rect.min.y),
+        Pos2::new(rect.max.x - RAIL_INSET, rect.max.y - TEMPLATE_GAP),
+    );
+    let label = "Open Scene\u{2026}";
+    let (row, focused) = choice(ui, "actions", label, rect, false);
+    let (fill, edge) = match row.hovered {
+        true => (pal.hover, pal.stroke_strong),
+        false => (pal.header, pal.stroke),
+    };
+    let edge = if focused && ring {
+        pal.focus_ring
+    } else {
+        edge
+    };
+    ui.painter().rect_filled(rect, rounding, fill);
+    ui.painter()
+        .rect_stroke(rect, rounding, style.metrics.border, edge);
+    // A file: the folder has the colours of a kind in a list.
+    action_words(ui, icons, "file", label, rect, row.hovered);
+    row
+}
+
+fn action_words(
+    ui: &mut Ui,
+    icons: &HashMap<String, TextureId>,
+    icon: &str,
+    label: &str,
+    rect: Rect,
+    is_hovered: bool,
+) {
+    let style = ui.style();
+    // All in one colour: beside a command a folder is a sign, not a thing.
+    let color = match is_hovered {
         true => style.palette.text,
         false => style.palette.text_secondary,
     };
@@ -618,7 +656,6 @@ fn action_row(
     let body = style.fonts.body;
     let at = Pos2::new(rect.min.x + 34.0, rect.center().y - body * 0.625);
     ui.painter().text(at, label, body, style.palette.text, None);
-    row
 }
 
 /// A row of the rail, lit under the pointer.
@@ -652,31 +689,13 @@ fn choice(ui: &mut Ui, list: &str, name: &str, rect: Rect, first: bool) -> (Resp
     })
 }
 
-/// The way back to the editor, which is open behind: in words where there is
-/// room for them, with the key that does the same.
-fn close_button(
-    ui: &mut Ui,
-    icons: &HashMap<String, TextureId>,
-    corner: Pos2,
-    words: bool,
-) -> bool {
-    const TEXT: &str = "Back to the editor";
-    const CROSS: f32 = 28.0;
+/// The way back to the editor, which is open behind.
+fn close_button(ui: &mut Ui, icons: &HashMap<String, TextureId>, corner: Pos2) -> bool {
     let style = ui.style();
-    let body = style.fonts.body;
-    let caps = KeyCaps::new("Esc").dim(true);
-    let text_w = ui.painter().measure_text(TEXT, body, None).x;
-    let said = match words {
-        true => 10.0 + text_w + 8.0 + caps.width(ui) + 2.0,
-        false => 0.0,
-    };
-    let top = corner.y + 8.0;
-    let rect = Rect::from_min_max(
-        Pos2::new(corner.x - 8.0 - CROSS - said, top),
-        Pos2::new(corner.x - 8.0, top + BACK_H),
-    );
+    let at = Pos2::new(corner.x - 8.0 - BACK_H, corner.y + 8.0);
+    let rect = Rect::from_min_size(at, Vec2::splat(BACK_H));
     let id = ui.alloc_id("close");
-    let button = ui.interact(id, rect);
+    let (button, focused) = ui.interact_focusable(id, rect);
     ui.record(id, WidgetKind::Button, "close", rect);
     let color = match button.hovered {
         true => style.palette.text,
@@ -685,18 +704,13 @@ fn close_button(
     if button.hovered {
         ui.painter()
             .rect_filled(rect, style.rounding.widget, style.palette.hover);
+        show_tooltip_for(ui, rect, "Back to the Editor (Esc)");
     }
-    if words {
-        let at = Pos2::new(rect.min.x + 10.0, rect.center().y - body * 0.625);
-        ui.painter().text(at, TEXT, body, color, None);
-        caps.paint(ui, Pos2::new(at.x + text_w + 8.0, rect.center().y));
+    if focused {
+        ui.painter().focus_ring(rect, style.rounding.widget, &style);
     }
     if let Some(&texture) = icons.get("close") {
-        let center = Pos2::new(rect.max.x - CROSS * 0.5, rect.center().y);
-        paint_icon(ui, texture, center, 12.0, color);
-    }
-    if button.hovered && !words {
-        show_tooltip_for(ui, rect, "Back to the editor (Esc)");
+        paint_icon(ui, texture, rect.center(), 12.0, color);
     }
     button.clicked
 }
@@ -798,11 +812,20 @@ mod tests {
         remember_scene(&mut recent, "scenes/no_such.scene", "");
         remember_scene(&mut recent, r"scenes\demo.scene", "Demo");
         assert_eq!(recent.len(), 2);
-        let screen = StartScreen::new(&mut recent, exists);
+        let none = ("", "");
+        let screen = StartScreen::new(&mut recent, none, exists);
         assert_eq!(recent.len(), 1);
         assert_eq!(screen.recent, recent);
+        // The one that is open comes first, and is no recent one by that alone.
+        let open = ("scenes/main.scene", "Main");
+        let shown = StartScreen::new(&mut recent, open, exists);
+        let paths: Vec<_> = shown.recent.iter().map(|it| it.path.as_str()).collect();
+        assert_eq!(paths, ["scenes/main.scene", "scenes/demo.scene"]);
+        assert!(shown.is_first_open && !screen.is_first_open);
+        assert_eq!(recent.len(), 1);
         assert_eq!(screen.samples.len(), SAMPLES.len());
-        let without_graphs = StartScreen::new(&mut Vec::new(), |path| path.ends_with(".scene"));
+        let without_graphs =
+            StartScreen::new(&mut Vec::new(), none, |path| path.ends_with(".scene"));
         assert!(without_graphs.samples.iter().all(|s| s.graph.is_none()));
         assert!(without_graphs.samples.len() < SAMPLES.len());
     }

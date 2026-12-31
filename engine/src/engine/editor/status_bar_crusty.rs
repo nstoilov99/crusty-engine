@@ -36,6 +36,8 @@ pub struct StatusBarCtx<'a> {
     pub log_filter: &'a mut LogFilter,
     /// What runs in the background, with its progress.
     pub task: Option<&'a str>,
+    /// The game is being built, or that is being stopped.
+    pub builds: bool,
     /// A build runs that was not told to end yet: it can be ended here.
     pub stops_build: bool,
     pub unsaved: &'a [UnsavedItem],
@@ -69,6 +71,8 @@ const CHIP_GAP: f32 = 8.0;
 const MONO_SIZE: f32 = 11.0;
 /// Words, where a number beside them is in `MONO_SIZE`.
 const WORD_SIZE: f32 = 12.0;
+/// Across the dot before how much is unsaved, as in a tab.
+const UNSAVED_DOT: f32 = 6.0;
 /// Unsaved items in the list before it only counts the rest.
 const LISTED: usize = 12;
 const UNSAVED_MENU_W: f32 = 280.0;
@@ -125,11 +129,18 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     // ── right clusters (right-to-left): state · Save · unsaved
     let mut rx = rect.max.x - 10.0;
 
-    let state = state_label(ctx.play);
-    let state_col = play_color(ctx.play.mode);
+    // The bar does not say that all is ready beside a build that runs. A game that is
+    // played goes before it: that has the mouse.
+    let palette = style.palette;
+    let (state, state_col, dot_col) = match ctx.play.mode {
+        PlayMode::Edit if ctx.builds => (BUILDING, palette.text, palette.accent_active),
+        mode => (state_label(ctx.play), play_color(mode), play_color(mode)),
+    };
     // At the right edge, with its dot before it. The room is that of the
     // widest, so that Save does not move.
-    let widths = STATE_LABELS.map(|label| word_width(ui, label));
+    let labels = STATE_LABELS.into_iter().chain([BUILDING]);
+    let widest = labels.map(|label| word_width(ui, label));
+    let widest = widest.fold(0.0, f32::max);
     let at = Pos2::new(rx - word_width(ui, state), cy - WORD_SIZE * 1.25 * 0.5);
     ui.painter().text(at, state, WORD_SIZE, state_col, None);
     let state_rect = Rect::from_min_max(at, Pos2::new(rect.max.x, cy + WORD_SIZE));
@@ -144,9 +155,9 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     ui.painter().rect_filled(
         Rect::from_center_size(Pos2::new(at.x - 6.0 - dot_r, cy), Vec2::splat(dot_r * 2.0)),
         dot_r,
-        state_col,
+        dot_col,
     );
-    rx -= widths.into_iter().fold(0.0, f32::max) + 6.0 + dot_r * 2.0;
+    rx -= widest + 6.0 + dot_r * 2.0;
 
     // No FPS/frame-time cluster — perf lives in the Profiler panel (mockup).
     rx = hairline(ui, rx, cy);
@@ -162,7 +173,7 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
             bar_button(None, "Stop Build")
                 .ghost()
                 .text_color(palette.danger_text)
-                .tooltip("Stop Build\nEnds the build that runs, as its window does.")
+                .tooltip("Stops the running build.")
         });
         let stop_w = stop.as_ref().map_or(0.0, |it| it.desired_size(ui).x + 8.0);
         let end = task_text(ui, task_x, left - 12.0 - stop_w, cy, task);
@@ -215,11 +226,11 @@ fn unsaved_button(
         return right;
     }
     let text = format!("{count} unsaved");
-    // The number in the font of numbers, the word in that of words. No dot:
-    // the one beside it is for whether the game runs.
+    // With the dot of the tabs. The number in the font of numbers, the word in that of words.
     let (number, word) = (count.to_string(), "unsaved");
     let number_w = mono_width(ui, &number);
-    let width = 6.0 + number_w + 5.0 + word_width(ui, word) + 6.0;
+    let words_from = 6.0 + UNSAVED_DOT + 6.0;
+    let width = words_from + number_w + 5.0 + word_width(ui, word) + 6.0;
     let rect = Rect::from_min_size(Pos2::new(right - width, y), Vec2::new(width, CHIP_H));
     let resp = ui.interact(id, rect);
     ui.name_next("unsaved");
@@ -232,9 +243,13 @@ fn unsaved_button(
         ui.painter()
             .rect_filled(rect, style.rounding.small, style.palette.hover);
     }
-    let color = ctx.theme.palette.status.warning;
+    let color = style.palette.text;
     let mid = rect.center().y;
-    let at = Pos2::new(rect.min.x + 6.0, mid - MONO_SIZE * 1.25 * 0.5);
+    let dot = UNSAVED_DOT * 0.5;
+    let at = Pos2::new(rect.min.x + 6.0 + dot, mid);
+    let accent = style.palette.accent_active;
+    ui.painter().circle_filled(at, dot, accent);
+    let at = Pos2::new(rect.min.x + words_from, mid - MONO_SIZE * 1.25 * 0.5);
     mono_text(ui, at, &number, color);
     let at = Pos2::new(at.x + number_w + 5.0, mid - WORD_SIZE * 1.25 * 0.5);
     ui.painter().text(at, word, WORD_SIZE, color, None);
@@ -312,9 +327,9 @@ fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, Men
         .enabled(save.blocked.is_none())
         .tooltip(tooltip);
     if !save.unsaved {
-        // Quiet, since there is nothing to save, but to be read: it is what one looks for.
-        // A click still saves: a scene without a file gets its name that way.
-        let quiet = ui.style().palette.text_secondary;
+        // As something that cannot be used, since there is nothing to save. A click still
+        // saves: a scene without a file gets its name that way.
+        let quiet = ui.style().palette.text_disabled;
         button = button.text_color(quiet).icon_tint(quiet);
     } else if save.blocked.is_none() {
         button = button.text_color(ui.style().palette.text);
@@ -481,6 +496,9 @@ fn mono_width(ui: &mut Ui, s: &str) -> f32 {
         .measure_text_family(s, MONO_SIZE, None, FontFamily::Mono)
         .x
 }
+
+/// While the game is being built.
+const BUILDING: &str = "Building";
 
 /// Everything `state_label` can say, to leave room for the widest.
 const STATE_LABELS: [&str; 5] = [

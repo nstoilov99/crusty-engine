@@ -77,9 +77,6 @@ fn layout_rows(
     if ui.menu_item("Reset This Layout") {
         *action = MenuAction::ResetLayout;
     }
-    if ui.menu_item("Reset All Layouts") {
-        *action = MenuAction::ResetAllLayouts;
-    }
     let own = dock.own_layouts();
     if own.len() > 0 {
         // After the commands, since they scroll when there are many.
@@ -91,9 +88,12 @@ fn layout_rows(
             });
         });
     }
-    // What destroys is the last row, after a line.
+    // What destroys comes last, after a line.
+    ui.separator();
+    if ui.menu_item_danger("Reset All Layouts\u{2026}", None, None) {
+        *action = MenuAction::ResetAllLayouts;
+    }
     if let LayoutName::Own(name) = current {
-        ui.separator();
         if ui.menu_item_danger("Delete This Layout", None, None) {
             *action = MenuAction::DeleteLayout(name.clone());
         }

@@ -1879,6 +1879,13 @@ impl App {
                 Ok(()) => self.editor.viewport.sculpt.toggle(),
                 Err(why) => self.push_action_unavailable("Sculpt Ground", why),
             },
+            EditorAction::ResetAllLayouts => {
+                let document = self.focused_document.as_deref();
+                self.editor.ui.crusty_dock.reset_all(document);
+                self.layout_changed();
+                let done = LogMessage::info("All layouts reset to default".to_string());
+                self.editor.console.messages.push(done);
+            }
             EditorAction::ResetLayoutToDefault => {
                 let document = self.focused_document.as_deref();
                 self.editor.ui.crusty_dock.reset(document);
@@ -2071,12 +2078,15 @@ impl App {
                 self.layout_changed();
                 println!("Layout reset to default");
             }
-            MenuAction::ResetAllLayouts => {
-                let document = self.focused_document.as_deref();
-                self.editor.ui.crusty_dock.reset_all(document);
-                self.layout_changed();
-                println!("All layouts reset to default");
-            }
+            MenuAction::ResetAllLayouts => self.editor.services.dialogs.confirm(
+                "reset all layouts",
+                "Reset All Layouts",
+                "The panels go back to where they were at first, for every kind of \
+                 document. Layouts that you saved under a name stay."
+                    .to_string(),
+                DialogButtons::Does("Reset All"),
+                DialogActions::confirm(EditorAction::ResetAllLayouts),
+            ),
             MenuAction::ChooseLayout(layout) => {
                 let document = self.focused_document.as_deref();
                 self.editor.ui.crusty_dock.choose_layout(layout, document);
@@ -2349,7 +2359,12 @@ impl App {
     fn open_start_screen(&mut self) {
         let settings = &mut self.editor.ui.settings;
         let recent = &mut settings.prefs.recent_scenes;
-        let screen = StartScreen::new(recent, asset_source::exists);
+        let scene = &self.editor.scene;
+        let open = (
+            scene.current_scene_relative.as_str(),
+            scene.current_scene_name.as_str(),
+        );
+        let screen = StartScreen::new(recent, open, asset_source::exists);
         self.editor.ui.start_screen = Some(screen);
     }
 
@@ -4217,7 +4232,8 @@ impl App {
             let unsaved = self.unsaved_work();
             let running_task = self.running_task();
             let build = &self.editor.play.build_dialog;
-            let stops_build = build.running().is_some() && !build.is_stopping();
+            let builds = build.running().is_some();
+            let stops_build = builds && !build.is_stopping();
             let waiting = self.waiting_in_front();
             let console = &mut self.editor.console;
             let fps = self.core.game_loop.fps();
@@ -4522,10 +4538,7 @@ impl App {
                         build_dialog,
                         console_messages: &mut console.messages,
                         icons,
-                        // The document in front, which is not always a scene.
-                        scene_name: (focused_document.as_ref())
-                            .and_then(|id| titles.get(id))
-                            .unwrap_or(&current_scene_name),
+                        project_name: &settings.project.name,
                         recent_scenes: &settings.prefs.recent_scenes,
                         debug: debug_toggles,
                         in_prefab,
@@ -4577,6 +4590,7 @@ impl App {
                 let tab_icons =
                     dock_crusty::tab_icons(&crusty_dock.tree, carried, &prefab_tabs, icons);
                 let vars_docked = crusty_dock.is_tab_open(&EditorTab::GraphVariables);
+                let mut inspector_rect = None;
                 let resp =
                     dock_crusty::DockArea::new(&mut crusty_dock.tree, &mut crusty_dock.state)
                         .titles(&titles)
@@ -4586,8 +4600,9 @@ impl App {
                         .tab_bar_height(dock_crusty::TAB_BAR_H)
                         .strip(crusty_strip_rect)
                         .strip_tab_place(strip_tab_place)
+                        .menu_tab(tab_ctx_target.as_deref())
                         .can_join(&dock_crusty::can_join)
-                        .dirty_tabs(&dirty_tabs, theme.palette.status.warning)
+                        .dirty_tabs(&dirty_tabs, ui.style().palette.accent_active)
                         .min_panel_width(&dock_crusty::min_panel_width)
                         .external_drag(ext)
                         .show_in(ui, dock_rect, |ui, tab| {
@@ -4622,31 +4637,34 @@ impl App {
                                         keymap: graph_keymap,
                                     },
                                 ),
-                                Some(EditorTab::Inspector) => inspector_panel(
-                                    ui,
-                                    rect,
-                                    InspectorPanelCtx {
-                                        panel: inspector,
-                                        scene: scene_view,
-                                        registry: components,
-                                        selection: &*sel,
-                                        play_mode: current_play_mode,
-                                        asset_browser: &mut *asset_browser,
-                                        icons,
-                                        keymap: graph_keymap,
-                                        graph_editors: &*graph_editors,
-                                        world_object: world_object_info.as_ref(),
-                                        landscape: can_sculpt.then(|| Landscape {
-                                            mode: &mut vp.sculpt,
-                                            paint: roots.paint(),
-                                        }),
-                                        physics_inactive,
-                                        scripting_inactive,
-                                        claw_inactive,
-                                        settings: scene_settings,
-                                        waiting: &waiting,
-                                    },
-                                ),
+                                Some(EditorTab::Inspector) => {
+                                    inspector_rect = Some(rect);
+                                    inspector_panel(
+                                        ui,
+                                        rect,
+                                        InspectorPanelCtx {
+                                            panel: inspector,
+                                            scene: scene_view,
+                                            registry: components,
+                                            selection: &*sel,
+                                            play_mode: current_play_mode,
+                                            asset_browser: &mut *asset_browser,
+                                            icons,
+                                            keymap: graph_keymap,
+                                            graph_editors: &*graph_editors,
+                                            world_object: world_object_info.as_ref(),
+                                            landscape: can_sculpt.then(|| Landscape {
+                                                mode: &mut vp.sculpt,
+                                                paint: roots.paint(),
+                                            }),
+                                            physics_inactive,
+                                            scripting_inactive,
+                                            claw_inactive,
+                                            settings: scene_settings,
+                                            waiting: &waiting,
+                                        },
+                                    )
+                                }
                                 Some(EditorTab::AssetBrowser) => asset_browser_panel(
                                     ui,
                                     rect,
@@ -4721,50 +4739,53 @@ impl App {
                                 }
                                 Some(EditorTab::GraphEditor(key)) => {
                                     match graph_editors.get_mut(&key) {
-                                        Some(state) => graph_editor_panel(
-                                            ui,
-                                            GraphEditorPanelCtx {
-                                                state,
-                                                registry: if key.ends_with(".animgraph") {
-                                                    anim_graph_registry
-                                                } else {
-                                                    graph_registry
+                                        Some(state) => dock_crusty::to_the_edges(ui, rect, |ui| {
+                                            graph_editor_panel(
+                                                ui,
+                                                GraphEditorPanelCtx {
+                                                    state,
+                                                    registry: if key.ends_with(".animgraph") {
+                                                        anim_graph_registry
+                                                    } else {
+                                                        graph_registry
+                                                    },
+                                                    keymap: graph_keymap,
+                                                    clipboard: graph_clipboard,
+                                                    resolver: &graph_resolver_docs,
+                                                    curves: &graph_curve_docs,
+                                                    subgraph_assets: &subgraph_assets,
+                                                    open_subgraph: &mut graph_open_request,
+                                                    selection_outline: graph_sel_outline,
+                                                    wire_prefs: graph_prefs.wires,
+                                                    wire_style_request: &mut graph_style_request,
+                                                    zoom_min: graph_prefs.zoom_min,
+                                                    zoom_max: graph_prefs.zoom_max,
+                                                    focused: graph_focused_tab.as_deref()
+                                                        == Some(tab),
+                                                    // Docked: keyboard editing runs
+                                                    // through the main menu/winit path.
+                                                    handle_shortcuts: false,
+                                                    exec: graph_exec
+                                                        .iter()
+                                                        .find(|(k, _)| *k == key)
+                                                        .map(|(_, v)| v),
+                                                    exec_instances: graph_instances
+                                                        .get(&key)
+                                                        .map(Vec::as_slice)
+                                                        .unwrap_or(&[]),
+                                                    exec_clear: &mut graph_clear_trace,
+                                                    anim: anim_previews
+                                                        .iter()
+                                                        .find(|(k, _)| *k == key)
+                                                        .map(|(_, v)| v),
+                                                    anim_instances: anim_instances
+                                                        .get(&key)
+                                                        .map(Vec::as_slice)
+                                                        .unwrap_or(&[]),
+                                                    vars_docked,
                                                 },
-                                                keymap: graph_keymap,
-                                                clipboard: graph_clipboard,
-                                                resolver: &graph_resolver_docs,
-                                                curves: &graph_curve_docs,
-                                                subgraph_assets: &subgraph_assets,
-                                                open_subgraph: &mut graph_open_request,
-                                                selection_outline: graph_sel_outline,
-                                                wire_prefs: graph_prefs.wires,
-                                                wire_style_request: &mut graph_style_request,
-                                                zoom_min: graph_prefs.zoom_min,
-                                                zoom_max: graph_prefs.zoom_max,
-                                                focused: graph_focused_tab.as_deref() == Some(tab),
-                                                // Docked: keyboard editing runs
-                                                // through the main menu/winit path.
-                                                handle_shortcuts: false,
-                                                exec: graph_exec
-                                                    .iter()
-                                                    .find(|(k, _)| *k == key)
-                                                    .map(|(_, v)| v),
-                                                exec_instances: graph_instances
-                                                    .get(&key)
-                                                    .map(Vec::as_slice)
-                                                    .unwrap_or(&[]),
-                                                exec_clear: &mut graph_clear_trace,
-                                                anim: anim_previews
-                                                    .iter()
-                                                    .find(|(k, _)| *k == key)
-                                                    .map(|(_, v)| v),
-                                                anim_instances: anim_instances
-                                                    .get(&key)
-                                                    .map(Vec::as_slice)
-                                                    .unwrap_or(&[]),
-                                                vars_docked,
-                                            },
-                                        ),
+                                            )
+                                        }),
                                         None => dock_crusty::missing_document_panel(
                                             ui, "Graph", &key, None,
                                         ),
@@ -4988,6 +5009,7 @@ impl App {
                     resp.tab_right_clicked.clone(),
                     tab_ctx_target,
                     &crusty_dock.tree,
+                    &titles,
                 );
                 if let Some(tab) = &tab_menu.hide_tabs {
                     crusty_dock.tree.set_tabs_hidden(tab, true);
@@ -5038,6 +5060,7 @@ impl App {
                         messages: &console.messages,
                         log_filter: &mut console.log_filter,
                         task: running_task.as_deref(),
+                        builds,
                         stops_build,
                         unsaved: &unsaved,
                         icons,
@@ -5090,15 +5113,22 @@ impl App {
                 crusty_dialog_actions.extend(dialogs_crusty::dialog_stack_panel(ui, dialog_stack));
                 {
                     use rust_engine::engine::editor::component_help_crusty;
-                    component_help_crusty::component_help_window(
+                    let place = component_help_crusty::HelpPlace {
+                        area: dock_rect,
+                        inspector: inspector_rect,
+                    };
+                    let asks_shortcuts = component_help_crusty::component_help_window(
                         ui,
                         &mut inspector.help,
                         components,
                         icons,
-                        dock_rect,
+                        place,
                         // The one of the entity whose values the Inspector shows.
                         |ty| ty.read(world, sel.primary()?),
                     );
+                    if asks_shortcuts {
+                        crusty_menu_action = MenuAction::OpenKeyboardShortcuts;
+                    }
                 }
                 {
                     use rust_engine::engine::editor::build_window_crusty::build_window;
@@ -8433,18 +8463,18 @@ impl App {
     fn cook_scene_collision(&mut self) {
         if self.play_mode() != PlayMode::Edit {
             self.editor.console.messages.push(LogMessage::warning(
-                "Cook Collision: exit play mode first".to_string(),
+                "Build Collision: exit play mode first".to_string(),
             ));
             return;
         }
-        if self.refused_in_prefab("Cook Collision") {
+        if self.refused_in_prefab("Build Collision") {
             return;
         }
         // The cook is filed under the hash of the scene's file, so it has to be
         // of what the file holds.
         if !self.scene_is_as_saved() {
             self.editor.console.messages.push(LogMessage::warning(
-                "Cook Collision: save the scene, which also cooks it".to_string(),
+                "Build Collision: save the scene, which also cooks it".to_string(),
             ));
             return;
         }

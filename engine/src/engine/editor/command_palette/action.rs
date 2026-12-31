@@ -46,6 +46,8 @@ pub enum EditorAction {
     /// The Landscape mode of the viewport.
     ToggleSculpting,
     ResetLayoutToDefault,
+    /// After the question: every kind of document.
+    ResetAllLayouts,
     SwitchDensity(Density),
     /// What is in the menu bar only.
     Menu(MenuAction),
