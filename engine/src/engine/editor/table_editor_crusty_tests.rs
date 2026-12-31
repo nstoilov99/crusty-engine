@@ -293,21 +293,25 @@ fn delete_empties_a_cell_and_never_takes_the_row() {
 }
 
 #[test]
-fn rows_come_and_go_with_the_buttons() {
+fn rows_come_and_go_with_the_menu() {
     let mut s = screen!("ui_rows", &three());
+    s.click("more");
     s.click("Duplicate");
     assert!(s.has("Duplicate wolf"));
     s.click("Duplicate wolf/Add");
     assert_eq!(s.state.selected(), Some("wolf_2"));
     assert_eq!(s.value("wolf_2", "legs"), "4");
+    s.click("more");
     s.click("Delete");
     assert!(s.state.row("wolf_2").is_none());
     assert_eq!(s.state.selected(), Some("eel"));
     // The first one, and then the last one.
     s.click("rows/wolf/name");
+    s.click("more");
     s.click("Delete");
     assert_eq!(s.state.selected(), Some("eel"));
     s.click("rows/crab/name");
+    s.click("more");
     s.click("Delete");
     assert_eq!(s.state.selected(), Some("eel"));
 }
@@ -554,6 +558,7 @@ fn the_only_row_of_a_data_asset_is_always_marked() {
     let two = "\"other\": (heat: 4.0, is_wet: false, clouds: 0.0), \"climate\": (heat: 3.0, is_wet: false, clouds: 0.0)";
     let mut s = screen!("ui_asset_first", &one(two));
     s.click("rows/other/heat");
+    s.click("more");
     s.click("Delete");
     assert_eq!(s.state.selected(), Some("climate"));
     assert!(s.has("details/Heat"));

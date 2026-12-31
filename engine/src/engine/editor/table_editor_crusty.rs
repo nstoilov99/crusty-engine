@@ -13,9 +13,10 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    decimals_of, format_number, group_digits, show_tooltip_for, Button, ButtonBar, Checkbox,
-    Column, ComboBox, DragValue, EmptyState, EyedropperState, FormRow, KeyCaps, Label, Note, Popup,
-    ScrollArea, SelectableValue, SortDir, Table, TextEdit, Tooltip,
+    context_menu_at, context_menu_opens, decimals_of, format_number, group_digits,
+    show_tooltip_for, Button, ButtonBar, Checkbox, Column, ComboBox, DragValue, EmptyState,
+    EyedropperState, FormRow, KeyCaps, Label, Note, Popup, ScrollArea, SelectableValue, SortDir,
+    Table, TextEdit, Tooltip,
 };
 use game_shared::table::{inner_kind, Mistake};
 use schema::{Angle, Case, Field, Kind, Name, Value};
@@ -87,6 +88,10 @@ enum Act {
     Mark(CellId),
     OpenMarked,
     Set(CellId, Value),
+    /// Ask for the key of a copy of the marked row.
+    Duplicate,
+    /// Take the marked row out.
+    Delete,
 }
 
 /// Returns whether the user wants to save the table.
@@ -152,9 +157,10 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
             hints: &[
                 ("F2", "Edit"),
                 ("Tab", "Next cell"),
+                ("Ctrl+D", "Duplicate row"),
+                ("Ctrl+Del", "Delete row"),
                 ("", "Drag a number to change it"),
                 ("", "Click a heading to sort"),
-                ("", "Drag its edge for the width"),
             ],
         };
         let acts = if state.is_one_row() {
@@ -225,6 +231,17 @@ impl Act {
             Act::Mark(cell) => state.marked = Some(cell),
             Act::OpenMarked => _ = open_marked(state),
             Act::Set((row, field), value) => set(state, &row, &field, value),
+            Act::Duplicate => {
+                if let Some(row) = state.selected().map(String::from) {
+                    state.leave_cell();
+                    state.dialog = Some(TableDialog::new_row(state, Some(row)));
+                }
+            }
+            Act::Delete => {
+                if let Some(row) = state.selected().map(String::from) {
+                    state.remove_row(&row);
+                }
+            }
         }
     }
 }
@@ -297,13 +314,22 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         }
         ui.name_next("more");
         let popup = id.with("csv");
-        let more = button("more", "Import or export CSV")
-            .open(Popup::is_open(ui, popup))
-            .show(ui);
+        let tip = match state.is_one_row() {
+            true => "More\nImport or export CSV",
+            false => "More\nDuplicate or delete the marked row, import or export CSV",
+        };
+        let more = button("more", tip).open(Popup::is_open(ui, popup)).show(ui);
         if more.clicked {
             Popup::toggle(ui, popup);
         }
         Popup::new(popup, more.rect, 172.0).show(ui, |ui| {
+            let has_row = state.selected().is_some();
+            if !state.is_one_row() {
+                if duplicate_item(ui, has_row) {
+                    Act::Duplicate.run(state);
+                }
+                ui.separator();
+            }
             for (name, label, writes) in [
                 ("Export", "Export CSV…", true),
                 ("Import", "Import CSV…", false),
@@ -318,6 +344,12 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
                     });
                 }
             }
+            if !state.is_one_row() {
+                ui.separator();
+                if delete_item(ui, has_row) {
+                    Act::Delete.run(state);
+                }
+            }
         });
     });
     if state.is_one_row() {
@@ -327,32 +359,11 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
     let id = ui.alloc_id("start");
     ui.run_at(start, Direction::LeftToRight, id, options, |ui| {
         ui.set_clip(ui.clip_rect().intersect(start));
-        let selected = state.selected().map(String::from);
-        let is_some = selected.is_some();
         ui.name_next("Add");
         let add = Button::add(ui, "Add").tooltip("Add Row (Insert)");
         if add.show(ui).clicked {
             state.leave_cell();
             state.dialog = Some(TableDialog::new_row(state, None));
-        }
-        ui.name_next("Duplicate");
-        let disabled = (!is_some).then_some("Select a row first");
-        let copy = button("duplicate", "Duplicate Row (Ctrl+D)");
-        if copy.blocked(disabled).show(ui).clicked {
-            state.leave_cell();
-            state.dialog = Some(TableDialog::new_row(state, selected.clone()));
-        }
-        ui.name_next("Delete");
-        let danger = ui.contains_pointer(Rect::from_min_size(ui.cursor(), Vec2::splat(h)));
-        let delete = button("delete", "Delete Row (Ctrl+Del)").icon_tint(if danger && is_some {
-            style.palette.danger_text
-        } else {
-            style.palette.text_secondary
-        });
-        if delete.blocked(disabled).show(ui).clicked {
-            if let Some(row) = &selected {
-                state.remove_row(row);
-            }
         }
         ui.add_space(4.0);
         let wrong = state.mistakes().len();
@@ -488,6 +499,20 @@ fn column_list(ui: &mut Ui, id: Id, button: Rect, state: &mut TableEditorState) 
             }
         }
     });
+}
+
+/// "Duplicate Row" in a menu. It is off while no row is marked.
+fn duplicate_item(ui: &mut Ui, has_row: bool) -> bool {
+    let why = (!has_row).then_some("Select a row first");
+    ui.name_next("Duplicate");
+    ui.menu_item_blocked("Duplicate Row", Some("Ctrl+D"), why)
+}
+
+/// "Delete Row" in a menu: its last entry, after a divider.
+fn delete_item(ui: &mut Ui, has_row: bool) -> bool {
+    let why = (!has_row).then_some("Select a row first");
+    ui.name_next("Delete");
+    ui.menu_item_danger("Delete Row", Some("Ctrl+Del"), why)
 }
 
 fn count(number: usize, what: &str) -> String {
@@ -762,6 +787,7 @@ fn grid(
     }
 
     let mut acts = Vec::new();
+    let mut menu = None;
     let output = ui.named("rows", |ui| {
         table.show(ui, |body| {
             body.rows_named(
@@ -770,6 +796,9 @@ fn grid(
                 |at, row| {
                     let (key, value) = &rows[shown[at]];
                     row.background(|ui, rect| {
+                        if let Some(at) = context_menu_opens(ui, rect) {
+                            menu = Some((key.clone(), at));
+                        }
                         let style = ui.style();
                         if marked.as_ref().is_some_and(|(marked, _)| marked == key) {
                             ui.painter().selected_row(rect, 0.0, &style);
@@ -873,6 +902,27 @@ fn grid(
             );
         })
     });
+
+    // The menu of a row. A press of the right button marks the row first: the menu is
+    // about that one.
+    let open_at = menu.as_ref().map(|(_, at)| *at);
+    if let Some((key, _)) = menu {
+        let field = marked.as_ref().map(|(_, field)| field.clone());
+        if let Some(field) = field.or_else(|| fields.first().map(|it| it.key.clone())) {
+            acts.push(Act::Mark((key, field)));
+        }
+    }
+    if !state.is_one_row() {
+        context_menu_at(ui, "row menu", open_at, |ui| {
+            if duplicate_item(ui, true) {
+                acts.push(Act::Duplicate);
+            }
+            ui.separator();
+            if delete_item(ui, true) {
+                acts.push(Act::Delete);
+            }
+        });
+    }
 
     if shown.is_empty() {
         let filtered = !state.view.filter.is_empty() || state.view.only_mistakes;
