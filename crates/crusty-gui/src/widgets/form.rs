@@ -227,6 +227,7 @@ impl<'a> FormRow<'a> {
             padding: Vec2::ZERO,
             spacing: 6.0,
         };
+        ui.ctx_mut().memory.field_of_row = None;
         let (inner, _) = ui.run_at(place, Direction::LeftToRight, id, options, |ui| {
             ui.named_field(self.name, |ui| ui.row(height, field))
         });
@@ -257,7 +258,8 @@ impl<'a> FormRow<'a> {
         ui.allocate(row.size());
         let mut fix = false;
         if let Some(text) = self.warning {
-            ui.painter().warning_edge(place, &style);
+            let wrong = ui.ctx_mut().memory.field_of_row.take().unwrap_or(place);
+            ui.painter().warning_edge(wrong, &style);
             let note = Note::new(text).warning().button(self.fix);
             // As wide as the field, so that the button is near. A narrow one has no room for text.
             const ENOUGH: f32 = 240.0;

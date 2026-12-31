@@ -219,6 +219,12 @@ impl<'a> Ui<'a> {
         self.ctx.memory.scroll_to = Some(rect);
     }
 
+    /// In a row, `rect` is the field itself, and buttons are beside it: the edge of a warning
+    /// goes around this alone.
+    pub fn is_the_field(&mut self, rect: Rect) {
+        self.ctx.memory.field_of_row = Some(rect);
+    }
+
     /// Gives the keyboard to the first widget in `body` that can have it: for a link that
     /// leads to a field.
     pub fn focus_first<R>(&mut self, body: impl FnOnce(&mut Ui) -> R) -> R {

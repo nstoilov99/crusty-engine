@@ -322,6 +322,7 @@ impl<'a> AssetSlot<'a> {
             waits: false,
         };
         field.show(ui);
+        ui.is_the_field(name_rect);
         if !path.is_empty() && !Popup::is_open(ui, pid) {
             // The name has no folders and no ending: here is all of it.
             let title = match missing {
@@ -509,7 +510,9 @@ impl<'a> AssetField<'a> {
         };
         draw_label(ui, name, row, about, label_room);
         let (label, pid) = (self.label, self.id);
-        let show = |end: End<'_>| ui.named(label, |ui| end.show(ui, pid, row, icons));
+        // In line with the field, as in all rows.
+        let line = Rect::from_min_max(Pos2::new(row.min.x, row.min.y + above), row.max);
+        let show = |end: End<'_>| ui.named(label, |ui| end.show(ui, pid, line, icons));
         let clicked = self.end.is_some_and(show);
         let at = Rect::from_min_size(
             Pos2::new(row.min.x + label_w, row.min.y + above),

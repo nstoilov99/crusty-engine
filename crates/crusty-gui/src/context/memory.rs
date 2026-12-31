@@ -191,6 +191,9 @@ pub struct Memory {
     /// keyboard. The row that did takes this away.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) list_opens: Option<bool>,
+    /// See [`Ui::is_the_field`](crate::context::Ui::is_the_field).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) field_of_row: Option<Rect>,
     /// A key moved the keyboard to another widget at the end of the last frame.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) focus_moved: bool,
