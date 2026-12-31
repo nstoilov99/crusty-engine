@@ -3387,7 +3387,7 @@ mod tests {
         // Metres, said once, in the last of them.
         assert_eq!(axes(&mut screen, "Position"), ["10.0", "2.0", "3.0 m"]);
 
-        assert_eq!(axes(&mut screen, "Rotation"), ["0", "Mixed", "Mixed"]);
+        assert_eq!(axes(&mut screen, "Rotation"), ["0.0", "Mixed", "Mixed"]);
         screen.type_in("Transform/Rotation/x", "20");
         screen.key(Key::Enter);
         screen.frame(vec![]);

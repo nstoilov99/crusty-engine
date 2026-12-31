@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use super::{Button, TextEdit, paint_cross, show_tooltip_for};
+use super::{Button, TextEdit, Tooltip, paint_cross, show_tooltip_for};
 use crate::context::{Direction, Ui, UiOptions};
 use crate::id::Id;
 use crate::math::{Color, Pos2, Rect, Vec2};
@@ -213,7 +213,7 @@ impl<'a> FormRow<'a> {
             (false, false) => format!("{}\n{}", self.label, self.help),
         };
         if !tip.is_empty() && ui.contains_pointer(label) {
-            show_tooltip_for(ui, label, &tip);
+            Tooltip::new(tip).of_row(ui).show_for(ui, label);
         }
 
         let end = if self.has_end { END_W } else { 0.0 };
@@ -846,7 +846,7 @@ impl<'a> HintStrip<'a> {
     pub const HEIGHT: f32 = 26.0;
 
     /// Pairs of keys, as in [`KeyCaps`], and what they do. The most useful first: in a
-    /// narrow view the last ones are left out.
+    /// narrow view the last ones are left out. Without a key (`""`) there are only the words.
     pub fn new(hints: &'a [(&'a str, &'a str)]) -> Self {
         Self { hints }
     }
@@ -859,7 +859,15 @@ impl<'a> HintStrip<'a> {
 
     fn one(ui: &mut Ui, (keys, what): &(&str, &str)) -> f32 {
         let font = ui.style().fonts.body;
-        KeyCaps::new(keys).width(ui) + 6.0 + ui.painter().measure_text(what, font, None).x
+        Self::caps_width(ui, keys) + ui.painter().measure_text(what, font, None).x
+    }
+
+    /// With the gap to the words.
+    fn caps_width(ui: &mut Ui, keys: &str) -> f32 {
+        match keys {
+            "" => 0.0,
+            keys => KeyCaps::new(keys).width(ui) + 6.0,
+        }
     }
 
     /// From the left of `rect`, in the middle of its height.
@@ -873,11 +881,10 @@ impl<'a> HintStrip<'a> {
             if x + width > rect.max.x {
                 break;
             }
-            let caps = KeyCaps::new(hint.0).dim(true);
-            let caps_w = caps.width(ui);
-            caps.paint(ui, Pos2::new(x, y));
+            let caps_w = Self::caps_width(ui, hint.0);
+            KeyCaps::new(hint.0).dim(true).paint(ui, Pos2::new(x, y));
             let line = ui.painter().measure_text(hint.1, font, None).y;
-            let at = Pos2::new(x + caps_w + 6.0, y - line * 0.5);
+            let at = Pos2::new(x + caps_w, y - line * 0.5);
             let color = style.palette.text_secondary;
             ui.painter().text(at, hint.1, font, color, None);
             x += width + HINT_GAP;

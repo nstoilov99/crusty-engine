@@ -2102,14 +2102,17 @@ mod tests {
         // As a rotation, it is 180, 60 and 180 degrees.
         screen.fill("Turn/y", "120");
         (0..30).for_each(|_| screen.frame(vec![]));
-        assert_eq!((&*shown(&screen, "x"), &*shown(&screen, "y")), ("0", "120"));
+        assert_eq!(
+            (&*shown(&screen, "x"), &*shown(&screen, "y")),
+            ("0.0", "120.0")
+        );
 
         // A small one is not mistaken for none.
         screen.click("Turn/reset");
         screen.fill("Turn/x", "0.5");
         screen.click("Turn/reset");
         screen.fill("Turn/y", "10");
-        assert_eq!(shown(&screen, "x"), "0");
+        assert_eq!(shown(&screen, "x"), "0.0");
     }
 
     #[test]
