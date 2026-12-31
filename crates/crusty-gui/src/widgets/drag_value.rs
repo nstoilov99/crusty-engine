@@ -59,6 +59,9 @@ pub struct DragValueOutput {
     /// The user set the number. It can be the one that was there, which is an edit all the
     /// same of a [`mixed`](DragValue::mixed) field.
     pub changed: bool,
+    /// While a number is typed that is out of the range: the one that it becomes, without its
+    /// unit.
+    pub becomes: Option<String>,
 }
 
 /// Numeric field in the spirit of egui's `DragValue`: drag horizontally to
@@ -85,6 +88,7 @@ pub struct DragValue<'a> {
     mixed: bool,
     mixed_dash: bool,
     changed: bool,
+    becomes: Option<String>,
 }
 
 /// What the field changes.
@@ -153,6 +157,7 @@ impl<'a> DragValue<'a> {
             mixed: false,
             mixed_dash: false,
             changed: false,
+            becomes: None,
         }
     }
 
@@ -371,6 +376,29 @@ impl<'a> DragValue<'a> {
         }
     }
 
+    /// See [`DragValueOutput::becomes`]. `None` too for one with too few digits, as the first
+    /// `5` of 500 where 10 is the least: more are to come.
+    fn out_of_range(&self, typed: &str) -> Option<String> {
+        let (is_less, least, becomes) = match &self.value {
+            Number::F32(_) => {
+                let range = self.range.as_ref()?;
+                let value: f32 = typed.parse().ok().filter(|it: &f32| it.is_finite())?;
+                let becomes = self.clamp(value);
+                let words = |number| format_number(number, 0, self.decimal_range().1);
+                let (least, text) = (words(*range.start()), words(becomes));
+                (value < becomes, least, (value != becomes).then_some(text)?)
+            }
+            Number::Whole(_, range) => {
+                let value = whole_number(typed)?;
+                let becomes = value.clamp(*range.start(), *range.end());
+                let text = (value != becomes).then(|| becomes.to_string())?;
+                (value < becomes, range.start().to_string(), text)
+            }
+        };
+        let goes_on = is_less && !typed.starts_with('-') && typed.len() < least.len();
+        (!goes_on).then_some(becomes)
+    }
+
     fn text(&self, min_decimals: usize, max_decimals: usize) -> String {
         match &self.value {
             Number::F32(value) => format_number(**value, min_decimals, max_decimals),
@@ -419,6 +447,7 @@ impl<'a> DragValue<'a> {
         DragValueOutput {
             response,
             changed: self.changed,
+            becomes: self.becomes,
         }
     }
 
@@ -438,6 +467,7 @@ impl<'a> DragValue<'a> {
         DragValueOutput {
             response,
             changed: self.changed,
+            becomes: None,
         }
     }
 
@@ -537,9 +567,12 @@ impl<'a> DragValue<'a> {
                 .show_full(ui);
             edit.just_opened = false;
             let commit = out.submitted || (!out.focused && !out.cancelled);
+            let raw = edit.text.trim();
+            let number = raw.trim_end_matches(&*self.unit).trim().to_string();
+            if !commit && !out.cancelled {
+                self.becomes = self.out_of_range(&number);
+            }
             if commit && edit.text != edit.opened {
-                let raw = edit.text.trim();
-                let number = raw.trim_end_matches(&*self.unit).trim().to_string();
                 self.read(&number);
                 ui.ctx_mut().memory.took_typed = true;
             }
@@ -882,7 +915,29 @@ fn whole_number(typed: &str) -> Option<i128> {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_number, group_digits, quantity, whole_number};
+    use super::{DragValue, format_number, group_digits, quantity, whole_number};
+
+    #[test]
+    fn a_number_that_is_typed_out_of_the_range_says_what_it_becomes() {
+        let whole = |typed: &str| DragValue::int(&mut 100, 10..=1000).out_of_range(typed);
+        assert_eq!(whole("1009").as_deref(), Some("1000"));
+        assert_eq!(whole("05").as_deref(), Some("10"));
+        assert_eq!(whole("-5").as_deref(), Some("10"));
+        for fine in ["10", "1000", "", "no", "5"] {
+            assert_eq!(whole(fine), None, "{fine}");
+        }
+        let part = |typed: &str| {
+            let mut value = 1.0;
+            let field = DragValue::new(&mut value).range(0.5..=8.0);
+            field.unit("ms").out_of_range(typed)
+        };
+        assert_eq!(part("9.5").as_deref(), Some("8"));
+        assert_eq!(part("0.1").as_deref(), Some("0.5"));
+        // Of `0.7`.
+        assert_eq!(part("0"), None);
+        assert_eq!(part("7.25"), None);
+        assert_eq!(DragValue::new(&mut 1.0).out_of_range("1e9"), None);
+    }
 
     #[test]
     fn a_quantity_looks_the_same_everywhere() {
