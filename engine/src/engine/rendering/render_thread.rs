@@ -5,14 +5,17 @@
 //! response channel. The thread creates its own `DeferredRenderer` during
 //! initialization to validate GPU object construction off the main thread.
 
+use crate::engine::camera::CameraView;
 use crate::engine::rendering::common::gpu_context::{GpuContext, InFlight, Presents};
 use crate::engine::rendering::common::readback::read_back;
 use crate::engine::rendering::counters::RenderCounters;
+use crate::engine::rendering::error::RenderError;
 use crate::engine::rendering::frame_packet::{
     CapturedFrame, FrameOutput, FramePacket, RenderEvent, RenderMode,
 };
 use crate::engine::rendering::gpu_timer::{FrameTimings, GpuTimer};
 use crate::engine::rendering::render_target::RenderTarget;
+use crate::engine::rendering::rendering_3d::deferred::supersample;
 use crate::engine::rendering::rendering_3d::{
     CullCheck, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW, FIRST_CASCADE_VIEW,
 };
@@ -51,6 +54,9 @@ pub struct OffscreenConfig {
     pub size: [u32; 2],
     /// Frames whose pixels are read back into `FrameFinished`.
     pub capture_frames: Vec<u64>,
+    /// Draw those frames as the reference for anti-aliasing: the mean of
+    /// many drawings (`rendering_3d::deferred::supersample`). Of a game frame.
+    pub supersample: bool,
     /// Time every frame's passes and send them with `FrameFinished`. Only a
     /// game frame can be timed; an editor frame then fails.
     pub timings: bool,
@@ -237,6 +243,7 @@ impl RenderThread {
                 Ok(image) => Target::Offscreen {
                     image,
                     capture_frames: off.capture_frames,
+                    supersample: off.supersample,
                 },
                 Err(e) => {
                     fault!(
@@ -656,6 +663,7 @@ impl RenderThread {
                             &packet.plankton_emitters,
                             packet.palette.as_ref(),
                             None,
+                            None,
                         ) {
                             Ok(frame) => Some(frame),
                             Err(e) => {
@@ -820,28 +828,41 @@ impl RenderThread {
                             image: target_image.clone(),
                         }
                     };
-                    match deferred_renderer.render(
-                        &packet.meshes,
-                        packet.props.as_ref(),
-                        packet.paint.as_ref(),
-                        &packet.materials,
-                        &packet.light_data,
-                        packet.sky.as_ref(),
-                        &packet.local_lights,
-                        packet.every_light,
-                        render_target,
-                        packet.is_wireframe(),
-                        packet.grid_visible,
-                        &packet.camera,
-                        &packet.debug_draw,
-                        &packet.post_processing,
-                        &packet.shadows,
-                        packet.debug_view,
-                        &packet.outline,
-                        &packet.plankton_emitters,
-                        packet.palette.as_ref(),
-                        timer.as_mut(),
-                    ) {
+                    let mut draw = |camera: &CameraView, sample| {
+                        deferred_renderer.render(
+                            &packet.meshes,
+                            packet.props.as_ref(),
+                            packet.paint.as_ref(),
+                            &packet.materials,
+                            &packet.light_data,
+                            packet.sky.as_ref(),
+                            &packet.local_lights,
+                            packet.every_light,
+                            render_target.clone(),
+                            packet.is_wireframe(),
+                            packet.grid_visible,
+                            camera,
+                            &packet.debug_draw,
+                            &packet.post_processing,
+                            &packet.shadows,
+                            packet.debug_view,
+                            &packet.outline,
+                            &packet.plankton_emitters,
+                            packet.palette.as_ref(),
+                            sample,
+                            timer.as_mut(),
+                        )
+                    };
+                    let supersample = matches!(
+                        &output,
+                        Target::Offscreen { supersample: true, capture_frames, .. }
+                            if capture_frames.contains(&packet.frame_number)
+                    );
+                    let drawn = match supersample {
+                        true => draw_supersampled(gpu, &packet.camera, draw),
+                        false => draw(&packet.camera, None),
+                    };
+                    match drawn {
                         Ok(frame) => frame,
                         Err(e) => {
                             fault!(health, "render_thread: render error: {}", e);
@@ -1084,7 +1105,35 @@ enum Target {
     Offscreen {
         image: Arc<Image>,
         capture_frames: Vec<u64>,
+        supersample: bool,
     },
+}
+
+/// Draws one frame once for each sample, and leaves the last one to the caller to submit.
+fn draw_supersampled(
+    gpu: &GpuContext,
+    camera: &CameraView,
+    mut draw: impl FnMut(&CameraView, Option<u32>) -> Result<RecordedFrame, RenderError>,
+) -> Result<RecordedFrame, RenderError> {
+    let mut draw = |sample| {
+        let jitter = supersample::jitter(sample);
+        draw(&CameraView { jitter, ..*camera }, Some(sample))
+    };
+    let last = supersample::SAMPLES - 1;
+    for sample in 0..last {
+        let commands = draw(sample)?.commands;
+        let done = {
+            let _submit_guard = crate::engine::rendering::common::gpu_context::lock_queue_submit();
+            vulkano::sync::now(gpu.device.clone())
+                .then_execute(gpu.queue.clone(), commands)
+                .map_err(Box::<dyn std::error::Error>::from)?
+                .then_signal_fence_and_flush()
+                .map_err(Box::<dyn std::error::Error>::from)?
+        };
+        done.wait(None)
+            .map_err(Box::<dyn std::error::Error>::from)?;
+    }
+    draw(last)
 }
 
 /// Sends `FrameFinished` for one packet when dropped (headless only:
@@ -1127,6 +1176,7 @@ impl FrameAck<'_> {
             Target::Offscreen {
                 image: target,
                 capture_frames,
+                ..
             },
         ) = (future, output)
         else {
@@ -1407,6 +1457,7 @@ mod tests {
             output: RenderOutput::Offscreen(OffscreenConfig {
                 size: [64, 48],
                 capture_frames,
+                supersample: false,
                 timings: false,
             }),
             palette_sync: Arc::new(PaletteRingSync::new()),

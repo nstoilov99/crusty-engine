@@ -14,6 +14,7 @@ use super::plankton::PlanktonSystem;
 use super::shadow_pass::{shadow_vs, ShadowPass};
 use super::sky_pass::SkyPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
+use super::supersample::Supersample;
 use crate::engine::camera::CameraView;
 use crate::engine::debug_draw::{DebugDrawData, DebugDrawPass};
 use crate::engine::math::Frustum;
@@ -110,6 +111,8 @@ pub struct DeferredRenderer {
     plankton_frame_sets: Vec<Arc<DescriptorSet>>,
     /// The camera of the last frame, unless the next one cannot go on from it.
     last_camera: Option<CameraView>,
+    /// Made when a frame is supersampled, for its size.
+    supersample: Option<Supersample>,
 }
 
 /// A buffer's address and the offset in it. The set keeps the buffer, so no
@@ -777,6 +780,7 @@ impl DeferredRenderer {
             debug_draw_frame_sets,
             plankton_frame_sets,
             last_camera: None,
+            supersample: None,
         };
 
         // Populate every pass's descriptor sets / framebuffers (same loop
@@ -931,6 +935,7 @@ impl DeferredRenderer {
         }
 
         self.last_camera = None;
+        self.supersample = None;
 
         // Shared resources every pass samples from: recreate first.
         self.gbuffer = GBuffer::new(self.device.clone(), self.allocator.clone(), width, height)?;
@@ -1094,6 +1099,10 @@ impl DeferredRenderer {
     /// done: the buffer does not hold the textures. The same goes for `meshes`.
     /// With `every_light` a pixel goes through all of `local_lights` rather than those of
     /// its cluster: to compare with.
+    ///
+    /// With a `sample` this is one of the [`supersample::SAMPLES`] drawings of one frame, in
+    /// order, each with its jitter in `camera`. The last one leaves the whole frame in `target`.
+    /// The GPU must have finished one before the next is recorded: they share the frame's slot.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
@@ -1116,6 +1125,7 @@ impl DeferredRenderer {
         outline: &Outline,
         plankton_emitters: &[crate::engine::rendering::frame_packet::PlanktonEmitterFrameData],
         palette: Option<&SkinnedPaletteFrame>,
+        sample: Option<u32>,
         mut timer: Option<&mut GpuTimer>,
     ) -> Result<RecordedFrame, RenderError> {
         crate::profile_function!();
@@ -1220,12 +1230,24 @@ impl DeferredRenderer {
 
         // Particles are emitted and moved before the graph runs. Without an emitter too:
         // the pools of those that are gone are let go in time.
-        self.plankton_system
-            .update_frame(&mut builder, plankton_emitters, camera, light)?;
+        // Once a frame, or they would move while it is drawn.
+        if sample.unwrap_or(0) == 0 {
+            self.plankton_system
+                .update_frame(&mut builder, plankton_emitters, camera, light)?;
+        }
         if !plankton_emitters.is_empty() {
             if let Some(timer) = timer.as_deref_mut() {
                 timer.mark(&mut builder, "plankton_simulate")?;
             }
+        }
+
+        if sample.is_some() && self.supersample.is_none() {
+            self.supersample = Some(Supersample::new(
+                &self.device,
+                self.allocator.clone(),
+                &self.descriptor_set_allocator,
+                &self.hdr_target,
+            )?);
         }
 
         // Counters move into a RefCell during recording: multiple pass
@@ -1445,6 +1467,20 @@ impl DeferredRenderer {
                         let frame_set = &this.plankton_frame_sets[slot];
                         this.plankton_system
                             .render_particles(ctx.builder, frame_set)
+                    },
+                );
+            }
+
+            if let (Some(sample), Some(supersample)) = (sample, &this.supersample) {
+                graph.add_pass_with(
+                    "supersample",
+                    |b| {
+                        b.modify(hdr_res);
+                    },
+                    move |ctx| {
+                        ctx.mark_read(hdr_res);
+                        ctx.mark_write(hdr_res);
+                        supersample.record(ctx.builder, sample)
                     },
                 );
             }
@@ -2711,6 +2747,7 @@ mod tests {
     mod particles;
     mod shadow;
     mod sky;
+    mod supersample;
     mod textures;
 
     use super::*;
@@ -2779,6 +2816,7 @@ mod tests {
         every_light: bool,
         emitters: Vec<PlanktonEmitterFrameData>,
         grid: bool,
+        sample: Option<u32>,
         /// What everything is made of.
         material: u32,
         /// Those with a switch off (`MeshRenderer`).
@@ -2842,6 +2880,7 @@ mod tests {
                 every_light: false,
                 emitters: Vec::new(),
                 grid: false,
+                sample: None,
                 material: 0,
                 not_casting: Vec::new(),
                 not_receiving: Vec::new(),
@@ -2980,6 +3019,7 @@ mod tests {
                     &self.outline,
                     &self.emitters,
                     Some(&palette),
+                    self.sample,
                     None,
                 )
                 .expect("recorded");

@@ -935,6 +935,7 @@ fn a_world_that_unloads_gives_its_gpu_memory_back() {
         output: RenderOutput::Offscreen(OffscreenConfig {
             size: SIZE,
             capture_frames: Vec::new(),
+            supersample: false,
             timings: false,
         }),
         palette_sync: skinning.sync().clone(),
