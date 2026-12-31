@@ -209,7 +209,43 @@ fn a_floor_on_the_ground_hides_the_grid() {
     }
 }
 
-/// Its surface reaches past the picture on all sides.
+/// Lines that begin 2 cm behind the edge of a plate and run past it, away from the camera.
+#[test]
+fn a_line_that_comes_out_behind_an_edge_is_not_seen_through_it() {
+    let Some(mut stage) = dark() else {
+        return;
+    };
+    let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+    let [entity] = some_entities();
+    let plate = Thing {
+        entity,
+        mesh: &cube,
+        model: Mat4::from_translation(PLACE) * Mat4::from_scale(Vec3::new(0.01, 4.0, 4.0)),
+        palette: &[],
+    };
+    let behind: Vec<_> = (-10..=10)
+        .map(|row| {
+            let (z, side) = (row as f32 * 0.17, if row % 2 == 0 { 1.0 } else { -1.0 });
+            [
+                PLACE + Vec3::new(0.02, 1.98 * side, z),
+                PLACE + Vec3::new(4.0, 3.2 * side, z * 1.4),
+            ]
+        })
+        .collect();
+    let camera = front().view();
+    stage.lines = lines(&stage, &behind, true);
+    for jitter in [Vec2::ZERO].into_iter().chain((0..SAMPLES).map(jitter)) {
+        stage.jitter = jitter;
+        stage.draw(&camera, &[plate]);
+        let (picture, depth) = (stage.picture(), stage.depth());
+        assert!(lit(&picture) > 50, "{jitter}: they go on past it");
+        let through = (0..depth.len()).filter(|&at| depth[at] > 0.0 && picture[at][1] > 8);
+        assert_eq!(through.count(), 0, "{jitter}");
+    }
+}
+
+/// 3 mm before a wall that comes nearer to one side of the picture: half a pixel of its slope
+/// is more than that, so a depth from the wrong place hides the line.
 #[test]
 fn a_line_across_the_picture_does_not_flicker_at_the_border() {
     let Some(mut stage) = dark() else {
@@ -217,37 +253,41 @@ fn a_line_across_the_picture_does_not_flicker_at_the_border() {
     };
     let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
     let [entity] = some_entities();
-    let slope = Thing {
-        entity,
-        mesh: &cube,
-        model: Mat4::from_translation(PLACE)
-            * Mat4::from_rotation_z(0.6)
-            * Mat4::from_rotation_y(0.4)
-            * Mat4::from_scale(Vec3::new(1.0, 200.0, 200.0)),
-        palette: &[],
-    };
-    // A hand before the surface, so that only a wrong depth hides it.
-    let on_it = |y, z| slope.model.transform_point3(Vec3::new(-0.6, y, z));
-    let across = [
-        [on_it(-0.2, -0.1), on_it(0.2, 0.1)],
-        [on_it(0.004, -0.2), on_it(-0.004, 0.2)],
-    ];
-    let camera = front().view();
-    stage.lines = lines(&stage, &across, true);
-    stage.draw(&camera, &[slope]);
-    let still = stage.picture();
     let [width, height] = SIZE.map(|side| side as usize);
-    let sides = (0..height).flat_map(|y| [y * width, (y + 1) * width - 1]);
-    let ends = (0..width).chain((height - 1) * width..height * width);
-    for (what, mut border) in [
-        ("a side", Box::new(sides) as Box<dyn Iterator<Item = usize>>),
-        ("the top or bottom", Box::new(ends)),
+    let camera = front().view();
+    for (turned, along, borders) in [
+        (
+            Mat4::from_rotation_z(0.8),
+            Vec3::Y,
+            [0, width - 1].map(|x| (0..height).map(|y| y * width + x).collect::<Vec<_>>()),
+        ),
+        (
+            Mat4::from_rotation_y(0.8),
+            Vec3::Z,
+            [0, height - 1].map(|y| (0..width).map(|x| y * width + x).collect()),
+        ),
     ] {
-        assert!(border.any(|at| still[at][1] > 8), "no line at {what}");
-    }
-    for sample in 0..SAMPLES {
-        stage.jitter = jitter(sample);
-        stage.draw(&camera, &[slope]);
-        assert!(stage.picture() == still, "sample {sample}");
+        let wall = Thing {
+            entity,
+            mesh: &cube,
+            model: Mat4::from_translation(PLACE)
+                * turned
+                * Mat4::from_scale(Vec3::new(1.0, 200.0, 200.0)),
+            palette: &[],
+        };
+        let before_it = |at: f32| {
+            let on = Vec3::splat(at / 200.0) * along;
+            wall.model.transform_point3(on - Vec3::X * 0.503)
+        };
+        stage.lines = lines(&stage, &[[before_it(-90.0), before_it(90.0)]], true);
+        for jitter in [Vec2::ZERO].into_iter().chain((0..SAMPLES).map(jitter)) {
+            stage.jitter = jitter;
+            stage.draw(&camera, &[wall]);
+            let picture = stage.picture();
+            for border in &borders {
+                let seen = border.iter().filter(|&&at| picture[at][1] > 8).count();
+                assert_eq!(seen, 1, "{along}, {jitter}, from pixel {}", border[0]);
+            }
+        }
     }
 }
