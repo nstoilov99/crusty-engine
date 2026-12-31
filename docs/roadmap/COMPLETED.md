@@ -5661,6 +5661,36 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **A prop does not follow the ground:** its height is in its list, so whoever changes the heights under it writes the list again.
 - **The pak of the big world is twice as large,** 347.8 MB, for each cell holds the triangles of its rocks. 263 cells lie beyond the world's edge, for rocks that reach over it.
 
+### M16.13 Shaders ahead of time
+**Status:** ✅ **Complete** (2026-12-31), in [#199](https://github.com/nstoilov99/crusty-engine/pull/199). Closes CRU-211 and CRU-101.
+
+**Goal:** no C++ compiler project in the build.
+
+**What changed**
+
+- **`cargo xtask shaders` compiles all 38 shaders** with `glslc`, and the SPIR-V is in Git, 364 KB. The build only reads it. The gate on Linux compiles again and compares.
+- **`crates/vulkano-shaders` is that crate without its compiler,** and makes the Rust types from the SPIR-V as before. No release of Vulkano without `shaderc` is out.
+- **The editor's hot reload calls `glslc`** and keeps its three pipelines. Without `glslc` it says in the Console what to install.
+- `deferred/shaders.rs`, which no module included, is gone, and so are CMake and Ninja from CI.
+
+**Decisions**
+
+- **A copy of the crate instead of a build script:** the types stay as they were to the last name, and nothing that uses the macro has to change when Vulkano drops `shaderc` itself.
+- **The compiled files have no debug information,** or they would hold the whole source. Names stay, for the types need them.
+- **`spirv/sources.txt` has a fingerprint of each source.** A test compares them on every system, also without `glslc`, so a forgotten `cargo xtask shaders` shows before the gate on Linux.
+- **Another version of `glslc` is allowed, with a message,** to try a change on Windows with that of the Vulkan SDK. What is committed has to come from the pinned one.
+
+| Acceptance | |
+|---|---|
+| `shaderc`, `shaderc-sys` and `cmake` gone from `Cargo.lock`, `CMAKE_POLICY_VERSION_MINIMUM` from every script | ✅ |
+| No image changes | ✅ `verify`: 78 of 78, and each of the 181 pictures that the run before the change has too differs from its golden by exactly as many pixels as there |
+| A build from nothing is not slower | ✅ 5 min 1 s against 5 min 16 s, and 27% less processor time (1,611 s against 2,217 s): the client with the editor, both at once with 7 jobs each, while others built on the machine |
+| A checkout without the Vulkan SDK builds and runs | ✅ built on Linux without the SDK, `glslc`, CMake and Ninja |
+
+**Deferred ledger**
+
+- **Whoever changes a shader on Windows** needs Ubuntu 24.04 (WSL, or the build server) for the files to commit.
+
 ---
 
 ## M17: Server scale II
