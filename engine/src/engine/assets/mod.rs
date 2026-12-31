@@ -9,6 +9,7 @@ pub mod import;
 #[cfg(feature = "asset-disk")]
 mod import_cache;
 pub mod mesh_import;
+pub mod mesh_levels;
 pub mod metadata;
 pub mod model_loader;
 #[cfg(feature = "asset-disk")]

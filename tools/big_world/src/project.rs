@@ -264,7 +264,7 @@ mod tests {
             let numbers: Vec<u8> = numbers.flatten().collect();
             hashes.extend(fnv1a_64(&numbers).to_le_bytes());
         }
-        assert_eq!(format!("{:016x}", fnv1a_64(&hashes)), "e628f44392fbdee5");
+        assert_eq!(format!("{:016x}", fnv1a_64(&hashes)), "688f1b059217fe71");
     }
 
     #[test]

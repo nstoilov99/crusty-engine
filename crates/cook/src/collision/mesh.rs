@@ -76,6 +76,7 @@ mod tests {
             aabb_min: Vec3::ZERO,
             aabb_max: Vec3::ONE,
             skinning: skinned.then(Vec::new),
+            levels: None,
         }
     }
 

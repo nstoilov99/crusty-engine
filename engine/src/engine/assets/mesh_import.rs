@@ -7,6 +7,7 @@
 use super::asset_source::AssetFiles;
 #[cfg(feature = "asset-disk")]
 use super::asset_source::{beside, stem};
+use super::mesh_levels::MeshLevels;
 #[cfg(feature = "asset-disk")]
 use super::model_loader::MaterialPictures;
 use super::model_loader::{
@@ -30,8 +31,8 @@ use std::path::Path;
 
 const MESH_MAGIC: &[u8; 4] = b"RMSH";
 /// v3 holds the game's axes (X forward, Y right, Z up). Older files are Y-up
-/// and are converted when they are read.
-const MESH_VERSION: u32 = 3;
+/// and are converted when they are read. v4 has the coarser levels of meshes that do not bend.
+const MESH_VERSION: u32 = 4;
 
 /// Size of the file header in bytes.
 const HEADER_SIZE: usize = 24;
@@ -291,7 +292,8 @@ pub fn mesh_binary_bytes(model: &Model) -> Vec<u8> {
     }
 
     // ── Bulk data + patch descriptors ──
-    for (i, mesh) in model.meshes.iter().enumerate() {
+    let levels = model.levels();
+    for (i, (mesh, levels)) in model.meshes.iter().zip(levels).enumerate() {
         let vertex_offset = buf.len() as u64;
         // Write vertex data (Vertex3D is repr(C), 48 bytes each)
         for v in &mesh.vertices {
@@ -328,6 +330,18 @@ pub fn mesh_binary_bytes(model: &Model) -> Vec<u8> {
                 }
             } else {
                 buf.push(0u8); // no skinning
+            }
+        }
+
+        // The coarser levels (v4), or a 0 if there are none.
+        buf.push(levels.is_some().into());
+        if let Some(levels) = levels {
+            for (level, error) in levels.coarse.iter().zip(&levels.errors[1..]) {
+                buf.extend_from_slice(&error.to_le_bytes());
+                buf.extend_from_slice(&(level.len() as u32).to_le_bytes());
+                for index in level {
+                    buf.extend_from_slice(&index.to_le_bytes());
+                }
             }
         }
 
@@ -499,7 +513,13 @@ pub fn load_mesh_binary_from_bytes(
 
     // ── Parse bulk vertex/index/skinning data ──
     let mut meshes = Vec::with_capacity(mesh_count);
-    for desc in &descriptors {
+    for (i, desc) in descriptors.iter().enumerate() {
+        // What a mesh has ends where the next one starts.
+        let data = match descriptors.get(i + 1) {
+            Some(next) => (data.get(..next.vertex_offset as usize))
+                .ok_or("Mesh file truncated before its last mesh")?,
+            None => data,
+        };
         let v_start = desc.vertex_offset as usize;
         let v_bytes = desc.vertex_count as usize * 48;
         if v_start + v_bytes > data.len() {
@@ -542,37 +562,41 @@ pub fn load_mesh_binary_from_bytes(
             indices.push(read_u32(data, i_start + ii * 4));
         }
 
+        let mut end = i_start + i_bytes;
         // Read per-mesh skinning (v2)
         let skinning = if has_bones {
-            let skin_start = i_start + i_bytes;
-            if skin_start >= data.len() {
-                None
-            } else {
-                let has_skinning = data[skin_start] != 0;
-                if has_skinning {
-                    let mut skin_data = Vec::with_capacity(desc.vertex_count as usize);
-                    let mut off = skin_start + 1;
-                    for _ in 0..desc.vertex_count {
-                        let joints = [
-                            read_u16(data, off),
-                            read_u16(data, off + 2),
-                            read_u16(data, off + 4),
-                            read_u16(data, off + 6),
-                        ];
-                        off += 8;
-                        let weights = [
-                            read_f32(data, off),
-                            read_f32(data, off + 4),
-                            read_f32(data, off + 8),
-                            read_f32(data, off + 12),
-                        ];
-                        off += 16;
-                        skin_data.push(VertexBoneData { joints, weights });
-                    }
-                    Some(skin_data)
-                } else {
-                    None
+            let skin_start = end;
+            end += 1;
+            let has_skinning = data
+                .get(skin_start)
+                .ok_or("Mesh file truncated in skinning data")?;
+            if *has_skinning != 0 {
+                if data.len() - end < desc.vertex_count as usize * 24 {
+                    return Err("Mesh file truncated in skinning data".into());
                 }
+                let mut skin_data = Vec::with_capacity(desc.vertex_count as usize);
+                let mut off = skin_start + 1;
+                for _ in 0..desc.vertex_count {
+                    let joints = [
+                        read_u16(data, off),
+                        read_u16(data, off + 2),
+                        read_u16(data, off + 4),
+                        read_u16(data, off + 6),
+                    ];
+                    off += 8;
+                    let weights = [
+                        read_f32(data, off),
+                        read_f32(data, off + 4),
+                        read_f32(data, off + 8),
+                        read_f32(data, off + 12),
+                    ];
+                    off += 16;
+                    skin_data.push(VertexBoneData { joints, weights });
+                }
+                end = off;
+                Some(skin_data)
+            } else {
+                None
             }
         } else {
             None
@@ -591,6 +615,11 @@ pub fn load_mesh_binary_from_bytes(
             }
         }
 
+        let levels = match version >= 4 {
+            true => read_levels(data, end, desc.vertex_count)?,
+            false => None,
+        };
+
         meshes.push(LoadedMesh {
             vertices,
             indices,
@@ -604,6 +633,7 @@ pub fn load_mesh_binary_from_bytes(
             aabb_min: desc.aabb_min,
             aabb_max: desc.aabb_max,
             skinning,
+            levels,
         });
     }
 
@@ -626,6 +656,37 @@ pub fn load_mesh_binary_from_bytes(
     }
 
     Ok(model)
+}
+
+fn read_levels(
+    data: &[u8],
+    mut at: usize,
+    vertex_count: u32,
+) -> Result<Option<MeshLevels>, Box<dyn std::error::Error>> {
+    let mut next = |size: usize| {
+        let bytes = data.get(at..).and_then(|rest| rest.get(..size));
+        at += size;
+        bytes.ok_or("Mesh file truncated in its levels")
+    };
+    if next(1)?[0] == 0 {
+        return Ok(None);
+    }
+    let mut levels = MeshLevels::default();
+    for (level, error) in levels.coarse.iter_mut().zip(&mut levels.errors[1..]) {
+        *error = read_f32(next(4)?, 0);
+        if error.is_nan() || *error < 0.0 {
+            return Err("Mesh file with a level that is off by less than nothing".into());
+        }
+        let count = read_u32(next(4)?, 0) as usize;
+        let indices = next(count.saturating_mul(4))?.as_chunks::<4>().0;
+        *level = indices.iter().map(|it| u32::from_le_bytes(*it)).collect();
+        // One without triangles does not exist, and would be drawn if its error said otherwise.
+        let is_whole = level.len() % 3 == 0 && level.iter().all(|i| *i < vertex_count);
+        if !is_whole || level.is_empty() != error.is_infinite() {
+            return Err("Mesh file with a broken level".into());
+        }
+    }
+    Ok(Some(levels))
 }
 
 fn read_material(
@@ -1111,6 +1172,7 @@ mod tests {
             aabb_min: Vec3::new(0.0, 0.0, 0.0),
             aabb_max: Vec3::new(1.0, 1.0, 0.0),
             skinning: None,
+            levels: None,
         };
 
         let material = ImportedMaterial {
@@ -1187,6 +1249,82 @@ mod tests {
         assert_eq!(orig_mesh.material_index, load_mesh.material_index);
         assert!(load_mesh.skinning.is_none());
         assert!(loaded.bones.is_empty());
+    }
+
+    #[test]
+    fn the_levels_of_a_mesh_come_back_and_a_broken_one_is_refused() {
+        let levels = MeshLevels {
+            coarse: [vec![0, 1, 2, 2, 1, 0], vec![], vec![2, 1, 0]],
+            errors: [0.0, 0.25, f32::INFINITY, 0.5],
+        };
+        let mut original = make_test_model();
+        original.meshes[0].levels = Some(levels.clone());
+        let data = mesh_binary_bytes(&original);
+        let loaded = load_mesh_binary_from_bytes(&data, "test.mesh").expect("reads");
+        assert_eq!(loaded.meshes[0].levels.as_ref(), Some(&levels));
+
+        // A byte that says whether there are any, and for each an error, a count and its indices.
+        let length = 1 + 3 * 8 + 9 * 4;
+        for cut in 1..=length {
+            let cut = &data[..data.len() - cut];
+            let error = load_mesh_binary_from_bytes(cut, "test.mesh").expect_err("refused");
+            assert!(error.to_string().contains("truncated in its levels"));
+        }
+        // Its error, how many indices it has, and the first of them.
+        let nan = f32::NAN.to_le_bytes();
+        let (negative, no_level) = ((-0.1f32).to_le_bytes(), f32::INFINITY.to_le_bytes());
+        let (two, beyond) = (2u32.to_le_bytes(), 3u32.to_le_bytes());
+        for (at, wrong) in [
+            (0, nan),
+            (0, negative),
+            (0, no_level),
+            (4, two),
+            (8, beyond),
+        ] {
+            let mut data = data.clone();
+            let at = data.len() - length + 1 + at;
+            data[at..at + 4].copy_from_slice(&wrong);
+            assert!(load_mesh_binary_from_bytes(&data, "test.mesh").is_err());
+        }
+    }
+
+    #[test]
+    fn a_level_does_not_go_on_into_the_next_mesh() {
+        let mut model = make_test_model();
+        model.meshes[0].levels = Some(MeshLevels {
+            coarse: [vec![], vec![], vec![2, 1, 0]],
+            errors: [0.0, f32::INFINITY, f32::INFINITY, 0.5],
+        });
+        model.meshes.append(&mut make_test_model().meshes);
+        model.meshes[1].vertices[0].position = [0.0; 3];
+        let mut data = mesh_binary_bytes(&model);
+        assert!(load_mesh_binary_from_bytes(&data, "test.mesh").is_ok());
+        // The count of the first mesh's last level, before its three indices.
+        let next = read_u64(&data, HEADER_SIZE + MESH_DESC_SIZE + 8) as usize;
+        data[next - 16..next - 12].copy_from_slice(&6u32.to_le_bytes());
+        assert!(load_mesh_binary_from_bytes(&data, "test.mesh").is_err());
+    }
+
+    #[test]
+    fn an_older_file_that_ends_before_its_skinning_is_refused() {
+        let model = make_test_model_with_skeleton();
+        let data = mesh_binary_bytes(&model);
+        let first = read_u64(&data, HEADER_SIZE + 16) as usize;
+        let end = first + model.meshes[0].indices.len() * 4;
+        for version in [2u32, 3] {
+            let mut data = data[..end].to_vec();
+            data[4..8].copy_from_slice(&version.to_le_bytes());
+            assert!(load_mesh_binary_from_bytes(&data, "test.mesh").is_err());
+        }
+    }
+
+    #[test]
+    fn a_skinned_mesh_that_is_cut_short_is_refused() {
+        let data = mesh_binary_bytes(&make_test_model_with_skeleton());
+        for cut in 1..60 {
+            let cut = &data[..data.len() - cut];
+            assert!(load_mesh_binary_from_bytes(cut, "test.mesh").is_err());
+        }
     }
 
     #[test]
