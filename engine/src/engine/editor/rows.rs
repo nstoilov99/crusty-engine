@@ -10,9 +10,8 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
-    show_tooltip_for, unit_suffix, Button, Checkbox, ColorPicker, ComboBox, DragValue,
+    show_tooltip_for, unit_suffix, Button, Checkbox, ColorField, ComboBox, DragValue,
     EyedropperState, Popup, SelectableValue, TextEdit, MIXED,
 };
 use glam::Quat;
@@ -24,7 +23,8 @@ use super::asset_field_crusty::AssetField;
 use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
 use super::pick_list::{line_text, Pick, PickField, PickList, Picked};
 use super::row_layout::{
-    center_checkbox, draw_label, label_of, label_width, End, LabelOf, END_W, FIELD_H, GAP,
+    axis_colors, center_checkbox, draw_label, label_width, sentence, End, LabelOf, END_W, FIELD_H,
+    GAP,
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
@@ -248,33 +248,33 @@ impl<'a> About<'a> {
 pub(super) fn field_label(field: &Field) -> String {
     match field.label.is_empty() {
         true => key_label(&field.key),
-        false => field.label.to_string(),
+        false => sentence(&field.label),
     }
 }
 
 /// The row says by itself what a number is.
 fn key_label(key: &str) -> String {
     let ends = ["_path", "_deg", "_rad", "_db", "_secs", "_mps", "_m"];
-    label_of(
+    sentence(
         ends.iter()
             .find_map(|end| key.strip_suffix(end))
             .unwrap_or(key),
     )
 }
 
-/// The place `path` in a value of the type `ty` as its rows call it: `Shape Radius`.
+/// The place `path` in a value of the type `ty` as its rows call it: `Shape radius`.
 pub(super) fn words_of(ty: &Type, path: &[Step]) -> String {
     let word = |(at, step): (usize, &Step)| match step {
         Step::Field(key) => {
             let field = ty.fields_at(&path[..at]).iter().find(|it| it.key == *key);
             Some(field.map_or_else(|| key_label(key), field_label))
         }
-        Step::Key(key) => Some(label_of(key)),
+        Step::Key(key) => Some(sentence(key)),
         Step::Index(index) => Some((index + 1).to_string()),
         Step::Case(_) => None,
     };
     let words: Vec<_> = path.iter().enumerate().filter_map(word).collect();
-    words.join(" ")
+    sentence(&words.join(" "))
 }
 
 /// The case `case` with a value for each field that a file has: what `value` says, or
@@ -295,8 +295,6 @@ pub(super) fn is_hidden(field: &Field) -> bool {
 
 /// Where the parts of a row are.
 pub(super) struct Line {
-    /// All of it, with the label.
-    pub all: Rect,
     /// The line that has the value, from edge to edge.
     pub line: Rect,
     /// The room for the value in that line.
@@ -337,10 +335,12 @@ pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> Line {
     let width = ui.available_size().x;
     let start = label_width(width);
     let count = about.numbers as f32;
+    // A long unit is in the last field, and all of them are as wide.
+    let longer = about.unit.chars().count().saturating_sub(1) as f32;
     let least = if about.switches {
         NARROW_SWITCH
     } else {
-        NARROW
+        NARROW + 6.0 * longer
     };
     let is_below = about.numbers > 1 && (width - start - END_W + GAP) / count - GAP < least;
     let height = if is_below {
@@ -385,7 +385,7 @@ pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> Line {
     draw_label(ui, name, all, label, label_w);
     let from = Pos2::new(all.min.x, room.min.y);
     let line = Rect::from_min_max(from, Pos2::new(all.max.x, room.max.y));
-    Line { all, line, room }
+    Line { line, room }
 }
 
 /// Whether the pointer is over what was drawn since the cursor was at `top`.
@@ -420,8 +420,8 @@ fn vector(
     unit: &str,
     look: impl Fn(DragValue<'_>) -> DragValue<'_>,
 ) -> Vec<bool> {
-    let axis = Palette::invariant_axis();
-    let axes = [("X", axis.x), ("Y", axis.y), ("Z", axis.z)];
+    let [x, y, z] = axis_colors();
+    let axes = [("X", x), ("Y", y), ("Z", z)];
     let count = numbers.len() as f32;
     let width = (width - (count - 1.0) * GAP) / count;
     let last = numbers.len().saturating_sub(1);
@@ -429,11 +429,7 @@ fn vector(
     let is_new = numbers.map(|(place, number)| {
         let (before, mixed) = (*number, mixed[place]);
         let field = look(drag(ui, DragValue::new(number)).width(width)).mixed(mixed);
-        // A degree is part of each number.
-        let field = match place == last || unit == "\u{b0}" {
-            true => field.unit(unit),
-            false => field,
-        };
+        let field = field.unit(if place == last { unit } else { "" });
         let out = match axes.get(place) {
             Some((name, color)) => {
                 ui.name_next(&name.to_lowercase());
@@ -545,7 +541,6 @@ impl<'a> Rows<'a> {
         self.below(Step::Field(field.key.clone()), |rows| {
             let earlier = rows.requests.len();
             let about = About {
-                // Also what is not the default: its way back is only there for the pointer.
                 is_changed: is_own || matches!(end, Some(End::Reset(_))),
                 help_key: rows.help_key,
                 mixed: match rows.is_mixed(shown) {
@@ -969,7 +964,7 @@ impl<'a> Rows<'a> {
         let is_mixed = self.others().any(is_other);
         let known = case_of(value).filter(|_| !is_mixed);
         let shown = match case {
-            Some(case) => label_of(case),
+            Some(case) => sentence(case),
             None => UNKNOWN.to_string(),
         };
         let mut now = known;
@@ -983,7 +978,7 @@ impl<'a> Rows<'a> {
                     .height(FIELD_H)
                     .show_ui(ui, |ui| {
                         for (place, other) in choice.cases.iter().enumerate() {
-                            let label = label_of(&other.key);
+                            let label = sentence(&other.key);
                             SelectableValue::new(&mut now, Some(place), label).show(ui);
                         }
                     });
@@ -1029,10 +1024,10 @@ impl<'a> Rows<'a> {
         end: Option<End<'_>>,
         value: impl FnOnce(&mut Self, &mut Ui, Rect) -> R,
     ) -> (bool, R) {
-        let Line { all, line, room } = line(ui, about, self.indent());
+        let Line { line, room } = line(ui, about, self.indent());
         ui.named_field(about.label, |ui| {
             let result = value(self, ui, room);
-            let show = |end: End<'_>| end.show(ui, self.id, line, all, self.icons);
+            let show = |end: End<'_>| end.show(ui, self.id, line, self.icons);
             (end.is_some_and(show), result)
         })
     }
@@ -1196,9 +1191,7 @@ impl<'a> Rows<'a> {
                 let all = std::iter::once(Some(value)).chain(self.others());
                 let all: Option<Vec<_>> = all.map(|it| numbers(it?)).collect();
                 let all = all?;
-                return in_cell(ui, room, id, |ui, width| {
-                    self.color(ui, width, &all, about.srgb)
-                });
+                return in_cell(ui, room, id, |ui, _| self.color(ui, &all, about.srgb));
             }
             (Kind::Array(..), Value::List(items)) => {
                 let list = |value: Option<&Value>| match value {
@@ -1240,28 +1233,21 @@ impl<'a> Rows<'a> {
 
     /// The color of the first of `all`. The others get the parts that the user sets, and
     /// keep the rest.
-    fn color(&mut self, ui: &mut Ui, width: f32, all: &[Vec<f32>], srgb: bool) -> Option<New> {
+    fn color(&mut self, ui: &mut Ui, all: &[Vec<f32>], srgb: bool) -> Option<New> {
         let before = all.first()?;
         let shown = screen_color(before, srgb)?;
         let mut now = shown;
         let id = format!("{:?}", self.id);
-        // As wide and as high as the other fields: all of it opens the picker.
-        let mut picker = ColorPicker::new(id, &mut now)
-            .width(width)
-            .height(FIELD_H)
-            .alpha(before.len() > 3)
-            .swatches(self.colors.swatches)
-            .eyedropper(self.colors.eye);
-        if let Some(icon) = self.colors.icon {
-            picker = picker.eyedropper_icon(icon);
-        }
         let mixed = [0, 1, 2, 3].map(|part| {
             let is_same = |own: &Vec<f32>| own.get(part) == before.get(part);
             !all.iter().all(is_same)
         });
-        let output = picker.mixed(mixed).show_full(ui);
-        color_field(ui, output.response.rect, now, mixed.contains(&true));
-        let edited = output.edited;
+        let field = ColorField::new(&id, &mut now)
+            .alpha(before.len() > 3)
+            .mixed(mixed)
+            .swatches(self.colors.swatches)
+            .eyedropper(self.colors.eye, self.colors.icon);
+        let edited = field.show(ui).edited;
         if !edited.contains(&true) {
             return None;
         }
@@ -1358,7 +1344,7 @@ impl<'a> Rows<'a> {
             anchor: field,
             nothing: Some("Not set"),
             hint: "Search objects",
-            empty: "No object found",
+            empty: "No objects yet",
             chip: None,
             mixed,
             rows: 10,
@@ -1412,7 +1398,7 @@ fn new_item(ui: &mut Ui, width: f32, item: &Kind) -> Option<Value> {
         .show_ui(ui, |ui| {
             for case in cases {
                 let mut picked = false;
-                let label = label_of(&case.key);
+                let label = sentence(&case.key);
                 if SelectableValue::new(&mut picked, true, label)
                     .show(ui)
                     .clicked
@@ -1502,39 +1488,6 @@ fn mixed_text(ui: &mut Ui) {
     let room = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, FIELD_H));
     let dim = ui.style().palette.text_secondary;
     line_text(ui, room.min.x, room, room.width(), MIXED, dim);
-}
-
-/// The look of a field over the swatch of a colour: the colour itself stays at its start,
-/// and the rest says it in letters, as the fields beside it say their values.
-fn color_field(ui: &mut Ui, field: Rect, color: Color, mixed: bool) {
-    const SWATCH: f32 = 28.0;
-    let style = ui.style();
-    let rest = Rect::from_min_max(Pos2::new(field.min.x + SWATCH, field.min.y), field.max);
-    if rest.width() < 40.0 {
-        return;
-    }
-    let ground = style.palette.input;
-    // Round where the field ends, straight where the swatch is.
-    let straight = Rect::from_min_size(rest.min, Vec2::new(4.0, rest.height()));
-    ui.painter().rect_filled(straight, 0.0, ground);
-    ui.painter().rect_filled(rest, 3.0, ground);
-    let (border, line) = (style.metrics.border, style.palette.stroke);
-    ui.painter().rect_stroke(field, 3.0, border, line);
-    let [red, green, blue, _] = color.to_srgb_u8();
-    let (text, color) = match mixed {
-        true => (MIXED.to_string(), style.palette.text_secondary),
-        false => (
-            format!("#{red:02X}{green:02X}{blue:02X}"),
-            style.palette.text,
-        ),
-    };
-    let (font, mono) = (style.fonts.body, FontFamily::Mono);
-    let size = ui.painter().measure_text_family(&text, font, None, mono);
-    if size.x + 12.0 > rest.width() {
-        return;
-    }
-    let at = Pos2::new(rest.min.x + 6.0, rest.center().y - size.y * 0.5);
-    ui.painter().text_family(at, &text, font, color, None, mono);
 }
 
 /// The angles about the axes, of the first of `all`. One rotation has several, so those
@@ -1828,10 +1781,10 @@ mod tests {
             return;
         };
         screen.frame(vec![]);
-        assert!(!screen.has("Base Damage/reset"));
+        assert!(!screen.has("Base damage/reset"));
 
         // An edit has the path and both values, and keeps to the limits.
-        screen.fill("Base Damage", "250");
+        screen.fill("Base damage", "250");
         let damage = |before, after| Edit {
             path: vec![field("base_damage")],
             before: Some(Value::F32(before)),
@@ -1839,7 +1792,7 @@ mod tests {
             others: vec![],
         };
         assert_eq!(screen.edits(), [damage(5.0, 100.0)]);
-        screen.click("Base Damage/reset");
+        screen.click("Base damage/reset");
         assert_eq!(screen.edits(), [damage(100.0, 5.0)]);
 
         // Every digit.
@@ -1856,7 +1809,7 @@ mod tests {
         screen.fill("Form/Length", "2.5");
         assert_eq!(screen.value.at(&blade), Some(&Value::F32(2.5)));
         screen.click("Form");
-        screen.click("Form/Long Bow");
+        screen.click("Form/Long bow");
         let bow = Value::Choice("LongBow".into(), vec![("length".into(), Value::F32(2.5))]);
         assert_eq!(screen.value.field("form"), Some(&bow));
         assert_eq!(screen.edits().len(), 2);
@@ -2004,12 +1957,12 @@ mod tests {
             return;
         };
         screen.only_set = true;
-        screen.fill("Base Damage", "7");
+        screen.fill("Base damage", "7");
         let set = Value::Struct(vec![("base_damage".into(), Value::F32(7.0))]);
         assert_eq!(screen.value, set);
         // The default is a value like any other here.
-        screen.fill("Base Damage", "5");
-        screen.click("Base Damage/reset");
+        screen.fill("Base damage", "5");
+        screen.click("Base damage/reset");
         assert_eq!(screen.value, empty);
 
         // A part of it needs the whole.
@@ -2122,17 +2075,14 @@ mod tests {
         // As a rotation, it is 180, 60 and 180 degrees.
         screen.fill("Turn/y", "120");
         (0..30).for_each(|_| screen.frame(vec![]));
-        assert_eq!(
-            (&*shown(&screen, "x"), &*shown(&screen, "y")),
-            ("0\u{b0}", "120\u{b0}")
-        );
+        assert_eq!((&*shown(&screen, "x"), &*shown(&screen, "y")), ("0", "120"));
 
         // A small one is not mistaken for none.
         screen.click("Turn/reset");
         screen.fill("Turn/x", "0.5");
         screen.click("Turn/reset");
         screen.fill("Turn/y", "10");
-        assert_eq!(shown(&screen, "x"), "0\u{b0}");
+        assert_eq!(shown(&screen, "x"), "0");
     }
 
     #[test]
@@ -2193,7 +2143,7 @@ mod tests {
             screen.frame(vec![]);
             assert_eq!(screen.edits(), []);
             screen.click(row);
-            screen.click(&format!("{row}/Long Bow"));
+            screen.click(&format!("{row}/Long bow"));
             assert_eq!(screen.edits().len(), 1, "{row}");
             assert!(screen.has(&format!("{row}/Length")), "{:?}", screen.value);
         }
@@ -2213,7 +2163,7 @@ mod tests {
             let Some(mut screen) = Screen::new(ty, value) else {
                 return;
             };
-            screen.click(&format!("Parts/1/{}", label_of(key)));
+            screen.click(&format!("Parts/1/{}", sentence(key)));
             screen.key(Key::Space);
             let on = |edit: &Edit| edit.after.clone();
             let edits: Vec<_> = screen.edits().iter().map(on).collect();
@@ -2269,18 +2219,5 @@ mod tests {
         }
         let now = screen.value.field("it").and_then(numbers).expect("there");
         assert!(now[0] != 0.0 && now[1] > 0.0 && now[2] == 0.0, "{now:?}");
-    }
-
-    #[test]
-    fn keys_become_labels() {
-        for (key, label) in [
-            ("fall_speed", "Fall Speed"),
-            ("InverseSquare", "Inverse Square"),
-            ("SFX", "SFX"),
-            ("is_2d", "Is 2d"),
-            ("", ""),
-        ] {
-            assert_eq!(label_of(key), label);
-        }
     }
 }

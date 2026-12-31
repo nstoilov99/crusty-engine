@@ -14,11 +14,11 @@ use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
-use crusty_gui::widgets::Button;
+use crusty_gui::widgets::{Button, HintStrip};
 
 use super::anim_graph_preview::AnimGraphPreview;
 use super::mesh_editor::MeshPreviewState;
-use super::mesh_editor_crusty::orbit_controls;
+use super::mesh_editor_crusty::{orbit_controls, ORBIT_HINTS};
 use crate::engine::assets::import::asset_label;
 
 /// The preview pane's bottom control bar (play/pause, clock, hint).
@@ -196,16 +196,11 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
         None,
         FontFamily::Mono,
     );
-    let hint = "Left-drag orbit \u{00B7} Middle-drag pan \u{00B7} Wheel zoom";
-    let hw = p.measure_text(hint, st.fonts.body, None).x;
-    if bar.width() > bar_used + hw + pad * 6.0 + 80.0 * s {
-        p.text(
-            Pos2::new(bar.max.x - pad - hw, bar.center().y - st.fonts.body * 0.62),
-            hint,
-            st.fonts.body,
-            st.palette.text_secondary,
-            None,
-        );
+    let hints = HintStrip::new(ORBIT_HINTS);
+    let hints_w = hints.width(ui);
+    if bar.width() > bar_used + hints_w + pad * 6.0 + 80.0 * s {
+        let left = Pos2::new(bar.max.x - pad - hints_w, bar.min.y);
+        hints.show_in(ui, Rect::from_min_max(left, bar.max));
     }
 }
 

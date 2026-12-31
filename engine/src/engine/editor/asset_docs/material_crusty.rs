@@ -4,24 +4,23 @@ use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Color, Rect, Vec2};
-use crusty_gui::widgets::{Button, ColorPicker, DragValue, FormRow};
+use crusty_gui::text::Elide;
+use crusty_gui::widgets::{Button, ColorField, DragValue, FormRow, ReadSlot};
 use schema::Value;
 
 use super::material::{MaterialDoc, MaterialField, PreviewShape, TextureSlot};
 use super::material_preview::BACKDROP;
 use super::{bar_button, note, split_bar, Panel};
-use crate::engine::assets::asset_source::file_name;
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::anim_preview_crusty::centred_text;
 use crate::engine::editor::asset_browser::AssetBrowserEvent;
-use crate::engine::editor::asset_field_crusty::AssetField;
+use crate::engine::editor::asset_field_crusty::{asset_name, AssetField};
 use crate::engine::editor::document_frame::{section, DocumentFrame};
-use crate::engine::editor::mesh_editor_crusty::orbit_controls;
+use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_HINTS};
 use crate::engine::editor::row_layout::{label_width, End};
 use crate::engine::editor::theme;
 use crate::engine::editor::widgets::segmented_control;
 
-const HINT: &str = "Left-drag to orbit \u{B7} middle-drag to pan \u{B7} wheel to zoom";
 /// Brighter than any screen, and still not so much that the drag gets coarse.
 const MOST_GLOW: f32 = 100.0;
 
@@ -33,7 +32,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut MaterialDoc, mut panel: Pa
     doc.is_drawn = true;
     let path = doc.path.clone();
     let (kind, icon) = match doc.is_instance() {
-        true => ("Material instance", "material-instance"),
+        true => ("Material Instance", "material-instance"),
         false => ("Material", "material"),
     };
     let frame = DocumentFrame {
@@ -41,7 +40,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut MaterialDoc, mut panel: Pa
         kind,
         icon: panel.icons.get(icon).copied(),
         color: "materials",
-        hint: HINT,
+        hints: ORBIT_HINTS,
     };
     let mut both = (doc, &mut panel);
     frame.show(
@@ -235,20 +234,14 @@ fn color_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, what: Materi
     };
     let row = row(ui, doc, label, what, default).help(help);
     let mut color = Color::rgb(before[0], before[1], before[2]);
-    let height = ui.style().metrics.control_height;
     let icon = panel.icons.get("eyedropper").copied();
     let inspector = &mut *panel.inspector;
     let out = row.show(ui, |ui| {
-        let mut picker = ColorPicker::new(label, &mut color)
+        let field = ColorField::new(label, &mut color)
             .alpha(false)
-            .width(ui.available_size().x)
-            .height(height)
             .swatches(&mut inspector.crusty_swatches)
-            .eyedropper(&mut inspector.crusty_eyedropper);
-        if let Some(icon) = icon {
-            picker = picker.eyedropper_icon(icon);
-        }
-        picker.show_full(ui).edited.contains(&true)
+            .eyedropper(&mut inspector.crusty_eyedropper, icon);
+        field.show(ui).edited.contains(&true)
     });
     if out.reset {
         doc.reset(what);
@@ -328,25 +321,16 @@ fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: Text
     let problem = problem.map(|(_, why)| why.clone());
     if doc.is_instance() {
         // It is that of the parent, and no field of this file.
-        let row = FormRow::new(slot.label())
-            .help("An instance has the textures of its parent")
-            .label_width(label_width(ui.available_size().x));
-        let palette = ui.style().palette;
-        let (text, color) = match path.is_empty() {
-            true => ("None", palette.text_secondary),
-            false => (file_name(&path), palette.text),
+        let row = FormRow::new(slot.label()).label_width(label_width(ui.available_size().x));
+        let name = match path.is_empty() {
+            true => "None",
+            false => asset_name(&path),
         };
-        let shown = row.show(ui, |ui| {
-            let font = ui.style().fonts.body;
-            let room = ui.available_size().x;
-            let end = crusty_gui::text::Elide::End;
-            let text = ui.painter().elide(text, font, room, end);
-            let label = crusty_gui::widgets::Label::new(text).color(color);
-            label.wrap(false).show(ui)
+        let why = "That of the parent. Open the parent to change it";
+        row.show(ui, |ui| {
+            let slot = ReadSlot::new(name).cut(Elide::Middle).why(why);
+            slot.width(ui.available_size().x).show(ui)
         });
-        if !path.is_empty() {
-            crusty_gui::widgets::show_tooltip_for(ui, shown.inner.rect, &path);
-        }
     } else {
         let default = Value::Text(String::new());
         let is_own = doc.is_own(MaterialField::Texture(slot));

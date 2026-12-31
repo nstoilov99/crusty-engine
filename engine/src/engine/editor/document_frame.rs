@@ -1,14 +1,13 @@
 //! Shared canvas, hint and scrollable Details column for asset tabs.
 use super::graph_dock_panels_crusty::header;
 use super::icons::own_colors;
-use super::pick_list::line_text;
 use super::theme::tokens::{asset_color, asset_deep_color, NodeTone};
 use crate::engine::assets::import::asset_label;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::widgets::{show_tooltip_for, CollapsingHeader, ScrollArea, Splitter};
+use crusty_gui::widgets::{show_tooltip_for, CollapsingHeader, HintStrip, ScrollArea, Splitter};
 
 pub struct DocumentFrame<'a> {
     pub path: &'a str,
@@ -16,7 +15,8 @@ pub struct DocumentFrame<'a> {
     pub icon: Option<TextureId>,
     /// Asset palette key, e.g. "geometry".
     pub color: &'a str,
-    pub hint: &'a str,
+    /// What the mouse and the keys do in the canvas. See [`HintStrip`].
+    pub hints: &'a [(&'a str, &'a str)],
 }
 
 impl DocumentFrame<'_> {
@@ -37,7 +37,6 @@ impl DocumentFrame<'_> {
             spacing: 0.0,
         };
         let shared = std::cell::RefCell::new(state);
-        ui.ctx_mut().style.slot_fields = true;
         let result = ui.heavier_text(|ui| {
             ui.run_at(rect, Direction::TopDown, id, opts, |ui| {
                 let width = rect.width().max(1.0);
@@ -49,20 +48,16 @@ impl DocumentFrame<'_> {
                         ui,
                         |ui| {
                             let room = ui.available();
-                            let bottom = (room.max.y - st.metrics.control_height).max(room.min.y);
+                            let bottom = (room.max.y - HintStrip::HEIGHT).max(room.min.y);
                             let body = Rect::from_min_max(room.min, Pos2::new(room.max.x, bottom));
                             let foot = Rect::from_min_max(Pos2::new(room.min.x, bottom), room.max);
                             let pad = st.spacing.padding;
                             ui.painter().rect_filled(foot, 0.0, st.palette.header);
-                            line_text(
-                                ui,
-                                foot.min.x + pad,
-                                foot,
-                                (foot.width() - 2.0 * pad).max(1.0),
-                                self.hint,
-                                st.palette.text_secondary,
+                            let inside = Rect::from_min_max(
+                                Pos2::new(foot.min.x + pad, foot.min.y),
+                                Pos2::new(foot.max.x - pad, foot.max.y),
                             );
-                            show_tooltip_for(ui, foot, self.hint);
+                            HintStrip::new(self.hints).show_in(ui, inside);
                             ui.run_at(body, Direction::TopDown, id.with("canvas"), opts, |ui| {
                                 ui.set_clip(body.intersect(ui.clip_rect()));
                                 canvas(ui, body, &mut shared.borrow_mut())
@@ -93,7 +88,6 @@ impl DocumentFrame<'_> {
         };
         ui.painter().rect_filled(rect, 0.0, st.palette.panel);
         let id = Id::new(("asset_details", self.path));
-        ui.ctx_mut().style.slot_fields = true;
         ui.heavier_text(|ui| {
             ui.run_at(rect, Direction::TopDown, id, opts, |ui| {
                 ScrollArea::new(ui.available_size().y)

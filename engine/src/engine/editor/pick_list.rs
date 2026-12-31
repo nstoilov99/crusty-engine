@@ -8,7 +8,7 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    paint_field_chevron, show_tooltip_for, Label, Popup, ScrollArea, SearchField,
+    paint_field_chevron, show_tooltip_for, EmptyState, Popup, ScrollArea, SearchField,
 };
 
 use super::icons::{own_colors, paint_icon};
@@ -17,6 +17,8 @@ pub(super) const ROW_H: f32 = 24.0;
 /// The name above those of one group.
 pub(super) const GROUP_H: f32 = 20.0;
 const ICON: f32 = 16.0;
+/// Of what a list says that has no rows.
+const NOTHING_H: f32 = 72.0;
 
 /// One that can be picked.
 pub(crate) struct Pick<K> {
@@ -55,7 +57,7 @@ pub(super) struct PickList<'a> {
     pub nothing: Option<&'a str>,
     /// In the empty search: `Search materials`.
     pub hint: &'a str,
-    /// Stands there when the search finds none.
+    /// Stands there while there is none to pick: `No sounds yet`.
     pub empty: &'a str,
     /// Beside the search: what all of them are.
     pub chip: Option<(String, Color)>,
@@ -135,7 +137,7 @@ impl PickField<'_> {
             let at = Pos2::new(end + 6.0, rect.center().y - size.y * 0.5);
             ui.painter().text(at, note, style.fonts.small, dim, None);
         }
-        line_text(ui, x, rect, end - x, self.shown, self.color);
+        name_text(ui, x, rect, end - x, self.shown, self.color);
         paint_field_chevron(ui, rect, open);
         if resp.clicked {
             toggle(ui, self.id);
@@ -172,6 +174,7 @@ impl PickList<'_> {
 
         let mut chosen = None;
         let mut field = None;
+        let mut clears = false;
         Popup::new(id, self.anchor, self.anchor.width().max(220.0)).show(ui, |ui| {
             let width = ui.available().width();
             let is_submitted = ui.horizontal(|ui| {
@@ -214,8 +217,15 @@ impl PickList<'_> {
             let height = (found.len() + usize::from(nothing.is_some())) as f32 * ROW_H;
             let height = height + groups as f32 * GROUP_H;
             if found.is_empty() {
-                let dim = ui.style().palette.text_secondary;
-                Label::new(self.empty).color(dim).show(ui);
+                let state = match picks.is_empty() {
+                    true => EmptyState::new(self.empty),
+                    false => EmptyState::nothing_matches(&search),
+                };
+                let room = ui.allocate(Vec2::new(width, NOTHING_H));
+                if state.show(ui, room) {
+                    search.clear();
+                    clears = true;
+                }
             }
             let height = height.min(self.rows as f32 * ROW_H);
             ScrollArea::new(height).spacing(0.0).show(ui, |ui| {
@@ -239,7 +249,7 @@ impl PickList<'_> {
         });
         let memory = &mut ui.ctx_mut().memory;
         memory.data_insert(search_id, search);
-        memory.data_insert(focus_id, false);
+        memory.data_insert(focus_id, clears);
         if chosen.is_some() {
             Popup::close(ui, id);
         }
@@ -298,7 +308,7 @@ fn row(
     if is_current {
         ui.painter().selected_row(rect, 3.0, &style);
     } else if resp.hovered && is_free {
-        ui.painter().rect_filled(rect, 3.0, style.palette.hover);
+        ui.painter().hovered_row(rect, 3.0, &style);
     }
     Some((rect, resp.clicked && is_free))
 }
@@ -362,7 +372,7 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, is_current: bool) -> bool {
         false if !is_free => style.palette.text_disabled,
         false => style.palette.text,
     };
-    line_text(ui, x, rect, end - x, &pick.name, color);
+    name_text(ui, x, rect, end - x, &pick.name, color);
     clicked
 }
 
@@ -392,10 +402,19 @@ fn framed(
     ui.painter().rect_filled(edge, 0.0, color);
 }
 
-/// One line of text in the middle of `rect`, cut to `room`.
+/// One line of text in the middle of `rect`, cut to `room` at its end.
 pub(super) fn line_text(ui: &mut Ui, x: f32, rect: Rect, room: f32, text: &str, color: Color) {
+    cut_text(ui, x, rect, room, text, color, Elide::End);
+}
+
+/// The same for a name, which is cut in the middle: the ends of long ones tell them apart.
+pub(super) fn name_text(ui: &mut Ui, x: f32, rect: Rect, room: f32, text: &str, color: Color) {
+    cut_text(ui, x, rect, room, text, color, Elide::Middle);
+}
+
+fn cut_text(ui: &mut Ui, x: f32, rect: Rect, room: f32, text: &str, color: Color, cut: Elide) {
     let font = ui.style().fonts.body;
-    let shown = ui.painter().elide(text, font, room, Elide::End);
+    let shown = ui.painter().elide(text, font, room, cut);
     let height = ui.painter().measure_text(&shown, font, None).y;
     let at = Pos2::new(x, rect.center().y - height * 0.5);
     ui.painter().text(at, &shown, font, color, None);

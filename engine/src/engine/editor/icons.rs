@@ -37,6 +37,7 @@ pub fn of_widgets(icons: &HashMap<String, TextureId>) -> WidgetIcons {
     WidgetIcons {
         search: icons.get("search").copied(),
         reset: icons.get("undo").copied(),
+        warning: icons.get("warning").copied(),
     }
 }
 
@@ -261,9 +262,8 @@ mod tests {
 
     #[test]
     fn every_asset_type_has_an_icon() {
-        use crate::engine::editor::asset_browser_crusty::type_icon_stem;
         for t in AssetType::all() {
-            let file = icon_dir().join(format!("{}.svg", type_icon_stem(*t)));
+            let file = icon_dir().join(format!("{}.svg", t.icon()));
             assert!(file.is_file(), "{t:?} has no icon");
         }
     }

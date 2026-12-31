@@ -306,7 +306,7 @@ fn a_search_opens_the_way_and_says_when_there_is_none() {
     let tree = screen.ctx.ui_tree().unwrap();
     let says = |it: &&crusty_gui::ui_tree::WidgetNode| it.path.ends_with("nothing_found");
     let text = tree.widgets.iter().find(says).map(|it| it.text.clone());
-    assert_eq!(text.as_deref(), Some("Nothing matches \"zzz\""));
+    assert_eq!(text.as_deref(), Some("Nothing matches \u{201C}zzz\u{201D}"));
     let clear = tree.widgets.iter().find(|it| it.name() == "clear_search");
     let clear = clear.unwrap().path.clone();
     screen.click(&clear);

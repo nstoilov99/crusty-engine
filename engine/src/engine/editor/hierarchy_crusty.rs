@@ -320,17 +320,9 @@ fn say_nothing_found(ui: &mut Ui, panel: &mut HierarchyPanel) {
     let room = ui.available();
     let rect = Rect::from_min_size(room.min, Vec2::new(room.width(), EMPTY_H));
     ui.allocate(rect.size());
-    let title = format!("Nothing matches \"{}\"", panel.search_text);
-    let font = ui.style().fonts.body;
-    let title = ui
-        .painter()
-        .elide(&title, font, room.width() - 3.0 * MARGIN, Elide::End);
-    let id = ui.alloc_id("nothing found");
-    ui.name_next("nothing_found");
-    ui.record(id, WidgetKind::Label, &title, rect);
-    ui.name_next("clear_search");
-    let state = EmptyState::new(&title).hint("Folders and entities are searched by name.");
-    if state.button(Button::new("Clear search")).show(ui, rect) {
+    let state = EmptyState::nothing_matches(&panel.search_text);
+    let state = state.hint("Folders and entities are searched by name.");
+    if state.show(ui, rect) {
         panel.search_text.clear();
     }
 }
@@ -477,7 +469,7 @@ fn render_world_row(
             .selected_row(row_rect, style.rounding.small, &style);
     } else if resp.hovered {
         ui.painter()
-            .rect_filled(row_rect, style.rounding.small, style.palette.hover);
+            .hovered_row(row_rect, style.rounding.small, &style);
     }
 
     let center_y = 0.5 * (row_rect.min.y + row_rect.max.y);
@@ -570,17 +562,8 @@ fn render_row(
     let ground = Rect::from_min_max(row_rect.min, Pos2::new(tree.right, row_rect.max.y));
     if is_selected {
         ui.painter().selected_row(ground, 0.0, &style);
-        // Of several, the one that the Inspector and the gizmo go by.
-        if selection.count() > 1 && selection.primary() == entity {
-            let line = Rect::from_min_max(
-                Pos2::new(ground.min.x + style.metrics.edge_accent, ground.min.y),
-                ground.max,
-            );
-            ui.painter()
-                .rect_stroke(line.shrink(0.5), 0.0, 1.0, style.palette.focus_ring);
-        }
     } else if row_resp.hovered && !dragging && !is_renaming {
-        ui.painter().rect_filled(ground, 0.0, style.palette.hover);
+        ui.painter().hovered_row(ground, 0.0, &style);
     }
 
     // Whole-row drag source, same id as the row interact so a completed
@@ -756,15 +739,21 @@ fn render_row(
             panel.commit_rename(scene, tree.editor(), &row);
         }
     } else {
+        // Of several, the first is the one that the Inspector and the gizmo go by.
+        let is_one_of_more = is_selected && selection.primary() != entity;
         // Hidden, but still to be read.
         let color = if !is_visible {
             style.palette.text_secondary
-        } else if is_selected {
+        } else if is_selected && !is_one_of_more {
             style.palette.selection_text
         } else if role.is_part {
             style.palette.text_secondary
         } else {
             style.palette.text
+        };
+        let family = match is_selected && !is_one_of_more {
+            true => FontFamily::Medium,
+            false => FontFamily::Ui,
         };
         let size = style.fonts.body;
         let end = match mark {
@@ -772,8 +761,9 @@ fn render_row(
             Some(Mark::Changed) | None => 2.0 * FLAG_WIDTH,
         };
         let room = row_rect.max.x - end - label_x;
-        let shown = ui.painter().elide(&name, size, room, Elide::End);
-        let text_h = ui.painter().measure_text(&shown, size, None).y;
+        let mut painter = ui.painter();
+        let shown = painter.elide_family(&name, size, room, Elide::End, family);
+        let text_h = painter.measure_text(&shown, size, None).y;
         let at = Pos2::new(label_x, center_y - text_h * 0.5);
         // While something is searched for, what was found is what stands out: the rest of
         // a name, and the rows that only lead to one, are paler.
@@ -784,7 +774,10 @@ fn render_row(
         };
         match found_in(&shown, &wanted).filter(|_| panel.filter_active) {
             Some(found) => name_with_match(ui, at, &shown, found, rest),
-            None => _ = ui.painter().text(at, &shown, size, rest, None),
+            None => {
+                ui.painter()
+                    .text_family(at, &shown, size, rest, None, family);
+            }
         }
     }
 
@@ -931,7 +924,8 @@ fn folder_menu(
         .filter(is_inside)
         .copied()
         .collect();
-    if ui.menu_item_enabled("Select Contents", !inside.is_empty()) {
+    let why = inside.is_empty().then_some("The folder is empty");
+    if ui.menu_item_blocked("Select Contents", None, why) {
         selection.clear();
         inside.iter().for_each(|it| selection.add(*it));
         panel.selected_in_tree(selection);
@@ -966,6 +960,13 @@ fn set_flag(
     HierarchyRequest::Outliner(changes.collect(), what)
 }
 
+/// Why something cannot be cut, copied in place or deleted.
+const STAYS: &str = "The root of a prefab stays: all of the prefab is below it";
+
+fn nothing_copied(panel: &HierarchyPanel) -> Option<&'static str> {
+    (!panel.can_paste).then_some("Copy an entity first")
+}
+
 /// What can be done with the selection, where `entity` with this role is the row that was clicked.
 fn row_menu(
     ui: &mut Ui,
@@ -984,23 +985,25 @@ fn row_menu(
     let key = |action| keymap.chord_label(action).unwrap_or_default();
     let parent_of = |entity| scene.get::<&Parent>(entity).ok().map(|it| it.0);
     let is_one = selection.all().len() == 1;
+    let only_one = (!is_one).then_some("Select one entity for this");
     let can_go = panel.can_go(scene, selection.all());
+    let stays = (!can_go).then_some(STAYS);
     let mut ask = None;
-    if ui.menu_item_shortcut("Cut", key(Action::CUT), can_go) {
+    if ui.menu_item_blocked("Cut", Some(&key(Action::CUT)), stays) {
         ask = Some(HierarchyRequest::Cut);
     }
     if ui.menu_item_shortcut("Copy", key(Action::COPY), true) {
         ask = Some(HierarchyRequest::Copy);
     }
-    if ui.menu_item_shortcut("Paste", key(Action::PASTE), panel.can_paste) {
+    if ui.menu_item_blocked("Paste", Some(&key(Action::PASTE)), nothing_copied(panel)) {
         ask = Some(HierarchyRequest::Paste(Some(entity)));
     }
-    if ui.menu_item_shortcut("Duplicate", key(Action::DUPLICATE), can_go) {
+    if ui.menu_item_blocked("Duplicate", Some(&key(Action::DUPLICATE)), stays) {
         ask = Some(HierarchyRequest::Duplicate);
     }
     ui.separator();
     let id = row_id(scene, entity);
-    if ui.menu_item_shortcut("Rename", key(Action::RENAME_OBJECT), is_one) {
+    if ui.menu_item_blocked("Rename", Some(&key(Action::RENAME_OBJECT)), only_one) {
         panel.start_rename(id, shown_name(scene, entity));
     }
     // It says what goes: a menu may be open far from its row.
@@ -1009,17 +1012,22 @@ fn row_menu(
         all => format!("{} Entities", all.len()),
     };
     ui.name_next("Delete");
-    if ui.menu_item_shortcut(format!("Delete {what}"), key(Action::DELETE), can_go) {
+    if ui.menu_item_blocked(format!("Delete {what}"), Some(&key(Action::DELETE)), stays) {
         ask = Some(HierarchyRequest::Delete);
     }
     ui.separator();
-    if ui.menu_item_enabled("Add Empty Child", is_one) {
+    if ui.menu_item_blocked("Add Empty Child", None, only_one) {
         ask = Some(HierarchyRequest::AddChild(entity));
     }
     // In a prefab all stays below its root.
     let above = parent_of(entity).map(|parent| !panel.in_prefab || parent_of(parent).is_some());
-    let can_leave = is_one && !role.is_part && above == Some(true);
-    if ui.menu_item_enabled("Unparent", can_leave) {
+    let why = only_one.or(match above {
+        _ if role.is_part => Some("It is a part of a prefab. Open the prefab to move it"),
+        None => Some("It has no parent"),
+        Some(false) => Some("All of a prefab is below its root"),
+        Some(true) => None,
+    });
+    if ui.menu_item_blocked("Unparent", None, why) {
         ask = Some(HierarchyRequest::Unparent(entity));
     }
     if !panel.in_prefab {
@@ -1029,7 +1037,9 @@ fn row_menu(
             None => scene.id_of(*it),
         });
         let ids: Option<Vec<Uuid>> = ids.collect();
-        if ui.menu_item_enabled("Move to New Folder", ids.is_some()) {
+        let why = "Folders are for entities without a parent. Unparent it first";
+        let why = ids.is_none().then_some(why);
+        if ui.menu_item_blocked("Move to New Folder", None, why) {
             let editor = roots.editor();
             panel.add_folder(
                 scene,
@@ -1056,7 +1066,8 @@ fn row_menu(
     if let Some(prefab) = &role.prefab {
         // A variant opens without the prefab that it is made from.
         let is_there = !role.trouble.as_ref().is_some_and(|it| it.path() == prefab);
-        if ui.menu_item_enabled("Open Prefab", is_one && is_there) {
+        let why = only_one.or((!is_there).then_some("The file of the prefab is not there"));
+        if ui.menu_item_blocked("Open Prefab", None, why) {
             ask = Some(HierarchyRequest::OpenPrefab(prefab.clone()));
         }
     }
@@ -1066,13 +1077,15 @@ fn row_menu(
     };
     ui.name_next(create.trim_end_matches('\u{2026}'));
     // Of what none can be made, the answer says why.
-    if ui.menu_item_enabled(create, is_one) {
+    if ui.menu_item_blocked(create, None, only_one) {
         ask = Some(HierarchyRequest::CreatePrefab(entity));
     }
     if role.prefab.is_some() && !role.is_part {
         let is_whole = role.trouble.is_none();
         let id = scene.id_of(entity).filter(|_| is_one && is_whole);
-        if ui.menu_item_enabled("Unlink Prefab", id.is_some()) {
+        let broken = "Something in it could not be loaded, and would be lost";
+        let why = only_one.or(id.is_none().then_some(broken));
+        if ui.menu_item_blocked("Unlink Prefab", None, why) {
             ask = id.map(HierarchyRequest::Unlink);
         }
     }
@@ -1088,7 +1101,8 @@ fn row_menu(
 }
 
 fn expand_items(ui: &mut Ui, what: &str, can: bool) -> Option<bool> {
-    let mut item = |verb| ui.menu_item_enabled(format!("{verb} {what}"), can);
+    let why = (!can).then_some("There is nothing in the scene");
+    let mut item = |verb| ui.menu_item_blocked(format!("{verb} {what}"), None, why);
     let open = item("Expand").then_some(true);
     let close = item("Collapse").then_some(false);
     open.or(close)
@@ -1103,12 +1117,13 @@ fn empty_menu(ui: &mut Ui, panel: &mut HierarchyPanel, tree: Tree<'_>) {
         panel.add_folder(tree.scene, tree.editor(), None, &[]);
     }
     let key = tree.keymap.chord_label(Action::PASTE).unwrap_or_default();
-    if ui.menu_item_shortcut("Paste", key, panel.can_paste) {
+    if ui.menu_item_blocked("Paste", Some(&key), nothing_copied(panel)) {
         panel.requests.push(HierarchyRequest::Paste(None));
     }
     ui.separator();
     let hidden = tree.editor().flagged(Flag::Hidden);
-    if ui.menu_item_enabled("Show All Hidden", !hidden.is_empty()) {
+    let why = hidden.is_empty().then_some("Nothing is hidden");
+    if ui.menu_item_blocked("Show All Hidden", None, why) {
         let show = |id: &Uuid| OutlinerEdit::Flag(Flag::Hidden, *id, false);
         let request =
             HierarchyRequest::Outliner(hidden.iter().map(show).collect(), "Show All".into());
@@ -1320,7 +1335,7 @@ fn flag_button(
         ),
     };
     let at = Pos2::new(row_rect.max.x - FLAG_WIDTH * column, row_rect.center().y);
-    let rect = Rect::from_center_size(at, Vec2::new(FLAG_WIDTH, ROW_HEIGHT - 2.0));
+    let rect = Rect::from_center_size(at, Vec2::new(FLAG_WIDTH, ROW_HEIGHT));
     let id = row_id.with(name);
     ui.name_next(name);
     // While nothing can be edited, a click there is one on the row.

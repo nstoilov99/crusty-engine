@@ -6,10 +6,9 @@ use std::collections::HashMap;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
-use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
-use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{Button, Tooltip};
 use schema::Value;
 
@@ -58,23 +57,13 @@ impl End<'_> {
         }
     }
 
-    /// Whether the button is there while nobody is at its row. The way back to a default
-    /// is something to do and marks nothing: a plain object has many values that are not
-    /// the default. What is not as in the prefab is marked, and the button is the mark.
-    fn is_always_there(self) -> bool {
-        !matches!(self, Self::Reset(_))
-    }
-
     /// The button, at the end of `line`. Returns whether it was clicked. `row` is the id of
     /// the row: a key that is held must not go on in the next one when this one is gone.
-    /// `all` is the whole row: the way back to a default is only there while the pointer
-    /// or the keyboard is in it.
     pub fn show(
         self,
         ui: &mut Ui,
         row: Id,
         line: Rect,
-        all: Rect,
         icons: &HashMap<String, TextureId>,
     ) -> bool {
         // Where `FormRow` has it.
@@ -85,12 +74,6 @@ impl End<'_> {
             spacing: 0.0,
         };
         let id = row.with("end");
-        if !self.is_always_there() && !is_at(ui, all) {
-            // A script finds it all the same, and a click on it is a click in the row.
-            ui.name_next(self.name());
-            ui.record(id, WidgetKind::Button, "", rect);
-            return false;
-        }
         let palette = ui.style().palette;
         let is_pointed = ui.contains_pointer(rect);
         let tint = match self {
@@ -132,21 +115,42 @@ impl End<'_> {
     }
 }
 
-/// Whether the pointer is in `row`, or the keyboard is in one of its fields.
-pub(super) fn is_at(ui: &Ui, row: Rect) -> bool {
-    if ui.contains_pointer(row) {
-        return true;
-    }
-    let memory = &ui.ctx().memory;
-    let focused = memory.focused_widget.and_then(|id| memory.get(id));
-    focused.is_some_and(|it| row.contains(it.last_rect.center()))
+/// The colours of X, Y and Z.
+pub(super) fn axis_colors() -> [Color; 3] {
+    let axis = Palette::invariant_axis();
+    [axis.x, axis.y, axis.z]
 }
 
-/// `fall_speed` as people read it: `Fall Speed`.
+/// What stays as it is in a [`sentence`], however the key or the label has it.
+const SHORT_WORDS: [&str; 36] = [
+    "2D", "3D", "AO", "AoE", "API", "CPU", "FOV", "FPS", "GPU", "HDR", "HUD", "ID", "IK", "LOD",
+    "LODs", "MS", "MSAA", "NPC", "NPCs", "RGB", "SDF", "SFX", "SSAO", "SSR", "TAA", "UI", "URL",
+    "UV", "UVs", "VFX", "VSync", "W", "X", "XP", "Y", "Z",
+];
+
+/// The label of a field or a value, from its key or from a name in Title Case: `Fall speed`,
+/// `FOV`, `UI scale`, `Offset X`. For names of components and panels see [`label_of`].
+pub(super) fn sentence(text: &str) -> String {
+    let spaced = label_of(text);
+    let words = spaced.split(' ').filter(|word| !word.is_empty());
+    let words = words.enumerate().map(|(place, word)| {
+        let is_short = |it: &&&str| it.eq_ignore_ascii_case(word);
+        if let Some(short) = SHORT_WORDS.iter().find(is_short) {
+            return short.to_string();
+        }
+        // Several capitals: an abbreviation that is not in the list.
+        let is_abbreviation = word.chars().skip(1).any(char::is_uppercase);
+        match place > 0 && !is_abbreviation {
+            true => word.to_lowercase(),
+            false => word.to_string(),
+        }
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+/// `fall_speed` as the name of a component: `Fall Speed`. The labels of fields are a
+/// [`sentence`].
 pub(super) fn label_of(key: &str) -> String {
-    if key == "fov" {
-        return "FOV".into();
-    }
     let mut label = String::with_capacity(key.len() + 2);
     let mut before = ' ';
     for c in key.chars() {
@@ -237,7 +241,7 @@ pub(super) fn in_words(value: &Value) -> String {
         Value::Map(map) if map.is_empty() => "empty".into(),
         Value::Map(map) => format!("{} items", map.len()),
         Value::Struct(_) => "as in a new one".into(),
-        Value::Choice(case, _) => label_of(case),
+        Value::Choice(case, _) => sentence(case),
         Value::None => "not set".into(),
         Value::Raw(text) => text.to_string(),
     }
@@ -246,6 +250,27 @@ pub(super) fn in_words(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_is_a_sentence_and_knows_short_words() {
+        let all = [
+            ("fall_speed", "Fall speed"),
+            ("Linear Damping", "Linear damping"),
+            ("fov", "FOV"),
+            ("ui_scale", "UI scale"),
+            ("offset_x", "Offset X"),
+            ("CastShadows", "Cast shadows"),
+            ("Aoe", "AoE"),
+            ("LUT Size", "LUT size"),
+            ("InverseSquare", "Inverse square"),
+            ("SFX", "SFX"),
+            ("is_2d", "Is 2D"),
+            ("", ""),
+        ];
+        for (key, label) in all {
+            assert_eq!(sentence(key), label);
+        }
+    }
 
     #[test]
     fn a_field_is_as_high_as_every_control() {

@@ -10,10 +10,10 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{Button, Popup, Tooltip, MIXED};
+use crusty_gui::widgets::{Button, Popup, ReadSlot, Tooltip, MIXED};
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
-use super::asset_browser_crusty::{type_color, type_icon_stem, DragAsset};
+use super::asset_browser_crusty::{type_color, DragAsset};
 use super::icons::{own_colors, paint_icon};
 use super::pick_list::{self, Pick, PickField, PickList, Picked, Picture, ROW_H};
 use super::row_layout::{draw_label, label_width, End, LabelOf, END_W, GAP};
@@ -23,9 +23,15 @@ use crate::engine::assets::import::{asset_label, split_clip};
 use crate::engine::assets::AssetId;
 use crate::engine::rendering::rendering_3d::mesh::PRIMITIVE_PATHS;
 
-/// With less room than this, the name has the first line for itself, and the picture is
-/// small and below it.
+/// With less room than this the field is one line, with the picture in it.
 const NARROW: f32 = 170.0;
+/// Of the big picture, without its frame.
+const PICTURE: f32 = 44.0;
+/// A name with less room than this says nothing. Then the buttons behind it are not there:
+/// the list has them, too.
+const LEAST_NAME: f32 = 90.0;
+/// Of the buttons beside the big picture, which have no frame.
+const SMALL_BUTTON: f32 = 22.0;
 
 /// The name of an asset as a field and a list show it: without the folders and the
 /// ending, which the picture and the tooltip tell.
@@ -41,11 +47,9 @@ pub(super) fn asset_name(path: &str) -> &str {
 #[derive(Clone, Copy, PartialEq)]
 enum Layout {
     /// A big picture, beside it the name and below that the buttons.
-    Wide,
-    /// The name, and below it a small picture and the buttons.
-    Narrow,
+    Big,
     /// One line: the picture is in the field of the name, the buttons are behind it.
-    Compact,
+    Line,
 }
 
 /// The field of an asset without a row around it: the picture with the colour of the
@@ -76,6 +80,9 @@ pub(super) struct AssetSlot<'a> {
     pub is_compact: bool,
     /// It shows the asset and changes nothing: no list and no buttons.
     pub is_read_only: bool,
+    /// It has none of its own: what is shown is that of the parent, which is called this.
+    /// Another one can be picked.
+    pub parent: Option<&'a str>,
     /// The pictures of the assets in a window of its own, whose ids are not those of
     /// the main window.
     pub window_thumbs: Option<&'a HashMap<AssetId, TextureId>>,
@@ -91,24 +98,23 @@ impl<'a> AssetSlot<'a> {
             mixed: false,
             is_compact: false,
             is_read_only: false,
+            parent: None,
             window_thumbs: None,
         }
     }
 
     fn layout(&self, width: f32) -> Layout {
-        match self.is_compact {
-            true => Layout::Compact,
-            false if width < NARROW => Layout::Narrow,
-            false => Layout::Wide,
+        match self.is_compact || width < NARROW {
+            true => Layout::Line,
+            false => Layout::Big,
         }
     }
 
     /// How high it is with this much room.
     pub fn height(&self, ui: &Ui, width: f32) -> f32 {
-        let control = ui.style().metrics.control_height;
         match self.layout(width) {
-            Layout::Compact => control,
-            Layout::Wide | Layout::Narrow => 2.0 * control + GAP,
+            Layout::Line => ui.style().metrics.control_height,
+            Layout::Big => PICTURE + 2.0,
         }
     }
 
@@ -141,7 +147,7 @@ impl<'a> AssetSlot<'a> {
         let status = super::theme::Palette::invariant_status();
         let primary_type = allowed_types[0];
         let tcol = type_color(primary_type);
-        let type_icon = icons.get(type_icon_stem(primary_type)).copied();
+        let type_icon = icons.get(primary_type.icon()).copied();
         let layout = self.layout(rect.width());
 
         // Resolve the current reference. A clip of a model is `file#clip`.
@@ -168,25 +174,27 @@ impl<'a> AssetSlot<'a> {
         let thumb_tex = thumb_tex.filter(|_| clip.is_none());
         let icon = type_icon.filter(|_| !path.is_empty());
 
-        let buttons_w = 2.0 * control + GAP;
+        let button_w = match layout {
+            Layout::Big => SMALL_BUTTON,
+            Layout::Line => control,
+        };
+        let buttons_w = 2.0 * button_w + GAP;
+        let has_buttons = layout == Layout::Big || rect.width() - buttons_w - GAP >= LEAST_NAME;
         let (thumb, name_rect, buttons) = match layout {
-            Layout::Wide => {
+            Layout::Big => {
                 let thumb = Rect::from_min_size(rect.min, Vec2::splat(rect.height()));
                 let x = thumb.max.x + 6.0;
                 let name = Rect::from_min_max(
                     Pos2::new(x, rect.min.y),
                     Pos2::new(rect.max.x, rect.min.y + control),
                 );
-                (Some(thumb), name, Pos2::new(x, rect.max.y - control))
+                (Some(thumb), name, Pos2::new(x, rect.max.y - button_w))
             }
-            Layout::Narrow => {
-                let name = Rect::from_min_size(rect.min, Vec2::new(rect.width(), control));
-                let at = Pos2::new(rect.min.x, rect.max.y - control);
-                let thumb = Rect::from_min_size(at, Vec2::splat(control));
-                (Some(thumb), name, Pos2::new(thumb.max.x + GAP, at.y))
-            }
-            Layout::Compact => {
-                let end = (rect.max.x - buttons_w - GAP).max(rect.min.x);
+            Layout::Line => {
+                let end = match has_buttons {
+                    true => rect.max.x - buttons_w - GAP,
+                    false => rect.max.x,
+                };
                 let name = Rect::from_min_max(rect.min, Pos2::new(end, rect.max.y));
                 (None, name, Pos2::new(end + GAP, rect.min.y))
             }
@@ -214,9 +222,8 @@ impl<'a> AssetSlot<'a> {
                 ui.painter().rect_stroke(inner, 2.0, 1.0, edge);
             } else if let Some(tex) = type_icon {
                 // Also for none: the frame says what goes in it.
-                let size = if layout == Layout::Narrow { 16.0 } else { 32.0 };
                 let is_dim = missing || path.is_empty();
-                paint_icon(ui, tex, thumb.center(), size, own_colors(is_dim));
+                paint_icon(ui, tex, thumb.center(), 32.0, own_colors(is_dim));
             }
             ui.painter().rect_filled(
                 Rect::from_min_max(
@@ -227,12 +234,8 @@ impl<'a> AssetSlot<'a> {
                 tcol,
             );
             if missing {
-                let (inset, radius) = match layout {
-                    Layout::Narrow => (5.0, 2.5),
-                    _ => (7.0, 3.5),
-                };
-                let at = Pos2::new(thumb.max.x - inset, thumb.min.y + inset);
-                ui.painter().circle_filled(at, radius, status.error);
+                let at = Pos2::new(thumb.max.x - 7.0, thumb.min.y + 7.0);
+                ui.painter().circle_filled(at, 3.5, status.error);
             }
         }
 
@@ -246,13 +249,12 @@ impl<'a> AssetSlot<'a> {
             name => (name, style.palette.text),
         };
         if self.is_read_only {
-            // The ground of the field without its border, as all that is only to read.
-            ui.painter()
-                .rect_filled(name_rect, 3.0, style.palette.input);
-            let (x, room) = (name_rect.min.x + 6.0, name_rect.width() - 12.0);
-            pick_list::line_text(ui, x, name_rect, room, text, color);
+            let whole = Rect::from_min_max(name_rect.min, Pos2::new(rect.max.x, name_rect.max.y));
+            let slot = ReadSlot::new(text).color(color);
+            let picture = icon.filter(|_| layout == Layout::Line);
+            slot.icon(picture).show_in(ui, whole);
             ui.name_next(self.name);
-            if let Some(node) = ui.record(pid.with("read"), WidgetKind::Label, "", name_rect) {
+            if let Some(node) = ui.record(pid.with("read"), WidgetKind::Label, "", whole) {
                 node.text = path.into();
             }
             if !path.is_empty() {
@@ -272,8 +274,12 @@ impl<'a> AssetSlot<'a> {
             script_value: if self.mixed { MIXED } else { path },
             shown: text,
             color,
-            picture: (layout == Layout::Compact && !path.is_empty()).then_some(picture),
-            note: missing.then_some("missing"),
+            picture: (layout == Layout::Line && !path.is_empty()).then_some(picture),
+            note: match (missing, self.parent) {
+                (true, _) => Some("missing"),
+                (false, Some(_)) => Some("inherited"),
+                (false, None) => None,
+            },
             waits: false,
         };
         field.show(ui);
@@ -282,6 +288,10 @@ impl<'a> AssetSlot<'a> {
             let title = match missing {
                 true => format!("{shown} is missing"),
                 false => shown.to_string(),
+            };
+            let title = match self.parent {
+                Some(parent) => format!("{title}, from {parent}. Pick another one for this one"),
+                None => title,
             };
             Tooltip::new(title).path(path).show_for(ui, name_rect);
         }
@@ -309,9 +319,13 @@ impl<'a> AssetSlot<'a> {
         };
         let mut place = buttons;
         let mut button = |ui: &mut Ui, key: &str, tip: &str, icon: &str, enabled: bool| {
-            let at = Rect::from_min_size(place, Vec2::splat(control));
-            place.x += control + GAP;
-            let button = Button::new("")
+            let at = Rect::from_min_size(place, Vec2::splat(button_w));
+            place.x += button_w + GAP;
+            let button = match layout {
+                Layout::Big => Button::new("").ghost(),
+                Layout::Line => Button::new(""),
+            };
+            let button = button
                 .icon(icons.get(icon).copied())
                 .tooltip(tip)
                 .enabled(enabled)
@@ -327,29 +341,33 @@ impl<'a> AssetSlot<'a> {
             });
             clicked
         };
-        let tip = match &browser_pick {
-            Some(pick) => format!("Use {} from the asset browser", asset_name(pick)),
-            None => "Use the asset that is selected in the asset browser".into(),
-        };
-        if button(
-            ui,
-            "use selection",
-            &tip,
-            "eyedropper",
-            browser_pick.is_some(),
-        ) {
-            chosen = browser_pick;
-        }
-        let tip = "Show it in the asset browser";
-        if button(ui, "locate", tip, "locate", meta.is_some()) {
-            if let Some(m) = &meta {
-                asset_browser.show_asset(m.id);
+        if has_buttons {
+            let tip = match &browser_pick {
+                Some(pick) => format!("Use {} from the asset browser", asset_name(pick)),
+                None => format!("Select {} in the asset browser to use it", a(primary_type)),
+            };
+            let can_use = browser_pick.is_some();
+            if button(ui, "use selection", &tip, "eyedropper", can_use) {
+                chosen = browser_pick.clone();
+            }
+            let tip = match meta.is_some() {
+                true => "Show it in the asset browser",
+                false => "There is no file of it to show",
+            };
+            if button(ui, "locate", tip, "locate", meta.is_some()) {
+                if let Some(m) = &meta {
+                    asset_browser.show_asset(m.id);
+                }
             }
         }
 
         // Picker popover (E3): search + type chip, list, actions, mono footer.
         if Popup::is_open(ui, pid) {
             let current = (!self.mixed).then_some(path);
+            let of_browser = (!has_buttons).then_some(OfBrowser {
+                pick: browser_pick,
+                shown: meta.as_ref().map(|m| m.id),
+            });
             let picked = ui.named(self.name, |ui| {
                 asset_picker(
                     ui,
@@ -361,6 +379,7 @@ impl<'a> AssetSlot<'a> {
                     icons,
                     name_rect,
                     self.window_thumbs,
+                    of_browser,
                 )
             });
             chosen = picked.or(chosen);
@@ -390,6 +409,8 @@ pub(super) struct AssetField<'a> {
     pub is_compact: bool,
     /// See [`AssetSlot::is_read_only`].
     pub is_read_only: bool,
+    /// See [`AssetSlot::parent`].
+    pub parent: Option<&'a str>,
     /// See [`AssetSlot::window_thumbs`].
     pub window_thumbs: Option<&'a HashMap<AssetId, TextureId>>,
     pub end: Option<End<'a>>,
@@ -409,6 +430,7 @@ impl<'a> AssetField<'a> {
             is_changed: false,
             is_compact: false,
             is_read_only: false,
+            parent: None,
             window_thumbs: None,
             end: None,
         }
@@ -427,6 +449,7 @@ impl<'a> AssetField<'a> {
             mixed: self.mixed,
             is_compact: self.is_compact,
             is_read_only: self.is_read_only,
+            parent: self.parent,
             window_thumbs: self.window_thumbs,
             ..AssetSlot::new(self.id, self.label, self.types)
         };
@@ -445,7 +468,7 @@ impl<'a> AssetField<'a> {
         };
         draw_label(ui, name, row, about, label_room);
         let (label, pid) = (self.label, self.id);
-        let show = |end: End<'_>| ui.named(label, |ui| end.show(ui, pid, row, row, icons));
+        let show = |end: End<'_>| ui.named(label, |ui| end.show(ui, pid, row, icons));
         let clicked = self.end.is_some_and(show);
         let at = Rect::from_min_size(
             Pos2::new(row.min.x + label_w, row.min.y),
@@ -459,12 +482,30 @@ impl<'a> AssetField<'a> {
         let (chosen, _) = ui.run_at(at, down, pid.with("slot"), no_room, |ui| {
             slot.show(ui, path, asset_browser, icons)
         });
-        if !self.is_compact {
+        if row.height() > END_W {
             // Apart from the next picture.
             ui.add_space(4.0);
         }
         (clicked, chosen)
     }
+}
+
+/// What the buttons behind a field do, for a list whose field has no room for them.
+struct OfBrowser {
+    /// The asset that is selected there, if it fits.
+    pick: Option<String>,
+    /// The one of the field.
+    shown: Option<AssetId>,
+}
+
+/// `a sound`, `an animation`.
+fn a(ty: AssetType) -> String {
+    let name = ty.display_name().to_lowercase();
+    let article = match name.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        true => "an",
+        false => "a",
+    };
+    format!("{article} {name}")
 }
 
 /// The list of the assets, what can be done with the reference, and how many
@@ -480,10 +521,11 @@ fn asset_picker(
     icons: &HashMap<String, TextureId>,
     anchor: Rect,
     window_thumbs: Option<&HashMap<AssetId, TextureId>>,
+    of_browser: Option<OfBrowser>,
 ) -> Option<String> {
     let ty = allowed_types[0];
     let color = type_color(ty);
-    let icon = icons.get(type_icon_stem(ty)).copied();
+    let icon = icons.get(ty.icon()).copied();
     let is_mesh = |ty| matches!(ty, &AssetType::Mesh | &AssetType::Model);
     let primitives = match allowed_types.iter().any(is_mesh) {
         true => PRIMITIVE_PATHS,
@@ -525,12 +567,13 @@ fn asset_picker(
     }
 
     let mut chosen = None;
+    let mut shows = None;
     let list = PickList {
         id,
         anchor,
         nothing: can_be_none.then_some("None"),
-        hint: &format!("Search {}", plural(ty)),
-        empty: "No assets found",
+        hint: &format!("Search {}", ty.plural()),
+        empty: &format!("No {} yet", ty.plural()),
         chip: Some((ty.display_name().to_uppercase(), color)),
         mixed: current.is_none(),
         rows: 10,
@@ -538,6 +581,16 @@ fn asset_picker(
     let path = current.filter(|path| !path.is_empty());
     let picked = list.show(ui, &picks, path.map(String::from).as_ref(), |ui, found| {
         ui.separator();
+        if let Some(OfBrowser { pick, shown }) = of_browser {
+            let label = "Use the Selected Asset";
+            if action_row(ui, id.with("use selection"), label, pick.is_some()) {
+                chosen = pick;
+            }
+            let label = "Show in the Asset Browser";
+            if action_row(ui, id.with("locate"), label, shown.is_some()) {
+                shows = shown;
+            }
+        }
         let paste = asset_browser.copied_reference.clone();
         if action_row(ui, id.with("copy_ref"), "Copy Reference", path.is_some()) {
             asset_browser.copied_reference = path.map(String::from);
@@ -550,27 +603,20 @@ fn asset_picker(
             chosen = Some(String::new());
         }
         ui.separator();
-        footer(ui, &format!("{found} of {} {}", picks.len(), plural(ty)));
+        footer(ui, &format!("{found} of {} {}", picks.len(), ty.plural()));
     });
     let picked = picked.map(|picked| match picked {
         Picked::This(path) => path,
         Picked::Nothing => String::new(),
     });
     let chosen = picked.or(chosen);
-    if chosen.is_some() {
+    if let Some(asset) = shows {
+        asset_browser.show_asset(asset);
+    }
+    if chosen.is_some() || shows.is_some() {
         Popup::close(ui, id);
     }
     chosen
-}
-
-fn plural(ty: AssetType) -> &'static str {
-    match ty {
-        AssetType::Mesh | AssetType::Model => "meshes",
-        AssetType::Material => "materials",
-        AssetType::Texture => "textures",
-        AssetType::Audio => "audio clips",
-        _ => "assets",
-    }
 }
 
 fn action_row(ui: &mut Ui, id: Id, label: &str, enabled: bool) -> bool {
@@ -582,7 +628,7 @@ fn action_row(ui: &mut Ui, id: Id, label: &str, enabled: bool) -> bool {
     }
     let style = ui.style();
     if resp.hovered && enabled {
-        ui.painter().rect_filled(rect, 3.0, style.palette.hover);
+        ui.painter().hovered_row(rect, 3.0, &style);
     }
     let color = match enabled {
         true => style.palette.text,

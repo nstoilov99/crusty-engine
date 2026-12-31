@@ -402,7 +402,7 @@ fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, changed: &str) -> Option<usiz
         if is_current {
             ui.painter().selected_row(row, round, &style);
         } else if resp.hovered {
-            ui.painter().rect_filled(row, round, palette.hover);
+            ui.painter().hovered_row(row, round, &style);
         }
         let found = rows.found[at];
         let color = match () {
@@ -448,9 +448,9 @@ pub(super) fn scrolling<R>(ui: &mut Ui, area: Rect, id: Id, body: impl FnOnce(&m
 }
 
 fn nothing_found(ui: &mut Ui, area: Rect, search: &mut String) {
-    let title = format!("No setting is called \u{201c}{}\u{201d}", search.trim());
-    let empty = EmptyState::new(&title).hint("Try another word, or look at the pages.");
-    if empty.button(Button::new("Clear search")).show(ui, area) {
+    let empty = EmptyState::nothing_matches(search);
+    let empty = empty.hint("Try another word, or look at the pages.");
+    if empty.show(ui, area) {
         search.clear();
     }
 }

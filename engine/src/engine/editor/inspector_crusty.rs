@@ -430,7 +430,7 @@ fn scene_rows(
         }
 
         let camera = crate::engine::camera::active_camera(scene.world());
-        property_row(ui, "Start Camera", |ui| {
+        property_row(ui, "Start camera", |ui| {
             let all = ui.available();
             let room = slot(ui, all);
             let Some(entity) = camera else {
@@ -565,22 +565,22 @@ fn render_world_info(
     };
     let of = |now: usize, all: usize| format!("{now} of {all}");
     let rows = [
-        ("Streaming Mode", mode.to_string(), ""),
-        ("Cell Size", format!("{:.0}", info.cell_size), "m"),
+        ("Streaming mode", mode.to_string(), ""),
+        ("Cell size", format!("{:.0}", info.cell_size), "m"),
         (
-            "Cells Resident",
+            "Cells resident",
             of(info.cells_resident, info.cells_total),
             "",
         ),
         (
-            "Collision Chunks",
+            "Collision chunks",
             of(info.chunks_resident, info.chunks_total),
             "",
         ),
         ("Zones", zones, ""),
-        ("IO In Flight", info.in_flight.to_string(), ""),
-        ("Ready Queue", info.ready.to_string(), ""),
-        ("Worst Frame", format!("{:.2}", info.worst_ms), "ms"),
+        ("IO in flight", info.in_flight.to_string(), ""),
+        ("Ready queue", info.ready.to_string(), ""),
+        ("Worst frame", format!("{:.2}", info.worst_ms), "ms"),
     ];
     let area = ScrollArea::new(ui.available_size().y).auto_shrink(false);
     let area = area.keep_gutter().inset(0.0).spacing(4.0);
@@ -983,7 +983,7 @@ fn render_components(
                 };
                 let (some, all) = shown.have(is_drawn);
                 let mut now = all;
-                let clicked = property_row(ui, "Debug Draw", |ui| {
+                let clicked = property_row(ui, "Debug draw", |ui| {
                     row_checkbox(ui, &mut now, some && !all)
                 });
                 if clicked {
@@ -1483,8 +1483,7 @@ fn kept_component(
         ..Bar::new(shown.icon("file"), &title)
     };
     let chosen = component_section(ui, bar, |ui| {
-        let status = Palette::invariant_status();
-        Label::new(why).color(status.warning).show(ui);
+        crusty_gui::widgets::Note::new(why).warning().show(ui);
         let dim = ui.style().palette.text_secondary;
         let stays = "It does nothing, and stays in the file of the scene as it is";
         Label::new(stays).color(dim).show(ui);
@@ -1657,7 +1656,7 @@ fn edit_name(ui: &mut Ui, rect: Rect, panel: &mut InspectorPanel, shown: &Shown<
             is_same: name.0 == of_prefab.as_text().unwrap_or_default(),
             is_one: true,
         };
-        if ui.named("Name", |ui| end.show(ui, id, rect, rect, shown.icons)) {
+        if ui.named("Name", |ui| end.show(ui, id, rect, shown.icons)) {
             let revert = InstanceEdit::Revert(root, vec![Target::of(change)]);
             panel.instance_edit = Some(revert);
         }
@@ -1963,7 +1962,7 @@ fn show_skeleton(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
                 row_text(ui, &skeleton.bones.len().to_string(), None);
             });
             let mut now = skeleton.debug_draw_visible;
-            property_row(ui, "Debug Draw", |ui| row_checkbox(ui, &mut now, false));
+            property_row(ui, "Debug draw", |ui| row_checkbox(ui, &mut now, false));
             if now != skeleton.debug_draw_visible {
                 let change = PictureChange::SkeletonLines(now);
                 panel.edits.change_picture(shown.entity, change);
@@ -2771,7 +2770,7 @@ mod tests {
         screen.click("add component/Spot Light");
         assert!(screen.world.get::<&SpotLight>(screen.entity).is_ok());
         texts.push(screen.text());
-        screen.click("Spot Light/Inner Angle");
+        screen.click("Spot Light/Inner angle");
         screen.key(Key::End);
         for _ in 0..8 {
             screen.key(Key::Backspace);
@@ -2783,7 +2782,7 @@ mod tests {
         let light = light.expect("there");
         assert_eq!((light.inner_angle, light.outer_angle), (70.0, 70.0));
         texts.push(screen.text());
-        screen.click("Spot Light/Inner Angle/reset");
+        screen.click("Spot Light/Inner angle/reset");
         texts.push(screen.text());
         let name = screen.said();
         assert_eq!(name[0], "Add Spot Light to eabc", "{name:?}");
@@ -2879,7 +2878,11 @@ mod tests {
                 }
                 _ => {
                     // One of them is not what it was.
-                    for text in ["3", "0"] {
+                    let texts = match field.ends_with("/code") {
+                        true => ["336699", "000000"],
+                        false => ["3", "0"],
+                    };
+                    for text in texts {
                         self.click(field);
                         self.key(Key::End);
                         for _ in 0..12 {
@@ -2948,7 +2951,7 @@ mod tests {
                 use WidgetKind::{Checkbox, ComboBox, DragValue, TextEdit};
                 let is_field = matches!(kind, Checkbox | ComboBox | DragValue | TextEdit);
                 // It is for the picture of the editor, and no part of the scene.
-                let is_view = field == "Collider/Debug Draw";
+                let is_view = field == "Collider/Debug draw";
                 // Another choice before it may have taken it away.
                 if !is_field || is_view || !screen.has(&field) {
                     continue;
@@ -3092,7 +3095,7 @@ mod tests {
         // Metres, said once, in the last of them.
         assert_eq!(axes(&mut screen, "Position"), ["10.0", "2.0", "3.0 m"]);
 
-        assert_eq!(axes(&mut screen, "Rotation"), ["0\u{b0}", "Mixed", "Mixed"]);
+        assert_eq!(axes(&mut screen, "Rotation"), ["0", "Mixed", "Mixed"]);
         screen.type_in("Transform/Rotation/x", "20");
         screen.key(Key::Enter);
         screen.frame(vec![]);
@@ -3195,7 +3198,7 @@ mod tests {
             for (field, kind) in screen.fields(&title) {
                 use WidgetKind::{Checkbox, ComboBox, DragValue, TextEdit};
                 let is_field = matches!(kind, Checkbox | ComboBox | DragValue | TextEdit);
-                let is_view = field == "Collider/Debug Draw";
+                let is_view = field == "Collider/Debug draw";
                 // The name for a new entry of a map is no value.
                 let is_name = field.ends_with("/new");
                 if !is_field || is_view || is_name || !screen.has(&field) {
@@ -3309,7 +3312,7 @@ mod tests {
             for (field, kind) in screen.fields(&title) {
                 use WidgetKind::{Checkbox, ComboBox, DragValue, TextEdit};
                 let is_field = matches!(kind, Checkbox | ComboBox | DragValue | TextEdit);
-                let is_view = field == "Collider/Debug Draw";
+                let is_view = field == "Collider/Debug draw";
                 let is_name = field.ends_with("/new");
                 if !is_field || is_view || is_name || !screen.has(&field) {
                     continue;
@@ -3598,7 +3601,7 @@ mod tests {
             fields.map(|it| value.field(it) != default.field(it))
         };
         assert_eq!(changed(&screen), [true; 3]);
-        screen.click("Rigid Body/Linear Damping/reset");
+        screen.click("Rigid Body/Linear damping/reset");
         assert_eq!(changed(&screen), [true, false, true]);
         for _ in 0..5 {
             screen.key(Key::Enter);
@@ -3692,12 +3695,13 @@ mod tests {
             "locate",
             "pick",
             "object",
+            "code",
             "x",
             "y",
             "z",
         ];
         // They do something, and are no value of the component.
-        let to_edit = ["Collider/Debug Draw", "Particle Effect/Preset"];
+        let to_edit = ["Collider/Debug draw", "Particle Effect/Preset"];
         let mut only_one = std::collections::BTreeSet::new();
         let mut dice = Dice::new(5);
         let types: Vec<_> = screen.registry.iter().map(|it| it.ty.clone()).collect();
@@ -3754,9 +3758,9 @@ mod tests {
             ("Live/Character Movement/Grounded", "Grounded"),
             ("Live/Character Movement/Speed", "1.6 m/s"),
             ("Live/Character Movement/Velocity/z", "-0.25"),
-            ("Live/Character Movement/Step Lift Target", "Not set"),
-            ("Character Movement/Walk Speed", "1.6 m/s"),
-            ("Character Movement/Turn Rate", "720.0 °/s"),
+            ("Live/Character Movement/Step lift target", "Not set"),
+            ("Character Movement/Walk speed", "1.6 m/s"),
+            ("Character Movement/Turn rate", "720.0 °/s"),
         ] {
             assert_eq!(screen.says(field), says, "{field}");
         }
