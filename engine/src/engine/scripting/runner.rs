@@ -542,9 +542,9 @@ impl System for GraphScriptRunnerSystem {
             .unwrap_or(0);
 
         // An instance whose plan went stale under it (hot reload), and one
-        // whose runner was switched off or re-pointed mid-play. Edit-during-play
-        // is a stated non-goal (D9): the honest response is to restart it,
-        // which re-fires BeginPlay. Dropping the component is enough, the pass
+        // whose runner was switched off or re-pointed mid-play or
+        // got other values. The honest response is to restart it, which
+        // re-fires BeginPlay (D9); the Inspector says so. Dropping the component is enough, the pass
         // below arms it again on the next tick.
         for (entity, (rt, runner)) in world
             .query::<(&GraphRuntime, Option<&GraphRunner>)>()

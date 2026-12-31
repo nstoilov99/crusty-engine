@@ -295,7 +295,7 @@
         name: "inspector_live",
         scene: "scenes/locomotion_demo.scene",
         features: ["editor"],
-        frames: 89,
+        frames: 106,
         replay: "tests/visual/replays/inspector_live.replay.ron",
         size: (1280, 1100),
     ),

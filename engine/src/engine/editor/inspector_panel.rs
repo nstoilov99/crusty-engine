@@ -166,7 +166,6 @@ impl InspectorPanel {
         registry: &ComponentRegistry,
         world: &World,
         selection: &super::Selection,
-        can_edit: bool,
     ) {
         self.show_objects(SceneView::new(world).ids_of(selection.all()));
         let shown = |pick: &super::ObjectPick| {
@@ -174,7 +173,7 @@ impl InspectorPanel {
             let has = |entity: &Entity| component.is_some_and(|it| it.is_in(world, *entity));
             pick.ids == self.shown && selection.all().iter().all(has)
         };
-        self.object_pick = self.object_pick.take().filter(|p| can_edit && shown(p));
+        self.object_pick = self.object_pick.take().filter(shown);
         // Each frame that draws the row says so again.
         let pick = self.object_pick.as_mut();
         if pick.is_some_and(|pick| !std::mem::take(&mut pick.is_drawn)) {

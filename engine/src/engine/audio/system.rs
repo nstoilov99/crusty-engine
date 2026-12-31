@@ -30,6 +30,8 @@ struct EmitterPlaybackState {
     loaded_clip: String,
     /// Snapshot of the bus that was used.
     loaded_bus: AudioBus,
+    /// How far it is heard, if it has a place. A track keeps that from when it was made.
+    loaded_distance: Option<f32>,
     /// Spatial track handle — must be kept alive for spatial audio to play.
     spatial_track: Option<SpatialTrackHandle>,
 }
@@ -290,16 +292,21 @@ impl System for AudioSystem {
                 continue;
             }
 
-            // Check if config changed (clip path or bus)
+            // Check if config changed that a playing sound cannot take over
+            let distance = snap.spatial.then_some(snap.max_distance);
+            let old = self.playback.get(&snap.key);
+            let old = old.filter(|state| state.loaded_clip == snap.clip_path);
+            let resume_at = old.map_or(0.0, |state| state.handle.position());
             let needs_restart = match self.playback.get(&snap.key) {
-                Some(state) => state.loaded_clip != snap.clip_path || state.loaded_bus != snap.bus,
+                Some(state) => {
+                    state.loaded_clip != snap.clip_path
+                        || state.loaded_bus != snap.bus
+                        || state.loaded_distance != distance
+                }
                 None => snap.auto_play && !self.auto_played.contains(&snap.key),
             };
 
             if needs_restart {
-                // Stop old playback
-                self.stop_entity(snap.key);
-
                 // Load audio data
                 let sound_data = {
                     let asset_mgr = resources.get::<Arc<AssetManager>>();
@@ -312,7 +319,8 @@ impl System for AudioSystem {
                             // Apply settings
                             let mut data = data
                                 .volume(kira::Decibels(snap.volume_db))
-                                .playback_rate(kira::PlaybackRate(snap.pitch as f64));
+                                .playback_rate(kira::PlaybackRate(snap.pitch as f64))
+                                .start_position(resume_at);
                             if snap.looping {
                                 data = data.loop_region(..);
                             }
@@ -320,6 +328,7 @@ impl System for AudioSystem {
                         }
                         Err(e) => {
                             log::warn!("Failed to load audio '{}': {e}", snap.clip_path);
+                            self.stop_entity(snap.key);
                             continue;
                         }
                     }
@@ -342,12 +351,14 @@ impl System for AudioSystem {
 
                 match play_result {
                     Ok((handle, spatial_track)) => {
+                        self.stop_entity(snap.key);
                         self.playback.insert(
                             snap.key,
                             EmitterPlaybackState {
                                 handle,
                                 loaded_clip: snap.clip_path.clone(),
                                 loaded_bus: snap.bus,
+                                loaded_distance: distance,
                                 spatial_track,
                             },
                         );
