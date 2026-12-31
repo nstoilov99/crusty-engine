@@ -1,12 +1,15 @@
 //! Mesh asset preview and material assignments.
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, BrowserKind};
+use super::asset_docs::facts;
 use super::asset_field_crusty::AssetField;
 use super::document_frame::{section, DocumentFrame};
 use super::import_settings::{ImportRows, ImportWhat};
 use super::mesh_editor::{MeshEditorData, MeshPreviewState, MeshView};
 use super::preview_stage::{frame_button, has_floor, stage, view_menu, VIEW_W};
 use super::read_rows::axis_slot;
-use super::row_layout::{axis_colors, draw_label, End, LabelOf, END_W, FIELD_H, GAP};
+use super::row_layout::{
+    axis_colors, draw_label, End, LabelOf, END_W, FIELD_H, GAP, LABEL_ABOVE_H,
+};
 use crate::engine::assets::{
     asset_source::{file_name, folder_shown, resolve},
     UpAxis,
@@ -20,7 +23,7 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers, MouseButton};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::text::{Elide, FontFamily};
+use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
     format_number, group_digits, Button, ButtonBar, EmptyState, FormRow, Label, Note, Popup,
     ReadSlot,
@@ -250,50 +253,43 @@ fn details(
             let full = std::path::absolute(&source).unwrap_or(source);
             let full = full.to_string_lossy();
             let label = super::row_layout::label_width(ui.available_size().x);
-            let width = ui.available_size().x - END_W;
-            FormRow::new("Source").help(&full).show(ui, |ui| {
-                ReadSlot::new(file)
+            // The name of the file is not cut: the label goes above it before.
+            let font = ui.style().fonts.body;
+            let name_w = ui.painter().measure_text(file, font, None).x + 4.0 * GAP;
+            let whole = ui.available_size().x - END_W;
+            let above = whole - label < name_w + GAP + FIELD_H;
+            if above {
+                let line = ui.allocate(Vec2::new(whole, LABEL_ABOVE_H - GAP));
+                let about = LabelOf {
+                    text: "Source",
+                    help: &full,
+                    ..Default::default()
+                };
+                draw_label(ui, line, line, about, whole);
+            }
+            let mut row = FormRow::new("Source").help(&full);
+            if above {
+                row = row.label_width(0.0);
+            }
+            row.show(ui, |ui| {
+                let width = ui.available_size().x;
+                ui.row(FIELD_H, |ui| {
+                    ui.set_spacing(GAP);
+                    ReadSlot::new(file)
+                        .why(&full)
+                        .width((width - FIELD_H - GAP).max(1.0))
+                        .show(ui);
+                    ui.name_next("reveal source");
+                    let more = icons.get("more").copied();
+                    facts::actions(ui, &path, more, asset_browser);
+                });
+            });
+            FormRow::new("Folder").help(&full).show(ui, |ui| {
+                ReadSlot::new(&folder)
                     .why(&full)
                     .width(ui.available_size().x)
                     .show(ui);
             });
-            FormRow::new("Folder")
-                .name("Source")
-                .help(&full)
-                .show(ui, |ui| {
-                    let font = ui.style().fonts.body;
-                    let room = (ui.available_size().x - 2.0 * ui.style().spacing.button_padding.x)
-                        .max(0.0);
-                    let name = ui.painter().elide(&folder, font, room, Elide::Middle);
-                    ui.name_next("reveal source");
-                    if Button::new(name)
-                        .tooltip(format!("Open Folder\n{full}"))
-                        .tab_stop()
-                        .show(ui)
-                        .clicked
-                    {
-                        asset_browser
-                            .events
-                            .push(AssetBrowserEvent::RevealInExplorer {
-                                path: path.clone().into(),
-                            });
-                    }
-                });
-            let pending = changes.settings != data.original.settings;
-            let row = ui.allocate(Vec2::new(width, FIELD_H + 2.0));
-            let options = UiOptions {
-                padding: Vec2::ZERO,
-                spacing: 0.0,
-            };
-            let (actions, _) =
-                ui.run_at(row, Direction::TopDown, id.with("actions"), options, |ui| {
-                    import_actions(ui, file, pending)
-                });
-            if actions == Some(0) && pending {
-                changes.settings.clone_from(&data.original.settings);
-            } else if actions.is_some() {
-                reimport = true;
-            }
             let was = &data.original.settings;
             let obj = path.to_ascii_lowercase().ends_with(".obj");
             let animations = !obj && (data.has_clips || !was.import_animations);
@@ -327,10 +323,24 @@ fn details(
                 Note::new(why).warning().show(ui);
             }
             if pending {
-                Note::new(
-                    "Saving or reimporting rebuilds the mesh and clips. The source stays intact.",
-                )
-                .show(ui);
+                let why = "Saving or reimporting rebuilds the mesh and clips. The source stays \
+                           intact.";
+                super::asset_docs::note(ui, Note::new(why));
+            }
+            // Below all that they use.
+            let row = ui.allocate(Vec2::new(ui.available_size().x - END_W, FIELD_H + 2.0));
+            let options = UiOptions {
+                padding: Vec2::ZERO,
+                spacing: 0.0,
+            };
+            let (actions, _) =
+                ui.run_at(row, Direction::TopDown, id.with("actions"), options, |ui| {
+                    import_actions(ui, file, pending)
+                });
+            if actions == Some(0) && pending {
+                changes.settings.clone_from(&data.original.settings);
+            } else if actions.is_some() {
+                reimport = true;
             }
         });
     }

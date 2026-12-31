@@ -361,20 +361,19 @@ pub fn marked_text_family(
     let mut width = |text: &str| painter.measure_text_family(text, font, None, family).x;
     let (from, to) = (width(&text[..found.start]), width(&text[..found.end]));
     let height = painter.measure_text_family(text, font, None, family).y;
-    // On whole points, or its line of one would be a blur.
     let top = at.y.round();
     let bottom = (at.y + height).round();
     let ground = Rect::from_min_max(
         Pos2::new(at.x + from - 1.0, top),
         Pos2::new(at.x + to + 1.0, bottom),
     );
-    let line = Rect::from_min_max(Pos2::new(ground.min.x, bottom - 1.0), ground.max);
-    // That of a selection, with its orange line.
-    painter.rect_filled(ground, 0.0, palette.selection_fill);
-    painter.rect_filled(line, 0.0, palette.accent_active);
+    // Lighter than a row that is selected, on which it is to be seen, too. Without the orange
+    // line, which says that something is chosen.
+    let light = palette.stroke_strong.lerp(Color::WHITE, 0.08);
+    painter.rect_filled(ground, 2.0, light);
     for (x, part, color) in [
         (0.0, &text[..found.start], color),
-        (from, &text[found.clone()], palette.text),
+        (from, &text[found.clone()], Color::WHITE),
         (to, &text[found.end..], color),
     ] {
         painter.text_family(at + Vec2::new(x, 0.0), part, font, color, None, family);

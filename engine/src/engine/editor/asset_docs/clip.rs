@@ -91,6 +91,8 @@ pub struct ClipDoc {
     pub now: f32,
     pub is_playing: bool,
     pub is_looped: bool,
+    /// Where the menu of the timeline was opened, in seconds.
+    pub menu_at: f32,
     last_frame: Option<Instant>,
     pub preview: ClipPreview,
     /// The tab was drawn, so it wants a picture.
@@ -123,6 +125,7 @@ impl ClipDoc {
             now: 0.0,
             is_playing: true,
             is_looped: true,
+            menu_at: 0.0,
             last_frame: None,
             preview: ClipPreview::default(),
             is_drawn: false,

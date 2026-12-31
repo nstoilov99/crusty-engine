@@ -17,8 +17,15 @@ use crate::engine::editor::pick_list::line_text;
 pub(super) const TIME_W: f32 = 84.0;
 /// The bar has the buttons for a step if it is at least this wide.
 const STEPS_FROM: f32 = 420.0;
-/// How far an arrow key goes: one frame at the preview rate.
+/// How far an arrow key goes in a clip and a curve: one frame at the preview rate.
 pub(super) const STEP: f32 = 1.0 / 30.0;
+
+/// How far one step goes, and what the tooltip says of it.
+#[derive(Clone, Copy)]
+pub(super) struct Step {
+    pub seconds: f32,
+    pub words: &'static str,
+}
 
 pub(crate) struct Transport {
     pub id: Id,
@@ -45,14 +52,22 @@ pub(crate) enum Wish {
 impl Transport {
     /// At the left end of `bar`. Returns where the rest of the bar begins.
     pub(super) fn show(self, ui: &mut Ui, bar: Rect, panel: &Panel) -> (Option<Wish>, f32) {
-        self.controls_with_step(
-            ui,
-            bar,
-            panel.icons,
-            panel.has_keys,
-            false,
-            "1 frame (1/30 s)",
-        )
+        let frame = Step {
+            seconds: STEP,
+            words: "1 frame (1/30 s)",
+        };
+        self.with_step(ui, bar, panel, frame)
+    }
+
+    /// The same with steps of this length.
+    pub(super) fn with_step(
+        self,
+        ui: &mut Ui,
+        bar: Rect,
+        panel: &Panel,
+        step: Step,
+    ) -> (Option<Wish>, f32) {
+        self.controls_with_step(ui, bar, panel.icons, panel.has_keys, false, step)
     }
 
     /// Curve authors can also place a key past the current end.
@@ -64,10 +79,13 @@ impl Transport {
         has_keys: bool,
         extend: bool,
     ) -> (Option<Wish>, f32) {
-        self.controls_with_step(ui, bar, icons, has_keys, extend, "1/30 s")
+        let step = Step {
+            seconds: STEP,
+            words: "1/30 s",
+        };
+        self.controls_with_step(ui, bar, icons, has_keys, extend, step)
     }
 
-    /// The clip editor moves one frame. Sounds and curves step in seconds.
     fn controls_with_step(
         self,
         ui: &mut Ui,
@@ -75,14 +93,14 @@ impl Transport {
         icons: &HashMap<String, TextureId>,
         has_keys: bool,
         extend: bool,
-        step_by: &str,
+        by: Step,
     ) -> (Option<Wish>, f32) {
         let icon_for = |name: &str| icons.get(name).copied();
         let style = ui.style();
         let (pad, height) = (style.spacing.padding, style.metrics.control_height);
         let step = height + 4.0;
         let mut left = bar.min.x + pad;
-        let mut wish = self.by_key(ui, has_keys);
+        let mut wish = self.by_key(ui, has_keys, by.seconds);
 
         // Not the green one of the toolbar, which plays the game.
         let (icon, tip) = match self.is_running {
@@ -99,13 +117,18 @@ impl Transport {
         }
         left += step;
         let steps = [
-            ("Step back", "arrow-left", "Step Back (Left)", -STEP),
-            ("Step forward", "arrow-right", "Step Forward (Right)", STEP),
+            ("Step back", "arrow-left", "Step Back (Left)", -by.seconds),
+            (
+                "Step forward",
+                "arrow-right",
+                "Step Forward (Right)",
+                by.seconds,
+            ),
         ];
         // The keys are left in a narrow tab.
         let steps = steps.iter().filter(|_| bar.width() >= STEPS_FROM);
         for (name, icon, tip, seconds) in steps {
-            let tip = format!("{tip}\n{step_by}");
+            let tip = format!("{tip}\n{}", by.words);
             let button = bar_button(ui, bar, left, name, icon_for(icon), &tip);
             if button.show(ui).clicked {
                 wish = Some(self.go(self.now + seconds));
@@ -147,7 +170,7 @@ impl Transport {
         Wish::GoTo(to.clamp(0.0, self.length))
     }
 
-    fn by_key(&self, ui: &Ui, has_keys: bool) -> Option<Wish> {
+    fn by_key(&self, ui: &Ui, has_keys: bool, step: f32) -> Option<Wish> {
         if !has_keys {
             return None;
         }
@@ -161,8 +184,8 @@ impl Transport {
         let keys = [
             (Key::Home, Wish::ToStart),
             (Key::End, self.go(self.length)),
-            (Key::ArrowLeft, self.go(self.now - STEP)),
-            (Key::ArrowRight, self.go(self.now + STEP)),
+            (Key::ArrowLeft, self.go(self.now - step)),
+            (Key::ArrowRight, self.go(self.now + step)),
         ];
         let mut pressed = keys
             .into_iter()

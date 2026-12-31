@@ -10,7 +10,7 @@ use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, FormRow, Note};
 use super::facts;
 use super::sound::{part_of, Playing, SoundDoc};
 use super::timeline::{Seen, Timeline};
-use super::transport::{Transport, Wish};
+use super::transport::{Step, Transport, Wish};
 use super::{note, split_bar, top_note, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::asset_browser::BrowserKind;
@@ -31,6 +31,11 @@ const HINTS: &[(&str, &str)] = &[
 /// Without the key that would play it.
 const MUTE_HINTS: &[(&str, &str)] = &[HINTS[1], HINTS[2], HINTS[3], HINTS[4]];
 const NO_DEVICE: &str = "No audio device was found, so nothing can be heard";
+/// A sound has no frames: short enough to find where a beat begins.
+const STEP: Step = Step {
+    seconds: 0.01,
+    words: "10 ms",
+};
 /// The wave does not touch the edges.
 const FULL: f32 = 0.9;
 
@@ -159,7 +164,7 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut SoundDoc, panel: &Panel) {
         length: doc.length,
         blocked: (!doc.has_device).then_some(NO_DEVICE),
     };
-    let (wish, left) = transport.controls(ui, bar, panel.icons, panel.has_keys, false);
+    let (wish, left) = transport.with_step(ui, bar, panel, STEP);
     match wish {
         Some(Wish::PlayOrPause) => doc.play_or_pause(),
         Some(Wish::ToStart) => doc.stop(),

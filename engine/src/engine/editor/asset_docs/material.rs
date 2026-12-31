@@ -414,13 +414,52 @@ impl MaterialDoc {
         }
     }
 
-    /// How many values of an instance are its own.
-    pub fn count_own(&self) -> usize {
-        let own = MaterialField::FACTORS.into_iter();
-        own.filter(|what| self.is_own(*what)).count()
+    /// Which of the color and the strength of the glow is not the default. A file has both as
+    /// one value, and the panel a row for each.
+    pub fn is_glow_own(&mut self) -> [bool; 2] {
+        let default = self.default_glow();
+        let Some(default) = default.filter(|_| self.is_own(MaterialField::Emissive)) else {
+            return [false; 2];
+        };
+        let (color, strength) = self.glow();
+        [color != default.0, strength != default.1]
     }
 
-    /// In panel order. Glow color and strength form a single override.
+    /// The color and the strength of the glow that are the default.
+    pub fn default_glow(&self) -> Option<([f32; 3], f32)> {
+        Some(split_glow(self.default_factors()?.emissive))
+    }
+
+    /// Back to the default color, or to the default strength of the glow.
+    pub fn reset_glow(&mut self, strength: bool) {
+        let own = self.is_glow_own();
+        if !own[usize::from(!strength)] {
+            // The other one is as before: the value is that of the default to the last digit.
+            return self.reset(MaterialField::Emissive);
+        }
+        let Some(default) = self.default_glow() else {
+            return;
+        };
+        let now = self.glow();
+        match strength {
+            true => self.set_glow(now.0, default.1),
+            false => self.set_glow(default.0, now.1),
+        }
+        self.dragged = None;
+    }
+
+    /// The rows of the panel with a value that an instance can have of its own.
+    pub const ROWS: usize = MaterialField::FACTORS.len() + 1;
+
+    /// How many of the [`ROWS`](Self::ROWS) have a value of the instance's own.
+    pub fn count_own(&mut self) -> usize {
+        let glow = self.is_glow_own().into_iter().filter(|own| *own).count();
+        let others = MaterialField::FACTORS.into_iter();
+        let others = others.filter(|what| *what != MaterialField::Emissive);
+        others.filter(|what| self.is_own(*what)).count() + glow
+    }
+
+    /// In the order of the panel.
     pub fn first_change(&self) -> Option<MaterialField> {
         MaterialField::FACTORS
             .into_iter()
@@ -738,10 +777,29 @@ mod tests {
         doc.undo();
         assert_eq!(doc.count_own(), 1);
         assert_eq!(doc.first_change(), Some(MaterialField::BaseColor));
+        // Two rows, and one value in the file.
         doc.set_glow([0.5; 3], 3.0);
-        assert_eq!(doc.count_own(), 2);
+        assert_eq!(doc.count_own(), 3);
         doc.reset(MaterialField::BaseColor);
         assert_eq!(doc.first_change(), Some(MaterialField::Emissive));
+    }
+
+    #[test]
+    fn color_and_strength_of_the_glow_go_back_one_by_one() {
+        let (_folder, files) = content();
+        let mut doc = open(&files, "props/red.matinst");
+        doc.reset(MaterialField::BaseColor);
+        let default = doc.default_glow().unwrap();
+        doc.set_glow([0.5, 0.25, 0.1], 3.0);
+        assert_eq!(doc.is_glow_own(), [true, true]);
+        doc.reset_glow(true);
+        assert_eq!(doc.glow(), ([0.5, 0.25, 0.1], default.1));
+        assert_eq!((doc.is_glow_own(), doc.count_own()), ([true, false], 1));
+        doc.reset_glow(false);
+        assert_eq!(doc.count_own(), 0);
+        assert_eq!(doc.factors(), doc.default_factors().unwrap());
+        doc.undo();
+        assert_eq!(doc.is_glow_own(), [true, false]);
     }
 
     #[test]

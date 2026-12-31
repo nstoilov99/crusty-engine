@@ -212,6 +212,8 @@ pub(super) struct About<'a> {
     pub numbers: usize,
     /// They are no numbers, but on or off.
     pub switches: bool,
+    /// The room that the value needs: with less beside the label it is below that.
+    pub least: f32,
     /// The value is not the default, or not that of the prefab: the label says so.
     pub is_changed: bool,
     /// The key that opens the whole help, which the help of the row names.
@@ -236,6 +238,7 @@ impl<'a> About<'a> {
             input_name: None,
             numbers: 1,
             switches: false,
+            least: 0.0,
             is_changed: false,
             help_key: "",
             mark: "",
@@ -254,6 +257,7 @@ impl<'a> About<'a> {
             input_name: InputName::of(&field.flags),
             numbers: 1,
             switches: false,
+            least: 0.0,
             is_changed: false,
             help_key: "",
             mark: "",
@@ -361,7 +365,7 @@ pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> Line {
         true => (width - start - END_W + GAP) / about.numbers as f32 - GAP,
         false => cell_widths(width - start - END_W, about.numbers).0,
     };
-    let is_below = about.numbers > 1 && each < least;
+    let is_below = about.numbers > 1 && each < least || width - start - END_W < about.least;
     let height = if is_below {
         LABEL_ABOVE_H + FIELD_H
     } else {

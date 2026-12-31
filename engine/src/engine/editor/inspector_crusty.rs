@@ -42,7 +42,7 @@ use super::object_values_crusty::{object_value_rows, read_object_values, SceneOb
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
 use super::prefab_apply::Applied;
-use super::property_panel::{header, rows_area, section, Bar, Header, Tile, BODY_X};
+use super::property_panel::{header, rows_area, section, Bar, BarAction, Header, Tile, BODY_X};
 use super::read_rows::{
     number_slot, path_text, read_out, slot, word, Pictures, Piece, ReadRows, SLOT_PAD,
 };
@@ -72,9 +72,14 @@ use crate::engine::scene::links::{Override, Part, TRANSFORM};
 
 /// The section with what the game does right now, and what it is called while that stands still.
 const LIVE: &str = "Live";
+/// On the bar of a component while the game runs.
+const COPY_LIVE: BarAction<'static> = BarAction {
+    label: "Copy Values",
+    short: "Copy",
+    tip: "Copy Values\nKeeps what the game has now. Stop, then choose Paste Values in the menu of \
+          the component.",
+};
 const PAUSED: &str = "Paused values";
-/// The gravity with its unit needs this much.
-const NUMBER_W: f32 = 90.0;
 /// Of what it says when the search finds nothing.
 const NOTHING_H: f32 = 150.0;
 /// What a search field needs beside its hint: the glass, the edges and the \u{d7}.
@@ -321,7 +326,7 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, mod
             ui.painter().text_family(at, &id, font, dim, None, mono);
             if read_only {
                 let small = Rect::from_min_max(small.min, Pos2::new(end - 6.0, small.max.y));
-                say_read_only(ui, small, mode);
+                say_read_only(ui, small);
                 return;
             }
             let registry = shown.targets.registry.iter();
@@ -332,7 +337,7 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, mod
             }
         }
         _ if read_only => {
-            say_read_only(ui, small, mode);
+            say_read_only(ui, small);
             return;
         }
         // More than there is room for.
@@ -423,7 +428,7 @@ fn render_scene_settings(
     let header = header(ui, tile);
     if read_only {
         header.say(ui, name, "");
-        say_read_only(ui, header.small, mode);
+        say_read_only(ui, header.small);
     } else {
         header.say(ui, name, about);
     }
@@ -485,35 +490,26 @@ fn scene_rows(
         });
 
         group_label(ui, "Physics");
-        let is_below = property_row(ui, "Gravity", |ui| {
-            let mut all = ui.available();
+        property_row(ui, "Gravity", |ui| {
             let number = format_number(settings.gravity_z, 1, 2);
-            // It leads to where the number is set, behind the number: in words, as a gear
-            // alone says nothing of it.
-            let button = Button::new("Project\u{2026}").ghost().tooltip(
-                "Open Project Settings \u{25b8} Physics\nGravity is the same in every scene.",
-            );
-            let button = button.enabled(!read_only);
-            let width = button.desired_size(ui).x.ceil();
-            // Below it where both side by side have no room, as the button of the collision.
-            let is_below = all.width() - width - 4.0 < NUMBER_W;
-            let at = match is_below {
-                true => Pos2::new(all.min.x, all.max.y + 4.0),
-                false => Pos2::new(all.max.x - width, all.min.y),
-            };
-            if !is_below {
-                all.max.x = at.x - 4.0;
-            }
-            number_slot(ui, all, &number, "m/s\u{b2}");
-            let at = Rect::from_min_size(at, Vec2::new(width, FIELD_H));
-            ui.name_next("Change\u{2026}");
-            if button.at(at).show(ui).clicked {
-                *request = Some(InspectorRequest::OpenPhysicsSettings);
-            }
-            is_below
+            number_slot(ui, ui.available(), &number, "m/s\u{b2}");
         });
-        if is_below {
-            ui.allocate(Vec2::new(0.0, FIELD_H));
+        // It leads to where the number is set.
+        let edit = Button::new("Edit in Project Settings\u{2026}")
+            .tooltip("Opens Project Settings \u{25b8} Physics\nGravity is the same in every scene.")
+            .enabled(!read_only);
+        let width = edit.desired_size(ui).x.ceil();
+        let row = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
+        // Below the number, or to where that ends if it is wider.
+        let left = row.min.x + label_width(row.width());
+        let left = left.min(row.max.x - END_W - width).max(row.min.x);
+        let at = Rect::from_min_size(Pos2::new(left, row.min.y), Vec2::new(width, FIELD_H));
+        let clicked = ui.named("Gravity", |ui| {
+            ui.name_next("Change\u{2026}");
+            edit.at(at).show(ui).clicked
+        });
+        if clicked {
+            *request = Some(InspectorRequest::OpenPhysicsSettings);
         }
 
         let needs_cook = settings.collision == CookedCollision::Missing && !read_only;
@@ -760,11 +756,11 @@ fn component_section(
 ) -> Option<Chosen> {
     let title = bar.title;
     let section = bar.show(ui);
-    let mut chosen = None;
+    let mut chosen = section.is_acted.then_some(Chosen::Copy);
     let at = section.opens_menu(ui);
     context_menu_at(ui, ("inspector_section_ctx", title), at, |ui| {
         ui.named(title, |ui| {
-            chosen = section_menu(ui, menu);
+            chosen = section_menu(ui, menu).or(chosen);
         });
     });
     section.body(ui, body);
@@ -1253,7 +1249,7 @@ fn read_components(
         };
         section(ui, bar, |ui| {
             for live in &lives {
-                live_rows(ui, panel, shown, &objects, live);
+                live_rows(ui, panel, shown, &objects, live, paused);
             }
         });
     }
@@ -1265,6 +1261,7 @@ fn read_components(
         let bar = Bar {
             mark: &shown.search,
             more: Some(shown.icon("more")),
+            action: cannot_copy(&values).is_none().then_some(COPY_LIVE),
             ..Bar::new(shown.icon(icon_of(key)), &title)
         };
         // Nothing of it can be changed now, but what is found while the game runs can be kept.
@@ -1284,7 +1281,7 @@ fn read_components(
             let mut rows = ReadRows::new(&objects, others);
             rows.help_key = &shown.help_key;
             rows.mark = &shown.search;
-            rows.is_moving = key == TRANSFORM;
+            rows.is_moving = key == TRANSFORM && !paused;
             rows.pictures = Some(Pictures {
                 assets: &mut *assets,
                 icons: shown.icons,
@@ -1330,6 +1327,7 @@ fn live_rows(
     shown: &Shown<'_>,
     objects: &SceneObjects<'_>,
     live: &Live<'_>,
+    paused: bool,
 ) {
     let Some((value, others)) = live.values.split_first() else {
         return;
@@ -1340,7 +1338,8 @@ fn live_rows(
     rows.help_key = &shown.help_key;
     rows.mark = &shown.search;
     rows.is_live = true;
-    rows.is_moving = true;
+    // At rest its numbers have the decimals that their fields have.
+    rows.is_moving = !paused;
     let is_switch = |it: &&&Field| it.kind == Kind::Bool;
     let switches: Vec<&Field> = live.fields.iter().filter(is_switch).copied().collect();
     ui.named(&live.title, |ui| {
@@ -1507,18 +1506,30 @@ fn shown_fields<'a>(
 /// Says once for the whole panel why nothing in it can be changed: in the small line of the
 /// header, so that no row is lower than before. The keys and the state itself are in the
 /// picture.
-fn say_read_only(ui: &mut Ui, line: Rect, mode: PlayMode) {
-    let text = match mode {
-        PlayMode::Paused => "Read-only until you stop",
-        _ => "Read-only while the game runs",
-    };
+fn say_read_only(ui: &mut Ui, line: Rect) {
+    const WHY: &str = "Read-only while the game runs";
     let style = ui.style();
-    let (font, color) = (style.fonts.small, style.palette.text);
-    let shown = ui.painter().elide(text, font, line.width(), Elide::End);
-    ui.painter().text(line.min, &shown, font, color, None);
+    let (font, color) = (style.fonts.body, style.palette.text);
+    let mut painter = ui.painter();
+    // The longest that has room.
+    let texts = ["Read-only. Values go back at Stop", WHY, "Read-only"];
+    let fits = |text: &&str| painter.measure_text(text, font, None).x <= line.width();
+    let text = texts.into_iter().find(fits).unwrap_or(texts[2]);
+    let height = painter.measure_text(text, font, None).y;
+    // Larger than the line below a name is: up from where that ends.
+    let at = Pos2::new(line.min.x, line.max.y - height);
+    let all = Rect::from_min_max(at, line.max);
+    painter.text(at, text, font, color, None);
     ui.name_next("read-only");
     let id = Id::new("inspector read-only");
-    ui.record(id, WidgetKind::Label, text, line);
+    ui.record(id, WidgetKind::Label, text, all);
+    if ui.contains_pointer(all) {
+        let tip = format!(
+            "{WHY}\nStop puts every value back. To keep some, use Copy Values on the bar of the \
+             component, then paste them after Stop."
+        );
+        show_tooltip_for(ui, all, &tip);
+    }
 }
 
 /// Above the rows of a component: why it does nothing, or where its values come from. What
@@ -3861,9 +3872,9 @@ mod tests {
                 screen.mode = mode;
                 screen.at("filter");
                 let fields = screen.fields(&title);
-                // The menu of the bar only copies.
-                let menu = format!("{title}/menu");
-                for (field, kind) in fields.iter().filter(|(field, _)| *field != menu) {
+                // The two buttons of the bar only copy.
+                let bar = ["menu", "action"].map(|it| format!("{title}/{it}"));
+                for (field, kind) in fields.iter().filter(|(field, _)| !bar.contains(field)) {
                     assert_eq!(*kind, WidgetKind::Label, "{field}");
                 }
                 // The first field that always has a row.
@@ -3933,10 +3944,11 @@ mod tests {
                     .filter_map(|it| it.strip_prefix(row))
                     .any(|rest| rest.is_empty() || rest.starts_with('/'))
             };
-            only_one.extend(read.iter().filter(|row| !is_in(row, &edit)).cloned());
-            // The button of the bar is no row.
-            let menu = format!("{title}/menu");
-            for row in edit.iter().filter(|row| **row != menu) {
+            // The buttons of the bar are no rows.
+            let bar = ["menu", "action"].map(|it| format!("{title}/{it}"));
+            let of_read = read.iter().filter(|row| !bar.contains(row));
+            only_one.extend(of_read.filter(|row| !is_in(row, &edit)).cloned());
+            for row in edit.iter().filter(|row| !bar.contains(row)) {
                 // A button of the row, whose name is not one of a field.
                 let row = match row.rsplit_once('/') {
                     Some((above, button)) if buttons.contains(&button) => above,
@@ -3948,6 +3960,25 @@ mod tests {
             }
         }
         assert!(only_one.is_empty(), "in one of them only: {only_one:#?}");
+    }
+
+    #[test]
+    fn copy_values_on_the_bar_keeps_them_for_after_the_game() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show_text("RigidBody", "(gravity_scale: 0.5)");
+        assert!(!screen.has("Rigid Body/action"), "only while the game runs");
+        screen.mode = PlayMode::Playing;
+        screen.at("filter");
+        screen.click("Rigid Body/action");
+        screen.mode = PlayMode::Edit;
+        for entry in ["Reset to Defaults", "Paste Values"] {
+            screen.click("Rigid Body/menu");
+            screen.click(&format!("context/Rigid Body/{entry}"));
+        }
+        let value = screen.value("RigidBody").expect("there");
+        assert_eq!(value.field("gravity_scale"), Some(&Value::F32(0.5)));
     }
 
     #[test]
@@ -4091,7 +4122,7 @@ mod tests {
         screen.world.insert_one(entity, movement).expect("there");
         screen.at("filter");
         for (field, says) in [
-            ("read-only", "Read-only while the game runs"),
+            ("read-only", "Read-only. Values go back at Stop"),
             ("Live/Character Movement/Grounded", "Grounded"),
             ("Live/Character Movement/Speed", "1.6 m/s"),
             // It has one decimal on the screen, and a script reads them all.

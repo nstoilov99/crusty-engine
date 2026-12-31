@@ -182,7 +182,8 @@ rows share, and 24px at the end for the way back.
 
 - A search without a result: `EmptyState::nothing_matches(&search)`; `show` returns true to clear it.
 - What a search has found stands out in labels and in texts: `FormRow::mark(query)`, `Note::mark(query)`.
-  The letters are on `selection_fill` with a 1px `accent_active` line.
+  The letters are white on a gray ground that shows on a selected row, too. Never orange: that is
+  for what is chosen.
   Every list, tree and tile does it, with `marked_text(ui, at, text, query, size, colour)`; bold is not
   for it. What has the letters in its name comes before what has them in its explanation.
 - Nothing there yet: `EmptyState::new("No sounds yet").button(Button::new("Import…"))`.
