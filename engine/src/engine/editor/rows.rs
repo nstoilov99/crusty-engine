@@ -10,6 +10,7 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
+use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
     show_tooltip_for, unit_suffix, Button, Checkbox, ColorField, ComboBox, DragValue,
     EyedropperState, Popup, SelectableValue, TextEdit, MIXED,
@@ -335,14 +336,13 @@ pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> Line {
     let width = ui.available_size().x;
     let start = label_width(width);
     let count = about.numbers as f32;
-    // A long unit is in the last field, and all of them are as wide.
-    let longer = about.unit.chars().count().saturating_sub(1) as f32;
-    let least = if about.switches {
-        NARROW_SWITCH
-    } else {
-        NARROW + 6.0 * longer
+    // The unit is in the last field, which is that much wider than the others.
+    let (least, unit) = match about.switches {
+        true => (NARROW_SWITCH, 0.0),
+        false => (NARROW, unit_room(ui, about.unit)),
     };
-    let is_below = about.numbers > 1 && (width - start - END_W + GAP) / count - GAP < least;
+    let each = (width - start - END_W + GAP - unit) / count - GAP;
+    let is_below = about.numbers > 1 && each < least;
     let height = if is_below {
         LABEL_ABOVE_H + FIELD_H
     } else {
@@ -410,6 +410,23 @@ fn drag<'a>(ui: &Ui, field: DragValue<'a>) -> DragValue<'a> {
     field.height(FIELD_H).fill(ui.style().palette.input)
 }
 
+/// The room of a unit at the end of the last of the fields that are side by side. It is
+/// there for those without one, too: the fields of all such rows are below each other.
+pub(super) fn unit_room(ui: &mut Ui, unit: &str) -> f32 {
+    let small = ui.style().fonts.small;
+    let unit = if unit.is_empty() { "m" } else { unit };
+    let mut painter = ui.painter();
+    let wide = painter.measure_text_family(unit, small, None, FontFamily::Mono);
+    wide.x + 3.0
+}
+
+/// How wide `count` fields side by side are in `width`, and the last of them with the
+/// `unit`: each has as much room for its letter and its number.
+pub(super) fn cell_widths(ui: &mut Ui, width: f32, count: f32, unit: &str) -> (f32, f32) {
+    let each = ((width - (count - 1.0) * GAP - unit_room(ui, unit)) / count).floor();
+    (each, width - (count - 1.0) * (each + GAP))
+}
+
 /// The numbers of a vector, each with the colour and the letter of its axis. The `unit` is
 /// that of all of them and stands once, in the last. Returns which of them are new.
 fn vector(
@@ -423,11 +440,12 @@ fn vector(
     let [x, y, z] = axis_colors();
     let axes = [("X", x), ("Y", y), ("Z", z)];
     let count = numbers.len() as f32;
-    let width = (width - (count - 1.0) * GAP) / count;
+    let (each, most) = cell_widths(ui, width, count, unit);
     let last = numbers.len().saturating_sub(1);
     let numbers = numbers.iter_mut().enumerate();
     let is_new = numbers.map(|(place, number)| {
         let (before, mixed) = (*number, mixed[place]);
+        let width = if place == last { most } else { each };
         let field = look(drag(ui, DragValue::new(number)).width(width)).mixed(mixed);
         let field = field.unit(if place == last { unit } else { "" });
         let out = match axes.get(place) {
@@ -530,10 +548,15 @@ impl<'a> Rows<'a> {
             true => &field.default,
             false => field.when_missing(),
         });
-        let is_set = value.is_some_and(|value| only_set || *value != field.default);
+        // A choice of the same case differs in the rows below it, which say so themselves.
+        let differs = |value: &Value| match (value, &field.default) {
+            (Value::Choice(case, _), Value::Choice(default, _)) => case != default,
+            (value, default) => value != default,
+        };
+        let is_set = value.is_some_and(|value| only_set || differs(value));
         let here = [&self.path[..], &[Step::Field(field.key.clone())]].concat();
         let mut others = self.others.iter().filter_map(|other| other.at(&here));
-        let is_set = is_set || (!only_set && others.any(|other| *other != field.default));
+        let is_set = is_set || (!only_set && others.any(differs));
         let default = is_set.then_some(End::Reset(&field.default));
         let back = self.back.clone();
         let (is_own, end) = self.end_at(&back, &here, value, default);
@@ -1294,7 +1317,7 @@ impl<'a> Rows<'a> {
         let (text, color, picture) = match &object {
             _ if picking => ("Click an object", style.palette.accent_active, None),
             None if mixed => (MIXED, style.palette.text_secondary, None),
-            None => ("Not set", style.palette.text_secondary, None),
+            None => ("None", style.palette.text_secondary, None),
             Some(None) => ("Not in the scene", Palette::invariant_status().error, None),
             Some(Some(it)) => (&*it.name, style.palette.text, Some(it.picture)),
         };
@@ -1342,7 +1365,7 @@ impl<'a> Rows<'a> {
         let list = PickList {
             id,
             anchor: field,
-            nothing: Some("Not set"),
+            nothing: Some("None"),
             hint: "Search objects",
             empty: "No objects yet",
             mixed,
