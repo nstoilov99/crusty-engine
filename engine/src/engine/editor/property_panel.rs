@@ -5,7 +5,7 @@
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
-use crusty_gui::paint::TextureId;
+use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{context_menu_opens, Button, ScrollArea};
 
@@ -150,6 +150,16 @@ pub(super) struct Bar<'a> {
     pub state: Option<&'a str>,
     /// A button for its menu, with this picture. See [`Section::opens_menu`].
     pub more: Option<Option<TextureId>>,
+    /// A button before that one, which only the bar with the pointer or the keyboard shows.
+    pub action: Option<BarAction<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct BarAction<'a> {
+    pub label: &'a str,
+    /// Where the bar has no room for that beside its title.
+    pub short: &'a str,
+    pub tip: &'a str,
 }
 
 /// A bar and its rows, for one that has no menu.
@@ -164,6 +174,8 @@ pub(super) struct Section<'a> {
     row: Rect,
     /// Below the button of its menu, when that was clicked.
     clicked: Option<Pos2>,
+    /// The button of its [`BarAction`] was clicked.
+    pub is_acted: bool,
 }
 
 impl<'a> Bar<'a> {
@@ -178,6 +190,7 @@ impl<'a> Bar<'a> {
             mark: "",
             state: None,
             more: None,
+            action: None,
         }
     }
 
@@ -198,6 +211,14 @@ impl<'a> Bar<'a> {
         let end = match self.more {
             Some(_) => menu.min.x - 2.0,
             None => right - MARGIN,
+        };
+        let act = self
+            .action
+            .map(|it| ActionButton::of(ui, it, id, self.title, row, end));
+        // It has the room of the title only while it is shown.
+        let end = match &act {
+            Some(act) if act.is_shown => act.rect.min.x - 6.0,
+            _ => end,
         };
         let fold = Rect::from_min_max(row.min, Pos2::new(end, row.max.y));
         // Before `interact`, which itself creates the memory entry.
@@ -269,13 +290,73 @@ impl<'a> Bar<'a> {
                 button.at(menu).show(ui).clicked
             })
         });
+        let is_acted = act.is_some_and(|act| ui.named(self.name, |ui| act.show(ui)));
         let below = Pos2::new(menu.min.x, menu.max.y);
         Section {
             name: self.name,
             is_open,
             row,
             clicked: clicked.then_some(below),
+            is_acted,
         }
+    }
+}
+
+/// The button of a [`BarAction`]. It is always there for Tab, and painted only at times.
+struct ActionButton {
+    id: Id,
+    button: Button,
+    rect: Rect,
+    is_shown: bool,
+}
+
+impl ActionButton {
+    /// Before `end`, in the bar at `row` whose title is this one.
+    fn of(ui: &mut Ui, it: BarAction<'_>, bar: Id, title: &str, row: Rect, end: f32) -> Self {
+        const HEIGHT: f32 = 20.0;
+        let font = ui.style().fonts.body;
+        let title = ui.painter().measure_text(title, font, None).x;
+        // Behind the picture and the title.
+        let start = row.min.x + BODY_X + 22.0 + title + 8.0;
+        let mut button = Button::new(it.label);
+        let mut width = button.desired_size(ui).x;
+        if start + width > end {
+            button = Button::new(it.short);
+            width = button.desired_size(ui).x;
+        }
+        let at = Pos2::new(end - width, row.center().y - HEIGHT * 0.5);
+        let id = bar.with("action");
+        let has_keys = ui.ctx().memory.data_get(id).copied().unwrap_or(false);
+        Self {
+            id,
+            // A click leaves the keys where they are: the game can have them.
+            button: button.tooltip(it.tip).takes_focus(false).tab_stop(),
+            rect: Rect::from_min_size(at, Vec2::new(width, HEIGHT)),
+            is_shown: has_keys || ui.contains_pointer(row),
+        }
+    }
+
+    fn show(self, ui: &mut Ui) -> bool {
+        let options = UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        };
+        if !self.is_shown {
+            let nothing = Rect::from_min_size(self.rect.min, Vec2::ZERO);
+            ui.ctx_mut().paint.push(PaintCmd::PushClip(nothing));
+        }
+        let across = Direction::LeftToRight;
+        let (response, _) = ui.run_at(self.rect, across, self.id, options, |ui| {
+            ui.name_next("action");
+            self.button.at(self.rect).show(ui)
+        });
+        if !self.is_shown {
+            ui.ctx_mut().paint.push(PaintCmd::PopClip);
+        }
+        let memory = &mut ui.ctx_mut().memory;
+        let has_keys = memory.focused_widget == Some(response.id);
+        memory.data_insert(self.id, has_keys);
+        response.clicked
     }
 }
 
