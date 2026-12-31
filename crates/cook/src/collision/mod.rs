@@ -10,9 +10,10 @@ mod mesh;
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::format::{collision_hash, CollisionManifest};
 use game_shared::net::schema::WORLD_COLLISION;
+use game_shared::props::{self, Prop, PropList};
 use game_shared::terrain::{sector_of, Terrain, SECTOR_CELLS};
 use game_shared::world_manifest::WorldManifest;
-use geometry::Ground;
+use geometry::{Ground, Streamed};
 use glam::IVec2;
 use rules::{Cache, Error, Made, Rule, Work};
 use rust_engine::engine::assets::asset_source::{self, clean, AssetFiles};
@@ -31,7 +32,7 @@ use std::sync::Arc;
 /// out: here, in how a scene is read and spawned, and in the built-in meshes.
 const COLLISION: Rule = Rule {
     name: "collision",
-    version: 6,
+    version: 7,
 };
 
 const MANIFEST: &str = "manifest.ron";
@@ -212,7 +213,13 @@ fn make(work: &mut Work, scene: &str, progress: &dyn Fn(f32)) -> Result<(), Erro
     let mut report = Report::default();
     report.missing.extend(read.missing.iter().cloned());
     spawn_scene(&registry, &mut world, read);
-    let ground = read_ground(work, scene, &mut report.missing)?;
+    let mut streamed = Streamed::default();
+    let mut kinds = Vec::new();
+    if let Some((path, manifest)) = read_manifest(work, scene, &mut report.missing) {
+        streamed.ground = read_ground(work, &path, &manifest, &mut report.missing)?;
+        streamed.props = read_props(work, &manifest, &mut report.missing);
+        kinds = manifest.prop_kinds;
+    }
     let mut read_model = |mesh: &str| {
         let bytes = work.read(&clean(mesh)).map_err(|e| e.to_string());
         let model = bytes.and_then(|bytes| {
@@ -226,8 +233,31 @@ fn make(work: &mut Work, scene: &str, progress: &dyn Fn(f32)) -> Result<(), Erro
         });
         model.ok()
     };
+    let (mut skinned, mut empty) = (Vec::new(), Vec::new());
+    for (i, kind) in kinds.into_iter().enumerate() {
+        let mut props = streamed.props.iter().flat_map(|it| &it.1);
+        let is_there = props.any(|prop| prop.kind as usize == i);
+        let path = kind.collision.filter(|_| is_there);
+        let model = path.and_then(|path| Some((read_model(&path)?, path)));
+        let shape = model.map(|(model, path)| {
+            let (shape, skipped) = mesh::model_collision_geometry(&model);
+            if skipped > 0 {
+                skinned.push(format!(
+                    "mesh '{path}' of a prop has {skipped} skinned submesh(es) — skipped"
+                ));
+            }
+            let shape = mesh::joined(shape);
+            if shape.indices.is_empty() {
+                empty.push(format!("'{path}' has nothing to collide with"));
+            }
+            shape
+        });
+        streamed.shapes.push(shape);
+    }
     let name = scene_name(scene).unwrap_or_default();
-    let cooked = geometry::cook_scene(&world, &name, ground, &mut read_model, progress)?;
+    let cooked = geometry::cook_scene(&world, &name, streamed, &mut read_model, progress)?;
+    report.missing.extend(empty);
+    report.warnings.extend(skinned);
     report.warnings.extend(cooked.warnings);
 
     // The same on Windows, where it would have other line ends.
@@ -241,26 +271,65 @@ fn make(work: &mut Work, scene: &str, progress: &dyn Fn(f32)) -> Result<(), Erro
     Ok(())
 }
 
-/// The heights of each cell that a scene streams. What cannot be read goes to `missing`.
-/// Two sectors that disagree are an error, for nobody could say which of them is right.
-fn read_ground(work: &mut Work, scene: &str, missing: &mut Vec<String>) -> Result<Ground, Error> {
+/// That of the world that a scene streams, and its path. What cannot be read goes to `missing`.
+fn read_manifest(
+    work: &mut Work,
+    scene: &str,
+    missing: &mut Vec<String>,
+) -> Option<(String, WorldManifest)> {
     let path = world_manifest_rel(scene).unwrap_or_default();
     let manifest = match work.read(&path) {
         Ok(manifest) => manifest,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Ground::new()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
         Err(e) => {
             missing.push(e.to_string());
-            return Ok(Ground::new());
+            return None;
         }
     };
     let read = content_format::read::<WorldManifest>(&manifest);
-    let manifest = match read.and_then(|read| read.check(scene).map(|()| read)) {
-        Ok(manifest) => manifest,
+    match read.and_then(|read| read.check(scene).map(|()| read)) {
+        Ok(manifest) => Some((path, manifest)),
         Err(e) => {
             missing.push(format!("{path}: {e}"));
-            return Ok(Ground::new());
+            None
         }
+    }
+}
+
+/// The lists that have props with collision. What cannot be read goes to `missing`.
+fn read_props(
+    work: &mut Work,
+    manifest: &WorldManifest,
+    missing: &mut Vec<String>,
+) -> Vec<(String, Vec<Prop>)> {
+    let kinds = &manifest.prop_kinds;
+    let collides = |list: &&PropList| {
+        let mut counts = list.counts.iter().zip(kinds);
+        counts.any(|(count, kind)| *count > 0 && kind.collision.is_some())
     };
+    let of_sectors = manifest.sectors.iter().filter_map(|it| it.props.as_ref());
+    let mut lists = Vec::new();
+    for list in of_sectors.chain(&manifest.large_props).filter(collides) {
+        let bytes = work.read(&list.path).map_err(|e| e.to_string());
+        let read = bytes.and_then(|bytes| {
+            props::read(&bytes, &list.counts).map_err(|e| format!("'{}': {e}", list.path))
+        });
+        match read {
+            Ok(props) => lists.push((list.path.clone(), props)),
+            Err(e) => missing.push(e),
+        }
+    }
+    lists
+}
+
+/// The heights of each cell. What cannot be read goes to `missing`.
+/// Two sectors that disagree are an error, for nobody could say which of them is right.
+fn read_ground(
+    work: &mut Work,
+    path: &str,
+    manifest: &WorldManifest,
+    missing: &mut Vec<String>,
+) -> Result<Ground, Error> {
     let (terrain, unread) = Terrain::read(&manifest.sectors, |path| {
         work.read(path).map_err(|e| e.to_string())
     });

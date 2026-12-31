@@ -10,6 +10,7 @@ use crate::collision::heights::is_in_reach;
 use crate::props::{PropKind, PropList};
 use crate::terrain::SECTOR_CELLS;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// The version that is supported.
 pub const WORLD_MANIFEST_VERSION: u32 = 2;
@@ -72,13 +73,19 @@ impl WorldManifest {
         }
         for kind in &self.prop_kinds {
             is_file(&kind.material, ".material")?;
-            if !is_below_the_root(&kind.mesh) {
-                return Err(format!("'{}' is no path below `content`", kind.mesh));
+            let mut meshes = [&kind.mesh].into_iter().chain(&kind.collision);
+            if let Some(mesh) = meshes.find(|mesh| !is_below_the_root(mesh)) {
+                return Err(format!("'{mesh}' is no path below `content`"));
             }
         }
         let of_sectors = self.sectors.iter().filter_map(|it| it.props.as_ref());
+        let mut paths = HashSet::new();
         for list in of_sectors.chain(&self.large_props) {
             is_file(&list.path, ".props")?;
+            // All of it would be there twice.
+            if !paths.insert(list.path.to_lowercase()) {
+                return Err(format!("'{}' is there twice", list.path));
+            }
             let (counts, kinds) = (list.counts.len(), self.prop_kinds.len());
             if counts != kinds {
                 return Err(format!("'{}' counts {counts} kinds of {kinds}", list.path));
@@ -205,23 +212,31 @@ mod tests {
                 counts: counts.into(),
             })
         };
-        let check = |mesh: &str, material: &str, large, small| {
+        let check = |mesh: &str, material: &str, collision: Option<&str>, large, small| {
             let mut manifest = manifest([0, 0], good, [0, 0], ID);
             let (mesh, material) = (mesh.into(), material.into());
-            manifest.prop_kinds = vec![PropKind { mesh, material }];
+            manifest.prop_kinds = vec![PropKind {
+                mesh,
+                material,
+                collision: collision.map(str::to_string),
+            }];
             manifest.large_props = large;
             manifest.sectors[0].props = small;
             manifest.check("scenes/a.scene").is_ok()
         };
         let (mesh, material) = ("models/a.mesh", "materials/a.material");
         let props = || list("props/a.props", &[3]);
-        assert!(check(mesh, material, props(), props()));
-        assert!(check(mesh, material, None, None));
-        assert!(!check("../a.mesh", material, props(), props()));
-        assert!(!check(mesh, "", props(), props()));
+        let others = || list("props/b.props", &[3]);
+        assert!(check(mesh, material, None, props(), others()));
+        assert!(!check(mesh, material, None, props(), props()));
+        assert!(check(mesh, material, None, None, None));
+        assert!(!check("../a.mesh", material, None, props(), others()));
+        assert!(!check(mesh, "", None, props(), others()));
+        assert!(check(mesh, material, Some(mesh), None, None));
+        assert!(!check(mesh, material, Some("../a.mesh"), None, None));
         for wrong in [list("props/a.bin", &[3]), list("props/a.props", &[3, 4])] {
-            assert!(!check(mesh, material, wrong.clone(), None));
-            assert!(!check(mesh, material, None, wrong));
+            assert!(!check(mesh, material, None, wrong.clone(), None));
+            assert!(!check(mesh, material, None, None, wrong));
         }
     }
 }

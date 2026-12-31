@@ -346,7 +346,7 @@ fn cell_swap_overlaps_without_gap() {
 #[ignore = "needs local spacetime standalone + published module"]
 fn wasm_parity_traces_match_native() {
     use game_shared::collision::ChunkStore;
-    use game_shared::motion::trace::{load_embedded, EMBEDDED_TRACES, TRACE_TOLERANCE};
+    use game_shared::motion::trace::{replay_embedded, EMBEDDED_TRACES, TRACE_TOLERANCE};
 
     // The cooked chunks that `cargo xtask host` has given the server.
     let dir =
@@ -358,7 +358,7 @@ fn wasm_parity_traces_match_native() {
         b.client.dev_run_parity_trace(id);
     }
     for (id, _) in EMBEDDED_TRACES {
-        let native = load_embedded(id).unwrap().replay(&store).unwrap();
+        let native = replay_embedded(id, &store).unwrap();
         b.wait(&format!("parity result for {id}"), |b| {
             b.client.dev_parity_result(id).is_some()
         });

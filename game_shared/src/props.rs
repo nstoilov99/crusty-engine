@@ -20,6 +20,10 @@ pub struct PropKind {
     pub mesh: String,
     /// Content-relative path.
     pub material: String,
+    /// Content-relative path of the mesh that stops who walks into it: a few triangles, since
+    /// each prop has its own in the collision of its cell. Without one it stops nobody.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collision: Option<String>,
 }
 
 /// Where a list is, and what is in it: how much room it needs is known before it is read.
