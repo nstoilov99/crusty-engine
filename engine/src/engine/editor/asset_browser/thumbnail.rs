@@ -511,7 +511,7 @@ fn generate_texture_thumbnail(id: AssetId, path: &Path) -> ThumbnailResult {
 
 /// Generate thumbnail for a model asset using 3D rendering.
 ///
-/// Falls back to a placeholder icon if there is no mesh in it.
+/// Leave missing previews to the browser’s type icon.
 fn generate_model_thumbnail(
     id: AssetId,
     assets_root: &Path,
@@ -525,7 +525,7 @@ fn generate_model_thumbnail(
             log::warn!("Thumbnail: {e}");
             ThumbnailResult {
                 id,
-                image_data: Some(create_model_icon_image()),
+                image_data: None,
             }
         }
     }
@@ -550,7 +550,7 @@ fn generate_anim_thumbnail(
             log::warn!("Thumbnail: no mesh for the animation '{anim_path}': {e}");
             return ThumbnailResult {
                 id,
-                image_data: Some(create_model_icon_image()),
+                image_data: None,
             };
         }
     };
@@ -615,7 +615,7 @@ fn generate_model_from_loaded(
 
     ThumbnailResult {
         id,
-        image_data: Some(create_model_icon_image()),
+        image_data: None,
     }
 }
 
@@ -725,8 +725,7 @@ fn apply_first_frame_pose(
 
 /// Generate thumbnail for a material asset.
 ///
-/// If the material has an albedo texture, display it as the thumbnail.
-/// Otherwise, render a colored swatch using the base_color_factor.
+/// Project the albedo onto a lit sphere so it reads differently from a texture.
 fn generate_material_thumbnail(id: AssetId, path: &Path) -> ThumbnailResult {
     use crate::engine::assets::asset_source::AssetFiles;
     use crate::engine::assets::mesh_import::MaterialDefinition;
@@ -744,104 +743,78 @@ fn generate_material_thumbnail(id: AssetId, path: &Path) -> ThumbnailResult {
         }
     };
 
-    // Try albedo texture first (resolve relative to material file's directory)
-    if !mat.albedo_texture.is_empty() {
-        if let Some(parent) = path.parent() {
-            let tex_path = parent.join(&mat.albedo_texture);
-            if tex_path.exists() {
-                if let Ok(img) = image::open(&tex_path) {
-                    let thumb = img.resize_exact(
-                        THUMBNAIL_SIZE,
-                        THUMBNAIL_SIZE,
-                        image::imageops::FilterType::Triangle,
-                    );
-                    let rgba = thumb.to_rgba8();
-                    let size = [THUMBNAIL_SIZE as usize, THUMBNAIL_SIZE as usize];
-                    return ThumbnailResult {
-                        id,
-                        image_data: Some(RgbaImage::from_rgba_unmultiplied(size, rgba.as_raw())),
-                    };
-                }
-            }
-        }
-    }
-
-    // Fallback: solid color swatch from base_color_factor
-    let [r, g, b, a] = mat.base_color_factor;
-    let color = [
-        (r * 255.0) as u8,
-        (g * 255.0) as u8,
-        (b * 255.0) as u8,
-        (a * 255.0) as u8,
-    ];
+    let albedo = path
+        .parent()
+        .filter(|_| !mat.albedo_texture.is_empty())
+        .and_then(|dir| image::open(dir.join(&mat.albedo_texture)).ok())
+        .map(|texture| {
+            texture
+                .thumbnail(THUMBNAIL_SIZE * 2, THUMBNAIL_SIZE)
+                .into_rgba8()
+        });
+    let image = material_sphere(mat.base_color_factor, mat.roughness_factor, albedo.as_ref());
     ThumbnailResult {
         id,
-        image_data: Some(create_placeholder_image(THUMBNAIL_SIZE, color)),
+        image_data: Some(image),
     }
 }
 
-/// Create a placeholder image
-fn create_placeholder_image(size: u32, color: [u8; 4]) -> RgbaImage {
-    let pixel_count = (size * size) as usize;
-    let mut rgba_data = Vec::with_capacity(pixel_count * 4);
-    for _ in 0..pixel_count {
-        rgba_data.extend_from_slice(&color);
+fn material_sphere(
+    base: [f32; 4],
+    roughness: f32,
+    texture: Option<&image::RgbaImage>,
+) -> RgbaImage {
+    use glam::Vec3;
+    use std::f32::consts::PI;
+
+    let light = Vec3::new(-0.5, -0.7, 0.6).normalize();
+    let halfway = (light + Vec3::Z).normalize();
+    let gloss = 1.0 - roughness.clamp(0.0, 1.0);
+    let half = THUMBNAIL_SIZE as f32 * 0.5;
+    let coord = |n: u32| (n as f32 + 0.5 - half) / (half * 0.86);
+    let image = image::RgbaImage::from_fn(THUMBNAIL_SIZE, THUMBNAIL_SIZE, |x, y| {
+        let (x, y) = (coord(x), coord(y));
+        let z2 = 1.0 - x * x - y * y;
+        if z2 <= 0.0 {
+            return image::Rgba([0; 4]);
+        }
+        let normal = Vec3::new(x, y, z2.sqrt());
+        let diffuse = 0.14 + 0.84 * normal.dot(light).max(0.0);
+        let highlight =
+            normal.dot(halfway).max(0.0).powf(12.0 + 100.0 * gloss) * (0.12 + gloss * 0.62);
+        let rim = 0.16 * (1.0 - normal.z).powi(3);
+        let sample = texture.map(|tex| {
+            let u = (0.5 + x.atan2(normal.z) / PI) * (tex.width() - 1) as f32;
+            let v = (0.5 + y.asin() / PI) * (tex.height() - 1) as f32;
+            tex.get_pixel(u as u32, v as u32)
+        });
+        let channel = |i: usize| {
+            let albedo = sample.map_or(1.0, |p| (p[i] as f32 / 255.0).powf(2.2));
+            let linear = diffuse * base[i] * albedo + highlight + rim;
+            (linear.powf(1.0 / 2.2) * 255.0) as u8
+        };
+        image::Rgba([channel(0), channel(1), channel(2), 255])
+    });
+    let edge = THUMBNAIL_SIZE as usize;
+    RgbaImage {
+        size: [edge, edge],
+        rgba: image.into_raw(),
     }
-
-    RgbaImage::from_rgba_unmultiplied([size as usize, size as usize], &rgba_data)
-}
-
-/// Create a model icon placeholder image (fallback when GPU rendering unavailable)
-fn create_model_icon_image() -> RgbaImage {
-    let size = THUMBNAIL_SIZE as usize;
-    let bg: [u8; 4] = [40, 40, 40, 255];
-    let fg: [u8; 4] = [100, 150, 220, 255];
-    let mut rgba_data = Vec::with_capacity(size * size * 4);
-    for _ in 0..(size * size) {
-        rgba_data.extend_from_slice(&bg);
-    }
-
-    let center = size / 2;
-    let cube_size = size / 3;
-    let put = |data: &mut Vec<u8>, x: usize, y: usize, c: [u8; 4]| {
-        let i = (y * size + x) * 4;
-        data[i..i + 4].copy_from_slice(&c);
-    };
-
-    for i in 0..cube_size {
-        put(
-            &mut rgba_data,
-            center - cube_size / 2 + i,
-            center - cube_size / 2,
-            fg,
-        );
-        put(
-            &mut rgba_data,
-            center - cube_size / 2 + i,
-            center + cube_size / 2,
-            fg,
-        );
-        put(
-            &mut rgba_data,
-            center - cube_size / 2,
-            center - cube_size / 2 + i,
-            fg,
-        );
-        put(
-            &mut rgba_data,
-            center + cube_size / 2,
-            center - cube_size / 2 + i,
-            fg,
-        );
-    }
-
-    RgbaImage::from_rgba_unmultiplied([size, size], &rgba_data)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn material_has_a_silhouette_and_light() {
+        let image = material_sphere([1.0; 4], 0.5, None);
+        let pixel = |x, y| (y * image.size[0] + x) * 4usize;
+        assert_eq!(image.rgba[3], 0);
+        assert_eq!(image.rgba[pixel(64usize, 64usize) + 3], 255);
+        assert!(image.rgba[pixel(40, 40)] > image.rgba[pixel(88, 88)]);
+    }
 
     #[test]
     fn dropping_the_cache_does_not_work_through_the_backlog() {

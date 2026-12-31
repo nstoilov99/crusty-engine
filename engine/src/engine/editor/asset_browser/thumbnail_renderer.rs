@@ -301,12 +301,12 @@ impl ThumbnailRenderer {
             CommandBufferUsage::OneTimeSubmit,
         )?;
 
-        // Background color: dark gray
+        // Leave the well visible around the model.
         builder.begin_render_pass(
             RenderPassBeginInfo {
                 clear_values: vec![
-                    Some([0.16, 0.16, 0.18, 1.0].into()), // color
-                    Some(1.0f32.into()),                  // depth
+                    Some([0.0, 0.0, 0.0, 0.0].into()), // color
+                    Some(1.0f32.into()),               // depth
                 ],
                 ..RenderPassBeginInfo::framebuffer(self.framebuffer.clone())
             },
@@ -389,6 +389,12 @@ impl ThumbnailRenderer {
         // Vulkan clip-space Y is inverted relative to image convention — flip vertically
         let rgba_image = image::imageops::flip_vertical(&rgba_image);
 
+        // An empty or barely visible render is less useful than its type icon.
+        let visible = rgba_image.pixels().filter(|p| p[3] > 0).count();
+        if visible < (RENDER_SIZE * RENDER_SIZE / 100) as usize {
+            return Err("Model does not fill the preview".into());
+        }
+
         // Resize to thumbnail size
         let resized = image::imageops::resize(
             &rgba_image,
@@ -407,22 +413,23 @@ impl ThumbnailRenderer {
 
 /// Compute combined bounding sphere from multiple meshes.
 fn combined_bounding_sphere(meshes: &[LoadedMesh]) -> (Vec3, f32) {
-    if meshes.is_empty() {
+    // Cached mesh bounds can describe the bind pose, or include unused vertices.
+    let points = meshes.iter().flat_map(|mesh| {
+        mesh.indices
+            .iter()
+            .filter_map(|&i| mesh.vertices.get(i as usize))
+            .map(|v| Vec3::from(v.position))
+    });
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for p in points {
+        min = min.min(p);
+        max = max.max(p);
+    }
+    if !min.is_finite() {
         return (Vec3::ZERO, 1.0);
     }
-    if meshes.len() == 1 {
-        return (meshes[0].center, meshes[0].radius);
-    }
-
-    // Use average center, then find max extent
-    let center: Vec3 = meshes.iter().map(|m| m.center).sum::<Vec3>() / meshes.len() as f32;
-
-    let radius = meshes
-        .iter()
-        .map(|m| (m.center - center).length() + m.radius)
-        .fold(0.0f32, f32::max);
-
-    (center, radius)
+    ((min + max) * 0.5, (max - min).length() * 0.5)
 }
 
 /// Compute view and projection matrices for thumbnail camera.
@@ -435,7 +442,7 @@ fn compute_camera_matrices(center: Vec3, radius: f32) -> (Mat4, Mat4) {
     let elevation = 30.0_f32.to_radians();
 
     // Distance so the bounding sphere fills the view
-    let distance = radius / (fov / 2.0).sin() * 1.3;
+    let distance = radius / (fov / 2.0).sin() * 1.05;
 
     let x = -distance * elevation.cos() * azimuth.cos();
     let y = distance * elevation.cos() * azimuth.sin();
