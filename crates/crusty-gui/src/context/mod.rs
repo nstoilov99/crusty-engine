@@ -803,6 +803,9 @@ pub enum CursorIcon {
 #[derive(Clone, Debug, Default)]
 pub struct InputState {
     pub pointer_pos: Option<Pos2>,
+    /// Where it was in this frame, one after the other: a slow frame gets many moves. `None`
+    /// is outside of the window.
+    pub pointer_path: Vec<Option<Pos2>>,
     /// Primary pointer button is currently held.
     pub pointer_down: bool,
     /// Primary pointer button transitioned to "down" this frame.
@@ -858,6 +861,7 @@ pub struct KeyPress {
 
 impl InputState {
     fn advance_frame(&mut self) {
+        self.pointer_path.clear();
         // Edge flags reset every frame; the held flag persists.
         self.pointer_pressed = false;
         self.pointer_released = false;
@@ -899,9 +903,11 @@ impl InputState {
         match ev {
             Event::PointerMoved(p) => {
                 self.pointer_pos = Some(*p);
+                self.pointer_path.push(self.pointer_pos);
             }
             Event::PointerGone => {
                 self.pointer_pos = None;
+                self.pointer_path.push(None);
             }
             Event::PointerButton {
                 pos,
@@ -910,6 +916,7 @@ impl InputState {
                 ..
             } => {
                 self.pointer_pos = Some(*pos);
+                self.pointer_path.push(self.pointer_pos);
                 if *pressed {
                     self.button_presses.push(*button);
                 }

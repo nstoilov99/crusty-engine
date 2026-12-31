@@ -167,6 +167,8 @@ pub mod scene_pictures;
 pub mod scene_tab;
 pub mod scene_template;
 #[cfg(feature = "editor")]
+pub mod sculpt_mode;
+#[cfg(feature = "editor")]
 mod search_field;
 pub mod secondary_kind;
 mod selection;

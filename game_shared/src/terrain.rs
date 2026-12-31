@@ -5,9 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use glam::{IVec2, Vec2};
+use glam::{DVec2, DVec3, IVec2, Vec2};
 
-use crate::collision::heights::{ground_under, HEIGHTS, SQUARES};
+use crate::collision::heights::{ground_under, HEIGHTS, SPACING, SQUARES};
 use crate::world_manifest::SectorEntry;
 
 /// The cells along one side of a sector.
@@ -194,6 +194,53 @@ impl Terrain {
         ground_under(place, |at| self.height(at))
     }
 
+    /// Where a line that comes from above goes into the ground, both in metres.
+    pub fn first_hit(&self, from: DVec3, to: DVec3) -> Option<DVec3> {
+        let way = to - from;
+        let size = f64::from(SPACING);
+        // The ground is flat between the edges of its triangles: rows, columns and diagonals.
+        let across = [DVec2::X, DVec2::Y, DVec2::ONE].map(|edges| {
+            let (start, speed) = (from.truncate().dot(edges), way.truncate().dot(edges));
+            let first = match speed > 0.0 {
+                true => (start / size).floor() + 1.0,
+                false => (start / size).ceil() - 1.0,
+            };
+            // The parts of the way at which it comes over the next one, and over each after it.
+            ((first * size - start) / speed, size / speed.abs())
+        });
+        let mut next = across.map(|(first, _)| if first.is_finite() { first } else { 2.0 });
+        let above = |part: f64| {
+            let at = from + way * part;
+            let ground = self.ground_at(at.truncate().as_vec2())?;
+            Some(at.z - f64::from(ground))
+        };
+        let (mut last, mut before) = (0.0, None);
+        let mut part = 0.0;
+        loop {
+            let now = above(part);
+            // At the edge of the world an end can belong to the square beside it.
+            let ends = before.zip(now).or_else(|| {
+                let third = (part - last) / 3.0;
+                let (one, two) = (above(last + third)?, above(part - third)?);
+                Some((2.0 * one - two, 2.0 * two - one))
+            });
+            if let Some((over, under)) = ends.filter(|(over, under)| *over >= 0.0 && *under < 0.0) {
+                let part = last + (part - last) * over / (over - under);
+                return Some(from + way * part);
+            }
+            (last, before) = (part, now);
+            if part >= 1.0 {
+                return None;
+            }
+            part = next.into_iter().fold(1.0, f64::min);
+            for (next, (_, step)) in next.iter_mut().zip(across) {
+                if *next <= part {
+                    *next += step;
+                }
+            }
+        }
+    }
+
     /// In every sector that has the place, so that no crack comes of it. A height that no
     /// file can have is a mistake of the caller.
     pub fn set(&mut self, at: IVec2, height: f32) {
@@ -236,7 +283,8 @@ impl Terrain {
     /// Has the sectors that are the same in `other` together with it, as a copy of it would.
     pub fn share(&mut self, other: &Self) {
         for (at, sector) in &mut self.sectors {
-            if let Some(same) = other.sectors.get(at).filter(|it| *it == sector) {
+            let own = |it: &&Arc<Sector>| !Arc::ptr_eq(it, sector) && *it == sector;
+            if let Some(same) = other.sectors.get(at).filter(own) {
                 *sector = same.clone();
             }
         }
@@ -434,6 +482,61 @@ mod tests {
         assert_eq!(taken.sector(IVec2::ZERO), Some(&first));
         assert_eq!(taken.sector(IVec2::X), own.sector(IVec2::X));
         assert_eq!(taken.sectors().count(), 2);
+    }
+
+    #[test]
+    fn a_line_from_above_goes_into_the_ground_where_it_is() {
+        // Hills of 10 m, over the edge of two sectors.
+        let hills = |x: i32, y: i32| ((x * 7 + y * 3).rem_euclid(11)) as f32;
+        let mut ground = Terrain::default();
+        for at in [IVec2::NEG_X, IVec2::ZERO] {
+            let from = at * SECTOR_SQUARES;
+            ground.insert(at, Sector::new("", |x, y| hills(from.x + x, from.y + y)));
+        }
+        let eyes = [(-200.3, 7.1, 60.0), (90.0, 90.0, 12.0), (0.0, 128.0, 300.0)];
+        let towards = [(130.7, 33.3), (-155.0, 201.5), (90.0, 90.0), (0.0, 128.0)];
+        for from in eyes.map(DVec3::from) {
+            for to in towards.map(DVec2::from) {
+                let to = to.extend(-20.0);
+                let hit = ground.first_hit(from, to).expect("it is above all of it");
+                let above = |at: DVec3| {
+                    at.z - f64::from(ground.ground_at(at.truncate().as_vec2()).expect("there"))
+                };
+                assert!(above(hit).abs() < 1e-3, "{from} to {to}: {hit}");
+                // Nothing was in its way.
+                for i in 0..2_000 {
+                    let at = from.lerp(hit, f64::from(i) / 2_000.0);
+                    assert!(above(at) > -1e-3, "{from} to {to}: {at}");
+                }
+            }
+        }
+        // To the sky, too short, and beside the world.
+        let from = DVec3::new(10.0, 10.0, 50.0);
+        for to in [(10.0, 10.0, 90.0), (10.0, 10.0, 20.0), (10.0, -900.0, 40.0)] {
+            assert_eq!(ground.first_hit(from, to.into()), None);
+        }
+        assert_eq!(ground.first_hit(from, from), None);
+        // In the last triangles before its edges.
+        let mut one = Terrain::default();
+        one.insert(IVec2::ZERO, Sector::new("", |_, _| 0.0));
+        for (from, to, x) in [
+            ((254.0, 1.0, 1.5), (258.0, 1.0, -2.5), 255.5),
+            ((2.0, 1.0, 1.5), (-2.0, 1.0, -2.5), 0.5),
+            ((-2.0, 1.0, 2.5), (2.0, 1.0, -1.5), 0.5),
+            ((258.0, 1.0, 2.5), (254.0, 1.0, -1.5), 255.5),
+        ] {
+            let hit = one.first_hit(from.into(), to.into());
+            let is_there = |hit: DVec3| hit.distance(DVec3::new(x, 1.0, 0.0)) < 1e-6;
+            assert!(hit.is_some_and(is_there), "{from:?} to {to:?}: {hit:?}");
+        }
+        // Over its last corner, where both ends of the way in the triangle are on an edge.
+        let corner = one.first_hit((254.0, 257.0, 1.5).into(), (257.0, 254.0, -1.5).into());
+        let is_there = |hit: DVec3| hit.distance(DVec3::new(255.5, 255.5, 0.0)) < 1e-6;
+        assert!(corner.is_some_and(is_there), "{corner:?}");
+        // From outside of it.
+        assert!(ground
+            .first_hit(DVec3::new(-900.0, 50.0, 200.0), DVec3::new(0.0, 50.0, -5.0))
+            .is_some());
     }
 
     #[test]

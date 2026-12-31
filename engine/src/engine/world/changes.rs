@@ -141,6 +141,11 @@ impl WorldStreamer {
         Some(wanted.unwrap_or(world.ground.heights()))
     }
 
+    /// Whether it is to have other heights than those that are drawn.
+    pub fn is_changing(&self) -> bool {
+        self.runtime.change.wanted.is_some()
+    }
+
     /// Puts [`Self::heights`] under the bodies that can fall, drawn or not. To be called before
     /// each step of the game.
     pub fn lay_ground(&self, physics: &mut PhysicsWorld) {

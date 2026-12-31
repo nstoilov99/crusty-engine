@@ -127,6 +127,10 @@ impl Stroke {
         }
     }
 
+    pub fn sculpt(&self) -> Sculpt {
+        self.sculpt
+    }
+
     pub fn before(&self) -> &Terrain {
         &self.before
     }
@@ -147,6 +151,11 @@ impl Stroke {
             self.level = self.before.ground_at(at.as_vec2() / 100.0);
         }
         self.sculpt.press(ground, at, self.level);
+    }
+
+    /// The brush comes down where the mouse is. Whether that is on the ground.
+    pub fn press_again(&mut self, ground: &mut Terrain) -> bool {
+        self.path.at().map(|at| self.press(ground, at)).is_some()
     }
 
     /// The mouse left the ground.
@@ -191,6 +200,21 @@ mod tests {
             brush,
             strength: 0.7,
         }
+    }
+
+    #[test]
+    fn while_it_is_held_the_brush_comes_down_where_the_mouse_is() {
+        let sculpt = sculpt(Tool::Raise, 1_000);
+        let mut ground = ground();
+        let mut stroke = Stroke::new(sculpt, &ground);
+        assert!(!stroke.press_again(&mut ground), "nowhere yet");
+        assert!(stroke.go_to(&mut ground, DVec2::ZERO));
+        // Not far enough for the next one.
+        assert!(!stroke.go_to(&mut ground, DVec2::new(2.0, 0.0)));
+        assert!(stroke.press_again(&mut ground));
+        assert_eq!(ground, after(sculpt, &[(0, 0), (200, 0)]));
+        stroke.lift();
+        assert!(!stroke.press_again(&mut ground));
     }
 
     /// With the brush down at each of these places in centimetres.

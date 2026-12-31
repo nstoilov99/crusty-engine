@@ -255,6 +255,7 @@ impl EditorCamera {
     /// * `viewport_hovered` - Whether mouse is over the viewport
     /// * `gizmo_active` - Whether gizmo is currently being manipulated
     /// * `camera_speed` - Camera speed from viewport settings (overrides internal fly_speed)
+    /// * `left_is_a_brush` - The left button alone is not for the camera
     pub fn update(
         &mut self,
         input: &InputManager,
@@ -262,6 +263,7 @@ impl EditorCamera {
         viewport_hovered: bool,
         gizmo_active: bool,
         camera_speed: f32,
+        left_is_a_brush: bool,
     ) -> bool {
         self.consumed_input = false;
 
@@ -273,7 +275,9 @@ impl EditorCamera {
         }
 
         let rmb = input.is_mouse_pressed(MouseButton::Right);
-        let lmb = input.is_mouse_pressed(MouseButton::Left);
+        let alt = input.is_key_pressed(KeyCode::AltLeft) || input.is_key_pressed(KeyCode::AltRight);
+        let mut lmb = input.is_mouse_pressed(MouseButton::Left);
+        lmb &= !left_is_a_brush || alt || rmb;
         let mmb = input.is_mouse_pressed(MouseButton::Middle);
         let any_camera_button = rmb || lmb || mmb;
 
@@ -284,6 +288,7 @@ impl EditorCamera {
             self.is_active_drag = true;
             let held = |[a, b]: [KeyCode; 2]| input.is_key_pressed(a) || input.is_key_pressed(b);
             self.drags_box = lmb
+                && !left_is_a_brush
                 && held([KeyCode::ControlLeft, KeyCode::ControlRight])
                 && held([KeyCode::AltLeft, KeyCode::AltRight]);
             self.drag_travel = 0.0;
@@ -308,8 +313,6 @@ impl EditorCamera {
             self.current_mode = CameraControlMode::None;
             return true;
         }
-
-        let alt = input.is_key_pressed(KeyCode::AltLeft) || input.is_key_pressed(KeyCode::AltRight);
 
         // Determine control mode based on input combination
         let new_mode = if rmb && lmb {
@@ -682,14 +685,44 @@ mod tests {
             for i in 1..5 {
                 input.clear_transient_state();
                 input.handle_mouse_move(10.0 * i as f32, 0.0);
-                camera.update(&input, 0.016, true, false, 1.0);
+                camera.update(&input, 0.016, true, false, 1.0, false);
                 assert!(camera.is_active_drag());
                 assert_eq!(camera.drags_box(), drags_box);
             }
             assert_eq!(camera.position() == before, drags_box);
             input.handle_mouse_button(left, ElementState::Released);
-            camera.update(&input, 0.016, true, false, 1.0);
+            camera.update(&input, 0.016, true, false, 1.0, false);
             assert!(!camera.drags_box());
+        }
+    }
+
+    #[test]
+    fn a_brush_has_the_left_button_for_itself() {
+        use winit::event::ElementState;
+        use winit::keyboard::KeyCode as Key;
+        for (keys, is_brush, is_camera) in [
+            (&[][..], false, true),
+            (&[][..], true, false),
+            (&[Key::ShiftLeft][..], true, false),
+            (&[Key::ControlLeft][..], true, false),
+            (&[Key::AltLeft][..], true, true),
+        ] {
+            let mut camera = EditorCamera::new(800.0, 600.0);
+            let mut input = InputManager::new();
+            input.handle_mouse_move(0.0, 0.0);
+            for key in keys {
+                input.handle_keyboard(Some(*key), ElementState::Pressed);
+            }
+            input.handle_mouse_button(MouseButton::Left, ElementState::Pressed);
+            let before = (camera.position(), camera.right());
+            for i in 1..5 {
+                input.clear_transient_state();
+                input.handle_mouse_move(10.0 * i as f32, 0.0);
+                camera.update(&input, 0.016, true, false, 1.0, is_brush);
+                assert_eq!(camera.is_active_drag(), is_camera, "{keys:?}");
+            }
+            let after = (camera.position(), camera.right());
+            assert_eq!(before != after, is_camera, "{keys:?}");
         }
     }
 

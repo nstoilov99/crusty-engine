@@ -26,6 +26,8 @@ pub struct GroundEdits {
     stroke: Option<Stroke>,
     /// The view was not told of those of `now`.
     is_new: bool,
+    /// Another open scene that has unsaved ground in the same files. Two could not both be saved.
+    taken_by: Option<String>,
 }
 
 impl GroundEdits {
@@ -176,6 +178,11 @@ impl GroundEdits {
         was_changed.then_some(CHANGED)
     }
 
+    /// What the stroke does that goes on.
+    pub fn sculpting(&self) -> Option<Sculpt> {
+        self.stroke.as_ref().map(Stroke::sculpt)
+    }
+
     pub fn is_sculpting(&self) -> bool {
         self.stroke.is_some()
     }
@@ -185,18 +192,43 @@ impl GroundEdits {
         self.stroke.as_ref().map_or(&self.now, Stroke::before)
     }
 
+    /// To be told before each edit, an undo and a redo as well.
+    pub fn set_taken_by(&mut self, scene: Option<String>) {
+        self.taken_by = scene;
+    }
+
+    /// Why it cannot change now.
+    pub fn check_free(&self) -> Result<(), String> {
+        let taken = self.taken_by.as_ref();
+        taken.map_or(Ok(()), |scene| {
+            Err(format!("save {scene} first, it changes the same ground"))
+        })
+    }
+
     pub fn begin_stroke(&mut self, sculpt: Sculpt) {
         self.stroke = Some(Stroke::new(sculpt, &self.now));
     }
 
-    /// To a place in metres, or off the ground.
-    pub fn move_stroke(&mut self, to: Option<DVec2>) {
+    /// To a place in metres, or off the ground. Whether the brush came down on the way.
+    pub fn move_stroke(&mut self, to: Option<DVec2>) -> bool {
         let Some(stroke) = &mut self.stroke else {
-            return;
+            return false;
         };
-        match to {
-            Some(to) => self.is_new |= stroke.go_to(&mut self.now, to),
-            None => stroke.lift(),
+        let came_down = match to {
+            Some(to) => stroke.go_to(&mut self.now, to),
+            None => {
+                stroke.lift();
+                false
+            }
+        };
+        self.is_new |= came_down;
+        came_down
+    }
+
+    /// The brush comes down where it is.
+    pub fn press_again(&mut self) {
+        if let Some(stroke) = &mut self.stroke {
+            self.is_new |= stroke.press_again(&mut self.now);
         }
     }
 
@@ -207,6 +239,13 @@ impl GroundEdits {
             change,
             did_all: true,
         })
+    }
+
+    /// Sectors that are as saved again are the saved ones: what asks each frame whether there
+    /// is something to save has nothing to compare then.
+    fn has_changed(&mut self) {
+        self.now.share(&self.saved);
+        self.is_new = true;
     }
 
     /// The ground is as before it.
@@ -288,15 +327,17 @@ pub struct SculptCommand {
 impl Command for SculptCommand {
     fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         let ground = doc.roots.ground_mut();
+        ground.check_free()?;
         self.did_all = self.change.apply(&mut ground.now);
-        ground.is_new = true;
+        ground.has_changed();
         Ok(Vec::new())
     }
 
     fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
         let ground = doc.roots.ground_mut();
+        ground.check_free()?;
         self.did_all = self.change.revert(&mut ground.now);
-        ground.is_new = true;
+        ground.has_changed();
         Ok(Vec::new())
     }
 
@@ -401,6 +442,9 @@ mod tests {
         assert_eq!(doc.roots.ground_mut().take_new(), Some(flat(0.0)));
         assert!(!doc.roots.ground().is_unsaved());
         assert_eq!(paths(doc.roots.ground()), [""; 0]);
+        let ground = doc.roots.ground();
+        let left = ground.now.sectors_since(&ground.saved).count();
+        assert_eq!(left, 0, "each frame would compare them");
 
         history.redo(&mut doc).expect("done").expect("a step");
         assert_eq!(doc.roots.ground_mut().take_new(), Some(raised));
