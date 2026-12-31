@@ -80,7 +80,7 @@ impl SaveAsDialog {
     pub fn folder_problem(&self) -> Option<&'static str> {
         let folder = folder_in_content(&self.folder);
         let is_right = folder.is_some_and(|folder| is_for_scenes(&folder));
-        (!is_right).then_some("Scenes have to be in content/scenes or in a folder in it.")
+        (!is_right).then_some("Scenes have to be in Content/scenes or in a folder in it")
     }
 
     /// Content-relative path of the scene file the fields stand for;

@@ -12,7 +12,7 @@ use crusty_gui::id::Id;
 use crusty_gui::widgets::{Button, TextEdit, TextEditOutput};
 
 use super::row_layout::GAP;
-use crate::engine::assets::asset_source::with_slashes;
+use crate::engine::assets::asset_source::{self, with_slashes};
 
 /// Whether a dialog can open. A headless run and a test never say so: nobody could answer.
 static HAS_WINDOW: AtomicBool = AtomicBool::new(false);
@@ -44,6 +44,8 @@ pub(super) struct PathField<'a> {
     path: &'a mut String,
     browse: Browse<'a>,
     base: Option<&'a Path>,
+    /// What `base` itself is written as.
+    base_name: &'a str,
     /// It is the one field of a dialog, and whether that has just opened.
     alone: Option<bool>,
 }
@@ -71,6 +73,7 @@ impl<'a> PathField<'a> {
             path,
             browse,
             base: None,
+            base_name: ".",
             alone: None,
         }
     }
@@ -106,7 +109,7 @@ impl<'a> PathField<'a> {
                             ui.ctx_mut().memory.data_insert(id, Dialog::Missing);
                         }
                         if let Some(chosen) = chosen {
-                            *self.path = shown(&chosen, self.base);
+                            *self.path = shown(&chosen, self.base, self.base_name);
                         }
                     }
                     None => {
@@ -146,12 +149,22 @@ impl<'a> PathField<'a> {
     }
 }
 
+/// The field for a folder below the content folder, which has its name there: "Content".
+/// `folder` starts as [`asset_source::folder_shown`] and is read with
+/// [`asset_source::folder_in_content`].
+pub(super) fn content_folder(ui: &mut Ui, id_source: &str, folder: &mut String) -> TextEditOutput {
+    let root = asset_source::resolve("");
+    let mut field = PathField::new(id_source, folder, Browse::Folder).relative_to(&root);
+    field.base_name = asset_source::CONTENT_NAME;
+    field.show(ui)
+}
+
 /// The path as the field has it.
-fn shown(path: &Path, base: Option<&Path>) -> String {
+fn shown(path: &Path, base: Option<&Path>, base_name: &str) -> String {
     let base = base.and_then(|base| std::path::absolute(base).ok());
     let inside = base.and_then(|base| path.strip_prefix(base).ok());
     match inside {
-        Some(inside) if inside.as_os_str().is_empty() => ".".into(),
+        Some(inside) if inside.as_os_str().is_empty() => base_name.into(),
         Some(inside) => with_slashes(inside),
         None => with_slashes(path),
     }
@@ -196,9 +209,9 @@ mod tests {
     #[test]
     fn a_path_in_the_project_is_written_from_there_on() {
         let base = std::path::absolute("project").unwrap();
-        let shown = |path: PathBuf| shown(&path, Some(&base));
+        let shown = |path: PathBuf| shown(&path, Some(&base), "Content");
         assert_eq!(shown(base.join("build").join("game")), "build/game");
-        assert_eq!(shown(base.clone()), ".");
+        assert_eq!(shown(base.clone()), "Content");
         let other = std::path::absolute("elsewhere").unwrap();
         assert_eq!(shown(other.clone()), with_slashes(&other));
     }

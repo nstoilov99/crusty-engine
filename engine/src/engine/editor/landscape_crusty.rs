@@ -18,9 +18,10 @@ use super::asset_browser::AssetBrowserPanel;
 use super::asset_browser_crusty::DragAsset;
 use super::asset_field_crusty::{asset_picker, AssetField};
 use super::icons::{own_colors, paint_icon};
-use super::inspector_crusty::{component_section, property_row, Bar};
+use super::inspector_crusty::property_row;
 use super::keymap::{Action, Keymap};
 use super::pick_list;
+use super::property_panel::{section, Bar};
 use super::row_layout::{END_W, FIELD_H};
 use super::sculpt_mode::{
     material_name, Landscape, MaterialRequest, SculptMode, PAINT_TOOLS, TOOLS,
@@ -41,7 +42,7 @@ pub(super) fn landscape_section(
     keymap: &Keymap,
 ) {
     let icon = icons.get("terrain").copied();
-    component_section(ui, Bar::new(icon, "Landscape"), |ui| {
+    section(ui, Bar::new(icon, "Landscape"), |ui| {
         let mode = &mut *landscape.mode;
         let line = control_line(ui);
         let active = usize::from(mode.paints);
@@ -177,7 +178,7 @@ fn sliders(ui: &mut Ui, mode: &mut SculptMode, keymap: &Keymap) {
             if field.hovered {
                 let key = |action| keymap.chord_label(action).unwrap_or_default();
                 let tip = format!("{label} ({} and {})\n{tip}", key(less), key(more));
-                Tooltip::new(tip).of_row(ui).show_for(ui, field.rect);
+                Tooltip::new(tip).show_for(ui, field.rect);
             }
         });
     }
@@ -236,9 +237,7 @@ fn layers(
         }
         if shown.response.hovered {
             let tip = "How wide one picture of the material is on the ground.";
-            Tooltip::new(tip)
-                .of_row(ui)
-                .show_for(ui, shown.response.rect);
+            Tooltip::new(tip).show_for(ui, shown.response.rect);
         }
     });
     ui.add_space(4.0);
@@ -296,7 +295,7 @@ fn layer_row(
             _ => "Click to paint with it.",
         };
         let tip = format!("{}\n{what}", material.material);
-        Tooltip::new(tip).of_row(ui).show_for(ui, rect);
+        Tooltip::new(tip).show_for(ui, rect);
     }
     (row.clicked, dropped_material(ui, rect))
 }
@@ -359,8 +358,7 @@ fn add_button(
         );
     }
     let id = Id::new("add ground material");
-    let button = Button::new("Add Material").icon(icons.get("add").copied());
-    let button = button.show(ui);
+    let button = Button::add(ui, "Add Material").show(ui);
     if button.clicked {
         pick_list::toggle(ui, id);
     }

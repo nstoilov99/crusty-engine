@@ -15,20 +15,22 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    context_menu_at, context_menu_opens, format_number, group_digits, show_tooltip_for, Button,
-    Checkbox, CollapsingHeader, ComboBox, DragValue, EmptyState, HintStrip, Label, Popup,
-    ScrollArea, SelectableValue, TextEdit,
+    context_menu_at, format_number, group_digits, show_tooltip_for, Button, Checkbox,
+    CollapsingHeader, ComboBox, DragValue, EmptyState, HintStrip, Label, Popup, ScrollArea,
+    SectionTitle, SelectableValue, TextEdit,
 };
 use hecs::Entity;
 use schema::{Field, Kind, Schema, Step, Type, Value};
 use uuid::Uuid;
 
 use super::asset_browser::AssetBrowserPanel;
+use super::asset_browser_crusty::type_color;
 use super::commands::ChangeCommand;
-use super::component_looks::{has_no_effect, icon_of, look_of, notes, other_names, Note, PRESETS};
+use super::component_looks::{
+    color_of, has_no_effect, icon_of, look_of, notes, other_names, Note, PRESETS,
+};
 use super::edits::Targets;
 use super::graph_editor::GraphEditorState;
-use super::hierarchy_crusty::CHANGED_DOT;
 use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::{InspectorPanel, InspectorRequest};
 use super::instance_strip_crusty::{instance_strip, InstanceEdit};
@@ -40,6 +42,7 @@ use super::object_values_crusty::{object_value_rows, read_object_values, SceneOb
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
 use super::prefab_apply::Applied;
+use super::property_panel::{header, rows_area, section, Bar, Header, Tile, BAR_H, BODY_X};
 use super::read_rows::{number_slot, read_out, slot, word, Pictures, Piece, ReadRows};
 use super::row_layout::{
     center_checkbox, draw_label, label_of, label_width, End, LabelOf, END_W, FIELD_H, MARGIN,
@@ -49,9 +52,10 @@ use super::rows::{
 };
 use super::sculpt_mode::Landscape;
 use super::search_field::{search_field, SEARCH_H};
-use super::theme::Palette;
+use super::theme::{self, Palette};
 use super::{HierarchyPanel, Selection};
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
+use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::{
@@ -62,22 +66,12 @@ use crate::engine::scene::instance::{part_of, without_case, Instance};
 use crate::engine::scene::is_prefab;
 use crate::engine::scene::links::{Override, Part, TRANSFORM};
 
-const HEADER_H: f32 = 40.0;
 /// The section with what the game does right now.
 const LIVE: &str = "Live";
 /// Of what it says when the search finds nothing.
 const NOTHING_H: f32 = 150.0;
-/// Of the line that says that the game runs: that of the bar of a section.
-const STRIP_H: f32 = 26.0;
 /// What a search field needs beside its hint: the glass, the edges and the \u{d7}.
 const HINT_ROOM: f32 = 56.0;
-/// Below the last row, so that the edge of the panel does not touch it.
-const END_PAD: f32 = 8.0;
-/// How far right the rows of a section begin, below its picture.
-pub(super) const BODY_X: f32 = 24.0;
-/// Where the mark is that opens and closes one.
-pub(super) const CHEVRON_X: f32 = 13.0;
-
 /// Whether the scene's collision was cooked from its file as it is now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CookedCollision {
@@ -214,6 +208,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 help_key: keymap
                     .chord_label(Action::COMPONENT_HELP)
                     .unwrap_or_default(),
+                search: panel.search_filter.clone(),
                 graph_editors,
                 entity,
                 ids: &ids,
@@ -233,40 +228,25 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
             render_header(ui, panel, &shown, read_only);
             render_tools(ui, panel, &shown, read_only);
 
-            let avail_h = ui.available_size().y;
-            ScrollArea::new(avail_h)
-                .auto_shrink(false)
-                .keep_gutter()
-                .inset(0.0)
-                // Also while the game runs: the rows stay where they are.
-                .spacing(4.0)
-                .show(ui, |ui| {
-                    let top = ui.cursor().y;
-                    if read_only {
-                        let paused = *play_mode == PlayMode::Paused;
-                        read_components(ui, panel, &shown, asset_browser, paused);
-                        say_nothing_found(ui, panel, top);
-                        ui.add_space(END_PAD);
-                        return;
-                    }
-                    if panel.matches_filter("Prefab") {
-                        let is_open = &mut panel.shows_changes;
-                        let edit = instance_strip(
-                            ui,
-                            &shown.targets,
-                            asset_browser,
-                            icons,
-                            waiting,
-                            is_open,
-                        );
-                        if let Some(edit) = edit {
-                            panel.instance_edit = Some(edit);
-                        }
-                    }
-                    render_components(ui, panel, &shown, asset_browser);
+            rows_area(ui, None, |ui| {
+                let top = ui.cursor().y;
+                if read_only {
+                    let paused = *play_mode == PlayMode::Paused;
+                    read_components(ui, panel, &shown, asset_browser, paused);
                     say_nothing_found(ui, panel, top);
-                    ui.add_space(END_PAD);
-                });
+                    return;
+                }
+                if panel.matches_filter("Prefab") {
+                    let is_open = &mut panel.shows_changes;
+                    let edit =
+                        instance_strip(ui, &shown.targets, asset_browser, icons, waiting, is_open);
+                    if let Some(edit) = edit {
+                        panel.instance_edit = Some(edit);
+                    }
+                }
+                render_components(ui, panel, &shown, asset_browser);
+                say_nothing_found(ui, panel, top);
+            });
         },
     );
 }
@@ -295,7 +275,12 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, rea
         true => HierarchyPanel::entity_icon_stem(shown.scene, shown.entity),
         false => "group",
     };
-    let (tile, line) = header_tile(ui, shown.icon(icon));
+    let color = match shown.is_one() {
+        true => color_of(icon),
+        false => theme::neutral().bright,
+    };
+    let icon = shown.icon(icon);
+    let Header { line, small } = header(ui, Tile { icon, color });
     let (left, right) = (line.min.x, line.max.x);
     let scene = shown.scene;
     if shown.is_one() && !read_only {
@@ -316,7 +301,7 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, rea
 
     let entities = shown.targets.entities;
     let (font, dim) = (style.fonts.small, style.palette.text_secondary);
-    let y = tile.max.y - font - 3.0;
+    let y = small.min.y;
     let mut end = right;
     let about = match entities {
         [entity] => {
@@ -359,7 +344,7 @@ fn render_tools(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, read
     };
     let id = Id::new("inspector tools");
     ui.run_at(row, Direction::LeftToRight, id, options, |ui| {
-        let add = Button::new("Add").icon(shown.icons.get("add").copied());
+        let add = Button::add(ui, "Add");
         let add_w = add.desired_size(ui).x + 4.0;
         let width = (row.width() - add_w).max(40.0);
         // It finds both. The list of Add Component has "Search components": only those.
@@ -385,31 +370,6 @@ fn render_tools(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, read
     });
 }
 
-/// The picture of what the panel shows, in its tile. Returns the tile, and the line of the
-/// name beside it.
-fn header_tile(ui: &mut Ui, icon: Option<TextureId>) -> (Rect, Rect) {
-    let style = ui.style();
-    let room = ui.available();
-    let at = Pos2::new(room.min.x + MARGIN, ui.cursor().y + 4.0);
-    ui.allocate(Vec2::new(room.width(), HEADER_H + 10.0));
-    let tile = Rect::from_min_size(at, Vec2::splat(HEADER_H));
-    ui.painter()
-        .rect_filled(tile, style.rounding.widget, style.palette.window);
-    let (border, color) = (style.metrics.border, style.palette.stroke);
-    ui.painter()
-        .rect_stroke(tile, style.rounding.widget, border, color);
-    if let Some(icon) = icon {
-        paint_icon(ui, icon, tile.center(), 24.0, own_colors(false));
-    }
-    let left = tile.max.x + 8.0;
-    let right = (room.max.x - MARGIN).max(left);
-    let line = Rect::from_min_max(
-        Pos2::new(left, tile.min.y),
-        Pos2::new(right, tile.min.y + FIELD_H),
-    );
-    (tile, line)
-}
-
 /// The scene the way the game sees it: which camera it starts with, the gravity, and
 /// whether its collision is cooked. In the rows of a component, but none of it is set
 /// here: the button at the end of a row leads to where it is.
@@ -425,31 +385,29 @@ fn render_scene_settings(
         "" => "Untitled Scene",
         name => name,
     };
-    let style = ui.style();
-    let (dim, text) = (style.palette.text_secondary, style.palette.text);
     let in_prefab = is_prefab(settings.file);
     let kind = if in_prefab { "Prefab" } else { "Scene" };
     let icon = |name: &str| icons.get(name).copied();
     let picture = icon(&kind.to_lowercase());
 
-    let (tile, line) = header_tile(ui, picture);
-    pick_list::line_text(ui, line.min.x, line, line.width(), name, text);
-    let small = style.fonts.small;
     let about = match (in_prefab, read_only) {
         (true, _) => "The light and the sky here are not saved",
         (false, true) => "Select an entity to see its values",
         (false, false) => "Select an entity to edit its components",
     };
-    let about = ui.painter().elide(about, small, line.width(), Elide::End);
-    let at = Pos2::new(line.min.x, tile.max.y - small - 3.0);
-    ui.painter().text(at, &about, small, dim, None);
+    let tile = Tile {
+        icon: picture,
+        color: type_color(match in_prefab {
+            true => AssetType::Prefab,
+            false => AssetType::Scene,
+        }),
+    };
+    header(ui, tile).say(ui, name, about);
     ui.add_space(4.0);
 
     // In the same frame as the components of an entity, so that the rows are where
     // those are.
-    let area = ScrollArea::new(ui.available_size().y).auto_shrink(false);
-    let area = area.keep_gutter().inset(0.0).spacing(4.0);
-    area.show(ui, |ui| {
+    rows_area(ui, None, |ui| {
         scene_rows(ui, scene, settings, icons, read_only, &mut request);
     });
     request
@@ -468,7 +426,7 @@ fn scene_rows(
     let in_prefab = is_prefab(settings.file);
     let kind = if in_prefab { "Prefab" } else { "Scene" };
     let icon = |name: &str| icons.get(name).copied();
-    component_section(ui, Bar::new(icon(&kind.to_lowercase()), kind), |ui| {
+    section(ui, Bar::new(icon(&kind.to_lowercase()), kind), |ui| {
         property_row(ui, "File", |ui| {
             let room = slot(ui, ui.available());
             match settings.file {
@@ -639,14 +597,13 @@ fn render_world_info(
     assets: &mut AssetBrowserPanel,
     keymap: &Keymap,
 ) {
-    let style = ui.style();
-    let (text, dim) = (style.palette.text, style.palette.text_secondary);
+    let text = ui.style().palette.text;
     let icon = |name: &str| icons.get(name).copied();
-    let (tile, line) = header_tile(ui, icon("terrain"));
-    pick_list::line_text(ui, line.min.x, line, line.width(), &info.name, text);
-    let small = style.fonts.small;
-    let at = Pos2::new(line.min.x, tile.max.y - small - 3.0);
-    ui.painter().text(at, "Streamed world", small, dim, None);
+    let tile = Tile {
+        icon: icon("terrain"),
+        color: type_color(AssetType::Scene),
+    };
+    header(ui, tile).say(ui, &info.name, "Streamed world");
     ui.add_space(4.0);
 
     let zones = match info.current_zone {
@@ -699,13 +656,11 @@ fn render_world_info(
             "The most time that loading took in one frame.",
         ),
     ];
-    let area = ScrollArea::new(ui.available_size().y).auto_shrink(false);
-    let area = area.keep_gutter().inset(0.0).spacing(4.0);
-    area.show(ui, |ui| {
+    rows_area(ui, None, |ui| {
         if let Some(landscape) = landscape {
             landscape_section(ui, landscape, assets, icons, keymap);
         }
-        component_section(ui, Bar::new(icon("info"), "Information"), |ui| {
+        section(ui, Bar::new(icon("info"), "Information"), |ui| {
             for (label, value, unit, help) in rows {
                 help_row(ui, label, help, |ui| match unit {
                     "" => {
@@ -721,21 +676,14 @@ fn render_world_info(
 
 // ── Section / row helpers ────────────────────────────────────────────────
 
-/// The bar at the top of a component section.
-pub(super) struct Bar<'a> {
-    icon: Option<TextureId>,
-    title: &'a str,
-    /// With the dot of something that is not as in the prefab.
-    is_changed: bool,
-    /// Behind the title, quieter: the state that it is in.
-    state: Option<&'a str>,
+/// What the menu of a component's bar has.
+#[derive(Default)]
+struct ComponentMenu<'a> {
     /// The key of its help, for one that has any.
     help: Option<&'a str>,
     removable: bool,
-    /// What its menu does with the values of a component.
+    /// What it does with the values.
     values: Option<Values>,
-    /// Its menu has a button, with this picture. Without one a right-click opens it.
-    more: Option<Option<TextureId>>,
 }
 
 /// Why the menu of a component cannot do something with its values: `None` if it can.
@@ -748,7 +696,7 @@ struct Values {
 
 /// What was chosen in the menu of a bar, which its button and a right-click open.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Chosen {
+enum Chosen {
     Help,
     Remove,
     Reset,
@@ -756,167 +704,23 @@ pub(super) enum Chosen {
     Paste,
 }
 
-impl<'a> Bar<'a> {
-    pub(super) fn new(icon: Option<TextureId>, title: &'a str) -> Self {
-        Self {
-            icon,
-            title,
-            is_changed: false,
-            state: None,
-            help: None,
-            removable: false,
-            values: None,
-            more: None,
-        }
-    }
-}
-
-/// Component section: header bar with chevron, picture and title, collapsible body.
-pub(super) fn component_section(
+/// The section of a component: its bar has a menu.
+fn component_section(
     ui: &mut Ui,
     bar: Bar<'_>,
+    menu: ComponentMenu<'_>,
     body: impl FnOnce(&mut Ui),
 ) -> Option<Chosen> {
-    let Bar {
-        icon,
-        title,
-        is_changed,
-        state,
-        help,
-        removable,
-        values,
-        more,
-    } = bar;
-    let style = ui.style();
-    let panel_rect = ui.available();
-    let (left, right) = (panel_rect.min.x, panel_rect.max.x);
-
-    let header_h = 26.0;
-    let header_rect = ui.allocate(Vec2::new(panel_rect.width(), header_h));
-    let sid = Id::new("inspector_section").with(title);
-    // The button of the menu is where the arrows of the rows are, and no part of what
-    // opens and closes the section.
-    let has_menu = removable || help.is_some() || values.is_some();
-    let menu_rect = Rect::from_min_size(
-        Pos2::new(right - END_W + 4.0, header_rect.min.y + 3.0),
-        Vec2::splat(FIELD_H - 4.0),
-    );
-    let title_end = match more {
-        Some(_) => menu_rect.min.x - 2.0,
-        None => right - MARGIN,
-    };
-    let fold = Rect::from_min_max(header_rect.min, Pos2::new(title_end, header_rect.max.y));
-    // Before `interact`, which itself creates the memory entry.
-    let first_time = ui.ctx().memory.get(sid).is_none();
-    ui.name_next(title);
-    let resp = ui.interact(sid, fold);
-    {
-        let mem = ui.ctx_mut().memory.get_or_default(sid);
-        if first_time {
-            mem.bool_state = true;
-        }
-        mem.seen_this_frame = true;
-        mem.last_rect = header_rect;
-        if resp.clicked {
-            mem.bool_state = !mem.bool_state;
-        }
-    }
-    let open = ui
-        .ctx()
-        .memory
-        .get(sid)
-        .map(|m| m.bool_state)
-        .unwrap_or(true);
-    if let Some(node) = ui.record(sid, WidgetKind::Header, title, header_rect) {
-        node.checked = Some(open);
-    }
-
-    let bg = if resp.hovered {
-        style.palette.hover
-    } else {
-        style.palette.header
-    };
-    // To the edge of the panel, below the scroll bar: all bars end at one edge.
-    let edge = ui.clip_rect().max.x.max(right);
-    let header_bg_rect = Rect::from_min_max(
-        Pos2::new(left, header_rect.min.y),
-        Pos2::new(edge, header_rect.max.y),
-    );
-    ui.painter().rect_filled(header_bg_rect, 0.0, bg);
-    for y in [header_rect.min.y, header_rect.max.y] {
-        ui.painter().line_segment(
-            Pos2::new(left, y),
-            Pos2::new(edge, y),
-            1.0,
-            style.palette.stroke,
-        );
-    }
-
-    let center = Pos2::new(
-        left + CHEVRON_X,
-        (header_rect.min.y + header_rect.max.y) * 0.5,
-    );
-    chevron(ui, center, open, resp.hovered);
-
-    let mut x = left + BODY_X;
-    if let Some(icon) = icon {
-        let center = Pos2::new(x + 8.0, header_rect.center().y);
-        paint_icon(ui, icon, center, 16.0, own_colors(false));
-        x += 22.0;
-    }
-    let dot = match is_changed {
-        true => CHANGED_DOT + 8.0,
-        false => 0.0,
-    };
-    let (room, color) = (title_end - dot - x, style.palette.text);
-    pick_list::line_text(ui, x, header_rect, room, title, color);
-    if let Some(state) = state {
-        let font = style.fonts.body;
-        let x = x + ui.painter().measure_text(title, font, None).x + 8.0;
-        let dim = style.palette.text_secondary;
-        pick_list::line_text(ui, x, header_rect, title_end - x, state, dim);
-        let id = ui.alloc_id(("state", title));
-        ui.named(title, |ui| {
-            ui.name_next("state");
-            ui.record(id, WidgetKind::Label, state, header_rect);
-        });
-    }
-    if is_changed {
-        // Beside the button of the menu, above the arrows.
-        let at = Pos2::new(title_end - CHANGED_DOT, header_rect.center().y);
-        let color = style.palette.accent_active;
-        ui.painter().circle_filled(at, CHANGED_DOT * 0.5, color);
-    }
-
+    let title = bar.title;
+    let section = bar.show(ui);
     let mut chosen = None;
-    if has_menu {
-        let clicked = more.is_some_and(|icon| {
-            let button = Button::new("").icon(icon).ghost();
-            // The keys stay where they are: Ctrl+Z must still undo.
-            let button = button.tooltip("Component Menu").takes_focus(false);
-            ui.named(title, |ui| {
-                ui.name_next("menu");
-                button.at(menu_rect).show(ui).clicked
-            })
+    let at = section.opens_menu(ui);
+    context_menu_at(ui, ("inspector_section_ctx", title), at, |ui| {
+        ui.named(title, |ui| {
+            chosen = section_menu(ui, menu.values, menu.removable, menu.help);
         });
-        let below = Pos2::new(menu_rect.min.x, menu_rect.max.y);
-        let at = context_menu_opens(ui, header_rect).or(clicked.then_some(below));
-        context_menu_at(ui, ("inspector_section_ctx", title), at, |ui| {
-            ui.named(title, |ui| {
-                chosen = section_menu(ui, values, removable, help);
-            });
-        });
-    }
-
-    if open {
-        ui.horizontal(|ui| {
-            ui.add_space(BODY_X);
-            // A section's rows are under its title: `Transform/Position/x`.
-            ui.named(title, |ui| ui.vertical(|ui| body(ui)));
-        });
-        ui.add_space(2.0);
-    }
-
+    });
+    section.body(ui, body);
     chosen
 }
 
@@ -957,23 +761,6 @@ fn section_menu(
         }
     }
     chosen
-}
-
-/// What a click opens (▶) or closes (▼), drawn like in the hierarchy.
-pub(super) fn chevron(ui: &mut Ui, center: Pos2, open: bool, hovered: bool) {
-    let palette = ui.style().palette;
-    let color = match hovered {
-        true => palette.accent_active,
-        false => palette.text_secondary,
-    };
-    let s = 3.5;
-    let points = match open {
-        true => [(-s, -s * 0.45), (0.0, s * 0.55), (s, -s * 0.45)],
-        false => [(-s * 0.45, -s), (s * 0.55, 0.0), (-s * 0.45, s)],
-    };
-    let [a, m, b] = points.map(|(x, y)| Pos2::new(center.x + x, center.y + y));
-    ui.painter().line_segment(a, m, 1.5, color);
-    ui.painter().line_segment(m, b, 1.5, color);
 }
 
 /// A row that is no field of a component: its label, then what `value` draws.
@@ -1043,6 +830,8 @@ struct Shown<'a> {
     icons: &'a HashMap<String, TextureId>,
     /// That of [`Action::COMPONENT_HELP`].
     help_key: String,
+    /// What the panel is searched for.
+    search: String,
     graph_editors: &'a HashMap<String, GraphEditorState>,
     /// The first of them, whose values the rows show.
     entity: Entity,
@@ -1179,14 +968,17 @@ fn render_components(
         let back = shown.back_of(key);
         let bar = Bar {
             is_changed: shown.is_changed(ty),
-            help: Some(&shown.help_key),
-            removable,
-            values: Some(values_menu(panel, ty, &values, &back)),
+            mark: &shown.search,
             more: Some(shown.icon("more")),
             ..Bar::new(shown.icon(icon_of(key)), &title)
         };
+        let menu = ComponentMenu {
+            help: Some(&shown.help_key),
+            removable,
+            values: Some(values_menu(panel, ty, &values, &back)),
+        };
         let top = ui.cursor();
-        let chosen = component_section(ui, bar, |ui| {
+        let chosen = component_section(ui, bar, menu, |ui| {
             if let Some(entity) = note_strips(ui, shown, &notes_of_all(key, panel, shown)) {
                 panel.request = Some(InspectorRequest::Select(entity));
             }
@@ -1368,7 +1160,7 @@ fn read_components(
         // One name for what the game does right now, whether it runs or stands still: its
         // picture says which, and so does the line at the top of the panel.
         let icon = if paused { "pause" } else { "play" };
-        component_section(ui, Bar::new(shown.icon(icon), LIVE), |ui| {
+        section(ui, Bar::new(shown.icon(icon), LIVE), |ui| {
             for live in &lives {
                 live_rows(ui, panel, shown, &objects, live);
             }
@@ -1381,17 +1173,23 @@ fn read_components(
         let key = &ty.key;
         // Without the button of its menu: nothing of it can be changed now.
         let bar = Bar {
-            help: Some(&shown.help_key),
+            mark: &shown.search,
             ..Bar::new(shown.icon(icon_of(key)), &title)
         };
+        let menu = ComponentMenu {
+            help: Some(&shown.help_key),
+            ..Default::default()
+        };
         let top = ui.cursor();
-        let chosen = component_section(ui, bar, |ui| {
+        let chosen = component_section(ui, bar, menu, |ui| {
             // What the rows say while the game does not run is true now, too.
             if let Some(entity) = note_strips(ui, shown, &notes_of_all(key, panel, shown)) {
                 panel.request = Some(InspectorRequest::Select(entity));
             }
             let mut rows = ReadRows::new(&objects, others);
             rows.help_key = &shown.help_key;
+            rows.mark = &shown.search;
+            rows.is_moving = key == TRANSFORM;
             rows.pictures = Some(Pictures {
                 assets: &mut *assets,
                 icons: shown.icons,
@@ -1442,7 +1240,9 @@ fn live_rows(
     group_label(ui, &live.title);
     let mut rows = ReadRows::new(objects, others);
     rows.help_key = &shown.help_key;
+    rows.mark = &shown.search;
     rows.is_live = true;
+    rows.is_moving = true;
     let is_switch = |it: &&&Field| it.kind == Kind::Bool;
     let switches: Vec<&Field> = live.fields.iter().filter(is_switch).copied().collect();
     ui.named(&live.title, |ui| {
@@ -1619,7 +1419,7 @@ fn live_strip(ui: &mut Ui, mode: PlayMode) {
     let style = ui.style();
     let font = style.fonts.body;
     let width = ui.available_size().x;
-    let strip = ui.allocate(Vec2::new(width, STRIP_H));
+    let strip = ui.allocate(Vec2::new(width, BAR_H));
     ui.painter().rect_filled(strip, 0.0, style.palette.header);
     let (from, to) = (Pos2::new(strip.min.x, strip.max.y), strip.max);
     ui.painter()
@@ -1777,11 +1577,14 @@ fn kept_component(
         None => "This build does not know it",
     };
     let bar = Bar {
-        removable: true,
         more: Some(shown.icon("more")),
         ..Bar::new(shown.icon("file"), &title)
     };
-    let chosen = component_section(ui, bar, |ui| {
+    let menu = ComponentMenu {
+        removable: true,
+        ..Default::default()
+    };
+    let chosen = component_section(ui, bar, menu, |ui| {
         crusty_gui::widgets::Note::new(why).warning().show(ui);
         let dim = ui.style().palette.text_secondary;
         let stays = "It does nothing, and stays in the file of the scene as it is";
@@ -1857,6 +1660,7 @@ fn component_rows(
     let mut rows = Rows::new(id, shown.icons, assets, colors, &objects);
     rows.eyedropper_at = waits;
     rows.help_key = &shown.help_key;
+    rows.mark = &shown.search;
     rows.others = Cow::Borrowed(others);
     rows.back = back.clone();
     let mut pointed = None;
@@ -2216,25 +2020,11 @@ fn preset_row(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
     });
 }
 
-/// The name of a group of rows, with a line to the end of the section.
+/// The name of a group of rows. Not all rows are in one.
 fn group_label(ui: &mut Ui, text: &str) {
-    if text.is_empty() {
-        return;
+    if !text.is_empty() {
+        SectionTitle::new(text).show(ui);
     }
-    let style = ui.style();
-    let (font, color) = (style.fonts.small, style.palette.text_secondary);
-    let mono = FontFamily::Mono;
-    let text = text.to_uppercase();
-    let width = ui.available_size().x;
-    let row = ui.allocate(Vec2::new(width, 18.0));
-    let size = ui.painter().measure_text_family(&text, font, None, mono);
-    let mid = row.center().y;
-    let at = Pos2::new(row.min.x, mid - size.y * 0.5);
-    ui.painter().text_family(at, &text, font, color, None, mono);
-    let from = Pos2::new(row.min.x + size.x + 6.0, mid);
-    let to = Pos2::new(row.max.x, mid);
-    ui.painter()
-        .line_segment(from, to, 1.0, style.palette.stroke);
 }
 
 /// Property row with a number from 0 to `most`.
@@ -2256,7 +2046,7 @@ fn drag_row(ui: &mut Ui, label: &str, value: &mut f32, most: f32, unit: &str) {
 fn show_skeleton(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
     if let Ok(skeleton) = shown.scene.get::<&SkeletonInstance>(shown.entity) {
         let bar = Bar::new(shown.icon("skeleton"), "Skeleton");
-        component_section(ui, bar, |ui| {
+        section(ui, bar, |ui| {
             property_row(ui, "Bones", |ui| {
                 let count = group_digits(skeleton.bones.len() as u64);
                 number_slot(ui, ui.available(), &count, "");
@@ -2321,7 +2111,7 @@ fn show_animation_player(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<
     let before = Playback::of(&player);
     let mut now = before;
     let icon = shown.icon("animation");
-    component_section(ui, Bar::new(icon, "Animation Player"), |ui| {
+    section(ui, Bar::new(icon, "Animation Player"), |ui| {
         property_row(ui, "Clip", |ui| {
             let room = slot(ui, ui.available());
             let name = &player.clip.name;

@@ -6,11 +6,15 @@
 //! Everything else comes from the descriptions, also for a component of a game or a
 //! plugin.
 
+use crusty_gui::math::Color;
 use glam::Vec3;
 use hecs::Entity;
 use schema::{Data, Step, Type, Value};
 
+use super::asset_browser_crusty::type_color;
+use super::theme::{self, asset_color};
 use super::InspectorPanel;
+use crate::engine::assets::asset_type::AssetType;
 use crate::engine::ecs::sky;
 use crate::engine::ecs::{ParticleEffect, SceneView};
 use crate::engine::physics::{Collider, RigidBody};
@@ -98,6 +102,22 @@ pub(super) fn icon_of(key: &str) -> &'static str {
         "AnimGraphRunner" => "anim-graph",
         "ClawScript" => "script",
         _ => "entity",
+    }
+}
+
+/// The colour that goes with an [icon](icon_of) of a component or an entity: that of the asset
+/// it is made of, or of its part of the editor.
+pub(super) fn color_of(icon: &str) -> Color {
+    match icon {
+        "mesh" => type_color(AssetType::Mesh),
+        "prefab" => type_color(AssetType::Prefab),
+        "audio" => type_color(AssetType::Audio),
+        "skeleton" | "character" => type_color(AssetType::Animation),
+        "camera" => asset_color("cameras"),
+        "directional-light" | "point-light" | "light" => asset_color("lights"),
+        "physics" | "collider" => asset_color("physics"),
+        "particles" => asset_color("vfx"),
+        _ => theme::neutral().bright,
     }
 }
 

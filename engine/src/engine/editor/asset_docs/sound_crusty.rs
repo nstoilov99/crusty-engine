@@ -8,14 +8,16 @@ use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, DragValue, FormRow, Note};
 
 use super::facts;
-use super::material_preview::BACKDROP;
 use super::sound::{part_of, Playing, SoundDoc};
 use super::timeline::{Seen, Timeline};
 use super::transport::{Transport, Wish};
-use super::{bar_button, note, split_bar, Panel};
+use super::{bar_button, note, split_bar, top_note, Panel};
+use crate::engine::assets::asset_type::AssetType;
+use crate::engine::editor::asset_browser::BrowserKind;
 use crate::engine::editor::document_frame::{section, DocumentFrame};
 use crate::engine::editor::icons::{own_colors, paint_icon};
 use crate::engine::editor::pick_list::line_text;
+use crate::engine::editor::preview_stage::PREVIEW_BG;
 use crate::engine::editor::row_layout::label_width;
 use crate::engine::editor::theme::tokens::asset_color;
 
@@ -36,9 +38,9 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut SoundDoc, mut panel: Panel
     let path = doc.path.clone();
     let frame = DocumentFrame {
         path: &path,
-        kind: "Sound",
-        icon: panel.icon("audio"),
-        color: "audio",
+        kind: BrowserKind::of_type(AssetType::Audio),
+        icons: panel.icons,
+        part: None,
         hints: if doc.has_device { HINTS } else { MUTE_HINTS },
     };
     let mut both = (doc, &mut panel);
@@ -54,7 +56,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut SoundDoc, mut panel: Panel
 fn canvas(ui: &mut Ui, room: Rect, doc: &mut SoundDoc, panel: &Panel) {
     let (bar, view) = split_bar(ui, room);
     tools(ui, bar, doc, panel);
-    ui.painter().rect_filled(view, 0.0, BACKDROP);
+    ui.painter().rect_filled(view, 0.0, PREVIEW_BG);
     if doc.playing == Playing::Runs {
         doc.seen.follow(doc.now, doc.length);
     }
@@ -212,7 +214,7 @@ fn cannot_hear(ui: &mut Ui, room: Rect, panel: &Panel) {
 
 fn details(ui: &mut Ui, doc: &mut SoundDoc, panel: &mut Panel) {
     if let Some(why) = &doc.problem {
-        note(ui, Note::new(why).warning());
+        top_note(ui, Note::new(why).warning());
     }
     facts::file(ui, &doc.path, &doc.facts, panel);
     section(ui, "Listen", |ui| {

@@ -35,6 +35,7 @@ use super::graph_pickers::Pick;
 use super::graph_problems::{problems, Problem};
 use super::icons::paint_icon;
 use super::object_values::may_be_per_object;
+use super::property_panel::field_edges;
 use super::theme::tokens::{neutral_tone, node_tone, NodeTone};
 use super::theme::Palette;
 use crate::engine::animation::graph::machine::ParamValue;
@@ -48,8 +49,6 @@ use crate::engine::node_graph::{
     REROUTE_TYPE_ID,
 };
 
-/// Label column of a Details row, at UI scale 1.
-const DETAILS_LABEL_W: f32 = 92.0;
 /// The row pitch the label column is scaled against.
 const BASE_ROW_H: f32 = 22.0;
 /// The icon at the top of the panel, on its tile, at UI scale 1.
@@ -149,7 +148,8 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
             },
             |ui| {
                 let h = ui.available().height();
-                ScrollArea::new(h).inset(0.0).show(ui, |ui| {
+                let area = ScrollArea::new(h).keep_gutter().inset(0.0);
+                area.show(ui, |ui| {
                     let selected: Vec<u64> = state
                         .selection
                         .iter()
@@ -698,8 +698,14 @@ fn ends_of(doc: &GraphDoc, node: u64, pin: &str, output: bool) -> Vec<u64> {
 fn labelled_row(ui: &mut Ui, label: &str, st: &Style) -> Rect {
     let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.control_height));
     row_label(ui, row, label, st);
-    let x = row.min.x + DETAILS_LABEL_W * ui_scale(st);
-    Rect::from_min_max(Pos2::new(x, row.min.y), row.max)
+    let (left, right) = edges_of(row, st);
+    Rect::from_min_max(Pos2::new(left, row.min.y), Pos2::new(right, row.max.y))
+}
+
+/// Where the value of a row begins and ends: where it does in every other panel.
+fn edges_of(row: Rect, st: &Style) -> (f32, f32) {
+    let pad = st.spacing.padding;
+    field_edges(row.min.x - pad, row.max.x + pad + ScrollArea::GUTTER)
 }
 
 /// What sets an input of a node.
@@ -1090,7 +1096,7 @@ impl NodeLink {
             row_label(ui, row, label, st);
         }
         let start = match arrow {
-            Some(_) => row.min.x + DETAILS_LABEL_W * s,
+            Some(_) => edges_of(row, st).0,
             None => row.min.x,
         };
         let cell = Rect::from_min_max(Pos2::new(start, row.min.y), row.max);
@@ -1206,8 +1212,8 @@ fn caption(ui: &mut Ui, text: &str, st: &Style) {
 }
 
 fn row_label(ui: &mut Ui, row: Rect, label: &str, st: &Style) {
-    let s = ui_scale(st);
-    let (px, room) = (st.fonts.body, DETAILS_LABEL_W * s - st.spacing.item);
+    let (px, left) = (st.fonts.body, edges_of(row, st).0);
+    let room = left - row.min.x - st.spacing.item;
     let at = Pos2::new(row.min.x, row.center().y - px * TEXT_MID);
     line(ui, at, label, px, st.palette.text_secondary, room);
 }

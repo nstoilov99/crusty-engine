@@ -21,14 +21,9 @@ use crate::engine::input::value::InputValueType;
 
 /// A button that adds one of `options`, which it shows when it is clicked. Each is a name
 /// and what it is for.
-fn add_menu(
-    ui: &mut Ui,
-    label: &str,
-    options: &[(&'static str, &'static str)],
-    icons: &Icons,
-) -> Option<usize> {
+fn add_menu(ui: &mut Ui, label: &str, options: &[(&'static str, &'static str)]) -> Option<usize> {
     let id = ui.alloc_id(("add menu", label));
-    let button = Button::new(label).icon(icons.get("add").copied());
+    let button = Button::add(ui, label);
     ui.name_next("add");
     let button = button.show(ui);
     if button.clicked {
@@ -132,7 +127,7 @@ pub(super) fn modifier_list(
     let names = all
         .each_ref()
         .map(|it| (modifier_label(it), modifier_help(it)));
-    if let Some(at) = add_menu(ui, "Add Modifier", &names, icons) {
+    if let Some(at) = add_menu(ui, "Add Modifier", &names) {
         modifiers.extend(all.into_iter().nth(at));
     }
 }
@@ -356,7 +351,7 @@ pub(super) fn trigger_list(
     let names = all
         .each_ref()
         .map(|it| (trigger_label(it), trigger_help(it)));
-    if let Some(at) = add_menu(ui, "Add Trigger", &names, icons) {
+    if let Some(at) = add_menu(ui, "Add Trigger", &names) {
         triggers.extend(all.into_iter().nth(at));
     }
 }

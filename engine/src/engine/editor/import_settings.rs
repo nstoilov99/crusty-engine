@@ -135,7 +135,15 @@ pub(super) struct ImportRows<'a> {
 }
 
 impl ImportRows<'_> {
+    /// As far apart as all rows, whatever the panel has between other things.
     pub fn show(self, ui: &mut Ui, settings: &mut MeshImportSettings) {
+        ui.vertical(|ui| {
+            ui.set_spacing(GAP);
+            self.rows(ui, settings);
+        });
+    }
+
+    fn rows(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
         if !self.what.is_empty() {
             self.what_row(ui, settings);
         }
@@ -191,7 +199,6 @@ impl ImportRows<'_> {
         if let Some(was) = was.filter(|_| row.reset) {
             was.set(settings);
         }
-        ui.add_space(GAP);
     }
 
     fn unit_rows(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
@@ -238,7 +245,6 @@ impl ImportRows<'_> {
             is_own = false;
         }
         ui.ctx_mut().memory.data_insert(own, is_own);
-        ui.add_space(GAP);
         if unit != FileUnit::Custom {
             return;
         }
@@ -254,7 +260,6 @@ impl ImportRows<'_> {
                 .width(width)
                 .show(ui);
         });
-        ui.add_space(GAP);
     }
 
     fn up_row(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
@@ -274,7 +279,6 @@ impl ImportRows<'_> {
         if let Some(was) = was.filter(|_| row.reset) {
             *up = was;
         }
-        ui.add_space(GAP);
     }
 
     fn mesh_rows(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
@@ -306,7 +310,6 @@ impl ImportRows<'_> {
             if let Some(was) = was.filter(|_| row.reset) {
                 *value = was;
             }
-            ui.add_space(GAP);
         }
     }
 }
