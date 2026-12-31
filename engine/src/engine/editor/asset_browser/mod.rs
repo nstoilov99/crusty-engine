@@ -123,6 +123,59 @@ pub enum DragPayload {
     Folder { path: PathBuf, name: String },
 }
 
+/// What the browser lists and filters. A source may supply a mesh or only
+/// animations. Its original type still controls opening, import and dragging.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BrowserKind {
+    pub ty: AssetType,
+    pub name: &'static str,
+    pub icon: &'static str,
+}
+
+impl BrowserKind {
+    pub(super) fn of_type(ty: AssetType) -> Self {
+        Self {
+            ty,
+            name: ty.display_name(),
+            icon: ty.icon(),
+        }
+    }
+
+    fn material(path: &str) -> Self {
+        Self {
+            ty: AssetType::Material,
+            name: AssetType::name_of(path),
+            icon: AssetType::icon_of(path),
+        }
+    }
+
+    pub(super) fn all() -> impl Iterator<Item = Self> {
+        AssetType::all()
+            .iter()
+            .copied()
+            .filter(|ty| *ty != AssetType::Model)
+            .flat_map(|ty| {
+                let instance =
+                    (ty == AssetType::Material).then(|| Self::material("instance.matinst"));
+                std::iter::once(Self::of_type(ty)).chain(instance)
+            })
+    }
+
+    pub(super) fn of_file(registry: &AssetRegistry, asset: &AssetMetadata) -> Self {
+        match asset.asset_type {
+            AssetType::Material => Self::material(&asset.path.to_string_lossy()),
+            AssetType::Model
+                if registry.has_mesh(&asset.path) == Some(false)
+                    && registry.has_clips(&asset.path) =>
+            {
+                Self::of_type(AssetType::Animation)
+            }
+            AssetType::Model => Self::of_type(AssetType::Mesh),
+            ty => Self::of_type(ty),
+        }
+    }
+}
+
 /// Main asset browser panel
 pub struct AssetBrowserPanel {
     pub(crate) import_path: Option<String>,
@@ -141,7 +194,7 @@ pub struct AssetBrowserPanel {
     /// Search text filter
     pub search_text: String,
     /// The types that are shown; none for all of them
-    pub type_filter: Vec<AssetType>,
+    pub type_filter: Vec<BrowserKind>,
     /// Grid item size (zoom)
     pub grid_item_size: f32,
     /// Asset or folder being renamed
@@ -231,7 +284,10 @@ impl AssetBrowserPanel {
                 let (id, name) = (meta.id, meta.display_name.clone());
                 // A search that does not find it would leave the field for its name unseen.
                 self.search_text.clear();
-                if !self.type_filter.contains(&meta.asset_type) {
+                if !self
+                    .type_filter
+                    .contains(&BrowserKind::of_file(&self.registry, meta))
+                {
                     self.type_filter.clear();
                 }
                 let folder = path.parent().unwrap_or(Path::new(""));
@@ -258,7 +314,8 @@ impl AssetBrowserPanel {
             } else {
                 Some(self.search_text.clone())
             },
-            asset_types: (!self.type_filter.is_empty()).then(|| self.type_filter.clone()),
+            // The browser filters the displayed kind, including material instances.
+            asset_types: None,
             tags: None,
             folder: Some(self.current_folder.clone()),
             include_subfolders: !self.search_text.is_empty() || !self.type_filter.is_empty(),
@@ -375,6 +432,28 @@ mod tests {
             .drain()
             .any(|e| matches!(e, AssetBrowserEvent::AssetSelected { id: e } if e == id)));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn filter_choices_match_the_types_shown_for_files() {
+        let registry = AssetRegistry::new(PathBuf::new());
+        let choices: Vec<_> = BrowserKind::all().collect();
+        let unique: HashSet<_> = choices.iter().map(|kind| kind.name).collect();
+        assert_eq!(unique.len(), choices.len());
+        for (path, name) in [
+            ("hero.fbx", "Mesh"),
+            ("hero.mesh", "Mesh"),
+            ("red.matinst", "Material Instance"),
+            ("red.material", "Material"),
+            ("go.graph", "Script Graph"),
+            ("hit.wav", "Sound"),
+        ] {
+            let ty = AssetType::from_path(Path::new(path));
+            let asset = AssetMetadata::new(path.into(), ty, "test".into(), 0);
+            let kind = BrowserKind::of_file(&registry, &asset);
+            assert_eq!(kind.name, name);
+            assert!(choices.contains(&kind));
+        }
     }
 
     #[test]

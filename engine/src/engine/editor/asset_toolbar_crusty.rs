@@ -12,15 +12,16 @@ use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{Button, FilterChip, Popup, ScrollArea, Slider};
 
-use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, ViewMode};
+use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, BrowserKind, ViewMode};
 use super::asset_browser_crusty::{
     path_name, push_create_event, truncate_to_width, type_color, type_item, CREATE_ENTRIES,
 };
 use super::icons::{own_colors, paint_icon};
+use super::path_field::{Browse, PathField};
 use super::search_field::{search_field, SEARCH_H};
 use super::widgets::bar_button;
 use crate::engine::assets::{asset_source::with_slashes, AssetType};
-use crusty_gui::widgets::{ButtonBar, Label, TextEdit};
+use crusty_gui::widgets::{group_digits, ButtonBar, Label};
 
 /// Left and right of the rows.
 const INSET: f32 = 8.0;
@@ -143,7 +144,7 @@ fn tools(
     Popup::new(id, add_rect, MENU_W).show(ui, |ui| {
         ui.named("add", |ui| {
             for ty in CREATE_ENTRIES {
-                if type_item(ui, icons, ty, None) {
+                if type_item(ui, icons, ty.map(BrowserKind::of_type), None) {
                     push_create_event(panel, ty, panel.current_folder.clone());
                 }
             }
@@ -205,8 +206,7 @@ fn tools(
             let (r, focus) = ui.interact_focusable(Id::new(name), end);
             let style = ui.style();
             if r.hovered {
-                ui.painter()
-                    .rect_filled(end, style.rounding.small, style.palette.hover);
+                ui.painter().hovered_row(end, style.rounding.small, &style);
             }
             if focus {
                 ui.painter()
@@ -259,7 +259,7 @@ fn path(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel, count: us
     let count = match count {
         _ if row.width() < 150.0 => String::new(),
         1 => "1 item".to_string(),
-        count => format!("{count} items"),
+        count => format!("{} items", group_digits(count as u64)),
     };
     let mono = FontFamily::Mono;
     let size = ui.painter().measure_text_family(&count, small, None, mono);
@@ -349,7 +349,7 @@ fn crumb(ui: &mut Ui, text: &str, path: &Path, selected: bool) -> bool {
         ui.tooltip_for(rect, &path_name(path));
     }
     if resp.hovered && !selected {
-        ui.painter().rect_filled(rect, 3.0, style.palette.hover);
+        ui.painter().hovered_row(rect, style.rounding.small, &style);
     }
     let color = if selected {
         style.palette.text
@@ -372,7 +372,7 @@ fn filter_menu(
     ui: &mut Ui,
     rect: Rect,
     button: Button,
-    filter: &mut Vec<AssetType>,
+    filter: &mut Vec<BrowserKind>,
     icons: &HashMap<String, TextureId>,
 ) {
     let id = filter_menu_id();
@@ -396,10 +396,10 @@ fn filter_menu(
                 ui.separator();
                 // As high as the window at most. The menu finds the place for it.
                 let room = ui.ctx().screen_rect().height() - MENU_TOP_H;
-                let height = (BUTTON + 2.0) * AssetType::all().len() as f32;
+                let height = (BUTTON + 2.0) * BrowserKind::all().count() as f32;
                 let list = ScrollArea::new(room.min(height)).inset(0.0).spacing(2.0);
                 list.show(ui, |ui| {
-                    for &kind in AssetType::all() {
+                    for kind in BrowserKind::all() {
                         let mut on = filter.contains(&kind);
                         if type_item(ui, icons, Some(kind), Some(&mut on)) {
                             toggle(filter, kind);
@@ -411,7 +411,7 @@ fn filter_menu(
     });
 }
 
-fn toggle(filter: &mut Vec<AssetType>, kind: AssetType) {
+fn toggle(filter: &mut Vec<BrowserKind>, kind: BrowserKind) {
     if filter.contains(&kind) {
         filter.retain(|it| *it != kind);
     } else {
@@ -432,9 +432,9 @@ fn chips(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
     let more = |count: usize| FilterChip::new(format!("+{count} more")).active(true);
     let count = panel.type_filter.len();
     for (i, &kind) in panel.type_filter.iter().enumerate() {
-        let chip = FilterChip::new(kind.display_name())
+        let chip = FilterChip::new(kind.name)
             .active(true)
-            .dot(type_color(kind))
+            .dot(type_color(kind.ty))
             .removable();
         let size = chip.desired_size(ui);
         height = size.y;
@@ -460,9 +460,9 @@ fn chips(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
             break;
         }
         let rect = Rect::from_min_size(to, size);
-        at(ui, rect, kind.display_name(), |ui| {
+        at(ui, rect, kind.name, |ui| {
             ui.named("types", |ui| {
-                ui.name_next(kind.display_name());
+                ui.name_next(kind.name);
                 if chip.show(ui).clicked {
                     gone = Some(kind);
                 }
@@ -532,6 +532,7 @@ pub(super) fn import_file(
     ui: &mut Ui,
     panel: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
+    just_opened: bool,
 ) {
     let Some(input) = &mut panel.import_path else {
         return;
@@ -546,11 +547,15 @@ pub(super) fn import_file(
             let style = ui.style();
             let dim = style.palette.text_secondary;
             Label::new("Source file").color(dim).show(ui);
+            let extensions = [
+                super::asset_browser::COPY_EXTENSIONS,
+                AssetType::Model.extensions(),
+            ]
+            .concat();
             ui.name_next("file");
-            let out = TextEdit::new(input)
-                .hint("Paste a file path")
-                .width(ui.available_size().x)
-                .show_full(ui);
+            let out = PathField::new("import asset", input, Browse::Open("Assets", &extensions))
+                .alone(just_opened)
+                .show(ui);
             let path = PathBuf::from(input.trim().trim_matches('"'));
             let result = import_destination(&path, &folder);
             if let Err(why) = result.as_ref() {
@@ -584,10 +589,9 @@ pub(super) fn import_file(
                 .color(dim)
                 .show(ui);
             ui.add_space(12.0);
-            let mut import = Button::new("Import").primary().enabled(result.is_ok());
-            if let Err(why) = &result {
-                import = import.tooltip(*why);
-            }
+            let import = Button::new("Import")
+                .primary()
+                .blocked(result.as_ref().err().copied());
             let clicked = ButtonBar::new()
                 .right(Button::new("Cancel"))
                 .right(import)

@@ -15,14 +15,16 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers, Shortcut};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::text::FontFamily;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{paint_chevron, ChevronDirection, EmptyState, Label, Tooltip};
+use crusty_gui::widgets::{
+    group_digits, paint_chevron, splitter_color, ChevronDirection, EmptyState, Label, Tooltip,
+};
 use crusty_gui::widgets::{Button, ScrollArea, Splitter, TextEdit};
 
 use super::asset_browser::{
-    AssetBrowserEvent, AssetBrowserPanel, AssetDragPayload, DeleteConfirmation, DeleteTarget,
-    DragPayload, Duplicate, FolderNode, RenameTarget, ViewMode,
+    AssetBrowserEvent, AssetBrowserPanel, AssetDragPayload, BrowserKind, DeleteConfirmation,
+    DeleteTarget, DragPayload, Duplicate, FolderNode, RenameTarget, ViewMode,
 };
 use super::asset_toolbar_crusty::{asset_toolbar, FOLDERS_MIN_W};
 use super::dialogs_crusty::confirm_dialog;
@@ -82,7 +84,7 @@ struct AssetRow {
     id: AssetId,
     name: String,
     label: String,
-
+    kind: Option<BrowserKind>,
     folder_count: Option<usize>,
     asset_type: AssetType,
     size: u64,
@@ -172,30 +174,15 @@ fn truncate_to_width_family(
     max_w: f32,
     family: crusty_gui::text::FontFamily,
 ) -> String {
-    let measure = |ui: &mut Ui, t: &str| ui.painter().measure_text_family(t, size, None, family).x;
-    if measure(ui, text) <= max_w {
-        return text.to_string();
-    }
-    let chars: Vec<_> = text.chars().collect();
-    let mut best = "…".to_string();
-    for kept in 1..chars.len() {
-        let suffix = kept.div_ceil(2);
-        let mut candidate: String = chars[..kept - suffix].iter().collect();
-        candidate.push('…');
-        candidate.extend(&chars[chars.len() - suffix..]);
-        if measure(ui, &candidate) > max_w {
-            break;
-        }
-        best = candidate;
-    }
-    best
+    ui.painter()
+        .elide_family(text, size, max_w, Elide::Middle, family)
 }
 
 fn item_count(count: usize) -> String {
     match count {
         0 => "Empty".into(),
         1 => "1 item".into(),
-        _ => format!("{count} items"),
+        _ => format!("{} items", group_digits(count as u64)),
     }
 }
 
@@ -243,22 +230,22 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             {
                 let AssetBrowserPanel {
                     registry,
+                    type_filter,
                     thumbnails,
                     ..
                 } = &mut *panel;
                 let assets = registry.query(&filter);
                 for meta in assets {
-                    let ext = meta.path.extension().and_then(|e| e.to_str()).unwrap_or("");
-                    let label = if ext.is_empty() {
-                        meta.display_name.clone()
-                    } else {
-                        format!("{}.{ext}", meta.display_name)
-                    };
+                    let kind = BrowserKind::of_file(registry, meta);
+                    if !type_filter.is_empty() && !type_filter.contains(&kind) {
+                        continue;
+                    }
                     rows.push(AssetRow {
                         id: meta.id,
                         name: meta.display_name.clone(),
                         folder_count: None,
-                        label,
+                        label: meta.filename().to_owned(),
+                        kind: Some(kind),
                         asset_type: meta.asset_type,
                         size: meta.file_size,
                         size_str: meta.formatted_size(),
@@ -301,6 +288,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                                 id: AssetId::from_path(&with_slashes(&f.path)),
                                 name: f.name.clone(),
                                 label: f.name.clone(),
+                                kind: None,
                                 folder_count: Some(count),
                                 asset_type: AssetType::Unknown,
                                 size: 0,
@@ -321,7 +309,8 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             let asset_count = rows.len();
             panel.forget_hidden(&visible_ids);
 
-            if panel.import_path.is_none() {
+            let can_open_import = panel.import_path.is_none();
+            if can_open_import {
                 handle_keyboard(ui, panel, &visible_ids, has_keys);
             }
 
@@ -372,7 +361,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             }
 
             render_delete_confirmation(ui, panel, icons);
-            super::asset_toolbar_crusty::import_file(ui, panel, icons);
+            super::asset_toolbar_crusty::import_file(ui, panel, icons, can_open_import);
             sync_drag_payload(ui, panel);
         },
     );
@@ -381,7 +370,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
 fn sort_rows(rows: &mut [AssetRow], sort: ListSortState) {
     rows.sort_by(|a, b| {
         let ord = match sort.col {
-            1 => a.asset_type.display_name().cmp(b.asset_type.display_name()),
+            1 => a.kind().cmp(b.kind()),
             2 => a.size.cmp(&b.size),
             3 => a.modified.cmp(&b.modified),
             _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
@@ -742,7 +731,8 @@ fn render_folder_node(
         } else if is_selected {
             ui.painter().selected_row(row_rect, 2.0, &style);
         } else if resp.hovered && !is_renaming {
-            ui.painter().rect_filled(row_rect, 2.0, style.palette.hover);
+            ui.painter()
+                .hovered_row(row_rect, style.rounding.small, &style);
         }
         if dragging_self {
             ui.painter()
@@ -830,22 +820,29 @@ fn render_folder_node(
             }
         } else {
             let body = style.fonts.body;
-            let color = if is_selected {
-                style.palette.selection_text
+            let font = if is_selected {
+                FontFamily::Medium
             } else {
-                style.palette.text
+                FontFamily::Ui
             };
-            let text = truncate_to_width(ui, &node.name, body, row_rect.max.x - label_x - 3.0);
+            let text = truncate_to_width_family(
+                ui,
+                &node.name,
+                body,
+                row_rect.max.x - label_x - 3.0,
+                font,
+            );
             if text != node.name {
                 ui.tooltip_for(row_rect, &node.name);
             }
-            let sz = ui.painter().measure_text(&text, body, None);
-            ui.painter().text(
+            let sz = ui.painter().measure_text_family(&text, body, None, font);
+            ui.painter().text_family(
                 Pos2::new(label_x, center_y - sz.y * 0.5),
                 &text,
                 body,
-                color,
+                style.palette.text,
                 None,
+                font,
             );
         }
 
@@ -998,11 +995,11 @@ pub(super) const CREATE_ENTRIES: [Option<AssetType>; 8] = [
 pub(super) fn type_item(
     ui: &mut Ui,
     icons: &HashMap<String, TextureId>,
-    kind: Option<AssetType>,
+    kind: Option<BrowserKind>,
     checked: Option<&mut bool>,
 ) -> bool {
-    let name = kind.map_or("Folder", |ty| ty.display_name());
-    let stem = kind.map_or("folder", |ty| ty.icon());
+    let name = kind.map_or("Folder", |ty| ty.name);
+    let stem = kind.map_or("folder", |ty| ty.icon);
     let at = ui.cursor();
     let style = ui.style();
     let inset = if checked.is_some() {
@@ -1036,7 +1033,7 @@ fn create_submenu(ui: &mut Ui, icons: &HashMap<String, TextureId>) -> Option<Opt
     let mut picked = None;
     ui.submenu_width("New", 210.0, |ui| {
         for ty in CREATE_ENTRIES {
-            if type_item(ui, icons, ty, None) {
+            if type_item(ui, icons, ty.map(BrowserKind::of_type), None) {
                 picked = Some(ty);
             }
         }
@@ -1113,9 +1110,10 @@ fn duplicate_notice(ui: &mut Ui, panel: &mut AssetBrowserPanel) {
     let mut close = false;
     ui.row(style.metrics.control_height, |ui| {
         ui.set_spacing(4.0);
+        ui.add_space(4.0);
         let message = match &copy {
             Ok(copy) => format!(
-                "Duplicated {}",
+                "Created {}",
                 copy.path.file_stem().unwrap_or_default().to_string_lossy()
             ),
             Err(e) => e.clone(),
@@ -1238,19 +1236,11 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
 
 impl AssetRow {
     fn kind(&self) -> &'static str {
-        if self.folder_count.is_some() {
-            "Folder"
-        } else {
-            AssetType::name_of(&with_slashes(&self.path))
-        }
+        self.kind.map_or("Folder", |kind| kind.name)
     }
 
     fn icon(&self) -> &'static str {
-        if self.folder_count.is_some() {
-            "folder"
-        } else {
-            AssetType::icon_of(&with_slashes(&self.path))
-        }
+        self.kind.map_or("folder", |kind| kind.icon)
     }
 }
 
@@ -1330,10 +1320,9 @@ fn render_content(
     let mut content_rect = ui.available();
     content_rect.min.y = ui.cursor().y;
     if rows.is_empty() {
-        let no_match = format!("Nothing matches “{}”", panel.search_text);
         let filtered = !panel.search_text.is_empty() || !panel.type_filter.is_empty();
         let state = if !panel.search_text.is_empty() {
-            EmptyState::new(&no_match).button(Button::new("Clear search"))
+            EmptyState::nothing_matches(&panel.search_text)
         } else if filtered {
             EmptyState::new("No assets of this type").button(Button::new("Clear filters"))
         } else {
@@ -1495,12 +1484,11 @@ fn render_grid_card(
         ui.painter()
             .selected_row(card, style.rounding.small, &style);
     } else {
-        let fill = if resp.hovered {
-            style.palette.hover
-        } else {
-            style.palette.header
-        };
-        ui.painter().rect_filled(card, style.rounding.small, fill);
+        ui.painter()
+            .rect_filled(card, style.rounding.small, style.palette.header);
+        if resp.hovered {
+            ui.painter().hovered_row(card, style.rounding.small, &style);
+        }
     }
     if keyboard_focus(ui, row) {
         ui.painter()
@@ -1551,9 +1539,8 @@ fn render_grid_card(
             Vec2::new(thumb.width(), thickness),
         )
     };
-    if row.folder_count.is_none() {
-        ui.painter()
-            .rect_filled(edge, 0.0, type_color(row.asset_type));
+    if let Some(kind) = row.kind {
+        ui.painter().rect_filled(edge, 0.0, type_color(kind.ty));
     }
     let start = if compact {
         Pos2::new(edge.max.x + 8.0, card.min.y)
@@ -1586,7 +1573,7 @@ fn render_grid_card(
             }
         }
         let max = label_rect.max.x - x;
-        let font = if is_selected && panel.selection.primary() != Some(row.id) {
+        let font = if panel.selection.primary() != Some(row.id) {
             FontFamily::Ui
         } else {
             FontFamily::Medium
@@ -1734,8 +1721,8 @@ fn render_list(
         }
         ui.record(header_id, WidgetKind::Column, label, cell);
         if resp.hovered {
-            let hover = ui.style().palette.hover;
-            ui.painter().rect_filled(cell, 2.0, hover);
+            let style = ui.style();
+            ui.painter().hovered_row(cell, style.rounding.small, &style);
         }
         let is_sorted = sort.col == col;
         let color = if is_sorted { text_color } else { dim };
@@ -1796,11 +1783,7 @@ fn render_list(
                 .set_cursor_icon(crusty_gui::context::CursorIcon::ResizeEw);
             ui.tooltip_for(handle, "Drag to resize Name · Double-click to reset");
         }
-        let color = if hit.hovered || hit.pressed {
-            text_color
-        } else {
-            ui.style().palette.stroke_strong
-        };
+        let color = splitter_color(ui.ctx_mut(), resize, hit.hovered, hit.pressed);
         ui.painter().line_segment(
             center - Vec2::new(0.0, 7.0),
             center + Vec2::new(0.0, 7.0),
@@ -1880,7 +1863,7 @@ fn render_list_row(
     if is_selected {
         ui.painter().selected_row(row_rect, 0.0, &style);
     } else if resp.hovered && !is_renaming {
-        ui.painter().rect_filled(row_rect, 0.0, style.palette.hover);
+        ui.painter().hovered_row(row_rect, 0.0, &style);
     }
 
     if keyboard_focus(ui, row) {
