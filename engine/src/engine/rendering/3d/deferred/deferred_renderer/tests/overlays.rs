@@ -117,7 +117,7 @@ fn what_is_drawn_over_the_picture_stands_still_when_the_scene_jitters() {
 }
 
 #[test]
-fn a_line_on_a_surface_does_not_flicker_and_one_behind_it_is_not_seen() {
+fn a_line_before_a_surface_does_not_flicker_and_one_behind_it_is_not_seen() {
     let Some(mut stage) = dark() else {
         return;
     };
@@ -125,8 +125,10 @@ fn a_line_on_a_surface_does_not_flicker_and_one_behind_it_is_not_seen() {
     let [entity] = some_entities();
     let things = [turned(entity, &cube)];
     let on_the_cube = |x, y, z| things[0].model.transform_point3(Vec3::new(x, y, z));
-    // The side to the camera and the one behind, both away from their edges.
-    let [near, far] = [-0.5, 0.5].map(|x| {
+    // Before the side to the camera and behind the other, both away from their edges. A line
+    // has its own depth in a pixel, and not that of the pixel's middle: one on the surface
+    // itself is hidden where that comes nearer in half a pixel.
+    let [near, far] = [-0.53, 0.5].map(|x| {
         [
             [on_the_cube(x, -0.35, -0.35), on_the_cube(x, 0.35, 0.3)],
             [on_the_cube(x, 0.3, -0.35), on_the_cube(x, -0.35, 0.35)],
@@ -138,11 +140,9 @@ fn a_line_on_a_surface_does_not_flicker_and_one_behind_it_is_not_seen() {
     let whole = lit(&stage.picture());
     stage.lines = lines(&stage, &near, true);
     stage.draw(&camera, &things);
-    // A line has its own depth in a pixel, and not that of the pixel's middle: where the
-    // surface comes nearer in half a pixel, it hides the line.
     let still = stage.picture();
-    eprintln!("{} of {whole} pixels are seen", lit(&still));
-    assert!(whole > 50 && lit(&still) * 2 > whole);
+    assert!(whole > 50);
+    assert_eq!(lit(&still), whole);
     // One that goes on past the cube, and where the cube is or is not, all around a pixel.
     let past = [[
         PLACE + Vec3::new(5.0, -9.0, -1.0),
@@ -226,8 +226,8 @@ fn a_line_across_the_picture_does_not_flicker_at_the_border() {
             * Mat4::from_scale(Vec3::new(1.0, 200.0, 200.0)),
         palette: &[],
     };
-    // A hair before the surface, so that only a wrong depth hides it.
-    let on_it = |y, z| slope.model.transform_point3(Vec3::new(-0.52, y, z));
+    // A hand before the surface, so that only a wrong depth hides it.
+    let on_it = |y, z| slope.model.transform_point3(Vec3::new(-0.6, y, z));
     let across = [
         [on_it(-0.2, -0.1), on_it(0.2, 0.1)],
         [on_it(0.004, -0.2), on_it(-0.004, 0.2)],

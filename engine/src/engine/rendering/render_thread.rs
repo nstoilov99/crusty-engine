@@ -2026,7 +2026,14 @@ mod tests {
             // An empty scene has no light, so no shadow pass runs.
             assert_eq!(
                 names,
-                ["cull", "geometry", "lighting", "bloom", "composite"]
+                [
+                    "cull",
+                    "geometry",
+                    "lighting",
+                    "resolve",
+                    "bloom",
+                    "composite"
+                ]
             );
             assert!(timings.passes.iter().map(|(_, ms)| ms).sum::<f64>() > 0.0);
         }

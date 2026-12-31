@@ -43,11 +43,12 @@ use schema::{Step, Type, Value};
 use uuid::Uuid;
 
 use super::commands::{Change, ChangeCommand, Part};
-use super::component_looks::{comes_with, conflict, take_along, ONE_IN_SCENE};
+use super::component_looks::{comes_with, conflict, does_without, take_along, ONE_IN_SCENE};
 use super::picture::PictureChange;
 use super::row_layout::label_of;
 use super::rows::words_of;
 use crate::engine::ecs::{ComponentRegistry, KeptData, SceneView, Transform};
+use crate::engine::scene::instance::Instance;
 
 const UNKNOWN: &str = "This build has no such component";
 const HAS_NONE: &str = "An object does not have the component";
@@ -243,16 +244,22 @@ impl Targets<'_> {
         Ok(ChangeCommand::new(changes, what))
     }
 
-    /// Without the component `key`, also one that this build does not know.
+    /// Why nobody can remove the component `key` of all of them.
+    pub(super) fn why_kept(&self, key: &str) -> Option<&'static str> {
+        let known = self.registry.get(key);
+        let is_place = known.is_some_and(|it| it.is::<Transform>());
+        let mut entities = self.entities.iter();
+        let has_to = is_place && entities.any(|it| self.scene.has::<Instance>(*it));
+        has_to.then_some("An instance of a prefab always has a place")
+    }
+
+    /// Without the component `key`, also one that this build does not know, and without those
+    /// that need it.
     pub fn remove(&self, key: &str) -> Result<ChangeCommand, &'static str> {
-        if self
-            .registry
-            .get(key)
-            .is_some_and(|it| it.is::<Transform>())
-        {
-            return Err("Each object has a place");
+        if let Some(why) = self.why_kept(key) {
+            return Err(why);
         }
-        let change = |&entity: &Entity| {
+        let change = |entity: Entity, key: &str| -> Result<Change, &'static str> {
             let id = self.scene.id_of(entity).ok_or(NOT_IN_SCENE)?;
             let known = self.registry.get(key);
             let known = known.filter(|it| it.read(self.scene.world(), entity).is_some());
@@ -271,12 +278,29 @@ impl Targets<'_> {
                 value: None,
             })
         };
-        let changes = self.entities.iter().map(change);
-        let changes = changes.collect::<Result<Vec<Change>, &'static str>>()?;
+        let mut changes = Vec::new();
+        let mut gone = vec![label_of(key)];
+        for &entity in self.entities {
+            changes.push(change(entity, key)?);
+            let all = self.registry.iter().map(|it| &*it.ty.key);
+            let with = all.filter(|it| comes_with(it).contains(&key) && self.has(entity, it));
+            let with = with.filter(|it| !does_without(it, self.scene, entity));
+            for with in with {
+                changes.push(change(entity, with)?);
+                if !gone.contains(&label_of(with)) {
+                    gone.push(label_of(with));
+                }
+            }
+        }
         if changes.is_empty() {
             return Err(NO_OBJECT);
         }
-        let what = format!("Remove {} from {}", label_of(key), self.names());
+        let last = gone.pop().unwrap_or_default();
+        let gone = match gone.is_empty() {
+            true => last,
+            false => format!("{} and {last}", gone.join(", ")),
+        };
+        let what = format!("Remove {gone} from {}", self.names());
         Ok(ChangeCommand::new(changes, what))
     }
 

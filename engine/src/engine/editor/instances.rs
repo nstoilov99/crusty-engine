@@ -578,6 +578,7 @@ pub(super) fn without_parts(doc: &SceneDocument, parts: &[Entity]) -> Vec<ListEd
             part: Part::Entity,
             path: Vec::new(),
             change: Change::Remove,
+            unknown: Vec::new(),
         };
         let known = edits.iter().position(|edit| edit.root == root_id);
         let known = known.unwrap_or_else(|| {

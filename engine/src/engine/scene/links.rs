@@ -7,7 +7,7 @@ use std::io;
 use std::rc::Rc;
 
 use glam::{Quat, Vec3};
-use schema::{Data, Name, Step, Value};
+use schema::{Data, Fields, Name, Step, Value};
 use uuid::Uuid;
 
 use super::instance::{Base, Instance};
@@ -87,6 +87,8 @@ pub struct Override {
     /// Empty for the whole of it.
     pub path: Vec<Step>,
     pub change: Change,
+    /// What its entry in the file says that this build does not know, as source text.
+    pub unknown: Fields,
 }
 
 /// Something of an entity.
@@ -429,6 +431,7 @@ impl<'a, 'r> Resolver<'a, 'r> {
         }
         let root = &mut parts[0].data;
         root.parent = own.parent;
+        root.unknown = own.unknown;
         if !own.name.is_empty() {
             root.name = own.name;
         }

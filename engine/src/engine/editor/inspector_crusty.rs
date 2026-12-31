@@ -54,7 +54,7 @@ use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance}
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::{
-    ComponentRegistry, KeptData, MeshRenderer, Name, ParticleEffect, SceneView, Transform,
+    ComponentRegistry, KeptData, MeshRenderer, Name, ParticleEffect, SceneView,
 };
 use crate::engine::physics::Collider;
 use crate::engine::scene::instance::{part_of, without_case, Instance};
@@ -556,6 +556,8 @@ pub(super) struct Bar<'a> {
     /// The key of its help, for one that has any.
     help: Option<&'a str>,
     removable: bool,
+    /// Why it cannot be removed now, although it is `removable`.
+    why_kept: Option<&'static str>,
 }
 
 /// What was chosen in the menu that a right-click on a bar opens.
@@ -573,6 +575,7 @@ impl<'a> Bar<'a> {
             is_changed: false,
             help: None,
             removable: false,
+            why_kept: None,
         }
     }
 }
@@ -589,6 +592,7 @@ pub(super) fn component_section(
         is_changed,
         help,
         removable,
+        why_kept,
     } = bar;
     let style = ui.style();
     let panel_rect = ui.available();
@@ -666,8 +670,11 @@ pub(super) fn component_section(
     if removable || help.is_some() {
         ui.context_menu_for(("inspector_section_ctx", title), header_rect, |ui| {
             ui.named(title, |ui| {
-                if removable && ui.menu_item("Remove Component") {
+                if removable && ui.menu_item_enabled("Remove Component", why_kept.is_none()) {
                     chosen = Some(Chosen::Remove);
+                }
+                if let Some(why) = why_kept {
+                    ui.menu_group_header(why);
                 }
                 if let Some(key) = help {
                     if removable {
@@ -898,12 +905,11 @@ fn render_components(
             continue;
         };
         in_groups(&mut fields);
-        // Each object has a place.
-        let removable = !component.is::<Transform>();
         let bar = Bar {
             is_changed: shown.is_changed(ty),
             help: Some(&shown.help_key),
-            removable,
+            removable: true,
+            why_kept: shown.targets.why_kept(key),
             ..Bar::new(shown.icon(icon_of(key)), &title)
         };
         let top = ui.cursor();
@@ -1998,7 +2004,8 @@ fn new_components(shown: &Shown<'_>) -> Vec<NewComponent> {
 mod tests {
     use super::*;
     use crate::engine::ecs::{
-        Camera, EntityGuid, ModelMaterials, SpotLight, TransformDirty, UpdateModule,
+        Camera, EntityGuid, ModelMaterials, Player, SpotLight, Transform, TransformDirty,
+        UpdateModule,
     };
     use crate::engine::ecs::{Children, PointLight};
     use crate::engine::editor::document::{Roots, SceneDocument};
@@ -2006,10 +2013,13 @@ mod tests {
     use crate::engine::editor::{Change, CommandHistory};
     use crate::engine::node_graph::{PinType, VarDecl};
     use crate::engine::physics::ColliderShape;
+    use crate::engine::plugins::{
+        EnginePlugin, PluginContext, PluginError, PluginManifest, PluginSet,
+    };
     use crate::engine::rendering::GpuContext;
     use crate::engine::scene::links::{self, Link};
     use crate::engine::scene::scene_format::SceneFile;
-    use crate::engine::scene::scene_serializer::spawn_scene;
+    use crate::engine::scene::scene_serializer::{scene_text, spawn_scene};
     use crate::engine::scene::{read_scene_with, EntityData, ParentData, Prefab};
     use crusty_gui::context::Context;
     use crusty_gui::input::{Event, Key, Modifiers, MouseButton, RawInput};
@@ -2215,18 +2225,10 @@ mod tests {
             component.read(&self.world, self.entity)
         }
 
+        /// What a save would write.
         fn text(&self) -> String {
-            let text = |entity: &Entity| {
-                let name = self.world.get::<&Name>(*entity).expect("named");
-                let all = self.registry.read(&self.world, *entity);
-                format!("{} {all:?}", name.0)
-            };
-            let all: Vec<_> = [&self.entity]
-                .into_iter()
-                .chain(&self.more)
-                .map(text)
-                .collect();
-            all.join("\n")
+            let (order, editor) = (self.roots.order(), self.roots.editor());
+            scene_text(&self.registry, &self.world, "s", order, editor)
         }
 
         fn step(&mut self, back: bool) {
@@ -2671,6 +2673,23 @@ mod tests {
         },
     }
 
+    /// A plugin that is not switched on: its component is there all the same.
+    struct IsOff;
+
+    impl EnginePlugin for IsOff {
+        fn manifest(&self) -> PluginManifest {
+            PluginManifest::new("off", "Off")
+        }
+
+        fn components(&self, registry: &mut ComponentRegistry) {
+            registry.add::<NobodyKnowsMe>();
+        }
+
+        fn build(&self, _: &mut PluginContext) -> Result<(), PluginError> {
+            panic!("it is off")
+        }
+    }
+
     impl Screen {
         /// The widgets in a section with which a value is changed.
         fn fields(&mut self, section: &str) -> Vec<(String, WidgetKind)> {
@@ -2742,6 +2761,21 @@ mod tests {
             true
         }
 
+        /// As the menu of the section does it.
+        fn remove(&mut self, title: &str) {
+            let at = self.at(title);
+            self.frame(vec![Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                self.frame(vec![Event::PointerButton {
+                    pos: at,
+                    button: MouseButton::Secondary,
+                    pressed,
+                    modifiers: Modifiers::empty(),
+                }]);
+            }
+            self.click(&format!("context/{title}/Remove Component"));
+        }
+
         /// What was just done is one entry of the history, and can be undone and done
         /// again.
         fn is_one_entry(&mut self, before: &str, what: &str) {
@@ -2761,19 +2795,36 @@ mod tests {
         let Some(mut screen) = Screen::new() else {
             return;
         };
-        screen.registry.add::<NobodyKnowsMe>();
+        let mut plugins = PluginSet::new();
+        plugins.add(IsOff);
+        screen.registry = plugins.component_registry();
         let keys: Vec<_> = screen.registry.iter().map(|it| it.ty.key.clone()).collect();
-        let mut edited = 0;
+        // Whatever is registered there is in the panel.
+        let mut shared = ComponentRegistry::default();
+        game_shared::components::register(&mut shared);
+        let shared: Vec<_> = shared.iter().map(|it| &it.ty.key).collect();
+        assert!(shared.len() >= 3 && shared.iter().all(|it| keys.contains(it)));
+        let mut not_edited = Vec::new();
         for key in keys {
             let title = label_of(&key);
-            screen.show("Transform", &Transform::default().to_value());
-            if key != "Transform" {
-                let before = screen.text();
-                screen.click("add component");
-                screen.click_in_list("add component", &title);
-                assert!(screen.value(&key).is_some(), "{key}");
-                screen.is_one_entry(&before, &title);
+            screen.show("Player", &Player.to_value());
+            // Those are not selected, and come before and after it in the file.
+            let place = Transform::new(Vec3::ONE).to_value();
+            let [first, last] = ["before", "after"]
+                .map(|name| screen.show_with(name, &[("Transform", place.clone())]));
+            screen.more.clear();
+            screen.roots = Roots::new(vec![first, screen.entity, last]);
+            if key == "Player" {
+                screen.remove(&title);
+                screen.said();
             }
+            let before = screen.text();
+            screen.click("add component");
+            screen.click_in_list("add component", &title);
+            assert!(screen.value(&key).is_some(), "{key}");
+            screen.is_one_entry(&before, &title);
+            // A light brings the place that it needs, in the same entry.
+            assert!(!key.ends_with("tLight") || screen.value("Transform").is_some());
             let fields = screen.fields(&title);
             let ty = screen.registry.get(&key).expect("known").ty;
             let value = screen.value(&key).expect("there");
@@ -2789,6 +2840,7 @@ mod tests {
                 });
                 assert_eq!(is_there, is_shown, "{row} among {fields:?}");
             }
+            let mut edited = 0;
             for (field, kind) in fields {
                 use WidgetKind::{Checkbox, ComboBox, DragValue, TextEdit};
                 let is_field = matches!(kind, Checkbox | ComboBox | DragValue | TextEdit);
@@ -2804,24 +2856,16 @@ mod tests {
                     edited += 1;
                 }
             }
-            if key != "Transform" {
-                let before = screen.text();
-                let at = screen.at(&title);
-                screen.frame(vec![Event::PointerMoved(at)]);
-                for pressed in [true, false] {
-                    screen.frame(vec![Event::PointerButton {
-                        pos: at,
-                        button: MouseButton::Secondary,
-                        pressed,
-                        modifiers: Modifiers::empty(),
-                    }]);
-                }
-                screen.click(&format!("context/{title}/Remove Component"));
-                assert!(screen.value(&key).is_none(), "{key}");
-                screen.is_one_entry(&before, &format!("remove {title}"));
+            if edited == 0 {
+                not_edited.push(key.clone());
             }
+            let before = screen.text();
+            screen.remove(&title);
+            assert!(screen.value(&key).is_none(), "{key}");
+            screen.is_one_entry(&before, &format!("remove {title}"));
         }
-        assert!(edited > 100, "{edited}");
+        // Those have nothing to edit.
+        assert_eq!(not_edited, ["Player", "StaticCollision"]);
     }
 
     #[test]
@@ -3256,6 +3300,7 @@ mod tests {
             part: Part::Component("Collider".into()),
             path: vec![Step::Field(shape), Step::Case(case), Step::Field(field)],
             change: links::Change::Set(1.0_f32.to_value()),
+            unknown: Vec::new(),
         };
         let mut instance = screen.world.get::<&mut Instance>(root).expect("one");
         instance.link.overrides.push(old);
