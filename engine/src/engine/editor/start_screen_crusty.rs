@@ -30,7 +30,8 @@ const RAIL_W: f32 = 256.0;
 const RAIL_PAD: f32 = 16.0;
 const LOGO: f32 = 32.0;
 const HEAD_H: f32 = 72.0;
-const TEMPLATE_H: f32 = 70.0;
+const TEMPLATE_H: f32 = 76.0;
+const TEMPLATE_GAP: f32 = 6.0;
 const TEMPLATE_PICTURE: Vec2 = Vec2::new(96.0, 54.0);
 const ACTION_H: f32 = 32.0;
 const FOOT_H: f32 = 48.0;
@@ -48,7 +49,13 @@ const MIN_CARD_W: f32 = 120.0;
 const TITLE_H: f32 = 28.0;
 
 const HEADING: f32 = 16.0;
+/// "Create scene" and the lists beside it.
+const SECTION: f32 = 14.0;
 const NAME: f32 = 13.0;
+/// The line in place of the recent scenes while there are none.
+const NO_RECENT_H: f32 = 28.0;
+/// Shown where a scene has no picture yet.
+const NO_PICTURE: &str = "No picture yet";
 
 /// Something that comes with the engine to look at.
 #[derive(Debug, PartialEq)]
@@ -69,13 +76,13 @@ static SAMPLES: [Sample; 3] = [
     },
     Sample {
         name: "Greybox",
-        about: "A large world that streams in",
+        about: "Explore a streamed world",
         scene: "scenes/greybox.scene",
         graph: None,
     },
     Sample {
         name: "Graph demo",
-        about: "A visual script and its scene",
+        about: "Run a visual script",
         scene: "scenes/main.scene",
         graph: Some("graphs/runner_demo.graph"),
     },
@@ -195,7 +202,11 @@ fn scenes_height(screen: &StartScreen, width: f32) -> f32 {
         let card = card_size(width, columns, screen.square());
         TITLE_H + rows * (card.y + GAP) + LIST_GAP
     });
-    TOP + heights.sum::<f32>()
+    let no_recent = match screen.recent.is_empty() {
+        true => TITLE_H + NO_RECENT_H,
+        false => 0.0,
+    };
+    TOP + no_recent + heights.sum::<f32>()
 }
 
 /// Fewer in a narrow window.
@@ -256,10 +267,10 @@ fn rail_side(
     let mut reveal = screen.reveal[0].take();
     scrolled(ui, "rail", rows, screen.focused, &mut reveal, |ui| {
         let head = ui.allocate(Vec2::new(ui.available().width(), TITLE_H));
-        let (at, color) = (head.min + Vec2::new(8.0, 0.0), ui.style().palette.text);
+        let (at, color) = (head.min + Vec2::new(8.0, 2.0), ui.style().palette.text);
         let medium = FontFamily::Medium;
         ui.painter()
-            .text_family(at, "Create scene", HEADING, color, None, medium);
+            .text_family(at, "Create scene", SECTION, color, None, medium);
         for template in SceneTemplate::ALL {
             let picture = (ctx.picture)(template.picture());
             if template_row(ui, ctx.icons, template, picture).clicked {
@@ -311,8 +322,14 @@ fn scenes_side(
     let mut reveal = screen.reveal[1].take();
     scrolled(ui, "scenes", rect, screen.focused, &mut reveal, |ui| {
         ui.add_space(TOP);
-        if !screen.recent.is_empty() {
-            section(ui, "Recent scenes");
+        section(ui, "Recent scenes");
+        if screen.recent.is_empty() {
+            let style = ui.style();
+            let line = ui.allocate(Vec2::new(ui.available().width(), NO_RECENT_H));
+            let (font, dim) = (style.fonts.body, style.palette.text_secondary);
+            let text = "The scenes you open will be listed here.";
+            ui.painter().text(line.min, text, font, dim, None);
+        } else {
             let now = now();
             let cards = screen.recent.iter().map(|scene| Card {
                 key: &scene.path,
@@ -423,31 +440,57 @@ fn scene_card(
             let cut = if whole { 0.0 } else { SQUARE_CUT };
             image_cut(ui, well, texture, Color::WHITE, cut)
         }
-        None => {
-            ui.painter().rect_filled(well, 0.0, pal.input);
-            if let Some(&texture) = icons.get("scene") {
-                paint_icon(ui, texture, well.center(), 32.0, own_colors(true));
-            }
-        }
+        None => no_picture(ui, well, icons),
     }
     let border = if focused { pal.focus_ring } else { border };
     let mut painter = ui.painter();
     painter.rect_stroke(rect, style.rounding.widget, edge, border);
 
-    let small = style.fonts.small;
+    let body = style.fonts.body;
     let (x, y) = (rect.min.x + 10.0, well.max.y + 6.0);
     let room = rect.width() - 20.0;
     let name = painter.elide(card.name, NAME, room, Elide::End);
     painter.text(Pos2::new(x, y - 1.0), &name, NAME, pal.text, None);
-    let about = painter.elide(&card.about, small, room, Elide::End);
-    painter.text(
-        Pos2::new(x, y + 17.0),
-        &about,
-        small,
-        pal.text_secondary,
-        None,
-    );
+    let about = painter.elide(&card.about, body, room, Elide::End);
+    let dim = pal.text_secondary;
+    painter.text(Pos2::new(x, y + 17.0), &about, body, dim, None);
     response
+}
+
+/// In place of the picture of a scene that has none: it gets one when it is saved.
+fn no_picture(ui: &mut Ui, well: Rect, icons: &HashMap<String, TextureId>) {
+    let style = ui.style();
+    let pal = style.palette;
+    ui.painter().rect_filled(well, 0.0, pal.input);
+    // Lines as of a floor, so that it is a place and not a hole.
+    let step = 24.0;
+    let mut x = well.min.x + step;
+    while x < well.max.x {
+        let (from, to) = (Pos2::new(x, well.min.y), Pos2::new(x, well.max.y));
+        ui.painter().line_segment(from, to, 1.0, pal.window);
+        x += step;
+    }
+    let mut y = well.min.y + step;
+    while y < well.max.y {
+        let (from, to) = (Pos2::new(well.min.x, y), Pos2::new(well.max.x, y));
+        ui.painter().line_segment(from, to, 1.0, pal.window);
+        y += step;
+    }
+    let has_room = well.height() >= 72.0;
+    let middle = match has_room {
+        true => well.center() - Vec2::new(0.0, 10.0),
+        false => well.center(),
+    };
+    if let Some(&texture) = icons.get("scene") {
+        paint_icon(ui, texture, middle, 32.0, own_colors(true));
+    }
+    if has_room {
+        let font = style.fonts.body;
+        let size = ui.painter().measure_text(NO_PICTURE, font, None);
+        let at = Pos2::new(well.center().x - size.x * 0.5, middle.y + 22.0);
+        ui.painter()
+            .text(at, NO_PICTURE, font, pal.text_secondary, None);
+    }
 }
 
 fn template_row(
@@ -459,7 +502,18 @@ fn template_row(
     let style = ui.style();
     let pal = style.palette;
     let rect = ui.allocate(Vec2::new(ui.available().width(), TEMPLATE_H));
-    let row = rail_choice(ui, "new scene", template.name(), rect);
+    // A card as those of the scenes, with a gap to the next.
+    let rect = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.max.y - TEMPLATE_GAP));
+    let (rounding, edge) = (style.rounding.widget, style.metrics.border);
+    let (row, focused) = choice(ui, "new scene", template.name(), rect);
+    let (fill, border) = match (focused, row.hovered) {
+        (true, hovered) if hovered => (pal.hover, pal.focus_ring),
+        (true, _) => (pal.header, pal.focus_ring),
+        (false, true) => (pal.hover, pal.stroke_strong),
+        (false, false) => (pal.header, pal.stroke),
+    };
+    ui.painter().rect_filled(rect, rounding, fill);
+    ui.painter().rect_stroke(rect, rounding, edge, border);
     let well = Rect::from_center_size(
         Pos2::new(rect.min.x + 8.0 + TEMPLATE_PICTURE.x * 0.5, rect.center().y),
         TEMPLATE_PICTURE,
@@ -477,9 +531,10 @@ fn template_row(
     let (x, y) = (well.max.x + 10.0, rect.center().y - 18.0);
     let (name, medium) = (template.name(), FontFamily::Medium);
     painter.text_family(Pos2::new(x, y), name, NAME, pal.text, None, medium);
-    let (small, dim) = (style.fonts.small, pal.text_secondary);
-    let about = painter.elide(template.about(), small, rect.max.x - x, Elide::End);
-    painter.text(Pos2::new(x, y + 18.0), &about, small, dim, None);
+    let (body, dim) = (style.fonts.body, pal.text_secondary);
+    let room = rect.max.x - 8.0 - x;
+    let about = painter.elide(template.about(), body, room, Elide::End);
+    painter.text(Pos2::new(x, y + 19.0), &about, body, dim, None);
     row
 }
 
@@ -553,7 +608,10 @@ fn close_button(ui: &mut Ui, icons: &HashMap<String, TextureId>, corner: Pos2) -
             .rect_filled(rect, style.rounding.widget, style.palette.hover);
     }
     if let Some(&texture) = icons.get("close") {
-        paint_icon(ui, texture, rect.center(), 16.0, color);
+        paint_icon(ui, texture, rect.center(), 12.0, color);
+    }
+    if button.hovered {
+        show_tooltip_for(ui, rect, "Close (Esc)");
     }
     button.clicked
 }
@@ -597,12 +655,12 @@ fn scrolled(
 
 fn section(ui: &mut Ui, text: &str) {
     let style = ui.style();
-    let color = style.palette.text_secondary;
+    let color = style.palette.text;
     let rect = ui.allocate(Vec2::new(ui.available().width(), TITLE_H));
-    let at = rect.min + Vec2::new(0.0, 4.0);
+    let at = rect.min + Vec2::new(0.0, 2.0);
     let medium = FontFamily::Medium;
     ui.painter()
-        .text_family(at, text, style.fonts.body, color, None, medium);
+        .text_family(at, text, SECTION, color, None, medium);
 }
 
 fn image(ui: &mut Ui, rect: Rect, texture: TextureId, tint: Color) {
