@@ -10,7 +10,7 @@
 layout(set = 0, binding = 0) uniform sampler2D picture;       // a: what particles added
 layout(set = 0, binding = 1) uniform sampler2D velocity;
 layout(set = 0, binding = 2) uniform sampler2D scene_depth;
-layout(set = 0, binding = 3) uniform sampler2D last_picture;  // a: how much of it is particles
+layout(set = 0, binding = 3) uniform sampler2D last_picture;  // a: how much is particles, see `shine`
 layout(set = 0, binding = 4) uniform sampler2D last_surface;  // as out_surface
 
 #define FRAME_SET 1
@@ -44,6 +44,8 @@ const float APART = 0.1;
 const float NEARER = 0.9;
 // Two depths are of one side of an edge if one is at least so much of the other.
 const float SAME = 0.97;
+// How far rounding may put a tint off, in parts of the brightness.
+const float ROUNDING = 0.005;
 // The largest number that a half float has, and the sky's distance.
 const float MOST = 65504.0;
 const float SKY = MOST;
@@ -70,6 +72,12 @@ vec3 above_both(vec3 middle, vec3 a, vec3 b) {
     a = middle - a;
     b = middle - b;
     return step(vec3(0.0), a * b) * min(abs(a), abs(b));
+}
+
+// What of `off` is left on the way to the middle of the box, once it is inside.
+float into_box(vec3 off, vec3 box) {
+    vec3 over = abs(off) / box;
+    return 1.0 / max(max(over.x, max(over.y, over.z)), 1.0);
 }
 
 vec3 to_ycocg(vec3 c) {
@@ -137,6 +145,7 @@ void main() {
     vec3 squares = vec3(0.0);
     vec3 around[9];
     vec4 smooth_sum = vec4(0.0);  // a: the light of particles in it
+    float most_particles = 0.0;
     float shares = 0.0;
     float nearest = 0.0;
     ivec2 nearest_at = texel;
@@ -153,6 +162,7 @@ void main() {
             if (is_larger) {
                 float share = share_at((vec2(at) + 0.5 - place) / size * pixels);
                 smooth_sum += share * vec4(color, particles_in(other) * color.x);
+                most_particles = max(most_particles, particles_in(other));
                 shares += share;
             }
             float depth = TEXEL(scene_depth, at, size).r;  // reversed: nearer is larger
@@ -197,11 +207,15 @@ void main() {
     bool slides = distance(moved, behind) > APART + 0.002 * length(moved);
     bool moves = is_edge && slides;
     float was_ahead = SKY;
+    bool is_own = true;  // the nearest surface moves by itself, and not only with the camera
     bool is_known = params.has_last != 0 && (nearest > 0.0 || sky.w > 0.0);
     if (nearest > 0.0) {
-        vec3 place = relative_position(uv, nearest);
-        vec3 from_last = place + (frame.camera_position - frame.last_camera_position);
-        was_ahead = (frame.last_clip_from_relative * vec4(from_last, 1.0)).w;
+        vec3 from_last =
+            relative_position(uv, nearest) + (frame.camera_position - frame.last_camera_position);
+        vec4 was_at = frame.last_clip_from_relative * vec4(from_last, 1.0);
+        was_ahead = was_at.w;
+        vec2 by_camera = (place - (was_at.xy / was_at.w * 0.5 + 0.5) * size) / size * pixels;
+        is_own = distance(moved, by_camera) > APART + 0.002 * length(moved);
     }
     vec2 last_uv = gl_FragCoord.xy / pixels - moved / pixels;
     is_known = is_known && all(greaterThanEqual(last_uv, vec2(0.0)))
@@ -218,15 +232,19 @@ void main() {
     }
     // A spark is thin too, but it does not stay. In a smaller scene the corner of something that
     // moves would show for too long: what is thin is kept for longer there.
-    bool is_kept = !(is_larger && slides);
+    bool is_kept = !(is_larger && slides && is_own);
     vec2 thin = is_kept ? vec2(out_by.x, max(out_by.y, out_by.z)) * (1.0 - particles) : vec2(0.0);
+    bool is_marked = moves;
     float frames = worth;
     vec3 result = now;
     if (is_known) {
         ivec2 last_pixel = clamp(ivec2(last_uv * pixels), ivec2(0), ivec2(pixels) - 1);
         vec4 surface = TEXEL(last_surface, last_pixel, pixels);
         // What moved and is not here any more has left its colours in the mean.
-        bool is_gone = surface.g < 0.0 && !moves;
+        // In a smaller scene it may still be there while what is here now moves: many frames miss
+        // something thin that stands before it.
+        is_marked = moves || (surface.g < 0.0 && is_larger && is_own);
+        bool is_gone = surface.g < 0.0 && !is_marked;
         if (surface.r >= NEARER * min(was_ahead, SKY) && !is_gone) {
             vec3 before = to_ycocg(weighted(sharp(last_picture, last_uv, pixels)));
             // Along the line to the colours of now, up to the box around them.
@@ -235,22 +253,23 @@ void main() {
             float most_spread = mix(MOST_SPREAD.x, MOST_SPREAD.y, still);
             // A smaller frame misses it more often.
             float hold = is_larger ? pow(HOLD, size.x * size.y / (pixels.x * pixels.y)) : HOLD;
-            thin = moves || !is_kept ? vec2(0.0) : max(thin, hold * surface.ba);
-            vec3 over = abs(off) / max(most_spread * spread + thin.xyy, vec3(1e-5));
-            // A wrong tint means that the brightness is wrong too, but where all is grey a rounding
-            // error is a wrong tint: it must not move the brightness of what stands still.
-            float most_over = max(over.x, max(over.y, over.z));
-            before = mean + off / max(vec3(mix(most_over, over.x, still), vec2(most_over)), 1.0);
+            thin = !is_kept || (moves && !is_larger) ? vec2(0.0) : max(thin, hold * surface.ba);
+            vec3 box = max(most_spread * spread + thin.xyy, vec3(1e-5));
+            float inside = into_box(off, box);
+            // A wrong tint means that the brightness is wrong too. But where all is grey a rounding
+            // error is a wrong tint, and it must not move the brightness of what stands still.
+            box.yz = max(box.yz, vec2(ROUNDING * max(before.x, mean.x)));
+            before = mean + off * vec3(mix(inside, into_box(off, box), still), vec2(inside));
             frames = min(abs(surface.g) + worth, mix(MOST_FRAMES.x, MOST_FRAMES.y, still));
             // Particles have no velocity, so where they are or were the mean is of little use.
+            // In a smaller scene the last frame's are the most around the pixel: what is gone
+            // since then goes at once, and what is still there counts by how near it is.
             float shone = textureLod(last_picture, last_uv, 0.0).a;
-            float shine = max(particles, shone);
+            float shine = max(particles, is_larger ? shone - most_particles : shone);
             frames = min(frames, worth / max(shine, 1e-4));
             result = mix(before, now, worth / frames);
-            // A pixel at the rim of a larger texel has little of them, and lets go of it slowly.
-            particles = is_larger ? mix(shone, particles, worth / frames) : particles;
         }
     }
-    out_picture = light(vec4(unweighted(from_ycocg(result)), particles));
-    out_surface = vec4(distance_of(uv, farthest), moves ? -frames : frames, thin);
+    out_picture = light(vec4(unweighted(from_ycocg(result)), is_larger ? most_particles : particles));
+    out_surface = vec4(distance_of(uv, farthest), is_marked ? -frames : frames, thin);
 }

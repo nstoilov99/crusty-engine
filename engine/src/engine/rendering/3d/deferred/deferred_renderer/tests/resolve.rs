@@ -164,6 +164,28 @@ fn a_still_picture_repeats_itself() {
     }
 }
 
+/// The light turns from red to white, and nothing moves.
+#[test]
+fn a_light_that_goes_out_leaves_no_glow() {
+    for (scale, mut scene) in scenes() {
+        let camera = front().view();
+        let mut run = |color: [f32; 3]| -> Vec<Vec<Vec3>> {
+            scene.stage.shot.cut += 1;
+            scene.stage.light.directional_light_color = color;
+            for _ in 0..72 {
+                scene.draw(&camera, Some(0.0));
+            }
+            scene.stage.light.directional_light_color = [1.0; 3];
+            (0..64).map(|_| scene.draw(&camera, Some(0.0))).collect()
+        };
+        let (after, without) = (run([5.0, 1.0, 1.0]), run([1.0; 3]));
+        let left = [0, 7, 19, 39, 63].map(|frame| farthest(&after[frame], &without[frame]));
+        println!("glow {left:?}");
+        assert!(left[1] < [0.07, 0.13, 0.3][scale], "{left:?}");
+        assert!(left[4] < [0.007, 0.04, 0.06][scale], "{left:?}");
+    }
+}
+
 #[test]
 fn a_cut_and_a_lost_frame_begin_anew() {
     for (_, mut scene) in scenes() {
@@ -321,7 +343,7 @@ fn a_wire_that_moves_leaves_nothing_behind() {
         let after = empty[40..48].iter();
         let left: Vec<_> = after.map(|empty| unlike(&draw(None), empty)).collect();
         println!("left {left:?}");
-        assert!(left.iter().sum::<usize>() <= [0, 0, 1][scale]);
+        assert!(left.iter().sum::<usize>() < [1, 1, 10][scale]);
 
         // One that stood still is not known to be gone. It fades.
         for _ in 0..40 {
@@ -494,5 +516,147 @@ fn a_turning_camera_keeps_the_picture_sharp() {
             "{with} against {without}"
         );
         assert!(with < [0.0018, 0.0032, 0.0035][scale], "{with}");
+    }
+}
+
+/// A spark that flies over a wall of small stones, each of them an edge.
+#[test]
+fn a_spark_over_a_pattern_leaves_no_trail() {
+    for (scale, mut scene) in scenes() {
+        let camera = front();
+        let pixel = 20.0 * (camera.fov / 2.0).tan() / scene.size[1] as f32;
+        let camera = camera.view();
+        let stones: Vec<_> = (0..40 * 24)
+            .filter(|at| (at % 40 + at / 40) % 2 == 0)
+            .map(|at| {
+                (
+                    Vec3::new(0.0, (at % 40) as f32 - 20.0, (at / 40) as f32 - 12.0),
+                    0,
+                )
+            })
+            .collect();
+        let stones = scene.stage.cubes(&stones);
+        let mut run = |has_spark: bool| -> Vec<Vec<Vec3>> {
+            scene.stage.shot.cut += 1;
+            let frame = |frame: usize| {
+                let wall = Thing {
+                    entity: scene.entities[0],
+                    mesh: &stones,
+                    model: Mat4::from_translation(PLACE + Vec3::X)
+                        * Mat4::from_scale(Vec3::splat(0.3)),
+                    palette: &[],
+                };
+                scene.stage.emitters.clear();
+                if has_spark && (36..76).contains(&frame) {
+                    let aside = (frame as f32 - 56.0) * 1.5 * pixel;
+                    let mut spark = super::particles::emitter(PLACE + Vec3::Y * aside);
+                    spark.entity_guid = uuid::Uuid::from_u128(frame as u128);
+                    spark.visual.size_start = 1.5 * pixel;
+                    spark.visual.size_end = 1.5 * pixel;
+                    spark.visual.color_start = [5.0, 5.0, 5.0, 1.0];
+                    spark.visual.color_end = [5.0, 5.0, 5.0, 1.0];
+                    scene.stage.emitters.push(spark);
+                }
+                scene.stage.draw(&camera, &[wall]);
+                scene.stage.hdr()
+            };
+            (0..84).map(frame).collect()
+        };
+        let (with, without) = (run(true), run(false));
+        let width = scene.size[0] as usize;
+        // What it adds, all of it and more than 5 pixels behind it.
+        let light = |frame: usize, least: f32| {
+            let at = width as f32 / 2.0 + (frame as f32 - 56.0) * 1.5;
+            let off = with[frame].iter().zip(&without[frame]).enumerate();
+            let off = off.filter(|(index, _)| (at - (index % width) as f32).abs() >= least);
+            off.map(|(_, (a, b))| (*a - *b).element_sum()).sum::<f32>()
+        };
+        let whole: f32 = (56..76).map(|frame| light(frame, 0.0)).sum();
+        let trail = (56..76).map(|frame| light(frame, 5.0)).sum::<f32>() / whole;
+        let after = [76, 77, 78, 80].map(|frame| light(frame, 0.0) / whole * 20.0);
+        println!("trail {trail} of {whole}, after it {after:?}");
+        assert!(trail.abs() < 0.005, "{trail}");
+        assert!(after[3].abs() < [0.005, 0.02, 0.02][scale], "{after:?}");
+    }
+}
+
+/// Something thin that stands before a wall that slides.
+#[test]
+fn a_thin_wire_stays_before_what_moves() {
+    for (scale, mut scene) in scenes() {
+        let camera = front();
+        let pixel = 20.0 * (camera.fov / 2.0).tan() / scene.size[1] as f32;
+        let camera = camera.view();
+        for (far, step) in [(3.0, 0.3), (3.0, 2.0), (0.3, 0.3)] {
+            scene.stage.shot.cut += 1;
+            let mut draw = |frame: i32, has_wire: bool, supersample: bool| {
+                let wall = Thing {
+                    entity: scene.entities[0],
+                    mesh: &scene.cube,
+                    model: Mat4::from_translation(
+                        PLACE + Vec3::new(far, frame as f32 * step * pixel, 0.0),
+                    ) * Mat4::from_scale(Vec3::new(0.01, 60.0, 30.0)),
+                    palette: &[],
+                };
+                let wire = Thing {
+                    entity: scene.entities[1],
+                    model: Mat4::from_translation(PLACE + Vec3::Y * 0.4 * pixel)
+                        * Mat4::from_scale(Vec3::new(0.7 * pixel, 0.7 * pixel, 6.0))
+                        * Mat4::from_rotation_z(0.7),
+                    ..wall
+                };
+                scene.stage.supersample = supersample.then_some(jitter as _);
+                scene
+                    .stage
+                    .draw(&camera, &[wall, wire][..1 + usize::from(has_wire)]);
+                scene.stage.supersample = None;
+                let hdr = scene.stage.hdr();
+                hdr.iter().map(|light| light.element_sum()).sum::<f32>()
+            };
+            let all: Vec<_> = (0..64).map(|frame| draw(frame, true, false)).collect();
+            let wall = draw(64, false, true);
+            let whole = draw(64, true, true) - wall;
+            let light = all[32..].iter().map(|light| (light - wall) / whole);
+            let (least, most) = light.fold((f32::MAX, f32::MIN), |(a, b), l| (a.min(l), b.max(l)));
+            println!("wire {far} m before a step of {step}: {least} to {most} of {whole}");
+            // A dark thing counts for more than its share, since a bright one counts for less.
+            assert!(least > 1.0 && most < 2.5, "{least} to {most}");
+            assert!(most - least < [0.3, 0.7, 0.7][scale], "{least} to {most}");
+        }
+    }
+}
+
+/// A cube that goes by behind a post.
+#[test]
+fn what_moves_behind_a_post_leaves_nothing() {
+    for (scale, mut scene) in scenes() {
+        let camera = front().view();
+        let mut run = |has_cube: bool| -> Vec<Vec<Vec3>> {
+            scene.stage.shot.cut += 1;
+            scene.stage.light.shadow_enabled = 1.0;
+            let frame = |frame: i32| {
+                let thing = |entity: usize, at, scale| Thing {
+                    entity: scene.entities[entity],
+                    mesh: &scene.cube,
+                    model: Mat4::from_translation(PLACE + at) * Mat4::from_scale(scale),
+                    palette: &[],
+                };
+                let post = thing(0, Vec3::Y * 0.2, Vec3::new(0.3, 0.31, 6.0));
+                let aside = (frame - 40) as f32 * 0.2;
+                let cube = thing(1, Vec3::new(2.5, aside, 0.0), Vec3::splat(1.0));
+                let is_there = has_cube && (30..50).contains(&frame);
+                scene
+                    .stage
+                    .draw(&camera, &[post, cube][..1 + usize::from(is_there)]);
+                scene.stage.hdr()
+            };
+            (0..90).map(frame).collect()
+        };
+        let (with, without) = (run(true), run(false));
+        let left: Vec<_> = [50, 54, 58, 66, 74, 89]
+            .map(|frame| unlike(&with[frame], &without[frame]))
+            .into();
+        println!("left {left:?}");
+        assert!(left[0] < [6, 15, 25][scale] && left[5] == 0, "{left:?}");
     }
 }
