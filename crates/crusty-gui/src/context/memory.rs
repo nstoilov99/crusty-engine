@@ -197,6 +197,9 @@ pub struct Memory {
     /// See [`Ui::is_the_field`](crate::context::Ui::is_the_field).
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) field_of_row: Option<Rect>,
+    /// See [`Ui::is_typed_wrong`](crate::context::Ui::is_typed_wrong).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) wrong_of_row: Option<(String, String)>,
     /// A key moved the keyboard to another widget at the end of the last frame.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) focus_moved: bool,

@@ -59,7 +59,7 @@ fn exit_asks_about_unsaved_work_and_does_what_the_answer_says() {
     assert!(exited(&clean), "nothing unsaved, nothing to ask");
 
     let answer = |button: &'static str| {
-        let click = format!("Click(widget: \"Unsaved Changes/{button}\")");
+        let click = format!("Click(widget: \"Save Changes?/{button}\")");
         let steps = [&DUPLICATE_THE_DUCK[..], &EXIT, &[&click]].concat();
         exited(&run(&dir, &steps))
     };
@@ -125,7 +125,7 @@ fn exit_saves_a_scene_without_a_file_through_save_as() {
         ][..],
         &EXIT,
         &[
-            r#"Click(widget: "Unsaved Changes/Save")"#,
+            r#"Click(widget: "Save Changes?/Save")"#,
             r#"Tap(key: KeyA, with: [ControlLeft])"#,
             r#"Type("second")"#,
             r#"Tap(key: Enter)"#,
@@ -149,10 +149,10 @@ fn closing_an_unsaved_scene_tab_asks_first() {
         &[
             r#"Click(widget: "dock/new tab")"#,
             r#"Click(widget: "dock/tabs/viewport:0/close")"#,
-            r#"Click(widget: "Unsaved Scene/Cancel")"#,
+            r#"Click(widget: "Save Changes?/Cancel")"#,
             r#"AssertWidget(widget: "dock/tabs/viewport:0")"#,
             r#"Click(widget: "dock/tabs/viewport:0/close")"#,
-            r#"Click(widget: "Unsaved Scene/Save")"#,
+            r#"Click(widget: "Save Changes?/Save")"#,
             r#"AssertWidget(widget: "dock/tabs/viewport:0", exists: false)"#,
             r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
         ],
@@ -185,7 +185,7 @@ fn closing_an_unsaved_mesh_editor_asks_first() {
             r#"Click(widget: "dock/mesh:Defeated.fbx/Materials/Beta_HighLimbsGeoSG3/None")"#,
             r#"Click(widget: "dock/tabs/mesh:Defeated.fbx/close")"#,
             r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.fbx")"#,
-            r#"Click(widget: "Unsaved Mesh/Save")"#,
+            r#"Click(widget: "Save Changes?/Save")"#,
             r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.fbx", exists: false)"#,
         ],
     );
@@ -205,11 +205,11 @@ fn a_curve_that_cannot_be_saved_stays_open() {
         &[
             EDIT_THE_CURVE,
             CLOSE_THE_CURVE,
-            r#"Click(widget: "Unsaved Curve/Save")"#,
+            r#"Click(widget: "Save Changes?/Save")"#,
             r#"Click(widget: "Could Not Save/OK")"#,
             r#"AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve")"#,
             CLOSE_THE_CURVE,
-            r#"AssertWidget(widget: "Unsaved Curve/Save")"#,
+            r#"AssertWidget(widget: "Save Changes?/Save")"#,
         ],
     ]
     .concat();
@@ -253,9 +253,9 @@ fn exit_in_the_middle_of_a_drag_saves_it() {
             OPEN_THE_PALETTE,
             r#"Type("quit")"#,
             r#"Tap(key: Enter)"#,
-            r#"AssertWidget(widget: "Unsaved Changes/Save")"#,
+            r#"AssertWidget(widget: "Save Changes?/Save")"#,
             "MouseUp(Left)",
-            r#"Click(widget: "Unsaved Changes/Save")"#,
+            r#"Click(widget: "Save Changes?/Save")"#,
         ];
         assert!(exited(&run(&dir, &steps)), "{file}");
         assert_ne!(content(&dir, file), before, "{file}");
@@ -370,7 +370,7 @@ fn play_mode_neither_saves_the_scene_nor_forgets_it_is_unsaved() {
             r#"Tap(key: F5)"#,
         ],
         &EXIT,
-        &[r#"AssertWidget(widget: "Unsaved Changes/Save")"#],
+        &[r#"AssertWidget(widget: "Save Changes?/Save")"#],
     ]
     .concat();
     run(&dir, &steps);
@@ -459,7 +459,7 @@ fn a_command_under_the_save_as_dialog_does_not_mix_up_scenes() {
         &[
             r#"Type("quit")"#,
             r#"Tap(key: Enter)"#,
-            r#"Click(widget: "Unsaved Changes/Discard")"#,
+            r#"Click(widget: "Save Changes?/Discard")"#,
         ],
     ]
     .concat();
@@ -542,7 +542,7 @@ fn exit_asks_about_unsaved_animation_markers() {
         OPEN_THE_PALETTE,
         r#"Type("quit")"#,
         r#"Tap(key: Enter)"#,
-        r#"Click(widget: "Unsaved Changes/Save")"#,
+        r#"Click(widget: "Save Changes?/Save")"#,
     ];
     let before = content(&dir, "Defeated.fbx.import");
     assert!(before.contains("events: []"), "{before}");
@@ -655,7 +655,7 @@ fn an_edit_that_the_close_button_ends_is_unsaved_work() {
                 start,
                 text,
                 r#"Click(widget: "dock/tabs/viewport:0/close")"#,
-                r#"AssertWidget(widget: "Unsaved Scene/Cancel")"#,
+                r#"AssertWidget(widget: "Save Changes?/Cancel")"#,
             ],
         );
     }

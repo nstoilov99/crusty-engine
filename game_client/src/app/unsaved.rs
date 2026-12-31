@@ -50,7 +50,10 @@ fn dirty_keys<T>(
 }
 
 fn exit_message(unsaved: &[String]) -> String {
-    let mut lines = vec!["Save changes before exiting?".to_string(), String::new()];
+    let mut lines = vec![
+        "These changes are not saved yet:".to_string(),
+        String::new(),
+    ];
     lines.extend(listed(unsaved));
     lines.join("\n")
 }
@@ -198,7 +201,7 @@ impl App {
         }
         self.editor.services.dialogs.save_discard_cancel(
             "close_editor",
-            "Unsaved Changes",
+            "Save Changes?",
             exit_message(&unsaved),
             EditorAction::SaveAndClose(CloseTarget::App),
             EditorAction::DiscardAndClose(CloseTarget::App),
@@ -397,8 +400,8 @@ impl App {
         }
         self.editor.services.dialogs.save_discard_cancel(
             ("close_scene", id),
-            format!("Unsaved {}", scene.kind()),
-            format!("Save changes to “{}” before closing?", scene.name),
+            "Save Changes?",
+            format!("The changes to “{}” are not saved yet.", scene.name),
             EditorAction::SaveAndClose(CloseTarget::Scene(id)),
             EditorAction::DiscardAndClose(CloseTarget::Scene(id)),
         );
@@ -484,8 +487,8 @@ impl App {
         }
         self.editor.services.dialogs.save_discard_cancel(
             ("close_document", tab),
-            format!("Unsaved {}", kind.document_name().unwrap_or("Changes")),
-            format!("Save changes to “{key}” before closing?"),
+            "Save Changes?",
+            format!("The changes to “{key}” are not saved yet."),
             EditorAction::SaveAndClose(target.clone()),
             EditorAction::DiscardAndClose(target),
         );
@@ -643,7 +646,7 @@ mod tests {
         let few = vec!["Scene: a".to_string(), "b.graph".to_string()];
         assert_eq!(
             exit_message(&few),
-            "Save changes before exiting?\n\nScene: a\nb.graph"
+            "These changes are not saved yet:\n\nScene: a\nb.graph"
         );
         let many: Vec<String> = (0..LISTED + 3).map(|n| n.to_string()).collect();
         let message = exit_message(&many);

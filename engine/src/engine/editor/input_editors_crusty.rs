@@ -13,7 +13,7 @@ use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     show_tooltip_for, Button, Checkbox, DragValue, EmptyState, FormRow, KeyCaps, Label, Note,
-    ScrollArea, SearchField, SectionTitle,
+    Popup, ScrollArea, SearchField, SectionTitle, SelectableValue,
 };
 
 use super::dialogs_crusty::{name_dialog, NameAnswer, NameState};
@@ -24,7 +24,7 @@ use super::input_labels::{
     first_of_each_device, keys_by_device, pretty_name, source_label, value_type_help,
     value_type_label, VALUE_TYPES,
 };
-use super::input_modifiers::{modifier_list, trigger_list};
+use super::input_modifiers::{modifier_list, trigger_list, ModifiersOf};
 use super::input_page::{BindingAt, InputPage, Named, Place, Selected, CHANGED_OUTSIDE};
 use super::property_panel::{section, Bar};
 use super::settings_crusty::scrolling;
@@ -354,9 +354,8 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
         Selected::Action(name) => clash_of(page, name),
         Selected::Context(_) => None,
     };
-    let warning = wrong.map(ToString::to_string).or(clash);
     let mut right = rect.max.x - 6.0;
-    if let (Some(_), Some(icon)) = (&warning, icons.get("warning")) {
+    if let (Some(_), Some(icon)) = (&wrong, icons.get("warning")) {
         let center = Pos2::new(right - ICON * 0.5, middle);
         paint_icon(ui, *icon, center, ICON, own_colors(false));
     }
@@ -427,6 +426,8 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
                     true => "No key yet".to_string(),
                     false => keys_by_device(&sources),
                 };
+                // A key that does two things is allowed: here alone it is said.
+                let warning = wrong.map(ToString::to_string).or(clash);
                 let warning = warning.map_or(String::new(), |why| format!("\n{why}"));
                 show_tooltip_for(ui, rect, &format!("{name}\n{keys}{warning}"));
             }
@@ -467,41 +468,74 @@ pub(super) fn line_at(ui: &mut Ui, at: Pos2, text: &str, color: Color, room: f32
 
 // ── The right side ───────────────────────────────────────────────────────
 
-/// The title with the buttons for the whole of it. Returns whether it goes away.
+/// The name as the title of the page, with the buttons for the whole of it. Returns whether
+/// it gets another name, and whether it goes away.
 fn heading(ui: &mut Ui, name: &str, icons: &Icons, rename: &str, delete: &str) -> [bool; 2] {
     let title = pretty_name(name);
-    let line = SectionTitle::new(&title).first();
-    // What the code calls it, if that is not the same.
-    let title = match title.eq_ignore_ascii_case(name) {
-        true => line.show(ui),
-        false => line.note(name).show(ui),
-    };
-    let height = title.height();
-    let trash = Rect::from_min_size(
-        Pos2::new(title.max.x - height, title.min.y),
-        Vec2::splat(height),
-    );
-    let deletes = trash_button(ui, trash, "delete", delete, icons);
+    let style = ui.style();
+    let height = style.metrics.control_height;
+    let row = ui.allocate(Vec2::new(ui.available_size().x, height));
+    let trash = Pos2::new(row.max.x - height, row.min.y);
+    let trash = Rect::from_min_size(trash, Vec2::splat(height));
     let button = Button::new("Rename\u{2026}").tooltip(rename);
     let width = button.desired_size(ui).x;
-    let at = Pos2::new(trash.min.x - PAD - width, title.min.y);
+    let at = Pos2::new(trash.min.x - PAD - width, row.min.y);
     let place = Rect::from_min_size(at, Vec2::new(width, height));
+
+    let room = place.min.x - PAD - row.min.x;
+    let (large, medium) = (style.fonts.title, FontFamily::Medium);
+    let mut painter = ui.painter();
+    let shown = painter.elide(&title, large, room, Elide::End);
+    let size = painter.measure_text_family(&shown, large, None, medium);
+    let at = Pos2::new(row.min.x, row.center().y - size.y * 0.5);
+    painter.text_family(at, &shown, large, style.palette.text, None, medium);
+    // What the code calls it, if that is not the same.
+    if !title.eq_ignore_ascii_case(name) {
+        let after = Pos2::new(row.min.x + size.x + PAD, row.center().y);
+        let room = place.min.x - PAD - after.x;
+        line_at(ui, after, name, style.palette.text_secondary, room);
+    }
     let renames = button.at(place).show(ui).clicked;
-    ui.add_space(GAP);
+    let deletes = trash_button(ui, None, trash, "delete", delete, icons);
+    ui.add_space(PAD);
     [renames, deletes]
 }
 
-/// Quiet until the pointer is on it, as every button at the end of a row. What it takes
-/// away comes back with undo.
-pub(super) fn trash_button(ui: &mut Ui, rect: Rect, name: &str, tip: &str, icons: &Icons) -> bool {
-    let tint = match ui.contains_pointer(rect) {
-        true => super::theme::Palette::invariant_status().error,
-        false => ui.style().palette.text_disabled,
-    };
+/// The bin after the last control of a row. With a `row` it shows while the pointer is in
+/// that, or when Tab has reached it; its place is kept. What it takes away comes back with undo.
+pub(super) fn trash_button(
+    ui: &mut Ui,
+    row: Option<Rect>,
+    rect: Rect,
+    name: &str,
+    tip: &str,
+    icons: &Icons,
+) -> bool {
+    let style = ui.style();
+    let id = ui.alloc_id(("bin", name));
     ui.name_next(name);
-    let button = Button::new("").icon(icons.get("delete").copied()).ghost();
-    let button = button.icon_tint(tint).tooltip(tip).takes_focus(false);
-    button.at(rect).show(ui).clicked
+    let (bin, focused) = ui.interact_focusable(id, rect);
+    ui.record(id, WidgetKind::Button, tip, rect);
+    let is_quiet = row.is_some_and(|row| !ui.contains_pointer(row.union(rect)));
+    if is_quiet && !focused {
+        return bin.clicked;
+    }
+    if bin.hovered {
+        let round = style.rounding.widget;
+        ui.painter().rect_filled(rect, round, style.palette.hover);
+        show_tooltip_for(ui, rect, tip);
+    }
+    if focused {
+        ui.painter().focus_ring(rect, style.rounding.widget, &style);
+    }
+    if let Some(icon) = icons.get("delete") {
+        let tint = match bin.hovered {
+            true => super::theme::Palette::invariant_status().error,
+            false => style.palette.text_secondary,
+        };
+        paint_icon(ui, *icon, rect.center(), ICON, tint);
+    }
+    bin.clicked
 }
 
 fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
@@ -536,23 +570,21 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
     });
     label_toggles(ui, start, (LABEL_W, label), &mut action.consumes_input);
 
-    // Those with keys first: the others are one button each.
-    let has_keys = |context: &usize| {
-        let entries = &page.edited().contexts[*context].entries;
-        let mut entries = entries.iter().filter(|it| it.action_name == name);
-        entries.any(|it| !it.bindings.is_empty())
-    };
-    let all = by_priority(page.edited());
-    let (with_keys, without): (Vec<usize>, Vec<usize>) = all.into_iter().partition(has_keys);
-    let gap_before = with_keys.len();
-    for (at, context) in with_keys.into_iter().chain(without).enumerate() {
-        if at == gap_before {
-            ui.add_space(PAD);
-        }
+    for context in by_priority(page.edited()) {
         let title = page.edited().contexts[context].name.clone();
         ui.named(&title, |ui| {
             context_bindings(ui, page, context, name, value_type, icons);
         });
+    }
+    if !page.edited().contexts.is_empty() {
+        ui.add_space(PAD);
+        if let Some(context) = add_key(ui, page.edited()) {
+            page.listen(BindingAt {
+                context,
+                action: name.into(),
+                binding: bindings_in(page.edited(), context, name).len(),
+            });
+        }
     }
     if page.edited().contexts.is_empty() {
         ui.add_space(PAD);
@@ -600,7 +632,8 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
             Note::new("A modifier changes the value of all keys of this action.").show(ui);
         }
         let modifiers = &mut action.modifiers;
-        modifier_list(ui, modifiers, value_type, icons, to_modifier, false);
+        let of = ModifiersOf::Action;
+        modifier_list(ui, modifiers, value_type, icons, to_modifier, of);
     });
 }
 
@@ -640,6 +673,8 @@ fn context_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
             .range_line(false)
             .width(NUMBER_W)
             .show(ui);
+        let dim = ui.style().palette.text_secondary;
+        Label::new("higher wins").color(dim).wrap(false).show(ui);
     });
     let actions: Vec<String> = context
         .entries
@@ -660,7 +695,46 @@ fn context_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
     }
 }
 
-/// The keys of the action in one context.
+/// The keys of the action in this context.
+fn bindings_in<'a>(set: &'a InputActionSet, context: usize, action: &str) -> &'a [EnhancedBinding] {
+    let mut entries = set.contexts[context].entries.iter();
+    let entry = entries.find(|it| it.action_name == action);
+    entry.map_or(&[], |entry| &entry.bindings)
+}
+
+/// The button that adds a key, which asks for the context if there is more than one. Returns
+/// the place of the one that gets it.
+fn add_key(ui: &mut Ui, set: &InputActionSet) -> Option<usize> {
+    let contexts = by_priority(set);
+    let id = ui.alloc_id("add key");
+    let button = Button::add(ui, "Add Key").open(Popup::is_open(ui, id));
+    ui.name_next("Add Key");
+    let button = button.tooltip("Then press the key or the button").show(ui);
+    if let [only] = contexts[..] {
+        return button.clicked.then_some(only);
+    }
+    if button.clicked {
+        Popup::toggle(ui, id);
+    }
+    let mut chosen = None;
+    Popup::new(id, button.rect, 200.0).show(ui, |ui| {
+        ui.named("Add Key", |ui| {
+            ui.menu_group_header("In which context?");
+            for at in contexts {
+                let context = &set.contexts[at];
+                let mut is_chosen = false;
+                ui.name_next(&context.name);
+                let row = SelectableValue::new(&mut is_chosen, true, pretty_name(&context.name));
+                if row.show(ui).clicked {
+                    chosen = Some(at);
+                }
+            }
+        });
+    });
+    chosen
+}
+
+/// The keys of the action in one context, if it has some there.
 fn context_bindings(
     ui: &mut Ui,
     page: &mut InputPage,
@@ -670,9 +744,7 @@ fn context_bindings(
     icons: &Icons,
 ) {
     let set = page.edited();
-    let entries = &set.contexts[context].entries;
-    let entry = entries.iter().find(|it| it.action_name == action);
-    let bindings = entry.map_or_else(Vec::new, |entry| entry.bindings.clone());
+    let bindings = bindings_in(set, context, action).to_vec();
     let context_name = pretty_name(&set.contexts[context].name);
     let at = |binding| BindingAt {
         context,
@@ -682,12 +754,11 @@ fn context_bindings(
     let new = Some(at(bindings.len()));
     let is_new = page.listening.as_ref().map(|it| &it.binding) == new.as_ref();
     let is_new = is_new || page.picking == new;
-    // A context without keys of the action is one line: the button that adds the first.
-    let is_empty = bindings.is_empty() && !is_new;
-    if !is_empty {
-        SectionTitle::new(&format!("Keys in {context_name}")).show(ui);
-        ui.add_space(GAP);
+    if bindings.is_empty() && !is_new {
+        return;
     }
+    SectionTitle::new(&format!("Keys in {context_name}")).show(ui);
+    ui.add_space(GAP);
     let mut removed = None;
     for (index, before) in bindings.iter().enumerate() {
         let mut binding = before.clone();
@@ -712,16 +783,6 @@ fn context_bindings(
             binding_row(ui, page, at(bindings.len()), None, value_type, icons);
         });
     }
-    let label = match is_empty {
-        true => format!("Add Key in {context_name}"),
-        false => "Add Key".to_string(),
-    };
-    ui.name_next("Add Key");
-    let button = Button::add(ui, label).tooltip("Then press the key or the button");
-    if button.show(ui).clicked {
-        page.listen(at(bindings.len()));
-    }
-    ui.add_space(GAP);
     if let Some(index) = removed {
         let entries = &mut page.edited_mut().contexts[context].entries;
         if let Some(entry) = entries.iter_mut().find(|it| it.action_name == action) {

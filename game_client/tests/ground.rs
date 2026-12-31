@@ -16,7 +16,7 @@ use glam::{DVec2, IVec2};
 use rust_engine::engine::editor::ground_edits::GroundEdits;
 use std::path::{Path, PathBuf};
 
-const RESTORE: &str = r#"Click(widget: "Unsaved Work Found/Restore")"#;
+const RESTORE: &str = r#"Click(widget: "Restore Unsaved Work?/Restore")"#;
 /// On the edge of the two sectors, before the camera, and inside of the second.
 const EDGE: DVec2 = DVec2::new(0.0, 2.0);
 const INSIDE: DVec2 = DVec2::new(100.0, 100.0);
@@ -170,7 +170,7 @@ fn a_save_goes_with_what_another_program_did_to_the_ground() {
         r#"Click(widget: "dock/tabs/viewport:1")"#,
         &replace(WORLD, "broken"),
         r#"Click(widget: "dock/tabs/viewport:1/close")"#,
-        r#"Click(widget: "Unsaved Scene/Save")"#,
+        r#"Click(widget: "Save Changes?/Save")"#,
         told,
         UNSAVED,
     ];

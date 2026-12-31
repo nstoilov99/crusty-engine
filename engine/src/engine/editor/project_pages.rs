@@ -128,6 +128,15 @@ const UNLOAD_RADIUS: &str = "Collision unload radius";
 const ADDRESS: &str = "Server address";
 const MODULE: &str = "Module name";
 
+/// In cells, as the next two.
+const LOAD_MOST: i32 = 8;
+const UNLOAD_MOST: i32 = 10;
+
+/// With the load radius itself, a player who walks along an edge loads a cell again and again.
+fn least_unload_radius(c: &ProjectConfig) -> i32 {
+    c.stream_r_load.min(LOAD_MOST) + 1
+}
+
 /// What breaks the game or its server, in the order of the pages. A field is named by the
 /// label of its row.
 pub(super) fn errors(c: &ProjectConfig) -> Vec<FieldError> {
@@ -138,7 +147,6 @@ pub(super) fn errors(c: &ProjectConfig) -> Vec<FieldError> {
         ProjectPage::Networking as usize,
     );
     let error = FieldError::when;
-    // With the same number, a player who walks along an edge loads a cell again and again.
     let radius = format!(
         "Has to be more than the load radius ({}), or cells load and unload again and again.",
         c.stream_r_load
@@ -332,15 +340,23 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
         "The collision of a large world is cut into square cells. Those this close to the player are loaded",
     ];
     let radius = &mut c.stream_r_load;
-    rows.count(ui, words, radius, saved.stream_r_load, 0..=8, "cells");
+    rows.count(
+        ui,
+        words,
+        radius,
+        saved.stream_r_load,
+        0..=LOAD_MOST,
+        "cells",
+    );
     let words = [
         UNLOAD_RADIUS,
         "The cells farther away than this are taken out of memory",
     ];
-    let least = c.stream_r_load + 1;
+    let least = least_unload_radius(c);
     rows.solved_by(format!("Use {least}"));
     let radius = &mut c.stream_r_unload;
-    rows.count(ui, words, radius, saved.stream_r_unload, 0..=10, "cells");
+    let range = least..=UNLOAD_MOST;
+    rows.count(ui, words, radius, saved.stream_r_unload, range, "cells");
     if rows.is_fixed() {
         c.stream_r_unload = least;
     }

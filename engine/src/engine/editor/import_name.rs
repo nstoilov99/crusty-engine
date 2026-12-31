@@ -1,0 +1,180 @@
+//! What an imported file is called in the content folder. Both import windows ask for it with
+//! the same row. A file that is there already is never replaced.
+
+use std::path::Path;
+
+use crusty_gui::context::Ui;
+use crusty_gui::math::Pos2;
+use crusty_gui::text::Elide;
+use crusty_gui::widgets::{FormRow, Note, TextEdit};
+
+use super::settings_rows::below;
+use crate::engine::assets::asset_source::free_file_name;
+
+/// The most of a name that the button of a repair shows.
+const FIX_W: f32 = 160.0;
+/// Before the ending and after it.
+const PAD: f32 = 8.0;
+
+/// The row `File name`.
+pub(super) struct NameRow<'a> {
+    /// Where the file goes, on this computer.
+    pub folder: &'a Path,
+    pub source: &'a Path,
+    /// A source that lies there without its settings is taken as it is, and not copied.
+    pub adopts: bool,
+    pub label_w: f32,
+}
+
+impl NameRow<'_> {
+    /// `name` is what the user wants instead of the usual one, which is that of the source or
+    /// the next free one. Returns the name with its ending, or why it cannot be had.
+    pub fn show(self, ui: &mut Ui, name: &mut Option<String>) -> Result<String, &'static str> {
+        let [stem, ending] = [self.source.file_stem(), self.source.extension()]
+            .map(|part| part.unwrap_or_default().to_string_lossy());
+        let place = Place {
+            folder: self.folder,
+            adopted: self.adopts.then_some(self.source),
+        };
+        let usual = place.free_name(&stem, &ending);
+        let mut text = name.clone().unwrap_or_else(|| usual.clone());
+        // It can have been typed for another folder.
+        let problem = place.name_problem(&text, &ending);
+        let is_taken = problem == Some(TAKEN);
+        let free = is_taken.then(|| place.free_name(text.trim(), &ending));
+        let fix = free.as_ref().map(|free| {
+            let font = ui.style().fonts.body;
+            format!(
+                "Use {}",
+                ui.painter().elide(free, font, FIX_W, Elide::Middle)
+            )
+        });
+        let row = FormRow::new("File name")
+            .name("name")
+            .help("What the copy is called in Content. Its ending stays")
+            .label_width(self.label_w)
+            .no_reset()
+            .warning(problem)
+            .fix(fix.as_deref());
+        let row = row.show(ui, |ui| name_field(ui, &mut text, &format!(".{ending}")));
+        if problem.is_none() && *stem != *text && text == usual {
+            let there = format!("{stem}.{ending} is in the folder already, and stays.");
+            below(ui, self.label_w, f32::MAX, |ui| Note::new(&there).show(ui));
+        }
+        if let Some(free) = free.filter(|_| row.fix) {
+            text = free;
+        }
+        let problem = place.name_problem(&text, &ending);
+        *name = (text != usual).then(|| text.clone());
+        match problem {
+            Some(why) => Err(why),
+            None => Ok(format!("{}.{ending}", text.trim())),
+        }
+    }
+}
+
+/// The ending is in the field, as a unit is, and cannot be changed.
+fn name_field(ui: &mut Ui, name: &mut String, ending: &str) {
+    let style = ui.style();
+    let font = style.fonts.body;
+    let size = ui.painter().measure_text(ending, font, None);
+    let field = TextEdit::new(name).width(ui.available_size().x);
+    let rect = field.inert_end(size.x + 2.0 * PAD).show(ui).rect;
+    let at = Pos2::new(rect.max.x - PAD - size.x, rect.center().y - size.y * 0.5);
+    let dim = style.palette.text_secondary;
+    ui.painter().text(at, ending, font, dim, None);
+}
+
+const TAKEN: &str = "A file with this name is in the folder already.";
+
+struct Place<'a> {
+    folder: &'a Path,
+    /// This file is no other one.
+    adopted: Option<&'a Path>,
+}
+
+impl Place<'_> {
+    /// Also by the settings of a model that is not there any more: they would be used.
+    fn is_taken(&self, file: &str) -> bool {
+        let path = self.folder.join(file);
+        let is_same = |source: &Path| {
+            let both = [source, &path].map(|it| it.canonicalize().ok());
+            both[0].is_some() && both[0] == both[1]
+        };
+        let is_there = path.exists() && !self.adopted.is_some_and(is_same);
+        is_there || self.folder.join(format!("{file}.import")).exists()
+    }
+
+    /// Without its ending: `name`, or else the first of `name_1`, `name_2` and so on that is
+    /// free.
+    fn free_name(&self, name: &str, ending: &str) -> String {
+        let ends_in_number = name.rsplit_once('_').filter(|(_, number)| {
+            !number.is_empty() && number.chars().all(|digit| digit.is_ascii_digit())
+        });
+        let base = match ends_in_number {
+            Some((base, _)) if self.is_taken(&format!("{name}.{ending}")) => base,
+            _ => name,
+        };
+        let free = free_file_name(base, ending, |file| self.is_taken(file));
+        let stem = free.strip_suffix(&format!(".{ending}"));
+        stem.unwrap_or(&free).to_string()
+    }
+
+    /// Why a copy cannot be called `name`. Its ending is that of the source.
+    fn name_problem(&self, name: &str, ending: &str) -> Option<&'static str> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Some("Give the file a name");
+        }
+        if name.contains(['/', '\\']) || name.ends_with('.') {
+            return Some("A name without slashes, and no dot at its end");
+        }
+        self.is_taken(&format!("{name}.{ending}")).then_some(TAKEN)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(folder: &Path) -> Place<'_> {
+        Place {
+            folder,
+            adopted: None,
+        }
+    }
+
+    #[test]
+    fn a_copy_cannot_take_the_name_of_a_file_that_is_there() {
+        let textures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content/textures");
+        let problem = |name| place(&textures).name_problem(name, "png");
+        assert_eq!(problem("sprite"), Some(TAKEN));
+        assert!(problem(" ").is_some());
+        assert!(problem("a/b").is_some());
+        assert_eq!(problem("a sprite of my own"), None);
+    }
+
+    #[test]
+    fn the_repair_counts_on_from_the_number_that_is_there() -> std::io::Result<()> {
+        let folder = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&folder)?;
+        let free = |name, ending| place(&folder).free_name(name, ending);
+        assert_eq!(free("tree_1", "fbx"), "tree_1");
+        for file in ["tree.fbx", "tree_1.fbx", "tree_2.fbx.import"] {
+            std::fs::write(folder.join(file), "")?;
+        }
+        assert_eq!(free("tree", "fbx"), "tree_3");
+        assert_eq!(free("tree_1", "fbx"), "tree_3");
+        assert_eq!(free("tree", "png"), "tree");
+        // Without settings beside it, it is only not imported yet.
+        let source = folder.join("tree.fbx");
+        let here = Place {
+            folder: &folder,
+            adopted: Some(&source),
+        };
+        assert!(!here.is_taken("tree.fbx") && here.is_taken("tree_1.fbx"));
+        std::fs::write(folder.join("tree.fbx.import"), "")?;
+        assert!(here.is_taken("tree.fbx"));
+        std::fs::remove_dir_all(folder)
+    }
+}

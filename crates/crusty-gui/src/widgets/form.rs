@@ -34,6 +34,10 @@ const NO_ROOM: UiOptions = UiOptions {
 
 /// At the end of a row, for the way back.
 const END_W: f32 = 24.0;
+/// Before it, where it [stands beside the field](FormRow::resets_beside).
+const RESET_GAP: f32 = 8.0;
+/// From the end of such a field to what comes after the way back.
+pub const RESET_BESIDE_W: f32 = RESET_GAP + 20.0;
 
 /// How wide the labels are in rows of this width. The Inspector has the same column.
 pub fn label_width(row: f32) -> f32 {
@@ -62,6 +66,7 @@ pub struct FormRow<'a> {
     indent: f32,
     reset: Option<String>,
     reset_to: &'a str,
+    resets_beside: bool,
     name: &'a str,
     has_end: bool,
     enabled: bool,
@@ -94,6 +99,7 @@ impl<'a> FormRow<'a> {
             indent: 0.0,
             reset: None,
             reset_to: "the default",
+            resets_beside: false,
             name: label,
             has_end: true,
             enabled: true,
@@ -149,6 +155,13 @@ impl<'a> FormRow<'a> {
     /// Where [`reset`](Self::reset) goes back to, if that is not `the default`.
     pub fn reset_to(mut self, place: &'a str) -> Self {
         self.reset_to = place;
+        self
+    }
+
+    /// The way back stands right after what the field drew, and not at the end of the column:
+    /// for a wide window, whose fields are of different widths.
+    pub fn resets_beside(mut self) -> Self {
+        self.resets_beside = true;
         self
     }
 
@@ -246,14 +259,19 @@ impl<'a> FormRow<'a> {
             padding: Vec2::ZERO,
             spacing: 6.0,
         };
-        ui.ctx_mut().memory.field_of_row = None;
-        let (inner, _) = ui.run_at(place, Direction::LeftToRight, id, options, |ui| {
+        let memory = &mut ui.ctx_mut().memory;
+        (memory.field_of_row, memory.wrong_of_row) = (None, None);
+        let (inner, used) = ui.run_at(place, Direction::LeftToRight, id, options, |ui| {
             ui.named_field(self.name, |ui| ui.row(height, field))
         });
 
         let mut reset = false;
         if let (true, Some(default)) = (self.has_end, &self.reset) {
-            let at = Pos2::new(place.max.x + 4.0, start.y + 2.0);
+            let x = match self.resets_beside {
+                true => used.max.x + RESET_GAP,
+                false => place.max.x + 4.0,
+            };
+            let at = Pos2::new(x, start.y + 2.0);
             let rect = Rect::from_min_size(at, Vec2::splat(control - 4.0));
             let tip = format!("Back to {}: {default}", self.reset_to);
             let icon = ui.ctx().icons.reset;
@@ -276,11 +294,19 @@ impl<'a> FormRow<'a> {
         }
         ui.allocate(row.size());
         let mut fix = [false; 2];
-        if let Some(text) = self.warning {
+        // What the field says of what is typed in it now comes first. Its button only takes the
+        // keyboard from the field, which then has the number.
+        let typed = ui.ctx_mut().memory.wrong_of_row.take();
+        let is_typed = typed.is_some();
+        let (text, answer) = match &typed {
+            Some((why, fix)) => (Some(why.as_str()), Some(fix.as_str())),
+            None => (self.warning, self.fix),
+        };
+        if let Some(text) = text {
             let wrong = ui.ctx_mut().memory.field_of_row.take().unwrap_or(place);
             ui.painter().warning_edge(wrong, &style);
-            let note = Note::new(text).warning().button(self.fix);
-            let note = note.also(self.also_fix);
+            let note = Note::new(text).warning().button(answer);
+            let note = note.also(self.also_fix.filter(|_| !is_typed));
             // As wide as the field, so that the button is near. A narrow one has no room for text.
             const ENOUGH: f32 = 240.0;
             let room = match place.width() >= ENOUGH {
@@ -293,7 +319,9 @@ impl<'a> FormRow<'a> {
             let (clicked, used) = ui.run_at(below, Direction::TopDown, id, NO_ROOM, |ui| {
                 ui.named(self.name, |ui| note.show_both(ui))
             });
-            fix = clicked;
+            if !is_typed {
+                fix = clicked;
+            }
             ui.allocate(Vec2::new(width, 4.0 + used.height()));
         }
         FormRowOutput {

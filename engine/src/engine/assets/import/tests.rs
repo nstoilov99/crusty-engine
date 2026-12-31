@@ -183,6 +183,12 @@ fn a_source_is_added_with_all_that_it_needs() {
     let added = add(&files, &from, "", &settings).expect("added");
     assert_eq!(added.source, "b.obj");
 
+    // One can be called something else.
+    let from = project.write("elsewhere/c.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+    let added = add_as(&files, &from, Some("tree.obj"), "", &settings).expect("added");
+    assert_eq!(added.source, "tree.obj");
+    assert!(!files.exists("c.obj"));
+
     let from = project.write("elsewhere/c.obj", TRIANGLE.replace("sub/", "../"));
     project.write("paint.mtl", RED);
     let refused = add(&files, &from, "models", &settings).expect_err("outside its folder");

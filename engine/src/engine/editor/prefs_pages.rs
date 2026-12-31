@@ -292,7 +292,7 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
         let back = rows.row(ui, words, is_changed, say, |ui| {
             Checkbox::new(on, "").show(ui);
             ui.name_next("value");
-            number(ui, step, &span);
+            number(ui, step, &span, is_changed);
         });
         if back {
             (*on, *step) = (on_default, step_default);

@@ -225,6 +225,12 @@ impl<'a> Ui<'a> {
         self.ctx.memory.field_of_row = Some(rect);
     }
 
+    /// In a row, what is typed in the field now cannot stay: `why`, and what it becomes when
+    /// the field is left, as `Use 1000`. The row says it as any other warning.
+    pub fn is_typed_wrong(&mut self, why: String, becomes: String) {
+        self.ctx.memory.wrong_of_row = Some((why, becomes));
+    }
+
     /// Gives the keyboard to the first widget in `body` that can have it: for a link that
     /// leads to a field.
     pub fn focus_first<R>(&mut self, body: impl FnOnce(&mut Ui) -> R) -> R {

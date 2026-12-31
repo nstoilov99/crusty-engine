@@ -102,7 +102,7 @@ impl App {
         };
         self.editor.services.dialogs.confirm(
             "left_work",
-            "Unsaved Work Found",
+            "Restore Unsaved Work?",
             question(&copies),
             DialogButtons::RestoreDeleteLater,
             DialogActions {

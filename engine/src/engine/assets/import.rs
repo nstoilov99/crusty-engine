@@ -27,7 +27,7 @@ mod rule;
 #[cfg(feature = "asset-disk")]
 pub use clips::{read_clips, record_clips, save_events};
 #[cfg(feature = "asset-disk")]
-pub use content::{add, delete_asset, move_asset, Added};
+pub use content::{add, add_as, delete_asset, move_asset, Added};
 #[cfg(feature = "asset-disk")]
 pub use pack::{pack_directory, replace_sources};
 #[cfg(feature = "asset-disk")]

@@ -8,11 +8,10 @@ use std::ops::RangeInclusive;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::response::Response;
 use crusty_gui::widgets::{
     decimals_of, format_number, quantity, segmented_width, show_tooltip_for, unit_suffix, Button,
-    Checkbox, ComboBox, DragValue, FormRow, Note, ReadSlot, SectionTitle, SelectableValue,
-    TextEdit,
+    Checkbox, ComboBox, DragValue, DragValueOutput, FormRow, Note, ReadSlot, SectionTitle,
+    SelectableValue, TextEdit, RESET_BESIDE_W,
 };
 use game_shared::net::local::{LOCAL_HOST, LOCAL_MODULE};
 use game_shared::net::protocol::ModuleAddr;
@@ -337,6 +336,7 @@ impl<'a> Rows<'a> {
             .label_width(LABEL_W)
             .max_field(FIELD_W)
             .reset_to(self.reset_to)
+            .resets_beside()
             .reset((is_changed && idle.is_none()).then(default))
             .show(ui, |ui| match idle {
                 None if goes_here => ui.focus_first(field),
@@ -413,8 +413,9 @@ impl<'a> Rows<'a> {
     pub fn number(&mut self, ui: &mut Ui, words: Words, value: &mut f32, default: f32, span: Span) {
         let say = || span.words(default);
         self.value = span.words(*value);
-        let back = self.row(ui, words, *value != default, say, |ui| {
-            number(ui, value, &span);
+        let is_changed = *value != default;
+        let back = self.row(ui, words, is_changed, say, |ui| {
+            number(ui, value, &span, is_changed);
         });
         if back {
             *value = default;
@@ -434,9 +435,10 @@ impl<'a> Rows<'a> {
     {
         let say = || format!("{default}{}", unit_suffix(unit));
         self.value = format!("{value}{}", unit_suffix(unit));
-        let back = self.row(ui, words, *value != default, say, |ui| {
+        let is_changed = *value != default;
+        let back = self.row(ui, words, is_changed, say, |ui| {
             let width = ui.available_size().x.min(NUMBER_W);
-            let limits = format!("From {} to {}", range.start(), range.end());
+            let limits = [range.start().to_string(), range.end().to_string()];
             // A file can have one that is out of the range.
             let mut now = (*value).try_into().unwrap_or(*range.end());
             let steps = f64::from(range.end() - range.start()) / f64::from(width);
@@ -446,7 +448,7 @@ impl<'a> Rows<'a> {
                 .range_line(false)
                 .width(width)
                 .show_full(ui);
-            limits_beside(ui, &field.response, &limits);
+            limits_beside(ui, &field, &limits, unit, is_changed);
             if let (true, Ok(now)) = (field.changed, now.try_into()) {
                 *value = now;
             }
@@ -551,8 +553,8 @@ pub(super) fn label_toggles(ui: &mut Ui, start: Pos2, label: (f32, &str), value:
 }
 
 /// The field of a number: a line at its bottom shows where it is in its range, and follows a
-/// drag.
-pub(super) fn number(ui: &mut Ui, value: &mut f32, span: &Span) {
+/// drag. A row that `is_changed` has the way back after it.
+pub(super) fn number(ui: &mut Ui, value: &mut f32, span: &Span, is_changed: bool) {
     let width = ui.available_size().x.min(NUMBER_W);
     let (from, to) = (*span.range.start(), *span.range.end());
     let field = DragValue::new(value);
@@ -570,14 +572,29 @@ pub(super) fn number(ui: &mut Ui, value: &mut f32, span: &Span) {
         // Of a long range it says next to nothing, and with a sign the least is not the left.
         .range_line(from >= 0.0 && to - from <= RANGE_LINE_MOST)
         .width(width)
-        .show(ui);
-    let [from, to] = [from, to].map(|it| span.words(it));
-    limits_beside(ui, &field, &format!("From {from} to {to}"));
+        .show_full(ui);
+    let digits = decimals_of(span.unit).map_or(span.decimals, |(_, most)| most);
+    let limits = [from, to].map(|it| format_number(it, 0, digits));
+    limits_beside(ui, &field, &limits, span.unit, is_changed);
 }
 
 /// How far a number goes: in the tooltip, and beside the field while somebody types in it,
-/// where a short field leaves the room.
-fn limits_beside(ui: &mut Ui, field: &Response, limits: &str) {
+/// where a short field leaves the room. One that is typed beyond that is wrong.
+fn limits_beside(
+    ui: &mut Ui,
+    field: &DragValueOutput,
+    [from, to]: &[String; 2],
+    unit: &str,
+    is_changed: bool,
+) {
+    let unit = unit_suffix(unit);
+    if let Some(becomes) = &field.becomes {
+        let why = format!("Has to be from {from} to {to}{unit}.");
+        ui.is_typed_wrong(why, format!("Use {becomes}"));
+    }
+    let limits = &format!("From {from} to {to}{unit}");
+    let is_wrong = field.becomes.is_some();
+    let field = &field.response;
     ui.is_the_field(field.rect);
     // A field that is typed in answers with its text, which has the keyboard itself.
     if ui.ctx().memory.focused_widget != Some(field.id) {
@@ -589,13 +606,12 @@ fn limits_beside(ui: &mut Ui, field: &Response, limits: &str) {
     let style = ui.style();
     let font = style.fonts.small;
     let size = ui.painter().measure_text(limits, font, None);
-    if ui.available_size().x < size.x + 2.0 * GAP {
+    let gap = 2.0 * GAP + if is_changed { RESET_BESIDE_W } else { 0.0 };
+    // The line below the field says it then.
+    if is_wrong || ui.available_size().x < size.x + gap {
         return;
     }
-    let at = Pos2::new(
-        field.rect.max.x + 2.0 * GAP,
-        field.rect.center().y - size.y * 0.5,
-    );
+    let at = Pos2::new(field.rect.max.x + gap, field.rect.center().y - size.y * 0.5);
     let dim = style.palette.text_secondary;
     ui.painter().text(at, limits, font, dim, None);
 }

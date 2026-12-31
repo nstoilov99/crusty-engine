@@ -169,13 +169,16 @@ rows share, and 24px at the end for the way back.
 - A value that is not the default has its label in `text` and the arrow back, always in sight:
   `.reset(Some("0.5"))`. No dot and no outline: dots are for tabs and pages. In an instance the way
   back to the prefab is a straight arrow (`row_layout::TO_PREFAB`), as quiet as the bent one that
-  leads to the default: the shape tells them apart.
+  leads to the default: the shape tells them apart. In a wide window with fields of different
+  widths the arrow stands 8 px after its field: `.resets_beside()`.
 - Something is wrong: `.warning(Some("This name is taken")).fix(Some("Use the other"))` gives the
   field a `warning` border (also while it is typed in: `Painter::warning_edge`), and the icon, the
   words and the button below it. Alone:
   `Note::new(text).warning().button(Some("Fix")).show(ui)`. A second repair that keeps more of
   what was typed stands before the first: `.also_fix(Some("Add https://"))`, `Note::also(..)` with
   `show_both()`.
+- A number that is typed out of its range: `DragValueOutput::becomes` says what it will be. In a
+  row, `ui.is_typed_wrong(why, "Use 1000")` shows that as its warning.
 - A list that would cover the message below its row opens above it: `Popup::upward(true)`.
 
 ## Nothing there, and what cannot be done

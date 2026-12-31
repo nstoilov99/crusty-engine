@@ -8,6 +8,8 @@ pub enum DialogButtons {
     Ok,
     /// Cancel, and one that says what it does.
     Does(&'static str),
+    /// The same for one that takes something away: its button is red.
+    Resets(&'static str),
     SaveDiscardCancel,
     /// For [`autosave`](crate::engine::editor::autosave): Delete is the secondary action.
     RestoreDeleteLater,

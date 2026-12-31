@@ -216,10 +216,12 @@ impl ImportRows<'_> {
         let font = ui.style().fonts.body;
         let text = ui.painter().measure_text(what.label(), font, None).x;
         let above = self.width(ui) - self.label_w < text + LIST_ROOM;
-        let mut row = self.row("Import", help).reset(was.map(ImportWhat::label));
+        // The button of the dialog is "Import" too.
+        let row = self.row("Import", help).name("what");
+        let mut row = row.reset(was.map(ImportWhat::label));
         if above {
             self.label_above(ui, "Import", help, was.is_some());
-            row = row.name("Import").label_width(0.0);
+            row = row.label_width(0.0);
         }
         let row = row.show(ui, |ui| {
             choice(ui, "import what", &mut what, self.what, ImportWhat::label);

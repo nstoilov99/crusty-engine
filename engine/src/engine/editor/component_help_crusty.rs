@@ -53,6 +53,8 @@ const GROUP: f32 = 14.0;
 const TEXT: f32 = 13.0;
 /// A way back or forward again, before the title.
 const WAY: f32 = 24.0;
+/// What a search without a result says, right below it.
+const NOTHING_H: f32 = 100.0;
 /// Around the search, above the list.
 const SEARCH_PAD: f32 = 8.0;
 /// Below the line under the name of a component that says what it is for.
@@ -327,7 +329,6 @@ pub fn component_help_window(
     };
     let now = now(ty);
     let ty = ty.ty;
-    let nothing = entries(registry, &help.search).is_empty();
     Window::new("Component Help")
         .open(&mut is_open)
         .default_pos(place.min)
@@ -368,11 +369,7 @@ pub fn component_help_window(
             if help.has_keys && !ui.ctx().input.pointer_in(room) {
                 ui.ctx_mut().hold_tooltips();
             }
-            match nothing {
-                // The page of before is no answer to this search.
-                true => nothing_found(ui, page, help),
-                false => component_page(ui, page, help, (ty, now.as_ref()), registry, icons),
-            }
+            component_page(ui, page, help, (ty, now.as_ref()), registry, icons);
             match chosen {
                 Some((component, path, true)) => help.visit(component, &path),
                 Some((component, path, false)) => help.go_to(component, &path),
@@ -428,8 +425,10 @@ fn component_list(
         ui.add_space(SEARCH_PAD - 2.0);
         help.has_keys = keys.focused;
         let groups = entries(registry, &help.search);
-        // The page says it, once.
         if groups.is_empty() {
+            let size = Vec2::new(ui.available_size().x, NOTHING_H);
+            let rest = ui.allocate(size);
+            nothing_found(ui, rest, help);
             return;
         }
         let rows = || groups.iter().flat_map(|(_, rows)| rows);
@@ -554,10 +553,10 @@ fn entry_row(
     response.clicked
 }
 
-/// In place of a page, when the search finds no component and no field.
+/// In place of the list, when the search finds no component and no field. The page stays.
 fn nothing_found(ui: &mut Ui, rect: Rect, help: &mut ComponentHelp) {
     let none = EmptyState::nothing_matches(&help.search);
-    let cleared = ui.named("page", |ui| none.show(ui, rect));
+    let cleared = none.show(ui, rect);
     if cleared {
         help.search.clear();
         help.takes_keys = true;
@@ -605,6 +604,7 @@ fn component_page(
             }
         }
         let mut place = None;
+        let mut is_in_view = false;
         let mut parent = None;
         ui.named("page", |ui| {
             area.show(ui, |ui| {
@@ -624,21 +624,24 @@ fn component_page(
                 };
                 ui.add_space(PAD - 4.0);
                 page.component(ui, ty, is_whole);
-                // The case in use if the page is too short for both.
                 let asked = match (page.place, page.case) {
-                    (Some(field), Some((case, end))) if end - field > height - PAD => Some(case),
+                    // The case in use if the page is too short for both.
+                    (Some((from, _)), Some((case, end))) => match end - from > height - PAD {
+                        true => Some((case, end)),
+                        false => Some((from, end)),
+                    },
                     (field, _) => field,
                 };
+                // The page of a link and of F1 may show it already.
+                let covered = if top < page_top { PARENT_H } else { 0.0 };
+                let view = [page_top + covered, page_top + height];
+                is_in_view = asked.is_some_and(|field| is_within(field, view));
                 // Close to the top, and below the band if one comes with it.
-                place = asked.map(|y| match page.parent_at(y - LANDS) {
+                place = asked.map(|(y, _)| match page.parent_at(y - LANDS) {
                     Some(_) => y - LANDS - PARENT_H - top,
                     None => y - LANDS - top,
                 });
-                // Room after the end, so that the field it was opened for
-                // can come up to the top.
-                let end = ui.cursor().y - top;
-                let below = place.map_or(0.0, |place| place + height - end);
-                ui.allocate(Vec2::new(1.0, below.max(PAD)));
+                ui.allocate(Vec2::new(1.0, PAD));
                 parent = page.parent_at(page_top);
             })
         });
@@ -650,7 +653,7 @@ fn component_page(
             parent_band(ui, band, &parent);
         }
         // A field that the page does not have.
-        help.goes_there &= place.is_some();
+        help.goes_there &= place.is_some() && !is_in_view;
         help.place = place;
     });
     match clicked {
@@ -659,6 +662,11 @@ fn component_page(
         Some(TitleClick::Forward) => help.step(false),
         None => {}
     }
+}
+
+/// Whether all of a field is in view, or as much of it as there is room for.
+fn is_within((from, to): (f32, f32), [top, bottom]: [f32; 2]) -> bool {
+    from >= top && to.min(from + bottom - top) <= bottom
 }
 
 /// What a click in the title of a page asks for.
@@ -900,8 +908,8 @@ struct Page<'a> {
     /// What has fields of its own, in words: where its name ends, and where
     /// the last of its fields does.
     parents: Vec<(String, f32, f32)>,
-    /// Where the marked one begins.
-    place: Option<f32>,
+    /// Where the marked one begins, and where what is said of it ends.
+    place: Option<(f32, f32)>,
     /// Where the case in use begins and ends.
     case: Option<(f32, f32)>,
     left: f32,
@@ -1002,11 +1010,13 @@ impl Page<'_> {
             node.checked = Some(is_asked);
         }
         ui.add_space(3.0);
-        self.facts(ui, &facts);
-        ui.add_space(3.0);
+        if !facts.is_empty() {
+            self.facts(ui, &facts);
+            ui.add_space(3.0);
+        }
         self.help(ui, &field.help, palette.text);
         if is_asked {
-            self.place = Some(top);
+            self.place = Some((top, ui.cursor().y));
             let mark = Rect::from_min_max(
                 Pos2::new(self.left - 10.0, top - 5.0),
                 Pos2::new(self.right, ui.cursor().y + 5.0),
@@ -1022,8 +1032,8 @@ impl Page<'_> {
         self.path.pop();
     }
 
-    /// What the selected entity has there now, and what a field takes: its kind, then its
-    /// limits and its default. One quiet line, under the name and over what the
+    /// What the selected entity has there now, what a new one has, and how far it goes. One
+    /// quiet line, under the name and over what the
     /// field is for.
     fn facts(&mut self, ui: &mut Ui, facts: &[String]) {
         let style = ui.style();
@@ -1211,9 +1221,9 @@ fn keep_sums(text: &str) -> String {
     text.replace(" + ", "\u{a0}+\u{a0}")
 }
 
-/// Its kind first, then its limits and its default if it has them.
+/// Its default and its limits, if it has them. What kind of a value it is, and its unit, one
+/// sees by these.
 fn facts_of(field: &Field) -> Vec<String> {
-    let mut all = vec![words_of_kind(&field.kind)];
     let unit = unit_of(field);
     let with_unit = |text: String| text + &unit_suffix(unit);
     let shown = |limit: f64| match field.kind {
@@ -1226,17 +1236,8 @@ fn facts_of(field: &Field) -> Vec<String> {
         (None, Some(max)) => Some(format!("up to {max}")),
         (None, None) => None,
     };
-    match limits {
-        Some(limits) => all.push(with_unit(limits)),
-        // Its name says it: "3 angles".
-        None if matches!(field.kind, Kind::Rotation) => {}
-        None if !unit.is_empty() => all.push(format!("in {unit}")),
-        None => {}
-    }
-    if let Some(default) = words_of_default(field) {
-        all.push(format!("default {default}"));
-    }
-    all
+    let default = words_of_default(field).map(|default| format!("default {default}"));
+    default.into_iter().chain(limits.map(with_unit)).collect()
 }
 
 /// To one decimal.
@@ -1286,39 +1287,13 @@ fn words_of(field: &Field, value: &Value) -> Option<String> {
     }
 }
 
-fn words_of_kind(kind: &Kind) -> String {
-    match kind {
-        Kind::Bool => "On or off".into(),
-        Kind::Int(_) => "Whole number".into(),
-        Kind::F32 => "Number".into(),
-        Kind::Text => "Text".into(),
-        Kind::Vector(count) => format!("{count} numbers"),
-        Kind::Color(3) => "Colour".into(),
-        Kind::Color(_) => "Colour with opacity".into(),
-        Kind::Rotation => "3 angles".into(),
-        Kind::Angle(_) => "Angle".into(),
-        Kind::Asset(of) => format!("File, {of}"),
-        Kind::Entity { .. } => "Object of the scene".into(),
-        Kind::Optional(inner) => format!("{}, or none", words_of_kind(inner)),
-        Kind::List(inner) => format!("List: {}", words_of_kind(inner).to_lowercase()),
-        Kind::Array(inner, count) => {
-            format!("{count} times: {}", words_of_kind(inner).to_lowercase())
-        }
-        Kind::Map(inner) => format!("By name: {}", words_of_kind(inner).to_lowercase()),
-        Kind::Type(ty) => match &ty.shape {
-            Shape::Struct(_) => "Several values".into(),
-            Shape::Choice(choice) => format!("One of {}", choice.cases.len()),
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::engine::ecs::components::{Camera, SpawnShape};
     use schema::{Range, Schema};
 
-    /// What a field takes, in a line: `Number · 0 to 10 m · default 2.5`.
+    /// What is told of a field, in a line: `default 2.5 m · 0 to 10 m`.
     fn about_field(field: &Field) -> String {
         facts_of(field).join(" · ")
     }
@@ -1330,16 +1305,27 @@ mod tests {
         };
         let mut fields = choice.cases.iter().flat_map(|it| &it.fields);
         let mut angle = fields.find(|it| it.key == "angle_rad").unwrap().clone();
-        assert_eq!(about_field(&angle), "Angle · in ° · default 28.648°");
+        assert_eq!(about_field(&angle), "default 28.648°");
         angle.range = Range {
             min: Some(0.0),
             max: Some(std::f64::consts::FRAC_PI_2),
         };
-        assert_eq!(about_field(&angle), "Angle · 0 to 90° · default 28.648°");
+        assert_eq!(about_field(&angle), "default 28.648° · 0 to 90°");
 
         let fields = Camera::describe().fields();
         let fov = fields.iter().find(|it| it.key == "fov").unwrap();
-        assert_eq!(about_field(fov), "Angle · 30 to 120° · default 60.0°");
+        assert_eq!(about_field(fov), "default 60.0° · 30 to 120°");
+    }
+
+    #[test]
+    fn a_field_that_is_in_view_needs_no_scrolling() {
+        let view = [100.0, 300.0];
+        assert!(is_within((100.0, 140.0), view));
+        assert!(!is_within((90.0, 140.0), view), "begins above");
+        assert!(!is_within((280.0, 320.0), view), "ends below");
+        // Longer than the page: from its beginning.
+        assert!(is_within((100.0, 900.0), view));
+        assert!(!is_within((150.0, 900.0), view));
     }
 
     /// What the selected entity has now is said as its field shows it.
