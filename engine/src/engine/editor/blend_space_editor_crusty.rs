@@ -888,7 +888,7 @@ fn canvas(ui: &mut Ui, rect: Rect, s: f32, selection: Color, state: &mut BlendSp
         .min(rect.width() * 0.25);
     // Keep endpoint captions and dots clear of the Y axis title.
     let left = if state.doc.is_2d() {
-        name_w + st.spacing.padding * 2.0 + margin
+        (name_w + st.spacing.padding * 2.0).max(48.0 * s) + margin
     } else {
         margin
     }
@@ -912,7 +912,9 @@ fn canvas(ui: &mut Ui, rect: Rect, s: f32, selection: Color, state: &mut BlendSp
             ui.painter().rect_filled(rect, 0.0, st.palette.window);
             // Interact first, draw second: a drag renders where it landed.
             interact(ui, rect, plot, s, state);
-            draw_frame_and_grid(ui, plot, left, s, state, &st);
+            let y_labels =
+                Rect::from_min_size(rect.min, Vec2::new((left - margin).max(0.0), rect.height()));
+            draw_frame_and_grid(ui, plot, y_labels, s, state, &st);
             if state.doc.is_2d() {
                 draw_triangulation(ui, plot, s, state, &st);
             }
@@ -1152,11 +1154,10 @@ fn canvas_menu(ui: &mut Ui, state: &mut BlendSpaceEditorState) {
 }
 
 /// The frame, its grid, and the axis labels in the margins around it.
-/// `left` is the Y column's width (the name is centred in it).
 fn draw_frame_and_grid(
     ui: &mut Ui,
     frame: Rect,
-    left: f32,
+    y_labels: Rect,
     s: f32,
     state: &BlendSpaceEditorState,
     st: &Style,
@@ -1272,11 +1273,11 @@ fn draw_frame_and_grid(
 
     if doc.is_2d() {
         let ay = &doc.axes[1];
-        let right = frame.min.x - 18.0 * s;
+        let cx = y_labels.center().x;
         let lo = fmt(ay.min);
         let lw = p.measure_text_family(&lo, small, None, mono).x;
         p.text_family(
-            Pos2::new(right - lw, frame.max.y - small * 1.2),
+            Pos2::new(cx - lw * 0.5, frame.max.y - small * 1.2),
             &lo,
             small,
             secondary,
@@ -1286,7 +1287,7 @@ fn draw_frame_and_grid(
         let hi = fmt(ay.max);
         let hw = p.measure_text_family(&hi, small, None, mono).x;
         p.text_family(
-            Pos2::new(right - hw, frame.min.y),
+            Pos2::new(cx - hw * 0.5, frame.min.y),
             &hi,
             small,
             secondary,
@@ -1299,11 +1300,10 @@ fn draw_frame_and_grid(
         let name = p.elide(
             &ay.name,
             st.fonts.body,
-            (left - 28.0 * s).max(0.0),
+            y_labels.width(),
             crusty_gui::text::Elide::Middle,
         );
         let tw = p.measure_text(&name, st.fonts.body, None).x;
-        let cx = frame.min.x - left + st.spacing.padding + tw * 0.5;
         let cy = frame.center().y;
         let half = st.fonts.body * 0.62;
         p.text(
