@@ -327,7 +327,7 @@ fn a_prefab_is_edited_in_a_tab_of_its_own() {
             gone,
             r#"Click(widget: "dock/inspector/Instance/open")"#,
             in_front,
-            r#"AssertWidget(widget: "dock/tabs/viewport:1", text: "graph_cube.prefab")"#,
+            r#"AssertWidget(widget: "dock/tabs/viewport:1", text: "graph_cube")"#,
             // Its root is selected, and the light around it is in no list.
             r#"AssertWidget(widget: "dock/hierarchy/entities/GraphCube", checked: true)"#,
             r#"AssertWidget(widget: "dock/inspector/Instance/changes", exists: false)"#,

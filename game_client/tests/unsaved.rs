@@ -1023,9 +1023,11 @@ fn a_scene_behind_another_tab_gets_its_new_collision() {
     let text = still.to_string() + &rest.replace("\"Static\"", "\"Kinematic\"");
     std::fs::write(dir.join("content").join(scene), text).expect("writable");
     // The grid has lines only where there is cooked collision.
+    // The menu stays open after a tick, for the next one.
     let grid = [
         r#"Click(widget: "menu/Debug")"#,
         r#"Click(widget: "menu/Debug/Collision Chunk Grid")"#,
+        r#"Tap(key: Escape)"#,
         r#"MoveTo(At(640, 300))"#,
     ];
     let steps = [
