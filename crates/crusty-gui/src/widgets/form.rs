@@ -29,9 +29,10 @@ const NO_ROOM: UiOptions = UiOptions {
 /// At the end of a row, for the way back.
 const END_W: f32 = 24.0;
 
-/// How wide the labels are in rows of this width.
+/// How wide the labels are in rows of this width. The Inspector has the same column.
 pub fn label_width(row: f32) -> f32 {
-    (row * 0.4).clamp(96.0, 170.0)
+    // The least has room for `Receive Shadows`.
+    (row * 0.4).clamp(116.0, 170.0)
 }
 
 /// A label, its field in a column that is the same in all rows, and at the end the way

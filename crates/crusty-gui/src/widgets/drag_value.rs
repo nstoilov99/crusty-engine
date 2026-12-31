@@ -722,7 +722,8 @@ impl<'a> DragValue<'a> {
             let unit_left = end - unit_size.x;
             let is_whole = text_left + size.x <= end;
             if !unit.is_empty() && text_left + size.x + 6.0 <= unit_left {
-                let color = style.palette.text_disabled;
+                // It is read, like the number.
+                let color = style.palette.text_secondary;
                 let at = Pos2::new(unit_left, y);
                 ui.painter().text_family(at, unit, font, color, None, mono);
             } else if (!unit.is_empty() || !is_whole) && hovered && !pressed {
@@ -744,7 +745,7 @@ impl<'a> DragValue<'a> {
             }
         }
         let color = match self.mixed {
-            true => style.palette.text_disabled,
+            true => style.palette.text_secondary,
             false => style.palette.text_mono,
         };
         let part = match (&self.value, &self.range) {
