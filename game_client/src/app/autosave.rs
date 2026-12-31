@@ -6,6 +6,7 @@ use rust_engine::engine::editor::anim_events_dialog::AnimEventsDialog;
 use rust_engine::engine::editor::autosave::{self, Autosave, CopyOf, Left, LeftCopy};
 use rust_engine::engine::editor::blend_space_editor::BlendSpaceEditorState;
 use rust_engine::engine::editor::curve_editor::CurveEditorState;
+use rust_engine::engine::editor::document::Roots;
 use rust_engine::engine::editor::graph_editor::GraphEditorState;
 use rust_engine::engine::editor::ground_edits::CopiedGround;
 use rust_engine::engine::editor::paint_edits::CopiedPaint;
@@ -245,10 +246,19 @@ impl App {
         ground.check(&sectors)?;
         paint.check(&sectors)?;
         let old = self.open_scene_on_file(path);
+        // Those of the file may be newer than those of the copy.
+        let saved = match Roots::are_objects_saved(text) {
+            true => asset_source::read_bytes(path).ok(),
+            false => None,
+        };
+        let saved = saved.and_then(|bytes| String::from_utf8(bytes).ok());
+        let are_saved = saved.is_some();
         self.open_in_new_tab(path, |registry, world| {
-            load_scene_from_string(registry, world, text, path)
+            load_scene_from_string(registry, world, saved.as_deref().unwrap_or(text), path)
         })?;
-        self.editor.scene.command_history.mark_unsaved();
+        if !are_saved {
+            self.editor.scene.command_history.mark_unsaved();
+        }
         self.editor.scene.active_dirty = true;
         match self.editor.scene.roots.paint_mut().restore(paint) {
             Ok(told) => self.tell_of_ground(told),
@@ -405,12 +415,15 @@ impl App {
     /// While the game runs, the scene is the one from before Play.
     fn scene_to_copy(&self, id: SceneId) -> Result<String, String> {
         let scene = &self.editor.scene;
-        let (path, name, world, roots) = if id == scene.registry.active_id {
+        let (path, name, world, roots, history) = if id == scene.registry.active_id {
+            let history = &scene.command_history;
             if let Some(snapshot) = &self.editor.play.snapshot {
-                return Ok(snapshot.scene_data.clone() + &scene.roots.ground_text());
+                let ground = scene.roots.ground_text(history.has_saved_objects());
+                return Ok(snapshot.scene_data.clone() + &ground);
             }
             let (path, name) = (&scene.current_scene_relative, &scene.current_scene_name);
-            (path, name, self.core.game_world.hecs(), &scene.roots)
+            let world = self.core.game_world.hecs();
+            (path, name, world, &scene.roots, history)
         } else {
             let mut dormant = scene.registry.dormant.iter();
             let it = dormant.find(|it| it.id == id).ok_or("it is closed")?;
@@ -419,6 +432,7 @@ impl App {
                 &it.display_name,
                 it.world.hecs(),
                 &it.roots,
+                &it.command_history,
             )
         };
         let (registry, files) = (&scene.components, &scene.files);
@@ -428,6 +442,6 @@ impl App {
             return Ok(prefab.to_text(registry));
         }
         let text = scene_text(registry, world, name, order, editor);
-        Ok(text + &roots.ground_text())
+        Ok(text + &roots.ground_text(history.has_saved_objects()))
     }
 }

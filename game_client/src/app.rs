@@ -8603,7 +8603,8 @@ impl App {
     ) -> Result<Written, Box<dyn std::error::Error>> {
         let (mut ground, mut paint, mut without) = (Vec::new(), None, None);
         let mut saving = None;
-        if self.editor.scene.roots.has_unsaved_ground() {
+        let has_unsaved_ground = self.editor.scene.roots.has_unsaved_ground();
+        if has_unsaved_ground {
             let content = asset_source::content_root_path();
             // From here on no other editor and no cook saves, and what one saved before is seen.
             saving = Some(Saving::start(&content.ok_or("a package is not written")?)?);
@@ -8616,11 +8617,11 @@ impl App {
         let (order, editor) = (scene.roots.order(), scene.roots.editor());
         let world = self.core.game_world.hecs();
         let path = asset_source::resolve(relative);
+        // If it has them, somebody else may have changed them there since.
+        let has_objects = scene.command_history.has_saved_objects() && path.exists();
         let saving = saving.filter(|_| !ground.is_empty());
         let saved = if let Some(mut saving) = saving {
-            // Somebody else may have changed the objects since.
-            let is_as_saved = scene.command_history.is_only_ground_unsaved();
-            if !is_as_saved || !path.exists() {
+            if !has_objects {
                 let text = scene_text(&scene.components, world, name, order, editor);
                 let relative = asset_source::with_slashes(relative.as_ref());
                 ground.push((relative, text.into_bytes()));
@@ -8644,8 +8645,10 @@ impl App {
         } else {
             // Or a save that was cut short would come over this one.
             let _saves = asset_source::finish_saves()?;
-            let path = path.to_string_lossy();
-            save_scene(&scene.components, world, &path, name, order, editor)?;
+            if !(has_unsaved_ground && has_objects) {
+                let path = path.to_string_lossy();
+                save_scene(&scene.components, world, &path, name, order, editor)?;
+            }
             Saved::InPlace
         };
         println!("Scene saved to {}", path.display());

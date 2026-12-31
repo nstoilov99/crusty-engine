@@ -153,6 +153,16 @@ fn has_layer_after<'a>(texels: impl IntoIterator<Item = &'a Texel>, count: usize
     others.into_iter().any(|weight| *weight > 0)
 }
 
+fn layers_of<'a>(texels: impl IntoIterator<Item = &'a Texel>) -> [bool; LAYERS] {
+    let mut layers = [false; LAYERS];
+    for texel in texels {
+        for (is_there, weight) in layers.iter_mut().zip(texel) {
+            *is_there |= *weight > 0;
+        }
+    }
+    layers
+}
+
 /// Of one sector: [`SIDE`] rows of as many texels, X first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Weights(Vec<Texel>);
@@ -198,6 +208,11 @@ impl Weights {
 
     pub fn texel(&self, at: IVec2) -> Texel {
         self.0[index(at)]
+    }
+
+    /// The materials that it has some of.
+    pub fn layers(&self) -> [bool; LAYERS] {
+        layers_of(&self.0)
     }
 
     /// Whether nothing is painted on it.
@@ -565,13 +580,7 @@ impl PaintChange {
 
     /// The materials that it has some of, before or after.
     pub fn layers(&self) -> [bool; LAYERS] {
-        let mut layers = [false; LAYERS];
-        for texel in self.0.iter().flat_map(|(_, (old, new))| [old, new]) {
-            for (is_there, weight) in layers.iter_mut().zip(texel) {
-                *is_there |= *weight > 0;
-            }
-        }
-        layers
+        layers_of(self.0.iter().flat_map(|(_, (old, new))| [old, new]))
     }
 
     /// The sectors that have to be read before it can be done again or undone.

@@ -73,9 +73,7 @@ pub(super) fn landscape_section(
             match () {
                 _ if !mode.is_on() => "Click a tool to turn the brush on.",
                 _ if !mode.paints => sculpt_hint(mode.tool),
-                _ if has_one => {
-                    "Add a material to paint with. The first one is the ground as it is."
-                }
+                _ if has_one => "Add a material to paint with.",
                 _ => paint_hint(mode.paint_tool),
             },
         );

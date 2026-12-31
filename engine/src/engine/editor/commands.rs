@@ -53,11 +53,16 @@ pub struct Done {
     pub new: Vec<Uuid>,
 }
 
-/// The number of a state of the scene. No two states have the same.
-type State = u64;
+/// A state of the scene: the number of all of it, and that of what its file has, which is not
+/// the ground. No two states have the same.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct State {
+    all: u64,
+    objects: u64,
+}
 
 /// The number of none.
-const NO_STATE: State = State::MAX;
+const NO_STATE: u64 = u64::MAX;
 
 struct Entry {
     command: Box<dyn Command>,
@@ -84,7 +89,7 @@ pub struct CommandHistory {
     state: State,
     /// None that the history leads to, after an undo that left something out.
     saved: State,
-    last_state: State,
+    last_state: u64,
     /// Not while the game runs: Stop takes back what is done then.
     recording: bool,
 }
@@ -97,16 +102,19 @@ impl CommandHistory {
             open: None,
             ended: Vec::new(),
             max_history,
-            state: 0,
-            saved: 0,
+            state: State::default(),
+            saved: State::default(),
             last_state: 0,
             recording: true,
         }
     }
 
-    fn new_state(&mut self) -> State {
+    /// The one after `before`.
+    fn new_state(&mut self, before: State, is_of_ground: bool) -> State {
         self.last_state += 1;
-        self.last_state
+        let all = self.last_state;
+        let objects = if is_of_ground { before.objects } else { all };
+        State { all, objects }
     }
 
     /// Change the history cap; trims the oldest entries if over it.
@@ -156,7 +164,7 @@ impl CommandHistory {
         let is_kept = self.recording && !command.did_nothing();
         let before = self.state;
         if is_kept {
-            self.state = self.new_state();
+            self.state = self.new_state(before, command.is_of_ground());
         }
         let entry = Entry {
             command,
@@ -175,7 +183,8 @@ impl CommandHistory {
         // They lead to other states now, none of which was saved.
         let mut state = self.state;
         for place in (0..self.redo_stack.len()).rev() {
-            let after = self.new_state();
+            let is_of_ground = self.redo_stack[place].command.is_of_ground();
+            let after = self.new_state(state, is_of_ground);
             let entry = &mut self.redo_stack[place];
             (entry.before, entry.after) = (state, after);
             state = after;
@@ -202,7 +211,7 @@ impl CommandHistory {
             Some((open, _)) => open.take_in(command, doc),
             None => {
                 let before = self.state;
-                self.state = self.new_state();
+                self.state = self.new_state(before, false);
                 self.open = Some((command, before));
             }
         }
@@ -214,7 +223,7 @@ impl CommandHistory {
         let Some((command, before)) = self.open.take() else {
             return;
         };
-        self.note(command.did_all());
+        self.note(command.did_all(), false);
         if command.did_nothing() {
             self.state = before;
             return;
@@ -230,9 +239,12 @@ impl CommandHistory {
     }
 
     /// Whether an undo or a redo brought back all.
-    fn note(&mut self, did_all: bool) {
+    fn note(&mut self, did_all: bool, is_of_ground: bool) {
         if !did_all {
-            self.saved = NO_STATE;
+            self.saved.all = NO_STATE;
+            if !is_of_ground {
+                self.saved.objects = NO_STATE;
+            }
         }
     }
 
@@ -254,7 +266,8 @@ impl CommandHistory {
         doc.apply_flags();
         let (done, did_all) = (entry.done(new), entry.command.did_all());
         self.state = entry.before;
-        self.note(did_all);
+        let is_of_ground = entry.command.is_of_ground();
+        self.note(did_all, is_of_ground);
         self.redo_stack.extend(self.undo_stack.pop_back());
         Ok(Some(done))
     }
@@ -272,7 +285,8 @@ impl CommandHistory {
         doc.apply_flags();
         let (done, did_all) = (entry.done(new), entry.command.did_all());
         self.state = entry.after;
-        self.note(did_all);
+        let is_of_ground = entry.command.is_of_ground();
+        self.note(did_all, is_of_ground);
         self.undo_stack.extend(self.redo_stack.pop());
         self.trim();
         Ok(Some(done))
@@ -280,26 +294,13 @@ impl CommandHistory {
 
     /// Whether the scene has unsaved modifications.
     pub fn is_dirty(&self) -> bool {
-        self.state != self.saved
+        self.state.all != self.saved.all
     }
 
     /// Whether the file of the scene has all that was done to its objects, whatever became of
     /// the ground.
-    pub fn is_only_ground_unsaved(&self) -> bool {
-        let undone_from = |entry: &Entry| (entry.command.is_of_ground(), entry.before);
-        let redone_to = |entry: &Entry| (entry.command.is_of_ground(), entry.after);
-        let leads_to_saved = |ways: &mut dyn Iterator<Item = (bool, State)>| {
-            for (is_of_ground, state) in ways {
-                if !is_of_ground || state == self.saved {
-                    return is_of_ground;
-                }
-            }
-            false
-        };
-        !self.is_dirty()
-            || self.open.is_none()
-                && (leads_to_saved(&mut self.undo_stack.iter().rev().map(undone_from))
-                    || leads_to_saved(&mut self.redo_stack.iter().rev().map(redone_to)))
+    pub fn has_saved_objects(&self) -> bool {
+        self.state.objects == self.saved.objects
     }
 
     /// Call [`finish`](Self::finish) before the save.
@@ -309,7 +310,7 @@ impl CommandHistory {
 
     /// No undo leads to what is in the file.
     pub fn mark_unsaved(&mut self) {
-        self.saved = NO_STATE;
+        (self.saved.all, self.saved.objects) = (NO_STATE, NO_STATE);
     }
 
     pub fn can_undo(&self) -> bool {

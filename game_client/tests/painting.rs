@@ -16,6 +16,8 @@ const PAINT: [&str; 2] = [
 ];
 /// From beside the world over the edge of the two sectors.
 const STROKE: &str = "Drag(from: At(480, 420), to: At(800, 420))";
+const UNDO: &str = "Tap(key: KeyZ, with: [ControlLeft])";
+const LIST: &str = "world/hills.paint.ron";
 const AWAY: &str = "MoveTo(At(820, 600))";
 
 /// The ground is grey, and there is a red material that nobody uses.
@@ -55,29 +57,36 @@ fn exists(dir: &Path, file: &str) -> bool {
     dir.join("content").join(file).exists()
 }
 
+/// A step in which another program writes a file.
+fn others_write(dir: &Path, file: &str, bytes: &[u8]) -> String {
+    std::fs::write(dir.join("theirs"), bytes).expect("writable");
+    format!(r#"Replace(file: "content/{file}", with: "theirs")"#)
+}
+
 #[test]
-fn paint_is_saved_without_the_scene_and_is_there_again() {
+fn paint_is_saved_and_the_objects_stay_as_somebody_else_made_them() {
     if vulkan_support().is_none() {
         return;
     }
     let dir = grey_hills("paint-save");
-    // As if somebody else had changed the file since: the editor would write it otherwise.
-    let scene = format!("// By hand.\n{}", content(&dir, SCENE));
-    std::fs::write(dir.join("content").join(SCENE), &scene).expect("writable");
+    let goose = content(&dir, SCENE).replace("\"Duck\"", "\"Goose\"");
+    let theirs = others_write(&dir, SCENE, goose.as_bytes());
     let before = on_disk(&dir);
     let steps = [
         &PAINT[..],
         // With one material there is nothing to paint.
         &[STROKE, SAVED, AWAY, r#"Capture("grey")"#],
         &add_red(),
-        &[STROKE, AWAY, UNSAVED, r#"Capture("red")"#, SAVE, SAVED],
+        // Another stroke than the one that was undone, so the history has no way back.
+        &[STROKE, UNDO, STROKE, AWAY, UNSAVED, r#"Capture("red")"#],
+        &[&theirs, SAVE, SAVED],
     ];
     run(&dir, &steps.concat());
     let [grey, red] = ["grey", "red"].map(|name| view(&dir, name));
     assert!(grey != red, "no paint");
-    assert_eq!(content(&dir, SCENE), scene, "the scene was written");
+    assert!(content(&dir, SCENE) == goose, "the scene was written");
     assert_eq!(on_disk(&dir), before);
-    let list = content(&dir, "world/hills.paint.ron");
+    let list = content(&dir, LIST);
     assert!(list.contains("grey.material") && list.contains("red.material"));
     for x in SECTORS {
         assert!(exists(&dir, &format!("paint/hills/{x}_0.weights")), "{x}");
@@ -88,6 +97,23 @@ fn paint_is_saved_without_the_scene_and_is_there_again() {
     assert!(view(&dir, "again") == red, "the files have something else");
 }
 
+#[test]
+fn paint_comes_back_after_a_crash_without_the_objects_of_then() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = grey_hills("paint-crash");
+    run(&dir, &[&PAINT[..], &add_red(), &[STROKE, UNSAVED]].concat());
+    assert!(!exists(&dir, LIST));
+    let goose = content(&dir, SCENE).replace("\"Duck\"", "\"Goose\"");
+    std::fs::write(dir.join("content").join(SCENE), &goose).expect("writable");
+    let restore = r#"Click(widget: "Unsaved Work Found/Restore")"#;
+    let there = r#"AssertWidget(widget: "dock/hierarchy/entities/Goose")"#;
+    run(&dir, &[restore, there, UNSAVED, SAVE, SAVED]);
+    assert!(content(&dir, SCENE) == goose, "the scene was written");
+    assert!(exists(&dir, "paint/hills/0_0.weights"));
+}
+
 /// The first list has the material of all sectors, as it is in their files at that moment.
 #[test]
 fn the_first_list_is_refused_if_a_sector_has_another_material_by_then() {
@@ -95,13 +121,20 @@ fn the_first_list_is_refused_if_a_sector_has_another_material_by_then() {
         return;
     }
     let dir = grey_hills("paint-first");
-    let file = dir.join("content").join(heights(SECTORS[0]));
-    std::fs::remove_file(&file).expect("writable");
+    let scene = format!("// By hand.\n{}", content(&dir, SCENE));
+    std::fs::write(dir.join("content").join(SCENE), &scene).expect("writable");
+    let sector = on_disk(&dir).sector(glam::IVec2::ZERO).cloned();
+    let red = sector
+        .expect("a sector")
+        .with_material("materials/red.material");
+    let theirs = others_write(&dir, &heights(0), &red.to_bytes());
+    let told = r#"Click(widget: "Could Not Save/OK")"#;
     let steps = [
         &PAINT[..],
         &add_red(),
-        &["MouseDown(Left)", AWAY, "MouseUp(Left)", UNSAVED, SAVE],
+        &[STROKE, UNSAVED, &theirs, SAVE, told, UNSAVED],
     ];
-    run(&dir, &[&steps.concat()[..], &[UNSAVED]].concat());
-    assert!(!exists(&dir, "world/hills.paint.ron"));
+    run(&dir, &steps.concat());
+    assert!(!exists(&dir, LIST));
+    assert!(content(&dir, SCENE) == scene, "the scene was written");
 }

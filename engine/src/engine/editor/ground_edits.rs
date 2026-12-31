@@ -16,7 +16,9 @@ use super::document::SceneDocument;
 use super::paint_edits;
 
 /// Before each sector in the copy of a scene. RON reads over it.
-const LINE: &str = "// ground ";
+pub(super) const LINE: &str = "// ground ";
+/// Between the text of a scene and its ground, in the copy of one whose file has its objects.
+pub(super) const OBJECTS_ARE_SAVED: &str = "// its objects are saved";
 
 #[derive(Debug, Default)]
 pub struct GroundEdits {

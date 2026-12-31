@@ -2258,7 +2258,7 @@ frame may read it: new weights get another page, and the sectors of a stroke cha
 `PaintEdits` reads the weights of a sector once the brush or an undo comes there. If that fails, the stroke does nothing and the user is told. Before a save it reads the list
 again: sectors that somebody else painted are theirs unless they are changed here too, and with other materials on disk nothing is saved over them. The first list takes the
 place of the material that all sectors have, so all of them are read again before that save. A save after nothing but strokes and changes of materials does not write the scene
-(`CommandHistory::is_only_ground_unsaved`), and no cell is cooked because of paint. The copy for a crash has only the weights that differ from the files.
+(`CommandHistory::has_saved_objects`), and no cell is cooked because of paint. The copy for a crash has only the weights that differ from the files.
 
 Rapier knows neither the ground nor the cooked collision. While a scene plays, `PhysicsWorld::lay_ground` puts the triangles of the cells
 around each body that can fall under it, from the heights of now: so one walks on a hill that nobody has saved or cooked.

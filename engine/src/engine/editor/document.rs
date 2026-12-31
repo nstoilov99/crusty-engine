@@ -5,8 +5,8 @@ use hecs::{Component, Entity, World};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-use super::ground_edits::GroundEdits;
-use super::paint_edits::PaintEdits;
+use super::ground_edits::{GroundEdits, LINE, OBJECTS_ARE_SAVED};
+use super::paint_edits::{self, PaintEdits};
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::ecs::components::{EditorHidden, EditorLocked, EntityGuid, Name};
 use crate::engine::ecs::guid::{ids_in, object_by_id, objects_by_id};
@@ -69,9 +69,20 @@ impl Roots {
         self.ground.is_unsaved() || self.paint.is_unsaved()
     }
 
-    /// That, to be put after the text of the scene in its copy.
-    pub fn ground_text(&self) -> String {
-        self.ground.to_text() + &self.paint.to_text()
+    /// That, to be put after the text of the scene in its copy, and whether its file has all of
+    /// its objects.
+    pub fn ground_text(&self, are_objects_saved: bool) -> String {
+        let ground = self.ground.to_text() + &self.paint.to_text();
+        match are_objects_saved && !ground.is_empty() {
+            true => format!("\n{OBJECTS_ARE_SAVED}{ground}"),
+            false => ground,
+        }
+    }
+
+    /// Whether the text of a copy says so. Somebody else may have changed them since.
+    pub fn are_objects_saved(text: &str) -> bool {
+        let is_ground = |line: &&str| line.starts_with(LINE) || line.starts_with(paint_edits::LINE);
+        text.lines().rev().find(|line| !is_ground(line)) == Some(OBJECTS_ARE_SAVED)
     }
 
     pub fn ground(&self) -> &GroundEdits {

@@ -57,6 +57,8 @@ pub struct PaintEdits {
     /// As in the files.
     saved: Painted,
     files: HashMap<IVec2, File>,
+    /// The sectors that the world had when they were read, row by row.
+    places: BTreeSet<(i32, i32)>,
     /// Whether there is a list on disk.
     has_list: bool,
     /// Why it cannot be painted.
@@ -77,6 +79,7 @@ impl Default for PaintEdits {
             now: Painted::default(),
             saved: Painted::default(),
             files: HashMap::new(),
+            places: BTreeSet::new(),
             has_list: false,
             refused: None,
             stroke: None,
@@ -157,10 +160,13 @@ impl PaintEdits {
         // The world does not have them any more. What their files had stays, for an undo.
         let is_gone = |at: &IVec2| !places.contains(&(at.y, at.x));
         let gone: Vec<_> = unsaved.iter().copied().filter(is_gone).collect();
+        let own_places = places.clone();
         places.extend(unsaved.iter().map(|at| (at.y, at.x)));
         // Those whose edges have to fit to what is not saved.
         let around: BTreeSet<_> = unsaved.iter().flat_map(|at| around(*at)).collect();
-        let is_beside = around.iter().any(|(y, x)| is_other(IVec2::new(*x, *y)));
+        let is_new = |at: &(i32, i32)| own_places.contains(at) && !self.places.contains(at);
+        let mut beside = around.iter();
+        let is_beside = beside.any(|at| is_other(IVec2::new(at.1, at.0)) || is_new(at));
 
         let layers = materials.len();
         let mut saved = Paint::new(places.iter().map(|(y, x)| IVec2::new(*x, *y)));
@@ -201,14 +207,29 @@ impl PaintEdits {
                 let texel = move |it| weights.map_or(BASE, |weights| weights.texel(it - corner));
                 edges(*at).map(move |it| (it, texel(it)))
             };
-            let edges: Vec<(IVec2, Texel)> = unsaved.iter().flat_map(own).collect();
+            // One that is gone would take away what somebody did to the others since.
+            let there = unsaved.iter().filter(|at| !gone.contains(at));
+            let edges: Vec<(IVec2, Texel)> = there.flat_map(own).collect();
             now.set(&edges);
             now.forget_base(edges.iter().map(|(at, _)| *at));
         }
-        let new = entries.keys().filter(|at| is_other(**at));
-        let count = self.now.materials.len();
-        if !has_other_materials && lacks_material(&now, new.map(|at| (*at, layers)), count) {
-            return Err((LACKING, LACKING.into()));
+        // What somebody else painted means the materials on disk.
+        let own = self.now.materials.iter().map(|it| &it.material);
+        let own: Vec<_> = own.map(Some).chain([None; LAYERS]).collect();
+        let is_same = |(layer, it): (usize, &PaintMaterial)| own[layer] == Some(&it.material);
+        let mut is_replaced = false;
+        if !has_other_materials && !materials.iter().enumerate().all(is_same) {
+            let new = entries.iter().filter(|(at, _)| is_other(**at));
+            for (_, entry) in new.filter(|(at, _)| !unsaved.contains(at)) {
+                let weights = self.read_file(entry, &materials);
+                let used = weights.map_err(|why| (CHANGED, why))?.layers();
+                for (layer, material) in materials.iter().enumerate().filter(|it| used[it.0]) {
+                    if own[layer].is_none() {
+                        return Err((LACKING, LACKING.into()));
+                    }
+                    is_replaced |= own[layer] != Some(&material.material);
+                }
+            }
         }
 
         let was_changed = unsaved.iter().any(|at| is_other(*at));
@@ -216,7 +237,7 @@ impl PaintEdits {
         let files = std::mem::take(&mut self.files);
         let stays = |at: &IVec2| !is_other(*at) || gone.contains(at);
         self.files = files.into_iter().filter(|(at, _)| stays(at)).collect();
-        self.has_list = has_list;
+        (self.has_list, self.places) = (has_list, own_places);
         entries.retain(|at, _| !self.files.contains_key(at));
         let new = entries.into_iter();
         self.files
@@ -230,7 +251,11 @@ impl PaintEdits {
         }
         self.saved.weights = saved;
         self.now.weights = now;
-        let told = [(was_changed, CHANGED), (!gone.is_empty(), GONE)];
+        let told = [
+            (was_changed, CHANGED),
+            (is_replaced, REPLACED),
+            (!gone.is_empty(), GONE),
+        ];
         Ok(told
             .into_iter()
             .filter_map(|(is, what)| is.then_some(what))
@@ -427,6 +452,22 @@ impl PaintEdits {
         Ok(MaterialsCommand { before, after })
     }
 
+    /// Whether some of a material after the first `count` is in `weights`, or in a file that
+    /// is not read there.
+    fn is_painted_after(&self, count: usize, weights: &Paint) -> Result<bool, String> {
+        if count >= self.now.materials.len().max(self.saved.materials.len()) {
+            return Ok(false);
+        }
+        let files = self.files.iter().filter(|(_, file)| file.layers > count);
+        for (_, file) in files.filter(|(at, _)| weights.is_unread(**at)) {
+            let weights = self.read_file(&file.entry, &self.saved.materials)?;
+            if weights.layers()[count..].contains(&true) {
+                return Ok(true);
+            }
+        }
+        Ok(weights.uses_more_than(count))
+    }
+
     fn set_materials(
         &mut self,
         from: &[PaintMaterial],
@@ -436,9 +477,7 @@ impl PaintEdits {
         if self.now.materials != from && self.now.materials != to {
             return Err(MATERIALS.into());
         }
-        let files = self.files.iter().map(|(at, file)| (*at, file.layers));
-        if to.len() < self.now.materials.len() && lacks_material(&self.now.weights, files, to.len())
-        {
+        if self.is_painted_after(to.len(), &self.now.weights)? {
             return Err("the ground is painted with this material".into());
         }
         self.now.materials = to.to_vec();
@@ -577,8 +616,7 @@ impl PaintEdits {
             weights.set(&sector.texels);
             weights.forget_base(sector.texels.iter().map(|(at, _)| *at));
         }
-        let files = self.files.iter().map(|(at, file)| (*at, file.layers));
-        if lacks_material(&weights, files, materials.now.len()) {
+        if self.is_painted_after(materials.now.len(), &weights)? {
             return Err(LACKING.into());
         }
         self.now = Painted {
@@ -595,19 +633,12 @@ const CHANGED: &str = "was painted by somebody else on disk; keeping your unsave
                        save writes over it";
 /// Why a save or an edit is refused, too.
 const GONE: &str = "has fewer sectors on disk; your unsaved paint there cannot be saved now";
-const LACKING: &str = "was painted by somebody else since you took a material away; add that again";
+const LACKING: &str =
+    "is painted on disk with a material that you took away; add that again to save";
+const REPLACED: &str =
+    "was painted by somebody else with a material that you replaced; it has yours \
+                        there now";
 const MATERIALS: &str = "has other paint materials on disk now than the ones you painted with";
-
-/// Whether the ground may be painted with one that the first `count` materials do not have.
-/// `files` has how many each file may have: what is not read is not known.
-fn lacks_material(
-    weights: &Paint,
-    mut files: impl Iterator<Item = (IVec2, usize)>,
-    count: usize,
-) -> bool {
-    files.any(|(at, layers)| layers > count && weights.is_unread(at))
-        || count < LAYERS && weights.uses_more_than(count)
-}
 
 /// The list of a scene as it is on disk, or as it would be if there were one.
 struct OnDisk {
@@ -1083,29 +1114,37 @@ mod tests {
             path: "",
         };
         let mut history = CommandHistory::default();
-        assert!(history.is_only_ground_unsaved());
+        assert!(history.has_saved_objects());
         for path in ["b.material", "c.material"] {
             let paint = doc.roots.paint();
             let command = paint.with_material(paint.materials().len(), path);
             let command = Box::new(command.expect("a new one"));
             history.execute(command, &mut doc).expect("done");
-            assert!(history.is_dirty() && history.is_only_ground_unsaved());
+            assert!(history.is_dirty() && history.has_saved_objects());
         }
         history.execute(Box::new(Other), &mut doc).expect("done");
-        assert!(!history.is_only_ground_unsaved());
+        assert!(!history.has_saved_objects());
         history.undo(&mut doc).expect("undone");
-        assert!(history.is_only_ground_unsaved());
+        assert!(history.has_saved_objects());
         history.mark_saved();
         history.redo(&mut doc).expect("done again");
-        assert!(!history.is_only_ground_unsaved());
+        assert!(!history.has_saved_objects());
         // Back over what was saved, and to before the two materials.
         for _ in 0..3 {
             history.undo(&mut doc).expect("undone");
-            assert!(history.is_only_ground_unsaved());
+            assert!(history.has_saved_objects());
         }
         assert!(history.is_dirty());
+        // What was saved is on no way that the history has.
+        history.set_max_history(1);
+        for path in ["d.material", "e.material"] {
+            let command = doc.roots.paint().with_material(0, path);
+            let command = Box::new(command.expect("another one"));
+            history.execute(command, &mut doc).expect("done");
+            assert!(history.has_saved_objects());
+        }
         history.mark_unsaved();
-        assert!(!history.is_only_ground_unsaved());
+        assert!(!history.has_saved_objects());
     }
 
     #[test]
@@ -1218,6 +1257,12 @@ mod tests {
         let told = paint.read_again(Ok(list.as_ref()), &ground(), &sectors());
         assert_eq!(told, Err(LACKING.into()));
 
+        // With another one in its place it goes on, and says so.
+        add(&mut paint, "c.material");
+        let told = paint.read_again(Ok(list.as_ref()), &ground(), &sectors());
+        assert_eq!(told, Ok(vec![REPLACED]));
+        paint.now.materials.pop();
+
         // Nor does it with the copy from a crash.
         let copy = format!("()\n{}", paint.to_text());
         let copy = CopiedPaint::read(&copy).expect("as it was written");
@@ -1231,6 +1276,53 @@ mod tests {
         assert_eq!(load(&mut paint), [""; 0]);
         assert!(!paint.is_unsaved());
         assert!(paint.now.weights.is_unread(IVec2::ZERO));
+
+        // A copy without one that nobody painted with can be had, whatever the list has.
+        let command = add(&mut paint, "c.material");
+        save(&mut paint);
+        paint
+            .set_materials(&command.after, &command.before)
+            .expect("nobody uses it");
+        let copy = format!("()\n{}", paint.to_text());
+        let copy = CopiedPaint::read(&copy).expect("as it was written");
+        let mut restored = opened();
+        assert_eq!(restored.restore(copy), Ok(None));
+        assert_eq!(restored.materials().len(), 2);
+    }
+
+    #[test]
+    fn a_sector_that_comes_or_goes_leaves_no_line_in_the_paint() {
+        let two = &sectors()[..2];
+        let mut paint = PaintEdits {
+            read,
+            ..Default::default()
+        };
+        paint.loaded(SCENE, Ok(None), &ground(), two);
+        add(&mut paint, "b.material");
+        // Up to the end of the world, which goes on there by now.
+        let end = DVec2::new(512.0, 100.0);
+        let step = stroke(&mut paint, end);
+        paint
+            .read_again(Ok(None), &ground(), &sectors())
+            .expect("a good one");
+        assert_eq!(texel(&paint, end), Some(GREEN));
+        assert_eq!(paint.now.weights.check_edges(), Ok(()));
+        assert_eq!(paint.change(&step, true), Ok(true));
+        stroke(&mut paint, end);
+        save(&mut paint);
+
+        // One goes, and somebody takes the paint from what was its edge: that stays so.
+        let mut paint = opened();
+        let step = stroke(&mut paint, THIRD);
+        let mut list = list_on_disk().expect("a list");
+        list.sectors.clear();
+        paint
+            .read_again(Ok(Some(&list)), &ground(), two)
+            .expect("a good one");
+        let second = paint.now.weights.sector(IVec2::X);
+        assert!(second.is_none(), "it has the paint of the one that is gone");
+        assert_eq!(paint.change(&step, true), Ok(true));
+        assert!(!paint.is_unsaved());
     }
 
     #[test]
@@ -1338,6 +1430,10 @@ mod tests {
         two.insert(IVec2::X, Sector::new("b.material", |_, _| 0.0));
         let mut paint = PaintEdits::default();
         assert!(paint.check().is_err());
+        let mut late = opened();
+        add(&mut late, "b.material");
+        let told = late.read_again(Ok(None), &two, &sectors());
+        assert!(told.is_err_and(|e| e.contains("different materials")));
         paint.loaded(SCENE, Ok(None), &two, &sectors());
         assert!(paint
             .check()
