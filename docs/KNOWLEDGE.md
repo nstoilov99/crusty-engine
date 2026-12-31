@@ -708,6 +708,7 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
 - **In the editor the heights of now are those of the document,** `Roots::ground`, and not those of the files. Who loads or replaces a world there calls
   `App::load_streamed_world`, or `ground_was_read` after it, or work that is not saved is gone from the picture.
 - **The step of a stroke has the heights themselves, before and after it.** Its undo leaves out the places that have neither, because somebody else has changed them since.
+- **The mouse is on the ground of before the stroke** (`GroundEdits::under_the_mouse`), or a hill that grows under the pointer would pull the brush towards the camera.
 - **A client or a listen server does not start while the ground is unsaved:** the server has that of the files, and players would hang above it.
 
 ### Levels of a mesh (M16.11)

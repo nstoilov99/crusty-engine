@@ -88,6 +88,11 @@ impl DabPath {
         places
     }
 
+    /// Where the mouse is, rounded to centimetres. Nowhere while it is off the ground.
+    pub fn at(&self) -> Option<IVec2> {
+        self.last.map(rounded)
+    }
+
     /// The mouse left the ground. It begins anew where it comes back.
     pub fn lift(&mut self) {
         (self.last, self.to_next) = (None, 0.0);
