@@ -207,7 +207,7 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
         let button_h = st.metrics.control_height;
         let at = Pos2::new(bar.max.x - pad - VIEW_W, bar.center().y - button_h * 0.5);
         let (menu, tip) = (id.with("view menu"), "What the preview shows");
-        view_menu(ui, menu, at, tip, icons, |_| ());
+        view_menu(ui, menu, at, tip, |_| ());
         let left = Pos2::new(clock_x + clock_w.x + pad * 2.0, bar.min.y);
         let room = Rect::from_min_max(left, Pos2::new(at.x - pad, bar.max.y));
         HintStrip::new(ORBIT_HINTS).show_in(ui, room);
