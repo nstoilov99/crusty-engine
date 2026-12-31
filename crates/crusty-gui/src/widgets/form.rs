@@ -65,6 +65,7 @@ pub struct FormRow<'a> {
     enabled: bool,
     warning: Option<&'a str>,
     fix: Option<&'a str>,
+    mark: &'a str,
 }
 
 pub struct FormRowOutput<R> {
@@ -93,7 +94,14 @@ impl<'a> FormRow<'a> {
             enabled: true,
             warning: None,
             fix: None,
+            mark: "",
         }
+    }
+
+    /// What a search is for: these letters stand out in the label.
+    pub fn mark(mut self, searched: &'a str) -> Self {
+        self.mark = searched;
+        self
     }
 
     /// Shown while the pointer is on the label.
@@ -198,7 +206,7 @@ impl<'a> FormRow<'a> {
             (true, false) => palette.text_secondary,
         };
         let at = Pos2::new(label.min.x, label.center().y - line * 0.5);
-        ui.painter().text(at, &shown, style.fonts.body, color, None);
+        paint_marked(ui, at, &shown, self.mark, color);
         let tip = match (shown == self.label, self.help.is_empty()) {
             (true, _) => self.help.to_string(),
             (false, true) => self.label.to_string(),
@@ -253,14 +261,20 @@ impl<'a> FormRow<'a> {
             ui.painter()
                 .rect_stroke(place, style.rounding.widget, edge, palette.warning);
             let note = Note::new(text).warning().button(self.fix);
-            let room = Vec2::new(row.max.x - place.min.x, 0.0);
-            let below = Rect::from_min_size(Pos2::new(place.min.x, row.max.y + 4.0), room);
+            // As wide as the field, so that the button is near. A narrow one has no room for text.
+            const ENOUGH: f32 = 240.0;
+            let room = match place.width() >= ENOUGH {
+                true => place.width(),
+                false => row.max.x - place.min.x,
+            };
+            let below = Pos2::new(place.min.x, row.max.y + 4.0);
+            let below = Rect::from_min_size(below, Vec2::new(room, 0.0));
             let id = id.with("warning");
             let (clicked, used) = ui.run_at(below, Direction::TopDown, id, NO_ROOM, |ui| {
                 ui.named(self.name, |ui| note.show(ui))
             });
             fix = clicked;
-            ui.allocate(Vec2::new(width, used.height()));
+            ui.allocate(Vec2::new(width, 4.0 + used.height()));
         }
         FormRowOutput {
             inner,
@@ -269,6 +283,37 @@ impl<'a> FormRow<'a> {
             rect: row,
         }
     }
+}
+
+/// A line of text in which the letters that a search is for are on a ground of their own.
+fn paint_marked(ui: &mut Ui, at: Pos2, text: &str, mark: &str, color: Color) {
+    let style = ui.style();
+    let font = style.fonts.body;
+    if let Some(found) = find_letters(text, mark) {
+        let x = ui
+            .painter()
+            .measure_text(&text[..found.start], font, None)
+            .x;
+        let size = ui.painter().measure_text(&text[found], font, None);
+        let ground = Rect::from_min_size(at + Vec2::new(x - 1.0, 0.0), size + Vec2::new(2.0, 0.0));
+        ui.painter()
+            .rect_filled(ground, style.rounding.widget, style.palette.active);
+        ui.painter().text(at, text, font, style.palette.text, None);
+        return;
+    }
+    ui.painter().text(at, text, font, color, None);
+}
+
+/// Where `wanted` is in `text`, whatever its capitals.
+fn find_letters(text: &str, wanted: &str) -> Option<std::ops::Range<usize>> {
+    let wanted = wanted.trim();
+    let mut starts = text.char_indices().map(|(at, _)| at);
+    let is_here = |at: &usize| {
+        let part = text.get(*at..*at + wanted.len());
+        part.is_some_and(|part| part.eq_ignore_ascii_case(wanted))
+    };
+    let at = starts.find(is_here).filter(|_| !wanted.is_empty())?;
+    Some(at..at + wanted.len())
 }
 
 /// A value that cannot be changed here: quieter than a field, with no edge, and the text as
@@ -587,6 +632,7 @@ impl<'a> SearchField<'a> {
 pub struct SectionTitle<'a> {
     text: &'a str,
     is_first: bool,
+    is_group: bool,
     note: Option<&'a str>,
 }
 
@@ -595,8 +641,15 @@ impl<'a> SectionTitle<'a> {
         Self {
             text,
             is_first: false,
+            is_group: false,
             note: None,
         }
+    }
+
+    /// Of a few rows in a section: small capitals, and the line behind them.
+    pub fn group(mut self) -> Self {
+        self.is_group = true;
+        self
     }
 
     /// Nothing is above it, so it has no line.
@@ -612,6 +665,9 @@ impl<'a> SectionTitle<'a> {
     }
 
     pub fn show(self, ui: &mut Ui) -> Rect {
+        if self.is_group {
+            return self.show_group(ui);
+        }
         let style = ui.style();
         let above = if self.is_first { 0.0 } else { 12.0 };
         let width = ui.available_size().x;
@@ -637,6 +693,29 @@ impl<'a> SectionTitle<'a> {
             let shown = ui.painter().elide(note, font, room, Elide::End);
             ui.painter().text(at, &shown, font, color, None);
         }
+        rect
+    }
+
+    fn show_group(self, ui: &mut Ui) -> Rect {
+        const GROUP_H: f32 = 18.0;
+        let style = ui.style();
+        let (font, color, mono) = (
+            style.fonts.small,
+            style.palette.text_secondary,
+            FontFamily::Mono,
+        );
+        let above = if self.is_first { 0.0 } else { 6.0 };
+        let width = ui.available_size().x;
+        let rect = ui.allocate(Vec2::new(width, above + GROUP_H));
+        let text = self.text.to_uppercase();
+        let size = ui.painter().measure_text_family(&text, font, None, mono);
+        let middle = rect.max.y - GROUP_H * 0.5;
+        let at = Pos2::new(rect.min.x, middle - size.y * 0.5);
+        ui.painter().text_family(at, &text, font, color, None, mono);
+        let line = Pos2::new(rect.min.x + size.x + 6.0, middle);
+        let end = Pos2::new(rect.max.x, middle);
+        ui.painter()
+            .line_segment(line, end, style.metrics.border, style.palette.stroke);
         rect
     }
 }
@@ -959,6 +1038,14 @@ impl ButtonBar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_marks_the_letters_it_is_for() {
+        assert_eq!(find_letters("Load radius", "RA"), Some(5..7));
+        assert_eq!(find_letters("Gr\u{f6}\u{df}e", "\u{df}e"), Some(4..7));
+        assert_eq!(find_letters("Load radius", "vsync"), None);
+        assert_eq!(find_letters("Load radius", " "), None);
+    }
 
     #[test]
     fn a_plus_is_a_key_too() {
