@@ -727,6 +727,24 @@ fn name_column_follows_names_but_skips_scrubs() {
 }
 
 #[test]
+fn a_column_is_whole_until_one_of_its_numbers_is_not() {
+    let mut tab = open("whole", ABILITIES);
+    let whole = |tab: &mut Open| {
+        let fields = tab.state.whole_fields();
+        fields
+            .iter()
+            .map(|field| field.to_string())
+            .collect::<Vec<_>>()
+    };
+    // Seconds and metres have their own digits, and a slot is no fraction anyway.
+    assert_eq!(whole(&mut tab), ["mana_cost", "amount"]);
+    tab.set("heal", "mana_cost", 35.5);
+    assert_eq!(whole(&mut tab), ["amount"]);
+    tab.state.undo();
+    assert_eq!(whole(&mut tab), ["mana_cost", "amount"]);
+}
+
+#[test]
 fn tab_skips_unused_ability_fields_in_both_directions() {
     let mut tab = open("ability_nav", ABILITIES);
     let state = &mut tab.state;

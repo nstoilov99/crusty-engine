@@ -465,10 +465,13 @@ pub struct ReadSlot<'a> {
     cut: Elide,
     is_number: bool,
     width: Option<f32>,
+    over: Option<Color>,
 }
 
 /// From the edge of a slot to its text, as in a field.
 const SLOT_PAD: f32 = 6.0;
+/// How much lighter a slot is than the row that it lies [`over`](ReadSlot::over).
+const READ_OVER: f32 = 0.03;
 
 impl<'a> ReadSlot<'a> {
     pub fn new(text: &'a str) -> Self {
@@ -481,7 +484,15 @@ impl<'a> ReadSlot<'a> {
             cut: Elide::Middle,
             is_number: false,
             width: None,
+            over: None,
         }
+    }
+
+    /// The ground that it lies on, where that is not a panel's: the row of a list that is
+    /// selected. It is lighter than that too, and so looks the same on every row.
+    pub fn over(mut self, ground: Color) -> Self {
+        self.over = Some(ground);
+        self
     }
 
     /// Digits of one width, with the unit at the right end, as in a
@@ -543,8 +554,12 @@ impl<'a> ReadSlot<'a> {
     pub fn show_in(self, ui: &mut Ui, rect: Rect) {
         let style = ui.style();
         let palette = style.palette;
+        let ground = match self.over {
+            Some(ground) => ground.lerp(Color::WHITE, READ_OVER),
+            None => style.read_ground(),
+        };
         ui.painter()
-            .rect_filled(rect, style.rounding.widget, style.read_ground());
+            .rect_filled(rect, style.rounding.widget, ground);
         let mut left = rect.min.x + SLOT_PAD;
         let mut right = rect.max.x - SLOT_PAD;
         if let Some(icon) = self.icon {

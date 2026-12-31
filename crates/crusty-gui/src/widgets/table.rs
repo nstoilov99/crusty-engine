@@ -124,6 +124,7 @@ pub struct Table {
     reveal_row: Option<usize>,
     reveal_column: Option<usize>,
     whole_columns: bool,
+    bar_at_foot: bool,
 }
 
 /// Result of [`Table::show`] — the active sort, also handed to the body
@@ -146,6 +147,7 @@ impl Table {
             reveal_row: None,
             reveal_column: None,
             whole_columns: false,
+            bar_at_foot: false,
         }
     }
 
@@ -200,6 +202,13 @@ impl Table {
     /// Sideways the columns come whole: none is seen half beside the first one, which stays.
     pub fn whole_columns(mut self) -> Self {
         self.whole_columns = true;
+        self
+    }
+
+    /// The bar of the sideways scroll is at the foot of [`max_height`](Self::max_height), the
+    /// edge of the panel, and not under the last row of a table that is shorter.
+    pub fn bar_at_foot(mut self) -> Self {
+        self.bar_at_foot = true;
         self
     }
 
@@ -464,6 +473,8 @@ impl Table {
             max_x,
             row_height: self.row_height,
             max_height: self.max_height,
+            header_h,
+            bar_at_foot: self.bar_at_foot,
             striped: self.striped,
             stripe_color: {
                 let mut c = style.palette.hover;
@@ -485,6 +496,10 @@ impl Table {
         TableOutput { sort }
     }
 }
+
+/// The shade at an edge beyond which there are more columns: how wide, and how dark at the edge.
+const SHADE_W: f32 = 12.0;
+const SHADE_ALPHA: f32 = 0.4;
 
 /// Where the columns are, with the sideways scroll in it.
 struct Columns {
@@ -568,6 +583,8 @@ pub struct TableBody<'ui, 'p> {
     max_x: f32,
     row_height: f32,
     max_height: f32,
+    header_h: f32,
+    bar_at_foot: bool,
     striped: bool,
     stripe_color: Color,
     sort: Sort,
@@ -611,7 +628,12 @@ impl TableBody<'_, '_> {
         };
         let body_h = total_h.min((self.max_height - bar_h).max(0.0));
         let body = Rect::from_min_size(self.origin, Vec2::new(self.view_w, body_h));
-        let outer = Rect::from_min_size(self.origin, Vec2::new(self.outer_w, body_h + bar_h));
+        // Down to the bar, which can be far under a short table.
+        let outer_h = match self.bar_at_foot && bar_h > 0.0 {
+            true => self.max_height.max(body_h + bar_h),
+            false => body_h + bar_h,
+        };
+        let outer = Rect::from_min_size(self.origin, Vec2::new(self.outer_w, outer_h));
         let _ = self.ui.allocate(outer.size());
 
         // Scroll handling.
@@ -692,6 +714,10 @@ impl TableBody<'_, '_> {
 
         self.ui.ctx_mut().paint.push(PaintCmd::PopClip);
 
+        // A shade at each edge beyond which there are more columns, over the head too.
+        let top = body.min.y - self.header_h;
+        let dark = Color::BLACK.with_alpha(SHADE_ALPHA);
+        let clear = Color::BLACK.with_alpha(0.0);
         if self.offset.x > 0.0 {
             // The other columns go on below the first one.
             let x = self.columns.pinned.max.x;
@@ -699,6 +725,13 @@ impl TableBody<'_, '_> {
                 rect: Rect::from_min_max(Pos2::new(x - 1.0, body.min.y), Pos2::new(x, body.max.y)),
                 color: style.palette.stroke_strong,
             });
+            let shade = Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + SHADE_W, body.max.y));
+            self.ui.painter().gradient_h(shade, dark, clear);
+        }
+        if self.offset.x < self.max_x - 0.5 {
+            let x = body.max.x;
+            let shade = Rect::from_min_max(Pos2::new(x - SHADE_W, top), Pos2::new(x, body.max.y));
+            self.ui.painter().gradient_h(shade, clear, dark);
         }
 
         if self.outer_w > self.view_w {
@@ -713,7 +746,7 @@ impl TableBody<'_, '_> {
             // The first column does not scroll, and has none of the bar.
             let pinned_w = self.columns.pinned.width();
             let track = Rect::from_min_max(
-                Pos2::new(body.min.x + pinned_w, body.max.y),
+                Pos2::new(body.min.x + pinned_w, outer.max.y - bar_h),
                 Pos2::new(body.max.x, outer.max.y),
             );
             let id = self.table_id.with("thumb x");

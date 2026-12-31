@@ -205,6 +205,7 @@ pub struct TableEditorState {
     edits: u64,
     name_width: Option<(f32, f32)>,
     mistakes: Option<(u64, Rc<[Mistake]>)>,
+    whole: Option<(u64, Rc<[Name]>)>,
     /// An edit of this cell goes on: the pointer is down, or somebody types.
     held: Option<CellId>,
     /// It was made since the last [`hold`](Self::hold).
@@ -263,6 +264,7 @@ impl TableEditorState {
             shape: 0,
             edits: 0,
             name_width: None,
+            whole: None,
             mistakes: None,
             held: None,
             is_fresh: false,
@@ -422,6 +424,29 @@ impl TableEditorState {
     /// being on the old ones.
     fn is_free(&self) -> bool {
         !self.is_dirty() && !self.is_busy && self.held.is_none() && self.open.is_none()
+    }
+
+    /// The fields whose numbers have no unit and are whole in every row. The grid and the
+    /// details show them without ".0": a cost of 35 is not 35.0 while no row has a half.
+    pub fn whole_fields(&mut self) -> Rc<[Name]> {
+        if let Some((_, fields)) = self.whole.as_ref().filter(|(of, _)| *of == self.edits) {
+            return fields.clone();
+        }
+        let rows = self.table.rows();
+        let is_whole = |field: &&schema::Field| {
+            let has_rule = crusty_gui::widgets::decimals_of(&field.unit).is_some();
+            let numbers = rows.iter().filter_map(|(_, row)| row.field(&field.key));
+            matches!(inner_kind(&field.kind), Kind::F32)
+                && !has_rule
+                && numbers.into_iter().all(|value| match value {
+                    Value::F32(number) => number.fract() == 0.0,
+                    _ => true,
+                })
+        };
+        let fields = self.table.ty().row.fields().iter().filter(is_whole);
+        let fields: Rc<[Name]> = fields.map(|field| field.key.clone()).collect();
+        self.whole = Some((self.edits, fields.clone()));
+        fields
     }
 
     /// The first file that the game would not take has its reasons here.

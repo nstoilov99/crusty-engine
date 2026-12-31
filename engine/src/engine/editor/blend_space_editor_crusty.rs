@@ -1,6 +1,5 @@
 //! The tab of a blend space: the picture of the blend, the line or the map with its samples,
 //! the table of samples under them, and beside them the axes and who plays the blend space.
-//! In a tab that is too low for all three the table is in the panel at the side.
 
 use super::asset_browser::{file_ref, AssetBrowserPanel, AssetRegistry, BrowserKind};
 use super::asset_docs::{
@@ -9,14 +8,15 @@ use super::asset_docs::{
     transport::{Transport, Wish},
 };
 use super::asset_field_crusty::AssetSlot;
-use super::document_frame::{section, section_named, DocumentFrame};
+use super::document_frame::{section, DocumentFrame};
 use super::file_menu::FileMenu;
 use super::graph_editor::GraphEditorState;
 use super::input_editors_crusty::trash_button;
 use super::mesh_editor_crusty::ORBIT_FRAME_HINTS;
 use super::pick_list::{line_text, name_text};
 use super::preview_stage::{floor_switch, frame_button};
-use super::row_layout::{END_W, ICON_BUTTON};
+use super::row_layout::{label_width, ICON_BUTTON};
+use super::status_bar_crusty::reason_shows_where;
 use super::value_chip::ValueChip;
 use crate::engine::assets::asset_source::{with_slashes, AssetFiles};
 use crate::engine::assets::{asset_type::AssetType, AssetId};
@@ -72,43 +72,49 @@ const TOAST_MS: f32 = 1800.0;
 const CLIP_MIN: f32 = 128.0 + 50.0;
 /// The room of the dot with the number of a sample.
 const DOT_W: f32 = 24.0;
+/// A number of the table in a tab that is too narrow for its own width.
+const NUMBER_LEAST: f32 = 64.0;
 /// The longest name of a clip on the canvas.
 const NAME_W: f32 = 132.0;
 /// The table of samples under the picture and the map: its head and each row.
 const TABLE_ROW: f32 = 28.0;
-/// The dot with the number there, a number, the gap between fields and the most of a clip.
+/// The dot with the number there, a number and the gap between fields.
 const TABLE_DOT: f32 = 32.0;
 const TABLE_NUMBER: f32 = 96.0;
 const TABLE_GAP: f32 = 8.0;
-const TABLE_CLIP: f32 = 320.0;
 /// Under the last row of the table.
 const TABLE_PAD: f32 = 8.0;
-/// Under this width of the rows of the axes, which a panel of 320 has, a label is above
-/// its field.
-const STACK_BELOW: f32 = 256.0;
-/// What a number of a sample needs in the panel beside its name: the digits and the edges.
-const NUMBER_ROOM: f32 = 58.0;
 /// What "Add Sample" has of the head.
 const TABLE_ADD: f32 = 124.0;
-/// The rows that the table shows before it scrolls.
+/// The rows that the table shows before it scrolls, and those that it always has: for them
+/// the map gives way.
 const TABLE_ROWS: usize = 4;
+const TABLE_ROWS_LEAST: usize = 2;
 /// Where the picture and the map are higher than this, the table gets more rows.
 const ABOVE_WISH: f32 = 480.0;
 
 /// Why no sample can be added.
 const NO_RANGE: &str = "Give the axis a range first";
 
-/// What the pointer and the keys do on the line or the map.
-const MAP_HINTS: &[(&str, &str)] = &[
-    ("", "Drag on the map to preview"),
-    ("", "Double-click to add a sample"),
-    ("Shift", "Move freely"),
-    ("Del", "Delete the sample"),
-    ("Esc", "Clear the preview"),
-];
-
-/// The same while there is no sample.
-const EMPTY_HINTS: &[(&str, &str)] = &[("", "Double-click to add a sample")];
+/// What the pointer and the keys do on the line or the map, now: `deletes` says which
+/// sample Del takes, where one is chosen.
+fn map_hints<'a>(state: &BlendSpaceEditorState, deletes: &'a str) -> Vec<(&'a str, &'a str)> {
+    let mut hints = vec![("", "Double-click to add a sample")];
+    if state.doc.samples.is_empty() {
+        return hints;
+    }
+    hints.insert(0, ("", "Drag on the map to preview"));
+    if state.drag.is_some() {
+        hints.push(("Shift", "Move freely"));
+        hints.push(("Esc", "Put it back"));
+    } else if !deletes.is_empty() {
+        hints.push(("Del", deletes));
+    }
+    if state.drag.is_none() && state.preview_point.is_some() {
+        hints.push(("Esc", "Clear the preview"));
+    }
+    hints
+}
 
 /// What the panel wants the host to do after the frame. Save is the host's
 /// job — only it can reach the caches a written `.blendspace` invalidates.
@@ -163,8 +169,13 @@ pub fn blend_space_editor_panel(
     let picture = ui.ctx().memory.data_get::<Rect>(panel_id.with("picture"));
     let over_picture = picture.is_some_and(|picture| ui.contains_pointer(*picture))
         && !state.doc.samples.is_empty();
-    let has_samples = !state.doc.samples.is_empty();
-    let hints = if has_samples { MAP_HINTS } else { EMPTY_HINTS };
+    let chosen = state.selection.filter(|i| *i < state.doc.samples.len());
+    let deletes = chosen.map(|i| format!("Delete sample {}", i + 1));
+    let hints = map_hints(state, deletes.as_deref().unwrap_or_default());
+    // The reason beside Save is the way to the first sample that has no clip.
+    if focused && state.missing_clips().is_some() && reason_shows_where(ui) {
+        state.show_missing_clip();
+    }
     let file = FileMenu::new(&path, assets);
     let frame = DocumentFrame {
         path: &path,
@@ -175,7 +186,7 @@ pub fn blend_space_editor_panel(
         hints: if over_picture {
             ORBIT_FRAME_HINTS
         } else {
-            hints
+            &hints
         },
     };
     let fields = AssetFields {
@@ -192,7 +203,6 @@ pub fn blend_space_editor_panel(
             let s = ui.style().metrics.row_height / 22.0;
             let bar = top_bar(ui, column, panel_id, state, fields, focused);
             let table = table_room(&state.doc, bar.rest, state.table_height, s);
-            state.has_table = table.is_some();
             let body = table.as_ref().map_or(bar.rest, |table| table.above);
             let wanted = [state.preview.split, state.preview.split_wide];
             let wanted = wanted.map(|share| (share != DEFAULT_SPLIT).then_some(share));
@@ -216,11 +226,6 @@ pub fn blend_space_editor_panel(
             }
         },
         |ui, (state, fields)| {
-            if !state.has_table && !state.doc.samples.is_empty() {
-                // First what is edited most: in a low window the axes are out of view.
-                state.row_hover = None;
-                section_named(ui, "samples", "Samples", |ui| samples(ui, state, fields));
-            }
             if let Some(problem) = state.problem() {
                 Note::new(&problem).warning().show(ui);
             }
@@ -262,32 +267,28 @@ fn axes(
 ) {
     let h = ui.style().metrics.control_height;
     let mut count = state.doc.axis_count;
-    axis_row(
-        ui,
-        "Axes",
-        "One value blends along a line, two values over a map",
-    )
-    .name("Dimensions")
-    .show(ui, |ui| {
-        let rect = ui.allocate(Vec2::new(ui.available_size().x, h));
-        let labels = ["One", "Two"];
-        let now = usize::from(state.doc.is_2d());
-        if let Some(i) = segmented_control(ui, "bs_axis_count", rect, &labels, now, true) {
-            count = i as u32 + 1;
-        }
-    });
+    let help = "One value blends along a line, two values over a map";
+    axis_row(ui, "Number", help)
+        .name("Dimensions")
+        .show(ui, |ui| {
+            let rect = ui.allocate(Vec2::new(ui.available_size().x, h));
+            let labels = ["One", "Two"];
+            let now = usize::from(state.doc.is_2d());
+            if let Some(i) = segmented_control(ui, "bs_axis_count", rect, &labels, now, true) {
+                count = i as u32 + 1;
+            }
+        });
     state.set_axis_count(count);
     let two = state.doc.is_2d();
     let all = |path: &str| graph_parameters(path, graphs, registry, &AssetFiles::game());
     let mut is_list_open = false;
     for axis in 0..state.doc.active_axes().len() {
-        let (name, title) = match (two, axis) {
-            (false, _) => ("x axis", "Axis"),
-            (true, 0) => ("x axis", "X axis"),
-            _ => ("y axis", "Y axis"),
-        };
+        let (name, title) = [("x axis", "X"), ("y axis", "Y")][axis.min(1)];
         ui.named(name, |ui| {
-            SectionTitle::new(title).show(ui);
+            // One axis needs no name: the section says what the rows are.
+            if two {
+                SectionTitle::new(title).show(ui);
+            }
             is_list_open |= axis_fields(ui, state, axis, &all);
         });
     }
@@ -296,20 +297,11 @@ fn axes(
     }
 }
 
-/// A row of the axes: its label beside the field, or above it in a panel that is too narrow
-/// for both.
-fn axis_row<'a>(ui: &mut Ui, label: &'a str, help: &'a str) -> FormRow<'a> {
-    let row = FormRow::new(label).help(help);
-    let width = ui.available_size().x;
-    if width >= STACK_BELOW {
-        return row;
-    }
-    let st = ui.style();
-    let line = ui.allocate(Vec2::new(width, st.fonts.body * 1.5));
-    let secondary = st.palette.text_secondary;
-    line_text(ui, line.min.x, line, width, label, secondary);
-    Tooltip::new(help).show_for(ui, line);
-    row.label_width(0.0)
+/// A row of the axes: its label beside the field, as wide as in the Inspector.
+fn axis_row<'a>(ui: &Ui, label: &'a str, help: &'a str) -> FormRow<'a> {
+    FormRow::new(label)
+        .help(help)
+        .label_width(label_width(ui.available_size().x))
 }
 
 /// The numbers that an axis can follow: those of the animation graphs that use the blend space
@@ -395,10 +387,13 @@ fn axis_fields(
                             .color(st.palette.text_secondary)
                             .show(ui);
                     }
+                    // As every list: the one that the axis follows is marked.
+                    let mut now = a.param_name();
                     for slug in parameters {
-                        if ui.menu_item(slug) && slug != a.param_name() {
-                            chosen = Some(slug.clone());
-                        }
+                        SelectableValue::new(&mut now, slug.as_str(), slug.as_str()).show(ui);
+                    }
+                    if now != a.param_name() {
+                        chosen = Some(now.to_string());
                     }
                 });
             edit
@@ -507,62 +502,24 @@ struct Columns {
     numbers: Vec<(f32, f32)>,
     /// Where the fields end, and the key to delete begins.
     end: f32,
-    /// The table under the map: rows of one height with the numbers beside the clip, and the
-    /// clip of a file with several beside that file. In the panel a sample is a block: the
-    /// clip, and under it the numbers with their names in the fields.
-    is_table: bool,
 }
 
 impl Columns {
-    /// For the table under the map: fields of one width from the left, the bin after them.
+    /// Over the whole `width`: the numbers have their width and the clip the rest, down to
+    /// its least. In a tab that is narrower than that the numbers give way. After the bin the
+    /// head has "Add Sample".
     fn table(width: f32, numbers: usize) -> Self {
-        let each = TABLE_NUMBER + TABLE_GAP;
-        let fixed = Self::table_least(numbers) - CLIP_MIN;
-        let clip_w = (width - fixed).clamp(CLIP_MIN, TABLE_CLIP);
+        let room = width - TABLE_DOT - TABLE_GAP - ICON_BUTTON - TABLE_ADD;
+        let each = (room - CLIP_MIN) / numbers.max(1) as f32;
+        let each = each.clamp(NUMBER_LEAST + TABLE_GAP, TABLE_NUMBER + TABLE_GAP);
+        let clip_w = (room - numbers as f32 * each).max(CLIP_MIN);
         let first = TABLE_DOT + clip_w + TABLE_GAP;
         Self {
             clip: (TABLE_DOT, clip_w),
             numbers: (0..numbers)
-                .map(|at| (first + at as f32 * each, TABLE_NUMBER))
+                .map(|at| (first + at as f32 * each, each - TABLE_GAP))
                 .collect(),
             end: first + numbers as f32 * each,
-            is_table: true,
-        }
-    }
-
-    /// The least width of that table: after the bin its head has "Add Sample".
-    fn table_least(numbers: usize) -> f32 {
-        let each = TABLE_NUMBER + TABLE_GAP;
-        TABLE_DOT + CLIP_MIN + TABLE_GAP + numbers as f32 * each + ICON_BUTTON + TABLE_ADD
-    }
-
-    /// For the panel. `needs`: how wide each number with its name wants to be. They share
-    /// the line under the clip in that proportion, so that a long name is cut last.
-    fn block(width: f32, needs: &[f32]) -> Self {
-        const GAP: f32 = 4.0;
-        let end = (width - END_W).max(0.0);
-        let room = (end - DOT_W - GAP * needs.len().saturating_sub(1) as f32).max(0.0);
-        let all: f32 = needs.iter().sum();
-        let mut left = DOT_W;
-        let place = |need: &f32| {
-            let width = room * need / all.max(1.0);
-            let at = (left, width);
-            left += width + GAP;
-            at
-        };
-        Self {
-            clip: (DOT_W, (end - DOT_W).max(0.0)),
-            numbers: needs.iter().map(place).collect(),
-            end,
-            is_table: false,
-        }
-    }
-
-    fn lines(&self) -> f32 {
-        if self.is_table {
-            1.0
-        } else {
-            2.0
         }
     }
 }
@@ -607,22 +564,16 @@ fn number_heads(doc: &BlendSpaceDoc) -> Vec<String> {
     heads
 }
 
-/// The head of the table: `first` is the line of the clip, `second` that of the numbers.
-fn table_head(ui: &mut Ui, first: Rect, second: Rect, columns: &Columns, doc: &BlendSpaceDoc) {
+/// The head of the table, which says what the columns are.
+fn table_head(ui: &mut Ui, head: Rect, columns: &Columns, doc: &BlendSpaceDoc) {
     let secondary = ui.style().palette.text_secondary;
     let heads = number_heads(doc);
-    line_text(
-        ui,
-        first.min.x + columns.clip.0,
-        first,
-        columns.clip.1,
-        "Clip",
-        secondary,
-    );
+    let (x, width) = (head.min.x + columns.clip.0, columns.clip.1);
+    line_text(ui, x, head, width, "Clip", secondary);
     for (at, (x, width)) in columns.numbers.iter().enumerate() {
         let area = Rect::from_min_size(
-            Pos2::new(second.min.x + x, second.min.y),
-            Vec2::new(*width, second.height()),
+            Pos2::new(head.min.x + x, head.min.y),
+            Vec2::new(*width, head.height()),
         );
         name_text(ui, area.min.x, area, *width, &heads[at], secondary);
         Tooltip::new(head_tip(doc, at)).show_for(ui, area);
@@ -640,22 +591,16 @@ fn head_tip(doc: &BlendSpaceDoc, at: usize) -> String {
     }
 }
 
-/// The key that adds a sample: where the layout puts it, or `at` the end of a head.
-fn add_sample(ui: &mut Ui, state: &mut BlendSpaceEditorState, at: Option<Rect>) {
+/// The key that adds a sample, at the end of the head of the table.
+fn add_sample(ui: &mut Ui, state: &mut BlendSpaceEditorState, end: Rect) {
     let wrong = state.doc.active_axes().iter().any(|a| a.min >= a.max);
     let add = Button::add(ui, "Add Sample")
         .tooltip("Add Sample\nAt the value that is previewed, or in the widest gap if a sample is there. Then choose its clip")
         .blocked(wrong.then_some(NO_RANGE));
-    let add = match at {
-        Some(end) => {
-            let size = add.desired_size(ui);
-            let min = Pos2::new(end.max.x - size.x, end.center().y - size.y * 0.5);
-            add.at(Rect::from_min_size(min, size))
-        }
-        None => add,
-    };
+    let size = add.desired_size(ui);
+    let min = Pos2::new(end.max.x - size.x, end.center().y - size.y * 0.5);
     ui.name_next("Add sample");
-    if add.show(ui).clicked {
+    if add.at(Rect::from_min_size(min, size)).show(ui).clicked {
         state.add_at_preview(state.preview_input());
     }
 }
@@ -670,6 +615,7 @@ fn sample_rows(
     let mut delete = None;
     // A sample that was to be shown can be gone by now.
     state.reveal = state.reveal.filter(|i| *i < state.doc.samples.len());
+    state.wants_clip = state.wants_clip.filter(|i| *i < state.doc.samples.len());
     for i in 0..state.doc.samples.len() {
         ui.named(&(i + 1).to_string(), |ui| {
             sample_row(ui, state, fields, columns, i, &mut delete);
@@ -678,18 +624,6 @@ fn sample_rows(
     if let Some(i) = delete {
         state.remove_sample(i);
     }
-}
-
-/// The samples in the panel at the side, where the tab is too low for the table under the map.
-fn samples(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFields) {
-    let font = ui.style().fonts.body;
-    let needs: Vec<f32> = number_heads(&state.doc)
-        .iter()
-        .map(|head| ui.painter().measure_text(head, font, None).x + NUMBER_ROOM)
-        .collect();
-    let columns = Columns::block(ui.available_size().x, &needs);
-    sample_rows(ui, state, fields, &columns);
-    add_sample(ui, state, None);
 }
 
 /// The samples as a table under the picture and the map: a head that says what the columns
@@ -714,9 +648,9 @@ fn sample_table(
         let columns = Columns::table(area.width(), state.doc.active_axes().len() + 1);
         let head = ui.allocate(Vec2::new(area.width(), row));
         ui.painter().rect_filled(head, 0.0, st.palette.header);
-        table_head(ui, head, head, &columns, &state.doc);
+        table_head(ui, head, &columns, &state.doc);
         let end = Rect::from_min_max(head.min, head.max - Vec2::new(TABLE_GAP, 0.0));
-        add_sample(ui, state, Some(end));
+        add_sample(ui, state, end);
         ScrollArea::new(area.max.y - head.max.y - TABLE_PAD * s)
             .rows(row)
             .auto_shrink(false)
@@ -743,34 +677,13 @@ fn sample_row(
     let id = ui.alloc_id(("sample", i));
     let takes = state.clip_names(&sample.clip).to_vec();
     let has_takes = takes.len() > 1;
-    let is_table = columns.is_table;
-    // In the table a file with several clips says which one beside the file.
-    let lines = columns.lines() + if has_takes && !is_table { 1.0 } else { 0.0 };
-    let gap = st.spacing.item;
+    // A file with several clips says which one beside the file.
     let s = st.metrics.row_height / 22.0;
-    let height = match is_table {
-        true => TABLE_ROW * s,
-        false => h * lines + gap * (lines - 1.0),
-    };
-    // A block of the panel has air around it, so that its two lines read as one sample.
-    let air = if is_table { 0.0 } else { gap };
-    let row = ui.allocate(Vec2::new(w, height + 2.0 * air));
-    let row = row.shrink2(Vec2::new(0.0, air));
-    let first = row.min.y + if is_table { (height - h) * 0.5 } else { 0.0 };
-    let line = |at: f32| {
-        let top = first + at * (h + gap);
-        Rect::from_min_size(Pos2::new(row.min.x, top), Vec2::new(w, h))
-    };
-    // In the panel the key that adds the next sample is under the last one, and stays in
-    // view with it: several are added one after the other.
-    let is_last = i + 1 == state.doc.samples.len();
-    let shown = match !is_table && is_last {
-        true => Rect::from_min_max(row.min, row.max + Vec2::new(0.0, h + 4.0 * gap)),
-        false => row,
-    };
+    let row = ui.allocate(Vec2::new(w, TABLE_ROW * s));
+    let first = row.min.y + (row.height() - h) * 0.5;
     if state.reveal == Some(i) {
         state.reveal = None;
-        ui.scroll_to(shown);
+        ui.scroll_to(row);
     }
     let hover = ui.contains_pointer(row);
     if hover {
@@ -779,16 +692,12 @@ fn sample_row(
             state.selection = Some(i);
         }
     }
-    let ground = Rect::from_min_max(
-        row.min - Vec2::new(0.0, air * 0.5),
-        row.max + Vec2::new(0.0, air * 0.5),
-    );
     if state.selection == Some(i) {
-        ui.painter().selected_row(ground, st.rounding.small, &st);
+        ui.painter().selected_row(row, 0.0, &st);
     } else if hover || state.hovered == Some(i) {
-        ui.painter().hovered_row(ground, st.rounding.small, &st);
+        ui.painter().hovered_row(row, 0.0, &st);
     }
-    let dot = Pos2::new(row.min.x + columns.clip.0 * 0.5 + 1.0, line(0.0).center().y);
+    let dot = Pos2::new(row.min.x + columns.clip.0 * 0.5 + 1.0, row.center().y);
     sample_dot(
         &mut ui.painter(),
         dot,
@@ -817,8 +726,7 @@ fn sample_row(
     };
     // The clip. A new sample opens its list at once, and Esc there takes the sample back.
     let slot_id = id.with("clip");
-    let beside = has_takes && is_table;
-    let clip_w = match beside {
+    let clip_w = match has_takes {
         true => (columns.clip.1 * 0.6).floor() - TABLE_GAP,
         false => columns.clip.1,
     };
@@ -835,9 +743,15 @@ fn sample_row(
             index: i,
             is_open: true,
         });
-        // The list that opens now scrolls by itself: the panel goes to the sample when
+        // The list that opens now scrolls by itself: the table goes to the sample when
         // the list has closed.
-        ui.scroll_to(shown);
+        ui.scroll_to(row);
+    }
+    if state.wants_clip == Some(i) {
+        state.wants_clip = None;
+        if !Popup::is_open(ui, slot_id) {
+            Popup::toggle(ui, slot_id);
+        }
     }
     let (pick, _) = ui.run_at(
         clip_area,
@@ -850,7 +764,7 @@ fn sample_row(
                 is_bare: true,
                 can_be_none: false,
                 window_thumbs: fields.float_thumbs,
-                empty_label: "Choose a clip to save",
+                empty_label: "Choose clip\u{2026}",
                 ..AssetSlot::new(slot_id, "clip", &[AssetType::Animation])
             };
             slot.show(ui, &sample.clip, fields.assets, fields.icons)
@@ -871,30 +785,17 @@ fn sample_row(
         return;
     }
 
-    // The numbers, edited where they stand. The table says in its head what they are, a
-    // block of the panel in each field.
-    let top = columns.lines() - 1.0;
+    // The numbers, edited where they stand. The head says what they are.
     let x = ("X", Field::SampleX(i), sample.x);
     let y = ("Y", Field::SampleY(i), sample.y);
     let rate = ("Rate", Field::SampleRate(i), sample.rate_scale);
     let cells = if two { vec![x, y, rate] } else { vec![x, rate] };
-    let heads = match is_table {
-        true => Vec::new(),
-        false => number_heads(&state.doc),
-    };
     let mut edits = Vec::new();
-    for (at, (cell, (left, width))) in cells.iter().zip(&columns.numbers).enumerate() {
-        let area = Rect::from_min_size(
-            Pos2::new(row.min.x + left, line(top).min.y),
-            Vec2::new(*width, h),
-        );
-        let head = heads.get(at).map_or("", String::as_str);
+    for (cell, (left, width)) in cells.iter().zip(&columns.numbers) {
+        let area = Rect::from_min_size(Pos2::new(row.min.x + left, first), Vec2::new(*width, h));
         let (edit, _) = ui.run_at(area, Direction::TopDown, id.with(cell.0), inside, |ui| {
-            named_number(ui, cell.0, head, cell.1, cell.2)
+            number(ui, cell.0, cell.1, cell.2)
         });
-        if !head.is_empty() {
-            Tooltip::new(head_tip(&state.doc, at)).show_for(ui, area);
-        }
         edits.push(edit);
     }
     for input in edits {
@@ -921,25 +822,17 @@ fn sample_row(
 
     // A file with several clips says which one, always: nothing comes or goes with the mark.
     if has_takes {
-        let area = line(lines - 1.0);
-        let (from, to) = match beside {
-            true => (clip_area.max.x + TABLE_GAP, columns.clip.0 + columns.clip.1),
-            false => (area.min.x + columns.clip.0, columns.end),
-        };
+        let to = row.min.x + columns.clip.0 + columns.clip.1;
         let area = Rect::from_min_max(
-            Pos2::new(from, area.min.y),
-            Pos2::new(area.min.x + to, area.max.y),
+            Pos2::new(clip_area.max.x + TABLE_GAP, first),
+            Pos2::new(to, first + h),
         );
         let current = sample.clip_name.clone().unwrap_or_else(|| takes[0].clone());
-        let shown = match beside {
-            true => current.clone(),
-            false => format!("Clip in the file: {current}"),
-        };
         let mut new = current.as_str();
         ui.run_at(area, Direction::TopDown, id.with("take"), inside, |ui| {
             ui.name_next("clip in file");
             let list = ComboBox::new("take")
-                .selected_text(shown)
+                .selected_text(current.as_str())
                 .width(area.width())
                 .show_ui(ui, |ui| {
                     for name in &takes {
@@ -963,13 +856,7 @@ fn sample_row(
 
     // The bin is quiet until the row is selected, or the pointer or Tab is in it: the eye
     // goes down the numbers.
-    let bin = match is_table {
-        true => Pos2::new(row.min.x + columns.end, row.center().y - ICON_BUTTON * 0.5),
-        false => Pos2::new(
-            row.min.x + columns.end + (END_W - ICON_BUTTON) * 0.5,
-            row.min.y + (h - ICON_BUTTON) * 0.5,
-        ),
-    };
+    let bin = Pos2::new(row.min.x + columns.end, row.center().y - ICON_BUTTON * 0.5);
     let bin = Rect::from_min_size(bin, Vec2::splat(ICON_BUTTON));
     let quiet_in = (state.selection != Some(i)).then_some(row);
     let tip = "Delete Sample (Del)";
@@ -1188,9 +1075,9 @@ fn above_least(doc: &BlendSpaceDoc, width: f32, s: f32) -> f32 {
 
 /// The table has the foot of the tab: its head, as many rows as there are samples, four at
 /// most where the map above has no more than it needs, and more in a higher tab, and
-/// [`TABLE_PAD`] under them. `wanted` is the height that the user gave it. `None` without a
-/// sample, and where the tab is too narrow for its columns or so low that a map of
-/// [`MAP_MIN`] has no room above four rows: there the samples are in the panel.
+/// [`TABLE_PAD`] under them. `wanted` is the height that the user gave it. The head and two
+/// rows it has always: in a tab that is too low for all, the map gives way. `None` without a
+/// sample.
 pub fn table_room(
     doc: &BlendSpaceDoc,
     body: Rect,
@@ -1201,23 +1088,23 @@ pub fn table_room(
     let row = TABLE_ROW * s;
     let pad = TABLE_PAD * s;
     let rows = doc.samples.len();
-    let least = row * (1 + rows.min(TABLE_ROWS)) as f32 + pad;
-    let most = body.height() - bar - above_least(doc, body.width(), s);
-    let is_narrow = body.width() < Columns::table_least(doc.active_axes().len() + 1);
-    if rows == 0 || is_narrow || most < least {
+    if rows == 0 {
         return None;
     }
-    let spare = body.height() - bar - least - ABOVE_WISH * s;
-    let own = least + (spare / row).floor().max(0.0) * row;
-    let all = row * (1 + rows) as f32 + pad;
-    let height = wanted.unwrap_or(own).clamp(row * 2.0 + pad, most.min(all));
+    let of = |rows: usize| row * (1 + rows) as f32 + pad;
+    let least = of(rows.min(TABLE_ROWS_LEAST));
+    let most = body.height() - bar - above_least(doc, body.width(), s);
+    let most = most.min(of(rows)).max(least);
+    let spare = body.height() - bar - of(rows.min(TABLE_ROWS)) - ABOVE_WISH * s;
+    let own = of(rows.min(TABLE_ROWS)) + (spare / row).floor().max(0.0) * row;
+    let height = wanted.unwrap_or(own).clamp(least, most);
     let cut = |from: f32, to: f32| {
         Rect::from_min_max(
             Pos2::new(body.min.x, body.min.y + from),
             Pos2::new(body.max.x, body.min.y + to),
         )
     };
-    let top = body.height() - height;
+    let top = (body.height() - height).max(bar);
     Some(TableRoom {
         above: cut(0.0, top - bar),
         bar: cut(top - bar, top),
@@ -1429,14 +1316,32 @@ fn top_bar(
                 + 6.0
         })
         .collect();
-    let needed: f32 = widths.iter().map(|w| w + FIELD_W + BETWEEN).sum();
+    // "Preview" before them: the fields are the value that is shown, and not the time.
+    let word = "Preview";
+    let word_w = ui.painter().measure_text(word, font, None).x + BETWEEN;
+    let needed: f32 = word_w + widths.iter().map(|w| w + FIELD_W + BETWEEN).sum::<f32>();
     let mut line = bar;
     let mut start = left;
-    if menu_at.min.x - left < needed {
+    let is_beside = menu_at.min.x - left >= needed + BETWEEN;
+    if !is_beside {
         (line, rest) = split_bar(ui, rest);
         start = line.min.x + st.spacing.padding;
     }
     let top = line.center().y - h * 0.5;
+    if !axes.is_empty() {
+        if is_beside {
+            // A line between the time and the value.
+            let (from, to) = (line.center().y - h * 0.5, line.center().y + h * 0.5);
+            let x = start + 0.5;
+            let color = st.palette.stroke;
+            ui.painter()
+                .line_segment(Pos2::new(x, from), Pos2::new(x, to), 1.0, color);
+            start += BETWEEN;
+        }
+        let area = Rect::from_min_size(Pos2::new(start, top), Vec2::new(word_w, h));
+        line_text(ui, start, area, word_w, word, st.palette.text_secondary);
+        start += word_w;
+    }
     let mut edited = false;
     for (i, axis) in axes.iter().enumerate() {
         let label_w = widths[i].min((line.max.x - start - FIELD_W - BETWEEN).max(0.0));
@@ -2439,15 +2344,10 @@ fn draw_toast(ui: &mut Ui, rect: Rect, state: &mut BlendSpaceEditorState) {
     let mut p = ui.painter();
     let size = p.measure_text(&msg, st.fonts.body, None) + Vec2::splat(pad * 2.0);
     let r = Rect::from_min_size(Pos2::new(rect.max.x - size.x - pad, rect.min.y + pad), size);
+    // A note of what was done: no edge, so that it does not look like a button.
     p.rect_filled(r, st.rounding.small, st.palette.elevated);
-    p.rect_stroke(r, st.rounding.small, st.metrics.border, st.palette.stroke);
-    p.text(
-        r.min + Vec2::splat(pad),
-        &msg,
-        st.fonts.body,
-        st.palette.text,
-        None,
-    );
+    let at = r.min + Vec2::splat(pad);
+    p.text(at, &msg, st.fonts.body, st.palette.text_secondary, None);
 }
 
 fn handle_panel_keys(
@@ -2652,69 +2552,77 @@ mod tests {
     }
 
     #[test]
-    fn the_table_of_samples_is_under_the_map_where_that_keeps_its_least_size() {
+    fn the_table_of_samples_is_always_under_the_map() {
         let mut doc = doc_2d();
         doc.samples = vec![BlendSample::default(); 6];
         let body = |w: f32, h: f32| Rect::from_min_size(Pos2::new(0.0, 100.0), Vec2::new(w, h));
+        let room = |w: f32, h: f32, wanted| table_room(&doc, body(w, h), wanted, 1.0);
+        let rows = |rows: f32| (1.0 + rows) * TABLE_ROW + TABLE_PAD;
         // A tab of 1280x720 with the height that the frame gives it: the head and four rows,
         // and the last row does not touch what is under the table.
-        let room = table_room(&doc, body(920.0, 574.0), None, 1.0).expect("room for the table");
-        assert_eq!(room.table.height(), 5.0 * TABLE_ROW + TABLE_PAD);
-        assert_eq!(room.table.max.y, 674.0);
-        assert_eq!(room.bar.max.y, room.table.min.y);
-        let above = panes(&doc, room.above, [None; 2], 1.0);
+        let own = room(920.0, 574.0, None).expect("a table");
+        assert_eq!(own.table.height(), rows(4.0));
+        assert_eq!(own.table.max.y, 674.0);
+        assert_eq!(own.bar.max.y, own.table.min.y);
+        let above = panes(&doc, own.above, [None; 2], 1.0);
         assert!(plot_rect(&doc, above.plot, MARGIN_L, 1.0).height() >= MAP_MIN);
-        // 180 px lower the map would be under its least size: the samples are in the panel.
-        assert!(table_room(&doc, body(920.0, 386.0), None, 1.0).is_none());
-        // So are they in a tab that is too narrow for the columns.
-        assert!(table_room(&doc, body(600.0, 700.0), None, 1.0).is_none());
+        // 180 px lower the map would be under its least size with four: two stay, and the
+        // map gives way. A narrow tab has them too.
+        let low = room(920.0, 386.0, None).expect("a table");
+        assert_eq!(low.table.height(), rows(2.0));
+        assert!(room(600.0, 700.0, None).is_some());
         // A high tab shows more rows, and never more than there are.
-        let high = table_room(&doc, body(1240.0, 754.0), None, 1.0).expect("room for the table");
-        assert_eq!(high.table.height(), 7.0 * TABLE_ROW + TABLE_PAD);
-        // What the user drags stays between one row and what the map leaves.
-        let low = table_room(&doc, body(920.0, 574.0), Some(10.0), 1.0).expect("one row");
-        assert_eq!(low.table.height(), 2.0 * TABLE_ROW + TABLE_PAD);
-        let much = table_room(&doc, body(920.0, 574.0), Some(900.0), 1.0).expect("all rows");
-        assert_eq!(much.table.height(), 7.0 * TABLE_ROW + TABLE_PAD);
+        let high = room(1240.0, 754.0, None).expect("a table");
+        assert_eq!(high.table.height(), rows(6.0));
+        // What the user drags stays between two rows and what the map leaves.
+        let least = room(920.0, 574.0, Some(10.0)).expect("a table");
+        assert_eq!(least.table.height(), rows(2.0));
+        let much = room(920.0, 574.0, Some(900.0)).expect("a table");
+        assert_eq!(much.table.height(), rows(6.0));
         assert!(much.above.height() >= MAP_MIN + MARGIN_T + MARGIN_B);
-        // One axis: the picture and the line need less than a map does.
-        doc.axis_count = 1;
-        assert!(table_room(&doc, body(920.0, 529.0), None, 1.0).is_some());
-        assert!(table_room(&doc, body(920.0, 386.0), None, 1.0).is_none());
-        // Without samples there is no table: the picture says so, once.
+        // One sample is one row. Without samples there is no table: the picture says so.
+        doc.samples.truncate(1);
+        let one = table_room(&doc, body(920.0, 386.0), None, 1.0).expect("a table");
+        assert_eq!(one.table.height(), rows(1.0));
         doc.samples.clear();
         assert!(table_room(&doc, body(920.0, 529.0), None, 1.0).is_none());
     }
 
     #[test]
-    fn the_columns_of_the_table_have_one_width_and_the_bin_after_them() {
+    fn the_clip_has_what_the_numbers_of_the_table_leave() {
+        let after = ICON_BUTTON + TABLE_ADD;
         let wide = Columns::table(1240.0, 3);
-        assert_eq!(wide.clip, (TABLE_DOT, TABLE_CLIP));
-        let first = TABLE_DOT + TABLE_CLIP + TABLE_GAP;
-        assert_eq!(wide.numbers[0], (first, TABLE_NUMBER));
-        assert_eq!(wide.end, wide.numbers[2].0 + TABLE_NUMBER + TABLE_GAP);
-        assert!(wide.is_table && wide.lines() == 1.0);
-        // In the narrowest table the key that adds a sample still has the head after the bin.
-        let least = Columns::table_least(3);
-        let narrow = Columns::table(least, 3);
+        let each = TABLE_NUMBER + TABLE_GAP;
+        assert_eq!(wide.end + after, 1240.0, "over the whole width");
+        assert_eq!(wide.numbers[2], (wide.end - each, TABLE_NUMBER));
+        assert_eq!(wide.numbers[0].0, TABLE_DOT + wide.clip.1 + TABLE_GAP);
+        // Narrower than that the clip is at its least, and the numbers give way.
+        let narrow = Columns::table(600.0, 3);
         assert_eq!(narrow.clip.1, CLIP_MIN);
-        assert_eq!(narrow.end + ICON_BUTTON + TABLE_ADD, least);
+        assert!(narrow.numbers[0].1 < TABLE_NUMBER && narrow.numbers[0].1 >= NUMBER_LEAST);
+        assert_eq!(narrow.end + after, 600.0);
     }
 
     #[test]
-    fn a_sample_in_the_panel_is_a_block_with_the_numbers_under_the_clip() {
-        // "Speed", "Direction" and "Rate" with the room of their numbers.
-        let needs = [94.0, 118.0, 88.0];
-        for width in [404.0, 244.0] {
-            let block = Columns::block(width, &needs);
-            assert_eq!(block.lines(), 2.0);
-            assert_eq!(block.clip.0 + block.clip.1, block.end);
-            let (last, last_w) = block.numbers[2];
-            assert!((last + last_w - block.end).abs() < 0.01, "one right edge");
-            // The longest name has the widest field.
-            let widths: Vec<f32> = block.numbers.iter().map(|(_, width)| *width).collect();
-            assert!(widths[1] > widths[0] && widths[0] > widths[2]);
-        }
+    fn the_hints_are_those_of_what_can_be_done_now() {
+        let mut doc = doc_2d();
+        doc.samples = vec![BlendSample::default(); 2];
+        let mut state = BlendSpaceEditorState::from_doc(doc, "a.blendspace");
+        let keys = |hints: Vec<(&str, &str)>| -> Vec<String> {
+            let with_key = hints.iter().filter(|(key, _)| !key.is_empty());
+            with_key
+                .map(|(key, does)| format!("{key} {does}"))
+                .collect()
+        };
+        assert_eq!(keys(map_hints(&state, "")), [""; 0]);
+        assert_eq!(
+            keys(map_hints(&state, "Delete sample 2")),
+            ["Del Delete sample 2"]
+        );
+        state.preview_point = Some([0.0, 0.0]);
+        assert_eq!(keys(map_hints(&state, "")), ["Esc Clear the preview"]);
+        state.doc.samples.clear();
+        assert_eq!(map_hints(&state, "").len(), 1);
     }
 
     #[test]

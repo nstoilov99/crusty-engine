@@ -245,8 +245,8 @@ pub struct BlendSpaceEditorState {
     pub hovered: Option<usize>,
     /// Details is drawn after the plot. Carry its hover over to the next paint.
     pub row_hover: Option<usize>,
-    /// The table of samples is under the picture and the map, and not in the panel.
-    pub has_table: bool,
+    /// The sample whose list of clips is to open: the warning beside Save was clicked.
+    pub wants_clip: Option<usize>,
     /// How high the user made that table, while the tab is open.
     pub table_height: Option<f32>,
     /// The sample that was chosen on the line or the map: its row comes into view.
@@ -314,7 +314,7 @@ impl BlendSpaceEditorState {
             marker_offset: 0.0,
             hovered: None,
             row_hover: None,
-            has_table: false,
+            wants_clip: None,
             table_height: None,
             reveal: None,
             used_by: Users::default(),
@@ -436,12 +436,34 @@ impl BlendSpaceEditorState {
         if self.doc.samples.is_empty() {
             return Some("The blend space has no samples".into());
         }
-        if let Some(i) = self.doc.samples.iter().position(|s| s.clip.is_empty()) {
-            return Some(format!("Sample {} has no clip", i + 1));
+        if let Some((first, missing)) = self.missing_clips() {
+            return Some(match missing {
+                1 => format!("Sample {} needs a clip", first + 1),
+                _ => format!("{missing} samples need a clip"),
+            });
         }
         let fix = || "Fix the samples in the blend space".to_string();
         let is_wrong = self.compiled.is_err();
         is_wrong.then(|| self.same_place().unwrap_or_else(fix))
+    }
+
+    /// The first sample without a clip and how many there are, where that is the reason
+    /// beside Save.
+    pub fn missing_clips(&self) -> Option<(usize, usize)> {
+        let is_wrong = self.doc.active_axes().iter().any(|a| a.min >= a.max);
+        let samples = &self.doc.samples;
+        let first = samples.iter().position(|s| s.clip.is_empty())?;
+        let missing = samples.iter().filter(|s| s.clip.is_empty()).count();
+        (!is_wrong).then_some((first, missing))
+    }
+
+    /// Goes to the first sample without a clip, and opens its list.
+    pub fn show_missing_clip(&mut self) {
+        if let Some((first, _)) = self.missing_clips() {
+            self.selection = Some(first);
+            self.reveal = Some(first);
+            self.wants_clip = Some(first);
+        }
     }
 
     /// Write the doc back to disk, clearing dirty. Cache invalidation is the
@@ -473,7 +495,7 @@ impl BlendSpaceEditorState {
         self.field_text = None;
         self.field_drag = None;
         if let Some(d) = self.stack.undo(&mut self.doc) {
-            self.toast(format!("Undo {d}"));
+            self.toast(format!("Undone: {d}"));
         }
         self.after_change();
     }
@@ -483,7 +505,7 @@ impl BlendSpaceEditorState {
         self.field_text = None;
         self.field_drag = None;
         if let Some(d) = self.stack.redo(&mut self.doc) {
-            self.toast(format!("Redo {d}"));
+            self.toast(format!("Redone: {d}"));
         }
         self.after_change();
     }
@@ -1257,7 +1279,12 @@ mod canvas_tests {
         assert_eq!(s.save_blocked(), None);
         s.doc.samples[1].clip.clear();
         let why = s.save_blocked();
-        assert_eq!(why.as_deref(), Some("Sample 2 has no clip"));
+        assert_eq!(why.as_deref(), Some("Sample 2 needs a clip"));
+        s.doc.samples[0].clip.clear();
+        let why = s.save_blocked();
+        assert_eq!(why.as_deref(), Some("2 samples need a clip"));
+        s.show_missing_clip();
+        assert_eq!((s.selection, s.wants_clip), (Some(0), Some(0)));
         s.doc.samples.clear();
         s.recompile();
         let why = s.save_blocked();

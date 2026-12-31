@@ -25,7 +25,7 @@ use super::asset_browser::{AssetBrowserPanel, BrowserKind};
 use super::dialogs_crusty::{
     dialog_window, file_dialog, message_lines, name_dialog, NameAnswer, NameState,
 };
-use super::document_frame::{section, section_named, DocumentFrame, Part};
+use super::document_frame::{section, section_named, DocumentFrame, Part, PartMenu};
 use super::file_menu::{FileMenu, Own};
 use super::path_field::Browse;
 use super::pick_list::line_text;
@@ -49,13 +49,16 @@ const CELL_PAD: f32 = 6.0;
 /// The picture of the kind before a name, and the gap after it.
 const TILE: f32 = 24.0;
 const TILE_W: f32 = TILE + 6.0;
-/// The least of the field of a name.
+/// The least of the column of the names, with the picture and the air after it.
 const NAME_LEAST: f32 = 160.0;
 /// Between the names and the next column.
 const NAME_AIR: f32 = 24.0;
-/// How much of the ground of what is only read a cell has at rest: a grid full of it would
-/// be louder than the fields of the row that is edited.
-const REST_GROUND: f32 = 0.4;
+/// The least of a column of numbers, and of the slots, which have one digit.
+const NUMBER_LEAST: f32 = 76.0;
+const SLOT_W: f32 = 56.0;
+/// How much of the ground of a field a cell has at rest: it says that the cell can be
+/// changed, and a grid full of fields would be louder than the row that is edited.
+const REST_GROUND: f32 = 0.5;
 /// The least of the field that searches the rows, and from where on its hint is whole.
 const SEARCH_LEAST: f32 = 88.0;
 const SEARCH_WHOLE: f32 = 116.0;
@@ -102,6 +105,11 @@ enum Act {
     Duplicate,
     /// Take the marked row out.
     Delete,
+    /// The marked row gets the values of a new one, or those that are saved.
+    Reset,
+    Revert,
+    /// Another key for the row with this one.
+    Rename(String, String),
 }
 
 /// Returns whether the user wants to save the table.
@@ -154,7 +162,21 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                 );
                 Some((name, subtitle, icon, tint))
             });
-        let file = FileMenu::new(&path, assets).with(row_entries(state));
+        // The menu of the file is at the end of the bar, also while the details are put
+        // away. That of a row is its own: at the head of the details, and under the right
+        // button. A table of one row has no rows to tell apart.
+        let entries = row_entries(state);
+        let file = FileMenu::new(&path, assets).elsewhere();
+        let file = match state.is_one_row() {
+            true => file.with(row_entries(state)),
+            false => file,
+        };
+        let chosen = std::cell::Cell::new(None);
+        let of_row = PartMenu {
+            word: "Row",
+            tip: "Row Actions\nDuplicate, reset, revert or delete this row",
+            entries: &|ui| chosen.set(row_menu(ui, &entries).or(chosen.take())),
+        };
         let frame = DocumentFrame {
             path: &path,
             file: &file,
@@ -165,6 +187,7 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                 kind,
                 icon,
                 color: *color,
+                menu: Some(of_row),
             }),
             hints: &[
                 ("F2", "Edit"),
@@ -176,7 +199,7 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
             ],
         };
         let acts = if state.is_one_row() {
-            toolbar(ui, icons, state);
+            toolbar(ui, icons, state, &file);
             strips(ui, state);
             let sheet = Rect::from_min_size(ui.cursor(), ui.available_size());
             frame.details(ui, sheet, |ui| details(ui, id, icons, assets, state));
@@ -188,7 +211,7 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                 rect,
                 state,
                 |ui, _, state| {
-                    toolbar(ui, icons, state);
+                    toolbar(ui, icons, state, &file);
                     strips(ui, state);
                     // A warning adds widgets above the table. Give the grid its
                     // own IDs so its scroll position, list and open cell survive.
@@ -197,7 +220,7 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                         Direction::TopDown,
                         id.with("grid"),
                         options,
-                        |ui| grid(ui, state, has_keys, step, icons),
+                        |ui| grid(ui, state, has_keys, step, icons, &entries),
                     )
                     .0
                 },
@@ -208,7 +231,7 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                 }),
             )
         };
-        for act in acts {
+        for act in acts.into_iter().chain(chosen.take()) {
             act.run(state);
         }
         if let Some(row) = state.selected().map(String::from) {
@@ -254,6 +277,20 @@ impl Act {
                     state.remove_row(&row);
                 }
             }
+            Act::Reset => {
+                if let Some(row) = state.selected().map(String::from) {
+                    state.reset_row(&row);
+                }
+            }
+            Act::Revert => {
+                if let Some(row) = state.selected().map(String::from) {
+                    state.revert_row(&row);
+                }
+            }
+            Act::Rename(old, new) => {
+                let done = state.rename_row(&old, &new);
+                tell(state, done);
+            }
         }
     }
 }
@@ -278,7 +315,12 @@ fn open_marked(state: &mut TableEditorState) -> bool {
 
 // ── above the grid ───────────────────────────────────────────────────────
 
-fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEditorState) {
+fn toolbar(
+    ui: &mut Ui,
+    icons: &HashMap<String, TextureId>,
+    state: &mut TableEditorState,
+    file: &FileMenu,
+) {
     let style = ui.style();
     let bar = ui.allocate(Vec2::new(ui.available().width(), TOOLBAR_H));
     ui.painter().rect_filled(bar, 0.0, style.palette.header);
@@ -327,7 +369,6 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
             false => format!("{} of {}", group_digits(shown as u64), count(all, "row")),
         }
     };
-    let add = Button::add(ui, "Add").tooltip("Add Row (Insert)");
     let columns = Button::new("Columns").caret();
     let details = Button::new("Row Details").toggled(!state.details_hidden);
     let text_w = ui
@@ -336,7 +377,6 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         .x;
     let room = Room {
         width: bar.width(),
-        start: add.desired_size(ui).x + 8.0,
         only: match has_only {
             true => only.desired_size(ui).x + 4.0,
             false => 0.0,
@@ -368,26 +408,13 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         }
         ui.name_next("more");
         let popup = id.with("csv");
-        let tip = match is_one_row {
-            true => "More\nImport or export CSV",
-            false => "More\nDuplicate or delete the selected row, import or export CSV",
-        };
+        let tip = "Table File\nImport or export CSV, show the file in Assets or in its folder";
         let more = button(icons, h, "more", tip);
         let more = more.open(Popup::is_open(ui, popup)).show(ui);
         if more.clicked {
             Popup::toggle(ui, popup);
         }
         Popup::new(popup, more.rect, 184.0).show(ui, |ui| {
-            let has_row = state.selected().is_some();
-            if !is_one_row {
-                if duplicate_item(ui, has_row) {
-                    Act::Duplicate.run(state);
-                }
-                if delete_item(ui, has_row) {
-                    Act::Delete.run(state);
-                }
-                ui.separator();
-            }
             for (name, label, writes) in [
                 ("Import", "Import CSV…", false),
                 ("Export", "Export CSV…", true),
@@ -420,6 +447,8 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
                 state.wants_publish |=
                     ui.menu_item_blocked("Publish to Server", None, why.as_deref());
             }
+            ui.separator();
+            file.entries(ui);
         });
     });
     if is_one_row {
@@ -429,12 +458,6 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
     let id = ui.alloc_id("start");
     ui.run_at(start, Direction::LeftToRight, id, options, |ui| {
         ui.set_clip(ui.clip_rect().intersect(start));
-        ui.name_next("Add");
-        if add.show(ui).clicked {
-            state.leave_cell();
-            state.dialog = Some(TableDialog::new_row(state, None));
-        }
-        ui.add_space(4.0);
         let mut filter = std::mem::take(&mut state.view.filter);
         // A hint that would be cut says less.
         let hint = match fit.search >= SEARCH_WHOLE {
@@ -498,8 +521,6 @@ fn button(icons: &HashMap<String, TextureId>, size: f32, icon: &str, tip: &str) 
 /// How wide the bar is, and what its parts need, each with the gap before it.
 struct Room {
     width: f32,
-    /// "Add", which is always there.
-    start: f32,
     /// The key for the rows with mistakes. 0 without one.
     only: f32,
     /// "Columns" and "Row Details".
@@ -528,7 +549,7 @@ impl Room {
     fn fit(&self) -> Fit {
         const SEARCH_MOST: f32 = 180.0;
         // With the edges of the bar and the gap after the search.
-        let fixed = MARGIN + self.start + 4.0 + self.only + MARGIN + self.end;
+        let fixed = MARGIN + 4.0 + self.only + MARGIN + self.end;
         let mut rest = self.width - fixed - SEARCH_LEAST;
         let has_columns = rest >= self.columns;
         if has_columns {
@@ -604,7 +625,8 @@ fn least_widths(ui: &mut Ui, state: &mut TableEditorState) -> Vec<f32> {
             ui.painter().measure_text_family(name, font, None, medium).x
         });
         // The cell's own edges, the picture, the field around the text, and the air.
-        12.0 + tile + (text + 2.0 * CELL_PAD + 4.0).max(NAME_LEAST) + NAME_AIR - CELL_PAD
+        let around = 12.0 + tile + NAME_AIR - CELL_PAD;
+        (around + text + 2.0 * CELL_PAD + 4.0).max(NAME_LEAST)
     });
     let width = |field: &&Field| match field.key == "name" {
         true => name_width.unwrap_or(NAME_LEAST),
@@ -619,18 +641,29 @@ fn key_fits(ui: &mut Ui, state: &mut TableEditorState, width: f32) -> bool {
     least + KEY_W <= width - ScrollArea::GUTTER
 }
 
-/// "Duplicate Row" in a menu. It is off while no row is marked.
-fn duplicate_item(ui: &mut Ui, has_row: bool) -> bool {
-    let why = (!has_row).then_some("Select a row first");
+/// The menu of the marked row: at the head of its details and under the right button.
+/// `entries` are the two ways back of [`row_entries`]. Returns what was chosen.
+fn row_menu(ui: &mut Ui, entries: &[Own]) -> Option<Act> {
+    let mut chosen = None;
     ui.name_next("Duplicate");
-    ui.menu_item_blocked("Duplicate Row", Some("Ctrl+D"), why)
-}
-
-/// "Delete Row" in a menu, after the entry that makes a copy.
-fn delete_item(ui: &mut Ui, has_row: bool) -> bool {
-    let why = (!has_row).then_some("Select a row first");
+    if ui.menu_item_shortcut("Duplicate Row", "Ctrl+D", true) {
+        chosen = Some(Act::Duplicate);
+    }
+    for (own, name) in entries.iter().zip(["Reset", "Revert"]) {
+        ui.name_next(name);
+        if ui.menu_item_blocked(own.label, None, own.why_not) {
+            chosen = Some(match name {
+                "Reset" => Act::Reset,
+                _ => Act::Revert,
+            });
+        }
+    }
+    ui.separator();
     ui.name_next("Delete");
-    ui.menu_item_danger("Delete Row", Some("Ctrl+Del"), why)
+    if ui.menu_item_danger("Delete Row", Some("Ctrl+Del"), None) {
+        chosen = Some(Act::Delete);
+    }
+    chosen
 }
 
 fn count(number: usize, what: &str) -> String {
@@ -660,7 +693,21 @@ fn strips(ui: &mut Ui, state: &mut TableEditorState) {
         let text = format!("The game reads Content/{right}, and not this file.");
         strip(ui, "other place", &text, &[]);
     }
-    if let Some(wrong) = state.open_cell().and_then(|cell| cell.wrong.as_deref()) {
+    // It comes when the button is up again: the rows must not move away under a press that
+    // began on one of them.
+    let id = ui.alloc_id("wrong text");
+    let input = &ui.ctx().input;
+    let is_up = !input.pointer_down && !input.pointer_released;
+    let was_there = ui
+        .ctx()
+        .memory
+        .data_get::<bool>(id)
+        .copied()
+        .unwrap_or(false);
+    let wrong = state.open_cell().and_then(|cell| cell.wrong.as_deref());
+    let wrong = wrong.filter(|_| was_there || is_up);
+    ui.ctx_mut().memory.data_insert(id, wrong.is_some());
+    if let Some(wrong) = wrong {
         Note::new(wrong).warning().show(ui);
     }
     let mistakes = state.mistakes();
@@ -771,10 +818,17 @@ struct Cells<'a> {
     opens_list: bool,
     keyboard: bool,
     list: std::cell::Cell<Option<Id>>,
+    /// The columns whose numbers are whole.
+    whole: &'a [Name],
 }
 
 impl<'a> Cells<'a> {
-    fn new(marked: Option<&'a CellId>, all: &'a [Mistake], opens_list: bool) -> Self {
+    fn new(
+        marked: Option<&'a CellId>,
+        all: &'a [Mistake],
+        opens_list: bool,
+        whole: &'a [Name],
+    ) -> Self {
         let mut mistakes = HashMap::new();
         for mistake in all {
             let row = mistake.row.as_deref().unwrap_or_default();
@@ -788,6 +842,7 @@ impl<'a> Cells<'a> {
             opens_list,
             keyboard: false,
             list: Default::default(),
+            whole,
         }
     }
 }
@@ -798,6 +853,7 @@ fn grid(
     has_keys: bool,
     step: Option<isize>,
     icons: &HashMap<String, TextureId>,
+    row_entries: &[Own],
 ) -> Vec<Act> {
     let fields = state.columns();
     let joined = is_joined(&fields);
@@ -837,7 +893,8 @@ fn grid(
     let marked = state.marked.clone();
     let reveal = state.reveal.take();
     let is_row_only = std::mem::take(&mut state.reveals_row_only);
-    let mut cells = Cells::new(marked.as_ref(), &mistakes, opens_list);
+    let whole = state.whole_fields();
+    let mut cells = Cells::new(marked.as_ref(), &mistakes, opens_list, &whole);
     let focus = ui.alloc_id("keyboard navigation");
     if ui.ctx().input.pointer_pressed {
         ui.ctx_mut().memory.data_insert(focus, false);
@@ -896,6 +953,10 @@ fn grid(
         .sort(sort)
         .reveal_row(reveal_row)
         .reveal_column(column);
+    if !shown.is_empty() {
+        // Under the rows is the room of the panel. Without rows it says what to do.
+        table = table.bar_at_foot();
+    }
     for (field, width) in columns.iter().zip(&widths) {
         let column = match field {
             None => sortable("Key", *width).help("The name of the row in the game's code"),
@@ -924,8 +985,9 @@ fn grid(
                         row.background(|ui, rect| adds = add_row(ui, rect));
                         return;
                     };
+                    // Only the marked row has its cells as the fields that they are: under
+                    // the pointer a row is filled, so that no edges flash as it moves.
                     let is_marked = marked.as_ref().is_some_and(|(marked, _)| marked == key);
-                    let mut is_near = is_marked;
                     row.background(|ui, rect| {
                         if let Some(at) = context_menu_opens(ui, rect) {
                             menu = Some((key.clone(), at));
@@ -935,7 +997,6 @@ fn grid(
                             ui.painter().selected_row(rect, 0.0, &style);
                         } else if ui.contains_pointer(rect) {
                             ui.painter().hovered_row(rect, 0.0, &style);
-                            is_near = true;
                         }
                         let line = Pos2::new(rect.min.x, rect.max.y - style.metrics.border);
                         let line = Rect::from_min_max(line, rect.max);
@@ -944,7 +1005,9 @@ fn grid(
                     for field in &columns {
                         let Some(field) = field else {
                             row.cell(|ui| {
-                                key_cell(ui, &cells, key, fields.first().copied(), &mut acts)
+                                let first = fields.first().copied();
+                                let wrong = |new: &str| state.wrong_key(new);
+                                key_cell(ui, &cells, key, first, is_marked, &wrong, &mut acts)
                             });
                             continue;
                         };
@@ -991,7 +1054,7 @@ fn grid(
                                         None => {
                                             let at = (&**key, *field);
                                             let value = value.field(&field.key);
-                                            cell(ui, &cells, at, value, is_near, &mut acts);
+                                            cell(ui, &cells, at, value, is_marked, &mut acts);
                                         }
                                     }
                                 },
@@ -1002,11 +1065,6 @@ fn grid(
             );
         })
     });
-    if adds {
-        state.leave_cell();
-        state.dialog = Some(TableDialog::new_row(state, None));
-    }
-
     // The menu of a row. A press of the right button marks the row first: the menu is
     // about that one.
     let open_at = menu.as_ref().map(|(_, at)| *at);
@@ -1018,13 +1076,7 @@ fn grid(
     }
     if !state.is_one_row() {
         context_menu_at(ui, "row menu", open_at, |ui| {
-            if duplicate_item(ui, true) {
-                acts.push(Act::Duplicate);
-            }
-            ui.separator();
-            if delete_item(ui, true) {
-                acts.push(Act::Delete);
-            }
+            acts.extend(row_menu(ui, row_entries));
         });
     }
 
@@ -1094,6 +1146,12 @@ fn grid(
             state.leave_cell();
         }
         (None, None) => {}
+    }
+    // After the open cell is the table's again: a text in it that is no value goes with a
+    // word.
+    if adds {
+        state.leave_cell();
+        state.dialog = Some(TableDialog::new_row(state, None));
     }
     acts
 }
@@ -1206,28 +1264,50 @@ fn kind_icon_for(name: &str) -> (&'static str, Color) {
 /// The least that a column needs for its heading and its values.
 fn width_of(field: &Field) -> f32 {
     if field.key == "slot" {
-        return 64.0;
+        return SLOT_W;
     }
     let least = match inner_kind(&field.kind) {
         Kind::Text => 116.0,
         Kind::Bool => 72.0,
         // The longest name of a case, its dot and the arrow of the list.
         Kind::Type(_) => 128.0,
-        _ => 88.0,
+        _ => NUMBER_LEAST,
     };
     // Room for the mark of the sort.
     (field_label(field).chars().count() as f32 * 6.7 + 24.0).max(least)
 }
 
-fn key_cell(ui: &mut Ui, cells: &Cells, key: &str, first: Option<&Field>, acts: &mut Vec<Act>) {
+fn key_cell(
+    ui: &mut Ui,
+    cells: &Cells,
+    key: &str,
+    first: Option<&Field>,
+    is_marked: bool,
+    wrong_key: &dyn Fn(&str) -> Option<String>,
+    acts: &mut Vec<Act>,
+) {
     let wrong = cells.mistakes.get(&(key, None)).copied();
-
     let style = ui.style();
+    let room = ui.available();
+    let height = style.metrics.control_height;
+    let field = Rect::from_center_size(room.center(), Vec2::new(room.width(), height));
+    if is_marked {
+        // The row that is edited has it as the field that it is in the details.
+        let inside = UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        };
+        // What is typed belongs to this row: the next one that is marked begins with its own.
+        let id = Id::new(("row key field", key));
+        ui.run_at(field, Direction::TopDown, id, inside, |ui| {
+            key_field(ui, id, key, wrong, wrong_key, acts)
+        });
+        return;
+    }
     let color = match wrong {
         Some(_) => cells.error,
         None => style.palette.text_secondary,
     };
-    let room = ui.available();
     let id = ui.alloc_id("cell");
     let response = ui.interact(id, room.expand(3.0));
     // A field can be called `key`.
@@ -1237,14 +1317,16 @@ fn key_cell(ui: &mut Ui, cells: &Cells, key: &str, first: Option<&Field>, acts: 
         // What is wrong with it, for a script.
         node.enabled = wrong.is_none();
     }
-    // As the code has it: in the letters of code, where the heading begins.
+    let ground = style.palette.input.with_alpha(REST_GROUND);
+    ui.painter()
+        .rect_filled(field, style.rounding.widget, ground);
+    // As the code has it: in the letters of code.
     let (font, mono) = (style.fonts.body, FontFamily::Mono);
     let cut = crusty_gui::text::Elide::End;
-    let shown = ui
-        .painter()
-        .elide_family(key, font, room.width(), cut, mono);
+    let width = (room.width() - 2.0 * CELL_PAD).max(0.0);
+    let shown = ui.painter().elide_family(key, font, width, cut, mono);
     let size = ui.painter().measure_text_family(&shown, font, None, mono);
-    let at = Pos2::new(room.min.x, room.center().y - size.y * 0.5);
+    let at = Pos2::new(room.min.x + CELL_PAD, room.center().y - size.y * 0.5);
     ui.painter()
         .text_family(at, &shown, font, color, None, mono);
     if response.hovered {
@@ -1258,13 +1340,51 @@ fn key_cell(ui: &mut Ui, cells: &Cells, key: &str, first: Option<&Field>, acts: 
     }
 }
 
+/// The key of the marked row as a field in the grid. What is typed is taken when the field
+/// is left, as in the details. `wrong`: what the table has against the key as it is.
+fn key_field(
+    ui: &mut Ui,
+    id: Id,
+    key: &str,
+    wrong: Option<&str>,
+    wrong_key: &dyn Fn(&str) -> Option<String>,
+    acts: &mut Vec<Act>,
+) {
+    let room = ui.available();
+    let held = ui.ctx().memory.data_get::<String>(id).cloned();
+    let mut text = held.unwrap_or_else(|| key.to_string());
+    ui.name_next("row key");
+    let edit = TextEdit::new(&mut text)
+        .mono()
+        .width(room.width())
+        .height(room.height())
+        .show_full(ui);
+    let typed_wrong = (text != key).then(|| wrong_key(&text)).flatten();
+    if let Some(wrong) = typed_wrong.as_deref().or(wrong) {
+        let style = ui.style();
+        ui.painter().warning_edge(room, &style);
+        if edit.focused || ui.contains_pointer(room) {
+            show_tooltip_for(ui, room, wrong);
+        }
+    }
+    if edit.cancelled {
+        text = key.to_string();
+    } else if (edit.submitted || !edit.focused) && text != key {
+        acts.push(Act::Rename(
+            key.into(),
+            std::mem::replace(&mut text, key.into()),
+        ));
+    }
+    ui.ctx_mut().memory.data_insert(id, text);
+}
+
 /// A cell in which nobody types.
 fn cell(
     ui: &mut Ui,
     cells: &Cells,
     (row, field): (&str, &Field),
     value: Option<&Value>,
-    is_near: bool,
+    is_in_marked_row: bool,
     acts: &mut Vec<Act>,
 ) {
     let id = || (row.to_string(), field.key.clone());
@@ -1274,16 +1394,15 @@ fn cell(
     let wrong = cells.mistakes.get(&(row, Some(&*field.key))).copied();
     let room = ui.available();
     let style = ui.style();
-    // Every cell that can be edited is quiet at rest, on the light ground of what is read. The
-    // row under the pointer and the marked one show theirs as the fields that they are. A box
-    // has its own look.
+    // Every cell that can be edited has half of the ground of a field at rest, and no edge.
+    // The marked row shows its cells as the fields that they are. A box has its own look.
     let is_box = matches!((&field.kind, value), (Kind::Bool, Some(Value::Bool(_))));
     if !is_box {
         let round = style.rounding.widget;
-        let (ground, edge) = match (is_near, is_marked) {
+        let (ground, edge) = match (is_in_marked_row, is_marked) {
             (_, true) => (style.palette.input, Some(style.palette.focus_ring)),
             (true, _) => (style.palette.input, Some(style.palette.stroke)),
-            (false, _) => (style.read_ground().with_alpha(REST_GROUND), None),
+            (false, _) => (style.palette.input.with_alpha(REST_GROUND), None),
         };
         ui.painter().rect_filled(room, round, ground);
         if let Some(edge) = edge {
@@ -1326,7 +1445,7 @@ fn cell(
     let text = match value {
         Some(Value::Raw(text)) => text.to_string(),
         Some(Value::None) => "Not set".into(),
-        Some(value) => shown_text(field, value),
+        Some(value) => shown_text(field, value, cells.whole.contains(&field.key)),
         None => "Missing".into(),
     };
     let color = match value {
@@ -1436,7 +1555,7 @@ fn cell(
         ui.tooltip_for(room, &format!("{text}\n{tip}"));
     }
     // The arrow of a list comes with the field.
-    if is_near && !options(field).is_empty() {
+    if is_in_marked_row && !options(field).is_empty() {
         crusty_gui::widgets::paint_field_chevron(ui, room, false);
     }
     if response.clicked {
@@ -1448,13 +1567,16 @@ fn cell(
     }
 }
 
-/// A value as people read it, in one line.
-fn shown_text(field: &Field, value: &Value) -> String {
+/// A value as people read it, in one line. `is_whole`: no number of its column has a
+/// fraction.
+fn shown_text(field: &Field, value: &Value, is_whole: bool) -> String {
     match value {
         Value::Choice(case, _) => sentence(case),
-        // As many digits as the value needs, and one at least: `8.0 s`, `1.25 s`.
+        // The digits that the field in the details has: those of its unit, as `8.000 s` and
+        // `3.0 m`. Without a unit one at least, and none in a column of whole numbers.
         Value::F32(n) => match decimals_of(column_unit(field)) {
-            Some((_, most)) => format_number(*n, 1, most.max(1)),
+            Some((least, most)) => format_number(*n, least, most),
+            None if is_whole => format_number(*n, 0, 0),
             None => text_of(&field.kind, value).unwrap_or_default(),
         },
         Value::Text(text) => text.replace(['\n', '\r'], " "),
@@ -1770,7 +1892,9 @@ fn details(
         eye: &mut eye,
         icon: None,
     };
+    let whole = state.whole_fields();
     let mut rows = Rows::new(id, icons, assets, colors, &NoObjects);
+    rows.whole = &whole;
     for (index, (title, group)) in groups.iter().enumerate() {
         let body = |ui: &mut Ui| {
             if index == 0 {
@@ -2191,7 +2315,6 @@ mod tests {
     fn a_narrow_bar_puts_its_end_into_the_menu_and_cuts_nothing() {
         let room = |width: f32| Room {
             width,
-            start: 70.0,
             only: 0.0,
             columns: 180.0,
             publish: Some(130.0),
@@ -2199,7 +2322,7 @@ mod tests {
             end: 40.0,
         };
         // All of it, with the search at its most.
-        let wide = room(900.0).fit();
+        let wide = room(830.0).fit();
         assert_eq!(
             wide,
             Fit {
@@ -2210,16 +2333,16 @@ mod tests {
             }
         );
         // The number of rows goes first, then the key for the server.
-        let less = room(600.0).fit();
+        let less = room(530.0).fit();
         assert!(less.has_columns && less.has_publish && !less.has_count);
-        let narrow = room(480.0).fit();
+        let narrow = room(410.0).fit();
         assert!(narrow.has_columns && !narrow.has_publish);
         assert!(narrow.search >= super::SEARCH_WHOLE);
         // Then the keys of the grid, and the search is shorter but whole.
-        let least = room(300.0).fit();
+        let least = room(230.0).fit();
         assert!(!least.has_columns && !least.has_publish && !least.has_count);
-        assert!(least.search <= 300.0 - 70.0 - 40.0);
-        assert!(room(100.0).fit().search >= 56.0);
+        assert!(least.search <= 230.0 - 40.0);
+        assert!(room(30.0).fit().search >= 56.0);
     }
 
     #[test]

@@ -234,7 +234,8 @@ impl PickList<'_> {
 
     /// As wide as its field, or as its longest name.
     pub fn width<K>(&self, ui: &mut Ui, picks: &[Pick<K>]) -> f32 {
-        let least = self.anchor.width().max(LIST_W);
+        // A field can have a whole row: its list needs no more than the names.
+        let least = self.anchor.width().clamp(LIST_W, 2.0 * LIST_W);
         if !Popup::is_open(ui, self.id) {
             return least;
         }
