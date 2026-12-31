@@ -22,10 +22,14 @@ pub struct ComboBox {
     popup_width: Option<f32>,
     max_popup_height: f32,
     icon: Option<(TextureId, Color)>,
+    dot: Option<Color>,
     inert_end: f32,
     mixed: bool,
     opens: bool,
 }
+
+/// The radius of the dot of [`ComboBox::dot`].
+const DOT_R: f32 = 4.0;
 
 /// Space around the text of a closed box of height `h`.
 fn inset_of(h: f32) -> f32 {
@@ -77,6 +81,7 @@ impl ComboBox {
             popup_width: None,
             max_popup_height: 200.0,
             icon: None,
+            dot: None,
             inert_end: 0.0,
             mixed: false,
             opens: false,
@@ -99,6 +104,16 @@ impl ComboBox {
     /// A picture in front of the selected text: what kind of thing it names.
     pub fn icon(mut self, texture: TextureId, tint: Color) -> Self {
         self.icon = Some((texture, tint));
+        self
+    }
+
+    /// From the left edge of a box of the usual height to its text, when it has a dot: for
+    /// a caller that draws such a value without the box.
+    pub const DOT_LEAD: f32 = 22.0;
+
+    /// A dot in front of the selected text, in the colour that this value has elsewhere.
+    pub fn dot(mut self, color: Color) -> Self {
+        self.dot = Some(color);
         self
     }
 
@@ -280,6 +295,11 @@ impl ComboBox {
             let rect = ui.ctx().snap_square(center, side);
             ui.painter().image(rect, texture, tint);
             text_x += side + inset * 0.7;
+        }
+        if let Some(color) = self.dot {
+            let center = Pos2::new(text_x + DOT_R, trigger_rect.center().y);
+            ui.painter().circle_filled(center, DOT_R, color);
+            text_x += Self::DOT_LEAD - inset;
         }
         let line_h = ui.text_mut().measure("X", font, None).y;
         let text_max_w =
