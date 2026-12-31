@@ -7,16 +7,24 @@ use super::dialogs::{DialogButtons, DialogStack};
 use super::import_dialog::{ImportDialogAction, ImportDialogState};
 use super::make_prefab::NewPrefab;
 use super::scene_tab::{SaveAsCommit, SaveAsConflict, SaveAsDialog};
+use super::settings_rows::choice;
+use crate::engine::assets::asset_source;
 use crate::engine::assets::mesh_import::UpAxis;
 use crusty_gui::context::Ui;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Rounding, Vec2};
+use crusty_gui::text::Elide;
 use crusty_gui::widgets::{
-    Button, ButtonBar, Checkbox, ComboBox, DragValue, Grid, Label, SelectableValue, TextEdit,
-    Window,
+    show_tooltip_for, Button, ButtonBar, Checkbox, DragValue, FormRow, Label, TextEdit, Window,
 };
 
-pub(super) fn dialog_window(title: &str, width: f32) -> Window<'static> {
+/// Between two rows of a dialog.
+const ROW_GAP: f32 = 4.0;
+/// Of the buttons for the usual scales.
+const SCALE_W: f32 = 36.0;
+
+/// It can be closed with its cross, too, if it has [`Window::open`].
+pub(super) fn dialog_window<'a>(title: &str, width: f32) -> Window<'a> {
     Window::new(title)
         .modal(true)
         .resizable(false)
@@ -56,7 +64,9 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
     // Its lines are files with what happened to them.
     let is_list = matches!(dialog.buttons, DialogButtons::RestoreDeleteLater);
     let width = if is_list { 460.0 } else { 360.0 };
-    dialog_window(&dialog.title, width).show(ui, |ui| {
+    let mut open = true;
+    let window = dialog_window(&dialog.title, width).open(&mut open);
+    window.show(ui, |ui| {
         message_lines(ui, &dialog.message);
         ui.add_space(12.0);
         let actions = &dialog.actions;
@@ -66,10 +76,10 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
                 ButtonBar::new().right(Button::new("OK").primary()),
                 vec![&actions.primary],
             ),
-            DialogButtons::OkCancel => (
+            DialogButtons::Does(what) => (
                 ButtonBar::new()
                     .right(Button::new("Cancel"))
-                    .right(Button::new("OK").primary()),
+                    .right(Button::new(what).primary()),
                 vec![&actions.cancel, &actions.primary],
             ),
             DialogButtons::SaveDiscardCancel => (
@@ -91,6 +101,12 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
             clicked(gives[at]);
         }
     });
+    if !open {
+        clicked(match dialog.buttons {
+            DialogButtons::Ok => &dialog.actions.primary,
+            _ => &dialog.actions.cancel,
+        });
+    }
 
     if close {
         stack.pop_top();
@@ -100,9 +116,32 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
     actions
 }
 
+/// A question before something that takes much away: its title, what happens, and what the red
+/// button says. `None` while the user thinks about it.
+pub(super) fn confirm_dialog(ui: &mut Ui, [title, message, does]: [&str; 3]) -> Option<bool> {
+    let mut open = true;
+    let mut answer = None;
+    dialog_window(title, 380.0).open(&mut open).show(ui, |ui| {
+        message_lines(ui, message);
+        ui.add_space(12.0);
+        let bar = ButtonBar::new().right(Button::new("Cancel"));
+        let clicked = bar.right(Button::new(does).danger()).show(ui);
+        answer = clicked.map(|at| at == 1);
+    });
+    let answer = answer.or((!open).then_some(false));
+    if answer.is_some() {
+        // The button has the keys, and is not drawn again.
+        ui.ctx_mut().clear_focus();
+        ui.ctx_mut().input.consume_keys_and_presses();
+    }
+    answer
+}
+
 /// What the name in a [`name_dialog`] is good for.
 pub(super) enum NameState {
     Free,
+    /// So is this one, and the path that it gives shows where it goes.
+    Goes(String),
     /// Not a name yet; nothing to say about it.
     Incomplete,
     /// It cannot be had, for the reason to show.
@@ -133,7 +172,8 @@ pub(super) fn name_dialog<D>(
     state: impl FnOnce(&D) -> NameState,
 ) -> Option<NameAnswer> {
     let mut answer = None;
-    dialog_window(title, 360.0).show(ui, |ui| {
+    let mut open = true;
+    dialog_window(title, 360.0).open(&mut open).show(ui, |ui| {
         let dim = ui.style().palette.text_secondary;
         Label::new(prompt).color(dim).show(ui);
         ui.name_next("name");
@@ -148,7 +188,7 @@ pub(super) fn name_dialog<D>(
             answer = Some(NameAnswer::Cancel);
         }
         let state = state(dialog);
-        let free = matches!(state, NameState::Free);
+        let free = matches!(state, NameState::Free | NameState::Goes(_));
         if out.submitted && free {
             answer = Some(NameAnswer::Save);
         }
@@ -156,6 +196,10 @@ pub(super) fn name_dialog<D>(
             let warning = super::theme::Palette::invariant_status().warning;
             ui.add_space(4.0);
             Label::new(text).color(warning).show(ui);
+        }
+        if let NameState::Goes(path) = &state {
+            ui.add_space(4.0);
+            Label::new(path).color(dim).show(ui);
         }
         ui.add_space(12.0);
         let (button, gives) = match state {
@@ -172,7 +216,7 @@ pub(super) fn name_dialog<D>(
             None => {}
         }
     });
-    answer
+    answer.or((!open).then_some(NameAnswer::Cancel))
 }
 
 /// Save Scene As: filename entry. Sets `dlg.commit` on Save, Replace or Enter;
@@ -180,16 +224,12 @@ pub(super) fn name_dialog<D>(
 pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
     let answer = name_dialog(
         ui,
-        [
-            "Save Scene As",
-            "Save",
-            "Name of the file in content/scenes",
-        ],
+        ["Save Scene As", "Save", "Name"],
         dlg,
         |dlg| (&mut dlg.filename, &mut dlg.just_opened),
         |dlg| match (dlg.relative_path(), dlg.conflict()) {
             (None, _) => NameState::Incomplete,
-            (Some(_), None) => NameState::Free,
+            (Some(path), None) => NameState::Goes(format!("content/{path}")),
             (Some(path), Some(SaveAsConflict::Exists)) => {
                 NameState::Taken(format!("content/{path} already exists. Replace it?"))
             }
@@ -212,14 +252,14 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
 pub fn new_prefab_panel(ui: &mut Ui, dialog: &mut NewPrefab) -> bool {
     let answer = name_dialog(
         ui,
-        [dialog.title(), "Create", &dialog.prompt()],
+        [dialog.title(), "Create", "Name"],
         dialog,
         |dialog| (&mut dialog.filename, &mut dialog.just_opened),
         |dialog| match dialog.path() {
             None => NameState::Incomplete,
             Some(path) => match dialog.taken {
                 Some(why) => NameState::Blocked(format!("content/{path} {why}.")),
-                None => NameState::Free,
+                None => NameState::Goes(format!("content/{path}")),
             },
         },
     );
@@ -227,174 +267,123 @@ pub fn new_prefab_panel(ui: &mut Ui, dialog: &mut NewPrefab) -> bool {
     answer == Some(NameAnswer::Cancel)
 }
 
-/// Model import dialog: source stats, import settings, output preview.
+/// Import a model: what is in the file, how to read it, and where it goes.
 pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> ImportDialogAction {
-    let mut action = ImportDialogAction::None;
-
-    let title = if state.source_files.len() > 1 {
-        format!(
-            "Import Model ({}/{}): {}",
+    let title = match state.source_files.len() {
+        0 | 1 => format!("Import {}", state.current_file_name()),
+        count => format!(
+            "Import {} ({} of {count})",
+            state.current_file_name(),
             state.current_file_index + 1,
-            state.source_files.len(),
-            state.current_file_name()
-        )
-    } else {
-        format!("Import Model: {}", state.current_file_name())
+        ),
     };
-
-    let dim = ui.style().palette.text_secondary;
-    let dim_label = |ui: &mut Ui, text: String| {
-        Label::new(text).color(dim).show(ui);
-    };
-    // Key column: no wrapping — rows appear once the preview loads, and a
-    // wrapped label would lock the grid column at its too-narrow width.
-    let key_label = |ui: &mut Ui, text: &str| {
-        Label::new(text).wrap(false).show(ui);
-    };
-
+    let mut open = true;
+    let mut action = ImportDialogAction::None;
     // The title names the file; the window is `Import Model` whichever.
     ui.name_next("Import Model");
-    dialog_window(&title, 420.0).show(ui, |ui| {
-        // ── Source info
-        ui.add_space(4.0);
-        Grid::new("import_source_info")
-            .spacing(Vec2::new(8.0, 4.0))
-            .show(ui, |g| {
-                g.cell(|ui| key_label(ui, "Source:"));
-                let source_text = state
-                    .current_file()
-                    .map(|p| {
-                        let s = p.to_string_lossy();
-                        if s.len() > 50 {
-                            format!("...{}", &s[s.len() - 47..])
-                        } else {
-                            s.to_string()
-                        }
-                    })
-                    .unwrap_or_default();
-                g.cell(|ui| dim_label(ui, source_text));
-                g.end_row();
-
-                g.cell(|ui| key_label(ui, "Format:"));
-                g.cell(|ui| dim_label(ui, state.format_name().to_string()));
-                g.end_row();
-
-                if let Some(ref preview) = state.preview {
-                    g.cell(|ui| key_label(ui, "Meshes:"));
-                    g.cell(|ui| dim_label(ui, preview.mesh_count.to_string()));
-                    g.end_row();
-
-                    g.cell(|ui| key_label(ui, "Vertices:"));
-                    g.cell(|ui| {
-                        dim_label(
-                            ui,
-                            format!(
-                                "{} ({} triangles)",
-                                preview.total_vertices,
-                                preview.total_indices / 3
-                            ),
-                        )
-                    });
-                    g.end_row();
-
-                    g.cell(|ui| key_label(ui, "Materials:"));
-                    g.cell(|ui| dim_label(ui, preview.material_count.to_string()));
-                    g.end_row();
-
-                    if preview.bone_count > 0 {
-                        g.cell(|ui| key_label(ui, "Bones:"));
-                        g.cell(|ui| dim_label(ui, preview.bone_count.to_string()));
-                        g.end_row();
-                    }
-                    if preview.animation_count > 0 {
-                        g.cell(|ui| key_label(ui, "Animations:"));
-                        g.cell(|ui| dim_label(ui, preview.animation_count.to_string()));
-                        g.end_row();
-                    }
-                }
-            });
-
+    dialog_window(&title, 440.0).open(&mut open).show(ui, |ui| {
+        let dim = ui.style().palette.text_secondary;
+        Label::new(state.contents()).color(dim).show(ui);
         ui.add_space(8.0);
-        ui.separator();
-        ui.add_space(4.0);
-
-        // ── Import settings
-        Label::new("Import Settings").show(ui);
-        ui.add_space(4.0);
-
-        Grid::new("import_settings")
-            .spacing(Vec2::new(8.0, 6.0))
-            .show(ui, |g| {
-                g.cell(|ui| key_label(ui, "Scale:"));
-                g.cell(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.name_next("Scale");
-                        DragValue::new(&mut state.settings.scale)
-                            .speed(0.01)
-                            .range(0.001..=1000.0)
-                            .decimals(3)
-                            .min_decimals(3)
-                            .width(70.0)
-                            .show(ui);
-                        if Button::new("1x").show(ui).clicked {
-                            state.settings.scale = 1.0;
-                        }
-                        if Button::new("0.01x").show(ui).clicked {
-                            state.settings.scale = 0.01;
-                        }
-                    });
-                });
-                g.end_row();
-
-                g.cell(|ui| key_label(ui, "Up Axis:"));
-                g.cell(|ui| {
-                    ui.name_next("Up Axis");
-                    ComboBox::new("import_up_axis")
-                        .selected_text(match state.settings.up_axis {
-                            UpAxis::YUp => "Y-Up",
-                            UpAxis::ZUp => "Z-Up",
-                        })
-                        .width(180.0)
-                        .show_ui(ui, |ui| {
-                            SelectableValue::new(&mut state.settings.up_axis, UpAxis::YUp, "Y-Up")
-                                .show(ui);
-                            SelectableValue::new(&mut state.settings.up_axis, UpAxis::ZUp, "Z-Up")
-                                .show(ui);
-                        });
-                });
-                g.end_row();
+        let row = |label, help| {
+            let row = FormRow::new(label).help(help).label_width(130.0);
+            row.no_reset()
+        };
+        let settings = &mut state.settings;
+        let has_clips = state.preview.as_ref();
+        let has_clips = has_clips.is_some_and(|preview| preview.animation_count > 0);
+        if has_clips {
+            let help = "Only the clips: for a file of clips whose model the project has already";
+            row("Animations only", help).show(ui, |ui| {
+                Checkbox::new(&mut settings.animation_only, "").show(ui);
             });
-
-        ui.add_space(4.0);
-        Checkbox::new(&mut state.settings.generate_tangents, "Generate Tangents").show(ui);
-        Checkbox::new(&mut state.settings.import_materials, "Import Materials").show(ui);
-        Checkbox::new(&mut state.settings.flip_uvs, "Flip UVs (V = 1-V)").show(ui);
-
-        let has_animations = state
-            .preview
-            .as_ref()
-            .is_some_and(|p| p.animation_count > 0);
-        if has_animations {
-            Checkbox::new(&mut state.settings.import_animations, "Import Animations").show(ui);
-            Checkbox::new(
-                &mut state.settings.animation_only,
-                "Animations only (no mesh or materials)",
-            )
-            .show(ui);
+            ui.add_space(ROW_GAP);
         }
-        ui.add_space(8.0);
-        ui.separator();
-        ui.add_space(4.0);
-
-        // ── Output path preview
-        let output = state.target_folder.join(state.current_file_name());
-        let output = output.to_string_lossy().replace('\\', "/");
-        ui.horizontal(|ui| {
-            Label::new("Output:").show(ui);
-            dim_label(ui, output);
+        let help = "A file in centimetres needs 0.01 to have its real size in metres";
+        row("Scale", help).show(ui, |ui| {
+            let width = ui.available_size().x;
+            DragValue::new(&mut settings.scale)
+                .speed(0.01)
+                .range(0.001..=1000.0)
+                .range_line(false)
+                .decimals(3)
+                .min_decimals(0)
+                .unit("x")
+                .width(width - 2.0 * (SCALE_W + 6.0))
+                .show(ui);
+            for (label, scale) in [("m", 1.0), ("cm", 0.01)] {
+                let tip = format!("The file is in {label}: scale {scale}");
+                let size = Vec2::new(SCALE_W, ui.style().metrics.control_height);
+                let button = Button::new(label).tooltip(tip).exact_size(size);
+                if button.toggled(settings.scale == scale).show(ui).clicked {
+                    settings.scale = scale;
+                }
+            }
         });
-        ui.add_space(12.0);
+        ui.add_space(ROW_GAP);
+        let help = "What is up in the file. The wrong one leaves the model on its back";
+        row("Up axis", help).show(ui, |ui| {
+            let axes = [UpAxis::YUp, UpAxis::ZUp];
+            choice(
+                ui,
+                "import up axis",
+                &mut settings.up_axis,
+                &axes,
+                |axis| match axis {
+                    UpAxis::YUp => "Y",
+                    UpAxis::ZUp => "Z",
+                },
+            );
+        });
+        ui.add_space(ROW_GAP);
+        if !settings.animation_only {
+            let checks = [
+                (
+                    "Materials",
+                    "Also the colours and the textures of the file",
+                    &mut settings.import_materials,
+                ),
+                (
+                    "Tangents",
+                    "Needed for normal maps",
+                    &mut settings.generate_tangents,
+                ),
+                (
+                    "Flip textures",
+                    "Turns textures upside down, for files that have them the other way",
+                    &mut settings.flip_uvs,
+                ),
+            ];
+            for (label, help, value) in checks {
+                row(label, help).show(ui, |ui| Checkbox::new(value, "").show(ui));
+                ui.add_space(ROW_GAP);
+            }
+            if has_clips {
+                row("Animations", "Each clip is an asset of its own").show(ui, |ui| {
+                    Checkbox::new(&mut settings.import_animations, "").show(ui);
+                });
+                ui.add_space(ROW_GAP);
+            }
+        }
 
+        let path = state.target_folder.join(state.current_file_name());
+        let path = path.to_string_lossy().replace('\\', "/");
+        row("Goes to", "The folder that the Assets panel shows").show(ui, |ui| {
+            let room = ui.available_size().x;
+            let font = ui.style().fonts.body;
+            let whole = format!("content/{path}");
+            let shown = ui.painter().elide(&whole, font, room, Elide::Start);
+            let label = Label::new(shown).wrap(false).show(ui);
+            if label.hovered {
+                show_tooltip_for(ui, label.rect, &whole);
+            }
+        });
+        if asset_source::exists(&path) {
+            let warning = super::theme::Palette::invariant_status().warning;
+            let text = "This file is there already, and will be replaced.";
+            Label::new(text).color(warning).show(ui);
+        }
+        ui.add_space(12.0);
         let bar = ButtonBar::new()
             .right(Button::new("Cancel"))
             .right(Button::new("Import").primary());
@@ -404,8 +393,10 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
             None => {}
         }
     });
-
-    action
+    match open {
+        true => action,
+        false => ImportDialogAction::Cancel,
+    }
 }
 
 /// Full-screen tint + border + hint while external files hover the window.
@@ -425,7 +416,7 @@ pub fn file_drop_overlay(ui: &mut Ui, screen: Rect) {
         3.0,
         palette.accent_active,
     );
-    let text = "Drop files to import into current folder";
+    let text = "Drop files to import them into the open folder";
     let size = p.measure_text(text, 24.0, None);
     p.text(
         Pos2::new(

@@ -62,20 +62,51 @@ impl ImportDialogState {
             .unwrap_or_else(|| "Unknown".to_string())
     }
 
-    /// Get the format name based on extension.
-    pub fn format_name(&self) -> &'static str {
-        self.current_file()
-            .and_then(|p| p.extension())
-            .and_then(|e| e.to_str())
-            .map(|ext| match ext.to_ascii_lowercase().as_str() {
-                "gltf" => "glTF Text",
-                "glb" => "glTF Binary",
-                "obj" => "Wavefront OBJ",
-                "fbx" => "Autodesk FBX",
-                _ => "Unknown",
-            })
-            .unwrap_or("Unknown")
+    fn format_name(&self) -> &'static str {
+        let extension = self.current_file().and_then(|file| file.extension());
+        let extension = extension.unwrap_or_default().to_ascii_lowercase();
+        match extension.to_str() {
+            Some("gltf" | "glb") => "glTF",
+            Some("obj") => "OBJ",
+            Some("fbx") => "FBX",
+            _ => "Unknown format",
+        }
     }
+
+    /// What is in the file, in one line.
+    pub fn contents(&self) -> String {
+        let Some(preview) = &self.preview else {
+            return self.format_name().to_string();
+        };
+        let count = |count: usize, one: &str| match count {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            count => Some(format!("{} {one}s", with_gaps(count))),
+        };
+        let parts = [
+            Some(self.format_name().to_string()),
+            count(preview.mesh_count, "mesh").map(|it| it.replace("meshs", "meshes")),
+            count(preview.total_indices as usize / 3, "triangle"),
+            count(preview.material_count, "material"),
+            count(preview.bone_count, "bone"),
+            count(preview.animation_count, "clip"),
+        ];
+        let parts: Vec<String> = parts.into_iter().flatten().collect();
+        parts.join(" \u{b7} ")
+    }
+}
+
+/// `1234567` as `1 234 567`.
+fn with_gaps(number: usize) -> String {
+    let digits = number.to_string();
+    let mut shown = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at) % 3 == 0 {
+            shown.push(' ');
+        }
+        shown.push(digit);
+    }
+    shown
 }
 
 /// Result from rendering the import dialog.
@@ -86,4 +117,26 @@ pub enum ImportDialogAction {
     Cancel,
     /// User confirmed import for the current file.
     Import,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_says_what_is_in_the_file() {
+        let mut state = ImportDialogState::new(vec!["a/Tree.FBX".into()], PathBuf::new());
+        assert_eq!(state.contents(), "FBX");
+        state.preview = Some(ImportPreview {
+            mesh_count: 2,
+            total_vertices: 9,
+            total_indices: 3_000_000,
+            material_count: 1,
+            bone_count: 0,
+            animation_count: 1,
+        });
+        let words =
+            "FBX \u{b7} 2 meshes \u{b7} 1 000 000 triangles \u{b7} 1 material \u{b7} 1 clip";
+        assert_eq!(state.contents(), words);
+    }
 }

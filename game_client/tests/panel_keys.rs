@@ -182,7 +182,7 @@ fn save_does_not_replace_a_file_that_cannot_be_read() {
             r#"Type("default")"#,
             r#"DoubleClick(widget: "dock/assets/items/input|default.input")"#,
             r#"AssertWidget(widget: "Project Settings/categories/Input", checked: true)"#,
-            r#"AssertWidget(widget: "Project Settings/Actions", exists: false)"#,
+            r#"AssertWidget(widget: "Project Settings/New action", exists: false)"#,
             r#"Tap(key: KeyS, with: [ControlLeft])"#,
         ],
     );

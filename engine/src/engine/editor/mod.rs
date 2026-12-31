@@ -151,10 +151,12 @@ pub mod play_settings;
 #[cfg(feature = "editor")]
 pub mod plugin_manager;
 pub mod prefab_apply;
+mod prefs_pages;
 pub mod profiler;
 #[cfg(feature = "editor")]
 pub mod profiler_crusty;
 pub mod project_config;
+mod project_pages;
 #[cfg(feature = "editor")]
 mod read_rows;
 pub mod recent_scenes;
@@ -171,6 +173,9 @@ pub mod secondary_kind;
 mod selection;
 #[cfg(feature = "editor")]
 pub mod settings_crusty;
+mod settings_history;
+mod settings_rows;
+mod shortcuts_page;
 #[cfg(feature = "editor")]
 pub mod start_screen_crusty;
 #[cfg(feature = "editor")]

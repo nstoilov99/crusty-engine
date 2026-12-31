@@ -718,8 +718,8 @@ fn the_input_page_is_saved_with_the_project_settings() {
         return;
     }
     let dir = project("unsaved-input", &[]);
-    // Save is there while something is unsaved.
-    let saved = r#"AssertWidget(widget: "Project Settings/Save", exists: false)"#;
+    // Save does something while something is unsaved.
+    let saved = r#"AssertWidget(widget: "Project Settings/Save", enabled: false)"#;
     let steps = [
         r#"Click(widget: "dock/assets/search")"#,
         r#"Type("default")"#,
@@ -727,28 +727,29 @@ fn the_input_page_is_saved_with_the_project_settings() {
         r#"AssertWidget(widget: "Project Settings/categories/Input", checked: true)"#,
         r#"AssertWidget(widget: "Project Settings/Revert", enabled: false)"#,
         saved,
-        r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Click(widget: "Project Settings/New action")"#,
         r#"Type("fly")"#,
         r#"Tap(key: Enter)"#,
-        r#"AssertWidget(widget: "Project Settings/Save")"#,
+        r#"AssertWidget(widget: "Project Settings/Save", enabled: true)"#,
         r#"Click(widget: "Project Settings/Revert")"#,
         saved,
-        r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Click(widget: "Project Settings/New action")"#,
         r#"Type("fly")"#,
         r#"Tap(key: Enter)"#,
         r#"Click(widget: "Project Settings/Save")"#,
         saved,
-        r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Click(widget: "Project Settings/New action")"#,
         r#"Type("hover")"#,
         r#"Tap(key: Enter)"#,
-        r#"AssertWidget(widget: "Project Settings/Save")"#,
+        r#"AssertWidget(widget: "Project Settings/Save", enabled: true)"#,
         r#"Tap(key: KeyS, with: [ControlLeft])"#,
         saved,
         // Another page, but the search knows the names on this one.
-        r#"Click(widget: "Project Settings/categories/Physics")"#,
+        r#"Click(widget: "Project Settings/categories/World")"#,
         r#"Click(widget: "Project Settings/search")"#,
         r#"Type("jump")"#,
-        r#"AssertWidget(widget: "Project Settings/Actions/jump")"#,
+        r#"Click(widget: "Project Settings/Jump/Show action")"#,
+        r#"AssertWidget(widget: "Project Settings/actions/jump", checked: true)"#,
     ];
     run(&dir, &steps);
     let file = content(&dir, INPUT_FILE);
@@ -765,14 +766,14 @@ fn the_input_page_is_saved_with_the_project_settings() {
         r#"Type("Input Settings")"#,
         r#"Tap(key: Enter)"#,
         r#"Click(widget: "Project Settings/categories/Input")"#,
-        r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Click(widget: "Project Settings/New action")"#,
         r#"Type("swim")"#,
         r#"Tap(key: Enter)"#,
         r#"Click(widget: "Project Settings/categories/Networking")"#,
-        r#"Click(widget: "Project Settings/Auto connect")"#,
+        r#"Click(widget: "Project Settings/Connect at the start")"#,
         r#"Click(widget: "Project Settings/categories/Input")"#,
         r#"Click(widget: "Project Settings/Save")"#,
-        r#"AssertWidget(widget: "Project Settings/Save")"#,
+        r#"AssertWidget(widget: "Project Settings/Save", enabled: true)"#,
         r#"AssertWidget(widget: "Project Settings/Revert", enabled: true)"#,
     ];
     run(&dir, &steps);
@@ -787,43 +788,40 @@ fn what_is_pressed_is_bound_and_works_in_play() {
     }
     let scene = "scenes/locomotion_demo.scene";
     let dir = project("unsaved-input-listen", &[scene]);
-    let contexts = "Project Settings/Mapping Contexts";
-    let (global, gameplay) = (format!("{contexts}/global"), format!("{contexts}/gameplay"));
-    let bind = |entry: &str, key: &str| {
+    let binding = |context: &str| format!("Project Settings/action/{context}/binding 1");
+    let bind = |binding: &str, key: &str| {
         [
-            format!(r#"Click(widget: "{entry}/binding 1/Listen")"#),
+            format!(r#"Click(widget: "{binding}/Rebind")"#),
             key.to_string(),
-            r#"AssertWidget(widget: "Listening for Input/Cancel", exists: false)"#.to_string(),
+            format!(r#"AssertWidget(widget: "{binding}/Cancel", exists: false)"#),
         ]
     };
-    let input = |entry: &str, name: &str| {
-        format!(r#"AssertWidget(widget: "{entry}/binding 1/input", value: "{name}")"#)
+    let input = |binding: &str, name: &str| {
+        format!(r#"AssertWidget(widget: "{binding}/input", value: "{name}")"#)
     };
-    let (pause, walk) = (format!("{global}/entry 1"), format!("{gameplay}/entry 1"));
+    let (pause, walk) = (binding("global"), binding("gameplay"));
     let mut steps = [
         OPEN_THE_PALETTE,
         r#"Type("Input Settings")"#,
         r#"Tap(key: Enter)"#,
         r#"Click(widget: "Project Settings/categories/Input")"#,
-        r#"Click(widget: "Project Settings/Actions/jump")"#,
-        r#"Click(widget: "Project Settings/Actions/jump/Rename…")"#,
+        r#"Click(widget: "Project Settings/actions/jump")"#,
+        r#"Click(widget: "Project Settings/action/Rename…")"#,
         r#"Tap(key: KeyA, with: [ControlLeft])"#,
         r#"Type("hop")"#,
         r#"Tap(key: Enter)"#,
-        r#"AssertWidget(widget: "Project Settings/Actions/hop")"#,
-        r#"Click(widget: "Project Settings/Actions")"#,
+        r#"AssertWidget(widget: "Project Settings/actions/hop")"#,
     ]
     .map(String::from)
     .to_vec();
-    steps.push(format!(r#"Click(widget: "{pause}")"#));
+    steps.push(r#"Click(widget: "Project Settings/actions/pause")"#.into());
     steps.extend(bind(&pause, "Tap(key: KeyP)"));
-    steps.push(input(&pause, "KeyP"));
+    steps.push(input(&pause, "P"));
     steps.extend(bind(&pause, "Tap(key: Escape)"));
-    steps.push(input(&pause, "Escape"));
-    steps.push(format!(r#"Click(widget: "{global}")"#));
-    steps.push(format!(r#"Click(widget: "{walk}")"#));
+    steps.push(input(&pause, "Esc"));
+    steps.push(r#"Click(widget: "Project Settings/actions/move")"#.into());
     steps.extend(bind(&walk, "Tap(key: KeyI)"));
-    steps.push(input(&walk, "KeyI"));
+    steps.push(input(&walk, "I"));
     let speed = r#"AssertWidget(widget: "dock/inspector/Live/Character Movement/Speed", text: "#;
     let player = r#"Click(widget: "dock/hierarchy/entities/Player")"#;
     steps.extend(
@@ -869,9 +867,10 @@ fn input_that_is_only_shown_has_no_edits() {
         r#"Click(widget: "dock/assets/search")"#,
         r#"Type("default")"#,
         r#"DoubleClick(widget: "dock/assets/items/input|default.input")"#,
-        r#"Click(widget: "Project Settings/Actions/ability_1")"#,
-        r#"AssertWidget(widget: "Project Settings/Actions/ability_1/triggers/1/limit")"#,
-        r#"AssertWidget(widget: "Project Settings/Save", exists: false)"#,
+        r#"Click(widget: "Project Settings/actions/ability_1")"#,
+        r#"Click(widget: "Project Settings/action/When and how")"#,
+        r#"AssertWidget(widget: "Project Settings/action/When and how/triggers/1/Pulse/limit")"#,
+        r#"AssertWidget(widget: "Project Settings/Save", enabled: false)"#,
     ];
     run(&dir, &steps);
 }
@@ -892,8 +891,8 @@ fn saved_input_actions_reach_all_open_scenes() {
         r#"Type("Input Settings")"#,
         r#"Tap(key: Enter)"#,
         r#"Click(widget: "Project Settings/categories/Input")"#,
-        r#"Click(widget: "Project Settings/Actions/move")"#,
-        r#"Click(widget: "Project Settings/Actions/move/Delete Action")"#,
+        r#"Click(widget: "Project Settings/actions/move")"#,
+        r#"Click(widget: "Project Settings/action/delete")"#,
         r#"Click(widget: "Project Settings/Save")"#,
         r#"Tap(key: Escape)"#,
         r#"Click(widget: "dock/tabs/viewport:0")"#,
@@ -1129,8 +1128,8 @@ fn the_settings_window_saves_values_that_the_game_uses() {
     let steps = [
         r#"Click(widget: "menu/Edit")"#,
         r#"Click(widget: "menu/Edit/Project Settings…")"#,
-        r#"Click(widget: "Project Settings/categories/Physics")"#,
-        r#"DoubleClick(widget: "Project Settings/Gravity Z")"#,
+        r#"Click(widget: "Project Settings/categories/World")"#,
+        r#"DoubleClick(widget: "Project Settings/Gravity")"#,
         r#"Tap(key: KeyA, with: [ControlLeft])"#,
         r#"Type("40")"#,
         r#"Tap(key: Enter)"#,

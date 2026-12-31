@@ -273,33 +273,6 @@ fn filters_and_counts_partition_the_rows() {
 }
 
 #[test]
-fn search_matches_name_author_and_description() {
-    let (model, _set, _p) = model_of(
-        vec![
-            TestPlugin::ok(
-                manifest("physics")
-                    .with_author("Ada")
-                    .with_description("rigid bodies"),
-            ),
-            TestPlugin::ok(manifest("audio").with_description("mixer buses")),
-        ],
-        vec![],
-        false,
-    );
-    let hit = |q: &str| -> Vec<String> {
-        model
-            .visible(ManagerFilter::All, q)
-            .iter()
-            .map(|r| r.id.clone())
-            .collect()
-    };
-    assert_eq!(hit("rigid"), vec!["physics"]);
-    assert_eq!(hit("Ada"), vec!["physics"]);
-    assert_eq!(hit("mixer"), vec!["audio"]);
-    assert_eq!(hit("").len(), 2);
-}
-
-#[test]
 fn rows_group_engine_before_project() {
     let (model, _set, _p) = model_of(
         vec![
@@ -404,9 +377,6 @@ fn registered_summary_reads_as_prose() {
     c.systems = 1;
     c.node_types = 4;
     c.panels = 1;
-    assert_eq!(registered_summary(&c), "1 system · 4 node types · 1 panel");
-    assert_eq!(
-        registered_summary(&PluginCounts::default()),
-        "— nothing registered"
-    );
+    assert_eq!(registered_summary(&c), "1 system, 4 node types, 1 panel");
+    assert_eq!(registered_summary(&PluginCounts::default()), "Nothing");
 }

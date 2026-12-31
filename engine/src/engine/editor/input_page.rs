@@ -2,7 +2,7 @@
 
 use crate::engine::input::action::{InputSource, KeyCode};
 use crate::engine::input::enhanced_action::{
-    EnhancedBinding, InputActionDefinition, InputActionSet, MappingContext,
+    EnhancedBinding, InputActionDefinition, InputActionSet, MappingContext, MappingContextEntry,
 };
 use crate::engine::input::input_file::{self, INPUT_FILE_SHOWN};
 use crate::engine::input::value::InputValueType;
@@ -19,6 +19,9 @@ pub struct InputPage {
     broken: Option<String>,
     /// Another program changed the file while the page had edits.
     changed_outside: bool,
+    /// What the right side of the page shows.
+    pub(super) selected: Option<Selected>,
+    pub(super) search: String,
     pub(super) naming: Option<Naming>,
     pub(super) listening: Option<Listening>,
     /// Held since a binding took it.
@@ -41,11 +44,18 @@ pub(super) enum Named {
     Context(String),
 }
 
-/// The places of a context, an entry in it and a binding of that.
-#[derive(Clone, Copy)]
+/// An action or a context, by its name.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Selected {
+    Action(String),
+    Context(String),
+}
+
+/// A binding of an action in a context. One after the last is a new one.
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct BindingAt {
     pub context: usize,
-    pub entry: usize,
+    pub action: String,
     pub binding: usize,
 }
 
@@ -65,6 +75,8 @@ impl InputPage {
             saved: InputActionSet::new(),
             broken: None,
             changed_outside: false,
+            selected: None,
+            search: String::new(),
             naming: None,
             listening: None,
             heard_key: None,
@@ -127,10 +139,22 @@ impl InputPage {
         &mut self.edited
     }
 
-    /// What a search in the window can find on the page.
-    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
-        let actions = self.edited.actions.keys().map(String::as_str);
-        actions.chain(self.edited.contexts.iter().map(|c| c.name.as_str()))
+    /// Shows this action.
+    pub(super) fn select(&mut self, action: &str) {
+        self.selected = Some(Selected::Action(action.into()));
+        self.search.clear();
+    }
+
+    /// What the right side shows: what was chosen if it is still there, or else the first
+    /// action.
+    pub(super) fn shown(&self) -> Option<Selected> {
+        let is_there = |it: &&Selected| match it {
+            Selected::Action(name) => self.edited.actions.contains_key(name),
+            Selected::Context(name) => self.edited.context(name).is_some(),
+        };
+        let first = || self.edited.actions.keys().next().cloned();
+        let chosen = self.selected.as_ref().filter(is_there).cloned();
+        chosen.or_else(|| first().map(Selected::Action))
     }
 
     pub(crate) fn revert(&mut self) {
@@ -192,6 +216,11 @@ impl InputPage {
 
     pub(super) fn give_name(&mut self, naming: Naming) {
         let name = naming.name.trim().to_string();
+        self.selected = Some(match naming.what {
+            Named::NewAction | Named::Action(_) => Selected::Action(name.clone()),
+            Named::NewContext | Named::Context(_) => Selected::Context(name.clone()),
+        });
+        self.search.clear();
         let set = &mut self.edited;
         match naming.what {
             Named::NewAction => {
@@ -216,12 +245,48 @@ impl InputPage {
         });
     }
 
-    /// The binding that waits.
-    pub(super) fn listening_binding(&mut self) -> Option<&mut EnhancedBinding> {
-        let at = self.listening.as_ref()?.binding;
-        let context = self.edited.contexts.get_mut(at.context)?;
-        let entry = context.entries.get_mut(at.entry)?;
-        entry.bindings.get_mut(at.binding)
+    pub(super) fn stop_listening(&mut self) {
+        self.listening = None;
+    }
+
+    /// The binding that waits gets what it has heard. Returns whether it has.
+    pub(super) fn bind_heard(&mut self) -> bool {
+        let Some(listening) = &mut self.listening else {
+            return false;
+        };
+        let Some(source) = listening.heard.take() else {
+            return false;
+        };
+        let at = listening.binding.clone();
+        self.listening = None;
+        let action = self.edited.actions.get(&at.action);
+        let has_axis = action.is_some_and(|it| it.value_type != InputValueType::Digital);
+        let Some(context) = self.edited.contexts.get_mut(at.context) else {
+            return true;
+        };
+        let entries = &mut context.entries;
+        let entry = entries.iter().position(|it| it.action_name == at.action);
+        let entry = entry.unwrap_or_else(|| {
+            entries.push(MappingContextEntry::new(&at.action));
+            entries.len() - 1
+        });
+        let bindings = &mut entries[entry].bindings;
+        match bindings.get_mut(at.binding) {
+            Some(binding) => binding.source = source,
+            // Without a number a key would not move anything.
+            None if has_axis => bindings.push(EnhancedBinding::axis_1d(source, 1.0)),
+            None => bindings.push(EnhancedBinding::digital(source)),
+        }
+        true
+    }
+
+    /// The other actions that the same input does in this context.
+    pub(super) fn others_with(&self, at: &BindingAt, source: &InputSource) -> Vec<&str> {
+        let context = self.edited.contexts.get(at.context);
+        let entries = context.into_iter().flat_map(|it| &it.entries);
+        let others = entries.filter(|it| it.action_name != at.action);
+        let others = others.filter(|it| it.bindings.iter().any(|it| it.source == *source));
+        others.map(|it| it.action_name.as_str()).collect()
     }
 
     /// The input it waits for. False if none waits, or no longer.
@@ -272,14 +337,15 @@ impl Listening {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::input::enhanced_action::MappingContextEntry;
     use crate::engine::input::trigger::InputTrigger;
 
-    const FIRST: BindingAt = BindingAt {
-        context: 0,
-        entry: 0,
-        binding: 0,
-    };
+    fn first() -> BindingAt {
+        BindingAt {
+            context: 0,
+            action: "jump".into(),
+            binding: 0,
+        }
+    }
 
     fn page() -> InputPage {
         let mut set = InputActionSet::new();
@@ -377,7 +443,7 @@ mod tests {
     #[test]
     fn a_question_ends_with_the_rows_it_is_about() {
         let mut page = page();
-        page.listen(FIRST);
+        page.listen(first());
         page.file_changed(Ok(page.saved().clone()));
         assert!(page.listening.is_some(), "nothing changed");
         page.file_changed(Ok(InputActionSet::new()));
@@ -385,6 +451,26 @@ mod tests {
         page.ask_for_name(Named::NewAction);
         page.file_changed(Err("a mistake".into()));
         assert!(page.naming.is_none());
+    }
+
+    #[test]
+    fn a_binding_is_there_once_its_key_is_heard() {
+        let mut page = page();
+        let space = InputSource::Key(KeyCode::Space);
+        page.listen(first());
+        assert!(!page.bind_heard() && !page.dirty(), "it waits");
+        page.hear(space.clone());
+        assert!(page.bind_heard() && page.listening.is_none());
+        let dive = BindingAt {
+            action: "dive".into(),
+            ..first()
+        };
+        assert_eq!(page.others_with(&dive, &space), ["jump"]);
+        assert!(page.others_with(&first(), &space).is_empty());
+        page.listen(dive);
+        page.hear(space.clone());
+        page.bind_heard();
+        assert_eq!(page.others_with(&first(), &space), ["dive"]);
     }
 
     #[test]
@@ -399,7 +485,7 @@ mod tests {
         let mut page = page();
         let [k, space] = [Some(KeyCode::KeyK), Some(KeyCode::Space)];
         assert!(!page.hear_key(k, true, false), "nothing waits");
-        page.listen(FIRST);
+        page.listen(first());
         assert!(page.hear_key(k, true, true) && page.hear_key(None, true, false));
         let heard = |page: &InputPage| page.listening.as_ref().and_then(|l| l.heard.clone());
         assert_eq!(heard(&page), None, "one was held before, one has no name");
@@ -419,7 +505,7 @@ mod tests {
     fn a_button_that_was_held_before_is_not_heard() {
         use crate::engine::input::action::GamepadButton;
         let mut page = page();
-        page.listen(FIRST);
+        page.listen(first());
         let listening = page.listening.as_mut().expect("it listens");
         let [south, east] =
             [GamepadButton::South, GamepadButton::East].map(InputSource::GamepadButton);

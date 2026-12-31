@@ -16,14 +16,14 @@ use crusty_gui::input::{Key, Modifiers, Shortcut};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{Button, ButtonBar, ScrollArea, Splitter, TextEdit};
+use crusty_gui::widgets::{ScrollArea, Splitter, TextEdit};
 
 use super::asset_browser::{
     who_uses, AssetBrowserEvent, AssetBrowserPanel, AssetDragPayload, DeleteConfirmation,
     DeleteTarget, DragPayload, FolderNode, RenameTarget, ViewMode,
 };
 use super::asset_toolbar_crusty::{asset_toolbar, FOLDERS_MIN_W};
-use super::dialogs_crusty::{dialog_window, message_lines};
+use super::dialogs_crusty::confirm_dialog;
 use super::icons::{own_colors, paint_icon};
 use super::scene_pictures;
 use crate::engine::assets::{AssetId, AssetType};
@@ -1664,66 +1664,32 @@ fn render_delete_confirmation(ui: &mut Ui, panel: &mut AssetBrowserPanel) {
     let Some(users) = &confirmation.users else {
         return;
     };
-    let (title, message) = match &confirmation.target {
-        DeleteTarget::Asset { path, .. } => (
-            "Delete Asset",
-            format!(
-                "Are you sure you want to delete '{}'?",
-                path.file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| path.display().to_string())
-            ),
-        ),
-        DeleteTarget::Folder { path, is_empty } => {
-            let folder_name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| path.display().to_string());
-            if *is_empty {
-                (
-                    "Delete Folder",
-                    format!("Are you sure you want to delete the folder '{folder_name}'?"),
-                )
-            } else {
-                (
-                    "Delete Non-Empty Folder",
-                    format!(
-                        "The folder '{}' contains {} items.\n\n\
-                         Are you sure you want to delete this folder and ALL its contents?",
-                        folder_name, confirmation.file_count
-                    ),
-                )
-            }
-        }
+    let path = confirmation.path();
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(&path);
+    // The title has the name of the file, but a script does not need it.
+    let (title, called) = match &confirmation.target {
+        DeleteTarget::Asset { .. } => (format!("Delete {name}?"), "Delete Asset"),
+        DeleteTarget::Folder { .. } => (format!("Delete the folder {name}?"), "Delete Folder"),
     };
 
-    let mut message = message;
-    if !users.is_empty() {
-        message += &format!("\n\n{}", who_uses(users, &confirmation.path()));
+    let mut message = String::new();
+    if let DeleteTarget::Folder { is_empty, .. } = &confirmation.target {
+        message += &match (is_empty, confirmation.file_count) {
+            (true, _) => "It is empty.\n\n".to_string(),
+            (_, 1) => "The item in it goes, too.\n\n".to_string(),
+            (_, count) => format!("The {count} items in it go, too.\n\n"),
+        };
     }
-    message += "\n\nThis action cannot be undone.";
+    if !users.is_empty() {
+        message += &format!("{}\n\n", who_uses(users, &path));
+    }
+    message += "It goes from the disk for good: you cannot undo this.";
 
-    let result = dialog_window(title, 380.0).show(ui, |ui| {
-        ui.add_space(4.0);
-        message_lines(ui, &message);
-        ui.add_space(12.0);
-
-        let bar = ButtonBar::new()
-            .right(Button::new("Cancel"))
-            .right(Button::new("Delete").danger());
-        let clicked = bar.show(ui);
-        let (cancel, delete) = (clicked == Some(0), clicked == Some(1));
-        (cancel, delete)
-    });
-
-    if let Some(resp) = result {
-        if let Some((cancel, delete)) = resp.inner {
-            if delete {
-                confirm_delete(panel);
-            } else if cancel {
-                panel.delete_confirmation = None;
-            }
-        }
+    ui.name_next(called);
+    match confirm_dialog(ui, [&title, &message, "Delete"]) {
+        Some(true) => confirm_delete(panel),
+        Some(false) => panel.delete_confirmation = None,
+        None => {}
     }
 }
 

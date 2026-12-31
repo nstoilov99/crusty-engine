@@ -805,7 +805,7 @@ mod editor {
         }
     }
 
-    /// Project Settings ▸ Input, with an action and a mapping entry unfolded.
+    /// Project Settings ▸ Input, with all that an action has unfolded.
     /// The palette opens the window.
     #[test]
     fn the_input_page_is_named() {
@@ -822,31 +822,31 @@ mod editor {
                 (frame: 12, do: Tap(key: Enter)),
                 (frame: 16, do: Click(widget: \"Project Settings/categories/Input\")),
                 (frame: 20, do: AssertNamed),
-                (frame: 21, do: Click(widget: \"Project Settings/Actions/move\")),
+                (frame: 21, do: Click(widget: \"Project Settings/contexts/global\")),
                 (frame: 26, do: AssertNamed),
-                (frame: 27, do: MoveTo(Widget(\"Project Settings/Actions/move\"))),
-                (frame: 28, do: Scroll(-28)),
-                (frame: 30, do: Click(widget: \"Project Settings/Mapping Contexts/global/entry 1\")),
-                (frame: 35, do: AssertNamed),
-                (frame: 36, do: Click(widget: \"Project Settings/Mapping Contexts/global/entry 1/binding 1/Listen\")),
-                (frame: 41, do: AssertNamed),
-                (frame: 42, do: Click(widget: \"Listening for Input/Cancel\")),
-                (frame: 47, do: AssertWidget(widget: \"Listening for Input/Cancel\", exists: false)),
-                (frame: 48, do: Click(widget: \"Project Settings/Mapping Contexts/global/entry 1/binding 1/details\")),
-                (frame: 53, do: Click(widget: \"Project Settings/Mapping Contexts/global/entry 1/binding 1/details/modifiers/add\")),
-                (frame: 58, do: AssertNamed),
-                (frame: 59, do: Click(widget: \"Project Settings/Mapping Contexts/global/entry 1/binding 1/details/modifiers/add/DeadZone\")),
-                (frame: 64, do: AssertNamed),
+                (frame: 26, do: AssertWidget(widget: \"Project Settings/context/Priority\")),
+                (frame: 27, do: Click(widget: \"Project Settings/actions/move\")),
+                (frame: 32, do: AssertNamed),
+                (frame: 33, do: Click(widget: \"Project Settings/action/gameplay/binding 1/Rebind\")),
+                (frame: 38, do: AssertNamed),
+                (frame: 39, do: Click(widget: \"Project Settings/action/gameplay/binding 1/Cancel\")),
+                (frame: 44, do: AssertWidget(widget: \"Project Settings/action/gameplay/binding 1/Cancel\", exists: false)),
+                (frame: 45, do: Click(widget: \"Project Settings/action/When and how\")),
+                (frame: 50, do: AssertNamed),
+                (frame: 50, do: AssertWidget(widget: \"Project Settings/action/When and how/triggers/add\")),
+                (frame: 51, do: Click(widget: \"Project Settings/action/gameplay/binding 1/details\")),
+                (frame: 56, do: Click(widget: \"Project Settings/action/gameplay/binding 1/details/modifiers/add\")),
+                (frame: 61, do: AssertNamed),
+                (frame: 62, do: Click(widget: \"Project Settings/action/gameplay/binding 1/details/modifiers/add/Dead zone\")),
+                (frame: 67, do: AssertNamed),
             ])",
             ),
         );
         let paths = paths(&tree);
         for known in [
-            "Project Settings/Actions/move/Value Type",
-            "Project Settings/Actions/move/triggers/add",
-            "Project Settings/Mapping Contexts/global/Priority",
-            "Project Settings/Mapping Contexts/global/entry 1/binding 1/input",
-            "Project Settings/Mapping Contexts/global/entry 1/binding 1/details/modifiers/1/kind",
+            "Project Settings/action/Gives/2 axes",
+            "Project Settings/action/gameplay/binding 1/input",
+            "Project Settings/action/gameplay/binding 1/details/modifiers/1/Dead zone/lower",
         ] {
             assert!(
                 paths.contains(&known),
@@ -880,38 +880,22 @@ mod editor {
             return;
         }
         let preferences = [
-            "Appearance",
+            "General",
             "Viewport",
-            "Snapping",
-            "Editing",
-            "Asset Browser",
-            "Console",
-            "Play",
-            "Performance",
+            "Panels",
             "Keyboard Shortcuts",
             "Graph",
         ];
-        let project = [
-            "Project",
-            "Maps & Modes",
-            "Physics",
-            "Networking",
-            "Streaming",
-            "Build",
-            "Input",
-            "Plugins",
-        ];
+        let project = ["Project", "World", "Networking", "Input", "Plugins"];
         for (name, item, window, categories, known) in [
             (
                 "walk-preferences",
                 "Editor Preferences…",
                 "Editor Preferences",
                 &preferences[..],
-                // The last page is Graph, whose two wire sections have the
-                // same rows.
                 [
                     "Editor Preferences/Wire style/Manhattan",
-                    "Editor Preferences/Execution wires/Wire style/Manhattan",
+                    "Editor Preferences/Smallest zoom",
                 ],
             ),
             (
@@ -920,7 +904,7 @@ mod editor {
                 "Project Settings",
                 &project[..],
                 [
-                    "Project Settings/show/Enabled",
+                    "Project Settings/show/On",
                     "Project Settings/plugins/physics_rapier/enabled",
                 ],
             ),
@@ -981,7 +965,7 @@ mod editor {
 
             (frame: 61, do: DropFiles([\"content/Defeated.fbx\"])),
             (frame: 68, do: AssertNamed),
-            (frame: 68, do: AssertWidget(widget: \"Import Model/Up Axis\")),
+            (frame: 68, do: AssertWidget(widget: \"Import Model/Up axis/Y\")),
             (frame: 69, do: Click(widget: \"Import Model/Cancel\")),
             (frame: 74, do: AssertWidget(widget: \"Import Model\", exists: false)),
 

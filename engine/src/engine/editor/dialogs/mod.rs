@@ -6,7 +6,8 @@ use crusty_gui::id::Id;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogButtons {
     Ok,
-    OkCancel,
+    /// Cancel, and one that says what it does.
+    Does(&'static str),
     SaveDiscardCancel,
     /// For [`autosave`](crate::engine::editor::autosave): Delete is the secondary action.
     RestoreDeleteLater,
@@ -28,7 +29,7 @@ impl DialogActions {
         }
     }
 
-    /// Of OK. Cancel does nothing.
+    /// Of the button that does it. Cancel does nothing.
     pub fn confirm(action: EditorAction) -> Self {
         Self {
             primary: Some(action),
