@@ -568,7 +568,7 @@ pub struct App {
     /// M9.6 P4: pending listen-server launcher (spacetime start + publish
     /// off-thread); yields once, then the editor connects as a client.
     listen_server_rx: Option<std::sync::mpsc::Receiver<crate::listen_server::Ended>>,
-    /// Publish Data of the table editor, while it runs, and the file at its start.
+    /// Publish to Server of the table editor, while it runs, and the file at its start.
     data_rx: Option<(
         std::sync::mpsc::Receiver<crate::listen_server::Ended>,
         Vec<u8>,

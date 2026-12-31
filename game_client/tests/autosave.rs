@@ -108,11 +108,8 @@ fn work_of_each_kind_comes_back_after_a_crash() {
     let edits: [&[&str]; 6] = [
         &[r#"Drag(from: Widget("dock/curve:curves|duck_hop.curve/keys/2"), to: At(640, 300))"#],
         &[r#"Drag(from: Widget("dock/graph:graphs|demo.graph/nodes/calc"), to: At(640, 300))"#],
+        &[r#"Click(widget: "dock/blendspace:blendspaces|locomotion.blendspace/samples/1/remove")"#],
         &[
-            r#"Click(widget: "dock/blendspace:blendspaces|locomotion.blendspace/samples/1/Clip/remove")"#,
-        ],
-        &[
-            r#"Click(widget: "dock/table:data|abilities.table/all fields")"#,
             r#"Click(widget: "dock/table:data|abilities.table/rows/heal/mana_cost")"#,
             r#"Type("90")"#,
             ENTER,
@@ -245,7 +242,6 @@ fn a_cell_that_is_still_open_has_its_text_in_the_copy() {
     }
     let dir = project("autosave-cell", &["data/abilities.table"]);
     let mut steps = open("data/abilities.table").to_vec();
-    steps.push(r#"Click(widget: "dock/table:data|abilities.table/all fields")"#.into());
     steps.push(r#"Click(widget: "dock/table:data|abilities.table/rows/heal/mana_cost")"#.into());
     steps.push(r#"Type("91")"#.into());
     let steps: Vec<&str> = steps.iter().map(String::as_str).collect();

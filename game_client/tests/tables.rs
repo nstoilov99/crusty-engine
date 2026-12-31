@@ -10,11 +10,10 @@ use common::vulkan_support;
 use std::path::Path;
 
 const TABLE: &str = "data/abilities.table";
-const OPEN: [&str; 4] = [
+const OPEN: [&str; 3] = [
     r#"Click(widget: "dock/assets/search")"#,
     r#"Type("abilities")"#,
     r#"DoubleClick(widget: "dock/assets/items/data|abilities.table")"#,
-    r#"Click(widget: "dock/table:data|abilities.table/all fields")"#,
 ];
 const SAVE: &str = r#"Tap(key: KeyS, with: [ControlLeft])"#;
 const UNDO: &str = r#"Tap(key: KeyZ, with: [ControlLeft])"#;

@@ -707,20 +707,20 @@ fn ten_thousand_rows_are_no_work_to_draw() {
 fn a_table_is_published_when_it_is_saved() {
     let mut s = screen!("ui_publish", &three());
     s.wait();
-    assert!(!s.has("Publish Data"), "no server has this table");
-    s.state.publish = Some(Ok(()));
-    s.click("Publish Data");
+    assert!(!s.has("Publish"), "no server has this table");
+    s.state.publish = Some(Ok("http://127.0.0.1:3000".into()));
+    s.click("Publish");
     assert!(std::mem::take(&mut s.state.wants_publish));
 
     s.state.publish = Some(Err("It is being published".into()));
-    s.click("Publish Data");
-    s.state.publish = Some(Ok(()));
+    s.click("Publish");
+    s.state.publish = Some(Ok("http://127.0.0.1:3000".into()));
     s.click("rows/wolf/legs");
     s.write("6");
     s.tap(Key::Enter);
-    s.click("Publish Data");
+    s.click("Publish");
     assert!(!s.state.wants_publish, "it is not saved");
     s.state.save(&s.file).unwrap();
-    s.click("Publish Data");
+    s.click("Publish");
     assert!(s.state.wants_publish);
 }

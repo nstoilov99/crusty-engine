@@ -2,7 +2,7 @@
 //! true listen server — the sim always runs in the SpacetimeDB process —
 //! so this runs `cargo xtask host`, then the editor joins as a regular
 //! client. The server deliberately outlives play-exit;
-//! `cargo xtask host --stop` ends it. Publish Data of the table editor runs here too.
+//! `cargo xtask host --stop` ends it. Publish to Server of the table editor runs here too.
 
 use std::process::Command;
 use std::sync::mpsc::{channel, Receiver};

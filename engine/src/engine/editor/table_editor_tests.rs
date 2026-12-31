@@ -711,12 +711,10 @@ fn name_column_follows_names_and_keys_but_skips_scrubs() {
 fn tab_skips_unused_ability_fields_in_both_directions() {
     let mut tab = open("ability_nav", ABILITIES);
     let state = &mut tab.state;
-    let compact = state.columns();
-    assert_eq!(compact.len(), 5);
-    state.all_fields = true;
     let all = state.columns();
-    assert!(all.len() > compact.len());
-    assert!(all.iter().zip(compact).all(|(a, b)| a.key == b.key));
+    let first = ["name", "slot", "kind", "amount", "cooldown_secs"];
+    assert!(all.len() > first.len());
+    assert!(all.iter().zip(first).all(|(a, b)| a.key == b));
     state.marked = Some(("strike".into(), name("cooldown_secs")));
     state.step_mark(1);
     assert_eq!(state.marked, Some(("strike".into(), name("mana_cost"))));
@@ -728,6 +726,37 @@ fn tab_skips_unused_ability_fields_in_both_directions() {
     state.marked = Some(("heal".into(), name("mana_cost")));
     state.step_mark(-1);
     assert_eq!(state.marked, Some(("heal".into(), name("cast_secs"))));
+}
+
+#[test]
+fn the_grid_has_the_chosen_columns_that_fit() {
+    let mut tab = open("ability_columns", ABILITIES);
+    let state = &mut tab.state;
+    let all = state.all_columns().len();
+    state.hide_column(&name("slot"), true);
+    assert_eq!(state.columns().len(), all - 1);
+    assert!(state.is_hidden(&name("slot")));
+    // The first column names the row, and stays.
+    state.hide_column(&name("name"), true);
+    assert_eq!(state.columns()[0].key, "name");
+
+    // The mark and the sort are for columns that are there.
+    state.marked = Some(("heal".into(), name("mana_cost")));
+    state.view.sort = Some((SortBy::Field(name("mana_cost")), true));
+    state.fit_columns(3);
+    let keys: Vec<&str> = state.columns().iter().map(|it| &*it.key).collect();
+    assert_eq!(keys, ["name", "kind", "amount"]);
+    assert_eq!(state.marked, Some(("heal".into(), name("name"))));
+    assert_eq!(state.view.sort, None);
+    assert_eq!(
+        state.chosen_columns().len(),
+        all - 1,
+        "the others wait for room"
+    );
+
+    state.fit_columns(all);
+    state.hide_column(&name("slot"), false);
+    assert_eq!(state.columns().len(), all);
 }
 
 #[test]

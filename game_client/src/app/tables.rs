@@ -103,7 +103,7 @@ impl App {
                 table.publish = Some(match (&server, refused.first()) {
                     (Err(why), _) => Err(why.clone()),
                     (_, Some(why)) => Err(format!("The server would refuse it: {why}")),
-                    (Ok(_), None) => Ok(()),
+                    (Ok(_), None) => Ok(play.host.clone()),
                 });
                 is_wanted = std::mem::take(&mut table.wants_publish);
             }
@@ -116,7 +116,7 @@ impl App {
         }
     }
 
-    /// Says how Publish Data ended.
+    /// Says how Publish to Server ended.
     pub(super) fn poll_data(&mut self) {
         let Some((rx, before)) = &self.data_rx else {
             return;
@@ -157,8 +157,10 @@ impl App {
                 let lines = why.lines();
                 let lines = lines.map(|line| line.strip_prefix("error: ").unwrap_or(line));
                 let why = lines.collect::<Vec<_>>().join("\n");
-                messages.push(LogMessage::error(format!("Publish Data failed: {why}")));
-                toasts.error("Publish Data failed: see the console");
+                messages.push(LogMessage::error(format!(
+                    "Publish to Server failed: {why}"
+                )));
+                toasts.error("Publish to Server failed: see the console");
             }
         }
     }

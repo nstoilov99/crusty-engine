@@ -14,8 +14,8 @@ use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     decimals_of, format_number, group_digits, show_tooltip_for, Button, ButtonBar, Checkbox,
-    Column, ComboBox, DragValue, EmptyState, EyedropperState, FormRow, Label, Note, Popup,
-    ScrollArea, SectionTitle, SelectableValue, SortDir, Table, TextEdit,
+    Column, ComboBox, DragValue, EmptyState, EyedropperState, FormRow, KeyCaps, Label, Note, Popup,
+    ScrollArea, SelectableValue, SortDir, Table, TextEdit, Tooltip,
 };
 use game_shared::table::{inner_kind, Mistake};
 use schema::{Angle, Case, Field, Kind, Name, Value};
@@ -24,7 +24,7 @@ use super::asset_browser::{AssetBrowserPanel, BrowserKind};
 use super::dialogs_crusty::{
     dialog_window, file_dialog, message_lines, name_dialog, NameAnswer, NameState,
 };
-use super::document_frame::{section_named, DocumentFrame, Part};
+use super::document_frame::{section, section_named, DocumentFrame, Part};
 use super::path_field::Browse;
 use super::pick_list::line_text;
 use super::property_panel::beside_bars;
@@ -44,6 +44,10 @@ const ROW_H: f32 = 40.0;
 const HEADER_H: f32 = 28.0;
 const KEY_W: f32 = 106.0;
 const CELL_PAD: f32 = 6.0;
+/// The least of the field that searches the rows.
+const SEARCH_LEAST: f32 = 80.0;
+/// How much of the ground of a field a cell has while nobody is at its row.
+const REST_GROUND: f32 = 0.45;
 
 /// The rows of the details are no wider: a number needs no slider across the screen.
 const DETAILS_W: f32 = 560.0;
@@ -147,10 +151,10 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
             }),
             hints: &[
                 ("F2", "Edit"),
-                ("Tab", "Next"),
-                ("Drag", "Adjust a value"),
-                ("Click", "Sort by heading"),
-                ("Drag", "Resize column edge"),
+                ("Tab", "Next cell"),
+                ("", "Drag a number to change it"),
+                ("", "Click a heading to sort"),
+                ("", "Drag its edge for the width"),
             ],
         };
         let acts = if state.is_one_row() {
@@ -270,11 +274,14 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
             }
             _ if is_wrong => Some("The table has mistakes"),
             Err(why) => Some(why.as_str()),
-            Ok(()) => None,
+            Ok(_) => None,
         };
-        let tip =
-            "Give the saved table to the running server on this computer. Players get it at once";
-        Button::new("Publish Data").tooltip(tip).blocked(why)
+        let server = can.as_deref().unwrap_or("the server of the Play settings");
+        let tip = format!(
+            "Publish to Server\nGives the saved table to the server that runs at {server}. \
+             Players get it at once"
+        );
+        Button::new("Publish to Server").tooltip(tip).blocked(why)
     });
     // The end first: it keeps its room in a narrow panel.
     let publish_w = publish
@@ -285,7 +292,7 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
     let id = ui.alloc_id("end");
     ui.run_at(end, Direction::LeftToRight, id, options, |ui| {
         if let Some(publish) = publish {
-            ui.name_next("Publish Data");
+            ui.name_next("Publish");
             state.wants_publish |= publish.show(ui).clicked;
         }
         ui.name_next("more");
@@ -323,21 +330,21 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         let selected = state.selected().map(String::from);
         let is_some = selected.is_some();
         ui.name_next("Add");
-        let add = button("add", "Add row (Insert)");
+        let add = Button::add(ui, "Add").tooltip("Add Row (Insert)");
         if add.show(ui).clicked {
             state.leave_cell();
             state.dialog = Some(TableDialog::new_row(state, None));
         }
         ui.name_next("Duplicate");
         let disabled = (!is_some).then_some("Select a row first");
-        let copy = button("duplicate", "Duplicate row (Ctrl+D)");
+        let copy = button("duplicate", "Duplicate Row (Ctrl+D)");
         if copy.blocked(disabled).show(ui).clicked {
             state.leave_cell();
             state.dialog = Some(TableDialog::new_row(state, selected.clone()));
         }
         ui.name_next("Delete");
         let danger = ui.contains_pointer(Rect::from_min_size(ui.cursor(), Vec2::splat(h)));
-        let delete = button("delete", "Delete row (Ctrl+Delete)").icon_tint(if danger && is_some {
+        let delete = button("delete", "Delete Row (Ctrl+Del)").icon_tint(if danger && is_some {
             style.palette.danger_text
         } else {
             style.palette.text_secondary
@@ -372,50 +379,112 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         } else {
             0.0
         };
-        let show_columns = state.abilities() && start.width() >= 360.0;
-        let room = start.max.x
-            - ui.cursor().x
-            - text_w
-            - only_w
-            - 12.0
-            - MARGIN
-            - if show_columns { 100.0 } else { 0.0 };
+        // What the grid has no room for is said here, where its columns are chosen.
+        let chosen = state.chosen_columns();
+        let more = chosen.len() - state.columns().len();
+        let columns = Button::new("Columns").caret();
+        let columns_w = columns.desired_size(ui).x + 12.0;
+        let width_of = |ui: &mut Ui, text: &str| ui.painter().measure_text(text, font, None).x;
+        // With the gaps between them.
+        let rest = start.max.x - ui.cursor().x - only_w - MARGIN - columns_w - SEARCH_LEAST - 16.0;
+        // In a narrow tab the number of rows gives way first, then the words get short.
+        let long = match more {
+            0 => String::new(),
+            1 => "1 more column".to_string(),
+            more => format!("{more} more columns"),
+        };
+        let short = format!("{more} more");
+        let more_text = match more {
+            0 => String::new(),
+            _ if width_of(ui, &long) + 8.0 <= rest => long.clone(),
+            _ => short,
+        };
+        let more_w = match more {
+            0 => 0.0,
+            _ => width_of(ui, &more_text) + 8.0,
+        };
+        let has_count = text_w + 16.0 + more_w <= rest;
+        let count_w = if has_count { text_w + 16.0 } else { 0.0 };
+        let show_columns = more_w <= rest;
+        let room = match show_columns {
+            true => rest + SEARCH_LEAST - more_w - count_w,
+            false => rest + SEARCH_LEAST + columns_w - count_w,
+        };
         let mut filter = std::mem::take(&mut state.view.filter);
-        let width = room.clamp(80.0, 180.0);
+        let width = room.clamp(SEARCH_LEAST, 180.0);
         search_field(ui, "filter", &mut filter, "Search rows", width);
         state.view.filter = filter;
         ui.add_space(4.0);
         let text = of(state);
         ui.name_next("count");
         let label = Label::new(text).color(style.palette.text_secondary);
-        centered(ui, |ui| label.show(ui));
+        // A script reads it also where it has no room.
+        match has_count {
+            true => _ = centered(ui, |ui| label.show(ui)),
+            false => {
+                let nowhere = Rect::from_min_size(ui.cursor(), Vec2::ZERO);
+                let id = ui.alloc_id("count");
+                ui.record(id, WidgetKind::Label, &of(state), nowhere);
+            }
+        }
         if show_columns {
             ui.add_space(12.0);
-            let before = state.all_fields;
-            ui.name_next("all fields");
-            centered(ui, |ui| {
-                Checkbox::new(&mut state.all_fields, "All fields").show(ui)
-            });
-            if before != state.all_fields {
-                state.leave_cell();
-                let columns = state.columns();
-                if let Some((SortBy::Field(field), _)) = &state.view.sort {
-                    if !columns.iter().any(|f| &f.key == field) {
-                        state.view.sort = None;
-                    }
-                }
-                if let Some((_, field)) = &mut state.marked {
-                    if !columns.iter().any(|f| f.key == *field) {
-                        *field = "name".into();
-                    }
-                }
-                ui.ctx_mut().clear_focus();
+            let list = ui.alloc_id("columns");
+            ui.name_next("Columns");
+            let columns = columns
+                .open(Popup::is_open(ui, list))
+                .tooltip("Columns\nWhich fields of a row the grid shows")
+                .show(ui);
+            if columns.clicked {
+                Popup::toggle(ui, list);
+            }
+            column_list(ui, list, columns.rect, state);
+            if more > 0 {
+                ui.name_next("more columns");
+                let label = Label::new(&more_text).color(style.palette.text_secondary);
+                let said = centered(ui, |ui| label.show(ui));
+                let names: Vec<String> = chosen[chosen.len() - more..]
+                    .iter()
+                    .map(|field| field_label(field))
+                    .collect();
+                let tip = format!(
+                    "{long}\nNo room for {}. Make the tab wider, or take others out in Columns",
+                    names.join(", ")
+                );
+                Tooltip::new(tip).show_for(ui, said.rect);
             }
         }
         if has_only {
             ui.name_next("mistakes");
             if only.show(ui).clicked {
                 state.view.only_mistakes ^= true;
+            }
+        }
+    });
+}
+
+/// The list with a check for each column. The first one names the row and stays.
+fn column_list(ui: &mut Ui, id: Id, button: Rect, state: &mut TableEditorState) {
+    let all = state.all_columns();
+    let shown = state.columns().len();
+    let chosen = state.chosen_columns();
+    Popup::new(id, button, 200.0).show(ui, |ui| {
+        for field in all.iter().skip(1) {
+            let mut is_on = !state.is_hidden(&field.key);
+            let place = chosen.iter().position(|it| it.key == field.key);
+            let note = place.filter(|at| *at >= shown).map(|_| "no room");
+            ui.name_next(&field.key);
+            if ui.menu_check(&field_label(field), note, &mut is_on) {
+                state.hide_column(&field.key, !is_on);
+            }
+        }
+        if chosen.len() < all.len() {
+            ui.separator();
+            ui.name_next("all");
+            if ui.menu_item("Show All") {
+                for field in &all {
+                    state.hide_column(&field.key, false);
+                }
             }
         }
     });
@@ -587,10 +656,30 @@ fn grid(
     step: Option<isize>,
     icons: &HashMap<String, TextureId>,
 ) -> Vec<Act> {
-    let fields = state.columns();
-    let joined = fields.first().is_some_and(|field| field.key == "name");
+    let chosen = state.chosen_columns();
+    let joined = chosen.first().is_some_and(|field| field.key == "name");
     let offset = usize::from(!joined);
     let abilities = state.abilities();
+    let font = ui.style().fonts.body;
+    let name_width = joined.then(|| {
+        state.name_width(font, |name| {
+            ui.painter()
+                .measure_text_family(name, font, None, FontFamily::Medium)
+                .x
+        })
+    });
+    // As many columns as have room, whole, and what is left over goes between them.
+    let least: Vec<f32> = chosen
+        .iter()
+        .map(|field| match field.key == "name" {
+            true => name_width.unwrap_or(116.0),
+            false => width_of(field),
+        })
+        .collect();
+    let key_w = if joined { 0.0 } else { KEY_W };
+    let widths = fit(&least, ui.available().width() - ScrollArea::GUTTER - key_w);
+    state.fit_columns(widths.len());
+    let fields = state.columns();
     // A key is for the grid as it was when it was pressed.
     let is_new = state.open_cell().is_some_and(|open| open.is_new);
     if has_keys && !is_new {
@@ -624,14 +713,6 @@ fn grid(
             .data_get::<bool>(focus)
             .copied()
             .unwrap_or_default();
-    let font = ui.style().fonts.body;
-    let name_width = joined.then(|| {
-        state.name_width(font, |name| {
-            ui.painter()
-                .measure_text_family(name, font, None, FontFamily::Medium)
-                .x
-        })
-    });
     let rows = state.table().rows();
     let place = |key: &str| shown.iter().position(|&at| rows[at].0 == key);
     // A warning strip or resize can hide the last visible row. Keep its
@@ -673,19 +754,10 @@ fn grid(
     if !joined {
         table = table.column(sortable("Key", KEY_W).help("Unique identifier for the row"));
     }
-    for field in &fields {
-        let numeric = matches!(
-            inner_kind(&field.kind),
-            Kind::Int(_) | Kind::F32 | Kind::Angle(_)
-        );
-        let width = if field.key == "name" {
-            name_width.unwrap_or(116.0)
-        } else {
-            width_of(field)
-        };
-        let col = sortable(field_label(field), width)
+    for (field, width) in fields.iter().zip(&widths) {
+        let col = sortable(field_label(field), *width)
             .help(column_help(field, abilities))
-            .numeric(numeric && field.key != "slot");
+            .numeric(is_number(field));
         table = table.column(col);
     }
 
@@ -870,6 +942,38 @@ fn grid(
     acts
 }
 
+/// The widths of the columns that have room in `room`, the first of them always: each
+/// whole, and what is left over shared between all but the first, which fits its names.
+/// None grows by more than half.
+fn fit(least: &[f32], room: f32) -> Vec<f32> {
+    let mut used = 0.0;
+    let fits = |width: &&f32| {
+        used += **width;
+        used <= room
+    };
+    let count = least
+        .iter()
+        .take_while(fits)
+        .count()
+        .max(1)
+        .min(least.len());
+    let mut widths = least[..count].to_vec();
+    let spare = room - widths.iter().sum::<f32>();
+    if count > 1 && spare > 0.0 {
+        let each = spare / (count - 1) as f32;
+        for width in &mut widths[1..] {
+            *width += each.min(*width * 0.5).floor();
+        }
+    }
+    widths
+}
+
+/// Its values are numbers that one compares: at the right edge, the unit after them.
+fn is_number(field: &Field) -> bool {
+    let kind = inner_kind(&field.kind);
+    matches!(kind, Kind::Int(_) | Kind::F32 | Kind::Angle(_)) && field.key != "slot"
+}
+
 fn sortable(header: impl Into<String>, width: f32) -> Column {
     Column::new(header, width)
         .min_width(64.0)
@@ -921,18 +1025,17 @@ fn kind_icon_for(name: &str) -> (&'static str, Color) {
     (icon, super::theme::ramp()[hue].bright)
 }
 
+/// The least that a column needs for its heading and its values.
 fn width_of(field: &Field) -> f32 {
-    if field.key == "kind" {
-        return 170.0;
-    }
     if field.key == "slot" {
-        return 80.0;
+        return 64.0;
     }
     let least = match inner_kind(&field.kind) {
         Kind::Text => 116.0,
-        Kind::Bool => 80.0,
-        Kind::Type(_) => 104.0,
-        _ => 120.0,
+        Kind::Bool => 72.0,
+        // The longest name of a case, its dot and the arrow of the list.
+        Kind::Type(_) => 128.0,
+        _ => 88.0,
     };
     // Room for the mark of the sort.
     (field_label(field).chars().count() as f32 * 6.7 + 24.0).max(least)
@@ -977,15 +1080,26 @@ fn cell(
     let style = ui.style();
     let selected = cells.marked.is_some_and(|(key, _)| key == row);
     let numeric = matches!(value, Some(Value::F32(_) | Value::Int(_)));
-    if numeric && (selected || ui.contains_pointer(room)) {
+    // Every cell that can be edited is a field: quiet at rest, with its edge under the
+    // pointer and in the marked row. The name is what the row is called, and a box has its own.
+    let is_box = matches!((&field.kind, value), (Kind::Bool, Some(Value::Bool(_))));
+    let is_near = selected || ui.contains_pointer(room);
+    let is_name = field.key == "name";
+    if !is_box && (!is_name || ui.contains_pointer(room)) {
+        let ground = match is_near {
+            true => style.palette.input,
+            false => style.palette.input.with_alpha(REST_GROUND),
+        };
+        // The name begins where the other texts of its column do.
+        let lead = if is_name { CELL_PAD - 2.0 } else { 0.0 };
+        let area = Rect::from_min_max(room.min - Vec2::new(lead, 0.0), room.max);
         ui.painter()
-            .rect_filled(room, style.rounding.widget, style.palette.input);
-        ui.painter().rect_stroke(
-            room,
-            style.rounding.widget,
-            style.metrics.border,
-            style.palette.stroke,
-        );
+            .rect_filled(area, style.rounding.widget, ground);
+        if is_near {
+            let edge = style.palette.stroke;
+            ui.painter()
+                .rect_stroke(area, style.rounding.widget, style.metrics.border, edge);
+        }
     }
     if is_marked && wrong.is_none() && cells.keyboard {
         ui.painter().focus_ring(room, style.rounding.widget, &style);
@@ -1076,20 +1190,16 @@ fn cell(
         }
         let font = style.fonts.body;
         if field.key == "kind" {
+            // Where the list has them when the cell is marked.
             let tint = kind_icon_for(&text).1;
-            let at = Pos2::new(room.min.x + 5.0, room.center().y);
+            let lead = ComboBox::DOT_LEAD;
+            let at = Pos2::new(room.min.x + lead - 10.0, room.center().y);
             ui.painter().circle_filled(at, 4.0, tint);
-            super::pick_list::name_text(
-                ui,
-                room.min.x + 16.0,
-                room,
-                (room.width() - 38.0).max(0.0),
-                &text,
-                color,
-            );
-        } else if field.key == "slot" && !selected && !ui.contains_pointer(room) && numeric {
-            crusty_gui::widgets::KeyCaps::new(&text)
-                .paint(ui, Pos2::new(room.min.x, room.center().y));
+            let width = (room.width() - lead - 22.0).max(0.0);
+            super::pick_list::name_text(ui, room.min.x + lead, room, width, &text, color);
+        } else if field.key == "slot" && numeric {
+            // The key that casts it, as a key, also while it is edited.
+            KeyCaps::new(&text).paint(ui, Pos2::new(room.min.x + CELL_PAD, room.center().y));
         } else if family == FontFamily::Mono {
             let unit = column_unit(field);
             let unit_size = ui.painter().measure_text(unit, font, None);
@@ -1104,15 +1214,9 @@ fn cell(
                 );
             }
             let size = ui.painter().measure_text_family(&text, font, None, family);
+            let left = x - size.x - if unit.is_empty() { 0.0 } else { 4.0 };
             ui.painter().text_family(
-                Pos2::new(
-                    if field.key == "slot" {
-                        room.min.x + CELL_PAD
-                    } else {
-                        x - size.x - if unit.is_empty() { 0.0 } else { 4.0 }
-                    },
-                    room.center().y - size.y * 0.5,
-                ),
+                Pos2::new(left, room.center().y - size.y * 0.5),
                 &text,
                 font,
                 color,
@@ -1120,12 +1224,15 @@ fn cell(
                 family,
             );
         } else {
-            let shown =
-                ui.painter()
-                    .elide(&text, font, room.width(), crusty_gui::text::Elide::Middle);
+            // The name has no ground at rest, and begins where its picture ends.
+            let pad = if is_name { 0.0 } else { CELL_PAD };
+            let width = (room.width() - 2.0 * pad).max(0.0);
+            let shown = ui
+                .painter()
+                .elide(&text, font, width, crusty_gui::text::Elide::Middle);
             let size = ui.painter().measure_text_family(&shown, font, None, family);
             ui.painter().text_family(
-                Pos2::new(room.min.x, room.center().y - size.y * 0.5),
+                Pos2::new(room.min.x + pad, room.center().y - size.y * 0.5),
                 &shown,
                 font,
                 color,
@@ -1240,7 +1347,12 @@ fn list_cell(
     let mut new = now;
     let shown = now.map_or("Missing", |now| &options[now].0);
     let width = ui.available().width();
-    let response = ComboBox::new("case")
+    let list = ComboBox::new("case");
+    let list = match field.key == "kind" {
+        true => list.dot(kind_icon_for(shown).1),
+        false => list,
+    };
+    let response = list
         .open_now(opens)
         .selected_text(shown)
         .width(width)
@@ -1426,147 +1538,171 @@ fn details(
     let is_one_row = state.is_one_row();
     let id = id.with(("details", row.as_str()));
 
-    let title = if is_one_row { "Fields" } else { "Row" };
-    section_named(ui, "details", title, |ui| {
-        if !is_one_row {
-            let key_id = id.with("key");
-            let mut key = ui
-                .ctx()
-                .memory
-                .data_get::<String>(key_id)
-                .cloned()
-                .unwrap_or_else(|| row.clone());
-            let wrong = (key != row).then(|| state.wrong_key(&key)).flatten();
-            let edit = FormRow::new("Key")
-                .warning(wrong.as_deref())
-                .help("Lowercase letters, digits and _")
-                .label_width(super::row_layout::label_width(
-                    ui.available_size().x.min(DETAILS_W),
-                ))
-                .show(ui, |ui| {
-                    ui.name_next("Row key");
-                    TextEdit::new(&mut key)
-                        .width(ui.available_size().x)
-                        .show_full(ui)
-                });
-            if edit.inner.cancelled {
-                key = row.clone();
-            } else if (edit.inner.submitted || !edit.inner.focused) && key != row {
-                let result = state.rename_row(&row, &key);
-                tell(state, result);
-                key = row.clone();
-            }
-            ui.ctx_mut().memory.data_insert(key_id, key);
+    let Some(value) = state.row(&row).cloned() else {
+        return;
+    };
+    let abilities = state.abilities();
+    let kind = ability_kind(&value);
+    let is_wrong = |field: &Field| {
+        let of_field =
+            |m: &Mistake| m.row.as_deref() == Some(&*row) && m.field.as_ref() == Some(&field.key);
+        mistakes.iter().any(of_field)
+    };
+    // The fields in their sections: those of an ability under what they are about.
+    let first = if is_one_row { "Fields" } else { "Row" };
+    let mut groups: Vec<(&str, Vec<Shown>)> = vec![(first, Vec::new())];
+    let known = value.fields().is_some();
+    let fields = ty.fields().iter().filter(|_| known);
+    for field in fields.filter(|field| !super::rows::is_hidden(field)) {
+        let wrong = is_wrong(field);
+        if abilities && !uses_field(&value, &field.key) && !wrong {
+            continue;
         }
-        let of_row = mistakes.iter().filter(|it| it.row.as_deref() == Some(&row));
-        for (index, mistake) in of_row.enumerate() {
-            let text = match &mistake.field {
-                Some(key) => {
-                    let field = ty.fields().iter().find(|field| field.key == *key);
-                    let label = field.map_or(key.to_string(), field_label);
-                    format!("{label}: {}", mistake.message)
-                }
-                None => mistake.message.clone(),
+        let mut field = field.clone();
+        let mut label = field_label(&field);
+        if abilities {
+            field.help = column_help(&field, true).to_string().into();
+            let title = match &*field.key {
+                "cast_secs" | "cooldown_secs" | "mana_cost" => Some("Timing and cost"),
+                "range_m" | "projectile_speed_mps" => Some("Effect"),
+                "amount" if kind == Some("Heal") => Some("Effect"),
+                _ => None,
             };
-            ui.named(&format!("mistake {index}"), |ui| {
-                Note::new(&text).warning().show(ui)
+            if let Some(title) = title.filter(|title| groups.last().map(|it| it.0) != Some(*title))
+            {
+                groups.push((title, Vec::new()));
+            }
+            match &*field.key {
+                "amount" if kind == Some("Heal") => {
+                    field.help = "Health restored to the target.".into();
+                }
+                "amount" => field.help = "Damage dealt to each target.".into(),
+                "range_m" if kind == Some("NovaAoe") => label = "Radius".into(),
+                _ => {}
+            }
+        }
+        let saved = state.saved(&row).and_then(|v| v.field(&field.key));
+        if let Some(saved) = saved.filter(|v| field.kind.is_of(v)) {
+            field.default = saved.clone();
+        }
+        if let Some((_, group)) = groups.last_mut() {
+            group.push(Shown {
+                label,
+                field,
+                wrong,
             });
         }
-        let Some(value) = state.row(&row).cloned() else {
-            return;
-        };
-        if value.fields().is_none() {
-            return;
-        }
-        let (mut swatches, mut eye) = (Vec::new(), EyedropperState::default());
-        let colors = Colors {
-            swatches: &mut swatches,
-            eye: &mut eye,
-            icon: None,
-        };
-        let mut rows = Rows::new(id, icons, assets, colors, &NoObjects);
+    }
+    // A table of another kind that nobody has edited shows its type as it is.
+    let is_plain = !abilities && state.saved(&row).is_none() && mistakes.is_empty();
 
-        let place = Rect::from_min_size(
-            ui.cursor(),
-            Vec2::new(
-                ui.available().width().min(DETAILS_W),
-                ui.available().height(),
-            ),
-        );
-        let (_, used) = ui.run_at(place, Direction::TopDown, id.with("rows"), options, |ui| {
-            let abilities = state.abilities();
-            if !abilities && state.saved(&row).is_none() && mistakes.is_empty() {
-                rows.value(ui, ty, &value);
-                return;
+    let (mut swatches, mut eye) = (Vec::new(), EyedropperState::default());
+    let colors = Colors {
+        swatches: &mut swatches,
+        eye: &mut eye,
+        icon: None,
+    };
+    let mut rows = Rows::new(id, icons, assets, colors, &NoObjects);
+    for (index, (title, group)) in groups.iter().enumerate() {
+        let body = |ui: &mut Ui| {
+            if index == 0 {
+                row_mistakes(ui, &mistakes, ty, &row);
             }
-            let kind = ability_kind(&value);
-            let mut timing = false;
-            for field in ty.fields().iter().filter(|f| !super::rows::is_hidden(f)) {
-                let wrong = mistakes.iter().any(|m| {
-                    m.row.as_deref() == Some(&row) && m.field.as_ref() == Some(&field.key)
-                });
-                if abilities && !uses_field(&value, &field.key) && !wrong {
-                    continue;
+            let width = ui.available().width().min(DETAILS_W);
+            let place = Rect::from_min_size(ui.cursor(), Vec2::new(width, ui.available().height()));
+            let rows_id = id.with(("rows", index));
+            let (_, used) = ui.run_at(place, Direction::TopDown, rows_id, options, |ui| {
+                if index == 0 && !is_one_row {
+                    key_row(ui, id, state, &row);
                 }
-                let mut field = field.clone();
-                let mut label = field_label(&field);
-                if abilities {
-                    field.help = column_help(&field, true).to_string().into();
-                    match &*field.key {
-                        "amount" => {
-                            field.help = if kind == Some("Heal") {
-                                "Health restored to the target."
-                            } else {
-                                "Damage dealt to each target."
-                            }
-                            .into();
-                        }
-                        "range_m" if kind == Some("NovaAoe") => label = "Radius".into(),
-                        "cast_secs" | "cooldown_secs" if !timing => {
-                            timing = true;
-                            SectionTitle::new("Timing and cost").show(ui);
-                        }
-                        _ => {}
-                    }
-                    if field.key == "range_m" || field.key == "amount" && kind == Some("Heal") {
-                        SectionTitle::new("Effect").show(ui);
+                if is_plain && known {
+                    return rows.value(ui, ty, &value);
+                }
+                for shown in group {
+                    let top = ui.cursor();
+                    let now = value.field(&shown.field.key);
+                    rows.field(ui, &shown.label, &shown.field, now);
+                    if shown.wrong {
+                        let style = ui.style();
+                        let left = top.x + super::row_layout::label_width(ui.available_size().x);
+                        let rect = Rect::from_min_size(
+                            Pos2::new(left, top.y),
+                            Vec2::new(
+                                (ui.available().max.x - left - 24.0).max(0.0),
+                                style.metrics.control_height,
+                            ),
+                        );
+                        ui.painter().warning_edge(rect, &style);
                     }
                 }
-                if let Some(saved) = state
-                    .saved(&row)
-                    .and_then(|v| v.field(&field.key))
-                    .filter(|v| field.kind.is_of(v))
-                {
-                    field.default = saved.clone();
-                }
-                let top = ui.cursor();
-                rows.field(ui, &label, &field, value.field(&field.key));
-                if wrong {
-                    let style = ui.style();
-                    let left = top.x + super::row_layout::label_width(ui.available_size().x);
-                    let rect = Rect::from_min_size(
-                        Pos2::new(left, top.y),
-                        Vec2::new(
-                            (ui.available().max.x - left - 24.0).max(0.0),
-                            style.metrics.control_height,
-                        ),
-                    );
-                    ui.painter().warning_edge(rect, &style);
-                }
-            }
-        });
-        ui.allocate(used.size());
-        for request in rows.take() {
-            let Request::Edit(edit) = request else {
-                continue;
-            };
-            if let (Some(schema::Step::Field(field)), Some(new)) = (edit.path.first(), edit.after) {
-                set(state, &row, field, new);
-            }
+            });
+            ui.allocate(used.size());
+        };
+        match index {
+            0 => section_named(ui, "details", title, body),
+            _ => section(ui, title, body),
         }
-        unknown_fields(ui, icons, state, &row);
-        ui.add_space(6.0);
-    });
+    }
+    for request in rows.take() {
+        let Request::Edit(edit) = request else {
+            continue;
+        };
+        if let (Some(schema::Step::Field(field)), Some(new)) = (edit.path.first(), edit.after) {
+            set(state, &row, field, new);
+        }
+    }
+    unknown_fields(ui, icons, state, &row);
+}
+
+/// A field of the marked row as the details show it.
+struct Shown {
+    label: String,
+    field: Field,
+    wrong: bool,
+}
+
+/// The key of the row, which is typed and taken when the field is left.
+fn key_row(ui: &mut Ui, id: Id, state: &mut TableEditorState, row: &str) {
+    let key_id = id.with("key");
+    let held = ui.ctx().memory.data_get::<String>(key_id).cloned();
+    let mut key = held.unwrap_or_else(|| row.to_string());
+    let wrong = (key != row).then(|| state.wrong_key(&key)).flatten();
+    let edit = FormRow::new("Key")
+        .warning(wrong.as_deref())
+        .help("Lowercase letters, digits and _")
+        .label_width(super::row_layout::label_width(ui.available_size().x))
+        .show(ui, |ui| {
+            ui.name_next("Row key");
+            TextEdit::new(&mut key)
+                .width(ui.available_size().x)
+                .show_full(ui)
+        });
+    if edit.inner.cancelled {
+        key = row.to_string();
+    } else if (edit.inner.submitted || !edit.inner.focused) && key != row {
+        let result = state.rename_row(row, &key);
+        tell(state, result);
+        key = row.to_string();
+    }
+    ui.ctx_mut().memory.data_insert(key_id, key);
+}
+
+/// What is wrong in the row, above its fields.
+fn row_mistakes(ui: &mut Ui, mistakes: &[Mistake], ty: &schema::Type, row: &str) {
+    let of_row = mistakes.iter().filter(|it| it.row.as_deref() == Some(row));
+    for (index, mistake) in of_row.enumerate() {
+        let text = match &mistake.field {
+            Some(key) => {
+                let field = ty.fields().iter().find(|field| field.key == *key);
+                let label = field.map_or(key.to_string(), field_label);
+                format!("{label}: {}", mistake.message)
+            }
+            None => mistake.message.clone(),
+        };
+        ui.named(&format!("mistake {index}"), |ui| {
+            Note::new(&text).warning().show(ui)
+        });
+    }
 }
 
 fn row_actions(ui: &mut Ui, state: &mut TableEditorState) {
@@ -1893,4 +2029,21 @@ fn line_list(ui: &mut Ui, header: &str, lines: &[String]) {
             });
         })
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit;
+
+    #[test]
+    fn the_grid_takes_whole_columns_and_shares_what_is_left() {
+        // All have room. What is left goes to all but the first, half of each at most.
+        assert_eq!(fit(&[100.0, 50.0, 50.0], 220.0), [100.0, 60.0, 60.0]);
+        assert_eq!(fit(&[100.0, 50.0, 50.0], 400.0), [100.0, 75.0, 75.0]);
+        // The third has no room: it is not there, rather than cut.
+        assert_eq!(fit(&[100.0, 50.0, 50.0], 190.0), [100.0, 75.0]);
+        // The first names the row, and is there in the narrowest tab.
+        assert_eq!(fit(&[100.0, 50.0], 60.0), [100.0]);
+        assert!(fit(&[], 60.0).is_empty());
+    }
 }

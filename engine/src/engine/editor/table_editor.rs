@@ -187,7 +187,10 @@ pub struct TableEditorState {
     pub path: String,
     table: Table,
     saved: HashMap<String, Value>,
-    pub all_fields: bool,
+    /// The columns that the user took out of the grid, in the list "Columns".
+    hidden: Vec<Name>,
+    /// How many of the others the grid has room for. The panel says it: it knows the widths.
+    room: Option<usize>,
     stack: EditStack<TableEdit>,
     pub view: View,
     /// The cell on which the arrow keys work. Its row is the one with the details.
@@ -229,8 +232,9 @@ pub struct TableEditorState {
     pub dialog: Option<TableDialog>,
     /// For the console: what was done, and what went wrong.
     pub messages: Vec<Result<String, String>>,
-    /// Only for a table that a server has too: why it cannot get this one now, if it cannot.
-    pub publish: Option<Result<(), String>>,
+    /// Only for a table that a server has too: where that server is, or why it cannot get
+    /// this one now.
+    pub publish: Option<Result<String, String>>,
     /// The user asked for it.
     pub wants_publish: bool,
 }
@@ -246,7 +250,8 @@ impl TableEditorState {
             path: path.into(),
             marked: marked.map(|((key, _), field)| (key.clone(), field.key.clone())),
             saved: table.rows().iter().cloned().collect(),
-            all_fields: false,
+            hidden: Vec::new(),
+            room: None,
             table,
             stack: EditStack::new(),
             view: View::default(),
@@ -280,20 +285,75 @@ impl TableEditorState {
         self.table.ty().path == <game_shared::combat::Ability as game_shared::table::TableRow>::PATH
     }
 
-    pub fn columns(&self) -> Vec<&'static schema::Field> {
+    /// Every field of a row, in the order of the grid: what one compares first comes first.
+    pub fn all_columns(&self) -> Vec<&'static schema::Field> {
         let fields = self.table.ty().row.fields();
         if !self.abilities() {
             return fields.iter().collect();
         }
-        let compact = ["name", "slot", "kind", "amount", "cooldown_secs"];
-        let mut columns: Vec<_> = compact
+        let first = ["name", "slot", "kind", "amount", "cooldown_secs"];
+        let mut columns: Vec<_> = first
             .iter()
             .filter_map(|name| fields.iter().find(|f| f.key == *name))
             .collect();
-        if self.all_fields {
-            columns.extend(fields.iter().filter(|f| !compact.contains(&&*f.key)));
-        }
+        columns.extend(fields.iter().filter(|f| !first.contains(&&*f.key)));
         columns
+    }
+
+    /// Those that the user wants to see, whether there is room for them or not.
+    pub fn chosen_columns(&self) -> Vec<&'static schema::Field> {
+        let mut columns = self.all_columns();
+        columns.retain(|field| !self.hidden.contains(&field.key));
+        columns
+    }
+
+    /// The columns of the grid: the chosen ones that have room, whole.
+    pub fn columns(&self) -> Vec<&'static schema::Field> {
+        let mut columns = self.chosen_columns();
+        columns.truncate(self.room.unwrap_or(usize::MAX).max(1));
+        columns
+    }
+
+    pub fn is_hidden(&self, field: &Name) -> bool {
+        self.hidden.contains(field)
+    }
+
+    /// Takes a column out of the grid or puts it back. The first one stays: it names the row.
+    pub fn hide_column(&mut self, field: &Name, hides: bool) {
+        let is_first = self
+            .all_columns()
+            .first()
+            .is_some_and(|it| it.key == *field);
+        self.hidden.retain(|it| it != field);
+        if hides && !is_first {
+            self.hidden.push(field.clone());
+        }
+        self.settle_columns();
+    }
+
+    /// So many of the chosen columns have room in the grid.
+    pub fn fit_columns(&mut self, count: usize) {
+        if self.room != Some(count) {
+            self.room = Some(count);
+            self.settle_columns();
+        }
+    }
+
+    /// The sort and the mark are for columns that are there.
+    fn settle_columns(&mut self) {
+        let columns = self.columns();
+        let has = |field: &Name| columns.iter().any(|it| it.key == *field);
+        if matches!(&self.view.sort, Some((SortBy::Field(field), _)) if !has(field)) {
+            self.view.sort = None;
+        }
+        let first = columns.first().map(|field| field.key.clone());
+        let is_gone = self.marked.as_ref().is_some_and(|(_, field)| !has(field));
+        if is_gone {
+            self.leave_cell();
+            if let (Some(first), Some((_, field))) = (first, &mut self.marked) {
+                *field = first;
+            }
+        }
     }
 
     /// Measuring every name on every frame would defeat the grid's virtualization.
@@ -761,7 +821,7 @@ impl TableEditorState {
 
     fn editable_columns(&self, key: Option<&str>) -> Vec<&'static schema::Field> {
         let mut fields = self.columns();
-        if self.abilities() && self.all_fields {
+        if self.abilities() {
             if let Some(value) = key.and_then(|key| self.row(key)) {
                 fields.retain(|field| uses_field(value, &field.key));
             }
