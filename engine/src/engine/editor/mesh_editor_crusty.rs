@@ -1,10 +1,11 @@
 //! Mesh asset preview and material assignments.
-use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel};
+use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, BrowserKind};
 use super::asset_field_crusty::AssetField;
 use super::document_frame::{section, DocumentFrame};
 use super::import_settings::{ImportRows, ImportWhat};
 use super::mesh_editor::{MeshEditorData, MeshPreviewState, MeshView};
-use super::row_layout::{End, END_W};
+use super::preview_stage::{stage, view_menu};
+use super::row_layout::End;
 use crate::engine::assets::{
     asset_type::AssetType, import::is_source, mesh_import::MaterialSlot, AssetId,
 };
@@ -63,9 +64,9 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
     }
     let sheet = DocumentFrame {
         path: &path,
-        kind: "Mesh",
-        icon: icons.get("mesh").copied(),
-        color: "geometry",
+        kind: BrowserKind::of_type(AssetType::Mesh),
+        icons,
+        part: None,
         hints: ORBIT_FRAME_HINTS,
     };
     sheet.split(
@@ -83,7 +84,7 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
             };
             if is_source(&path) {
                 let mut reimport = false;
-                sheet.pinned(ui, None, data, body, |ui, data| {
+                sheet.pinned(ui, data, body, |ui, data| {
                     reimport = import_actions(ui, data, icons);
                 });
                 if reimport {
@@ -123,43 +124,31 @@ fn view_toolbar(
         .show(ui)
         .clicked;
     let menu = id.with("view menu");
-    ui.name_next("view menu");
-    let at = Rect::from_min_size(Pos2::new(bar.min.x + 8.0, frame.min.y), Vec2::new(78.0, h));
-    let button = Button::new("View")
-        .icon(icons.get("visible").copied())
-        .caret()
-        .open(Popup::is_open(ui, menu))
-        .tooltip("Shading and overlays")
-        .at(at)
-        .show(ui);
-    if button.clicked {
-        Popup::toggle(ui, menu);
-    }
-    Popup::new(menu, button.rect, 160.0)
-        .opener(button.id)
-        .show(ui, |ui| {
-            ui.menu_group_header("Shading");
-            ui.menu_radio("Material", &mut data.view, MeshView::Material);
-            ui.menu_radio("Clay", &mut data.view, MeshView::Clay);
-            if data.preview.as_ref().is_some_and(|p| {
-                p.framebuffer
-                    .device()
-                    .enabled_features()
-                    .fill_mode_non_solid
-            }) {
-                ui.menu_radio("Wireframe", &mut data.view, MeshView::Wireframe);
-            }
-            ui.menu_group_header("Show");
-            ui.menu_check("Bounds", None, &mut data.show_bounds);
-            if data
-                .preview
-                .as_ref()
-                .and_then(|p| p.bind.as_ref())
-                .is_some_and(|b| !b.skeleton.is_empty())
-            {
-                ui.menu_check("Skeleton", None, &mut data.show_skeleton);
-            }
-        });
+    let at = Pos2::new(bar.min.x + 8.0, frame.min.y);
+    let tip = "Shading and overlays";
+    view_menu(ui, menu, at, tip, icons, |ui| {
+        ui.menu_group_header("Shading");
+        ui.menu_radio("Material", &mut data.view, MeshView::Material);
+        ui.menu_radio("Clay", &mut data.view, MeshView::Clay);
+        if data.preview.as_ref().is_some_and(|p| {
+            p.framebuffer
+                .device()
+                .enabled_features()
+                .fill_mode_non_solid
+        }) {
+            ui.menu_radio("Wireframe", &mut data.view, MeshView::Wireframe);
+        }
+        ui.menu_group_header("Show");
+        ui.menu_check("Bounds", None, &mut data.show_bounds);
+        if data
+            .preview
+            .as_ref()
+            .and_then(|p| p.bind.as_ref())
+            .is_some_and(|b| !b.skeleton.is_empty())
+        {
+            ui.menu_check("Skeleton", None, &mut data.show_skeleton);
+        }
+    });
     fit || clicked
 }
 
@@ -232,15 +221,7 @@ fn details(
             slots.remove(i);
         }
         ui.name_next("Add slot");
-        if Button::new("Add Slot")
-            .exact_size(Vec2::new(
-                ui.available_size().x - END_W,
-                ui.style().metrics.control_height,
-            ))
-            .icon(icons.get("add").copied())
-            .show(ui)
-            .clicked
-        {
+        if Button::add(ui, "Add Slot").show(ui).clicked {
             let mut n = slots.len() + 1;
             while slots.iter().any(|slot| slot.name == format!("Slot {n}")) {
                 n += 1;
@@ -388,8 +369,7 @@ fn preview(
     let Some(texture) = texture else {
         return;
     };
-    ui.painter()
-        .rect_filled(rect, 0.0, super::anim_preview_crusty::PREVIEW_BG);
+    stage(ui, rect, Some(preview), &[]);
     ui.ctx_mut().paint.push(PaintCmd::Image {
         rect,
         uv_min: Pos2::new(0.0, 0.0),

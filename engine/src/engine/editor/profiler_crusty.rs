@@ -1189,7 +1189,6 @@ fn call_list(
                     "{tip}\n{} ns",
                     group_digits(scope.duration_ns as u64)
                 ))
-                .of_row(ui)
                 .show_for(ui, row);
                 if r.clicked {
                     state.is_paused = true;
@@ -1639,7 +1638,6 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let ax_label = ui.style().palette.text_secondary;
     let ax_text = ui.style().palette.text;
     let ax_accent = ui.style().palette.accent_active;
-    let ax_tooltip_bg = ui.style().palette.window;
     {
         let mut p = ui.painter();
         p.rect_filled(axis_rect, 0.0, ax_bg);
@@ -1699,21 +1697,16 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                     line_color,
                 );
                 let t_ms = start_ms + (line_x - fg.origin_x) as f64 / zoom;
-                let label = format!("{t_ms:.3} ms");
-                let sz = p.measure_text(&label, 11.0 * s, None);
-                let lx =
-                    (line_x - sz.x * 0.5).clamp(axis_rect.min.x, axis_rect.max.x - sz.x - 4.0 * s);
-                let bg = Rect::from_min_size(
-                    Pos2::new(lx - 3.0 * s, axis_rect.min.y + 2.0 * s),
-                    Vec2::new(sz.x + 6.0 * s, sz.y + 2.0 * s),
+                let chip = super::value_chip::ValueChip::new(format!("{t_ms:.3} ms"));
+                let size = chip.size(ui);
+                let half = size.x * 0.5;
+                let x = line_x.clamp(
+                    axis_rect.min.x + half,
+                    (axis_rect.max.x - half).max(axis_rect.min.x + half),
                 );
-                p.rect_filled(bg, Rounding::same(3.0 * s), ax_tooltip_bg.with_alpha(0.9));
-                p.text(
-                    Pos2::new(lx, axis_rect.min.y + 3.0 * s),
-                    &label,
-                    11.0 * s,
-                    ax_text,
-                    None,
+                chip.paint(
+                    ui,
+                    Rect::from_center_size(Pos2::new(x, axis_rect.center().y), size),
                 );
             }
         }
@@ -1902,7 +1895,6 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                             call.scope.name,
                             group_digits(call.scope.duration_ns as u64)
                         ))
-                        .of_row(ui)
                         .show_for(ui, r.rect);
                         if r.clicked {
                             pick = Some(call);
@@ -1935,7 +1927,7 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             "{}\n{}\nDuration: {:.3} ms\nChildren: {}\nClick to zoom",
             h.name, h.location, h.duration_ms, h.children,
         );
-        Tooltip::new(text).outside(h.rect).show_for(ui, h.rect);
+        Tooltip::new(text).show_for(ui, h.rect);
     }
 }
 
@@ -2297,7 +2289,6 @@ fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                         group_digits(st.mean_time_ns as u64),
                         group_digits(st.max_time_ns as u64)
                     ))
-                    .of_row(ui)
                     .show_for(ui, row);
                 }
                 let mut p = ui.painter();
@@ -2592,7 +2583,6 @@ fn budget_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             "{name} · {} of {limit:.2} ms\nThe midpoint marks 100% of the budget",
             duration_text(*ms)
         ))
-        .of_row(ui)
         .show_for(ui, row);
     }
     let rc = state.latest_render_counters.as_ref();
@@ -2707,7 +2697,7 @@ fn settings_popup(ui: &mut Ui, state: &mut ProfilerState) {
     dialog_window("Profiler Settings", 470.0)
         .open(&mut state.show_settings)
         .show(ui, |ui| {
-            SectionTitle::new("Frame history").group().first().show(ui);
+            SectionTitle::new("Frame history").first().show(ui);
             for (name, value, default, range, step, unit) in [
                 (
                     "Capacity",
@@ -2752,7 +2742,7 @@ fn settings_popup(ui: &mut Ui, state: &mut ProfilerState) {
                     field as usize
                 };
             }
-            SectionTitle::new("Time thresholds").group().show(ui);
+            SectionTitle::new("Time thresholds").show(ui);
             let presets = [(5.0, 16.0, 33.33), (1.0, 5.0, 16.67), (0.5, 2.0, 6.94)];
             let thresholds = (
                 settings.fast_threshold_ms,
@@ -2825,7 +2815,7 @@ fn settings_popup(ui: &mut Ui, state: &mut ProfilerState) {
                     *value = reset;
                 }
             }
-            SectionTitle::new("Flamegraph grid").group().show(ui);
+            SectionTitle::new("Flamegraph grid").show(ui);
             let row = FormRow::new("Minimum interval")
                 .max_field(240.0)
                 .reset((settings.grid_spacing_ms != defaults.grid_spacing_ms).then_some("1 ms"))
@@ -2905,7 +2895,7 @@ fn info_popup(ui: &mut Ui, state: &mut ProfilerState) {
     dialog_window("Profiler Help", 420.0)
         .open(&mut open)
         .show(ui, |ui| {
-            SectionTitle::new("Capture").group().first().show(ui);
+            SectionTitle::new("Capture").first().show(ui);
             for (key, help) in [
                 ("Space", "Pause or resume capture"),
                 ("F12", "Toggle profiler visibility"),
@@ -2917,7 +2907,7 @@ fn info_popup(ui: &mut Ui, state: &mut ProfilerState) {
             }
             Label::new("Select a bar to pause. Scroll for older frames. Hatching shows time over budget. A notch marks a clipped bar.")
                 .show(ui);
-            SectionTitle::new("Flamegraph").group().show(ui);
+            SectionTitle::new("Flamegraph").show(ui);
             Label::new("Click to zoom, drag to move and double-click to fit the frame.").show(ui);
             for (key, help) in [
                 ("Ctrl+wheel", "Zoom at the pointer"),
@@ -2930,7 +2920,7 @@ fn info_popup(ui: &mut Ui, state: &mut ProfilerState) {
                     Label::new(help).show(ui);
                 });
             }
-            SectionTitle::new("Table").group().show(ui);
+            SectionTitle::new("Table").show(ui);
             Label::new("Click a header to sort. Search by scope name or location.").show(ui);
             ui.add_space(10.0);
             if ButtonBar::new()
@@ -2959,7 +2949,7 @@ fn tracy_popup(ui: &mut Ui, state: &mut ProfilerState) {
                 "Build with the tracy feature to connect."
             };
             Label::new(message).show(ui);
-            SectionTitle::new("About Tracy").group().show(ui);
+            SectionTitle::new("About Tracy").show(ui);
             Label::new("Use Tracy to inspect timings, memory, GPU work and lock contention.")
                 .show(ui);
             ui.add_space(10.0);

@@ -10,7 +10,6 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
     decimals_of, show_tooltip_for, unit_suffix, Button, Checkbox, ColorField, ComboBox, DragValue,
     EyedropperState, Popup, SelectableValue, TextEdit, MIXED,
@@ -24,8 +23,8 @@ use super::asset_field_crusty::AssetField;
 use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
 use super::pick_list::{line_text, Pick, PickField, PickList, Picked};
 use super::row_layout::{
-    axis_colors, center_checkbox, draw_label, label_width, sentence, End, LabelOf, END_W, FIELD_H,
-    GAP, LABEL_ABOVE_H,
+    axis_colors, center_checkbox, draw_label, icon_button, label_width, sentence, End, LabelOf,
+    END_W, FIELD_H, GAP, ICON_BUTTON, LABEL_ABOVE_H,
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
@@ -187,6 +186,8 @@ pub(super) struct Rows<'a> {
     pub pointed: Option<Vec<Step>>,
     /// The key that opens the help of what the rows are of, if it has any.
     pub help_key: &'a str,
+    /// What the panel is searched for: the labels show where it is in them.
+    pub mark: &'a str,
     requests: Vec<Request>,
 }
 
@@ -207,6 +208,8 @@ pub(super) struct About<'a> {
     pub is_changed: bool,
     /// The key that opens the whole help, which the help of the row names.
     pub help_key: &'a str,
+    /// See [`LabelOf::mark`].
+    pub mark: &'a str,
     /// How many objects the row stands for, if they do not have the same in it. Else 0.
     pub mixed: usize,
 }
@@ -223,6 +226,7 @@ impl<'a> About<'a> {
             switches: false,
             is_changed: false,
             help_key: "",
+            mark: "",
             mixed: 0,
         }
     }
@@ -238,6 +242,7 @@ impl<'a> About<'a> {
             switches: false,
             is_changed: false,
             help_key: "",
+            mark: "",
             mixed: 0,
         }
     }
@@ -333,14 +338,14 @@ fn more_of(about: &About<'_>) -> String {
 pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> Line {
     let width = ui.available_size().x;
     let start = label_width(width);
-    let count = about.numbers as f32;
-    // Without the unit, which is the first to go where a field is narrow: a row with a long
-    // one has its label where the others have it.
     let least = match about.switches {
         true => NARROW_SWITCH,
         false => NARROW,
     };
-    let each = (width - start - END_W + GAP) / count - GAP;
+    let each = match about.switches {
+        true => (width - start - END_W + GAP) / about.numbers as f32 - GAP,
+        false => cell_widths(width - start - END_W, about.numbers).0,
+    };
     let is_below = about.numbers > 1 && each < least;
     let height = if is_below {
         LABEL_ABOVE_H + FIELD_H
@@ -369,7 +374,12 @@ pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> Line {
     };
     let label = LabelOf {
         text: about.label,
+        unit: match about.numbers > 1 {
+            true => about.unit,
+            false => "",
+        },
         help: about.help,
+        mark: about.mark,
         more: &more_of(about),
         is_changed: about.is_changed,
     };
@@ -409,21 +419,16 @@ fn drag<'a>(ui: &Ui, field: DragValue<'a>) -> DragValue<'a> {
     field.height(FIELD_H).fill(ui.style().palette.input)
 }
 
-/// The room of a unit at the end of the last of the fields that are side by side. It is
-/// there for those without one, too: the fields of all such rows are below each other.
-pub(super) fn unit_room(ui: &mut Ui, unit: &str) -> f32 {
-    let small = ui.style().fonts.small;
-    let unit = if unit.is_empty() { "m" } else { unit };
-    let mut painter = ui.painter();
-    let wide = painter.measure_text_family(unit, small, None, FontFamily::Mono);
-    wide.x + 3.0
-}
-
-/// How wide `count` fields side by side are in `width`, and the last of them with the
-/// `unit`: each has as much room for its letter and its number.
-pub(super) fn cell_widths(ui: &mut Ui, width: f32, count: f32, unit: &str) -> (f32, f32) {
-    let each = ((width - (count - 1.0) * GAP - unit_room(ui, unit)) / count).floor();
-    (each, width - (count - 1.0) * (each + GAP))
+/// How wide `count` fields side by side are in `width`, and the last of them, which ends where
+/// all fields do. There are three columns at least: two numbers are below the first two of
+/// three, and so all vectors are one grid.
+pub(super) fn cell_widths(width: f32, count: usize) -> (f32, f32) {
+    let columns = count.max(3) as f32;
+    let each = ((width - (columns - 1.0) * GAP) / columns).floor();
+    match count < 3 {
+        true => (each, each),
+        false => (each, width - (columns - 1.0) * (each + GAP)),
+    }
 }
 
 /// Whether the word for values that are not the same has room in the field of an axis that
@@ -433,7 +438,7 @@ pub(super) fn mixed_fits(ui: &mut Ui, width: f32) -> bool {
 }
 
 /// The numbers of a vector, each with the colour and the letter of its axis. The `unit` is
-/// that of all of them and stands once, in the last. Returns which of them are new.
+/// that of all of them and stands once, behind the label. Returns which of them are new.
 fn vector(
     ui: &mut Ui,
     width: f32,
@@ -444,8 +449,7 @@ fn vector(
 ) -> Vec<bool> {
     let [x, y, z] = axis_colors();
     let axes = [("X", x), ("Y", y), ("Z", z)];
-    let count = numbers.len() as f32;
-    let (each, most) = cell_widths(ui, width, count, unit);
+    let (each, most) = cell_widths(width, numbers.len());
     let last = numbers.len().saturating_sub(1);
     // One row says it in one way: the dash in all, where the word has no room in one.
     let is_dash = !mixed_fits(ui, each);
@@ -454,11 +458,7 @@ fn vector(
         let (before, mixed) = (*number, mixed[place]);
         let width = if place == last { most } else { each };
         let field = look(drag(ui, DragValue::new(number)).width(width)).mixed(mixed);
-        let field = field.mixed_dash(is_dash);
-        let field = match place == last {
-            true => field.unit(unit),
-            false => field.unit_elsewhere(unit),
-        };
+        let field = field.mixed_dash(is_dash).unit_elsewhere(unit);
         let out = match axes.get(place) {
             Some((name, color)) => {
                 ui.name_next(&name.to_lowercase());
@@ -527,6 +527,7 @@ impl<'a> Rows<'a> {
             path: Vec::new(),
             pointed: None,
             help_key: "",
+            mark: "",
             requests: Vec::new(),
         }
     }
@@ -577,6 +578,7 @@ impl<'a> Rows<'a> {
             let about = About {
                 is_changed: is_own || matches!(end, Some(End::Reset(_))),
                 help_key: rows.help_key,
+                mark: rows.mark,
                 mixed: match rows.is_mixed(shown) {
                     true => rows.others.len() + 1,
                     false => 0,
@@ -832,7 +834,7 @@ impl<'a> Rows<'a> {
             }
             (Kind::List(item), Value::List(items)) => {
                 let (clicked, new) = self.row(ui, about, end, |rows, ui, cell| {
-                    in_cell(ui, cell, rows.id, |ui, width| new_item(ui, width, item))
+                    in_cell(ui, cell, rows.id, |ui, _| new_item(ui, item))
                 });
                 if let Some(new) = new {
                     self.edit_each(value, |own| {
@@ -877,7 +879,7 @@ impl<'a> Rows<'a> {
                 // The help names the limits as the field shows them.
                 let (range, unit) = match kind {
                     Kind::Angle(Angle::Radians) => (in_degrees(about.range), "\u{b0}"),
-                    Kind::Angle(_) => (about.range, "\u{b0}"),
+                    Kind::Angle(_) | Kind::Rotation => (about.range, "\u{b0}"),
                     _ => (about.range, about.unit),
                 };
                 let shown = &About {
@@ -952,11 +954,13 @@ impl<'a> Rows<'a> {
         let mut key: String = ui.ctx().memory.data_get(id).cloned().unwrap_or_default();
         let (clicked, add) = self.row(ui, about, end, |_, ui, cell| {
             in_cell(ui, cell, id, |ui, width| {
+                let button = Button::add(ui, "Add");
+                let button_w = button.desired_size(ui).x;
                 let edit = TextEdit::new(&mut key).hint("New name");
                 ui.name_next("new");
-                edit.width(width - 44.0).height(FIELD_H).show(ui);
+                let width = (width - button_w - GAP).max(1.0);
+                edit.width(width).height(FIELD_H).show(ui);
                 ui.name_next("add");
-                let button = Button::new("Add").exact_size(Vec2::new(40.0, FIELD_H));
                 button.show(ui).clicked
             })
         });
@@ -1078,6 +1082,7 @@ impl<'a> Rows<'a> {
         let mixed = self.is_mixed(value);
         let field = AssetField {
             help: about.help,
+            mark: about.mark,
             more: &more_of(about),
             indent: self.indent(),
             mixed,
@@ -1321,8 +1326,11 @@ impl<'a> Rows<'a> {
         let picking = self.eyedropper_at.as_ref() == Some(&self.path);
         self.waits_for_object |= picking;
         let style = ui.style();
-        let at = Pos2::new(cell.max.x - FIELD_H, cell.min.y);
-        let eye = Rect::from_min_size(at, Vec2::splat(FIELD_H));
+        let at = Pos2::new(
+            cell.max.x - ICON_BUTTON,
+            cell.center().y - ICON_BUTTON * 0.5,
+        );
+        let eye = Rect::from_min_size(at, Vec2::splat(ICON_BUTTON));
         let field = Rect::from_min_max(cell.min, Pos2::new(eye.min.x - GAP, cell.max.y));
 
         let (text, color, picture) = match &object {
@@ -1357,12 +1365,9 @@ impl<'a> Rows<'a> {
         }
 
         ui.name_next("pick");
-        let pipette = Button::new("")
-            .icon(self.icons.get("eyedropper").copied())
-            .toggled(picking)
-            .takes_focus(false)
-            .tooltip("Pick it in the scene")
-            .at(eye);
+        let icon = self.icons.get("eyedropper").copied();
+        let pipette = icon_button(ui, icon, "Pick it in the scene");
+        let pipette = pipette.toggled(picking).at(eye);
         if in_cell(ui, eye, id, |ui, _| pipette.show(ui).clicked) {
             self.requests.push(match picking {
                 true => Request::StopEyedropper,
@@ -1412,34 +1417,31 @@ impl<'a> Rows<'a> {
 }
 
 /// The button that adds an item to a list. It opens the cases if the item has some.
-fn new_item(ui: &mut Ui, width: f32, item: &Kind) -> Option<Value> {
+fn new_item(ui: &mut Ui, item: &Kind) -> Option<Value> {
     ui.name_next("add");
     let cases = match item {
         Kind::Type(ty) => ty.cases(),
         _ => &[],
     };
+    let button = Button::add(ui, "Add").show(ui);
     if cases.is_empty() {
-        return Button::new("Add")
-            .show(ui)
-            .clicked
-            .then(|| item.new_value());
+        return button.clicked.then(|| item.new_value());
+    }
+    let list = ui.alloc_id("new item");
+    if button.clicked {
+        Popup::toggle(ui, list);
     }
     let mut new = None;
-    let list = ComboBox::new("new item").selected_text("Add\u{2026}");
-    list.width(width.min(160.0))
-        .height(FIELD_H)
-        .show_ui(ui, |ui| {
+    let popup = Popup::new(list, button.rect, 160.0).opener(button.id);
+    popup.show(ui, |ui| {
+        ui.named("add", |ui| {
             for case in cases {
-                let mut picked = false;
-                let label = sentence(&case.key);
-                if SelectableValue::new(&mut picked, true, label)
-                    .show(ui)
-                    .clicked
-                {
+                if ui.menu_item(sentence(&case.key)) {
                     new = Some(case_with(case, |_| None));
                 }
             }
         });
+    });
     new
 }
 

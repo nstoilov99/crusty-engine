@@ -17,10 +17,13 @@ use super::asset_browser_crusty::{
     path_name, push_create_event, truncate_to_width, type_color, type_item, CREATE_ENTRIES,
 };
 use super::icons::{own_colors, paint_icon};
-use super::path_field::{Browse, PathField};
+use super::path_field::{content_folder, Browse, PathField};
 use super::search_field::{search_field, SEARCH_H};
 use super::widgets::bar_button;
-use crate::engine::assets::{asset_source::with_slashes, AssetType};
+use crate::engine::assets::{
+    asset_source::{folder_shown, with_slashes, CONTENT_NAME},
+    AssetType,
+};
 use crusty_gui::widgets::{group_digits, ButtonBar, FormRow, ReadSlot};
 
 /// Left and right of the rows.
@@ -93,8 +96,8 @@ fn tools(
     .ghost()
     .caret();
     let filter_w = widest.desired_size(ui).x;
-    let add = bar_button(
-        icons.get("add"),
+    let add = Button::add(
+        ui,
         if width + INSET * 2.0 < 240.0 {
             ""
         } else {
@@ -300,7 +303,7 @@ fn path(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
         .ancestors()
         .map(|folder| {
             let name = folder.file_name().map(|name| name.to_string_lossy());
-            let name = name.map_or("Content".to_string(), |name| name.into_owned());
+            let name = name.map_or(CONTENT_NAME.to_string(), |name| name.into_owned());
             (name, folder.to_path_buf())
         })
         .collect();
@@ -564,11 +567,7 @@ fn import_folder(root: &Path, text: &str) -> Result<PathBuf, &'static str> {
     use crate::engine::assets::asset_source::folder_in_content;
     const OUTSIDE: &str = "Choose a folder inside Content";
     let relative = folder_in_content(text).ok_or(OUTSIDE)?;
-    let relative = match relative.as_str() {
-        "Content" => "",
-        path => path.strip_prefix("Content/").unwrap_or(path),
-    };
-    let folder = root.join(relative);
+    let folder = root.join(&relative);
     if !folder.is_dir() {
         return Err("Choose an existing folder in Content");
     }
@@ -589,7 +588,7 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
     };
     let root = panel.registry.root_path();
     if just_opened {
-        panel.import_folder = path_name(&panel.current_folder);
+        panel.import_folder = folder_shown(&panel.current_folder.to_string_lossy());
     }
     let mut close = false;
     let mut open = true;
@@ -628,16 +627,11 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
                 .label_width(110.0)
                 .no_reset()
                 .warning(error)
-                .help("Choose a folder inside Content")
+                .help("A folder in Content")
                 .show(ui, |ui| {
-                    PathField::new("import folder", &mut panel.import_folder, Browse::Folder)
-                        .relative_to(root)
-                        .show(ui)
+                    content_folder(ui, "import folder", &mut panel.import_folder)
                 })
                 .inner;
-            if !folder.focused && matches!(panel.import_folder.trim(), "" | ".") {
-                panel.import_folder = "Content".into();
-            }
             let path = source(input);
             let result = import_folder(root, &panel.import_folder).and_then(|relative| {
                 let dest = import_destination(&path, &root.join(&relative))?;
@@ -646,7 +640,7 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
             if let Ok((relative, dest)) = &result {
                 if dest != &root.join(relative) {
                     let name = format!(
-                        "Content/{}",
+                        "{CONTENT_NAME}/{}",
                         with_slashes(&relative.join(dest.file_name().unwrap_or_default()))
                     );
                     let row = FormRow::new("Destination").label_width(110.0).no_reset();
@@ -700,7 +694,6 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
         assert!(import_folder(&root, "../content").is_err());
         assert!(import_folder(&root, "missing").is_err());
-        assert_eq!(import_folder(&root, ".").expect("root"), PathBuf::new());
         assert_eq!(
             import_folder(&root, "Content").expect("root"),
             PathBuf::new()

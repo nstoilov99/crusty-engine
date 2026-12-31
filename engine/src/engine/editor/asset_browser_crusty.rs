@@ -180,6 +180,16 @@ fn truncate_to_width_family(
         .elide_family(text, size, max_w, Elide::Middle, family)
 }
 
+/// The search may include an extension that the tile leaves off.
+fn name_query<'a>(name: &str, query: &'a str) -> &'a str {
+    if let Some((stem, _)) = query.rsplit_once('.') {
+        if !name.to_lowercase().contains(&query.to_lowercase()) {
+            return stem;
+        }
+    }
+    query
+}
+
 fn item_count(count: usize) -> String {
     match count {
         0 => "Empty".into(),
@@ -839,7 +849,7 @@ fn render_folder_node(
                 font,
             );
             if text != node.name {
-                Tooltip::new(&node.name).of_row(ui).show_for(ui, row_rect);
+                Tooltip::new(&node.name).show_for(ui, row_rect);
             }
             let sz = ui.painter().measure_text_family(&text, body, None, font);
             ui.painter().text_family(
@@ -1257,11 +1267,9 @@ fn asset_tooltip(ui: &mut Ui, row: &AssetRow, rect: Rect) {
     };
     let tip = Tooltip::new(&row.label)
         .meta(meta)
-        .path(with_slashes(&row.path))
-        .outside(rect)
-        .of_row(ui);
+        .path(with_slashes(&row.path));
     if keyboard_focus(ui, row) {
-        tip.show_now(ui);
+        tip.show_focused(ui, rect);
     } else {
         tip.show_for(ui, rect);
     }
@@ -1622,15 +1630,16 @@ fn render_grid_card(
         let type_line = label_rect.height() >= 34.0;
         let x = label_rect.min.x;
         let max = label_rect.max.x - x;
-        let font = if panel.selection.primary() != Some(row.id) {
-            FontFamily::Ui
-        } else {
-            FontFamily::Medium
-        };
-        let text = truncate_to_width_family(ui, &row.name, body, max, font);
+        let text = truncate_to_width(ui, &row.name, body, max);
         let y = (label_rect.center().y - 16.0).floor();
-        ui.painter()
-            .text_family(Pos2::new(x, y), &text, body, name_color, None, font);
+        crusty_gui::widgets::marked_text(
+            ui,
+            Pos2::new(x, y),
+            &text,
+            name_query(&row.name, &panel.search_text),
+            body,
+            name_color,
+        );
         if type_line {
             let kind = row
                 .folder_count
@@ -1955,20 +1964,14 @@ fn render_list_row(
             RenameResult::Pending => {}
         }
     } else {
-        let font = if panel.selection.primary() == Some(row.id) {
-            FontFamily::Medium
-        } else {
-            FontFamily::Ui
-        };
-        let text = truncate_to_width_family(ui, &row.name, body, widths[0] - 36.0, font);
-        let sz = ui.painter().measure_text_family(&text, body, None, font);
-        ui.painter().text_family(
-            Pos2::new(name_x, center_y - sz.y * 0.5),
-            &text,
-            body,
+        super::pick_list::found_text(
+            ui,
+            name_x,
+            row_rect,
+            widths[0] - 36.0,
+            &row.name,
+            name_query(&row.name, &panel.search_text),
             style.palette.text,
-            None,
-            font,
         );
     }
 
@@ -2178,6 +2181,13 @@ mod tests {
         assert_eq!(date(0), "1970-01-01");
         assert_eq!(date(1709164800), "2024-02-29");
         assert_eq!(date(1798675200), "2026-12-31");
+    }
+
+    #[test]
+    fn matching_a_file_extension_still_marks_the_displayed_name() {
+        assert_eq!(name_query("abilities", "abilities.table"), "abilities");
+        assert_eq!(name_query("floor.v2", "floor.v2"), "floor.v2");
+        assert_eq!(name_query("floor", "flo"), "flo");
     }
 
     #[test]

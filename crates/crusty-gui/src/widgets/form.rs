@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use super::{Button, TextEdit, Tooltip, paint_cross, show_tooltip_for};
+use super::{Button, TextEdit, paint_cross, show_tooltip_for};
 use crate::context::{Direction, Ui, UiOptions};
 use crate::id::Id;
 use crate::math::{Color, Pos2, Rect, Vec2};
@@ -23,6 +23,8 @@ pub struct WidgetIcons {
     pub reset: Option<TextureId>,
     /// Before the text of a warning.
     pub warning: Option<TextureId>,
+    /// Of [`Button::add`].
+    pub add: Option<TextureId>,
 }
 
 const NO_ROOM: UiOptions = UiOptions {
@@ -180,6 +182,12 @@ impl<'a> FormRow<'a> {
     /// `field` draws in the column of the fields, where `ui.available_size().x` is its
     /// width, and everything in it is in the middle of the row.
     pub fn show<R>(self, ui: &mut Ui, field: impl FnOnce(&mut Ui) -> R) -> FormRowOutput<R> {
+        // As in a panel that scrolls: its tooltips do not cover the next row.
+        let panel = ui.clip_rect();
+        ui.rows_of_panel(panel, |ui| self.show_row(ui, field))
+    }
+
+    fn show_row<R>(self, ui: &mut Ui, field: impl FnOnce(&mut Ui) -> R) -> FormRowOutput<R> {
         let style = ui.style();
         let palette = style.palette;
         let control = style.metrics.control_height;
@@ -206,14 +214,14 @@ impl<'a> FormRow<'a> {
             (true, false) => palette.text_secondary,
         };
         let at = Pos2::new(label.min.x, label.center().y - line * 0.5);
-        paint_marked(ui, at, &shown, self.mark, color);
+        marked_text(ui, at, &shown, self.mark, style.fonts.body, color);
         let tip = match (shown == self.label, self.help.is_empty()) {
             (true, _) => self.help.to_string(),
             (false, true) => self.label.to_string(),
             (false, false) => format!("{}\n{}", self.label, self.help),
         };
         if !tip.is_empty() && ui.contains_pointer(label) {
-            Tooltip::new(tip).of_row(ui).show_for(ui, label);
+            show_tooltip_for(ui, label, &tip);
         }
 
         let end = if self.has_end { END_W } else { 0.0 };
@@ -313,9 +321,11 @@ pub fn field_pair<A, B>(
 }
 
 /// A line of text in which the letters that a search is for are on a ground of their own.
-fn paint_marked(ui: &mut Ui, at: Pos2, text: &str, mark: &str, color: Color) {
-    let style = ui.style();
-    let (font, palette) = (style.fonts.body, style.palette);
+/// Every list, tree and panel shows this way what its search found, so that nothing has to be
+/// heavier or in another colour. `mark` is what is typed, as it is; with nothing in it, or if
+/// it is not in the text, it is a line as every other.
+pub fn marked_text(ui: &mut Ui, at: Pos2, text: &str, mark: &str, font: f32, color: Color) {
+    let palette = ui.style().palette;
     let mut painter = ui.painter();
     let Some(found) = find_letters(text, mark) else {
         painter.text(at, text, font, color, None);
@@ -618,7 +628,7 @@ impl<'a> Note<'a> {
         } else {
             for (line, text) in lines_of(ui, self.text, room).iter().enumerate() {
                 let at = at + Vec2::new(0.0, one_line * line as f32);
-                paint_marked(ui, at, text, self.mark, color);
+                marked_text(ui, at, text, self.mark, font, color);
             }
         }
         let (Some(button), Some(size)) = (button, button_size) else {
@@ -712,12 +722,11 @@ impl<'a> SearchField<'a> {
     }
 }
 
-/// The title of a group of rows, with a thin line above it that keeps it apart from the
-/// group before.
+/// The title of a group of rows in a section: small capitals, and a line behind them. It is
+/// the only heading there is below the bar of a section, so that nothing has to be bold.
 pub struct SectionTitle<'a> {
     text: &'a str,
     is_first: bool,
-    is_group: bool,
     note: Option<&'a str>,
 }
 
@@ -726,81 +735,51 @@ impl<'a> SectionTitle<'a> {
         Self {
             text,
             is_first: false,
-            is_group: false,
             note: None,
         }
     }
 
-    /// Of a few rows in a section: small capitals, and the line behind them.
-    pub fn group(mut self) -> Self {
-        self.is_group = true;
-        self
-    }
-
-    /// Nothing is above it, so it has no line.
+    /// Nothing is above it that it has to keep away from.
     pub fn first(mut self) -> Self {
         self.is_first = true;
         self
     }
 
-    /// Quieter, behind the title: how many there are, or what they are for.
+    /// Behind the title, as it is written: how many there are, or what they are for.
     pub fn note(mut self, note: &'a str) -> Self {
         self.note = Some(note);
         self
     }
 
     pub fn show(self, ui: &mut Ui) -> Rect {
-        if self.is_group {
-            return self.show_group(ui);
-        }
+        const HEIGHT: f32 = 18.0;
+        const GAP: f32 = 6.0;
         let style = ui.style();
-        let above = if self.is_first { 0.0 } else { 12.0 };
+        let (font, color) = (style.fonts.small, style.palette.text_secondary);
+        let above = if self.is_first { 0.0 } else { GAP };
         let width = ui.available_size().x;
-        let rect = ui.allocate(Vec2::new(width, above + style.metrics.control_height));
-        if !self.is_first {
-            let line = Pos2::new(rect.min.x, rect.min.y + 6.0);
-            let line = Rect::from_min_size(line, Vec2::new(width, style.metrics.border));
-            ui.painter().rect_filled(line, 0.0, style.palette.stroke);
-        }
-        let medium = FontFamily::Medium;
-        let font = style.fonts.body;
-        let size = ui
-            .painter()
-            .measure_text_family(self.text, font, None, medium);
-        let y = rect.min.y + above + (style.metrics.control_height - size.y) * 0.5;
-        let at = Pos2::new(rect.min.x, y);
-        ui.painter()
-            .text_family(at, self.text, font, style.palette.text, None, medium);
+        let rect = ui.allocate(Vec2::new(width, above + HEIGHT));
+        let middle = rect.max.y - HEIGHT * 0.5;
+        let mut left = rect.min.x;
+        let mut write = |text: &str, family: FontFamily| {
+            let room = (rect.max.x - left).max(0.0);
+            let mut painter = ui.painter();
+            let text = painter.elide_family(text, font, room, Elide::End, family);
+            let size = painter.measure_text_family(&text, font, None, family);
+            let at = Pos2::new(left, middle - size.y * 0.5);
+            painter.text_family(at, &text, font, color, None, family);
+            left += size.x + GAP;
+        };
+        write(&self.text.to_uppercase(), FontFamily::Mono);
         if let Some(note) = self.note {
-            let at = Pos2::new(rect.min.x + size.x + 8.0, y);
-            let color = style.palette.text_secondary;
-            let room = (rect.max.x - at.x).max(0.0);
-            let shown = ui.painter().elide(note, font, room, Elide::End);
-            ui.painter().text(at, &shown, font, color, None);
+            write(note, FontFamily::Ui);
         }
-        rect
-    }
-
-    fn show_group(self, ui: &mut Ui) -> Rect {
-        const GROUP_H: f32 = 18.0;
-        let style = ui.style();
-        let (font, color, mono) = (
-            style.fonts.small,
-            style.palette.text_secondary,
-            FontFamily::Mono,
-        );
-        let above = if self.is_first { 0.0 } else { 6.0 };
-        let width = ui.available_size().x;
-        let rect = ui.allocate(Vec2::new(width, above + GROUP_H));
-        let text = self.text.to_uppercase();
-        let size = ui.painter().measure_text_family(&text, font, None, mono);
-        let middle = rect.max.y - GROUP_H * 0.5;
-        let at = Pos2::new(rect.min.x, middle - size.y * 0.5);
-        ui.painter().text_family(at, &text, font, color, None, mono);
-        let line = Pos2::new(rect.min.x + size.x + 6.0, middle);
         let end = Pos2::new(rect.max.x, middle);
-        ui.painter()
-            .line_segment(line, end, style.metrics.border, style.palette.stroke);
+        if left < end.x {
+            let (from, color) = (Pos2::new(left, middle), style.palette.stroke);
+            ui.painter()
+                .line_segment(from, end, style.metrics.border, color);
+        }
         rect
     }
 }

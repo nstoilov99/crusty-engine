@@ -9,12 +9,11 @@ use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{
-    show_tooltip_for, Button, CollapsingHeader, FormRow, KeyCaps, Label, Note, SectionTitle,
-};
+use crusty_gui::widgets::{show_tooltip_for, Button, FormRow, KeyCaps, Label, Note, SectionTitle};
 
 use super::icons::paint_icon;
 use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
+use super::property_panel::{section, Bar};
 use super::settings_rows::{below, Found, Rows, FIELD_W, GAP, LABEL_W};
 
 /// What the page waits for.
@@ -94,7 +93,7 @@ pub(super) fn show(
         }
         let mut list = |ui: &mut Ui| {
             for (at, (group, actions)) in groups.iter().enumerate() {
-                let title = SectionTitle::new(group).group();
+                let title = SectionTitle::new(group);
                 if at == 0 { title.first() } else { title }.show(ui);
                 ui.add_space(GAP);
                 for action in actions {
@@ -108,12 +107,7 @@ pub(super) fn show(
             list(ui);
         } else {
             ui.add_space(GAP);
-            let header = CollapsingHeader::new(place).band();
-            let header = header.id(Id::new("shortcuts of").with(place));
-            header.default_open(true).show(ui, |ui| {
-                ui.add_space(GAP);
-                list(ui);
-            });
+            section(ui, Bar::new(None, place), list);
         }
     }
     wants_reset

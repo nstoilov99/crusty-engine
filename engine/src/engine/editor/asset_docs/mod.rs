@@ -35,6 +35,7 @@ use crusty_gui::widgets::{Button, Note};
 use super::asset_browser::AssetBrowserPanel;
 use super::command_palette::EditorAction;
 use super::inspector_panel::InspectorPanel;
+use super::property_panel::beside_bars;
 use super::row_layout::END_W;
 use super::secondary_kind::AssetDocKind;
 use crate::engine::assets::asset_source::AssetFiles;
@@ -270,13 +271,18 @@ fn bar_button(
         .at(Rect::from_min_size(at, Vec2::splat(size)))
 }
 
+/// About the whole document, above the first section. Returns whether its button was clicked.
+fn top_note(ui: &mut Ui, words: Note) -> bool {
+    beside_bars(ui, |ui| note(ui, words))
+}
+
 /// Another program changed the file: says so, and returns whether the user wants what that wrote.
 fn read_again(ui: &mut Ui, what: &str) -> bool {
     let text = format!(
         "Another program changed {what}. A save writes what you see here; to read the file \
          again drops your changes."
     );
-    note(ui, Note::new(&text).warning().button(Some("Read Again")))
+    top_note(ui, Note::new(&text).warning().button(Some("Read Again")))
 }
 
 /// Ends where the fields of the rows do. Returns whether its button was clicked.

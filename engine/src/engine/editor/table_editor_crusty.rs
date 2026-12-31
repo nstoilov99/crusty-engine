@@ -20,13 +20,14 @@ use crusty_gui::widgets::{
 use game_shared::table::{inner_kind, Mistake};
 use schema::{Angle, Case, Field, Kind, Name, Value};
 
-use super::asset_browser::AssetBrowserPanel;
+use super::asset_browser::{AssetBrowserPanel, BrowserKind};
 use super::dialogs_crusty::{
     dialog_window, file_dialog, message_lines, name_dialog, NameAnswer, NameState,
 };
-use super::document_frame::{section, DocumentFrame};
+use super::document_frame::{section_named, DocumentFrame, Part};
 use super::path_field::Browse;
 use super::pick_list::line_text;
+use super::property_panel::beside_bars;
 use super::row_layout::{center_checkbox, sentence, FIELD_H, MARGIN};
 use super::rows::{field_label, Colors, Object, Objects, Request, Rows};
 use super::search_field::{search_field, SEARCH_H};
@@ -35,6 +36,7 @@ use super::table_editor::{
     ability_kind, uses_field, CellId, OpenCell, Preview, SortBy, TableDialog, TableEditorState,
 };
 use super::theme::Palette;
+use crate::engine::assets::asset_type::AssetType;
 
 const TOOLBAR_H: f32 = 34.0;
 const STRIP_H: f32 = 30.0;
@@ -135,21 +137,14 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
             });
         let frame = DocumentFrame {
             path: &path,
-            kind: selection.as_ref().map_or(
-                if state.is_one_row() {
-                    "Data asset"
-                } else {
-                    "Table"
-                },
-                |s| s.1.as_str(),
-            ),
-            icon: icons
-                .get(selection.as_ref().map_or(
-                    crate::engine::assets::asset_type::AssetType::Table.icon(),
-                    |s| s.2,
-                ))
-                .copied(),
-            color: "scripting",
+            kind: BrowserKind::of_type(AssetType::Table),
+            icons,
+            part: selection.as_ref().map(|(name, kind, icon, color)| Part {
+                name,
+                kind,
+                icon,
+                color: *color,
+            }),
             hints: &[
                 ("F2", "Edit"),
                 ("Tab", "Next"),
@@ -163,7 +158,6 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
             strips(ui, state);
             frame.pinned(
                 ui,
-                None,
                 state,
                 |ui, state| details(ui, id, icons, assets, state),
                 row_actions,
@@ -192,8 +186,8 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                     let mut body = |ui: &mut Ui, state: &mut TableEditorState| {
                         details(ui, id, icons, assets, state)
                     };
-                    if let Some((name, _, _, tint)) = selection.as_ref() {
-                        frame.pinned(ui, Some((name, *tint)), state, body, row_actions);
+                    if selection.is_some() {
+                        frame.pinned(ui, state, body, row_actions);
                     } else {
                         frame.details(ui, ui.available(), |ui| body(ui, state));
                     }
@@ -451,7 +445,7 @@ fn stem(path: &str) -> String {
 fn strips(ui: &mut Ui, state: &mut TableEditorState) {
     let right = state.table().ty().path;
     if state.path != right {
-        let text = format!("The game reads content/{right}, and not this file.");
+        let text = format!("The game reads Content/{right}, and not this file.");
         strip(ui, "other place", &text, &[]);
     }
     if let Some(wrong) = state.open_cell().and_then(|cell| cell.wrong.as_deref()) {
@@ -1418,22 +1412,22 @@ fn details(
     state: &mut TableEditorState,
 ) {
     let Some(row) = state.selected().map(String::from) else {
-        Label::new("Select a row to edit its fields.")
-            .color(ui.style().palette.text_secondary)
-            .show(ui);
+        beside_bars(ui, |ui| {
+            Note::new("Select a row to edit its fields.").show(ui)
+        });
         return;
     };
     let mistakes = state.mistakes();
     let ty = state.table().ty().row;
     let options = UiOptions {
         padding: Vec2::ZERO,
-        spacing: 3.0,
+        spacing: 4.0,
     };
     let is_one_row = state.is_one_row();
     let id = id.with(("details", row.as_str()));
 
-    ui.name_next("details");
-    section(ui, if is_one_row { "Fields" } else { "Row" }, |ui| {
+    let title = if is_one_row { "Fields" } else { "Row" };
+    section_named(ui, "details", title, |ui| {
         if !is_one_row {
             let key_id = id.with("key");
             let mut key = ui
@@ -1589,13 +1583,9 @@ fn row_actions(ui: &mut Ui, state: &mut TableEditorState) {
     let revert = Button::new(if is_one_row { "Revert" } else { "Revert Row" })
         .tooltip("Back to the last saved values")
         .blocked((!changed).then_some("No changes since the last save"));
-    let reset = Button::new(if ui.available_size().x < 205.0 {
-        "Reset Row"
-    } else {
-        "Restore Defaults"
-    })
-    .tooltip("Replace all fields with their default values (Ctrl+Z to undo)")
-    .blocked(defaults.then_some("All fields already have their default values"));
+    let reset = Button::new(if is_one_row { "Reset" } else { "Reset Row" })
+        .tooltip("Back to the default values (Ctrl+Z to undo)")
+        .blocked(defaults.then_some("All fields already have their default values"));
     let bar = ButtonBar::new().right(reset).right(revert);
     let mut area = ui.available();
     area.max.x = area

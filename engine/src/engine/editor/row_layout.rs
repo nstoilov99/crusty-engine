@@ -8,8 +8,8 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::text::Elide;
-use crusty_gui::widgets::{Button, Tooltip};
+use crusty_gui::text::{Elide, FontFamily};
+use crusty_gui::widgets::{marked_text, Button, Tooltip};
 use schema::Value;
 
 use super::theme::Palette;
@@ -21,6 +21,8 @@ pub(super) const END_W: f32 = 24.0;
 pub(super) const GAP: f32 = 4.0;
 /// Of the line that a label has above its field, where the column is too narrow for that.
 pub(super) const LABEL_ABOVE_H: f32 = 20.0;
+/// Between a label and the unit behind it.
+const UNIT_GAP: f32 = 6.0;
 /// Between the edges of a panel and what is in it.
 pub(super) const MARGIN: f32 = 8.0;
 
@@ -117,6 +119,21 @@ impl End<'_> {
     }
 }
 
+/// How large an [`icon_button`] is. Smaller than a field, as it has no edge of its own.
+pub(super) const ICON_BUTTON: f32 = 22.0;
+
+/// A button that belongs to a field, as the eyedropper: a bare picture, which gets a ground
+/// under the pointer. The field is what one sees first.
+pub(super) fn icon_button(ui: &Ui, icon: Option<TextureId>, tip: &str) -> Button {
+    Button::new("")
+        .icon(icon)
+        .icon_tint(ui.style().palette.text_secondary)
+        .ghost()
+        .tooltip(tip)
+        // The keys stay where they are: Ctrl+Z must still undo.
+        .takes_focus(false)
+}
+
 /// The colours of X, Y and Z.
 pub(super) fn axis_colors() -> [Color; 3] {
     let axis = Palette::invariant_axis();
@@ -174,8 +191,12 @@ pub(super) fn label_of(key: &str) -> String {
 #[derive(Clone, Copy, Default)]
 pub(super) struct LabelOf<'a> {
     pub text: &'a str,
+    /// Behind it, for a field with several numbers: that of all of them.
+    pub unit: &'a str,
     /// What the field is for: shown while the pointer rests anywhere in the row.
     pub help: &'a str,
+    /// What a search is for, to be marked in the text.
+    pub mark: &'a str,
     /// Below the help, small: the limits of the number, the key of the whole help.
     pub more: &'a str,
     /// The value is not the default, or not that of the prefab.
@@ -192,12 +213,23 @@ pub(super) fn draw_label(ui: &mut Ui, line: Rect, all: Rect, label: LabelOf<'_>,
         false => style.palette.text_secondary,
     };
     let name = Rect::from_min_size(line.min, Vec2::new((width - GAP).max(0.0), FIELD_H));
-    let shown = ui
-        .painter()
-        .elide(label.text, font, name.width(), Elide::End);
-    let height = ui.painter().measure_text(&shown, font, None).y;
-    let at = Pos2::new(name.min.x, name.center().y - height * 0.5);
-    ui.painter().text(at, &shown, font, color, None);
+    let (small, mono) = (style.fonts.small, FontFamily::Mono);
+    let mut painter = ui.painter();
+    let unit_w = match label.unit {
+        "" => 0.0,
+        unit => painter.measure_text_family(unit, small, None, mono).x + UNIT_GAP,
+    };
+    let shown = painter.elide(label.text, font, name.width() - unit_w, Elide::End);
+    let size = painter.measure_text(&shown, font, None);
+    let at = Pos2::new(name.min.x, name.center().y - size.y * 0.5);
+    marked_text(ui, at, &shown, label.mark, font, color);
+    let mut painter = ui.painter();
+    if unit_w > 0.0 {
+        let height = painter.measure_text_family(label.unit, small, None, mono).y;
+        let at = Pos2::new(at.x + size.x + UNIT_GAP, name.center().y - height * 0.5);
+        let color = style.palette.text_secondary;
+        painter.text_family(at, label.unit, small, color, None, mono);
+    }
     // What somebody types is not to be covered.
     if ui.ctx().text_focused() {
         return;
@@ -215,8 +247,6 @@ pub(super) fn draw_label(ui: &mut Ui, line: Rect, all: Rect, label: LabelOf<'_>,
         "" => tip,
         more => tip.meta(more),
     };
-    // Beside the panel: under the pointer it would cover the rows that come next.
-    let tip = tip.left_of(ui.clip_rect().min.x);
     // Before the fields of the row: a button in it has more to say about itself.
     tip.show_for(ui, if is_cut { name } else { all });
 }

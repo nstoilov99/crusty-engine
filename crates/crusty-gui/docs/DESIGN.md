@@ -34,10 +34,9 @@ better layout instead.
   preset, and one small mark in the accent. The accent never fills or frames what is selected:
   - a row (list, tree, sidebar, palette): a 2px line down its left edge — `Painter::selected_row`,
     with the corners that the hover has in the same list
-  - one of several labels, or a labelled button that is on: a 2px line under the label —
-    `Painter::selected_segment`
-  - an icon button that is on: the icon itself, no line; the line if the icon has colours of
-    its own
+  - one of several labels, or any button that is on, with a label or with an icon alone: a 2px
+    line below it — `Painter::selected_segment`, which `Button::toggled` draws. The icon keeps
+    the colour of text: it is never orange
   - an asset card: the fill of its caption, and the line at its bottom —
     `Painter::selection_line`
   - a status bar chip stands for a tab of the bottom panel while that panel is hidden, and is
@@ -123,11 +122,14 @@ Every control is `metrics.control_height` (24) high, on `input`, with a 1px `str
   metres and degrees one (more if they are there), seconds three, milliseconds two. A field takes
   them by itself; for any other text there is `quantity(1.5, "s")`: `1.500 s`.
 - **X Y Z** — `.axis("X", colour)`: a 3px edge and the letter in the colour of the axis. Never on
-  the border, never as a fill. The unit stands once, in the last field. In a narrow field the unit
-  goes first, then digits after the point (the tooltip has them), then the text is 1px smaller. The
-  letter never goes, and "Mixed" is behind it, or a dash where the word does not fit. One row says
+  the border, never as a fill. The row has three equal columns everywhere, and a vector of two
+  leaves the third one empty. The unit is small and gray after the label, `Position m`: the rows of
+  the engine do it. In a narrow field digits after the point go first (the tooltip has them), then
+  the text is 1px smaller. The letter never goes, and "Mixed" is behind it, or a dash where the word does not fit. One row says
   it in one way: where the word does not fit in one of its fields, `.mixed_dash(true)` gives all of
   them the dash (`DragValue::width_with_axis` is the room that the word needs).
+- **What the game changes** — while it plays, such a value has one decimal and seconds have three,
+  so that it does not jump. The tooltip has all digits.
 - **One of a few** — `segmented_control(ui, id, rect, &labels, active, enabled)`. One Tab stop,
   Left and Right choose. If `segmented_width(ui, &labels)` is more than the room: a `ComboBox`.
 - **Colour** — `ColorField::new(id, &mut colour).alpha(false)`: a swatch that opens the picker, and
@@ -136,6 +138,19 @@ Every control is `metrics.control_height` (24) high, on `input`, with a 1px `str
 - **Only to read** — `ReadSlot::new(text)`, `ReadSlot::number("0.35", "m")`: the weaker
   `Style::read_ground`, no border, no chevron, the text in `text`. `.why("…")` or a `Note` below
   says why it cannot be changed, and where it can.
+
+## Panels of properties
+
+The Inspector and the details of every document are one thing, `property_panel.rs` of the engine. A
+document takes it through `DocumentFrame` and `section(ui, "Tracks", |ui| ..)`.
+
+- Header: the icon on a 40px tile in the colour of the type, the name, and a small line with the
+  kind: `header(ui, tile).say(ui, name, kind)`.
+- A section that folds is a bar over the full width of the panel, 26px, `Bar::new(icon, title)`. Its
+  rows begin 24px from the left, one each 28px, and end 24px before the scroll bar.
+- A group in a section is `SectionTitle`: a small mono label in capitals with a line. There is no
+  other heading, in the settings windows neither.
+- The Details of a graph have their own headings, and their fields the same edges: `field_edges`.
 
 ## Rows of a form
 
@@ -161,16 +176,26 @@ rows share, and 24px at the end for the way back.
 - A search without a result: `EmptyState::nothing_matches(&search)`; `show` returns true to clear it.
 - What a search has found stands out in labels and in texts: `FormRow::mark(query)`, `Note::mark(query)`.
   The letters are on `selection_fill` with a 1px `accent_active` line.
+  Every list, tree and tile does it, with `marked_text(ui, at, text, query, size, colour)`; bold is not
+  for it. What has the letters in its name comes before what has them in its explanation.
 - Nothing there yet: `EmptyState::new("No sounds yet").button(Button::new("Import…"))`.
 - Off for a reason: `Button::blocked(Some("Select one object to rename it"))` and
   `ui.menu_item_blocked(label, keys, why)`. The tooltip has the reason; `None` is on.
 
+## To add something
+
+Two forms, both outlined and with the plus: `Button::add(ui, "Add")` in the bar of a panel, and
+`Button::add(ui, "Add Track")` under its list, at the left and as wide as its words. Under 240px
+the one in a bar is the plus alone.
+
 ## Tooltips
 
 At most 320px wide. The first line of the text is the name and the key, and what comes after a line
-break is quieter below it. It is under the thing (`show_tooltip_for`, `Tooltip::show_for`), beside
-the menu or the list if the thing is a row of one, and beside the panel for the row of a form
-(`Tooltip::of_row`): never over what one goes to next.
+break is quieter below it. It is never over what one goes to next, and it finds its place itself:
+
+- anything in a `FormRow` or in a `ScrollArea`: beside the panel, at the height of its row
+- the row of a menu or a list: beside that
+- a button of a toolbar: under it, inside its own panel
 
 ## Previews and canvases
 
@@ -181,8 +206,12 @@ caps, what is most useful first. What is no key has only words: `("", "Drag a di
 Where a canvas has two parts, the hints are those of the part under the pointer, and so is what F
 does there: "Frame" for the 3D picture, "Fit" for the timeline.
 
-A playhead is a 1px line in `text`, with its time in a tag. Yellow stays for what is selected, and
-the start and the end are lines in `text_secondary`. A playhead out of sight leaves its tag at that
+Every 3D picture stands on the same ground: `stage(ui, view, preview, joints)` paints the background and
+the floor, whose squares are 0.1, 1 or 10 m wide. "Floor" in View turns it off for all of them.
+
+A playhead is a 1px line in `text`, with its value on a chip: `ValueChip`, dark mono digits on near
+white, a time as `moment(seconds)`: `0.333 s`. Yellow stays for what is selected, and
+the start and the end are lines in `text_secondary`. A playhead out of sight leaves its chip at that
 edge, as a button that brings it back. What plays is above the picture: play, to the start, a step
 back, a step forward, loop, the time.
 
@@ -202,17 +231,16 @@ A click has at least 22 by 22 px to hit, also at a lock, an eye and a checkbox.
 Two sizes for every asset-typed property (mesh, material slot, animation clip, sound, script):
 
 - **Big** — a 44px picture (`window` fill, 1px `stroke` frame, 2px bottom edge in the asset's
-  `type_colors` entry; an icon if there is no picture), beside it the name and below that two quiet
-  buttons: the eyedropper takes the asset that is selected in the browser, the other one shows it
+  `type_colors` entry; an icon if there is no picture), beside it the name and below that two bare
+  icons of 22px in `text_secondary`, with a ground under the pointer: the eyedropper takes the asset that is selected in the browser, the other one shows it
   there.
 - **One line** — as high as every control, for lists and wherever there is less than 170px. The
   picture is inside the field, and the two buttons are behind it.
-- The buttons are always there, at the right end, whatever is chosen. In a column of less than
-  150px the label goes above the field, which gets the whole width.
+- The buttons are always there, at the right end, whatever is chosen. Where the name would have
+  less than 160px the label goes above the field, which gets the whole width.
 - The name has no folder and no ending, and is cut in the middle; the tooltip has the path. "None"
   in secondary; a missing one in `status.error`; "inherited" behind the name of one that comes from
-  a parent. A field that can only be read has the ground of a `ReadSlot`. Beside a big picture
-  its name can have two lines.
+  a parent. A field that can only be read has the ground of a `ReadSlot`.
 - Names and icons of the kinds come from `AssetType` (`name_of`, `icon_of`, `plural`).
 
 **Picker popover** is E3 (`popover_alpha`, `stroke_strong` border): search auto-focused,
@@ -232,7 +260,7 @@ One settings-window shell, two documents, told apart only by the title-bar scope
 - **Project Settings** — checked-in `project.ron`; dirties the project, saves with ⌘S. Its Input page is saved with it, in `content/input/default.input`.
 
 Anatomy: 36px title bar (title + scope chip + search ⌘F) · 158px flat sidebar (categories,
-current = `selection.fill`) · content = 26px E2 section bars + 28px rows (170px label column
+current = `selection.fill`) · content = `SectionTitle`s + 28px rows (170px label column
 in text-secondary, control left-aligned) · footer bar (mono file path + save state).
 
 - Modified-from-default: as in every form, the label in text-primary and the arrow back at the
@@ -243,6 +271,8 @@ in text-secondary, control left-aligned) · footer bar (mono file path + save st
 - Reset All… = quiet danger-outline in the footer; filled danger stays in the confirm dialog.
 - Asset-typed settings (default scenes, …) reuse the asset reference field unchanged.
 - Help is the tooltip of the label.
+- Words: "Reset" goes back to the default, "Revert" to what is saved. The key is "Del". The root of
+  the assets is "Content", never "." or an empty field: `content_folder(ui, id, &mut folder)`.
 
 ## Typography
 

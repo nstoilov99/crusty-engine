@@ -758,12 +758,10 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
             }
             if link.hovered {
                 color = p.text;
-                Tooltip::new(format!("Open {source}"))
-                    .of_row(ui)
-                    .show_for(ui, rect);
+                Tooltip::new(format!("Open {source}")).show_for(ui, rect);
             }
         } else {
-            Tooltip::new(source).of_row(ui).show_for(ui, rect);
+            Tooltip::new(source).show_for(ui, rect);
         }
         ui.painter().text_family(
             Pos2::new(rect.min.x, label_y),
@@ -775,15 +773,12 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
         );
     }
     if resp.hovered || (focus && view.keyboard) {
-        let mut tip = Tooltip::new(message)
-            .meta(format!("{time} UTC · {}", msg.level.prefix()))
-            .outside(row)
-            .of_row(ui);
+        let mut tip = Tooltip::new(message).meta(format!("{time} UTC · {}", msg.level.prefix()));
         if let Some(source) = source {
             tip = tip.path(source);
         }
         if focus && view.keyboard {
-            tip.show_now(ui);
+            tip.show_focused(ui, row);
         } else {
             tip.show_for(ui, row);
         }

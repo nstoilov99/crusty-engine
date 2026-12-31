@@ -7,7 +7,9 @@ use crusty_gui::input::Modifiers;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{paint_chevron, quantity, show_tooltip_for, ChevronDirection};
+use crusty_gui::widgets::{quantity, show_tooltip_for, ChevronDirection};
+
+use crate::engine::editor::value_chip::{moment, ValueChip};
 
 pub(super) const RULER_H: f32 = 22.0;
 /// Room at both sides, so that the first and the last moment can be taken by the pointer.
@@ -20,8 +22,6 @@ const LEAST_SEEN: f32 = 0.05;
 const BAR_H: f32 = 12.0;
 /// Between the tag with the time of now and a number of the ruler.
 const TAG_GAP: f32 = 4.0;
-/// More room in the tag for the arrow to a playhead that is out of sight.
-const ARROW_W: f32 = 14.0;
 
 /// The part of the time that is seen. All of it at first.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,6 +83,17 @@ enum Side {
     Before,
     Inside,
     After,
+}
+
+impl Side {
+    /// From the chip at the edge to the playhead.
+    fn arrow(self) -> Option<ChevronDirection> {
+        match self {
+            Self::Before => Some(ChevronDirection::Left),
+            Self::Inside => None,
+            Self::After => Some(ChevronDirection::Right),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -152,27 +163,29 @@ impl Timeline {
         }
     }
 
-    /// The tag of the playhead in the ruler, and what it says. It is at the edge if the
+    /// Where the time of the playhead is in the ruler, and its chip. It is at the edge if the
     /// playhead is out of sight there.
-    fn tag(&self, ui: &mut Ui, now: f32) -> (Rect, String) {
+    fn tag(&self, ui: &mut Ui, now: f32, is_hovered: bool) -> (Rect, ValueChip) {
         let ruler = self.ruler();
-        let text = quantity(now, "s");
-        let font = ui.style().fonts.small;
-        let mono = FontFamily::Mono;
-        let width = ui.painter().measure_text_family(&text, font, None, mono).x + 10.0;
-        let (width, least) = match self.side_of(now) {
-            Side::Inside => (width, ruler.min.y + 1.0),
+        let side = self.side_of(now);
+        let chip = match side.arrow() {
+            None => ValueChip::new(moment(now)),
+            Some(to) => ValueChip::new(moment(now)).arrow(to, is_hovered),
+        };
+        let width = chip.size(ui).x;
+        let least = match side {
+            Side::Inside => ruler.min.y + 1.0,
             // It is a button then, as high as there is room.
-            _ => (width + ARROW_W, ruler.min.y),
+            _ => ruler.min.y,
         };
         let most = (ruler.max.x - width).max(ruler.min.x);
         let left = (self.x_of(now) - width * 0.5).clamp(ruler.min.x, most);
-        let bottom = match self.side_of(now) {
+        let bottom = match side {
             Side::Inside => ruler.max.y - 5.0,
             _ => ruler.max.y,
         };
         let (min, max) = (Pos2::new(left, least), Pos2::new(left + width, bottom));
-        (Rect::from_min_max(min, max), text)
+        (Rect::from_min_max(min, max), chip)
     }
 
     /// `now` has its time in a tag of its own: no other number is under it.
@@ -185,7 +198,7 @@ impl Timeline {
         }
         let (step, decimals) = (self.step(), self.decimals());
         let font = style.fonts.small;
-        let (tag, _) = self.tag(ui, now);
+        let (tag, _) = self.tag(ui, now, false);
         let last = self.time_at(ruler.max.x);
         let first = (self.time_at(ruler.min.x) / step - 1e-3).ceil() as usize;
         for at in first..=(last / step + 1e-3) as usize {
@@ -223,14 +236,9 @@ impl Timeline {
     /// The playhead with its time. It is near white: yellow is for what is selected. If it is
     /// out of sight its tag is a button at that edge, which brings it back.
     pub fn playhead(&self, ui: &mut Ui, id: Id, now: f32, seen: &mut Seen) {
-        let (tag, text) = self.tag(ui, now);
-        let side = self.side_of(now);
-        let style = ui.style();
-        let palette = style.palette;
-        let (font, mono) = (style.fonts.small, FontFamily::Mono);
-        let size = ui.painter().measure_text_family(&text, font, None, mono);
-        let mut at = tag.center() - size * 0.5;
-        if side == Side::Inside {
+        let (tag, chip) = self.tag(ui, now, false);
+        if self.side_of(now) == Side::Inside {
+            let color = ui.style().palette.text;
             let (x, ruler) = (self.x_of(now).round(), self.ruler());
             let mut painter = ui.painter();
             // At the left of its place: the line of a marker at the same time is at the right.
@@ -238,47 +246,27 @@ impl Timeline {
                 Pos2::new(x - 1.0, ruler.max.y),
                 Pos2::new(x, self.rect.max.y),
             );
-            painter.rect_filled(line, 0.0, palette.text);
-            painter.rect_filled(tag, style.rounding.small, palette.active);
+            painter.rect_filled(line, 0.0, color);
             painter.triangle(
                 Pos2::new(x - 4.5, tag.max.y),
                 Pos2::new(x + 3.5, tag.max.y),
                 Pos2::new(x - 0.5, ruler.max.y + 1.0),
-                palette.text,
+                color,
             );
-        } else {
-            ui.name_next("to playhead");
-            let response = ui.interact(id, tag);
-            ui.record(id, WidgetKind::Button, "to playhead", tag);
-            let fill = match response.hovered {
-                true => palette.stroke_strong,
-                false => palette.active,
-            };
-            ui.painter().rect_filled(tag, style.rounding.small, fill);
-            let (direction, arrow, shift) = match side {
-                Side::Before => (ChevronDirection::Left, tag.min.x + 10.0, ARROW_W * 0.5),
-                _ => (ChevronDirection::Right, tag.max.x - 10.0, -ARROW_W * 0.5),
-            };
-            at.x += shift;
-            let center = Pos2::new(arrow, tag.center().y);
-            paint_chevron(
-                &mut ui.ctx_mut().paint,
-                center,
-                3.5,
-                1.5,
-                direction,
-                palette.text,
-            );
-            if response.hovered {
-                ui.ctx_mut().set_cursor_icon(CursorIcon::Pointer);
-            }
-            show_tooltip_for(ui, tag, "Show Playhead");
-            if response.clicked {
-                seen.center_on(now, self.length);
-            }
+            chip.paint(ui, tag);
+            return;
         }
-        ui.painter()
-            .text_family(at, &text, font, palette.text, None, mono);
+        ui.name_next("to playhead");
+        let response = ui.interact(id, tag);
+        ui.record(id, WidgetKind::Button, "to playhead", tag);
+        if response.hovered {
+            ui.ctx_mut().set_cursor_icon(CursorIcon::Pointer);
+        }
+        self.tag(ui, now, response.hovered).1.paint(ui, tag);
+        show_tooltip_for(ui, tag, "Show Playhead");
+        if response.clicked {
+            seen.center_on(now, self.length);
+        }
     }
 
     /// Goes where the pointer is held down in `rect`. Returns the time there. A press on the
@@ -292,7 +280,7 @@ impl Timeline {
             ui.ctx_mut().set_cursor_icon(CursorIcon::ResizeEw);
         }
         let is_over = ui.contains_pointer(rect);
-        let tag = self.tag(ui, now).0;
+        let tag = self.tag(ui, now, false).0;
         let input = &ui.ctx().input;
         let (wheel, pointer) = (input.scroll_delta, input.pointer_pos);
         if let Some(at) = pointer.filter(|_| is_over && wheel != Vec2::ZERO) {

@@ -1,22 +1,36 @@
 //! Shared canvas, hint and scrollable Details column for asset tabs.
-use super::graph_dock_panels_crusty::header;
-use super::icons::own_colors;
-use super::theme::tokens::{asset_color, asset_deep_color, NodeTone};
+use std::collections::HashMap;
+
+use super::asset_browser::BrowserKind;
+use super::asset_browser_crusty::type_color;
+use super::property_panel::{self, header, rows_area, Bar, Tile};
+use super::row_layout::{END_W, MARGIN};
 use crate::engine::assets::import::asset_label;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::widgets::{show_tooltip_for, CollapsingHeader, HintStrip, ScrollArea, Splitter};
+use crusty_gui::widgets::{show_tooltip_for, HintStrip, ScrollArea, Splitter};
 
 pub struct DocumentFrame<'a> {
     pub path: &'a str,
-    pub kind: &'a str,
-    pub icon: Option<TextureId>,
-    /// Asset palette key, e.g. "geometry".
-    pub color: &'a str,
+    /// The picture, the colour and the words of the header, as in the asset browser.
+    pub kind: BrowserKind,
+    pub icons: &'a HashMap<String, TextureId>,
     /// What the mouse and the keys do in the canvas. See [`HintStrip`].
     pub hints: &'a [(&'a str, &'a str)],
+    /// What the details are about, if that is only a part of the document.
+    pub part: Option<Part<'a>>,
+}
+
+/// A row of a table, for the header of the details.
+pub struct Part<'a> {
+    pub name: &'a str,
+    /// Where it is: `Row 3 of abilities`.
+    pub kind: &'a str,
+    /// A file stem in `engine/icons`.
+    pub icon: &'a str,
+    pub color: Color,
 }
 
 impl DocumentFrame<'_> {
@@ -51,54 +65,44 @@ impl DocumentFrame<'_> {
             spacing: 0.0,
         };
         let shared = std::cell::RefCell::new(state);
-        let result = ui.heavier_text(|ui| {
-            ui.run_at(rect, Direction::TopDown, id, opts, |ui| {
-                let width = rect.width().max(1.0);
-                let default = (1.0 - 360.0 * s / width).max(0.35);
-                Splitter::horizontal("Details")
-                    .default_ratio(default)
-                    .min_sizes(180.0 * s, 260.0 * s)
-                    .show(
-                        ui,
-                        |ui| {
-                            let room = ui.available();
-                            let bottom = (room.max.y - HintStrip::HEIGHT).max(room.min.y);
-                            let body = Rect::from_min_max(room.min, Pos2::new(room.max.x, bottom));
-                            let foot = Rect::from_min_max(Pos2::new(room.min.x, bottom), room.max);
-                            let pad = st.spacing.padding;
-                            ui.painter().rect_filled(foot, 0.0, st.palette.header);
-                            let inside = Rect::from_min_max(
-                                Pos2::new(foot.min.x + pad, foot.min.y),
-                                Pos2::new(foot.max.x - pad, foot.max.y),
-                            );
-                            HintStrip::new(self.hints).show_in(ui, inside);
-                            ui.run_at(body, Direction::TopDown, id.with("canvas"), opts, |ui| {
-                                ui.set_clip(body.intersect(ui.clip_rect()));
-                                canvas(ui, body, &mut shared.borrow_mut())
-                            })
-                            .0
-                        },
-                        |ui| details(ui, &mut shared.borrow_mut()),
-                    )
-                    .0
-            })
-            .0
-        });
-        ui.ctx_mut().style = st;
-        result
+        ui.run_at(rect, Direction::TopDown, id, opts, |ui| {
+            let width = rect.width().max(1.0);
+            let default = (1.0 - 360.0 * s / width).max(0.35);
+            Splitter::horizontal("Details")
+                .default_ratio(default)
+                .min_sizes(180.0 * s, 260.0 * s)
+                .show(
+                    ui,
+                    |ui| {
+                        let room = ui.available();
+                        let bottom = (room.max.y - HintStrip::HEIGHT).max(room.min.y);
+                        let body = Rect::from_min_max(room.min, Pos2::new(room.max.x, bottom));
+                        let foot = Rect::from_min_max(Pos2::new(room.min.x, bottom), room.max);
+                        let pad = st.spacing.padding;
+                        ui.painter().rect_filled(foot, 0.0, st.palette.header);
+                        let inside = Rect::from_min_max(
+                            Pos2::new(foot.min.x + pad, foot.min.y),
+                            Pos2::new(foot.max.x - pad, foot.max.y),
+                        );
+                        HintStrip::new(self.hints).show_in(ui, inside);
+                        ui.run_at(body, Direction::TopDown, id.with("canvas"), opts, |ui| {
+                            ui.set_clip(body.intersect(ui.clip_rect()));
+                            // Small text on a picture or a grid.
+                            ui.heavier_text(|ui| canvas(ui, body, &mut shared.borrow_mut()))
+                        })
+                        .0
+                    },
+                    |ui| details(ui, &mut shared.borrow_mut()),
+                )
+                .0
+        })
+        .0
     }
 
-    /// Also used alone for a document made of just one property sheet.
-    pub fn details(&self, ui: &mut Ui, rect: Rect, body: impl FnOnce(&mut Ui)) {
-        self.sheet(ui, rect, None, body);
-    }
-
-    /// Reserve a button bar outside the scroll area, aligned to the actual field edge
-    /// (the scrollbar takes some of the width only when the sheet overflows).
+    /// [`details`](Self::details) with a button bar below them, which ends where the fields do.
     pub fn pinned<T>(
         &self,
         ui: &mut Ui,
-        title: Option<(&str, Color)>,
         state: &mut T,
         body: impl FnOnce(&mut Ui, &mut T),
         actions: impl FnOnce(&mut Ui, &mut T),
@@ -108,12 +112,12 @@ impl DocumentFrame<'_> {
         let height = st.metrics.control_height + 12.0;
         let y = (rect.max.y - height).max(rect.min.y);
         let sheet = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, y));
-        let end = self.sheet(ui, sheet, title, |ui| body(ui, state));
+        self.details(ui, sheet, |ui| body(ui, state));
         let foot = Rect::from_min_max(Pos2::new(rect.min.x, y), rect.max);
         ui.painter().rect_filled(foot, 0.0, st.palette.header);
         let bar = Rect::from_min_max(
-            foot.min + Vec2::new(st.spacing.padding, 5.0),
-            Pos2::new(end - super::row_layout::END_W, rect.max.y),
+            foot.min + Vec2::new(MARGIN, 5.0),
+            Pos2::new(rect.max.x - ScrollArea::GUTTER - END_W, rect.max.y),
         );
         let opts = UiOptions {
             padding: Vec2::ZERO,
@@ -128,64 +132,49 @@ impl DocumentFrame<'_> {
         );
     }
 
-    fn sheet(
-        &self,
-        ui: &mut Ui,
-        rect: Rect,
-        title: Option<(&str, Color)>,
-        body: impl FnOnce(&mut Ui),
-    ) -> f32 {
-        let mut end = rect.max.x;
-        let st = ui.style();
-        let pad = st.spacing.padding;
-        let opts = UiOptions {
-            padding: Vec2::splat(pad),
-            spacing: pad * 0.5,
+    /// The header and the sections. Used alone for a document that is nothing else.
+    pub fn details(&self, ui: &mut Ui, rect: Rect, body: impl FnOnce(&mut Ui)) {
+        let options = UiOptions {
+            padding: Vec2::new(0.0, 4.0),
+            spacing: 0.0,
         };
-        ui.painter().rect_filled(rect, 0.0, st.palette.panel);
+        let color = ui.style().palette.panel;
+        ui.painter().rect_filled(rect, 0.0, color);
         let id = details_id(self.path);
         let wanted = ui.ctx_mut().memory.data_remove::<Reveal>(id);
-        ui.heavier_text(|ui| {
-            ui.run_at(rect, Direction::TopDown, id, opts, |ui| {
-                let area = ScrollArea::new(ui.available_size().y);
-                let area = match wanted {
-                    Some(Reveal { top, bottom }) => area.reveal(top, bottom),
-                    None => area,
-                };
-                area.auto_shrink(false).inset(0.0).show(ui, |ui| {
-                    end = ui.available().max.x;
-                    let start = ui.cursor().y;
-                    let memory = &mut ui.ctx_mut().memory;
-                    memory.data_insert(id.with("start"), start);
-                    let tone = NodeTone {
-                        line: asset_color(self.color),
-                        deep: title.map_or_else(
-                            || asset_deep_color(self.color).with_alpha(0.28),
-                            |(_, tint)| st.palette.panel.lerp(tint, 0.12),
-                        ),
-                        icon: title.map_or(own_colors(false), |(_, color)| color),
-                    };
-                    let top = ui.cursor();
-                    header(
-                        ui,
-                        self.icon,
-                        &tone,
-                        title.map_or_else(|| asset_label(self.path), |(name, _)| name),
-                        Some(self.kind),
-                        &st,
-                    );
-                    let tip = title.map(|(name, _)| format!("{name}\n{}", self.path));
-                    show_tooltip_for(
-                        ui,
-                        Rect::from_min_max(top, Pos2::new(ui.available().max.x, ui.cursor().y)),
-                        tip.as_deref().unwrap_or(self.path),
-                    );
-                    body(ui);
-                });
-            })
+        ui.run_at(rect, Direction::TopDown, id, options, |ui| {
+            self.header(ui);
+            let wanted = wanted.map(|it| (it.top, it.bottom));
+            rows_area(ui, wanted, |ui| {
+                let start = ui.cursor().y;
+                let memory = &mut ui.ctx_mut().memory;
+                memory.data_insert(id.with("start"), start);
+                body(ui);
+            });
         });
-        ui.ctx_mut().style = st;
-        end
+    }
+
+    fn header(&self, ui: &mut Ui) {
+        let icon = |stem: &str| self.icons.get(stem).copied();
+        let file = asset_label(self.path);
+        let (tile, name, kind) = match &self.part {
+            Some(part) => {
+                let (icon, color) = (icon(part.icon), part.color);
+                (Tile { icon, color }, part.name, part.kind)
+            }
+            None => {
+                let (icon, color) = (icon(self.kind.icon), type_color(self.kind.ty));
+                (Tile { icon, color }, file, self.kind.name)
+            }
+        };
+        let top = ui.cursor();
+        header(ui, tile).say(ui, name, kind);
+        let rect = Rect::from_min_max(top, Pos2::new(ui.available().max.x, ui.cursor().y));
+        let tip = match self.part {
+            Some(_) => format!("{name}\n{}", self.path),
+            None => self.path.to_string(),
+        };
+        show_tooltip_for(ui, rect, &tip);
     }
 }
 
@@ -210,24 +199,29 @@ pub fn reveal(ui: &mut Ui, path: &str, rect: Rect) {
     }
 }
 
+/// A bar over the full width, and rows below it: `body` draws one after the other.
 pub fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     section_that_is(ui, title, true, body);
 }
 
 /// `is_open` until somebody folds it, or opens it.
 pub fn section_that_is(ui: &mut Ui, title: &str, is_open: bool, body: impl FnOnce(&mut Ui)) {
-    // Folding one section must not change the IDs of all the following fields.
     let id = ui.alloc_id(("properties", title));
-    CollapsingHeader::new(title)
-        .default_open(is_open)
-        .band()
-        .show(ui, |ui| {
-            let opts = UiOptions {
-                padding: Vec2::ZERO,
-                spacing: ui.style().spacing.item,
-            };
-            let rect = Rect::from_min_size(ui.cursor(), ui.available_size());
-            let (_, used) = ui.run_at(rect, Direction::TopDown, id, opts, body);
-            ui.allocate(used.size());
-        });
+    let bar = Bar {
+        id: Some(id),
+        is_open,
+        ..Bar::new(None, title)
+    };
+    property_panel::section(ui, bar, body);
+}
+
+/// For a `title` that changes: it stays open or closed, and scripts always find it as `name`.
+pub fn section_named(ui: &mut Ui, name: &str, title: &str, body: impl FnOnce(&mut Ui)) {
+    let id = ui.alloc_id(("properties", name));
+    let bar = Bar {
+        id: Some(id),
+        name,
+        ..Bar::new(None, title)
+    };
+    property_panel::section(ui, bar, body);
 }

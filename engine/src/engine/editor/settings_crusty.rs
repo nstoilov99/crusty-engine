@@ -694,7 +694,7 @@ fn ask_to_reset(
 ) {
     let (title, message, does) = match reset {
         Reset::Prefs => (
-            "Restore defaults?",
+            "Reset preferences?",
             "All preferences go back to how they were when you first started the editor. Your \
              keyboard shortcuts will stay unchanged.",
             "Reset Preferences",

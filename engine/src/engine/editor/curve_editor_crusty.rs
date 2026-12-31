@@ -15,13 +15,16 @@
 //! Policy lives in `curve_editor`: glyphs, footer state, snapping and clamping
 //! are decided — and tested — there. This file draws what those say.
 
+use super::asset_browser::BrowserKind;
 use super::asset_docs::{
     split_bar,
     transport::{Transport, Wish},
 };
-use super::document_frame::{section, DocumentFrame};
+use super::document_frame::{section, section_named, DocumentFrame};
 use super::row_layout::END_W;
+use super::value_chip::{moment, ValueChip};
 use super::viewport_crusty::curve_snap;
+use crate::engine::assets::asset_type::AssetType;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key as UiKey, Modifiers};
@@ -150,9 +153,9 @@ pub fn curve_editor_panel(
     let path = state.path.clone();
     let frame = DocumentFrame {
         path: &path,
-        kind: "Curve",
-        icon: icons.get("curve").copied(),
-        color: "animation",
+        kind: BrowserKind::of_type(AssetType::Curve),
+        icons,
+        part: None,
         hints: &[
             ("Double-click", "Add a key"),
             ("Shift", "Select more"),
@@ -300,8 +303,7 @@ pub fn curve_editor_panel(
                     [] => "Keys".to_string(),
                     keys => format!("{label} · {} Keys", keys.len()),
                 };
-                ui.name_next("Keys");
-                section(ui, &title, |ui| key_details(ui, state));
+                section_named(ui, "Keys", &title, |ui| key_details(ui, state));
             }
         },
     );
@@ -317,9 +319,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
     let w = ui.available_size().x - END_W;
     let mut duration = state.doc.duration();
     let saved = state.saved.duration();
-    let row = FormRow::new("Length")
-        .label_width(90.0)
-        .help("Scale all key times together, preserving the shape");
+    let row = FormRow::new("Length").help("Scale all key times together, preserving the shape");
     if duration > 0.0 && !(0..state.doc.tracks.len()).any(|i| state.is_locked(i)) {
         let edit = row
             .reset((saved != duration && saved > 0.0).then(|| format!("{saved:.3} s")))
@@ -355,7 +355,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             let edit = TextEdit::new(&mut state.new_track)
                 .request_focus(start)
                 .hint("Track name")
-                .width((w - h - st.spacing.item).max(1.0))
+                .width((w - h - 4.0).max(1.0))
                 .show_full(ui);
             ui.name_next("confirm track");
             let add = Button::new("")
@@ -555,12 +555,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
     }
     if !state.adding_track {
         ui.name_next("add track");
-        if Button::new("Add Track")
-            .exact_size(Vec2::new(w, h))
-            .icon(icons.get("add").copied())
-            .show(ui)
-            .clicked
-        {
+        if Button::add(ui, "Add Track").show(ui).clicked {
             state.adding_track = true;
             state.new_track.clear();
         }
@@ -679,7 +674,6 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
                 .filter(|old| Some(*old) != value)
                 .map(|old| format!("{old:.3} {unit}"));
             let edit = FormRow::new(label)
-                .label_width(90.0)
                 .reset(default)
                 .reset_to("saved value")
                 .help(if is_time {
@@ -713,7 +707,6 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
         }
         let mut shape = state.shape();
         FormRow::new("Shape")
-            .label_width(90.0)
             .help("How the curve leaves the key. Free lets you drag the handles.")
             .show(ui, |ui| {
                 ui.name_next("shape");
@@ -749,7 +742,6 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
             let mut linked = state.footer().tangent == Some(TangentMode::User);
             let before = linked;
             FormRow::new("Link handles")
-                .label_width(90.0)
                 .help("Move both handles together")
                 .show(ui, |ui| Checkbox::new(&mut linked, "").show(ui));
             if before != linked {
@@ -766,9 +758,7 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
                 ArmSide::In => tr.in_tangent(arm.index),
                 ArmSide::Out => tr.out_tangent(arm.index),
             };
-            FormRow::new("Slope")
-                .label_width(90.0)
-                .show(ui, |ui| ReadSlot::new(&format!("{slope:.3} /s")).show(ui));
+            FormRow::new("Slope").show(ui, |ui| ReadSlot::new(&format!("{slope:.3} /s")).show(ui));
         }
     }
 }
@@ -1561,25 +1551,17 @@ fn draw_playhead(ui: &mut Ui, scope: &CanvasScope, s: f32, state: &CurveEditorSt
         st.metrics.border,
         st.palette.text,
     );
-    let label = quantity(state.playhead, "s");
-    let size = p.measure_text_family(&label, st.fonts.small, None, FontFamily::Mono);
-    let width = size.x + 12.0 * s;
+    let chip = ValueChip::new(moment(state.playhead));
+    let width = chip.size(ui).x;
     let left = (x - width * 0.5)
         .min(r.max.x - width)
         .max(r.min.x + 38.0 * s);
-    let chip = Rect::from_min_size(
+    let place = Rect::from_min_size(
         Pos2::new(left, r.min.y + s),
         Vec2::new(width, (AXIS_STRIP_H - 2.0) * s),
     );
-    p.rect_filled(chip, st.rounding.small, st.palette.text);
-    p.text_family(
-        chip.center() - size * 0.5,
-        &label,
-        st.fonts.small,
-        st.palette.input,
-        None,
-        FontFamily::Mono,
-    );
+    chip.paint(ui, place);
+    let mut p = ui.painter();
     for (i, v) in state.playhead_readouts() {
         let c = to_screen(scope, vpu, state.playhead, v);
         p.circle_filled(c, 3.0 * s, track_tint(state, i));
