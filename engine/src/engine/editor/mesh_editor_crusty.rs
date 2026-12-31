@@ -78,6 +78,7 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
                     .takes_focus(false)
                     .show(ui)
                     .clicked;
+                ui.add_space(12.0);
                 Checkbox::new(&mut data.show_bounds, "Bounds").show(ui);
             });
             let view = Rect::from_min_max(Pos2::new(rect.min.x, ui.cursor().y + 4.0), rect.max);

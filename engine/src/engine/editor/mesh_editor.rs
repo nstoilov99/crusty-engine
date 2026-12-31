@@ -410,7 +410,7 @@ impl MeshPreviewState {
         if let Some(bind) = &self.bind {
             self.mesh_center = bind.center;
             self.mesh_radius = (bind.size.length() * 0.5).max(0.001);
-            self.orbit_yaw = 160.0_f32.to_radians();
+            self.orbit_yaw = 20.0_f32.to_radians();
             self.orbit_pitch = 8.0_f32.to_radians();
         }
     }
