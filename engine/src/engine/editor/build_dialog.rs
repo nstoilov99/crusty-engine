@@ -1,8 +1,7 @@
 //! Build Game support for the editor
 //!
-//! Runs the [`Packager`] on a thread and shows its progress in the
-//! File > Build Game submenu. How a game is packaged is not in here: it is in
-//! `crates/cook`, which uses the engine, so `game_client` hands it over.
+//! Runs the [`Packager`] on a thread. `build_window_crusty` shows it. How a game is packaged is
+//! not in here: it is in `crates/cook`, which uses the engine, so `game_client` hands it over.
 
 use super::console::LogMessage;
 use super::local_server::publish_command;
@@ -41,8 +40,8 @@ impl BuildTarget {
     pub fn label(&self) -> &'static str {
         match self {
             BuildTarget::Standalone => "Standalone",
-            BuildTarget::MpClient => "MP Client",
-            BuildTarget::MpServer => "MP Server",
+            BuildTarget::MpClient => "Online game",
+            BuildTarget::MpServer => "Server",
         }
     }
 }
@@ -167,6 +166,10 @@ fn export_preamble(settings: &BuildSettings) -> Vec<String> {
 }
 
 pub struct BuildDialog {
+    /// Whether its window is there. A build goes on without it.
+    pub open: bool,
+    /// The last lines of the log, for the window.
+    recent: Vec<String>,
     pub settings: BuildSettings,
     pub state: BuildState,
     pub build_log: Arc<Mutex<Vec<String>>>,
@@ -181,6 +184,12 @@ pub struct BuildDialog {
     pub wait_for: Option<String>,
 }
 
+/// So many lines of the log are in the window. The console has all of them.
+const RECENT_LINES: usize = 200;
+
+/// The plugins that go into a game are those of the saved file.
+const UNSAVED: &str = "Save Project Settings first: the build reads the saved file.";
+
 /// What the first step of a build made.
 enum Built {
     /// Its program, and what it was built with: the dialog's settings go on changing.
@@ -192,6 +201,8 @@ enum Built {
 impl BuildDialog {
     pub fn new(packager: Packager) -> Self {
         Self {
+            open: false,
+            recent: Vec::new(),
             packager,
             settings: BuildSettings::default(),
             state: BuildState::Idle,
@@ -218,9 +229,13 @@ impl BuildDialog {
 
         if let Ok(mut log) = self.build_log.lock() {
             for line in log.drain(..) {
+                self.recent.push(line.clone());
                 messages.push(LogMessage::info(format!("[build] {}", line)));
             }
         }
+
+        let old = self.recent.len().saturating_sub(RECENT_LINES);
+        self.recent.drain(..old);
 
         // Check build thread. What it goes on with packs the project's files.
         if let Some(handle) = &self.build_thread {
@@ -281,6 +296,19 @@ impl BuildDialog {
         messages
     }
 
+    pub fn recent_lines(&self) -> &[String] {
+        &self.recent
+    }
+
+    /// Why a build cannot start now.
+    pub fn blocked(&self) -> Option<String> {
+        if export_blocked_by_dirty_project(self.settings.target, self.settings.project_dirty) {
+            return Some(UNSAVED.to_string());
+        }
+        let work = self.wait_for.as_ref()?;
+        Some(format!("Wait until this is done: {work}"))
+    }
+
     /// Whether it reads the project's files right now.
     pub fn is_packing(&self) -> bool {
         self.state == BuildState::Packing
@@ -305,6 +333,7 @@ impl BuildDialog {
         if self.state == BuildState::Building || self.state == BuildState::Packing {
             return;
         }
+        self.recent.clear();
 
         let busy = self
             .wait_for
@@ -321,9 +350,7 @@ impl BuildDialog {
         let target = self.settings.target;
 
         if export_blocked_by_dirty_project(target, self.settings.project_dirty) {
-            let msg = "Save the project settings before exporting — the export's \
-                       plugin feature set comes from the saved project.ron."
-                .to_string();
+            let msg = UNSAVED.to_string();
             if let Ok(mut log) = self.build_log.lock() {
                 log.push(format!("ERROR: {msg}"));
             }
@@ -494,13 +521,13 @@ mod tests {
 
         match &dialog.state {
             BuildState::Failed { error } => {
-                assert!(error.contains("Save the project settings"), "{error}")
+                assert!(error.contains("Save Project Settings"), "{error}")
             }
             other => panic!("expected Failed, got {other:?}"),
         }
         let log = dialog.build_log.lock().expect("lock");
         assert!(
-            log.iter().any(|l| l.contains("Save the project settings")),
+            log.iter().any(|l| l.contains("Save Project Settings")),
             "the reason has to reach the build log: {log:?}"
         );
     }

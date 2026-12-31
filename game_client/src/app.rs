@@ -4376,7 +4376,6 @@ impl App {
                         build_dialog,
                         console_messages: &mut console.messages,
                         icons,
-                        theme: &theme,
                         scene_name: &current_scene_name,
                         in_prefab,
                         plugin_panels: &plugin_panel_entries,
@@ -4913,6 +4912,8 @@ impl App {
                     );
                 }
                 {
+                    use rust_engine::engine::editor::build_window_crusty::build_window;
+                    build_window(ui, build_dialog, icons);
                     settings_crusty::editor_prefs_window(ui, settings, settings_keymap, icons);
                     let ctx = settings_crusty::ProjectCtx {
                         plugin_pages: plugin_set.settings_pages_mut(),

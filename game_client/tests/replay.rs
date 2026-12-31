@@ -937,11 +937,11 @@ mod editor {
         }
         let steps = "(steps: [
             (frame: 3, do: Click(widget: \"menu/File\")),
-            (frame: 7, do: Click(widget: \"menu/File/Build Game\")),
+            (frame: 7, do: Click(widget: \"menu/File/Build Game…\")),
             (frame: 12, do: AssertNamed),
-            (frame: 12, do: AssertWidget(widget: \"menu/File/Build Game/Target\", value: \"Standalone\")),
+            (frame: 12, do: AssertWidget(widget: \"Build Game/Target/Standalone\", checked: true)),
             (frame: 13, do: Tap(key: Escape)),
-            (frame: 15, do: Tap(key: Escape)),
+            (frame: 15, do: AssertWidget(widget: \"Build Game\", exists: false)),
 
             (frame: 18, do: Click(widget: \"toolbar/search\")),
             (frame: 23, do: AssertNamed),
