@@ -475,24 +475,24 @@ fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, changed: &str) -> Option<usiz
             text(ui, row.max.x - 8.0 - width, &found, color);
         } else if let Some(why) = rows.problem_of(at) {
             let center = Pos2::new(row.max.x - 14.0, row.center().y);
-            let around = Rect::from_center_size(center, Vec2::splat(PAGE_H));
+
             if let Some(icon) = ui.ctx().icons.warning {
                 let place = ui.ctx().snap_square(center, 16.0);
                 ui.painter().image(place, icon, Color::WHITE);
             }
-            if ui.contains_pointer(around) {
-                show_tooltip_for(ui, around, why);
+            if resp.hovered {
+                show_tooltip_for(ui, row, why);
             }
         } else if rows.changed[at] > 0 {
             let dot = Pos2::new(row.max.x - 14.0, row.center().y);
             ui.painter().circle_filled(dot, 2.5, palette.text_secondary);
-            let around = Rect::from_center_size(dot, Vec2::splat(PAGE_H));
-            if ui.contains_pointer(around) {
+
+            if resp.hovered {
                 let changed = match rows.changed[at] {
                     1 => format!("1 setting is {changed}"),
                     count => format!("{count} settings are {changed}"),
                 };
-                show_tooltip_for(ui, around, &changed);
+                show_tooltip_for(ui, row, &changed);
             }
         }
     }
@@ -501,20 +501,54 @@ fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, changed: &str) -> Option<usiz
 
 /// The rows, which scroll if there are more than fit.
 pub(super) fn scrolling<R>(ui: &mut Ui, area: Rect, id: Id, body: impl FnOnce(&mut Ui) -> R) -> R {
-    let mut area = area;
-    area.max.x = area.max.x.min(area.min.x + 760.0);
-    // The scroll bar is in the margin: nothing moves when it comes.
-    let area = Rect::from_min_max(area.min, area.max + Vec2::new(ScrollArea::GUTTER, 0.0));
     let options = UiOptions {
-        padding: Vec2::new(16.0, 8.0),
+        padding: Vec2::ZERO,
         spacing: 0.0,
     };
     let (body, _) = ui.run_at(area, Direction::TopDown, id, options, |ui| {
-        let height = ui.available_size().y;
-        let area = ScrollArea::new(height).auto_shrink(false).keep_gutter();
-        area.inset(0.0).spacing(0.0).show(ui, body)
+        let scroll = ScrollArea::new(area.height())
+            .auto_shrink(false)
+            .keep_gutter();
+        scroll.inset(0.0).spacing(0.0).show(ui, |ui| {
+            let mut column = ui.available();
+            column.max.x = column.max.x.min(column.min.x + 760.0);
+            let options = UiOptions {
+                padding: Vec2::new(16.0, PAD),
+                spacing: 0.0,
+            };
+            let (result, used) =
+                ui.run_at(column, Direction::TopDown, id.with("rows"), options, body);
+            ui.allocate(Vec2::new(column.width(), used.height() + PAD * 2.0));
+            result
+        })
     });
     body
+}
+
+pub(super) const PAGE_TITLE: f32 = 15.0;
+
+pub(super) fn page_title(ui: &mut Ui, title: &str) {
+    let style = ui.style();
+    let row = ui.allocate(Vec2::new(
+        ui.available_size().x,
+        style.metrics.control_height,
+    ));
+    let family = FontFamily::Medium;
+    let mut painter = ui.painter();
+    let shown = painter.elide_family(title, PAGE_TITLE, row.width(), Elide::End, family);
+    let size = painter.measure_text_family(&shown, PAGE_TITLE, None, family);
+    painter.text_family(
+        Pos2::new(row.min.x, row.center().y - size.y * 0.5),
+        &shown,
+        PAGE_TITLE,
+        style.palette.text,
+        None,
+        family,
+    );
+    if shown != title && ui.contains_pointer(row) {
+        show_tooltip_for(ui, row, title);
+    }
+    ui.add_space(6.0);
 }
 
 fn nothing_found(ui: &mut Ui, area: Rect, search: &mut String) {
@@ -681,6 +715,9 @@ pub fn editor_prefs_window(
         let id = Id::new("prefs page").with((!rows.is_searching()).then_some(selected));
         let mut wants_reset = false;
         scrolling(ui, shell.content, id, |ui| {
+            if !rows.is_searching() {
+                page_title(ui, rows.pages()[selected]);
+            }
             // A search names them twice: first those that are called so draw.
             for pass in 0..rows.passes() {
                 if pass > 0 {
@@ -707,7 +744,14 @@ pub fn editor_prefs_window(
             state.prefs_page = page;
             state.prefs_search.clear();
         }
-        step = step.or(prefs_footer(ui, shell.footer, state, keymap, icons));
+        step = step.or(prefs_footer(
+            ui,
+            shell.footer,
+            state,
+            keymap,
+            icons,
+            rows.invalid_entry,
+        ));
     });
     state.prefs_open = open && !opens_project;
     if opens_project {
@@ -759,6 +803,7 @@ fn prefs_footer(
     state: &mut SettingsState,
     keymap: &Keymap,
     icons: &HashMap<String, TextureId>,
+    invalid: Option<&'static str>,
 ) -> Option<bool> {
     let mut buttons = Footer::new(footer);
     let can = [
@@ -766,15 +811,35 @@ fn prefs_footer(
         state.prefs_history.can_redo(),
     ];
     let step = buttons.undo_redo(ui, icons, keymap, can);
-    // Red is for the question that it asks first.
-    let reset = Button::new("Reset Preferences\u{2026}");
-    if buttons.show(ui, reset, "Reset all preferences\u{2026}", 0.0) {
+    buttons.left = footer_file(ui, footer, buttons.left, PREFS_FILE);
+    let color = ui.style().palette.text_secondary;
+    let text = invalid.map_or_else(
+        || "Changes are saved at once".to_string(),
+        |label| format!("{label} is not saved"),
+    );
+    let font = ui.style().fonts.body;
+    let width = ui.painter().measure_text(&text, font, None).x.ceil();
+    if let Some(label) = invalid {
+        let warning = Button::new(&text).ghost().takes_focus(false);
+        let size = warning.desired_size(ui);
+        let place = Rect::from_min_size(
+            Pos2::new(buttons.left, footer.center().y - size.y * 0.5),
+            size,
+        );
+        ui.name_next("fix");
+        if warning.at(place).show(ui).clicked {
+            state.prefs_goes_to = Some(label);
+        }
+        buttons.left += size.x;
+    } else {
+        footer_text(ui, footer, [buttons.left, buttons.right], &text, color);
+        buttons.left += width;
+    }
+    let reset = Button::new("Reset Preferences…");
+    buttons.right = buttons.left + 16.0 + reset.desired_size(ui).x.ceil();
+    if buttons.show(ui, reset, "Reset all preferences…", 0.0) {
         state.asks_to_reset = Some(Reset::Prefs);
     }
-    let color = ui.style().palette.text_secondary;
-    buttons.left = footer_file(ui, footer, buttons.left, PREFS_FILE);
-    let room = [buttons.left, buttons.right];
-    footer_text(ui, footer, room, "Changes are saved at once", color);
     step
 }
 
@@ -831,7 +896,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
             state.project_page = page;
             state.project_search.clear();
         }
-        step = step.or(project_footer(ui, shell.footer, state, &ctx));
+        step = step.or(project_footer(ui, shell.footer, state, &ctx, &rows));
         opens_prefs = rows.opens_other;
     });
     if opens_prefs {
@@ -869,6 +934,7 @@ fn project_footer(
     footer: Rect,
     state: &mut SettingsState,
     ctx: &ProjectCtx,
+    rows: &Rows,
 ) -> Option<bool> {
     let dirty = state.project_dirty();
     let mut buttons = Footer::new(footer);
@@ -918,10 +984,20 @@ fn project_footer(
     ];
     let files: Vec<&str> = files.into_iter().flatten().collect();
     let palette = ui.style().palette;
+    let changed: Vec<_> = rows
+        .pages()
+        .iter()
+        .zip(&rows.changed)
+        .filter_map(|(name, count)| (*count > 0).then_some(*name))
+        .collect();
     let (text, color, dot) = match &state.save_error {
         Some(error) => (format!("Not saved: {error}"), status.error, None),
         None if dirty => (
-            "Not saved yet".into(),
+            if changed.is_empty() {
+                "Unsaved changes".into()
+            } else {
+                format!("Unsaved changes in {}", changed.join(", "))
+            },
             palette.text,
             Some(palette.accent_active),
         ),

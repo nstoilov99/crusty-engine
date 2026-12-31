@@ -10,8 +10,8 @@ use super::graph_prefs::{TurnAnchor, WirePrefs, WireStyle};
 use super::graph_wire_router::{self as router, RouteMeta};
 use super::play_settings::{NetPlayMode, PlaySettings};
 use super::settings_rows::{
-    address_problem, choice_in, module_problem, number, with_https, Idle, Rows, Span, ADD_HTTPS,
-    FIELD_W, GAP, LABEL_W, SWATCHES_W,
+    address_problem, module_problem, number, with_https, Idle, Rows, Span, ADD_HTTPS, FIELD_W, GAP,
+    LABEL_W, LIST_W,
 };
 use super::theme::{wire_color, Density};
 use super::viewport::{GRID_SNAP_RANGE, ROTATION_SNAP_RANGE, SCALE_SNAP_RANGE};
@@ -56,9 +56,17 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     let say = || usual.label().to_string();
     let back = rows.row(ui, words, *theme != usual, say, |ui| {
         let start = ui.cursor();
-        let width = SWATCHES_W.min(ui.available_size().x);
+        let width = LIST_W.min(ui.available_size().x);
         let each = width / themes.len() as f32;
-        choice_in(ui, "theme", width, theme, &themes, |theme| theme.label());
+        let rect = ui.allocate(Vec2::new(width, ui.style().metrics.control_height));
+        let labels = themes.map(|theme| format!("      {}", theme.label()));
+        let named = std::array::from_fn::<_, 3, _>(|i| (themes[i].label(), labels[i].as_str()));
+        let active = themes.iter().position(|it| it == theme).unwrap_or_default();
+        if let Some(index) =
+            crusty_gui::widgets::segmented_control_named(ui, "theme", rect, &named, active, true)
+        {
+            *theme = themes[index];
+        }
         for (at, theme) in themes.iter().enumerate() {
             swatch(ui, start + Vec2::new(each * at as f32, 0.0), *theme);
         }
@@ -101,7 +109,7 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     ];
     rows.check(ui, words, &mut p.popover_translucent, d.popover_translucent);
     let words = [
-        "Start screen",
+        "Show the start screen",
         "Show the recent scenes when the editor starts",
     ];
     rows.check(ui, words, &mut p.show_start_screen, d.show_start_screen);
@@ -117,7 +125,7 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
         "steps",
     );
     let words = [
-        "Copy unsaved work every",
+        "Auto-save every",
         "The copies are offered when the editor starts after a crash. 0 turns it off",
     ];
     let usual = d.autosave_minutes;
@@ -133,11 +141,11 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
 
 /// What a theme looks like, at the left end of its part of the choice that begins at `start`.
 fn swatch(ui: &mut Ui, start: Pos2, theme: ThemePreset) {
-    const SIZE: f32 = 12.0;
+    const SIZE: f32 = 20.0;
     let style = ui.style();
     let palette = theme.theme().palette;
     let top = (style.metrics.control_height - SIZE) * 0.5;
-    let place = Rect::from_min_size(start + Vec2::new(8.0, top), Vec2::splat(SIZE));
+    let place = Rect::from_min_size(start + Vec2::new(4.0, top), Vec2::splat(SIZE));
     let accent = Rect::from_min_max(Pos2::new(place.center().x, place.min.y), place.max);
     let mut painter = ui.painter();
     painter.rect_filled(place, 0.0, palette.surfaces.active);
@@ -204,7 +212,7 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
         p.camera_speed = speed / FLY_SPEED;
     }
     let words = [
-        "Speed multiplier",
+        "Speed with Shift",
         "The fly speed times this, for very large scenes. 1\u{d7} leaves it as it is",
     ];
     let speed = &mut p.camera_speed_scalar;
@@ -311,7 +319,7 @@ fn panels(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     rows.number(ui, words, &mut p.thumbnail_size, d.thumbnail_size, span);
 
     rows.section("Console");
-    let words = ["Keep the last", "Older lines go away"];
+    let words = ["Console lines to keep", "Older lines go away"];
     let lines = &mut p.console_max_lines;
     rows.count(ui, words, lines, d.console_max_lines, 100..=20000, "lines");
     let words = ["Show information", "Lines that only say what happened"];

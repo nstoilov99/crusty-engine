@@ -68,6 +68,9 @@ fn page_rows(ui: &mut Ui, area: Rect, rows: &mut Rows, parts: Parts, ctx: &mut P
     let (c, saved) = (parts.project, parts.saved);
     let (input, plugins) = (parts.input, parts.plugins);
     scrolling(ui, area, id, |ui| {
+        if !rows.is_searching() && area.width() > 0.0 {
+            super::settings_crusty::page_title(ui, rows.pages()[rows.selected()]);
+        }
         // A search names them twice: first those that are called so draw.
         for pass in 0..rows.passes() {
             if pass > 0 {
@@ -147,13 +150,10 @@ pub(super) fn errors(c: &ProjectConfig) -> Vec<FieldError> {
         ProjectPage::Networking as usize,
     );
     let error = FieldError::when;
-    let radius = format!(
-        "Has to be more than the load radius ({}), or cells load and unload again and again.",
-        c.stream_r_load
-    );
+    let radius = format!("Has to be more than {} cells.", c.stream_r_load);
     let host = address_problem(&c.net_host);
     let module = module_problem(&c.net_module);
-    let no_scene = "This scene is not there, and the game cannot start. Choose another one.";
+    let no_scene = "Choose an existing scene to start the game.";
     let all = [
         error(
             c.name.trim().is_empty(),
@@ -165,7 +165,7 @@ pub(super) fn errors(c: &ProjectConfig) -> Vec<FieldError> {
             c.version.trim().is_empty(),
             project,
             VERSION,
-            "The game needs a version, as 1.0.2.",
+            "Enter a version such as 1.0.2.",
         ),
         error(
             !asset_source::exists(&c.default_scene),
@@ -202,7 +202,7 @@ fn project(
     saved: &ProjectConfig,
     ctx: &mut ProjectCtx,
 ) {
-    rows.section("Project");
+    rows.section("Identity");
     let words = [NAME, "What the game is called"];
     rows.text(ui, words, &mut c.name, &saved.name);
     let words = [VERSION, "Raise this for every release"];
@@ -252,6 +252,7 @@ fn project(
         |ui| {
             PathField::new("project output", now, Browse::Folder)
                 .relative_to(Path::new("."))
+                .width(super::settings_rows::LIST_W)
                 .whole_path()
                 .show(ui);
         },

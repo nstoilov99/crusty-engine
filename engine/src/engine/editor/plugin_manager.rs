@@ -163,9 +163,9 @@ impl PluginRow {
     fn ships(&self) -> Option<&'static str> {
         match self.kind {
             _ if self.state == RowState::NotInThisBuild => None,
-            PluginKind::EditorOnly => Some("Only the editor uses it: the built game is without it"),
-            PluginKind::Runtime if self.state.manifest_on() => Some("Goes into the built game"),
-            PluginKind::Runtime => None,
+            PluginKind::EditorOnly => Some("No"),
+            PluginKind::Runtime if self.state.manifest_on() => Some("Yes"),
+            PluginKind::Runtime => Some("No"),
         }
     }
 }
@@ -618,7 +618,7 @@ fn plugin_list(
     icons: &HashMap<String, TextureId>,
 ) {
     let options = UiOptions {
-        padding: Vec2::new(8.0, 4.0),
+        padding: Vec2::splat(8.0),
         spacing: 0.0,
     };
     let id = Id::new("plugin list");
@@ -759,7 +759,8 @@ fn plugin_detail(
         ];
         let made_by: Vec<String> = made_by.into_iter().flatten().collect();
         let made_by = made_by.join(" ");
-        SectionTitle::new(&row.name).first().note(&made_by).show(ui);
+        super::settings_crusty::page_title(ui, &row.name);
+        Label::new(made_by).color(palette.text_secondary).show(ui);
 
         if row.state.says_more() {
             let (icon, color) = state_look(&row.state, ui);
@@ -793,7 +794,7 @@ fn plugin_detail(
 
         if let Some(ships) = row.ships() {
             ui.add_space(8.0);
-            Label::new(ships).color(dim).show(ui);
+            fact(ui, "In the built game", ships, palette.text);
         }
         if !row.depends_on.is_empty() {
             ui.add_space(8.0);
@@ -835,7 +836,11 @@ fn plugin_detail(
 fn fact(ui: &mut Ui, label: &str, value: &str, color: Color) {
     let row = FormRow::new(label).label_width(120.0).no_reset();
     row.show(ui, |ui| {
-        ReadSlot::new(value).color(color).cut(Elide::End).show(ui);
+        ReadSlot::new(value)
+            .width(super::settings_rows::LIST_W)
+            .color(color)
+            .cut(Elide::End)
+            .show(ui);
     });
     ui.add_space(4.0);
 }

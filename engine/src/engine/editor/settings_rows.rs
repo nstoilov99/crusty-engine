@@ -20,15 +20,12 @@ use super::field_errors::FieldError;
 use super::widgets::segmented_control;
 
 pub(super) const LABEL_W: f32 = 190.0;
-/// Of a path, an address and an asset, which are long.
+/// Room for the field, its range or a repair.
 pub(super) const FIELD_W: f32 = 460.0;
 /// Of a number, however long its range: the unit is at its end, and near.
 pub(super) const NUMBER_W: f32 = 160.0;
-/// Of a list and of a short text. Choices side by side are this wide, or one of the next.
+/// Of a list, a path or a short text.
 pub(super) const LIST_W: f32 = 240.0;
-const CHOICE_WIDTHS: [f32; 3] = [LIST_W, SWATCHES_W, FIELD_W];
-/// A choice whose options have a picture before their words.
-pub(super) const SWATCHES_W: f32 = 360.0;
 /// Between two rows.
 pub(super) const GAP: f32 = 4.0;
 /// A number with a longer range than this has no line for it, as in the Inspector.
@@ -102,6 +99,7 @@ pub(super) struct Rows<'a> {
     pub problems: Vec<Option<String>>,
     /// The user wants the other window of settings.
     pub opens_other: bool,
+    pub invalid_entry: Option<&'static str>,
     /// The page that a row of the search leads to.
     pub opened: Option<usize>,
     /// The row on it that is to take the keyboard.
@@ -134,6 +132,7 @@ impl<'a> Rows<'a> {
             changed: vec![0; pages.len()],
             problems: vec![None; pages.len()],
             opens_other: false,
+            invalid_entry: None,
             opened: None,
             leads_to: None,
         }
@@ -334,7 +333,16 @@ impl<'a> Rows<'a> {
             .fix(fix.as_ref().and_then(|fix| fix.as_deref()))
             .also_fix(also)
             .label_width(LABEL_W)
-            .max_field(FIELD_W)
+            .max_field(
+                if matches!(
+                    label,
+                    "Game starts with" | "Editor opens with" | "Server world"
+                ) {
+                    LIST_W
+                } else {
+                    FIELD_W
+                },
+            )
             .reset_to(self.reset_to)
             .resets_beside()
             .reset((is_changed && idle.is_none()).then(default))
@@ -350,6 +358,9 @@ impl<'a> Rows<'a> {
                     leads = Button::new(idle.shows).show(ui).clicked;
                 }
             });
+        if row.invalid_entry {
+            self.invalid_entry = Some(label);
+        }
         if leads {
             self.opened = Some(self.at);
             self.leads_to = idle.map(|idle| idle.row);
@@ -393,7 +404,7 @@ impl<'a> Rows<'a> {
 
     /// The address of a server, which is long.
     pub fn address(&mut self, ui: &mut Ui, words: Words, value: &mut String, default: &str) {
-        self.text_of(ui, words, value, default, FIELD_W);
+        self.text_of(ui, words, value, default, LIST_W);
     }
 
     fn text_of(&mut self, ui: &mut Ui, words: Words, value: &mut String, default: &str, most: f32) {
@@ -489,8 +500,7 @@ impl<'a> Rows<'a> {
         let id = format!("{} {}", self.title, words[0]);
         self.value = label(*value).into();
         let back = self.row(ui, words, *value != default, say, |ui| {
-            let labels: Vec<_> = options.iter().map(|it| label(*it)).collect();
-            let width = choice_width(ui, &labels);
+            let width = ui.available_size().x.min(LIST_W);
             choice_in(ui, &id, width, value, options, &label);
         });
         if back {
@@ -616,14 +626,6 @@ fn limits_beside(
     ui.painter().text(at, limits, font, dim, None);
 }
 
-/// How wide a choice of a settings window is: the first of a few widths that has room for
-/// all of them side by side, or that of a list.
-fn choice_width(ui: &mut Ui, labels: &[&str]) -> f32 {
-    let needed = segmented_width(ui, labels);
-    let fits = CHOICE_WIDTHS.into_iter().find(|width| needed <= *width);
-    fits.unwrap_or(LIST_W).min(ui.available_size().x)
-}
-
 /// See [`Rows::choice`]: as wide as there is room. The value can be none of the options.
 pub(super) fn choice<T: Copy + PartialEq>(
     ui: &mut Ui,
@@ -704,7 +706,7 @@ pub(super) fn address_problem(host: &str) -> Option<&'static str> {
         module: LOCAL_MODULE.into(),
     };
     let is_wrong = with_name.check().is_err();
-    is_wrong.then_some("Must start with http:// or https://, for example http://127.0.0.1:3100.")
+    is_wrong.then_some("Enter an address starting with http:// or https://.")
 }
 
 /// What a button says that puts the usual beginning before an address without one.
@@ -725,7 +727,7 @@ pub(super) fn module_problem(module: &str) -> Option<&'static str> {
         module: module.into(),
     };
     let is_wrong = on_this_pc.check().is_err();
-    is_wrong.then_some("Only small letters, digits and single hyphens, as my-game.")
+    is_wrong.then_some("Use lowercase letters, digits and single hyphens.")
 }
 
 #[cfg(test)]

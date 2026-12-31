@@ -7,15 +7,15 @@ use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Vec2};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, FormRow, KeyCaps, Label, Note, SectionTitle, RESET_BESIDE_W,
+    show_tooltip_for, Button, FormRow, KeyCaps, Label, Note, RESET_BESIDE_W,
 };
 
 use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
-use super::property_panel::{section, Bar};
+use super::property_panel::Bar;
 use super::settings_rows::{below, Found, Rows, FIELD_W, GAP, LABEL_W};
 
 /// Of the field with the keys of an action. One with more keys is as wide as they need.
-const SLOT_W: f32 = 200.0;
+const SLOT_W: f32 = 240.0;
 const SLOT_PAD: f32 = 6.0;
 
 /// What the page waits for.
@@ -96,23 +96,18 @@ pub(super) fn show(
         if groups.is_empty() {
             continue;
         }
-        let mut list = |ui: &mut Ui| {
-            for (at, (group, actions)) in groups.iter().enumerate() {
-                let title = SectionTitle::new(group);
-                if at == 0 { title.first() } else { title }.show(ui);
-                ui.add_space(GAP);
+        for (group, actions) in groups {
+            let title = format!("{place} · {group}");
+            ui.add_space(GAP);
+            // Keep the action ids independent of the group while filtering.
+            let bar = Bar::new(None, &title).show(ui);
+            if bar.is_open {
+                ui.add_space(6.0);
                 for action in actions {
                     let label_w = LABEL_W - (ui.cursor().x - left);
-                    shortcut(ui, label_w, keymap, *action, state, &query);
+                    shortcut(ui, label_w, keymap, action, state, &query);
                 }
             }
-        };
-        if is_searching {
-            rows.title(ui, &format!("Keyboard Shortcuts \u{b7} {place}"));
-            list(ui);
-        } else {
-            ui.add_space(GAP);
-            section(ui, Bar::new(None, place), list);
         }
     }
     wants_reset
@@ -343,8 +338,14 @@ fn slot(ui: &mut Ui, action: Action, chords: &[Chord], waits: bool, is_own: bool
     let beside = rect.max.x + if is_own { RESET_BESIDE_W } else { 0.0 } + 8.0;
     if waits {
         say(ui, "Press the keys\u{2026}", palette.text, x);
-        let keys = "Esc: cancel, Del: no key";
-        say(ui, keys, palette.text_secondary, beside);
+        let mut at = beside;
+        for (key, does) in [("Esc", "Cancel"), ("Del", "No key")] {
+            let caps = KeyCaps::new(key);
+            caps.paint(ui, Pos2::new(at, middle));
+            at += caps.width(ui) + GAP;
+            say(ui, does, palette.text_secondary, at);
+            at += ui.painter().measure_text(does, style.fonts.body, None).x + 12.0;
+        }
         return false;
     }
     if labels.is_empty() {
@@ -362,12 +363,11 @@ fn slot(ui: &mut Ui, action: Action, chords: &[Chord], waits: bool, is_own: bool
     }
     let (text, why) = match action.status() {
         ActionStatus::Live => {
-            let hint = match (resp.hovered, focused) {
-                (true, _) => "Click to change",
-                (_, true) => "Press Enter to change",
-                _ => "",
-            };
-            say(ui, hint, palette.text_secondary, beside);
+            if resp.hovered {
+                show_tooltip_for(ui, rect, "Click to change");
+            } else if focused {
+                say(ui, "Press Enter to change", palette.text_secondary, beside);
+            }
             return resp.clicked;
         }
         // The second kind is in no row.
