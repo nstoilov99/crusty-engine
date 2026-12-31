@@ -1044,7 +1044,8 @@ mod tests {
 
     #[test]
     fn an_action_that_the_input_file_lacks_is_a_warning_until_it_has_it() {
-        use crate::engine::input::enhanced_action::{InputActionDefinition, InputValueType};
+        use crate::engine::input::enhanced_action::InputActionDefinition;
+        use crate::engine::input::value::InputValueType;
         use crate::engine::node_graph::{NodeInst, NodeRegistry};
 
         let mut set = InputActionSet::new();
@@ -1056,6 +1057,9 @@ mod tests {
             type_version: 1,
             position: [0.0, 0.0],
             properties: [(EVENT_ACTION_PROP.into(), PropValue::Str("dash".into()))].into(),
+            subgraph: None,
+            tint: None,
+            title: None,
         });
         let registry = NodeRegistry::new();
         let path = "a.graph".to_string();
