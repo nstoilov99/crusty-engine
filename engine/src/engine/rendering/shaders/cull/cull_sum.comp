@@ -2,7 +2,7 @@
 #include "cull.glsl"
 
 // Turns the count of each chunk into the count before it. One invocation for
-// each view: a million instances are 123 chunks.
+// each view: a million instances at four levels are 489 chunks.
 layout(local_size_x = 1) in;
 
 void main() {

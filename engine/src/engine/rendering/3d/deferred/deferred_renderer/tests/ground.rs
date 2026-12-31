@@ -25,10 +25,11 @@ impl Random {
     }
 }
 
-/// A piece, and its mesh once for each level, which it then always shows.
+/// A piece, and its mesh once for each level, which it then always shows, and once more with
+/// all of them: the view chooses.
 struct Shown {
     piece: Piece,
-    levels: [GpuMesh; LEVELS],
+    levels: [GpuMesh; LEVELS + 1],
 }
 
 /// Where the camera is on the ground, and where it looks. Every second time it is right over
@@ -70,7 +71,11 @@ fn no_background_shows_between_two_levels() {
             piece,
             levels: std::array::from_fn(|level| {
                 let mut errors = [f32::INFINITY; LEVELS];
-                errors[level] = 0.0;
+                match errors.get_mut(level) {
+                    Some(own) => *own = 0.0,
+                    // This ground is so rough that each view here would draw all of it whole.
+                    None => errors = mesh.errors.map(|it| it / 50.0),
+                }
                 let forced = GroundMesh {
                     vertices: mesh.vertices.clone(),
                     levels: mesh.levels.clone(),
@@ -92,6 +97,8 @@ fn no_background_shows_between_two_levels() {
         })
         .collect();
 
+    let whole = near[0][0].levels[0].geometry.indices(0).len() as u32 / 3;
+    let mut drawn = [0; 2];
     let entities = some_entities::<{ (CELLS * CELLS) as usize }>();
     let mut random = Random(16);
     for shot in 0..1000 {
@@ -100,6 +107,7 @@ fn no_background_shows_between_two_levels() {
         let moved = Vec2::new(moved, -moved);
         let mut things = Vec::new();
         let mut levels = Vec::new();
+        let chosen = shot % 4 == 0;
         for (far, near) in far.iter().zip(&near) {
             // Some sectors show their cells, and others have not got them yet.
             let pieces = match random.below(3) {
@@ -107,7 +115,10 @@ fn no_background_shows_between_two_levels() {
                 _ => &near[..],
             };
             for it in pieces {
-                let level = random.below(LEVELS);
+                let level = match chosen {
+                    true => LEVELS,
+                    false => random.below(LEVELS),
+                };
                 levels.push((it.piece, level));
                 things.push(Thing {
                     entity: entities[things.len()],
@@ -129,9 +140,16 @@ fn no_background_shows_between_two_levels() {
             "shot {shot} from {} along {looks}: {levels:?}",
             camera.position
         );
-        if shot % 100 == 0 {
+        if shot % 100 < 2 {
             // The levels that the GPU drew are those that the CPU chose.
-            stage.seen();
+            let seen = stage.seen()[0];
+            if chosen {
+                drawn[0] += seen.triangles;
+                drawn[1] += seen.instances * whole;
+            }
         }
     }
+    // The views chose coarse ones too.
+    let [drawn, whole] = drawn;
+    assert!(drawn * 4 < whole * 3, "{drawn} of {whole}");
 }

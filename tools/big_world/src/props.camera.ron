@@ -1,0 +1,7 @@
+// Along the rows of small ones; over all of them; beside large ones, whose shadows fall on
+// themselves and on the ground.
+(keys: [
+    (at: 0.0, from: (-2.0, 0.0, 1.8), to: (40.0, 0.0, 0.0)),
+    (at: 1.0, from: (-40.0, 0.0, 60.0), to: (200.0, 0.0, 0.0)),
+    (at: 2.0, from: (30.0, -8.0, 3.0), to: (55.0, -20.0, 1.0)),
+])

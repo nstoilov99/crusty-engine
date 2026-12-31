@@ -635,7 +635,9 @@ fn a_caster_is_drawn_in_the_cascades_that_hold_it() {
             let model = Mat4::from_translation(at + up) * Mat4::from_scale(Vec3::splat(size));
             stage.draw(&camera, &[thing(caster, &cube, model)]);
             let seen: Vec<u32> = stage.seen().iter().map(|view| view.instances).collect();
-            let holds = |i: usize| u32::from(i >= cascade);
+            // It is wide enough to draw where it has four texels.
+            let least = texels(&stage).map(|texel| texel * 4.0);
+            let holds = |i: usize| u32::from(i >= cascade && size >= least[i]);
             assert_eq!(seen[1..], [0, 1, 2, 3].map(holds), "{at} {up}");
 
             let below = Point {
@@ -724,19 +726,21 @@ fn an_instance_can_cast_no_shadow_and_receive_none() {
     let (lit, ..) = look(false, &[], &[]);
     let (shaded, seen, sun) = look(true, &[], &[]);
     assert!(shaded != lit && sun < Some(0.01), "{sun:?}");
-    assert_eq!(seen, [2; 5]);
+    // The box is less than four texels of the last cascade.
+    assert_eq!(seen, [2, 2, 2, 2, 1]);
 
     let (picture, seen, sun) = look(true, &[a_box], &[]);
     assert_eq!((seen, sun), (vec![2, 1, 1, 1, 1], Some(1.0)));
     assert!(picture == lit, "nothing casts a shadow on the floor");
 
     let (picture, seen, _) = look(true, &[floor], &[]);
-    assert_eq!(seen, [2, 1, 1, 1, 1]);
+    assert_eq!(seen, [2, 1, 1, 1, 0]);
     assert!(picture == shaded, "what casts none can receive one");
 
     let (picture, seen, sun) = look(true, &[], &[floor]);
     assert!(sun < Some(0.01), "the shadow is there: {sun:?}");
-    assert_eq!(seen, [2; 5]);
+    // The box is less than four texels of the last cascade.
+    assert_eq!(seen, [2, 2, 2, 2, 1]);
     assert!(picture == lit, "but the floor does not receive it");
     let (picture, ..) = look(true, &[], &[a_box]);
     assert!(picture == shaded, "the floor does");
@@ -788,7 +792,7 @@ fn the_debug_view_colours_the_cascades() {
 }
 
 /// Somebody 1.8 m tall with arms as thin as 8 cm, of 49,152 triangles on 3 bones. With
-/// a `pose`, the bones have moved the vertices, and the mesh has none and no coarse
+/// a `pose`, the bones have moved the vertices, and the mesh has none and no coarser
 /// levels.
 fn figure(stage: &Stage, pose: Option<&[Mat4; 3]>) -> (GpuMesh, Vec<Vertex3D>) {
     // Where each part is, and how large.
@@ -821,7 +825,16 @@ fn figure(stage: &Stage, pose: Option<&[Mat4; 3]>) -> (GpuMesh, Vec<Vertex3D>) {
     let (middle, half) = (Vec3::Z * 0.9, Vec3::new(0.2, 0.4, 0.95));
     let (from, to) = (middle - half, middle + half);
     let store = &stage.gpu.geometry;
-    let mesh = GpuMesh::new(store, &vertices, &indices, middle, 1.1, from, to);
+    let mesh = match pose {
+        Some(_) => store.add(&vertices, &indices).map(|geometry| GpuMesh {
+            geometry,
+            center: middle,
+            radius: 1.1,
+            aabb_min: from,
+            aabb_max: to,
+        }),
+        None => GpuMesh::new(store, &vertices, &indices, middle, 1.1, from, to),
+    };
     (mesh.expect("a mesh"), vertices)
 }
 
@@ -860,7 +873,8 @@ fn a_coarse_figure_has_the_shadow_of_the_whole_one() {
                 normal: place.transform_vector3(vertex.normal.into()),
             });
             let points: Vec<_> = ground.chain(skin).collect();
-            let mut shades = |mesh, palette| {
+            let mut shades = |mesh, palette, forced_level| {
+                stage.list.forced_level = forced_level;
                 let ground = thing(floor, &cube, slope.floor(eye));
                 let mut figure = thing(somebody, mesh, place);
                 figure.palette = palette;
@@ -868,8 +882,9 @@ fn a_coarse_figure_has_the_shadow_of_the_whole_one() {
                 let triangles = stage.seen()[1 + cascade].triangles;
                 (probe.shades(&stage, &points), triangles)
             };
-            let (of_whole, all) = shades(&whole, &[]);
-            let (of_coarse, some) = shades(&coarse, &bones[..]);
+            // What bones do not move is not drawn where it has less than four texels.
+            let (of_whole, all) = shades(&whole, &[], Some(0));
+            let (of_coarse, some) = shades(&coarse, &bones[..], None);
             assert!(some < all / 2, "{cascade}: {some} triangles of {all}");
             let to_sun = -LIGHT.normalize();
             for (what, range) in [("floor", 0..4096), ("skin", 4096..points.len())] {

@@ -43,7 +43,9 @@ After that a position means the same thing everywhere.
 ### Old `.mesh` and `.anim` Files
 
 Version 3 of both holds the game's axes. Older files are Y-up and are converted
-when they load, so they need no re-import. A re-import writes version 3.
+when they load, so they need no re-import. Version 4 of `.mesh` adds the coarser levels;
+for an older file they are made each time it loads, which takes about a second for
+10,000 triangles.
 
 ### Rotate a `Transform` With `math::exact_rot` (M12.3)
 
@@ -266,8 +268,7 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   and hang on their bones alike become one of them. The character of the locomotion demo has 49,000
   triangles in the first cube, and about 14,000, 2,400 and 300 in the others.
   The levels are made for the default `cascade_sizes`; other sizes get the next finer
-  one that fits. A mesh has one level for each cascade in a frame, that of its largest
-  instance.
+  one that fits.
 - **A caster more than 1,000 m past a cube towards the sun casts no shadow**
   (`shadow::CASTER_REACH`).
 - **The shadow passes draw both sides of a triangle.** The engine's own shapes and the ground are the right way
@@ -700,6 +701,20 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
 - **The two highest bits of a triangle's id say what it is of:** 0 the ground, 1 a prop, 2 an entity. The lowest id wins a tie, so the ground does.
 - `greybox_gen` writes the heights of the servers' world. Cook its collision after that: `cargo xtask cook scenes/greybox.scene`.
 
+### Levels of a mesh (M16.11)
+
+- **An error is a distance that was measured,** the largest between the two surfaces, and not an average. With summed quadrics it was twice as large for the same number of triangles.
+  The open edges are measured on their own: a narrow notch that closes is nowhere far from the surface.
+- **A shadow may not be finer than what throws it.** The camera's level lies up to a pixel inside of the whole mesh, so a cascade that drew the whole one shadowed it: a dark dent on a
+  ball. So `CullView::level` gives a cascade the camera's error at least, up to the cascade's far corner.
+- **A level of at most 16 triangles keeps no seams of the texture, only its open edges.** There is no room for them, so it is only for what is about 8 pixels wide.
+- **A shadow can change when the camera turns:** the pixel at a caster's depth decides too, up to the cascade's corner. In the first cascade, at 1080 lines, that is 3.7 cm where a texel is 2.
+- **Who changes a level, `Detail` or the simplifier** runs the scenarios that end in `_whole`, which `--level 0` draws, and the count
+  (`cd tools/big_world && cargo test the_path_over -- --nocapture`). A finer shadow costs much: two thirds of a texel come to 1.76 million triangles instead of 1.14.
+- **The same mesh gets the same levels on every system.** They are in the hash of the big world and of the import tests, so the simplifier uses no function that rounds differently.
+- **A corner is a place, and vertices that look alike are one:** an FBX file gives each triangle three of its own. Another normal or place in the texture makes a seam, another tangent does not.
+- **A crowd gets thinner far away,** for what is under two pixels is not drawn: `bench_100k` shows 24,900 of its 42,500 boxes. One pixel would be 2.1 million triangles over the big world.
+
 ### Sectors and levels of the ground (M16.10)
 
 - **A level is chosen by its error in metres,** the largest difference in height to the 2 m heights, and a view says how much it allows. Half a pixel for the ground,
@@ -707,7 +722,7 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
 - **The error says nothing of the light.** Bumps of 5 cm over 4 m are smaller than a pixel far away and still change the shade by about 20 of 255.
 - **Every edge has a skirt,** as deep as the worst levels on both sides together. It leans outwards a little: seen from right above, one that hangs straight down has no
   width, and the background shows through.
-- **`--whole-ground` draws all cells with every height and no skirt.** The scenarios `big_world`, `big_world_evening` and `rough_world` are compared with it.
+- **`--whole-ground` draws all cells with every height and no skirt.** The scenarios of the big and the rough world are compared with it and `--level 0`.
   Who changes a level, a skirt or a distance runs them.
 - **Only `sectors.rs` decides what is visible.** It despawns the sector's entity and spawns those of its cells in one update. Nothing else may spawn or hide ground.
 - **Do not count the entities with `StreamedGround` to see whether a cell is loaded:** a loaded cell has none until its sector switches.

@@ -69,6 +69,9 @@ They start the standalone client in the folder of that pak, with these flags:
 `--whole-ground`
 - Needs `--headless`. Draws the ground with every height wherever it is, without levels, sectors or skirts: slow, to compare the picture with
 
+`--level <0..3>`
+- Needs `--headless`. Draws every mesh that does not bend at this level wherever it is, or at the next finer one that it has, and none is too small to draw. With 0 all are whole, to compare the picture with
+
 ## Benchmark against the baseline
 
 ```bash

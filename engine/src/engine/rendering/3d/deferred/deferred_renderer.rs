@@ -266,7 +266,10 @@ pub fn cull_views(
 ) -> Vec<CullView> {
     // `w` is the depth, and `y` goes from -1 to 1 over the picture.
     let looks = clip_from_relative.row(3).truncate();
-    let pixel = 2.0 / (clip_from_relative.row(1).truncate().length() * height);
+    // Without the jitter, or a camera that stands still would draw now one level and now another.
+    let up = clip_from_relative.row(1).truncate();
+    let up = up - looks * up.dot(looks);
+    let pixel = 2.0 / (up.length() * height);
     let mut views = vec![CullView {
         frustum: Frustum::from_view_projection(clip_from_relative),
         camera_position,
@@ -1159,7 +1162,8 @@ impl DeferredRenderer {
         let outline_draws = has_outline
             .then(|| {
                 let pass = &mut self.outline_pass;
-                pass.write_draws(&self.allocator, slot, outline)
+                let camera = &views[CAMERA_VIEW as usize];
+                pass.write_draws(&self.allocator, slot, outline, meshes, camera)
             })
             .transpose()?;
 
@@ -2015,8 +2019,7 @@ impl DeferredRenderer {
         Ok(())
     }
 
-    /// Every instance whole, whether the camera's view has it or not: at most
-    /// what is selected.
+    /// Every instance, whether the camera's view has it or not: at most what is selected.
     fn record_outline_mask_pass(
         &self,
         builder: &mut AutoCommandBufferBuilder<PrimaryAutoCommandBuffer>,
@@ -2063,7 +2066,8 @@ impl DeferredRenderer {
                 is_first: draw.is_first.into(),
             };
             builder.push_constants(pass.mask_layout(), 0, params)?;
-            mesh.geometry.draw_bound(builder, draw.instances.clone())?;
+            mesh.geometry
+                .draw_bound(builder, draw.level, draw.instances.clone())?;
         }
         counters.borrow_mut().draw_calls += outlined.draws.len() as u32;
         builder.end_render_pass(SubpassEndInfo::default())?;
@@ -3528,7 +3532,11 @@ mod tests {
             thing(first, at(Vec3::Y), &palette[..]),
             thing(other, at(Vec3::Y * 3.0), &[]),
         ];
-        let instance = |instance| DrawnInstance { instance, mesh: 0 };
+        let instance = |instance| DrawnInstance {
+            instance,
+            mesh: 0,
+            model: things[instance as usize].model,
+        };
         let outline = Outline {
             first: vec![instance(1)],
             others: vec![instance(2)],
@@ -3600,6 +3608,7 @@ mod tests {
             first: vec![DrawnInstance {
                 instance: 0,
                 mesh: 0,
+                model: pole.model,
             }],
             first_color: [0.0, 1.0, 0.0],
             scale: 2.0,
@@ -3643,6 +3652,7 @@ mod tests {
             first: vec![DrawnInstance {
                 instance: 0,
                 mesh: 0,
+                model: things[0].model,
             }],
             first_color: [0.0, 1.0, 0.0],
             scale: 1.0,

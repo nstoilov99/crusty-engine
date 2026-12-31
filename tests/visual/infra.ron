@@ -54,6 +54,17 @@
         capture: [29],
         size: (960, 540),
     ),
+    // The same with every mesh whole.
+    (
+        name: "greybox_whole",
+        scene: "scenes/greybox.scene",
+        frames: 30,
+        capture: [29],
+        args: ["--level", "0"],
+        size: (960, 540),
+        golden_of: "greybox",
+        tolerance: (channel: 8, fraction: 0.005),
+    ),
     // The same at other hours: a low sun, after sunset, and the night.
     (
         name: "greybox_17h",

@@ -219,7 +219,7 @@ pub fn prepare_mesh_data(
     if let Err(e) = skinning.write_instances(frame.instances()) {
         // The list would take this frame for the last one the ring has.
         drop(frame);
-        *draw_list = DrawList::default();
+        *draw_list = DrawList::forcing(draw_list.forced_level);
         return Err(e);
     }
     Ok(PreparedMeshes {

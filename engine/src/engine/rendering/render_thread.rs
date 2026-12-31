@@ -1497,15 +1497,14 @@ mod tests {
 
         let mut packet = empty_packet(&materials(&gpu, &ready), 1);
         packet.meshes.push(DrawnMesh {
-            largest_scale: 1.0,
-            in_world: None,
-            geometry: gpu
-                .geometry
-                .add(&[Vertex3D::default(); 3], &[0, 1, 2])
-                .expect("a mesh"),
-            mesh_index: 0,
-            bounds: crate::engine::math::Aabb::new(glam::Vec3::ZERO, glam::Vec3::ZERO),
             instance_count: 1,
+            ..DrawnMesh::new(
+                gpu.geometry
+                    .add(&[Vertex3D::default(); 3], &[0, 1, 2])
+                    .expect("a mesh"),
+                0,
+                crate::engine::math::Aabb::new(glam::Vec3::ZERO, glam::Vec3::ZERO),
+            )
         });
         assert!(rt.send(packet).is_ok());
         let frame = rt.wait_frame_finished(1).expect("frame renders");
@@ -1671,12 +1670,12 @@ mod tests {
             packet.light_data.ambient_above = [1.0; 3];
             packet.light_data.ambient_below = [1.0; 3];
             packet.meshes.push(DrawnMesh {
-                largest_scale: 1.0,
-                in_world: None,
-                geometry: wall.clone(),
-                mesh_index: 0,
-                bounds: Aabb::from_points(corners.iter().map(|c| c.position.into())),
                 instance_count: 1,
+                ..DrawnMesh::new(
+                    wall.clone(),
+                    0,
+                    Aabb::from_points(corners.iter().map(|c| c.position.into())),
+                )
             });
             packet.cull_check = Some(CullCheck {
                 instances: instances.to_vec(),
@@ -1797,13 +1796,13 @@ mod tests {
             packet.palette = Some(skinning.end_frame());
             if fails {
                 packet.meshes.push(DrawnMesh {
-                    largest_scale: 1.0,
-                    in_world: None,
-                    geometry: geometry.clone(),
-                    mesh_index: 0,
-                    bounds: crate::engine::math::Aabb::new(glam::Vec3::ZERO, glam::Vec3::ZERO),
                     // More than the region holds.
                     instance_count: 1 << 20,
+                    ..DrawnMesh::new(
+                        geometry.clone(),
+                        0,
+                        crate::engine::math::Aabb::new(glam::Vec3::ZERO, glam::Vec3::ZERO),
+                    )
                 });
             }
             assert!(rt.send(packet).is_ok());
