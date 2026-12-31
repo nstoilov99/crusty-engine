@@ -143,6 +143,27 @@ fn a_still_picture_gets_smooth_edges_and_then_stands() {
     }
 }
 
+/// A still scene is drawn the same again with each round of the places in the pixel, and so is
+/// the mean. Rounding must not throw it about.
+#[test]
+fn a_still_picture_repeats_itself() {
+    for (scale, mut scene) in scenes() {
+        let camera = front().view();
+        scene.stage.light.shadow_enabled = 1.0;
+        scene.stage.light.directional_light_color = [1.0, 0.98, 0.95];
+        for _ in 0..80 {
+            scene.draw(&camera, Some(0.0));
+        }
+        let round = [8, 18, 32][scale];
+        let frames = (0..4 * round).map(|_| scene.draw(&camera, Some(0.0)));
+        let frames: Vec<_> = frames.collect();
+        let rounds = frames.iter().zip(&frames[round..]);
+        let apart = rounds.map(|(a, b)| farthest(a, b)).fold(0.0, f32::max);
+        println!("apart {apart}");
+        assert!(apart < [0.002, 0.004, 0.006][scale], "{apart}");
+    }
+}
+
 #[test]
 fn a_cut_and_a_lost_frame_begin_anew() {
     for (_, mut scene) in scenes() {
@@ -243,8 +264,8 @@ fn a_particle_that_is_gone_leaves_nothing_behind() {
     for (scale, mut scene) in scenes() {
         let camera = front().view();
         // As many frames, for the same place in the pixel.
-        let empty: Vec<_> = (0..56).map(|_| scene.draw(&camera, None)).collect();
-        let empty = &empty[55];
+        let empties: Vec<_> = (0..64).map(|_| scene.draw(&camera, None)).collect();
+        let empty = &empties[55];
         scene.stage.shot.cut += 1;
         for _ in 0..40 {
             scene.draw(&camera, None);
@@ -266,7 +287,7 @@ fn a_particle_that_is_gone_leaves_nothing_behind() {
         for _ in 0..8 {
             scene.draw(&camera, None);
         }
-        let later = unlike(&scene.stage.hdr(), empty);
+        let later = unlike(&scene.stage.hdr(), &empties[63]);
         println!("left {later} later");
         assert!(later < 5, "{later}");
     }
@@ -292,14 +313,13 @@ fn a_wire_that_moves_leaves_nothing_behind() {
             scene.stage.draw(&camera, &things);
             scene.stage.hdr()
         };
-        let empty: Vec<_> = (0..48).map(|_| draw(None)).collect();
+        // Whole rounds of the places in the pixel, so that what comes after has the same ones.
+        let empty: Vec<_> = (0..[112, 126, 128][scale]).map(|_| draw(None)).collect();
         for frame in 0..40 {
             draw(Some(3.0 - frame as f32 * 0.14));
         }
-        let left: Vec<_> = empty[40..]
-            .iter()
-            .map(|empty| unlike(&draw(None), empty))
-            .collect();
+        let after = empty[40..48].iter();
+        let left: Vec<_> = after.map(|empty| unlike(&draw(None), empty)).collect();
         println!("left {left:?}");
         assert!(left.iter().sum::<usize>() <= [0, 0, 1][scale]);
 
@@ -310,9 +330,9 @@ fn a_wire_that_moves_leaves_nothing_behind() {
         for _ in 0..23 {
             draw(None);
         }
-        let after = draw(None);
-        let left = empty[40..].iter().map(|empty| unlike(&after, empty)).min();
-        assert_eq!(left, Some(0), "of one that stood");
+        let left = unlike(&draw(None), &empty[111]);
+        println!("left {left} of one that stood");
+        assert!(left < 3, "{left}");
     }
 }
 

@@ -600,6 +600,7 @@ mod tests {
         let mut scenario = parse(ONE).expect("parses").remove(0);
         scenario.preset = Some("floor".into());
         scenario.replay = Some("demo.replay.ron".into());
+        scenario.render_scale_percent = Some(67);
         let mut set = scenario.client_args(Path::new("out/demo"));
         set.retain(|arg| arg.starts_with("--"));
         set.sort();
