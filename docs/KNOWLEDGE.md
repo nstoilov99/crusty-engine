@@ -445,6 +445,7 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   `PlayEdits::edit` takes values alone, and none that physics makes a body of: a new body begins at rest. What Keep
   writes is what the user asked for, made once more on the scene from before Play, and not what the world had at Stop:
   the game writes to the same components.
+  A test of it has the game change the same component between the edits, and the scene change it between Stop and Keep.
 - **Nothing done while playing enters the history of the scene** (`set_recording`), which outlives Play and
   Stop. Stop reads the snapshot before it touches the world. If that fails, the game is paused and
   the snapshot stays, and the scene cannot leave the front until it is back.

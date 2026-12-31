@@ -8,17 +8,21 @@
 mod prefabs;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 use prefabs::{engine, entity, id, light, link, part, prefab};
 use rust_engine::engine::assets::asset_source::AssetFiles;
-use rust_engine::engine::ecs::components::{EntityGuid, Name, PointLight, Transform};
-use rust_engine::engine::ecs::ComponentRegistry;
+use rust_engine::engine::ecs::components::{
+    EntityGuid, MeshRenderer, ModelMaterials, Name, PointLight, Transform,
+};
+use rust_engine::engine::ecs::{ComponentRegistry, SceneView};
 use rust_engine::engine::editor::document::{Roots, SceneDocument};
 use rust_engine::engine::editor::play_edits::{PlayChanges, PlayEdits};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
 use rust_engine::engine::editor::{
-    Change, ChangeCommand, CommandHistory, DeleteCommand, Part, Selection,
+    Change, ChangeCommand, CommandHistory, DeleteCommand, Part, Selection, Targets,
 };
 use rust_engine::engine::scene::instance::Instance;
 use rust_engine::engine::scene::scene_serializer::spawn_scene;
@@ -122,6 +126,52 @@ impl Scene {
         self.game.as_mut().expect("a game").1.finish();
     }
 
+    /// An edit in the Inspector of several objects, with what it takes along.
+    fn set_each(&mut self, ids: &[Uuid], key: &str, path: Vec<Step>, values: Vec<Value>) {
+        let entities: Vec<_> = ids.iter().map(|id| self.find(*id)).collect();
+        let targets = Targets {
+            scene: SceneView::new(&self.world),
+            registry: &self.registry,
+            entities: &entities,
+        };
+        let values = values.into_iter().map(Some).collect();
+        let step = targets.set_each(key, path, values).expect("an edit");
+        let doc = &mut doc!(self);
+        match &mut self.game {
+            Some((_, edits)) => {
+                edits.edit(step, doc).expect("set");
+                edits.finish();
+            }
+            None => {
+                self.history.execute(Box::new(step), doc).expect("set");
+            }
+        }
+    }
+
+    fn set(&mut self, id: Uuid, key: &str, path: Vec<Step>, value: Value) {
+        self.set_each(&[id], key, path, vec![value]);
+    }
+
+    /// The game moves it, past all commands.
+    fn game_moves(&mut self, id: Uuid, to: [f32; 3]) {
+        let entity = self.find(id);
+        let place = self.world.get::<&mut Transform>(entity);
+        place.expect("a place").position = to.into();
+    }
+
+    fn position(&mut self, id: Uuid) -> [f32; 3] {
+        let entity = self.find(id);
+        let place = self.world.get::<&Transform>(entity).expect("a place");
+        place.position.to_array()
+    }
+
+    /// What the scene has there.
+    fn value(&mut self, id: Uuid, key: &str, path: &[Step]) -> Option<Value> {
+        let entity = self.find(id);
+        let component = self.registry.get(key)?.read(&self.world, entity)?;
+        component.at(path).cloned()
+    }
+
     fn shine(&mut self, id: Uuid, intensity: f32) {
         self.change(id, "PointLight", field(INTENSITY), intensity.to_value());
     }
@@ -129,8 +179,8 @@ impl Scene {
     fn step_back(&mut self, back: bool) {
         let (_, edits) = self.game.as_mut().expect("a game");
         let done = match back {
-            true => edits.step(CommandHistory::undo, &mut doc!(self)),
-            false => edits.step(CommandHistory::redo, &mut doc!(self)),
+            true => edits.undo(&mut doc!(self)),
+            false => edits.redo(&mut doc!(self)),
         };
         assert!(done.expect("it can be done").is_some());
     }
@@ -145,7 +195,8 @@ impl Scene {
     }
 
     fn keep(&mut self, changes: &PlayChanges) -> bool {
-        let Some(command) = changes.keep(&doc!(self)) else {
+        // One that is asked again later.
+        let Some(command) = changes.clone().keep(&doc!(self)) else {
             return false;
         };
         let done = self.history.execute(Box::new(command), &mut doc!(self));
@@ -270,7 +321,7 @@ fn several_changes_of_one_field_are_one() {
     assert_eq!(rows.len(), 1);
     assert_eq!((&*rows[0].object, &*rows[0].field), ("Left", "Intensity"));
     assert_eq!(rows[0].old, Some(ODD.to_value()));
-    assert_eq!(rows[0].now(), Some(&6.0f32.to_value()));
+    assert_eq!(rows[0].now.as_ref(), Some(&6.0f32.to_value()));
     assert!(scene.keep(&changes));
     assert_eq!(scene.intensity(id(1)), 6.0);
 }
@@ -450,4 +501,327 @@ fn no_component_comes_goes_or_is_renamed() {
     };
     assert!(scene.try_step(name).is_err());
     assert!(scene.stop().is_empty());
+}
+
+/// A script moves an object along Y, and somebody types X while the game is paused.
+#[test]
+fn only_the_numbers_that_were_typed_are_kept() {
+    let mut scene = two_lights("one_axis");
+    scene.play();
+    scene.game_moves(id(1), [1.0, 50.0, 3.0]);
+    scene.set(
+        id(1),
+        "Transform",
+        field("position"),
+        [9.0f32, 50.0, 3.0].to_value(),
+    );
+    assert_eq!(scene.position(id(1)), [9.0, 50.0, 3.0]);
+    let changes = scene.stop();
+    let rows: Vec<_> = changes.iter().collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].now.as_ref(), Some(&[9.0f32, 2.0, 3.0].to_value()));
+    assert!(scene.keep(&changes));
+    assert_eq!(scene.position(id(1)), [9.0, 2.0, 3.0]);
+}
+
+/// Both get the X, and each keeps its own rest. One of them had that X already in the game,
+/// but not in the scene.
+#[test]
+fn only_the_numbers_that_were_typed_are_kept_of_several() {
+    let mut scene = two_lights("one_axis_of_two");
+    scene.play();
+    scene.game_moves(id(1), [1.0, 50.0, 3.0]);
+    scene.game_moves(id(2), [9.0, 2.0, 60.0]);
+    let new = [[9.0f32, 50.0, 3.0], [9.0, 2.0, 60.0]];
+    scene.set_each(
+        &[id(1), id(2)],
+        "Transform",
+        field("position"),
+        new.iter().map(Data::to_value).collect(),
+    );
+    let changes = scene.stop();
+    assert!(scene.keep(&changes));
+    assert_eq!(scene.position(id(1)), [9.0, 2.0, 3.0]);
+    assert_eq!(scene.position(id(2)), [9.0, 2.0, 3.0]);
+}
+
+/// One drag changes X while the game goes on.
+#[test]
+fn a_drag_while_the_game_moves_the_object_keeps_its_own_number() {
+    let mut scene = two_lights("drag_and_move");
+    scene.play();
+    for step in 1..4u8 {
+        let (x, y) = (f32::from(step), 10.0 * f32::from(step));
+        scene.game_moves(id(1), [x, y, 3.0]);
+        let to = [x + 1.0, y, 3.0].to_value();
+        let step = change(id(1), "Transform", field("position"), to);
+        scene.try_step(step).expect("set");
+    }
+    let changes = scene.stop();
+    assert!(scene.keep(&changes));
+    assert_eq!(scene.position(id(1)), [4.0, 2.0, 3.0]);
+}
+
+/// What the scene has by the time of Keep is not put back to what it had at Stop.
+#[test]
+fn keep_leaves_what_was_changed_in_the_scene_since_then() {
+    let mut scene = two_lights("since_then");
+    scene.play();
+    scene.set(
+        id(1),
+        "Transform",
+        field("position"),
+        [9.0f32, 2.0, 3.0].to_value(),
+    );
+    let changes = scene.stop();
+    scene.set(
+        id(1),
+        "Transform",
+        field("position"),
+        [1.0f32, 77.0, 3.0].to_value(),
+    );
+    assert!(scene.keep(&changes));
+    assert_eq!(scene.position(id(1)), [9.0, 77.0, 3.0]);
+}
+
+fn door_graph(own: &str) -> String {
+    format!(r#"(type: "GraphRunner", graph: "graphs/door.graph", values: {{{own}}}),"#)
+}
+
+fn target() -> Vec<Step> {
+    vec![Step::Field("values".into()), Step::Key("target".into())]
+}
+
+/// The value of a variable that is this object.
+fn object(id: Uuid) -> Value {
+    let id = Value::Text(id.to_string());
+    Value::Choice("Object".into(), vec![("id".into(), id)])
+}
+
+/// Of three objects, the first runs a graph.
+fn a_runner(test: &str) -> Scene {
+    let place = r#"(type: "Transform"),"#;
+    let entities = [
+        entity(
+            "Door",
+            1,
+            None,
+            &format!("{place}{}{}", light(4.0), door_graph("")),
+        ),
+        entity("Lamp", 2, None, place),
+    ];
+    Scene::new(test, &[], &entities.concat())
+}
+
+#[test]
+fn an_object_of_the_game_is_no_value_for_the_scene() {
+    let mut scene = a_runner("made_target");
+    let before = scene.text();
+    scene.play();
+    let spark = (Name::new("Spark"), EntityGuid(id(7)), Transform::default());
+    scene.world.spawn(spark);
+    scene.set(id(1), "GraphRunner", target(), object(id(7)));
+    let changes = scene.stop();
+    // The list has it, and says why.
+    let rows: Vec<_> = changes.iter().collect();
+    assert_eq!(
+        (rows.len(), &*rows[0].object, &*rows[0].field),
+        (1, "Door", "Target")
+    );
+    assert!(rows[0].left_out.is_some() && changes.left_out().is_some());
+    assert!(!scene.keep(&changes));
+    assert_eq!(scene.value(id(1), "GraphRunner", &target()), None);
+    assert_eq!(scene.text(), before);
+}
+
+#[test]
+fn an_object_of_the_scene_can_be_kept_until_it_is_gone() {
+    let mut scene = a_runner("target");
+    scene.play();
+    scene.set(id(1), "GraphRunner", target(), object(id(2)));
+    scene.shine(id(1), 9.0);
+    let changes = scene.stop();
+    assert!(scene.keep(&changes));
+    assert_eq!(
+        scene.value(id(1), "GraphRunner", &target()),
+        Some(object(id(2)))
+    );
+    scene.undo();
+    let lamp = scene.find(id(2));
+    let delete = DeleteCommand::new(&doc!(scene), &[lamp], "Delete");
+    let done = scene.history.execute(Box::new(delete), &mut doc!(scene));
+    done.expect("deleted");
+    // The other value can still be kept.
+    assert!(scene.keep(&changes));
+    let mut changes = changes;
+    changes.look_again(&doc!(scene));
+    assert_eq!(changes.iter().filter(|it| it.left_out.is_some()).count(), 1);
+    assert_eq!(scene.value(id(1), "GraphRunner", &target()), None);
+    assert_eq!(scene.intensity(id(1)), 9.0);
+}
+
+/// Near and Far as the Inspector keeps them, also when the Far is another one since Stop.
+#[test]
+fn what_is_kept_fits_what_the_scene_has_by_then() {
+    let camera = r#"(type: "Transform"),(type: "Camera", near: 0.1, far: 1000.0),"#;
+    let mut scene = Scene::new("near_far", &[], &entity("Eye", 1, None, camera));
+    scene.play();
+    scene.set(id(1), "Camera", field("near"), 10.0f32.to_value());
+    let changes = scene.stop();
+    scene.set(id(1), "Camera", field("far"), 5.0f32.to_value());
+    scene.keep(&changes);
+    let mut number = |name| match scene.value(id(1), "Camera", &field(name)) {
+        Some(Value::F32(number)) => number,
+        other => panic!("{other:?}"),
+    };
+    let (near, far) = (number("near"), number("far"));
+    assert!(near < far, "{near} and {far}");
+    // As if somebody typed the Near in the Inspector now.
+    assert_eq!(near, 10.0);
+}
+
+#[test]
+fn an_undo_skips_what_the_game_took_away() {
+    let mut scene = two_lights("undo_gone");
+    scene.play();
+    scene.shine(id(2), 6.0);
+    let both = vec![9.0f32.to_value(); 2];
+    scene.set_each(&[id(1), id(2)], "PointLight", field(INTENSITY), both);
+    scene.shine(id(1), 11.0);
+    let left = scene.find(id(1));
+    doc!(scene).remove(left);
+    // Of the last edit nothing is left, so the one before it is undone.
+    scene.step_back(true);
+    assert_eq!(scene.intensity(id(2)), 6.0);
+    scene.step_back(true);
+    assert_eq!(scene.intensity(id(2)), 4.0);
+    scene.step_back(false);
+    scene.step_back(false);
+    assert_eq!(scene.intensity(id(2)), 9.0);
+}
+
+#[test]
+fn a_redo_gives_what_was_typed() {
+    let mut scene = two_lights("redo_typed");
+    scene.play();
+    scene.shine(id(2), 9.0);
+    scene.game_shines(id(2), 70.0);
+    scene.step_back(true);
+    assert_eq!(scene.intensity(id(2)), 4.0);
+    scene.step_back(false);
+    assert_eq!(scene.intensity(id(2)), 9.0);
+    let changes = scene.stop();
+    assert!(scene.keep(&changes));
+    assert_eq!(scene.intensity(id(2)), 9.0);
+}
+
+/// An undo of the X leaves the Y, which the game changed since.
+#[test]
+fn an_undo_leaves_what_the_game_did() {
+    let mut scene = two_lights("undo_axis");
+    scene.play();
+    scene.set(
+        id(1),
+        "Transform",
+        field("position"),
+        [9.0f32, 2.0, 3.0].to_value(),
+    );
+    scene.game_moves(id(1), [9.0, 50.0, 3.0]);
+    scene.step_back(true);
+    assert_eq!(scene.position(id(1)), [1.0, 50.0, 3.0]);
+    scene.step_back(false);
+    assert_eq!(scene.position(id(1)), [9.0, 50.0, 3.0]);
+}
+
+/// The row says which one it is, and not how many there are.
+#[test]
+fn a_change_in_a_list_is_that_of_its_item() {
+    let mesh = r#"(type: "Transform"),(type: "MeshRenderer", mesh_path: "a.fbx",
+        material_paths: ["red.material", "blue.material"]),"#;
+    let mut scene = Scene::new("materials", &[], &entity("Box", 1, None, mesh));
+    scene.play();
+    let text = |path: &str| Value::Text(path.into());
+    let new = Value::List(vec![text("red.material"), text("green.material")]);
+    scene.set(id(1), "MeshRenderer", field("material_paths"), new.clone());
+    let changes = scene.stop();
+    let rows: Vec<_> = changes.iter().collect();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].field, "Material 2");
+    assert_eq!(rows[0].old, Some(text("blue.material")));
+    assert_eq!(rows[0].now.as_ref(), Some(&text("green.material")));
+    assert!(scene.keep(&changes));
+    let kept = scene.value(id(1), "MeshRenderer", &field("material_paths"));
+    assert_eq!(kept, Some(new));
+}
+
+/// Of a rotation, too: the angles that somebody typed, one after another.
+#[test]
+fn only_the_angles_that_were_typed_are_kept() {
+    let turned = |x: f32, y: f32, z: f32| {
+        let about = |axis, angle: f32| Quat::from_axis_angle(axis, angle.to_radians());
+        about(Vec3::Z, z) * about(Vec3::Y, y) * about(Vec3::X, x)
+    };
+    let mut scene = two_lights("angles");
+    scene.play();
+    let mut type_angles = |turn, now: Quat| {
+        let set = change(
+            id(1),
+            "Transform",
+            field("rotation"),
+            now.to_array().to_value(),
+        );
+        let step = ChangeCommand::new(vec![set], "Turn").turned(Some(turn));
+        let (_, edits) = scene.game.as_mut().expect("a game");
+        edits.edit(step, &mut doc!(scene)).expect("set");
+        edits.finish();
+    };
+    // The game has turned it about X by then.
+    type_angles([None, Some(120.0), None], turned(50.0, 120.0, 0.0));
+    type_angles([None, None, Some(30.0)], turned(50.0, 120.0, 30.0));
+    let changes = scene.stop();
+    assert_eq!(changes.len(), 1);
+    assert!(scene.keep(&changes));
+    let entity = scene.find(id(1));
+    let now = scene
+        .world
+        .get::<&Transform>(entity)
+        .expect("a place")
+        .rotation;
+    let angle = now.angle_between(turned(0.0, 120.0, 30.0));
+    assert!(angle < 0.01, "{angle}");
+}
+
+/// The first material of its own that an object gets makes the list name them all.
+#[test]
+fn the_materials_of_the_mesh_are_no_change() {
+    let mesh = r#"(type: "Transform"),(type: "MeshRenderer", mesh_path: "a.fbx"),"#;
+    let mut scene = Scene::new("own_materials", &[], &entity("Box", 1, None, mesh));
+    scene.play();
+    let entity = scene.find(id(1));
+    let own = ["red.material", "blue.material"].map(String::from);
+    let mesh = scene.world.get::<&mut MeshRenderer>(entity);
+    mesh.expect("a mesh").model_materials = Some(Arc::new(ModelMaterials {
+        mesh_path: "a.fbx".into(),
+        material_paths: own.into(),
+    }));
+    let new = ["red.material", "green.material"].map(|path| Value::Text(path.into()));
+    let new = Value::List(new.into());
+    scene.set(id(1), "MeshRenderer", field("material_paths"), new);
+    let changes = scene.stop();
+    let rows: Vec<_> = changes.iter().map(|it| &*it.field).collect();
+    assert_eq!(rows, ["Material 2"]);
+}
+
+/// As the Inspector calls the slot of a mesh that has one alone.
+#[test]
+fn the_only_item_of_a_list_has_no_number() {
+    let mesh = r#"(type: "Transform"),(type: "MeshRenderer", mesh_path: "a.fbx",
+        material_paths: ["red.material"]),"#;
+    let mut scene = Scene::new("one_material", &[], &entity("Box", 1, None, mesh));
+    scene.play();
+    let new = Value::List(vec![Value::Text("green.material".into())]);
+    scene.set(id(1), "MeshRenderer", field("material_paths"), new);
+    let changes = scene.stop();
+    let rows: Vec<_> = changes.iter().map(|it| &*it.field).collect();
+    assert_eq!(rows, ["Material"]);
 }

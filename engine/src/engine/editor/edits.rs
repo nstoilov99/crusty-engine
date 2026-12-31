@@ -118,6 +118,15 @@ impl Extend<ChangeCommand> for Edits {
     }
 }
 
+/// As [`words_of`], of a row of the Inspector: the variables of a graph have rows of their own.
+pub(super) fn words_of_row(ty: &Type, path: &[Step]) -> String {
+    let path = match path {
+        [Step::Field(_), below @ ..] if matches!(below, [Step::Key(_), ..]) => below,
+        path => path,
+    };
+    words_of(ty, path)
+}
+
 /// Objects that are edited together: all of them, or none. An `Err` says why it cannot be
 /// done.
 #[derive(Clone, Copy)]
@@ -204,9 +213,10 @@ impl Targets<'_> {
         if changes.is_empty() {
             return Err(NO_OBJECT);
         }
+        let given = changes.len();
         changes.extend(others);
         let what = self.label_of_edit(component.ty, &path);
-        Ok(ChangeCommand::new(changes, what))
+        Ok(ChangeCommand::new(changes, what).given_first(given))
     }
 
     /// The component `key`, as a new one is, for those that have none, with what it needs.
@@ -322,12 +332,7 @@ impl Targets<'_> {
 
     /// The undo entry of an edit at `path` in a component of theirs.
     fn label_of_edit(&self, ty: &Type, path: &[Step]) -> String {
-        let path = match path {
-            // The variables of a graph have rows of their own.
-            [Step::Field(_), below @ ..] if matches!(below, [Step::Key(_), ..]) => below,
-            path => path,
-        };
-        format!("Set {} of {}", words_of(ty, path), self.names())
+        format!("Set {} of {}", words_of_row(ty, path), self.names())
     }
 
     /// `new` for their component `key` at several places, under this label.
