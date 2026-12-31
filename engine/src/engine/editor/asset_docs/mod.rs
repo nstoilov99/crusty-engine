@@ -5,7 +5,7 @@
 mod clip;
 mod clip_crusty;
 mod clip_preview;
-mod facts;
+pub(super) mod facts;
 mod material;
 mod material_crusty;
 mod material_preview;
@@ -286,7 +286,7 @@ fn read_again(ui: &mut Ui, what: &str) -> bool {
 }
 
 /// Ends where the fields of the rows do. Returns whether its button was clicked.
-fn note(ui: &mut Ui, note: Note) -> bool {
+pub(super) fn note(ui: &mut Ui, note: Note) -> bool {
     let size = Vec2::new((ui.available_size().x - END_W).max(1.0), 0.0);
     let place = Rect::from_min_size(ui.cursor(), size);
     let id = ui.alloc_id("note in a form");

@@ -6,13 +6,14 @@ use std::path::Path;
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::paint::TextureId;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Note, Popup, ReadSlot, Tooltip};
 
 use super::{note, Panel};
 use crate::engine::assets::asset_type::AssetType;
-use crate::engine::editor::asset_browser::AssetBrowserEvent;
+use crate::engine::editor::asset_browser::{AssetBrowserEvent, AssetBrowserPanel};
 use crate::engine::editor::asset_field_crusty::asset_name;
 use crate::engine::editor::document_frame::section;
 use crate::engine::editor::icons::{own_colors, paint_icon};
@@ -40,24 +41,34 @@ pub(super) fn file(ui: &mut Ui, path: &str, facts: &[(&str, String)], panel: &mu
 
 fn place_of(ui: &mut Ui, path: &str, panel: &mut Panel) {
     let height = ui.style().metrics.control_height;
-    let registry = &panel.assets.registry;
-    let id = registry.get_by_path(Path::new(path)).map(|it| it.id);
-    let missing = id
-        .is_none()
-        .then_some("The asset browser does not know the file");
-    let menu = Id::new(("file actions", path));
-    let button = ui.row(height, |ui| {
+    ui.row(height, |ui| {
         ui.set_spacing(GAP);
         let room = ui.available_size().x - END_W - height - GAP;
         ui.name_next("path");
         ReadSlot::new(path).width(room.max(1.0)).show(ui);
         ui.name_next("reveal");
-        icon_button(ui, panel.icon("more"), "File Actions")
-            .tab_stop()
-            .open(Popup::is_open(ui, menu))
-            .exact_size(Vec2::splat(height))
-            .show(ui)
+        actions(ui, path, panel.icon("more"), panel.assets);
     });
+}
+
+/// The button with what can be done with the file.
+pub(in crate::engine::editor) fn actions(
+    ui: &mut Ui,
+    path: &str,
+    icon: Option<TextureId>,
+    assets: &mut AssetBrowserPanel,
+) {
+    let height = ui.style().metrics.control_height;
+    let id = assets.registry.get_by_path(Path::new(path)).map(|it| it.id);
+    let missing = id
+        .is_none()
+        .then_some("The asset browser does not know the file");
+    let menu = Id::new(("file actions", path));
+    let button = icon_button(ui, icon, "File Actions")
+        .tab_stop()
+        .open(Popup::is_open(ui, menu))
+        .exact_size(Vec2::splat(height))
+        .show(ui);
     if button.clicked {
         Popup::toggle(ui, menu);
     }
@@ -66,12 +77,11 @@ fn place_of(ui: &mut Ui, path: &str, panel: &mut Panel) {
         .show(ui, |ui| {
             if ui.menu_item_blocked("Show in Assets", None, missing) {
                 if let Some(id) = id {
-                    panel.assets.show_asset(id);
+                    assets.show_asset(id);
                 }
             }
             if ui.menu_item_blocked("Open Folder", None, missing) {
-                panel
-                    .assets
+                assets
                     .events
                     .push(AssetBrowserEvent::RevealInExplorer { path: path.into() });
             }
@@ -79,8 +89,7 @@ fn place_of(ui: &mut Ui, path: &str, panel: &mut Panel) {
                 crusty_gui::clipboard::set_text(path);
             }
             if ui.menu_item_blocked("Open in Default App", None, missing) {
-                panel
-                    .assets
+                assets
                     .events
                     .push(AssetBrowserEvent::OpenInSystem { path: path.into() });
             }

@@ -13,6 +13,9 @@ use crate::engine::assets::mesh_import::{MeshImportSettings, UpAxis};
 use crate::engine::math::axes::FROM_Z_UP_READ_AS_Y_UP;
 use crusty_gui::math::Vec2;
 
+/// Of a list, beside the text of its value.
+const LIST_ROOM: f32 = 32.0;
+
 /// What is taken from the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ImportWhat {
@@ -185,6 +188,23 @@ impl ImportRows<'_> {
         Some(size.z * settings.scale)
     }
 
+    /// The label of a row that has it above its field, close to that.
+    fn label_above(&self, ui: &mut Ui, label: &str, help: &str, is_changed: bool) {
+        let line = ui.allocate(Vec2::new(self.width(ui), LABEL_ABOVE_H - GAP));
+        let about = LabelOf {
+            text: label,
+            help,
+            is_changed,
+            ..Default::default()
+        };
+        draw_label(ui, line, line, about, line.width());
+    }
+
+    /// Of a label and its field.
+    fn width(&self, ui: &Ui) -> f32 {
+        ui.available_size().x - if self.was.is_some() { END_W } else { 0.0 }
+    }
+
     fn what_row(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
         let help = match self.what.contains(&ImportWhat::Animations) {
             true => "Take only the animations if the project has the model already",
@@ -192,7 +212,15 @@ impl ImportRows<'_> {
         };
         let mut what = ImportWhat::of(settings);
         let was = self.was.map(ImportWhat::of).filter(|was| *was != what);
-        let row = self.row("Import", help).reset(was.map(ImportWhat::label));
+        // The value is read whole: with less room the label is above it, as that of the units.
+        let font = ui.style().fonts.body;
+        let text = ui.painter().measure_text(what.label(), font, None).x;
+        let above = self.width(ui) - self.label_w < text + LIST_ROOM;
+        let mut row = self.row("Import", help).reset(was.map(ImportWhat::label));
+        if above {
+            self.label_above(ui, "Import", help, was.is_some());
+            row = row.name("Import").label_width(0.0);
+        }
         let row = row.show(ui, |ui| {
             choice(ui, "import what", &mut what, self.what, ImportWhat::label);
         });
@@ -224,24 +252,11 @@ impl ImportRows<'_> {
         let does = other.map(|unit| format!("Use {}", unit.label()));
         let help = "The units used by the source file. The game uses metres.";
         let labels = FileUnit::ALL.map(FileUnit::label);
-        let width = ui.available_size().x - if self.was.is_some() { END_W } else { 0.0 };
         let full = segmented_width(ui, &labels);
-        let above = full > width - self.label_w;
+        let above = full > self.width(ui) - self.label_w;
         let label = "Units in file";
         if above {
-            let line = ui.allocate(Vec2::new(width, LABEL_ABOVE_H - GAP));
-            draw_label(
-                ui,
-                line,
-                line,
-                LabelOf {
-                    text: label,
-                    help,
-                    is_changed: was.is_some(),
-                    ..Default::default()
-                },
-                width,
-            );
+            self.label_above(ui, label, help, was.is_some());
         }
         let mut row = self
             .row(label, help)
