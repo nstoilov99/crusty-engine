@@ -85,7 +85,8 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
                 Selected::Context(name) => ("context", name, Named::NewContext),
             };
             let title = format!("No {kind} named “{name}”");
-            if let Some(new) = page.renamed_to.clone() {
+            let create = Button::new(format!("Create “{name}”…"));
+            let creates = if let Some(new) = page.renamed_to.clone() {
                 let show = Button::new(format!("Use {}", pretty_name(&new))).primary()
                     .tooltip("Open the renamed action and its keys. Pick it in the original field after saving.");
                 let mut zone = detail;
@@ -93,29 +94,24 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
                 if EmptyState::new(&title).button(show).show(ui, zone) {
                     page.select(&new);
                 }
-                let create = Button::new(format!("Create “{name}”…"));
                 let undo = Button::new("Undo Rename");
                 let (a, b) = (create.desired_size(ui), undo.desired_size(ui));
                 let at = zone.center() + Vec2::new(-(a.x + b.x + PAD) * 0.5, 37.0);
-                if ui.named("missing", |ui| {
+                let clicked = ui.named("missing", |ui| {
                     create.at(Rect::from_min_size(at, a)).show(ui).clicked
-                }) {
-                    page.ask_for_name(what);
-                    if let Some(naming) = &mut page.naming {
-                        naming.name = name;
-                    }
-                }
+                });
                 let after = at + Vec2::new(a.x + PAD, 0.0);
                 page.undo_rename = undo.at(Rect::from_min_size(after, b)).show(ui).clicked;
+                clicked
             } else {
-                let create = Button::new(format!("Create “{name}”…"));
-                if ui.named("missing", |ui| {
+                ui.named("missing", |ui| {
                     EmptyState::new(&title).button(create).show(ui, detail)
-                }) {
-                    page.ask_for_name(what);
-                    if let Some(naming) = &mut page.naming {
-                        naming.name = name;
-                    }
+                })
+            };
+            if creates {
+                page.ask_for_name(what);
+                if let Some(naming) = &mut page.naming {
+                    naming.name = name;
                 }
             }
         }
@@ -352,7 +348,9 @@ fn left_side(
         } else {
             "No matching actions or keys"
         };
-        input_list(ui, page, &actions, shown, height, icons, empty);
+        let rows_h = (height / ROW_H).floor() * ROW_H;
+        input_list(ui, page, &actions, shown, rows_h, icons, empty);
+        ui.add_space(height - rows_h);
         list_heading(ui, page, "Contexts", Named::NewContext);
         input_list(
             ui,
@@ -432,6 +430,7 @@ fn input_list(
     empty: &str,
 ) {
     let mut scroll = ScrollArea::new(height)
+        .rows(ROW_H)
         .keep_gutter()
         .auto_shrink(false)
         .inset(0.0)

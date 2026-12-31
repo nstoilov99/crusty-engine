@@ -143,7 +143,12 @@ pub(super) fn modifier_list(
     let draw = |ui: &mut Ui, it: &mut InputModifier, goes_here: bool| {
         modifier_rows(ui, it, value_type, goes_here, shape);
     };
+    let added = ui.alloc_id("added modifier");
     list_of(ui, modifiers, [goes_to, skip], draw, icons);
+    if ui.ctx_mut().memory.data_remove::<()>(added).is_some() {
+        // The last modifier may have more below its fields, such as a dead zone preview.
+        ui.scroll_to(Rect::from_min_size(ui.cursor(), Vec2::splat(1.0)));
+    }
     let mut all = vec![
         InputModifier::Negate {
             x: true,
@@ -176,6 +181,7 @@ pub(super) fn modifier_list(
         .collect();
     if let Some(at) = add_menu(ui, "Add Modifier", &names) {
         modifiers.extend(all.into_iter().nth(at));
+        ui.ctx_mut().memory.data_insert(added, ());
     }
     // After the list, which counts the places as they were.
     match zone {
