@@ -27,6 +27,7 @@ pub(super) const FIELD_W: f32 = 460.0;
 pub(super) const NUMBER_W: f32 = 160.0;
 /// Of a list, a path or a short text.
 pub(super) const LIST_W: f32 = 240.0;
+pub(super) const CHOICE_W: f32 = 360.0;
 /// Between two rows.
 pub(super) const GAP: f32 = 4.0;
 /// A number with a longer range than this has no line for it, as in the Inspector.
@@ -259,6 +260,15 @@ impl<'a> Rows<'a> {
 
     /// A title in the list, with a line above it if something is there.
     pub fn title(&mut self, ui: &mut Ui, title: &str) {
+        // Keep the heading with its first field at the bottom of the viewport.
+        if ui.cursor().y + 2.0 * ui.style().metrics.control_height > ui.clip_rect().max.y {
+            ui.add_space(if std::mem::take(&mut self.is_first) {
+                18.0
+            } else {
+                24.0
+            });
+            return;
+        }
         let bar = SectionTitle::new(title);
         let bar = match self.pass {
             Found::ByName => bar,
@@ -483,7 +493,10 @@ impl<'a> Rows<'a> {
         let id = format!("{} {}", self.title, words[0]);
         self.value = label(*value).into();
         let back = self.row(ui, words, *value != default, say, |ui| {
-            let width = ui.available_size().x.min(LIST_W);
+            let width =
+                ui.available_size()
+                    .x
+                    .min(if options.len() == 3 { CHOICE_W } else { LIST_W });
             choice_in(ui, &id, width, value, options, &label);
         });
         if back {
@@ -632,15 +645,14 @@ pub(super) fn choice_in<T: Copy + PartialEq>(
 ) {
     let labels: Vec<_> = options.iter().map(|it| label(*it)).collect();
     let height = ui.style().metrics.control_height;
-    // Keep the presets directly selectable when their text fits in a 240 px row.
-    // The control elides at 2 px on each side.
+    let padding = if labels.len() == 3 { 24.0 } else { 4.0 };
     let width = room / labels.len().max(1) as f32;
     let font = ui.style().fonts.body;
     if labels.iter().all(|label| {
         ui.painter()
             .measure_text_family(label, font, None, FontFamily::Medium)
             .x
-            + 4.0
+            + padding
             <= width
     }) {
         let rect = Rect::from_min_size(ui.cursor(), Vec2::new(room, height));
@@ -654,7 +666,7 @@ pub(super) fn choice_in<T: Copy + PartialEq>(
     }
     ComboBox::new(id)
         .selected_text(label(*value))
-        .width(room)
+        .width(room.min(LIST_W))
         .show_ui(ui, |ui| {
             for option in options {
                 SelectableValue::new(value, *option, label(*option)).show(ui);

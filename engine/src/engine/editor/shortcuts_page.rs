@@ -100,7 +100,12 @@ pub(super) fn show(
             let title = format!("{place} · {group}");
             ui.add_space(GAP);
             // Keep the action ids independent of the group while filtering.
+            let clip = ui.clip_rect();
+            let mut edge = clip;
+            edge.max.x = ui.available().max.x;
+            ui.set_clip(edge);
             let bar = Bar::new(None, &title).show(ui);
+            ui.set_clip(clip);
             if bar.is_open {
                 ui.add_space(6.0);
                 for action in actions {
@@ -133,6 +138,9 @@ fn presets(ui: &mut Ui, rows: &mut Rows, keymap: &mut Keymap) -> bool {
     );
     if preset != keymap.preset {
         *keymap = Keymap::from_preset(preset);
+    }
+    if let Some(keys) = keymap.chord_label(Action::COMMENT) {
+        rows.note(ui, &format!("{keys} adds a comment in a graph."));
     }
     if is_own {
         rows.note(

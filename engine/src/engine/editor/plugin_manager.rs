@@ -14,7 +14,7 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::text::Elide;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     Button, Checkbox, CollapsingHeader, EmptyState, FormRow, Label, ReadSlot, ScrollArea,
@@ -555,7 +555,8 @@ pub(super) fn plugin_manager_page(
     let edge = Rect::from_min_size(Pos2::new(split, list.min.y), Vec2::new(line, list.height()));
     ui.painter().rect_filled(edge, 0.0, style.palette.stroke);
 
-    let visible = model.visible(state.filter);
+    let mut visible = model.visible(state.filter);
+    visible.sort_by_key(|row| !model.passes(row, ManagerFilter::Enabled));
     if visible.is_empty() {
         let hint = "Choose All to see the others.";
         let title = format!("No plugins under {}", state.filter.label());
@@ -623,19 +624,25 @@ fn plugin_list(
     };
     let id = Id::new("plugin list");
     ui.run_at(list, Direction::TopDown, id, options, |ui| {
+        super::settings_crusty::page_title(ui, "Plugins");
         let height = ui.available_size().y;
         ScrollArea::new(height)
             .auto_shrink(false)
             .inset(0.0)
             .spacing(0.0)
             .show(ui, |ui| {
+                let enabled = visible
+                    .iter()
+                    .take_while(|row| model.passes(row, ManagerFilter::Enabled))
+                    .count();
                 for (at, row) in visible.iter().enumerate() {
-                    if at == 0 || visible[at - 1].origin != row.origin {
-                        let title = match row.origin {
-                            PluginOrigin::Engine => "Engine",
-                            PluginOrigin::Project => "This project",
+                    if at == 0 || at == enabled {
+                        let title = if at < enabled {
+                            format!("Turned on · {enabled}")
+                        } else {
+                            format!("Available · {}", visible.len() - enabled)
                         };
-                        let title = SectionTitle::new(title);
+                        let title = SectionTitle::new(&title);
                         if at == 0 { title.first() } else { title }.show(ui);
                     }
                     let is_chosen = row.id == chosen;
@@ -728,7 +735,19 @@ fn plugin_row(
         _ => palette.text_secondary,
     };
     let at = Pos2::new(left, rect.min.y + 13.0);
-    line_at(ui, at, &row.name, name, right - left);
+    let family = FontFamily::Medium;
+    let font = style.fonts.body;
+    let mut painter = ui.painter();
+    let shown = painter.elide_family(&row.name, font, right - left, Elide::End, family);
+    let size = painter.measure_text_family(&shown, font, None, family);
+    painter.text_family(
+        at - Vec2::new(0.0, size.y * 0.5),
+        &shown,
+        font,
+        name,
+        None,
+        family,
+    );
     let (text, color) = match says_more {
         true => (state_text(row), color),
         false => (
@@ -778,7 +797,15 @@ fn plugin_detail(
         }
         ui.add_space(4.0);
         let dim = palette.text_secondary;
-        Label::new(&row.description).color(dim).show(ui);
+        let first = first_sentence(&row.description);
+        let description = if row.state.says_more() {
+            &row.description
+        } else {
+            row.description[first.len()..].trim_start()
+        };
+        if !description.is_empty() {
+            Label::new(description).color(dim).show(ui);
+        }
 
         if let RowState::Failed { message, .. } = &row.state {
             SectionTitle::new("What went wrong").show(ui);

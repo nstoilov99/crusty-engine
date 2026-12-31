@@ -41,7 +41,7 @@ use crate::engine::utils::window_config::VSyncMode;
 /// Of both windows: it fits a screen of 1280 by 720, and the pages Input and Plugins have two
 /// columns.
 fn window_size(screen: Vec2) -> Vec2 {
-    (screen - Vec2::splat(120.0)).min(Vec2::new(1180.0, 780.0))
+    (screen - Vec2::splat(120.0)).min(Vec2::new(960.0, 780.0))
 }
 const PAGES_W: f32 = 180.0;
 const PAGE_H: f32 = 24.0;
@@ -401,7 +401,7 @@ fn shell(ui: &mut Ui) -> Shell {
         pages,
         content: Rect::from_min_max(
             Pos2::new(side + line, all.min.y),
-            Pos2::new(all.max.x, bottom),
+            Pos2::new(all.max.x, bottom - PAD),
         ),
         footer,
     }
@@ -428,10 +428,15 @@ fn search_field(ui: &mut Ui, pages: Rect, search: &mut String) {
 
 /// The list of the pages. After the page itself, whose rows say what the search found, what
 /// is wrong and what is changed. `changed` is what a dot at a page means: `not saved yet`.
-fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, changed: &str) -> Option<usize> {
+fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, project: bool) -> Option<usize> {
     let style = ui.style();
     let palette = style.palette;
     let mut chosen = None;
+    let (changed, dot_color) = if project {
+        ("not saved yet", palette.accent_active)
+    } else {
+        ("not the default", palette.text_secondary)
+    };
     for (at, name) in rows.pages().iter().enumerate() {
         let top = area.min.y + PAD * 2.0 + 24.0 + at as f32 * PAGE_H;
         let row = Rect::from_min_size(
@@ -460,6 +465,7 @@ fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, changed: &str) -> Option<usiz
         let color = match () {
             _ if is_current => palette.selection_text,
             _ if rows.is_searching() && found > 0 => palette.text,
+            _ if rows.is_searching() => palette.text_secondary.with_alpha(0.75),
             _ => palette.text_secondary,
         };
         let line = style.fonts.body;
@@ -485,7 +491,7 @@ fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, changed: &str) -> Option<usiz
             }
         } else if rows.changed[at] > 0 {
             let dot = Pos2::new(row.max.x - 14.0, row.center().y);
-            ui.painter().circle_filled(dot, 2.5, palette.text_secondary);
+            ui.painter().circle_filled(dot, 3.0, dot_color);
 
             if resp.hovered {
                 let changed = match rows.changed[at] {
@@ -739,7 +745,7 @@ pub fn editor_prefs_window(
         }
         let opened = rows.opened.take();
         state.prefs_goes_to = rows.leads_to.take().map(str::to_string);
-        let page = page_list(ui, shell.pages, &rows, "not the default");
+        let page = ui.rows_of_panel(shell.pages, |ui| page_list(ui, shell.pages, &rows, false));
         if let Some(page) = opened.or(page) {
             state.prefs_page = page;
             state.prefs_search.clear();
@@ -817,6 +823,14 @@ fn prefs_footer(
         || "Changes are saved at once".to_string(),
         |label| format!("{label} is not saved"),
     );
+    if buttons.show(
+        ui,
+        Button::new("Reset Preferences…"),
+        "Reset all preferences…",
+        0.0,
+    ) {
+        state.asks_to_reset = Some(Reset::Prefs);
+    }
     let font = ui.style().fonts.body;
     let width = ui.painter().measure_text(&text, font, None).x.ceil();
     if let Some(label) = invalid {
@@ -830,15 +844,9 @@ fn prefs_footer(
         if warning.at(place).show(ui).clicked {
             state.prefs_goes_to = Some(label);
         }
-        buttons.left += size.x;
     } else {
-        footer_text(ui, footer, [buttons.left, buttons.right], &text, color);
-        buttons.left += width;
-    }
-    let reset = Button::new("Reset Preferences…");
-    buttons.right = buttons.left + 16.0 + reset.desired_size(ui).x.ceil();
-    if buttons.show(ui, reset, "Reset all preferences…", 0.0) {
-        state.asks_to_reset = Some(Reset::Prefs);
+        let left = buttons.left.max(buttons.right - width - PAD);
+        footer_text(ui, footer, [left, buttons.right], &text, color);
     }
     step
 }
@@ -879,42 +887,48 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
 
     let mut open = true;
     let mut opens_prefs = false;
-    window(Window::new("Project Settings"), &mut open, ui, |ui| {
-        let shell = shell(ui);
-        search_field(ui, shell.pages, &mut state.project_search);
-        let titles: Vec<String> = ctx.plugin_pages.iter().map(|it| it.title.clone()).collect();
-        let pages = project_pages::PAGES.iter().copied();
-        let pages: Vec<&str> = pages.chain(titles.iter().map(String::as_str)).collect();
-        // The plugin of the page can be off now.
-        let selected = state.project_page.min(pages.len() - 1);
-        let search = state.project_search.clone();
-        let mut rows = Rows::new(&search, &pages, selected, "the saved value").errors(
-            state.project_errors(),
-            state.goes_to.take().map(str::to_string),
-        );
-        project_pages::show(ui, shell.content, &mut rows, state_parts(state), &mut ctx);
-        if std::mem::take(&mut state.input.undo_rename) {
-            step = Some(true);
-        }
-        if rows.found_nothing() {
-            nothing_found(ui, shell.content, &mut state.project_search);
-        }
-        rows.changed[ProjectPage::Input as usize] = usize::from(state.input.dirty());
-        let plugins_changed = state.project.plugins != state.project_saved.plugins;
-        rows.changed[ProjectPage::Plugins as usize] = usize::from(plugins_changed);
-        let opened = rows.opened.take();
-        let page = page_list(ui, shell.pages, &rows, "not saved yet");
-        if let Some(page) = opened.or(page) {
-            state.project_page = page;
-            state.project_search.clear();
-        }
-        step = step.or(project_footer(ui, shell.footer, state, &ctx, &rows));
-        opens_prefs = rows.opens_other;
-    });
+    window(
+        Window::new("Project Settings").unsaved(state.project_dirty()),
+        &mut open,
+        ui,
+        |ui| {
+            let shell = shell(ui);
+            search_field(ui, shell.pages, &mut state.project_search);
+            let titles: Vec<String> = ctx.plugin_pages.iter().map(|it| it.title.clone()).collect();
+            let pages = project_pages::PAGES.iter().copied();
+            let pages: Vec<&str> = pages.chain(titles.iter().map(String::as_str)).collect();
+            // The plugin of the page can be off now.
+            let selected = state.project_page.min(pages.len() - 1);
+            let search = state.project_search.clone();
+            let mut rows = Rows::new(&search, &pages, selected, "the saved value").errors(
+                state.project_errors(),
+                state.goes_to.take().map(str::to_string),
+            );
+            project_pages::show(ui, shell.content, &mut rows, state_parts(state), &mut ctx);
+            if std::mem::take(&mut state.input.undo_rename) {
+                step = Some(true);
+            }
+            if rows.found_nothing() {
+                nothing_found(ui, shell.content, &mut state.project_search);
+            }
+            rows.changed[ProjectPage::Input as usize] = usize::from(state.input.dirty());
+            let plugins_changed = state.project.plugins != state.project_saved.plugins;
+            rows.changed[ProjectPage::Plugins as usize] = usize::from(plugins_changed);
+            let opened = rows.opened.take();
+            let page = ui.rows_of_panel(shell.pages, |ui| page_list(ui, shell.pages, &rows, true));
+            if let Some(page) = opened.or(page) {
+                state.project_page = page;
+                state.project_search.clear();
+            }
+            step = step.or(project_footer(ui, shell.footer, state, &ctx, &rows));
+            opens_prefs = rows.opens_other;
+        },
+    );
     if opens_prefs {
         open = false;
         state.prefs_open = true;
         state.prefs_page = 0;
+        state.prefs_goes_to = Some("Play as".into());
         state.prefs_search.clear();
     }
     state.project_open = open;
@@ -961,22 +975,33 @@ fn project_footer(
     ];
     let step = buttons.undo_redo(ui, ctx.icons, ctx.keymap, can);
     let errors = state.project_errors();
-    let nothing = (!dirty).then_some("All changes are saved");
-    let wrong = errors
-        .first()
-        .map(|error| error.link(&project_pages::PAGES));
-    let wrong = wrong.map(|link| format!("{link} first"));
+    let changed: Vec<_> = rows
+        .pages()
+        .iter()
+        .zip(&rows.changed)
+        .filter_map(|(name, count)| (*count > 0).then_some(*name))
+        .collect();
+    let many = changed.len() > 1;
+    let pages = changed.join(", ");
+    let nothing = (!dirty).then_some("Nothing to save");
+    let wrong = match errors.len() {
+        0 => None,
+        1 => Some("Fix 1 value first".to_owned()),
+        n => Some(format!("Fix {n} values first")),
+    };
     let keys = ctx.keymap.chord_label(Action::SAVE);
     let keys = keys.map_or(String::new(), |keys| format!(" ({keys})"));
-    let save = Button::new("Save").primary();
+    let save = Button::new(if many { "Save All" } else { "Save" }).primary();
     let save = save
-        .tooltip(format!("Save all pages{keys}"))
+        .tooltip(format!("Save {pages}{keys}"))
         .blocked(wrong.as_deref().or(nothing));
     if buttons.show(ui, save, "Save", 84.0) {
         let _ = state.save_project();
     }
-    let revert = Button::new("Revert").tooltip("Back to what is saved, on all pages");
-    let revert = revert.blocked(nothing);
+    let revert = Button::new(if many { "Revert All" } else { "Revert" })
+        .danger_outline()
+        .tooltip(format!("Revert {pages} to the saved settings"));
+    let revert = revert.blocked((!dirty).then_some("Nothing to revert"));
     if buttons.show(ui, revert, "Revert", 84.0) {
         state.project = state.project_saved.clone();
         state.input.revert();
@@ -1001,12 +1026,6 @@ fn project_footer(
     ];
     let files: Vec<&str> = files.into_iter().flatten().collect();
     let palette = ui.style().palette;
-    let changed: Vec<_> = rows
-        .pages()
-        .iter()
-        .zip(&rows.changed)
-        .filter_map(|(name, count)| (*count > 0).then_some(*name))
-        .collect();
     let (text, color, dot) = match &state.save_error {
         Some(error) => (format!("Not saved: {error}"), status.error, None),
         None if dirty => (
@@ -1048,11 +1067,11 @@ mod tests {
     fn settings_leave_room_around_the_window() {
         assert_eq!(
             window_size(Vec2::new(1280.0, 720.0)),
-            Vec2::new(1160.0, 600.0)
+            Vec2::new(960.0, 600.0)
         );
         assert_eq!(
             window_size(Vec2::new(1920.0, 1080.0)),
-            Vec2::new(1180.0, 780.0)
+            Vec2::new(960.0, 780.0)
         );
     }
 

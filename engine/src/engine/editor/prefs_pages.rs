@@ -10,8 +10,8 @@ use super::graph_prefs::{TurnAnchor, WirePrefs, WireStyle};
 use super::graph_wire_router::{self as router, RouteMeta};
 use super::play_settings::{NetPlayMode, PlaySettings};
 use super::settings_rows::{
-    address_problem, module_problem, number, with_https, Idle, Rows, Span, ADD_HTTPS, FIELD_W, GAP,
-    LABEL_W, LIST_W,
+    address_problem, module_problem, number, with_https, Idle, Rows, Span, ADD_HTTPS, CHOICE_W,
+    FIELD_W, GAP, LABEL_W,
 };
 use super::theme::{wire_color, Density};
 use super::viewport::{GRID_SNAP_RANGE, ROTATION_SNAP_RANGE, SCALE_SNAP_RANGE};
@@ -56,7 +56,7 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     let say = || usual.label().to_string();
     let back = rows.row(ui, words, *theme != usual, say, |ui| {
         let start = ui.cursor();
-        let width = LIST_W.min(ui.available_size().x);
+        let width = CHOICE_W.min(ui.available_size().x);
         let each = width / themes.len() as f32;
         let rect = ui.allocate(Vec2::new(width, ui.style().metrics.control_height));
         let named = themes.map(|it| (it.label(), it.label()));
@@ -415,7 +415,7 @@ fn graph(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
         label,
     );
     if rows.is_page_shown() {
-        wire_preview(ui, wires);
+        super::settings_rows::below(ui, LABEL_W, FIELD_W, |ui| wire_preview(ui, wires));
     }
     let has_corners = wires.style.is_orthogonal();
     rows.idle((!has_corners).then_some(Idle {
@@ -497,7 +497,7 @@ fn wire_preview(ui: &mut Ui, prefs: &WirePrefs) {
     let style = ui.style();
     let s = (style.metrics.row_height / 22.0).max(0.1);
     // As wide as a row, with the wires in its middle.
-    let whole = ui.allocate(Vec2::new(LABEL_W + FIELD_W, PREVIEW_H * s));
+    let whole = ui.allocate(Vec2::new(ui.available_size().x, PREVIEW_H * s));
     let rect = Rect::from_center_size(whole.center(), Vec2::new(PREVIEW_W * s, PREVIEW_H * s));
     ui.painter()
         .rect_filled(whole, style.rounding.widget, style.palette.input);

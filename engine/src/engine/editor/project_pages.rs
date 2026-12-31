@@ -56,8 +56,15 @@ pub(super) fn show(ui: &mut Ui, area: Rect, rows: &mut Rows, parts: Parts, ctx: 
     let is_drawn = |page: ProjectPage| rows.selected() == page as usize;
     if !rows.is_searching() && (is_drawn(ProjectPage::Input) || is_drawn(ProjectPage::Plugins)) {
         // The rows still say whether they are changed.
-        let nowhere = Rect::from_min_size(area.max, Vec2::ZERO);
-        page_rows(ui, nowhere, rows, parts, ctx);
+        all_rows(
+            ui,
+            rows,
+            parts.project,
+            parts.saved,
+            parts.input,
+            parts.plugins,
+            ctx,
+        );
     } else {
         page_rows(ui, area, rows, parts, ctx);
     }
@@ -68,7 +75,7 @@ fn page_rows(ui: &mut Ui, area: Rect, rows: &mut Rows, parts: Parts, ctx: &mut P
     let (c, saved) = (parts.project, parts.saved);
     let (input, plugins) = (parts.input, parts.plugins);
     scrolling(ui, area, id, |ui| {
-        if !rows.is_searching() && area.width() > 0.0 {
+        if !rows.is_searching() {
             super::settings_crusty::page_title(ui, rows.pages()[rows.selected()]);
         }
         // A search names them twice: first those that are called so draw.
@@ -117,7 +124,9 @@ fn all_rows(
 
     for (at, page) in ctx.plugin_pages.iter_mut().enumerate() {
         rows.page(PAGES.len() + at);
-        rows.section(&page.title);
+        if rows.is_searching() {
+            rows.section(&page.title);
+        }
         if rows.shows(ui, &page.title, &[]) {
             page.page.draw(ui, &mut PluginSettingsCtx { project: c });
         }
@@ -405,7 +414,7 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
 }
 
 fn networking(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectConfig) {
-    rows.section("Networking");
+    rows.section("Server");
     let words = [ADDRESS, "Where the game that players get finds the server"];
     let with_https = with_https(&c.net_host);
     rows.solved_by("Use This Computer".to_string());
@@ -442,5 +451,5 @@ fn networking(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &Proje
             .show(ui);
     });
     let other = "The Play button has settings of its own.";
-    rows.note_of_other(ui, other, "Editor Preferences");
+    rows.note_of_other(ui, other, "Play Settings…");
 }
