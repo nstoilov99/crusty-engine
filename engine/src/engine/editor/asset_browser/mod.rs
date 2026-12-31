@@ -29,7 +29,7 @@ pub use thumbnail_renderer::GpuThumbnailContext;
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::{AssetId, AssetMetadata, AssetType};
 use crate::engine::scene::is_prefab;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// View mode for the asset browser
@@ -68,6 +68,8 @@ pub struct DeleteConfirmation {
     /// Do not show the question until direct references have been checked.
     pub unreadable: usize,
     pub users: Option<Vec<String>>,
+    /// The picture of each user that is an object of an open scene.
+    pub pictures: HashMap<String, &'static str>,
     pub(crate) shown: bool,
 }
 
@@ -77,6 +79,7 @@ impl DeleteConfirmation {
             target,
             file_count,
             users: None,
+            pictures: HashMap::new(),
             unreadable: 0,
             shown: false,
         }
@@ -180,6 +183,8 @@ impl BrowserKind {
 pub struct AssetBrowserPanel {
     pub(crate) import_path: Option<String>,
     pub(crate) import_folder: String,
+    /// What the user called the copy, without its ending. `None`: as the source file.
+    pub(crate) import_name: Option<String>,
     /// Asset registry with metadata
     pub registry: AssetRegistry,
     /// Thumbnail cache
@@ -233,6 +238,7 @@ impl AssetBrowserPanel {
         Self {
             import_path: None,
             import_folder: String::new(),
+            import_name: None,
             registry,
             thumbnails: ThumbnailCache::new(assets_root, gpu_ctx),
             selection: AssetSelection::new(),

@@ -18,13 +18,14 @@ use super::asset_browser_crusty::{
 };
 use super::icons::{own_colors, paint_icon};
 use super::path_field::{content_folder, Browse, PathField};
+use super::pick_list::line_text;
 use super::search_field::{search_field, SEARCH_H};
 use super::widgets::bar_button;
 use crate::engine::assets::{
     asset_source::{folder_shown, CONTENT_NAME},
     AssetType,
 };
-use crusty_gui::widgets::{group_digits, ButtonBar, FormRow, ReadSlot};
+use crusty_gui::widgets::{group_digits, ButtonBar, FormRow, TextEdit};
 
 /// Left and right of the rows.
 const INSET: f32 = 8.0;
@@ -557,6 +558,19 @@ fn import_destination(path: &Path, folder: &Path) -> Result<PathBuf, &'static st
     copy_destination(path, folder).ok_or("Too many copies. Choose another folder")
 }
 
+/// Why a copy cannot be called `name` in `folder`. Its ending is that of the source.
+fn name_problem(folder: &Path, name: &str, ending: &str) -> Option<&'static str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Some("Give the file a name");
+    }
+    if name.contains(['/', '\\']) || name.ends_with('.') {
+        return Some("A name without slashes, and no dot at its end");
+    }
+    let is_taken = folder.join(format!("{name}.{ending}")).exists();
+    is_taken.then_some("A file with this name is in the folder already")
+}
+
 fn import_folder(root: &Path, text: &str) -> Result<PathBuf, &'static str> {
     use crate::engine::assets::asset_source::folder_in_content;
     const OUTSIDE: &str = "Choose a folder inside Content";
@@ -583,6 +597,7 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
     let root = panel.registry.root_path();
     if just_opened {
         panel.import_folder = folder_shown(&panel.current_folder.to_string_lossy());
+        panel.import_name = None;
     }
     let mut close = false;
     let mut open = true;
@@ -627,20 +642,48 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
                 })
                 .inner;
             let path = source(input);
-            let result = import_folder(root, &panel.import_folder).and_then(|relative| {
+            let mut result = import_folder(root, &panel.import_folder).and_then(|relative| {
                 let dest = import_destination(&path, &root.join(&relative))?;
                 Ok((relative, dest))
             });
-            if let Ok((relative, dest)) = &result {
-                if dest != &root.join(relative) {
-                    let name = dest.file_name().unwrap_or_default().to_string_lossy();
-                    let row = FormRow::new("File name").label_width(110.0).no_reset();
-                    row.show(ui, |ui| {
-                        ReadSlot::new(&name)
-                            .why("A copy keeps the source name unless it is already taken")
-                            .show(ui);
-                    });
+            // A copy can be called something else. A model is named in the next dialog.
+            let copy = result.as_ref().ok();
+            let copy = copy.filter(|(relative, dest)| dest != &root.join(relative));
+            let mut named = None;
+            if let Some((relative, dest)) = copy {
+                let folder = root.join(relative);
+                let part = |part: Option<&std::ffi::OsStr>| {
+                    part.unwrap_or_default().to_string_lossy().into_owned()
+                };
+                let (usual, ending) = (part(dest.file_stem()), part(dest.extension()));
+                let mut name = panel.import_name.clone().unwrap_or_else(|| usual.clone());
+                let problem = |name: &str| match name == usual {
+                    true => None,
+                    false => name_problem(&folder, name, &ending),
+                };
+                let row = FormRow::new("File name").name("name").label_width(110.0);
+                let row = row
+                    .no_reset()
+                    .warning(problem(&name))
+                    .help("What the copy is called in Content. Its ending stays");
+                row.show(ui, |ui| {
+                    let ending = format!(".{ending}");
+                    let style = ui.style();
+                    let dim = style.palette.text_secondary;
+                    let size = ui.painter().measure_text(&ending, style.fonts.body, None);
+                    let width = ui.available_size().x - size.x - GAP;
+                    TextEdit::new(&mut name).width(width.max(0.0)).show(ui);
+                    let height = style.metrics.control_height;
+                    let rect = ui.allocate(Vec2::new(size.x, height));
+                    line_text(ui, rect.min.x, rect, size.x, &ending, dim);
+                });
+                let is_own = name != usual;
+                match problem(&name) {
+                    Some(why) => result = Err(why),
+                    None if is_own => named = Some(format!("{}.{ending}", name.trim())),
+                    None => {}
                 }
+                panel.import_name = is_own.then_some(name);
             }
             ui.add_space(12.0);
             let model = crate::engine::assets::import::is_source(&path.to_string_lossy());
@@ -657,15 +700,16 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
                 || ui.ctx().input.key_pressed(crusty_gui::input::Key::Escape);
             if !close && (out.submitted || folder.submitted || clicked == Some(1)) {
                 if let Ok((relative, _)) = result {
-                    accepted = Some((relative, path));
+                    accepted = Some((relative, path, named));
                     close = true;
                 }
             }
         });
-    if let Some((folder, path)) = accepted {
+    if let Some((folder, path, name)) = accepted {
         // Both copy and model import use the browser's current folder.
         panel.navigate_to_folder(folder);
-        panel.events.push(AssetBrowserEvent::ImportFile { path });
+        let event = AssetBrowserEvent::ImportFile { path, name };
+        panel.events.push(event);
     }
     if close || !open {
         panel.import_path = None;
@@ -689,5 +733,14 @@ mod tests {
         let target = import_destination(&root.join("textures/sprite.png"), &root.join(folder))
             .expect("destination");
         assert_eq!(target, root.join("textures/sprite (1).png"));
+    }
+
+    #[test]
+    fn a_copy_cannot_take_the_name_of_a_file_that_is_there() {
+        let textures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content/textures");
+        assert!(name_problem(&textures, "sprite", "png").is_some());
+        assert!(name_problem(&textures, " ", "png").is_some());
+        assert!(name_problem(&textures, "a/b", "png").is_some());
+        assert_eq!(name_problem(&textures, "a sprite of my own", "png"), None);
     }
 }
