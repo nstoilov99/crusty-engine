@@ -553,9 +553,9 @@ mod editor {
                 (frame: 29, do: Click(widget: \"dock/assets/list view\")),
                 (frame: 34, do: AssertNamed),
                 (frame: 34, do: AssertWidget(widget: \"dock/assets/list view\", checked: true)),
-                (frame: 35, do: Click(widget: \"dock/assets/type\")),
+                (frame: 35, do: Click(widget: \"dock/assets/filter\")),
                 (frame: 40, do: AssertNamed),
-                (frame: 40, do: AssertWidget(widget: \"dock/assets/type/All Types\")),
+                (frame: 40, do: AssertWidget(widget: \"dock/assets/filter/Clear Filter\")),
                 (frame: 41, do: Tap(key: Escape)),
                 (frame: 44, do: RightClick(widget: \"dock/assets/folders/Content\")),
                 (frame: 49, do: AssertNamed),
@@ -962,19 +962,21 @@ mod editor {
             (frame: 18, do: Click(widget: \"toolbar/search\")),
             (frame: 23, do: AssertNamed),
             (frame: 24, do: Type(\"Save Scene As\")),
-            (frame: 27, do: AssertWidget(widget: \"command palette/File: Save Scene As\", checked: true)),
+            (frame: 27, do: AssertWidget(widget: \"command palette/Save Scene As…\", checked: true)),
             (frame: 28, do: Tap(key: Enter)),
             (frame: 34, do: AssertNamed),
             (frame: 34, do: AssertWidget(widget: \"Save Scene As/name\", value: \"locomotion_demo\")),
             (frame: 35, do: Click(widget: \"Save Scene As/Cancel\")),
 
-            // A command the editor does not have yet answers with a toast.
-            (frame: 40, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
-            (frame: 45, do: Type(\"Find Entity\")),
-            (frame: 48, do: Tap(key: Enter)),
+            // What cannot be done in play mode answers with a toast.
+            (frame: 40, do: Click(widget: \"toolbar/play\")),
+            (frame: 44, do: Tap(key: F1)),
+            (frame: 46, do: MoveTo(At(640, 300))),
+            (frame: 48, do: Tap(key: KeyS, with: [ControlLeft])),
             (frame: 54, do: AssertNamed),
             (frame: 54, do: AssertWidget(widget: \"toasts/1\")),
             (frame: 55, do: Click(widget: \"toasts/1/close\")),
+            (frame: 57, do: Tap(key: F5)),
             (frame: 60, do: AssertWidget(widget: \"toasts/1\", exists: false)),
 
             (frame: 61, do: DropFiles([\"content/Defeated.fbx\"])),
@@ -1039,6 +1041,55 @@ mod editor {
             open = open_asset(8, "graphs/runner_demo.graph"),
         );
         dump("start-screen-keys", "74", Some(&steps));
+    }
+
+    /// Step Frame lets a paused game go on for one step of the physics, and it is paused again.
+    #[test]
+    fn a_paused_game_goes_one_step() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        let place_after = |query: &str| {
+            let dir = scratch(&format!("step-{}", query.len()));
+            let steps = format!(
+                "(steps: [
+                (frame: 3, do: Click(widget: \"dock/hierarchy/entities/BouncyBox\")),
+                (frame: 8, do: Tap(key: F5)),
+                (frame: 12, do: Tap(key: F6)),
+                (frame: 16, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
+                (frame: 20, do: Type(\"{query}\")),
+                (frame: 23, do: Tap(key: Enter)),
+                (frame: 30, do: AssertWidget(widget: \"toolbar/pause\", enabled: false)),
+            ])"
+            );
+            let file = dir.join("ui.json");
+            let mut command = client();
+            command.args(["--scene", "scenes/main.scene", "--size", "1280x720"]);
+            command.args(["--frames", "32", "--dump-ui"]).arg(&file);
+            let replay = write(&dir, "steps.replay.ron", &steps);
+            let output = command.arg("--replay").arg(replay).output();
+            let output = output.expect("the client starts");
+            assert!(output.status.success(), "{}", stderr(&output));
+            let tree = std::fs::read(&file).expect("the dump");
+            let tree: serde_json::Value = serde_json::from_slice(&tree).expect("JSON");
+            let widgets = tree["widgets"].as_array().expect("widgets");
+            // In play mode it is one text.
+            let is_place = |it: &&serde_json::Value| {
+                let path = it["path"].as_str().unwrap_or_default();
+                path.starts_with("dock/inspector/Transform/Position")
+            };
+            let place: Vec<String> = widgets
+                .iter()
+                .filter(is_place)
+                .map(|it| it.to_string())
+                .collect();
+            assert!(!place.is_empty());
+            place
+        };
+        // The second one is no command, so nothing is done.
+        let (stepped, stayed) = (place_after("step frame"), place_after("no such thing"));
+        assert_ne!(stepped, stayed);
+        assert_eq!(stayed, place_after("nor this"));
     }
 
     /// The two palettes are never open together, and one that closed leaves

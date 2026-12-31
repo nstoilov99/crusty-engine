@@ -3,6 +3,7 @@
 //! the corner.
 
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 
 use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
 use crusty_gui::dock::SHOW_TABS_CORNER;
@@ -11,7 +12,8 @@ use crusty_gui::input::{DragTracker, GestureEnd, Key, Modifiers, DRAG_THRESHOLD}
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, DragValue, Label, Popup, SelectableValue, Tooltip,
+    format_number, show_tooltip_for, unit_suffix, Button, DragValue, Label, Popup, SelectableValue,
+    Tooltip,
 };
 
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
@@ -19,11 +21,12 @@ use super::icons::{own_colors, paint_icon};
 use super::play_mode::PlayView;
 use super::viewport::{
     CameraControlMode, EditorCamera, GizmoHandler, GizmoInteractionResult, GizmoOrientation,
-    Shading, ToolMode, ViewportSettings, GRID_SNAP_VALUES, ROTATION_SNAP_VALUES, SCALE_SNAP_VALUES,
+    Shading, ToolMode, ViewportSettings, GRID_SNAP_RANGE, GRID_SNAP_VALUES, ROTATION_SNAP_RANGE,
+    ROTATION_SNAP_VALUES, SCALE_SNAP_RANGE, SCALE_SNAP_VALUES,
 };
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::bar_button;
-use super::ObjectPick;
+use super::{ObjectPick, Selection};
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::resources::PlayMode;
@@ -40,10 +43,17 @@ const GROUP_H: f32 = BUTTON_H + 2.0 * GROUP_PAD;
 const SPLIT_ICON_W: f32 = 24.0;
 const SPLIT_DROPDOWN_W: f32 = 36.0;
 const SPLIT_BUTTON_W: f32 = SPLIT_ICON_W + SPLIT_DROPDOWN_W;
+/// Wider, for the unit after the number.
+const GRID_SNAP_W: f32 = SPLIT_BUTTON_W + 16.0;
+const SNAP_MENU_W: f32 = 148.0;
+const CUSTOM_STEP_W: f32 = 76.0;
+const CUSTOM_ROW_H: f32 = 20.0;
 const BUTTON_GAP: f32 = 2.0;
 const SEPARATOR_W: f32 = 11.0;
 const BUTTON_W: f32 = 26.0;
 const BUTTON_H: f32 = 24.0;
+/// That of the box that somebody drags around objects.
+const BOX_ALPHA: f32 = 0.06;
 const ICON_PX: f32 = 16.0; // uniform icon size, centered with padding
 
 /// Everything the viewport panel reads/writes.
@@ -60,7 +70,7 @@ pub struct ViewportPanelCtx<'a> {
     pub gizmo: &'a mut GizmoHandler,
     pub grid_visible: &'a mut bool,
     pub camera: &'a EditorCamera,
-    pub selected: Option<Entity>,
+    pub selection: &'a Selection,
     pub scene: SceneView<'a>,
     pub play: PlayView,
     /// SVG file stem → crusty texture id.
@@ -105,10 +115,12 @@ pub struct ViewportAction {
     pub look_from: Option<glam::Vec3>,
     pub toggle_full_size: bool,
     /// A step of the drag of a handle. The whole drag is one entry of the undo history.
-    pub moved: Option<(Entity, Transform)>,
+    pub moved: Vec<(Entity, Transform)>,
     /// A click as far as the pointer tells. It stands still while the camera
     /// has the mouse: ask [`EditorCamera::has_dragged`] too.
     pub click: Option<PictureClick>,
+    /// A box that was drawn on the picture.
+    pub boxed: Option<PictureBox>,
     /// Where the pointer is while an object is being picked, as
     /// [`PictureClick::at`].
     pub picks_at: Option<glam::Vec2>,
@@ -123,6 +135,14 @@ pub struct PictureClick {
     pub at: glam::Vec2,
     /// Ctrl is down: add to the selection, or take out of it.
     pub toggle: bool,
+}
+
+/// A box on the picture, its corners as [`PictureClick::at`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PictureBox {
+    pub area: [glam::Vec2; 2],
+    /// Shift is down: what is in it comes to what is selected.
+    pub adds: bool,
 }
 
 /// Render the viewport panel into `tab_rect`.
@@ -164,7 +184,7 @@ impl Overlay {
     fn new(image: Rect, strip_hidden: bool, view_button_w: f32, turns: bool) -> Self {
         let padded = |w: f32| w + 2.0 * GROUP_PAD;
         let tools_w = padded(5.0 * BUTTON_W + 4.0 * BUTTON_GAP + SEPARATOR_W);
-        let snap_w = padded(3.0 * SPLIT_BUTTON_W + 2.0 * BUTTON_GAP);
+        let snap_w = padded(GRID_SNAP_W + 2.0 * SPLIT_BUTTON_W + 2.0 * BUTTON_GAP);
         let view_w = padded(view_button_w);
         let speed_w = padded(SPLIT_BUTTON_W);
         let full_w = padded(BUTTON_W);
@@ -317,31 +337,33 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     let wanted = ctx.settings.gizmos_visible && ctx.picks.is_none() || ctx.gizmo.is_dragging();
     let handles = wanted && ctx.gizmo.should_show_gizmo();
     let mut has_gizmo = false;
+    let is_box = {
+        let held = ui.ctx().input.modifiers;
+        held.contains(Modifiers::CTRL) && held.contains(Modifiers::ALT)
+    };
+    let mut selected = Vec::new();
     if ctx.play.mode == PlayMode::Edit && handles {
-        // Another one waits until the drag is a step of the history.
+        selected = ctx.selection.topmost(ctx.scene.world());
+        // Others wait until the drag is a step of the history.
         let dragged = ctx.gizmo.dragged();
-        let same = |entity: &Entity| dragged.is_none_or(|dragged| dragged == *entity);
-        if let Some(entity) = ctx.selected.filter(same) {
+        if !selected.is_empty() && dragged.is_none_or(|dragged| dragged == selected) {
             let result = ctx.gizmo.update_crusty(
                 ui,
-                hovered,
+                hovered && !is_box,
                 ctx.camera,
                 image_rect,
-                Some(entity),
+                &selected,
                 ctx.scene.world(),
             );
             has_gizmo = true;
-            match result {
-                GizmoInteractionResult::Transforming {
-                    entity,
-                    new_transform,
-                } => action.moved = Some((entity, new_transform)),
-                GizmoInteractionResult::None => {}
+            if let GizmoInteractionResult::Transforming(moved) = result {
+                action.moved = moved;
             }
         }
     }
     // Over also when the handles or the selection went away under it.
-    let goes_on = has_gizmo && ui.ctx().input.pointer_down && ctx.gizmo.dragged() == ctx.selected;
+    let is_same = ctx.gizmo.dragged() == Some(&selected[..]);
+    let goes_on = has_gizmo && ui.ctx().input.pointer_down && is_same;
     if !goes_on {
         ctx.gizmo.cancel_drag();
     }
@@ -377,6 +399,47 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
                 toggle: ctrl,
             });
         }
+    }
+
+    // ── a box around objects, with Ctrl and Alt: a drag without them turns the camera
+    let may_begin = pressed && is_box && *ctx.viewport_hovered && turns && ctx.picks.is_none();
+    if may_begin && image_rect.contains(press) && !overlay.covers(press, ctx.camera) {
+        drag_of_box(ui).press(press);
+    }
+    match pointer {
+        Some(at) => _ = drag_of_box(ui).update(at, DRAG_THRESHOLD),
+        None => drag_of_box(ui).cancel(),
+    }
+    let dragged = *drag_of_box(ui);
+    if let Some(at) = pointer.filter(|_| dragged.is_dragging()) {
+        let to = Pos2::new(
+            at.x.clamp(image_rect.min.x, image_rect.max.x),
+            at.y.clamp(image_rect.min.y, image_rect.max.y),
+        );
+        let from = dragged.origin();
+        let area = Rect::from_min_max(
+            Pos2::new(from.x.min(to.x), from.y.min(to.y)),
+            Pos2::new(from.x.max(to.x), from.y.max(to.y)),
+        );
+        let style = ui.style();
+        let accent = style.palette.accent_active;
+        ui.painter()
+            .rect_filled_translucent(area, 0.0, accent.with_alpha(BOX_ALPHA));
+        ui.painter()
+            .rect_stroke(area, 0.0, style.metrics.border, accent);
+        if released {
+            let on_picture = |at: Pos2| {
+                let at = at - image_rect.min;
+                glam::Vec2::new(at.x / w, at.y / h)
+            };
+            action.boxed = Some(PictureBox {
+                area: [on_picture(area.min), on_picture(area.max)],
+                adds: ui.ctx().input.modifiers.contains(Modifiers::SHIFT),
+            });
+        }
+    }
+    if released {
+        drag_of_box(ui).cancel();
     }
 
     // ── a prefab from the asset browser
@@ -483,6 +546,11 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     }
 
     draw_overlay(ui, &overlay, view_button, ctx, action);
+}
+
+fn drag_of_box<'a>(ui: &'a mut Ui) -> &'a mut DragTracker {
+    let memory = &mut ui.ctx_mut().memory;
+    memory.data_get_or_insert_with(Id::new("vp_box"), DragTracker::default)
 }
 
 /// The groups of tools along the top of the picture, and the compass.
@@ -649,64 +717,49 @@ fn snap_tools(
     settings: &mut ViewportSettings,
     icons: &HashMap<String, TextureId>,
 ) {
-    let Pos2 { mut x, y } = group(ui, rect);
-    let (clicked, next_x) = snap_split_button(
-        ui,
-        Pos2::new(x, y),
-        icons.get("snap-grid").copied(),
-        "▦",
-        settings.grid_snap_enabled,
-        &format_snap_value(settings.snap_translate),
-        "grid snap",
-        "Grid snapping",
-        Id::new("vp_grid_snap"),
-        100.0,
-        GRID_SNAP_VALUES,
-        &mut settings.snap_translate,
-        format_snap_value,
-    );
-    if clicked {
-        settings.grid_snap_enabled = !settings.grid_snap_enabled;
-    }
-    x = next_x;
-
-    let (clicked, next_x) = snap_split_button(
-        ui,
-        Pos2::new(x, y),
-        icons.get("snap-angle").copied(),
-        "∠",
-        settings.rotation_snap_enabled,
-        &format!("{}°", settings.snap_rotate as i32),
-        "rotation snap",
-        "Rotation snapping",
-        Id::new("vp_rotation_snap"),
-        80.0,
-        ROTATION_SNAP_VALUES,
-        &mut settings.snap_rotate,
-        |v| format!("{}°", v as i32),
-    );
-    if clicked {
-        settings.rotation_snap_enabled = !settings.rotation_snap_enabled;
-    }
-    x = next_x;
-
-    let (clicked, _) = snap_split_button(
-        ui,
-        Pos2::new(x, y),
-        icons.get("snap-scale").copied(),
-        "⊞",
-        settings.scale_snap_enabled,
-        &format_snap_value(settings.snap_scale),
-        "scale snap",
-        "Scale snapping",
-        Id::new("vp_scale_snap"),
-        100.0,
-        SCALE_SNAP_VALUES,
-        &mut settings.snap_scale,
-        format_snap_value,
-    );
-    if clicked {
-        settings.scale_snap_enabled = !settings.scale_snap_enabled;
+    let grid = SnapTool {
+        name: "grid snap",
+        tooltip: "Grid snapping",
+        icon: "snap-grid",
+        fallback: "▦",
+        unit: "m",
+        steps: GRID_SNAP_VALUES,
+        range: GRID_SNAP_RANGE,
+        speed: 0.01,
+        width: GRID_SNAP_W,
+    };
+    let rotation = SnapTool {
+        name: "rotation snap",
+        tooltip: "Rotation snapping",
+        icon: "snap-angle",
+        fallback: "∠",
+        unit: "\u{b0}",
+        steps: ROTATION_SNAP_VALUES,
+        range: ROTATION_SNAP_RANGE,
+        speed: 0.5,
+        width: SPLIT_BUTTON_W,
+    };
+    let scale = SnapTool {
+        name: "scale snap",
+        tooltip: "Scale snapping",
+        icon: "snap-scale",
+        fallback: "⊞",
+        unit: "",
+        steps: SCALE_SNAP_VALUES,
+        range: SCALE_SNAP_RANGE,
+        speed: 0.01,
+        width: SPLIT_BUTTON_W,
+    };
+    let s = settings;
+    let tools = [
+        (grid, &mut s.grid_snap_enabled, &mut s.snap_translate),
+        (rotation, &mut s.rotation_snap_enabled, &mut s.snap_rotate),
+        (scale, &mut s.scale_snap_enabled, &mut s.snap_scale),
+    ];
+    let mut at = group(ui, rect);
+    for (tool, on, step) in tools {
+        tool.show(ui, at, icons, on, step);
+        at.x += tool.width + BUTTON_GAP;
     }
 }
 
@@ -864,48 +917,90 @@ fn paint_icon_centered(
     }
 }
 
-/// Snap split-button: icon zone toggles the snap, dropdown zone opens a value
-/// menu. `name` is its path in the UI tree. Returns (icon_clicked, next
-/// cursor x).
-#[allow(clippy::too_many_arguments)]
-fn snap_split_button(
-    ui: &mut Ui,
-    pos: Pos2,
-    icon: Option<TextureId>,
-    fallback: &str,
-    enabled: bool,
-    value_text: &str,
-    name: &str,
-    tooltip: &str,
-    id: Id,
-    popup_width: f32,
-    values: &[f32],
-    current: &mut f32,
-    fmt: impl Fn(f32) -> String,
-) -> (bool, f32) {
-    let (total_rect, icon_rect, dropdown_rect, icon_clicked, dd_clicked) = split_button_chrome(
-        ui, pos, icon, fallback, enabled, value_text, name, tooltip, id,
-    );
+/// One kind of snapping: a button that switches it, and the menu of its steps.
+struct SnapTool {
+    /// Its path in the UI tree.
+    name: &'static str,
+    tooltip: &'static str,
+    icon: &'static str,
+    fallback: &'static str,
+    unit: &'static str,
+    steps: &'static [f32],
+    range: RangeInclusive<f32>,
+    /// Of a drag over the custom step.
+    speed: f64,
+    width: f32,
+}
 
-    popup(ui, id, total_rect, popup_width, dd_clicked, |ui| {
-        ui.named(name, |ui| {
-            for &value in values {
-                SelectableValue::new(current, value, fmt(value)).show(ui);
-            }
+impl SnapTool {
+    fn show(
+        &self,
+        ui: &mut Ui,
+        at: Pos2,
+        icons: &HashMap<String, TextureId>,
+        on: &mut bool,
+        step: &mut f32,
+    ) {
+        let id = Id::new(("vp_snap", self.name));
+        let (button, clicked, opens) = split_button_chrome(
+            ui,
+            Rect::from_min_size(at, Vec2::new(self.width, BUTTON_H)),
+            icons.get(self.icon).copied(),
+            self.fallback,
+            *on,
+            &self.text(*step),
+            self.name,
+            self.tooltip,
+            id,
+        );
+        if clicked {
+            *on = !*on;
+        }
+        popup(ui, id, button, SNAP_MENU_W, opens, |ui| {
+            ui.named(self.name, |ui| {
+                for &offered in self.steps {
+                    SelectableValue::new(step, offered, self.text(offered)).show(ui);
+                }
+                ui.separator();
+                if !self.steps.contains(step) {
+                    let size = Vec2::new(ui.available().width(), CUSTOM_ROW_H);
+                    let row = Rect::from_min_size(ui.cursor(), size);
+                    let style = ui.style();
+                    let rounding = style.rounding.small;
+                    ui.painter().selected_row(row, rounding, &style);
+                }
+                ui.horizontal(|ui| {
+                    // Under the numbers above it.
+                    ui.add_space(8.0);
+                    Label::new("Custom").show(ui);
+                    ui.name_next("custom");
+                    DragValue::new(step)
+                        .range(self.range.clone())
+                        .speed(self.speed)
+                        .min_decimals(0)
+                        .decimals(5)
+                        .unit(self.unit)
+                        .width(CUSTOM_STEP_W)
+                        .show(ui);
+                });
+            });
         });
-    });
+    }
 
-    let _ = (icon_rect, dropdown_rect);
-    (icon_clicked, total_rect.max.x + BUTTON_GAP)
+    /// The step with its unit, short enough for the button. The field in the menu has all
+    /// digits.
+    fn text(&self, step: f32) -> String {
+        format_number(step, 0, 2) + &unit_suffix(self.unit)
+    }
 }
 
 /// Shared chrome for split buttons: pill background, enabled highlight,
 /// separator, centered icon, value text, caret, hover strokes + tooltip.
-/// Returns (total, icon zone, dropdown zone, icon clicked, dropdown clicked).
+/// Returns (its rect, icon clicked, dropdown clicked).
 #[allow(clippy::too_many_arguments)]
 fn split_button_chrome(
     ui: &mut Ui,
-    pos: Pos2,
+    total_rect: Rect,
     icon: Option<TextureId>,
     fallback: &str,
     enabled: bool,
@@ -913,14 +1008,10 @@ fn split_button_chrome(
     name: &str,
     tooltip: &str,
     id: Id,
-) -> (Rect, Rect, Rect, bool, bool) {
-    let h = BUTTON_H;
-    let total_rect = Rect::from_min_size(pos, Vec2::new(SPLIT_BUTTON_W, h));
-    let icon_rect = Rect::from_min_size(pos, Vec2::new(SPLIT_ICON_W, h));
-    let dropdown_rect = Rect::from_min_size(
-        Pos2::new(pos.x + SPLIT_ICON_W, pos.y),
-        Vec2::new(SPLIT_DROPDOWN_W, h),
-    );
+) -> (Rect, bool, bool) {
+    let between = total_rect.min.x + SPLIT_ICON_W;
+    let icon_rect = Rect::from_min_max(total_rect.min, Pos2::new(between, total_rect.max.y));
+    let dropdown_rect = Rect::from_min_max(Pos2::new(between, total_rect.min.y), total_rect.max);
 
     // The toggle is `name` and holds its dropdown, `<name>/value`. The
     // tooltip is only its text: copy may be reworded, a path may not.
@@ -1026,13 +1117,7 @@ fn split_button_chrome(
         );
     }
 
-    (
-        total_rect,
-        icon_rect,
-        dropdown_rect,
-        icon_resp.clicked,
-        dd_resp.clicked,
-    )
+    (total_rect, icon_resp.clicked, dd_resp.clicked)
 }
 
 /// Camera speed split-button with an Unreal-style popup (log slider + scalar).
@@ -1044,9 +1129,9 @@ fn camera_speed_button(
 ) {
     let id = Id::new("vp_camera_speed");
     let value_text = format!("{:.2}", settings.camera_speed);
-    let (total_rect, _, _, _, dd_clicked) = split_button_chrome(
+    let (total_rect, _, dd_clicked) = split_button_chrome(
         ui,
-        pos,
+        Rect::from_min_size(pos, Vec2::new(SPLIT_BUTTON_W, BUTTON_H)),
         icon,
         "📷",
         false,
@@ -1134,20 +1219,6 @@ fn popup(ui: &mut Ui, id: Id, anchor: Rect, width: f32, toggle: bool, body: impl
         Popup::toggle(ui, id);
     }
     Popup::new(id, anchor, width).show(ui, body);
-}
-
-/// Format snap value for display (integers cleanly, trims trailing zeros).
-fn format_snap_value(value: f32) -> String {
-    if value >= 1.0 && value == value.floor() {
-        format!("{}", value as i32)
-    } else if value >= 0.1 {
-        format!("{:.2}", value)
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_string()
-    } else {
-        format!("{}", value)
-    }
 }
 
 #[cfg(test)]

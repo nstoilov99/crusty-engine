@@ -180,6 +180,8 @@ pub(super) struct Rows<'a> {
     pub others: Cow<'a, [Value]>,
     pub back: Back,
     path: Vec<Step>,
+    /// The field below the pointer.
+    pub pointed: Option<Vec<Step>>,
     requests: Vec<Request>,
 }
 
@@ -238,7 +240,7 @@ pub(super) fn field_label(field: &Field) -> String {
 
 /// The row says by itself what a number is.
 fn key_label(key: &str) -> String {
-    let ends = ["_path", "_deg", "_rad", "_db"];
+    let ends = ["_path", "_deg", "_rad", "_db", "_secs", "_mps", "_m"];
     label_of(
         ends.iter()
             .find_map(|end| key.strip_suffix(end))
@@ -274,11 +276,7 @@ fn case_with<'a>(case: &'a Case, value: impl Fn(&Field) -> Option<&'a Value>) ->
 
 /// Whether the rows leave a field out: runtime state, and what has no effect yet.
 pub(super) fn is_hidden(field: &Field) -> bool {
-    field.transient || is_flagged_hidden(field)
-}
-
-pub(super) fn is_flagged_hidden(field: &Field) -> bool {
-    field.flags.iter().any(|flag| flag == "hidden")
+    field.transient || field.is_flagged_hidden()
 }
 
 /// The label of a row. Returns the line that has its value, and the room for that. In a
@@ -315,6 +313,12 @@ pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> (Rect, Rect) 
     let from = Pos2::new(all.min.x, room.min.y);
     let line = Rect::from_min_max(from, Pos2::new(all.max.x, room.max.y));
     (line, room)
+}
+
+/// Whether the pointer is over what was drawn since the cursor was at `top`.
+pub(super) fn is_pointed(ui: &Ui, top: Pos2) -> bool {
+    let end = Pos2::new(ui.available().max.x, ui.cursor().y);
+    ui.contains_pointer(Rect::from_min_max(top, end))
 }
 
 /// Draws `fields` side by side in `cell`.
@@ -416,6 +420,7 @@ impl<'a> Rows<'a> {
             others: Cow::Borrowed(&[]),
             back: Back::ToDefault,
             path: Vec::new(),
+            pointed: None,
             requests: Vec::new(),
         }
     }
@@ -426,7 +431,6 @@ impl<'a> Rows<'a> {
     }
 
     /// Rows for everything in `value`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "for a row of a table (M18.8)"))]
     pub fn value(&mut self, ui: &mut Ui, ty: &Type, value: &Value) {
         match (&ty.shape, value) {
             (Shape::Struct(fields), _) => self.fields(ui, fields, value),
@@ -456,6 +460,7 @@ impl<'a> Rows<'a> {
         let default = is_set.then_some(End::Reset(&field.default));
         let back = self.back.clone();
         let (is_own, end) = self.end_at(&back, &here, value, default);
+        let top = ui.cursor();
         self.below(Step::Field(field.key.clone()), |rows| {
             let earlier = rows.requests.len();
             let about = About {
@@ -498,6 +503,10 @@ impl<'a> Rows<'a> {
                 rows.requests.push(request);
             }
         });
+        // One in it was first.
+        if self.pointed.is_none() && is_pointed(ui, top) {
+            self.pointed = Some(here);
+        }
     }
 
     /// Whether one of the values at `path` is its own and not that of its prefab, and the

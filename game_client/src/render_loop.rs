@@ -111,7 +111,7 @@ pub fn prepare_mesh_data(
         }
         // Editor visibility cascades — hiding a parent hides its descendants.
         // Walks up the Parent chain; cheap because depths are typically small,
-        // and entities without an `EditorVisibility` component default to visible.
+        // and all are visible that nothing marks as `EditorHidden`.
         if !is_editor_visible(world, entity) {
             continue;
         }
@@ -469,7 +469,7 @@ pub fn prepare_plankton_data(
     frame_buffer.clear();
 
     for (entity, (effect, guid)) in world.query::<(&ParticleEffect, &EntityGuid)>().iter() {
-        if !effect.enabled {
+        if !effect.enabled || !is_editor_visible(world, entity) {
             continue;
         }
 
@@ -538,6 +538,7 @@ pub fn prepare_plankton_data(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rust_engine::engine::ecs::components::EditorHidden;
 
     /// The sum of these is the fingerprint: another instance, mesh or submesh
     /// must change it, and so must two instances that swap their meshes.
@@ -627,7 +628,7 @@ mod tests {
             ..PointLight::default()
         };
         let at = |x: f32| Transform::new(Vec3::new(x, 0.0, 0.0));
-        let hidden = rust_engine::engine::ecs::components::EditorVisibility { visible: false };
+        let hidden = rust_engine::engine::ecs::components::EditorHidden;
         // Points down, and is larger than life: that does not reach the light.
         let down = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
         let turned = at(4100.0).with_rotation(down).with_scale(Vec3::splat(3.0));
@@ -656,6 +657,25 @@ mod tests {
         assert!(point.cone.is_none());
         assert_eq!(point.position, Vec3::X * 4003.0);
         assert_eq!(point.color, Vec3::new(4.0, 2.0, 1.0));
+    }
+
+    #[test]
+    fn a_hidden_emitter_gives_no_particles() {
+        let mut world = World::new();
+        let emitter = (
+            Transform::default(),
+            ParticleEffect::default(),
+            EntityGuid::new(),
+        );
+        let entity = world.spawn(emitter);
+        let count = |world: &World| {
+            let mut frame = Vec::new();
+            prepare_plankton_data(world, &mut frame, &TransformCache::new(), 0.1);
+            frame.len()
+        };
+        assert_eq!(count(&world), 1);
+        world.insert_one(entity, EditorHidden).expect("there");
+        assert_eq!(count(&world), 0);
     }
 
     /// The order has to stay: the sum of the lights is rounded.

@@ -325,10 +325,10 @@ Rapier has no up axis of its own: gravity is `(0, 0, -9.81)` and capsules are
 
 Panels are tabs in a crusty-gui dock tree (`DockNode` splits/leaves, persisted as
 `editor_layout_crusty.ron` by `dock_crusty::CrustyDockLayout`). Documents (scene viewports,
-graphs, curves, blend spaces, meshes) share one **document strip** leaf, whose tabs
+graphs, curves, blend spaces, meshes, tables) share one **document strip** leaf, whose tabs
 are a row across the window, between the menu bar and the main toolbar (`DockArea::strip`);
 everything else is a side panel. The dock keeps one tree per **layout profile** (`LayoutProfile`:
-`Scene`, `AnimGraph`, `ScriptGraph`, `BlendSpace`, `Curve`, `Mesh`) and swaps the surrounding
+`Scene`, `AnimGraph`, `ScriptGraph`, `BlendSpace`, `Curve`, `Mesh`, `Table`) and swaps the surrounding
 panels when the focused document's kind changes — Unreal-style asset editors inside the main window. Each
 profile remembers its own splits and panels, and the layout chosen for it in the menu at the right
 end of the menu bar (`ReadyLayout`, or one the user saved); gotchas in `docs/KNOWLEDGE.md` ▸ Layout profiles.
@@ -347,7 +347,7 @@ Scene (default)                          AnimGraph (default)
 ```
 
 `ScriptGraph` is Variables 18% | documents 62% | Details 20% (Details alone on the
-right); `BlendSpace`, `Curve` and `Mesh` are documents over Assets | Console (those
+right); `BlendSpace`, `Curve`, `Mesh` and `Table` are documents over Assets | Console (those
 tabs embed their own details/preview).
 
 ### Graph side panels
@@ -374,6 +374,7 @@ state chip); the host records both through `record_skinned_preview` in `app.rs`.
 1. **Camera Controls** (Unreal-style)
    - RMB + WASD: Fly camera
    - Alt + LMB: Orbit around focus
+   - Ctrl + Alt + LMB: Draw a box that selects, the camera stays
    - Alt + MMB: Pan
    - Scroll: Zoom / adjust speed
 
@@ -441,9 +442,9 @@ of 16 bytes.
 What the editor saves as RON (scenes, prefabs, materials, graphs, curves, blend spaces, world
 files, import settings) is binary in the pak, and so are the manifests of collision and `project.ron`: MessagePack with the names of the fields, behind a header with
 its version and kind, written and read through the same serde types
-(`crates/content_format`). A scene or prefab is the tree of its text instead
-(`scene/binary.rs`), so the descriptions of the components read both forms. What this engine
-does not know in one is there too, and does nothing. The path of a file stays, also one that ends in
+(`crates/content_format`). A scene, a prefab or a table is the tree of its text instead
+(`assets/packed_tree.rs`), so the descriptions of their types read both forms. What this engine
+does not know in a scene or prefab is there too, and does nothing; of a table the cook leaves it out and says so. The path of a file stays, also one that ends in
 `.ron`. Every reader takes both forms and tells them apart by the header.
 `cook/src/binary.rs` has the list of kinds; `project.ron`, and the import settings of a source, are
 made binary where the cook writes them.
@@ -596,6 +597,38 @@ script become a `Type` made when the script loads. Their values are a map by fie
 copied by the same code. After a reload `Type::read` brings the old values to the new description: what fits
 stays, a new field has its default, and what no longer fits is kept until the field is back.
 
+### Tables (M18.6)
+
+A `.table` file has rows of one Rust struct, each with a key: the numbers of the game (ADR 0008, decision 15). `game_shared::table`
+reads, checks, writes and hashes them, the same for the client, the server module, the cook and the editor.
+
+| Part | Notes |
+|---|---|
+| `TableRow` | The struct of a row, with `#[derive(Schema)]`, where its file is, and a check of all rows for what the descriptions of the fields cannot say. `table::types()` lists all tables |
+| `Table` | What a file has, with all its mistakes at once, each with its line and column. A wrong value and an unknown field stay in it and are written back, so the editor can show one that is not right yet |
+| `CheckedTable` | One without a mistake. Only it has typed rows and the hash |
+| The hash | Over the values of the known fields, sorted, each number by its bits. So the order of the rows, former names and values that are left out make no difference, and a client can tell whether a server has the same numbers |
+| `assets::tables` | Reads a table of the content folder or the pak. The pak has it without unknown fields |
+
+The client says at its start which tables it read, with the number of rows and the hash. `cargo xtask check-tables` does so for the content
+folder, with every mistake; `--write` also brings a file that was edited by hand to the form that the editor writes.
+
+**The table editor** (M18.8, `engine/src/engine/editor/`) opens a `.table` as a document tab:
+
+| Part | Notes |
+|---|---|
+| `table_editor` | `TableEditorState`: the rows with undo, which of them the grid shows, the marked and the open cell, and the file. It draws nothing, and knows a cell by the key of its row and its field, never by a place in the grid |
+| `table_editor_crusty` | Draws the grid, the details of the marked row (the rows of the Inspector, `rows`), and the dialogs. Its keys and clicks call the state |
+| `table_csv` | A table as CSV and back, checked as a whole. The cells of the grid have the same texts |
+| `table_samples` | Two tables for tests and pictures: `--sample-tables` (`docs/FLAGS.md`) |
+
+A file that another program wrote is taken over, as a step that can be undone, if nobody has unsaved work or types; otherwise the tab asks.
+A row type with `TableRow::IS_ASSET` is a **data asset**: its file has exactly one row, and the tab shows only the details.
+
+**Copies of unsaved work** (M18.12): `editor/autosave.rs` has the folder `.autosave/`, in which each running editor locks a folder of
+its own, so what nobody locks is what a crash left. `game_client/src/app/autosave.rs` says what is unsaved, writes it every few
+minutes and opens it again.
+
 ### Links to Prefabs (M18.4)
 
 A prefab file holds a tree of entities, each with an id. An entity of a scene or of a prefab can be a **link** instead:
@@ -654,8 +687,8 @@ Hierarchy, Inspector, viewport, Add, shortcuts ──> App ──> CommandHistor
                                                        ids and saved data, no hecs::Entity
 ```
 
-In the editor a scene is a `SceneDocument` (`editor/document.rs`): the world and the order of its
-roots. Add, move, duplicate, paste, delete and `ChangeCommand` are `Command`s on it. Commands
+In the editor a scene is a `SceneDocument` (`editor/document.rs`): the world, the order of its
+roots, and what is for the editor only (`EditorData`: folders, what is hidden, what is locked). Add, move, duplicate, paste, delete and `ChangeCommand` are `Command`s on it. Commands
 hold ids, so a history stays good across Play and Stop and in a scene behind another tab. Every
 state has a number, and a scene is unsaved when the current one is not the number that was saved.
 

@@ -16,9 +16,11 @@ type Document = (SecondaryWindowKind, String);
 type SaveResult = Result<(), Box<dyn std::error::Error>>;
 
 /// A tab with a scene, or a prefab, that has unsaved edits.
-struct DirtyScene {
-    id: SceneId,
+pub(super) struct DirtyScene {
+    pub(super) id: SceneId,
     name: String,
+    /// Empty for one that has no file yet.
+    pub(super) path: String,
     is_prefab: bool,
 }
 
@@ -89,7 +91,7 @@ impl App {
 
     /// Open documents that would lose something: with `mid_edit` also those
     /// in a drag or a field edit, which marks them dirty only when it ends.
-    fn documents_to_save(&self, mid_edit: bool) -> Vec<Document> {
+    pub(super) fn documents_to_save(&self, mid_edit: bool) -> Vec<Document> {
         use SecondaryWindowKind as K;
         let scene = &self.editor.scene;
         dirty_keys(K::Mesh, &scene.mesh_editors, |d| d.dirty)
@@ -101,6 +103,10 @@ impl App {
             }))
             .chain(dirty_keys(K::BlendSpace, &scene.blend_space_editors, |d| {
                 d.dirty || (mid_edit && d.gesture_in_flight())
+            }))
+            // A text that is no value can wait in its cell for long, so it always counts.
+            .chain(dirty_keys(K::Table, &scene.table_editors, |d| {
+                d.is_dirty() || d.is_editing()
             }))
             .collect()
     }
@@ -126,11 +132,12 @@ impl App {
 
     /// Scene and prefab tabs with unsaved edits, in the order to save them: prefabs first, which
     /// the scenes are made of. The active one of each kind is the first.
-    fn dirty_scenes(&self) -> Vec<DirtyScene> {
+    pub(super) fn dirty_scenes(&self) -> Vec<DirtyScene> {
         let scene = &self.editor.scene;
         let of = |id, name: &str, path: &str| DirtyScene {
             id,
             name: name.to_string(),
+            path: path.to_string(),
             is_prefab: is_prefab(path),
         };
         let (name, path) = (&scene.current_scene_name, &scene.current_scene_relative);
@@ -230,8 +237,8 @@ impl App {
 
     fn exit_now(&mut self) {
         println!("Closing...");
+        self.wants_exit = true;
         if self.core.output.window().is_some() {
-            self.wants_exit = true;
             return;
         }
         self.prepare_exit();
@@ -535,6 +542,9 @@ impl App {
             SecondaryWindowKind::BlendSpace => {
                 scene.blend_space_editors.remove(key);
             }
+            SecondaryWindowKind::Table => {
+                scene.table_editors.remove(key);
+            }
             // `prune_closed_editors` drops it after the frame.
             SecondaryWindowKind::Mesh => {
                 if let Some(data) = scene.mesh_editors.get_mut(key) {
@@ -626,7 +636,7 @@ mod tests {
 
     #[test]
     fn every_document_tab_maps_to_its_document_and_back() {
-        for kind in ["mesh", "graph", "curve", "blendspace"] {
+        for kind in ["mesh", "graph", "curve", "blendspace", "table"] {
             let tab = format!("{kind}:folder/name.ext");
             let document = asset_document_of(&tab).expect("a document");
             assert_eq!(document.1, "folder/name.ext");

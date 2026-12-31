@@ -1,0 +1,31 @@
+// F1 on a field in the Inspector: the page of its component, where it is about that field.
+(steps: [
+    (frame: 3, do: Click(widget: "dock/hierarchy/entities/Player")),
+    (frame: 8, do: MoveTo(Widget("dock/inspector/Collider/Shape"))),
+    (frame: 10, do: Tap(key: F1)),
+    (frame: 18, do: AssertWidget(widget: "Component Help/components/Collider", checked: true)),
+    (frame: 18, do: AssertWidget(widget: "Component Help/page/Shape", checked: true)),
+    (frame: 18, do: AssertNamed),
+    (frame: 18, do: Capture("field")),
+
+    // One in the case that is chosen.
+    (frame: 19, do: MoveTo(Widget("dock/inspector/Collider/Shape/Radius"))),
+    (frame: 21, do: Tap(key: F1)),
+    (frame: 25, do: AssertWidget(widget: "Component Help/page/Shape/Capsule/Radius", checked: true)),
+    (frame: 25, do: AssertWidget(widget: "Component Help/page/Shape", checked: false)),
+
+    // Another one from the list, and one from its menu.
+    (frame: 26, do: Click(widget: "Component Help/components/Camera")),
+    (frame: 30, do: AssertWidget(widget: "Component Help/components/Camera", checked: true)),
+    (frame: 31, do: RightClick(widget: "dock/inspector/Rigid Body")),
+    (frame: 35, do: Click(widget: "dock/inspector/context/Rigid Body/Component Help")),
+    (frame: 40, do: AssertWidget(widget: "Component Help/components/Rigid Body", checked: true)),
+    (frame: 40, do: AssertWidget(widget: "Component Help/page/Gravity Scale", value: "Number \u{b7} -10 to 10 \u{b7} default 1")),
+
+    // Elsewhere the key closes it, and opens it where it was.
+    (frame: 41, do: MoveTo(Widget("dock/hierarchy/entities/Floor"))),
+    (frame: 43, do: Tap(key: F1)),
+    (frame: 46, do: AssertWidget(widget: "Component Help/components/Rigid Body", exists: false)),
+    (frame: 47, do: Tap(key: F1)),
+    (frame: 50, do: AssertWidget(widget: "Component Help/components/Rigid Body", checked: true)),
+])

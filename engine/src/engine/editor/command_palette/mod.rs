@@ -1,317 +1,179 @@
-//! Command palette — fuzzy-search popup over editor commands.
+//! Command palette: one list of commands, entities and assets that a few letters find.
 
 pub mod action;
+mod commands;
+mod matching;
 
-pub use action::{dispatch_action, CloseTarget, EditorAction};
+pub use action::{CloseTarget, EditorAction};
 
-#[derive(Debug, Clone)]
-pub struct Command {
-    pub id: String,
-    pub label: String,
-    pub keywords: Vec<String>,
-    pub action: EditorAction,
+use self::matching::{contains, match_word, Match};
+use super::asset_browser::AssetRegistry;
+use super::asset_browser_crusty::type_icon_stem;
+use super::hierarchy_panel::HierarchyPanel;
+use super::keymap::Keymap;
+use crate::engine::assets::asset_source::with_slashes;
+use crate::engine::assets::AssetType;
+use crate::engine::ecs::components::{EntityGuid, Name};
+use crate::engine::ecs::hierarchy::Parent;
+use crate::engine::ecs::SceneView;
+use crate::engine::input::input_file::INPUT_FILE;
+
+/// Rows at most. Who does not see it there types one letter more.
+const MOST: usize = 100;
+
+/// Choices that the user's preferences remember.
+const RECENT: usize = 8;
+
+/// What a row stands for. Of two that match as well the first kind comes first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Kind {
+    Command,
+    Entity,
+    Asset,
 }
 
-impl Command {
-    pub fn new(id: impl Into<String>, label: impl Into<String>, action: EditorAction) -> Self {
+/// One row of the palette.
+#[derive(Debug)]
+pub struct Entry {
+    kind: Kind,
+    /// Names it in the list of recent ones.
+    id: String,
+    pub(crate) name: String,
+    /// What tells it from another one of that name.
+    pub(crate) detail: String,
+    /// A file stem in `engine/icons`.
+    pub(crate) icon: &'static str,
+    /// The keys that do the same.
+    pub(crate) keys: String,
+    /// Why it cannot be done now.
+    pub(crate) refused: Option<&'static str>,
+    action: EditorAction,
+    /// Its place among the recent ones.
+    recent: usize,
+    /// In lower case, for the search.
+    name_key: String,
+    rest_key: String,
+}
+
+/// Whether something opens the asset at `path`. The others are shown in the asset browser.
+pub fn has_editor(kind: AssetType, path: &str) -> bool {
+    use AssetType as Is;
+    match kind {
+        Is::Texture | Is::Material | Is::Shader | Is::Unknown => false,
+        // The project settings show the one that the game reads.
+        Is::Input => path == INPUT_FILE,
+        _ => true,
+    }
+}
+
+impl Entry {
+    /// What Enter does with it, `None` when it cannot.
+    pub(crate) fn enter(&self) -> Option<&'static str> {
+        let does = match &self.action {
+            EditorAction::ShowEntity(_) => "select",
+            EditorAction::OpenAsset(path)
+                if !has_editor(AssetType::from_path(path.as_ref()), path) =>
+            {
+                "show"
+            }
+            EditorAction::OpenAsset(_) => "open",
+            _ => "run",
+        };
+        self.refused.is_none().then_some(does)
+    }
+
+    pub(crate) fn is_recent(&self) -> bool {
+        self.recent != usize::MAX
+    }
+
+    fn new(kind: Kind, id: String, name: String, detail: String, action: EditorAction) -> Self {
         Self {
-            id: id.into(),
-            label: label.into(),
-            keywords: Vec::new(),
+            kind,
+            id,
+            name_key: name.to_lowercase(),
+            rest_key: detail.to_lowercase(),
+            name,
+            detail,
+            icon: "",
+            keys: String::new(),
+            refused: None,
+            recent: usize::MAX,
             action,
         }
     }
-
-    pub fn with_keywords(mut self, keywords: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        self.keywords = keywords.into_iter().map(Into::into).collect();
-        self
-    }
-
-    fn matches(&self, query: &str) -> bool {
-        if query.is_empty() {
-            return true;
-        }
-        let query = query.to_lowercase();
-        self.label.to_lowercase().contains(&query)
-            || self.id.to_lowercase().contains(&query)
-            || self
-                .keywords
-                .iter()
-                .any(|keyword| keyword.to_lowercase().contains(&query))
-    }
 }
 
-#[derive(Debug, Clone)]
-pub struct CommandRegistry {
-    commands: Vec<Command>,
+/// Everything that the editor can do. `refused` says why one of them cannot be done now.
+pub fn commands(
+    keymap: &Keymap,
+    in_prefab: bool,
+    refused: impl Fn(&EditorAction) -> Option<&'static str>,
+) -> Vec<Entry> {
+    let all = commands::commands(in_prefab).into_iter().map(|command| {
+        let (id, group) = (format!("command:{}", command.id), command.group);
+        let refused = refused(&command.action);
+        let entry = Entry::new(
+            Kind::Command,
+            id,
+            command.name,
+            group.into(),
+            command.action,
+        );
+        Entry {
+            keys: command.keys.label(keymap),
+            refused,
+            rest_key: format!("{} {}", entry.rest_key, command.keywords),
+            ..entry
+        }
+    });
+    all.collect()
 }
 
-impl Default for CommandRegistry {
-    fn default() -> Self {
-        let mut registry = Self {
-            commands: Vec::new(),
-        };
-        registry.register_defaults();
-        registry
-    }
+/// The entities of the scene in front that have a name.
+pub fn entities(scene: SceneView<'_>) -> Vec<Entry> {
+    let mut query = scene.query::<(&Name, Option<&Parent>, Option<&EntityGuid>)>();
+    let all = query.iter().map(|(entity, (name, parent, id))| {
+        let above = parent.and_then(|parent| scene.get::<&Name>(parent.0).ok());
+        // One without an id is the game's own, and gone the next time.
+        let id = id.map_or(String::new(), |id| format!("entity:{}", id.0));
+        let detail = above.map_or(String::new(), |above| above.0.clone());
+        let action = EditorAction::ShowEntity(entity);
+        Entry {
+            icon: HierarchyPanel::entity_icon_stem(scene, entity),
+            ..Entry::new(Kind::Entity, id, name.0.clone(), detail, action)
+        }
+    });
+    let mut all: Vec<Entry> = all.collect();
+    all.sort_by(|a, b| a.name_key.cmp(&b.name_key));
+    all
 }
 
-impl CommandRegistry {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Only `commands`, in this order.
-    pub fn of(commands: Vec<Command>) -> Self {
-        Self { commands }
-    }
-
-    pub fn register(&mut self, command: Command) {
-        if let Some(existing) = self
-            .commands
-            .iter_mut()
-            .find(|existing| existing.id == command.id)
-        {
-            *existing = command;
-            return;
+/// The assets of the project, or those of one type. `refused` says why one of a type cannot be
+/// opened now.
+pub fn assets(
+    registry: &AssetRegistry,
+    of: Option<AssetType>,
+    refused: impl Fn(AssetType) -> Option<&'static str>,
+) -> Vec<Entry> {
+    let known = registry
+        .all()
+        .filter(|it| of.is_none_or(|of| it.asset_type == of));
+    let all = known.map(|asset| {
+        let path = with_slashes(&asset.path);
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
+        let (folder, name) = (folder.to_string(), name.to_string());
+        let id = format!("asset:{path}");
+        Entry {
+            icon: type_icon_stem(asset.asset_type),
+            refused: refused(asset.asset_type),
+            // Also for one who pastes all of it.
+            rest_key: path.to_lowercase(),
+            ..Entry::new(Kind::Asset, id, name, folder, EditorAction::OpenAsset(path))
         }
-        self.commands.push(command);
-        self.commands
-            .sort_by(|left, right| left.label.cmp(&right.label));
-    }
-
-    pub fn commands(&self) -> &[Command] {
-        &self.commands
-    }
-
-    pub fn search(&self, query: &str) -> Vec<&Command> {
-        self.commands
-            .iter()
-            .filter(|command| command.matches(query))
-            .collect()
-    }
-
-    fn register_defaults(&mut self) {
-        use crate::engine::editor::scene_template::SceneTemplate;
-        use crate::engine::editor::theme::Density;
-        use crate::engine::rendering::rendering_3d::DebugView;
-
-        let defaults = vec![
-            Command::new(
-                "file.new_scene",
-                "File: New Scene",
-                EditorAction::NewScene(SceneTemplate::Basic),
-            )
-            .with_keywords(["create", "sky", "floor"]),
-            Command::new(
-                "file.new_empty_scene",
-                "File: New Empty Scene",
-                EditorAction::NewScene(SceneTemplate::Empty),
-            )
-            .with_keywords(["create"]),
-            Command::new(
-                "file.open_scene",
-                "File: Open Scene",
-                EditorAction::OpenScene,
-            )
-            .with_keywords(["load", "scene"]),
-            Command::new(
-                "file.start_screen",
-                "File: Start Screen",
-                EditorAction::OpenStartScreen,
-            )
-            .with_keywords(["recent", "samples", "welcome"]),
-            Command::new(
-                "file.save_scene",
-                "File: Save Scene",
-                EditorAction::SaveScene,
-            ),
-            Command::new(
-                "file.save_scene_as",
-                "File: Save Scene As",
-                EditorAction::SaveSceneAs(None),
-            ),
-            Command::new("file.save_all", "File: Save All", EditorAction::SaveAll)
-                .with_keywords(["unsaved", "everything"]),
-            Command::new("file.quit", "File: Quit", EditorAction::Quit),
-            Command::new("edit.undo", "Edit: Undo", EditorAction::Undo).with_keywords(["history"]),
-            Command::new("edit.redo", "Edit: Redo", EditorAction::Redo).with_keywords(["history"]),
-            Command::new("edit.cut", "Edit: Cut", EditorAction::Cut),
-            Command::new("edit.copy", "Edit: Copy", EditorAction::Copy),
-            Command::new("edit.paste", "Edit: Paste", EditorAction::Paste),
-            Command::new("edit.duplicate", "Edit: Duplicate", EditorAction::Duplicate),
-            Command::new("edit.delete", "Edit: Delete", EditorAction::Delete),
-            Command::new(
-                "view.toggle_hierarchy",
-                "View: Toggle Hierarchy",
-                EditorAction::ToggleHierarchy,
-            ),
-            Command::new(
-                "view.toggle_inspector",
-                "View: Toggle Inspector",
-                EditorAction::ToggleInspector,
-            ),
-            Command::new(
-                "view.toggle_asset_browser",
-                "View: Toggle Asset Browser",
-                EditorAction::ToggleAssetBrowser,
-            ),
-            Command::new(
-                "view.toggle_console",
-                "View: Toggle Console",
-                EditorAction::ToggleConsole,
-            ),
-            Command::new(
-                "view.toggle_profiler",
-                "View: Toggle Profiler",
-                EditorAction::ToggleProfiler,
-            ),
-            Command::new(
-                "view.toggle_bottom_panel",
-                "View: Toggle Bottom Panel",
-                EditorAction::ToggleBottomPanel,
-            )
-            .with_keywords(["drawer", "assets", "console", "profiler"]),
-            Command::new(
-                "view.toggle_full_size",
-                "View: Toggle Full Size",
-                EditorAction::ToggleFullSize,
-            )
-            .with_keywords(["maximize", "fullscreen", "viewport"]),
-            Command::new(
-                "view.reset_layout",
-                "View: Reset Layout",
-                EditorAction::ResetLayoutToDefault,
-            ),
-            Command::new(
-                "view.density_compact",
-                "View: Density Compact",
-                EditorAction::SwitchDensity(Density::Compact),
-            ),
-            Command::new(
-                "view.density_comfortable",
-                "View: Density Comfortable",
-                EditorAction::SwitchDensity(Density::Comfortable),
-            ),
-            Command::new(
-                "view.density_spacious",
-                "View: Density Spacious",
-                EditorAction::SwitchDensity(Density::Spacious),
-            ),
-            Command::new(
-                "view.widget_showcase",
-                "View: Widget Showcase",
-                EditorAction::ToggleDevShowcase,
-            ),
-            Command::new(
-                "selection.select_all",
-                "Selection: Select All",
-                EditorAction::SelectAll,
-            ),
-            Command::new(
-                "selection.deselect_all",
-                "Selection: Deselect All",
-                EditorAction::DeselectAll,
-            ),
-            Command::new(
-                "selection.focus",
-                "Selection: Focus Selection",
-                EditorAction::FocusSelection,
-            ),
-            Command::new(
-                "selection.find_entity",
-                "Selection: Find Entity by Name",
-                EditorAction::FindEntityByName,
-            ),
-            Command::new(
-                "play.toggle",
-                "Play: Toggle Play Mode",
-                EditorAction::TogglePlayMode,
-            ),
-            Command::new(
-                "play.toggle_eject",
-                "Play: Toggle Eject",
-                EditorAction::ToggleEject,
-            ),
-            Command::new(
-                "play.step_frame",
-                "Play: Step Frame",
-                EditorAction::StepFrame,
-            ),
-            Command::new(
-                "play.restart",
-                "Play: Restart From Edit State",
-                EditorAction::RestartFromEditState,
-            ),
-            Command::new(
-                "render.toggle_wireframe",
-                "Render: Toggle Wireframe",
-                EditorAction::ToggleWireframe,
-            ),
-            Command::new(
-                "render.toggle_grid",
-                "Render: Toggle Grid",
-                EditorAction::ToggleGrid,
-            ),
-            Command::new(
-                "render.toggle_gizmos",
-                "Render: Toggle Gizmos",
-                EditorAction::ToggleGizmos,
-            ),
-            Command::new(
-                "render.toggle_collision",
-                "Render: Toggle Collision",
-                EditorAction::ToggleCollision,
-            ),
-            Command::new(
-                "asset.reimport_selected",
-                "Asset: Reimport Selected",
-                EditorAction::ReimportSelected,
-            ),
-            Command::new(
-                "asset.show_in_explorer",
-                format!(
-                    "Asset: {}",
-                    crate::engine::utils::file_manager::REVEAL_LABEL
-                ),
-                EditorAction::ShowInExplorer,
-            ),
-            Command::new(
-                "asset.reveal_in_browser",
-                "Asset: Reveal in Asset Browser",
-                EditorAction::RevealInAssetBrowser,
-            ),
-            Command::new(
-                "engine.reload_shaders",
-                "Engine: Reload All Shaders",
-                EditorAction::ReloadAllShaders,
-            ),
-            Command::new(
-                "engine.open_project_settings",
-                "Engine: Open Project Settings",
-                EditorAction::OpenProjectSettings,
-            )
-            .with_keywords(["open settings", "input settings"]),
-            Command::new(
-                "graph.save",
-                "Graph: Save Graph",
-                EditorAction::GraphSaveGraph,
-            )
-            .with_keywords(["node"]),
-        ];
-
-        let debug_views = DebugView::ALL.map(|(view, name, label)| {
-            Command::new(
-                format!("render.debug_{name}"),
-                format!("Render: Debug View {label}"),
-                EditorAction::SwitchDebugView(view),
-            )
-        });
-
-        for command in defaults.into_iter().chain(debug_views) {
-            self.register(command);
-        }
-    }
+    });
+    let mut all: Vec<Entry> = all.collect();
+    all.sort_by(|a, b| (&a.detail, &a.name_key).cmp(&(&b.detail, &b.name_key)));
+    all
 }
 
 /// The words of a palette, for what it is a list of.
@@ -321,47 +183,158 @@ pub struct PaletteWords {
     pub name: &'static str,
     pub hint: &'static str,
     pub none: &'static str,
-    /// What Enter does.
-    pub enter: &'static str,
 }
 
-pub const COMMAND_WORDS: PaletteWords = PaletteWords {
+pub const ALL_WORDS: PaletteWords = PaletteWords {
     name: "command palette",
-    hint: "Search commands\u{2026}",
-    none: "No matching commands",
-    enter: "run",
+    hint: "Search commands, entities and assets\u{2026}",
+    none: "Nothing found",
 };
 
 pub const SCENE_WORDS: PaletteWords = PaletteWords {
     name: "open scene",
     hint: "Open a scene\u{2026}",
     none: "No matching scenes",
-    enter: "open",
 };
 
+pub const ENTITY_WORDS: PaletteWords = PaletteWords {
+    name: "find entity",
+    hint: "Find an entity\u{2026}",
+    none: "No matching entities",
+};
+
+/// Closed as long as it has no words.
 #[derive(Debug, Default)]
 pub struct CommandPalette {
-    pub open: bool,
+    pub(crate) words: Option<&'static PaletteWords>,
     pub(crate) query: String,
+    /// A row, which is an index into `found`.
     pub(crate) selected: usize,
-    /// True for the first frame after [`open`](Self::open) — the crusty
-    /// panel consumes it to grab keyboard focus exactly once.
     pub(crate) just_opened: bool,
+    /// The search field takes the keyboard in the next frame.
+    pub(crate) takes_keys: bool,
+    entries: Vec<Entry>,
+    found: Vec<usize>,
+    /// How many are found beside those.
+    pub(crate) more: usize,
 }
 
 impl CommandPalette {
-    pub fn new() -> Self {
-        Self::default()
+    /// Shows `entries`. Those with an id in `recent` come first.
+    pub fn open(
+        &mut self,
+        words: &'static PaletteWords,
+        mut entries: Vec<Entry>,
+        recent: &[String],
+    ) {
+        for entry in entries.iter_mut().filter(|entry| entry.refused.is_none()) {
+            let place = recent.iter().position(|id| *id == entry.id);
+            entry.recent = place.unwrap_or(usize::MAX);
+        }
+        *self = Self {
+            words: Some(words),
+            just_opened: true,
+            takes_keys: true,
+            entries,
+            ..Self::default()
+        };
+        self.search();
     }
 
-    pub fn open(&mut self) {
-        self.open = true;
-        self.query.clear();
-        self.selected = 0;
-        self.just_opened = true;
+    pub fn is_open_as(&self, words: &PaletteWords) -> bool {
+        self.words.is_some_and(|open| open.name == words.name)
     }
 
+    pub fn is_open(&self) -> bool {
+        self.words.is_some()
+    }
+
+    /// With all that it knows of the scene.
     pub fn close(&mut self) {
-        self.open = false;
+        *self = Self::default();
+    }
+
+    /// Looks for the query. Every word of it has to be somewhere.
+    pub fn search(&mut self) {
+        let query = self.query.trim().to_lowercase().replace('\\', "/");
+        let words: Vec<&str> = query.split_whitespace().collect();
+        let matched = |entry: &Entry| {
+            let one = |word: &&str| {
+                let elsewhere = || contains(word, &entry.rest_key).then_some(Match::Elsewhere);
+                match_word(word, &entry.name_key).or_else(elsewhere)
+            };
+            let worst = words
+                .iter()
+                .map(one)
+                .try_fold(Match::Whole, |a, b| Some(a.max(b?)));
+            // `save scene` is the whole name of one, and only the start of another. And `save s`
+            // is not for `Save`, which has one `s` for both words.
+            let whole = match words.len() {
+                0 | 1 => return worst.map(|worst| (worst, false)),
+                _ => match_word(&query, &entry.name_key),
+            };
+            worst.map(|worst| {
+                (
+                    whole.map_or(worst, |whole| whole.min(worst)),
+                    whole.is_none(),
+                )
+            })
+        };
+        let is_empty = words.is_empty();
+        let rank = |(at, entry): (usize, &Entry)| {
+            let length = if is_empty { 0 } else { entry.name_key.len() };
+            let is_refused = entry.refused.is_some();
+            let matched = matched(entry)?;
+            Some((matched, entry.recent, is_refused, entry.kind, length, at))
+        };
+        let mut found: Vec<_> = self.entries.iter().enumerate().filter_map(rank).collect();
+        self.more = found.len().saturating_sub(MOST);
+        if self.more > 0 {
+            found.select_nth_unstable(MOST);
+            found.truncate(MOST);
+        }
+        found.sort_unstable();
+        self.found = found.into_iter().map(|(.., at)| at).collect();
+        self.selected = 0;
+    }
+
+    pub(crate) fn rows(&self) -> impl ExactSizeIterator<Item = &Entry> {
+        self.found.iter().map(|&at| &self.entries[at])
+    }
+
+    /// Takes a row, and closes. `None` for one that cannot be done now: that stays open.
+    pub(crate) fn choose(&mut self, row: usize) -> Option<Chosen> {
+        let at = *self.found.get(row)?;
+        if self.entries[at].refused.is_some() {
+            return None;
+        }
+        let entry = self.entries.swap_remove(at);
+        self.close();
+        Some(Chosen {
+            action: entry.action,
+            id: entry.id,
+        })
     }
 }
+
+/// What the user took out of the palette.
+#[derive(Debug)]
+pub struct Chosen {
+    pub action: EditorAction,
+    id: String,
+}
+
+impl Chosen {
+    pub fn remember(&self, recent: &mut Vec<String>) {
+        if self.id.is_empty() {
+            return;
+        }
+        recent.retain(|id| *id != self.id);
+        recent.insert(0, self.id.clone());
+        recent.truncate(RECENT);
+    }
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

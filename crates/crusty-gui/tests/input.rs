@@ -433,6 +433,26 @@ fn keys_and_clicks_keep_their_order() {
     assert_eq!(seen, expected);
 }
 
+/// These keys end a text, and what is typed after them is for the next one.
+#[test]
+fn what_comes_after_the_end_of_a_text_has_a_frame_of_its_own() {
+    for end in [Key::Tab, Key::Enter, Key::Escape] {
+        let press = |pressed| Event::Key {
+            key: end,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::empty(),
+        };
+        let text = |text: &str| Event::Text(text.into());
+        let batch = vec![text("a"), press(true), press(false), text("b"), text("c")];
+        let mut ctx = Context::new();
+        let seen = run(&mut ctx, vec![input_at(0.0, batch)], |ctx| {
+            (ctx.input.typed_text.clone(), ctx.input.key_pressed(end))
+        });
+        assert_eq!(seen, [("a".to_string(), true), ("bc".to_string(), false)]);
+    }
+}
+
 /// Another window has to go first: this one goes on drawing, and what is held stays held.
 #[test]
 fn input_that_is_held_back_comes_a_frame_later() {

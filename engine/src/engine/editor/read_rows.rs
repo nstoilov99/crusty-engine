@@ -16,8 +16,8 @@ use super::inspector_panel::quaternion_to_euler_degrees;
 use super::pick_list::Picture;
 use super::row_layout::{label_of, FIELD_H, GAP};
 use super::rows::{
-    alone, field_label, is_hidden, is_vector, line, numbers, screen_color, unknown, About, Objects,
-    INDENT,
+    alone, field_label, is_hidden, is_pointed, is_vector, line, numbers, screen_color, unknown,
+    About, Objects, INDENT,
 };
 use super::theme::Palette;
 
@@ -28,6 +28,8 @@ pub(super) struct ReadRows<'a> {
     /// Of the same type: a row says where one of them is not the same.
     pub others: Cow<'a, [Value]>,
     path: Vec<Step>,
+    /// The field below the pointer.
+    pub pointed: Option<Vec<Step>>,
 }
 
 /// A piece of a row's text.
@@ -43,6 +45,7 @@ impl<'a> ReadRows<'a> {
             objects,
             others: Cow::Borrowed(others),
             path: Vec::new(),
+            pointed: None,
         }
     }
 
@@ -53,8 +56,13 @@ impl<'a> ReadRows<'a> {
 
     /// The row of `field` with another label.
     pub fn called(&mut self, ui: &mut Ui, label: &str, field: &Field, value: &Value) {
+        let top = ui.cursor();
         self.below(Step::Field(field.key.clone()), |rows| {
             rows.node(ui, &About::of(label, field), &field.kind, value);
+            // One in it was first.
+            if rows.pointed.is_none() && is_pointed(ui, top) {
+                rows.pointed = Some(rows.path.clone());
+            }
         });
     }
 
@@ -125,8 +133,11 @@ impl<'a> ReadRows<'a> {
             if let Some(node) = ui.record(id, WidgetKind::Label, &shown, chip) {
                 node.checked = Some(on);
             }
-            if !field.help.is_empty() && ui.contains_pointer(chip) {
-                show_tooltip_for(ui, chip, &field.help);
+            if ui.contains_pointer(chip) {
+                self.pointed = Some(vec![Step::Field(field.key.clone())]);
+                if !field.help.is_empty() {
+                    show_tooltip_for(ui, chip, &field.help);
+                }
             }
         }
         if at.x > start {

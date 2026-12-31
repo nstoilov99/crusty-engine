@@ -11,6 +11,7 @@
 mod binary;
 pub mod collision;
 mod content;
+pub mod tables;
 mod used;
 
 use collision::Cooked;
@@ -163,22 +164,32 @@ fn project_for_game() -> Result<Vec<u8>, String> {
 
 /// The scenes in this content folder, in order.
 pub fn scenes_of(content: &Path) -> Result<Vec<String>, String> {
-    let mut scenes = Vec::new();
-    let mut folders = vec!["scenes".to_string()];
+    files_in(content, "scenes/", is_scene)
+}
+
+/// The paths in the folder `content` that begin with `folder`, which is empty or ends with a
+/// slash, and that are `wanted`. In order.
+fn files_in(
+    content: &Path,
+    folder: &str,
+    wanted: impl Fn(&str) -> bool,
+) -> Result<Vec<String>, String> {
+    let mut paths = Vec::new();
+    let mut folders = vec![folder.to_string()];
     while let Some(folder) = folders.pop() {
         let dir = content.join(&folder);
         for entry in std::fs::read_dir(&dir).map_err(at(&dir))? {
             let entry = entry.map_err(at(&dir))?;
-            let path = format!("{folder}/{}", entry.file_name().to_string_lossy());
+            let path = format!("{folder}{}", entry.file_name().to_string_lossy());
             if entry.path().is_dir() {
-                folders.push(path);
-            } else if is_scene(&path) {
-                scenes.push(path);
+                folders.push(path + "/");
+            } else if wanted(&path) {
+                paths.push(path);
             }
         }
     }
-    scenes.sort();
-    Ok(scenes)
+    paths.sort();
+    Ok(paths)
 }
 
 fn is_scene(path: &str) -> bool {

@@ -517,11 +517,11 @@ fn menu_panel(
 
     // Rule 1: outside-press / Escape / wheel / focus-loss are resolved once in
     // `Context::begin_frame` and the offending input is consumed there. The
-    // registered rect spans the trigger so the menu button's own press still
+    // trigger is registered too, so that the menu button's own press still
     // reaches its toggle; nested flyouts and combo dropdowns push themselves
     // *above* this panel on the stack, which is what keeps a click inside a
     // child from collapsing the chain (this replaces `topmost_area_contains`).
-    ui.ctx_mut().modal_push(area_id, trigger.union(panel));
+    ui.ctx_mut().modal_push_from(area_id, trigger, panel);
 
     let closed =
         ui.ctx().memory.popup_close_requested || ui.ctx().modal_dismissed(area_id).is_some();

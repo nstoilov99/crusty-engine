@@ -117,13 +117,13 @@ impl Popup {
             area.size = popup_rect.size();
 
             // Rule 1: dismissal is decided once, in `Context::begin_frame`.
-            // The registered rect spans the anchor too, because the anchor's
+            // The anchor is registered too, because its
             // own press is the caller's toggle and must reach it rather than
             // being swallowed as an outside-press. Nesting is handled by stack
             // order — a child popup pushed later shields this one — which
             // replaces the old `topmost_area_contains` special case.
             ui.ctx_mut()
-                .modal_push(popup_area_id, self.anchor.union(popup_rect));
+                .modal_push_from(popup_area_id, self.anchor, popup_rect);
 
             if ui.ctx().memory.popup_close_requested {
                 is_open = false;

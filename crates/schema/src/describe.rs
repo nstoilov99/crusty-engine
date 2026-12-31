@@ -96,7 +96,8 @@ pub struct Field {
     pub flags: Vec<Name>,
 }
 
-/// Limits for an edit. Reading does not apply them.
+/// Limits for an edit. Reading does not apply them, but a table is refused that has a
+/// number outside of them.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Range {
     pub min: Option<f64>,
@@ -171,6 +172,11 @@ impl Field {
 
     pub fn is_called(&self, key: &str) -> bool {
         self.key == key || self.was.iter().any(|was| was == key)
+    }
+
+    /// One that has no effect yet: the editor does not show it.
+    pub fn is_flagged_hidden(&self) -> bool {
+        self.flags.iter().any(|flag| flag == "hidden")
     }
 }
 
@@ -272,7 +278,8 @@ fn is_kept(value: &Value) -> bool {
     matches!(value, Value::Raw(text) if is_one_value(text))
 }
 
-fn raw(node: &Node) -> Value {
+/// The source text of `node`, as of what this build does not know.
+pub fn raw(node: &Node) -> Value {
     match &node.is {
         // From an `upgrade`, so it is nowhere in the file.
         Is::Text(text) if node.text.is_empty() => {

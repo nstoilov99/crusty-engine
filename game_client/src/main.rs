@@ -279,11 +279,12 @@ impl GameApp {
     /// window events during OS modal loops (see `pump_if_starved`).
     fn run_frame(&mut self, event_loop: &ActiveEventLoop) {
         self.last_frame = std::time::Instant::now();
+        let Some(app) = self.app.as_mut() else { return };
         if self.is_minimized {
+            app.keep_copies();
             return;
         }
 
-        let Some(app) = self.app.as_mut() else { return };
         let Some(window) = self.window.as_ref() else {
             return;
         };
@@ -577,6 +578,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // Initialize the asset source before anything else.
     init_asset_source()?;
+    say_tables();
 
     let args: Vec<String> = std::env::args().collect();
 
@@ -652,6 +654,10 @@ fn run_headless(mut options: headless::HeadlessOptions) -> Result<(), Box<dyn st
     rust_engine::engine::utils::run_seed::set(options.seed);
     rust_engine::engine::utils::clock::use_frame_time();
     rust_engine::engine::utils::user_files::ignore();
+    #[cfg(feature = "editor")]
+    if options.sample_tables {
+        rust_engine::engine::editor::table_samples::add_to(std::path::Path::new("content"))?;
+    }
     let start = headless::Start::Headless(&options);
     #[cfg(feature = "editor")]
     let mut app = App::new(start, plugin::client_plugin_set(AssetFiles::game()))?;
@@ -751,6 +757,28 @@ fn standalone_frame(app: &mut standalone::StandaloneApp) -> Result<(), Box<dyn s
     let render_result = app.render();
     app.end_frame();
     render_result
+}
+
+/// The game goes on without a table that has a mistake.
+fn say_tables() {
+    use rust_engine::engine::assets::{asset_source::AssetFiles, tables};
+    let files = AssetFiles::game();
+    for ty in game_shared::table::types() {
+        // A pak notes each file that was looked for in vain, and a run with one fails.
+        if !files.exists(ty.path) {
+            println!("table {}: not there", ty.path);
+            continue;
+        }
+        match tables::read(&files, ty) {
+            Ok(table) => {
+                println!("table {}: {}", ty.path, tables::summary(&table));
+                for (row, field) in table.table().unknown_fields() {
+                    println!("table {}: {row}, {field}: nothing reads it", ty.path);
+                }
+            }
+            Err(mistakes) => eprintln!("{mistakes}"),
+        }
+    }
 }
 
 /// The editor works on the content folder; the game may be a packaged one.

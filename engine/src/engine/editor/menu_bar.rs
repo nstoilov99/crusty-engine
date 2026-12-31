@@ -29,6 +29,8 @@ pub enum MenuAction {
     OpenSample(&'static Sample),
     /// Show the start screen
     OpenStartScreen,
+    /// Show what the components are for
+    OpenComponentHelp,
     /// Save the current scene
     SaveScene,
     /// Save what Ctrl+S saves: the focused document, else the scene
@@ -97,7 +99,4 @@ pub enum MenuAction {
     ToggleCollisionGridDraw,
     /// Toggle editor world streaming between full-world and camera rings.
     ToggleStreamAroundCamera,
-    /// Toggle the Widget Showcase window (editor-debug only).
-    #[cfg(feature = "editor-debug")]
-    ToggleShowcase,
 }

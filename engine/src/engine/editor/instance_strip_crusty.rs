@@ -20,7 +20,7 @@ use super::inspector_crusty::{chevron, ground, BODY_X, CHEVRON_X};
 use super::instance_look::{changes, line_of, Line};
 use super::instances::Target;
 use super::pick_list::line_text;
-use super::prefab_apply::{why_not, Applied};
+use super::prefab_apply::{part_there, Applied};
 use super::row_layout::{draw_label, label_width, END_W, FIELD_H, GAP};
 use super::theme::Palette;
 use crate::engine::assets::asset_source::file_name;
@@ -239,7 +239,7 @@ impl Strip<'_> {
         let unused = self.unused();
         let can_apply = |it: &&Override| {
             let is_unused = unused.contains(&std::ptr::from_ref(*it));
-            why_not(it, is_unused, file).is_none() && !self.waits(it)
+            part_there(it, is_unused, file).is_ok() && !self.waits(it)
         };
         let apply = apply.enabled(self.changes.iter().any(can_apply));
         let apply_w = apply.desired_size(ui).x;
@@ -413,7 +413,7 @@ impl Strip<'_> {
         let apply = Button::new("").icon(self.icon(icon)).ghost().at(slot(0.0));
         let apply = apply.icon_tint(color);
         let apply = apply.tooltip(tip).takes_focus(false);
-        let can_apply = why_not(of, !line.is_used, prefab).is_none();
+        let can_apply = part_there(of, !line.is_used, prefab).is_ok();
         let (asked, _) = ui.run_at(row, Direction::LeftToRight, id, options, |ui| {
             let targets = || vec![Target::of(of)];
             if can_apply {

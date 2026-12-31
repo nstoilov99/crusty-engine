@@ -237,10 +237,7 @@ impl AssetField<'_> {
             meta.is_some(),
         ) {
             if let Some(m) = &meta {
-                asset_browser.selection.select(m.id);
-                if let Some(parent) = m.path.parent() {
-                    asset_browser.current_folder = parent.to_path_buf();
-                }
+                asset_browser.show_asset(m.id);
             }
         }
 

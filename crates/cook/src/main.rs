@@ -3,6 +3,7 @@
 
 use cook::{collision, Package, Profile};
 use game_shared::net::protocol::ModuleAddr;
+use game_shared::table::types;
 use rust_engine::engine::assets::asset_source::{self, AssetFiles};
 use rust_engine::engine::assets::{import, MeshImportSettings};
 use std::path::Path;
@@ -11,6 +12,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: cargo xtask package <scene>… [--output <folder>] \
 [--profile <dev | release | shipping>] [--connect <address> <module>]";
 const USAGE_COOK: &str = "usage: cargo xtask cook [--explain] [scene…]";
+const USAGE_TABLES: &str = "usage: cargo xtask check-tables [--write]";
 const USAGE_ANIM: &str =
     "usage: cargo xtask import-anim <source> <folder in content> [--scale <scale of its mesh>]";
 
@@ -31,7 +33,23 @@ fn run(args: &[String]) -> Result<(), String> {
         Some(("package", args)) => package(args),
         Some(("cook", args)) => cook_scenes(args),
         Some(("import-anim", args)) => import_anim(args),
-        _ => Err(format!("{USAGE}\n{USAGE_COOK}\n{USAGE_ANIM}")),
+        Some(("check-tables", args)) => check_tables(args),
+        _ => Err(format!(
+            "{USAGE}\n{USAGE_COOK}\n{USAGE_TABLES}\n{USAGE_ANIM}"
+        )),
+    }
+}
+
+fn check_tables(args: &[String]) -> Result<(), String> {
+    let write = match args {
+        [] => false,
+        [arg] if arg == "--write" => true,
+        _ => return Err(USAGE_TABLES.into()),
+    };
+    let log = |line| println!("{line}");
+    match cook::tables::check(Path::new("content"), types(), write, &log)? {
+        true => Ok(()),
+        false => Err("the game cannot take the tables as they are".into()),
     }
 }
 

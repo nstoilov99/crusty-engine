@@ -118,6 +118,10 @@ impl InputPage {
         self.changed_outside = false;
     }
 
+    pub(crate) fn edited(&self) -> &InputActionSet {
+        &self.edited
+    }
+
     /// The set the rows edit.
     pub(crate) fn edited_mut(&mut self) -> &mut InputActionSet {
         &mut self.edited

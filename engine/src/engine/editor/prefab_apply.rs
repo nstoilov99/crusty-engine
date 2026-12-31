@@ -64,11 +64,14 @@ pub struct Plan {
     pub refused: Vec<String>,
 }
 
-/// Why no prefab can have `it`, whatever its value names. `file` is the name of the prefab.
-pub fn why_not(it: &Override, is_unused: bool, file: &str) -> Option<String> {
-    match it.part {
-        links::Part::Entity => Some(format!("a part is removed, delete it in {file} itself")),
-        _ => is_unused.then(|| no_place(file)),
+/// What of an object in a prefab `it` is of, or why no prefab can have it, whatever its value
+/// names. `file` is the name of the prefab.
+pub fn part_there(it: &Override, is_unused: bool, file: &str) -> Result<Part, String> {
+    match &it.part {
+        links::Part::Entity => Err(format!("a part is removed, delete it in {file} itself")),
+        _ if is_unused => Err(no_place(file)),
+        links::Part::Name => Ok(Part::Name),
+        links::Part::Component(key) => Ok(Part::Component(key.clone())),
     }
 }
 
@@ -166,14 +169,7 @@ impl Applying<'_> {
         is_unused: bool,
     ) -> Result<(usize, Vec<schema::Step>), String> {
         let file = file_name(self.prefab.path);
-        if let Some(why) = why_not(it, is_unused, file) {
-            return Err(why);
-        }
-        let part = match &it.part {
-            links::Part::Entity => return Err(no_place(file)),
-            links::Part::Name => Part::Name,
-            links::Part::Component(key) => Part::Component(key.clone()),
-        };
+        let part = part_there(it, is_unused, file)?;
         let entity = part_in(self.prefab, &it.at).ok_or_else(|| no_place(file))?;
         let id = id_of(self.prefab.world, entity).ok_or(GONE)?;
         let it = self.as_in_prefab(it)?;

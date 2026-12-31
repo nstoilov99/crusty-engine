@@ -130,8 +130,8 @@ pub struct AssetBrowserPanel {
     pub folder_expanded: HashSet<PathBuf>,
     /// Search text filter
     pub search_text: String,
-    /// Type filter (None = all types)
-    pub type_filter: Option<AssetType>,
+    /// The types that are shown; none for all of them
+    pub type_filter: Vec<AssetType>,
     /// Grid item size (zoom)
     pub grid_item_size: f32,
     /// Asset or folder being renamed
@@ -155,6 +155,8 @@ pub struct AssetBrowserPanel {
     /// Registry-relative path of a just-created asset to select and put into
     /// inline rename once the pending rescan has registered it.
     pending_select_rename: Option<PathBuf>,
+    /// The asset that the panel scrolls to when it is next drawn.
+    pub(crate) scrolls_to: Option<AssetId>,
 }
 
 impl AssetBrowserPanel {
@@ -173,7 +175,7 @@ impl AssetBrowserPanel {
             current_folder: PathBuf::new(),
             folder_expanded: HashSet::new(),
             search_text: String::new(),
-            type_filter: None,
+            type_filter: Vec::new(),
             grid_item_size: 96.0,
             renaming: None,
             delete_confirmation: None,
@@ -185,6 +187,7 @@ impl AssetBrowserPanel {
             folder_panel_width: 180.0,
             needs_rescan: false,
             pending_select_rename: None,
+            scrolls_to: None,
         }
     }
 
@@ -202,7 +205,7 @@ impl AssetBrowserPanel {
     }
 
     /// Run a pending rescan, if one was requested.
-    pub(crate) fn process_rescan(&mut self) {
+    pub fn process_rescan(&mut self) {
         if self.needs_rescan {
             self.needs_rescan = false;
             self.thumbnails.retry_missing();
@@ -213,13 +216,15 @@ impl AssetBrowserPanel {
                 let (id, name) = (meta.id, meta.display_name.clone());
                 // A search that does not find it would leave the field for its name unseen.
                 self.search_text.clear();
-                let is_of_type = |shown: AssetType| shown == meta.asset_type;
-                self.type_filter = self.type_filter.filter(|shown| is_of_type(*shown));
+                if !self.type_filter.contains(&meta.asset_type) {
+                    self.type_filter.clear();
+                }
                 let folder = path.parent().unwrap_or(Path::new(""));
                 if !path.starts_with(&self.current_folder) {
                     self.current_folder = folder.to_path_buf();
                 }
                 self.selection.select(id);
+                self.scrolls_to = Some(id);
                 self.events.push(AssetBrowserEvent::AssetSelected { id });
                 self.renaming = Some(RenameTarget::Asset {
                     id,
@@ -238,7 +243,7 @@ impl AssetBrowserPanel {
             } else {
                 Some(self.search_text.clone())
             },
-            asset_types: self.type_filter.map(|t| vec![t]),
+            asset_types: (!self.type_filter.is_empty()).then(|| self.type_filter.clone()),
             tags: None,
             folder: if self.current_folder.as_os_str().is_empty() {
                 None
@@ -283,7 +288,28 @@ impl AssetBrowserPanel {
 
             // Select the asset
             self.selection.select(id);
+            self.scrolls_to = Some(id);
         }
+    }
+
+    /// What the search, the filter or another folder hides is not selected any more: no
+    /// key may open, rename or delete what nobody sees.
+    pub(crate) fn forget_hidden(&mut self, shown: &[AssetId]) {
+        if self.selection.keep(shown) && self.selection.is_empty() {
+            self.events.push(AssetBrowserEvent::SelectionCleared);
+        }
+        if let Some(RenameTarget::Asset { id, .. }) = &self.renaming {
+            if !shown.contains(id) {
+                self.renaming = None;
+            }
+        }
+    }
+
+    /// The same, also if the search or the filter is for something else.
+    pub fn show_asset(&mut self, id: AssetId) {
+        self.search_text.clear();
+        self.type_filter.clear();
+        self.focus_asset(id);
     }
 
     /// Get drag payload for viewport drop
@@ -340,5 +366,32 @@ mod tests {
             .drain()
             .any(|e| matches!(e, AssetBrowserEvent::AssetSelected { id: e } if e == id)));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn what_is_hidden_is_not_selected_or_renamed() {
+        let (a, b, c) = (AssetId(1), AssetId(2), AssetId(3));
+        let mut panel = AssetBrowserPanel::new(PathBuf::from("no such folder"), None);
+        panel.selection.select_multiple([a, b]);
+        panel.selection.add(b);
+        panel.renaming = Some(RenameTarget::Asset {
+            id: b,
+            current_name: "b".into(),
+        });
+
+        panel.forget_hidden(&[a, b, c]);
+        assert_eq!(panel.selection.count(), 2);
+        assert!(panel.renaming.is_some());
+
+        panel.forget_hidden(&[a, c]);
+        assert_eq!(panel.selection.primary(), Some(a));
+        assert_eq!(panel.selection.count(), 1);
+        assert!(panel.renaming.is_none());
+        assert_eq!(panel.events.drain().count(), 0);
+
+        panel.forget_hidden(&[c]);
+        assert!(panel.selection.is_empty());
+        let events: Vec<_> = panel.events.drain().collect();
+        assert!(matches!(events[..], [AssetBrowserEvent::SelectionCleared]));
     }
 }

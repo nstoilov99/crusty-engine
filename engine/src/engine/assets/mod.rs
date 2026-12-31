@@ -18,7 +18,9 @@ mod model_loader_gltf;
 #[cfg(feature = "asset-disk")]
 mod model_loader_obj;
 pub mod model_manager;
+pub mod packed_tree;
 pub mod pak;
+pub mod tables;
 pub mod texture;
 pub mod texture_manager;
 

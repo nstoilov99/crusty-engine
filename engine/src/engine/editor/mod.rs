@@ -33,6 +33,9 @@ pub mod asset_browser;
 pub mod asset_browser_crusty;
 #[cfg(feature = "editor")]
 mod asset_field_crusty;
+mod asset_toolbar_crusty;
+#[cfg(feature = "editor")]
+pub mod autosave;
 /// Task 41.5 ticket 04: the `.blendspace` document editor — state + undo
 /// stack here, drawing in `blend_space_editor_crusty`.
 pub mod blend_space_editor;
@@ -44,6 +47,8 @@ pub mod build_dialog;
 #[cfg(feature = "editor")]
 pub mod command_palette_crusty;
 pub mod commands;
+#[cfg(feature = "editor")]
+pub mod component_help_crusty;
 #[cfg(feature = "editor")]
 mod component_looks;
 mod console;
@@ -105,6 +110,8 @@ mod graph_variables_tests;
 pub mod graph_wire_router;
 #[cfg(feature = "editor")]
 pub mod hierarchy_crusty;
+#[cfg(all(test, feature = "editor"))]
+mod hierarchy_crusty_tests;
 mod hierarchy_panel;
 pub mod import_dialog;
 #[cfg(feature = "editor")]
@@ -169,6 +176,18 @@ pub mod start_screen_crusty;
 #[cfg(feature = "editor")]
 pub mod status_bar_crusty;
 #[cfg(feature = "editor")]
+pub mod table_csv;
+#[cfg(feature = "editor")]
+pub mod table_editor;
+#[cfg(feature = "editor")]
+pub mod table_editor_crusty;
+#[cfg(all(test, feature = "editor"))]
+mod table_editor_crusty_tests;
+#[cfg(all(test, feature = "editor"))]
+mod table_editor_tests;
+#[cfg(feature = "editor")]
+pub mod table_samples;
+#[cfg(feature = "editor")]
 pub mod toasts_crusty;
 pub mod viewport;
 #[cfg(feature = "editor")]
@@ -185,9 +204,7 @@ pub use asset_browser::{
     SortCriteria, ThumbnailCache, ViewMode,
 };
 pub use build_dialog::BuildDialog;
-pub use command_palette::{
-    dispatch_action, Command, CommandPalette, CommandRegistry, EditorAction,
-};
+pub use command_palette::{CommandPalette, EditorAction};
 pub use commands::*;
 pub use console::{ConsoleLog, LogFilter, LogLevel, LogMessage};
 pub use console_cmd::ConsoleCommandSystem;

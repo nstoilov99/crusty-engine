@@ -34,6 +34,8 @@ pub enum EditorTab {
     CurveEditor(String),
     /// Per-file `.blendspace` editor (keyed by content-relative path).
     BlendSpace(String),
+    /// Per-file `.table` editor (keyed by content-relative path).
+    Table(String),
     /// Properties of the focused graph document's selection (doc-layouts 02).
     GraphDetails,
     /// The focused graph document's variables (doc-layouts 02).
@@ -87,6 +89,11 @@ impl EditorTab {
                     .unwrap_or_else(|| key.clone());
                 format!("Blend Space \u{2014} {}", name)
             }
+            EditorTab::Table(key) => {
+                let stem = std::path::Path::new(key).file_stem();
+                let name = stem.map_or(key.into(), |name| name.to_string_lossy());
+                format!("Table \u{2014} {name}")
+            }
             EditorTab::GraphDetails => "Details".to_string(),
             EditorTab::GraphVariables => "Variables".to_string(),
             EditorTab::AnimPreview => "Preview".to_string(),
@@ -114,6 +121,7 @@ impl EditorTab {
             EditorTab::GraphEditor(key) => format!("tab_graph_{}", key),
             EditorTab::CurveEditor(key) => format!("tab_curve_{}", key),
             EditorTab::BlendSpace(key) => format!("tab_blendspace_{}", key),
+            EditorTab::Table(key) => format!("tab_table_{key}"),
             EditorTab::GraphDetails => "tab_graph_details".to_string(),
             EditorTab::GraphVariables => "tab_graph_variables".to_string(),
             EditorTab::AnimPreview => "tab_anim_preview".to_string(),
@@ -139,6 +147,7 @@ impl EditorTab {
             EditorTab::GraphEditor(key) => Some((K::Graph, key.clone())),
             EditorTab::CurveEditor(key) => Some((K::Curve, key.clone())),
             EditorTab::BlendSpace(key) => Some((K::BlendSpace, key.clone())),
+            EditorTab::Table(key) => Some((K::Table, key.clone())),
             EditorTab::Plugin(id) => Some((K::Plugin, id.clone())),
         }
     }
@@ -153,6 +162,7 @@ impl EditorTab {
             K::Graph => EditorTab::GraphEditor(key),
             K::Curve => EditorTab::CurveEditor(key),
             K::BlendSpace => EditorTab::BlendSpace(key),
+            K::Table => EditorTab::Table(key),
             K::Plugin => EditorTab::Plugin(key),
         })
     }

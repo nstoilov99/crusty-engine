@@ -1,5 +1,6 @@
 //! Scene serialization and deserialization
 
+use super::editor_data::EditorData;
 use super::instance::Walk;
 use super::links::id_in;
 use super::read::{read_scene, ParentInFile, ReadScene};
@@ -75,7 +76,21 @@ pub(super) fn scene_file_of(
     SceneFile {
         name: scene_name.to_string(),
         entities: walk.found,
+        editor: EditorData::default(),
     }
+}
+
+/// What [`save_scene`] writes.
+pub fn scene_text(
+    registry: &ComponentRegistry,
+    world: &World,
+    scene_name: &str,
+    root_order: &[Entity],
+    editor: &EditorData,
+) -> String {
+    let mut scene_file = scene_file_of(registry, world, scene_name, root_order);
+    scene_file.editor = editor.of_file(world);
+    scene_file.to_text(registry)
 }
 
 /// Serialize ECS world to scene file, preserving hierarchy order
@@ -86,26 +101,21 @@ pub fn save_scene(
     path: &str,
     scene_name: &str,
     root_order: &[Entity],
+    editor: &EditorData,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let scene_file = scene_file_of(registry, world, scene_name, root_order);
+    let text = scene_text(registry, world, scene_name, root_order, editor);
 
     // Create parent directory if it doesn't exist
     if let Some(parent) = std::path::Path::new(path).parent() {
         fs::create_dir_all(parent)?;
     }
-    crate::engine::utils::atomic_file::atomic_write(path.as_ref(), scene_file.to_text(registry))?;
-
-    println!(
-        "Scene saved: {} ({} entities)",
-        path,
-        scene_file.entities.len()
-    );
-
+    crate::engine::utils::atomic_file::atomic_write(path.as_ref(), text)?;
+    println!("Scene saved: {path}");
     Ok(())
 }
 
 /// Serialize ECS world to a RON string (in-memory, no file I/O).
-/// Used for play-mode snapshots.
+/// Without what it has for the editor only.
 pub fn serialize_scene_to_string(
     registry: &ComponentRegistry,
     world: &World,
@@ -123,6 +133,7 @@ pub struct LoadedScene {
     pub roots: Vec<Entity>,
     /// What the user should know of the file.
     pub messages: Vec<String>,
+    pub editor: EditorData,
 }
 
 /// Load a scene from a RON string. `path`, and where its prefabs come from, as in
@@ -177,6 +188,7 @@ pub fn spawn_scene(
         name: scene.file.name,
         roots,
         messages: scene.messages,
+        editor: scene.file.editor,
     }
 }
 
@@ -384,7 +396,8 @@ mod tests {
             &World::new(),
             &path.to_string_lossy(),
             "New",
-            &[]
+            &[],
+            &EditorData::default()
         )
         .is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "old");

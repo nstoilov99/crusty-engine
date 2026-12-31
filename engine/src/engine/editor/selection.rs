@@ -1,7 +1,7 @@
 //! Entity selection state for editor
 
 use super::document::SceneDocument;
-use crate::engine::ecs::hierarchy::{id_of, Children, NotInScene};
+use crate::engine::ecs::hierarchy::{id_of, parent_of, Children, NotInScene};
 use hecs::{Entity, World};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -91,6 +91,17 @@ impl Selection {
         &self.order
     }
 
+    /// The selected ones that are not under another one, in their order: what moves with its
+    /// parent does not move once more by itself.
+    pub fn topmost(&self, world: &World) -> Vec<Entity> {
+        let is_top = |&entity: &Entity| {
+            let mut above =
+                std::iter::successors(parent_of(world, entity), |&it| parent_of(world, it));
+            !above.any(|it| self.is_selected(it))
+        };
+        self.order.iter().copied().filter(is_top).collect()
+    }
+
     /// What the viewport draws a line around: the selected entities and all
     /// that hangs under them. True for the primary one and its own.
     pub fn outlined(&self, world: &World) -> HashMap<Entity, bool> {
@@ -168,6 +179,21 @@ mod tests {
         selection.select(two);
         selection.select_all(&world);
         assert_eq!(selection.all(), [two, one]);
+    }
+
+    #[test]
+    fn what_goes_with_its_parent_is_not_at_the_top() {
+        let mut world = World::new();
+        let [root, arm, hand, other] = [(); 4].map(|()| world.spawn(()));
+        assert!(set_parent(&mut world, arm, root));
+        assert!(set_parent(&mut world, hand, arm));
+        let mut selection = Selection::new();
+        for entity in [hand, other, root] {
+            selection.add(entity);
+        }
+        assert_eq!(selection.topmost(&world), [other, root]);
+        selection.remove(root);
+        assert_eq!(selection.topmost(&world), [hand, other]);
     }
 
     #[test]

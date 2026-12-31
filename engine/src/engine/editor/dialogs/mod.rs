@@ -8,6 +8,8 @@ pub enum DialogButtons {
     Ok,
     OkCancel,
     SaveDiscardCancel,
+    /// For [`autosave`](crate::engine::editor::autosave): Delete is the secondary action.
+    RestoreDeleteLater,
 }
 
 #[derive(Debug, Clone)]

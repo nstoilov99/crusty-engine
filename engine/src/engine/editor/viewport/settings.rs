@@ -1,5 +1,7 @@
 //! Viewport settings with persistence
 
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
 
 /// Tool mode for viewport interaction
@@ -39,8 +41,13 @@ pub enum Shading {
     Wireframe,
 }
 
-/// Predefined snap values for grid/translation (Unreal Engine style - Snap Sizes)
-pub const GRID_SNAP_VALUES: &[f32] = &[1.0, 5.0, 10.0, 50.0, 100.0, 500.0, 1000.0, 5000.0, 10000.0];
+/// The steps that the menu of grid snapping offers, in metres
+pub const GRID_SNAP_VALUES: &[f32] = &[0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 5.0, 10.0];
+
+/// What a step may be that somebody types, in the menus and in the preferences
+pub const GRID_SNAP_RANGE: RangeInclusive<f32> = 0.01..=100.0;
+pub const ROTATION_SNAP_RANGE: RangeInclusive<f32> = 1.0..=180.0;
+pub const SCALE_SNAP_RANGE: RangeInclusive<f32> = 0.01..=10.0;
 
 /// Predefined snap values for rotation - increments (degrees)
 pub const ROTATION_SNAP_VALUES: &[f32] = &[5.0, 10.0, 15.0, 30.0, 45.0, 60.0, 90.0, 120.0];

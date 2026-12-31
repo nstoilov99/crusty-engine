@@ -364,6 +364,8 @@ fn play_mode_neither_saves_the_scene_nor_forgets_it_is_unsaved() {
             r#"Type("save scene as")"#,
             r#"Tap(key: Enter)"#,
             r#"AssertWidget(widget: "Save Scene As/Save", exists: false)"#,
+            // It says why not, and stays open.
+            r#"Tap(key: Escape)"#,
             r#"Tap(key: F5)"#,
         ],
         &EXIT,
@@ -579,14 +581,18 @@ fn edits_in_the_inspector_and_the_hierarchy_are_unsaved_work() {
                 &RENAME[..],
                 &[
                     ENTER,
-                    r#"Click(widget: "dock/hierarchy/entities/Duck/visible")"#,
                     r#"Click(widget: "dock/hierarchy/entities/Main Camera")"#,
                     r#"Click(widget: "dock/hierarchy/entities/Sun")"#,
                 ]
             ]
             .concat()
         ),
-        "looking around, and the eye that only hides in the editor"
+        "looking around"
+    );
+    // It is in the file of the scene.
+    assert!(
+        asks(&[r#"Click(widget: "dock/hierarchy/entities/Duck/visible")"#]),
+        "an entity that is hidden in the editor"
     );
 }
 

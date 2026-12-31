@@ -9,13 +9,13 @@ use schema::{New, Step, Value};
 use uuid::Uuid;
 
 use super::commands::{
-    check_ids, find_all, put_all, remove_all, resolve_all, serialize_all, Command, Edited,
+    check_ids, put_all, remove_all, resolve_all, serialize_all, Command, Edited,
     Part as EditedPart, Subtree, GONE,
 };
 use super::document::SceneDocument;
 use super::selection::{Selected, Selection};
 use crate::engine::assets::asset_source::file_name;
-use crate::engine::ecs::components::{EditorVisibility, Transform};
+use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::hierarchy::{children_of, id_of, mark_transform_dirty, Parent};
 use crate::engine::ecs::KeptData;
 use crate::engine::scene::instance::{part_of, unlinked, without_case, Instance};
@@ -68,6 +68,8 @@ pub(super) struct ListEdit {
     goes: Vec<Uuid>,
     /// That, while it is not in the scene, and where it was in the file.
     added: Vec<(usize, EntityData)>,
+    /// The root of the instance when it was last looked for.
+    last: Option<Entity>,
 }
 
 /// What a [`ListEdit`] of parts leads to.
@@ -79,13 +81,25 @@ struct Plan {
     resolved: Option<Resolved>,
 }
 
+/// Looks for the roots of all of them at once: a thousand would each look through the whole
+/// scene.
+pub(super) fn find_roots(doc: &SceneDocument, lists: &mut [ListEdit]) {
+    if lists.len() > 1 {
+        let found = doc.find_all(&lists.iter().map(|it| it.root).collect());
+        for list in lists {
+            list.last = found.get(&list.root).copied();
+        }
+    }
+}
+
 /// Does all of them, or none if one cannot be done. Returns whether all had a place.
 pub(super) fn swap_lists(doc: &mut SceneDocument, lists: &mut [ListEdit]) -> Result<bool, String> {
+    find_roots(doc, lists);
     // One that stands below a part of another one comes after it: that one brings it back as
     // it was before.
     lists.sort_by_cached_key(|list| {
         let above = |entity: &Entity| doc.world.get::<&Parent>(*entity).ok().map(|it| it.0);
-        std::iter::successors(doc.find(list.root), above).count()
+        std::iter::successors(list.entity(doc), above).count()
     });
     let plans = lists.iter().map(|list| list.plan(doc));
     let plans = plans.collect::<Result<Vec<_>, _>>()?;
@@ -122,14 +136,20 @@ impl ListEdit {
         self.entries.is_empty()
     }
 
-    /// Whether it is of the same instance.
-    pub fn is_same_as(&self, other: &Self) -> bool {
-        self.root == other.root
+    /// The id of its instance.
+    pub fn root(&self) -> Uuid {
+        self.root
+    }
+
+    /// The root of its instance.
+    fn entity(&self, doc: &SceneDocument) -> Option<Entity> {
+        let is_it = |it: &Entity| id_of(doc.world, *it) == Some(self.root);
+        self.last.filter(is_it).or_else(|| doc.find(self.root))
     }
 
     /// Whether it can be done.
     pub fn check(&self, doc: &SceneDocument) -> Result<Entity, String> {
-        let root = doc.find(self.root).ok_or(GONE)?;
+        let root = self.entity(doc).ok_or(GONE)?;
         match doc.world.satisfies::<&Instance>(root) {
             Ok(true) => Ok(root),
             _ => Err("the object is no instance of a prefab any more".into()),
@@ -257,8 +277,9 @@ impl ListEdit {
         entries.retain(|(target, _)| !is_older(target));
         entries.extend(older);
         // Without what one step did and another one took back.
-        let root = doc.find(self.root);
-        let instance = root.and_then(|root| doc.world.get::<&mut Instance>(root).ok());
+        let instance = self
+            .entity(doc)
+            .and_then(|root| doc.world.get::<&mut Instance>(root).ok());
         if let Some(mut instance) = instance {
             let list = &mut instance.link.overrides;
             entries.retain(|(target, old)| {
@@ -373,22 +394,9 @@ fn build_again(
     subtrees: &mut [Subtree],
     resolved: Resolved,
 ) -> Result<(), String> {
-    // Not in a file, and the user's.
-    let mut hidden = Vec::new();
-    let mut open = find_all(doc, subtrees)?;
-    while let Some(entity) = open.pop() {
-        if let Ok(shown) = doc.world.get::<&EditorVisibility>(entity) {
-            hidden.extend(id_of(doc.world, entity).map(|id| (id, *shown)));
-        }
-        open.extend(children_of(doc.world, entity));
-    }
     remove_all(doc, subtrees)?;
-    let new = put_all(doc, subtrees, resolved);
-    for (id, shown) in hidden {
-        if let Some(entity) = new.get(&id) {
-            let _ = doc.world.insert_one(*entity, shown);
-        }
-    }
+    put_all(doc, subtrees, resolved);
+    doc.apply_flags();
     Ok(())
 }
 
@@ -434,7 +442,9 @@ pub(super) struct PartEdits {
     /// The entity, the root of its instance, and where it is in that. Only those with
     /// something named.
     parts: Vec<(Entity, Entity, Vec<Uuid>)>,
-    named: Vec<(usize, Part, Vec<Step>)>,
+    named: Vec<Vec<(Part, Vec<Step>)>>,
+    /// Where an entity is in both.
+    places: HashMap<Entity, usize>,
 }
 
 impl PartEdits {
@@ -446,9 +456,10 @@ impl PartEdits {
         let mut edits = Self {
             parts: Vec::new(),
             named: Vec::new(),
+            places: HashMap::new(),
         };
         for (entity, part, path, is_removed) in changes {
-            let known = edits.parts.iter().position(|(it, ..)| *it == entity);
+            let known = edits.places.get(&entity).copied();
             let (root, at) = match known.map(|place| &edits.parts[place]) {
                 Some((_, root, at)) => (*root, at.clone()),
                 None => match part_of(doc.world, entity) {
@@ -469,9 +480,11 @@ impl PartEdits {
             }
             let place = known.unwrap_or_else(|| {
                 edits.parts.push((entity, root, at));
+                edits.named.push(Vec::new());
+                edits.places.insert(entity, edits.parts.len() - 1);
                 edits.parts.len() - 1
             });
-            edits.named.push((place, part, path));
+            edits.named[place].push((part, path));
         }
         // What was written past the commands is not of this edit.
         for (entity, root, at) in &edits.parts {
@@ -482,10 +495,10 @@ impl PartEdits {
 
     /// Whether what a command does there is the instance's own, and no override.
     pub fn is_own(&self, entity: Entity, part: &EditedPart, path: &[Step]) -> bool {
-        let known = self.parts.iter().find(|(it, ..)| *it == entity);
-        let Some((_, _, at)) = known else {
+        let Some(&place) = self.places.get(&entity) else {
             return true;
         };
+        let (_, _, at) = &self.parts[place];
         let part = match part {
             EditedPart::Name => Part::Name,
             EditedPart::Component(key) => Part::Component(key.clone()),
@@ -497,15 +510,15 @@ impl PartEdits {
     /// Finds what the edit did to the lists, and gives the ways back.
     pub fn end(self, doc: &mut SceneDocument) -> Vec<ListEdit> {
         let mut before: Vec<(Entity, Vec<Override>)> = Vec::new();
-        for (place, (entity, root, at)) in self.parts.iter().enumerate() {
-            if !before.iter().any(|(it, _)| it == root) {
+        let mut seen = HashSet::new();
+        for ((entity, root, at), named) in self.parts.iter().zip(&self.named) {
+            if seen.insert(*root) {
                 if let Ok(instance) = doc.world.get::<&Instance>(*root) {
                     before.push((*root, instance.link.overrides.clone()));
                 }
             }
-            let named = self.named.iter().filter(|(it, ..)| *it == place);
             note_part(doc, *entity, *root, at, |instance, list| {
-                for (_, part, path) in named {
+                for (part, path) in named {
                     instance.settle(at, part, path, list);
                 }
             });
@@ -513,7 +526,10 @@ impl PartEdits {
         let back = |(root, old): (Entity, Vec<Override>)| {
             let instance = doc.world.get::<&Instance>(root).ok()?;
             let id = id_of(doc.world, root)?;
-            Some(ListEdit::back(id, &old, &instance.link.overrides))
+            Some(ListEdit {
+                last: Some(root),
+                ..ListEdit::back(id, &old, &instance.link.overrides)
+            })
         };
         let edits = before.into_iter().filter_map(back);
         edits.filter(|edit| !edit.did_nothing()).collect()

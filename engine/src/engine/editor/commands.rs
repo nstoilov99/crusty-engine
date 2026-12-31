@@ -10,9 +10,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use uuid::Uuid;
 
 use super::document::{label, Place, SceneDocument};
-use super::instances::{swap_lists, without_parts, ListEdit, PartEdits};
+use super::instances::{find_roots, swap_lists, without_parts, ListEdit, PartEdits};
 use crate::engine::ecs::hierarchy::{children_of, id_of, mark_transform_dirty};
 use crate::engine::ecs::{KeptData, Name, SceneView, Transform};
+use crate::engine::scene::editor_data::OutlinerEdit;
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::Resolved;
 use crate::engine::scene::scene_format::EntityData;
@@ -147,6 +148,7 @@ impl CommandHistory {
     ) -> Result<Done, String> {
         self.finish();
         let new = command.apply(doc)?;
+        doc.apply_flags();
         let is_kept = self.recording && !command.did_nothing();
         let before = self.state;
         if is_kept {
@@ -245,6 +247,7 @@ impl CommandHistory {
             return Ok(None);
         };
         let new = entry.command.revert(doc)?;
+        doc.apply_flags();
         let (done, did_all) = (entry.done(new), entry.command.did_all());
         self.state = entry.before;
         self.note(did_all);
@@ -262,6 +265,7 @@ impl CommandHistory {
             return Ok(None);
         };
         let new = entry.command.apply(doc)?;
+        doc.apply_flags();
         let (done, did_all) = (entry.done(new), entry.command.did_all());
         self.state = entry.after;
         self.note(did_all);
@@ -278,6 +282,11 @@ impl CommandHistory {
     /// Call [`finish`](Self::finish) before the save.
     pub fn mark_saved(&mut self) {
         self.saved = self.state;
+    }
+
+    /// No undo leads to what is in the file.
+    pub fn mark_unsaved(&mut self) {
+        self.saved = NO_STATE;
     }
 
     pub fn can_undo(&self) -> bool {
@@ -528,28 +537,49 @@ impl ChangeCommand {
         Self::new(vec![change], description)
     }
 
-    /// The fields of the Transform that `new` has another value of than `old`.
+    /// The fields of the Transform that `new` has another value of than the entity.
     pub fn transform(scene: SceneView<'_>, entity: Entity, new: &Transform) -> Option<Self> {
-        let id = scene.id_of(entity)?;
-        let old = scene.get::<&Transform>(entity).ok()?.to_value();
-        let new = new.to_value();
+        Self::transforms(scene, &[(entity, *new)])
+    }
+
+    /// As [`transform`](Self::transform), of all that are moved together.
+    pub fn transforms(scene: SceneView<'_>, moved: &[(Entity, Transform)]) -> Option<Self> {
+        let key = &Transform::describe().key;
+        // What is turned or scaled around another place moves, too.
         let verbs = [
-            ("position", "Move"),
-            ("rotation", "Rotate"),
             ("scale", "Scale"),
+            ("rotation", "Rotate"),
+            ("position", "Move"),
         ];
-        let moved = |(key, _): &(&str, &str)| old.field(key) != new.field(key);
-        let moved: Vec<_> = verbs.into_iter().filter(moved).collect();
-        let &(_, verb) = moved.first()?;
-        let change = |(key, _): (&'static str, _)| Change {
+        let change = |id, field: &'static str, value: &Value| Change {
             id,
-            part: Part::Component(Transform::describe().key.clone()),
-            path: vec![Step::Field(key.into())],
-            value: new.field(key).cloned(),
+            part: Part::Component(key.clone()),
+            path: vec![Step::Field(field.into())],
+            value: value.field(field).cloned(),
         };
-        let changes = moved.into_iter().map(change).collect();
-        let name = scene.get::<&Name>(entity).ok().map(|name| name.0.clone());
-        Some(Self::new(changes, label(verb, 1, name)))
+        let mut changes = Vec::new();
+        for (entity, new) in moved {
+            let id = scene.id_of(*entity)?;
+            let old = scene.get::<&Transform>(*entity).ok()?.to_value();
+            let new = new.to_value();
+            let differs = verbs
+                .iter()
+                .filter(|(it, _)| old.field(it) != new.field(it));
+            changes.extend(differs.map(|(field, _)| (*field, change(id, field, &new))));
+        }
+        let is_done = |(field, _): &&(&str, &str)| changes.iter().any(|(it, _)| it == field);
+        let &(main, verb) = verbs.iter().find(is_done)?;
+        // Each step of a drag is of the same field of the same entity, also when a step leaves
+        // that as it was.
+        let (first, new) = moved.first()?;
+        let first = change(scene.id_of(*first)?, main, &new.to_value());
+        let place = Some((first.id, first.part, first.path));
+        let name = scene.get::<&Name>(moved[0].0).ok().map(|it| it.0.clone());
+        let changes = changes.into_iter().map(|(_, it)| it).collect();
+        Some(Self {
+            place,
+            ..Self::new(changes, label(verb, moved.len(), name))
+        })
     }
 
     /// The entities that the changes are of.
@@ -564,15 +594,18 @@ impl ChangeCommand {
     /// The parts that the changes make different, and whether one had no place any more.
     fn edited(&self, doc: &SceneDocument) -> Result<(Vec<(Uuid, Edited)>, bool), String> {
         let mut parts: Vec<(Uuid, Edited)> = Vec::new();
+        // Where those of each entity are among them.
+        let mut places: HashMap<Uuid, Vec<usize>> = HashMap::new();
         let mut left_out = false;
         let entities = self.entities(doc);
         for (id, part, put) in &self.changes {
-            let is_it = |(its, it): &(Uuid, Edited)| its == id && it.part == *part;
-            let at = match parts.iter().position(is_it) {
-                Some(at) => at,
+            let of_it = places.entry(*id).or_default();
+            let at = match of_it.iter().find(|&&at| parts[at].1.part == *part) {
+                Some(&at) => at,
                 None => {
                     let entity = *entities.get(id).ok_or(GONE)?;
                     parts.push((*id, Edited::read(doc, entity, part)));
+                    of_it.push(parts.len() - 1);
                     parts.len() - 1
                 }
             };
@@ -592,6 +625,7 @@ impl ChangeCommand {
     /// Makes all changes, or none if one cannot be made. After that they are the way
     /// back.
     fn swap(&mut self, doc: &mut SceneDocument) -> Result<(), String> {
+        find_roots(doc, &mut self.lists);
         for list in &self.lists {
             list.check(doc)?;
         }
@@ -678,9 +712,11 @@ impl ChangeCommand {
     /// `later` was made after this one, and is undone together with it.
     fn take_in(&mut self, later: Self, doc: &SceneDocument) {
         self.description = later.description;
+        let known = self.lists.iter().enumerate();
+        let known: HashMap<Uuid, usize> = known.map(|(at, it)| (it.root(), at)).collect();
         for list in later.lists {
-            match self.lists.iter_mut().find(|it| it.is_same_as(&list)) {
-                Some(older) => older.take_in(list, doc),
+            match known.get(&list.root()) {
+                Some(&older) => self.lists[older].take_in(list, doc),
                 None => self.lists.push(list),
             }
         }
@@ -718,35 +754,57 @@ impl Command for ChangeCommand {
     }
 }
 
-/// Another parent, or another place among the same siblings.
+/// Another parent, another place among the same siblings, or another folder.
 pub struct MoveCommand {
-    id: Uuid,
-    /// Where it goes next.
-    other: Place,
-    /// Whether it was there already.
+    /// Where each goes next, one after the other.
+    other: Vec<(Uuid, Place)>,
+    /// Whether they were there already.
     stays: bool,
 }
 
 impl MoveCommand {
     pub fn new(id: Uuid, to: Place) -> Self {
+        Self::all(vec![(id, to)])
+    }
+
+    /// The place of each is how it is when those before it are at theirs.
+    pub fn all(moves: Vec<(Uuid, Place)>) -> Self {
         Self {
-            id,
-            other: to,
+            other: moves,
             stays: false,
         }
     }
 
+    /// All of them, or none.
     fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        let entity = doc.find(self.id).ok_or(GONE)?;
-        if part_of(doc.world, entity).is_some_and(|(root, _)| root != entity) {
-            return Err("a part of a prefab keeps its place, unless you unlink the prefab".into());
+        self.stays = true;
+        for at in 0..self.other.len() {
+            match move_one(doc, &mut self.other[at]) {
+                Ok(stays) => self.stays &= stays,
+                Err(error) => {
+                    for back in self.other[..at].iter_mut().rev() {
+                        move_one(doc, back)?;
+                    }
+                    return Err(error);
+                }
+            }
         }
-        let old = doc.place_of(entity).ok_or(GONE)?;
-        doc.check_place(Some(entity), &self.other)?;
-        doc.put(entity, &std::mem::replace(&mut self.other, old));
-        self.stays = doc.place_of(entity).as_ref() == Some(&self.other);
+        // The last one goes back first.
+        self.other.reverse();
         Ok(Vec::new())
     }
+}
+
+/// Has the move hold the way back. Returns whether it was there already.
+fn move_one(doc: &mut SceneDocument, (id, other): &mut (Uuid, Place)) -> Result<bool, String> {
+    let entity = doc.find(*id).ok_or(GONE)?;
+    if part_of(doc.world, entity).is_some_and(|(root, _)| root != entity) {
+        return Err("a part of a prefab keeps its place, unless you unlink the prefab".into());
+    }
+    let old = doc.place_of(entity).ok_or(GONE)?;
+    doc.check_place(Some(entity), other)?;
+    doc.put(entity, &std::mem::replace(other, old));
+    Ok(doc.place_of(entity).as_ref() == Some(other))
 }
 
 impl Command for MoveCommand {
@@ -764,6 +822,74 @@ impl Command for MoveCommand {
 
     fn description(&self) -> &str {
         "Move in Hierarchy"
+    }
+}
+
+/// Folders, what is in them, and what is hidden or locked.
+pub struct OutlinerCommand {
+    /// What is next, one after the other.
+    other: Vec<OutlinerEdit>,
+    stays: bool,
+    description: String,
+}
+
+impl OutlinerCommand {
+    pub fn new(changes: Vec<OutlinerEdit>, description: impl Into<String>) -> Self {
+        Self {
+            other: changes,
+            stays: false,
+            description: description.into(),
+        }
+    }
+
+    fn swap(&mut self, doc: &mut SceneDocument) {
+        self.stays = true;
+        for change in &mut self.other {
+            let old = doc.roots.edit(change.clone());
+            self.stays &= old == *change;
+            *change = old;
+        }
+        self.other.reverse();
+    }
+}
+
+impl Command for OutlinerCommand {
+    fn apply(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        if doc.prefab_root().is_some()
+            && self
+                .other
+                .iter()
+                .any(|it| !matches!(it, OutlinerEdit::Flag(..)))
+        {
+            return Err("a prefab has one root entity, so it has no folders".into());
+        }
+        let mut after = doc.roots.editor().clone();
+        for change in &self.other {
+            after.set(change.clone());
+        }
+        // Not before all are in: one can close a circle that another one began.
+        for change in &self.other {
+            if let OutlinerEdit::Folder(id, Some(folder)) = change {
+                if !after.can_be_in(*id, folder.parent) {
+                    return Err("a folder cannot be in itself".into());
+                }
+            }
+        }
+        self.swap(doc);
+        Ok(Vec::new())
+    }
+
+    fn revert(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
+        self.swap(doc);
+        Ok(Vec::new())
+    }
+
+    fn did_nothing(&self) -> bool {
+        self.stays
+    }
+
+    fn description(&self) -> &str {
+        &self.description
     }
 }
 
@@ -841,7 +967,7 @@ pub(super) fn check_ids(
     resolved: &Resolved,
     out: &[Subtree],
 ) -> Result<(), String> {
-    let mut there = doc.ids();
+    let mut there = doc.taken_ids();
     let mut open = find_all(doc, out)?;
     while let Some(entity) = open.pop() {
         id_of(doc.world, entity).map(|id| there.remove(&id));
@@ -957,7 +1083,7 @@ impl SpawnCommand {
         subtrees: &[Vec<EntityData>],
         places: Vec<Place>,
     ) -> Self {
-        let subtrees = copy_of(doc.registry, subtrees, doc.ids())
+        let subtrees = copy_of(doc.registry, subtrees, doc.taken_ids())
             .into_iter()
             .zip(places);
         Self::of(verb, subtrees)
