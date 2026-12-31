@@ -26,7 +26,7 @@
 //! | `Type` | N | The text, into whichever field has focus |
 //! | `MoveTo`, `MouseDown`, `MouseUp`, `Scroll` | N | One pointer event |
 //! | `DropFiles` | N | The files, dropped on the window as from a file manager |
-//! | `ShowBuild` | N | The Build Game window as in a build (`Running`, `Ready`, `Failed`); a headless editor only |
+//! | `ShowBuild` | N | The Build Game window as in a build (`Running`, `Stopping`, `Stopped`, `Ready`, `Failed`); a headless editor only |
 //! | `Replace` | N | Nothing: `file` gets what is in `with`, as when another program saves it |
 //! | `Delete` | N | Nothing: another program deletes `file` |
 //! | `Click`, `RightClick`, `ViewportClick` | N to N+2 | Move, press, release |

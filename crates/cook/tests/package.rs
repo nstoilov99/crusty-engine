@@ -2,6 +2,7 @@
 
 use cook::{pack, Package};
 use rust_engine::engine::assets::asset_source;
+use rust_engine::engine::utils::stoppable::Stop;
 
 /// The game would have the collision of the cells and no ground to show.
 #[test]
@@ -36,7 +37,9 @@ fn a_change_while_scenes_are_cooked_stops_the_package() {
             write("content/world/b.world.ron", world);
         }
     };
-    let packed = |log: &(dyn Fn(String) + Sync)| pack(&package, &project.join("built/game"), log);
+    let packed = |log: &(dyn Fn(String) + Sync)| {
+        pack(&package, &project.join("built/game"), log, &Stop::never())
+    };
     let error = packed(&log).expect_err("the pak has no world/b.world.ron");
     assert!(error.contains("world/b.world.ron is new"), "{error}");
     assert!(!package.output.exists());

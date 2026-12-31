@@ -6,14 +6,14 @@ use rust_engine::engine::editor::build_dialog::{
 };
 
 pub const PACKAGER: Packager = Packager {
-    build: |settings, log| {
+    build: |settings, log, stop| {
         let profile = match settings.profile {
             BuildProfile::Release => Profile::Release,
             BuildProfile::Shipping => Profile::Shipping,
         };
-        cook::build(profile, &settings.features, log)
+        cook::build(profile, &settings.features, log, stop)
     },
-    pack: |settings, game, log| cook::pack(&package(settings), game, log),
+    pack: |settings, game, log, stop| cook::pack(&package(settings), game, log, stop),
 };
 
 fn package(settings: &BuildSettings) -> Package {
