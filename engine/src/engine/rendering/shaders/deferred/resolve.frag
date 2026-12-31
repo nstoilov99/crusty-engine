@@ -10,7 +10,7 @@
 layout(set = 0, binding = 0) uniform sampler2D picture;       // a: what particles added
 layout(set = 0, binding = 1) uniform sampler2D velocity;
 layout(set = 0, binding = 2) uniform sampler2D scene_depth;
-layout(set = 0, binding = 3) uniform sampler2D last_picture;  // a: how much is particles, see `shine`
+layout(set = 0, binding = 3) uniform sampler2D last_picture;  // a: how much of it is particles
 layout(set = 0, binding = 4) uniform sampler2D last_surface;  // as out_surface
 
 #define FRAME_SET 1
@@ -25,7 +25,8 @@ layout(push_constant) uniform ResolveParams {
 layout(location = 0) out vec4 out_picture;
 // r: the farthest that the scene is around the pixel, g: what the frames in the mean are worth,
 // below zero if it was the edge of something that moves against what is behind it,
-// ba: how much a thin thing stood out here, in brightness and in tint.
+// ba: how much a thin thing stood out here, in brightness and in tint. In a smaller scene b is
+// below zero if something that stands still was here before something that moves.
 layout(location = 1) out vec4 out_surface;
 
 // What moves and what stands still. More frames than this are not worth more: the mean has
@@ -44,6 +45,9 @@ const float APART = 0.1;
 const float NEARER = 0.9;
 // Two depths are of one side of an edge if one is at least so much of the other.
 const float SAME = 0.97;
+// How much faster than its share of the mean what particles added goes, once they are gone. With
+// less a spark leaves a trail, and with more an edge beside a spark that stands flickers.
+const float GONE = 4.0;
 // How far rounding may put a tint off, in parts of the brightness.
 const float ROUNDING = 0.005;
 // The largest number that a half float has, and the sky's distance.
@@ -207,6 +211,7 @@ void main() {
     bool slides = distance(moved, behind) > APART + 0.002 * length(moved);
     bool moves = is_edge && slides;
     float was_ahead = SKY;
+    bool stands = false;  // something that does not move by itself, before something that does
     bool is_own = true;  // the nearest surface moves by itself, and not only with the camera
     bool is_known = params.has_last != 0 && (nearest > 0.0 || sky.w > 0.0);
     if (nearest > 0.0) {
@@ -216,6 +221,16 @@ void main() {
         was_ahead = was_at.w;
         vec2 by_camera = (place - (was_at.xy / was_at.w * 0.5 + 0.5) * size) / size * pixels;
         is_own = distance(moved, by_camera) > APART + 0.002 * length(moved);
+        stands = is_larger && moves && !is_own;
+        if (is_larger && is_own && !slides && params.has_last != 0) {
+            // Many frames miss something thin, and see only what moves behind it.
+            vec2 there = (gl_FragCoord.xy - by_camera) / pixels;
+            vec4 surface = textureLod(last_surface, there, 0.0);
+            float ahead = distance_of(uv, nearest);
+            stands = surface.b < -ROUNDING * mean.x
+                && min(surface.r, ahead) >= SAME * max(surface.r, ahead);
+            moved = stands ? by_camera : moved;
+        }
     }
     vec2 last_uv = gl_FragCoord.xy / pixels - moved / pixels;
     is_known = is_known && all(greaterThanEqual(last_uv, vec2(0.0)))
@@ -241,9 +256,7 @@ void main() {
         ivec2 last_pixel = clamp(ivec2(last_uv * pixels), ivec2(0), ivec2(pixels) - 1);
         vec4 surface = TEXEL(last_surface, last_pixel, pixels);
         // What moved and is not here any more has left its colours in the mean.
-        // In a smaller scene it may still be there while what is here now moves: many frames miss
-        // something thin that stands before it.
-        is_marked = moves || (surface.g < 0.0 && is_larger && is_own);
+        is_marked = moves || stands;
         bool is_gone = surface.g < 0.0 && !is_marked;
         if (surface.r >= NEARER * min(was_ahead, SKY) && !is_gone) {
             vec3 before = to_ycocg(weighted(sharp(last_picture, last_uv, pixels)));
@@ -253,7 +266,7 @@ void main() {
             float most_spread = mix(MOST_SPREAD.x, MOST_SPREAD.y, still);
             // A smaller frame misses it more often.
             float hold = is_larger ? pow(HOLD, size.x * size.y / (pixels.x * pixels.y)) : HOLD;
-            thin = !is_kept || (moves && !is_larger) ? vec2(0.0) : max(thin, hold * surface.ba);
+            thin = !is_kept || (moves && !is_larger) ? vec2(0.0) : max(thin, hold * abs(surface.ba));
             vec3 box = max(most_spread * spread + thin.xyy, vec3(1e-5));
             float inside = into_box(off, box);
             // A wrong tint means that the brightness is wrong too. But where all is grey a rounding
@@ -262,14 +275,17 @@ void main() {
             before = mean + off * vec3(mix(inside, into_box(off, box), still), vec2(inside));
             frames = min(abs(surface.g) + worth, mix(MOST_FRAMES.x, MOST_FRAMES.y, still));
             // Particles have no velocity, so where they are or were the mean is of little use.
-            // In a smaller scene the last frame's are the most around the pixel: what is gone
-            // since then goes at once, and what is still there counts by how near it is.
+            // In a smaller scene the pixel has a part of those around it. If they are gone the mean
+            // has to go too, but a jitter also moves them out of sight for a frame.
             float shone = textureLod(last_picture, last_uv, 0.0).a;
-            float shine = max(particles, is_larger ? shone - most_particles : shone);
+            float gone = min(GONE * (shone - most_particles), 1.0);
+            float shine = max(particles, is_larger ? gone : shone);
             frames = min(frames, worth / max(shine, 1e-4));
             result = mix(before, now, worth / frames);
+            particles = is_larger ? mix(shone, particles, worth / frames) : particles;
         }
     }
-    out_picture = light(vec4(unweighted(from_ycocg(result)), is_larger ? most_particles : particles));
+    thin.x = stands ? -max(thin.x, 1e-4) : thin.x;
+    out_picture = light(vec4(unweighted(from_ycocg(result)), particles));
     out_surface = vec4(distance_of(uv, farthest), is_marked ? -frames : frames, thin);
 }

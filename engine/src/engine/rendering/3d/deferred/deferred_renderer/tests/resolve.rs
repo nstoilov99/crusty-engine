@@ -587,7 +587,8 @@ fn a_thin_wire_stays_before_what_moves() {
         let camera = front();
         let pixel = 20.0 * (camera.fov / 2.0).tan() / scene.size[1] as f32;
         let camera = camera.view();
-        for (far, step) in [(3.0, 0.3), (3.0, 2.0), (0.3, 0.3)] {
+        let width = scene.size[0] as usize;
+        for (far, step) in [(3.0, 0.0), (3.0, 0.3), (3.0, 2.0), (0.3, 0.3)] {
             scene.stage.shot.cut += 1;
             let mut draw = |frame: i32, has_wire: bool, supersample: bool| {
                 let wall = Thing {
@@ -610,18 +611,31 @@ fn a_thin_wire_stays_before_what_moves() {
                     .stage
                     .draw(&camera, &[wall, wire][..1 + usize::from(has_wire)]);
                 scene.stage.supersample = None;
-                let hdr = scene.stage.hdr();
-                hdr.iter().map(|light| light.element_sum()).sum::<f32>()
+                scene.stage.hdr()
             };
+            let sum = |light: &[Vec3]| light.iter().map(|light| light.element_sum()).sum::<f32>();
             let all: Vec<_> = (0..64).map(|frame| draw(frame, true, false)).collect();
-            let wall = draw(64, false, true);
-            let whole = draw(64, true, true) - wall;
+            let empty = draw(64, false, true);
+            let wall = sum(&empty);
+            let whole = sum(&draw(64, true, true)) - wall;
+            // And none of it is where the wall has gone since.
+            let aside = |light: &Vec<Vec3>| {
+                let off = light.iter().zip(&empty).enumerate();
+                let off = off.filter(|(at, _)| (at % width).abs_diff(width / 2) > 3);
+                off.map(|(_, (a, b))| (*a - *b).abs().max_element())
+                    .fold(0.0, f32::max)
+            };
+            let copies = all[32..].iter().map(aside).fold(0.0, f32::max);
+            println!("wire has a copy of {copies}, of {}", empty[width * 20 + 20]);
+            let all: Vec<_> = all.iter().map(|light| sum(light)).collect();
             let light = all[32..].iter().map(|light| (light - wall) / whole);
             let (least, most) = light.fold((f32::MAX, f32::MIN), |(a, b), l| (a.min(l), b.max(l)));
             println!("wire {far} m before a step of {step}: {least} to {most} of {whole}");
             // A dark thing counts for more than its share, since a bright one counts for less.
-            assert!(least > 1.0 && most < 2.5, "{least} to {most}");
-            assert!(most - least < [0.3, 0.7, 0.7][scale], "{least} to {most}");
+
+            assert!(least > 1.0 && most < 2.7, "{least} to {most}");
+            assert!(most - least < [0.3, 0.6, 0.6][scale], "{least} to {most}");
+            assert!(copies < 0.002, "{copies}");
         }
     }
 }
@@ -658,5 +672,56 @@ fn what_moves_behind_a_post_leaves_nothing() {
             .into();
         println!("left {left:?}");
         assert!(left[0] < [6, 15, 25][scale] && left[5] == 0, "{left:?}");
+    }
+}
+
+/// A spark that stands two pixels beside an edge does not make it flicker.
+#[test]
+fn a_still_spark_leaves_the_edge_beside_it() {
+    for (scale, mut scene) in scenes() {
+        let camera = front();
+        let pixel = 20.0 * (camera.fov / 2.0).tan() / scene.size[1] as f32;
+        let camera = camera.view();
+        let mut run = |has_spark: bool| {
+            scene.stage.shot.cut += 1;
+            scene.stage.emitters.clear();
+            let plate = Thing {
+                entity: scene.entities[0],
+                mesh: &scene.cube,
+                model: Mat4::from_translation(PLACE - Vec3::Y * 5.0 + Vec3::X)
+                    * Mat4::from_scale(Vec3::new(0.01, 10.0, 6.0)),
+                palette: &[],
+            };
+            let [width, height] = scene.size.map(|side| side as usize);
+            let edge = |frame: u128| {
+                scene.stage.emitters.clear();
+                if has_spark {
+                    // Each frame has its own, as there.
+                    let mut spark = super::particles::emitter(PLACE + Vec3::Y * 2.5 * pixel);
+                    spark.entity_guid = uuid::Uuid::from_u128(1000 + frame);
+                    spark.visual.size_start = 1.5 * pixel;
+                    spark.visual.size_end = 1.5 * pixel;
+                    spark.visual.color_start = [5.0, 5.0, 5.0, 1.0];
+                    spark.visual.color_end = [5.0, 5.0, 5.0, 1.0];
+                    scene.stage.emitters.push(spark);
+                }
+                scene.stage.draw(&camera, &[plate]);
+                let at = height / 2 * width + width / 2;
+                let light = scene.stage.hdr();
+                [at - 1, at, at + 1, at + 2].map(|at| light[at].x)
+            };
+            (0..108).map(edge).collect::<Vec<_>>()
+        };
+        for has_spark in [false, true] {
+            let edge = run(has_spark);
+            let spread = [0, 1, 2, 3].map(|at| {
+                let light = edge[72..].iter().map(|light| light[at]);
+                light.fold((f32::MAX, 0.0f32), |(a, b), l| (a.min(l), b.max(l)))
+            });
+            println!("beside it {has_spark}: {spread:?}");
+            let by = spread.map(|(least, most)| most - least);
+            let most = [[0.002, 0.002], [0.002, 0.04], [0.01, 0.16]][scale];
+            assert!(by[0] < most[0] && by[1] < most[1], "{by:?}");
+        }
     }
 }
