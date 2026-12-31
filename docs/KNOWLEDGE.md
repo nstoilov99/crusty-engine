@@ -1401,6 +1401,17 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   same bytes. A capture made by hand without that variable will not match
   the goldens. `verify` prints the CPU model so that a machine that
   disagrees can be named.
+- **lavapipe can corrupt its own heap with `LP_NATIVE_VECTOR_WIDTH`** (Mesa
+  25.2, seen as "double free or corruption" or "invalid size (unsorted)"
+  before the first frame; CRU-255). For each shader that it compiles it sets
+  the width to that of the CPU (128 with SSE4.1), reads the variable, and
+  sets it to 256. A draw in another thread in between takes a buffer that is
+  too small for the vertices. Nor does its shader cache tell the widths
+  apart, so a run with 128 must not use the cache of runs with 256. `verify`
+  still asks for 256, or every golden would be another: it happens about once
+  in some hundred runs, and more in a large world. `fly` compares no picture
+  and uses AVX, which is 256 wide without the variable. Do the same for a run
+  by hand.
 - **The goldens belong to one Mesa package.** `reference.json` records it.
   When Ubuntu publishes a new `mesa-vulkan-drivers`, `verify` stops with
   "this machine renders with …" on whichever machine upgraded first. Upgrade

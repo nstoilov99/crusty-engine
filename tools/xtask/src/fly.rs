@@ -167,6 +167,10 @@ pub fn world_for(preset: &str, painted: bool) -> Result<PathBuf, String> {
 fn fly(mut client: Command, game: &Path, file: &Path) -> Result<(Flight, Option<String>), String> {
     remove(file)?;
     verify::use_lavapipe(&mut client);
+    // The vector width that the goldens need makes lavapipe stop now and then: KNOWLEDGE.md ▸
+    // Visual Verification Gotchas. With AVX it has that width by itself.
+    client.env("GALLIUM_OVERRIDE_CPU_CAPS", "avx");
+    client.env_remove("LP_NATIVE_VECTOR_WIDTH");
     let output = client.output().map_err(at(game))?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     let failure = format!("the client stopped with {}:\n{stderr}", output.status);
