@@ -164,7 +164,11 @@ impl Splitter {
             r
         });
 
-        ui.ctx_mut().memory.data_insert(id, SplitterState { ratio });
+        // The default may depend on the available width. A dock can change
+        // size after a tab opens, before the user ever moves this divider.
+        if resp.pressed {
+            ui.ctx_mut().memory.data_insert(id, SplitterState { ratio });
+        }
         (ra, rb)
     }
 }

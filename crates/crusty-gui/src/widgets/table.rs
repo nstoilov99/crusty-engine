@@ -19,6 +19,7 @@ pub struct Column {
     min_width: f32,
     resizable: bool,
     sortable: bool,
+    numeric: bool,
 }
 
 impl Column {
@@ -30,6 +31,7 @@ impl Column {
             min_width: 24.0,
             resizable: false,
             sortable: false,
+            numeric: false,
         }
     }
 
@@ -42,6 +44,12 @@ impl Column {
     /// Allow clicking this column's header to sort by it.
     pub fn sortable(mut self, v: bool) -> Self {
         self.sortable = v;
+        self
+    }
+
+    /// Align the heading to the right edge of a number column.
+    pub fn numeric(mut self, numeric: bool) -> Self {
+        self.numeric = numeric;
         self
     }
 
@@ -245,7 +253,7 @@ impl Table {
         let _ = ui.allocate(header_rect.size());
         ui.ctx_mut().paint.push(PaintCmd::Rect {
             rect: header_rect,
-            color: style.palette.active,
+            color: style.palette.header,
         });
 
         let pointer_pressed = ui.ctx().input.pointer_pressed;
@@ -301,22 +309,30 @@ impl Table {
                     color: style.palette.stroke_strong,
                 });
             }
-            let text_pos = Pos2::new(
-                cell.min.x + 6.0,
-                cell.min.y + (header_h - style.fonts.body) * 0.5,
-            );
-            let text_w = {
-                let Ui { ctx, text, .. } = ui;
-                text.add_text(
-                    &mut ctx.paint,
-                    &col.header,
-                    style.fonts.body,
-                    text_pos,
-                    style.palette.text,
-                    None,
-                );
-                text.measure(&col.header, style.fonts.body, None).x
+            let sorted = state.sort.is_some_and(|(by, _)| by == i);
+            let room = (cell.width() - 12.0 - if sorted { 16.0 } else { 0.0 }).max(0.0);
+            let font = style.fonts.body;
+            let shown = ui
+                .painter()
+                .elide(&col.header, font, room, crate::text::Elide::End);
+            let size = ui.painter().measure_text(&shown, font, None);
+            let text_w = size.x;
+            let left = cell.min.x + 6.0;
+            let x = if col.numeric {
+                left + room - text_w
+            } else {
+                left
             };
+            let text_pos = Pos2::new(x, cell.center().y - size.y * 0.5);
+            ui.painter()
+                .text(text_pos, &shown, font, style.palette.text_secondary, None);
+            if ui.contains_pointer(seen) {
+                if on_handle {
+                    super::show_tooltip_for(ui, handle, "Drag to resize column");
+                } else if col.sortable {
+                    super::show_tooltip_for(ui, seen, &format!("Sort by {}", col.header));
+                }
+            }
             // Sort indicator: an up chevron (^) for ascending, a down
             // chevron (v) for descending.
             if let Some((_, dir)) = state.sort.filter(|(by, _)| *by == i) {
@@ -359,6 +375,12 @@ impl Table {
             ui.ctx_mut().paint.push(PaintCmd::PopClip);
         }
 
+        ui.painter().line_segment(
+            Pos2::new(header_rect.min.x, header_rect.max.y - 0.5),
+            Pos2::new(header_rect.max.x, header_rect.max.y - 0.5),
+            1.0,
+            style.palette.stroke_strong,
+        );
         // --- Virtualized body. ---
         let mut body = TableBody {
             ui,

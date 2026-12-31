@@ -1532,15 +1532,10 @@ impl App {
         let import = ImportFile::read(&files, relative).map_err(|e| e.to_string())?;
         self.editor.scene.mesh_editors.insert(
             relative.to_string(),
-            rust_engine::engine::editor::mesh_editor::MeshEditorData {
-                mesh_path: relative.to_string(),
-                material_slots: import.materials,
-                dirty: false,
-                save_requested: false,
-                preview: None,
-                open: true,
-                preview_dirty: true,
-            },
+            rust_engine::engine::editor::mesh_editor::MeshEditorData::new(
+                relative.to_string(),
+                import,
+            ),
         );
         Ok(())
     }
@@ -1623,6 +1618,7 @@ impl App {
             SecondaryWindowKind::Mesh => {
                 if let Some(data) = self.editor.scene.mesh_editors.get_mut(key) {
                     data.save()?;
+                    data.stack.mark_saved();
                     data.dirty = false;
                 }
             }
@@ -1694,6 +1690,20 @@ impl App {
             }
             if let Some(key) = self.active_table_key() {
                 self.table_edit(&key, action);
+                return;
+            }
+            if let Some(key) = self
+                .edit_target_document()
+                .as_deref()
+                .and_then(|id| id.strip_prefix("mesh:"))
+            {
+                if let Some(mesh) = self.editor.scene.mesh_editors.get_mut(key) {
+                    match action {
+                        EditorAction::Undo => mesh.undo(),
+                        EditorAction::Redo => mesh.redo(),
+                        _ => {}
+                    }
+                }
                 return;
             }
             // Nor is the scene behind another document what the user means.
@@ -2830,7 +2840,12 @@ impl App {
                             &meshes,
                             &data.mesh_path,
                         ) {
-                            Ok(state) => {
+                            Ok(mut state) => {
+                                if let Ok(model) =
+                                    self.core.asset_manager.models.peek_or_read(&data.mesh_path)
+                                {
+                                    state.set_bind_pose(&model);
+                                }
                                 // Initialize the image layout (General) before any
                                 // GUI pass can sample it — a fresh image is in
                                 // Undefined layout, which is a validation panic.
@@ -2880,7 +2895,11 @@ impl App {
                     // leaves frames without a preview, and the UI builder
                     // then inserts an Undefined→ShaderReadOnlyOptimal barrier
                     // that can discard content (white square).
-                    if !preview.mesh_indices.is_empty() && pw > 0 && ph > 0 {
+                    if !preview.mesh_indices.is_empty()
+                        && preview.bind.is_some()
+                        && pw > 0
+                        && ph > 0
+                    {
                         if let Some(ref renderer) = self.editor.mesh_preview_renderer {
                             let gpu_meshes: Vec<_> = preview
                                 .mesh_indices
@@ -2897,7 +2916,7 @@ impl App {
                                     ph,
                                     gpu_meshes,
                                     vp,
-                                    None,
+                                    preview.bind.as_ref().map(|b| b.palette.as_slice()),
                                 ) {
                                     Ok(preview) => {
                                         result.push((key.clone(), preview));
@@ -4146,7 +4165,6 @@ impl App {
             inspector.drive_eyedropper();
             hierarchy.picking = inspector.object_pick.is_some();
             let asset_browser = &mut self.editor.scene.asset_browser;
-            let anim_assets = asset_browser.registry.clip_names();
             let mesh_assets = asset_browser.registry.mesh_names();
             let profiler = &mut self.editor.ui.profiler_panel;
             let sel = &mut self.editor.scene.selection;
@@ -4575,6 +4593,7 @@ impl App {
                                                 texture: mesh_textures.get(&key).and_then(|e| e.id),
                                                 asset_browser: &mut *asset_browser,
                                                 icons,
+                                                focused: graph_focused_tab.as_deref() == Some(tab),
                                                 float_thumbs: None,
                                             },
                                         ),
@@ -4641,6 +4660,7 @@ impl App {
                                                 ui,
                                                 rect,
                                                 CurveEditorPanelCtx {
+                                                    icons,
                                                     state,
                                                     selection_outline: graph_sel_outline,
                                                     focused: graph_focused_tab.as_deref()
@@ -4668,7 +4688,9 @@ impl App {
                                                 rect,
                                                 BlendSpaceEditorPanelCtx {
                                                     state,
-                                                    anim_assets: &anim_assets,
+                                                    assets: &mut *asset_browser,
+                                                    icons,
+                                                    float_thumbs: None,
                                                     mesh_assets: &mesh_assets,
                                                     texture: blend_textures
                                                         .get(&key)
@@ -5938,6 +5960,7 @@ impl App {
                 ..menu!(it.stack)
             }),
             // The others have no clipboard.
+            "mesh" => scene.mesh_editors.get(key).map(|it| menu!(it.stack)),
             "curve" => scene.curve_editors.get(key).map(|it| palette::EditState {
                 has_deletable: it.has_selection(),
                 ..menu!(it.stack)
@@ -6925,7 +6948,6 @@ impl App {
         let blend_space_editors = &mut editor.scene.blend_space_editors;
         let table_editors = &mut editor.scene.table_editors;
         let anim_panel = &mut editor.scene.anim_previews;
-        let anim_assets = asset_browser.registry.clip_names();
         let mesh_assets = asset_browser.registry.mesh_names();
         // P6: subgraph resolver + `.subgraph` asset list for float graph panels.
         let graph_resolver_docs = rust_engine::engine::editor::graph_editor::build_resolver_docs(
@@ -7186,6 +7208,7 @@ impl App {
                                     texture: mesh_tex.get(&key).copied(),
                                     asset_browser: &mut *asset_browser,
                                     icons,
+                                    focused: !carries_tab,
                                     float_thumbs: Some(thumbs),
                                 },
                             ),
@@ -7248,6 +7271,7 @@ impl App {
                                         rect,
                                         rust_engine::engine::editor::curve_editor_crusty::
                                             CurveEditorPanelCtx {
+                                                icons,
                                                 state,
                                                 selection_outline: graph_sel_outline,
                                                 // A float window is a dedicated
@@ -7275,7 +7299,9 @@ impl App {
                                             rust_engine::engine::editor::blend_space_editor_crusty::
                                                 BlendSpaceEditorPanelCtx {
                                                     state,
-                                                    anim_assets: &anim_assets,
+                                                    assets: &mut *asset_browser,
+                                                    icons,
+                                                    float_thumbs: Some(thumbs),
                                                     mesh_assets: &mesh_assets,
                                                     texture: mesh_tex.get(tab).copied(),
                                                     selection_outline: graph_sel_outline,

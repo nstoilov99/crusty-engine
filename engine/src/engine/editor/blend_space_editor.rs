@@ -216,10 +216,13 @@ pub struct BlendSpaceEditorState {
     /// A canvas sample drag in flight: the index and its pre-drag value
     /// (ticket 05). The doc updates live; one entry lands on release.
     pub drag: Option<(usize, BlendSample)>,
-    /// A Ctrl-drag of the preview point in flight.
+    /// A drag of the preview point in flight.
     pub preview_drag: bool,
+    pub marker_offset: f32,
     /// Sample under the pointer this frame (the hover label).
     pub hovered: Option<usize>,
+    /// Details is drawn after the plot. Carry its hover over to the next paint.
+    pub row_hover: Option<usize>,
     /// Right-click menu pending/open: screen anchor, doc coords, the sample
     /// under the click if any.
     pub menu: Option<CanvasMenu>,
@@ -272,7 +275,9 @@ impl BlendSpaceEditorState {
             preview_point: None,
             drag: None,
             preview_drag: false,
+            marker_offset: 0.0,
             hovered: None,
+            row_hover: None,
             menu: None,
             shown: false,
             preview_bound: None,

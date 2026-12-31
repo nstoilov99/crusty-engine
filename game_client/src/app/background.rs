@@ -474,7 +474,7 @@ impl App {
         let editors = self.editor.scene.mesh_editors.iter_mut();
         for (path, editor) in editors.filter(|(_, editor)| !editor.dirty) {
             if let Ok(import) = ImportFile::read(&AssetFiles::game(), path) {
-                editor.material_slots = import.materials;
+                editor.refresh(import);
                 editor.preview_dirty = true;
             }
         }

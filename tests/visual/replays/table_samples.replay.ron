@@ -47,7 +47,7 @@
     (frame: 131, do: DoubleClick(widget: "dock/assets/items/data|climate.table")),
     (frame: 143, do: AssertNamed),
     (frame: 143, do: AssertWidget(widget: "dock/table:data|climate.table/rows", exists: false)),
-    (frame: 143, do: AssertWidget(widget: "dock/table:data|climate.table/Save")),
+    (frame: 143, do: AssertWidget(widget: "status/save")),
     (frame: 144, do: MoveTo(Widget("menu/File"))),
     (frame: 148, do: Capture("asset")),
 ])

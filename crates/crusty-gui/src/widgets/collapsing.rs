@@ -12,6 +12,7 @@ pub struct CollapsingHeader {
     text_size: Option<f32>,
     text_color: Option<crate::math::Color>,
     fit_width: bool,
+    band: bool,
 }
 
 impl CollapsingHeader {
@@ -22,6 +23,7 @@ impl CollapsingHeader {
             text_size: None,
             text_color: None,
             fit_width: false,
+            band: false,
         }
     }
 
@@ -49,6 +51,12 @@ impl CollapsingHeader {
         self
     }
 
+    /// Full-width property section with an unindented body.
+    pub fn band(mut self) -> Self {
+        self.band = true;
+        self
+    }
+
     /// Shows the header. The closure runs only if the header is open
     /// (after click + animation start). Returns the header's response —
     /// the closure's return value is discarded for now; if you need it,
@@ -69,7 +77,11 @@ impl CollapsingHeader {
         let chevron_size = font;
         let gap = style.spacing.box_label_gap;
         let label_size = ui.text_mut().measure(&self.label, font, None);
-        let row_h = label_size.y.max(chevron_size) + 4.0;
+        let row_h = if self.band {
+            style.metrics.control_height + 2.0
+        } else {
+            label_size.y.max(chevron_size) + 4.0
+        };
         let header_w = if self.fit_width {
             chevron_size + gap + label_size.x + 4.0
         } else {
@@ -125,8 +137,12 @@ impl CollapsingHeader {
         // raw `hovered` bool. The animated `hover_anim` is still
         // computed for any caller that wants it via `Response`.
         let _ = hover_anim;
-        if hovered {
-            let tint = style.palette.hover;
+        if hovered || self.band {
+            let tint = if hovered {
+                style.palette.hover
+            } else {
+                style.palette.header
+            };
             ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
                 header_rect,
                 style.rounding.small,
@@ -141,10 +157,8 @@ impl CollapsingHeader {
         } else {
             style.palette.text_secondary
         };
-        let center = Pos2::new(
-            header_rect.min.x + chevron_size * 0.5,
-            header_rect.min.y + row_h * 0.5,
-        );
+        let left = header_rect.min.x + if self.band { gap } else { 0.0 };
+        let center = Pos2::new(left + chevron_size * 0.5, header_rect.min.y + row_h * 0.5);
         crate::widgets::paint_chevron(
             &mut ui.ctx_mut().paint,
             center,
@@ -154,7 +168,7 @@ impl CollapsingHeader {
             chev_color,
         );
 
-        let label_x = header_rect.min.x + chevron_size + gap;
+        let label_x = left + chevron_size + gap;
         let label_y = header_rect.min.y + (row_h - label_size.y) * 0.5;
         let label_color = self.text_color.unwrap_or(style.palette.text);
         {
@@ -178,7 +192,9 @@ impl CollapsingHeader {
             header_rect,
             |node| node.checked = Some(is_open),
         );
-        if is_open {
+        if is_open && self.band {
+            ui.vertical(body);
+        } else if is_open {
             // Indent the body so the hierarchy is clearly nested.
             // ~1.6× the chevron width — children sit visibly to the
             // right of the parent's label, matching Unity/Unreal-style
