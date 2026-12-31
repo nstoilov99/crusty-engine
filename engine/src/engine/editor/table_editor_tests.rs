@@ -695,11 +695,24 @@ fn rename_preserves_row_order_and_undo() {
 }
 
 #[test]
-fn name_column_follows_names_and_keys_but_skips_scrubs() {
+fn the_key_has_a_column_while_there_is_room_until_the_user_chooses() {
+    let mut tab = open("key_column", ABILITIES);
+    assert!(tab.state.shows_key(true));
+    assert!(!tab.state.shows_key(false));
+    // What was chosen in "Columns" stays, in a wide tab and in a narrow one.
+    tab.state.show_key(true);
+    assert!(tab.state.shows_key(false));
+    tab.state.show_key(false);
+    assert!(!tab.state.shows_key(true));
+}
+
+#[test]
+fn name_column_follows_names_but_skips_scrubs() {
     let mut tab = open("name_width", ABILITIES);
     let measure = |s: &str| s.len() as f32 * 8.0;
     let width = tab.state.name_width(12.0, measure);
-    assert_eq!(width, 8.0 * 8.0 + 34.0 + 24.0);
+    // "Firebolt": the keys have a column of their own.
+    assert_eq!(width, 8.0 * 8.0);
     tab.set("strike", "amount", 7.0);
     assert_eq!(
         tab.state

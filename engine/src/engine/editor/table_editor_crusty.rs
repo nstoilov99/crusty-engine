@@ -15,8 +15,8 @@ use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     context_menu_at, context_menu_opens, decimals_of, format_number, group_digits,
     show_tooltip_for, Button, ButtonBar, Checkbox, Column, ComboBox, DragValue, EmptyState,
-    EyedropperState, FormRow, KeyCaps, Label, Note, Popup, ScrollArea, SelectableValue, SortDir,
-    Table, TextEdit,
+    EyedropperState, FormRow, Label, Note, Popup, ScrollArea, SelectableValue, SortDir, Table,
+    TextEdit,
 };
 use game_shared::table::{inner_kind, Mistake};
 use schema::{Angle, Case, Field, Kind, Name, Value};
@@ -26,7 +26,7 @@ use super::dialogs_crusty::{
     dialog_window, file_dialog, message_lines, name_dialog, NameAnswer, NameState,
 };
 use super::document_frame::{section, section_named, DocumentFrame, Part};
-use super::file_menu::FileMenu;
+use super::file_menu::{FileMenu, Own};
 use super::path_field::Browse;
 use super::pick_list::line_text;
 use super::property_panel::beside_bars;
@@ -42,14 +42,23 @@ use crate::engine::assets::asset_type::AssetType;
 
 const TOOLBAR_H: f32 = 34.0;
 const STRIP_H: f32 = 30.0;
-const ROW_H: f32 = 40.0;
+const ROW_H: f32 = 32.0;
 const HEADER_H: f32 = 28.0;
 const KEY_W: f32 = 106.0;
 const CELL_PAD: f32 = 6.0;
-/// The least of the field that searches the rows.
-const SEARCH_LEAST: f32 = 80.0;
-/// How much of the ground of a field a cell has while nobody is at its row.
-const REST_GROUND: f32 = 0.45;
+/// The picture of the kind before a name, and the gap after it.
+const TILE: f32 = 24.0;
+const TILE_W: f32 = TILE + 6.0;
+/// The least of the field of a name.
+const NAME_LEAST: f32 = 160.0;
+/// Between the names and the next column.
+const NAME_AIR: f32 = 24.0;
+/// How much of the ground of what is only read a cell has at rest: a grid full of it would
+/// be louder than the fields of the row that is edited.
+const REST_GROUND: f32 = 0.4;
+/// The least of the field that searches the rows, and from where on its hint is whole.
+const SEARCH_LEAST: f32 = 88.0;
+const SEARCH_WHOLE: f32 = 116.0;
 
 /// The rows of the details are no wider: a number needs no slider across the screen.
 const DETAILS_W: f32 = 560.0;
@@ -145,7 +154,7 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                 );
                 Some((name, subtitle, icon, tint))
             });
-        let file = FileMenu::new(&path, assets);
+        let file = FileMenu::new(&path, assets).with(row_entries(state));
         let frame = DocumentFrame {
             path: &path,
             file: &file,
@@ -169,12 +178,8 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
         let acts = if state.is_one_row() {
             toolbar(ui, icons, state);
             strips(ui, state);
-            frame.pinned(
-                ui,
-                state,
-                |ui, state| details(ui, id, icons, assets, state),
-                row_actions,
-            );
+            let sheet = Rect::from_min_size(ui.cursor(), ui.available_size());
+            frame.details(ui, sheet, |ui| details(ui, id, icons, assets, state));
             Vec::new()
         } else {
             let has_details = !state.details_hidden;
@@ -197,19 +202,21 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                     .0
                 },
                 has_details.then_some(|ui: &mut Ui, state: &mut TableEditorState| {
-                    let mut body = |ui: &mut Ui, state: &mut TableEditorState| {
+                    frame.details(ui, ui.available(), |ui| {
                         details(ui, id, icons, assets, state)
-                    };
-                    if selection.is_some() {
-                        frame.pinned(ui, state, body, row_actions);
-                    } else {
-                        frame.details(ui, ui.available(), |ui| body(ui, state));
-                    }
+                    });
                 }),
             )
         };
         for act in acts {
             act.run(state);
+        }
+        if let Some(row) = state.selected().map(String::from) {
+            match file.take_own() {
+                Some(0) => state.reset_row(&row),
+                Some(_) => state.revert_row(&row),
+                None => {}
+            }
         }
         file.act(assets);
         if has_keys && handle_shortcuts {
@@ -280,14 +287,9 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         spacing: 4.0,
     };
     let h = style.metrics.control_height;
-    let button = |icon: &str, tip: &str| {
-        Button::new("")
-            .icon(icons.get(icon).copied())
-            .ghost()
-            .exact_size(Vec2::splat(h))
-            .tooltip(tip)
-    };
+    let is_one_row = state.is_one_row();
     let is_wrong = !state.mistakes().is_empty();
+    // Its tooltip, and why it is off.
     let publish = state.publish.as_ref().map(|can| {
         let why = match can {
             _ if state.is_dirty() || state.is_editing() => Some("Save the table first"),
@@ -303,48 +305,92 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
             "Publish to Server\nGives the saved table to the server that runs at {server}. \
              Players get it at once"
         );
-        Button::new("Publish to Server").tooltip(tip).blocked(why)
+        (tip, why.map(String::from))
     });
+    let publish_button = |(tip, why): &(String, Option<String>)| {
+        Button::new("Publish to Server")
+            .tooltip(tip.as_str())
+            .blocked(why.as_deref())
+    };
+
+    let wrong = state.mistakes().len();
+    let mistakes = count(wrong, "mistake");
+    let only = Button::new(&mistakes)
+        .icon(icons.get("warning").copied())
+        .tooltip(format!("{mistakes}: see only their rows"))
+        .toggled(state.view.only_mistakes);
+    let has_only = wrong > 0 || state.view.only_mistakes;
+    let of = |state: &mut TableEditorState| {
+        let (all, shown) = (state.table().rows().len(), state.shown().len());
+        match shown == all {
+            true => count(all, "row"),
+            false => format!("{} of {}", group_digits(shown as u64), count(all, "row")),
+        }
+    };
+    let add = Button::add(ui, "Add").tooltip("Add Row (Insert)");
+    let columns = Button::new("Columns").caret();
+    let details = Button::new("Row Details").toggled(!state.details_hidden);
+    let text_w = ui
+        .painter()
+        .measure_text(&of(state), style.fonts.body, None)
+        .x;
+    let room = Room {
+        width: bar.width(),
+        start: add.desired_size(ui).x + 8.0,
+        only: match has_only {
+            true => only.desired_size(ui).x + 4.0,
+            false => 0.0,
+        },
+        columns: columns.desired_size(ui).x + 12.0 + details.desired_size(ui).x + 4.0,
+        publish: publish
+            .as_ref()
+            .map(|it| publish_button(it).desired_size(ui).x + options.spacing),
+        count: text_w + 16.0,
+        end: h + MARGIN * 2.0,
+    };
+    let fit = match is_one_row {
+        true => Fit {
+            has_publish: room.publish.is_some(),
+            ..Fit::default()
+        },
+        false => room.fit(),
+    };
+
     // The end first: it keeps its room in a narrow panel.
-    let publish_w = publish
-        .as_ref()
-        .map_or(0.0, |it| it.desired_size(ui).x + options.spacing);
-    let end_w = h + publish_w + MARGIN * 2.0;
+    let publish_w = room.publish.filter(|_| fit.has_publish).unwrap_or(0.0);
+    let end_w = room.end + publish_w;
     let end = Rect::from_min_max(Pos2::new(bar.max.x - end_w, bar.min.y), bar.max);
     let id = ui.alloc_id("end");
     ui.run_at(end, Direction::LeftToRight, id, options, |ui| {
-        if let Some(publish) = publish {
+        if let Some(publish) = publish.as_ref().filter(|_| fit.has_publish) {
             ui.name_next("Publish");
-            state.wants_publish |= publish.show(ui).clicked;
+            state.wants_publish |= publish_button(publish).show(ui).clicked;
         }
         ui.name_next("more");
         let popup = id.with("csv");
-        let tip = match state.is_one_row() {
+        let tip = match is_one_row {
             true => "More\nImport or export CSV",
-            false => "More\nDuplicate or delete the marked row, import or export CSV",
+            false => "More\nDuplicate or delete the selected row, import or export CSV",
         };
-        let more = button("more", tip).open(Popup::is_open(ui, popup)).show(ui);
+        let more = button(icons, h, "more", tip);
+        let more = more.open(Popup::is_open(ui, popup)).show(ui);
         if more.clicked {
             Popup::toggle(ui, popup);
         }
-        Popup::new(popup, more.rect, 172.0).show(ui, |ui| {
+        Popup::new(popup, more.rect, 184.0).show(ui, |ui| {
             let has_row = state.selected().is_some();
-            if !state.is_one_row() {
+            if !is_one_row {
                 if duplicate_item(ui, has_row) {
                     Act::Duplicate.run(state);
                 }
-                ui.separator();
-                // Also where the bar has no room for its button.
-                let mut is_on = !state.details_hidden;
-                ui.name_next("show details");
-                if ui.menu_check("Row Details", None, &mut is_on) {
-                    state.details_hidden = !is_on;
+                if delete_item(ui, has_row) {
+                    Act::Delete.run(state);
                 }
                 ui.separator();
             }
             for (name, label, writes) in [
-                ("Export", "Export CSV…", true),
                 ("Import", "Import CSV…", false),
+                ("Export", "Export CSV…", true),
             ] {
                 ui.name_next(name);
                 if ui.menu_item(label) {
@@ -356,15 +402,27 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
                     });
                 }
             }
-            if !state.is_one_row() {
+            // What the bar has no room for.
+            let lacks_details = !is_one_row && !fit.has_columns;
+            let lacks_publish = publish.as_ref().filter(|_| !fit.has_publish);
+            if lacks_details || lacks_publish.is_some() {
                 ui.separator();
-                if delete_item(ui, has_row) {
-                    Act::Delete.run(state);
+            }
+            if lacks_details {
+                let mut is_on = !state.details_hidden;
+                ui.name_next("show details");
+                if ui.menu_check("Row Details", None, &mut is_on) {
+                    state.details_hidden = !is_on;
                 }
+            }
+            if let Some((_, why)) = lacks_publish {
+                ui.name_next("Publish");
+                state.wants_publish |=
+                    ui.menu_item_blocked("Publish to Server", None, why.as_deref());
             }
         });
     });
-    if state.is_one_row() {
+    if is_one_row {
         return;
     }
     let start = Rect::from_min_max(bar.min, Pos2::new(end.min.x, bar.max.y));
@@ -372,68 +430,35 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
     ui.run_at(start, Direction::LeftToRight, id, options, |ui| {
         ui.set_clip(ui.clip_rect().intersect(start));
         ui.name_next("Add");
-        let add = Button::add(ui, "Add").tooltip("Add Row (Insert)");
         if add.show(ui).clicked {
             state.leave_cell();
             state.dialog = Some(TableDialog::new_row(state, None));
         }
         ui.add_space(4.0);
-        let wrong = state.mistakes().len();
-        let mistakes = count(wrong, "mistake");
-        let tip = format!("{mistakes}: see only their rows");
-        let only = Button::new(&mistakes)
-            .icon(icons.get("warning").copied())
-            .tooltip(tip);
-        let only = only.toggled(state.view.only_mistakes);
-        let has_only = wrong > 0 || state.view.only_mistakes;
-        let of = |state: &mut TableEditorState| {
-            let (all, shown) = (state.table().rows().len(), state.shown().len());
-            match shown == all {
-                true => count(all, "row"),
-                false => format!("{} of {}", group_digits(shown as u64), count(all, "row")),
-            }
-        };
-        // The filter gives way to what comes after it.
-        let text = of(state);
-        let font = style.fonts.body;
-        let text_w = ui.painter().measure_text(&text, font, None).x;
-        let only_w = if has_only {
-            only.desired_size(ui).x + 4.0
-        } else {
-            0.0
-        };
-        let columns = Button::new("Columns").caret();
-        let details = Button::new("Row Details").toggled(!state.details_hidden);
-        let details_w = details.desired_size(ui).x + 4.0;
-        let columns_w = columns.desired_size(ui).x + 12.0 + details_w;
-        // With the gaps between them.
-        let rest = start.max.x - ui.cursor().x - only_w - MARGIN - columns_w - SEARCH_LEAST - 16.0;
-        // In a narrow tab the number of rows gives way first.
-        let has_count = text_w + 16.0 <= rest;
-        let count_w = if has_count { text_w + 16.0 } else { 0.0 };
-        let show_columns = rest >= 0.0;
-        let room = match show_columns {
-            true => rest + SEARCH_LEAST - count_w,
-            false => rest + SEARCH_LEAST + columns_w - count_w,
-        };
         let mut filter = std::mem::take(&mut state.view.filter);
-        let width = room.clamp(SEARCH_LEAST, 180.0);
-        search_field(ui, "filter", &mut filter, "Search rows", width);
+        // A hint that would be cut says less.
+        let hint = match fit.search >= SEARCH_WHOLE {
+            true => "Search rows",
+            false => "Search",
+        };
+        search_field(ui, "filter", &mut filter, hint, fit.search);
         state.view.filter = filter;
         ui.add_space(4.0);
         let text = of(state);
         ui.name_next("count");
-        let label = Label::new(text).color(style.palette.text_secondary);
         // A script reads it also where it has no room.
-        match has_count {
-            true => _ = centered(ui, |ui| label.show(ui)),
+        match fit.has_count {
+            true => {
+                let label = Label::new(text).color(style.palette.text_secondary);
+                centered(ui, |ui| label.show(ui));
+            }
             false => {
                 let nowhere = Rect::from_min_size(ui.cursor(), Vec2::ZERO);
                 let id = ui.alloc_id("count");
-                ui.record(id, WidgetKind::Label, &of(state), nowhere);
+                ui.record(id, WidgetKind::Label, &text, nowhere);
             }
         }
-        if show_columns {
+        if fit.has_columns {
             ui.add_space(12.0);
             let list = ui.alloc_id("columns");
             ui.name_next("Columns");
@@ -444,9 +469,9 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
             if columns.clicked {
                 Popup::toggle(ui, list);
             }
-            column_list(ui, list, columns.rect, state);
+            column_list(ui, list, columns.rect, bar.width(), state);
             ui.name_next("Row Details");
-            let tip = "Row Details\nThe fields of the marked row beside the grid. \
+            let tip = "Row Details\nThe fields of the selected row beside the grid. \
                        Without them the grid has room for more columns";
             if details.tooltip(tip).show(ui).clicked {
                 state.details_hidden ^= true;
@@ -461,11 +486,85 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
     });
 }
 
+/// A key of the bar that is an icon alone.
+fn button(icons: &HashMap<String, TextureId>, size: f32, icon: &str, tip: &str) -> Button {
+    Button::new("")
+        .icon(icons.get(icon).copied())
+        .ghost()
+        .exact_size(Vec2::splat(size))
+        .tooltip(tip)
+}
+
+/// How wide the bar is, and what its parts need, each with the gap before it.
+struct Room {
+    width: f32,
+    /// "Add", which is always there.
+    start: f32,
+    /// The key for the rows with mistakes. 0 without one.
+    only: f32,
+    /// "Columns" and "Row Details".
+    columns: f32,
+    /// `None`: this table is not one for a server.
+    publish: Option<f32>,
+    count: f32,
+    /// The key of the menu.
+    end: f32,
+}
+
+/// What of the bar is drawn in it. The rest is in the menu at its end.
+#[derive(Default, Debug, PartialEq)]
+struct Fit {
+    has_columns: bool,
+    has_publish: bool,
+    has_count: bool,
+    /// How wide the search is: all of it is seen.
+    search: f32,
+}
+
+impl Room {
+    /// The search keeps its least. Then come "Columns" and "Row Details", then "Publish to
+    /// Server" if the search stays easy to type in, then more of the search, then the number
+    /// of rows.
+    fn fit(&self) -> Fit {
+        const SEARCH_MOST: f32 = 180.0;
+        // With the edges of the bar and the gap after the search.
+        let fixed = MARGIN + self.start + 4.0 + self.only + MARGIN + self.end;
+        let mut rest = self.width - fixed - SEARCH_LEAST;
+        let has_columns = rest >= self.columns;
+        if has_columns {
+            rest -= self.columns;
+        }
+        let easy = SEARCH_WHOLE + 24.0 - SEARCH_LEAST;
+        let publish = self
+            .publish
+            .filter(|width| has_columns && rest >= width + easy);
+        rest -= publish.unwrap_or(0.0);
+        let grown = rest.clamp(0.0, SEARCH_MOST - SEARCH_LEAST);
+        let has_count = rest - grown >= self.count;
+        Fit {
+            has_columns,
+            has_publish: publish.is_some(),
+            has_count,
+            // A bar narrower than its least cuts nothing in half either.
+            search: (SEARCH_LEAST + rest.min(grown)).max(56.0),
+        }
+    }
+}
+
 /// The list with a check for each column. The first one names the row and stays.
-fn column_list(ui: &mut Ui, id: Id, button: Rect, state: &mut TableEditorState) {
+fn column_list(ui: &mut Ui, id: Id, button: Rect, grid_w: f32, state: &mut TableEditorState) {
     let all = state.all_columns();
     let shown = state.columns().len();
+    // The keys have a column beside the names. Without names they are the first one.
+    let key = is_joined(&all).then(|| key_fits(ui, state, grid_w));
     Popup::new(id, button, 200.0).show(ui, |ui| {
+        let mut has_key = key.is_none_or(|fits| state.shows_key(fits));
+        if key.is_some() {
+            ui.name_next("row key");
+            if ui.menu_check("Key", None, &mut has_key) {
+                state.show_key(has_key);
+            }
+        }
         for field in all.iter().skip(1) {
             let mut is_on = !state.is_hidden(&field.key);
             ui.name_next(&field.key);
@@ -473,16 +572,51 @@ fn column_list(ui: &mut Ui, id: Id, button: Rect, state: &mut TableEditorState) 
                 state.hide_column(&field.key, !is_on);
             }
         }
-        if shown < all.len() {
+        if shown < all.len() || !has_key {
             ui.separator();
             ui.name_next("all");
             if ui.menu_item("Show All") {
                 for field in &all {
                     state.hide_column(&field.key, false);
                 }
+                if key.is_some() {
+                    state.show_key(true);
+                }
             }
         }
     });
+}
+
+/// The name of a row is its first column, and the key has one of its own after it.
+fn is_joined(fields: &[&Field]) -> bool {
+    fields.first().is_some_and(|field| field.key == "name")
+}
+
+/// The least that each column of the grid needs.
+fn least_widths(ui: &mut Ui, state: &mut TableEditorState) -> Vec<f32> {
+    let fields = state.columns();
+    let joined = is_joined(&fields);
+    let font = ui.style().fonts.body;
+    let tile = if state.abilities() { TILE_W } else { 0.0 };
+    let name_width = joined.then(|| {
+        let text = state.name_width(font, |name| {
+            let medium = FontFamily::Medium;
+            ui.painter().measure_text_family(name, font, None, medium).x
+        });
+        // The cell's own edges, the picture, the field around the text, and the air.
+        12.0 + tile + (text + 2.0 * CELL_PAD + 4.0).max(NAME_LEAST) + NAME_AIR - CELL_PAD
+    });
+    let width = |field: &&Field| match field.key == "name" {
+        true => name_width.unwrap_or(NAME_LEAST),
+        false => width_of(field),
+    };
+    fields.iter().map(width).collect()
+}
+
+/// Whether a grid that is `width` wide has room for a column of keys beside all the others.
+fn key_fits(ui: &mut Ui, state: &mut TableEditorState, width: f32) -> bool {
+    let least: f32 = least_widths(ui, state).iter().sum();
+    least + KEY_W <= width - ScrollArea::GUTTER
 }
 
 /// "Duplicate Row" in a menu. It is off while no row is marked.
@@ -492,7 +626,7 @@ fn duplicate_item(ui: &mut Ui, has_row: bool) -> bool {
     ui.menu_item_blocked("Duplicate Row", Some("Ctrl+D"), why)
 }
 
-/// "Delete Row" in a menu: its last entry, after a divider.
+/// "Delete Row" in a menu, after the entry that makes a copy.
 fn delete_item(ui: &mut Ui, has_row: bool) -> bool {
     let why = (!has_row).then_some("Select a row first");
     ui.name_next("Delete");
@@ -666,28 +800,27 @@ fn grid(
     icons: &HashMap<String, TextureId>,
 ) -> Vec<Act> {
     let fields = state.columns();
-    let joined = fields.first().is_some_and(|field| field.key == "name");
-    let offset = usize::from(!joined);
+    let joined = is_joined(&fields);
     let abilities = state.abilities();
-    let font = ui.style().fonts.body;
-    let name_width = joined.then(|| {
-        state.name_width(font, |name| {
-            ui.painter()
-                .measure_text_family(name, font, None, FontFamily::Medium)
-                .x
-        })
-    });
     // What is left over goes between the columns. Without room for all they scroll sideways,
     // and the first, which names the row, stays.
-    let least: Vec<f32> = fields
-        .iter()
-        .map(|field| match field.key == "name" {
-            true => name_width.unwrap_or(116.0),
-            false => width_of(field),
-        })
-        .collect();
-    let key_w = if joined { 0.0 } else { KEY_W };
-    let widths = share(least, ui.available().width() - ScrollArea::GUTTER - key_w);
+    let least = least_widths(ui, state);
+    let width = ui.available().width();
+    let room = width - ScrollArea::GUTTER;
+    let fits = key_fits(ui, state, width);
+    let has_key = !joined || state.shows_key(fits);
+    let mut columns: Vec<_> = fields.iter().copied().map(Some).zip(least).collect();
+    if has_key {
+        // After the names, or in their place.
+        columns.insert(usize::from(joined), (None, KEY_W));
+    }
+    let (columns, least): (Vec<Option<&Field>>, Vec<f32>) = columns.into_iter().unzip();
+    let widths = share(least, room);
+    let place_of = |name: &Name| {
+        columns
+            .iter()
+            .position(|it| it.is_some_and(|f| f.key == *name))
+    };
     // A key is for the grid as it was when it was pressed.
     let is_new = state.open_cell().is_some_and(|open| open.is_new);
     if has_keys && !is_new {
@@ -738,113 +871,100 @@ fn grid(
         reveal_row = open.as_ref().and_then(|cell| place(&cell.cell.0));
     }
     let column = marked.as_ref().filter(|_| reveal.is_some() && !is_row_only);
-    let column = column.and_then(|(_, name)| fields.iter().position(|it| it.key == *name));
+    let column = column.and_then(|(_, name)| place_of(name));
 
-    let sort = state.view.sort.as_ref().map(|(by, is_down)| {
+    let sort = state.view.sort.as_ref().and_then(|(by, is_down)| {
         let column = match by {
-            SortBy::Key => 0,
-            SortBy::Field(name) => {
-                fields.iter().position(|it| it.key == *name).unwrap_or(0) + offset
-            }
+            SortBy::Key => columns.iter().position(Option::is_none)?,
+            SortBy::Field(name) => place_of(name)?,
         };
         let down = SortDir::Descending;
-        (column, if *is_down { down } else { SortDir::Ascending })
+        Some((column, if *is_down { down } else { SortDir::Ascending }))
     });
+    // The rows can be in the order of a column that is not shown, as that of the key in a
+    // narrow tab: it stays until another heading is clicked.
+    let has_hidden_sort = sort.is_none() && state.view.sort.is_some();
     let room = ui.available();
+    // The row that adds one comes after the rows, where there are any.
+    let has_add = !shown.is_empty() && !state.is_one_row();
     let mut table = Table::new("rows")
         .striped(false)
+        .whole_columns()
         .row_height(ROW_H)
         .max_height(room.height() - HEADER_H)
         .max_width(room.width())
         .sort(sort)
         .reveal_row(reveal_row)
-        .reveal_column(column.map(|at| at + offset));
-    if !joined {
-        table = table.column(sortable("Key", KEY_W).help("Unique identifier for the row"));
+        .reveal_column(column);
+    for (field, width) in columns.iter().zip(&widths) {
+        let column = match field {
+            None => sortable("Key", *width).help("The name of the row in the game's code"),
+            Some(field) => sortable(field_label(field), *width)
+                .help(column_help(field, abilities))
+                .numeric(is_number(field)),
+        };
+        table = table.column(column);
     }
-    for (field, width) in fields.iter().zip(&widths) {
-        let col = sortable(field_label(field), *width)
-            .help(column_help(field, abilities))
-            .numeric(is_number(field));
-        table = table.column(col);
-    }
+    let mut adds = false;
 
     let mut acts = Vec::new();
     let mut menu = None;
     let output = ui.named("rows", |ui| {
         table.show(ui, |body| {
             body.rows_named(
-                shown.len(),
-                |at| rows[shown[at]].0.clone(),
+                shown.len() + usize::from(has_add),
+                // No key has a space.
+                |at| {
+                    shown
+                        .get(at)
+                        .map_or("add row".into(), |at| rows[*at].0.clone())
+                },
                 |at, row| {
-                    let (key, value) = &rows[shown[at]];
+                    let Some((key, value)) = shown.get(at).map(|at| &rows[*at]) else {
+                        row.background(|ui, rect| adds = add_row(ui, rect));
+                        return;
+                    };
+                    let is_marked = marked.as_ref().is_some_and(|(marked, _)| marked == key);
+                    let mut is_near = is_marked;
                     row.background(|ui, rect| {
                         if let Some(at) = context_menu_opens(ui, rect) {
                             menu = Some((key.clone(), at));
                         }
                         let style = ui.style();
-                        if marked.as_ref().is_some_and(|(marked, _)| marked == key) {
+                        if is_marked {
                             ui.painter().selected_row(rect, 0.0, &style);
-                        }
-                        if !marked.as_ref().is_some_and(|(marked, _)| marked == key)
-                            && ui.contains_pointer(rect)
-                        {
+                        } else if ui.contains_pointer(rect) {
                             ui.painter().hovered_row(rect, 0.0, &style);
+                            is_near = true;
                         }
+                        let line = Pos2::new(rect.min.x, rect.max.y - style.metrics.border);
+                        let line = Rect::from_min_max(line, rect.max);
+                        ui.painter().rect_filled(line, 0.0, style.palette.stroke);
                     });
-                    if !joined {
-                        row.cell(|ui| {
-                            key_cell(ui, &cells, key, fields.first().copied(), &mut acts)
-                        });
-                    }
-                    for field in &fields {
+                    for field in &columns {
+                        let Some(field) = field else {
+                            row.cell(|ui| {
+                                key_cell(ui, &cells, key, fields.first().copied(), &mut acts)
+                            });
+                            continue;
+                        };
                         row.cell(|ui| {
                             if abilities && !uses_field(value, &field.key) {
-                                let r = ui.available();
-                                let dim = ui.style().palette.text_secondary;
-                                line_text(ui, r.max.x - 12.0, r, 12.0, "–", dim);
-                                return;
+                                return unused_cell(ui, value, &field.key);
                             }
                             let mut area = ui.available();
-                            let is_name = joined && field.key == "name";
-                            if is_name
-                                && !open
-                                    .as_ref()
-                                    .is_some_and(|it| it.cell.0 == *key && it.cell.1 == field.key)
-                            {
-                                let (icon, tint) = kind_icon(value);
-                                if let Some(icon) = icons.get(icon) {
-                                    let center = Pos2::new(area.min.x + 14.0, area.center().y);
-                                    let tile = Rect::from_center_size(center, Vec2::splat(28.0));
-                                    let bg = ui.style().palette.panel.lerp(tint, 0.12);
-                                    ui.painter().rect_filled(tile, 6.0, bg);
-                                    super::icons::paint_icon(ui, *icon, center, 20.0, tint);
-                                    area.min.x += 34.0;
+                            if joined && field.key == "name" {
+                                if abilities {
+                                    kind_tile(ui, icons, area, value);
+                                    area.min.x += TILE_W;
                                 }
-                                // The name is a field, with the key in one line under it.
-                                let line = ui.style().fonts.body * 1.25;
-                                let key_area = Rect::from_min_max(
-                                    Pos2::new(area.min.x, area.max.y - line),
-                                    area.max,
-                                );
-                                area.max.y = key_area.min.y;
-                                let id = ui.alloc_id("row key");
-                                ui.run_at(
-                                    key_area,
-                                    Direction::TopDown,
-                                    id,
-                                    UiOptions {
-                                        padding: Vec2::ZERO,
-                                        spacing: 0.0,
-                                    },
-                                    |ui| key_cell(ui, &cells, key, Some(field), &mut acts),
-                                );
-                            } else {
-                                area = Rect::from_center_size(
-                                    area.center(),
-                                    Vec2::new(area.width(), ui.style().metrics.control_height),
-                                );
+                                area.max.x -= NAME_AIR - CELL_PAD;
                             }
+                            let height = ui.style().metrics.control_height;
+                            let area = Rect::from_center_size(
+                                area.center(),
+                                Vec2::new(area.width(), height),
+                            );
                             let id = ui.alloc_id("value");
                             ui.run_at(
                                 area,
@@ -870,13 +990,8 @@ fn grid(
                                         }
                                         None => {
                                             let at = (&**key, *field);
-                                            cell(
-                                                ui,
-                                                &cells,
-                                                at,
-                                                value.field(&field.key),
-                                                &mut acts,
-                                            );
+                                            let value = value.field(&field.key);
+                                            cell(ui, &cells, at, value, is_near, &mut acts);
                                         }
                                     }
                                 },
@@ -887,6 +1002,10 @@ fn grid(
             );
         })
     });
+    if adds {
+        state.leave_cell();
+        state.dialog = Some(TableDialog::new_row(state, None));
+    }
 
     // The menu of a row. A press of the right button marks the row first: the menu is
     // about that one.
@@ -927,14 +1046,16 @@ fn grid(
             }
         }
     }
-    let sorted = output.sort.map(|(column, dir)| {
-        let by = match column.checked_sub(offset) {
+    let sorted = output.sort.and_then(|(column, dir)| {
+        let by = match columns.get(column)? {
             None => SortBy::Key,
-            Some(at) => SortBy::Field(fields[at].key.clone()),
+            Some(field) => SortBy::Field(field.key.clone()),
         };
-        (by, dir == SortDir::Descending)
+        Some((by, dir == SortDir::Descending))
     });
-    state.view.sort = sorted;
+    if sorted.is_some() || !has_hidden_sort {
+        state.view.sort = sorted;
+    }
     state.list = cells.list.get();
     let has_open = open.is_some();
     // Nobody can type in one that is not to be seen: it was scrolled or filtered away.
@@ -991,7 +1112,44 @@ fn share(mut widths: Vec<f32>, room: f32) -> Vec<f32> {
 /// Its values are numbers that one compares: at the right edge, the unit after them.
 fn is_number(field: &Field) -> bool {
     let kind = inner_kind(&field.kind);
-    matches!(kind, Kind::Int(_) | Kind::F32 | Kind::Angle(_)) && field.key != "slot"
+    matches!(kind, Kind::Int(_) | Kind::F32 | Kind::Angle(_))
+}
+
+/// The row after the last one: the button that adds one. Returns whether it was clicked.
+fn add_row(ui: &mut Ui, row: Rect) -> bool {
+    let add = Button::add(ui, "Add Row").tooltip("Add Row (Insert)");
+    let size = add.desired_size(ui);
+    let at = Pos2::new(row.min.x + CELL_PAD, row.center().y - size.y * 0.5);
+    ui.name_next("Add Row");
+    add.at(Rect::from_min_size(at, size)).show(ui).clicked
+}
+
+/// The picture of the kind of an ability, before its name.
+fn kind_tile(ui: &mut Ui, icons: &HashMap<String, TextureId>, area: Rect, row: &Value) {
+    let (icon, tint) = kind_icon(row);
+    let Some(icon) = icons.get(icon) else {
+        return;
+    };
+    let center = Pos2::new(area.min.x + TILE * 0.5, area.center().y);
+    let tile = Rect::from_center_size(center, Vec2::splat(TILE));
+    let ground = ui.style().palette.panel.lerp(tint, 0.12);
+    ui.painter().rect_filled(tile, 5.0, ground);
+    super::icons::paint_icon(ui, *icon, center, 16.0, tint);
+}
+
+/// The cell of a field that the kind of this ability goes without.
+fn unused_cell(ui: &mut Ui, row: &Value, field: &str) {
+    let room = ui.available();
+    let dim = ui.style().palette.text_secondary;
+    let kind = ability_kind(row).map(sentence).unwrap_or_default();
+    let why = format!("Not used by {kind}");
+    let id = ui.alloc_id("unused");
+    ui.name_next(field);
+    ui.record(id, WidgetKind::Label, &why, room);
+    line_text(ui, room.max.x - 12.0, room, 12.0, "\u{2013}", dim);
+    if ui.contains_pointer(room) {
+        show_tooltip_for(ui, room, &why);
+    }
 }
 
 fn sortable(header: impl Into<String>, width: f32) -> Column {
@@ -1069,11 +1227,28 @@ fn key_cell(ui: &mut Ui, cells: &Cells, key: &str, first: Option<&Field>, acts: 
         Some(_) => cells.error,
         None => style.palette.text_secondary,
     };
+    let room = ui.available();
+    let id = ui.alloc_id("cell");
+    let response = ui.interact(id, room.expand(3.0));
     // A field can be called `key`.
     ui.name_next("row key");
-    let (response, room) = text_cell(ui, key, key, (color, FontFamily::Ui), wrong);
-    if let Some(wrong) = wrong.filter(|_| response.hovered) {
-        show_tooltip_for(ui, room, wrong);
+    if let Some(node) = ui.record(id, WidgetKind::Region, key, room) {
+        node.value = Some(key.into());
+        // What is wrong with it, for a script.
+        node.enabled = wrong.is_none();
+    }
+    // As the code has it: in the letters of code, where the heading begins.
+    let (font, mono) = (style.fonts.body, FontFamily::Mono);
+    let cut = crusty_gui::text::Elide::End;
+    let shown = ui
+        .painter()
+        .elide_family(key, font, room.width(), cut, mono);
+    let size = ui.painter().measure_text_family(&shown, font, None, mono);
+    let at = Pos2::new(room.min.x, room.center().y - size.y * 0.5);
+    ui.painter()
+        .text_family(at, &shown, font, color, None, mono);
+    if response.hovered {
+        show_tooltip_for(ui, room, wrong.unwrap_or(key));
     }
     if response.clicked {
         ui.ctx_mut().clear_focus();
@@ -1089,6 +1264,7 @@ fn cell(
     cells: &Cells,
     (row, field): (&str, &Field),
     value: Option<&Value>,
+    is_near: bool,
     acts: &mut Vec<Act>,
 ) {
     let id = || (row.to_string(), field.key.clone());
@@ -1098,27 +1274,21 @@ fn cell(
     let wrong = cells.mistakes.get(&(row, Some(&*field.key))).copied();
     let room = ui.available();
     let style = ui.style();
-    let selected = cells.marked.is_some_and(|(key, _)| key == row);
-    let numeric = matches!(value, Some(Value::F32(_) | Value::Int(_)));
-    // Every cell that can be edited is a field: quiet at rest, with its edge under the
-    // pointer and in the marked row. A box has its own.
+    // Every cell that can be edited is quiet at rest, on the light ground of what is read. The
+    // row under the pointer and the marked one show theirs as the fields that they are. A box
+    // has its own look.
     let is_box = matches!((&field.kind, value), (Kind::Bool, Some(Value::Bool(_))));
-    let is_near = selected || ui.contains_pointer(room);
-    let is_name = field.key == "name";
     if !is_box {
-        let ground = match is_near {
-            true => style.palette.input,
-            false => style.palette.input.with_alpha(REST_GROUND),
+        let round = style.rounding.widget;
+        let (ground, edge) = match (is_near, is_marked) {
+            (_, true) => (style.palette.input, Some(style.palette.focus_ring)),
+            (true, _) => (style.palette.input, Some(style.palette.stroke)),
+            (false, _) => (style.read_ground().with_alpha(REST_GROUND), None),
         };
-        // The name begins where the other texts of its column do.
-        let lead = if is_name { CELL_PAD - 2.0 } else { 0.0 };
-        let area = Rect::from_min_max(room.min - Vec2::new(lead, 0.0), room.max);
-        ui.painter()
-            .rect_filled(area, style.rounding.widget, ground);
-        if is_near {
-            let edge = style.palette.stroke;
+        ui.painter().rect_filled(room, round, ground);
+        if let Some(edge) = edge {
             ui.painter()
-                .rect_stroke(area, style.rounding.widget, style.metrics.border, edge);
+                .rect_stroke(room, round, style.metrics.border, edge);
         }
     }
     if is_marked && wrong.is_none() && cells.keyboard {
@@ -1217,9 +1387,6 @@ fn cell(
             ui.painter().circle_filled(at, 4.0, tint);
             let width = (room.width() - lead - 22.0).max(0.0);
             super::pick_list::name_text(ui, room.min.x + lead, room, width, &text, color);
-        } else if field.key == "slot" && numeric {
-            // The key that casts it, as a key, also while it is edited.
-            KeyCaps::new(&text).paint(ui, Pos2::new(room.min.x + CELL_PAD, room.center().y));
         } else if family == FontFamily::Mono {
             let unit = column_unit(field);
             let unit_size = ui.painter().measure_text(unit, font, None);
@@ -1244,15 +1411,12 @@ fn cell(
                 family,
             );
         } else {
-            // The ground of the name begins before its text, which is over the key.
-            let pad = if is_name { 0.0 } else { CELL_PAD };
-            let width = (room.width() - 2.0 * pad).max(0.0);
-            let shown = ui
-                .painter()
-                .elide(&text, font, width, crusty_gui::text::Elide::Middle);
+            let width = (room.width() - 2.0 * CELL_PAD).max(0.0);
+            let cut = crusty_gui::text::Elide::Middle;
+            let shown = ui.painter().elide_family(&text, font, width, cut, family);
             let size = ui.painter().measure_text_family(&shown, font, None, family);
             ui.painter().text_family(
-                Pos2::new(room.min.x + pad, room.center().y - size.y * 0.5),
+                Pos2::new(room.min.x + CELL_PAD, room.center().y - size.y * 0.5),
                 &shown,
                 font,
                 color,
@@ -1271,7 +1435,8 @@ fn cell(
         };
         ui.tooltip_for(room, &format!("{text}\n{tip}"));
     }
-    if !options(field).is_empty() {
+    // The arrow of a list comes with the field.
+    if is_near && !options(field).is_empty() {
         crusty_gui::widgets::paint_field_chevron(ui, room, false);
     }
     if response.clicked {
@@ -1287,8 +1452,9 @@ fn cell(
 fn shown_text(field: &Field, value: &Value) -> String {
     match value {
         Value::Choice(case, _) => sentence(case),
+        // As many digits as the value needs, and one at least: `8.0 s`, `1.25 s`.
         Value::F32(n) => match decimals_of(column_unit(field)) {
-            Some((min, max)) => format_number(*n, min, max),
+            Some((_, most)) => format_number(*n, 1, most.max(1)),
             None => text_of(&field.kind, value).unwrap_or_default(),
         },
         Value::Text(text) => text.replace(['\n', '\r'], " "),
@@ -1296,33 +1462,16 @@ fn shown_text(field: &Field, value: &Value) -> String {
     }
 }
 
-/// `held` is what a script reads.
-fn text_cell(
-    ui: &mut Ui,
-    text: &str,
-    held: &str,
-    (color, family): (Color, FontFamily),
-    wrong: Option<&str>,
-) -> (crusty_gui::response::Response, Rect) {
+/// A line of text that fills its cell.
+fn text_cell(ui: &mut Ui, text: &str) -> (crusty_gui::response::Response, Rect) {
     let room = ui.available();
     let id = ui.alloc_id("cell");
     let response = ui.interact(id, room.expand(3.0));
     if let Some(node) = ui.record(id, WidgetKind::Region, text, room) {
-        node.value = Some(held.into());
-        // What is wrong with it, for a script.
-        node.enabled = wrong.is_none();
+        node.value = Some(text.into());
     }
-    match family {
-        FontFamily::Ui => line_text(ui, room.min.x, room, room.width(), text, color),
-        // A number: the fonts of the details, and never so long that it needs an end.
-        _ => {
-            let font = ui.style().fonts.body;
-            let size = ui.painter().measure_text_family(text, font, None, family);
-            let at = Pos2::new(room.max.x - size.x, room.center().y - size.y * 0.5);
-            ui.painter()
-                .text_family(at, text, font, color, None, family);
-        }
-    }
+    let color = ui.style().palette.text;
+    line_text(ui, room.min.x, room, room.width(), text, color);
     (response, room)
 }
 
@@ -1724,41 +1873,27 @@ fn row_mistakes(ui: &mut Ui, mistakes: &[Mistake], ty: &schema::Type, row: &str)
     }
 }
 
-fn row_actions(ui: &mut Ui, state: &mut TableEditorState) {
-    let Some(row) = state.selected().map(String::from) else {
-        return;
+/// Back to the defaults, and back to what is saved, for the menu of the details: in that
+/// order.
+fn row_entries(state: &TableEditorState) -> Vec<Own> {
+    let Some(row) = state.selected() else {
+        return Vec::new();
     };
-    let changed = state
-        .saved(&row)
-        .is_some_and(|saved| Some(saved) != state.row(&row));
-    let defaults = state
-        .row(&row)
-        .is_some_and(|value| value == &state.table().new_row());
-    let revert = Button::new("Revert to Saved")
-        .tooltip("Back to the last saved values")
-        .blocked((!changed).then_some("No changes since the last save"));
-    let reset = Button::new("Reset to Defaults")
-        .tooltip("Back to the default values (Ctrl+Z to undo)")
-        .blocked(defaults.then_some("All fields already have their default values"));
-    let bar = ButtonBar::new().right(reset).right(revert);
-    let mut area = ui.available();
-    area.max.x = area
-        .max
-        .x
-        .min(area.min.x + DETAILS_W - super::row_layout::END_W);
-    let id = ui.alloc_id("row actions");
-    let options = UiOptions {
-        padding: Vec2::ZERO,
-        spacing: 0.0,
+    let now = state.row(row);
+    let changed = state.saved(row).is_some_and(|saved| Some(saved) != now);
+    let defaults = now.is_some_and(|value| value == &state.table().new_row());
+    let labels = match state.is_one_row() {
+        true => ["Reset to Defaults", "Revert to Saved"],
+        false => ["Reset Row to Defaults", "Revert Row to Saved"],
     };
-    match ui
-        .run_at(area, Direction::TopDown, id, options, |ui| bar.show(ui))
-        .0
-    {
-        Some(0) => state.reset_row(&row),
-        Some(1) => state.revert_row(&row),
-        _ => {}
-    }
+    let why_not = [
+        defaults.then_some("All fields already have their default values"),
+        (!changed).then_some("No changes since the last save"),
+    ];
+    let entries = labels.into_iter().zip(why_not);
+    entries
+        .map(|(label, why_not)| Own { label, why_not })
+        .collect()
 }
 
 /// What a newer version or a slip of the pen left in the row. The game goes without it.
@@ -2026,7 +2161,6 @@ fn line_list(ui: &mut Ui, header: &str, lines: &[String]) {
     let room = ui.ctx().screen_rect().height() - IMPORT_REST_H;
     let most = ((room / ROW_H) as usize).clamp(1, LIST_ROWS);
     let width = ui.available().width();
-    let color = ui.style().palette.text;
     let table = Table::new("lines")
         .striped(false)
         .row_height(ROW_H)
@@ -2039,7 +2173,7 @@ fn line_list(ui: &mut Ui, header: &str, lines: &[String]) {
                 row.cell(|ui| {
                     let line = &lines[at];
                     ui.name_next("line");
-                    let (response, room) = text_cell(ui, line, line, (color, FontFamily::Ui), None);
+                    let (response, room) = text_cell(ui, line);
                     if response.hovered {
                         show_tooltip_for(ui, room, line);
                     }
@@ -2051,7 +2185,42 @@ fn line_list(ui: &mut Ui, header: &str, lines: &[String]) {
 
 #[cfg(test)]
 mod tests {
-    use super::share;
+    use super::{share, Fit, Room};
+
+    #[test]
+    fn a_narrow_bar_puts_its_end_into_the_menu_and_cuts_nothing() {
+        let room = |width: f32| Room {
+            width,
+            start: 70.0,
+            only: 0.0,
+            columns: 180.0,
+            publish: Some(130.0),
+            count: 60.0,
+            end: 40.0,
+        };
+        // All of it, with the search at its most.
+        let wide = room(900.0).fit();
+        assert_eq!(
+            wide,
+            Fit {
+                has_columns: true,
+                has_publish: true,
+                has_count: true,
+                search: 180.0
+            }
+        );
+        // The number of rows goes first, then the key for the server.
+        let less = room(600.0).fit();
+        assert!(less.has_columns && less.has_publish && !less.has_count);
+        let narrow = room(480.0).fit();
+        assert!(narrow.has_columns && !narrow.has_publish);
+        assert!(narrow.search >= super::SEARCH_WHOLE);
+        // Then the keys of the grid, and the search is shorter but whole.
+        let least = room(300.0).fit();
+        assert!(!least.has_columns && !least.has_publish && !least.has_count);
+        assert!(least.search <= 300.0 - 70.0 - 40.0);
+        assert!(room(100.0).fit().search >= 56.0);
+    }
 
     #[test]
     fn the_columns_share_what_is_left_and_never_get_narrower() {

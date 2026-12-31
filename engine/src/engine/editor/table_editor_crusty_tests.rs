@@ -248,6 +248,7 @@ fn a_click_marks_and_a_second_one_opens() {
     assert_eq!(s.state.open_cell().unwrap().text, "0.0");
     s.write("2.5");
     // A click elsewhere takes the text.
+    s.state.show_key(true);
     s.click("rows/crab/row key");
     assert_eq!(s.value("eel", "weight"), "2.5");
     assert_eq!(s.marked(), ("crab", "weight"));
@@ -711,7 +712,7 @@ fn ten_thousand_rows_are_no_work_to_draw() {
 #[test]
 fn only_the_rows_in_view_are_laid_out() {
     const ROWS: usize = 10_000;
-    const ROW: f32 = 40.0;
+    const ROW: f32 = 32.0;
     /// What one line of the wheel scrolls.
     const LINE: f32 = 30.0;
     let mut s = screen!("ui_in_view", &table_samples::beasts(ROWS));
@@ -738,10 +739,12 @@ fn only_the_rows_in_view_are_laid_out() {
     let margin = (ROW - first.height()) / 2.0;
     let top = first.min.y - margin;
     scroll(&mut s, 1e7);
-    let bottom = laid_out(&mut s).last().unwrap().1.max.y + margin;
+    // Under the last row is the one that adds a row.
+    let bottom = laid_out(&mut s).last().unwrap().1.max.y + margin + ROW;
     let height = bottom - top;
     assert!((300.0..SIZE.y).contains(&height), "{height}");
-    let end = ROWS as f32 * ROW - height;
+    let last_in_view = ROWS as f32 * ROW - height;
+    let end = last_in_view + ROW;
 
     let check = |s: &mut Screen, offset: f32| {
         let found = laid_out(s);
@@ -774,10 +777,11 @@ fn only_the_rows_in_view_are_laid_out() {
     check(&mut s, ROW / 2.0);
     scroll(&mut s, 4_321.0 * ROW);
     let half = check(&mut s, 4_321.5 * ROW);
-    assert!(half <= last + 1 && half < 40, "{half} and {last}");
+    // At the end the row that adds one has the place of one.
+    assert!(half <= last + 2 && half < 40, "{half} and {last}");
     // By another order, those that are there now: it goes to the marked row, now the last.
     s.state.view.sort = Some((SortBy::Key, true));
-    check(&mut s, end);
+    check(&mut s, last_in_view);
     scroll(&mut s, -1e7);
     check(&mut s, 0.0);
     assert_eq!(s.rows()[0], "beast_9999");

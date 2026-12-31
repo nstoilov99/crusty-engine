@@ -189,6 +189,8 @@ pub struct TableEditorState {
     saved: HashMap<String, Value>,
     /// The columns that the user took out of the grid, in the list "Columns".
     hidden: Vec<Name>,
+    /// Whether the grid has a column for the keys. `None`: while it has room for it.
+    key_shown: Option<bool>,
     stack: EditStack<TableEdit>,
     pub view: View,
     /// The details of the marked row are put away: the grid has the whole tab.
@@ -251,6 +253,7 @@ impl TableEditorState {
             marked: marked.map(|((key, _), field)| (key.clone(), field.key.clone())),
             saved: table.rows().iter().cloned().collect(),
             hidden: Vec::new(),
+            key_shown: None,
             table,
             stack: EditStack::new(),
             view: View::default(),
@@ -307,6 +310,17 @@ impl TableEditorState {
         columns
     }
 
+    /// Whether the keys have a column of their own beside the names. `has_room`: all columns
+    /// fit with it. Until the user chooses in "Columns", that decides: the key is in the
+    /// details too.
+    pub fn shows_key(&self, has_room: bool) -> bool {
+        self.key_shown.unwrap_or(has_room)
+    }
+
+    pub fn show_key(&mut self, shows: bool) {
+        self.key_shown = Some(shows);
+    }
+
     pub fn is_hidden(&self, field: &Name) -> bool {
         self.hidden.contains(field)
     }
@@ -341,7 +355,8 @@ impl TableEditorState {
         }
     }
 
-    /// Measuring every name on every frame would defeat the grid's virtualization.
+    /// How wide the longest name is, 320 at most. Measuring every name on every frame would
+    /// defeat the grid's virtualization.
     pub fn name_width(&mut self, font: f32, mut measure: impl FnMut(&str) -> f32) -> f32 {
         if let Some((size, width)) = self.name_width {
             if size == font {
@@ -349,8 +364,7 @@ impl TableEditorState {
             }
         }
         let mut width = measure("Name");
-        for (key, value) in self.table.rows() {
-            width = width.max(measure(key));
+        for (_, value) in self.table.rows() {
             if let Some(Value::Text(name)) = value.field("name") {
                 width = width.max(measure(name));
             }
@@ -358,8 +372,7 @@ impl TableEditorState {
                 break;
             }
         }
-        // The icon and gap are part of the rendered name.
-        let width = (34.0 + width + 24.0).min(320.0);
+        let width = width.min(320.0);
         self.name_width = Some((font, width));
         width
     }
