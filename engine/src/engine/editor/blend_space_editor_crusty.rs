@@ -2377,7 +2377,9 @@ mod tests {
 
     #[test]
     fn a_closed_graph_that_uses_the_blend_space_offers_its_numbers() {
-        let content = tempfile::tempdir().unwrap();
+        let name = format!("blend_parameters_{}", std::process::id());
+        let content = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&content).unwrap();
         let file = |name: &str, clip: &str| {
             let mut doc = GraphDoc::default();
             // Which part of the file names the blend space does not matter here.
@@ -2396,15 +2398,16 @@ mod tests {
                 });
             }
             let text = node_graph_types::serialize_graph(&doc).unwrap();
-            std::fs::write(content.path().join(format!("{name}.animgraph")), text).unwrap();
+            std::fs::write(content.join(format!("{name}.animgraph")), text).unwrap();
         };
         file("walker", "moves/walk.blendspace");
         file("other", "moves/swim.blendspace");
-        let mut registry = AssetRegistry::new(content.path().to_path_buf());
+        let mut registry = AssetRegistry::new(content.clone());
         registry.scan_directory();
-        let files = AssetFiles::in_folder(content.path());
+        let files = AssetFiles::in_folder(&content);
         let path = "moves/walk.blendspace";
         let found = graph_parameters(path, &HashMap::new(), &registry, &files);
+        std::fs::remove_dir_all(&content).unwrap();
         assert_eq!(found.into_iter().collect::<Vec<_>>(), ["walker_speed"]);
     }
 
