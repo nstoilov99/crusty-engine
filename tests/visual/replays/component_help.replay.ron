@@ -32,13 +32,18 @@
     (frame: 47, do: Tap(key: F1)),
     (frame: 50, do: AssertWidget(widget: "Component Help/components/Rigid Body", checked: true)),
 
-    // The search finds fields too, and the arrow keys go through what it found.
+    // The search finds fields too: what is typed goes to the first of them, Enter
+    // chooses it and the arrow keys go through the rest.
     (frame: 51, do: Click(widget: "Component Help/search")),
     (frame: 53, do: Type("radius")),
     (frame: 57, do: AssertWidget(widget: "Component Help/components/Camera", exists: false)),
-    (frame: 57, do: AssertWidget(widget: "Component Help/components/Point Light \u{203a} Radius", checked: false)),
+    (frame: 57, do: AssertWidget(widget: "Component Help/components/Point Light \u{203a} Radius", checked: true)),
+    (frame: 57, do: AssertWidget(widget: "Component Help/page/Radius", checked: true)),
     (frame: 58, do: Tap(key: Enter)),
     (frame: 60, do: Tap(key: ArrowDown)),
-    (frame: 64, do: AssertWidget(widget: "Component Help/components/Point Light \u{203a} Radius", checked: true)),
-    (frame: 64, do: AssertWidget(widget: "Component Help/page/Radius", checked: true)),
+    (frame: 64, do: AssertWidget(widget: "Component Help/components/Point Light \u{203a} Radius", checked: false)),
+    // Back leads to the page that Enter left, and forward to it again.
+    (frame: 64, do: AssertWidget(widget: "Component Help/forward", enabled: false)),
+    (frame: 65, do: Tap(key: ArrowLeft, with: [AltLeft])),
+    (frame: 68, do: AssertWidget(widget: "Component Help/forward", enabled: true)),
 ])

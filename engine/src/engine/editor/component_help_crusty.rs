@@ -6,11 +6,12 @@ use std::collections::HashMap;
 use crusty_gui::context::CursorIcon;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
-use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::input::{Key, Modifiers, Shortcut};
+use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{EmptyState, ScrollArea, SearchField, Window};
+use crusty_gui::widgets::{Button, EmptyState, ScrollArea, SearchField, Window};
 use schema::{Angle, Case, Field, Kind, Name, Shape, Step, Type, Value};
 
 use super::component_looks::icon_of;
@@ -21,8 +22,8 @@ use super::rows::field_label;
 use crate::engine::ecs::ComponentRegistry;
 
 const SIZE: Vec2 = Vec2::new(880.0, 600.0);
-/// Between the window and the edges of the main window, when it opens.
-const AROUND: f32 = 24.0;
+/// Between the window and the edges of the panels that it opens over.
+const AROUND: f32 = 8.0;
 /// From the top of the page to the field that it was opened for.
 const LANDS: f32 = 12.0;
 /// The band at the top of a page that says which field the text below it is in.
@@ -37,6 +38,12 @@ const PAD: f32 = 16.0;
 const INDENT: f32 = 16.0;
 const TITLE: f32 = 16.0;
 const TITLE_H: f32 = 40.0;
+/// The name of a group of fields: larger than the fields under it.
+const GROUP: f32 = 14.0;
+/// What is read: the names of the fields and what they are for.
+const TEXT: f32 = 13.0;
+/// A way back or forward again, before the title.
+const WAY: f32 = 24.0;
 /// Around the search, above the list.
 const SEARCH_PAD: f32 = 8.0;
 /// Below the line under the name of a component that says what it is for.
@@ -63,6 +70,10 @@ pub struct ComponentHelp {
     takes_keys: bool,
     /// The search has the keyboard now.
     has_keys: bool,
+    /// The pages that led here, and those that Back left: a link, a row or F1
+    /// leads on, and Back comes home.
+    back: Vec<(Name, Vec<Step>)>,
+    forward: Vec<(Name, Vec<Step>)>,
 }
 
 impl ComponentHelp {
@@ -71,10 +82,38 @@ impl ComponentHelp {
     pub fn show(&mut self, component: Name, path: &[Step]) {
         self.search.clear();
         self.takes_keys = true;
-        self.go_to(component, path);
+        self.visit(component, path);
     }
 
-    /// The same, from the list: what is searched for stays.
+    /// Goes on to another page, and keeps this one for the way back.
+    fn visit(&mut self, component: Name, path: &[Step]) {
+        let now = self.component.clone().map(|it| (it, self.field.clone()));
+        self.go_to(component, path);
+        let is_other = |now: &(Name, Vec<Step>)| Some(&now.0) != self.component.as_ref();
+        if let Some(now) = now.filter(|now| is_other(now) || now.1 != self.field) {
+            self.back.push(now);
+            self.forward.clear();
+        }
+    }
+
+    /// Back to the page before this one, or forward again to the one that Back left.
+    fn step(&mut self, back: bool) {
+        let (from, to) = match back {
+            true => (&mut self.back, &mut self.forward),
+            false => (&mut self.forward, &mut self.back),
+        };
+        let Some((component, field)) = from.pop() else {
+            return;
+        };
+        if let Some(now) = self.component.clone() {
+            to.push((now, std::mem::take(&mut self.field)));
+        }
+        self.go_to(component, &field);
+        // A page that was open at no field is where it was left.
+        self.goes_there = !self.field.is_empty();
+    }
+
+    /// The same, without a way back: for what the search and the arrow keys go through.
     fn go_to(&mut self, component: Name, path: &[Step]) {
         // One item of a list is as good as another.
         let is_named = |step: &&Step| matches!(step, Step::Field(_) | Step::Case(_));
@@ -210,12 +249,14 @@ fn entries<'a>(registry: &'a ComponentRegistry, search: &str) -> Vec<(&'a str, V
     groups
 }
 
-/// The window with the list of all components, and the page of one.
+/// The window with the list of all components, and the page of one. It opens inside
+/// `area`, where the panels are: the toolbar stays free.
 pub fn component_help_window(
     ui: &mut Ui,
     help: &mut ComponentHelp,
     registry: &ComponentRegistry,
     icons: &HashMap<String, TextureId>,
+    area: Rect,
 ) {
     if !help.is_open {
         return;
@@ -224,18 +265,26 @@ pub fn component_help_window(
     if !help.component.as_ref().is_some_and(is_known) {
         help.component = registry.iter().next().map(|it| it.ty.key.clone());
     }
+    let mut is_open = true;
+    // Inside the panels, whatever their size.
+    let size = Vec2::new(
+        SIZE.x.min(area.width() - 2.0 * AROUND),
+        SIZE.y.min(area.height() - 2.0 * AROUND),
+    );
+    let at = area.center() - size * 0.5;
+    let alt = |ui: &mut Ui, key| {
+        let keys = Shortcut::new(Modifiers::ALT, key);
+        ui.ctx_mut().input.consume_shortcut(keys)
+    };
+    if alt(ui, Key::ArrowLeft) {
+        help.step(true);
+    } else if alt(ui, Key::ArrowRight) {
+        help.step(false);
+    }
     let Some(ty) = help.component.as_ref().and_then(|key| registry.get(key)) else {
         return;
     };
     let ty = ty.ty;
-    let mut is_open = true;
-    let screen = ui.ctx().screen_rect();
-    // Inside the main window, whatever its size.
-    let size = Vec2::new(
-        SIZE.x.min(screen.width() - 2.0 * AROUND),
-        SIZE.y.min(screen.height() - 2.0 * AROUND),
-    );
-    let at = screen.center() - size * 0.5;
     let nothing = entries(registry, &help.search).is_empty();
     Window::new("Component Help")
         .open(&mut is_open)
@@ -253,8 +302,19 @@ pub fn component_help_window(
             let middle = room.min.x + LIST_W;
             let list = Rect::from_min_max(room.min, Pos2::new(middle, room.max.y));
             let page = Rect::from_min_max(Pos2::new(middle + 1.0, room.min.y), room.max);
-            let palette = ui.style().palette;
-            ui.painter().rect_filled(list, 0.0, palette.window);
+            let style = ui.style();
+            let palette = style.palette;
+            // Inside the edge of the window, which its fill would hide.
+            let edge = style.metrics.border;
+            let fill = Rect::from_min_max(
+                Pos2::new(list.min.x + edge, list.min.y),
+                Pos2::new(list.max.x, list.max.y - edge),
+            );
+            let corner = Rounding {
+                sw: style.rounding.panel.sw,
+                ..Rounding::ZERO
+            };
+            ui.painter().rect_filled(fill, corner, palette.window);
             let (from, to) = (Pos2::new(middle, room.min.y), Pos2::new(middle, room.max.y));
             ui.painter().line_segment(from, to, 1.0, palette.stroke);
             let chosen = component_list(ui, list, help, ty, registry, icons);
@@ -267,15 +327,18 @@ pub fn component_help_window(
                 true => nothing_found(ui, page, help),
                 false => component_page(ui, page, help, ty, registry, icons),
             }
-            if let Some((component, path)) = chosen {
-                help.go_to(component, &path);
+            match chosen {
+                Some((component, path, true)) => help.visit(component, &path),
+                Some((component, path, false)) => help.go_to(component, &path),
+                None => {}
             }
         });
     help.is_open = is_open;
 }
 
 /// The search and, below it, the components by their groups. Returns the row that was
-/// clicked, or that a key went to.
+/// clicked, or that a key or the search went to, and whether that was a choice: a click
+/// or Enter, which Back leads back from.
 fn component_list(
     ui: &mut Ui,
     rect: Rect,
@@ -283,7 +346,7 @@ fn component_list(
     current: &Type,
     registry: &ComponentRegistry,
     icons: &HashMap<String, TextureId>,
-) -> Option<(Name, Vec<Step>)> {
+) -> Option<(Name, Vec<Step>, bool)> {
     let options = UiOptions {
         padding: Vec2::new(0.0, SEARCH_PAD),
         spacing: 0.0,
@@ -291,6 +354,7 @@ fn component_list(
     let id = Id::new("component_help_list");
     let mut chosen = None;
     ui.run_at(rect, Direction::TopDown, id, options, |ui| {
+        let before = help.search.clone();
         let keys = ui.horizontal(|ui| {
             ui.add_space(SEARCH_PAD);
             let width = ui.available_size().x - SEARCH_PAD;
@@ -313,20 +377,28 @@ fn component_list(
         let open = rows()
             .position(|row| of_current(row) && row.path == help.field)
             .or_else(|| rows().position(of_current));
-        // Up and down go through the rows, Enter to the first that was found.
+        // What is typed goes to the first field that it finds, and to a component if
+        // it finds no field: the answer shows while it is typed. Up and down go
+        // through the rows, and Enter chooses the one that is open.
+        let typed = help.search != before && !help.search.trim().is_empty();
+        let found = || rows().position(|row| !row.path.is_empty()).unwrap_or(0);
         let step = i32::from(keys.nav_down) - i32::from(keys.nav_up);
         let to = match (open, step) {
-            (_, 0) => keys.submitted.then_some(0),
+            _ if typed => Some(found()),
+            (open, 0) => keys.submitted.then(|| open.unwrap_or_else(found)),
             (None, _) => Some(0),
             (Some(open), step) => Some(open.saturating_add_signed(step as isize)),
         };
         if let Some(row) = to.and_then(|to| rows().nth(to.min(rows().count() - 1))) {
-            chosen = Some((row.ty.key.clone(), row.path.clone()));
+            chosen = Some((row.ty.key.clone(), row.path.clone(), keys.submitted));
         }
         // Enter took the keyboard from the search: the arrow keys go on from there.
         help.takes_keys |= keys.submitted;
+        // With room for the scroll bar also while there is none: a row is as wide
+        // with a search as without.
         let mut area = ScrollArea::new(ui.available_size().y)
             .auto_shrink(false)
+            .keep_gutter()
             .inset(0.0)
             .spacing(0.0);
         if let Some(open) = open.filter(|_| help.goes_there) {
@@ -347,7 +419,7 @@ fn component_list(
                     group_row(ui, group);
                     for row in rows {
                         if entry_row(ui, row, open == Some(place), icons) {
-                            chosen = Some((row.ty.key.clone(), row.path.clone()));
+                            chosen = Some((row.ty.key.clone(), row.path.clone(), true));
                             // The click took the keyboard from the search.
                             help.takes_keys = true;
                         }
@@ -437,12 +509,13 @@ fn component_page(
         padding: Vec2::ZERO,
         spacing: 0.0,
     };
-    let mut linked = None;
+    let mut clicked = None;
+    let ways = [!help.back.is_empty(), !help.forward.is_empty()];
     // Each page has its own place to scroll to.
     let id = Id::new("component_help_page").with(&*ty.key);
     ui.run_at(rect, Direction::TopDown, id, options, |ui| {
         // It stays in view, whichever field the page is at.
-        let is_whole = page_title(ui, ty, registry, icons, &mut linked);
+        let is_whole = page_title(ui, ty, registry, icons, ways, &mut clicked);
         let height = ui.available_size().y;
         let page_top = ui.cursor().y;
         // The field of a case that is in use is the choice above it.
@@ -511,9 +584,20 @@ fn component_page(
         help.goes_there &= place.is_some();
         help.place = place;
     });
-    if let Some(component) = linked {
-        help.go_to(component, &[]);
+    match clicked {
+        Some(TitleClick::Link(component)) => help.visit(component, &[]),
+        Some(TitleClick::Back) => help.step(true),
+        Some(TitleClick::Forward) => help.step(false),
+        None => {}
     }
+}
+
+/// What a click in the title of a page asks for.
+enum TitleClick {
+    /// The page of a component that the text names.
+    Link(Name),
+    Back,
+    Forward,
 }
 
 /// Over the top of a page that is scrolled into a field with fields of its
@@ -522,12 +606,12 @@ fn parent_band(ui: &mut Ui, band: Rect, parent: &str) {
     let style = ui.style();
     let palette = style.palette;
     ui.painter().rect_filled(band, 0.0, palette.elevated);
-    let (font, medium) = (style.fonts.small, FontFamily::Medium);
+    // As the name of a field on the page, which it is: over what is below it.
+    let (font, medium) = (TEXT, FontFamily::Medium);
     let size = ui.painter().measure_text_family(parent, font, None, medium);
     let at = Pos2::new(band.min.x + PAD, band.center().y - size.y * 0.5);
-    let dim = palette.text_secondary;
     ui.painter()
-        .text_family(at, parent, font, dim, None, medium);
+        .text_family(at, parent, font, palette.text, None, medium);
     let line = band.max.y - 0.5;
     let (from, to) = (Pos2::new(band.min.x, line), Pos2::new(band.max.x, line));
     ui.painter().line_segment(from, to, 1.0, palette.stroke);
@@ -552,7 +636,7 @@ fn about_words<'a>(
     room: f32,
     others: &'a [(String, Name)],
 ) -> (Vec<AboutWord<'a>>, f32) {
-    let font = ui.style().fonts.body;
+    let font = TEXT;
     let space = ui.painter().measure_text("a a", font, None).x
         - ui.painter().measure_text("aa", font, None).x;
     let line_h = ui.painter().measure_text("Ag", font, None).y;
@@ -613,19 +697,21 @@ fn about_words<'a>(
 }
 
 /// The name of the component and, below it, what it is for in a line. Returns whether
-/// that line is all there is to say. `linked` is the component whose name in that line
-/// was clicked.
+/// that line is all there is to say. Before the name, once there is a way back or
+/// forward (`ways`), the two arrows. `clicked` is what was asked for here: an arrow, or
+/// the component whose name in that line was clicked.
 fn page_title(
     ui: &mut Ui,
     ty: &Type,
     registry: &ComponentRegistry,
     icons: &HashMap<String, TextureId>,
-    linked: &mut Option<Name>,
+    ways: [bool; 2],
+    clicked: &mut Option<TitleClick>,
 ) -> bool {
     let style = ui.style();
     let palette = style.palette;
     let about = ty.help.split('\n').find(|it| !it.is_empty()).unwrap_or("");
-    let font = style.fonts.body;
+    let font = TEXT;
     let others = registry.iter().filter(|it| it.ty.key != ty.key);
     let others: Vec<(String, Name)> = others
         .map(|it| (label_of(&it.ty.key), it.ty.key.clone()))
@@ -640,6 +726,35 @@ fn page_title(
     let row = ui.allocate(Vec2::new(ui.available_size().x, height));
     let mut x = row.min.x + PAD;
     let middle = row.min.y + TITLE_H * 0.5 + 2.0;
+    if ways != [false; 2] {
+        let arrows = [
+            ("arrow-left", "back", "Back (Alt+Left)", TitleClick::Back),
+            (
+                "arrow-right",
+                "forward",
+                "Forward (Alt+Right)",
+                TitleClick::Forward,
+            ),
+        ];
+        // From the edge of the text below, as far as the picture of the arrow goes.
+        x -= 4.0;
+        for ((icon, name, tip, does), is_there) in arrows.into_iter().zip(ways) {
+            let rect = Rect::from_center_size(Pos2::new(x + WAY * 0.5, middle), Vec2::splat(WAY));
+            let arrow = Button::new("").icon(icons.get(icon).copied()).ghost();
+            ui.name_next(name);
+            if arrow
+                .tooltip(tip)
+                .enabled(is_there)
+                .at(rect)
+                .show(ui)
+                .clicked
+            {
+                *clicked = Some(does);
+            }
+            x += WAY;
+        }
+        x += 8.0;
+    }
     if let Some(&icon) = icons.get(icon_of(&ty.key)) {
         let center = Pos2::new(x + 10.0, middle);
         paint_icon(ui, icon, center, 20.0, own_colors(false));
@@ -659,8 +774,7 @@ fn page_title(
         while let Some(word) = words.get(next) {
             let at = origin + word.at;
             let Some(key) = word.link else {
-                ui.painter()
-                    .text(at, word.text, font, palette.text_secondary, None);
+                ui.painter().text(at, word.text, font, palette.text, None);
                 next += 1;
                 continue;
             };
@@ -684,17 +798,20 @@ fn page_title(
                 ui.painter()
                     .text(at, word.text, font, palette.accent_active, None);
             }
-            if link.hovered || focused {
-                let under = place.max.y - 1.5;
-                let (from, to) = (Pos2::new(place.min.x, under), Pos2::new(place.max.x, under));
-                ui.painter()
-                    .line_segment(from, to, 1.0, palette.accent_active);
-            }
+            // Always, and not only under the pointer: its colour alone does not say
+            // that it leads somewhere.
+            let under = place.max.y - 1.5;
+            let (from, to) = (Pos2::new(place.min.x, under), Pos2::new(place.max.x, under));
+            let line = match link.hovered || focused {
+                true => palette.accent_active,
+                false => palette.accent_active.with_alpha(0.5),
+            };
+            ui.painter().line_segment(from, to, 1.0, line);
             if link.hovered {
                 ui.ctx_mut().set_cursor_icon(CursorIcon::Pointer);
             }
             if link.clicked {
-                *linked = Some(key.clone());
+                *clicked = Some(TitleClick::Link(key.clone()));
             }
         }
     });
@@ -783,8 +900,8 @@ impl Page<'_> {
         let (from, to) = (Pos2::new(self.left, line), Pos2::new(self.right, line));
         ui.painter().line_segment(from, to, 1.0, palette.stroke);
         ui.add_space(8.0);
-        let font = ui.style().fonts.small;
-        self.text(ui, text, font, palette.text_secondary, FontFamily::Medium);
+        // Over its fields, and so larger and no dimmer than their names.
+        self.text(ui, text, GROUP, palette.text, FontFamily::Medium);
     }
 
     /// The name of a field, what it takes in a line of its own, and its help.
@@ -796,7 +913,7 @@ impl Page<'_> {
         ui.add_space(12.0);
         let (top, below) = (ui.cursor().y, ui.ctx().paint.len());
         let medium = FontFamily::Medium;
-        let name = self.text(ui, &label, style.fonts.body, palette.text, medium);
+        let name = self.text(ui, &label, TEXT, palette.text, medium);
         let id = ui.alloc_id(&label);
         let is_asked = self.path == self.asked;
         if let Some(node) = ui.record(id, WidgetKind::Label, &label, name) {
@@ -806,7 +923,7 @@ impl Page<'_> {
         ui.add_space(3.0);
         self.facts(ui, &facts_of(field));
         ui.add_space(3.0);
-        self.help(ui, &field.help, palette.text_secondary);
+        self.help(ui, &field.help, palette.text);
         if is_asked {
             self.place = Some(top);
             let mark = Rect::from_min_max(
@@ -824,13 +941,15 @@ impl Page<'_> {
         self.path.pop();
     }
 
-    /// What a field takes: its kind, then its limits and its default, which stand out.
+    /// What a field takes: its kind, then its limits and its default. One quiet line,
+    /// under the name and over what the field is for.
     fn facts(&mut self, ui: &mut Ui, facts: &[String]) {
         let style = ui.style();
-        let (dim, clear) = (style.palette.text_secondary, style.palette.text_mono);
+        let dim = style.palette.text_secondary;
         // Words in the font of words, numbers in that of numbers.
         let word = (FontFamily::Ui, style.fonts.body, dim);
-        let number = (FontFamily::Mono, style.fonts.mono, clear);
+        let number = (FontFamily::Mono, style.fonts.mono, dim);
+        let is_number = |text: &str| text.starts_with(|c: char| c.is_ascii_digit() || c == '-');
         let mut parts = Vec::new();
         for (place, fact) in facts.iter().enumerate() {
             if place > 0 {
@@ -839,7 +958,16 @@ impl Page<'_> {
             match (place, fact.strip_prefix("default ")) {
                 (0, _) => parts.push((fact.as_str(), word)),
                 (_, Some(value)) => parts.extend([("Default ", word), (value, number)]),
-                (_, None) => parts.push((fact.as_str(), number)),
+                // "0 to 10 m": the numbers of it alone, and the gaps as wide as in words.
+                (_, None) => {
+                    for (at, part) in fact.split(' ').enumerate() {
+                        if at > 0 {
+                            parts.push((" ", word));
+                        }
+                        let font = if is_number(part) { number } else { word };
+                        parts.push((part, font));
+                    }
+                }
             }
         }
         let sizes: Vec<Vec2> = (parts.iter())
@@ -851,7 +979,7 @@ impl Page<'_> {
         // In lines, and in one colour, if there is no room for them side by side.
         if self.left + all > self.right {
             let whole = facts.join(" \u{b7} ");
-            self.text(ui, &whole, number.1, clear, number.0);
+            self.text(ui, &whole, word.1, dim, word.0);
             return;
         }
         let height = sizes.iter().map(|size| size.y).fold(0.0, f32::max);
@@ -891,7 +1019,7 @@ impl Page<'_> {
     }
 
     /// One of the cases of a choice: its name in a frame, its help, and a line beside
-    /// all that belongs to it. The one in use has the look of what is selected.
+    /// all that belongs to it. The one in use says so.
     fn case(&mut self, ui: &mut Ui, case: &Case) {
         self.path.push(Step::Case(case.key.clone()));
         let style = ui.style();
@@ -907,22 +1035,15 @@ impl Page<'_> {
             Pos2::new(self.left, line.min.y),
             Vec2::new(size.x + 2.0 * CASE_PAD, CASE_H),
         );
+        // The one in use has the frame of the others, and says so beside it: lit as
+        // what is selected it looked like a tab to click.
         let rounding = style.rounding.small;
-        let color = match is_used {
-            true => {
-                ui.painter().selected_segment(frame, rounding, &style);
-                palette.selection_text
-            }
-            false => {
-                ui.painter().rect_filled(frame, rounding, palette.input);
-                ui.painter()
-                    .rect_stroke(frame, rounding, 1.0, palette.stroke);
-                palette.text
-            }
-        };
+        ui.painter().rect_filled(frame, rounding, palette.input);
+        ui.painter()
+            .rect_stroke(frame, rounding, 1.0, palette.stroke);
         let at = Pos2::new(frame.min.x + CASE_PAD, frame.center().y - size.y * 0.5);
         ui.painter()
-            .text_family(at, &label, font, color, None, mono);
+            .text_family(at, &label, font, palette.text, None, mono);
         if is_used {
             let font = style.fonts.body;
             let height = ui.painter().measure_text("In use", font, None).y;
@@ -938,7 +1059,7 @@ impl Page<'_> {
         self.left += INDENT;
         if !case.help.is_empty() {
             ui.add_space(4.0);
-            self.help(ui, &case.help, palette.text_secondary);
+            self.help(ui, &case.help, palette.text);
         }
         let from = ui.cursor().y;
         self.names.push(label.clone());
@@ -960,7 +1081,7 @@ impl Page<'_> {
 
     /// A help text, with a gap after each paragraph.
     fn help(&mut self, ui: &mut Ui, help: &str, color: Color) {
-        let font = ui.style().fonts.body;
+        let font = TEXT;
         for (count, text) in help.split('\n').filter(|it| !it.is_empty()).enumerate() {
             if count > 0 {
                 ui.add_space(6.0);
@@ -1098,6 +1219,40 @@ mod tests {
         let fields = Camera::describe().fields();
         let fov = fields.iter().find(|it| it.key == "fov").unwrap();
         assert_eq!(about_field(fov), "Angle · 30 to 120° · default 60°");
+    }
+
+    #[test]
+    fn back_leads_to_the_page_before_and_forward_to_it_again() {
+        let page = |help: &ComponentHelp| help.component.clone().unwrap_or_default();
+        let mut help = ComponentHelp::default();
+        // The first page has none before it.
+        help.show("camera".into(), &[]);
+        assert!(help.back.is_empty());
+        help.visit("collider".into(), &[Step::Field("shape".into())]);
+        // The same page again is no step.
+        help.visit("collider".into(), &[Step::Field("shape".into())]);
+        help.visit("rigid_body".into(), &[]);
+        assert_eq!(help.back.len(), 2);
+
+        help.step(true);
+        assert_eq!(page(&help), "collider");
+        assert_eq!(help.field, [Step::Field("shape".into())]);
+        assert!(help.goes_there, "to its field again");
+        help.step(true);
+        assert_eq!(page(&help), "camera");
+        assert!(!help.goes_there, "where it was scrolled to");
+        help.step(true);
+        assert_eq!(page(&help), "camera");
+
+        help.step(false);
+        assert_eq!(page(&help), "collider");
+        // What the search goes through is no step, and another choice ends the way forward.
+        help.go_to("sky".into(), &[]);
+        assert_eq!(help.forward.len(), 1);
+        help.visit("player".into(), &[]);
+        assert!(help.forward.is_empty());
+        help.step(true);
+        assert_eq!(page(&help), "sky");
     }
 
     #[test]

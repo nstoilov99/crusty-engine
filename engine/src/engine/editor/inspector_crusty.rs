@@ -17,7 +17,7 @@ use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     context_menu_at, context_menu_opens, format_number, show_tooltip_for, Button, Checkbox,
     CollapsingHeader, ComboBox, DragValue, EmptyState, HintStrip, Label, Popup, ScrollArea,
-    SelectableValue, TextEdit,
+    SelectableValue, TextEdit, Tooltip,
 };
 use hecs::Entity;
 use schema::{Field, Kind, Schema, Step, Type, Value};
@@ -600,11 +600,13 @@ fn render_brush(ui: &mut Ui, icon: Option<TextureId>, mode: &mut SculptMode, key
             mode.tool = TOOLS[clicked].0;
         }
         ui.add_space(4.0);
-        let radius = "How far the brush reaches from its middle";
-        let falloff = "How much of the brush fades out towards its edge";
-        let strength = "How much it does each time that it comes down. It does while it moves, \
-                        and while the button is held";
+        let radius = "How far the brush reaches from its middle.";
+        let falloff = "How much of the brush fades out towards its edge.";
+        let strength = "How much it does each time that it comes down. It does so while it \
+                        moves, and while the button is held.";
         let percent = 0.0..=100.0;
+        // Metres with one decimal, as everywhere. A share of the whole has its line: the
+        // reach of the brush is no part of anything.
         for (label, value, range, unit, tip, less, more) in [
             (
                 "Radius",
@@ -634,29 +636,43 @@ fn render_brush(ui: &mut Ui, icon: Option<TextureId>, mode: &mut SculptMode, key
                 Action::BRUSH_STRONGER,
             ),
         ] {
+            let is_share = unit == "%";
             property_row(ui, label, |ui| {
                 let width = ui.available_size().x;
                 let field = DragValue::new(value).range(range).speed(0.5).unit(unit);
-                let field = field.decimals(0).width(width).height(FIELD_H);
-                let field = field.range_line(true).fill(ui.style().palette.input);
+                let field = field.decimals(if is_share { 0 } else { 1 });
+                let field = field.width(width).height(FIELD_H);
+                let field = field.range_line(is_share).fill(ui.style().palette.input);
                 let field = field.show(ui);
                 if field.hovered {
                     let key = |action| keymap.chord_label(action).unwrap_or_default();
-                    let tip = format!("{tip} ({} and {})", key(less), key(more));
-                    show_tooltip_for(ui, field.rect, &tip);
+                    let title = format!("{label} ({} and {})", key(less), key(more));
+                    Tooltip::new(&title).meta(tip).show_for(ui, field.rect);
                 }
             });
             ui.add_space(4.0);
         }
-        let what = match mode.tool {
-            Tool::Raise | Tool::Lower => "Drag to sculpt. Shift swaps Raise and Lower.",
-            Tool::Smooth => "Drag to even out the ground.",
-            Tool::Flatten => "Drag to level the ground to where the drag begins.",
-        };
-        crusty_gui::widgets::Note::new(what).show(ui);
-        crusty_gui::widgets::Note::new("Escape takes a stroke back, then ends sculpting.").show(ui);
+        brush_hints(ui, mode);
         crusty_gui::widgets::Note::new("Objects on the ground stay where they are.").show(ui);
     });
+}
+
+/// What the mouse does with the brush that is on, as the keys of every other view are said.
+fn brush_hints(ui: &mut Ui, mode: &SculptMode) {
+    if !mode.is_on() {
+        crusty_gui::widgets::Note::new("Choose a tool to sculpt the ground.").show(ui);
+        return;
+    }
+    let back = ("Esc", "Take back");
+    let hints: &[(&str, &str)] = match mode.tool {
+        Tool::Raise => &[("Drag", "Raise"), ("Shift", "Lower"), back],
+        Tool::Lower => &[("Drag", "Lower"), ("Shift", "Raise"), back],
+        Tool::Smooth => &[("Drag", "Even out"), back],
+        Tool::Flatten => &[("Drag", "Level to where it begins"), back],
+    };
+    let width = ui.available_size().x - END_W;
+    let line = ui.allocate(Vec2::new(width, HintStrip::HEIGHT));
+    HintStrip::new(hints).show_in(ui, line);
 }
 
 /// Read-only streamed-world details (UE Landscape "Information" style).

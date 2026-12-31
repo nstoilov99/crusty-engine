@@ -56,7 +56,6 @@ const VALUE_FONT: f32 = 12.0;
 const SPEED_WORD_FROM: f32 = 900.0;
 const SNAP_MENU_W: f32 = 148.0;
 const CUSTOM_STEP_W: f32 = 76.0;
-const CUSTOM_ROW_H: f32 = 20.0;
 const BUTTON_GAP: f32 = 2.0;
 const SEPARATOR_W: f32 = 11.0;
 const BUTTON_W: f32 = 26.0;
@@ -215,7 +214,16 @@ struct Widths {
 }
 
 impl Overlay {
-    fn new(image: Rect, strip_hidden: bool, widths: Widths, turns: bool, can_sculpt: bool) -> Self {
+    /// `with_snaps`: the snapping has a place. While the game has the mouse it gives its room
+    /// to the chip of the play state, when both do not fit in the row.
+    fn new(
+        image: Rect,
+        strip_hidden: bool,
+        widths: Widths,
+        turns: bool,
+        can_sculpt: bool,
+        with_snaps: bool,
+    ) -> Self {
         let padded = |w: f32| w + 2.0 * GROUP_PAD;
         let sculpt_w = match can_sculpt {
             true => SEPARATOR_W + BUTTON_W,
@@ -241,7 +249,9 @@ impl Overlay {
             }
             yes
         };
-        let (view_fits, snap_fits, speed_fits) = (fits(view_w), fits(snap_w), fits(speed_w));
+        let view_fits = fits(view_w);
+        let snap_fits = with_snaps && fits(snap_w);
+        let speed_fits = fits(speed_w);
 
         let top = image.min.y + MARGIN;
         let group = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, GROUP_H));
@@ -270,6 +280,24 @@ impl Overlay {
             show_tabs,
             arrow: None,
         }
+    }
+
+    /// Where something `width` wide goes in the row of the tools, between those at the left
+    /// and those at the right: in the middle of the picture if it is free there. `None`
+    /// without the room.
+    fn free_in_row(&self, image: Rect, width: f32) -> Option<Rect> {
+        let left = [Some(self.tools), self.snap, self.view]
+            .into_iter()
+            .flatten();
+        let right = [self.speed, Some(self.full_size)].into_iter().flatten();
+        let from = left.map(|group| group.max.x).fold(image.min.x, f32::max) + GROUP_GAP;
+        let to = right.map(|group| group.min.x).fold(image.max.x, f32::min) - GROUP_GAP;
+        if to - from < width {
+            return None;
+        }
+        let x = (image.center().x - width * 0.5).clamp(from, to - width);
+        let at = Pos2::new(x.round(), self.tools.min.y);
+        Some(Rect::from_min_size(at, Vec2::new(width, GROUP_H)))
     }
 
     /// Whether the pointer at `at` is on one of them, and not on the picture.
@@ -330,7 +358,26 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     let turns = ctx.play.camera_is_the_editors();
     let can_sculpt = ctx.ground.is_some();
     let sculpts = ctx.ground.as_ref().is_some_and(|it| it.mode.is_on());
-    let mut overlay = Overlay::new(image_rect, ctx.strip_hidden, widths, turns, can_sculpt);
+    let overlay = |snaps| {
+        Overlay::new(
+            image_rect,
+            ctx.strip_hidden,
+            widths,
+            turns,
+            can_sculpt,
+            snaps,
+        )
+    };
+    // The game has the mouse: the snapping, which nothing uses then, makes room for the
+    // chip of the play state, so that the two are one row.
+    let chip_w = (ctx.play.mode != PlayMode::Edit).then(|| play_chip(ui, ctx.play).width);
+    let crowded = |overlay: &Overlay| {
+        let fits = |width| overlay.free_in_row(image_rect, width).is_some();
+        !turns && chip_w.is_some_and(|width| !fits(width))
+    };
+    let mut overlay = Some(overlay(true))
+        .filter(|it| !crowded(it))
+        .unwrap_or_else(|| overlay(false));
     // What is selected is out of view: an arrow at the edge leads to it.
     if ctx.play.mode == PlayMode::Edit && turns && !ctx.selection.world_selected() {
         let selected = ctx.selection.topmost(ctx.scene.world());
@@ -372,8 +419,17 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         if key_pressed(ui, 'r') {
             ctx.settings.tool_mode = ToolMode::Scale;
         }
+        // The keys of the View menu's "Show".
+        let held = ui.ctx().input.modifiers;
         if key_pressed(ui, 'g') {
-            ctx.settings.grid_visible = !ctx.settings.grid_visible;
+            let shown = match held.contains(Modifiers::SHIFT) {
+                true => &mut ctx.settings.gizmos_visible,
+                false => &mut ctx.settings.grid_visible,
+            };
+            *shown = !*shown;
+        }
+        if held.contains(Modifiers::ALT) && key_pressed(ui, 'c') {
+            ctx.settings.collision_visible = !ctx.settings.collision_visible;
         }
     }
 
@@ -653,7 +709,7 @@ fn arrow_rect(image: Rect, away: Vec2) -> Option<Rect> {
     let half = room.size() * 0.5;
     let reach = (half.x / away.x.abs().max(1e-3)).min(half.y / away.y.abs().max(1e-3));
     let center = room.center() + away * reach;
-    Some(Rect::from_center_size(center, Vec2::splat(BUTTON_H)))
+    Some(Rect::from_center_size(center, Vec2::splat(ARROW)))
 }
 
 /// A round button at `rect`, with an arrow to the side `away` where the
@@ -665,7 +721,7 @@ fn selection_arrow(ui: &mut Ui, rect: Rect, away: Vec2, tooltip: &str) -> bool {
     ui.name_next("frame selection");
     let (resp, focused) = ui.interact_tab_stop(id, rect);
     ui.record(id, crusty_gui::ui_tree::WidgetKind::Button, tooltip, rect);
-    let radius = BUTTON_H * 0.5;
+    let radius = ARROW * 0.5;
     let fill = match resp.hovered {
         true => style.palette.hover,
         false => style.palette.window,
@@ -678,20 +734,23 @@ fn selection_arrow(ui: &mut Ui, rect: Rect, away: Vec2, tooltip: &str) -> bool {
     } else {
         color
     };
-    ui.painter().circle_stroke(center, radius, 1.0, line);
+    // Thick enough to be found on a picture of any colour.
+    ui.painter().circle_stroke(center, radius - 1.0, 2.0, line);
     let toward = match away.x.abs() > away.y.abs() {
         true if away.x > 0.0 => ChevronDirection::Right,
         true => ChevronDirection::Left,
         false if away.y > 0.0 => ChevronDirection::Down,
         false => ChevronDirection::Up,
     };
-    paint_chevron(ui.painter().paint_mut(), center, 4.0, 1.5, toward, color);
+    paint_chevron(ui.painter().paint_mut(), center, 5.0, 2.0, toward, color);
     tool_tooltip(ui, rect, tooltip, focused);
     resp.clicked
 }
 
 /// From the edge of the picture to the middle of the arrow to the selection.
-const ARROW_INSET: f32 = 24.0;
+const ARROW_INSET: f32 = 26.0;
+/// Across the round button of that arrow.
+const ARROW: f32 = 28.0;
 
 /// While the game runs: a line around the picture in the colour of the state,
 /// and a chip that names the state and the keys that leave it. The colour
@@ -703,43 +762,29 @@ fn play_frame(ui: &mut Ui, image: Rect, overlay: &Overlay, play: PlayView) {
     let style = ui.style();
     let color = play_color(play.mode);
     let inside = image.shrink(PLAY_FRAME * 0.5);
-    ui.painter().rect_stroke(inside, 0.0, PLAY_FRAME, color);
-
-    let state = state_label(play);
-    // Always the same three keys, in this order.
-    let pause = match play.mode {
-        PlayMode::Paused => "Resume",
-        _ => "Pause",
-    };
-    let eject = match play.ejected {
-        true => "Back to the game",
-        false => "Eject",
-    };
-    let hints = [("F6", pause), ("F8", eject), ("F5", "Stop")];
-    let hints = HintStrip::new(&hints);
-    let (font, gap, pad, dot) = (style.fonts.body, 6.0, 8.0, 6.0);
-    let medium = FontFamily::Medium;
-    let state_w = ui
-        .painter()
-        .measure_text_family(state, font, None, medium)
-        .x;
-    let width = pad + dot + gap + state_w + 2.0 * gap + hints.width(ui) + pad;
-    // In the row of the tools, in the middle, or under it when they are in the way.
-    let size = Vec2::new(width.ceil(), GROUP_H);
-    let x = (image.center().x - size.x * 0.5).round();
-    let mut rect = Rect::from_min_size(Pos2::new(x, overlay.tools.min.y), size);
-    let groups = [overlay.snap, overlay.view, overlay.speed];
-    let mut groups = groups
-        .into_iter()
-        .flatten()
-        .chain([overlay.tools, overlay.full_size]);
-    let meets = |group: Rect| {
-        let both = group.expand(GROUP_GAP).intersect(rect);
-        both.width() > 0.0 && both.height() > 0.0
-    };
-    if groups.any(meets) {
-        rect = rect.translate(Vec2::new(0.0, GROUP_H + GROUP_GAP));
+    match play.mode {
+        // Yellow is also what is selected in the picture: broken, the line is
+        // not taken for that, and says "paused" without its colour.
+        PlayMode::Paused => dashed_frame(ui, image, color),
+        _ => ui.painter().rect_stroke(inside, 0.0, PLAY_FRAME, color),
     }
+
+    let PlayChip {
+        state,
+        hints,
+        state_w,
+        width,
+    } = play_chip(ui, play);
+    let hints = HintStrip::new(&hints);
+    let (font, gap, pad, dot) = (style.fonts.body, CHIP_GAP, CHIP_PAD, CHIP_DOT);
+    let medium = FontFamily::Medium;
+    // In the row of the tools, or under it in the middle when they leave no room.
+    let under = || {
+        let x = (image.center().x - width * 0.5).round();
+        let at = Pos2::new(x, overlay.tools.max.y + GROUP_GAP);
+        Rect::from_min_size(at, Vec2::new(width, GROUP_H))
+    };
+    let rect = overlay.free_in_row(image, width).unwrap_or_else(under);
     if rect.min.x < image.min.x + MARGIN || rect.max.y > image.max.y - MARGIN {
         return;
     }
@@ -759,6 +804,69 @@ fn play_frame(ui: &mut Ui, image: Rect, overlay: &Overlay, play: PlayView) {
     x += state_w + 2.0 * gap;
     let keys = Rect::from_min_max(Pos2::new(x, rect.min.y), rect.max);
     hints.show_in(ui, keys);
+}
+
+/// The chip of the play state: its words, and how wide it is with them.
+struct PlayChip {
+    state: &'static str,
+    hints: [(&'static str, &'static str); 3],
+    state_w: f32,
+    width: f32,
+}
+
+const CHIP_GAP: f32 = 6.0;
+const CHIP_PAD: f32 = 8.0;
+const CHIP_DOT: f32 = 6.0;
+
+fn play_chip(ui: &mut Ui, play: PlayView) -> PlayChip {
+    let state = state_label(play);
+    // Always the same three keys, in this order.
+    let pause = match play.mode {
+        PlayMode::Paused => "Resume",
+        _ => "Pause",
+    };
+    let eject = match play.ejected {
+        true => "Back to the Game",
+        false => "Eject",
+    };
+    let hints = [("F6", pause), ("F8", eject), ("F5", "Stop")];
+    let font = ui.style().fonts.body;
+    let medium = FontFamily::Medium;
+    let state_w = ui
+        .painter()
+        .measure_text_family(state, font, None, medium)
+        .x;
+    let keys = HintStrip::new(&hints).width(ui);
+    let width = CHIP_PAD + CHIP_DOT + CHIP_GAP + state_w + 2.0 * CHIP_GAP + keys + CHIP_PAD;
+    PlayChip {
+        state,
+        hints,
+        state_w,
+        width: width.ceil(),
+    }
+}
+
+/// The line around the picture, broken into dashes.
+fn dashed_frame(ui: &mut Ui, image: Rect, color: Color) {
+    const DASH: f32 = 12.0;
+    const BETWEEN: f32 = 6.0;
+    let mut painter = ui.painter();
+    let mut x = image.min.x;
+    while x < image.max.x {
+        let size = Vec2::new(DASH.min(image.max.x - x), PLAY_FRAME);
+        for y in [image.min.y, image.max.y - PLAY_FRAME] {
+            painter.rect_filled(Rect::from_min_size(Pos2::new(x, y), size), 0.0, color);
+        }
+        x += DASH + BETWEEN;
+    }
+    let mut y = image.min.y;
+    while y < image.max.y {
+        let size = Vec2::new(PLAY_FRAME, DASH.min(image.max.y - y));
+        for x in [image.min.x, image.max.x - PLAY_FRAME] {
+            painter.rect_filled(Rect::from_min_size(Pos2::new(x, y), size), 0.0, color);
+        }
+        y += DASH + BETWEEN;
+    }
 }
 
 fn drag_of_box<'a>(ui: &'a mut Ui) -> &'a mut DragTracker {
@@ -926,13 +1034,13 @@ fn transform_tools(
         (
             "space-world",
             "G",
-            "Space: World. The handles follow the world's axes (click for Local)",
+            "Space: World\nThe handles follow the world's axes. Click for Local.",
         )
     } else {
         (
             "space-local",
             "L",
-            "Space: Local. The handles follow the object's own axes (click for World)",
+            "Space: Local\nThe handles follow the object's own axes. Click for World.",
         )
     };
     let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W, BUTTON_H));
@@ -950,7 +1058,8 @@ fn transform_tools(
         x = separator(ui, rect, r.max.x);
         let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W, BUTTON_H));
         let icon = icons.get("terrain").copied();
-        let tooltip = "Sculpt the ground";
+        let tooltip = "Sculpt Ground\nRaise, lower, smooth and flatten the ground with a brush. \
+                       Esc takes a stroke back, then ends sculpting.";
         let colors = Some(own_colors(false));
         if pill_button(
             ui, r, icon, "\u{25b2}", sculpts, colors, "sculpt", tooltip, off,
@@ -1049,7 +1158,7 @@ fn view_menu(
     ui.name_next("view menu");
     let button = button.at(Rect::from_min_size(at, size)).show(ui);
     let opens = Opens::by(ui, button.clicked);
-    popup(ui, id, &button, 150.0, opens, |ui| {
+    popup(ui, id, &button, 150.0, opens, |ui, _| {
         ui.named("view menu", |ui| {
             ui.menu_group_header("Shading");
             ui.menu_radio("Lit", &mut settings.shading, Shading::Lit);
@@ -1058,8 +1167,8 @@ fn view_menu(
             }
             ui.menu_group_header("Show");
             ui.menu_check("Grid", Some("G"), &mut settings.grid_visible);
-            ui.menu_check("Gizmos", None, &mut settings.gizmos_visible);
-            ui.menu_check("Collision", None, &mut settings.collision_visible);
+            ui.menu_check("Gizmos", Some("Shift+G"), &mut settings.gizmos_visible);
+            ui.menu_check("Collision", Some("Alt+C"), &mut settings.collision_visible);
         });
     });
 }
@@ -1142,9 +1251,6 @@ fn pill_button(
         node.enabled = off.is_none();
     }
     let rounding = style.rounding.small;
-    if focused {
-        focus_ring(ui, rect, rounding);
-    }
     tool_tooltip(ui, rect, off.unwrap_or(tooltip), focused);
     if off.is_some() {
         let faded = match tint {
@@ -1152,6 +1258,9 @@ fn pill_button(
             None => style.palette.text_disabled,
         };
         paint_icon_centered(ui, rect, icon, fallback, faded);
+        if focused {
+            focus_ring(ui, rect, rounding);
+        }
         return false;
     }
     let hovered = resp.hovered;
@@ -1173,6 +1282,10 @@ fn pill_button(
         style.palette.text_secondary
     });
     paint_icon_centered(ui, rect, icon, fallback, tint);
+    // Last, so that the fill of a tool that is selected does not cover it.
+    if focused {
+        focus_ring(ui, rect, rounding);
+    }
     resp.clicked
 }
 
@@ -1184,10 +1297,15 @@ fn focus_ring(ui: &mut Ui, rect: Rect, rounding: Rounding) {
 
 /// The name of a tool under it, for the pointer and for the keyboard.
 fn tool_tooltip(ui: &mut Ui, rect: Rect, text: &str, focused: bool) {
+    // The name and the key in the first line, what it does below.
+    let tooltip = match text.split_once('\n') {
+        Some((name, more)) => Tooltip::new(name).meta(more),
+        None => Tooltip::new(text),
+    };
     if ui.contains_pointer(rect) {
-        Tooltip::new(text).under(rect).show_for(ui, rect);
+        tooltip.under(rect).show_for(ui, rect);
     } else if focused {
-        Tooltip::new(text).show_focused(ui, rect);
+        tooltip.show_focused(ui, rect);
     }
 }
 
@@ -1290,9 +1408,12 @@ pub(super) fn curve_snap(
 }
 
 impl SnapTool {
-    /// How wide it is with `step` as its value.
+    /// How wide it is: as its longest step needs, whatever `step` is now, so that choosing
+    /// another moves nothing beside it. Only a longer one that somebody typed makes it wider.
     fn width_for(&self, ui: &mut Ui, step: f32) -> f32 {
-        split_width(ui, &self.text(step), self.width)
+        let steps = self.steps.iter().copied().chain([step]);
+        let widths = steps.map(|step| split_width(ui, &self.text(step), self.width));
+        widths.fold(self.width, f32::max)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1308,9 +1429,21 @@ impl SnapTool {
     ) {
         let id = Id::new(("vp_snap", self.name));
         // The state in words too: the colour alone must not say it.
-        let state = if *on { "on" } else { "off" };
-        let tooltip = format!("{}: {state} (click to switch)", self.tooltip);
-        let steps = format!("{}: choose the step", self.tooltip);
+        let (state, click) = match *on {
+            true => ("on", "Click to switch it off."),
+            false => ("off", "Click to switch it on."),
+        };
+        let tooltip = format!(
+            "{}: {state}\n{click} Hold Ctrl to turn it round.",
+            self.tooltip
+        );
+        let steps = match *on {
+            true => format!("{} step\nChoose the step.", self.tooltip),
+            false => format!(
+                "{} step\n{} is off. Choosing a step switches it on.",
+                self.tooltip, self.tooltip
+            ),
+        };
         let split = split_button_chrome(
             ui,
             Rect::from_min_size(at, Vec2::new(width, BUTTON_H)),
@@ -1326,35 +1459,54 @@ impl SnapTool {
         if split.switched {
             *on = !*on;
         }
-        popup(ui, id, &split.list, SNAP_MENU_W, split.opens, |ui| {
-            ui.named(self.name, |ui| {
-                for &offered in self.steps {
-                    SelectableValue::new(step, offered, self.text(offered)).show(ui);
-                }
-                ui.separator();
-                if !self.steps.contains(step) {
-                    let size = Vec2::new(ui.available().width(), CUSTOM_ROW_H);
-                    let row = Rect::from_min_size(ui.cursor(), size);
-                    let style = ui.style();
-                    let rounding = style.rounding.small;
-                    ui.painter().selected_row(row, rounding, &style);
-                }
-                ui.horizontal(|ui| {
-                    // Under the numbers above it.
-                    ui.add_space(8.0);
-                    Label::new("Custom").show(ui);
-                    ui.name_next("custom");
-                    DragValue::new(step)
-                        .range(self.range.clone())
-                        .speed(self.speed)
-                        .min_decimals(0)
-                        .decimals(5)
-                        .unit(self.unit)
-                        .width(CUSTOM_STEP_W)
-                        .show(ui);
+        let before = *step;
+        // A list that a key opened has the keyboard on the step that is chosen.
+        popup(
+            ui,
+            id,
+            &split.list,
+            SNAP_MENU_W,
+            split.opens,
+            |ui, starts| {
+                ui.named(self.name, |ui| {
+                    for &offered in self.steps {
+                        let is_current = *step == offered;
+                        let row = SelectableValue::new(step, offered, self.text(offered)).show(ui);
+                        if starts && is_current {
+                            ui.ctx_mut().memory.focused_widget = Some(row.id);
+                        }
+                    }
+                    ui.separator();
+                    let height = ui.style().metrics.control_height;
+                    if !self.steps.contains(step) {
+                        let size = Vec2::new(ui.available().width(), height);
+                        let row = Rect::from_min_size(ui.cursor(), size);
+                        let style = ui.style();
+                        let rounding = style.rounding.small;
+                        ui.painter().selected_row(row, rounding, &style);
+                    }
+                    // A row, so that the word is level with the number in its field.
+                    ui.row(height, |ui| {
+                        // Under the numbers above it.
+                        ui.add_space(8.0);
+                        Label::new("Custom").show(ui);
+                        ui.name_next("custom");
+                        DragValue::new(step)
+                            .range(self.range.clone())
+                            .speed(self.speed)
+                            .min_decimals(0)
+                            .decimals(5)
+                            .unit(self.unit)
+                            .width(CUSTOM_STEP_W)
+                            .show(ui);
+                    });
                 });
-            });
-        });
+            },
+        );
+        // Somebody who chooses a step wants it used.
+        if *step != before {
+            *on = true;
+        }
     }
 
     /// The step with its unit, short enough for the button. The field in the menu has all
@@ -1460,7 +1612,8 @@ fn split_button_chrome(
     let list_rounding = if on.is_some() { right } else { rounding };
     ui.painter()
         .rect_filled(total_rect, rounding, style.palette.header);
-    // On: the look of every tool that is on, the fill and the line under it.
+    // On: the look of every tool that is on, the fill and the line under it,
+    // and the icon as bright as text. Off: no fill, and the icon gray.
     if enabled && usable {
         ui.painter().selected_segment(icon_rect, left, &style);
     }
@@ -1478,7 +1631,7 @@ fn split_button_chrome(
     let palette = style.palette;
     let tint = match (usable, enabled) {
         (false, _) => palette.text_disabled,
-        (true, true) => palette.accent_active,
+        (true, true) => palette.text,
         (true, false) => palette.text_secondary,
     };
     paint_icon_centered(ui, icon_rect, icon, fallback, tint);
@@ -1552,8 +1705,8 @@ fn camera_speed_button(
     settings: &mut ViewportSettings,
 ) {
     let id = Id::new("vp_camera_speed");
-    let tooltip =
-        "Camera speed: how fast the camera flies (hold the right mouse button and turn the wheel)";
+    let tooltip = "Camera speed\nHow fast the camera flies. Hold the right mouse button and turn \
+                   the wheel to change it.";
     let split = split_button_chrome(
         ui,
         rect,
@@ -1569,7 +1722,7 @@ fn camera_speed_button(
 
     let camera_speed = &mut settings.camera_speed;
     let camera_speed_scalar = &mut settings.camera_speed_scalar;
-    popup(ui, id, &split.list, 180.0, split.opens, |ui| {
+    popup(ui, id, &split.list, 180.0, split.opens, |ui, _| {
         ui.named("camera speed", |ui| {
             let style = ui.style();
             ui.menu_group_header("Camera speed");
@@ -1668,22 +1821,31 @@ fn speed_text(speed: f32, picture_w: f32) -> String {
 /// The list of the button `opener`, hanging under it: opened or closed as
 /// `opens` says, then drawn if it is open. One that a key opened takes the
 /// keyboard, and gives it back to its button when it closes.
+/// `body` hears whether a key opened it in this frame: it may give the
+/// keyboard to the widget of the value that is chosen. Else the first has it.
 fn popup(
     ui: &mut Ui,
     id: Id,
     opener: &Response,
     width: f32,
     opens: Opens,
-    body: impl FnOnce(&mut Ui),
+    body: impl FnOnce(&mut Ui, bool),
 ) {
     match opens {
-        Opens::No => {}
+        Opens::No | Opens::ByKey => {}
         Opens::ByPointer => Popup::toggle(ui, id),
-        Opens::ByKey => Popup::toggle_by_key(ui, id),
     }
+    let had_keys = ui.ctx().memory.focused_widget;
+    if opens == Opens::ByKey {
+        Popup::toggle(ui, id);
+    }
+    let starts = opens == Opens::ByKey && Popup::is_open(ui, id);
     Popup::new(id, opener.rect, width)
         .opener(opener.id)
-        .show(ui, body);
+        .show(ui, |ui| body(ui, starts));
+    if starts && ui.ctx().memory.focused_widget == had_keys {
+        ui.ctx_mut().memory.focus_scope_requested = Some(id.with("popup_area"));
+    }
 }
 
 #[cfg(test)]
@@ -1707,7 +1869,7 @@ mod tests {
                 view: 78.0,
                 speed: 60.0,
             };
-            let overlay = Overlay::new(image, false, widths, true, can_sculpt);
+            let overlay = Overlay::new(image, false, widths, true, can_sculpt, true);
             let groups = [
                 Some(overlay.tools),
                 overlay.snap,

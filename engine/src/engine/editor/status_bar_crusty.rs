@@ -62,6 +62,8 @@ pub struct SaveTarget<'a> {
 }
 
 const CHIP_H: f32 = 22.0;
+/// Between two chips of the bottom panel.
+const CHIP_GAP: f32 = 8.0;
 const MONO_SIZE: f32 = 11.0;
 /// Words, where a number beside them is in `MONO_SIZE`.
 const WORD_SIZE: f32 = 12.0;
@@ -278,9 +280,9 @@ fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, Men
     let save = &ctx.save;
     let key = save.key.map(|key| format!(" ({key})")).unwrap_or_default();
     let tooltip = match (save.blocked, save.unsaved) {
-        (Some(reason), _) => format!("Save {}: {reason}", save.name),
+        (Some(reason), _) => format!("Save {}{key}\n{reason}", save.name),
         (None, true) => format!("Save {}{key}", save.name),
-        (None, false) => format!("Save {}{key}: no changes", save.name),
+        (None, false) => format!("Save {}{key}\nNothing to save.", save.name),
     };
     let icon = if save.unsaved { "save-changes" } else { "save" };
     let mut button = bar_button(ctx.icons.get(icon), "Save")
@@ -288,10 +290,10 @@ fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, Men
         .enabled(save.blocked.is_none())
         .tooltip(tooltip);
     if !save.unsaved {
-        // Faded, since there is nothing to save. A click still saves: a scene
-        // without a file gets its name that way.
-        let faded = ui.style().palette.text_disabled;
-        button = button.text_color(faded).icon_tint(faded);
+        // Quiet, since there is nothing to save, but to be read: it is what one looks for.
+        // A click still saves: a scene without a file gets its name that way.
+        let quiet = ui.style().palette.text_secondary;
+        button = button.text_color(quiet).icon_tint(quiet);
     } else {
         button = button.text_color(ui.style().palette.text);
     }
@@ -349,17 +351,14 @@ fn panel_chip(ui: &mut Ui, ctx: &mut StatusBarCtx, x: f32, y: f32, spec: Chip) -
     if let Some(node) = ui.record(id, WidgetKind::Button, label, chip) {
         node.checked = Some(is_showing);
     }
-    // Never filled as something selected: the panel's own tab has the line,
-    // and here the brighter text says that it shows.
+    // Never filled as something selected: the panel's own tab has the line.
     if resp.hovered {
         ui.painter()
             .rect_filled(chip, style.rounding.small, style.palette.hover);
     }
-    let text_col = if is_showing {
-        style.palette.text
-    } else {
-        style.palette.text_secondary
-    };
+    // As bright as Save beside them: a button, where the gray words of the bar
+    // only say what goes on.
+    let text_col = style.palette.text;
     if let Some(tex) = icon_tex {
         let center = Pos2::new(chip.min.x + 9.0 + 8.0, chip.center().y);
         let tint = if own_colors {
@@ -393,7 +392,7 @@ fn panel_chip(ui: &mut Ui, ctx: &mut StatusBarCtx, x: f32, y: f32, spec: Chip) -
         ctx.dock_state.toggle_panel(tab);
     }
 
-    chip.max.x + 4.0
+    chip.max.x + CHIP_GAP
 }
 
 /// A number on a pill in a translucent `color`: how many of `name` there are.

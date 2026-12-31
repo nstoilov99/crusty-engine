@@ -305,7 +305,7 @@ fn play(ui: &mut Ui, rows: &mut Rows, p: &mut PlaySettings, d: &PlaySettings) {
     let words = ["Server address", "Where the Play button finds the server"];
     let (mut why, mut fix) = (address_problem(&p.host), None);
     if p.mode == NetPlayMode::ListenServer && local_port(&p.host).is_none() {
-        why = Some("Host a game runs the server here, and this address is another computer.");
+        why = Some("Host a Game runs the server here, and this address is another computer.");
         fix = Some("Use This Computer".to_string());
     }
     rows.problem(why, fix);

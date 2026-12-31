@@ -1,0 +1,142 @@
+(
+    version: 1,
+    name: "saved",
+    entities: [
+        (
+            name: "Sky",
+            guid: Some("82876e1c-4f0b-438c-9fd1-ea3fc07376a7"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (0.0, 0.0, 4.0),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+                (
+                    type: "Sky",
+                    hour: 9.5,
+                    day_minutes: 0.0,
+                    tilt: 30.0,
+                    air: 1.0,
+                    haze: 1.0,
+                    fog: 0.0,
+                    fog_base: 0.0,
+                    fog_falloff: 100.0,
+                ),
+            ],
+        ),
+        (
+            name: "Sun",
+            guid: Some("f9bf111e-3b41-4c7a-bf4b-f3c4eb4cfe3a"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (0.0, 0.0, 5.0),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+                (
+                    type: "DirectionalLight",
+                    direction: (0.0, 0.0, -1.0),
+                    color: (1.0, 1.0, 1.0),
+                    intensity: 4.0,
+                    shadow_enabled: true,
+                    shadow_normal_offset: 4.0,
+                ),
+            ],
+        ),
+        (
+            name: "Floor",
+            guid: Some("a706dd2f-4d19-4e6f-a382-75bc38fcbe91"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (0.0, 0.0, -0.5),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (200.0, 200.0, 1.0),
+                ),
+                (
+                    type: "MeshRenderer",
+                    mesh_path: "__primitive__/Cube",
+                    material_paths: [
+                        "materials/floor.material",
+                    ],
+                    visible: true,
+                    cast_shadows: true,
+                    receive_shadows: true,
+                    base_color_factor: (1.0, 1.0, 1.0, 1.0),
+                    metallic_factor: 1.0,
+                    roughness_factor: 0.5,
+                    emissive_factor: (0.0, 0.0, 0.0),
+                ),
+                (
+                    type: "RigidBody",
+                    body_type: "Static",
+                    mass: 1.0,
+                    linear_damping: 0.05,
+                    angular_damping: 0.05,
+                    can_sleep: true,
+                    gravity_scale: 1.0,
+                    lock_rotation: (false, false, false),
+                    continuous_collision: false,
+                ),
+                (
+                    type: "Collider",
+                    shape: {
+                        "type": "Cuboid",
+                        "half_extents": (100.0, 100.0, 0.5),
+                    },
+                    friction: 0.5,
+                    restitution: 0.3,
+                    is_sensor: false,
+                ),
+            ],
+        ),
+        (
+            name: "Cube",
+            guid: Some("2a98f501-af37-497f-9492-6c2e801cb6f9"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (0.0, 0.0, 0.5),
+                    rotation: (0.0, 0.0, 0.0, 1.0),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+                (
+                    type: "MeshRenderer",
+                    mesh_path: "__primitive__/Cube",
+                    material_paths: [],
+                    visible: true,
+                    cast_shadows: true,
+                    receive_shadows: true,
+                    base_color_factor: (1.0, 1.0, 1.0, 1.0),
+                    metallic_factor: 0.0,
+                    roughness_factor: 0.5,
+                    emissive_factor: (0.0, 0.0, 0.0),
+                ),
+            ],
+        ),
+        (
+            name: "Camera",
+            guid: Some("5ec65277-c5a7-42f6-a5d6-f62d4a1c10dc"),
+            components: [
+                (
+                    type: "Transform",
+                    position: (-5.0, -3.9, 2.1),
+                    rotation: (-0.039676778, 0.11522973, 0.3231414, 0.9384708),
+                    scale: (1.0, 1.0, 1.0),
+                ),
+                (
+                    type: "Camera",
+                    fov: 60.0,
+                    near: 0.1,
+                    far: 1000.0,
+                    active: true,
+                    projection: "Perspective",
+                    clear_color: (0.1, 0.1, 0.15),
+                    priority: 0,
+                ),
+            ],
+        ),
+    ],
+)

@@ -1,4 +1,4 @@
-//! M9.6 P4: editor "Host a game" launcher. SpacetimeDB has no
+//! M9.6 P4: editor "Host a Game" launcher. SpacetimeDB has no
 //! true listen server — the sim always runs in the SpacetimeDB process —
 //! so this runs `cargo xtask host`, then the editor joins as a regular
 //! client. The server deliberately outlives play-exit;

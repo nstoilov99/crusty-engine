@@ -17,16 +17,16 @@ impl NetPlayMode {
     /// What the user reads for it, everywhere.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Standalone => "Single player",
-            Self::Client => "Join a server",
-            Self::ListenServer => "Host a game",
+            Self::Standalone => "Single Player",
+            Self::Client => "Join a Server",
+            Self::ListenServer => "Host a Game",
         }
     }
 }
 
 /// Persisted inside the editor layout file (`#[serde(default)]`, so old
 /// layouts still parse). Defaults mirror `net_config.ron` defaults, so
-/// "Join a server" against `cargo xtask host` works with zero config.
+/// "Join a Server" against `cargo xtask host` works with zero config.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaySettings {

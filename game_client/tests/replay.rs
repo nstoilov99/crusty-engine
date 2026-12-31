@@ -707,32 +707,34 @@ mod editor {
             (frame: 26, do: AssertNamed),
             (frame: 26, do: AssertWidget(widget: \"{TAB}/params/speed\", value: \"0.00\")),
             (frame: 26, do: AssertWidget(widget: \"dock/anim_preview/play\")),
-            (frame: 27, do: Click(widget: \"{TAB}/nodes/Upper body\")),
-            (frame: 32, do: AssertNamed),
-            (frame: 32, do: AssertWidget(widget: \"dock/graph_details/Weight\", value: \"Aim\")),
+            // The graph opens at full size on its last node: see all of it.
+            (frame: 27, do: Click(widget: \"{TAB}/Fit all\")),
+            (frame: 32, do: Click(widget: \"{TAB}/nodes/Upper body\")),
+            (frame: 37, do: AssertNamed),
+            (frame: 37, do: AssertWidget(widget: \"dock/graph_details/Weight\", value: \"Aim\")),
             // Into the state machine: states and transitions.
-            (frame: 33, do: DoubleClick(widget: \"{TAB}/nodes/State Machine\")),
-            (frame: 44, do: AssertNamed),
-            (frame: 44, do: AssertWidget(widget: \"{TAB}/nodes/Entry\")),
-            (frame: 44, do: AssertWidget(widget: \"{TAB}/nodes/Upper body\", exists: false)),
-            (frame: 45, do: Click(widget: \"{TAB}/nodes/Idle -> Locomotion\")),
-            (frame: 50, do: AssertNamed),
-            (frame: 50, do: AssertWidget(widget: \"dock/graph_details/Duration\", value: \"0.15 s\")),
+            (frame: 38, do: DoubleClick(widget: \"{TAB}/nodes/State Machine\")),
+            (frame: 49, do: AssertNamed),
+            (frame: 49, do: AssertWidget(widget: \"{TAB}/nodes/Entry\")),
+            (frame: 49, do: AssertWidget(widget: \"{TAB}/nodes/Upper body\", exists: false)),
+            (frame: 50, do: Click(widget: \"{TAB}/nodes/Idle -> Locomotion\")),
+            (frame: 55, do: AssertNamed),
+            (frame: 55, do: AssertWidget(widget: \"dock/graph_details/Duration\", value: \"0.15 s\")),
             // The rule opens over the machine: both canvases are in the tree.
-            (frame: 51, do: DoubleClick(widget: \"{TAB}/nodes/Idle -> Locomotion\")),
-            (frame: 62, do: AssertNamed),
-            (frame: 62, do: AssertWidget(widget: \"{TAB}/rule/nodes/Result/in/value\", checked: true)),
-            (frame: 62, do: AssertWidget(widget: \"{TAB}/nodes/Idle\")),
-            (frame: 63, do: Click(widget: \"{TAB}/close rule\")),
-            (frame: 68, do: AssertWidget(widget: \"{TAB}/rule/nodes/Result\", exists: false)),
+            (frame: 56, do: DoubleClick(widget: \"{TAB}/nodes/Idle -> Locomotion\")),
+            (frame: 67, do: AssertNamed),
+            (frame: 67, do: AssertWidget(widget: \"{TAB}/rule/nodes/Result/in/value\", checked: true)),
+            (frame: 67, do: AssertWidget(widget: \"{TAB}/nodes/Idle\")),
+            (frame: 68, do: Click(widget: \"{TAB}/close rule\")),
+            (frame: 73, do: AssertWidget(widget: \"{TAB}/rule/nodes/Result\", exists: false)),
             // Back out by the breadcrumb.
-            (frame: 69, do: Click(widget: \"{TAB}/breadcrumb/locomotion_demo.animgraph\")),
-            (frame: 74, do: AssertWidget(widget: \"{TAB}/nodes/Upper body\")),
-            (frame: 74, do: AssertNamed),
+            (frame: 74, do: Click(widget: \"{TAB}/breadcrumb/locomotion_demo.animgraph\")),
+            (frame: 79, do: AssertWidget(widget: \"{TAB}/nodes/Upper body\")),
+            (frame: 79, do: AssertNamed),
         ])",
             open = open_asset(8, "graphs/locomotion_demo.animgraph"),
         );
-        dump("walk-anim", "76", Some(&steps));
+        dump("walk-anim", "81", Some(&steps));
     }
 
     /// The other document editors, each on a file of its kind: the first
@@ -1157,7 +1159,7 @@ mod editor {
                 (frame: 13, do: Tap(key: Space, with: [ControlLeft])),
                 (frame: 21, do: Click(widget: \"toolbar/play settings\")),
                 (frame: 26, do: AssertNamed),
-                (frame: 26, do: AssertWidget(widget: \"toolbar/play settings/Mode/Single player\", checked: true)),
+                (frame: 26, do: AssertWidget(widget: \"toolbar/play settings/Mode/Single Player\", checked: true)),
                 (frame: 27, do: Tap(key: Escape)),
                 (frame: 28, do: MoveTo(Widget(\"dock/hierarchy/entities/Floor\"))),
                 (frame: 29, do: Scroll(-20)),

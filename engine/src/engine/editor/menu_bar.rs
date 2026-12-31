@@ -29,6 +29,8 @@ pub enum MenuAction {
     OpenSample(&'static Sample),
     /// Show the start screen
     OpenStartScreen,
+    /// Forget the scenes of Open Recent
+    ClearRecentScenes,
     /// Show what the components are for
     OpenComponentHelp,
     /// Save the current scene

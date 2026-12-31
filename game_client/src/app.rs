@@ -2012,6 +2012,10 @@ impl App {
             MenuAction::OpenStartScreen => {
                 self.handle_editor_action(EditorAction::OpenStartScreen);
             }
+            // Not undone: a list of what was open, kept with the preferences.
+            MenuAction::ClearRecentScenes => {
+                self.editor.ui.settings.prefs.recent_scenes.clear();
+            }
             MenuAction::OpenComponentHelp => self.editor.scene.inspector_panel.help.open(),
             MenuAction::SaveScene => self.save_active_scene(),
             MenuAction::SaveSceneAs => self.open_save_as_dialog(),
@@ -4502,6 +4506,7 @@ impl App {
                         assets: &asset_browser.registry,
                         scene_in_front,
                         scene_name: &current_scene_name,
+                        scene: scene_view,
                     },
                 );
                 if toolbar_action != MenuAction::None {
@@ -5037,6 +5042,7 @@ impl App {
                         &mut inspector.help,
                         components,
                         icons,
+                        dock_rect,
                     );
                 }
                 {
@@ -8916,8 +8922,8 @@ impl App {
         if !self.can_listen() {
             let host = &self.editor.ui.settings.prefs.play.host;
             self.editor.console.messages.push(LogMessage::error(format!(
-                "Host a game runs the server on this computer, and '{host}' is another one. \
-                 Choose Join a server for that"
+                "Host a Game runs the server on this computer, and '{host}' is another one. \
+                 Choose Join a Server for that"
             )));
             return;
         }
