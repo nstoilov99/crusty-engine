@@ -17,9 +17,9 @@ impl NetPlayMode {
     /// What the user reads for it, everywhere.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Standalone => "Single player",
-            Self::Client => "Join a server",
-            Self::ListenServer => "Host a game",
+            Self::Standalone => "Single Player",
+            Self::Client => "Join a Server",
+            Self::ListenServer => "Host a Game",
         }
     }
 }

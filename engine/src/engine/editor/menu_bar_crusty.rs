@@ -164,12 +164,20 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                         let _ = ui.menu_item_enabled("No recent scenes", false);
                     }
                     ui.menu_list(recent_scenes, |ui, scene| {
-                        // Two folders may each have a scene of one name.
+                        // Two folders may each have a scene of one name: the
+                        // file is beside it, quiet, where the keys of other rows are.
                         ui.name_next(&scene.path);
-                        if ui.menu_item(recent_label(scene)) {
+                        let (name, file) = recent_row(scene);
+                        if ui.menu_item_shortcut(name, file, true) {
                             action = MenuAction::OpenSceneFile(scene.path.clone());
                         }
                     });
+                    if !recent_scenes.is_empty() {
+                        ui.separator();
+                        if ui.menu_item("Clear Recent") {
+                            action = MenuAction::ClearRecentScenes;
+                        }
+                    }
                 });
                 ui.separator();
                 // What the key saves: the document in front, else the scene.
@@ -193,6 +201,10 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                     build_dialog.open = true;
                 }
                 ui.separator();
+                // New, open and recent in one window: it belongs with them.
+                if ui.menu_item("Start Screen") {
+                    action = MenuAction::OpenStartScreen;
+                }
                 if ui.menu_item("Exit") {
                     action = MenuAction::Exit;
                 }
@@ -223,12 +235,14 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 if ui.menu_item_blocked("Duplicate", Some(&duplicate), edit.duplicate) {
                     action = MenuAction::Duplicate;
                 }
-                if ui.menu_item_blocked("Delete", Some(&key(Action::DELETE)), edit.delete) {
-                    action = MenuAction::Delete;
-                }
                 let rename = key(Action::RENAME_OBJECT);
                 if ui.menu_item_blocked("Rename", Some(&rename), edit.rename) {
                     action = MenuAction::Rename;
+                }
+                // What destroys is the last of its block, after a line.
+                ui.separator();
+                if ui.menu_item_blocked("Delete", Some(&key(Action::DELETE)), edit.delete) {
+                    action = MenuAction::Delete;
                 }
 
                 ui.separator();
@@ -391,12 +405,12 @@ fn panel_row(ui: &mut Ui, dock: &mut CrustyDockLayout, tab: EditorTab, name: &st
     }
 }
 
-/// The row of a scene in Open Recent: its name, and its file when the name
-/// does not say it.
-fn recent_label(scene: &RecentScene) -> String {
+/// The row of a scene in Open Recent: its name, and beside it its file. One
+/// from before names were kept has the file alone.
+fn recent_row(scene: &RecentScene) -> (&str, &str) {
     match scene.name.is_empty() {
-        true => scene.path.clone(),
-        false => format!("{}  \u{2013}  {}", scene.name, scene.path),
+        true => (&scene.path, ""),
+        false => (&scene.name, &scene.path),
     }
 }
 

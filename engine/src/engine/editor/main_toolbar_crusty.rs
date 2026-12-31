@@ -29,7 +29,8 @@ pub const HEIGHT: f32 = 36.0;
 
 const BUTTON_H: f32 = 26.0;
 const ICON_BUTTON_W: f32 = 28.0;
-const CARET_W: f32 = 20.0;
+/// The arrow of the play settings: as wide as it is high, to be hit.
+const CARET_W: f32 = 26.0;
 /// Edge of the search field's icon.
 const ICON: f32 = 16.0;
 const MARGIN: f32 = 8.0;
@@ -59,6 +60,8 @@ pub struct MainToolbarCtx<'a> {
     pub scene_in_front: bool,
     /// The scene that Play starts.
     pub scene_name: &'a str,
+    /// The scene has a Sky, and can have one only.
+    pub has_sky: bool,
 }
 
 pub fn main_toolbar(ui: &mut Ui, rect: Rect, ctx: MainToolbarCtx) -> MenuAction {
@@ -88,12 +91,9 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
     let top = bar.center().y - BUTTON_H * 0.5;
     let slot = |x: f32, w: f32| Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, BUTTON_H));
 
-    // ── left. Add is as wide as its label, and not there over a material
-    // or a sound, which it adds nothing to.
-    let add = match ctx.scene_in_front {
-        true => add_menu(ui, Pos2::new(bar.min.x + MARGIN, top), &ctx, action),
-        false => Rect::from_min_size(bar.min, Vec2::ZERO),
-    };
+    // ── left. Add is as wide as its label. Over a material or a sound, which
+    // it adds nothing to, it keeps its place and says why it is off.
+    let add = add_menu(ui, Pos2::new(bar.min.x + MARGIN, top), &ctx, action);
 
     // ── middle. In a narrow window it gives way to Add.
     let widths = [PLAY_W, PLAY_W, PLAY_W, PLAY_W, CARET_W];
@@ -105,8 +105,13 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
         x += w;
         slot(x - w, w)
     });
-    play_group(ui, &[play, pause, stop, eject, options], ctx.play);
+    let lit = play_group(ui, &[play, pause, stop, eject, options], ctx.play);
     transport(ui, [play, pause, stop, eject], &ctx, action);
+    // After the buttons: the fill of one under the pointer does not take the mark away.
+    if let Some(lit) = lit {
+        let style = ui.style();
+        ui.painter().selection_line(lit, &style);
+    }
     let MainToolbarCtx {
         play,
         icons,
@@ -147,23 +152,27 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
 /// Returns the rect its button took.
 fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuAction) -> Rect {
     let editing = ctx.play.mode == PlayMode::Edit;
+    let usable = editing && ctx.scene_in_front;
     let list = ui.alloc_id("add_popup");
     let button = bar_button(ctx.icons.get("add"), "Add")
         .ghost()
         .caret()
-        .enabled(editing)
-        .toggled(Popup::is_open(ui, list))
-        .tooltip(match (editing, ctx.in_prefab) {
-            (true, false) => "Add an entity to the scene",
-            (true, true) => "Add an entity to the prefab",
-            (false, _) => "Add: stop play mode first",
+        .enabled(usable)
+        .tooltip(match (ctx.scene_in_front, editing, ctx.in_prefab) {
+            (false, _, _) => "Add\nGo to a scene or a prefab first: this document has no entities.",
+            (true, true, false) => "Add an entity to the scene",
+            (true, true, true) => "Add an entity to the prefab",
+            (true, false, _) => "Add\nStop the game first.",
         });
     let rect = fit(ui, &button, min);
+    if usable && Popup::is_open(ui, list) {
+        open_ground(ui, rect);
+    }
     ui.name_next("add");
     if button.at(rect).show(ui).clicked {
         pick_list::toggle(ui, list);
     }
-    if !editing {
+    if !usable {
         Popup::close(ui, list);
     }
     if !Popup::is_open(ui, list) {
@@ -217,6 +226,10 @@ fn new_entities(ctx: &MainToolbarCtx) -> Vec<Pick<NewEntity>> {
             blocked: None,
         }
     };
+    // The same words as in Add Component, which will not add a second either.
+    let blocked = |entity: &NewEntity| {
+        (*entity == NewEntity::Sky && ctx.has_sky).then_some("The scene has a Sky")
+    };
     // In the order of their groups: those of one group are one after the other.
     let mut built_in = NewEntity::BUILT_IN.to_vec();
     let group_at = |entity: &NewEntity| {
@@ -229,7 +242,11 @@ fn new_entities(ctx: &MainToolbarCtx) -> Vec<Pick<NewEntity>> {
         .into_iter()
         .map(|entity| {
             let name = entity.label().to_string();
-            pick(entity, &name, name.clone(), String::new())
+            let blocked = blocked(&entity);
+            Pick {
+                blocked,
+                ..pick(entity, &name, name.clone(), String::new())
+            }
         })
         .collect();
     let filter = AssetFilter {
@@ -264,12 +281,20 @@ fn title_case(name: &str) -> String {
     words.map(word).collect::<Vec<_>>().join(" ")
 }
 
+/// Behind a button whose list is open: the gray of what is chosen, and no
+/// line. The line is for a state, and an open list is none.
+fn open_ground(ui: &mut Ui, rect: Rect) {
+    let style = ui.style();
+    let fill = style.palette.selection_fill;
+    ui.painter().rect_filled(rect, style.rounding.widget, fill);
+}
+
 /// The one box the play controls are in, a line between each two of `slots`.
 /// The control that says what happens now is lit: Play while the game runs,
-/// Pause while it is paused.
-fn play_group(ui: &mut Ui, slots: &[Rect], state: PlayView) {
+/// Pause while it is paused. Returns where its mark is.
+fn play_group(ui: &mut Ui, slots: &[Rect], state: PlayView) -> Option<Rect> {
     let [play, pause, others @ ..] = slots else {
-        return;
+        return None;
     };
     let rect = slots.iter().fold(*play, |all, slot| all.union(*slot));
     let style = ui.style();
@@ -281,9 +306,9 @@ fn play_group(ui: &mut Ui, slots: &[Rect], state: PlayView) {
         PlayMode::Playing => Some(play),
         PlayMode::Paused => Some(pause),
     };
-    if let Some(lit) = lit {
-        // Inside the border of the group, which is drawn last.
-        let inside = lit.shrink(edge);
+    // Inside the border of the group, which is drawn last.
+    let lit = lit.map(|lit| lit.shrink(edge));
+    if let Some(inside) = lit {
         ui.painter().selected_segment(inside, round, &style);
     }
     for slot in [pause].into_iter().chain(others) {
@@ -291,6 +316,7 @@ fn play_group(ui: &mut Ui, slots: &[Rect], state: PlayView) {
         ui.painter().line_segment(top, bottom, edge, palette.stroke);
     }
     ui.painter().rect_stroke(rect, round, edge, palette.stroke);
+    lit
 }
 
 fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut MenuAction) {
@@ -304,9 +330,12 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
     };
 
     let (tooltip, does) = match mode {
-        PlayMode::Edit if ctx.in_prefab => ("Play (F5): go to a scene first", MenuAction::None),
+        PlayMode::Edit if ctx.in_prefab => (
+            "Play (F5)\nGo to a scene first: a prefab cannot be played.",
+            MenuAction::None,
+        ),
         PlayMode::Edit => ("Play (F5)", MenuAction::Play),
-        PlayMode::Playing => ("Playing: F5 stops", MenuAction::None),
+        PlayMode::Playing => ("Playing\nF5 stops the game.", MenuAction::None),
         PlayMode::Paused => ("Resume (F6)", MenuAction::Resume),
     };
     // Over a material or a graph it says what it plays: not that document.
@@ -324,9 +353,9 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
 
     // Lit while paused, and a click on it goes on with the game.
     let (tooltip, does) = match mode {
-        PlayMode::Edit => ("Pause (F6). Works while playing.", MenuAction::None),
+        PlayMode::Edit => ("Pause (F6)\nWorks while the game runs.", MenuAction::None),
         PlayMode::Playing => ("Pause (F6)", MenuAction::Pause),
-        PlayMode::Paused => ("Paused: F6 resumes", MenuAction::Resume),
+        PlayMode::Paused => ("Paused\nF6 goes on with the game.", MenuAction::Resume),
     };
     let enabled = mode != PlayMode::Edit;
     let button = icon_button(ctx.icons, "pause", "II")
@@ -342,7 +371,7 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
         .tooltip(if running {
             "Stop (F5)"
         } else {
-            "Stop (F5). Works while playing."
+            "Stop (F5)\nWorks while the game runs."
         });
     show(ui, "stop", button, running, MenuAction::Stop);
 
@@ -350,12 +379,9 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
         .at(eject)
         .toggled(ejected)
         .tooltip(match (running, ejected) {
-            (false, _) => {
-                "Eject (F8). Leave the player and fly the camera while the game runs. \
-                 Works while playing."
-            }
-            (true, false) => "Eject (F8). Leave the player and fly the camera while the game runs.",
-            (true, true) => "Back to the game (F8)",
+            (false, _) => "Eject (F8)\nFly the camera while the game runs.",
+            (true, false) => "Eject (F8)\nLeave the player and fly the camera.",
+            (true, true) => "Back to the Game (F8)",
         });
     show(ui, "eject", button, running, MenuAction::ToggleEject);
 }
@@ -375,8 +401,11 @@ fn play_options(
     let button = icon_button(icons, "caret-down", "v")
         .at(rect)
         .ghost()
-        .toggled(Popup::is_open(ui, popup))
-        .tooltip("Play settings: how the game starts");
+        .tooltip("Play Settings\nHow the game starts.");
+    if Popup::is_open(ui, popup) {
+        // Inside the border of the group.
+        open_ground(ui, rect.shrink(ui.style().metrics.border));
+    }
     if button.show(ui).clicked {
         Popup::toggle(ui, popup);
     }
@@ -448,10 +477,13 @@ fn search_field(ui: &mut Ui, rect: Rect, icons: &HashMap<String, TextureId>) -> 
     let style = ui.style();
     let id = ui.alloc_id("search");
     ui.name_next("search");
-    let resp = ui.interact(id, rect);
+    // The last stop of the toolbar: Enter opens the palette from it.
+    let (resp, focused) = ui.interact_tab_stop(id, rect);
     ui.record(id, WidgetKind::Button, "Search", rect);
 
-    let border = if resp.hovered {
+    let border = if focused {
+        style.palette.focus_ring
+    } else if resp.hovered {
         style.palette.stroke_strong
     } else {
         style.palette.stroke

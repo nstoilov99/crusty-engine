@@ -35,7 +35,9 @@ pub fn layout_menu(
         .ghost()
         .caret()
         .takes_focus(false)
-        .tooltip("Where the panels are, for this kind of document");
+        // The last stop of the menu bar: Right goes to it from Help.
+        .tab_stop()
+        .tooltip("Layout\nWhere the panels are, for this kind of document.");
     let size = Vec2::new(button.desired_size(ui).x, BUTTON_H);
     let min = Pos2::new(bar.max.x - MARGIN - size.x, bar.center().y - BUTTON_H * 0.5);
     let popup = ui.alloc_id("layout_popup");
@@ -78,23 +80,24 @@ fn layout_rows(
     if ui.menu_item("Reset All Layouts") {
         *action = MenuAction::ResetAllLayouts;
     }
+    let own = dock.own_layouts();
+    if own.len() > 0 {
+        // After the commands, since they scroll when there are many.
+        ui.separator();
+        ui.menu_list(own, |ui, name| {
+            // Under a name of its own: a layout may be called "Reset This Layout".
+            ui.named("own", |ui| {
+                row(ui, &LayoutName::Own(name.to_string()), action);
+            });
+        });
+    }
+    // What destroys is the last row, after a line.
     if let LayoutName::Own(name) = current {
+        ui.separator();
         if ui.menu_item("Delete This Layout") {
             *action = MenuAction::DeleteLayout(name.clone());
         }
     }
-    let own = dock.own_layouts();
-    if own.len() == 0 {
-        return;
-    }
-    // Last, since they scroll when there are many.
-    ui.separator();
-    ui.menu_list(own, |ui, name| {
-        // Under a name of its own: a layout may be called "Reset This Layout".
-        ui.named("own", |ui| {
-            row(ui, &LayoutName::Own(name.to_string()), action);
-        });
-    });
 }
 
 /// "Save Layout As…": the name being typed.

@@ -1157,7 +1157,7 @@ mod editor {
                 (frame: 13, do: Tap(key: Space, with: [ControlLeft])),
                 (frame: 21, do: Click(widget: \"toolbar/play settings\")),
                 (frame: 26, do: AssertNamed),
-                (frame: 26, do: AssertWidget(widget: \"toolbar/play settings/Mode/Single player\", checked: true)),
+                (frame: 26, do: AssertWidget(widget: \"toolbar/play settings/Mode/Single Player\", checked: true)),
                 (frame: 27, do: Tap(key: Escape)),
                 (frame: 28, do: MoveTo(Widget(\"dock/hierarchy/entities/Floor\"))),
                 (frame: 29, do: Scroll(-20)),
