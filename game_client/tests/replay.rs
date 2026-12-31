@@ -1040,9 +1040,8 @@ mod editor {
             (frame: 46, do: Tap(key: KeyC, with: [ShiftLeft])),
             (frame: 50, do: Tap(key: F5)),
             (frame: 54, do: AssertWidget(widget: \"toolbar/stop\", enabled: false)),
-            // Two templates, Open Scene, Project Settings, the check box, the
-            // first sample. It is open, so its tab comes to the front.
-            (frame: 55, do: Tap(key: Tab)),
+            // Basic has the keyboard: Empty, Open Scene, Project Settings, the
+            // check box, the first sample. It is open, so its tab comes to the front.
             (frame: 57, do: Tap(key: Tab)),
             (frame: 59, do: Tap(key: Tab)),
             (frame: 61, do: Tap(key: Tab)),
