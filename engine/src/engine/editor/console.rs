@@ -2,6 +2,7 @@
 
 use crusty_gui::math::Color;
 use std::collections::VecDeque;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_CONSOLE_MESSAGES: usize = 2000;
 
@@ -16,10 +17,11 @@ pub enum LogLevel {
 impl LogLevel {
     /// Get the color for this log level
     pub fn color(&self) -> Color {
+        let status = super::theme::Palette::invariant_status();
         match self {
-            LogLevel::Info => Color::from_srgb_u8(200, 200, 200, 255),
-            LogLevel::Warning => Color::from_srgb_u8(255, 200, 100, 255),
-            LogLevel::Error => Color::from_srgb_u8(255, 100, 100, 255),
+            Self::Info => status.info,
+            Self::Warning => status.warning,
+            Self::Error => status.error,
         }
     }
 
@@ -38,13 +40,35 @@ impl LogLevel {
 pub struct LogMessage {
     pub level: LogLevel,
     pub text: String,
+    pub(crate) seconds: u64,
 }
 
 impl LogMessage {
+    pub(crate) fn time(&self) -> String {
+        let t = self.seconds;
+        format!("{:02}:{:02}:{:02}", t / 3600 % 24, t / 60 % 60, t % 60)
+    }
+
+    /// Keep the terminal spelling for copies, but split off graph/script origins in the panel.
+    pub(crate) fn parts(&self) -> (&str, Option<&str>) {
+        let tagged = self
+            .text
+            .strip_prefix("[graph ")
+            .or_else(|| self.text.strip_prefix("[script "));
+        if let Some((source, message)) = tagged.and_then(|s| s.split_once("] ")) {
+            return (message, Some(source));
+        }
+        (&self.text, None)
+    }
+
     pub fn info(text: impl Into<String>) -> Self {
         Self {
             level: LogLevel::Info,
             text: text.into(),
+            seconds: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
         }
     }
 
@@ -52,6 +76,10 @@ impl LogMessage {
         Self {
             level: LogLevel::Warning,
             text: text.into(),
+            seconds: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
         }
     }
 
@@ -59,6 +87,10 @@ impl LogMessage {
         Self {
             level: LogLevel::Error,
             text: text.into(),
+            seconds: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
         }
     }
 }
@@ -66,6 +98,7 @@ impl LogMessage {
 /// Capped console log with incrementally maintained per-level counts.
 pub struct ConsoleLog {
     messages: VecDeque<LogMessage>,
+    next_id: u64,
     max_messages: usize,
     info_count: usize,
     warn_count: usize,
@@ -76,6 +109,7 @@ impl ConsoleLog {
     pub fn new() -> Self {
         Self {
             messages: VecDeque::with_capacity(MAX_CONSOLE_MESSAGES),
+            next_id: 0,
             max_messages: MAX_CONSOLE_MESSAGES,
             info_count: 0,
             warn_count: 0,
@@ -94,6 +128,7 @@ impl ConsoleLog {
     }
 
     pub fn push(&mut self, msg: LogMessage) {
+        self.next_id += 1;
         self.increment(&msg);
         self.messages.push_back(msg);
         while self.messages.len() > self.max_messages {
@@ -149,7 +184,7 @@ impl Default for ConsoleLog {
 }
 
 /// Filter settings for console log display
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogFilter {
     pub show_info: bool,
     pub show_warning: bool,
@@ -183,5 +218,116 @@ impl LogFilter {
             LogLevel::Warning => self.show_warning,
             LogLevel::Error => self.show_error,
         }
+    }
+}
+
+/// A run of adjacent equal messages. IDs survive eviction at the front of the log.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LogRun {
+    pub first: u64,
+    pub last: u64,
+}
+
+#[derive(Default)]
+pub(crate) struct LogIndex {
+    filter: LogFilter,
+    query: String,
+    next: u64,
+    pub runs: VecDeque<LogRun>,
+}
+
+impl ConsoleLog {
+    fn first_id(&self) -> u64 {
+        self.next_id - self.messages.len() as u64
+    }
+
+    pub(crate) fn message(&self, id: u64) -> &LogMessage {
+        &self.messages[(id - self.first_id()) as usize]
+    }
+}
+
+impl LogIndex {
+    /// Only changed filters revisit old entries. A quiet log costs no scan or allocation.
+    pub fn update(&mut self, log: &ConsoleLog, filter: &LogFilter, query: &str) -> bool {
+        let first = log.first_id();
+        let reset = self.filter != *filter || self.query != query;
+        if reset {
+            self.filter = filter.clone();
+            self.query = query.to_string();
+            self.runs.clear();
+            self.next = first;
+        }
+        while self.runs.front().is_some_and(|run| run.last < first) {
+            self.runs.pop_front();
+        }
+        if let Some(run) = self.runs.front_mut() {
+            run.first = run.first.max(first);
+        }
+        if self.next < log.next_id {
+            let needle = query.trim().to_lowercase();
+            for id in self.next.max(first)..log.next_id {
+                let message = log.message(id);
+                if !filter.should_show(message)
+                    || (!needle.is_empty() && !message.text.to_lowercase().contains(&needle))
+                {
+                    continue;
+                }
+                if let Some(prev) = self.runs.back_mut() {
+                    let before = log.message(prev.last);
+                    if prev.last + 1 == id
+                        && before.level == message.level
+                        && before.text == message.text
+                    {
+                        prev.last = id;
+                        continue;
+                    }
+                }
+                self.runs.push_back(LogRun {
+                    first: id,
+                    last: id,
+                });
+            }
+        }
+        self.next = log.next_id;
+        reset
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn runs_survive_eviction_search_and_clear() {
+        let mut log = ConsoleLog::new();
+        log.set_max_messages(10_000);
+        let mut index = LogIndex::default();
+        let filter = LogFilter::default();
+        log.extend((0..10_000).map(|i| LogMessage::info(format!("{i}"))));
+        index.update(&log, &filter, "");
+        assert_eq!(index.runs.len(), 10_000);
+        log.extend((0..4).map(|_| LogMessage::info("9999")));
+        index.update(&log, &filter, "");
+        assert_eq!(index.runs.front().expect("survivor").first, 4);
+        assert_eq!(index.runs.back().expect("tail").last, 10_003);
+        log.push(LogMessage::error("9999"));
+        index.update(&log, &filter, "9999");
+        assert_eq!(index.runs.len(), 2);
+        log.set_max_messages(10);
+        log.extend((0..7).map(|_| LogMessage::warning("other")));
+        index.update(&log, &filter, "9999");
+        assert_eq!(index.runs[0].first, 10_002);
+        log.clear();
+        index.update(&log, &filter, "9999");
+        assert!(index.runs.is_empty());
+    }
+
+    #[test]
+    fn separates_graph_sources_only() {
+        let msg = LogMessage::info("[graph graphs/demo.graph on Duck] Ready");
+        assert_eq!(msg.parts(), ("Ready", Some("graphs/demo.graph on Duck")));
+        assert_eq!(
+            LogMessage::info("[other] Ready").parts(),
+            ("[other] Ready", None)
+        );
     }
 }
