@@ -104,13 +104,16 @@ vec3 sharp(sampler2D source, vec2 uv, vec2 size) {
     return max(sum.rgb / sum.a, vec3(0.0));
 }
 
+// Not `texelFetch`: vulkano does not see that as a read, and the draw would not wait for it.
+#define TEXEL(image, at) textureLod(image, (vec2(at) + 0.5) / frame.render_size, 0.0)
+
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec2 size = frame.render_size;
     vec2 uv = gl_FragCoord.xy / size;
     ivec2 last = ivec2(size) - 1;
 
-    vec4 here = light(texelFetch(picture, pixel, 0));
+    vec4 here = light(TEXEL(picture, pixel));
     vec3 now = to_ycocg(weighted(here.rgb));
     vec3 mean = vec3(0.0);
     vec3 squares = vec3(0.0);
@@ -122,11 +125,11 @@ void main() {
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
             ivec2 at = clamp(pixel + ivec2(x, y), ivec2(0), last);
-            vec3 color = to_ycocg(weighted(light(texelFetch(picture, at, 0)).rgb));
+            vec3 color = to_ycocg(weighted(light(TEXEL(picture, at)).rgb));
             around[3 * y + x + 4] = color;
             mean += color;
             squares += color * color;
-            float depth = texelFetch(scene_depth, at, 0).r;  // reversed: nearer is larger
+            float depth = TEXEL(scene_depth, at).r;  // reversed: nearer is larger
             if (depth > nearest) {
                 nearest = depth;
                 nearest_at = at;
@@ -154,11 +157,11 @@ void main() {
     // is that of the farthest point: the editor's camera is not quite at zero.
     vec4 sky = frame.last_clip_from_relative * vec4(relative_position(uv, 0.0), 0.0);
     vec2 sky_moved = gl_FragCoord.xy - (sky.xy / sky.w * 0.5 + 0.5) * size;
-    vec2 moved = nearest > 0.0 ? texelFetch(velocity, nearest_at, 0).rg : sky_moved;
-    vec2 behind = farthest > 0.0 ? texelFetch(velocity, farthest_at, 0).rg : sky_moved;
+    vec2 moved = nearest > 0.0 ? TEXEL(velocity, nearest_at).rg : sky_moved;
+    vec2 behind = farthest > 0.0 ? TEXEL(velocity, farthest_at).rg : sky_moved;
     // At an edge the pixel has one of the two depths, and on a slope, such as the ground at the
     // horizon, one between them.
-    float middle = texelFetch(scene_depth, pixel, 0).r;
+    float middle = TEXEL(scene_depth, pixel).r;
     bool is_edge = farthest < NEARER * nearest
         && (middle > SAME * nearest || farthest >= SAME * middle);
     // The velocity's own steps are a thousandth of it.
@@ -181,7 +184,7 @@ void main() {
     vec3 result = now;
     if (is_known) {
         ivec2 last_pixel = clamp(ivec2(last_uv * size), ivec2(0), last);
-        vec4 surface = texelFetch(last_surface, last_pixel, 0);
+        vec4 surface = TEXEL(last_surface, last_pixel);
         // What moved and is not here any more has left its colours in the mean.
         bool is_gone = surface.g < 0.0 && !moves;
         if (surface.r >= NEARER * min(was_ahead, SKY) && !is_gone) {

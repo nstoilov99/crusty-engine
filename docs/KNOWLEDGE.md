@@ -2038,6 +2038,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   before the draw lets the shader see nothing new. A pass that samples such
   images states the dependency itself, as `crusty-gui`'s `ui_render_pass` does:
   WGSL has no other form. In GLSL, use `sampler2D`.
+- **Nor does it see a `texelFetch`.** An image that a shader reads in that way
+  alone gets no barrier for the read. Take one sample of it at least: with a
+  nearest sampler, `textureLod` at the middle of a texel gives the same value.
 - **vulkano 0.35 presents without a semaphore** behind anything but the bare
   acquire. `gpu_context::Presents` gives it one, and keeps it until the same
   image is presented again.
