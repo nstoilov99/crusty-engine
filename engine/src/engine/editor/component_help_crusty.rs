@@ -1372,7 +1372,7 @@ mod tests {
         );
         let (radius, path) = radius_of("Sphere");
         let now = has.at(&path).and_then(|it| words_of(&radius, it));
-        assert_eq!(now, Some("0.4".into()));
+        assert_eq!(now, Some("0.4 m".into()));
         // The cone is not the case that the entity has.
         assert_eq!(has.at(&radius_of("Cone").1), None);
     }
