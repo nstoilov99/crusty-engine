@@ -5602,7 +5602,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 | Acceptance | |
 |---|---|
 | The count over the big world: at most 1.2 million triangles for the camera and 1.3 million for the cascades | ✅ 1,112,720 and 1,195,288, with the levels and the choice of the engine: `the_path_over_the_big_world_can_hold_the_gate` |
-| A ball of 7 m and 1,000 triangles draws at most 50 from 1 km | ❌ **62,** and 14 from about 1.35 km. A level between the two breaks the cascades' budget, and 14 triangles cannot be nearer to a ball |
+| A ball of 7 m and 1,000 triangles draws at most 50 from 1 km | ❌ **62,** which the owner accepted (2026-12-31), and 14 from about 1.35 km. A level between the two breaks the cascades' budget, and 14 triangles cannot be nearer to a ball |
 | With levels against without, within the level tolerance | ✅ Nine scenarios: `bench_10k`, `greybox`, the sixteen rocks from 3 m to 1.6 km, the big and the rough world at noon and in the evening, and the frames around the switch of four sectors. At most 0.28% of the pixels differ, 0.5% may |
 | No background along the ground's edges, with the levels that the cull chooses | ✅ `no_background_shows_between_two_levels`, every fourth of its 1,000 cameras |
 | The commands equal the CPU's choice in every scenario, also with one mesh at three sizes | ✅ `verify`, 0 instances differ; `a_view_draws_the_coarsest_level_that_is_right_enough` |
