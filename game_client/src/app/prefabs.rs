@@ -45,6 +45,7 @@ impl App {
             let users = self.uses_of(&path);
             if let Some(question) = &mut self.editor.scene.asset_browser.delete_confirmation {
                 question.unreadable = users.unreadable;
+                question.pictures = users.pictures();
                 question.users = Some(users.names());
             }
         }

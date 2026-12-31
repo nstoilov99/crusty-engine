@@ -4,10 +4,11 @@
 use super::AssetRegistry;
 use crate::engine::assets::asset_source::{clean, with_slashes, AssetFiles};
 use crate::engine::assets::AssetType;
-use crate::engine::ecs::{ComponentRegistry, Name, Parent, World};
+use crate::engine::ecs::{ComponentRegistry, Name, Parent, SceneView, World};
+use crate::engine::editor::hierarchy_panel::HierarchyPanel;
 use crate::engine::scene::{prefab::is_at, Instance};
 use schema::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 fn refers(text: &str, path: &str) -> bool {
     // Embedded animations have keys such as "walk.fbx#Take 1".
@@ -66,7 +67,8 @@ fn any_text(text: &str, path: &str, is_it: impl Fn(&str) -> bool + Copy) -> bool
 
 #[derive(Default)]
 pub struct AssetUses {
-    objects: BTreeSet<String>,
+    /// Each with the picture that the Hierarchy has for it.
+    objects: BTreeMap<String, &'static str>,
     scenes: BTreeSet<String>,
     documents: BTreeSet<String>,
     pub unreadable: usize,
@@ -107,7 +109,8 @@ impl AssetUses {
                 }
             }
             self.scenes.insert(file.to_owned());
-            self.objects.insert(format!("{object} ({name})"));
+            let icon = HierarchyPanel::entity_icon_stem(SceneView::new(world), id);
+            self.objects.insert(format!("{object} ({name})"), icon);
         }
     }
 
@@ -150,7 +153,13 @@ impl AssetUses {
     }
 
     pub fn names(self) -> Vec<String> {
-        self.objects.into_iter().chain(self.documents).collect()
+        self.objects.into_keys().chain(self.documents).collect()
+    }
+
+    /// The pictures of the objects in [`Self::names`], as the Hierarchy shows them.
+    pub fn pictures(&self) -> HashMap<String, &'static str> {
+        let objects = self.objects.iter();
+        objects.map(|(name, icon)| (name.clone(), *icon)).collect()
     }
 }
 
@@ -182,6 +191,9 @@ mod tests {
         for _ in 0..2 {
             uses.document(path, "move.blend", r#"(clip:"models/hero.fbx#Walk")"#);
         }
+        let pictures = uses.pictures();
+        assert_eq!(pictures.len(), 1);
+        assert!(pictures.contains_key("Player / Rig (this scene)"));
         assert_eq!(uses.names(), ["Player / Rig (this scene)", "move.blend"]);
     }
 
