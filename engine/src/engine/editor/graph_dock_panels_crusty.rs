@@ -138,7 +138,6 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
     };
     // The node to show on the canvas, when a row that names one is clicked.
     let mut locate = None;
-    ui.ctx_mut().style.slot_fields = true;
     ui.heavier_text(|ui| {
         ui.run_at(
             rect,

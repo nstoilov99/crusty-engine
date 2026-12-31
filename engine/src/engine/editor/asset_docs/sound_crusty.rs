@@ -19,7 +19,7 @@ use crate::engine::editor::row_layout::label_width;
 use crate::engine::editor::theme;
 use crate::engine::editor::theme::tokens::asset_color;
 
-const HINT: &str = "Space to play or pause \u{B7} drag over the wave to choose where";
+const HINTS: &[(&str, &str)] = &[("Space", "Play or pause"), ("Drag", "Choose where")];
 /// The wave does not touch the edges.
 const FULL: f32 = 0.9;
 
@@ -30,7 +30,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut SoundDoc, panel: Panel) {
         kind: "Sound",
         icon: panel.icons.get("audio").copied(),
         color: "audio",
-        hint: HINT,
+        hints: HINTS,
     };
     frame.show(
         ui,

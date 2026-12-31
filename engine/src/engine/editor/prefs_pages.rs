@@ -277,17 +277,8 @@ fn play(ui: &mut Ui, rows: &mut Rows, p: &mut PlaySettings, d: &PlaySettings) {
         "What the Play button starts on this computer: the game alone, a player who joins a \
          server, or a server with a player",
     ];
-    let modes = [
-        NetPlayMode::Standalone,
-        NetPlayMode::Client,
-        NetPlayMode::ListenServer,
-    ];
-    let label = |mode: NetPlayMode| match mode {
-        NetPlayMode::Standalone => "Alone",
-        NetPlayMode::Client => "Client",
-        NetPlayMode::ListenServer => "Server",
-    };
-    rows.choice(ui, words, &mut p.mode, d.mode, &modes, label);
+    let modes = NetPlayMode::ALL;
+    rows.choice(ui, words, &mut p.mode, d.mode, &modes, NetPlayMode::label);
     let is_alone = p.mode == NetPlayMode::Standalone;
     rows.idle(is_alone.then_some("Not used when you play alone"));
     let words = [

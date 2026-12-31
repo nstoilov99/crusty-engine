@@ -67,7 +67,7 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
         if is_selected {
             painter.selected_row(rect, rounding, &style);
         } else if hovered {
-            painter.rect_filled(rect, rounding, style.palette.hover);
+            painter.hovered_row(rect, rounding, &style);
         }
         if focused {
             painter.rect_stroke(

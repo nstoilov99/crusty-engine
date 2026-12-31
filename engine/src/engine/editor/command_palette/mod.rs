@@ -8,7 +8,6 @@ pub use action::{CloseTarget, EditorAction};
 
 use self::matching::{contains, match_word, Match};
 use super::asset_browser::AssetRegistry;
-use super::asset_browser_crusty::type_icon_stem;
 use super::hierarchy_panel::HierarchyPanel;
 use super::keymap::Keymap;
 use crate::engine::assets::asset_source::with_slashes;
@@ -168,7 +167,7 @@ pub fn assets(
         let (folder, name) = (folder.to_string(), name.to_string());
         let id = format!("asset:{path}");
         Entry {
-            icon: type_icon_stem(asset.asset_type),
+            icon: AssetType::icon_of(&path),
             refused: refused(asset.asset_type),
             // Also for one who pastes all of it.
             rest_key: path.to_lowercase(),

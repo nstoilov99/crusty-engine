@@ -181,6 +181,13 @@ impl<'a> Painter<'a> {
         self.rect_filled(line, 0.0, style.palette.accent_active);
     }
 
+    /// Behind a row that the pointer is on and that is not selected: weaker than the selection,
+    /// and without its line, on a panel as in a list that floats.
+    pub fn hovered_row(&mut self, rect: Rect, rounding: impl Into<Rounding>, style: &Style) {
+        let fill = style.palette.hover.with_alpha(0.65);
+        self.rect_filled_translucent(rect, rounding, fill);
+    }
+
     /// Behind the chosen one of a row of labels, or a labelled button that is
     /// on: the same surface, and the line under the label.
     pub fn selected_segment(&mut self, rect: Rect, rounding: impl Into<Rounding>, style: &Style) {
@@ -286,6 +293,19 @@ impl<'a> Painter<'a> {
     /// [`TextRenderer::elide`].
     pub fn elide(&mut self, text: &str, size_px: f32, max_width: f32, from: Elide) -> String {
         self.text.elide(text, size_px, max_width, from)
+    }
+
+    /// [`Painter::elide`] with an explicit font family.
+    pub fn elide_family(
+        &mut self,
+        text: &str,
+        size_px: f32,
+        max_width: f32,
+        from: Elide,
+        family: crate::text::FontFamily,
+    ) -> String {
+        self.text
+            .elide_family(text, size_px, max_width, from, family)
     }
 
     /// [`Painter::text`] with an explicit font family.

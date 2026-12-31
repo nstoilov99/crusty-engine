@@ -302,7 +302,7 @@ impl Pick {
 
     /// The icon in front of the value: what kind of thing it names. In one
     /// colour, as the titles on the canvas are; the icons of the asset browser
-    /// (`type_icon_stem`) have colours of their own.
+    /// (`AssetType::icon`) have colours of their own.
     pub fn icon(self) -> &'static str {
         match self {
             Self::File(AssetType::Animation) => "node-clip",

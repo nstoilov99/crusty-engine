@@ -651,7 +651,7 @@ fn plugin_row(
     if is_chosen {
         ui.painter().selected_row(rect, round, &style);
     } else if resp.hovered {
-        ui.painter().rect_filled(rect, round, palette.hover);
+        ui.painter().hovered_row(rect, round, &style);
     }
     if resp.clicked {
         state.selected = Some(row.id.clone());

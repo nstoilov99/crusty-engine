@@ -4,6 +4,7 @@
 
 use std::io::Cursor;
 
+use crusty_gui::widgets::group_digits;
 use kira::sound::static_sound::StaticSoundData;
 
 use crate::engine::assets::asset_source::AssetFiles;
@@ -69,7 +70,7 @@ impl SoundDoc {
         let ending = path.rsplit('.').next().unwrap_or_default();
         let mut facts = vec![(
             "Sample rate",
-            format!("{} Hz", with_commas(sound.sample_rate)),
+            format!("{} Hz", group_digits(sound.sample_rate.into())),
         )];
         facts.extend(channels.map(|count| ("Channels", channels_in_words(count))));
         facts.extend([
@@ -229,19 +230,6 @@ fn channels_in_words(count: u8) -> String {
     }
 }
 
-/// `44,100`.
-fn with_commas(number: u32) -> String {
-    let digits = number.to_string();
-    let mut text = String::new();
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
-}
-
 /// From the head of the file: once it is decoded, every sound has two. `None` if the head is
 /// not as expected.
 fn channels_of(bytes: &[u8]) -> Option<u8> {
@@ -322,7 +310,7 @@ mod tests {
     fn it_says_what_the_file_is() {
         let mono = doc(1);
         assert_eq!(mono.length, 1.0);
-        assert_eq!(mono.facts[0].1, "8,000 Hz");
+        assert_eq!(mono.facts[0].1, "8\u{2009}000 Hz");
         assert_eq!(mono.facts[1].1, "Mono");
         assert!(mono.wave[1].is_empty());
         let stereo = doc(2);

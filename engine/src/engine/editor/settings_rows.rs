@@ -7,10 +7,10 @@
 use std::ops::RangeInclusive;
 
 use crusty_gui::context::Ui;
-use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::math::{Rect, Vec2};
 use crusty_gui::widgets::{
-    format_number, show_tooltip_for, unit_suffix, Button, Checkbox, ComboBox, DragValue, FormRow,
-    Label, SectionTitle, SelectableValue, TextEdit,
+    format_number, segmented_width, show_tooltip_for, unit_suffix, Button, Checkbox, ComboBox,
+    DragValue, FormRow, Label, Note, SectionTitle, SelectableValue, TextEdit,
 };
 
 use super::widgets::segmented_control;
@@ -20,6 +20,8 @@ pub(super) const LABEL_W: f32 = 190.0;
 pub(super) const FIELD_W: f32 = 260.0;
 /// Between two rows.
 pub(super) const GAP: f32 = 4.0;
+/// A number with a longer range than this has no line for it, as in the Inspector.
+const RANGE_LINE_MOST: f32 = 200.0;
 
 /// What a row is called, and what it is for.
 pub(super) type Words<'a> = [&'a str; 2];
@@ -323,7 +325,8 @@ pub(super) fn number(ui: &mut Ui, value: &mut f32, span: &Span) {
         .decimals(span.decimals)
         .min_decimals(span.decimals.min(1))
         .unit(span.unit)
-        .range_line(true)
+        // Of a long range it says next to nothing.
+        .range_line(to - from <= RANGE_LINE_MOST)
         .width(width)
         .show(ui);
     if field.hovered {
@@ -340,15 +343,10 @@ pub(super) fn choice<T: Copy + PartialEq>(
     options: &[T],
     label: impl Fn(T) -> &'static str,
 ) {
-    let style = ui.style();
     let labels: Vec<_> = options.iter().map(|it| label(*it)).collect();
     let room = ui.available_size().x;
-    let widths = labels
-        .iter()
-        .map(|it| ui.painter().measure_text(it, style.fonts.body, None).x);
-    let widest = widths.fold(0.0, f32::max) + 12.0;
-    let height = style.metrics.control_height;
-    if widest * labels.len() as f32 <= room {
+    let height = ui.style().metrics.control_height;
+    if segmented_width(ui, &labels) <= room {
         let rect = Rect::from_min_size(ui.cursor(), Vec2::new(room, height));
         let active = options.iter().position(|it| it == value);
         let active = active.unwrap_or(usize::MAX);
@@ -369,19 +367,13 @@ pub(super) fn choice<T: Copy + PartialEq>(
 }
 
 fn note(ui: &mut Ui, text: &str, is_warning: bool) {
-    let style = ui.style();
-    let color = match is_warning {
-        true => super::theme::Palette::invariant_status().warning,
-        false => style.palette.text_secondary,
+    let note = match is_warning {
+        true => Note::new(text).warning(),
+        false => Note::new(text),
     };
-    let start = ui.cursor();
-    let width = (ui.available_size().x - LABEL_W).max(0.0);
-    let size = ui
-        .painter()
-        .measure_text(text, style.fonts.body, Some(width));
-    let at = Pos2::new(start.x + LABEL_W, start.y);
-    ui.painter()
-        .text(at, text, style.fonts.body, color, Some(width));
-    ui.allocate(Vec2::new(width + LABEL_W, size.y));
+    ui.horizontal(|ui| {
+        ui.add_space(LABEL_W);
+        note.show(ui);
+    });
     ui.add_space(GAP * 2.0);
 }

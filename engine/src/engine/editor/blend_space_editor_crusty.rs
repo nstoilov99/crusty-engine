@@ -13,7 +13,9 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::style::Style;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{Button, ComboBox, DragValue, FormRow, Label, SelectableValue, TextEdit};
+use crusty_gui::widgets::{
+    splitter_color, Button, ComboBox, DragValue, FormRow, Label, SelectableValue, TextEdit,
+};
 use std::collections::HashMap;
 
 use super::anim_preview_crusty::{skinned_preview_pane, PreviewPaneCtx};
@@ -98,7 +100,11 @@ pub fn blend_space_editor_panel(
         kind: "Blend Space",
         icon: icons.get("blend-space").copied(),
         color: "animation",
-        hint: "Drag the diamond to preview   ·   Shift to move freely   ·   Esc to clear preview",
+        hints: &[
+            ("Drag", "Preview, at the diamond"),
+            ("Shift", "Move freely"),
+            ("Esc", "Clear the preview"),
+        ],
     };
     let mut fields = AssetFields {
         icons,
@@ -316,8 +322,7 @@ fn samples(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFie
             if state.selection == Some(i) {
                 ui.painter().selected_row(row, st.rounding.small, &st);
             } else if hover || state.hovered == Some(i) {
-                ui.painter()
-                    .rect_filled(row, st.rounding.small, st.palette.hover);
+                ui.painter().hovered_row(row, st.rounding.small, &st);
             }
             let button = Rect::from_min_size(top + Vec2::new(4.0, 0.0), Vec2::splat(h));
             ui.name_next("select");
@@ -340,7 +345,7 @@ fn samples(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFie
             let (_, used) = ui.run_at(rect, Direction::TopDown, id, opts, |ui| {
                 let (remove, pick) = fields.show(
                     ui,
-                    "clip",
+                    "Clip",
                     &sample.clip,
                     &[AssetType::Animation],
                     Some(End::Remove),
@@ -527,13 +532,9 @@ fn splitter(ui: &mut Ui, bar: Rect, column: Rect, s: f32, state: &mut BlendSpace
         }
     }
     state.preview.split_drag = resp.pressed;
+    let line = splitter_color(ui.ctx_mut(), id, resp.hovered, resp.pressed);
     let mut p = ui.painter();
     p.rect_filled(bar, 0.0, st.palette.panel);
-    let line = if resp.hovered || resp.pressed {
-        st.palette.focus_ring
-    } else {
-        st.palette.stroke
-    };
     let y = bar.center().y;
     p.line_segment(
         Pos2::new(bar.min.x, y),
@@ -547,10 +548,9 @@ fn splitter(ui: &mut Ui, bar: Rect, column: Rect, s: f32, state: &mut BlendSpace
     p.rect_filled(
         Rect::from_center_size(c, Vec2::new(gw, 2.0 * s)),
         1.0 * s,
-        if resp.hovered || resp.pressed {
-            st.palette.focus_ring
-        } else {
-            st.palette.text_disabled
+        match resp.pressed {
+            true => line,
+            false => st.palette.text_disabled,
         },
     );
 }

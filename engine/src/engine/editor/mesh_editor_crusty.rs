@@ -60,7 +60,7 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
         kind: "Mesh",
         icon: icons.get("mesh").copied(),
         color: "geometry",
-        hint: "Drag to orbit    ·    Middle-drag to pan    ·    Wheel to zoom    ·    F to frame",
+        hints: ORBIT_FRAME_HINTS,
     }
     .show(
         ui,
@@ -255,6 +255,18 @@ fn bounds(ui: &mut Ui, rect: Rect, preview: &MeshPreviewState) {
     }
     ui.ctx_mut().paint.push(PaintCmd::PopClip);
 }
+/// What [`orbit_controls`] does, for the hint strip of a view.
+pub const ORBIT_HINTS: &[(&str, &str)] =
+    &[("Drag", "Orbit"), ("Middle-drag", "Pan"), ("Wheel", "Zoom")];
+
+/// [`ORBIT_HINTS`] for a view that frames what is in it, too.
+pub const ORBIT_FRAME_HINTS: &[(&str, &str)] = &[
+    ORBIT_HINTS[0],
+    ORBIT_HINTS[1],
+    ORBIT_HINTS[2],
+    ("F", "Frame"),
+];
+
 /// The preview's orbit camera gestures over `rect`: left-drag rotates,
 /// middle-drag pans, wheel zooms. Returns `true` when the camera moved.
 /// Shared with the blend space tab's preview pane.

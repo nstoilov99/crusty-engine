@@ -23,7 +23,7 @@
     (frame: 31, do: RightClick(widget: "dock/inspector/Rigid Body")),
     (frame: 35, do: Click(widget: "dock/inspector/context/Rigid Body/Component Help")),
     (frame: 40, do: AssertWidget(widget: "Component Help/components/Rigid Body", checked: true)),
-    (frame: 40, do: AssertWidget(widget: "Component Help/page/Gravity Scale", value: "Number \u{b7} -10 to 10 \u{b7} default 1")),
+    (frame: 40, do: AssertWidget(widget: "Component Help/page/Gravity scale", value: "Number \u{b7} -10 to 10 \u{b7} default 1")),
 
     // Elsewhere the key closes it, and opens it where it was.
     (frame: 41, do: MoveTo(Widget("dock/hierarchy/entities/Floor"))),

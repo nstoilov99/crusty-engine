@@ -27,8 +27,13 @@ use crate::engine::editor::row_layout::label_width;
 use crate::engine::editor::theme;
 use crate::engine::editor::theme::tokens::asset_color;
 
-const HINT: &str = "Space to play or pause \u{B7} double-click the timeline to add a marker \
-                    \u{B7} drag a marker to move it \u{B7} Delete to remove it";
+const HINTS: &[(&str, &str)] = &[
+    ("Space", "Play or pause"),
+    ("Double-click", "Add a marker"),
+    ("Delete", "Remove it"),
+    ("Drag", "Orbit"),
+    ("Wheel", "Zoom"),
+];
 const FLAG_H: f32 = 20.0;
 const LANE_H: f32 = 24.0;
 /// Room for this many flags above each other. More than that are drawn over the last ones.
@@ -54,7 +59,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc, mut panel: Panel)
         kind: "Animation",
         icon: icon_of(&panel, "animation"),
         color: "animation",
-        hint: HINT,
+        hints: HINTS,
     };
     let mut both = (doc, &mut panel);
     frame.show(

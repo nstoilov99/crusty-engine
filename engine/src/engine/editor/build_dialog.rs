@@ -37,9 +37,12 @@ pub enum BuildTarget {
 }
 
 impl BuildTarget {
-    pub fn label(&self) -> &'static str {
+    pub const ALL: [Self; 3] = [Self::Standalone, Self::MpClient, Self::MpServer];
+
+    /// What the user reads for it, everywhere.
+    pub fn label(self) -> &'static str {
         match self {
-            BuildTarget::Standalone => "Standalone",
+            BuildTarget::Standalone => "Single-player game",
             BuildTarget::MpClient => "Online game",
             BuildTarget::MpServer => "Server",
         }

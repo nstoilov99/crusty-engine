@@ -148,7 +148,11 @@ pub fn curve_editor_panel(
         kind: "Curve",
         icon: icons.get("curve").copied(),
         color: "animation",
-        hint: "Double-click to add a key   ·   Shift to extend   ·   Right-click for options",
+        hints: &[
+            ("Double-click", "Add a key"),
+            ("Shift", "Select more"),
+            ("Right-click", "Options"),
+        ],
     };
     frame.show(
         ui,
@@ -303,8 +307,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
         if selected {
             ui.painter().selected_row(row, st.rounding.small, &st);
         } else if response.hovered {
-            ui.painter()
-                .rect_filled(row, st.rounding.small, st.palette.hover);
+            ui.painter().hovered_row(row, st.rounding.small, &st);
         }
         if response.hovered {
             ui.tooltip_for(name, &tip);
@@ -1568,10 +1571,12 @@ fn key_menu(ui: &mut Ui, state: &mut CurveEditorState, open_at: Option<Pos2>) {
             }
         }
         ui.separator();
-        if ui.menu_item_shortcut("Flatten", "8", f.tangent_enabled) {
+        let why = "Only cubic keys have tangents. Select one of those";
+        let why = (!f.tangent_enabled).then_some(why);
+        if ui.menu_item_blocked("Flatten", Some("8"), why) {
             flatten = true;
         }
-        if ui.menu_item_shortcut("Straighten", "9", f.tangent_enabled) {
+        if ui.menu_item_blocked("Straighten", Some("9"), why) {
             straighten = true;
         }
     });

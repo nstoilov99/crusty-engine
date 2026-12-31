@@ -2,18 +2,20 @@
 //! it. The build is [`BuildDialog`]'s, and goes on when the window is closed.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, ButtonBar, FormRow, Label, ProgressBar, ScrollArea, TextEdit,
+    Button, ButtonBar, FormRow, Label, ProgressBar, ReadSlot, ScrollArea, TextEdit,
 };
 
 use super::build_dialog::{BuildDialog, BuildProfile, BuildState, BuildTarget};
 use super::dialogs_crusty::dialog_window;
 use super::icons::paint_icon;
+use super::path_field::{Browse, PathField};
 use super::settings_rows::{choice, GAP};
 use super::theme::Palette;
 use crate::engine::utils::file_manager::{reveal, REVEAL_LABEL};
@@ -66,14 +68,7 @@ fn row(label: &'static str, help: &'static str) -> FormRow<'static> {
 
 /// Text that does not change here. All of it is in the tooltip if it does not fit.
 fn fixed(ui: &mut Ui, text: &str, cut: Elide) {
-    let room = ui.available_size().x;
-    let font = ui.style().fonts.body;
-    let shown = ui.painter().elide(text, font, room, cut);
-    let is_cut = shown != text;
-    let label = Label::new(shown).wrap(false).show(ui);
-    if is_cut && label.hovered {
-        show_tooltip_for(ui, label.rect, text);
-    }
+    ReadSlot::new(text).cut(cut).show(ui);
 }
 
 fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
@@ -90,13 +85,9 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
     row("Target", help).show(ui, |ui| match is_running {
         true => fixed(ui, settings.target.label(), Elide::End),
         false => {
-            let targets = [
-                BuildTarget::Standalone,
-                BuildTarget::MpClient,
-                BuildTarget::MpServer,
-            ];
-            let label = |target: BuildTarget| target.label();
-            choice(ui, "build target", &mut settings.target, &targets, label);
+            let targets = BuildTarget::ALL;
+            let target = &mut settings.target;
+            choice(ui, "build target", target, &targets, BuildTarget::label);
         }
     });
     ui.add_space(GAP);
@@ -142,7 +133,14 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
             "Output folder",
             "Where the game goes, from the folder of the project",
         )
-        .show(ui, |ui| text(ui, &mut settings.output_dir));
+        .show(ui, |ui| match is_running {
+            true => fixed(ui, &settings.output_dir, Elide::Start),
+            false => {
+                PathField::new("build output", &mut settings.output_dir, Browse::Folder)
+                    .relative_to(Path::new("."))
+                    .show(ui);
+            }
+        });
         if let Ok(folder) = std::path::absolute(&settings.output_dir) {
             let dim = ui.style().palette.text_secondary;
             under(ui, &folder.display().to_string(), dim);

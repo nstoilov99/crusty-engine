@@ -44,9 +44,13 @@ better layout instead.
     never selected: with the panel in view its own tabs say which one is in front
 - Applies to: hierarchy rows, asset tiles, dropdown current value, mode-selector current mode,
   command-palette highlighted row.
-- Pointer hover is always the *neutral* `hover` surface. Selected ≠ hovered — different colors,
-  never combined into one.
-- Multi-select: same fill on all rows; the last-clicked row adds a 1px `focus_ring` inset.
+- Pointer hover of a row is `Painter::hovered_row`: weaker than the selection, without a mark, and
+  never on top of one. Menu rows have the same `hover`.
+- Several are selected: the same fill and mark for all, no frame. The first one, which the Inspector
+  shows, has its name in the medium weight and in `selection.text`; the names of the others are as
+  they are at rest.
+- On a canvas (viewport, graph, curve) what is selected is yellow. Nothing else is yellow, but
+  warnings.
 - Keyboard focus on a selected row: 1px `focus_ring` inset border, fill unchanged.
 - Drag-and-drop target: 2px `accent_active` line between rows (insertion) or 1px accent border
   (drop-into). Never repaint the row fill during drag.
@@ -95,11 +99,54 @@ disableable via `popover_alpha`.
 - Count chips are filters: active = status tint fill (13%) + status border + dot; muted =
   neutral outline + gray dot. Counts stay visible either way.
 
-## Axis fields
+## Fields
 
-X/Y/Z numeric fields carry a 3px axis-colored inset edge + tinted axis letter. The axis color
-never moves to the border (that would collide with focus/hover), never fills the field.
-R-reset buttons are standard buttons, one per row.
+Every control is `metrics.control_height` (24) high, on `input`, with a 1px `stroke` border.
+
+- **Number** — `DragValue`: mono digits at the left, the unit (`.unit("m")`) small and gray inside
+  the right end. No steppers and no caps. `.range_line(true)` only for a real closed range (0 to 1,
+  0 to 180°): gray at rest, accent under the pointer and while it is dragged, nothing at the lowest
+  value. Large numbers that are only read have thin spaces: `group_digits(12_345)`.
+- **X Y Z** — `.axis("X", colour)`: a 3px edge and the letter in the colour of the axis. Never on
+  the border, never as a fill. The unit stands once, in the last field.
+- **One of a few** — `segmented_control(ui, id, rect, &labels, active, enabled)`. One Tab stop,
+  Left and Right choose. If `segmented_width(ui, &labels)` is more than the room: a `ComboBox`.
+- **Colour** — `ColorField::new(id, &mut colour).alpha(false)`: a swatch that opens the picker, and
+  the hex digits, which can be typed.
+- **File or folder** — `PathField` of the engine: the path and "Browse…".
+- **Only to read** — `ReadSlot::new(text)`, `ReadSlot::number("0.35", "m")`: the weaker
+  `Style::read_ground`, no border, no chevron, the text in `text`. `.why("…")` or a `Note` below
+  says why it cannot be changed, and where it can.
+
+## Rows of a form
+
+`FormRow::new("Linear damping")` has the label in `text_secondary`, the field in a column that all
+rows share, and 24px at the end for the way back.
+
+- Labels are sentences: "Linear damping", "UI scale". The engine makes them with `sentence(key)`.
+  Names of components, panels, assets, menus and buttons are in Title Case.
+- A value that is not the default has its label in `text` and the arrow back, always in sight:
+  `.reset(Some("0.5"))`. No dot and no outline: dots are for tabs and pages.
+- Something is wrong: `.warning(Some("This name is taken")).fix(Some("Use the other"))` gives the
+  field a 1px `warning` border, and the icon, the words and the button below it. Alone:
+  `Note::new(text).warning().button(Some("Fix")).show(ui)`.
+
+## Nothing there, and what cannot be done
+
+- A search without a result: `EmptyState::nothing_matches(&search)`; `show` returns true to clear it.
+- Nothing there yet: `EmptyState::new("No sounds yet").button(Button::new("Import…"))`.
+- Off for a reason: `Button::blocked(Some("Select one object to rename it"))` and
+  `ui.menu_item_blocked(label, keys, why)`. The tooltip has the reason; `None` is on.
+
+## Previews and canvases
+
+One line at the bottom says what the mouse and the keys do: `HintStrip::new(ORBIT_HINTS)`, keys as
+caps, what is most useful first. `DocumentFrame { hints }` has it for all asset editors.
+
+A splitter is a quiet line. When the pointer rests on it, the line is one step lighter; it has the
+accent only while it is dragged: `splitter_color`.
+
+A click has at least 22 by 22 px to hit, also at a lock, an eye and a checkbox.
 
 ## Asset tiles
 
@@ -109,17 +156,18 @@ R-reset buttons are standard buttons, one per row.
 
 ## Asset reference fields
 
-One layout for every asset-typed property (mesh, material slot, animation clip, audio, script):
+Two sizes for every asset-typed property (mesh, material slot, animation clip, sound, script):
 
-- **Thumb** — 44px, `window` fill + 1px `stroke` frame, 2px bottom edge in the asset's
-  `type_colors` entry. Live preview render when available, typed icon otherwise. Never tints.
-- **Name dropdown** — the picker trigger. Value in text-primary; "None" in secondary;
-  missing reference in `status.error` + error dot on the thumb (field chrome stays neutral).
-- **Utility strip** — 18px standard buttons: eyedropper = use asset selected in browser ·
-  folder = locate in browser · R = reset to None.
-- **Slot chip** — read-only mono chip (`header` fill) when the mesh names the slot; same spot
-  carries clip/state/bus names for animation & audio.
-- Multi-slot lists: section sub-header with mono count + add-circle; elements mono-indexed.
+- **Big** — a 44px picture (`window` fill, 1px `stroke` frame, 2px bottom edge in the asset's
+  `type_colors` entry; an icon if there is no picture), beside it the name and below that two quiet
+  buttons: the eyedropper takes the asset that is selected in the browser, the other one shows it
+  there.
+- **One line** — as high as every control, for lists and wherever there is less than 170px. The
+  picture is inside the field. When the name has no room beside the buttons, they are in the list.
+- The name has no folder and no ending, and is cut in the middle; the tooltip has the path. "None"
+  in secondary; a missing one in `status.error`; "inherited" behind the name of one that comes from
+  a parent. A field that can only be read has the ground of a `ReadSlot`.
+- Names and icons of the kinds come from `AssetType` (`name_of`, `icon_of`, `plural`).
 
 **Picker popover** is E3 (`popover_alpha`, `stroke_strong` border): search auto-focused,
 list pre-filtered to the property's type (locked type chip), current value = `selection.fill`
@@ -141,15 +189,14 @@ Anatomy: 36px title bar (title + scope chip + search ⌘F) · 158px flat sidebar
 current = `selection.fill`) · content = 26px E2 section bars + 28px rows (170px label column
 in text-secondary, control left-aligned) · footer bar (mono file path + save state).
 
-- Modified-from-default: `status.overridden` dot in the label gutter, label promoted to
-  text-primary, mono "default …" hint, standard R reset at row end; dot accumulates on the
-  sidebar category.
+- Modified-from-default: as in every form, the label in text-primary and the arrow back at the
+  end of the row. The page has a dot in the sidebar.
 - Restart-required rows carry a mono warning-tint RESTART chip; footer offers "Restart now"
   while any is modified.
 - Search filters rows across all categories; non-matching sidebar entries dim.
 - Reset All… = quiet danger-outline in the footer; filled danger stays in the confirm dialog.
 - Asset-typed settings (default scenes, …) reuse the asset reference field unchanged.
-- Help text: 10px caption under the label, only where genuinely needed.
+- Help is the tooltip of the label.
 
 ## Typography
 

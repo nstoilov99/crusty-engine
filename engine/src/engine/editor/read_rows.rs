@@ -21,7 +21,7 @@ use super::asset_field_crusty::{asset_name, AssetField};
 use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::quaternion_to_euler_degrees;
 use super::pick_list::Picture;
-use super::row_layout::{label_of, END_W, FIELD_H, GAP};
+use super::row_layout::{axis_colors, sentence, FIELD_H, GAP};
 use super::rows::{
     alone, field_label, is_hidden, is_pointed, is_vector, line, numbers, screen_color, unknown,
     About, Objects, INDENT,
@@ -219,7 +219,7 @@ impl<'a> ReadRows<'a> {
                     self.mixed(ui, about);
                     return;
                 }
-                self.words(ui, about, &label_of(key), false);
+                self.words(ui, about, &sentence(key), false);
                 let case = ty.cases().iter().find(|case| case.key == *key);
                 self.below(Step::Case(key.clone()), |rows| {
                     ui.named(about.label, |ui| {
@@ -479,8 +479,8 @@ impl<'a> ReadRows<'a> {
             ..*about
         };
         self.row(ui, about, |_, ui, room| {
-            let axis = Palette::invariant_axis();
-            let axes = [("X", axis.x), ("Y", axis.y), ("Z", axis.z)];
+            let [x, y, z] = axis_colors();
+            let axes = [("X", x), ("Y", y), ("Z", z)];
             let palette = ui.style().palette;
             let dim = palette.text_secondary;
             let step = (room.width() + GAP) / count as f32;
@@ -494,7 +494,9 @@ impl<'a> ReadRows<'a> {
                     Pos2::new(left + step - GAP, room.max.y),
                 );
                 // As the field of an axis: its strip and its letter, then the number.
-                ui.painter().rect_filled(cell, 3.0, palette.input);
+                let style = ui.style();
+                ui.painter()
+                    .rect_filled(cell, style.rounding.widget, style.read_ground());
                 let strip = Rect::from_min_size(
                     Pos2::new(cell.min.x + 1.0, cell.min.y + 1.0),
                     Vec2::new(3.0, cell.height() - 2.0),
@@ -520,7 +522,7 @@ impl<'a> ReadRows<'a> {
                     })
                 };
                 let whole = match is_angle {
-                    true => format!("{}{unit}", degrees(*number)),
+                    true => degrees(*number),
                     false => exact(*number),
                 };
                 ui.name_next(&name.to_lowercase());
@@ -528,29 +530,30 @@ impl<'a> ReadRows<'a> {
                     read_out(ui, inner, &[word(MIXED, dim)], MIXED);
                     continue;
                 }
-                // The unit of all of them stands once: in the last, as in its field, or
-                // behind it, where no arrow is now. An angle has its sign at each number.
-                let in_cell = match (is_angle, place == last) {
-                    (true, _) | (false, true) => unit,
-                    (false, false) => "",
-                };
-                let with_unit_in = fitted(ui, *number, in_cell, inner);
-                let is_behind = with_unit_in.is_none() && place == last && !is_angle;
-                let shown = with_unit_in
-                    .or_else(|| fitted(ui, *number, "", inner))
-                    .unwrap_or_else(|| with_unit(ui, &whole, ""));
-                read_out(ui, inner, &shown, &whole);
-                if is_behind {
+                // The unit of all of them stands once: at the end of the last, as in its field.
+                let mut inner = inner;
+                if place == last && !unit.is_empty() {
                     let small = ui.style().fonts.small;
-                    let piece = word(unit, dim);
-                    let behind = Rect::from_min_max(
-                        Pos2::new(cell.max.x + GAP, cell.min.y),
-                        Pos2::new(cell.max.x + END_W, cell.max.y),
-                    );
-                    if fits_at(ui, std::slice::from_ref(&piece), behind, small) {
-                        paint_piece_at(ui, behind, &piece, small);
+                    let piece = Piece {
+                        text: unit.into(),
+                        family: FontFamily::Mono,
+                        color: dim,
+                    };
+                    let size = |ui: &mut Ui| {
+                        let mut painter = ui.painter();
+                        painter.measure_text_family(unit, small, None, FontFamily::Mono)
+                    };
+                    let left = inner.max.x - size(ui).x;
+                    let rest = Rect::from_min_max(inner.min, Pos2::new(left - 3.0, inner.max.y));
+                    if fitted(ui, *number, "", rest).is_some() {
+                        let at = Rect::from_min_max(Pos2::new(left, inner.min.y), inner.max);
+                        paint_piece_at(ui, at, &piece, small);
+                        inner = rest;
                     }
                 }
+                let shown =
+                    fitted(ui, *number, "", inner).unwrap_or_else(|| with_unit(ui, &whole, ""));
+                read_out(ui, inner, &shown, &whole);
             }
         });
     }
@@ -641,8 +644,9 @@ pub(super) fn number_slot(ui: &mut Ui, room: Rect, number: &str, unit: &str) {
 /// The quiet ground of a value that cannot be changed now: where its field is, without
 /// the border of one. Returns the room for the text on it.
 pub(super) fn slot(ui: &mut Ui, room: Rect) -> Rect {
-    let fill = ui.style().palette.input;
-    ui.painter().rect_filled(room, 3.0, fill);
+    let style = ui.style();
+    ui.painter()
+        .rect_filled(room, style.rounding.widget, style.read_ground());
     Rect::from_min_max(
         Pos2::new(room.min.x + SLOT_PAD, room.min.y),
         Pos2::new(
@@ -783,7 +787,7 @@ fn path_text(ui: &mut Ui, room: Rect, text: &str) {
     let from = if text.contains('/') {
         Elide::Start
     } else {
-        Elide::End
+        Elide::Middle
     };
     let shown = ui.painter().elide(text, font, room.width(), from);
     read_out(ui, room, &[word(&shown, color)], text);

@@ -14,7 +14,7 @@ use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     show_tooltip_for, Button, Checkbox, CollapsingHeader, DragValue, EmptyState, FormRow, KeyCaps,
-    Label, Popup, ScrollArea, SearchField, SectionTitle, SelectableValue,
+    Label, Note, Popup, ScrollArea, SearchField, SectionTitle, SelectableValue,
 };
 
 use super::dialogs_crusty::{name_dialog, NameAnswer, NameState};
@@ -25,6 +25,7 @@ use super::input_labels::{
 };
 use super::input_page::{BindingAt, InputPage, Named, Selected, CHANGED_OUTSIDE};
 use super::pick_list::{Pick, PickField, PickList, Picked, Picture};
+use super::row_layout::axis_colors;
 use super::settings_crusty::scrolling;
 use super::settings_rows::choice;
 use crate::engine::input::action::{InputSource, MouseButton};
@@ -318,7 +319,7 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
     if is_chosen {
         ui.painter().selected_row(rect, round, &style);
     } else if resp.hovered {
-        ui.painter().rect_filled(rect, round, palette.hover);
+        ui.painter().hovered_row(rect, round, &style);
     }
     let (text, dim) = match is_chosen {
         true => (palette.selection_text, palette.selection_text),
@@ -703,8 +704,8 @@ fn binding_row(
         InputValueType::Axis2D | InputValueType::Axis3D => 2,
     };
     let (x_value, y_value) = &mut binding.axis_contribution;
-    let axes = [("x", x_value), ("y", y_value)];
-    for (axis, value) in axes.into_iter().take(numbers) {
+    let axes = [("x", "X", x_value), ("y", "Y", y_value)];
+    for (at, (axis, letter, value)) in axes.into_iter().enumerate().take(numbers) {
         let area = place(x, NUMBER_W);
         ui.run_at(area, Direction::LeftToRight, id.with(axis), TIGHT, |ui| {
             ui.name_next(axis);
@@ -713,7 +714,8 @@ fn binding_row(
                 .speed(0.05)
                 .decimals(2)
                 .min_decimals(0)
-                .prefix(format!("{axis}  "))
+                .axis(letter, axis_colors()[at])
+                .range_line(false)
                 .width(NUMBER_W)
                 .show(ui);
             if field.hovered {
@@ -738,8 +740,7 @@ fn binding_row(
         let text = format!("The same key does {} here, too.", others.join(" and "));
         ui.horizontal(|ui| {
             ui.add_space(DEVICE_W);
-            let warning = super::theme::Palette::invariant_status().warning;
-            Label::new(text).color(warning).show(ui);
+            Note::new(&text).warning().show(ui);
         });
         ui.add_space(GAP);
     }
@@ -977,17 +978,11 @@ fn small_number(ui: &mut Ui, name: &str, value: &mut f32, count: usize) -> bool 
     let gaps = 6.0 * (count - 1) as f32;
     let width = ((FIELD_W - gaps) / count as f32).floor();
     ui.name_next(name);
-    let prefix = if name.len() == 1 {
-        format!("{name}  ")
-    } else {
-        String::new()
-    };
-    let field = DragValue::new(value).speed(0.02).decimals(2);
-    let field = field
-        .min_decimals(0)
-        .prefix(prefix)
-        .width(width)
-        .show_full(ui);
+    let mut field = DragValue::new(value).speed(0.02).decimals(2);
+    if let Some(axis) = ["x", "y", "z"].iter().position(|axis| *axis == name) {
+        field = field.axis(name.to_uppercase(), axis_colors()[axis]);
+    }
+    let field = field.min_decimals(0).width(width).show_full(ui);
     if field.response.hovered && name.len() > 1 {
         show_tooltip_for(ui, field.response.rect, name);
     }

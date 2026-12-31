@@ -1999,7 +1999,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **Name the server in every `spacetime` command** (`--server
   http://127.0.0.1:3100`). The CLI's default may be Maincloud, which is public.
 - **Everything local hosts with it:** `scripts/host_local.ps1`, the editor's
-  Listen Server, and the target Server of Build Game when its address is this
+  "Host a game", and the target Server of Build Game when its address is this
   machine. `server/publish.ps1` is for a server elsewhere.
 - **Its server accepts no login of another one.** A `spacetime` command with
   your normal login gets a 401. An editor layout saved before this may still

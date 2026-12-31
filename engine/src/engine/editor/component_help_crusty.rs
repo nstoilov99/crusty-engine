@@ -15,7 +15,7 @@ use schema::{Angle, Case, Field, Kind, Name, Shape, Step, Type, Value};
 use super::component_looks::icon_of;
 use super::icons::{own_colors, paint_icon};
 use super::pick_list::{group_row, line_text, GROUP_H};
-use super::row_layout::{in_words, label_of};
+use super::row_layout::{in_words, label_of, sentence};
 use super::rows::field_label;
 use crate::engine::ecs::ComponentRegistry;
 
@@ -133,7 +133,7 @@ fn fields_with<'a>(ty: &'a Type, wanted: &str) -> Vec<Entry<'a>> {
                 Some(Shape::Choice(choice)) => {
                     for case in &choice.cases {
                         path.push(Step::Case(case.key.clone()));
-                        within.push(label_of(&case.key));
+                        within.push(sentence(&case.key));
                         walk(ty, &case.fields, wanted, path, within, found);
                         within.pop();
                         path.pop();
@@ -369,7 +369,7 @@ fn entry_row(
     if is_open {
         ui.painter().selected_row(row, 0.0, &style);
     } else if response.hovered {
-        ui.painter().rect_filled(row, 0.0, style.palette.hover);
+        ui.painter().hovered_row(row, 0.0, &style);
     }
     let color = match is_open {
         true => style.palette.selection_text,
@@ -655,7 +655,7 @@ impl Page<'_> {
         self.path.push(Step::Case(case.key.clone()));
         let style = ui.style();
         let palette = style.palette;
-        let label = label_of(&case.key);
+        let label = sentence(&case.key);
         let is_used = self.used.starts_with(&self.path);
         ui.add_space(12.0);
         let top = ui.cursor().y;

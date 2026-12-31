@@ -18,7 +18,7 @@ use crate::engine::editor::row_layout::label_width;
 use crate::engine::editor::theme;
 use crate::engine::editor::widgets::segmented_control;
 
-const HINT: &str = "Drag to move \u{B7} wheel to zoom";
+const HINTS: &[(&str, &str)] = &[("Drag", "Move"), ("Wheel", "Zoom")];
 const LOOKS: [&str; 2] = ["Fit", "1:1"];
 /// One square of the pattern behind what can be seen through.
 const SQUARE: f32 = 8.0;
@@ -30,7 +30,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut TextureDoc, panel: Panel) 
         kind: "Texture",
         icon: panel.icons.get("texture").copied(),
         color: "vfx",
-        hint: HINT,
+        hints: HINTS,
     };
     frame.show(
         ui,

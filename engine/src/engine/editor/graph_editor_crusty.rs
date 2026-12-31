@@ -57,11 +57,12 @@ use super::graph_problems::{anchor_node, explain, plain_message, problems, prope
 use super::graph_wire_router::{self as router, point_polyline_distance, RouteMeta};
 use super::icons::paint_icon;
 use super::keymap::{Action, ActionStatus, Context, Keymap};
+use super::row_layout::axis_colors;
 use super::theme::{
     category_tag_color, grid_dot, node_tone, pin_color, ramp, wire_color, NodeTone, Palette,
     GRID_DOT, GRID_MIN_GAP, GRID_STEP,
 };
-use super::widgets::segmented_control;
+use super::widgets::{segmented_control, segmented_width};
 use crate::engine::assets::asset_source::file_name;
 use crate::engine::assets::import::split_clip;
 use crate::engine::node_graph::{
@@ -7925,8 +7926,6 @@ fn place_palette_pick(
 
 /// Height of the graph toolbar row, base units at ui_scale 1.0.
 const TOOLBAR_H: f32 = 30.0;
-/// Width of the 3-way wire-style segmented control, base units.
-const TOOLBAR_SEG_W: f32 = 168.0;
 /// A command of the toolbar that is an icon.
 const TOOLBAR_ICON: f32 = 24.0;
 
@@ -8015,9 +8014,10 @@ fn graph_toolbar(
 
     let pad = BASE_PAD_X * s;
     let seg_h = st.metrics.control_height.min(rect.height() - 6.0 * s);
+    const STYLES: [&str; 3] = ["Spline", "Manhattan", "Subway"];
     let seg = Rect::from_min_size(
         Pos2::new(rect.min.x + pad, rect.center().y - seg_h * 0.5),
-        Vec2::new(TOOLBAR_SEG_W * s, seg_h),
+        Vec2::new(segmented_width(ui, &STYLES), seg_h),
     );
     let active = WireStyle::ALL
         .iter()
@@ -8026,14 +8026,7 @@ fn graph_toolbar(
     // The machine level draws straight arrows whatever the style says, so the
     // switch is a dead control there; it returns inside a rule region.
     if !state.at_machine_level() {
-        if let Some(i) = segmented_control(
-            ui,
-            "graph_toolbar_style",
-            seg,
-            &["Spline", "Manhattan", "Subway"],
-            active,
-            true,
-        ) {
+        if let Some(i) = segmented_control(ui, "graph_toolbar_style", seg, &STYLES, active, true) {
             if WireStyle::ALL[i] != style_now {
                 *request = Some(WireStyle::ALL[i]);
             }
@@ -11225,11 +11218,11 @@ fn var_default_widget(
             (PinType::Vec3, Some(PropValue::Vec3(v))) => {
                 let mut out = v;
                 let w = (cell.width() - st.spacing.item) / 3.0;
-                for (i, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                for (i, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
                     let mut x = out[i];
                     ui.name_next(&axis.to_lowercase());
                     DragValue::new(&mut x)
-                        .prefix(format!("{axis} "))
+                        .axis(axis, axis_colors()[i])
                         .width(w)
                         .show(ui);
                     out[i] = x;
@@ -14425,7 +14418,7 @@ pub(super) fn inline_widget(
             InlineKind::Float(v) => {
                 let mut x = *v;
                 DragValue::new(&mut x)
-                    .suffix(field_unit(type_id, slug))
+                    .unit(field_unit(type_id, slug))
                     .inert_end(inert_end)
                     .width(cell.width())
                     .height(cell.height())

@@ -13,17 +13,20 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, ButtonBar, Checkbox, Column, ComboBox, EyedropperState, FormRow,
-    Label, ScrollArea, SelectableValue, SortDir, Table, TextEdit,
+    group_digits, show_tooltip_for, Button, ButtonBar, Checkbox, Column, ComboBox, EmptyState,
+    EyedropperState, FormRow, Label, ScrollArea, SelectableValue, SortDir, Table, TextEdit,
 };
 use game_shared::table::{inner_kind, Mistake};
 use schema::{Angle, Case, Field, Kind, Name, Value};
 
 use super::asset_browser::AssetBrowserPanel;
-use super::dialogs_crusty::{dialog_window, message_lines, name_dialog, NameAnswer, NameState};
+use super::dialogs_crusty::{
+    dialog_window, file_dialog, message_lines, name_dialog, NameAnswer, NameState,
+};
 use super::document_frame::{section, DocumentFrame};
+use super::path_field::Browse;
 use super::pick_list::line_text;
-use super::row_layout::{center_checkbox, label_of, FIELD_H, MARGIN};
+use super::row_layout::{center_checkbox, sentence, FIELD_H, MARGIN};
 use super::rows::{field_label, Back, Colors, Object, Objects, Request, Rows};
 use super::search_field::{search_field, SEARCH_H};
 use super::table_csv::{self, text_of};
@@ -117,7 +120,12 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
             },
             icon: icons.get("list-view").copied(),
             color: "scripting",
-            hint: "F2 edit   ·   Tab next   ·   Click heading to sort   ·   Drag edge to resize",
+            hints: &[
+                ("F2", "Edit"),
+                ("Tab", "Next"),
+                ("Click", "Sort, at a heading"),
+                ("Drag", "Resize, at its edge"),
+            ],
         };
         let acts = if state.is_one_row() {
             frame.details(ui, room, |ui| details(ui, id, icons, assets, state));
@@ -268,7 +276,7 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
             let (all, shown) = (state.table().rows().len(), state.shown().len());
             match shown == all {
                 true => count(all, "row"),
-                false => format!("{} of {}", thousands(shown), count(all, "row")),
+                false => format!("{} of {}", group_digits(shown as u64), count(all, "row")),
             }
         };
         // The filter gives way to what comes after it.
@@ -301,20 +309,7 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
 
 fn count(number: usize, what: &str) -> String {
     let end = if number == 1 { "" } else { "s" };
-    format!("{} {what}{end}", thousands(number))
-}
-
-/// `10,000`
-fn thousands(number: usize) -> String {
-    let digits = number.to_string();
-    let mut text = String::new();
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
+    format!("{} {what}{end}", group_digits(number as u64))
 }
 
 /// Text on the line of the buttons beside it.
@@ -578,16 +573,14 @@ fn grid(
 
     if shown.is_empty() {
         let filtered = !state.view.filter.is_empty() || state.view.only_mistakes;
-        let (title, action) = if filtered {
-            ("No matching rows", "Clear filters")
-        } else {
-            ("No rows", "Add row")
+        let searched = !state.view.filter.trim().is_empty() && !state.view.only_mistakes;
+        let empty = match (filtered, searched) {
+            (_, true) => EmptyState::nothing_matches(&state.view.filter),
+            (true, _) => EmptyState::new("No matching rows").button(Button::new("Clear filters")),
+            (false, _) => EmptyState::new("No rows yet").button(Button::new("Add Row")),
         };
         let rest = Rect::from_min_max(ui.cursor(), room.max);
-        if crusty_gui::widgets::EmptyState::new(title)
-            .button(Button::new(action))
-            .show(ui, rest)
-        {
+        if empty.show(ui, rest) {
             if filtered {
                 state.view.filter.clear();
                 state.view.only_mistakes = false;
@@ -783,7 +776,7 @@ fn cell(
 /// A value as people read it, in one line.
 fn shown_text(field: &Field, value: &Value) -> String {
     match value {
-        Value::Choice(case, _) => label_of(case).replace("Aoe", "AoE"),
+        Value::Choice(case, _) => sentence(case),
         Value::Text(text) => text.replace(['\n', '\r'], " "),
         value => text_of(&field.kind, value).unwrap_or_default(),
     }
@@ -846,7 +839,7 @@ fn options(field: &Field) -> Vec<(String, Value)> {
         Kind::Type(ty) => {
             let of = |case: &Case| Value::Choice(case.key.clone(), Vec::new());
             let cases = ty.cases().iter();
-            options.extend(cases.map(|case| (label_of(&case.key).replace("Aoe", "AoE"), of(case))));
+            options.extend(cases.map(|case| (sentence(&case.key), of(case))));
         }
         _ => {}
     }
@@ -1273,20 +1266,17 @@ fn csv_dialog(ui: &mut Ui, dialog: &mut TableDialog, state: &mut TableEditorStat
     };
     let writes = *writes;
     let texts = match writes {
-        true => [
-            "Export CSV",
-            "Export",
-            "CSV file, relative to the project folder:",
-        ],
-        false => [
-            "Import CSV",
-            "Preview",
-            "CSV file, relative to the project folder:",
-        ],
+        true => ["Export CSV", "Export", "Write to"],
+        false => ["Import CSV", "Preview", "Read from"],
     };
-    let answer = name_dialog(
+    let browse = match writes {
+        true => Browse::Save("CSV", &["csv"]),
+        false => Browse::Open("CSV", &["csv"]),
+    };
+    let answer = file_dialog(
         ui,
         texts,
+        Some(browse),
         &mut (&mut *file, just_opened),
         |(file, just_opened)| (file, just_opened),
         |(file, _)| {

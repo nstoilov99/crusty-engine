@@ -638,7 +638,7 @@ fn a_text_that_is_put_right_later_marks_its_cell() {
 fn a_box_in_the_details_keeps_its_keys() {
     let mut s = screen!("ui_details_box", &three());
     s.click("rows/wolf/name");
-    s.click("details/Can Swim");
+    s.click("details/Can swim");
     assert_eq!(s.value("wolf", "can_swim"), "true");
     s.write(" ");
     assert!(s.state.open_cell().is_none());

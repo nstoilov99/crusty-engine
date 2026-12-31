@@ -122,27 +122,6 @@ pub(super) fn type_color(t: AssetType) -> Color {
     super::theme::ramp()[slot].bright
 }
 
-pub(super) fn type_icon_stem(t: AssetType) -> &'static str {
-    match t {
-        AssetType::Texture => "texture",
-        AssetType::Model => "model",
-        AssetType::Mesh => "mesh",
-        AssetType::Animation => "animation",
-        AssetType::Scene => "scene",
-        AssetType::Material => "material",
-        AssetType::Audio => "audio",
-        AssetType::Shader => "shader",
-        AssetType::Prefab => "prefab",
-        AssetType::Input => "input-mapping",
-        AssetType::Graph => "graph",
-        AssetType::AnimGraph => "anim-graph",
-        AssetType::Curve => "curve",
-        AssetType::BlendSpace => "blend-space",
-        AssetType::Table => "list-view",
-        AssetType::Unknown => "file",
-    }
-}
-
 /// The name of an asset or a folder in the UI tree: its path under the
 /// content directory, which no two of them share. The root is `Content`,
 /// as the breadcrumb calls it.
@@ -1023,7 +1002,7 @@ pub(super) fn type_item(
     checked: Option<&mut bool>,
 ) -> bool {
     let name = kind.map_or("Folder", |ty| ty.display_name());
-    let stem = kind.map_or("folder", type_icon_stem);
+    let stem = kind.map_or("folder", |ty| ty.icon());
     let at = ui.cursor();
     let style = ui.style();
     let inset = if checked.is_some() {
@@ -1262,17 +1241,15 @@ impl AssetRow {
         if self.folder_count.is_some() {
             "Folder"
         } else {
-            self.asset_type.display_name()
+            AssetType::name_of(&with_slashes(&self.path))
         }
     }
 
     fn icon(&self) -> &'static str {
         if self.folder_count.is_some() {
             "folder"
-        } else if self.path.extension().is_some_and(|ext| ext == "matinst") {
-            "material-instance"
         } else {
-            type_icon_stem(self.asset_type)
+            AssetType::icon_of(&with_slashes(&self.path))
         }
     }
 }

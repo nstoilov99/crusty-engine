@@ -489,10 +489,10 @@ mod editor {
             "dock/inspector/Transform",
             "dock/inspector/Transform/Position/x",
             "dock/inspector/Transform/Position/reset",
-            "dock/inspector/Rigid Body/Gravity Scale",
-            "dock/inspector/Rigid Body/Linear Damping",
-            "dock/inspector/Rigid Body/Lock Rotation/y",
-            "dock/inspector/Player Input/Jump Action",
+            "dock/inspector/Rigid Body/Gravity scale",
+            "dock/inspector/Rigid Body/Linear damping",
+            "dock/inspector/Rigid Body/Lock rotation/y",
+            "dock/inspector/Player Input/Jump action",
         ] {
             assert!(
                 paths.contains(&known),
@@ -717,7 +717,7 @@ mod editor {
             (frame: 44, do: AssertWidget(widget: \"{TAB}/nodes/Upper body\", exists: false)),
             (frame: 45, do: Click(widget: \"{TAB}/nodes/Idle -> Locomotion\")),
             (frame: 50, do: AssertNamed),
-            (frame: 50, do: AssertWidget(widget: \"dock/graph_details/Duration\", value: \"0.15s\")),
+            (frame: 50, do: AssertWidget(widget: \"dock/graph_details/Duration\", value: \"0.15 s\")),
             // The rule opens over the machine: both canvases are in the tree.
             (frame: 51, do: DoubleClick(widget: \"{TAB}/nodes/Idle -> Locomotion\")),
             (frame: 62, do: AssertNamed),
@@ -770,9 +770,9 @@ mod editor {
                  (frame: 32, do: AssertNamed),
                  (frame: 32, do: AssertWidget(widget: \"{TAB}/x axis/Maximum/Maximum\", value: \"6.00\")),
                  (frame: 32, do: AssertWidget(widget: \"{TAB}/samples/2/Rate/Rate\", value: \"1.00 ×\")),
-                 (frame: 33, do: Click(widget: \"{TAB}/samples/2/clip\")),
+                 (frame: 33, do: Click(widget: \"{TAB}/samples/2/Clip\")),
                  (frame: 38, do: AssertNamed),
-                 (frame: 38, do: AssertWidget(widget: \"{TAB}/samples/2/clip/anims|Idle.anim\")),",
+                 (frame: 38, do: AssertWidget(widget: \"{TAB}/samples/2/Clip/anims|Idle.anim\")),",
             ),
             (
                 "Defeated.fbx",
@@ -937,7 +937,7 @@ mod editor {
             (frame: 3, do: Click(widget: \"menu/File\")),
             (frame: 7, do: Click(widget: \"menu/File/Build Game…\")),
             (frame: 12, do: AssertNamed),
-            (frame: 12, do: AssertWidget(widget: \"Build Game/Target/Standalone\", checked: true)),
+            (frame: 12, do: AssertWidget(widget: \"Build Game/Target/Single-player game\", checked: true)),
             (frame: 13, do: Tap(key: Escape)),
             (frame: 15, do: AssertWidget(widget: \"Build Game\", exists: false)),
 
@@ -1158,7 +1158,7 @@ mod editor {
                 (frame: 13, do: Tap(key: Space, with: [ControlLeft])),
                 (frame: 21, do: Click(widget: \"toolbar/play settings\")),
                 (frame: 26, do: AssertNamed),
-                (frame: 26, do: AssertWidget(widget: \"toolbar/play settings/Mode/Standalone\", checked: true)),
+                (frame: 26, do: AssertWidget(widget: \"toolbar/play settings/Mode/Single player\", checked: true)),
                 (frame: 27, do: Tap(key: Escape)),
                 (frame: 28, do: MoveTo(Widget(\"dock/hierarchy/entities/Floor\"))),
                 (frame: 29, do: Scroll(-20)),

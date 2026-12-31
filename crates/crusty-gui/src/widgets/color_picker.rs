@@ -905,7 +905,7 @@ fn hsv_to_color(h: f32, s: f32, v: f32) -> Color {
     )
 }
 
-fn format_hex(srgb: [u8; 4], alpha: bool) -> String {
+pub(super) fn format_hex(srgb: [u8; 4], alpha: bool) -> String {
     if alpha {
         format!(
             "#{:02X}{:02X}{:02X}{:02X}",
@@ -916,7 +916,7 @@ fn format_hex(srgb: [u8; 4], alpha: bool) -> String {
     }
 }
 
-fn parse_hex(text: &str, alpha: bool, cur_a: f32) -> Option<Color> {
+pub(super) fn parse_hex(text: &str, alpha: bool, cur_a: f32) -> Option<Color> {
     let t = text.trim().trim_start_matches('#');
     let byte = |i: usize| u8::from_str_radix(t.get(i * 2..i * 2 + 2)?, 16).ok();
     match t.len() {

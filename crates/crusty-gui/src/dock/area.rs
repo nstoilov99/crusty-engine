@@ -6,6 +6,7 @@ use crate::id::Id;
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape, TextureId, scale_alpha};
 use crate::text::TextRenderer;
+use crate::widgets::splitter_color;
 
 const SPLITTER_THICKNESS: f32 = 5.0;
 /// What a panel with no minimum width of its own keeps beside one that has.
@@ -1080,22 +1081,24 @@ fn splitter_drag(
 }
 
 fn draw_splitter(ctx: &mut Context, splitter_rect: Rect, splitter_id: Id) {
-    let style = ctx.style;
     let hovered = ctx.pointer_over(None, splitter_rect);
     let is_active = ctx.memory.active_widget == Some(splitter_id);
-    let highlight = if is_active {
-        1.0
-    } else if hovered {
-        0.55
-    } else {
-        0.0
-    };
-    let color = style
-        .palette
-        .stroke
-        .lerp(style.palette.accent_active, highlight);
-    let shape = RectShape::fill(splitter_rect, Rounding::ZERO, color);
+    let color = splitter_color(ctx, splitter_id, hovered, is_active);
+    let rest = ctx.style.palette.stroke;
+    let shape = RectShape::fill(splitter_rect, Rounding::ZERO, rest);
     ctx.paint.push(PaintCmd::Rrect(shape));
+    if color != rest {
+        // Only a line in the middle of the gap: a whole bar of it is loud.
+        let half = Vec2::splat(if is_active { 1.0 } else { 0.5 });
+        let (center, size) = (splitter_rect.center(), splitter_rect.size());
+        let line = match size.x < size.y {
+            true => Vec2::new(half.x * 2.0, size.y),
+            false => Vec2::new(size.x, half.y * 2.0),
+        };
+        let line = Rect::from_center_size(center, line);
+        let shape = RectShape::fill(line, Rounding::ZERO, color);
+        ctx.paint.push(PaintCmd::Rrect(shape));
+    }
 }
 
 /// Returns the x just past the last tab.
