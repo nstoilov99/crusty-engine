@@ -97,6 +97,35 @@ fn paint_is_saved_and_the_objects_stay_as_somebody_else_made_them() {
     assert!(view(&dir, "again") == red, "the files have something else");
 }
 
+/// The row of the selected one is the field of its material: Escape leaves it, and another
+/// material takes its place, which an undo brings back.
+#[test]
+fn the_row_of_the_selected_material_replaces_it() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = grey_hills("paint-replace");
+    let is = |name: &str| {
+        let row = "dock/inspector/Landscape/Layer 1";
+        format!(r#"AssertWidget(widget: "{row}", text: "{name}", checked: true)"#)
+    };
+    let (grey, red) = (is("grey"), is("red"));
+    let slot = r#"Click(widget: "dock/inspector/Landscape/Layer 1/Material")"#;
+    let one_only = r#"AssertWidget(widget: "dock/inspector/Landscape/Layer 2", exists: false)"#;
+    let steps = [
+        &PAINT[..],
+        &[&grey, slot, r#"Type("red")"#, "Tap(key: Escape)", &grey],
+        &[
+            "Tap(key: Escape)",
+            slot,
+            r#"Type("red")"#,
+            "Tap(key: Enter)",
+        ],
+        &[&red, one_only, AWAY, UNDO, &grey, SAVED],
+    ];
+    run(&dir, &steps.concat());
+}
+
 /// Of ground that had paint before: the files are those from before the stroke, byte for byte.
 #[test]
 fn an_undo_of_what_was_saved_brings_the_files_back() {

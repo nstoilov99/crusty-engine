@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crusty_gui::context::Ui;
+use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
@@ -16,7 +16,7 @@ use game_shared::sculpt::Tool;
 
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_browser_crusty::DragAsset;
-use super::asset_field_crusty::{asset_picker, AssetField};
+use super::asset_field_crusty::{asset_picker, AssetSlot};
 use super::icons::{own_colors, paint_icon};
 use super::inspector_crusty::property_row;
 use super::keymap::{Action, Keymap};
@@ -193,46 +193,94 @@ fn layers(
     assets: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
 ) {
+    let selected = mode.selected(materials.len());
     for (layer, it) in materials.iter().enumerate() {
-        let is_selected = layer == mode.selected(materials.len());
-        let (clicked, dropped) = layer_row(ui, layer, is_selected, it, assets, icons);
-        if clicked {
-            mode.layer = layer;
-        }
-        if let Some(material) = dropped {
+        let asked = if layer == selected {
+            let chosen = selected_layer(ui, layer, it, assets, icons);
+            tile_size(ui, mode, layer, it);
+            ui.add_space(4.0);
+            chosen
+        } else {
+            let (clicked, dropped) = layer_row(ui, layer, it, assets, icons);
+            if clicked {
+                mode.layer = layer;
+            }
+            dropped
+        };
+        if let Some(material) = asked {
             mode.asked = Some(MaterialRequest::Use { layer, material });
         }
     }
     ui.add_space(4.0);
     add_button(ui, mode, materials, assets, icons);
-    ui.add_space(6.0);
+    ui.add_space(4.0);
+}
 
-    let layer = mode.selected(materials.len());
-    let Some(selected) = materials.get(layer) else {
-        return;
-    };
-    let field = AssetField {
-        help: "The material of the selected row. Another one replaces it wherever it is painted.",
-        can_be_none: false,
-        ..AssetField::new(
-            Id::new("ground material"),
-            "Material",
-            &[AssetType::Material],
-        )
-    };
-    let (_, chosen) = field.show(ui, &selected.material, assets, icons);
-    if let Some(material) = chosen.filter(|it| *it != selected.material) {
-        mode.asked = Some(MaterialRequest::Use { layer, material });
+fn layer_name(layer: usize) -> String {
+    format!("Layer {}", layer + 1)
+}
+
+/// The ground has the first one where nothing else is painted.
+fn layer_note(layer: usize) -> &'static str {
+    if layer == 0 {
+        "Base"
+    } else {
+        ""
     }
+}
+
+/// The row of the one that one paints with is the field of its material: another one replaces
+/// it wherever it is painted.
+fn selected_layer(
+    ui: &mut Ui,
+    layer: usize,
+    material: &PaintMaterial,
+    assets: &mut AssetBrowserPanel,
+    icons: &HashMap<String, TextureId>,
+) -> Option<String> {
+    const PAD: Vec2 = Vec2::new(6.0, 3.0);
+    let label = layer_name(layer);
+    let id = Id::new("ground material").with(layer);
+    let slot = AssetSlot {
+        can_be_none: false,
+        note: Some(layer_note(layer)).filter(|note| !note.is_empty()),
+        ..AssetSlot::new(id, "Material", &[AssetType::Material])
+    };
+    let width = ui.available_size().x - END_W;
+    let inner = width - 2.0 * PAD.x;
+    let height = slot.height(inner) + 2.0 * PAD.y;
+    let row = ui.allocate(Vec2::new(width, height));
+    ui.name_next(&label);
+    if let Some(node) = ui.record(id.with("row"), WidgetKind::Selectable, &label, row) {
+        node.checked = Some(true);
+        node.text = material_name(&material.material).to_string();
+    }
+    let style = ui.style();
+    ui.painter().selected_row(row, style.rounding.small, &style);
+    let place = Rect::from_min_size(row.min + PAD, Vec2::new(inner, height));
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    let down = Direction::TopDown;
+    let (chosen, _) = ui.run_at(place, down, id.with("slot"), options, |ui| {
+        ui.named(&label, |ui| {
+            slot.show(ui, &material.material, assets, icons)
+        })
+    });
+    chosen.filter(|it| *it != material.material)
+}
+
+fn tile_size(ui: &mut Ui, mode: &mut SculptMode, layer: usize, material: &PaintMaterial) {
     property_row(ui, "Tile size", |ui| {
         let width = ui.available_size().x;
-        let mut metres = selected.metres;
+        let mut metres = material.metres;
         let speed = f64::from(metres) * 0.01;
         let field = DragValue::new(&mut metres).range(METRES).speed(speed);
         let field = field.unit("m").width(width).height(FIELD_H);
         let field = field.fill(ui.style().palette.input);
         let shown = field.show_full(ui);
-        if shown.changed && metres != selected.metres {
+        if shown.changed && metres != material.metres {
             mode.asked = Some(MaterialRequest::Resize { layer, metres });
         }
         if shown.response.hovered {
@@ -240,14 +288,12 @@ fn layers(
             Tooltip::new(tip).show_for(ui, shown.response.rect);
         }
     });
-    ui.add_space(4.0);
 }
 
-/// Whether it was clicked, and a material that was dropped on it.
+/// One of the others: whether it was clicked, and a material that was dropped on it.
 fn layer_row(
     ui: &mut Ui,
     layer: usize,
-    is_selected: bool,
     material: &PaintMaterial,
     assets: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
@@ -255,25 +301,23 @@ fn layer_row(
     let rect = ui.allocate(Vec2::new(ui.available_size().x - END_W, LAYER_H));
     let id = Id::new("ground layer").with(layer);
     let name = material_name(&material.material);
-    let label = format!("Layer {}", layer + 1);
+    let label = layer_name(layer);
     ui.name_next(&label);
     let row = ui.interact(id, rect);
     if let Some(node) = ui.record(id, WidgetKind::Selectable, &label, rect) {
-        node.checked = Some(is_selected);
+        node.checked = Some(false);
         node.text = name.to_string();
     }
 
     let style = ui.style();
     let rounding = style.rounding.small;
-    if is_selected {
-        ui.painter().selected_row(rect, rounding, &style);
-    } else if row.hovered {
+    if row.hovered {
         let color = style.palette.hover;
         ui.painter().rect_filled(rect, rounding, color);
     }
     let picture = Rect::from_min_size(rect.min + Vec2::new(6.0, 3.0), Vec2::splat(24.0));
     let is_missing = picture_of(ui, picture, &material.material, assets, icons);
-    let note = if layer == 0 { "Base" } else { "" };
+    let note = layer_note(layer);
     let font = style.fonts.small;
     let end = rect.max.x - 8.0;
     let note_w = ui.painter().measure_text(note, font, None).x;

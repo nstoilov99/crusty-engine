@@ -143,6 +143,8 @@ pub(super) struct AssetSlot<'a> {
     pub ends_like_rows: bool,
     /// What an empty reference means, e.g. automatic preview selection.
     pub empty_label: &'a str,
+    /// Behind the name, gray: what this one is among others.
+    pub note: Option<&'a str>,
     /// The list alone, without the two keys: a cell of a table, whose row has them in its menu.
     pub is_bare: bool,
     /// Without the key that shows the file in the asset browser: a menu has it.
@@ -165,6 +167,7 @@ impl<'a> AssetSlot<'a> {
             window_thumbs: None,
             ends_like_rows: false,
             empty_label: "None",
+            note: None,
             is_bare: false,
             no_locate: false,
         }
@@ -358,7 +361,7 @@ impl<'a> AssetSlot<'a> {
             note: match (missing, self.parent) {
                 (true, _) => Some("missing"),
                 (false, Some(_)) => Some("inherited"),
-                (false, None) => None,
+                (false, None) => self.note,
             },
             waits: false,
         };
