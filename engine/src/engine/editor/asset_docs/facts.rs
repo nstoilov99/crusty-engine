@@ -6,23 +6,22 @@ use std::path::Path;
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::text::Elide;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{show_tooltip_for, Button, Note, ReadSlot, Tooltip};
+use crusty_gui::widgets::{show_tooltip_for, Note, Popup, ReadSlot, Tooltip};
 
 use super::{note, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::asset_browser::AssetBrowserEvent;
 use crate::engine::editor::asset_field_crusty::asset_name;
 use crate::engine::editor::document_frame::section;
-use crate::engine::editor::icons::{own_colors, paint_icon, PLAIN_FOLDER};
+use crate::engine::editor::icons::{own_colors, paint_icon};
 use crate::engine::editor::pick_list::{line_text, name_text};
-use crate::engine::editor::row_layout::END_W;
-use crate::engine::utils::file_manager::REVEAL_LABEL;
+use crate::engine::editor::row_layout::{icon_button, END_W};
 
 const TILE_H: f32 = 42.0;
 /// A tile is at least this wide, or there are fewer in a line.
-const TILE_W: f32 = 92.0;
+const TILE_W: f32 = 62.0;
 const GAP: f32 = 4.0;
 /// Of one that has the file in it.
 const ROW_H: f32 = 24.0;
@@ -46,32 +45,46 @@ fn place_of(ui: &mut Ui, path: &str, panel: &mut Panel) {
     let missing = id
         .is_none()
         .then_some("The asset browser does not know the file");
-    ui.row(height, |ui| {
-        let room = ui.available_size().x - END_W - 3.0 * (height + GAP);
+    let menu = Id::new(("file actions", path));
+    let button = ui.row(height, |ui| {
+        ui.set_spacing(GAP);
+        let room = ui.available_size().x - END_W - height - GAP;
         ui.name_next("path");
         ReadSlot::new(path).width(room.max(1.0)).show(ui);
-        let mut button = |name: &str, icon: &str, tip: &str| {
-            ui.name_next(name);
-            let button = Button::new("").icon(panel.icon(icon)).tooltip(tip);
-            let button = button.exact_size(Vec2::splat(height)).takes_focus(false);
-            button.blocked(missing).show(ui).clicked
-        };
-        let shows = button("locate", "locate", "Show in Assets");
-        let reveals = button("reveal", PLAIN_FOLDER, REVEAL_LABEL);
-        let tip = "Open in Its Program\nThe one that the system has for such files. What you save \
-                   there shows here at once";
-        let opens = button("open file", "file", tip);
-        let events = &mut panel.assets.events;
-        if reveals {
-            events.push(AssetBrowserEvent::RevealInExplorer { path: path.into() });
-        }
-        if opens {
-            events.push(AssetBrowserEvent::OpenInSystem { path: path.into() });
-        }
-        if let Some(id) = id.filter(|_| shows) {
-            panel.assets.show_asset(id);
-        }
+        ui.name_next("reveal");
+        icon_button(ui, panel.icon("more"), "File Actions")
+            .tab_stop()
+            .open(Popup::is_open(ui, menu))
+            .exact_size(Vec2::splat(height))
+            .show(ui)
     });
+    if button.clicked {
+        Popup::toggle(ui, menu);
+    }
+    Popup::new(menu, button.rect, 168.0)
+        .opener(button.id)
+        .show(ui, |ui| {
+            if ui.menu_item_blocked("Show in Assets", None, missing) {
+                if let Some(id) = id {
+                    panel.assets.show_asset(id);
+                }
+            }
+            if ui.menu_item_blocked("Open Folder", None, missing) {
+                panel
+                    .assets
+                    .events
+                    .push(AssetBrowserEvent::RevealInExplorer { path: path.into() });
+            }
+            if ui.menu_item("Copy Path") {
+                crusty_gui::clipboard::set_text(path);
+            }
+            if ui.menu_item_blocked("Open in Default App", None, missing) {
+                panel
+                    .assets
+                    .events
+                    .push(AssetBrowserEvent::OpenInSystem { path: path.into() });
+            }
+        });
 }
 
 /// As many beside each other as there is room for, all equally wide. They end where the
@@ -84,12 +97,7 @@ pub(super) fn tiles(ui: &mut Ui, facts: &[(&str, String)]) {
     let all = ui.allocate(Vec2::new(width, height.max(0.0)));
     for (at, (label, text)) in facts.iter().enumerate() {
         let row = at / columns;
-        // The last line is full, too.
-        let in_row = match row + 1 == rows {
-            true => facts.len() - row * columns,
-            false => columns,
-        };
-        let step = (width + GAP) / in_row as f32;
+        let step = (width + GAP) / columns as f32;
         let min = all.min + Vec2::new((at % columns) as f32 * step, row as f32 * (TILE_H + GAP));
         tile(
             ui,
@@ -102,11 +110,11 @@ pub(super) fn tiles(ui: &mut Ui, facts: &[(&str, String)]) {
 
 fn columns_in(width: f32, count: usize) -> usize {
     let most = ((width + GAP) / (TILE_W + GAP)) as usize;
-    most.clamp(1, count.max(1))
+    most.clamp(1, count.clamp(1, 3))
 }
 
 fn tile(ui: &mut Ui, rect: Rect, label: &str, text: &str) {
-    const PAD: f32 = 8.0;
+    const PAD: f32 = 5.0;
     let style = ui.style();
     let ground = style.read_ground();
     ui.painter()
@@ -117,17 +125,27 @@ fn tile(ui: &mut Ui, rect: Rect, label: &str, text: &str) {
     let name = painter.elide(label, small, room, Elide::End);
     let at = rect.min + Vec2::new(PAD, 5.0);
     painter.text(at, &name, small, style.palette.text_secondary, None);
-    let shown = painter.elide(text, body, room, Elide::End);
-    let height = painter.measure_text(&shown, body, None).y;
+    let family = if text.contains(|c: char| c.is_ascii_digit()) {
+        FontFamily::Mono
+    } else {
+        FontFamily::Ui
+    };
+    let font = if painter.measure_text_family(text, body, None, family).x > room {
+        small
+    } else {
+        body
+    };
+    let shown = painter.elide_family(text, font, room, Elide::End, family);
+    let height = painter.measure_text_family(&shown, font, None, family).y;
     let at = Pos2::new(rect.min.x + PAD, rect.max.y - 5.0 - height);
-    painter.text(at, &shown, body, style.palette.text, None);
+    painter.text_family(at, &shown, font, style.palette.text, None, family);
     let id = ui.alloc_id(("fact", label));
     ui.name_next(label);
     if let Some(node) = ui.record(id, WidgetKind::Label, label, rect) {
         node.value = Some(text.to_string());
     }
-    if shown != text && ui.contains_pointer(rect) {
-        show_tooltip_for(ui, rect, text);
+    if (shown != text || name != label) && ui.contains_pointer(rect) {
+        show_tooltip_for(ui, rect, &format!("{label}\n{text}"));
     }
 }
 
@@ -199,7 +217,9 @@ mod tests {
     #[test]
     fn a_narrow_panel_has_fewer_tiles_in_a_line() {
         assert_eq!(columns_in(340.0, 5), 3);
-        assert_eq!(columns_in(240.0, 5), 2);
+        assert_eq!(columns_in(240.0, 5), 3);
+        assert_eq!(columns_in(600.0, 5), 3);
+        assert_eq!(columns_in(180.0, 5), 2);
         assert_eq!(columns_in(80.0, 5), 1);
         assert_eq!(columns_in(900.0, 2), 2);
         assert_eq!(columns_in(900.0, 0), 1);
