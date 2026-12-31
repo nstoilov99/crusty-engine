@@ -127,12 +127,22 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
 /// button says. `None` while the user thinks about it.
 pub(super) fn confirm_dialog(
     ui: &mut Ui,
+    texts: [&str; 3],
+    icons: &HashMap<String, TextureId>,
+) -> Option<bool> {
+    confirm_dialog_with(ui, texts, icons, |_| {})
+}
+
+/// [`confirm_dialog`] with more below its message.
+pub(super) fn confirm_dialog_with(
+    ui: &mut Ui,
     [title, message, does]: [&str; 3],
     icons: &HashMap<String, TextureId>,
+    more: impl FnOnce(&mut Ui),
 ) -> Option<bool> {
     let mut open = true;
     let mut answer = None;
-    dialog_window(title, 380.0).open(&mut open).show(ui, |ui| {
+    dialog_window(title, 400.0).open(&mut open).show(ui, |ui| {
         ui.horizontal(|ui| {
             if let Some(icon) = icons.get("warning") {
                 let place = ui.allocate(Vec2::splat(WARNING_SIZE));
@@ -142,6 +152,7 @@ pub(super) fn confirm_dialog(
             }
             ui.vertical(|ui| message_lines(ui, message));
         });
+        more(ui);
         ui.add_space(12.0);
         let bar = ButtonBar::new().right(Button::new("Cancel"));
         let clicked = bar.right(Button::new(does).danger()).show(ui);

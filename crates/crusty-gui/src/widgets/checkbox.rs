@@ -168,8 +168,7 @@ pub(crate) struct BoxState {
 /// The edge of a box or a circle that is off. It is all there is to see of it, so it is lighter
 /// than that of other controls.
 pub(crate) fn off_outline(palette: &crate::style::Palette, hover: f32) -> Color {
-    let rest = palette.stroke_strong.lerp(palette.text_disabled, 0.6);
-    rest.lerp(palette.text_secondary, hover)
+    palette.text_disabled.lerp(palette.text_secondary, hover)
 }
 
 pub(crate) fn paint_box(ui: &mut Ui, rect: Rect, state: BoxState) {

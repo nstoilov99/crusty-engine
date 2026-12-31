@@ -25,6 +25,7 @@ use rust_engine::engine::physics::PhysicsSettings;
 use rust_engine::engine::plugins::{
     export_features, EnginePlugin, GraphScriptingPlugin, ProjectPlugins, RapierPhysicsPlugin,
 };
+use rust_engine::engine::utils::stoppable::Stop;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
@@ -82,8 +83,14 @@ pub fn features(project: &Path) -> Result<Vec<String>, String> {
     Ok(export_features(&plugins, &project.plugins))
 }
 
-/// Compiles the game with these features and no others. Returns the program.
-pub fn build(profile: Profile, features: &[String], log: Log) -> Result<PathBuf, String> {
+/// Compiles the game with these features and no others. Returns the program. `stop` ends
+/// cargo and its compilers.
+pub fn build(
+    profile: Profile,
+    features: &[String],
+    log: Log,
+    stop: &Stop,
+) -> Result<PathBuf, String> {
     let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     cargo.args(["build", "-p", "game_client", "--bin", "game"]);
     cargo.args(["--profile", profile.name(), "--no-default-features"]);
@@ -95,7 +102,7 @@ pub fn build(profile: Profile, features: &[String], log: Log) -> Result<PathBuf,
         cargo.env("CMAKE_POLICY_VERSION_MINIMUM", "3.5");
     }
     log(format!("Building the game with {}", features.join(", ")));
-    let child = cargo.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let child = stop.spawn(cargo.stdout(Stdio::piped()).stderr(Stdio::piped()));
     let mut child = child.map_err(|e| format!("cargo did not start: {e}"))?;
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let game = std::thread::scope(|threads| {
@@ -109,7 +116,7 @@ pub fn build(profile: Profile, features: &[String], log: Log) -> Result<PathBuf,
             .filter_map(|m| Some(PathBuf::from(m["executable"].as_str()?)))
             .last()
     });
-    let status = child.wait().map_err(|e| format!("cargo: {e}"))?;
+    let status = stop.wait(&mut child).map_err(|e| format!("cargo: {e}"))?;
     if !status.success() {
         return Err(format!("building the game failed ({status})"));
     }
@@ -212,8 +219,13 @@ fn refuse_others(output: &Path, names: &[OsString]) -> Result<(), String> {
 }
 
 /// Puts the program and its files into the output folder. Reads the content of
-/// the asset source, which has to be a folder. Returns the size of the program.
-pub fn pack(package: &Package, game: &Path, log: Log) -> Result<u64, String> {
+/// the asset source, which has to be a folder. Returns the size of the program. If it is
+/// stopped, the output folder stays as it was.
+pub fn pack(package: &Package, game: &Path, log: Log, stop: &Stop) -> Result<u64, String> {
+    let go_on = || match stop.is_stopped() {
+        true => Err("stopped".to_string()),
+        false => Ok(()),
+    };
     let content = content(package, log)?;
     log(format!(
         "{} files of the project are in the pak, {} are not. `cargo xtask cook --explain` lists them.",
@@ -221,6 +233,7 @@ pub fn pack(package: &Package, game: &Path, log: Log) -> Result<u64, String> {
         content.left_out.len()
     ));
 
+    go_on()?;
     let output = &package.output;
     std::fs::create_dir_all(output).map_err(at(output))?;
     let canonical = |dir: &Path| dir.canonicalize().map_err(at(dir));
@@ -240,6 +253,7 @@ pub fn pack(package: &Package, game: &Path, log: Log) -> Result<u64, String> {
     let made = fill(&unfinished, package, game, &content.pak).and_then(|made| {
         content.check_current(package)?;
         refuse_others(output, &made)?;
+        go_on()?;
         Ok(made)
     });
     let published = made.and_then(|made| {
@@ -451,7 +465,9 @@ mod tests {
                 module: module.into(),
             }),
         };
-        let pack = |package: Package| super::pack(&package, &dir.join("build/game"), &|_| {});
+        let pack = |package: Package| {
+            super::pack(&package, &dir.join("build/game"), &|_| {}, &Stop::never())
+        };
         let made = |file: &str| std::fs::read_to_string(dir.join("export").join(file));
 
         let local = Some(("http://127.0.0.1:3100", "test"));
@@ -526,6 +542,13 @@ mod tests {
         assert!(publish(&dir.join("half"), &dir.join("export"), &half).is_err());
         let after = names.map(|name| std::fs::read(dir.join("export").join(name)).ok());
         assert_eq!(before, after);
+
+        let stop = Stop::default();
+        stop.stop();
+        let again = package("scenes/deep/a.scene", "export", None);
+        assert!(super::pack(&again, &dir.join("build/game"), &|_| {}, &stop).is_err());
+        let after = names.map(|name| std::fs::read(dir.join("export").join(name)).ok());
+        assert_eq!(before, after, "a stop leaves the old package");
 
         // The scene with the hole is not in this one.
         pack(package("scenes/deep/a.scene", "export", None)).expect("packed again");

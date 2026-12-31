@@ -20,6 +20,7 @@ use super::dialogs_crusty::confirm_dialog;
 use super::editor_prefs::{EditorPrefs, PREFS_FILE};
 use super::field_errors::{error_link, FieldError};
 use super::input_editors_crusty::input_page_dialogs;
+use super::input_errors;
 use super::input_labels::active_on;
 use super::input_page::InputPage;
 use super::keymap::{Action, Keymap};
@@ -37,10 +38,9 @@ use crate::engine::input::GamepadState;
 use crate::engine::plugins::PluginSettingsEntry;
 use crate::engine::utils::window_config::VSyncMode;
 
-/// Both windows fit a screen of 1280 by 720.
-const PREFS_SIZE: Vec2 = Vec2::new(800.0, 620.0);
-/// The pages Input and Plugins have two columns.
-const PROJECT_SIZE: Vec2 = Vec2::new(980.0, 620.0);
+/// Of both windows: it fits a screen of 1280 by 720, and the pages Input and Plugins have two
+/// columns.
+const SIZE: Vec2 = Vec2::new(980.0, 620.0);
 const PAGES_W: f32 = 180.0;
 const PAGE_H: f32 = 24.0;
 const FOOTER_H: f32 = 42.0;
@@ -315,7 +315,28 @@ impl SettingsState {
 
     /// What cannot be saved, on all pages.
     fn project_errors(&self) -> Vec<FieldError> {
-        project_pages::errors(&self.project)
+        let mut all = project_pages::errors(&self.project);
+        // What cannot be read cannot be repaired here.
+        if self.input.broken().is_none() {
+            let input = input_errors::errors(self.input.edited());
+            all.extend(input.iter().map(input_errors::InputError::as_field));
+        }
+        all.sort_by_key(|error| error.page);
+        all
+    }
+
+    /// Opens Project Settings at the first field that cannot be saved, or else where it was:
+    /// the footer says then why the last save did not work.
+    pub fn open_at_error(&mut self, ui: &mut Ui) {
+        self.open_project_window();
+        let Some(error) = self.project_errors().into_iter().next() else {
+            return;
+        };
+        self.project_page = error.page;
+        match error.page == ProjectPage::Input as usize {
+            true => self.input.go_to_error(ui),
+            false => self.goes_to = Some(error.field),
+        }
     }
 
     fn write_project(&mut self) -> Result<(), Box<dyn std::error::Error>> {
@@ -461,13 +482,15 @@ fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, changed: &str) -> Option<usiz
 
 /// The rows, which scroll if there are more than fit.
 pub(super) fn scrolling<R>(ui: &mut Ui, area: Rect, id: Id, body: impl FnOnce(&mut Ui) -> R) -> R {
+    // The scroll bar is in the margin: nothing moves when it comes.
+    let area = Rect::from_min_max(area.min, area.max + Vec2::new(ScrollArea::GUTTER, 0.0));
     let options = UiOptions {
         padding: Vec2::new(16.0, 8.0),
         spacing: 0.0,
     };
     let (body, _) = ui.run_at(area, Direction::TopDown, id, options, |ui| {
         let height = ui.available_size().y;
-        let area = ScrollArea::new(height).auto_shrink(false);
+        let area = ScrollArea::new(height).auto_shrink(false).keep_gutter();
         area.inset(0.0).spacing(0.0).show(ui, body)
     });
     body
@@ -618,7 +641,7 @@ pub fn editor_prefs_window(
 
     let mut open = true;
     let mut opens_project = false;
-    window("Editor Preferences", PREFS_SIZE, &mut open, ui, |ui| {
+    window("Editor Preferences", SIZE, &mut open, ui, |ui| {
         let shell = shell(ui);
         search_field(ui, shell.pages, &mut state.prefs_search);
         let search = state.prefs_search.clone();
@@ -628,13 +651,10 @@ pub fn editor_prefs_window(
         let mut wants_reset = false;
         scrolling(ui, shell.content, id, |ui| {
             let (prefs, vsync) = (&mut state.prefs, &mut state.vsync);
-            for round in rows.rounds() {
-                rows.begin(*round);
-                prefs_pages::show(ui, &mut rows, prefs, vsync, state.restart_pending);
-                rows.page(SHORTCUTS_PAGE);
-                let rebinding = &mut state.rebinding;
-                wants_reset |= shortcuts_page::show(ui, &mut rows, keymap, rebinding, icons);
-            }
+            prefs_pages::show(ui, &mut rows, prefs, vsync, state.restart_pending);
+            rows.page(SHORTCUTS_PAGE);
+            let rebinding = &mut state.rebinding;
+            wants_reset = shortcuts_page::show(ui, &mut rows, keymap, rebinding, icons);
         });
         opens_project = rows.opens_other;
         if wants_reset {
@@ -674,9 +694,9 @@ fn ask_to_reset(
 ) {
     let (title, message, does) = match reset {
         Reset::Prefs => (
-            "Reset all preferences but the shortcuts?",
-            "The pages General, Viewport, Panels and Graph go back to how they were when you \
-             first started the editor. Keyboard Shortcuts stays as it is.",
+            "Restore defaults?",
+            "All preferences go back to how they were when you first started the editor. Your \
+             keyboard shortcuts will stay unchanged.",
             "Reset Preferences",
         ),
         Reset::Shortcuts => (
@@ -712,7 +732,7 @@ fn prefs_footer(
         state.prefs_history.can_redo(),
     ];
     let step = buttons.undo_redo(ui, icons, keymap, can);
-    let reset = Button::new("Reset All Preferences\u{2026}");
+    let reset = Button::new("Reset Preferences\u{2026}").danger_outline();
     if buttons.show(ui, reset, "Reset all preferences\u{2026}", 0.0) {
         state.asks_to_reset = Some(Reset::Prefs);
     }
@@ -752,7 +772,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
 
     let mut open = true;
     let mut opens_prefs = false;
-    window("Project Settings", PROJECT_SIZE, &mut open, ui, |ui| {
+    window("Project Settings", SIZE, &mut open, ui, |ui| {
         let shell = shell(ui);
         search_field(ui, shell.pages, &mut state.project_search);
         let titles: Vec<String> = ctx.plugin_pages.iter().map(|it| it.title.clone()).collect();
@@ -849,10 +869,8 @@ fn project_footer(
             Pos2::new(buttons.left, footer.min.y),
             Pos2::new(buttons.right, footer.max.y),
         );
-        if let Some(error) = error_link(ui, room, &errors, &project_pages::PAGES) {
-            state.project_page = error.page;
-            state.project_search.clear();
-            state.goes_to = Some(error.field);
+        if error_link(ui, room, &errors, &project_pages::PAGES).is_some() {
+            state.open_at_error(ui);
         }
         return step;
     }
@@ -907,6 +925,36 @@ mod tests {
         assert!(state.project_search.is_empty());
         let page = state.project_page;
         assert_eq!(page, ProjectPage::World as usize, "the page it showed last");
+    }
+
+    /// Nothing of the project is written then: also not `project.ron`, which has no error.
+    #[test]
+    fn an_error_of_the_input_page_blocks_the_save() {
+        use crate::engine::input::enhanced_action::InputActionDefinition;
+        use crate::engine::input::trigger::InputTrigger;
+        use crate::engine::input::value::InputValueType;
+
+        let trigger = InputTrigger::ChordAction {
+            action_name: String::new(),
+        };
+        let dive = InputActionDefinition::new(InputValueType::Digital).with_trigger(trigger);
+        let mut state = SettingsState::new(
+            EditorPrefs::default(),
+            ProjectConfig::default(),
+            Ok(InputActionSet::new()),
+            VSyncMode::default(),
+        );
+        state.input.edited_mut().add_action("dive", dive);
+        let of_input = |error: &FieldError| error.page == ProjectPage::Input as usize;
+        assert_eq!(
+            state
+                .project_errors()
+                .iter()
+                .filter(|it| of_input(it))
+                .count(),
+            1
+        );
+        assert!(state.save_project().is_err() && state.is_input_file_dirty());
     }
 
     #[test]

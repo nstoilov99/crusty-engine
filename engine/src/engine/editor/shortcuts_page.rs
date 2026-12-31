@@ -82,14 +82,8 @@ pub(super) fn show(
     let by_name = is_searching && rows.finds("", &[]) == Some(Found::ByName);
     let query = if by_name { "" } else { rows.query() };
     let query = query.to_string();
-    let found: Vec<Action> = match rows.is_first_round() {
-        true => keymap
-            .rows_matching(&query)
-            .into_iter()
-            .map(|row| row.action)
-            .collect(),
-        false => Vec::new(),
-    };
+    let found = keymap.rows_matching(&query).into_iter();
+    let found: Vec<Action> = found.map(|row| row.action).collect();
     rows.found[super::prefs_pages::SHORTCUTS_PAGE] += found.len();
     // All fields of the window are in one line.
     let left = ui.cursor().x;
@@ -127,7 +121,12 @@ pub(super) fn show(
 
 /// The rows above the shortcuts.
 fn presets(ui: &mut Ui, rows: &mut Rows, keymap: &mut Keymap) -> bool {
-    rows.section(super::prefs_pages::SHORTCUTS);
+    // The page has its name in the list, and enough titles below.
+    let title = match rows.is_searching() {
+        true => super::prefs_pages::SHORTCUTS,
+        false => "",
+    };
+    rows.section(title);
     let words = [
         "Shortcut style",
         "Takes all the shortcuts that are usual there. Your own are gone then",
@@ -172,13 +171,11 @@ fn presets(ui: &mut Ui, rows: &mut Rows, keymap: &mut Keymap) -> bool {
     let mut wants_reset = false;
     rows.row(ui, words, false, String::new, |ui| {
         let why = (!is_own).then_some("You have not changed a shortcut yet");
-        let reset = Button::new("Reset Shortcuts\u{2026}").blocked(why);
+        let reset = Button::new("Reset Shortcuts\u{2026}").danger_outline();
+        let reset = reset.blocked(why);
         wants_reset = reset.show(ui).clicked;
     });
     rows.changed[super::prefs_pages::SHORTCUTS_PAGE] += usize::from(is_own);
-    if rows.is_page_shown() {
-        rows.note(ui, "Click a shortcut below, and press the new keys.");
-    }
     wants_reset
 }
 
@@ -365,8 +362,8 @@ fn slot(
             }
             return resp.clicked;
         }
-        ActionStatus::Unimplemented => ("Not built yet", "Nothing happens with this key yet"),
-        ActionStatus::Fixed => (
+        // The second kind is in no row.
+        ActionStatus::Fixed | ActionStatus::Unimplemented => (
             "Can\u{2019}t be changed",
             "This key closes a window or a menu, ends a drag and leaves a field everywhere",
         ),

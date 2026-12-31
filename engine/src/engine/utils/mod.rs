@@ -5,6 +5,7 @@ pub mod file_manager;
 pub mod game_loop;
 pub mod run_seed;
 pub mod save_together;
+pub mod stoppable;
 pub mod user_files;
 pub mod window_config;
 

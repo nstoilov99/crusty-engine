@@ -12,12 +12,14 @@ use crusty_gui::widgets::{
 };
 
 use super::input_editors_crusty::{line_at, trash_button, Icons, FIELD_W, GAP, LABEL_W, PAD};
+use super::input_errors::modifier_problem;
 use super::input_labels::{
     all_sources, device_label, modifier_label, pretty_name, source_label, ways, Way,
 };
 use super::input_modifiers::{modifier_list, small_number};
-use super::input_page::{BindingAt, InputPage};
+use super::input_page::{BindingAt, InputPage, Place, Selected};
 use super::pick_list::{toggle, Pick, PickField, PickList, Picked, Picture};
+use super::settings_rows::below;
 use crate::engine::input::action::{InputSource, MouseButton};
 use crate::engine::input::enhanced_action::EnhancedBinding;
 use crate::engine::input::value::InputValueType;
@@ -58,6 +60,14 @@ pub(super) fn binding_row(
     let fold = id.with("fold");
     let memory = &mut ui.ctx_mut().memory;
     let mut is_open = memory.data_get(fold).copied().unwrap_or(false) && binding.is_some();
+    let goes_to = match &page.goes_to {
+        Some(Place::Key(key, item)) if *key == at && binding.is_some() => Some(*item),
+        _ => None,
+    };
+    if goes_to.is_some() {
+        page.goes_to = None;
+        is_open = true;
+    }
     if binding.is_some() {
         ui.name_next("details");
         let button = Button::new("").ghost().takes_focus(false);
@@ -103,8 +113,14 @@ pub(super) fn binding_row(
     let mut x = slot.max.x + PAD;
     let all = ways(&binding.source, value_type);
     if !all.is_empty() {
-        way_field(ui, place(x, WAY_W), id.with("way"), all, binding);
-        x += WAY_W + GAP;
+        let list = id.with("way");
+        // A new key: Up is a guess. Not while the list of the keys closes.
+        if page.asks_way.as_ref() == Some(&at) && !Popup::is_open(ui, id.with("list")) {
+            page.asks_way = None;
+            Popup::toggle_by_key(ui, list);
+        }
+        way_field(ui, place(x, WAY_W), list, all, binding);
+        x += WAY_W + PAD;
     }
     // What the arrow at the left opens, in words.
     let modifiers = match binding.modifiers.as_slice() {
@@ -114,39 +130,51 @@ pub(super) fn binding_row(
     };
     let trash = place(row.max.x - height, height);
     if let Some(text) = modifiers {
-        let button = Button::new(text).ghost().takes_focus(false);
-        let button = button.tooltip("Happens to its value first. Click to change it");
+        let button = Button::new(text).open(is_open).takes_focus(false);
+        let wrong = binding.modifiers.iter().find_map(modifier_problem);
+        let tip = "Happens to its value first. Click to change it";
+        let button = button.tooltip(wrong.unwrap_or(tip));
         let width = button.desired_size(ui).x.min(trash.min.x - GAP - x);
         ui.name_next("what happens first");
-        is_open ^= button.at(place(x, width)).show(ui).clicked;
+        let chip = place(x, width);
+        is_open ^= button.at(chip).show(ui).clicked;
+        if wrong.is_some() && !is_open {
+            ui.painter().warning_edge(chip, &style);
+        }
     }
     ui.ctx_mut().memory.data_insert(fold, is_open);
-    // One in each row is a wall of them: it is there for the row under the pointer.
-    let is_quiet = !is_open && !ui.contains_pointer(row);
+    let others = page.others_with(&at, &binding.source);
+    let first_other = others.first().map(ToString::to_string);
+    let others: Vec<String> = others.into_iter().map(pretty_name).collect();
+    // One in each row is a wall of them: it is there for the row that the user is at.
+    let lists = ["list", "way"].map(|list| Popup::is_open(ui, id.with(list)));
+    let is_used = is_open || waits || first_other.is_some() || lists.contains(&true);
+    let is_quiet = !is_used && !ui.contains_pointer(row);
     let removes = trash_button(ui, trash, "remove", "Remove this key", icons, is_quiet);
     ui.add_space(GAP);
 
-    let others = page.others_with(&at, &binding.source);
-    if !others.is_empty() {
-        let others: Vec<String> = others.into_iter().map(pretty_name).collect();
+    if let Some(other) = first_other {
         let key = source_label(&binding.source);
         let context = page.edited().contexts.get(at.context);
         let context = context.map_or(String::new(), |it| pretty_name(&it.name));
         let text = format!("{key} also triggers {} in {context}.", others.join(" and "));
-        let (edge, color) = (ui.style().metrics.border, ui.style().palette.warning);
-        let rounding = ui.style().rounding.widget;
-        ui.painter().rect_stroke(slot, rounding, edge, color);
-        ui.horizontal(|ui| {
-            ui.add_space(DEVICE_W);
-            Note::new(&text).warning().show(ui);
+        ui.painter().warning_edge(slot, &style);
+        let shows = format!("Show {}", pretty_name(&other));
+        let shows = below(ui, DEVICE_W, SLOT_W + PAD + WAY_W + 120.0, |ui| {
+            Note::new(&text).warning().button(Some(&shows)).show(ui)
         });
-        ui.add_space(GAP);
+        if shows {
+            page.selected = Some(Selected::Action(other));
+            page.search.clear();
+        }
     }
     if is_open {
         ui.horizontal(|ui| {
             ui.add_space(FOLD_TEXT);
             ui.vertical(|ui| {
-                ui.named("details", |ui| details(ui, binding, value_type, icons));
+                ui.named("details", |ui| {
+                    details(ui, binding, value_type, icons, goes_to)
+                });
             });
         });
         ui.add_space(PAD);
@@ -155,7 +183,13 @@ pub(super) fn binding_row(
 }
 
 /// All that is not in the row itself.
-fn details(ui: &mut Ui, binding: &mut EnhancedBinding, value_type: InputValueType, icons: &Icons) {
+fn details(
+    ui: &mut Ui,
+    binding: &mut EnhancedBinding,
+    value_type: InputValueType,
+    icons: &Icons,
+    goes_to: Option<usize>,
+) {
     if !ways(&binding.source, value_type).is_empty() {
         let count = if value_type == InputValueType::Axis1D {
             1
@@ -176,7 +210,7 @@ fn details(ui: &mut Ui, binding: &mut EnhancedBinding, value_type: InputValueTyp
         ui.add_space(GAP);
     }
     ui.named("modifiers", |ui| {
-        modifier_list(ui, &mut binding.modifiers, value_type, icons);
+        modifier_list(ui, &mut binding.modifiers, value_type, icons, goes_to);
     });
 }
 
@@ -377,7 +411,7 @@ fn way_row(ui: &mut Ui, list: Id, way: &Way, all: &[Way], is_current: bool) -> b
     let rect = ui.allocate(Vec2::new(ui.available_size().x, super::pick_list::ROW_H));
     let id = list.with(way.name);
     ui.name_next(way.name);
-    let resp = ui.interact(id, rect);
+    let (resp, focused) = ui.interact_focusable(id, rect);
     if let Some(node) = ui.record(id, WidgetKind::Selectable, way.name, rect) {
         node.checked = Some(is_current);
     }
@@ -386,6 +420,9 @@ fn way_row(ui: &mut Ui, list: Id, way: &Way, all: &[Way], is_current: bool) -> b
         ui.painter().selected_row(rect, round, &style);
     } else if resp.hovered {
         ui.painter().hovered_row(rect, round, &style);
+    }
+    if focused {
+        ui.painter().focus_ring(rect, round, &style);
     }
     let (text, dim) = match is_current {
         true => (palette.selection_text, palette.selection_text),

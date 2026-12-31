@@ -2,7 +2,7 @@
 
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::widgets::Checkbox;
+use crusty_gui::widgets::{format_number, Checkbox, ReadSlot};
 use game_shared::net::local::{local_port, LOCAL_HOST};
 
 use super::editor_prefs::{EditorPrefs, ThemePreset, UI_SCALE_MAX, UI_SCALE_MIN};
@@ -10,14 +10,14 @@ use super::graph_prefs::{TurnAnchor, WirePrefs, WireStyle};
 use super::graph_wire_router::{self as router, RouteMeta};
 use super::play_settings::{NetPlayMode, PlaySettings};
 use super::settings_rows::{
-    address_problem, module_problem, number, Rows, Span, FIELD_W, GAP, LABEL_W,
+    address_problem, choice, module_problem, number, Rows, Span, FIELD_W, GAP, LABEL_W,
 };
 use super::theme::{wire_color, Density};
 use super::viewport::{GRID_SNAP_RANGE, ROTATION_SNAP_RANGE, SCALE_SNAP_RANGE};
 use crate::engine::node_graph::PinType;
 use crate::engine::utils::window_config::VSyncMode;
 
-pub(super) const PAGES: [&str; 5] = ["General", "Viewport", "Panels", SHORTCUTS, "Graph"];
+pub(super) const PAGES: [&str; 4] = ["General", "Viewport", "Graph", SHORTCUTS];
 pub(super) const SHORTCUTS: &str = "Keyboard Shortcuts";
 pub(super) const SHORTCUTS_PAGE: usize = 3;
 
@@ -39,11 +39,10 @@ pub(super) fn show(
     general(ui, rows, prefs, &default);
     play(ui, rows, &mut prefs.play, &default.play);
     frames(ui, rows, vsync, waits_for_restart);
+    panels(ui, rows, prefs, &default);
     rows.page(1);
     viewport(ui, rows, prefs, &default);
     rows.page(2);
-    panels(ui, rows, prefs, &default);
-    rows.page(4);
     graph(ui, rows, prefs, &default);
 }
 
@@ -52,15 +51,19 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     // Rusty is only for the pictures of the brand.
     let themes = ThemePreset::USER_SELECTABLE;
     let words = ["Theme", "The colors of the editor"];
-    let label = |theme: ThemePreset| theme.label();
-    rows.choice(
-        ui,
-        words,
-        &mut p.theme_preset,
-        d.theme_preset,
-        &themes,
-        label,
-    );
+    let (theme, usual) = (&mut p.theme_preset, d.theme_preset);
+    let say = || usual.label().to_string();
+    let back = rows.row(ui, words, *theme != usual, say, |ui| {
+        let start = ui.cursor();
+        let each = ui.available_size().x / themes.len() as f32;
+        choice(ui, "theme", theme, &themes, |theme| theme.label());
+        for (at, theme) in themes.iter().enumerate() {
+            swatch(ui, start + Vec2::new(each * at as f32, 0.0), *theme);
+        }
+    });
+    if back {
+        *theme = usual;
+    }
     let words = [
         "Density",
         "How much room text and buttons have. Each is a UI scale",
@@ -126,6 +129,25 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     }
 }
 
+/// What a theme looks like, at the left end of its part of the choice that begins at `start`.
+fn swatch(ui: &mut Ui, start: Pos2, theme: ThemePreset) {
+    const SIZE: f32 = 12.0;
+    let style = ui.style();
+    let palette = theme.theme().palette;
+    let top = (style.metrics.control_height - SIZE) * 0.5;
+    let place = Rect::from_min_size(start + Vec2::new(8.0, top), Vec2::splat(SIZE));
+    let accent = Rect::from_min_max(Pos2::new(place.center().x, place.min.y), place.max);
+    let mut painter = ui.painter();
+    painter.rect_filled(place, 0.0, palette.surfaces.active);
+    painter.rect_filled(accent, 0.0, palette.accents.accent_active);
+    painter.rect_stroke(
+        place,
+        0.0,
+        style.metrics.border,
+        style.palette.stroke_strong,
+    );
+}
+
 fn frames(ui: &mut Ui, rows: &mut Rows, vsync: &mut VSyncMode, waits_for_restart: bool) {
     rows.section("Performance");
     let words = [
@@ -152,24 +174,41 @@ fn frames(ui: &mut Ui, rows: &mut Rows, vsync: &mut VSyncMode, waits_for_restart
 }
 
 fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
-    let times = |range| Span {
-        range,
-        unit: "\u{d7}",
-        decimals: 2,
-    };
     rows.section("Camera");
     let words = [
         "Fly speed",
         "How fast the camera flies with the right mouse button and W, A, S, D",
     ];
-    let speed = &mut p.camera_speed;
-    rows.number(ui, words, speed, d.camera_speed, times(0.1..=10.0));
+    let shown = |saved: f32| saved * FLY_SPEED;
+    let mut speed = shown(p.camera_speed);
+    let before = speed;
+    let span = Span {
+        range: 0.3..=80.0,
+        unit: "m/s",
+        decimals: 1,
+    };
+    rows.number(ui, words, &mut speed, shown(d.camera_speed), span);
+    if speed != before {
+        p.camera_speed = speed / FLY_SPEED;
+    }
+    // As that one writes it.
+    let as_there = format_number(p.camera_speed, 0, 2) + "\u{d7}";
+    rows.note(
+        ui,
+        &format!("The speed button of the viewport shows it as {as_there}."),
+    );
     let words = [
         "Speed multiplier",
-        "On top of the fly speed, for very large scenes",
+        "The fly speed times this, for very large scenes. 1\u{d7} leaves it as it is",
     ];
     let speed = &mut p.camera_speed_scalar;
-    rows.number(ui, words, speed, d.camera_speed_scalar, times(0.1..=10.0));
+    rows.number(
+        ui,
+        words,
+        speed,
+        d.camera_speed_scalar,
+        Span::times(0.1..=10.0),
+    );
     // The saved value is radians for each pixel, with nothing before the third digit.
     let shown = |saved: f32| saved * 1000.0;
     let mut look = shown(p.mouse_sensitivity);
@@ -245,8 +284,17 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
         };
         let back = rows.row(ui, words, is_changed, say, |ui| {
             Checkbox::new(on, "").show(ui);
-            ui.name_next("value");
-            number(ui, step, &span);
+            if *on {
+                ui.name_next("value");
+                number(ui, step, &span);
+            } else {
+                let dim = ui.style().palette.text_disabled;
+                let step = span.words(*step);
+                ReadSlot::new(&step)
+                    .color(dim)
+                    .why("Turn it on to change the step")
+                    .show(ui);
+            }
         });
         if back {
             (*on, *step) = (on_default, step_default);
@@ -255,7 +303,7 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
 }
 
 fn panels(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
-    rows.section("Assets");
+    rows.section("Assets panel");
     let words = ["Thumbnail size", "Of the pictures in the Assets panel"];
     let span = Span {
         range: 48.0..=192.0,
@@ -295,7 +343,7 @@ fn play(ui: &mut Ui, rows: &mut Rows, p: &mut PlaySettings, d: &PlaySettings) {
     };
     rows.note(ui, does);
     let is_alone = p.mode == NetPlayMode::Standalone;
-    rows.idle(is_alone.then_some("Not used for a single player"));
+    rows.idle(is_alone.then_some("Choose to join or to host a game first"));
     let words = [
         "Players",
         "So many windows of the game open, each with a player",
@@ -355,7 +403,7 @@ fn graph(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
         wire_preview(ui, wires);
     }
     let has_corners = wires.style.is_orthogonal();
-    rows.idle((!has_corners).then_some("Not used by curves"));
+    rows.idle((!has_corners).then_some("Choose Manhattan or Subway as the wire style"));
     let words = ["Distance to the turn", "How far from the node a wire turns"];
     let offset = &mut wires.horizontal_offset;
     rows.number(ui, words, offset, default.horizontal_offset, px(0.0..=64.0));
@@ -370,37 +418,35 @@ fn graph(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     let radius = &mut wires.corner_radius;
     rows.number(ui, words, radius, default.corner_radius, px(0.0..=32.0));
     let is_side_by_side = wires.style == WireStyle::Manhattan;
-    rows.idle((!is_side_by_side).then_some("Only for Manhattan"));
+    rows.idle((!is_side_by_side).then_some("Choose Manhattan as the wire style"));
     let words = [
-        "Distance side by side",
-        "Between the wires that go to one node",
+        "Wire spacing",
+        "Between wires side by side that go to one node",
     ];
     let offset = &mut wires.bundle_offset;
     rows.number(ui, words, offset, default.bundle_offset, px(0.0..=16.0));
     let words = [
-        "Most side by side",
-        "More wires than this lie on each other again",
+        "Max parallel wires",
+        "Of those that go to one node. More than this lie on each other again",
     ];
     let most = &mut wires.bundle_max;
     rows.count(ui, words, most, default.bundle_max, 1..=32, "wires");
 
     rows.section("Canvas");
     rows.idle(None);
-    let times = |range| Span {
-        range,
-        unit: "\u{d7}",
-        decimals: 2,
-    };
     let words = ["Smallest zoom", "The farthest away with the mouse wheel"];
     let zoom = &mut p.graph.zoom_min;
-    rows.number(ui, words, zoom, d.graph.zoom_min, times(0.05..=1.0));
+    rows.number(ui, words, zoom, d.graph.zoom_min, Span::times(0.05..=1.0));
     let words = [
         "Largest zoom",
         "The closest with Ctrl and the mouse wheel. The wheel alone stops at 2.2\u{d7}",
     ];
     let zoom = &mut p.graph.zoom_max;
-    rows.number(ui, words, zoom, d.graph.zoom_max, times(2.2..=8.0));
+    rows.number(ui, words, zoom, d.graph.zoom_max, Span::times(2.2..=8.0));
 }
+
+/// In meters each second: how fast the camera flies at 1×.
+const FLY_SPEED: f32 = 10.0;
 
 /// Live preview strip, in points.
 const PREVIEW_W: f32 = 300.0;

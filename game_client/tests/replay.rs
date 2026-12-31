@@ -879,13 +879,7 @@ mod editor {
         if vulkan_support().is_none() {
             return;
         }
-        let preferences = [
-            "General",
-            "Viewport",
-            "Panels",
-            "Keyboard Shortcuts",
-            "Graph",
-        ];
+        let preferences = ["General", "Viewport", "Keyboard Shortcuts", "Graph"];
         let project = ["Project", "World", "Networking", "Input", "Plugins"];
         for (name, item, window, categories, known) in [
             (
@@ -965,7 +959,7 @@ mod editor {
 
             (frame: 61, do: DropFiles([\"content/Defeated.fbx\"])),
             (frame: 68, do: AssertNamed),
-            (frame: 68, do: AssertWidget(widget: \"Import Model/Up in the file/Y\")),
+            (frame: 68, do: AssertWidget(widget: \"Import Model/Compute tangents\")),
             (frame: 69, do: Click(widget: \"Import Model/Cancel\")),
             (frame: 74, do: AssertWidget(widget: \"Import Model\", exists: false)),
 
