@@ -61,37 +61,27 @@ impl LogMessage {
         (&self.text, None)
     }
 
-    pub fn info(text: impl Into<String>) -> Self {
+    fn new(level: LogLevel, text: impl Into<String>) -> Self {
         Self {
-            level: LogLevel::Info,
+            level,
             text: text.into(),
             seconds: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs(),
         }
+    }
+
+    pub fn info(text: impl Into<String>) -> Self {
+        Self::new(LogLevel::Info, text)
     }
 
     pub fn warning(text: impl Into<String>) -> Self {
-        Self {
-            level: LogLevel::Warning,
-            text: text.into(),
-            seconds: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs(),
-        }
+        Self::new(LogLevel::Warning, text)
     }
 
     pub fn error(text: impl Into<String>) -> Self {
-        Self {
-            level: LogLevel::Error,
-            text: text.into(),
-            seconds: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs(),
-        }
+        Self::new(LogLevel::Error, text)
     }
 }
 
