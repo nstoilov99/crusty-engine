@@ -20,12 +20,11 @@ use std::collections::HashMap;
 use super::anim_graph_preview::AnimGraphPreview;
 use super::mesh_editor::MeshPreviewState;
 use super::mesh_editor_crusty::{orbit_controls, ORBIT_HINTS};
+use super::preview_stage::{stage, PREVIEW_BG};
 use crate::engine::assets::import::asset_label;
 
 /// The preview pane's bottom control bar (play/pause, clock, hint).
 pub const PREVIEW_BAR_H: f32 = 30.0;
-/// Common background behind the transparent preview targets.
-pub const PREVIEW_BG: Color = Color::rgb(0.025, 0.026, 0.031);
 
 /// What the shared pane draws. Borrows are field-disjoint on purpose so a
 /// caller can hand over pieces of one preview struct.
@@ -35,6 +34,8 @@ pub struct PreviewPaneCtx<'a> {
     /// The host's render target; its `size` is written back from the pane
     /// so the target follows the panel.
     pub gpu: Option<&'a mut MeshPreviewState>,
+    /// The bones of the character now, for the shadow at its feet.
+    pub joints: &'a [glam::Mat4],
     /// The target's id in *this window's* crusty registry, once registered.
     pub texture: Option<TextureId>,
     /// Why the pane cannot draw — shown centred instead of the mesh.
@@ -59,6 +60,7 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
         icons,
         camera_hints,
         gpu,
+        joints,
         texture,
         status,
         chip,
@@ -98,9 +100,8 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
         centred_text(ui, centre, &msg, st.fonts.body, color, msg_w);
         return;
     };
-    if has_bar {
-        ui.painter().rect_filled(rect, 0.0, PREVIEW_BG);
-    }
+    stage(ui, view, gpu.as_deref(), joints);
+    ui.painter().rect_filled(bar, 0.0, PREVIEW_BG);
     ui.painter().paint_mut().push(PaintCmd::Image {
         rect: view,
         uv_min: Pos2::new(0.0, 0.0),
@@ -259,6 +260,7 @@ pub fn anim_preview_panel(ui: &mut Ui, rect: Rect, ctx: AnimPreviewPanelCtx) {
         format!("LIVE \u{00B7} {who}")
     });
     let mirroring = pv.mirror.is_some();
+    let joints = pv.skeleton.as_ref().map(|it| it.model_space.as_slice());
     let time = pv.time();
     skinned_preview_pane(
         ui,
@@ -269,6 +271,7 @@ pub fn anim_preview_panel(ui: &mut Ui, rect: Rect, ctx: AnimPreviewPanelCtx) {
             icons,
             camera_hints: true,
             gpu: pv.gpu.as_mut(),
+            joints: joints.unwrap_or_default(),
             texture,
             status: pv.status.as_deref(),
             chip,

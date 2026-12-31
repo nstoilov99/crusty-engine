@@ -1,15 +1,17 @@
 //! Blend space preview, draggable input and sample points, and editable axis and sample rows.
 
-use super::asset_browser::AssetBrowserPanel;
+use super::asset_browser::{AssetBrowserPanel, BrowserKind};
 use super::asset_docs::{
     split_bar,
     transport::{Transport, Wish},
 };
 use super::asset_field_crusty::AssetSlot;
-use super::document_frame::{section, DocumentFrame};
+use super::document_frame::{section, section_named, DocumentFrame};
 use super::graph_editor::GraphEditorState;
 use super::mesh_editor_crusty::ORBIT_FRAME_HINTS;
+use super::preview_stage::floor_switch;
 use super::row_layout::{label_width, END_W};
+use super::value_chip::ValueChip;
 use crate::engine::assets::{asset_type::AssetType, AssetId};
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -105,9 +107,9 @@ pub fn blend_space_editor_panel(
     state.tick_preview(mesh_assets);
     let frame = DocumentFrame {
         path: &path,
-        kind: "Blend Space",
-        icon: icons.get("blend-space").copied(),
-        color: "animation",
+        kind: BrowserKind::of_type(AssetType::BlendSpace),
+        icons,
+        part: None,
         hints: &[
             ("", "Drag the diamond to preview"),
             ("Shift", "Move freely"),
@@ -173,8 +175,7 @@ pub fn blend_space_editor_panel(
                 Note::new(e).warning().show(ui);
             }
             state.row_hover = None;
-            ui.name_next("samples");
-            section(ui, "Samples", |ui| samples(ui, state, fields));
+            section_named(ui, "samples", "Samples", |ui| samples(ui, state, fields));
         },
     );
     if focused {
@@ -613,6 +614,7 @@ fn preview_settings(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut
     if let Some(mesh) = chosen.inner {
         state.set_preview_mesh(mesh);
     }
+    floor_switch(ui);
 }
 
 // ── preview pane + splitter (ticket 08) ─────────────────────────────────────
@@ -849,11 +851,7 @@ fn preview_pane(
             }
         }
     }
-    ui.painter()
-        .rect_filled(view, 0.0, super::anim_preview_crusty::PREVIEW_BG);
-    if let (Some(gpu), Some(skeleton)) = (&pv.gpu, &pv.skeleton) {
-        ground(ui, view, gpu, &skeleton.model_space);
-    }
+    let joints = pv.skeleton.as_ref().map(|it| it.model_space.as_slice());
     skinned_preview_pane(
         ui,
         view,
@@ -861,6 +859,7 @@ fn preview_pane(
         panel_id.with("bs_preview"),
         PreviewPaneCtx {
             gpu: pv.gpu.as_mut(),
+            joints: joints.unwrap_or_default(),
             texture,
             status: pv.status.as_deref(),
             chip: None,
@@ -880,71 +879,6 @@ fn preview_pane(
     Popup::new(settings, menu.rect, 358.0)
         .opener(menu.id)
         .show(ui, |ui| preview_settings(ui, state, fields));
-}
-
-/// A metre grid in the same camera as the preview. The transparent target
-/// goes over it so grid lines never cross the character.
-fn ground(
-    ui: &mut Ui,
-    view: Rect,
-    gpu: &super::mesh_editor::MeshPreviewState,
-    joints: &[glam::Mat4],
-) {
-    use crusty_gui::paint::PaintCmd;
-    use glam::Vec3;
-
-    if gpu.camera_position().z <= 0.0 || view.height() <= 0.0 {
-        return;
-    }
-    let project = gpu.compute_view_projection(view.width() / view.height());
-    let screen = |point| {
-        let p = project.project_point3(point);
-        (0.0..1.0)
-            .contains(&p.z)
-            .then(|| view.center() + Vec2::new(p.x * view.width(), p.y * view.height()) * 0.5)
-    };
-    let tint = ui.style().palette.text_secondary;
-    ui.ctx_mut().paint.push(PaintCmd::PushClip(view));
-    let mut painter = ui.painter();
-    for x in -6..=6 {
-        for y in -6..=6 {
-            let at = Vec3::new(x as f32, y as f32, 0.0);
-            let Some(a) = screen(at) else { continue };
-            for step in [Vec3::X, Vec3::Y] {
-                let fade = (1.0 - (at + step * 0.5).length() / 6.0).max(0.0);
-                if let Some(b) = screen(at + step).filter(|_| fade > 0.0) {
-                    painter.line_segment(a, b, 1.0, tint.with_alpha(0.16 * fade));
-                }
-            }
-        }
-    }
-    // A soft contact patch follows the low joints and fades when they lift.
-    let mut center = Vec3::ZERO;
-    let mut weight = 0.0;
-    for joint in joints {
-        let p = joint.w_axis.truncate();
-        let contact = (1.0 - p.z.abs() / 0.2).max(0.0);
-        center += p * contact;
-        weight += contact;
-    }
-    if weight > 0.0 {
-        center /= weight;
-        center.z = 0.0;
-        for ring in 1..=12 {
-            let radius = ring as f32 * 0.045;
-            let points = (0..32)
-                .map(|i| {
-                    let (s, c) = (std::f32::consts::TAU * i as f32 / 32.0).sin_cos();
-                    screen(center + Vec3::new(c, s, 0.0) * radius)
-                })
-                .collect::<Option<Vec<_>>>();
-            if let Some(points) = points {
-                painter
-                    .convex_polygon_filled(points, Color::BLACK.with_alpha(0.06 * weight.min(1.0)));
-            }
-        }
-    }
-    ui.ctx_mut().paint.push(PaintCmd::PopClip);
 }
 
 // ── canvas ──────────────────────────────────────────────────────────────────
@@ -1270,7 +1204,7 @@ fn canvas_menu(ui: &mut Ui, state: &mut BlendSpaceEditorState) {
             }
             if m.sample.is_some() {
                 ui.separator();
-                delete = ui.menu_item_danger("Delete Sample", Some("Delete"), None);
+                delete = ui.menu_item_danger("Delete Sample", Some("Del"), None);
             }
         },
     );
@@ -1581,14 +1515,14 @@ fn draw_samples(
     let at = doc_to_screen(doc, plot, state.preview_input());
     let accent = st.palette.text;
     let mut occupied = vec![Rect::from_center_size(marker, Vec2::splat(18.0 * s))];
-    let mut p = ui.painter();
     let [x, y] = state.preview_input();
     let text = if doc.is_2d() {
         format!("{x:.2}, {y:.2}")
     } else {
         format!("{x:.2}")
     };
-    let size = p.measure_text_family(&text, label_px, None, FontFamily::Mono);
+    let value = ValueChip::new(text);
+    let size = value.size(ui);
     let above = marker - Vec2::new(0.0, 21.0 * s);
     let cover = Rect::from_center_size(above, size).expand(18.0 * s);
     let overlaps = doc
@@ -1598,7 +1532,7 @@ fn draw_samples(
     let place = if marker.y - plot.min.y < -4.0 * s || overlaps {
         marker
             + Vec2::new(
-                (size.x * 0.5 + 18.0 * s)
+                (size.x * 0.5 + 12.0 * s)
                     * if marker.x < plot.center().x {
                         1.0
                     } else {
@@ -1609,23 +1543,17 @@ fn draw_samples(
     } else {
         above
     };
-    let chip = Rect::from_center_size(place, size + Vec2::new(12.0 * s, 4.0 * s));
+    let chip = Rect::from_center_size(place, size);
     occupied.push(chip);
+    let mut p = ui.painter();
     p.line_segment(
         marker,
         at - Vec2::new(0.0, 12.0 * s),
         st.metrics.border,
         accent,
     );
-    p.rect_filled(chip, st.rounding.small, accent);
-    p.text_family(
-        place - size * 0.5,
-        &text,
-        label_px,
-        st.palette.input,
-        None,
-        FontFamily::Mono,
-    );
+    value.paint(ui, chip);
+    let mut p = ui.painter();
     for (i, sm) in doc.samples.iter().enumerate() {
         let c = doc_to_screen(doc, plot, [sm.x, sm.y]);
         let hovered = state.hovered == Some(i) || state.row_hover == Some(i);

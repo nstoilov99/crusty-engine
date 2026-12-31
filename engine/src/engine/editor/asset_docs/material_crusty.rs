@@ -9,15 +9,15 @@ use glam::{Quat, Vec3};
 use schema::Value;
 
 use super::material::{MaterialDoc, MaterialField, PreviewShape, TextureSlot};
-use super::material_preview::BACKDROP;
 use super::{bar_button, note, read_again, split_bar, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::anim_preview_crusty::centred_text;
-use crate::engine::editor::asset_browser::AssetBrowserEvent;
+use crate::engine::editor::asset_browser::{AssetBrowserEvent, BrowserKind};
 use crate::engine::editor::asset_field_crusty::AssetField;
 use crate::engine::editor::document_frame::{section, section_that_is, DocumentFrame};
 use crate::engine::editor::mesh_editor::MeshPreviewState;
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
+use crate::engine::editor::preview_stage::PREVIEW_BG;
 use crate::engine::editor::row_layout::{label_width, End};
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
 use crate::engine::math::axes::right_of;
@@ -43,15 +43,11 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut MaterialDoc, mut panel: Pa
     }
     doc.is_drawn = true;
     let path = doc.path.clone();
-    let (kind, icon) = match doc.is_instance() {
-        true => ("Material Instance", "material-instance"),
-        false => ("Material", "material"),
-    };
     let frame = DocumentFrame {
         path: &path,
-        kind,
-        icon: panel.icon(icon),
-        color: "materials",
+        kind: BrowserKind::material(&path),
+        icons: panel.icons,
+        part: None,
         hints: HINTS,
     };
     let mut both = (doc, &mut panel);
@@ -88,7 +84,7 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
         doc.preview = None;
     }
 
-    ui.painter().rect_filled(view, 0.0, BACKDROP);
+    ui.painter().rect_filled(view, 0.0, PREVIEW_BG);
     let Some((_, target)) = &mut doc.preview else {
         return;
     };

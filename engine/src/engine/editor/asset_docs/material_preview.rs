@@ -45,9 +45,6 @@ mod fs {
     }
 }
 
-/// Dark, so that a dark material and one that gives light both stand out from it.
-pub(super) use crate::engine::editor::anim_preview_crusty::PREVIEW_BG as BACKDROP;
-
 pub struct MaterialPreviewRenderer {
     queue: Arc<Queue>,
     commands: Arc<StandardCommandBufferAllocator>,
@@ -151,10 +148,8 @@ impl MaterialPreviewRenderer {
             CommandBufferUsage::OneTimeSubmit,
         )?;
         let begin = RenderPassBeginInfo {
-            clear_values: vec![
-                Some([BACKDROP.r, BACKDROP.g, BACKDROP.b, 1.0].into()),
-                Some(1.0.into()),
-            ],
+            // Clear: what is behind it is up to the panel, as the floor of a mesh.
+            clear_values: vec![Some([0.0; 4].into()), Some(1.0.into())],
             ..RenderPassBeginInfo::framebuffer(target.framebuffer.clone())
         };
         let viewport = Viewport {

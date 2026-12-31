@@ -172,11 +172,15 @@ pub mod play_settings;
 pub mod plugin_manager;
 pub mod prefab_apply;
 mod prefs_pages;
+#[cfg(feature = "editor")]
+mod preview_stage;
 pub mod profiler;
 #[cfg(feature = "editor")]
 pub mod profiler_crusty;
 pub mod project_config;
 mod project_pages;
+#[cfg(feature = "editor")]
+mod property_panel;
 #[cfg(feature = "editor")]
 mod read_rows;
 pub mod recent_scenes;
@@ -215,6 +219,8 @@ mod table_editor_tests;
 pub mod table_samples;
 #[cfg(feature = "editor")]
 pub mod toasts_crusty;
+#[cfg(feature = "editor")]
+mod value_chip;
 pub mod viewport;
 #[cfg(feature = "editor")]
 pub mod viewport_compass_crusty;

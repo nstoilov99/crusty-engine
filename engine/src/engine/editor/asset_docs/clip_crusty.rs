@@ -16,13 +16,15 @@ use super::clip::{ClipDoc, Grab};
 use super::facts;
 use super::timeline::{time_in_words, Seen, Timeline, RULER_H};
 use super::transport::{time_field, Transport, Wish, STEP, TIME_W};
-use super::{bar_button, in_place, note, read_again, split_bar, Panel};
+use super::{bar_button, in_place, note, read_again, split_bar, top_note, Panel};
 use crate::engine::assets::asset_type::AssetType;
-use crate::engine::editor::anim_preview_crusty::{centred_text, PREVIEW_BG};
+use crate::engine::editor::anim_preview_crusty::centred_text;
+use crate::engine::editor::asset_browser::BrowserKind;
 use crate::engine::editor::asset_field_crusty::AssetField;
 use crate::engine::editor::document_frame::{reveal, section, DocumentFrame};
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
 use crate::engine::editor::pick_list::line_text;
+use crate::engine::editor::preview_stage::{stage, view_menu, VIEW_W};
 use crate::engine::editor::row_layout::{label_width, END_W};
 use crate::engine::editor::theme;
 use crate::engine::editor::theme::tokens::asset_color;
@@ -40,7 +42,7 @@ const LINE_HINTS: &[(&str, &str)] = &[
     ("Wheel", "Zoom"),
     ("F", "Fit"),
     ("M", "Add marker"),
-    ("Delete", "Delete marker"),
+    ("Del", "Delete marker"),
 ];
 const FLAG_H: f32 = 24.0;
 const LANE_H: f32 = 26.0;
@@ -65,9 +67,9 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc, mut panel: Panel)
     let path = doc.path.clone();
     let frame = DocumentFrame {
         path: &path,
-        kind: "Animation",
-        icon: panel.icon("animation"),
-        color: "animation",
+        kind: BrowserKind::of_type(AssetType::Animation),
+        icons: panel.icons,
+        part: None,
         hints: if doc.is_over_line { LINE_HINTS } else { HINTS },
     };
     let mut both = (doc, &mut panel);
@@ -123,7 +125,13 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut ClipDoc, panel: &Panel) {
     let size = Vec2::new(add.desired_size(ui).x, height);
     let place = Rect::from_min_size(min, size);
     // In a narrow tab the key and the button of the list are left.
-    let has_room = place.max.x <= button;
+    let view = button - pad - VIEW_W;
+    if left <= view {
+        let at = Pos2::new(view, min.y);
+        let id = Id::new(("clip view menu", &doc.path));
+        view_menu(ui, id, at, "What the preview shows", panel.icons, |_| ());
+    }
+    let has_room = place.max.x + pad <= view;
     if has_room {
         ui.name_next("Add Marker");
     }
@@ -145,8 +153,12 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut ClipDoc, panel: &Panel) {
 
 fn character(ui: &mut Ui, view: Rect, doc: &mut ClipDoc, panel: &Panel) {
     let style = ui.style();
-    ui.painter().rect_filled(view, 0.0, PREVIEW_BG);
     let preview = &mut doc.preview;
+    let joints = preview.skeleton.as_ref();
+    let joints = joints.map(|it| it.model_space.as_slice());
+    let is_seen = preview.status.is_none();
+    let camera = preview.gpu.as_ref().filter(|_| is_seen);
+    stage(ui, view, camera, joints.unwrap_or_default());
     if let Some(target) = &mut preview.gpu {
         target.size = ui.ctx().pixel_size(view);
     }
@@ -367,7 +379,7 @@ fn drag(
 
 fn details(ui: &mut Ui, doc: &mut ClipDoc, panel: &mut Panel, to_name: Option<usize>) {
     if let Some(why) = &doc.problem {
-        Note::new(why).warning().show(ui);
+        top_note(ui, Note::new(why).warning());
     }
     if doc.changed_on_disk && read_again(ui, "the markers") {
         if let Err(why) = doc.read_again() {
@@ -458,8 +470,7 @@ fn markers(ui: &mut Ui, doc: &mut ClipDoc, panel: &Panel, to_name: Option<usize>
     if let Some(at) = delete {
         doc.delete_marker(at);
     }
-    let button = Button::new("Add Marker").icon(panel.icon("add"));
-    let button = button.takes_focus(false);
+    let button = Button::add(ui, "Add Marker").takes_focus(false);
     if button.tooltip(ADD_TIP).show(ui).clicked {
         doc.add_marker(doc.now);
     }
