@@ -650,11 +650,8 @@ fn a_frame_lacks_the_props_that_it_does_not_draw_with_all_their_textures() {
     materials.update().expect("a table");
     assert_eq!(lacks(&h, &materials), all);
     h.streamer.no_props = true;
-    assert_eq!(
-        lacks(&h, &materials),
-        HashSet::new(),
-        "none are to be there"
-    );
+    let lacks = h.streamer.without_props(None, &materials);
+    assert!(lacks.is_empty(), "none are to be there: {lacks:?}");
     h.flush();
 }
 
