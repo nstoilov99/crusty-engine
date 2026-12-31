@@ -19,6 +19,7 @@ pub struct Popup {
     anchor: Rect,
     width: f32,
     opener: Option<Id>,
+    upward: bool,
 }
 
 /// Whether the keyboard was in the popup when it was drawn last.
@@ -31,7 +32,15 @@ impl Popup {
             anchor,
             width,
             opener: None,
+            upward: false,
         }
+    }
+
+    /// Above its anchor where there is room: for a row with a message below it, which the
+    /// user reads while choosing.
+    pub fn upward(mut self, upward: bool) -> Self {
+        self.upward = upward;
+        self
     }
 
     /// The widget that opens it. When the popup closes while the keyboard is
@@ -87,6 +96,14 @@ impl Popup {
                 self.anchor.height(),
                 2.0,
             );
+            // Its height is that of the frame before, as for `popup_pos`.
+            let height = ui.ctx().memory.area(popup_area_id).map(|area| area.size.y);
+            let above = height.map(|height| self.anchor.min.y - 2.0 - height);
+            let top = ui.ctx().screen_rect().min.y + 4.0;
+            let pos = match above.filter(|y| self.upward && *y >= top) {
+                Some(y) => crate::math::Pos2::new(pos.x, y),
+                None => pos,
+            };
             // As high as the screen: rows below it could not be clicked.
             let height = ui.ctx().screen_rect().height().max(600.0);
             let scratch = Rect::from_min_size(pos, Vec2::new(width, height));
