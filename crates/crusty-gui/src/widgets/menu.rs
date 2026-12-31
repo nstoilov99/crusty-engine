@@ -18,6 +18,14 @@ use crate::paint::{PaintCmd, RectShape};
 use crate::widgets::ScrollArea;
 
 const MENU_WIDTH: f32 = 200.0;
+/// The widest a menu gets for its rows: a longer label is cut.
+const MENU_MAX_WIDTH: f32 = 440.0;
+/// From the edge of a row to its label, and from its key to the other edge.
+const MENU_INSET: f32 = 10.0;
+/// The least room between a label and the key of its row.
+const MENU_KEY_GAP: f32 = 24.0;
+/// What the panel of a menu has around its rows.
+const MENU_PAD: f32 = 4.0;
 /// Menu rows are a fixed 24px tall (Crusty Design System).
 const MENU_ROW_H: f32 = 24.0;
 const MENU_ROW_GAP: f32 = 2.0;
@@ -152,8 +160,14 @@ impl Ui<'_> {
         let id = self.alloc_id(("submenu", label));
 
         let text_size = self.text_mut().measure(label, style.fonts.body, None);
-        let rect = self.allocate(Vec2::new(self.available().width(), text_size.y + 6.0));
+        let rect = self.allocate(Vec2::new(self.available().width(), MENU_ROW_H));
         self.record_scope(id, crate::ui_tree::WidgetKind::Menu, label, rect, |_| {});
+        // The arrow at its end takes the room of a key.
+        let marks = self.menu_asks(text_size.x + MENU_KEY_GAP, false);
+        let mark_w = match marks {
+            true => style.sizes.checkbox + style.spacing.box_label_gap,
+            false => 0.0,
+        };
 
         let hovered = self.contains_pointer(rect);
         let mut is_open = self.ctx().memory.get(id).is_some_and(|m| m.bool_state);
@@ -173,7 +187,10 @@ impl Ui<'_> {
                 fill,
             )));
         }
-        let text_pos = Pos2::new(rect.min.x + 8.0, rect.min.y + 3.0);
+        let text_pos = Pos2::new(
+            rect.min.x + MENU_INSET + mark_w,
+            rect.min.y + (MENU_ROW_H - text_size.y) * 0.5,
+        );
         {
             let Ui { ctx, text, .. } = self;
             text.add_text(
@@ -187,7 +204,7 @@ impl Ui<'_> {
         }
         // Right-pointing chevron to mark the submenu.
         let cy = rect.min.y + rect.height() * 0.5;
-        let cx = rect.max.x - 10.0;
+        let cx = rect.max.x - MENU_INSET - 2.0;
         super::paint_chevron(
             &mut self.ctx_mut().paint,
             Pos2::new(cx, cy),
@@ -291,7 +308,7 @@ impl Ui<'_> {
             &mut ctx.paint,
             &text_str,
             font,
-            Pos2::new(rect.min.x + 10.0, rect.min.y + 6.0),
+            Pos2::new(rect.min.x + MENU_INSET, rect.min.y + 6.0),
             style.palette.text_secondary,
             None,
             crate::text::FontFamily::Mono,
@@ -318,14 +335,29 @@ impl Ui<'_> {
             node.enabled = enabled;
             node.checked = mark.map(Mark::is_on);
         }
-        let mark_w = match mark {
-            Some(_) => style.sizes.checkbox + style.spacing.box_label_gap,
-            None => 0.0,
+        let key_font = style.fonts.mono;
+        let key_w = shortcut.filter(|key| !key.is_empty()).map(|key| {
+            let mono = crate::text::FontFamily::Mono;
+            self.text_mut().measure_family(key, key_font, None, mono).x
+        });
+        let key_room = key_w.map_or(0.0, |w| MENU_KEY_GAP + w);
+        // One column for the marks: a row without one starts where the others do.
+        let marks = self.menu_asks(text_size.x + key_room, mark.is_some());
+        let mark_w = match marks {
+            true => style.sizes.checkbox + style.spacing.box_label_gap,
+            false => 0.0,
         };
         let text_pos = Pos2::new(
-            rect.min.x + 10.0 + mark_w,
+            rect.min.x + MENU_INSET + mark_w,
             rect.min.y + (MENU_ROW_H - text_size.y) * 0.5,
         );
+        let label_room = rect.max.x - MENU_INSET - key_room - text_pos.x;
+        let cut = (text_size.x > label_room).then(|| {
+            let font = style.fonts.body;
+            let end = crate::text::Elide::End;
+            self.painter().elide(label, font, label_room, end)
+        });
+        let label = cut.as_deref().unwrap_or(label);
 
         let mut clicked = false;
         if enabled {
@@ -361,7 +393,7 @@ impl Ui<'_> {
         }
 
         if let Some(mark) = mark {
-            let at = Pos2::new(rect.min.x + 10.0, rect.center().y);
+            let at = Pos2::new(rect.min.x + MENU_INSET, rect.center().y);
             self.paint_mark(mark, at);
         }
 
@@ -370,24 +402,17 @@ impl Ui<'_> {
         } else {
             style.palette.text_disabled
         };
-        let shortcut_draw = shortcut.map(|s| {
-            let font = style.fonts.mono;
-            let w = self
-                .text_mut()
-                .measure_family(s, font, None, crate::text::FontFamily::Mono)
-                .x;
-            let color = if enabled {
-                style.palette.text_secondary
-            } else {
-                style.palette.stroke_strong
-            };
+        // A key must be readable on a row that is off, too.
+        let key_color = match enabled {
+            true => style.palette.text_secondary,
+            false => style.palette.text_disabled,
+        };
+        let shortcut_draw = key_w.map(|w| {
+            let y = rect.min.y + (MENU_ROW_H - key_font * 1.25) * 0.5;
             (
-                Pos2::new(
-                    rect.max.x - 10.0 - w,
-                    rect.min.y + (MENU_ROW_H - font * 1.25) * 0.5,
-                ),
-                font,
-                color,
+                Pos2::new(rect.max.x - MENU_INSET - w, y),
+                key_font,
+                key_color,
             )
         });
         let Ui { ctx, text, .. } = self;
@@ -412,6 +437,82 @@ impl Ui<'_> {
             );
         }
         clicked
+    }
+}
+
+/// What the rows of one menu ask of it. It is kept from one frame for the next:
+/// a menu is as wide as its longest label, a gap and its longest key, and all
+/// its labels start after the marks when one row has a mark.
+#[derive(Clone, Copy, Default)]
+struct MenuFit {
+    width: f32,
+    marks: bool,
+}
+
+/// The menu whose rows are laid out now: what they asked last time, and what
+/// they ask in this frame.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct MenuNow {
+    last: MenuFit,
+    next: MenuFit,
+}
+
+fn menu_now_key() -> Id {
+    Id::ROOT.with("menu_laid_out_now")
+}
+
+/// How wide the menu `id` is in this frame: what its rows asked for last time,
+/// and at least `min`.
+pub(crate) fn menu_width(ui: &Ui, id: Id, min: f32) -> f32 {
+    let fit = ui.ctx().memory.data_get::<MenuFit>(id.with("fit"));
+    let asked = fit.map_or(0.0, |fit| fit.width + 2.0 * MENU_PAD);
+    asked.clamp(min, MENU_MAX_WIDTH.max(min))
+}
+
+/// Before the rows of the menu `id`. Returns what [`menu_rows_end`] needs: the
+/// menu that this one is a part of.
+pub(crate) fn menu_rows_begin(ui: &mut Ui, id: Id) -> Option<MenuNow> {
+    let memory = &mut ui.ctx_mut().memory;
+    let last = memory.data_get::<MenuFit>(id.with("fit")).copied();
+    let outer = memory.data_remove::<MenuNow>(menu_now_key());
+    let now = MenuNow {
+        last: last.unwrap_or_default(),
+        next: MenuFit::default(),
+    };
+    memory.data_insert(menu_now_key(), now);
+    outer
+}
+
+/// After the rows of the menu `id`.
+pub(crate) fn menu_rows_end(ui: &mut Ui, id: Id, outer: Option<MenuNow>) {
+    let memory = &mut ui.ctx_mut().memory;
+    if let Some(now) = memory.data_remove::<MenuNow>(menu_now_key()) {
+        memory.data_insert(id.with("fit"), now.next);
+    }
+    if let Some(outer) = outer {
+        memory.data_insert(menu_now_key(), outer);
+    }
+}
+
+impl Ui<'_> {
+    /// A row tells its menu how wide its label and key are, without the
+    /// insets, and whether it has a mark. Returns whether the rows of this
+    /// menu leave room for a mark.
+    fn menu_asks(&mut self, content: f32, mark: bool) -> bool {
+        let style = self.style();
+        let mark_w = style.sizes.checkbox + style.spacing.box_label_gap;
+        let Some(now) = self
+            .ctx_mut()
+            .memory
+            .data_get_mut::<MenuNow>(menu_now_key())
+        else {
+            return mark;
+        };
+        now.next.marks |= mark;
+        let marks = now.last.marks || now.next.marks;
+        let width = content + 2.0 * MENU_INSET + if marks { mark_w } else { 0.0 };
+        now.next.width = now.next.width.max(width);
+        marks
     }
 }
 
@@ -464,6 +565,7 @@ fn menu_panel(
 ) -> bool {
     let style = ui.style();
     let area_id = id.with("area");
+    let width = menu_width(ui, id, width);
     let scratch = Rect::from_min_size(anchor, Vec2::new(width, 2000.0));
 
     let body_start = ui.ctx().paint.len();
@@ -471,7 +573,7 @@ fn menu_panel(
     let used_h = {
         let Ui { ctx, text, .. } = ui;
         let opts = UiOptions {
-            padding: Vec2::new(4.0, 4.0),
+            padding: Vec2::splat(MENU_PAD),
             spacing: MENU_ROW_GAP,
         };
         let mut inner = Ui::with_root(
@@ -483,7 +585,9 @@ fn menu_panel(
             id.with("root"),
         );
         inner.set_area(Some(area_id));
+        let outer = menu_rows_begin(&mut inner, id);
         body(&mut inner);
+        menu_rows_end(&mut inner, id, outer);
         inner.used_rect().height()
     };
     let drained: Vec<PaintCmd> = ui.ctx_mut().paint.drain(body_start..).collect();
