@@ -577,6 +577,21 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
     if just_opened {
         panel.import_folder = folder_shown(&panel.current_folder.to_string_lossy());
         panel.import_name = None;
+        panel.replace = Default::default();
+    }
+    if panel.replace.pending.is_some() {
+        if panel.replace.confirmed(ui) {
+            if let Some(review) = panel.replace.pending.take() {
+                match review.copy() {
+                    Ok(()) => {
+                        panel.import_path = None;
+                        panel.request_rescan();
+                    }
+                    Err(error) => panel.replace.error = Some(error.to_string()),
+                }
+            }
+        }
+        return;
     }
     let mut close = false;
     let mut open = true;
@@ -632,6 +647,8 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
             if let Some((relative, _)) = copy {
                 let row = NameRow {
                     folder: &root.join(relative),
+                    root,
+                    replace: &mut panel.replace,
                     source: &path,
                     adopts: false,
                     label_w: 110.0,

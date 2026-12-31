@@ -267,9 +267,6 @@ impl ImportRows<'_> {
         if above {
             row = row.label_width(0.0);
         }
-        let row = row
-            .warning(strange.map(|(why, _)| why))
-            .fix(does.as_deref());
         let row = row.show(ui, |ui| {
             let size = Vec2::new(ui.available_size().x, ui.style().metrics.control_height);
             let rect = ui.allocate(size);
@@ -288,7 +285,15 @@ impl ImportRows<'_> {
                 unit = FileUnit::ALL[i];
             }
         });
-        if let Some(other) = other.filter(|_| row.fix) {
+        let fix = strange.is_some_and(|(why, _)| {
+            let left = if above { 0.0 } else { self.label_w };
+            ui.named("The file is in", |ui| {
+                below(ui, left, f32::MAX, |ui| {
+                    Note::new(why).button(does.as_deref()).show(ui)
+                })
+            })
+        });
+        if let Some(other) = other.filter(|_| fix) {
             unit = other;
         }
         if unit != before {

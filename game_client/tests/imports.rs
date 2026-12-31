@@ -206,3 +206,88 @@ fn a_mesh_keeps_its_undo_history_through_revert_and_reimport() {
     // Undo changes the open document, until its next save.
     assert!(common::project::content(&dir, "models/Duck.glb.import").contains("flip_uvs: true"));
 }
+
+#[test]
+fn replacing_a_model_requires_confirmation_and_keeps_the_other_files() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("replace-model", &[]);
+    let target = dir.join("content/tree.obj");
+    std::fs::write(&target, obj(1)).expect("original");
+    std::fs::write(dir.join("tree.obj"), obj(2)).expect("replacement");
+    let ask = [
+        r#"DropFiles(["tree.obj"])"#,
+        r#"DoubleClick(widget: "Import Model/name")"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("tree")"#,
+        r#"Click(widget: "Import Model/name/Replace…")"#,
+        r#"AssertWidget(widget: "Replace File?/Replace")"#,
+    ];
+    common::project::run(
+        &dir,
+        &[
+            &ask[..],
+            &[
+                r#"Tap(key: Escape)"#,
+                r#"Click(widget: "Import Model/Cancel")"#,
+            ],
+        ]
+        .concat(),
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), obj(1));
+    common::project::run(
+        &dir,
+        &[
+            &ask[..],
+            &[
+                r#"Click(widget: "Replace File?/Replace")"#,
+                r#"AssertWidget(widget: "Import Model/Cancel", exists: false)"#,
+            ],
+        ]
+        .concat(),
+    );
+    assert_eq!(std::fs::read_to_string(target).unwrap(), obj(2));
+    assert!(!dir.join("content/tree_1.obj").exists());
+}
+
+#[test]
+fn replacing_a_copy_can_be_cancelled_before_writing() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("replace-copy", &[]);
+    let target = dir.join("content/data.ron");
+    std::fs::write(&target, "old").unwrap();
+    std::fs::write(dir.join("data.ron"), "new").unwrap();
+    let ask = [
+        r#"Click(widget: "dock/assets/add")"#,
+        r#"Click(widget: "dock/assets/add/Import…")"#,
+        r#"Click(widget: "dock/assets/Import Asset/file")"#,
+        r#"Type("data.ron")"#,
+        r#"DoubleClick(widget: "dock/assets/Import Asset/name")"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("data")"#,
+        r#"Click(widget: "dock/assets/Import Asset/name/Replace…")"#,
+        r#"AssertWidget(widget: "dock/assets/Replace File?/Replace")"#,
+    ];
+    common::project::run(
+        &dir,
+        &[
+            &ask[..],
+            &[r#"Click(widget: "dock/assets/Replace File?/Cancel")"#],
+        ]
+        .concat(),
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "old");
+    common::project::run(
+        &dir,
+        &[
+            &ask[..],
+            &[r#"Click(widget: "dock/assets/Replace File?/Replace")"#],
+        ]
+        .concat(),
+    );
+    assert_eq!(std::fs::read_to_string(target).unwrap(), "new");
+    assert!(!dir.join("content/data_1.ron").exists());
+}

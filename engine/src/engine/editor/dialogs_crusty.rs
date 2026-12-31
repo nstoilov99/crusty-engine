@@ -23,10 +23,8 @@ use crusty_gui::math::{Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::widgets::{Button, ButtonBar, FormRow, Label, Note, TextEdit, Window};
 
-/// Between two lines under a field.
-const ROW_GAP: f32 = 4.0;
 /// Of the icon beside a question.
-const WARNING_SIZE: f32 = 24.0;
+const WARNING_SIZE: f32 = 16.0;
 /// Of the labels of the import dialog.
 const IMPORT_LABEL_W: f32 = 130.0;
 const SAVE_LABEL_W: f32 = 70.0;
@@ -407,6 +405,13 @@ pub fn new_prefab_panel(ui: &mut Ui, dialog: &mut NewPrefab) -> bool {
 
 /// Import a model: what is in the file, how to read it, and where it goes.
 pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> ImportDialogAction {
+    if state.replace.pending.is_some() {
+        return if state.replace.confirmed(ui) {
+            ImportDialogAction::Import(None)
+        } else {
+            ImportDialogAction::None
+        };
+    }
     let title = match state.source_files.len() {
         0 | 1 => format!("Import {}", state.current_file_name()),
         count => format!(
@@ -447,7 +452,7 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
         folder.show(ui, |ui| {
             content_folder(ui, "folder of an import", &mut state.target_folder);
         });
-        ui.add_space(ROW_GAP);
+
         let mut result = match state.folder() {
             None => Err("Choose a folder in Content"),
             Some(_) => Ok(None),
@@ -457,6 +462,8 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
             if state.source_files.len() == 1 {
                 let row = NameRow {
                     folder: &asset_source::resolve(&folder),
+                    root: &asset_source::resolve(""),
+                    replace: &mut state.replace,
                     source: &source,
                     adopts: true,
                     label_w: IMPORT_LABEL_W,
@@ -467,11 +474,6 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
                     Note::new("A file whose name is taken gets a number, as Tree_1").show(ui);
                 });
             }
-        }
-        if let Ok(Some(path)) = result.as_ref().map(|name| state.target(name.as_deref()?)) {
-            below(ui, IMPORT_LABEL_W, f32::MAX, |ui| {
-                Note::new(&format!("Content/{path}")).show(ui);
-            });
         }
         ui.add_space(4.0);
         let imports = Button::new("Import").primary();

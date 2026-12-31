@@ -185,6 +185,7 @@ pub struct AssetBrowserPanel {
     pub(crate) import_folder: String,
     /// What the user called the copy, without its ending. `None`: as the source file.
     pub(crate) import_name: Option<String>,
+    pub(crate) replace: super::import_name::ReplacePrompt,
     wants_to_show: bool,
     /// Asset registry with metadata
     pub registry: AssetRegistry,
@@ -240,6 +241,7 @@ impl AssetBrowserPanel {
             import_path: None,
             import_folder: String::new(),
             import_name: None,
+            replace: Default::default(),
             wants_to_show: false,
             registry,
             thumbnails: ThumbnailCache::new(assets_root, gpu_ctx),

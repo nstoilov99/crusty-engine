@@ -37,6 +37,7 @@ pub struct ImportDialogState {
     pub target_folder: String,
     /// What the one file is called there, without its ending, if that is not the usual name.
     pub name: Option<String>,
+    pub(crate) replace: super::import_name::ReplacePrompt,
     /// Preview info (populated lazily on first render).
     pub preview: Option<ImportPreview>,
     /// Whether preview loading has been attempted.
@@ -52,9 +53,15 @@ impl ImportDialogState {
             settings: MeshImportSettings::default(),
             target_folder: folder_shown(&target_folder.to_string_lossy()),
             name: None,
+            replace: Default::default(),
             preview: None,
             preview_attempted: false,
         }
+    }
+
+    /// Only the confirmation button submits an import while a replacement is pending.
+    pub fn take_replacement(&mut self) -> Option<crate::engine::assets::import::Replacement> {
+        self.replace.pending.take()
     }
 
     /// Get the current source file being configured.

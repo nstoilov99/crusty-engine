@@ -1,5 +1,5 @@
 //! What an imported file is called in the content folder. Both import windows ask for it with
-//! the same row. A file that is there already is never replaced.
+//! the same row. Only an explicit confirmation may replace a file.
 
 use std::path::Path;
 
@@ -8,7 +8,40 @@ use crusty_gui::math::Pos2;
 use crusty_gui::text::Elide;
 use crusty_gui::widgets::{FormRow, Note, TextEdit};
 
+use super::dialogs_crusty::confirm_dialog;
 use super::settings_rows::below;
+use crate::engine::assets::import::Replacement;
+
+#[derive(Default, Debug, Clone)]
+pub(crate) struct ReplacePrompt {
+    pub pending: Option<Replacement>,
+    pub error: Option<String>,
+}
+
+impl ReplacePrompt {
+    pub fn confirmed(&mut self, ui: &mut Ui) -> bool {
+        let Some(review) = &self.pending else {
+            return false;
+        };
+        let what = if crate::engine::assets::import::is_source(review.asset()) {
+            " and its import settings"
+        } else {
+            ""
+        };
+        let message = format!(
+            "Replace Content/{}{what}? This cannot be undone.",
+            review.asset()
+        );
+        match confirm_dialog(ui, ["Replace File?", &message, "Replace"]) {
+            Some(true) => true,
+            Some(false) => {
+                self.pending = None;
+                false
+            }
+            None => false,
+        }
+    }
+}
 use crate::engine::assets::asset_source::free_file_name;
 
 /// The most of a name that the button of a repair shows.
@@ -20,6 +53,8 @@ const PAD: f32 = 8.0;
 pub(super) struct NameRow<'a> {
     /// Where the file goes, on this computer.
     pub folder: &'a Path,
+    pub root: &'a Path,
+    pub replace: &'a mut ReplacePrompt,
     pub source: &'a Path,
     /// A source that lies there without its settings is taken as it is, and not copied.
     pub adopts: bool,
@@ -49,16 +84,36 @@ impl NameRow<'_> {
                 ui.painter().elide(free, font, FIX_W, Elide::Middle)
             )
         });
+        let target = self.folder.join(format!("{}.{ending}", text.trim()));
+        let can_replace = is_taken
+            && target.symlink_metadata().is_ok_and(|it| it.is_file())
+            && target.canonicalize().ok() != self.source.canonicalize().ok();
         let row = FormRow::new("File name")
             .name("name")
             .help("What the copy is called in Content. Its ending stays")
             .label_width(self.label_w)
             .no_reset()
             .warning(problem)
-            .fix(fix.as_deref());
+            .fix(fix.as_deref())
+            .also_fix(can_replace.then_some("Replace…"))
+            .destructive_alternative();
         let row = row.show(ui, |ui| name_field(ui, &mut text, &format!(".{ending}")));
+        if row.also_fix {
+            match Replacement::review(self.root, self.source, &target) {
+                Ok(review) => self.replace.pending = Some(review),
+                Err(error) => self.replace.error = Some(error.to_string()),
+            }
+        }
+        if !is_taken {
+            self.replace.error = None;
+        }
+        if let Some(error) = &self.replace.error {
+            below(ui, self.label_w, f32::MAX, |ui| {
+                Note::new(error).warning().show(ui)
+            });
+        }
         if problem.is_none() && *stem != *text && text == usual {
-            let there = format!("{stem}.{ending} is in the folder already, and stays.");
+            let there = format!("Saved as {usual}.{ending}. The old file stays.");
             below(ui, self.label_w, f32::MAX, |ui| Note::new(&there).show(ui));
         }
         if let Some(free) = free.filter(|_| row.fix) {
@@ -85,7 +140,7 @@ fn name_field(ui: &mut Ui, name: &mut String, ending: &str) {
     ui.painter().text(at, ending, font, dim, None);
 }
 
-const TAKEN: &str = "A file with this name is in the folder already.";
+const TAKEN: &str = "Name already taken.";
 
 struct Place<'a> {
     folder: &'a Path,
@@ -126,7 +181,7 @@ impl Place<'_> {
         if name.is_empty() {
             return Some("Give the file a name");
         }
-        if name.contains(['/', '\\']) || name.ends_with('.') {
+        if name.contains(['/', '\\', ':']) || name.ends_with('.') {
             return Some("A name without slashes, and no dot at its end");
         }
         self.is_taken(&format!("{name}.{ending}")).then_some(TAKEN)
