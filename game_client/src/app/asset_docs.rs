@@ -4,15 +4,15 @@
 use super::*;
 use rust_engine::engine::assets::texture::Holds;
 use rust_engine::engine::editor::asset_docs::{
-    asset_doc_panel, AssetDocCtx, AssetDocument, MaterialDoc, MaterialPreviewRenderer, TextureDoc,
-    TextureSlot,
+    asset_doc_panel, AssetDocCtx, AssetDocument, ClipPreview, MaterialDoc, MaterialPreviewRenderer,
+    TextureDoc, TextureSlot,
 };
 use rust_engine::engine::editor::mesh_editor::{MeshPreviewRenderer, MeshPreviewState};
 use rust_engine::engine::gui::crusty::{Rect as CRect, TextureId, Ui as CUi};
 use rust_engine::engine::rendering::frame_packet::FramePacket;
 use rust_engine::engine::rendering::rendering_3d::{Material, MeshManager};
 use rust_engine::engine::rendering::GpuContext;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use vulkano::image::view::ImageView;
 
@@ -95,6 +95,7 @@ impl AssetDocs {
             can_undo: undo.is_some(),
             redo_label: label("Redo", &redo),
             can_redo: redo.is_some(),
+            has_deletable: doc.can_delete(),
             ..Default::default()
         })
     }
@@ -109,7 +110,20 @@ impl AssetDocs {
                 Some((target.texture.image_view(), true))
             }
             AssetDocument::Texture(doc) => Some((doc.uploaded.as_ref()?.1.clone(), false)),
+            AssetDocument::Clip(doc) => {
+                let target = doc.preview.gpu.as_ref()?;
+                Some((target.texture.image_view(), true))
+            }
             AssetDocument::Sound(_) => None,
+        }
+    }
+
+    /// These files, by their `content_key`, are others now: clips, or models with characters.
+    pub(super) fn clips_changed(&mut self, files: &BTreeSet<String>) {
+        for doc in self.open.values_mut() {
+            if let AssetDocument::Clip(doc) = doc {
+                doc.files_changed(|path| files.contains(&asset_source::content_key(path)));
+            }
         }
     }
 
@@ -223,6 +237,13 @@ impl App {
             return Ok(());
         };
         doc.save()?;
+        if let AssetDocument::Clip(doc) = doc {
+            // Characters that run take the markers in their next frame.
+            for clip in doc.assets() {
+                self.content_changed(&clip);
+            }
+            return Ok(());
+        }
         // The scene shows it from the next frame on, whether somebody watches the files or not.
         self.core.materials.file_changed(&key.1);
         let browser = &mut self.editor.scene.asset_browser;
@@ -253,6 +274,8 @@ impl App {
                     }
                     continue;
                 }
+                // `clips_changed` tells it, once a model is imported again.
+                AssetDocument::Clip(_) => continue,
             };
             let knew = doc.changed_on_disk;
             doc.files_changed(is_it);
@@ -321,11 +344,26 @@ impl App {
         let Some(renderer) = &docs.renderer else {
             return Vec::new();
         };
+        let mut wanted = Vec::new();
+        for doc in docs.open.values() {
+            if let AssetDocument::Clip(doc) = doc {
+                wanted.extend(doc.preview.mesh.clone());
+            }
+        }
+        Self::load_preview_meshes(&self.core.asset_manager, &wanted, "Clip preview");
         let meshes = self.core.asset_manager.meshes.read();
         let mut result = Vec::new();
         for (key, doc) in &mut docs.open {
-            let AssetDocument::Material(doc) = doc else {
-                continue;
+            let doc = match doc {
+                AssetDocument::Material(doc) => doc,
+                AssetDocument::Clip(doc) => {
+                    if std::mem::take(&mut doc.is_drawn) {
+                        let pass = pass_of_clip(&mut doc.preview, mesh_renderer, &meshes, &gpu);
+                        result.extend(pass.map(|pass| (tab_of(key), pass)));
+                    }
+                    continue;
+                }
+                AssetDocument::Texture(_) | AssetDocument::Sound(_) => continue,
             };
             if !std::mem::take(&mut doc.is_drawn) {
                 continue;
@@ -349,6 +387,23 @@ impl App {
         }
         result
     }
+}
+
+fn pass_of_clip(
+    preview: &mut ClipPreview,
+    renderer: &MeshPreviewRenderer,
+    meshes: &MeshManager,
+    gpu: &GpuContext,
+) -> Option<PreviewPass> {
+    let target = SkinnedPreviewTarget {
+        mesh: &preview.mesh,
+        gpu: &mut preview.gpu,
+        gpu_mesh: &mut preview.gpu_mesh,
+        skeleton: preview.skeleton.as_ref(),
+        what: "Clip preview",
+    };
+    let commands = &gpu.command_buffer_allocator;
+    record_skinned_preview(renderer, meshes, &gpu.queue, commands, target)
 }
 
 /// Gives the GPU what the tab shows of the picture, if it has something else.

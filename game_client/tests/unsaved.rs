@@ -494,6 +494,40 @@ fn the_scene_shown_after_a_close_is_the_active_one() {
     );
 }
 
+/// The tab of a material writes the file with the one Save, and a step back is unsaved again.
+#[test]
+fn a_material_is_saved_from_its_tab() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-material", &["materials/floor.material"]);
+    const METALLIC: &str = "dock/material:materials|floor.material/Surface/Metallic";
+    let saved = r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#;
+    let steps = [
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type("floor.material")"#,
+        r#"DoubleClick(widget: "dock/assets/items/materials|floor.material")"#,
+        saved,
+        &format!("Click(widget: {METALLIC:?})"),
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("0.75")"#,
+        r#"Tap(key: Enter)"#,
+        r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved", enabled: true)"#,
+        r#"Tap(key: KeyS, with: [ControlLeft])"#,
+        saved,
+        r#"Tap(key: KeyZ, with: [ControlLeft])"#,
+        r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved", enabled: true)"#,
+    ];
+    let before = content(&dir, "materials/floor.material");
+    assert!(before.contains("metallic_factor: 0.0"), "{before}");
+    run(&dir, &steps);
+    let after = content(&dir, "materials/floor.material");
+    assert_eq!(
+        after,
+        before.replace("metallic_factor: 0.0", "metallic_factor: 0.75")
+    );
+}
+
 #[test]
 fn exit_asks_about_unsaved_animation_markers() {
     if vulkan_support().is_none() {
@@ -503,7 +537,7 @@ fn exit_asks_about_unsaved_animation_markers() {
     let steps = [
         r#"RightClick(widget: "dock/assets/items/Defeated.fbx")"#,
         r#"Click(widget: "dock/assets/items/Defeated.fbx/context/Animation Events")"#,
-        r#"Click(widget: "Anim Events/Add Marker")"#,
+        r#"Click(widget: "dock/clip:Defeated.fbx/Markers/Add marker")"#,
         OPEN_THE_PALETTE,
         r#"Type("quit")"#,
         r#"Tap(key: Enter)"#,

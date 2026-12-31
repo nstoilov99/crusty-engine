@@ -2,6 +2,9 @@
 //! there is to know and to set at the right. One [`AssetDocument`] is what is open in a tab,
 //! [`asset_doc_panel`] draws it, and the host does what needs the GPU.
 
+mod clip;
+mod clip_crusty;
+mod clip_preview;
 mod material;
 mod material_crusty;
 mod material_preview;
@@ -11,6 +14,8 @@ mod texture;
 mod texture_crusty;
 mod timeline;
 
+pub use clip::ClipDoc;
+pub use clip_preview::ClipPreview;
 pub use material::{is_instance, MaterialDoc, TextureSlot};
 pub use material_preview::MaterialPreviewRenderer;
 pub use sound::SoundDoc;
@@ -39,6 +44,7 @@ pub enum AssetDocument {
     Material(Box<MaterialDoc>),
     Texture(Box<TextureDoc>),
     Sound(Box<SoundDoc>),
+    Clip(Box<ClipDoc>),
 }
 
 impl AssetDocument {
@@ -53,6 +59,7 @@ impl AssetDocument {
             AssetDocKind::Sound => {
                 SoundDoc::open(files, path).map(|doc| Self::Sound(Box::new(doc)))
             }
+            AssetDocKind::Clip => ClipDoc::open(files, path).map(|doc| Self::Clip(Box::new(doc))),
         }
     }
 
@@ -67,6 +74,9 @@ impl AssetDocument {
             AssetDocKind::Material => {
                 MaterialDoc::restore(files, path, text).map(|doc| Self::Material(Box::new(doc)))
             }
+            AssetDocKind::Clip => {
+                ClipDoc::restore(files, path, text).map(|doc| Self::Clip(Box::new(doc)))
+            }
             AssetDocKind::Texture | AssetDocKind::Sound => Err(CANNOT_CHANGE.into()),
         }
     }
@@ -74,6 +84,7 @@ impl AssetDocument {
     pub fn is_dirty(&self) -> bool {
         match self {
             Self::Material(doc) => doc.is_dirty(),
+            Self::Clip(doc) => doc.is_dirty(),
             Self::Texture(_) | Self::Sound(_) => false,
         }
     }
@@ -82,6 +93,7 @@ impl AssetDocument {
     pub fn text(&self) -> Result<String, String> {
         match self {
             Self::Material(doc) => doc.text(),
+            Self::Clip(doc) => doc.text(),
             Self::Texture(_) | Self::Sound(_) => Err(CANNOT_CHANGE.into()),
         }
     }
@@ -89,6 +101,7 @@ impl AssetDocument {
     pub fn save(&mut self) -> Result<(), String> {
         match self {
             Self::Material(doc) => doc.save(),
+            Self::Clip(doc) => doc.save(),
             Self::Texture(_) | Self::Sound(_) => Ok(()),
         }
     }
@@ -98,13 +111,28 @@ impl AssetDocument {
         match action {
             EditorAction::Undo => self.undo(),
             EditorAction::Redo => self.redo(),
+            EditorAction::Delete => self.delete(),
             _ => {}
+        }
+    }
+
+    /// Whether something is selected that [`edit`](Self::edit) can delete.
+    pub fn can_delete(&self) -> bool {
+        matches!(self, Self::Clip(doc) if doc.selected().is_some())
+    }
+
+    fn delete(&mut self) {
+        if let Self::Clip(doc) = self {
+            if let Some(marker) = doc.selected() {
+                doc.delete_marker(marker);
+            }
         }
     }
 
     pub fn undo(&mut self) {
         match self {
             Self::Material(doc) => doc.undo(),
+            Self::Clip(doc) => doc.undo(),
             Self::Texture(_) | Self::Sound(_) => {}
         }
     }
@@ -112,6 +140,7 @@ impl AssetDocument {
     pub fn redo(&mut self) {
         match self {
             Self::Material(doc) => doc.redo(),
+            Self::Clip(doc) => doc.redo(),
             Self::Texture(_) | Self::Sound(_) => {}
         }
     }
@@ -120,6 +149,10 @@ impl AssetDocument {
     pub fn steps(&self) -> (Option<String>, Option<String>) {
         match self {
             Self::Material(doc) => {
+                let stack = doc.stack();
+                (stack.undo_description(), stack.redo_description())
+            }
+            Self::Clip(doc) => {
                 let stack = doc.stack();
                 (stack.undo_description(), stack.redo_description())
             }
@@ -146,7 +179,7 @@ pub fn asset_doc_panel(ui: &mut Ui, rect: Rect, ctx: AssetDocCtx) {
     let is_typing = ui.ctx().text_was_focused();
     let has_keys = ctx.focused && !is_typing && !ui.ctx().input_blocked_by_modal();
     if has_keys && ctx.handle_shortcuts {
-        steps_by_key(ui, ctx.doc);
+        edit_by_key(ui, ctx.doc);
     }
     let panel = Panel {
         texture: ctx.texture,
@@ -159,6 +192,7 @@ pub fn asset_doc_panel(ui: &mut Ui, rect: Rect, ctx: AssetDocCtx) {
         AssetDocument::Material(doc) => material_crusty::show(ui, rect, doc, panel),
         AssetDocument::Texture(doc) => texture_crusty::show(ui, rect, doc, panel),
         AssetDocument::Sound(doc) => sound_crusty::show(ui, rect, doc, panel),
+        AssetDocument::Clip(doc) => clip_crusty::show(ui, rect, doc, panel),
     }
 }
 
@@ -171,7 +205,7 @@ struct Panel<'a> {
     has_keys: bool,
 }
 
-fn steps_by_key(ui: &Ui, doc: &mut AssetDocument) {
+fn edit_by_key(ui: &Ui, doc: &mut AssetDocument) {
     let input = &ui.ctx().input;
     let ctrl = input.modifiers == Modifiers::CTRL;
     let both = input.modifiers == Modifiers::CTRL.union(Modifiers::SHIFT);
@@ -181,6 +215,9 @@ fn steps_by_key(ui: &Ui, doc: &mut AssetDocument) {
     }
     if (ctrl && input.key_pressed(y)) || (both && input.key_pressed(z)) {
         doc.redo();
+    }
+    if input.modifiers.is_empty() && input.key_pressed(Key::Delete) {
+        doc.edit(EditorAction::Delete);
     }
 }
 

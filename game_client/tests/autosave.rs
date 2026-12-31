@@ -209,7 +209,7 @@ fn work_of_each_kind_comes_back_after_a_crash() {
 }
 
 #[test]
-fn animation_markers_come_back_in_their_dialog() {
+fn animation_markers_come_back_in_their_tab() {
     if vulkan_support().is_none() {
         return;
     }
@@ -217,13 +217,18 @@ fn animation_markers_come_back_in_their_dialog() {
     let steps = [
         r#"RightClick(widget: "dock/assets/items/Defeated.fbx")"#,
         r#"Click(widget: "dock/assets/items/Defeated.fbx/context/Animation Events")"#,
-        r#"Click(widget: "Anim Events/Add Marker")"#,
+        r#"Click(widget: "dock/clip:Defeated.fbx/Markers/Add marker")"#,
     ];
     run(&dir, &steps);
     assert!(content(&dir, "Defeated.fbx.import").contains("events: []"));
-    let save = r#"Click(widget: "Anim Events/Save")"#;
-    let closed = r#"AssertWidget(widget: "Anim Events/Save", exists: false)"#;
-    run(&dir, &[RESTORE, save, closed]);
+    let steps = [
+        RESTORE,
+        r#"AssertWidget(widget: "dock/clip:Defeated.fbx/Markers/markers/1/time")"#,
+        r#"Click(widget: "status/unsaved")"#,
+        r#"Click(widget: "status/unsaved/Save All")"#,
+        r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#,
+    ];
+    run(&dir, &steps);
     assert!(!content(&dir, "Defeated.fbx.import").contains("events: []"));
     assert_eq!(copies(&dir), BTreeMap::new());
 }

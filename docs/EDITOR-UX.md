@@ -25,6 +25,7 @@ Read this before designing or changing an editor surface. Visual style
 | Play controls | Unreal | One joined group of icons, names and keys in the tooltips, a play-mode dropdown at its end, plus Eject (F8) to detach from the player while the game runs: the editor camera flies, the game gets no input |
 | Prefab and scene composition | Godot | An instanced scene opens in its own tab; editable children; revert per property. Apply as in Unity, but saved with the prefab; overrides found by comparing, as in Unreal, but kept when the prefab gets the same value (ADR 0008, decision 10) |
 | Data assets and tables | Unreal | A typed row struct as the schema, a row grid above the selected row's details, CSV import and export |
+| Material, texture, sound and animation | Unreal | Each opens in a document tab: a preview with its tools at the left, the values at the right; notifies as flags on a timeline |
 | Landscape tools | Unreal | Sculpt and Paint modes, brush size / falloff / strength, weight layers |
 | Game UI designer | Unity UI Builder | Hierarchy, a WYSIWYG canvas, a style inspector, anchors |
 | Graph editors | Unreal Blueprint | Dragging off a pin opens a context palette with search |
@@ -69,6 +70,7 @@ when you start work on a surface.
 | Play controls | Play, Pause, Stop, Eject (F8), Play As Client and Listen Server exist, in one joined group; the Play button and the status bar show the state | none |
 | Prefab composition | Add places a linked instance, what is changed on it is saved as overrides, and a changed prefab file changes every open scene. The Hierarchy and the Inspector show what is an instance and what is changed, with a way back for each change. A prefab opens in a tab of its own, from the browser or from an instance. Create Prefab makes one of an object, or a variant of an instance, and a prefab can be dragged from the browser into the picture or the Hierarchy. A change is applied to the prefab, one or all, in its tab behind the scene. It waits there until the prefab is saved, which the same button does | none |
 | Data assets and tables | A grid above the details of the marked row, with sort, filter, mistakes in red, undo, and CSV out and in. Typing on a cell replaces it, Enter goes down, Tab goes on. Enter opens a list, and Space turns a checkbox. Numbers are not published to a server from here yet | M18.7 |
+| Material, texture, sound and animation | A material or an instance on a lit sphere, cube or plane, with its own values marked; a texture with its channels and zoom; a sound with its wave; a clip on a character, with markers that are added, dragged and named on a timeline. Texture and sound have nothing to set, because no import setting of theirs exists | none |
 | Landscape tools | Missing | M18.9, M18.10, after terrain in M16 |
 | Game UI designer | Missing; the HUD is written in code | M19 |
 | Graph editors | Dragging off a pin opens the palette | Polish is parked (old Task 45.5) |

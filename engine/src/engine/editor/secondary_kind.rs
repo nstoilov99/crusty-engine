@@ -48,10 +48,12 @@ pub enum AssetDocKind {
     Material,
     Texture,
     Sound,
+    /// The clips of an `.anim` or of a model, with their markers.
+    Clip,
 }
 
 impl AssetDocKind {
-    const ALL: [Self; 3] = [Self::Material, Self::Texture, Self::Sound];
+    const ALL: [Self; 4] = [Self::Material, Self::Texture, Self::Sound, Self::Clip];
 
     /// The viewer of assets of this type.
     pub fn of_asset(asset: AssetType) -> Option<Self> {
@@ -59,6 +61,8 @@ impl AssetDocKind {
             AssetType::Material => Some(Self::Material),
             AssetType::Texture => Some(Self::Texture),
             AssetType::Audio => Some(Self::Sound),
+            // One with a mesh in it opens as that.
+            AssetType::Animation | AssetType::Model => Some(Self::Clip),
             _ => None,
         }
     }
@@ -68,6 +72,7 @@ impl AssetDocKind {
             Self::Material => "Material",
             Self::Texture => "Texture",
             Self::Sound => "Sound",
+            Self::Clip => "Animation",
         }
     }
 
@@ -77,6 +82,7 @@ impl AssetDocKind {
             Self::Material => "material",
             Self::Texture => "texture",
             Self::Sound => "sound",
+            Self::Clip => "clip",
         }
     }
 
