@@ -202,6 +202,16 @@ pub(crate) fn modifier_label(m: &InputModifier) -> &'static str {
     }
 }
 
+/// A modifier with what it is set to, where one line says it.
+pub(crate) fn modifier_words(m: &InputModifier) -> String {
+    match m {
+        InputModifier::DeadZone { lower, upper, .. } => {
+            format!("{} {lower} to {upper}", modifier_label(m))
+        }
+        _ => modifier_label(m).to_string(),
+    }
+}
+
 pub(crate) fn modifier_help(m: &InputModifier) -> &'static str {
     match m {
         InputModifier::Negate { .. } => "Up becomes down, and left becomes right",
@@ -375,6 +385,26 @@ pub(crate) fn device_label(source: &InputSource) -> &'static str {
     }
 }
 
+/// In the order in which lists show them.
+const DEVICES: [&str; 3] = ["Keyboard", "Mouse", "Gamepad"];
+
+/// The first input of each device: what a list shows of an action, which is there to say
+/// which key does it on each of them.
+pub(crate) fn first_of_each_device(sources: &[InputSource]) -> Vec<String> {
+    let first = |device: &&str| sources.iter().find(|it| device_label(it) == *device);
+    DEVICES.iter().filter_map(first).map(source_label).collect()
+}
+
+/// All of them, a line for each device.
+pub(crate) fn keys_by_device(sources: &[InputSource]) -> String {
+    let lines = DEVICES.iter().filter_map(|device| {
+        let of_it = sources.iter().filter(|it| device_label(it) == *device);
+        let keys: Vec<String> = of_it.map(source_label).collect();
+        (!keys.is_empty()).then(|| format!("{device}: {}", keys.join(", ")))
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 /// What is on the key, or what the button is called.
 pub(crate) fn source_label(source: &InputSource) -> String {
     match source {
@@ -514,6 +544,23 @@ mod tests {
         let stick = InputSource::GamepadAxis(GamepadAxisType::LeftStickY);
         assert_eq!(first_way(&stick, InputValueType::Axis2D, &[]), (0.0, 1.0));
         assert_eq!(first_way(&stick, InputValueType::Axis1D, &[]), (1.0, 0.0));
+    }
+
+    #[test]
+    fn a_list_shows_one_input_of_each_device() {
+        let stick = InputSource::GamepadAxis(GamepadAxisType::LeftStickX);
+        let [w, s] = [KeyCode::KeyW, KeyCode::KeyS].map(InputSource::Key);
+        let wheel = InputSource::MouseAxis(MouseAxisType::ScrollY);
+        let sources = [stick, w, s, wheel];
+        assert_eq!(
+            first_of_each_device(&sources),
+            ["W", "Wheel", "Left stick X"]
+        );
+        assert_eq!(
+            keys_by_device(&sources),
+            "Keyboard: W, S\nMouse: Wheel\nGamepad: Left stick X"
+        );
+        assert!(first_of_each_device(&[]).is_empty());
     }
 
     #[test]

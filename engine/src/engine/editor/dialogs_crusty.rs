@@ -22,7 +22,7 @@ use crusty_gui::math::{Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::widgets::{Button, ButtonBar, FormRow, Label, Note, TextEdit, Window};
 
-/// Between two rows of a dialog.
+/// Between two lines under a field.
 const ROW_GAP: f32 = 4.0;
 /// Of the icon beside a question.
 const WARNING_SIZE: f32 = 24.0;
@@ -314,10 +314,10 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
     let mut above = |ui: &mut Ui, dlg: &mut SaveAsDialog| {
         let why = dlg.folder_problem();
         let row = save_row("Folder").name("folder").warning(why);
+        // The window puts its rows 28 px apart.
         row.show(ui, |ui| {
             content_folder(ui, "folder of a scene", &mut dlg.folder);
         });
-        ui.add_space(ROW_GAP);
     };
     let answer = question_with_name(
         ui,
@@ -326,15 +326,21 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
         dlg,
         Some(&mut above),
         |dlg| (&mut dlg.filename, &mut dlg.just_opened),
-        |dlg| match (dlg.relative_path(), dlg.conflict()) {
-            (None, _) => NameState::Incomplete,
-            (Some(path), None) => NameState::Goes(format!("Content/{path}")),
-            (Some(path), Some(SaveAsConflict::Exists)) => {
-                NameState::Taken(format!("Content/{path} already exists. Replace it?"))
+        |dlg| {
+            let Some(path) = dlg.relative_path() else {
+                return NameState::Incomplete;
+            };
+            let conflict = dlg.conflict();
+            let is_open = conflict == Some(SaveAsConflict::OpenInAnotherTab);
+            if is_open || dlg.is_open_elsewhere(&path) {
+                let why = "is open in another tab. Choose another name.";
+                NameState::Blocked(format!("Content/{path} {why}"))
+            } else if conflict.is_some() || dlg.replaces(&path, asset_source::exists) {
+                // Said before the click: the button is then the consent.
+                NameState::Taken(format!("Replaces Content/{path}, which is there already."))
+            } else {
+                NameState::Goes(format!("Content/{path}"))
             }
-            (Some(path), Some(SaveAsConflict::OpenInAnotherTab)) => NameState::Blocked(format!(
-                "Content/{path} is open in another tab. Choose another name."
-            )),
         },
     );
     match answer {

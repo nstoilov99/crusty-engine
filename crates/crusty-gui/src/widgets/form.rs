@@ -67,6 +67,7 @@ pub struct FormRow<'a> {
     enabled: bool,
     warning: Option<&'a str>,
     fix: Option<&'a str>,
+    also_fix: Option<&'a str>,
     mark: &'a str,
 }
 
@@ -77,6 +78,8 @@ pub struct FormRowOutput<R> {
     pub reset: bool,
     /// The button at the warning was clicked.
     pub fix: bool,
+    /// The second one was.
+    pub also_fix: bool,
     pub rect: Rect,
 }
 
@@ -96,6 +99,7 @@ impl<'a> FormRow<'a> {
             enabled: true,
             warning: None,
             fix: None,
+            also_fix: None,
             mark: "",
         }
     }
@@ -176,6 +180,13 @@ impl<'a> FormRow<'a> {
     /// A button at the [`warning`](Self::warning), for when there is one answer to it.
     pub fn fix(mut self, label: Option<&'a str>) -> Self {
         self.fix = label;
+        self
+    }
+
+    /// A second button at the [`warning`](Self::warning), before that of [`fix`](Self::fix):
+    /// for when there are two answers to it.
+    pub fn also_fix(mut self, label: Option<&'a str>) -> Self {
+        self.also_fix = label;
         self
     }
 
@@ -264,11 +275,12 @@ impl<'a> FormRow<'a> {
             });
         }
         ui.allocate(row.size());
-        let mut fix = false;
+        let mut fix = [false; 2];
         if let Some(text) = self.warning {
             let wrong = ui.ctx_mut().memory.field_of_row.take().unwrap_or(place);
             ui.painter().warning_edge(wrong, &style);
             let note = Note::new(text).warning().button(self.fix);
+            let note = note.also(self.also_fix);
             // As wide as the field, so that the button is near. A narrow one has no room for text.
             const ENOUGH: f32 = 240.0;
             let room = match place.width() >= ENOUGH {
@@ -279,7 +291,7 @@ impl<'a> FormRow<'a> {
             let below = Rect::from_min_size(below, Vec2::new(room, 0.0));
             let id = id.with("warning");
             let (clicked, used) = ui.run_at(below, Direction::TopDown, id, NO_ROOM, |ui| {
-                ui.named(self.name, |ui| note.show(ui))
+                ui.named(self.name, |ui| note.show_both(ui))
             });
             fix = clicked;
             ui.allocate(Vec2::new(width, 4.0 + used.height()));
@@ -287,7 +299,8 @@ impl<'a> FormRow<'a> {
         FormRowOutput {
             inner,
             reset,
-            fix,
+            fix: fix[0],
+            also_fix: fix[1],
             rect: row,
         }
     }
@@ -556,6 +569,7 @@ pub struct Note<'a> {
     text: &'a str,
     is_warning: bool,
     button: Option<&'a str>,
+    also: Option<&'a str>,
     mark: &'a str,
 }
 
@@ -565,8 +579,15 @@ impl<'a> Note<'a> {
             text,
             is_warning: false,
             button: None,
+            also: None,
             mark: "",
         }
+    }
+
+    /// A second button, before that of [`button`](Self::button): `Add https://`.
+    pub fn also(mut self, label: Option<&'a str>) -> Self {
+        self.also = label;
+        self
     }
 
     /// What a search is for: these letters stand out in the text.
@@ -589,6 +610,12 @@ impl<'a> Note<'a> {
 
     /// As wide as there is room. Returns whether its button was clicked.
     pub fn show(self, ui: &mut Ui) -> bool {
+        self.show_both(ui)[0]
+    }
+
+    /// [`show`](Self::show) for one with a second button: whether the button was clicked, and
+    /// whether that of [`also`](Self::also) was.
+    pub fn show_both(self, ui: &mut Ui) -> [bool; 2] {
         const ICON: f32 = 16.0;
         const GAP: f32 = 6.0;
         let style = ui.style();
@@ -597,10 +624,12 @@ impl<'a> Note<'a> {
         let control = style.metrics.control_height;
         let button = self.button.map(Button::new);
         let button_size = button.as_ref().map(|button| button.desired_size(ui));
+        let also = self.also.map(Button::new);
+        let also_w = also.as_ref().map_or(0.0, |it| it.desired_size(ui).x + GAP);
         let icon = ui.ctx().icons.warning.filter(|_| self.is_warning);
         let icon_w = icon.map_or(0.0, |_| ICON + GAP);
         let width = ui.available_size().x;
-        let beside = button_size.map_or(0.0, |size| size.x + GAP);
+        let beside = button_size.map_or(0.0, |size| size.x + GAP) + also_w;
         // In a narrow panel the button goes below, or the text has a word in each line.
         let is_below = beside > 0.0 && width - icon_w - beside < 120.0;
         let room = match is_below {
@@ -646,13 +675,22 @@ impl<'a> Note<'a> {
             }
         }
         let (Some(button), Some(size)) = (button, button_size) else {
-            return false;
+            return [false; 2];
         };
-        let at = match is_below {
+        // The second one first, as one reads them.
+        let left = match is_below {
             true => Pos2::new(rect.min.x + icon_w, rect.max.y - control),
-            false => Pos2::new(rect.max.x - size.x, rect.min.y),
+            false => Pos2::new(rect.max.x - size.x - also_w, rect.min.y),
         };
-        button.at(Rect::from_min_size(at, size)).show(ui).clicked
+        let also = also.is_some_and(|also| {
+            let size = Vec2::new(also_w - GAP, size.y);
+            also.at(Rect::from_min_size(left, size)).show(ui).clicked
+        });
+        let at = Pos2::new(left.x + also_w, left.y);
+        [
+            button.at(Rect::from_min_size(at, size)).show(ui).clicked,
+            also,
+        ]
     }
 }
 

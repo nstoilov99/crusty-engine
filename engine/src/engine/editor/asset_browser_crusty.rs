@@ -2085,7 +2085,7 @@ fn render_delete_confirmation(
     };
     let more = |ui: &mut Ui| {
         if !users.is_empty() {
-            used_by(ui, users, icons);
+            used_by(ui, users, &confirmation.pictures, icons);
         }
         if confirmation.unreadable > 0 {
             ui.add_space(8.0);
@@ -2108,7 +2108,12 @@ fn render_delete_confirmation(
 }
 
 /// All that will miss what is deleted. The list scrolls, so that nothing is left out.
-fn used_by(ui: &mut Ui, users: &[String], icons: &HashMap<String, TextureId>) {
+fn used_by(
+    ui: &mut Ui,
+    users: &[String],
+    pictures: &HashMap<String, &'static str>,
+    icons: &HashMap<String, TextureId>,
+) {
     const USER_H: f32 = 24.0;
     const PAD: f32 = 8.0;
     /// The half of one says that there are more.
@@ -2125,9 +2130,10 @@ fn used_by(ui: &mut Ui, users: &[String], icons: &HashMap<String, TextureId>) {
     list.spacing(0.0).show(ui, |ui| {
         for user in users {
             let row = ui.allocate(Vec2::new(ui.available_size().x, USER_H));
-            // An entity of an open scene, or else a file.
+            // An entity of an open scene, with the picture it has in the Hierarchy, or else
+            // a file.
             let (icon, kind) = match AssetType::from_path(Path::new(user)) {
-                AssetType::Unknown => ("entity", "Entity"),
+                AssetType::Unknown => (pictures.get(user).copied().unwrap_or("empty"), "Entity"),
                 _ => (AssetType::icon_of(user), AssetType::name_of(user)),
             };
             if let Some(icon) = icons.get(icon) {

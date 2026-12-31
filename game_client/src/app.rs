@@ -4054,7 +4054,9 @@ impl App {
                         }
                     }
                 }
-                AssetBrowserEvent::ImportFile { path } => self.import_dropped_files(vec![path]),
+                AssetBrowserEvent::ImportFile { path, name } => {
+                    self.import_files(vec![path], name.as_deref())
+                }
                 AssetBrowserEvent::CreateAsset {
                     asset_type,
                     parent_path,
@@ -8540,9 +8542,11 @@ impl App {
             && self.editor.scene.save_as_dialog.is_none()
         {
             let scene = &mut self.editor.scene;
+            let dormant = scene.registry.dormant.iter();
+            let open = dormant.map(|it| it.relative_path.clone()).collect();
             let dialog =
                 SaveAsDialog::new(&scene.current_scene_name, &scene.current_scene_relative);
-            scene.save_as_dialog = Some(dialog);
+            scene.save_as_dialog = Some(dialog.with_open_elsewhere(open));
         }
     }
 
@@ -8899,6 +8903,11 @@ impl App {
 
     /// Import files dropped from the OS file manager into the current asset browser folder.
     fn import_dropped_files(&mut self, files: Vec<std::path::PathBuf>) {
+        self.import_files(files, None);
+    }
+
+    /// `name`: what the copy of the one file is called, if the user chose that.
+    fn import_files(&mut self, files: Vec<std::path::PathBuf>, name: Option<&str>) {
         // Split files into model files (go through import dialog) and other files (direct copy)
         let mut model_files = Vec::new();
         let mut other_files = Vec::new();
@@ -8994,7 +9003,10 @@ impl App {
                 }
             };
 
-            let Some(dest_path) = copy_destination(source_path, &target_dir) else {
+            let named = name.map(|name| target_dir.join(name));
+            let named = named.filter(|path| !path.exists());
+            let Some(dest_path) = named.or_else(|| copy_destination(source_path, &target_dir))
+            else {
                 self.editor.console.messages.push(LogMessage::error(format!(
                     "Cannot import '{}': too many duplicates",
                     file_name.to_string_lossy()

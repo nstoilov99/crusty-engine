@@ -6,6 +6,7 @@
 //! comes back as an [`EditorAction`].
 
 use super::*;
+use rust_engine::engine::editor::scene_tab::is_same_file;
 use rust_engine::engine::editor::status_bar_crusty::UnsavedItem;
 use rust_engine::engine::editor::{dock_crusty, SaveAsConflict};
 use std::collections::HashMap;
@@ -59,13 +60,6 @@ pub(super) fn listed(all: &[String]) -> impl Iterator<Item = String> + '_ {
     let more = all.len().saturating_sub(LISTED);
     let more = (more > 0).then(|| format!("and {more} more"));
     all.iter().take(LISTED).cloned().chain(more)
-}
-
-/// Whether two content-relative paths name one existing file, however they
-/// are spelled (`./a`, or another case on Windows).
-fn is_same_file(a: &str, b: &str) -> bool {
-    let file = |path: &str| asset_source::resolve(path).canonicalize().ok();
-    !a.is_empty() && (a == b || file(a).is_some_and(|a| file(b) == Some(a)))
 }
 
 pub(super) fn is_asset_document(tab: &str) -> bool {
@@ -395,6 +389,12 @@ impl App {
             self.close_scene(id);
             return;
         };
+        // The question is about this tab, so it is the one in front while it is asked. A
+        // game that runs is not stopped for that.
+        if self.play_mode() == PlayMode::Edit {
+            self.switch_to_scene(id);
+            self.editor.ui.crusty_dock.open_viewport_tab(id);
+        }
         self.editor.services.dialogs.save_discard_cancel(
             ("close_scene", id),
             format!("Unsaved {}", scene.kind()),
@@ -478,6 +478,10 @@ impl App {
             kind,
             key: key.clone(),
         };
+        // The same for a document: one sees what one is asked about.
+        if let Some(asked) = tab_of(&(kind, key.clone())) {
+            self.show_tab(asked);
+        }
         self.editor.services.dialogs.save_discard_cancel(
             ("close_document", tab),
             format!("Unsaved {}", kind.document_name().unwrap_or("Changes")),

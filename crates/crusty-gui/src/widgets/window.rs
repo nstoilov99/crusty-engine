@@ -33,6 +33,7 @@ pub struct Window<'open> {
     anchor_center: bool,
     title_bar: bool,
     padding: Option<Vec2>,
+    scope: Option<String>,
 }
 
 /// What [`Window::show`] did this frame.
@@ -59,7 +60,14 @@ impl<'open> Window<'open> {
             anchor_center: false,
             title_bar: true,
             padding: None,
+            scope: None,
         }
+    }
+
+    /// Whose settings it shows, on a quiet chip after the title: `This computer`, `Project`.
+    pub fn scope(mut self, scope: impl Into<String>) -> Self {
+        self.scope = Some(scope.into());
+        self
     }
 
     /// Show a ✕ button that writes `false` through the handle; the
@@ -441,6 +449,21 @@ impl<'open> Window<'open> {
                 None,
                 medium,
             );
+            if let Some(scope) = &self.scope {
+                let font = style.fonts.small;
+                let size = text.measure(scope, font, None);
+                let left = title_text_x + title_size.x + 10.0;
+                let middle = title_rect.center().y;
+                let chip = Rect::from_min_max(
+                    Pos2::new(left, (middle - size.y * 0.5 - 2.0).round()),
+                    Pos2::new(left + size.x + 12.0, (middle + size.y * 0.5 + 2.0).round()),
+                );
+                let ground = RectShape::fill(chip, style.rounding.small, style.palette.hover);
+                ctx.paint.push(PaintCmd::Rrect(ground));
+                let at = Pos2::new(chip.min.x + 6.0, middle - size.y * 0.5);
+                let color = style.palette.text_secondary;
+                text.add_text(&mut ctx.paint, scope, font, at, color, None);
+            }
             if has_close {
                 if close_hovered {
                     ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
@@ -482,6 +505,11 @@ impl<'open> Window<'open> {
                     "close",
                     close_rect,
                 );
+            }
+            if let Some(scope) = &self.scope {
+                let kind = crate::ui_tree::WidgetKind::Label;
+                bar.name_next("scope");
+                bar.record(id.with("scope"), kind, scope, title_rect);
             }
             if collapsible {
                 bar.record(

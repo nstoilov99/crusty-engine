@@ -2,7 +2,7 @@
 
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::widgets::{format_number, Checkbox, ReadSlot};
+use crusty_gui::widgets::{format_number, Checkbox};
 use game_shared::net::local::{local_port, LOCAL_HOST};
 
 use super::editor_prefs::{EditorPrefs, ThemePreset, UI_SCALE_MAX, UI_SCALE_MIN};
@@ -10,7 +10,8 @@ use super::graph_prefs::{TurnAnchor, WirePrefs, WireStyle};
 use super::graph_wire_router::{self as router, RouteMeta};
 use super::play_settings::{NetPlayMode, PlaySettings};
 use super::settings_rows::{
-    address_problem, choice, module_problem, number, Rows, Span, FIELD_W, GAP, LABEL_W,
+    address_problem, choice_in, module_problem, number, with_https, Idle, Rows, Span, ADD_HTTPS,
+    FIELD_W, GAP, LABEL_W, SWATCHES_W,
 };
 use super::theme::{wire_color, Density};
 use super::viewport::{GRID_SNAP_RANGE, ROTATION_SNAP_RANGE, SCALE_SNAP_RANGE};
@@ -55,8 +56,9 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     let say = || usual.label().to_string();
     let back = rows.row(ui, words, *theme != usual, say, |ui| {
         let start = ui.cursor();
-        let each = ui.available_size().x / themes.len() as f32;
-        choice(ui, "theme", theme, &themes, |theme| theme.label());
+        let width = SWATCHES_W.min(ui.available_size().x);
+        let each = width / themes.len() as f32;
+        choice_in(ui, "theme", width, theme, &themes, |theme| theme.label());
         for (at, theme) in themes.iter().enumerate() {
             swatch(ui, start + Vec2::new(each * at as f32, 0.0), *theme);
         }
@@ -116,7 +118,7 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     );
     let words = [
         "Copy unsaved work every",
-        "The copies are offered when the editor starts after a crash. 0 is never",
+        "The copies are offered when the editor starts after a crash. 0 turns it off",
     ];
     let usual = d.autosave_minutes;
     let is_off = p.autosave_minutes == 0;
@@ -152,7 +154,7 @@ fn frames(ui: &mut Ui, rows: &mut Rows, vsync: &mut VSyncMode, waits_for_restart
     rows.section("Performance");
     let words = [
         "VSync",
-        "Whether a frame waits for the monitor. Without it a picture can be torn, but the \
+        "Whether a frame waits for the monitor. Without it the picture can tear, but the \
          mouse feels quicker",
     ];
     let modes = [VSyncMode::Off, VSyncMode::Mailbox, VSyncMode::On];
@@ -168,17 +170,27 @@ fn frames(ui: &mut Ui, rows: &mut Rows, vsync: &mut VSyncMode, waits_for_restart
             VSyncMode::On => "On",
         },
     );
-    if waits_for_restart {
-        rows.note(ui, "Used when the editor starts the next time.");
+    // Nobody can choose among three words without it.
+    let does = match vsync {
+        VSyncMode::Off => "Frames are shown at once. The picture can tear.",
+        VSyncMode::Mailbox => "No tearing, and the mouse stays quick. Uses more power.",
+        VSyncMode::On => "Frames wait for the monitor. No tearing.",
+    };
+    match waits_for_restart {
+        true => rows.note(ui, &format!("{does} Used the next time the editor starts.")),
+        false => rows.note(ui, does),
     }
 }
 
 fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     rows.section("Camera");
-    let words = [
-        "Fly speed",
-        "How fast the camera flies with the right mouse button and W, A, S, D",
-    ];
+    // As the speed button of the viewport writes it.
+    let as_there = format_number(p.camera_speed, 0, 2) + "\u{d7}";
+    let help = format!(
+        "How fast the camera flies with the right mouse button and W, A, S, D. The speed \
+         button of the viewport shows it as {as_there}"
+    );
+    let words = ["Fly speed", help.as_str()];
     let shown = |saved: f32| saved * FLY_SPEED;
     let mut speed = shown(p.camera_speed);
     let before = speed;
@@ -191,12 +203,6 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
     if speed != before {
         p.camera_speed = speed / FLY_SPEED;
     }
-    // As that one writes it.
-    let as_there = format_number(p.camera_speed, 0, 2) + "\u{d7}";
-    rows.note(
-        ui,
-        &format!("The speed button of the viewport shows it as {as_there}."),
-    );
     let words = [
         "Speed multiplier",
         "The fly speed times this, for very large scenes. 1\u{d7} leaves it as it is",
@@ -282,19 +288,11 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
             let on = if on_default { "on" } else { "off" };
             format!("{on}, {}", span.words(step_default))
         };
+        // The step can be set before it is used: the box only turns it on.
         let back = rows.row(ui, words, is_changed, say, |ui| {
             Checkbox::new(on, "").show(ui);
-            if *on {
-                ui.name_next("value");
-                number(ui, step, &span);
-            } else {
-                let dim = ui.style().palette.text_disabled;
-                let step = span.words(*step);
-                ReadSlot::new(&step)
-                    .color(dim)
-                    .why("Turn it on to change the step")
-                    .show(ui);
-            }
+            ui.name_next("value");
+            number(ui, step, &span);
         });
         if back {
             (*on, *step) = (on_default, step_default);
@@ -336,14 +334,18 @@ fn play(ui: &mut Ui, rows: &mut Rows, p: &mut PlaySettings, d: &PlaySettings) {
     rows.choice(ui, words, &mut p.mode, d.mode, &modes, NetPlayMode::label);
     let does = match p.mode {
         NetPlayMode::Standalone => "Play runs the game in the editor, without a server.",
-        NetPlayMode::Client => "Play joins the server below, which runs already.",
+        NetPlayMode::Client => "Play connects to the server below. Start it first.",
         NetPlayMode::ListenServer => {
             "Play starts a server on this computer and joins it. Others can join, too."
         }
     };
     rows.note(ui, does);
     let is_alone = p.mode == NetPlayMode::Standalone;
-    rows.idle(is_alone.then_some("Choose to join or to host a game first"));
+    rows.idle(is_alone.then_some(Idle {
+        why: "Used when Play joins or hosts a game.",
+        row: "Play as",
+        shows: "Show Play As",
+    }));
     let words = [
         "Players",
         "So many windows of the game open, each with a player",
@@ -356,18 +358,24 @@ fn play(ui: &mut Ui, rows: &mut Rows, p: &mut PlaySettings, d: &PlaySettings) {
         why = Some("Host a Game runs the server here, and this address is another computer.");
         fix = Some("Use This Computer".to_string());
     }
+    let with_https = with_https(&p.host);
+    if why.is_some() && fix.is_none() {
+        fix = Some("Use This Computer".to_string());
+        rows.also_solved_by(with_https.as_ref().map(|_| ADD_HTTPS));
+    }
     rows.problem(why, fix);
-    rows.text(ui, words, &mut p.host, &d.host);
+    rows.address(ui, words, &mut p.host, &d.host);
     if rows.is_fixed() {
         p.host = LOCAL_HOST.into();
+    } else if let Some(host) = with_https.filter(|_| rows.is_also_fixed()) {
+        p.host = host;
     }
     let words = [
         "Module name",
-        "What the program of the server is called. One server can run several games",
+        "The name that the game has on the server. One server can run several games",
     ];
     rows.problem(module_problem(&p.module), None);
     rows.text(ui, words, &mut p.module, &d.module);
-    rows.note(ui, "The name that the game has on that server.");
     rows.idle(None);
     if !is_alone {
         let other = "The game that you build has an address of its own.";
@@ -403,7 +411,11 @@ fn graph(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
         wire_preview(ui, wires);
     }
     let has_corners = wires.style.is_orthogonal();
-    rows.idle((!has_corners).then_some("Choose Manhattan or Subway as the wire style"));
+    rows.idle((!has_corners).then_some(Idle {
+        why: "Used by the wire styles Manhattan and Subway.",
+        row: "Wire style",
+        shows: "Show Wire Style",
+    }));
     let words = ["Distance to the turn", "How far from the node a wire turns"];
     let offset = &mut wires.horizontal_offset;
     rows.number(ui, words, offset, default.horizontal_offset, px(0.0..=64.0));
@@ -418,7 +430,11 @@ fn graph(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     let radius = &mut wires.corner_radius;
     rows.number(ui, words, radius, default.corner_radius, px(0.0..=32.0));
     let is_side_by_side = wires.style == WireStyle::Manhattan;
-    rows.idle((!is_side_by_side).then_some("Choose Manhattan as the wire style"));
+    rows.idle((!is_side_by_side).then_some(Idle {
+        why: "Used by the wire style Manhattan.",
+        row: "Wire style",
+        shows: "Show Wire Style",
+    }));
     let words = [
         "Wire spacing",
         "Between wires side by side that go to one node",

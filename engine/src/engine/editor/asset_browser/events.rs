@@ -15,8 +15,9 @@ pub enum AssetBrowserEvent {
     /// Asset selection was cleared
     SelectionCleared,
 
-    /// Import through the same path as a file dropped on the browser.
-    ImportFile { path: PathBuf },
+    /// Import through the same path as a file dropped on the browser. `name`: what the copy
+    /// is called, if not as the file.
+    ImportFile { path: PathBuf, name: Option<String> },
 
     /// An asset was imported or reimported
     AssetImported { id: AssetId, path: PathBuf },
