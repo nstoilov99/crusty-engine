@@ -795,7 +795,7 @@ impl Keymap {
     pub fn conflicts(&self) -> Vec<Conflict> {
         let mut seen: BTreeMap<(Context, Chord), Action> = BTreeMap::new();
         let mut out = Vec::new();
-        let bindings = self.bindings().into_iter();
+        let bindings = self.bindings();
         for b in bindings.filter(|b| b.action.status() != Unimplemented) {
             let k = (b.context(), b.chord);
             match seen.get(&k) {
