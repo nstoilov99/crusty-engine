@@ -47,6 +47,17 @@ impl BuildTarget {
             BuildTarget::MpServer => "Server",
         }
     }
+
+    /// What one gets, in a sentence.
+    pub fn about(self) -> &'static str {
+        match self {
+            BuildTarget::Standalone => "A program for one player, without a server.",
+            BuildTarget::MpClient => "A program that joins the server below when it starts.",
+            BuildTarget::MpServer => {
+                "Publishes the server that online games join. It makes no program."
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +71,13 @@ impl BuildProfile {
         match self {
             BuildProfile::Release => "Release",
             BuildProfile::Shipping => "Shipping",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            BuildProfile::Release => "As fast as for players, and quicker to build. For trying it.",
+            BuildProfile::Shipping => "The smallest program, for players. Takes longer to build.",
         }
     }
 }
@@ -193,6 +211,14 @@ const RECENT_LINES: usize = 200;
 /// The plugins that go into a game are those of the saved file.
 const UNSAVED: &str = "Save Project Settings first: the build reads the saved file.";
 
+/// The state of a build that a script can show in a run that builds nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+pub enum BuildSample {
+    Running,
+    Ready,
+    Failed,
+}
+
 /// What the first step of a build made.
 enum Built {
     /// Its program, and what it was built with: the dialog's settings go on changing.
@@ -305,11 +331,65 @@ impl BuildDialog {
 
     /// Why a build cannot start now.
     pub fn blocked(&self) -> Option<String> {
-        if export_blocked_by_dirty_project(self.settings.target, self.settings.project_dirty) {
+        // What came of a build stays to be read.
+        let forbidden = self.forbidden.filter(|_| self.state == BuildState::Idle);
+        if let Some(why) = forbidden {
+            return Some(why.to_string());
+        }
+        if self.waits_for_save() {
             return Some(UNSAVED.to_string());
+        }
+        if self.settings.target != BuildTarget::Standalone {
+            if let Err(why) = self.settings.server().check() {
+                return Some(why);
+            }
         }
         let work = self.wait_for.as_ref()?;
         Some(format!("Wait until this is done: {work}"))
+    }
+
+    /// Whether the project's settings have to be saved before.
+    pub fn waits_for_save(&self) -> bool {
+        export_blocked_by_dirty_project(self.settings.target, self.settings.project_dirty)
+    }
+
+    /// What came of the last build says nothing about one with other settings.
+    pub fn forget_result(&mut self) {
+        if self.running().is_none() {
+            self.state = BuildState::Idle;
+            self.recent.clear();
+        }
+    }
+
+    /// Shows a state without a build. Only for a run that may not build.
+    pub fn show_sample(&mut self, sample: BuildSample) -> Result<(), String> {
+        if self.forbidden.is_none() {
+            return Err("this run can build a game".to_string());
+        }
+        self.open = true;
+        self.recent = [
+            "Starting Release build for linux (Single-player game)...",
+            "Runtime plugins in this export:",
+            "  - Rapier Physics (physics_rapier)",
+            "   Compiling game_shared v0.1.0",
+            "   Compiling rust_engine v0.1.0",
+        ]
+        .map(String::from)
+        .to_vec();
+        self.state = match sample {
+            BuildSample::Running => BuildState::Building,
+            BuildSample::Ready => BuildState::Success {
+                binary_size: 48 * 1024 * 1024,
+            },
+            BuildSample::Failed => {
+                let line = "error: linking with `cc` failed: No space left on device";
+                self.recent.push(line.to_string());
+                BuildState::Failed {
+                    error: "The game could not be compiled.".to_string(),
+                }
+            }
+        };
+        Ok(())
     }
 
     /// Whether it reads the project's files right now.
@@ -338,38 +418,15 @@ impl BuildDialog {
         }
         self.recent.clear();
 
-        let busy = self
-            .wait_for
-            .as_ref()
-            .map(|work| format!("Wait until this is done: {work}"));
-        if let Some(error) = self.forbidden.map(str::to_string).or(busy) {
+        let forbidden = self.forbidden.map(str::to_string);
+        if let Some(error) = forbidden.or_else(|| self.blocked()) {
             if let Ok(mut log) = self.build_log.lock() {
                 log.push(format!("ERROR: {error}"));
             }
             self.state = BuildState::Failed { error };
             return;
         }
-
         let target = self.settings.target;
-
-        if export_blocked_by_dirty_project(target, self.settings.project_dirty) {
-            let msg = UNSAVED.to_string();
-            if let Ok(mut log) = self.build_log.lock() {
-                log.push(format!("ERROR: {msg}"));
-            }
-            self.state = BuildState::Failed { error: msg };
-            return;
-        }
-
-        if target != BuildTarget::Standalone {
-            if let Err(e) = self.settings.server().check() {
-                if let Ok(mut log) = self.build_log.lock() {
-                    log.push(format!("ERROR: {e}"));
-                }
-                self.state = BuildState::Failed { error: e };
-                return;
-            }
-        }
 
         self.state = BuildState::Building;
         self.start_time = Some(Instant::now());
@@ -543,6 +600,32 @@ mod tests {
         dialog.start_build();
         let error = "Wait until this is done: Importing tree.fbx".to_string();
         assert_eq!(dialog.state, BuildState::Failed { error });
+    }
+
+    #[test]
+    fn a_server_without_an_address_is_said_before_the_build() {
+        let mut dialog = BuildDialog::new(NEVER);
+        dialog.settings.server_uri = "nowhere".to_string();
+        assert_eq!(dialog.blocked(), None, "nobody joins one");
+        dialog.settings.target = BuildTarget::MpClient;
+        assert!(dialog.blocked().is_some());
+    }
+
+    #[test]
+    fn a_sample_is_only_for_a_run_that_cannot_build() {
+        let mut dialog = BuildDialog::new(NEVER);
+        assert!(dialog.show_sample(BuildSample::Ready).is_err());
+        dialog.forbid("No window.");
+        assert_eq!(dialog.blocked().as_deref(), Some("No window."));
+        assert!(dialog.show_sample(BuildSample::Running).is_ok());
+        dialog.forget_result();
+        assert!(dialog.running().is_some(), "a build goes on");
+        assert!(dialog.show_sample(BuildSample::Failed).is_ok());
+        dialog.start_build();
+        let error = "No window.".to_string();
+        assert_eq!(dialog.state, BuildState::Failed { error });
+        dialog.forget_result();
+        assert_eq!(dialog.state, BuildState::Idle);
     }
 
     #[test]

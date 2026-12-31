@@ -5,7 +5,11 @@
 //! The old rendering fn was removed; the crusty analog lives in
 //! `dialogs_crusty::import_dialog_panel`.
 
-use crate::engine::assets::mesh_import::MeshImportSettings;
+use crate::engine::assets::asset_source::folder_in_content;
+use crate::engine::assets::mesh_import::{MeshImportSettings, UpAxis};
+use crate::engine::math::axes::FROM_Z_UP_READ_AS_Y_UP;
+use crusty_gui::widgets::group_digits;
+use glam::Vec3;
 use std::path::PathBuf;
 
 /// Preview information extracted from the source model.
@@ -17,6 +21,48 @@ pub struct ImportPreview {
     pub material_count: usize,
     pub bone_count: usize,
     pub animation_count: usize,
+    /// How long, wide and high it is as the file has it, if Y is up in it.
+    pub size: Vec3,
+}
+
+/// What is taken from the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportWhat {
+    All,
+    Mesh,
+    Animations,
+}
+
+impl ImportWhat {
+    pub const ALL: [Self; 3] = [Self::All, Self::Mesh, Self::Animations];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "Mesh and animations",
+            Self::Mesh => "Mesh",
+            Self::Animations => "Animations",
+        }
+    }
+}
+
+/// The unit that the file is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileUnit {
+    Metres,
+    Centimetres,
+    Custom,
+}
+
+impl FileUnit {
+    pub const ALL: [Self; 3] = [Self::Metres, Self::Centimetres, Self::Custom];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Metres => "Metres",
+            Self::Centimetres => "Centimetres",
+            Self::Custom => "Custom",
+        }
+    }
 }
 
 /// State for the model import dialog.
@@ -28,8 +74,10 @@ pub struct ImportDialogState {
     pub current_file_index: usize,
     /// Import settings (shared for all files in batch, user can adjust).
     pub settings: MeshImportSettings,
-    /// The folder below the content folder that they are copied to.
-    pub target_folder: PathBuf,
+    /// The scale is typed as a number, also if it is that of a unit.
+    pub has_own_scale: bool,
+    /// The folder below the content folder that they are copied to, as it is typed.
+    pub target_folder: String,
     /// Preview info (populated lazily on first render).
     pub preview: Option<ImportPreview>,
     /// Whether preview loading has been attempted.
@@ -43,7 +91,8 @@ impl ImportDialogState {
             source_files,
             current_file_index: 0,
             settings: MeshImportSettings::default(),
-            target_folder,
+            has_own_scale: false,
+            target_folder: target_folder.to_string_lossy().replace('\\', "/"),
             preview: None,
             preview_attempted: false,
         }
@@ -60,6 +109,79 @@ impl ImportDialogState {
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| "Unknown".to_string())
+    }
+
+    /// The folder that they go to. `None` if it is not in the content folder.
+    pub fn folder(&self) -> Option<String> {
+        folder_in_content(&self.target_folder)
+    }
+
+    /// Where the current file goes, below the content folder.
+    pub fn target(&self) -> Option<String> {
+        let name = self.current_file_name();
+        Some(match self.folder()?.as_str() {
+            "" => name,
+            folder => format!("{folder}/{name}"),
+        })
+    }
+
+    pub fn what(&self) -> ImportWhat {
+        match (
+            self.settings.animation_only,
+            self.settings.import_animations,
+        ) {
+            (true, _) => ImportWhat::Animations,
+            (false, true) => ImportWhat::All,
+            (false, false) => ImportWhat::Mesh,
+        }
+    }
+
+    pub fn set_what(&mut self, what: ImportWhat) {
+        self.settings.animation_only = what == ImportWhat::Animations;
+        self.settings.import_animations = what != ImportWhat::Mesh;
+    }
+
+    pub fn unit(&self) -> FileUnit {
+        match self.settings.scale {
+            _ if self.has_own_scale => FileUnit::Custom,
+            1.0 => FileUnit::Metres,
+            0.01 => FileUnit::Centimetres,
+            _ => FileUnit::Custom,
+        }
+    }
+
+    pub fn set_unit(&mut self, unit: FileUnit) {
+        self.has_own_scale = unit == FileUnit::Custom;
+        match unit {
+            FileUnit::Metres => self.settings.scale = 1.0,
+            FileUnit::Centimetres => self.settings.scale = 0.01,
+            FileUnit::Custom => {}
+        }
+    }
+
+    /// How high the model is in the game, in metres. A wrong unit or a wrong axis shows here.
+    pub fn height(&self) -> Option<f32> {
+        let size = self.preview.as_ref()?.size;
+        let size = match self.settings.up_axis {
+            UpAxis::YUp => size,
+            UpAxis::ZUp => FROM_Z_UP_READ_AS_Y_UP.abs() * size,
+        };
+        (size != Vec3::ZERO).then_some(size.z * self.settings.scale)
+    }
+
+    /// The unit that the file is more likely in, and why, if the model has a strange size.
+    pub fn other_unit(&self) -> Option<(&'static str, FileUnit)> {
+        let height = self.height()?;
+        match self.unit() {
+            FileUnit::Metres if height >= 50.0 => Some((
+                "Very high. Is the file in centimetres?",
+                FileUnit::Centimetres,
+            )),
+            FileUnit::Centimetres if height <= 0.05 => {
+                Some(("Very small. Is the file in metres?", FileUnit::Metres))
+            }
+            _ => None,
+        }
     }
 
     fn format_name(&self) -> &'static str {
@@ -81,7 +203,7 @@ impl ImportDialogState {
         let count = |count: usize, one: &str| match count {
             0 => None,
             1 => Some(format!("1 {one}")),
-            count => Some(format!("{} {one}s", with_gaps(count))),
+            count => Some(format!("{} {one}s", group_digits(count as u64))),
         };
         let parts = [
             Some(self.format_name().to_string()),
@@ -94,19 +216,6 @@ impl ImportDialogState {
         let parts: Vec<String> = parts.into_iter().flatten().collect();
         parts.join(" \u{b7} ")
     }
-}
-
-/// `1234567` as `1 234 567`.
-fn with_gaps(number: usize) -> String {
-    let digits = number.to_string();
-    let mut shown = String::new();
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            shown.push(' ');
-        }
-        shown.push(digit);
-    }
-    shown
 }
 
 /// Result from rendering the import dialog.
@@ -134,9 +243,34 @@ mod tests {
             material_count: 1,
             bone_count: 0,
             animation_count: 1,
+            size: Vec3::new(1.0, 2.0, 3.0),
         });
         let words =
-            "FBX \u{b7} 2 meshes \u{b7} 1 000 000 triangles \u{b7} 1 material \u{b7} 1 clip";
+            "FBX \u{b7} 2 meshes \u{b7} 1\u{2009}000\u{2009}000 triangles \u{b7} 1 material \u{b7} 1 clip";
         assert_eq!(state.contents(), words);
+        assert_eq!(state.height(), Some(3.0));
+        state.set_unit(FileUnit::Centimetres);
+        assert_eq!(state.height(), Some(0.03));
+        assert_eq!(state.other_unit().map(|it| it.1), Some(FileUnit::Metres));
+        state.set_unit(FileUnit::Metres);
+        assert_eq!(state.other_unit(), None);
+    }
+
+    #[test]
+    fn a_typed_scale_stays_a_typed_one() {
+        let mut state = ImportDialogState::new(vec!["Tree.fbx".into()], "models".into());
+        assert_eq!(state.unit(), FileUnit::Metres);
+        state.set_unit(FileUnit::Custom);
+        assert_eq!(
+            (state.unit(), state.settings.scale),
+            (FileUnit::Custom, 1.0)
+        );
+        for what in ImportWhat::ALL {
+            state.set_what(what);
+            assert_eq!(state.what(), what);
+        }
+        assert_eq!(state.target().as_deref(), Some("models/Tree.fbx"));
+        state.target_folder = "/tmp".into();
+        assert_eq!(state.target(), None);
     }
 }

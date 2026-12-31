@@ -398,7 +398,7 @@ impl App {
         self.editor.services.dialogs.save_discard_cancel(
             ("close_scene", id),
             format!("Unsaved {}", scene.kind()),
-            format!("Save changes to '{}' before closing?", scene.name),
+            format!("Save changes to “{}” before closing?", scene.name),
             EditorAction::SaveAndClose(CloseTarget::Scene(id)),
             EditorAction::DiscardAndClose(CloseTarget::Scene(id)),
         );
@@ -481,7 +481,7 @@ impl App {
         self.editor.services.dialogs.save_discard_cancel(
             ("close_document", tab),
             format!("Unsaved {}", kind.document_name().unwrap_or("Changes")),
-            format!("Save changes to '{key}' before closing?"),
+            format!("Save changes to “{key}” before closing?"),
             EditorAction::SaveAndClose(target.clone()),
             EditorAction::DiscardAndClose(target),
         );

@@ -2029,10 +2029,11 @@ fn render_delete_confirmation(
 
     let mut message = match &confirmation.target {
         DeleteTarget::Asset { .. } => {
-            "This deletes the file from disk. You can’t undo it.".to_string()
+            format!("content/{path}\n\nThis deletes the file from disk. You can’t undo it.")
         }
         DeleteTarget::Folder { .. } => format!(
-            "This deletes the folder and everything in it from disk ({}). You can’t undo it.",
+            "content/{path}\n\nThis deletes the folder and everything in it from disk ({}). You \
+             can’t undo it.",
             item_count(confirmation.file_count)
         ),
     };
@@ -2053,7 +2054,7 @@ fn render_delete_confirmation(
         ));
     }
     ui.name_next(called);
-    match confirm_dialog(ui, [&title, &message, "Delete"], icons) {
+    match confirm_dialog(ui, [&title, &message, "Delete Permanently"], icons) {
         Some(true) => confirm_delete(panel),
         Some(false) => panel.delete_confirmation = None,
         None => {

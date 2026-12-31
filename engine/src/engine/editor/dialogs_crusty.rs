@@ -8,28 +8,27 @@ use std::path::Path;
 use super::command_palette::EditorAction;
 use super::dialogs::{DialogButtons, DialogStack};
 use super::icons::paint_icon;
-use super::import_dialog::{ImportDialogAction, ImportDialogState};
+use super::import_dialog::{FileUnit, ImportDialogAction, ImportDialogState, ImportWhat};
 use super::make_prefab::NewPrefab;
 use super::path_field::{Browse, PathField};
 use super::scene_tab::{SaveAsCommit, SaveAsConflict, SaveAsDialog};
-use super::settings_rows::choice;
+use super::settings_rows::{below, choice};
 use crate::engine::assets::asset_source;
 use crate::engine::assets::mesh_import::UpAxis;
 use crusty_gui::context::Ui;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::text::Elide;
 use crusty_gui::widgets::{
-    Button, ButtonBar, Checkbox, DragValue, FormRow, Label, Note, ReadSlot, TextEdit, Window,
+    format_number, Button, ButtonBar, Checkbox, DragValue, FormRow, Label, Note, TextEdit, Window,
 };
 
 /// Between two rows of a dialog.
 const ROW_GAP: f32 = 4.0;
 /// Of the icon beside a question.
 const WARNING_SIZE: f32 = 24.0;
-/// Of the buttons for the usual scales.
-const SCALE_W: f32 = 36.0;
+/// Of the labels of the import dialog.
+const IMPORT_LABEL_W: f32 = 130.0;
 
 /// It can be closed with its cross, too, if it has [`Window::open`].
 pub(super) fn dialog_window<'a>(title: &str, width: f32) -> Window<'a> {
@@ -197,9 +196,22 @@ pub(super) fn name_dialog<D>(
 /// [`name_dialog`] for a file of the computer, which can also be looked for.
 pub(super) fn file_dialog<D>(
     ui: &mut Ui,
+    texts: [&str; 3],
+    browse: Option<Browse<'_>>,
+    dialog: &mut D,
+    field: impl FnOnce(&mut D) -> (&mut String, &mut bool),
+    state: impl FnOnce(&D) -> NameState,
+) -> Option<NameAnswer> {
+    question_with_name(ui, texts, browse, dialog, |_, _| {}, field, state)
+}
+
+/// `above` draws over the field of the name.
+fn question_with_name<D>(
+    ui: &mut Ui,
     [title, does, prompt]: [&str; 3],
     browse: Option<Browse<'_>>,
     dialog: &mut D,
+    above: impl FnOnce(&mut Ui, &mut D),
     field: impl FnOnce(&mut D) -> (&mut String, &mut bool),
     state: impl FnOnce(&D) -> NameState,
 ) -> Option<NameAnswer> {
@@ -207,6 +219,7 @@ pub(super) fn file_dialog<D>(
     let mut open = true;
     dialog_window(title, 360.0).open(&mut open).show(ui, |ui| {
         let dim = ui.style().palette.text_secondary;
+        above(ui, dialog);
         Label::new(prompt).color(dim).show(ui);
         ui.name_next("name");
         let (name, just_opened) = field(dialog);
@@ -257,13 +270,34 @@ pub(super) fn file_dialog<D>(
     answer.or((!open).then_some(NameAnswer::Cancel))
 }
 
-/// Save Scene As: filename entry. Sets `dlg.commit` on Save, Replace or Enter;
+/// The field for a folder below the content folder.
+fn content_folder(ui: &mut Ui, id: &str, folder: &mut String) {
+    PathField::new(id, folder, Browse::Folder)
+        .relative_to(&asset_source::resolve(""))
+        .show(ui);
+}
+
+/// Save Scene As: folder and filename entry. Sets `dlg.commit` on Save, Replace or Enter;
 /// returns true when the dialog should close without saving (Cancel/Escape).
 pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
-    let answer = name_dialog(
+    let above = |ui: &mut Ui, dlg: &mut SaveAsDialog| {
+        let dim = ui.style().palette.text_secondary;
+        Label::new("Folder").color(dim).show(ui);
+        ui.named_field("folder", |ui| {
+            content_folder(ui, "folder of a scene", &mut dlg.folder);
+        });
+        if let Some(why) = dlg.folder_problem() {
+            ui.add_space(4.0);
+            ui.named("folder", |ui| Note::new(why).warning().show(ui));
+        }
+        ui.add_space(8.0);
+    };
+    let answer = question_with_name(
         ui,
         ["Save Scene As", "Save", "Name"],
+        None,
         dlg,
+        above,
         |dlg| (&mut dlg.filename, &mut dlg.just_opened),
         |dlg| match (dlg.relative_path(), dlg.conflict()) {
             (None, _) => NameState::Incomplete,
@@ -324,66 +358,95 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
         Label::new(state.contents()).color(dim).show(ui);
         ui.add_space(8.0);
         let row = |label, help| {
-            let row = FormRow::new(label).help(help).label_width(130.0);
+            let row = FormRow::new(label).help(help);
+            let row = row.label_width(IMPORT_LABEL_W);
             row.no_reset()
         };
-        let settings = &mut state.settings;
-        let has_clips = state.preview.as_ref();
-        let has_clips = has_clips.is_some_and(|preview| preview.animation_count > 0);
+        let preview = state.preview.as_ref();
+        let has_clips = preview.is_some_and(|preview| preview.animation_count > 0);
         if has_clips {
-            let help = "Only the clips: for a file of clips whose model the project has already";
-            row("Animations only", help).show(ui, |ui| {
-                Checkbox::new(&mut settings.animation_only, "").show(ui);
+            let help = "Take only the animations if the project has the model already";
+            row("Import", help).show(ui, |ui| {
+                let mut what = state.what();
+                choice(
+                    ui,
+                    "import what",
+                    &mut what,
+                    &ImportWhat::ALL,
+                    ImportWhat::label,
+                );
+                state.set_what(what);
             });
             ui.add_space(ROW_GAP);
         }
-        let help = "A file in centimetres needs 0.01 to have its real size in metres";
-        row("Scale", help).show(ui, |ui| {
-            let width = ui.available_size().x;
-            DragValue::new(&mut settings.scale)
-                .speed(0.01)
-                .range(0.001..=1000.0)
-                .range_line(false)
-                .decimals(3)
-                .min_decimals(0)
-                .unit("x")
-                .width(width - 2.0 * (SCALE_W + 6.0))
-                .show(ui);
-            for (label, scale) in [("m", 1.0), ("cm", 0.01)] {
-                let tip = format!("The file is in {label}: scale {scale}");
-                let size = Vec2::new(SCALE_W, ui.style().metrics.control_height);
-                let button = Button::new(label).tooltip(tip).exact_size(size);
-                if button.toggled(settings.scale == scale).show(ui).clicked {
-                    settings.scale = scale;
-                }
+        let help = "The unit that it was made in. The game counts in metres";
+        row("The file is in", help).show(ui, |ui| {
+            let before = state.unit();
+            let mut unit = before;
+            choice(
+                ui,
+                "import unit",
+                &mut unit,
+                &FileUnit::ALL,
+                FileUnit::label,
+            );
+            if unit != before {
+                state.set_unit(unit);
             }
         });
         ui.add_space(ROW_GAP);
-        let help = "What is up in the file. The wrong one leaves the model on its back";
-        row("Up axis", help).show(ui, |ui| {
+        if state.unit() == FileUnit::Custom {
+            row("Scale", "So many metres is 1 of the file").show(ui, |ui| {
+                let width = ui.available_size().x;
+                DragValue::new(&mut state.settings.scale)
+                    .speed(0.01)
+                    .range(0.001..=1000.0)
+                    .range_line(false)
+                    .decimals(3)
+                    .min_decimals(0)
+                    .unit("m")
+                    .width(width)
+                    .show(ui);
+            });
+            ui.add_space(ROW_GAP);
+        }
+        let help = "The wrong one leaves the model on its back";
+        row("Up in the file", help).show(ui, |ui| {
             let axes = [UpAxis::YUp, UpAxis::ZUp];
-            choice(
-                ui,
-                "import up axis",
-                &mut settings.up_axis,
-                &axes,
-                |axis| match axis {
-                    UpAxis::YUp => "Y",
-                    UpAxis::ZUp => "Z",
-                },
-            );
+            let up = &mut state.settings.up_axis;
+            choice(ui, "import up axis", up, &axes, |axis| match axis {
+                UpAxis::YUp => "Y",
+                UpAxis::ZUp => "Z",
+            });
         });
         ui.add_space(ROW_GAP);
+        if let Some(height) = state.height() {
+            let height = format!("{} m high in the game", format_number(height, 2, 2));
+            below(ui, IMPORT_LABEL_W, f32::MAX, |ui| {
+                Note::new(&height).show(ui)
+            });
+            if let Some((why, unit)) = state.other_unit() {
+                let does = format!("Use {}", unit.label());
+                let uses = below(ui, IMPORT_LABEL_W, f32::MAX, |ui| {
+                    let note = Note::new(why).warning().button(Some(&does));
+                    ui.named("height", |ui| note.show(ui))
+                });
+                if uses {
+                    state.set_unit(unit);
+                }
+            }
+        }
+        let settings = &mut state.settings;
         if !settings.animation_only {
             let checks = [
                 (
-                    "Materials",
+                    "Import materials",
                     "Also the colours and the textures of the file",
                     &mut settings.import_materials,
                 ),
                 (
-                    "Tangents",
-                    "Needed for normal maps",
+                    "Compute tangents",
+                    "Normal maps, which give a surface fine bumps, need them",
                     &mut settings.generate_tangents,
                 ),
                 (
@@ -396,29 +459,35 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
                 row(label, help).show(ui, |ui| Checkbox::new(value, "").show(ui));
                 ui.add_space(ROW_GAP);
             }
-            if has_clips {
-                row("Animations", "Each clip is an asset of its own").show(ui, |ui| {
-                    Checkbox::new(&mut settings.import_animations, "").show(ui);
-                });
-                ui.add_space(ROW_GAP);
-            }
         }
 
-        let path = state.target_folder.join(state.current_file_name());
-        let path = path.to_string_lossy().replace('\\', "/");
-        row("Goes to", "The folder that the Assets panel shows").show(ui, |ui| {
-            let whole = format!("content/{path}");
-            ReadSlot::new(&whole).cut(Elide::Start).show(ui);
+        row("Folder", "Below the content folder").show(ui, |ui| {
+            content_folder(ui, "folder of an import", &mut state.target_folder);
         });
-        if asset_source::exists(&path) {
-            ui.add_space(ROW_GAP);
-            let text = "This file is there already, and will be replaced.";
-            Note::new(text).warning().show(ui);
-        }
-        ui.add_space(12.0);
-        let bar = ButtonBar::new()
-            .right(Button::new("Cancel"))
-            .right(Button::new("Import").primary());
+        ui.add_space(ROW_GAP);
+        let target = state.target();
+        let is_there = target.as_deref().is_some_and(asset_source::exists);
+        below(ui, IMPORT_LABEL_W, f32::MAX, |ui| match &target {
+            Some(path) => {
+                Note::new(&format!("content/{path}")).show(ui);
+                if is_there {
+                    ui.add_space(ROW_GAP);
+                    let text = "A file with this name exists. Importing replaces it.";
+                    ui.named("folder", |ui| Note::new(text).warning().show(ui));
+                }
+            }
+            None => {
+                let text = "It has to be a folder in the content folder.";
+                ui.named("folder", |ui| Note::new(text).warning().show(ui));
+            }
+        });
+        ui.add_space(4.0);
+        let does = if is_there { "Replace File" } else { "Import" };
+        let why = target
+            .is_none()
+            .then_some("Choose a folder in the content folder");
+        let imports = Button::new(does).primary().blocked(why);
+        let bar = ButtonBar::new().right(Button::new("Cancel")).right(imports);
         match bar.show(ui) {
             Some(0) => action = ImportDialogAction::Cancel,
             Some(_) => action = ImportDialogAction::Import,

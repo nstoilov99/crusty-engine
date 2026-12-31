@@ -827,11 +827,11 @@ mod editor {
                 (frame: 32, do: AssertNamed),
                 (frame: 33, do: Click(widget: \"Project Settings/action/gameplay/binding 1/Rebind\")),
                 (frame: 38, do: AssertNamed),
-                (frame: 39, do: Click(widget: \"Project Settings/action/gameplay/binding 1/Cancel\")),
-                (frame: 44, do: AssertWidget(widget: \"Project Settings/action/gameplay/binding 1/Cancel\", exists: false)),
-                (frame: 45, do: Click(widget: \"Project Settings/action/When and how\")),
+                (frame: 39, do: Click(widget: \"Project Settings/listening/Cancel\")),
+                (frame: 44, do: AssertWidget(widget: \"Project Settings/listening/Cancel\", exists: false)),
+                (frame: 45, do: Click(widget: \"Project Settings/action/Triggers and modifiers\")),
                 (frame: 50, do: AssertNamed),
-                (frame: 50, do: AssertWidget(widget: \"Project Settings/action/When and how/triggers/add\")),
+                (frame: 50, do: AssertWidget(widget: \"Project Settings/action/Triggers and modifiers/triggers/add\")),
                 (frame: 51, do: Click(widget: \"Project Settings/action/gameplay/binding 1/details\")),
                 (frame: 56, do: Click(widget: \"Project Settings/action/gameplay/binding 1/details/modifiers/add\")),
                 (frame: 61, do: AssertNamed),
@@ -842,9 +842,9 @@ mod editor {
         );
         let paths = paths(&tree);
         for known in [
-            "Project Settings/action/Gives/2 axes",
+            "Project Settings/action/Value type/2 axes",
             "Project Settings/action/gameplay/binding 1/input",
-            "Project Settings/action/gameplay/binding 1/details/modifiers/1/Dead zone/lower",
+            "Project Settings/action/gameplay/binding 1/details/modifiers/1/Dead zone/Inner",
         ] {
             assert!(
                 paths.contains(&known),
@@ -963,7 +963,7 @@ mod editor {
 
             (frame: 61, do: DropFiles([\"content/Defeated.fbx\"])),
             (frame: 68, do: AssertNamed),
-            (frame: 68, do: AssertWidget(widget: \"Import Model/Up axis/Y\")),
+            (frame: 68, do: AssertWidget(widget: \"Import Model/Up in the file/Y\")),
             (frame: 69, do: Click(widget: \"Import Model/Cancel\")),
             (frame: 74, do: AssertWidget(widget: \"Import Model\", exists: false)),
 
