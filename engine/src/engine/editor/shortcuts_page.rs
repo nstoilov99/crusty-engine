@@ -6,9 +6,7 @@ use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Vec2};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{
-    show_tooltip_for, Button, CollapsingHeader, FormRow, KeyCaps, Label, SectionTitle,
-};
+use crusty_gui::widgets::{show_tooltip_for, Button, CollapsingHeader, FormRow, KeyCaps, Label};
 
 use super::keymap::{Action, ActionStatus, Chord, Context, Keymap, MouseProfile, Preset};
 use super::settings_rows::{Rows, FIELD_W, GAP, LABEL_W};
@@ -67,7 +65,7 @@ pub(super) fn show(
             }
         };
         if is_searching {
-            SectionTitle::new(context.label()).show(ui);
+            rows.title(ui, context.label());
             list(ui);
         } else {
             ui.add_space(GAP);
@@ -168,6 +166,7 @@ fn shortcut(ui: &mut Ui, label_w: f32, keymap: &mut Keymap, action: Action, stat
         ui.add_space(label_w);
         ui.row(ui.style().metrics.control_height, |ui| {
             Label::new(question).color(warning).wrap(false).show(ui);
+            ui.add_space(8.0);
             ui.name_next("Rebind anyway");
             let tip = format!("{} has no {} any more", other.name(), chord.label());
             if Button::new("Use it here").tooltip(tip).show(ui).clicked {
@@ -177,6 +176,7 @@ fn shortcut(ui: &mut Ui, label_w: f32, keymap: &mut Keymap, action: Action, stat
                 keymap.set_chords(action, vec![chord]);
                 state.taken = None;
             }
+            ui.add_space(6.0);
             if ui.button("Cancel").clicked {
                 state.taken = None;
             }
@@ -254,7 +254,9 @@ pub(super) fn hear(ui: &mut Ui, keymap: &mut Keymap, state: &mut Rebinding) {
     let Some(action) = state.waiting else {
         return;
     };
-    let Some(press) = ui.ctx().input.key_presses.first().cloned() else {
+    // Ctrl or Shift alone comes as a key without a name: more is to follow.
+    let mut presses = ui.ctx().input.key_presses.iter();
+    let Some(press) = presses.find(|it| it.key != Key::Unknown).cloned() else {
         return;
     };
     ui.ctx_mut().input.consume_keys_and_presses();

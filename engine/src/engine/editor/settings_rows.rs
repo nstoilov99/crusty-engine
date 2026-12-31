@@ -146,15 +146,21 @@ impl<'a> Rows<'a> {
         if shows {
             self.found[self.at] += 1;
             if !self.title.is_empty() && !std::mem::replace(&mut self.has_title, true) {
-                let bar = SectionTitle::new(&self.title);
-                match std::mem::take(&mut self.is_first) {
-                    true => bar.first().show(ui),
-                    false => bar.show(ui),
-                };
+                let title = self.title.clone();
+                self.title(ui, &title);
                 ui.add_space(GAP);
             }
         }
         shows
+    }
+
+    /// A title in the list, with a line above it if something is there.
+    pub fn title(&mut self, ui: &mut Ui, title: &str) {
+        let bar = SectionTitle::new(title);
+        match std::mem::take(&mut self.is_first) {
+            true => bar.first().show(ui),
+            false => bar.show(ui),
+        };
     }
 
     /// Returns whether the user wants to go back to `default`, which is asked for if the value

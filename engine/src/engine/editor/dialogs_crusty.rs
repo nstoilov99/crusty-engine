@@ -2,8 +2,11 @@
 //! dialog, the Save Scene As dialog and the file-drop overlay. Reads state
 //! from `dialogs/mod.rs`, `import_dialog.rs` and `game_client/src/app.rs`.
 
+use std::collections::HashMap;
+
 use super::command_palette::EditorAction;
 use super::dialogs::{DialogButtons, DialogStack};
+use super::icons::paint_icon;
 use super::import_dialog::{ImportDialogAction, ImportDialogState};
 use super::make_prefab::NewPrefab;
 use super::scene_tab::{SaveAsCommit, SaveAsConflict, SaveAsDialog};
@@ -13,6 +16,7 @@ use crate::engine::assets::mesh_import::UpAxis;
 use crusty_gui::context::Ui;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Rounding, Vec2};
+use crusty_gui::paint::TextureId;
 use crusty_gui::text::Elide;
 use crusty_gui::widgets::{
     show_tooltip_for, Button, ButtonBar, Checkbox, DragValue, FormRow, Label, TextEdit, Window,
@@ -20,6 +24,8 @@ use crusty_gui::widgets::{
 
 /// Between two rows of a dialog.
 const ROW_GAP: f32 = 4.0;
+/// Of the icon beside a question.
+const WARNING_SIZE: f32 = 24.0;
 /// Of the buttons for the usual scales.
 const SCALE_W: f32 = 36.0;
 
@@ -118,11 +124,23 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
 
 /// A question before something that takes much away: its title, what happens, and what the red
 /// button says. `None` while the user thinks about it.
-pub(super) fn confirm_dialog(ui: &mut Ui, [title, message, does]: [&str; 3]) -> Option<bool> {
+pub(super) fn confirm_dialog(
+    ui: &mut Ui,
+    [title, message, does]: [&str; 3],
+    icons: &HashMap<String, TextureId>,
+) -> Option<bool> {
     let mut open = true;
     let mut answer = None;
     dialog_window(title, 380.0).open(&mut open).show(ui, |ui| {
-        message_lines(ui, message);
+        ui.horizontal(|ui| {
+            if let Some(icon) = icons.get("warning") {
+                let place = ui.allocate(Vec2::splat(WARNING_SIZE));
+                let warning = super::theme::Palette::invariant_status().warning;
+                paint_icon(ui, *icon, place.center(), WARNING_SIZE, warning);
+                ui.add_space(4.0);
+            }
+            ui.vertical(|ui| message_lines(ui, message));
+        });
         ui.add_space(12.0);
         let bar = ButtonBar::new().right(Button::new("Cancel"));
         let clicked = bar.right(Button::new(does).danger()).show(ui);

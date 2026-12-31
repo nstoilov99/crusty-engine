@@ -301,7 +301,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                 render_content(ui, panel, icons, &rows, &visible_ids);
             }
 
-            render_delete_confirmation(ui, panel);
+            render_delete_confirmation(ui, panel, icons);
             sync_drag_payload(ui, panel);
         },
     );
@@ -1657,7 +1657,11 @@ fn confirm_delete(panel: &mut AssetBrowserPanel) {
     }
 }
 
-fn render_delete_confirmation(ui: &mut Ui, panel: &mut AssetBrowserPanel) {
+fn render_delete_confirmation(
+    ui: &mut Ui,
+    panel: &mut AssetBrowserPanel,
+    icons: &HashMap<String, TextureId>,
+) {
     let Some(confirmation) = panel.delete_confirmation.clone() else {
         return;
     };
@@ -1686,7 +1690,7 @@ fn render_delete_confirmation(ui: &mut Ui, panel: &mut AssetBrowserPanel) {
     message += "It goes from the disk for good: you cannot undo this.";
 
     ui.name_next(called);
-    match confirm_dialog(ui, [&title, &message, "Delete"]) {
+    match confirm_dialog(ui, [&title, &message, "Delete"], icons) {
         Some(true) => confirm_delete(panel),
         Some(false) => panel.delete_confirmation = None,
         None => {}

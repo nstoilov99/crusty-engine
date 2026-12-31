@@ -448,12 +448,13 @@ pub(super) fn plugin_dialog(
     ui: &mut Ui,
     state: &mut PluginManagerState,
     project: &mut ProjectConfig,
+    icons: &HashMap<String, TextureId>,
 ) {
     let Some(prompt) = &state.pending_cascade else {
         return;
     };
     let title = format!("Turn off {}?", prompt.name);
-    let Some(yes) = confirm_dialog(ui, [&title, &prompt.message(), "Turn off"]) else {
+    let Some(yes) = confirm_dialog(ui, [&title, &prompt.message(), "Turn off"], icons) else {
         return;
     };
     if yes {

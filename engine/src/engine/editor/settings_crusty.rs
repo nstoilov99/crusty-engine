@@ -566,7 +566,7 @@ pub fn editor_prefs_window(
     shortcuts_page::hear(ui, keymap, &mut state.rebinding);
     let mut step = None;
     if let Some(reset) = state.asks_to_reset {
-        ask_to_reset(ui, state, keymap, reset);
+        ask_to_reset(ui, state, keymap, reset, icons);
     } else if state.rebinding.waiting.is_none() {
         step = undo_key(ui, keymap);
     }
@@ -613,7 +613,13 @@ pub fn editor_prefs_window(
     }
 }
 
-fn ask_to_reset(ui: &mut Ui, state: &mut SettingsState, keymap: &mut Keymap, reset: Reset) {
+fn ask_to_reset(
+    ui: &mut Ui,
+    state: &mut SettingsState,
+    keymap: &mut Keymap,
+    reset: Reset,
+    icons: &HashMap<String, TextureId>,
+) {
     let (title, message, does) = match reset {
         Reset::Prefs => (
             "Reset all preferences?",
@@ -627,7 +633,7 @@ fn ask_to_reset(ui: &mut Ui, state: &mut SettingsState, keymap: &mut Keymap, res
             "Reset shortcuts",
         ),
     };
-    let Some(yes) = confirm_dialog(ui, [title, message, does]) else {
+    let Some(yes) = confirm_dialog(ui, [title, message, does], icons) else {
         return;
     };
     state.asks_to_reset = None;
@@ -691,7 +697,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
     if state.input.naming.is_some() {
         input_page_dialogs(ui, &mut state.input);
     } else if state.plugins.pending_cascade.is_some() {
-        plugin_dialog(ui, &mut state.plugins, &mut state.project);
+        plugin_dialog(ui, &mut state.plugins, &mut state.project, ctx.icons);
     } else if !state.is_listening() {
         step = undo_key(ui, ctx.keymap);
     }
