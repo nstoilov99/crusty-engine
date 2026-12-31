@@ -903,8 +903,8 @@ fn input_that_is_only_shown_has_no_edits() {
         r#"Type("default")"#,
         r#"DoubleClick(widget: "dock/assets/items/input|default.input")"#,
         r#"Click(widget: "Project Settings/actions/ability_1")"#,
-        r#"Click(widget: "Project Settings/action/Triggers and modifiers")"#,
-        r#"AssertWidget(widget: "Project Settings/action/Triggers and modifiers/triggers/1/Repeat while held/limit")"#,
+        r#"Click(widget: "Project Settings/action/Triggers")"#,
+        r#"AssertWidget(widget: "Project Settings/action/Triggers/1/Repeat while held/limit")"#,
         r#"AssertWidget(widget: "Project Settings/Save", enabled: false)"#,
     ];
     run(&dir, &steps);
