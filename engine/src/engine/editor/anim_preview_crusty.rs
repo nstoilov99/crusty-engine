@@ -24,8 +24,7 @@ use crate::engine::assets::import::asset_label;
 
 /// The preview pane's bottom control bar (play/pause, clock, hint).
 pub const PREVIEW_BAR_H: f32 = 30.0;
-/// The render target's own clear colour, so the pane reads as one surface
-/// before the first frame lands and around a letterboxed target.
+/// Common background behind the transparent preview targets.
 pub const PREVIEW_BG: Color = Color::rgb(0.025, 0.026, 0.031);
 
 /// What the shared pane draws. Borrows are field-disjoint on purpose so a
@@ -69,10 +68,10 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
     } = ctx;
     let st = ui.style();
     let pad = st.spacing.padding;
-    let bar = Rect::from_min_max(
-        Pos2::new(rect.min.x, rect.max.y - PREVIEW_BAR_H * s),
-        rect.max,
-    );
+    // A blend space supplies its own transport alongside the axis controls.
+    let has_bar = camera_hints || playing.is_some();
+    let height = if has_bar { PREVIEW_BAR_H * s } else { 0.0 };
+    let bar = Rect::from_min_max(Pos2::new(rect.min.x, rect.max.y - height), rect.max);
     let view = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, bar.min.y));
     let mut gpu = gpu;
     if let Some(g) = gpu.as_deref_mut() {
@@ -99,7 +98,9 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
         centred_text(ui, centre, &msg, st.fonts.body, color, msg_w);
         return;
     };
-    ui.painter().rect_filled(rect, 0.0, PREVIEW_BG);
+    if has_bar {
+        ui.painter().rect_filled(rect, 0.0, PREVIEW_BG);
+    }
     ui.painter().paint_mut().push(PaintCmd::Image {
         rect: view,
         uv_min: Pos2::new(0.0, 0.0),
@@ -145,6 +146,9 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
         }
     }
 
+    if !has_bar {
+        return;
+    }
     // Control bar: play/pause, the clock, the camera hint.
     ui.painter()
         .rect_filled(bar, 0.0, st.palette.panel.with_alpha(0.85));
