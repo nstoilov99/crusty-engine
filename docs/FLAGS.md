@@ -69,7 +69,10 @@ They start the standalone client in the folder of that pak, with these flags:
 - In a window of 1920 x 1080 pixels without a border, by the clock. It has to stay open and that large. The camera waits until the 5 x 5 cells around the start are whole, then for nothing. At the end it writes what each frame lacked and how long the main thread streamed, and exits. Reads and writes no user file
 
 `--flight <second>`
-- Needs `--headless`. The camera is where the path has it that many seconds from its start, and `--dt` farther in each frame. The culling of every frame is checked
+- Needs `--headless`. The camera is where the path has it that many seconds from its start, and `--dt` farther in each frame. The culling of every frame is checked, and what it lacks
+
+`--unchecked`
+- With `--flight`: checks nothing, to time the frames. `cargo xtask bench big_world` does
 
 `--late <ground | textures | collision | props>:<x>,<y>:<frames | never>`
 - Needs `--headless`. That part of the cell is not there for so many frames after it is first asked for, or never. Ground is asked for long before the camera is near, collision about 6 frames: what is late by less is there in time. The props are the small ones of the whole sector that the cell is in

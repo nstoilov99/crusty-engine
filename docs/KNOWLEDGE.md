@@ -1788,7 +1788,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   is fine.
 - **A scene must not stream while it is measured.** Headless streaming reads
   the disk inside the frame. The world loads around the camera, so a camera
-  path stays inside the cell it starts in.
+  path stays inside the cell it starts in. The two scenes of the big world stream all the same, in under a hundredth
+  of their frames, so that p99 leaves those out: keep it so when their `args` change.
+- **`big_world` has no baseline before the next `--bless`,** so a full `--check` says so and compares nothing. A scene by its name still compares.
 - **"The runs differ in frame N"** means two runs drew different things:
   something in the scene does not follow the fixed time step or the seed.
 - **A baseline is one machine's, and one set of scenes'.** Device, driver and

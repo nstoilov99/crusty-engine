@@ -93,12 +93,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         },
         _ => return Err(crate::USAGE.into()),
     };
-    let from = world()?;
+    let from = world_for("floor")?;
     let game = build(root(), &[], Profile::Dev)?;
-    // The client reads a preset where it is started.
-    let (preset, presets) = (root().join("presets/floor.ron"), from.join("presets"));
-    std::fs::create_dir_all(&presets).map_err(at(&presets))?;
-    std::fs::copy(&preset, presets.join("floor.ron")).map_err(at(&preset))?;
 
     let file = target_dir(root())?.join("big-world/flight.json");
     let mut client = Command::new(&game);
@@ -125,6 +121,16 @@ fn world() -> Result<PathBuf, String> {
         return Err("making the big world failed".into());
     }
     Ok(target_dir(root())?.join("big-world/128/game"))
+}
+
+/// The same, for a client with this preset: it reads one where it is started.
+pub fn world_for(preset: &str) -> Result<PathBuf, String> {
+    let from = world()?;
+    let name = format!("{preset}.ron");
+    let (preset, presets) = (root().join("presets").join(&name), from.join("presets"));
+    std::fs::create_dir_all(&presets).map_err(at(&presets))?;
+    std::fs::copy(&preset, presets.join(name)).map_err(at(&preset))?;
+    Ok(from)
 }
 
 /// The flight, and why the client was not content with it: a file that it could not read, for
