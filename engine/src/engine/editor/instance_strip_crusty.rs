@@ -16,11 +16,12 @@ use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetField;
 use super::edits::Targets;
 use super::icons::{own_colors, paint_icon};
-use super::inspector_crusty::{chevron, ground, BODY_X, CHEVRON_X};
+use super::inspector_crusty::ground;
 use super::instance_look::{changes, line_of, Line};
 use super::instances::Target;
 use super::pick_list::line_text;
 use super::prefab_apply::{part_there, Applied};
+use super::property_panel::{chevron, BODY_X, CHEVRON_X};
 use super::row_layout::{draw_label, label_width, LabelOf, END_W, FIELD_H, GAP};
 use super::theme::Palette;
 use crate::engine::assets::asset_source::file_name;
@@ -138,7 +139,7 @@ impl Strip<'_> {
         };
         // In a narrow panel the label is above: the button is in the line of the field.
         let width = ui.available_size().x;
-        let at = ui.cursor() + Vec2::new(0.0, AssetField::label_above(width));
+        let at = ui.cursor() + Vec2::new(0.0, field.label_above(width));
         let line = Rect::from_min_size(at, Vec2::new(width, FIELD_H));
         let (_, new) = field.show(ui, self.prefab, assets, self.icons);
         // Somebody can paste nothing.

@@ -752,14 +752,12 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
         );
     }
     if resp.hovered || (focus && view.keyboard) {
-        let mut tip = Tooltip::new(text)
-            .meta(format!("{time} UTC · {}", msg.level.prefix()))
-            .outside(row);
+        let mut tip = Tooltip::new(text).meta(format!("{time} UTC · {}", msg.level.prefix()));
         if let Some(source) = source {
             tip = tip.path(source);
         }
         if focus && view.keyboard {
-            tip.show_now(ui);
+            tip.show_focused(ui, row);
         } else {
             tip.show_for(ui, row);
         }

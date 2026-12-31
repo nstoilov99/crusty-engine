@@ -10,15 +10,15 @@ use std::time::Duration;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
-use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::response::Response;
 use crusty_gui::text::Elide;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{
-    context_menu_at, context_menu_opens, group_digits, Button, EmptyState, ScrollArea, TextEdit,
-    Tooltip,
+    context_menu_at, context_menu_opens, group_digits, marked_text, Button, EmptyState, ScrollArea,
+    TextEdit, Tooltip,
 };
 use hecs::Entity;
 use uuid::Uuid;
@@ -144,7 +144,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             }
 
             ui.add_space((panel_top + 8.0 - ui.cursor().y).max(0.0));
-            render_tools(ui, panel, icons, read_only);
+            render_tools(ui, panel, read_only);
             ui.add_space(4.0);
             panel.follow_selection(scene, roots.editor(), selection);
             panel.build_visible_rows(scene, roots);
@@ -182,19 +182,23 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
     );
 }
 
+/// From this width of the panel on, its button for a new entity has a word.
+const WITH_WORD: f32 = 240.0;
+
 /// The search, and the button that adds an entity.
-fn render_tools(
-    ui: &mut Ui,
-    panel: &mut HierarchyPanel,
-    icons: &HashMap<String, TextureId>,
-    read_only: bool,
-) {
+fn render_tools(ui: &mut Ui, panel: &mut HierarchyPanel, read_only: bool) {
     let (at, width) = (ui.cursor(), ui.available_size().x);
     ui.allocate(Vec2::new(width, SEARCH_H));
     let after = ui.cursor();
+    // The word goes first where both have no room.
+    let button = match width >= WITH_WORD {
+        true => Button::add(ui, "Add"),
+        false => Button::add(ui, ""),
+    };
     let end = at.x + width - MARGIN;
+    let add_w = button.desired_size(ui).x.max(SEARCH_H);
     let add = Rect::from_min_max(
-        Pos2::new(end - SEARCH_H, at.y),
+        Pos2::new(end - add_w, at.y),
         Pos2::new(end, at.y + SEARCH_H),
     );
     ui.set_cursor(Pos2::new(at.x + MARGIN, at.y));
@@ -204,11 +208,7 @@ fn render_tools(
     panel.filter_active = !panel.search_text.is_empty();
     ui.name_next("add");
     let why = read_only.then_some("The game is running. Stop it to add entities");
-    let button = Button::new("")
-        .icon(icons.get("add").copied())
-        .tooltip("Add Entity")
-        .blocked(why)
-        .at(add);
+    let button = button.tooltip("Add Entity").blocked(why).at(add);
     if button.show(ui).clicked {
         panel.requests.push(HierarchyRequest::Add);
     }
@@ -359,7 +359,7 @@ fn say_empty(ui: &mut Ui, panel: &mut HierarchyPanel, tree: Tree<'_>) {
         return;
     }
     ui.name_next("add_first");
-    let add = Button::new("Add Entity").icon(tree.icons.get("add").copied());
+    let add = Button::add(ui, "Add Entity");
     if state.button(add).show(ui, rect) {
         panel.requests.push(HierarchyRequest::Add);
     }
@@ -811,16 +811,15 @@ fn render_row(
         }
         // While something is searched for, what was found is what stands out: the rest of
         // a name, and the rows that only lead to one, are paler.
-        let wanted = panel.search_text.to_lowercase();
         let rest = match panel.filter_active && !is_selected {
             true => style.palette.text_secondary,
             false => color,
         };
-        match found_in(&shown, &wanted).filter(|_| panel.filter_active) {
-            Some(found) => name_with_match(ui, at, &shown, found, rest),
-            None => {
-                ui.painter()
-                    .text_family(at, &shown, size, rest, None, family);
+        match panel.filter_active {
+            true => marked_text(ui, at, &shown, &panel.search_text, size, rest),
+            false => {
+                let mut painter = ui.painter();
+                painter.text_family(at, &shown, size, rest, None, family);
             }
         }
     }
@@ -1330,38 +1329,6 @@ fn draw_insertion_line(ui: &mut Ui, line_y: f32, rect: Rect) {
         ],
         accent,
     );
-}
-
-/// Where `wanted`, in small letters, is in `name`: the bytes of it.
-fn found_in(name: &str, wanted: &str) -> Option<Range<usize>> {
-    if wanted.is_empty() {
-        return None;
-    }
-    // Small letters may be longer than their capitals: then nothing is marked.
-    let small = name.to_lowercase();
-    let start = small.find(wanted).filter(|_| small.len() == name.len())?;
-    let end = start + wanted.len();
-    (name.is_char_boundary(start) && name.is_char_boundary(end)).then_some(start..end)
-}
-
-/// A name with the part that the search found: heavier and in the colour of text, the
-/// rest in `rest`.
-fn name_with_match(ui: &mut Ui, at: Pos2, name: &str, found: Range<usize>, rest: Color) {
-    let style = ui.style();
-    let size = style.fonts.body;
-    let parts = [
-        (&name[..found.start], FontFamily::Ui, rest),
-        (&name[found.clone()], FontFamily::Medium, style.palette.text),
-        (&name[found.end..], FontFamily::Ui, rest),
-    ];
-    let mut x = at.x;
-    for (text, family, color) in parts {
-        let at = Pos2::new(x, at.y);
-        x += ui
-            .painter()
-            .text_family(at, text, size, color, None, family)
-            .x;
-    }
 }
 
 /// The eye, or the lock left of it. `by`: the row that is marked, and whether it is this one or

@@ -24,7 +24,7 @@ use super::pick_list::Picture;
 use super::row_layout::{axis_colors, sentence, FIELD_H, GAP};
 use super::rows::{
     alone, cell_widths, field_label, is_hidden, is_pointed, is_vector, line, mixed_fits, numbers,
-    screen_color, unit_room, unknown, About, Objects, INDENT,
+    screen_color, unknown, About, Objects, INDENT,
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
@@ -53,6 +53,8 @@ pub(super) struct ReadRows<'a> {
     pub pictures: Option<Pictures<'a>>,
     /// The key that opens the whole help, which the help of a row names.
     pub help_key: &'a str,
+    /// See [`Rows::mark`](super::rows::Rows::mark).
+    pub mark: &'a str,
     /// Of the same type: a row says where one of them is not the same.
     pub others: Cow<'a, [Value]>,
     path: Vec<Step>,
@@ -60,6 +62,9 @@ pub(super) struct ReadRows<'a> {
     pub pointed: Option<Vec<Step>>,
     /// The values are what the game does right now, and no settings.
     pub is_live: bool,
+    /// The game changes the numbers all the time: they have one decimal, or nobody could read
+    /// them. The tooltip has the rest.
+    pub is_moving: bool,
 }
 
 /// A piece of a row's text.
@@ -85,10 +90,12 @@ impl<'a> ReadRows<'a> {
             objects,
             pictures: None,
             help_key: "",
+            mark: "",
             others: Cow::Borrowed(others),
             path: Vec::new(),
             pointed: None,
             is_live: false,
+            is_moving: false,
         }
     }
 
@@ -103,6 +110,7 @@ impl<'a> ReadRows<'a> {
         self.below(Step::Field(field.key.clone()), |rows| {
             let about = About {
                 help_key: rows.help_key,
+                mark: rows.mark,
                 ..About::of(label, field)
             };
             rows.node(ui, &about, &field.kind, value);
@@ -336,9 +344,7 @@ impl<'a> ReadRows<'a> {
             }
             (Kind::Vector(count), value) if is_vector(value, *count) => {
                 let numbers = numbers(value).unwrap_or_default();
-                self.vector(ui, about, &numbers, about.unit, |other| {
-                    self::numbers(other)
-                });
+                self.vector(ui, about, &numbers, self::numbers);
             }
             (Kind::Rotation, value) if is_vector(value, 4) => {
                 let angles = |value: &Value| {
@@ -347,7 +353,8 @@ impl<'a> ReadRows<'a> {
                     Some(quaternion_to_euler_degrees(&turn).to_vec())
                 };
                 let shown = angles(value).unwrap_or_default();
-                self.vector(ui, about, &shown, "\u{b0}", angles);
+                let unit = "\u{b0}";
+                self.vector(ui, &About { unit, ..*about }, &shown, angles);
             }
             (Kind::Asset(asset), Value::Text(path))
                 if self.pictures.is_some() && !AssetType::of_field(asset).is_empty() =>
@@ -355,6 +362,7 @@ impl<'a> ReadRows<'a> {
                 let types = AssetType::of_field(asset);
                 let field = AssetField {
                     help: about.help,
+                    mark: about.mark,
                     indent: self.indent(),
                     mixed: is_mixed,
                     is_read_only: true,
@@ -435,14 +443,14 @@ impl<'a> ReadRows<'a> {
                     }
                 });
             }
-            (_, Value::Int(int)) => self.number(ui, about, int.value.to_string(), about.unit),
+            (_, Value::Int(int)) => self.row(ui, about, |_, ui, room| {
+                number_slot(ui, room, &int.value.to_string(), about.unit);
+            }),
             (Kind::Angle(Angle::Radians), Value::F32(angle)) => {
-                self.number(ui, about, short(angle.to_degrees()), "\u{b0}");
+                self.number(ui, about, angle.to_degrees(), "\u{b0}");
             }
-            (Kind::Angle(_), Value::F32(angle)) => {
-                self.number(ui, about, short(*angle), "\u{b0}");
-            }
-            (_, Value::F32(number)) => self.number(ui, about, exact(*number), about.unit),
+            (Kind::Angle(_), Value::F32(angle)) => self.number(ui, about, *angle, "\u{b0}"),
+            (_, Value::F32(number)) => self.number(ui, about, *number, about.unit),
             _ => self.row(ui, about, |_, ui, room| unknown(ui, room, "")),
         }
     }
@@ -479,10 +487,23 @@ impl<'a> ReadRows<'a> {
         });
     }
 
-    fn number(&mut self, ui: &mut Ui, about: &About<'_>, number: String, unit: &str) {
+    fn number(&mut self, ui: &mut Ui, about: &About<'_>, number: f32, unit: &str) {
+        let shown = self.shown(number, unit);
         self.row(ui, about, |_, ui, room| {
-            number_slot(ui, room, &number, unit)
+            number_slot(ui, room, &shown, unit);
+            all_digits(ui, room, &shown, number, unit);
         });
+    }
+
+    /// `number` as its row has it.
+    fn shown(&self, number: f32, unit: &str) -> String {
+        match (self.is_moving, decimals_of(unit)) {
+            // A time that runs needs all of its digits: it is a moment in a clip.
+            (true, Some((least @ 2.., _))) => format_number(number, least, least),
+            (true, _) => format_number(number, 1, 1),
+            (false, _) if unit == "\u{b0}" => short(number),
+            (false, _) => exact(number),
+        }
     }
 
     /// Numbers side by side, each with the letter of its axis.
@@ -491,22 +512,20 @@ impl<'a> ReadRows<'a> {
         ui: &mut Ui,
         about: &About<'_>,
         numbers: &[f32],
-        unit: &str,
         of: impl Fn(&Value) -> Option<Vec<f32>>,
     ) {
         let others: Vec<_> = self.others().map(|other| of(other?)).collect();
-        // Two of them are below the first two of three.
-        let count = numbers.len().max(3);
         let about = &About {
-            numbers: count,
+            numbers: numbers.len(),
             ..*about
         };
-        self.row(ui, about, |_, ui, room| {
+        let unit = about.unit;
+        self.row(ui, about, |rows, ui, room| {
             let [x, y, z] = axis_colors();
             let axes = [("X", x), ("Y", y), ("Z", z)];
             let palette = ui.style().palette;
             let dim = palette.text_secondary;
-            let (each, most) = cell_widths(ui, room.width(), count as f32, unit);
+            let (each, most) = cell_widths(room.width(), numbers.len());
             // As in the fields: the dash in all, where the word has no room in one.
             let mixed = if mixed_fits(ui, each) {
                 MIXED
@@ -518,7 +537,7 @@ impl<'a> ReadRows<'a> {
             for (place, number) in numbers.iter().enumerate() {
                 let (name, color) = axes.get(place).copied().unwrap_or(("W", dim));
                 let left = room.min.x + (each + GAP) * place as f32;
-                // As in its field: the one with the unit has the room of it more.
+                // As its field.
                 let width = if place == last { most } else { each };
                 let cell = Rect::from_min_size(
                     Pos2::new(left, room.min.y),
@@ -551,38 +570,27 @@ impl<'a> ReadRows<'a> {
                         false => other == number,
                     })
                 };
-                let whole = match is_angle {
-                    true => short(*number),
-                    false => exact(*number),
-                };
                 ui.name_next(&name.to_lowercase());
                 if !others.iter().all(same) {
                     let piece = Piece::new(mixed, FontFamily::Mono, dim);
                     read_out(ui, inner, &[piece], MIXED);
                     continue;
                 }
-                // The unit of all of them stands once: at the end of the last, as in its
-                // field, and as there it is the first to go.
-                let mut inner = inner;
-                let number_only = with_unit(ui, &whole, "");
-                let mut beside = inner;
-                beside.max.x -= unit_room(ui, unit);
-                if place == last && !unit.is_empty() && fits(ui, &number_only, beside) {
-                    let small = ui.style().fonts.small;
-                    let piece = Piece {
-                        text: unit.into(),
-                        family: FontFamily::Mono,
-                        color: dim,
-                    };
-                    let left = inner.max.x - (unit_room(ui, unit) - 3.0);
-                    let at = Rect::from_min_max(Pos2::new(left, inner.min.y), inner.max);
-                    paint_piece_at(ui, at, &piece, small);
-                    inner.max.x = left - 3.0;
-                }
-                let shown = fitted(ui, *number, "", inner).unwrap_or(number_only);
-                read_out(ui, inner, &shown, &whole);
+                let whole = rows.shown(*number, unit);
+                let shown = fitted(ui, *number, &whole, inner);
+                read_out(ui, inner, &[shown], &whole);
+                all_digits(ui, inner, &whole, *number, unit);
             }
         });
+    }
+}
+
+/// The number as the game has it, for one that is `shown` with fewer digits.
+fn all_digits(ui: &mut Ui, room: Rect, shown: &str, number: f32, unit: &str) {
+    let whole = number.to_string();
+    let is_whole = shown == whole || shown.strip_suffix(".0") == Some(&*whole);
+    if !is_whole && ui.contains_pointer(room) {
+        show_tooltip_for(ui, room, &format!("{whole}{}", unit_suffix(unit)));
     }
 }
 
@@ -727,37 +735,21 @@ fn paint_piece_at(ui: &mut Ui, room: Rect, piece: &Piece, font: f32) -> f32 {
     at.x + size.x
 }
 
-/// Whether all of the pieces have room side by side in `room`.
-fn fits(ui: &mut Ui, pieces: &[Piece], room: Rect) -> bool {
+/// `whole`, or the number with as many of its decimals as have room. If it has none even with
+/// one it is cut, and ends in an ellipsis: a number without its end says what is not true.
+fn fitted(ui: &mut Ui, number: f32, whole: &str, room: Rect) -> Piece {
+    let color = ui.style().palette.text;
     let font = ui.style().fonts.body;
-    fits_at(ui, pieces, room, font)
-}
-
-fn fits_at(ui: &mut Ui, pieces: &[Piece], room: Rect, font: f32) -> bool {
-    let mut painter = ui.painter();
-    let width = |piece: &Piece| {
-        painter
-            .measure_text_family(&piece.text, font, None, piece.family)
-            .x
+    let fits = |ui: &mut Ui, text: &str| {
+        let mono = FontFamily::Mono;
+        let mut painter = ui.painter();
+        painter.measure_text_family(text, font, None, mono).x <= room.width()
     };
-    pieces.iter().map(width).sum::<f32>() <= room.width()
-}
-
-/// A number with as many of its three decimals as have room, and its unit. `None` if it
-/// has no room even with one: a number that is cut says something that is not true.
-fn fitted(ui: &mut Ui, number: f32, unit: &str, room: Rect) -> Option<Vec<Piece>> {
-    let (least, most) = decimals_of(unit).unwrap_or((1, 3));
-    let texts = (least..=most).rev().map(|shown| match shown == most {
-        true if unit != "\u{b0}" && least == 1 => exact(number),
-        _ => format_number(number, least, shown),
-    });
-    for text in texts {
-        let pieces = with_unit(ui, &text, unit);
-        if fits(ui, &pieces, room) {
-            return Some(pieces);
-        }
-    }
-    None
+    let most = whole.split_once('.').map_or(0, |(_, digits)| digits.len());
+    let shorter = (1..most).rev().map(|most| format_number(number, 1, most));
+    let mut texts = std::iter::once(whole.to_string()).chain(shorter);
+    let text = texts.find(|text| fits(ui, text));
+    Piece::new(text.as_deref().unwrap_or(whole), FontFamily::Mono, color)
 }
 
 fn joined(pieces: &[Piece]) -> String {
