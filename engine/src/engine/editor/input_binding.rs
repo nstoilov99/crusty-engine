@@ -592,6 +592,13 @@ fn paint_way(ui: &mut Ui, left: Pos2, way: &Way, all: &[Way], color: Color) {
     }
 }
 
+fn cancel_rect(slot: Rect) -> Rect {
+    Rect::from_min_size(
+        Pos2::new(slot.max.x + PAD, slot.min.y),
+        Vec2::new(72.0, slot.height()),
+    )
+}
+
 /// Beside the listening slot, with one stable widget path for all bindings.
 pub(super) fn cancel_listening(ui: &mut Ui, area: Rect) -> bool {
     let Some(slot) = ui.ctx().memory.data_get::<Rect>(slot_id()).copied() else {
@@ -600,12 +607,9 @@ pub(super) fn cancel_listening(ui: &mut Ui, area: Rect) -> bool {
     if slot.min.y < area.min.y || slot.max.y > area.max.y {
         return false;
     }
-    let cancel = Button::new("Cancel");
-    let place = Rect::from_min_size(
-        Pos2::new(slot.max.x + PAD, slot.min.y),
-        cancel.desired_size(ui),
-    );
-    ui.named("listening", |ui| cancel.at(place).show(ui).clicked)
+    ui.named("listening", |ui| {
+        Button::new("Cancel").at(cancel_rect(slot)).show(ui).clicked
+    })
 }
 
 /// While a binding waits, a press in its slot is what it waits for, and one elsewhere is a
@@ -618,6 +622,13 @@ pub(super) fn hear_mouse(ui: &mut Ui, page: &mut InputPage) {
         return;
     };
     let slot = ui.ctx().memory.data_get::<Rect>(slot_id()).copied();
+    // Keep Cancel in the row until it receives the click. Otherwise the direction
+    // list appears under the pointer on mouse-down and opens on mouse-up.
+    if pressed == CMouseButton::Primary
+        && slot.is_some_and(|slot| ui.contains_pointer(cancel_rect(slot)))
+    {
+        return;
+    }
     let is_in_slot = slot.is_some_and(|mut slot| {
         slot.max.x -= LIST_W;
         ui.contains_pointer(slot)
