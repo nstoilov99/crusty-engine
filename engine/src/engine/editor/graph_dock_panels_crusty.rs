@@ -250,7 +250,7 @@ fn summary_body(
     let (here, elsewhere) = state.nodes_here_and_elsewhere();
     let elsewhere = match (elsewhere, state.scope) {
         (0, _) => String::new(),
-        (n, CanvasScope::Pipeline) => format!(" \u{b7} {n} inside State Machine"),
+        (n, CanvasScope::Pipeline) => format!(" \u{b7} {n} in State Machine"),
         (n, CanvasScope::Machine) => format!(" \u{b7} {n} outside State Machine"),
     };
     let size = format!(

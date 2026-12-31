@@ -312,7 +312,7 @@ fn control() -> Vec<NodeDescriptor> {
             DELAY,
             "Delay",
             "Flow",
-            "Waits Duration seconds, then continues — the activation suspends meanwhile",
+            "Waits, then continues.",
             vec![exec_in(), f("duration", "Duration", 0.2)],
             vec![PinDescriptor::new(EXEC_OUT_PIN, "Completed", PinType::Exec)],
         ),
