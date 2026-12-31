@@ -171,6 +171,25 @@ pub(crate) fn off_outline(palette: &crate::style::Palette, hover: f32) -> Color 
     palette.text_disabled.lerp(palette.text_secondary, hover)
 }
 
+/// The box of a [`Checkbox`] in the middle of the left edge of `room`, for a tool that is a
+/// checkbox and draws its own word after it, [`checkbox_lead`] further on.
+pub fn paint_checkbox(ui: &mut Ui, room: Rect, on: bool, hovered: bool, enabled: bool) {
+    let size = ui.style().sizes.checkbox;
+    let at = Pos2::new(room.min.x, room.center().y - size * 0.5);
+    let state = BoxState {
+        on: f32::from(on),
+        hover: f32::from(hovered),
+        disabled: !enabled,
+        ..Default::default()
+    };
+    paint_box(ui, Rect::from_min_size(at, Vec2::splat(size)), state);
+}
+
+/// From the left edge of the box of a checkbox to its word.
+pub fn checkbox_lead(style: &crate::style::Style) -> f32 {
+    style.sizes.checkbox + style.spacing.box_label_gap
+}
+
 pub(crate) fn paint_box(ui: &mut Ui, rect: Rect, state: BoxState) {
     let p = ui.style().palette;
     paint_box_tinted(ui, rect, state, p.accent_active, p.accent_text);

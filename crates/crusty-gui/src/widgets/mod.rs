@@ -37,7 +37,7 @@ mod window;
 pub use area::Area;
 pub use button::{Button, ButtonVariant};
 pub use canvas::{Canvas, CanvasOutput, CanvasScope, CanvasView};
-pub use checkbox::Checkbox;
+pub use checkbox::{Checkbox, checkbox_lead, paint_checkbox};
 pub use chip::{CountChip, FilterChip};
 pub use collapsing::CollapsingHeader;
 pub use color_field::{ColorField, hex_of};
