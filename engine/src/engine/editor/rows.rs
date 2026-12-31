@@ -334,12 +334,13 @@ pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> Line {
     let width = ui.available_size().x;
     let start = label_width(width);
     let count = about.numbers as f32;
-    // The unit is in the last field, which is that much wider than the others.
-    let (least, unit) = match about.switches {
-        true => (NARROW_SWITCH, 0.0),
-        false => (NARROW, unit_room(ui, about.unit)),
+    // Without the unit, which is the first to go where a field is narrow: a row with a long
+    // one has its label where the others have it.
+    let least = match about.switches {
+        true => NARROW_SWITCH,
+        false => NARROW,
     };
-    let each = (width - start - END_W + GAP - unit) / count - GAP;
+    let each = (width - start - END_W + GAP) / count - GAP;
     let is_below = about.numbers > 1 && each < least;
     let height = if is_below {
         LABEL_ABOVE_H + FIELD_H
@@ -425,6 +426,12 @@ pub(super) fn cell_widths(ui: &mut Ui, width: f32, count: f32, unit: &str) -> (f
     (each, width - (count - 1.0) * (each + GAP))
 }
 
+/// Whether the word for values that are not the same has room in the field of an axis that
+/// is this wide.
+pub(super) fn mixed_fits(ui: &mut Ui, width: f32) -> bool {
+    width >= DragValue::width_with_axis(ui, MIXED)
+}
+
 /// The numbers of a vector, each with the colour and the letter of its axis. The `unit` is
 /// that of all of them and stands once, in the last. Returns which of them are new.
 fn vector(
@@ -440,11 +447,14 @@ fn vector(
     let count = numbers.len() as f32;
     let (each, most) = cell_widths(ui, width, count, unit);
     let last = numbers.len().saturating_sub(1);
+    // One row says it in one way: the dash in all, where the word has no room in one.
+    let is_dash = !mixed_fits(ui, each);
     let numbers = numbers.iter_mut().enumerate();
     let is_new = numbers.map(|(place, number)| {
         let (before, mixed) = (*number, mixed[place]);
         let width = if place == last { most } else { each };
         let field = look(drag(ui, DragValue::new(number)).width(width)).mixed(mixed);
+        let field = field.mixed_dash(is_dash);
         let field = match place == last {
             true => field.unit(unit),
             false => field.unit_elsewhere(unit),
