@@ -60,7 +60,9 @@ pub use popup::Popup;
 pub use progress::ProgressBar;
 pub use radio::Radio;
 pub use scroll_area::ScrollArea;
-pub use segmented::{segmented_control, segmented_control_named, segmented_width};
+pub use segmented::{
+    segmented_control, segmented_control_inset, segmented_control_named, segmented_width,
+};
 pub use selectable::SelectableValue;
 pub use slider::Slider;
 pub use splitter::{Splitter, splitter_color};

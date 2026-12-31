@@ -56,6 +56,19 @@ pub fn segmented_control_named(
     active: usize,
     enabled: bool,
 ) -> Option<usize> {
+    segmented_control_inset(ui, id_source, rect, named, active, enabled, 0.0)
+}
+
+/// As [`segmented_control_named`], reserving space before each label for a colour sample.
+pub fn segmented_control_inset(
+    ui: &mut Ui,
+    id_source: &str,
+    rect: Rect,
+    named: &[(&str, &str)],
+    active: usize,
+    enabled: bool,
+    inset: f32,
+) -> Option<usize> {
     let style = ui.style();
     let (palette, border) = (style.palette, style.metrics.border);
     let rounding = style.rounding.small;
@@ -120,14 +133,14 @@ pub fn segmented_control_named(
         let mut painter = ui.painter();
         let mut size = painter.measure_text_family(label, font, None, medium);
         let mut shown = std::borrow::Cow::Borrowed(*label);
-        let room = (width - 4.0).max(0.0);
+        let room = (width - inset - 4.0).max(0.0);
         if size.x > room {
             // Medium is a little wider than what is measured here.
             let cut = painter.elide(label, font, room * 0.96, Elide::End);
             size = painter.measure_text_family(&cut, font, None, medium);
             shown = cut.into();
         }
-        let place = segment.center() - size * 0.5;
+        let place = segment.center() + Vec2::new(inset * 0.5, 0.0) - size * 0.5;
         painter.text_family(place, &shown, font, color, None, medium);
         if shown != *label && hovered {
             super::show_tooltip_for(ui, segment, label);
