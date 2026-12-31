@@ -169,7 +169,10 @@ rows share, and 24px at the end for the way back.
 - Something is wrong: `.warning(Some("This name is taken")).fix(Some("Use the other"))` gives the
   field a `warning` border (also while it is typed in: `Painter::warning_edge`), and the icon, the
   words and the button below it. Alone:
-  `Note::new(text).warning().button(Some("Fix")).show(ui)`.
+  `Note::new(text).warning().button(Some("Fix")).show(ui)`. A second repair that keeps more of
+  what was typed stands before the first: `.also_fix(Some("Add https://"))`, `Note::also(..)` with
+  `show_both()`.
+- A list that would cover the message below its row opens above it: `Popup::upward(true)`.
 
 ## Nothing there, and what cannot be done
 
@@ -262,15 +265,27 @@ One settings-window shell, two documents, told apart only by the title-bar scope
 Anatomy: 36px title bar (title + scope chip + search ⌘F) · 158px flat sidebar (categories,
 current = `selection.fill`) · content = `SectionTitle`s + 28px rows (170px label column
 in text-secondary, control left-aligned) · footer bar (mono file path + save state).
+The chip is words alone, without an icon: `Window::scope("This computer")`, `"Project"`. The file
+is at the left of the footer when nothing else is there: an error or what is unsaved comes first.
+
+- Widths: a number is 160px wide with its unit inside, a list 240px, a path or an address has all
+  the room. A choice of a few is as wide as its words need (240, 360 or 460).
+- A setting that another one turns off shows its value to read, with a button that leads to that
+  other one ("Show Wire Style"), and the reason below it.
 
 - Modified-from-default: as in every form, the label in text-primary and the arrow back at the
   end of the row. The page has a dot in the sidebar.
 - Restart-required rows carry a mono warning-tint RESTART chip; footer offers "Restart now"
   while any is modified.
-- Search filters rows across all categories; non-matching sidebar entries dim.
-- Reset All… = quiet danger-outline in the footer; filled danger stays in the confirm dialog.
+- Search filters rows across all categories; non-matching sidebar entries dim. Rows that have the
+  letters in their name come first, then those that have them only in the explanation, under the
+  same heading with the note "in an explanation".
+- "Reset Preferences…" is a normal button in the footer; red is only in the dialog that asks,
+  whose title and button use the same verb ("Reset preferences?", "Reset Preferences").
 - Asset-typed settings (default scenes, …) reuse the asset reference field unchanged.
-- Help is the tooltip of the label.
+- Help is the tooltip of the label. A line in the page only where one cannot choose without it.
+- Few icons: a page of settings is words and fields. Search, close, undo, redo, the arrow back,
+  chevrons, the picture in an asset slot and the sign of a warning; nothing else.
 - Words: "Reset" goes back to the default, "Revert" to what is saved. The key is "Del". The root of
   the assets is "Content", never "." or an empty field: `content_folder(ui, id, &mut folder)`.
 
