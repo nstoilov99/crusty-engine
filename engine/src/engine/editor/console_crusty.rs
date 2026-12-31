@@ -12,7 +12,7 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    Button, EmptyState, KeyCaps, Label, ScrollArea, SearchField, TextEdit, Tooltip,
+    group_digits, Button, EmptyState, KeyCaps, Label, ScrollArea, SearchField, TextEdit, Tooltip,
 };
 
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel};
@@ -128,8 +128,10 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, short: bool, keyboard: bool) 
             n.checked = Some(*on)
         });
         ui.end_scope();
-        let text = if short || (width < 96.0 && count > 99) {
-            count.to_string()
+        let compact = short || (width < 96.0 && count > 99);
+        let count = group_digits(count as u64);
+        let text = if compact {
+            count.clone()
         } else {
             format!("{label}  {count}")
         };
@@ -140,7 +142,7 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, short: bool, keyboard: bool) 
             ui.painter()
                 .selected_segment(row, style.rounding.small, &style);
         } else if r.hovered {
-            ui.painter().rect_filled(row, style.rounding.small, p.hover);
+            ui.painter().hovered_row(row, style.rounding.small, &style);
         }
         if focus && keyboard {
             ui.painter()
@@ -187,7 +189,7 @@ fn tools(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, find: bool)
     let compact = available < 300.0;
     let count = view.selected.len();
     let caption = if count > 0 {
-        format!("Copy {count}")
+        format!("Copy {}", group_digits(count as u64))
     } else if compact {
         String::new()
     } else {
@@ -245,6 +247,12 @@ fn tools(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, find: bool)
         .exact_size(Vec2::new(copy_width, size))
         .ghost()
         .tooltip(hint)
+        .blocked(
+            view.index
+                .runs
+                .is_empty()
+                .then_some("There are no visible messages to copy"),
+        )
         .show(ui)
         .clicked;
     ui.add_space(8.0);
@@ -253,12 +261,8 @@ fn tools(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, find: bool)
     if bar_button(ctx.icons.get("delete"), "")
         .exact_size(Vec2::splat(size))
         .ghost()
-        .enabled(!empty)
-        .tooltip(if empty {
-            "The log is empty"
-        } else {
-            "Clear log"
-        })
+        .tooltip("Clear log")
+        .blocked(empty.then_some("The log is empty"))
         .show(ui)
         .clicked
     {
@@ -367,13 +371,12 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         view.below = false;
         if view.index.runs.is_empty() {
             let empty = ctx.messages.counts() == (0, 0, 0);
-            let no_match = format!("Nothing matches “{}”", view.query);
             let state = if empty {
                 EmptyState::new("No messages yet").hint("Enter help to list commands")
             } else if view.query.is_empty() {
                 EmptyState::new("All messages hidden").button(Button::new("Clear filters"))
             } else {
-                EmptyState::new(&no_match).button(Button::new("Clear search"))
+                EmptyState::nothing_matches(&view.query)
             };
             if state.show(ui, log_rect) {
                 if view.query.is_empty() {
@@ -508,14 +511,15 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
     let compact = row.width() < 480.0;
     let label_y = y - ui.painter().measure_text("Ag", font, None).y * 0.5;
     let mut end = row.max.x - 8.0;
-    let count = (run.last > run.first).then(|| format!("×{}", run.last - run.first + 1));
+    let count =
+        (run.last > run.first).then(|| format!("×{}", group_digits(run.last - run.first + 1)));
     if let Some(count) = &count {
         end -= ui.painter().measure_text(count, font, None).x + 14.0;
     }
     let link = source.filter(|_| !compact).map(|name| {
         let text = ui
             .text_mut()
-            .elide(name, font, (row.width() * 0.33).min(360.0), Elide::Start);
+            .elide(name, font, (row.width() * 0.33).min(360.0), Elide::Middle);
         let width = ui.painter().measure_text(&text, font, None).x;
         let rect = Rect::from_min_max(Pos2::new(end - width, row.min.y), Pos2::new(end, row.max.y));
         end = rect.min.x - 12.0;
@@ -540,7 +544,7 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
     if selected {
         ui.painter().selected_row(row, 0.0, &style);
     } else if resp.hovered {
-        ui.painter().rect_filled(row, 0.0, p.hover);
+        ui.painter().hovered_row(row, 0.0, &style);
     }
     if focus && view.keyboard {
         ui.painter()
@@ -764,8 +768,10 @@ impl Completion {
             let mut painter = ui.painter();
             if i == self.index {
                 painter.selected_row(rect, style.rounding.small, &style);
+            } else if hit.hovered {
+                painter.hovered_row(rect, style.rounding.small, &style);
             } else {
-                painter.rect_filled(rect, 0.0, if hit.hovered { p.hover } else { p.header });
+                painter.rect_filled(rect, 0.0, p.header);
             }
             let at = rect.min + Vec2::new(8.0, 4.0);
             let name_w = painter

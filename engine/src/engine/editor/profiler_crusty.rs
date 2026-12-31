@@ -5,7 +5,7 @@
 //! Info / Tracy popups are real floating windows.
 
 use super::dialogs_crusty::dialog_window;
-use super::widgets::{bar_button, segmented_control};
+use super::widgets::{bar_button, segmented_control, segmented_width};
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
@@ -14,8 +14,8 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::paint::{PaintCmd, Painter};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::widgets::{
-    paint_chevron, show_tooltip_for, Button, ButtonBar, ChevronDirection, ComboBox, DragValue,
-    EmptyState, FormRow, KeyCaps, Label, Popup, ScrollArea, SearchField, SectionTitle,
+    group_digits, paint_chevron, show_tooltip_for, Button, ButtonBar, ChevronDirection, ComboBox,
+    DragValue, EmptyState, FormRow, KeyCaps, Label, Popup, ScrollArea, SearchField, SectionTitle,
     SelectableValue,
 };
 use std::collections::HashMap;
@@ -45,18 +45,6 @@ fn duration_text(ms: f64) -> String {
 /// Top-left y so text of `font` px sits vertically centered in `rect`.
 fn text_y(rect: Rect, font: f32) -> f32 {
     rect.min.y + (rect.height() - font * 1.25) * 0.5
-}
-
-fn fmt_thousands(n: u64) -> String {
-    let s = n.to_string();
-    let mut out = String::with_capacity(s.len() + s.len() / 3);
-    for (i, ch) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
 }
 
 // ── entry point ─────────────────────────────────────────────────────────────
@@ -164,7 +152,19 @@ fn toolbar(
             state.toggle_pause();
         }
         ui.name_next("Clear");
-        if icon("delete", "Clear captured frames").show(ui).clicked {
+        let no_frames = state
+            .frame_history
+            .is_empty()
+            .then_some("No frames captured");
+        let no_scopes = state
+            .selected_frame()
+            .is_none_or(|frame| frame.total_scopes == 0)
+            .then_some("Select a frame with recorded calls");
+        if icon("delete", "Clear captured frames")
+            .blocked(no_frames)
+            .show(ui)
+            .clicked
+        {
             state.clear();
         }
         let views = [
@@ -185,7 +185,8 @@ fn toolbar(
                     }
                 });
         } else {
-            let rect = ui.allocate(Vec2::new(246.0, size));
+            let width = segmented_width(ui, &labels);
+            let rect = ui.allocate(Vec2::new(width, size));
             if let Some(i) = segmented_control(ui, "profiler_mode", rect, &labels, current, true) {
                 state.current_view = views[i];
             }
@@ -225,6 +226,7 @@ fn toolbar(
             if bar_button(icons.get("focus"), "Fit")
                 .ghost()
                 .tooltip("Fit frame (R)")
+                .blocked(no_scopes)
                 .show(ui)
                 .clicked
             {
@@ -236,6 +238,7 @@ fn toolbar(
                     .exact_size(Vec2::new(32.0, size))
                     .ghost()
                     .tooltip(hint)
+                    .blocked(no_scopes)
                     .show(ui)
                     .clicked
                 {
@@ -316,13 +319,13 @@ fn toolbar(
             }
             ui.separator();
             if !has_zoom && state.current_view == ProfilerView::Flamegraph {
-                if ui.menu_item_shortcut("Fit frame", "R", true) {
+                if ui.menu_item_blocked("Fit frame", Some("R"), no_scopes) {
                     state.reset_flamegraph_view();
                 }
-                if ui.menu_item_shortcut("Zoom in", "+", true) {
+                if ui.menu_item_blocked("Zoom in", Some("+"), no_scopes) {
                     zoom_center(state, width, 2.0);
                 }
-                if ui.menu_item_shortcut("Zoom out", "-", true) {
+                if ui.menu_item_blocked("Zoom out", Some("-"), no_scopes) {
                     zoom_center(state, width, 0.5);
                 }
                 ui.separator();
@@ -363,12 +366,12 @@ fn frame_info(
         {} threads, {} scopes  ·  {:.1} KB captured\n\
         {} frames  ·  Avg {:.2} ms ({:.0} FPS)\nMin {:.2} ms  ·  Max {:.2} ms",
         pace(dur, settings),
-        frame.frame_number,
+        group_digits(frame.frame_number),
         1000.0 / dur,
-        frame.thread_count(),
-        frame.total_scopes,
+        group_digits(frame.thread_count() as u64),
+        group_digits(frame.total_scopes as u64),
         frame.data_size_bytes as f64 / 1024.0,
-        stats.frame_count,
+        group_digits(stats.frame_count as u64),
         stats.avg_duration_ms,
         stats.avg_fps,
         stats.min_duration_ms,
@@ -554,13 +557,16 @@ fn frame_history(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     if let Some((i, hit)) = hovered_bar {
         let (orig, _) = display[i];
         let frame = &state.frame_history[orig];
+        let total = group_digits(total as u64);
         let range = match state.frame_history_mode {
             FrameHistoryMode::Live => format!(
                 "Frames {}–{} of {total}",
-                overflow - state.frame_history_scroll + 1,
-                total - state.frame_history_scroll
+                group_digits((overflow - state.frame_history_scroll + 1) as u64),
+                group_digits((overflow + n - state.frame_history_scroll) as u64)
             ),
-            FrameHistoryMode::Slowest => format!("Slowest {n} of {total} frames"),
+            FrameHistoryMode::Slowest => {
+                format!("Slowest {} of {total} frames", group_digits(n as u64))
+            }
         };
         let text = format!(
             "{}\n{range}\nClick to select and pause · Scroll for older frames",
@@ -596,7 +602,7 @@ fn frame_caption(ui: &mut Ui, state: &mut ProfilerState) {
     let intro = if paused { "Paused at frame" } else { "Frame" };
     let text = format!(
         "{intro} #{}  ·  {:.2} ms",
-        frame.frame_number,
+        group_digits(frame.frame_number),
         frame.duration_ms()
     );
     let limit = state.settings.slow_threshold_ms as f64;
@@ -630,6 +636,9 @@ fn frame_caption(ui: &mut Ui, state: &mut ProfilerState) {
             if Button::new("Fit")
                 .exact_size(Vec2::new(42.0, style.metrics.control_height))
                 .tooltip("Fit frame (R)")
+                .blocked(
+                    (frame.total_scopes == 0).then_some("No calls were recorded in this frame"),
+                )
                 .show(ui)
                 .clicked
             {
@@ -865,7 +874,7 @@ fn frame_share(duration: f64, total: f64) -> String {
     if percent > 0.0 && percent < 1.0 {
         "<1%".into()
     } else {
-        format!("{percent:.0}%")
+        format!("{}%", group_digits(percent.round() as u64))
     }
 }
 
@@ -886,7 +895,10 @@ fn call_list(
     let ms = frame.duration_ms().max(1e-6);
     let header = ui.allocate(Vec2::new(ui.available_size().x, 22.0));
     ui.painter().rect_filled(header, 0.0, p.header);
-    let heading = format!("{} CALLS  ·  LONGEST FIRST  ·  CLICK TO ZOOM", calls.len());
+    let heading = format!(
+        "{} CALLS  ·  LONGEST FIRST  ·  CLICK TO ZOOM",
+        group_digits(calls.len() as u64)
+    );
     ui.painter().text_family(
         header.min + Vec2::new(8.0, 4.0),
         &heading,
@@ -922,7 +934,7 @@ fn call_list(
                 if selected {
                     painter.selected_row(row, 0.0, &style);
                 } else if r.hovered {
-                    painter.rect_filled(row, 0.0, p.hover);
+                    painter.hovered_row(row, 0.0, &style);
                 }
                 if focus && !selected {
                     painter.rect_stroke(row, style.rounding.small, 1.0, p.focus_ring);
@@ -1028,9 +1040,12 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         ui.row(size, |ui| {
             ui.set_spacing(6.0);
             ui.name_next("show calls");
-            let r = Button::new(format!("{} Calls", frame.total_scopes))
+            let r = Button::new(format!("{} Calls", group_digits(frame.total_scopes as u64)))
                 .caret()
                 .tooltip("Zoom to any call, longest first")
+                .blocked(
+                    (frame.total_scopes == 0).then_some("No calls were recorded in this frame"),
+                )
                 .show(ui);
             if r.clicked {
                 Popup::toggle(ui, id);
@@ -1083,10 +1098,7 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             .any(|s| s.matches_filter_recursive(&query))
         {
             let rect = Rect::from_min_max(ui.cursor(), ui.available().max);
-            if EmptyState::new(&format!("Nothing matches “{}”", state.filter_text))
-                .button(Button::new("Clear search"))
-                .show(ui, rect)
-            {
+            if EmptyState::nothing_matches(&state.filter_text).show(ui, rect) {
                 state.filter_text.clear();
             }
             return;
@@ -1304,7 +1316,11 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                     ChevronDirection::disclosure(!collapsed),
                     fg_thread_text,
                 );
-                let label = format!("{} · {} scopes", thread.name, thread.scope_count());
+                let label = format!(
+                    "{} · {} scopes",
+                    thread.name,
+                    group_digits(thread.scope_count() as u64)
+                );
                 let label = p.elide(&label, font, header.width() - 28.0, Elide::End);
                 p.text(
                     Pos2::new(header.min.x + 23.0, text_y(header, font)),
@@ -1729,7 +1745,6 @@ fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let style = ui.style();
     let tv_header_sorted_col = style.palette.text;
     let tv_header_unsorted_col = style.palette.text_secondary;
-    let tv_hover_overlay = style.palette.text.with_alpha(0.04);
     let tv_stripe_overlay = style.palette.text.with_alpha(0.02);
     let tv_loc_col = style.palette.text_secondary;
     let tv_count_col = style.palette.text_secondary;
@@ -1792,7 +1807,7 @@ fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             let text = label.to_string();
             let mut p = ui.painter();
             if hover {
-                p.rect_filled(cell, Rounding::same(2.0 * s), tv_hover_overlay);
+                p.hovered_row(cell, style.rounding.small, &style);
             }
             let color = if sorted {
                 tv_header_sorted_col
@@ -1862,10 +1877,7 @@ fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             centered_message(ui, "No data for this frame");
         } else {
             let area = Rect::from_min_max(ui.cursor(), ui.available().max);
-            if EmptyState::new(&format!("Nothing matches “{}”", state.filter_text))
-                .button(Button::new("Clear search"))
-                .show(ui, area)
-            {
+            if EmptyState::nothing_matches(&state.filter_text).show(ui, area) {
                 state.filter_text.clear();
             }
         }
@@ -1890,7 +1902,7 @@ fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                         "{} · {} calls\n{}\nTotal {:.3} ms · Mean {:.3} ms\n\
                         Max {:.3} ms · Budget {budget:.2} ms",
                         st.name,
-                        st.call_count,
+                        group_digits(st.call_count as u64),
                         st.location,
                         st.total_time_ms(),
                         st.mean_time_ms(),
@@ -1900,7 +1912,7 @@ fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                 }
                 let mut p = ui.painter();
                 if hover {
-                    p.rect_filled(row, 0.0, tv_hover_overlay);
+                    p.hovered_row(row, 0.0, &style);
                 } else if i % 2 == 1 {
                     p.rect_filled(row, 0.0, tv_stripe_overlay);
                 }
@@ -1930,9 +1942,9 @@ fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                         _ => style.palette.text,
                     };
                     let text = match ci {
-                        0 => p.elide(&st.name, font, w - 12.0, Elide::End),
-                        1 => p.elide(&st.location, font, w - 18.0, Elide::Start),
-                        2 => st.call_count.to_string(),
+                        0 => p.elide(&st.name, font, w - 12.0, Elide::Middle),
+                        1 => p.elide_family(&st.location, font, w - 18.0, Elide::Middle, family),
+                        2 => group_digits(st.call_count as u64),
                         _ => value.map_or_else(|| "–".into(), duration_text),
                     };
                     if ci == 3 && frame_ms > 0.0 {
@@ -2207,10 +2219,7 @@ fn budget_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     if counters.is_empty() {
         if budgets.is_empty() {
             let rect = Rect::from_min_size(ui.cursor(), Vec2::new(width, 92.0));
-            if EmptyState::new(&format!("Nothing matches “{}”", state.filter_text))
-                .button(Button::new("Clear search"))
-                .show(ui, rect)
-            {
+            if EmptyState::nothing_matches(&state.filter_text).show(ui, rect) {
                 state.filter_text.clear();
             }
             ui.allocate(rect.size());
@@ -2248,7 +2257,7 @@ fn budget_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                 palette.text_secondary,
                 None,
             );
-            let text = value.map_or_else(|| "No data".to_string(), fmt_thousands);
+            let text = value.map_or_else(|| "No data".to_string(), group_digits);
             p.text_family(
                 card.min + Vec2::new(6.0, 20.0),
                 &text,
@@ -2284,7 +2293,7 @@ fn settings_popup(ui: &mut Ui, state: &mut ProfilerState) {
                     "Capacity",
                     &mut settings.history_capacity,
                     defaults.history_capacity,
-                    100.0..=10000.0,
+                    100..=10_000,
                     50.0,
                     "frames",
                 ),
@@ -2292,21 +2301,26 @@ fn settings_popup(ui: &mut Ui, state: &mut ProfilerState) {
                     "Maximum bars",
                     &mut settings.max_display_bars,
                     defaults.max_display_bars,
-                    50.0..=500.0,
+                    50..=500,
                     10.0,
                     "bars",
                 ),
             ] {
-                let help = format!("{}–{} {unit}", range.start(), range.end());
-                let mut field = *value as f32;
+                let help = format!(
+                    "{}–{} {unit}",
+                    group_digits(*range.start() as u64),
+                    group_digits(*range.end() as u64)
+                );
+                let mut field = *value as i32;
                 let response = FormRow::new(name)
                     .help(&help)
-                    .reset((*value != default).then(|| default.to_string()))
+                    .reset(
+                        (*value != default)
+                            .then(|| format!("{} {unit}", group_digits(default as u64))),
+                    )
                     .show(ui, |ui| {
-                        DragValue::new(&mut field)
-                            .range(range)
+                        DragValue::int(&mut field, range)
                             .unit(unit)
-                            .decimals(0)
                             .speed(step)
                             .width(ui.available_size().x)
                             .show(ui)
@@ -2340,17 +2354,34 @@ fn settings_popup(ui: &mut Ui, state: &mut ProfilerState) {
                 settings.frame_bar_scale = FrameBarScale::Auto;
             }
             SectionTitle::new("Time thresholds").show(ui);
-            ui.row(ui.style().metrics.control_height, |ui| {
-                for (name, fast, warn, slow) in [
-                    ("30 FPS", 5.0, 16.0, 33.33),
-                    ("60 FPS", 1.0, 5.0, 16.67),
-                    ("144 FPS", 0.5, 2.0, 6.9),
-                ] {
-                    if Button::new(name).show(ui).clicked {
-                        settings.fast_threshold_ms = fast;
-                        settings.warning_threshold_ms = warn;
-                        settings.slow_threshold_ms = slow;
-                    }
+            let presets = [(5.0, 16.0, 33.33), (1.0, 5.0, 16.67), (0.5, 2.0, 6.9)];
+            let thresholds = (
+                settings.fast_threshold_ms,
+                settings.warning_threshold_ms,
+                settings.slow_threshold_ms,
+            );
+            let active = presets
+                .iter()
+                .position(|&values| values == thresholds)
+                .unwrap_or(presets.len());
+            FormRow::new("Preset").show(ui, |ui| {
+                let rect = ui.allocate(Vec2::new(
+                    ui.available_size().x,
+                    ui.style().metrics.control_height,
+                ));
+                if let Some(i) = segmented_control(
+                    ui,
+                    "threshold presets",
+                    rect,
+                    &["30 FPS", "60 FPS", "144 FPS"],
+                    active,
+                    true,
+                ) {
+                    (
+                        settings.fast_threshold_ms,
+                        settings.warning_threshold_ms,
+                        settings.slow_threshold_ms,
+                    ) = presets[i];
                 }
             });
             let fast = settings.fast_threshold_ms;
@@ -2385,6 +2416,7 @@ fn settings_popup(ui: &mut Ui, state: &mut ProfilerState) {
                         DragValue::new(value)
                             .speed(0.1)
                             .range(range)
+                            .range_line(true)
                             .unit("ms")
                             .decimals(2)
                             .width(ui.available_size().x)
