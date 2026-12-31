@@ -537,9 +537,16 @@ press for the game.
 - **An Inspector row edits only when the user does.** A row that normalizes, clamps or
   fills in a default while it is drawn marks the scene unsaved as soon as its entity is selected.
   `a_look_at_an_object_is_no_edit` draws every component with odd values.
-- **While the game runs the Inspector's widgets are texts:** a script reads them with
-  `AssertWidget(…, text: …)` and not `value`. Runtime state is under `Live`:
+- **While the game runs the Inspector still edits values,** and nothing else: `App::edit_in_game` takes only
+  commands that are `is_of_values`. They do not enter the history, and Stop brings the scene back. It calls
+  `interrupt_edit` first, or a number that is half typed would go into the scene after it: the objects have the same ids.
+  Physics makes a body only once, so an edit of a Transform, Rigid Body or Collider has to go through `physics::BeforeEdit`.
+- **What the game made without an id cannot be edited,** as no command can name it, and its widgets are texts: a script reads them with
+  `AssertWidget(…, text: …)` and not `value`. So is runtime state, which is under `Live`:
   `dock/inspector/Live/Character Movement/Speed`.
+  What a graph spawns from a prefab has one.
+- **The game has no keys while a text field of the editor has them,** nor one that is still held after that.
+  Whatever gives it the mouse ends that (`give_mouse_to_game`).
 
 ### Layout profiles (per-document layouts)
 
@@ -1467,7 +1474,13 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   too small for the vertices. Nor does its shader cache tell the widths
   apart, so a run with 128 must not use the cache of runs with 256. `verify`
   still asks for 256, or every golden would be another: it happens about once
-  in some hundred runs, and more in a large world. `fly` compares no picture
+  in some hundred runs, and more in a large world. So `verify` starts a
+  scenario again, three starts at most, if a run looks like exactly this: on
+  Linux, SIGABRT, one of the lines of `BROKEN_HEAP` as the last one, and
+  nothing captured yet. One that saves files or has a server starts once. The
+  log says `started again` with the line. A heap that our own code breaks that
+  early can look the same: if that is in each run, or on one branch only, look
+  into it. `fly` compares no picture
   and uses AVX, which is 256 wide without the variable. Do the same for a run
   by hand.
 - **The goldens belong to one Mesa package.** `reference.json` records it.

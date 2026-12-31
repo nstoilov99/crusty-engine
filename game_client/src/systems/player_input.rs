@@ -26,14 +26,12 @@ impl System for PlayerInputSystem {
             return;
         };
 
-        // Activate each player's mapping context once (play-mode start).
+        // Activate each player's mapping context, also another one that somebody sets later.
         for (_, pi) in world.query::<&mut PlayerInput>().iter() {
-            if !pi.context_active {
-                if !input.has_context(&pi.mapping_context) {
-                    input.add_context(&pi.mapping_context);
-                }
-                pi.context_active = true;
+            if !input.has_context(&pi.mapping_context) {
+                input.add_context(&pi.mapping_context);
             }
+            pi.context_active = true;
         }
 
         let cams: Vec<(Option<Uuid>, f32)> = world
@@ -168,6 +166,23 @@ mod tests {
             "the mapping context 'global'",
         ];
         assert!(missing.iter().eq(expected), "{missing:?}");
+    }
+
+    /// Also one that is set while the game runs.
+    #[test]
+    fn a_player_turns_its_mapping_context_on() {
+        use rust_engine::engine::input::enhanced_action::InputActionSet;
+        let mut resources = Resources::new();
+        resources.insert(InputSubsystem::new(InputActionSet::new()));
+        let mut world = World::new();
+        let player = world.spawn((PlayerInput::default(),));
+        for name in ["gameplay", "vehicle"] {
+            let input = world.get::<&mut PlayerInput>(player);
+            input.expect("there").mapping_context = name.into();
+            PlayerInputSystem.run(&world, &mut resources, &mut CommandBuffer::new());
+            let input = resources.get::<InputSubsystem>().expect("there");
+            assert!(input.has_context(name), "{name}");
+        }
     }
 
     #[test]

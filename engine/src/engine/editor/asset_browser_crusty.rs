@@ -131,7 +131,7 @@ pub(super) fn type_icon_stem(t: AssetType) -> &'static str {
         AssetType::AnimGraph => "anim-graph",
         AssetType::Curve => "curve",
         AssetType::BlendSpace => "blend-space",
-        AssetType::Table => "list-view",
+        AssetType::Table => "table",
         AssetType::Unknown => "file",
     }
 }
