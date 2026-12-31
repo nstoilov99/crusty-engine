@@ -584,7 +584,7 @@ fn for_steps(
 #[test]
 fn parity_battery_replays() {
     let store = greybox_store();
-    for (id, _) in trace::EMBEDDED_TRACES {
+    for (id, ..) in trace::EMBEDDED_TRACES {
         let t = trace::load_embedded(id).unwrap_or_else(|e| {
             panic!("{e}; run `cargo test -p game_shared record_parity_traces -- --ignored`")
         });
@@ -616,7 +616,7 @@ fn a_player_stands_on_a_rock_and_is_stopped_by_a_tree() {
 #[test]
 #[ignore = "writes src/motion/traces/props.ron"]
 fn record_props_trace() {
-    let store = trace::props_store().unwrap();
+    let store = trace::own_world("props").unwrap().unwrap();
     let cfg = MotionConfig::default();
     let east = walk([1.0, 0.0], false, false);
     let (mut rests, mut blocked) = (0, 0);

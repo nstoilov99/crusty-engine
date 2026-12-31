@@ -3294,7 +3294,8 @@ impl App {
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
         let streamer = &self.core.world_streamer;
-        packet.props = streamer.frame_props(&self.core.draw_list, &self.core.materials)?;
+        packet.props =
+            streamer.frame_props(self.core.draw_list.forced_level, &self.core.materials)?;
         packet.local_lights = local_lights;
         if self.editor.viewport.settings.shading == Shading::Wireframe {
             packet.show_wireframe();

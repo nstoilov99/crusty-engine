@@ -10,15 +10,17 @@ mod mesh;
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::format::{collision_hash, CollisionManifest};
 use game_shared::net::schema::WORLD_COLLISION;
-use game_shared::props::{self, Prop, PropList};
+use game_shared::props::{self, Prop, PropKind, PropList};
 use game_shared::terrain::{sector_of, Terrain, SECTOR_CELLS};
 use game_shared::world_manifest::WorldManifest;
 use geometry::{Ground, Streamed};
 use glam::IVec2;
+use mesh::CollisionMeshGeometry;
 use rules::{Cache, Error, Made, Rule, Work};
 use rust_engine::engine::assets::asset_source::{self, clean, AssetFiles};
 use rust_engine::engine::assets::import;
 use rust_engine::engine::assets::mesh_import::load_mesh_binary_from_bytes;
+use rust_engine::engine::assets::model_loader::Model;
 use rust_engine::engine::collision::{collision_dir_rel, scene_name, world_manifest_rel};
 use rust_engine::engine::ecs::{ComponentRegistry, World};
 use rust_engine::engine::scene::{read_scene_with, scene_serializer::spawn_scene};
@@ -249,31 +251,12 @@ fn make(
         });
         model.ok()
     };
-    let (mut skinned, mut empty) = (Vec::new(), Vec::new());
-    for (i, kind) in kinds.into_iter().enumerate() {
-        let mut props = streamed.props.iter().flat_map(|it| &it.1);
-        let is_there = props.any(|prop| prop.kind as usize == i);
-        let path = kind.collision.filter(|_| is_there);
-        let model = path.and_then(|path| Some((read_model(&path)?, path)));
-        let shape = model.map(|(model, path)| {
-            let (shape, skipped) = mesh::model_collision_geometry(&model);
-            if skipped > 0 {
-                skinned.push(format!(
-                    "mesh '{path}' of a prop has {skipped} skinned submesh(es) — skipped"
-                ));
-            }
-            let shape = mesh::joined(shape);
-            if shape.indices.is_empty() {
-                empty.push(format!("'{path}' has nothing to collide with"));
-            }
-            shape
-        });
-        streamed.shapes.push(shape);
-    }
+    let mut of_props = Report::default();
+    streamed.shapes = read_shapes(kinds, &streamed.props, &mut read_model, &mut of_props);
     let name = scene_name(scene).unwrap_or_default();
     let cooked = geometry::cook_scene(&world, &name, streamed, &mut read_model, progress)?;
-    report.missing.extend(empty);
-    report.warnings.extend(skinned);
+    report.missing.extend(of_props.missing);
+    report.warnings.extend(of_props.warnings);
     report.warnings.extend(cooked.warnings);
 
     // The same on Windows, where it would have other line ends.
@@ -336,6 +319,37 @@ fn read_props(
         }
     }
     lists
+}
+
+/// What each kind of prop collides with: one entry for each, `None` if it stops nobody or no
+/// list has it. `read_model` tells of a mesh that cannot be read.
+fn read_shapes(
+    kinds: Vec<PropKind>,
+    lists: &[(String, Vec<Prop>)],
+    read_model: &mut impl FnMut(&str) -> Option<Model>,
+    report: &mut Report,
+) -> Vec<Option<CollisionMeshGeometry>> {
+    let there: HashSet<u32> = lists
+        .iter()
+        .flat_map(|it| &it.1)
+        .map(|it| it.kind)
+        .collect();
+    let mut shape = |(i, kind): (u32, PropKind)| {
+        let path = kind.collision.filter(|_| there.contains(&i))?;
+        let (shape, skipped) = mesh::model_collision_geometry(&read_model(&path)?);
+        if skipped > 0 {
+            report.warnings.push(format!(
+                "mesh '{path}' of a prop has {skipped} skinned submesh(es) — skipped"
+            ));
+        }
+        let shape = mesh::joined(shape);
+        if shape.indices.is_empty() {
+            let nothing = format!("'{path}' has nothing to collide with");
+            report.missing.push(nothing);
+        }
+        Some(shape)
+    };
+    (0..).zip(kinds).map(&mut shape).collect()
 }
 
 /// The heights of each cell. What cannot be read goes to `missing`.

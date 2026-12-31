@@ -10,8 +10,8 @@ use super::streamer::{LoadedWorld, WorldStreamer};
 use crate::engine::assets::asset_source::{self, AssetFiles};
 use crate::engine::assets::model_loader::read_model;
 use crate::engine::rendering::rendering_3d::{
-    DrawList, FrameProps, GeometryStore, MaterialStore, MeshManager, PropArena, PropStager,
-    StagedGpuMesh, StagedProps,
+    FrameProps, GeometryStore, MaterialStore, MeshManager, PropArena, PropStager, StagedGpuMesh,
+    StagedProps,
 };
 use game_shared::props::{self, PropKind, PropList};
 use glam::{IVec2, Vec2};
@@ -94,7 +94,7 @@ impl Props {
     /// others.
     pub(super) fn look_around(&mut self, is_near: impl Fn(IVec2) -> bool) {
         for (at, page) in &mut self.pages {
-            let is_shown = self.arena.contains(page.id);
+            let is_shown = self.arena.is_shown(page.id);
             let changed = match (is_near(*at), &page.state) {
                 (true, State::Loaded) if !is_shown => self.arena.show(page.id),
                 (false, State::Loaded) if is_shown => self.arena.hide(page.id),
@@ -241,11 +241,11 @@ impl WorldStreamer {
         kinds.map(|kind| kind.material.as_str())
     }
 
-    /// Those that a frame with this list draws. `materials` have been told of
+    /// Those that a frame draws, all in `forced_level` if there is one. `materials` have been told of
     /// [`Self::prop_materials`].
     pub fn frame_props(
         &self,
-        list: &DrawList,
+        forced_level: Option<usize>,
         materials: &MaterialStore,
     ) -> Result<Option<FrameProps>, Box<dyn Error>> {
         let Some(props) = &self.runtime.props else {
@@ -254,7 +254,7 @@ impl WorldStreamer {
         // What is wrong with one that is not there was said when it was loaded.
         let indices = self.prop_materials();
         let indices = indices.map(|path| materials.index(path).unwrap_or(0));
-        Ok(Some(props.arena.frame(list, indices.collect())?))
+        Ok(Some(props.arena.frame(forced_level, indices.collect())?))
     }
 
     /// The sectors of which a frame lacks props that the world has, or textures of them: its

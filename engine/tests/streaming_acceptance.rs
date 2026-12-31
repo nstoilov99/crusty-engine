@@ -594,7 +594,7 @@ fn ground_that_never_ends_does_not_keep_props_from_coming() {
 /// What `--late` and the flight tell of, by what a frame draws.
 #[test]
 fn a_frame_lacks_the_props_that_it_does_not_draw_with_all_their_textures() {
-    use rust_engine::engine::rendering::rendering_3d::{DeferredRenderer, DrawList, MaterialStore};
+    use rust_engine::engine::rendering::rendering_3d::{DeferredRenderer, MaterialStore};
     let _beside = beside_others();
     let Some(renderer) = headless_renderer() else {
         return;
@@ -628,7 +628,7 @@ fn a_frame_lacks_the_props_that_it_does_not_draw_with_all_their_textures() {
     let mut h = Harness::of(&scene, gpu.geometry.clone());
     h.streamer.synchronous = true;
     let lacks = |h: &Harness, materials: &MaterialStore| {
-        let frame = h.streamer.frame_props(&DrawList::default(), materials);
+        let frame = h.streamer.frame_props(None, materials);
         let frame = frame.expect("a frame");
         let lacks = h.streamer.without_props(frame.as_ref(), materials);
         lacks.into_iter().collect::<HashSet<_>>()

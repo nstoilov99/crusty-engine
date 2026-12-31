@@ -983,7 +983,8 @@ impl StandaloneApp {
         packet.sky = sky;
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
-        packet.props = (self.world_streamer).frame_props(&self.draw_list, &self.materials)?;
+        packet.props =
+            (self.world_streamer).frame_props(self.draw_list.forced_level, &self.materials)?;
         let (lights, warning) = self.local_lights.gather(
             self.game_world.hecs(),
             self.game_world

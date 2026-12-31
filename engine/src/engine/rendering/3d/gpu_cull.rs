@@ -14,7 +14,7 @@
 
 use super::geometry_store::{Detail, Limits, MeshGeometry};
 use super::mesh_manager::GpuMesh;
-use super::props::{FrameProps, LastPages, Snapshot, GROUP, NEW, PROP};
+use super::props::{FrameProps, LastPages, Snapshot, GROUP, PROP, PROP_INDEX};
 use super::shadow::{CASCADES, SHADOW_MAP_SIZE};
 use super::shadow_mesh::LEVELS;
 use super::skinning::{InstanceData, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS};
@@ -686,7 +686,7 @@ impl IndirectDraws {
             seen.drawn_triangles += triangles * u64::from(draw.command.instance_count);
             for &i in &draw.instances {
                 let (mesh, slot) = if i & PROP != 0 {
-                    let id = i & (NEW - 1);
+                    let id = i & PROP_INDEX;
                     let end = pages.partition_point(|p| p.first <= id);
                     let page = pages[..end].last().ok_or_else(|| format!("no prop {id}"))?;
                     let at = (id - page.first) as usize;
@@ -759,7 +759,7 @@ impl IndirectDraws {
 fn name(id: u32) -> String {
     match id & PROP {
         0 => format!("instance {id}"),
-        _ => format!("prop {}", id & (NEW - 1)),
+        _ => format!("prop {}", id & PROP_INDEX),
     }
 }
 
@@ -978,42 +978,34 @@ impl GpuCull {
         builder
             .fill_buffer(buffers.seen.clone(), 0)?
             .fill_buffer(buffers.counts.clone(), 0)?
-            .bind_descriptor_sets(PipelineBindPoint::Compute, self.layout.clone(), 0, set)?
-            .push_constants(self.layout.clone(), 0, push)?;
+            .bind_descriptor_sets(PipelineBindPoint::Compute, self.layout.clone(), 0, set)?;
         let ring = groups_of_64(instance_count, self.group_limit);
         let pages = groups_of_64(need.groups * GROUP, self.group_limit);
+        let over_pages = Push {
+            prop_groups: need.groups,
+            ..push
+        };
+        let commands = groups_of_64(need.meshes, self.group_limit);
         let passes = [
-            (&self.test, ring, false),
-            (&self.test, pages, true),
-            (&self.count, [need.chunks(), need.views, 1], false),
-            (&self.sum, [need.views, 1, 1], false),
-            (&self.list, ring, false),
-            (&self.list, pages, true),
-            (
-                &self.commands,
-                groups_of_64(need.meshes, self.group_limit),
-                false,
-            ),
+            (&self.test, ring, push),
+            (&self.test, pages, over_pages),
+            (&self.count, [need.chunks(), need.views, 1], push),
+            (&self.sum, [need.views, 1, 1], push),
+            (&self.list, ring, push),
+            (&self.list, pages, over_pages),
+            (&self.commands, commands, push),
         ];
-        for (pipeline, groups, over_pages) in passes {
+        for (pipeline, groups, push) in passes {
             if groups[0] == 0 {
                 continue;
             }
-            if over_pages {
-                let pages = Push {
-                    prop_groups: need.groups,
-                    ..push
-                };
-                builder.push_constants(self.layout.clone(), 0, pages)?;
-            }
-            builder.bind_pipeline_compute(pipeline.clone())?;
+            builder
+                .bind_pipeline_compute(pipeline.clone())?
+                .push_constants(self.layout.clone(), 0, push)?;
             // SAFETY: the shaders stay inside the buffers: `size` fits, the
             // meshes of the instances exist, and their ranks are below the
             // counts that the slots were given out by.
             unsafe { builder.dispatch(groups) }?;
-            if over_pages {
-                builder.push_constants(self.layout.clone(), 0, push)?;
-            }
         }
         Ok(IndirectDraws {
             pages: props.map(|p| p.snapshot.clone()),
