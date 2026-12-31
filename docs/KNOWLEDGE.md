@@ -2102,11 +2102,12 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **Particles, the grid and debug lines write no velocity.**
 - **The grid, debug lines and outline have no jitter, and the scene's depth has.** They are
   drawn over the finished picture, without a depth attachment, with
-  `frame.still_clip_from_relative`. What the scene hides of them they ask `scene_depth.glsl`,
-  which reads the depth between the texels: on a flat surface that is exact, so nothing
-  flickers on a floor. Where the four texels are more than a tenth of the depth apart it takes
-  the pixel's own. So at the edge of something in front, or on ground that is seen from
-  nearly along it, a pixel may still go on and off. A new pass over the picture does the same.
+  `frame.still_clip_from_relative`. What the scene hides of them they ask `scene_depth.glsl`.
+  While there is a jitter, or the scene has fewer pixels, it is bound to a depth of its own,
+  drawn without either (`still_depth_pass.rs`): the meshes once more, only for frames that
+  draw something over them. No depth that is made up from the jittered texels will do, as at
+  the edge of a surface the texel is of one side in one frame and of the other in the next. A
+  new pass over the picture reads the same set.
 
 ## Anti-aliasing Gotchas (M16.14)
 
@@ -2125,7 +2126,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **A pass has to say which of the two sizes it means** (M16.15): `render_size` is that of the
   scene and its depth, `output_size` that of the picture. Below 100% they differ, by a ratio
   that is not quite the same in x and y, since both are rounded. What is drawn over the picture
-  finds its place in the scene's depth with `scene_depth_here`.
+  reads a depth of the output size (`still_depth_pass.rs`).
 - **A pixel at 67% sees a texel near it in fewer frames,** so what is kept for a number of
   frames has to be kept for longer. With the wire's memory as at 100% a thin wire had 62 to 75%
   of its light, and with it by the share of texels 76 to 94%.

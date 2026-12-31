@@ -148,6 +148,8 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
    ├── Declare virtual resources (gbuffer textures, target)
    ├── Register passes with dependencies:
    │   ├── geometry: writes gbuffer (normal, albedo, material, emissive, velocity, reversed depth)
+   │   ├── still_depth (anti-aliased, with grid, outline or debug lines): the meshes' depth
+   │   │   once more without the jitter, which those three read
    │   ├── light_clusters (with point or spot lights): writes which lights reach what
    │   ├── sky (with a `Sky`): writes the sky's colour by direction
    │   ├── lighting: reads gbuffer, light clusters and sky, writes the HDR picture
@@ -1251,8 +1253,10 @@ they know nothing of it.
 - **Particles** have no velocity. They add how bright they are to the picture's alpha, and
   the mean counts less by the share that they have, in this frame or the last one.
 - **What is drawn over the picture** (grid, debug lines, outline) has no jitter and is not
-  resolved. A debug view shows values, and the lines of the wireframe have no velocity, so a
-  frame with one of these is not resolved either.
+  resolved. What the scene hides of it is asked of a depth without the jitter, of the output
+  size, which `still_depth_pass.rs` draws only for a resolved frame that has one of these. A
+  debug view shows values, and the lines of the wireframe have no velocity, so a frame with
+  one of these is not resolved either.
 - **The scene may have fewer pixels than the picture** (upsampling, M16.15).
   `render_scale_percent`, 50 to 100, is each side of the scene in percent of the picture's.
   All up to the resolve has the *render size*: the G-buffer, ambient occlusion, the light and
