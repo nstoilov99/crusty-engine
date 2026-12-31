@@ -12,14 +12,15 @@ use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, RectShape, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{KeyCaps, Label, ScrollArea, TextEdit};
+use crusty_gui::widgets::{EmptyState, HintStrip, ScrollArea, TextEdit};
 
 const WIDTH: f32 = 560.0;
 const ROW_H: f32 = 26.0;
 const MAX_LIST_H: f32 = ROW_H * 12.0;
 const ICON: f32 = 16.0;
 const PAD: f32 = 8.0;
-const FOOTER_H: f32 = 20.0;
+/// The list while it has no row: what says so, and its button.
+const NOTHING_H: f32 = 72.0;
 /// From the right edge of a row to where the group of a command begins.
 const GROUP_X: f32 = 230.0;
 
@@ -111,7 +112,10 @@ pub fn command_palette_panel(
                 }
 
                 inner.separator();
-                let list_h = ((count as f32) * ROW_H).clamp(ROW_H, MAX_LIST_H);
+                let list_h = match count {
+                    0 => NOTHING_H,
+                    count => (count as f32 * ROW_H).min(MAX_LIST_H),
+                };
                 let mut list = ScrollArea::new(list_h)
                     .auto_shrink(false)
                     .inset(0.0)
@@ -120,12 +124,15 @@ pub fn command_palette_panel(
                     let top = palette.selected as f32 * ROW_H;
                     list = list.reveal(top, top + ROW_H);
                 }
+                let mut clears = false;
                 list.show(inner, |ui| {
-                    let dim = ui.style().palette.text_secondary;
                     if count == 0 {
-                        let typed = palette.query.trim();
-                        let none = format!("{} \u{201c}{typed}\u{201d}", words.none);
-                        Label::new(none).color(dim).show(ui);
+                        let state = match palette.query.trim() {
+                            "" => EmptyState::new(words.empty),
+                            typed => EmptyState::nothing_matches(typed),
+                        };
+                        let room = ui.allocate(Vec2::new(ui.available().width(), NOTHING_H));
+                        clears = state.show(ui, room);
                     }
                     let mut was_recent = false;
                     for (row, entry) in palette.rows().enumerate() {
@@ -143,6 +150,12 @@ pub fn command_palette_panel(
                         }
                     }
                 });
+
+                if clears {
+                    palette.query.clear();
+                    palette.search();
+                    palette.takes_keys = true;
+                }
 
                 inner.separator();
                 footer(inner, palette);
@@ -192,7 +205,7 @@ pub fn command_palette_panel(
 fn footer(ui: &mut Ui, palette: &CommandPalette) {
     let style = ui.style();
     let (small, dim) = (style.fonts.small, style.palette.text_secondary);
-    let rect = ui.allocate(Vec2::new(ui.available().width(), FOOTER_H));
+    let rect = ui.allocate(Vec2::new(ui.available().width(), HintStrip::HEIGHT));
     let count = palette.rows().len();
     let count = match (palette.more, count) {
         (0, 1) => "1 result".to_string(),
@@ -206,20 +219,16 @@ fn footer(ui: &mut Ui, palette: &CommandPalette) {
 
     let enter = palette.rows().nth(palette.selected).and_then(Entry::enter);
     let keys = [
-        ("\u{2191}\u{2193}", Some("move")),
+        ("\u{2191}\u{2193}", Some("Move")),
         ("Enter", enter),
-        ("Esc", Some("close")),
+        ("Esc", Some("Close")),
     ];
-    let mut x = rect.min.x;
-    for (key, does) in keys {
-        let Some(does) = does else { continue };
-        let caps = KeyCaps::new(key).dim(true);
-        let caps_w = caps.width(ui);
-        caps.paint(ui, Pos2::new(x, rect.center().y));
-        x += caps_w + 5.0;
-        ui.painter().text(Pos2::new(x, top), does, small, dim, None);
-        x += ui.painter().measure_text(does, small, None).x + 14.0;
-    }
+    let keys: Vec<(&str, &str)> = keys
+        .into_iter()
+        .filter_map(|(key, does)| Some((key, does?)))
+        .collect();
+    let room = Rect::from_min_max(rect.min, Pos2::new(at.x - 12.0, rect.max.y));
+    HintStrip::new(&keys).show_in(ui, room);
 }
 
 /// Icon, name and what tells it from others. On the right its keys, or why it cannot be done.
@@ -249,8 +258,7 @@ fn entry_row(
         ui.painter()
             .selected_row(rect, style.rounding.small, &style);
     } else if hovered && is_enabled {
-        ui.painter()
-            .rect_filled(rect, style.rounding.small, style.palette.hover);
+        ui.painter().hovered_row(rect, style.rounding.small, &style);
     }
 
     let (body, small) = (style.fonts.body, style.fonts.small);
