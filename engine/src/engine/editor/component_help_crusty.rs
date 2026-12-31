@@ -742,7 +742,13 @@ fn page_title(
             let rect = Rect::from_center_size(Pos2::new(x + WAY * 0.5, middle), Vec2::splat(WAY));
             let arrow = Button::new("").icon(icons.get(icon).copied()).ghost();
             ui.name_next(name);
-            if arrow.tooltip(tip).enabled(is_there).at(rect).show(ui).clicked {
+            if arrow
+                .tooltip(tip)
+                .enabled(is_there)
+                .at(rect)
+                .show(ui)
+                .clicked
+            {
                 *clicked = Some(does);
             }
             x += WAY;

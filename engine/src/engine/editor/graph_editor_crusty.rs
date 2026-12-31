@@ -36,12 +36,12 @@ use super::anim_graph_preview::PANEL_INSTANCE_NAME;
 use super::anim_preview::{AnimParamEdit, AnimPreview, PANEL_INSTANCE_ID};
 use super::graph_editor::{
     alias_is_global, alias_name, alias_states, alias_states_value, anchored_comments,
-    centered_view, frame_view, nodes_captured_by_rect, opening_view, payload_reader_count, OpensAt,
+    centered_view, frame_view, nodes_captured_by_rect, opening_view, payload_reader_count,
     pin_type_label, prop_display, region_find_matches, retype_default_outcome, rule_scope_registry,
     variable_matches, variable_mismatch, variable_slug, variable_use_nodes, variables_view,
     watch_chip_text, AlignMode, Annotation, AnnotationDrag, AnnotationEdit, AnnotationResize,
     ConnectDrag, DomainError, FindState, GraphDomain, GraphEdit, GraphEditorState, GraphFragment,
-    GraphOpenRequest, MarqueeMode, NewVarDraft, NodeDrag, PaletteDragSource, PaletteState,
+    GraphOpenRequest, MarqueeMode, NewVarDraft, NodeDrag, OpensAt, PaletteDragSource, PaletteState,
     PayloadConfirm, PayloadDraft, PeekDrag, PeekDragKind, ResizeHandle, VarConfirm, VarDrop,
     VarListRow, Watch, ANNOTATION_MIN_H, ANNOTATION_MIN_W, BOOKMARK_SLOTS, DEFAULT_PAYLOAD_TYPE,
     TOAST_MS, WATCH_STALE_SECS,
@@ -3150,13 +3150,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
             Pos2::new(strip.min.x, strip.max.y),
             Pos2::new(ui.available().max.x, strip.max.y + preview_h),
         );
-        anim_chip_rect = Some(anim_preview_strip(
-            ui,
-            band,
-            state,
-            anim,
-            anim_instances,
-        ));
+        anim_chip_rect = Some(anim_preview_strip(ui, band, state, anim, anim_instances));
     }
     if let Some((chip, just_opened)) = anim_chip_rect.filter(|_| state.anim_picker) {
         let st = ui.style();
@@ -13283,7 +13277,13 @@ fn draw_nodes(
                 Vec2::new(srect.width(), (L4_BAR_H * m.scale * zoom).max(1.0)),
             );
             p.rect_filled(bar, Rounding::ZERO, tone.line);
-            far_name(&mut p, g, srect, m, fade(st.palette.text_secondary, dim, canvas_color(st)));
+            far_name(
+                &mut p,
+                g,
+                srect,
+                m,
+                fade(st.palette.text_secondary, dim, canvas_color(st)),
+            );
             continue;
         }
 
@@ -13596,7 +13596,13 @@ fn draw_nodes(
         }
 
         if !lod.glyphs() {
-            far_name(&mut p, g, srect, m, fade(st.palette.text_secondary, dim, bg));
+            far_name(
+                &mut p,
+                g,
+                srect,
+                m,
+                fade(st.palette.text_secondary, dim, bg),
+            );
         }
         if !lod.rows() {
             continue;
@@ -15160,7 +15166,11 @@ fn geoms_bbox<'a>(gs: impl Iterator<Item = &'a NodeGeom>) -> Option<(Vec2, Vec2)
 /// everything else leads to: that one, at the right.
 fn start_node(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<((Vec2, Vec2), OpensAt)> {
     use crate::engine::animation::graph::ANIM_PIPE_OUTPUT_TYPE_ID;
-    let output = state.doc.nodes.iter().find(|n| n.type_id == ANIM_PIPE_OUTPUT_TYPE_ID);
+    let output = state
+        .doc
+        .nodes
+        .iter()
+        .find(|n| n.type_id == ANIM_PIPE_OUTPUT_TYPE_ID);
     let output = output.and_then(|n| geoms.iter().find(|g| g.id == n.id));
     if let Some(end) = geoms_bbox(output.into_iter()) {
         return Some((end, OpensAt::Right));

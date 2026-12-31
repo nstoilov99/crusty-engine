@@ -190,9 +190,12 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
     let (small, mono) = (st.fonts.small, FontFamily::Mono);
     let at = Pos2::new(clock_x, bar.center().y - small * 0.62);
     let color = st.palette.text_secondary;
-    ui.painter().text_family(at, &clock, small, color, None, mono);
+    ui.painter()
+        .text_family(at, &clock, small, color, None, mono);
     // The room of a long clock, so that the hints stand still while it runs.
-    let clock_w = ui.painter().measure_text_family("000.00 s", small, None, mono);
+    let clock_w = ui
+        .painter()
+        .measure_text_family("000.00 s", small, None, mono);
     // As many of the hints as the bar has room for, the most useful first: a
     // narrow pane said nothing of how to turn the camera.
     if camera_hints {

@@ -286,7 +286,9 @@ impl Overlay {
     /// and those at the right: in the middle of the picture if it is free there. `None`
     /// without the room.
     fn free_in_row(&self, image: Rect, width: f32) -> Option<Rect> {
-        let left = [Some(self.tools), self.snap, self.view].into_iter().flatten();
+        let left = [Some(self.tools), self.snap, self.view]
+            .into_iter()
+            .flatten();
         let right = [self.speed, Some(self.full_size)].into_iter().flatten();
         let from = left.map(|group| group.max.x).fold(image.min.x, f32::max) + GROUP_GAP;
         let to = right.map(|group| group.min.x).fold(image.max.x, f32::min) - GROUP_GAP;
@@ -356,7 +358,16 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     let turns = ctx.play.camera_is_the_editors();
     let can_sculpt = ctx.ground.is_some();
     let sculpts = ctx.ground.as_ref().is_some_and(|it| it.mode.is_on());
-    let overlay = |snaps| Overlay::new(image_rect, ctx.strip_hidden, widths, turns, can_sculpt, snaps);
+    let overlay = |snaps| {
+        Overlay::new(
+            image_rect,
+            ctx.strip_hidden,
+            widths,
+            turns,
+            can_sculpt,
+            snaps,
+        )
+    };
     // The game has the mouse: the snapping, which nothing uses then, makes room for the
     // chip of the play state, so that the two are one row.
     let chip_w = (ctx.play.mode != PlayMode::Edit).then(|| play_chip(ui, ctx.play).width);
@@ -1423,7 +1434,10 @@ impl SnapTool {
             true => ("on", "Click to switch it off."),
             false => ("off", "Click to switch it on."),
         };
-        let tooltip = format!("{}: {state}\n{click} Hold Ctrl to turn it round.", self.tooltip);
+        let tooltip = format!(
+            "{}: {state}\n{click} Hold Ctrl to turn it round.",
+            self.tooltip
+        );
         let steps = match *on {
             true => format!("{} step\nChoose the step.", self.tooltip),
             false => format!(
@@ -1448,41 +1462,48 @@ impl SnapTool {
         }
         let before = *step;
         // A list that a key opened has the keyboard on the step that is chosen.
-        popup(ui, id, &split.list, SNAP_MENU_W, split.opens, |ui, starts| {
-            ui.named(self.name, |ui| {
-                for &offered in self.steps {
-                    let is_current = *step == offered;
-                    let row = SelectableValue::new(step, offered, self.text(offered)).show(ui);
-                    if starts && is_current {
-                        ui.ctx_mut().memory.focused_widget = Some(row.id);
+        popup(
+            ui,
+            id,
+            &split.list,
+            SNAP_MENU_W,
+            split.opens,
+            |ui, starts| {
+                ui.named(self.name, |ui| {
+                    for &offered in self.steps {
+                        let is_current = *step == offered;
+                        let row = SelectableValue::new(step, offered, self.text(offered)).show(ui);
+                        if starts && is_current {
+                            ui.ctx_mut().memory.focused_widget = Some(row.id);
+                        }
                     }
-                }
-                ui.separator();
-                let height = ui.style().metrics.control_height;
-                if !self.steps.contains(step) {
-                    let size = Vec2::new(ui.available().width(), height);
-                    let row = Rect::from_min_size(ui.cursor(), size);
-                    let style = ui.style();
-                    let rounding = style.rounding.small;
-                    ui.painter().selected_row(row, rounding, &style);
-                }
-                // A row, so that the word is level with the number in its field.
-                ui.row(height, |ui| {
-                    // Under the numbers above it.
-                    ui.add_space(8.0);
-                    Label::new("Custom").show(ui);
-                    ui.name_next("custom");
-                    DragValue::new(step)
-                        .range(self.range.clone())
-                        .speed(self.speed)
-                        .min_decimals(0)
-                        .decimals(5)
-                        .unit(self.unit)
-                        .width(CUSTOM_STEP_W)
-                        .show(ui);
+                    ui.separator();
+                    let height = ui.style().metrics.control_height;
+                    if !self.steps.contains(step) {
+                        let size = Vec2::new(ui.available().width(), height);
+                        let row = Rect::from_min_size(ui.cursor(), size);
+                        let style = ui.style();
+                        let rounding = style.rounding.small;
+                        ui.painter().selected_row(row, rounding, &style);
+                    }
+                    // A row, so that the word is level with the number in its field.
+                    ui.row(height, |ui| {
+                        // Under the numbers above it.
+                        ui.add_space(8.0);
+                        Label::new("Custom").show(ui);
+                        ui.name_next("custom");
+                        DragValue::new(step)
+                            .range(self.range.clone())
+                            .speed(self.speed)
+                            .min_decimals(0)
+                            .decimals(5)
+                            .unit(self.unit)
+                            .width(CUSTOM_STEP_W)
+                            .show(ui);
+                    });
                 });
-            });
-        });
+            },
+        );
         // Somebody who chooses a step wants it used.
         if *step != before {
             *on = true;
