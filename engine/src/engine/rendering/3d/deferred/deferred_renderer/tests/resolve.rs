@@ -119,6 +119,28 @@ fn a_still_picture_repeats_itself() {
     assert!(apart < 0.002, "{apart}");
 }
 
+/// The light turns from red to white, and nothing moves.
+#[test]
+fn a_light_that_goes_out_leaves_no_glow() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let camera = front().view();
+    let mut run = |color: [f32; 3]| -> Vec<Vec<Vec3>> {
+        scene.stage.shot.cut += 1;
+        scene.stage.light.directional_light_color = color;
+        for _ in 0..72 {
+            scene.draw(&camera, Some(0.0));
+        }
+        scene.stage.light.directional_light_color = [1.0; 3];
+        (0..64).map(|_| scene.draw(&camera, Some(0.0))).collect()
+    };
+    let (after, without) = (run([5.0, 1.0, 1.0]), run([1.0; 3]));
+    let left = [0, 7, 19, 39, 63].map(|frame| farthest(&after[frame], &without[frame]));
+    println!("glow {left:?}");
+    assert!(left[1] < 0.07 && left[4] < 0.007, "{left:?}");
+}
+
 #[test]
 fn a_cut_and_a_lost_frame_begin_anew() {
     let Some(mut scene) = Scene::new() else {

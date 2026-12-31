@@ -41,6 +41,8 @@ const float APART = 0.1;
 const float NEARER = 0.9;
 // Two depths are of one side of an edge if one is at least so much of the other.
 const float SAME = 0.97;
+// How far rounding may put a tint off, in parts of the brightness.
+const float ROUNDING = 0.005;
 // The largest number that a half float has, and the sky's distance.
 const float MOST = 65504.0;
 const float SKY = MOST;
@@ -67,6 +69,12 @@ vec3 above_both(vec3 middle, vec3 a, vec3 b) {
     a = middle - a;
     b = middle - b;
     return step(vec3(0.0), a * b) * min(abs(a), abs(b));
+}
+
+// What of `off` is left on the way to the middle of the box, once it is inside.
+float into_box(vec3 off, vec3 box) {
+    vec3 over = abs(off) / box;
+    return 1.0 / max(max(over.x, max(over.y, over.z)), 1.0);
 }
 
 vec3 to_ycocg(vec3 c) {
@@ -194,11 +202,12 @@ void main() {
             float still = max(1.0 - length(moved) / STILL, 0.0);
             float most_spread = mix(MOST_SPREAD.x, MOST_SPREAD.y, still);
             thin = moves ? vec2(0.0) : max(thin, HOLD * surface.ba);
-            vec3 over = abs(off) / max(most_spread * spread + thin.xyy, vec3(1e-5));
-            // A wrong tint means that the brightness is wrong too, but where all is grey a rounding
-            // error is a wrong tint: it must not move the brightness of what stands still.
-            float most_over = max(over.x, max(over.y, over.z));
-            before = mean + off / max(vec3(mix(most_over, over.x, still), vec2(most_over)), 1.0);
+            vec3 box = max(most_spread * spread + thin.xyy, vec3(1e-5));
+            float inside = into_box(off, box);
+            // A wrong tint means that the brightness is wrong too. But where all is grey a rounding
+            // error is a wrong tint, and it must not move the brightness of what stands still.
+            box.yz = max(box.yz, vec2(ROUNDING * max(before.x, mean.x)));
+            before = mean + off * vec3(mix(inside, into_box(off, box), still), vec2(inside));
             frames = min(abs(surface.g) + 1.0, mix(MOST_FRAMES.x, MOST_FRAMES.y, still));
             // Particles have no velocity, so where they are or were the mean is of little use.
             float shine = max(particles, textureLod(last_picture, last_uv, 0.0).a);
