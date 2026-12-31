@@ -1997,6 +1997,14 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   `cargo xtask fill-collision --server <address or name> --module <name>`, with `--zones` for a world
   of many, once all of its databases are published. It needs the login that published them. `publish.ps1`
   publishes a world of one zone and refuses one of many.
+- **A server has no abilities either until it is given them** (M18.7), by the same commands and with
+  the collision. `cargo xtask publish-data [--module <name>] [--zones]` gives a running server only those of
+  `content/data/abilities.table`, while people play: the one of `host`, or with `--server` one elsewhere. An ability without
+  a row is taken away, and the command says so. Publish Data in the table editor runs that command for the server and
+  the module of the Play settings, if that server is on this computer.
+- **The numbers of an ability come from its row.** `combat::ABILITIES` only says which there are and what each
+  does; a client asks `SpacetimeNetClient::abilities`. The server asks for the row in each step, so between two steps of a cast it may be another
+  one, or gone. What has to stay as it was goes into a row of its own, like the start and end of a cooldown.
 - **A world of four zones:** `cargo xtask host --zones --module <name>` (M17.2). Each zone of
   `content/world/greybox.world.ron` is a database: zone 0, where players start, has the name of the world,
   the others `<world>-<number>`. The program `fill_collision` reads that manifest, and the server gets

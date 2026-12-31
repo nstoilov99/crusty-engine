@@ -12,6 +12,7 @@ use game_client_net::prediction::Prediction;
 use game_client_net::{local_time_us, SpacetimeNetClient};
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::ChunkStore;
+use game_shared::combat::SLOTS;
 use game_shared::motion::MotionConfig;
 use game_shared::net::protocol::{ActorRef, ClientInput, ModuleAddr, NetId};
 use game_shared::net::schema::WORLD_COLLISION;
@@ -63,6 +64,8 @@ pub struct HudState {
     pub status: String,
     pub server_now_us: u64,
     pub own: Option<game_client_net::OwnCombat>,
+    /// Those of the server.
+    pub abilities: Option<Arc<game_shared::combat::Abilities>>,
     pub target: Option<HudTarget>,
 }
 
@@ -241,8 +244,8 @@ impl NetSession {
     }
 
     /// M7 D6: `next_target` cycles alive proxies nearest-first; `ability_1` to
-    /// `ability_4` cast the roster slots. Targeting is pure client selection state — the server
-    /// re-checks legality against the id sent with each cast.
+    /// `ability_4` cast what the server's abilities have in that slot. Targeting is pure
+    /// client selection state — the server re-checks legality against the id sent with each cast.
     fn target_and_cast(&mut self, wishes: &Wishes) {
         let candidates = self.replication.targetables();
         if self
@@ -269,11 +272,14 @@ impl NetSession {
             println!("net: target {}", replication::label(next.id));
         }
         if let Some(slot) = wishes.ability {
-            let def = &game_shared::combat::ABILITIES[slot];
-            let target = self.target.filter(|_| def.kind.hostile_targeted());
-            let row = target.and_then(|target| self.replication.row(target));
-            self.client
-                .cast_ability(def.id.0, row.map_or(0, |row| row.entity_id));
+            // The key of an ability that is taken away does nothing.
+            let abilities = self.client.abilities();
+            if let Some((def, _)) = abilities.as_ref().and_then(|all| all.in_slot(slot)) {
+                let target = self.target.filter(|_| def.kind.hostile_targeted());
+                let row = target.and_then(|target| self.replication.row(target));
+                self.client
+                    .cast_ability(def.id.0, row.map_or(0, |row| row.entity_id));
+            }
         }
     }
 
@@ -350,7 +356,9 @@ impl NetSession {
         HudState {
             status: self.status_line(),
             server_now_us: self.hud_server_now,
-            own: self.client.own_combat(),
+            // Its times mean nothing before the clock of the server is known.
+            own: self.client.own_combat().filter(|_| self.hud_server_now > 0),
+            abilities: self.client.abilities(),
             target,
         }
     }
@@ -395,14 +403,14 @@ impl NetSession {
 /// The actions that [`Wishes`] have a name for: on the ground, faster, up, and the next target.
 const ACTIONS: [&str; 4] = ["move", "sprint", "jump", "next_target"];
 
-fn ability_action(slot: usize) -> String {
-    format!("ability_{}", slot + 1)
+fn ability_action(slot: u8) -> String {
+    format!("ability_{slot}")
 }
 
 /// All the actions that a player on a server is read from.
 #[cfg(feature = "editor")]
 pub fn wished_actions() -> impl Iterator<Item = String> {
-    let abilities = (0..game_shared::combat::ABILITIES.len()).map(ability_action);
+    let abilities = (1..=SLOTS).map(ability_action);
     ACTIONS.map(String::from).into_iter().chain(abilities)
 }
 
@@ -414,7 +422,8 @@ struct Wishes {
     sprint: bool,
     jump: bool,
     next_target: bool,
-    ability: Option<usize>,
+    /// The slot.
+    ability: Option<u8>,
 }
 
 impl Wishes {
@@ -429,8 +438,7 @@ impl Wishes {
             sprint: input.digital(sprint),
             jump: input.just_pressed(jump),
             next_target: input.just_pressed(next_target),
-            ability: (0..game_shared::combat::ABILITIES.len())
-                .find(|slot| input.just_pressed(&ability_action(*slot))),
+            ability: (1..=SLOTS).find(|slot| input.just_pressed(&ability_action(*slot))),
         }
     }
 }
@@ -495,7 +503,7 @@ mod tests {
         assert!(run.sprint && run.jump);
         assert!(!wishes(&[Space]).jump, "it is held");
         assert!(wishes(&[Tab]).next_target);
-        for (slot, key) in [Digit1, Digit2, Digit3, Digit4].into_iter().enumerate() {
+        for (slot, key) in (1..).zip([Digit1, Digit2, Digit3, Digit4]) {
             assert_eq!(wishes(&[key]).ability, Some(slot));
         }
         assert_eq!(wishes(&[]), Wishes::default());

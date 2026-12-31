@@ -1,18 +1,20 @@
 //! M7 shared ability model (plan D1).
 //!
-//! Const roster + pure validation, compiled into both the server module and
-//! the client: the server enforces, the client (HUD, prediction of legality)
-//! reads the same data without asking. No live tuning — changes republish.
+//! Which abilities there are and what each does is code, compiled into both the server
+//! module and the client. Their numbers are rows ([`Ability`], M18.7): the file has them, and
+//! the database of a running server, where they can change while people play. A client goes
+//! by the rows of its server.
 //!
 //! All times are server micros (`ctx.timestamp` lineage); helpers convert
-//! from the roster's seconds.
+//! from seconds.
 
 use std::collections::BTreeMap;
 
 use schema::Schema;
 
 use crate::motion::{MotionConfig, MOVE_DT};
-use crate::table::{Mistake, TableRow};
+use crate::table::{CheckedTable, Mistake, Table, TableRow, TableType};
+use glam::Vec3;
 
 /// Global cooldown started by every cast.
 pub const GCD_SECS: f32 = 1.0;
@@ -63,22 +65,11 @@ impl AbilityKind {
     }
 }
 
+/// What an ability is and does. Its numbers are in its row ([`Ability`]).
 pub struct AbilityDef {
     pub id: AbilityId,
     /// That of its row in `data/abilities.table`.
     pub key: &'static str,
-    pub name: &'static str,
-    /// 0 = instant.
-    pub cast_secs: f32,
-    /// Per-ability cooldown; 0 = GCD-limited only.
-    pub cooldown_secs: f32,
-    pub mana_cost: f32,
-    /// Max cast distance (3D, row-to-row); radius for `NovaAoe`.
-    pub range_m: f32,
-    /// Damage dealt, or hp restored for `Heal`.
-    pub amount: f32,
-    /// Launch speed; only meaningful for `Projectile`.
-    pub projectile_speed_mps: f32,
     pub kind: AbilityKind,
 }
 
@@ -86,57 +77,31 @@ pub const ABILITIES: &[AbilityDef] = &[
     AbilityDef {
         id: STRIKE,
         key: "strike",
-        name: "Strike",
-        cast_secs: 0.0,
-        cooldown_secs: 0.0,
-        mana_cost: 0.0,
-        range_m: 3.0,
-        amount: 15.0,
-        projectile_speed_mps: 0.0,
         kind: AbilityKind::Strike,
     },
     AbilityDef {
         id: FIREBOLT,
         key: "firebolt",
-        name: "Firebolt",
-        cast_secs: 1.5,
-        cooldown_secs: 0.0,
-        mana_cost: 30.0,
-        range_m: 25.0,
-        amount: 25.0,
-        // Under MotionConfig gravity (20 m/s²) the ballistic ceiling is
-        // v²/g: 30 m/s reaches 45 m, comfortably past the 25 m cast range.
-        projectile_speed_mps: 30.0,
         kind: AbilityKind::Projectile,
     },
     AbilityDef {
         id: NOVA,
         key: "nova",
-        name: "Nova",
-        cast_secs: 0.0,
-        cooldown_secs: 8.0,
-        mana_cost: 40.0,
-        range_m: 8.0,
-        amount: 15.0,
-        projectile_speed_mps: 0.0,
         kind: AbilityKind::NovaAoe,
     },
     AbilityDef {
         id: HEAL,
         key: "heal",
-        name: "Heal",
-        cast_secs: 2.0,
-        cooldown_secs: 5.0,
-        mana_cost: 35.0,
-        range_m: 0.0,
-        amount: 30.0,
-        projectile_speed_mps: 0.0,
         kind: AbilityKind::Heal,
     },
 ];
 
-/// A row of `data/abilities.table`: the numbers of one ability. Which abilities there are
-/// is code ([`ability_of_key`]), since each needs its effects and its kind.
+/// How many number keys cast an ability, from 1.
+pub const SLOTS: u8 = 4;
+
+/// A row of `data/abilities.table`: the numbers of one ability. Which abilities there can be
+/// is code ([`ability_of_key`]), since each needs its effects and its kind. One without a row
+/// is taken away: nobody can cast it.
 #[derive(Debug, Clone, PartialEq, Default, Schema)]
 pub struct Ability {
     /// What the player reads.
@@ -225,22 +190,86 @@ impl TableRow for Ability {
                 }
             }
         }
-        let missing = ABILITIES.iter().filter(|def| !rows.contains_key(def.key));
-        mistakes.extend(missing.map(|def| Mistake {
-            row: None,
-            field: None,
-            place: None,
-            message: format!(
-                "the game has the ability '{}', and here is no row for it",
-                def.key
-            ),
-        }));
         mistakes
     }
 }
 
+/// The abilities of one table without a mistake, for the server and for whoever publishes
+/// them.
+#[derive(Debug)]
+pub struct Abilities {
+    pub rows: BTreeMap<String, Ability>,
+    /// That of the table ([`CheckedTable::hash`]).
+    pub hash: u64,
+}
+
+/// What a database that has none yet says in place of the hash. No table has this one in
+/// practice, and one that had it could not be published.
+pub const NO_ABILITIES: u64 = 0;
+
+impl Abilities {
+    /// Of the text of the file. The hash says nothing of a field that this program does not
+    /// know, so two programs could take different tables for the same one: such a table is
+    /// refused.
+    pub fn read(text: &str) -> Result<Self, Vec<Mistake>> {
+        let (table, mut mistakes) =
+            Table::parse(text, &[TableType::of::<Ability>()]).map_err(|mistake| vec![mistake])?;
+        // With the others: a name with a typo is a missing field and an unknown one.
+        mistakes.extend(Self::unpublishable(&table));
+        if !mistakes.is_empty() {
+            return Err(mistakes);
+        }
+        Self::of_checked(table.checked()?)
+    }
+
+    /// What is no mistake in the file, but keeps it from a server.
+    pub fn unpublishable(table: &Table) -> Vec<Mistake> {
+        let unknown = table.unknown_fields();
+        let mut mistakes: Vec<_> = unknown
+            .map(|(row, field)| Mistake::unknown(row, field))
+            .collect();
+        if table.rows().is_empty() {
+            let text = "a game without an ability is none to publish";
+            mistakes.push(Mistake::whole(text));
+        }
+        mistakes
+    }
+
+    fn of_checked(table: CheckedTable) -> Result<Self, Vec<Mistake>> {
+        let rows = table.rows::<Ability>();
+        let rows = rows.ok_or_else(|| vec![Mistake::whole("it is another table")])?;
+        let hash = table.hash();
+        Ok(Self { rows, hash })
+    }
+
+    /// Of the rows that a client gets from a server.
+    pub fn of(rows: BTreeMap<String, Ability>) -> Result<Self, Vec<Mistake>> {
+        Self::of_checked(Table::of(&rows).checked()?)
+    }
+
+    /// That of a number key, with what it does.
+    pub fn in_slot(&self, slot: u8) -> Option<(&'static AbilityDef, &Ability)> {
+        let (key, row) = self.rows.iter().find(|(_, row)| row.slot == slot)?;
+        Some((ABILITIES.iter().find(|def| def.key == key)?, row))
+    }
+
+    /// Those of the game that these do not have.
+    pub fn taken_away(&self) -> impl Iterator<Item = &'static str> + '_ {
+        let keys = ABILITIES.iter().map(|def| def.key);
+        keys.filter(|key| !self.rows.contains_key(*key))
+    }
+}
+
+/// The velocity with which a projectile starts to hit `to`: aimed above it by what it falls in
+/// the time of a straight flight. It follows nobody, so a target can outrun or dodge it.
+pub fn launch(from: Vec3, to: Vec3, speed: f32, gravity: f32) -> Vec3 {
+    let secs = from.distance(to).max(0.001) / speed;
+    let aim = to + Vec3::Z * 0.5 * gravity * secs * secs;
+    (aim - from).normalize() * speed
+}
+
 /// How fast a projectile has to be to hit a target `range_m` away on level ground, in
-/// whole m/s. The server aims it higher for its fall, by the time of a straight flight. A
+/// whole m/s. [`launch`] aims it higher for its fall, by the time of a straight flight. A
 /// slow one takes longer, and comes down before the target.
 fn slowest_projectile(range_m: f32) -> f32 {
     let gravity = MotionConfig::default().gravity;
@@ -289,7 +318,7 @@ pub enum CastError {
 /// Caster-local gate: alive → GCD → cooldown → mana (cheap early-outs
 /// first). `cooldown_ready_at_micros` is 0 when no cooldown row exists.
 pub fn can_cast(
-    def: &AbilityDef,
+    mana_cost: f32,
     now_micros: u64,
     gcd_until_micros: u64,
     cooldown_ready_at_micros: u64,
@@ -305,7 +334,7 @@ pub fn can_cast(
     if now_micros < cooldown_ready_at_micros {
         return Err(CastError::OnCooldown);
     }
-    if mana < def.mana_cost {
+    if mana < mana_cost {
         return Err(CastError::NotEnoughMana);
     }
     Ok(())
@@ -359,14 +388,10 @@ pub fn target_legal(
 mod tests {
     use super::*;
 
-    fn def(id: AbilityId) -> &'static AbilityDef {
-        ability(id).unwrap()
-    }
-
     #[test]
     fn roster_ids_unique_and_resolvable() {
         for (i, a) in ABILITIES.iter().enumerate() {
-            assert_eq!(ability(a.id).unwrap().name, a.name);
+            assert_eq!(ability(a.id).unwrap().key, a.key);
             for b in &ABILITIES[i + 1..] {
                 assert_ne!(a.id, b.id);
             }
@@ -376,46 +401,42 @@ mod tests {
 
     /// The steps are those of the server, from `complete_cast` on.
     #[test]
-    fn the_slowest_projectile_hits_a_target_at_its_range() {
+    fn the_slowest_and_the_fastest_projectile_hit_a_target() {
         use crate::collision::ChunkStore;
         use crate::motion::broadphase::Broadphase;
         use crate::motion::combat::{projectile_step, HitKind, Projectile, SweepOutcome};
-        use glam::Vec3;
         let cfg = MotionConfig::default();
         let (caster, target) = (1, 2);
         for range in 2..=100 {
             let range = range as f32;
-            let speed = slowest_projectile(range);
-            let eye = Vec3::Z * EYE_OFFSET_M;
-            let mut targets = Broadphase::new();
-            targets.insert(caster, Vec3::ZERO);
-            targets.insert(target, Vec3::X * range);
-            let secs = range / speed;
-            let aim = Vec3::X * range + Vec3::Z * 0.5 * cfg.gravity * secs * secs;
-            let mut bolt = Projectile {
-                pos: eye,
-                vel: aim.normalize() * speed,
-            };
-            let mut hit = None;
-            let store = ChunkStore::new();
-            let steps = (PROJECTILE_LIFETIME_SECS / MOVE_DT) as u32;
-            for step in 1..steps {
-                match projectile_step(&cfg, &store, &targets, bolt, cfg.gravity, MOVE_DT) {
-                    SweepOutcome::Flying(next) => bolt = next,
-                    // In the first step the server lets it out of its caster.
-                    SweepOutcome::Hit(h) if step == 1 => {
-                        assert_eq!(h.kind, HitKind::Entity { entity_id: caster });
-                        bolt.vel -= Vec3::Z * cfg.gravity * MOVE_DT;
-                        bolt.pos += bolt.vel * MOVE_DT;
-                    }
-                    SweepOutcome::Hit(h) => {
-                        hit = Some(h.kind);
-                        break;
+            for speed in [slowest_projectile(range), 200.0] {
+                let eye = Vec3::Z * EYE_OFFSET_M;
+                let mut targets = Broadphase::new();
+                targets.insert(caster, Vec3::ZERO);
+                targets.insert(target, Vec3::X * range);
+                let mut bolt = Projectile {
+                    pos: eye,
+                    vel: launch(eye, eye + Vec3::X * range, speed, cfg.gravity),
+                };
+                let mut hit = None;
+                let store = ChunkStore::new();
+                let steps = (PROJECTILE_LIFETIME_SECS / MOVE_DT) as u32;
+                for step in 1..steps {
+                    // As the server does it for two ticks.
+                    let passed = (step <= 2).then_some(caster);
+                    let step =
+                        projectile_step(&cfg, &store, &targets, passed, bolt, cfg.gravity, MOVE_DT);
+                    match step {
+                        SweepOutcome::Flying(next) => bolt = next,
+                        SweepOutcome::Hit(h) => {
+                            hit = Some(h.kind);
+                            break;
+                        }
                     }
                 }
+                let wanted = HitKind::Entity { entity_id: target };
+                assert_eq!(hit, Some(wanted), "{range} m, {speed} m/s");
             }
-            let wanted = HitKind::Entity { entity_id: target };
-            assert_eq!(hit, Some(wanted), "{range} m, {speed} m/s");
         }
     }
 
@@ -428,27 +449,27 @@ mod tests {
 
     #[test]
     fn can_cast_validation_chain() {
-        let nova = def(NOVA);
+        let cost = 40.0;
         let now = micros(100.0);
-        assert_eq!(can_cast(nova, now, 0, 0, 50.0, true), Ok(()));
-        assert_eq!(can_cast(nova, now, 0, 0, 50.0, false), Err(CastError::Dead));
+        assert_eq!(can_cast(cost, now, 0, 0, 50.0, true), Ok(()));
+        assert_eq!(can_cast(cost, now, 0, 0, 50.0, false), Err(CastError::Dead));
         assert_eq!(
-            can_cast(nova, now, now + 1, 0, 50.0, true),
+            can_cast(cost, now, now + 1, 0, 50.0, true),
             Err(CastError::GcdActive)
         );
         assert_eq!(
-            can_cast(nova, now, 0, now + 1, 50.0, true),
+            can_cast(cost, now, 0, now + 1, 50.0, true),
             Err(CastError::OnCooldown)
         );
         assert_eq!(
-            can_cast(nova, now, 0, 0, 39.9, true),
+            can_cast(cost, now, 0, 0, 39.9, true),
             Err(CastError::NotEnoughMana)
         );
         // Boundary: exactly at the end times / exact mana is castable.
-        assert_eq!(can_cast(nova, now, now, now, 40.0, true), Ok(()));
+        assert_eq!(can_cast(cost, now, now, now, 40.0, true), Ok(()));
         // Chain order: dead wins over everything else.
         assert_eq!(
-            can_cast(nova, now, now + 1, now + 1, 0.0, false),
+            can_cast(cost, now, now + 1, now + 1, 0.0, false),
             Err(CastError::Dead)
         );
     }

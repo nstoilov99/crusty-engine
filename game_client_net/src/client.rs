@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use game_shared::combat::{self, Abilities, Ability, AbilityId, NO_ABILITIES};
 use game_shared::net::local::local_port;
 use game_shared::net::packed_pose::PackedPose;
 use game_shared::net::protocol::{
@@ -25,12 +26,13 @@ use spacetimedb_sdk::{
 };
 
 use crate::module_bindings::{
-    cast_ability, despawn_npc, dev_damage, dev_new_character, dev_teleport, enter_world, ping,
-    run_parity_trace, submit_inputs, AbilityCooldownTableAccess, ActiveCastTableAccess, Config,
-    ConfigTableAccess, DbConnection, EntityCoarseTableAccess, InputSample, Npc, NpcTableAccess,
-    OwnPlayer, OwnPlayerTableAccess, ParityResultTableAccess, PingResultTableAccess, Player,
-    PlayerPos, PlayerPosTableAccess, PlayerTableAccess, ProjectileTableAccess, RemoteTables,
-    SubscriptionHandle, Tombstone, TombstoneTableAccess, ZoneTableAccess,
+    self as rows, cast_ability, despawn_npc, dev_damage, dev_new_character, dev_teleport,
+    enter_world, ping, run_parity_trace, submit_inputs, AbilityCooldownTableAccess,
+    AbilityTableAccess, ActiveCastTableAccess, Config, ConfigTableAccess, DbConnection,
+    EntityCoarseTableAccess, InputSample, Npc, NpcTableAccess, OwnPlayer, OwnPlayerTableAccess,
+    ParityResultTableAccess, PingResultTableAccess, Player, PlayerPos, PlayerPosTableAccess,
+    PlayerTableAccess, ProjectileTableAccess, RemoteTables, SubscriptionHandle, Tombstone,
+    TombstoneTableAccess, ZoneTableAccess,
 };
 
 /// Spike binding requirement 3: hard client-side cap on reducer calls.
@@ -82,9 +84,17 @@ pub struct OwnCombat {
     pub alive: bool,
     pub gcd_until_us: u64,
     pub respawn_at_us: u64,
-    /// `(ability_id, ready_at_us)` for every live cooldown row.
-    pub cooldowns: Vec<(u16, u64)>,
+    pub cooldowns: Vec<Cooldown>,
     pub active_cast: Option<ActiveCastView>,
+}
+
+/// One that runs. Both times are the server's: the ability may have another cooldown by now, or
+/// be gone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cooldown {
+    pub ability_id: u16,
+    pub start_us: u64,
+    pub ready_us: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -93,6 +103,23 @@ pub struct ActiveCastView {
     pub target_entity_id: u64,
     pub start_us: u64,
     pub finish_us: u64,
+}
+
+/// A row as it is in the table that the server got, with its key.
+fn ability(row: rows::Ability) -> Option<(String, Ability)> {
+    let def = combat::ability(AbilityId(row.id))?;
+    let ability = Ability {
+        name: row.name,
+        kind: def.kind,
+        slot: row.slot,
+        cast_secs: row.cast_secs,
+        cooldown_secs: row.cooldown_secs,
+        mana_cost: row.mana_cost,
+        range_m: row.range_m,
+        amount: row.amount,
+        projectile_speed_mps: row.projectile_speed_mps,
+    };
+    Some((def.key.to_string(), ability))
 }
 
 /// The zone that this database is. A database without a world has no number yet, and
@@ -227,6 +254,8 @@ pub struct SpacetimeNetClient {
     inputs_sent: u64,
     /// See [`Self::without_world_events`].
     world_events: bool,
+    /// See [`Self::abilities`]. With the last hash that was looked at.
+    abilities: (u64, Option<Arc<Abilities>>),
     /// Epoch stamped onto outgoing inputs, mirrored from the own row.
     input_epoch: u32,
     /// Last own-row state emitted as `OwnStateAck` — `None` until the row
@@ -275,6 +304,7 @@ impl SpacetimeNetClient {
             pending_inputs: Vec::new(),
             inputs_sent: 0,
             world_events: true,
+            abilities: (NO_ABILITIES, None),
             input_epoch: 0,
             last_own_state: None,
             last_ping: None,
@@ -371,6 +401,26 @@ impl SpacetimeNetClient {
         }
     }
 
+    /// The abilities that the server has now, all of one table. `None` until they are there;
+    /// one without a row is taken away.
+    pub fn abilities(&mut self) -> Option<Arc<Abilities>> {
+        let conn = self.conn.as_ref()?;
+        let hash = conn.db.config().id().find(&0)?.abilities_hash;
+        // Rows and hash come together, in one step of the server.
+        if self.abilities.0 != hash {
+            self.abilities.0 = hash;
+            let rows = conn.db.ability().iter().filter_map(ability).collect();
+            match Abilities::of(rows).ok().filter(|new| new.hash == hash) {
+                Some(new) => self.abilities.1 = Some(Arc::new(new)),
+                None => log::error!(
+                    "the server's abilities ({hash:016x}) are none that this client knows: \
+                     it shows those from before"
+                ),
+            }
+        }
+        self.abilities.1.clone()
+    }
+
     /// Own combat state from the client cache (M7 D6), polled per frame.
     /// `None` until the own row is in the cache.
     pub fn own_combat(&self) -> Option<OwnCombat> {
@@ -381,7 +431,11 @@ impl SpacetimeNetClient {
             .ability_cooldown()
             .iter()
             .filter(|c| c.entity_id == p.entity_id)
-            .map(|c| (c.ability_id, c.ready_at_micros.max(0) as u64))
+            .map(|c| Cooldown {
+                ability_id: c.ability_id,
+                start_us: c.started_at_micros.max(0) as u64,
+                ready_us: c.ready_at_micros.max(0) as u64,
+            })
             .collect();
         let active_cast = conn
             .db
@@ -636,6 +690,7 @@ impl SpacetimeNetClient {
         self.repl_anchor = None;
         self.pending_repl = None;
         self.enter_world_sent = false;
+        self.abilities = (NO_ABILITIES, None);
         self.pending_inputs.clear();
         self.input_epoch = 0;
         self.last_own_state = None;
@@ -665,6 +720,7 @@ impl SpacetimeNetClient {
         // Permanent subscription set (plan D3): config + tombstones + own rows.
         let queries = vec![
             "SELECT * FROM config".to_string(),
+            "SELECT * FROM ability".to_string(),
             // Its database has the world's name.
             format!("SELECT * FROM zone WHERE zone_id = {START_ZONE}"),
             "SELECT * FROM tombstone".to_string(),
