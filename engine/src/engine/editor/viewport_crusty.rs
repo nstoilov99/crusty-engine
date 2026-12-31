@@ -94,7 +94,7 @@ pub struct ViewportPanelCtx<'a> {
     pub full_size: bool,
     /// The chord that switches `full_size`.
     pub full_size_key: Option<&'a str>,
-    /// The chord of Focus Selection.
+    /// The chord of Frame Selection.
     pub focus_key: Option<&'a str>,
     /// The game has the mouse and the keys, so none of them are for the tools.
     pub game_has_mouse: bool,
@@ -142,7 +142,7 @@ pub struct ViewportAction {
     pub picks_at: Option<glam::Vec2>,
     /// A prefab, by its path, was dropped on the picture, at a place as [`PictureClick::at`].
     pub dropped: Option<(String, glam::Vec2)>,
-    /// Bring what is selected into view, as Focus Selection does.
+    /// Bring what is selected into view, as Frame Selection does.
     pub frame_selection: bool,
     /// What is to become of what was changed while the game ran.
     pub changes: Option<ChangesAnswer>,
@@ -998,7 +998,7 @@ fn brush_hints(ui: &mut Ui, image: Rect, brush: &BrushSummary) {
     leave_hints(ui, image, &hints);
 }
 
-/// How to move in the scene. `focus` is the key of Focus Selection.
+/// How to move in the scene. `focus` is the key of Frame Selection.
 fn camera_hints(ui: &mut Ui, image: Rect, focus: Option<&str>) {
     let mut hints = vec![
         ("", "Right-drag to look around"),

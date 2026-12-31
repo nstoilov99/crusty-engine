@@ -14,7 +14,8 @@ use crusty_gui::widgets::{Button, FilterChip, Popup, ScrollArea, Slider};
 
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, BrowserKind, ViewMode};
 use super::asset_browser_crusty::{
-    path_name, push_create_event, truncate_to_width, type_color, type_item, CREATE_ENTRIES,
+    path_name, picture_size_key, push_create_event, truncate_to_width, type_color, type_item,
+    PictureSize, CREATE_ENTRIES,
 };
 use super::icons::{own_colors, paint_icon};
 use super::import_name::NameRow;
@@ -60,11 +61,56 @@ pub(super) fn asset_toolbar(
     );
     let (y, inline) = tools(ui, row, panel, icons, count);
     let mut y = y + ROW_GAP;
-    if !inline && row.max.y - y > 115.0 {
+    if !inline && chips_fit_below(row, y) {
         y = chips(ui, row, y, panel);
     }
     ui.add_space(y - area.min.y);
     ui.separator();
+}
+
+/// Whether the chips of the types have room from `y` on, and the assets below them.
+fn chips_fit_below(row: Rect, y: f32) -> bool {
+    row.max.y - y > 115.0
+}
+
+/// Under this width the search has a row of its own.
+const OWN_SEARCH_W: f32 = 280.0;
+
+/// How the room of the tools is shared.
+#[derive(Clone, Copy)]
+struct Layout {
+    one_row: bool,
+    has_size: bool,
+    /// The count, the slider and the keys of the views.
+    views_w: f32,
+    path_w: f32,
+    /// What Add, the search and the filter have.
+    left_w: f32,
+}
+
+impl Layout {
+    fn new(width: f32, around_search: f32, views_w: f32, can_size: bool) -> Self {
+        let one_row = width >= around_search + SEARCH_MIN_W + views_w + 165.0;
+        let has_size = can_size && one_row && width >= 820.0;
+        let views_w = views_w + if has_size { SIZE_W + 28.0 } else { 0.0 };
+        let path_w = match one_row {
+            true => {
+                (width - around_search - views_w - SEARCH_MAX_W - GAP * 2.0).clamp(145.0, 240.0)
+            }
+            false => 0.0,
+        };
+        let left_w = match one_row {
+            true => width - views_w - path_w - GAP * 2.0,
+            false => width,
+        };
+        Self {
+            one_row,
+            has_size,
+            views_w,
+            path_w,
+            left_w,
+        }
+    }
 }
 
 /// Search and filter on the left, views on the right, or below when the panel is too
@@ -77,13 +123,6 @@ fn tools(
     count_text: &str,
 ) -> (f32, bool) {
     let width = row.width();
-    let title = match panel.type_filter.len() {
-        0 => "Filter".to_string(),
-        n => format!("Filter ({n})"),
-    };
-    let filter = bar_button(None, &title)
-        .caret()
-        .tooltip("Filter by asset type");
     // Keep an open menu anchored when the first check adds the count.
     let widest = bar_button(None, "Filter (99)").caret();
     let filter_w = widest.desired_size(ui).x;
@@ -99,31 +138,39 @@ fn tools(
     let add_w = add.desired_size(ui).x;
     let views_w = 2.0 * BUTTON + GAP;
     let has_room = width + INSET * 2.0 >= FOLDERS_MIN_W;
+    // At the side of the window the search has a row of its own, and all of it.
+    let own_search = width + INSET * 2.0 < OWN_SEARCH_W;
     let around_search = add_w + filter_w + GAP * 2.0 + if has_room { BUTTON + GAP } else { 0.0 };
     let style = ui.style();
+    let picture = ui.ctx().memory.data_get::<PictureSize>(picture_size_key());
+    let picture = picture.and_then(|it| it.0);
+    let can_size = panel.view_mode == ViewMode::Grid && picture.is_some();
     let count_size =
         ui.painter()
             .measure_text_family(count_text, style.fonts.small, None, FontFamily::Mono);
-    let count_w = if width >= views_w + 160.0 {
-        count_size.x.max(64.0) + GAP
-    } else {
-        0.0
+    let count_w = count_size.x.max(64.0) + GAP;
+    let layout = |count_w: f32| Layout::new(width, around_search, views_w + count_w, can_size);
+    // The count is the first to go: before the search gets smaller.
+    let with_count = layout(count_w);
+    let has_count = match layout(0.0).one_row {
+        true => {
+            let room = around_search + SEARCH_MAX_W + 2.0 * GAP;
+            with_count.one_row && with_count.left_w >= room
+        }
+        false => width >= views_w + 160.0,
     };
-    let views_w = views_w + count_w;
-    let one_row = width >= around_search + SEARCH_MIN_W + views_w + 165.0;
-    let has_size = panel.view_mode == ViewMode::Grid && one_row && width >= 820.0;
-    let views_w = views_w + if has_size { SIZE_W + 28.0 } else { 0.0 };
-    let path_w = if one_row {
-        (width - around_search - views_w - SEARCH_MAX_W - GAP * 2.0).clamp(145.0, 240.0)
-    } else {
-        0.0
+    let count_w = if has_count { count_w } else { 0.0 };
+    let Layout {
+        one_row,
+        has_size,
+        views_w,
+        path_w,
+        left_w,
+    } = layout(count_w);
+    let search_w = match own_search {
+        true => width,
+        false => (left_w - around_search).clamp(40.0, SEARCH_MAX_W),
     };
-    let left_w = if one_row {
-        width - views_w - path_w - GAP * 2.0
-    } else {
-        width
-    };
-    let search_w = (left_w - around_search).clamp(40.0, SEARCH_MAX_W);
     let mut x = row.min.x;
     let mut next = |w: f32| {
         let rect = Rect::from_min_size(Pos2::new(x, row.min.y), Vec2::new(w, BUTTON));
@@ -168,7 +215,14 @@ fn tools(
             }
         });
     });
-    at(ui, next(search_w), "search", |ui| {
+    let search_rect = match own_search {
+        true => Rect::from_min_size(
+            Pos2::new(row.min.x, row.min.y + BUTTON + ROW_GAP),
+            Vec2::new(width, BUTTON),
+        ),
+        false => next(search_w),
+    };
+    at(ui, search_rect, "search", |ui| {
         let hint = if search_w < SEARCH_MIN_W {
             "Search"
         } else {
@@ -177,7 +231,6 @@ fn tools(
         search_field(ui, "search", &mut panel.search_text, hint, search_w);
     });
     let filter_rect = next(filter_w);
-    filter_menu(ui, filter_rect, filter, &mut panel.type_filter, icons);
     let chip_space = Rect::from_min_max(
         Pos2::new(filter_rect.max.x + GAP, row.min.y),
         Pos2::new(row.max.x - views_w - GAP, row.min.y + BUTTON),
@@ -188,23 +241,35 @@ fn tools(
         .map(|kind| filter_chip(*kind).desired_size(ui).x + CHIP_GAP)
         .sum::<f32>();
     let inline = one_row && chip_space.width() >= needed;
+    let top = match (one_row, own_search) {
+        (true, _) => row.min.y,
+        (false, false) => row.min.y + BUTTON + ROW_GAP,
+        (false, true) => row.min.y + 2.0 * (BUTTON + ROW_GAP),
+    };
+    // The types are told once: by their chips, or by their number where those have no room.
+    let has_chips = inline || chips_fit_below(row, top + BUTTON + ROW_GAP);
+    let title = match panel.type_filter.len() {
+        n if n > 0 && !has_chips => format!("Filter ({n})"),
+        _ => "Filter".to_string(),
+    };
+    let filter = bar_button(None, &title)
+        .caret()
+        .tooltip("Filter by asset type");
+    filter_menu(ui, filter_rect, filter, &mut panel.type_filter, icons);
     if inline {
         chips(ui, chip_space, row.min.y, panel);
     }
 
-    let top = if one_row {
-        row.min.y
-    } else {
-        row.min.y + BUTTON + ROW_GAP
-    };
     let mut x = row.max.x - views_w;
     if !one_row {
         let mut path_row = row;
-        path_row.max.x = x - GAP;
+        path_row.max.x = if own_search { row.max.x } else { x - GAP };
         path(ui, path_row, top, panel);
     }
+    // With a row for the search, the views are beside Add and Filter.
+    let views_top = if own_search { row.min.y } else { top };
     let mut next = |w: f32| {
-        let rect = Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, BUTTON));
+        let rect = Rect::from_min_size(Pos2::new(x, views_top), Vec2::new(w, BUTTON));
         x += w + GAP;
         rect
     };
@@ -241,7 +306,8 @@ fn tools(
                 .width(SIZE_W)
                 .quiet()
                 .show(ui);
-            ui.tooltip_for(slider.rect, "Tile size");
+            let size = picture.unwrap_or_default();
+            ui.tooltip_for(slider.rect, &format!("Picture size: {size:.0} px"));
         });
     }
     ui.tab_group("asset views", |ui| {

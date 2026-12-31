@@ -53,20 +53,6 @@ impl ProfileScope {
             .sum::<usize>()
     }
 
-    /// The time that is in no call inside this one.
-    pub fn own_ns(&self) -> i64 {
-        let inside: i64 = self.children.iter().map(|call| call.duration_ns).sum();
-        (self.duration_ns - inside).max(0)
-    }
-
-    /// It does no work of its own: it waits for another thread, for the screen or for a
-    /// timer. To make it faster, one looks at what it waits for.
-    pub fn only_waits(&self) -> bool {
-        let name = self.name.to_lowercase();
-        let waits = ["wait", "sleep", "vsync", "idle", "acquire_image"];
-        waits.iter().any(|word| name.contains(word)) || name == "present"
-    }
-
     /// Check if this scope matches a filter string (case-insensitive)
     pub fn matches_filter(&self, filter_lower: &str) -> bool {
         self.name.as_ref().to_lowercase().contains(filter_lower)
@@ -142,29 +128,6 @@ impl ProfileFrame {
     pub fn thread_count(&self) -> usize {
         self.threads.len()
     }
-
-    /// The call that took the most time of its own, with the name of its thread: where to
-    /// look first in a slow frame. Not one that only waits, however long.
-    pub fn longest(&self) -> Option<(&str, &ProfileScope)> {
-        fn visit<'a>(
-            thread: &'a str,
-            calls: &'a [ProfileScope],
-            best: &mut Option<(&'a str, &'a ProfileScope)>,
-        ) {
-            for call in calls {
-                let is_longer = best.is_none_or(|(_, other)| call.own_ns() > other.own_ns());
-                if is_longer && !call.only_waits() {
-                    *best = Some((thread, call));
-                }
-                visit(thread, &call.children, best);
-            }
-        }
-        let mut best = None;
-        for thread in &self.threads {
-            visit(&thread.name, &thread.scopes, &mut best);
-        }
-        best.filter(|(_, call)| call.own_ns() > 0)
-    }
 }
 
 /// Aggregated scope statistics for table view
@@ -231,17 +194,15 @@ pub enum FrameHistoryMode {
 pub struct ProfilerSettings {
     /// Grid line spacing in milliseconds
     pub grid_spacing_ms: f32,
-    /// Duration threshold for "fast" scopes (green)
-    pub fast_threshold_ms: f32,
-    /// Duration threshold for "warning" scopes (yellow)
+    /// The time of a call that takes longer is yellow.
     pub warning_threshold_ms: f32,
-    /// Duration threshold for "slow" scopes (orange/red)
+    /// The budget of a frame: what is over it is red.
     pub slow_threshold_ms: f32,
     /// Number of sub-divisions between major grid lines (0 = no sub-grid)
     pub sub_grid_divisions: u8,
     /// Maximum frames to keep in history (default: 300)
     pub history_capacity: usize,
-    /// Maximum bars to show in frame history chart (0 = auto based on width)
+    /// Maximum bars to show in frame history chart, as far as they have room
     pub max_display_bars: usize,
 }
 
@@ -249,7 +210,6 @@ impl Default for ProfilerSettings {
     fn default() -> Self {
         Self {
             grid_spacing_ms: 1.0,
-            fast_threshold_ms: 1.0,
             warning_threshold_ms: 5.0,
             slow_threshold_ms: super::budget::FRAME_BUDGET.total_budget_ms as f32, // 60 FPS budget
             sub_grid_divisions: 4, // 4 sub-divisions by default
@@ -265,10 +225,9 @@ impl ProfilerSettings {
             && (50..=500).contains(&self.max_display_bars)
             && [0.1, 0.5, 1.0, 2.0, 5.0, 10.0].contains(&self.grid_spacing_ms)
             && [0, 2, 4, 5, 10].contains(&self.sub_grid_divisions)
-            && self.fast_threshold_ms >= 0.1
-            && self.warning_threshold_ms >= self.fast_threshold_ms + 0.1
+            && self.warning_threshold_ms >= 0.1
             && self.slow_threshold_ms >= self.warning_threshold_ms + 0.1
-            && self.slow_threshold_ms <= 100.0
+            && self.slow_threshold_ms <= 1000.0
     }
 }
 
@@ -404,6 +363,8 @@ pub struct ProfilerState {
     frame_stats_last_frame_number: Option<u64>,
     /// Scroll offset for frame history (0 = show newest frames)
     pub frame_history_scroll: usize,
+    /// The history has to bring the selected frame into view, once
+    pub shows_selected_frame: bool,
     /// Frame history display mode (Live = chronological, Slowest = sorted by duration)
     pub frame_history_mode: FrameHistoryMode,
     /// Tracy profiler state
@@ -446,6 +407,7 @@ impl Default for ProfilerState {
             cached_frame_stats: None,
             frame_stats_last_frame_number: None,
             frame_history_scroll: 0,
+            shows_selected_frame: false,
             frame_history_mode: FrameHistoryMode::default(),
             tracy_state: TracyState::new(),
             show_tracy_popup: false,

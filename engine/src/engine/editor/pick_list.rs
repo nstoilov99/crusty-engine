@@ -225,6 +225,7 @@ impl PickList<'_> {
     /// `12 materials`, and `2 of 12 materials` with a search.
     fn count(&self, found: usize, all: usize) -> String {
         let what = self.hint.strip_prefix("Search ").unwrap_or_default();
+        let what = what.strip_suffix(" to add").unwrap_or(what);
         match found == all {
             true => format!("{all} {what}"),
             false => format!("{found} of {all} {what}"),

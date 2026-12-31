@@ -5606,7 +5606,7 @@ impl App {
             packet.viewport_dimensions = Some([vp_w_now, vp_h_now]);
             packet.camera = self.editor.viewport.camera.view();
         }
-        // The interface can cut too (Focus Selection, Play, Stop). Then the
+        // The interface can cut too (Frame Selection, Play, Stop). Then the
         // camera is from after the cut and the meshes are from before it, so
         // the next frame starts again as well.
         packet.camera.shot = Shot {

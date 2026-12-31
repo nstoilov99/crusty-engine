@@ -193,11 +193,23 @@ fn name_lines<'a>(
             high = mid;
         }
     }
-    // Prefer a boundary between words if the second line will still fit.
-    let mut split = name[..low]
-        .rfind(['_', ' ', '-'])
-        .map(|at| at + 1)
-        .filter(|&at| fits(&name[at..]))
+    // Between words if the second line will still fit, or else as far as the first one goes: a
+    // word that is cut in two is worse than an end that is cut.
+    let breaks = |text: &str| -> Vec<usize> {
+        let chars: Vec<(usize, char)> = text.char_indices().collect();
+        let is_break = |pair: &[(usize, char)]| {
+            let (before, after) = (pair[0].1, pair[1].1);
+            matches!(before, '_' | ' ' | '-') || (!before.is_uppercase() && after.is_uppercase())
+        };
+        let pairs = chars.windows(2).filter(|pair| is_break(pair));
+        pairs.map(|pair| pair[1].0).collect()
+    };
+    let places = breaks(name);
+    let mut ahead = places.iter().copied().rev().filter(|&at| at <= low);
+    let mut split = ahead
+        .clone()
+        .find(|&at| fits(&name[at..]))
+        .or_else(|| ahead.next().filter(|at| at * 2 >= low))
         .unwrap_or(low);
     if !query.is_empty() && name.to_lowercase().ends_with(&query.to_lowercase()) {
         if let Some((at, _)) = name.char_indices().rev().nth(query.chars().count() - 1) {
@@ -207,6 +219,15 @@ fn name_lines<'a>(
         }
     }
     name.split_at(split)
+}
+
+/// How large the pictures are now, for the tooltip of the slider. None where the panel is too
+/// low or too narrow for large ones, whatever the slider says.
+#[derive(Clone, Copy)]
+pub(super) struct PictureSize(pub Option<f32>);
+
+pub(super) fn picture_size_key() -> Id {
+    Id::new("ab_picture_size")
 }
 
 /// What the panel shows, files and folders: "3 files, 16 folders".
@@ -354,11 +375,12 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                     );
                 }
             }
-            let counts = (visible_ids.len(), rows.len() - visible_ids.len());
+            let mut counts = (visible_ids.len(), rows.len() - visible_ids.len());
             // The tree has the folders. Beside files they would only take the room of these.
             let shows_folders = panel.show_folders && rect.width() >= FOLDERS_MIN_W;
             if shows_folders && counts.0 > 0 {
                 rows.drain(..counts.1);
+                counts.1 = 0;
             }
             panel.forget_hidden(&visible_ids);
 
@@ -1376,7 +1398,7 @@ fn folder_tile(
         panel.drag_payload = None;
     }
     ui.context_menu_for(("ab_tile_folder", path), response.rect, |ui| {
-        if ui.menu_item("Open") {
+        if ui.menu_item("Go to Folder") {
             panel.navigate_to_folder(path.clone());
         }
         if let Some(choice) = create_submenu(ui, icons) {
@@ -1619,6 +1641,9 @@ fn render_grid(
         grid = layout(view.x - ScrollArea::GUTTER);
     }
     let (folders, files, split, height) = grid;
+    let can_be_high = !Grid::files(view, 96.0, longest).is_low();
+    let picture = PictureSize(can_be_high.then_some(files.thumb));
+    ui.ctx_mut().memory.data_insert(picture_size_key(), picture);
     // Rows of one height are never cut in half.
     let row = match () {
         _ if visible_ids.is_empty() => Some(folders.row_pitch()),
@@ -1749,16 +1774,19 @@ fn render_grid_card(
             Rect::from_center_size(center, Vec2::splat(thumb_h)),
         );
         // The count stands with its name: beside the next folder it would seem to be of that.
-        let count = group_digits(count as u64);
+        let count = format!("({})", group_digits(count as u64));
         let font = style.fonts.body;
         let count_w = ui.painter().measure_text(&count, font, None).x;
         let x = center.x + 14.0;
-        let room = (card.max.x - 6.0 - count_w - 6.0 - x).max(0.0);
+        let room = (card.max.x - 6.0 - x).max(0.0);
         let name = truncate_to_width(ui, &row.label, font, room);
         let name_w = ui.painter().measure_text(&name, font, None).x;
         line_text(ui, x, card, room, &name, style.palette.text);
-        let color = style.palette.text_secondary;
-        line_text(ui, x + name_w + 6.0, card, count_w + 1.0, &count, color);
+        // The name has its room first.
+        if name_w + 6.0 + count_w <= room {
+            let color = style.palette.text_secondary;
+            line_text(ui, x + name_w + 6.0, card, count_w + 1.0, &count, color);
+        }
         folder_tile(ui, icons, panel, row, &resp);
         ui.end_scope();
         return;
@@ -1895,21 +1923,20 @@ const TYPE_W: f32 = 124.0;
 const FOLDER_W: f32 = 120.0;
 
 /// The least important columns go before they squeeze out the name. A name needs no more
-/// than 420 px: what is left then says where the file is.
-fn list_columns(width: f32, desired: f32) -> [f32; 5] {
+/// than 420 px. `of_many`: the rows are from several folders, so that each one says from which.
+fn list_columns(width: f32, desired: f32, of_many: bool) -> [f32; 5] {
     if width < 260.0 {
         return [width, 0.0, 0.0, 0.0, 0.0];
     }
     let modified = if width >= 564.0 { 140.0 } else { 0.0 };
     let size = if width >= 370.0 { 90.0 } else { 0.0 };
-    // A drag trades room with Folder, or with Type. Size and Modified stay at the right edge.
+    // A drag trades room with Folder, or with Kind. Size and Modified stay at the right edge.
     let room = width - size - modified;
-    let has_folder = room >= 240.0 + TYPE_W + FOLDER_W;
+    let has_folder = of_many && room >= 240.0 + TYPE_W + FOLDER_W;
     let most = room - TYPE_W - if has_folder { FOLDER_W } else { 0.0 };
     let name = match desired.is_finite() {
         true => desired.clamp(*NAME_W.start(), most.max(*NAME_W.start())),
-        false if has_folder => most.min(*NAME_W.end()),
-        false => most,
+        false => most.min(*NAME_W.end()),
     };
     match has_folder {
         true => [name, TYPE_W, room - TYPE_W - name, size, modified],
@@ -1924,6 +1951,8 @@ fn render_list(
     rows: &[AssetRow],
     visible_ids: &[AssetId],
 ) -> bool {
+    // The line below the heads is close to them: three rows have room in the low dock.
+    ui.set_spacing(0.0);
     let sort_id = Id::new("ab_list_sort");
     let mut sort = ui
         .ctx()
@@ -1946,7 +1975,8 @@ fn render_list(
         .copied()
         .unwrap_or(f32::INFINITY);
     let available = header.width() - 8.0 - ScrollArea::GUTTER;
-    let widths = list_columns(available, desired);
+    let of_many = !panel.search_text.is_empty();
+    let widths = list_columns(available, desired, of_many);
     for (i, label) in LIST_COLUMNS.into_iter().enumerate() {
         let col = i as u8;
         let w = widths[i];
@@ -2037,7 +2067,7 @@ fn render_list(
         } else if hit.pressed {
             if let Some(pointer) = ui.ctx().input.pointer_pos {
                 let wanted = pointer.x - header.min.x - 8.0;
-                let name = list_columns(available, wanted.max(0.0))[0];
+                let name = list_columns(available, wanted.max(0.0), of_many)[0];
                 ui.ctx_mut().memory.data_insert(resize, name);
             }
         }
@@ -2198,11 +2228,13 @@ fn render_list_row(
         } else {
             cx + w - sz.x - 8.0
         };
+        // What it is stands out from where and when.
+        let color = if i == 0 { style.palette.text } else { dim };
         ui.painter().text_family(
             Pos2::new(x, center_y - sz.y * 0.5),
             &text,
             body,
-            dim,
+            color,
             None,
             family,
         );
@@ -2440,6 +2472,13 @@ mod tests {
             name_lines("a_very_long_name", "", fits),
             ("a_very", "_long_name")
         );
+        // At a capital, and at a word also where the end does not fit.
+        assert_eq!(name_lines("WalkFast", "", fits), ("Walk", "Fast"));
+        assert_eq!(
+            name_lines("RunUpHighLimbs", "", fits),
+            ("RunUp", "HighLimbs")
+        );
+        assert_eq!(name_lines("HIGHLIMBS", "", fits), ("HIGHLI", "MBS"));
     }
 
     #[test]
@@ -2485,14 +2524,20 @@ mod tests {
     #[test]
     fn a_name_leaves_room_for_its_folder_and_resizes_without_the_dates() {
         for width in [190.0, 260.0, 386.0, 492.0, 780.0, 1440.0] {
-            let auto = list_columns(width, f32::INFINITY);
-            assert_eq!(auto.iter().sum::<f32>(), width);
-            let resized = list_columns(width, 200.0);
-            assert_eq!(resized.iter().sum::<f32>(), width);
-            assert_eq!(resized[3..], auto[3..]);
+            for of_many in [false, true] {
+                let auto = list_columns(width, f32::INFINITY, of_many);
+                assert_eq!(auto.iter().sum::<f32>(), width);
+                let resized = list_columns(width, 200.0, of_many);
+                assert_eq!(resized.iter().sum::<f32>(), width);
+                assert_eq!(resized[3..], auto[3..]);
+                // One folder is open: its name in each row would say nothing.
+                assert!(of_many || auto[2] == 0.0);
+            }
         }
-        assert_eq!(list_columns(1440.0, f32::INFINITY)[..2], [420.0, TYPE_W]);
-        assert_eq!(list_columns(1440.0, 600.0)[0], 600.0);
-        assert_eq!(list_columns(492.0, f32::INFINITY)[2], 0.0);
+        let auto = f32::INFINITY;
+        assert_eq!(list_columns(1440.0, auto, true)[..2], [420.0, TYPE_W]);
+        assert_eq!(list_columns(1440.0, auto, false)[0], 420.0);
+        assert_eq!(list_columns(1440.0, 600.0, true)[0], 600.0);
+        assert_eq!(list_columns(492.0, auto, true)[2], 0.0);
     }
 }

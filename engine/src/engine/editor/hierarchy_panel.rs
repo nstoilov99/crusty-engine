@@ -147,6 +147,51 @@ pub(crate) const ICON_SIZE: f32 = 16.0;
 /// itself, where a click would grab the line between two panels.
 pub(crate) const FLAG_WIDTH: f32 = 24.0;
 
+/// `name` with some of its words left out, so that it `fits`: between two words, and such that
+/// it is not what one of its `siblings` would be called, too. None if not even that has room.
+pub(crate) fn shorter_name(
+    name: &str,
+    siblings: &[String],
+    mut fits: impl FnMut(&str) -> bool,
+) -> Option<String> {
+    const BETWEEN: [char; 2] = [' ', '_'];
+    let words: Vec<&str> = name.split_inclusive(BETWEEN).collect();
+    let count = words.len();
+    let gap = if name.contains(' ') { " … " } else { "…" };
+    // How many others would be called the same, how much is left of it, and what that is.
+    let mut best: Option<(usize, usize, String)> = None;
+    for head in 1..count {
+        for tail in 0..count - head {
+            let start = words[..head].concat();
+            let start = start.trim_end_matches(BETWEEN);
+            let end = words[count - tail..].concat();
+            let shown = match tail {
+                0 => format!("{start}…"),
+                _ => format!("{start}{gap}{end}"),
+            };
+            if !fits(&shown) {
+                continue;
+            }
+            // One that is as short as this is written in full.
+            let is_same = |other: &String| {
+                other != name
+                    && other.len() > start.len() + end.len() + 1
+                    && other.starts_with(start)
+                    && other.ends_with(&end)
+            };
+            let same = siblings.iter().filter(|it| is_same(it)).count();
+            let kept = start.len() + end.len();
+            let is_better = best
+                .as_ref()
+                .is_none_or(|(least, most, _)| same < *least || same == *least && kept > *most);
+            if is_better {
+                best = Some((same, kept, shown));
+            }
+        }
+    }
+    best.map(|(.., shown)| shown)
+}
+
 /// Scene Hierarchy Panel state
 pub struct HierarchyPanel {
     /// Search/filter text
@@ -293,7 +338,7 @@ impl HierarchyPanel {
         self.flat_rows.iter().position(|row| row.id == id)
     }
 
-    fn row_of(&self, entity: Entity) -> Option<usize> {
+    pub(crate) fn row_of(&self, entity: Entity) -> Option<usize> {
         let is_it = |row: &VisibleRow| row.entity == Some(entity);
         self.flat_rows.iter().position(is_it)
     }
@@ -436,7 +481,11 @@ impl HierarchyPanel {
                 depth: parent.map_or(0, |it| self.flat_rows[it].depth + 1),
                 parent,
                 around: None,
-                has_children: inside.contains_key(&Some(id)),
+                // The search lists nothing below a row that only matches itself: no arrow.
+                has_children: match found {
+                    Some(_) => is_on_the_way,
+                    None => inside.contains_key(&Some(id)),
+                },
                 is_expanded,
                 is_on_the_way,
             });
@@ -474,7 +523,10 @@ impl HierarchyPanel {
             depth: parent.map_or(0, |it| self.flat_rows[it].depth + 1),
             parent,
             around,
-            has_children: !children.is_empty(),
+            has_children: match found {
+                Some(_) => is_on_the_way,
+                None => !children.is_empty(),
+            },
             is_expanded,
             is_on_the_way,
         });
