@@ -75,6 +75,9 @@ fn layout_rows(
     if ui.menu_item("Reset This Layout") {
         *action = MenuAction::ResetLayout;
     }
+    if ui.menu_item("Reset All Layouts") {
+        *action = MenuAction::ResetAllLayouts;
+    }
     if let LayoutName::Own(name) = current {
         if ui.menu_item("Delete This Layout") {
             *action = MenuAction::DeleteLayout(name.clone());

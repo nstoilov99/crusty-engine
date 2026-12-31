@@ -351,6 +351,10 @@ actions! {
 
     // ── File
     SAVE => "file.save", "Save", "File", Global, Live;
+    NEW_SCENE => "file.new_scene", "New Basic Scene", "File", Global, Live;
+    OPEN_SCENE => "file.open_scene", "Open Scene…", "File", Global, Live;
+    SAVE_SCENE_AS => "file.save_scene_as", "Save Scene As…", "File", Global, Live;
+    PREFERENCES => "file.preferences", "Editor Preferences…", "File", Global, Live;
 
     // ── Selection: of the scene, or of the document in front
     CUT       => "edit.cut", "Cut", "Selection", Global, Live;
@@ -360,6 +364,7 @@ actions! {
     DELETE    => "edit.delete", "Delete", "Selection", Global, Live;
     RENAME_OBJECT => "edit.rename", "Rename Object", "Selection", Global, Live;
     FOCUS_SELECTION => "view.focus_selection", "Focus Selection", "Selection", Global, Live;
+    SELECT_ALL => "edit.select_all", "Select All", "Selection", Global, Live;
 
     // ── History
     UNDO => "edit.undo", "Undo", "History", Global, Live;
@@ -1007,6 +1012,11 @@ fn crusty_bindings() -> Vec<(Action, Vec<Chord>)> {
         // descriptor's `quick_key`, not from here — it has no fixed chord.
         (Action::QUICK_PLACE, vec![]),
         (Action::SAVE, c("Ctrl+S")),
+        (Action::NEW_SCENE, c("Ctrl+N")),
+        (Action::OPEN_SCENE, c("Ctrl+O")),
+        (Action::SAVE_SCENE_AS, c("Ctrl+Shift+S")),
+        (Action::PREFERENCES, c("Ctrl+,")),
+        (Action::SELECT_ALL, c("Ctrl+A")),
         (Action::DELETE, c("Del")),
         (Action::RENAME_OBJECT, c("F2")),
         (Action::FOCUS_SELECTION, c("F")),

@@ -54,6 +54,17 @@ impl App {
             paste: can(Do::Paste),
             duplicate: can(Do::Duplicate),
             delete: can(Do::Delete),
+            select_all: can(Do::SelectAll),
+            find_entity: can(Do::FindEntity),
+        }
+    }
+
+    /// What Ctrl+S saves now, as the menu and the palette call it.
+    pub(super) fn save_name(&self) -> &'static str {
+        match (self.edit_target_document(), self.in_prefab()) {
+            (Some(_), _) => "Save",
+            (None, true) => "Save Prefab",
+            (None, false) => "Save Scene",
         }
     }
 

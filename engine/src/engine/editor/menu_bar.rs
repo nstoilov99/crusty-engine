@@ -64,6 +64,10 @@ pub enum MenuAction {
     Duplicate,
     /// Delete the selected entity
     Delete,
+    /// Select every entity of the scene
+    SelectAll,
+    /// Choose an entity by its name
+    FindEntity,
     /// Open the Editor Preferences window (user-local settings)
     OpenEditorPreferences,
     /// Open the Project Settings window (project.ron)
@@ -72,8 +76,6 @@ pub enum MenuAction {
     OpenKeyboardShortcuts,
     /// Open Project Settings at the Plugin Manager (39.8 P6b).
     OpenPlugins,
-    /// Save the current layout
-    SaveLayout,
     /// Reset the active layout profile to its default
     ResetLayout,
     /// Reset every layout profile to its default
