@@ -6,8 +6,8 @@
 use super::protocol::{ActorId, ActorRef};
 use uuid::Uuid;
 
-/// v9: M17.2, a database is one of several zones.
-pub const PROTOCOL_VERSION: u32 = 9;
+/// v10: M18.7, the numbers of the abilities are rows.
+pub const PROTOCOL_VERSION: u32 = 10;
 
 /// The scene that the server's module simulates, below `content/`. The server
 /// announces it in its `config` row.

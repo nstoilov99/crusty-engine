@@ -101,24 +101,27 @@ fn from_no_collision_to_another_one() {
         assert!(error.contains(why), "{error}");
     };
     let fails = |cells, why: &str| refuses(&zone, cells, why);
-    let nobody_comes_in = || {
+    let nobody_comes_in = |without: &str| {
         let reason = connect("early", Some(high.hash)).refused();
         let DisconnectReason::EntryRefused(why) = &reason else {
             panic!("{reason:?}");
         };
-        assert!(why.contains("no collision yet"), "{why}");
+        assert!(why.contains(without), "{why}");
     };
 
     // A fill that stops halfway, and is done again.
-    nobody_comes_in();
+    nobody_comes_in("no collision yet");
     fails(Vec::new(), "has no collision");
     owner.put(high.cells[0].bytes.clone()).expect("stored");
     owner.put(high.cells[1].bytes.clone()).expect("stored");
     fails(world_cells(&high), CELL_MISSING);
-    nobody_comes_in();
+    nobody_comes_in("no collision yet");
     assert_eq!(owner.fill(&zone, &high), Ok(true));
     let again = owner.fill(&zone, &high);
     assert_eq!(again, Ok(false), "the same again sends nothing");
+    nobody_comes_in("no abilities yet");
+    let abilities = include_str!("../../content/data/abilities.table");
+    owner.put_abilities(abilities.into()).expect("published");
 
     // The server makes the hash itself, and it is the one that clients make.
     let mismatch = DisconnectReason::CollisionMismatch {

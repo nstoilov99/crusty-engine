@@ -275,6 +275,7 @@ way (§ 6) like all others.
   columns — a second player row for the same account cannot exist.
 - First call for an account: creates the player row (spawn point,
   `generation = 1`, `epoch = 1`), installs `session = ctx.connection_id`.
+- It refuses everybody as long as the database has no collision (M17.1) or no abilities (M18.7).
 - **Before anything else it looks where the character is** (M17.4). If the caller has a `transit` or
   a `moved_to` row here, it makes nothing, installs nothing and is refused; the client reads those
   rows and waits or follows. Without this, a login at the start zone after a handoff would make a

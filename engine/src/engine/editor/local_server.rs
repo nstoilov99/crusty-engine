@@ -1,5 +1,5 @@
 //! The commands that start a game server on this machine and publish to one,
-//! for Listen Server and for the build dialog.
+//! for Listen Server, the table editor and the build dialog.
 
 use std::process::Command;
 
@@ -10,6 +10,16 @@ use game_shared::net::local::local_port;
 pub fn host_command(port: u16, module: &str) -> Command {
     let mut command = Command::new("cargo");
     command.args(["--quiet", "xtask", "host", "--port", &port.to_string()]);
+    command.args(["--module", module]);
+    command
+}
+
+/// `cargo xtask publish-data`: gives a server that runs on this machine the saved tables that
+/// it has too, and not the module. One line on its output for each database.
+pub fn publish_data_command(port: u16, module: &str) -> Command {
+    let mut command = Command::new("cargo");
+    let port = port.to_string();
+    command.args(["--quiet", "xtask", "publish-data", "--port", &port]);
     command.args(["--module", module]);
     command
 }
