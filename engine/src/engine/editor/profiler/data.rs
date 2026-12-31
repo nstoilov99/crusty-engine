@@ -53,6 +53,20 @@ impl ProfileScope {
             .sum::<usize>()
     }
 
+    /// The time that is in no call inside this one.
+    pub fn own_ns(&self) -> i64 {
+        let inside: i64 = self.children.iter().map(|call| call.duration_ns).sum();
+        (self.duration_ns - inside).max(0)
+    }
+
+    /// It does no work of its own: it waits for another thread, for the screen or for a
+    /// timer. To make it faster, one looks at what it waits for.
+    pub fn only_waits(&self) -> bool {
+        let name = self.name.to_lowercase();
+        let waits = ["wait", "sleep", "vsync", "idle", "acquire_image"];
+        waits.iter().any(|word| name.contains(word)) || name == "present"
+    }
+
     /// Check if this scope matches a filter string (case-insensitive)
     pub fn matches_filter(&self, filter_lower: &str) -> bool {
         self.name.as_ref().to_lowercase().contains(filter_lower)
@@ -127,6 +141,29 @@ impl ProfileFrame {
     /// Get thread count
     pub fn thread_count(&self) -> usize {
         self.threads.len()
+    }
+
+    /// The call that took the most time of its own, with the name of its thread: where to
+    /// look first in a slow frame. Not one that only waits, however long.
+    pub fn longest(&self) -> Option<(&str, &ProfileScope)> {
+        fn visit<'a>(
+            thread: &'a str,
+            calls: &'a [ProfileScope],
+            best: &mut Option<(&'a str, &'a ProfileScope)>,
+        ) {
+            for call in calls {
+                let is_longer = best.is_none_or(|(_, other)| call.own_ns() > other.own_ns());
+                if is_longer && !call.only_waits() {
+                    *best = Some((thread, call));
+                }
+                visit(thread, &call.children, best);
+            }
+        }
+        let mut best = None;
+        for thread in &self.threads {
+            visit(&thread.name, &thread.scopes, &mut best);
+        }
+        best.filter(|(_, call)| call.own_ns() > 0)
     }
 }
 

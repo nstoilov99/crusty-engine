@@ -5,12 +5,13 @@ use std::path::Path;
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Vec2};
+use crusty_gui::paint::TextureId;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{tab_stop_interact, FormRow, Note, ReadSlot, Tooltip};
 
 use super::{note, Panel};
 use crate::engine::assets::asset_type::AssetType;
-use crate::engine::editor::asset_browser::AssetBrowserEvent;
+use crate::engine::editor::asset_browser::{AssetBrowserEvent, AssetBrowserPanel};
 use crate::engine::editor::asset_field_crusty::asset_name;
 use crate::engine::editor::document_frame::section;
 use crate::engine::editor::icons::{own_colors, paint_icon};
@@ -52,24 +53,39 @@ fn is_number(text: &str) -> bool {
 /// Who has the file in it, to go there. `nothing`: what to do so that somebody has.
 pub(super) fn used_by(ui: &mut Ui, path: &str, nothing: &str, panel: &mut Panel) {
     section(ui, "Used by", |ui| {
-        let Some(files) = panel.used_by else {
-            note(ui, Note::new("Looking for it\u{2026}"));
-            return;
-        };
-        if files.is_empty() {
-            note(ui, Note::new(nothing));
-        }
-        for file in files.iter().take(MOST) {
-            user(ui, path, file, panel);
-        }
-        if let Some(more) = files.len().checked_sub(MOST).filter(|more| *more > 0) {
-            note(ui, Note::new(&format!("and {more} more")));
-        }
+        users(ui, path, nothing, panel.used_by, panel.icons, panel.assets);
     });
 }
 
+/// The rows of "Used by", also for a tab that is no document of this module. `files` is
+/// `None` until somebody looked.
+pub(crate) fn users(
+    ui: &mut Ui,
+    path: &str,
+    nothing: &str,
+    files: Option<&[String]>,
+    icons: &Icons,
+    assets: &mut AssetBrowserPanel,
+) {
+    let Some(files) = files else {
+        note(ui, Note::new("Looking for it\u{2026}"));
+        return;
+    };
+    if files.is_empty() {
+        note(ui, Note::new(nothing));
+    }
+    for file in files.iter().take(MOST) {
+        user(ui, path, file, icons, assets);
+    }
+    if let Some(more) = files.len().checked_sub(MOST).filter(|more| *more > 0) {
+        note(ui, Note::new(&format!("and {more} more")));
+    }
+}
+
+type Icons = std::collections::HashMap<String, TextureId>;
+
 /// The row of one that has it in it. A click opens that.
-fn user(ui: &mut Ui, path: &str, file: &str, panel: &mut Panel) {
+fn user(ui: &mut Ui, path: &str, file: &str, icons: &Icons, assets: &mut AssetBrowserPanel) {
     let style = ui.style();
     let row = ui.allocate(Vec2::new((ui.available_size().x - END_W).max(1.0), ROW_H));
     let id = Id::new(("used by", path, file));
@@ -89,7 +105,7 @@ fn user(ui: &mut Ui, path: &str, file: &str, panel: &mut Panel) {
         ui.painter().focus_ring(row, style.rounding.widget, &style);
     }
     let left = row.min.x + 8.0;
-    if let Some(icon) = panel.icon(AssetType::icon_of(file)) {
+    if let Some(icon) = icons.get(AssetType::icon_of(file)).copied() {
         let at = Pos2::new(left + 8.0, row.center().y);
         paint_icon(ui, icon, at, 16.0, own_colors(false));
     }
@@ -106,11 +122,11 @@ fn user(ui: &mut Ui, path: &str, file: &str, panel: &mut Panel) {
             .path(file)
             .show_for(ui, row);
     }
-    let registry = &panel.assets.registry;
-    let asset = registry.get_by_path(Path::new(file)).map(|it| it.id);
+    let asset = assets.registry.get_by_path(Path::new(file));
+    let asset = asset.map(|it| it.id);
     if let Some(id) = asset.filter(|_| response.clicked || by_key) {
         let opened = AssetBrowserEvent::AssetOpened { id };
-        panel.assets.events.push(opened);
+        assets.events.push(opened);
     }
 }
 

@@ -24,6 +24,12 @@ use super::widgets::bar_button;
 type Icons = HashMap<String, TextureId>;
 const ROW: f32 = 22.0;
 const SUGGESTION_H: f32 = 24.0;
+/// A line of a message that has several.
+const LINE: f32 = 16.0;
+/// The rows of the log that stay in view above the details of one.
+const ROWS_ABOVE: f32 = 4.0;
+/// Under this width a row has no time and no source, and the message up to three lines.
+const COMPACT: f32 = 480.0;
 
 pub struct ConsolePanelCtx<'a> {
     pub messages: &'a mut ConsoleLog,
@@ -48,6 +54,8 @@ struct LogView {
     completion: Completion,
     below: bool,
     wrapped: HashMap<u64, Wrapped>,
+    /// The message whose details were shown in the last frame.
+    detailed: Option<u64>,
 }
 
 impl LogView {
@@ -352,7 +360,16 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         }
 
         ui.add_space(4.0);
-        let log_h = (ui.available_size().y - height).max(0.0);
+        let room = (ui.available_size().y - height).max(0.0);
+        // One chosen message says all of itself above the command line. No row gets
+        // higher for it, so the log does not move under the pointer.
+        let chosen = view.selected.first().copied();
+        let chosen = chosen.filter(|_| view.selected.len() == 1);
+        let detail_h = detail_height(ui.available_size().x, room);
+        let chosen = chosen.filter(|_| detail_h > 0.0);
+        let is_new = chosen.is_some() && chosen != view.detailed;
+        view.detailed = chosen;
+        let log_h = room - if chosen.is_some() { detail_h } else { 0.0 };
         let command_id = Id::new("log command");
         let log_rect = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, log_h));
         ui.painter()
@@ -393,7 +410,7 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
             ui.add_space(log_h);
         } else {
             // Snap the common fixed-height view to complete lines, even in a short dock.
-            let fixed = log_rect.width() >= 500.0 && view.selected.is_empty() && log_h >= ROW;
+            let fixed = log_rect.width() >= 500.0 && log_h >= ROW;
             let visible = (log_h / ROW).floor() as usize;
             let list_h = if fixed { visible as f32 * ROW } else { log_h };
             let mut list = ScrollArea::new(list_h)
@@ -404,6 +421,12 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
                 .spacing(0.0);
             if latest {
                 list = list.reveal(f32::MAX, f32::MAX);
+            } else if let (true, true, Some(id)) = (fixed, is_new, chosen) {
+                // The details took the place of the last rows: the chosen one stays in view.
+                let mut runs = view.index.runs.iter();
+                if let Some(at) = runs.position(|run| run.first == id) {
+                    list = list.reveal(at as f32 * ROW, (at + 1) as f32 * ROW);
+                }
             }
             list.show(ui, |ui| {
                 let width = ui.available_size().x;
@@ -425,7 +448,7 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
                     view.below = first + visible < count;
                     return;
                 }
-                let compact = width < 480.0;
+                let compact = width < COMPACT;
                 let glyph = ui
                     .painter()
                     .measure_text_family("0", style.fonts.body, None, FontFamily::Mono)
@@ -437,39 +460,23 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
                 let clip = ui.clip_rect();
                 for i in 0..view.index.runs.len() {
                     let run = view.index.runs[i];
-                    let expanded = view.selected.contains(&run.first);
                     let mut height = ROW;
-                    if compact || expanded {
+                    if compact {
                         let msg = ctx.messages.message(run.first);
-                        let (text, source) = msg.parts();
+                        let (text, _) = msg.parts();
                         let count = if run.last > run.first { 60.0 } else { 0.0 };
-                        let extra = if compact {
-                            32.0
-                        } else {
-                            40.0 + 8.0 * glyph
-                                + 12.0
-                                + if source.is_some() {
-                                    (width * 0.33).min(160.0) + 12.0
-                                } else {
-                                    0.0
-                                }
-                        };
-                        let chars = ((width - count - extra) / glyph).floor().max(1.0) as usize;
+                        let chars = ((width - count - 32.0) / glyph).floor().max(1.0) as usize;
                         let wrapped = view.wrapped.entry(run.first).or_default();
                         if wrapped.chars != chars {
                             *wrapped = Wrapped::new(text, chars);
                         }
-                        let lines = if expanded {
-                            wrapped.lines.len()
-                        } else {
-                            wrapped.lines.len().min(3)
-                        };
-                        height += lines.saturating_sub(1) as f32 * 16.0;
-                        if compact && expanded {
-                            height += if source.is_some() { 34.0 } else { 18.0 };
-                        }
+                        let lines = wrapped.lines.len().min(3);
+                        height += lines.saturating_sub(1) as f32 * LINE;
                     }
                     let row = ui.allocate(Vec2::new(width, height));
+                    if is_new && chosen == Some(run.first) {
+                        ui.scroll_to(row);
+                    }
                     if row.max.y > clip.min.y && row.min.y < clip.max.y {
                         message_row(ui, row, &mut ctx, &mut view, run);
                     }
@@ -477,6 +484,11 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
                 view.below = ui.cursor().y > clip.max.y + 1.0;
             });
             ui.add_space(log_h - list_h);
+        }
+        if let Some(id) = chosen {
+            let size = Vec2::new(ui.available_size().x, detail_h);
+            let area = ui.allocate(size);
+            details(ui, area, &mut ctx, &view, id);
         }
         // Suggestions float above the field and never change the log scroll position.
         let popup = command_id.with("suggestions");
@@ -546,7 +558,7 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
     let p = style.palette;
     let font = style.fonts.body;
     let y = row.min.y + ROW * 0.5;
-    let compact = row.width() < 480.0;
+    let compact = row.width() < COMPACT;
     let label_y = y - ui.painter().measure_text("Ag", font, None).y * 0.5;
     let mut end = row.max.x - if compact { 6.0 } else { 8.0 };
     let count =
@@ -674,10 +686,10 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
     } else {
         p.text
     };
-    if let Some(wrapped) = view.wrapped.get(&run.first).filter(|_| compact || selected) {
-        let lines = if selected { wrapped.lines.len() } else { 3 };
+    if let Some(wrapped) = view.wrapped.get(&run.first).filter(|_| compact) {
+        let lines = 3;
         for (i, line) in wrapped.lines.iter().take(lines).enumerate() {
-            let at = Pos2::new(left, label_y + i as f32 * 16.0);
+            let at = Pos2::new(left, label_y + i as f32 * LINE);
             let line = if i == 0 && msg.origin == Origin::Command {
                 line.strip_prefix("> ").unwrap_or(line)
             } else {
@@ -719,62 +731,8 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
             None,
         );
     }
-    if compact && selected && row.height() >= ROW + 18.0 {
-        if let Some(source) = source {
-            let name = source.rsplit(['/', '\\']).next().unwrap_or(source);
-            let shown =
-                ui.painter()
-                    .elide_family(name, font, end - left, Elide::Middle, FontFamily::Mono);
-            ui.painter().text_family(
-                Pos2::new(left, row.max.y - 35.0),
-                &shown,
-                font,
-                p.text_secondary,
-                None,
-                FontFamily::Mono,
-            );
-        }
-        ui.painter().text_family(
-            Pos2::new(left, row.max.y - 19.0),
-            &time,
-            font,
-            p.text_secondary,
-            None,
-            FontFamily::Mono,
-        );
-    }
     if let Some((source, label, rect)) = link {
-        let path = source.split_once(" on ").map_or(source, |(path, _)| path);
-        let asset = ctx.assets.registry.get_by_path(Path::new(path));
-        let mut color = p.text_secondary;
-        if let Some(asset) = asset {
-            let link_id = id.with("source");
-            ui.name_next("source");
-            let (link, focused) = ui.interact_focusable(link_id, rect);
-            if focused && view.keyboard {
-                ui.painter().rect_stroke(rect, 0.0, 1.0, p.focus_ring);
-            }
-            ui.record(link_id, WidgetKind::Button, source, rect);
-            if link.clicked {
-                ctx.assets
-                    .events
-                    .push(AssetBrowserEvent::AssetOpened { id: asset.id });
-            }
-            if link.hovered {
-                color = p.text;
-                Tooltip::new(format!("Open {source}")).show_for(ui, rect);
-            }
-        } else {
-            Tooltip::new(source).show_for(ui, rect);
-        }
-        ui.painter().text_family(
-            Pos2::new(rect.min.x, label_y),
-            &label,
-            font,
-            color,
-            None,
-            FontFamily::Mono,
-        );
+        source_link(ui, ctx.assets, view.keyboard, id, rect, source, &label);
     }
     if resp.hovered || (focus && view.keyboard) {
         let mut tip =
@@ -793,6 +751,171 @@ fn message_row(ui: &mut Ui, row: Rect, ctx: &mut ConsolePanelCtx, view: &mut Log
             view.copy(ctx.messages);
         }
     });
+    ui.end_scope();
+}
+
+/// The file that a message is about, at `rect`. A click opens it if it is an asset.
+fn source_link(
+    ui: &mut Ui,
+    assets: &mut AssetBrowserPanel,
+    keyboard: bool,
+    id: Id,
+    rect: Rect,
+    source: &str,
+    label: &str,
+) {
+    let style = ui.style();
+    let p = style.palette;
+    let font = style.fonts.body;
+    let path = source.split_once(" on ").map_or(source, |(path, _)| path);
+    let asset = assets.registry.get_by_path(Path::new(path));
+    let asset = asset.map(|asset| asset.id);
+    let mut color = p.text_secondary;
+    if let Some(asset) = asset {
+        let link_id = id.with("source");
+        ui.name_next("source");
+        let (link, focused) = ui.interact_focusable(link_id, rect);
+        if focused && keyboard {
+            ui.painter().rect_stroke(rect, 0.0, 1.0, p.focus_ring);
+        }
+        ui.record(link_id, WidgetKind::Button, source, rect);
+        if link.clicked {
+            let opened = AssetBrowserEvent::AssetOpened { id: asset };
+            assets.events.push(opened);
+        }
+        if link.hovered {
+            color = p.text;
+            Tooltip::new(format!("Open {source}")).show_for(ui, rect);
+        }
+    } else {
+        Tooltip::new(source).show_for(ui, rect);
+    }
+    let size = ui
+        .painter()
+        .measure_text_family("Ag", font, None, FontFamily::Mono);
+    let at = Pos2::new(rect.min.x, rect.center().y - size.y * 0.5);
+    ui.painter()
+        .text_family(at, label, font, color, None, FontFamily::Mono);
+}
+
+/// How high the details of one message are in a log that is `width` wide and has `room`
+/// above the command line. Nothing where fewer than four rows would stay in view: there the
+/// tooltip of the row says it.
+fn detail_height(width: f32, room: f32) -> f32 {
+    let height = if width < COMPACT { 72.0 } else { 56.0 };
+    if room - height >= ROWS_ABOVE * ROW {
+        height
+    } else {
+        0.0
+    }
+}
+
+/// The message with this `id` in whole: its text, and below it when it came, what it is
+/// and the file that it is about.
+fn details(ui: &mut Ui, area: Rect, ctx: &mut ConsolePanelCtx, view: &LogView, id: u64) {
+    let msg = ctx.messages.message(id);
+    let (text, source) = msg.parts();
+    let (text, source) = (text.to_string(), source.map(str::to_string));
+    let command = msg.origin == Origin::Command;
+    let level = match msg.level {
+        _ if command => "Command",
+        LogLevel::Info => "Info",
+        LogLevel::Warning => "Warning",
+        LogLevel::Error => "Error",
+    };
+    let icon = match msg.level {
+        LogLevel::Info if command => "node-text",
+        LogLevel::Error => "error",
+        LogLevel::Warning => "warning",
+        LogLevel::Info => "info",
+    };
+    let (time, utc) = (msg.time(), msg.utc_time());
+    let run = view.index.runs.iter().find(|run| run.first == id);
+    let times = run.map_or(1, |run| run.last - run.first + 1);
+    let whole = msg.text.clone();
+
+    let style = ui.style();
+    let p = style.palette;
+    let font = style.fonts.body;
+    let mono = FontFamily::Mono;
+    ui.painter().rect_filled(area, 0.0, p.header);
+    let top = Rect::from_min_size(area.min, Vec2::new(area.width(), style.metrics.border));
+    ui.painter().rect_filled(top, 0.0, p.stroke);
+    let scope = Id::new("log details");
+    ui.name_next("details");
+    ui.record_scope(scope, WidgetKind::Label, &whole, area, |_| {});
+    let compact = area.width() < COMPACT;
+    let left = area.min.x + if compact { 26.0 } else { 30.0 };
+    let right = area.max.x - 8.0;
+    if let Some(&picture) = ctx.icons.get(icon) {
+        let at = Pos2::new(
+            area.min.x + if compact { 10.0 } else { 15.0 },
+            area.min.y + 6.0 + LINE * 0.5,
+        );
+        let tint = if command {
+            p.text_secondary
+        } else {
+            own_colors(false)
+        };
+        paint_icon(ui, picture, at, 16.0, tint);
+    }
+    // One line is for when and where; the message has the others. In a narrow panel the
+    // source has a line of its own, or little of it could be read.
+    let own_line = compact && source.is_some();
+    let lines = ((area.height() - 8.0) / LINE).floor() as usize - 1 - usize::from(own_line);
+    let glyph = ui.painter().measure_text_family("0", font, None, mono).x;
+    let chars = ((right - left) / glyph.max(1.0)).floor().max(1.0) as usize;
+    let shown = text.strip_prefix("> ").filter(|_| command).unwrap_or(&text);
+    let wrapped = Wrapped::new(shown, chars);
+    let is_cut = wrapped.lines.len() > lines;
+    for (i, line) in wrapped.lines.iter().take(lines).enumerate() {
+        let at = Pos2::new(left, area.min.y + 5.0 + i as f32 * LINE);
+        let mut line = line.clone();
+        if is_cut && i + 1 == lines {
+            line = line.chars().take(chars.saturating_sub(1)).collect();
+            line.push('…');
+        }
+        ui.painter()
+            .text_family(at, &line, font, p.text, None, mono);
+    }
+    // Right under the message, also where that is one line.
+    let y = area.min.y + 7.0 + wrapped.lines.len().min(lines) as f32 * LINE;
+    let mut about = format!("{time}  ·  {level}");
+    if times > 1 {
+        about.push_str(&format!("  ·  {} times", group_digits(times)));
+    }
+    let used = ui.painter().text_family(
+        Pos2::new(left, y),
+        &about,
+        font,
+        p.text_secondary,
+        None,
+        mono,
+    );
+    let when = Rect::from_min_size(Pos2::new(left, y), Vec2::new(used.x, LINE));
+    Tooltip::new(&time).meta(utc).show_for(ui, when);
+    if let Some(source) = source {
+        let (from, y) = match own_line {
+            true => (left, y + LINE),
+            false => (left + used.x + 3.0 * glyph, y),
+        };
+        let room = (right - from).max(0.0);
+        let label = ui
+            .painter()
+            .elide_family(&source, font, room, Elide::Middle, mono);
+        let width = ui.painter().measure_text_family(&label, font, None, mono).x;
+        let rect = Rect::from_min_size(Pos2::new(from, y), Vec2::new(width, LINE));
+        if !own_line {
+            let dot = Pos2::new(left + used.x + glyph, y);
+            ui.painter()
+                .text_family(dot, "·", font, p.text_secondary, None, mono);
+        }
+        source_link(ui, ctx.assets, view.keyboard, scope, rect, &source, &label);
+    }
+    if is_cut {
+        let body = Rect::from_min_max(area.min, Pos2::new(area.max.x, y));
+        Tooltip::new(shown).show_for(ui, body);
+    }
     ui.end_scope();
 }
 
@@ -1010,6 +1133,16 @@ mod tests {
     fn wrap_handles_long_unicode_tokens_and_blank_lines() {
         let w = Wrapped::new("one two\n\nééééé", 4);
         assert_eq!(w.lines, ["one", "two", "", "éééé", "é"]);
+    }
+
+    #[test]
+    fn the_details_of_a_message_leave_four_rows_in_view() {
+        // A dock of 216 px has no room for them: the tooltip of the row says it.
+        assert_eq!(detail_height(1280.0, 130.0), 0.0);
+        assert_eq!(detail_height(1280.0, 4.0 * ROW + 56.0), 56.0);
+        // A side panel is narrow: the message has three lines.
+        assert_eq!(detail_height(269.0, 400.0), 72.0);
+        assert_eq!(detail_height(269.0, 150.0), 0.0);
     }
 
     #[test]

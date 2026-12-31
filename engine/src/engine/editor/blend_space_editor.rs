@@ -244,6 +244,15 @@ pub struct BlendSpaceEditorState {
     pub hovered: Option<usize>,
     /// Details is drawn after the plot. Carry its hover over to the next paint.
     pub row_hover: Option<usize>,
+    /// The table of samples is under the picture and the map, and not in the panel.
+    pub has_table: bool,
+    /// How high the user made that table, while the tab is open.
+    pub table_height: Option<f32>,
+    /// The sample that was chosen on the line or the map: its row comes into view.
+    pub reveal: Option<usize>,
+    /// The files that have the blend space in them, and the frame in which they were
+    /// last listed.
+    pub used_by: Option<(u64, Vec<String>)>,
     /// Right-click menu pending/open: screen anchor, doc coords, the sample
     /// under the click if any.
     pub menu: Option<CanvasMenu>,
@@ -304,6 +313,10 @@ impl BlendSpaceEditorState {
             marker_offset: 0.0,
             hovered: None,
             row_hover: None,
+            has_table: false,
+            table_height: None,
+            reveal: None,
+            used_by: None,
             menu: None,
             shown: false,
             preview_bound: None,

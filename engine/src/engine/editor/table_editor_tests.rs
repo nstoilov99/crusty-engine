@@ -481,10 +481,16 @@ fn a_broken_row_can_be_put_right_and_comes_back() {
     let before = open.state.table().write();
     assert_eq!(open.state.mistakes().len(), 2);
     open.set("strike", "amount", 7.0);
+    // With the details put away the grid has all the room. The way to a mistake brings
+    // them back: they say what is wrong.
+    open.state.details_hidden = true;
     assert!(open.state.save(&open.file).is_err());
+    assert!(!open.state.details_hidden);
     assert_eq!(std::fs::read_to_string(&open.file).unwrap(), text);
     open.state.undo();
-    open.state.view.only_mistakes = true;
+    open.state.details_hidden = true;
+    open.state.show_only_mistakes(true);
+    assert!(!open.state.details_hidden);
     assert_eq!(open.shown(), ["nova", "Heal"]);
     open.type_in("nova", "mana_cost", "40");
     assert!(open.state.close_cell());

@@ -65,6 +65,43 @@ impl Splitter {
         self
     }
 
+    /// The first pane alone, over all the room, while the second is put away. What is in
+    /// it keeps its ids, and the divider is where it was when the second comes back.
+    pub fn show_first<A>(self, ui: &mut Ui, first: impl FnOnce(&mut Ui) -> A) -> A {
+        let style = ui.style();
+        let rect = ui.allocate(ui.available_size());
+        let id = ui.alloc_id(("splitter", &self.id_source));
+        let opts = UiOptions {
+            padding: Vec2::ZERO,
+            spacing: style.spacing.item,
+        };
+        let parent_clip = ui.clip_rect();
+        let (a, _) = ui.run_at(rect, Direction::TopDown, id.with("first"), opts, |child| {
+            child.set_clip(rect.intersect(parent_clip));
+            child.ctx_mut().paint.push(PaintCmd::PushClip(rect));
+            let r = first(child);
+            child.ctx_mut().paint.push(PaintCmd::PopClip);
+            r
+        });
+        a
+    }
+
+    /// [`show`](Self::show), or the first pane alone when there is no `second`.
+    pub fn show_some<A, B>(
+        self,
+        ui: &mut Ui,
+        first: impl FnOnce(&mut Ui) -> A,
+        second: Option<impl FnOnce(&mut Ui) -> B>,
+    ) -> (A, Option<B>) {
+        match second {
+            Some(second) => {
+                let (a, b) = self.show(ui, first, second);
+                (a, Some(b))
+            }
+            None => (self.show_first(ui, first), None),
+        }
+    }
+
     pub fn show<A, B>(
         self,
         ui: &mut Ui,
