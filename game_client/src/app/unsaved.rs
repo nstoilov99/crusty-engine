@@ -50,10 +50,11 @@ fn dirty_keys<T>(
 }
 
 fn exit_message(unsaved: &[String]) -> String {
-    let mut lines = vec![
-        "These changes are not saved yet:".to_string(),
-        String::new(),
-    ];
+    if let [one] = unsaved {
+        let name = one.split_once(": ").map_or(one.as_str(), |(_, name)| name);
+        return format!("Save changes to “{name}”?");
+    }
+    let mut lines = vec!["Save changes to these items?".to_string(), String::new()];
     lines.extend(listed(unsaved));
     lines.join("\n")
 }
@@ -401,7 +402,7 @@ impl App {
         self.editor.services.dialogs.save_discard_cancel(
             ("close_scene", id),
             "Save Changes?",
-            format!("The changes to “{}” are not saved yet.", scene.name),
+            exit_message(std::slice::from_ref(&scene.name)),
             EditorAction::SaveAndClose(CloseTarget::Scene(id)),
             EditorAction::DiscardAndClose(CloseTarget::Scene(id)),
         );
@@ -488,7 +489,7 @@ impl App {
         self.editor.services.dialogs.save_discard_cancel(
             ("close_document", tab),
             "Save Changes?",
-            format!("The changes to “{key}” are not saved yet."),
+            exit_message(std::slice::from_ref(&key)),
             EditorAction::SaveAndClose(target.clone()),
             EditorAction::DiscardAndClose(target),
         );
@@ -646,8 +647,9 @@ mod tests {
         let few = vec!["Scene: a".to_string(), "b.graph".to_string()];
         assert_eq!(
             exit_message(&few),
-            "These changes are not saved yet:\n\nScene: a\nb.graph"
+            "Save changes to these items?\n\nScene: a\nb.graph"
         );
+        assert_eq!(exit_message(&few[..1]), "Save changes to “a”?");
         let many: Vec<String> = (0..LISTED + 3).map(|n| n.to_string()).collect();
         let message = exit_message(&many);
         assert!(message.ends_with("\n7\nand 3 more"), "{message}");

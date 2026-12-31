@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Rect};
-use crusty_gui::text::Elide;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::widgets::{show_tooltip_for, Button, TextEdit, TextEditOutput};
 
 use super::row_layout::GAP;
@@ -52,6 +52,7 @@ pub(super) struct PathField<'a> {
     alone: Option<bool>,
     /// See [`Self::whole_path`].
     whole: bool,
+    width: Option<f32>,
 }
 
 /// A dialog that is open, or how the last one ended.
@@ -80,11 +81,17 @@ impl<'a> PathField<'a> {
             base_name: ".",
             alone: None,
             whole: false,
+            width: None,
         }
     }
 
-    /// For a folder that the user wants to find again: while nobody types, the field shows
-    /// the whole path on this computer.
+    /// Width of the text field, excluding Browse.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// Show project paths relative to the project, with the full path in the tooltip.
     pub fn whole_path(mut self) -> Self {
         self.whole = true;
         self
@@ -141,19 +148,28 @@ impl<'a> PathField<'a> {
             })
             .blocked(why);
         let button_w = button.desired_size(ui).x;
-        let width = ui.available_size().x;
+        let width = (ui.available_size().x - button_w - GAP)
+            .max(0.0)
+            .min(self.width.unwrap_or(f32::MAX));
         let base = self.base.unwrap_or(Path::new(""));
         let whole = std::path::absolute(base.join(&*self.path)).ok();
         ui.horizontal(|ui| {
             ui.set_spacing(GAP);
-            let out = TextEdit::new(self.path)
-                .width((width - button_w - GAP).max(0.0))
+            let field = TextEdit::new(self.path).width(width);
+            let field = if self.whole { field.mono() } else { field };
+            let out = field
                 .keep_focus_on_submit(self.alone.is_some())
                 .request_focus(self.alone.unwrap_or(false))
                 .show_full(ui);
             ui.is_the_field(out.response.rect);
             if let (true, false, Some(whole)) = (self.whole, out.focused, &whole) {
-                say_whole(ui, out.response.rect, &whole.display().to_string());
+                let relative = shown(whole, self.base, self.base_name);
+                say_whole(
+                    ui,
+                    out.response.rect,
+                    &relative,
+                    &whole.display().to_string(),
+                );
             }
             ui.name_next("browse");
             if button.show(ui).clicked {
@@ -167,18 +183,19 @@ impl<'a> PathField<'a> {
 
 /// Over a field that nobody types in: where its path is on this computer, with its end in
 /// sight. A click still goes to the field, which shows then what can be typed.
-fn say_whole(ui: &mut Ui, field: Rect, whole: &str) {
+fn say_whole(ui: &mut Ui, field: Rect, path: &str, whole: &str) {
     let style = ui.style();
     let palette = style.palette;
     let inside = field.shrink(style.metrics.border);
-    let font = style.fonts.body;
+    let font = style.fonts.mono;
+    let family = FontFamily::Mono;
     let mut painter = ui.painter();
     painter.rect_filled(inside, style.rounding.widget, palette.input);
     let room = inside.width() - 12.0;
-    let shown = painter.elide(whole, font, room, Elide::Start);
-    let line = painter.measure_text(&shown, font, None).y;
+    let shown = painter.elide_family(path, font, room, Elide::Middle, family);
+    let line = painter.measure_text_family(&shown, font, None, family).y;
     let at = Pos2::new(inside.min.x + 6.0, inside.center().y - line * 0.5);
-    painter.text(at, &shown, font, palette.text, None);
+    painter.text_family(at, &shown, font, palette.text, None, family);
     if shown != whole && ui.contains_pointer(field) {
         show_tooltip_for(ui, field, whole);
     }

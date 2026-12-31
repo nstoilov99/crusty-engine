@@ -35,8 +35,7 @@ use crate::engine::utils::file_manager::{reveal, REVEAL_LABEL};
 const WIDTH: f32 = 540.0;
 const LABEL_W: f32 = 110.0;
 const ICON: f32 = 16.0;
-/// How the build goes and its log have this much in every state, so that the buttons below
-/// stay where they are from the first click to the last line.
+/// Space for progress and the log once there are messages.
 const STATE_H: f32 = 184.0;
 
 /// The start scene and the plugins are of the project, so `project` is where they are changed.
@@ -271,13 +270,13 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
     )
     .show(ui, |ui| match is_running {
         true => {
-            let whole = std::path::absolute(&settings.output_dir).ok();
-            let said = whole.as_ref().map(|whole| whole.display().to_string());
-            fixed(
-                ui,
-                said.as_deref().unwrap_or(&settings.output_dir),
-                Elide::Start,
-            );
+            let path = Path::new(&settings.output_dir);
+            let dir = std::env::current_dir().ok();
+            let relative = dir
+                .as_ref()
+                .and_then(|dir| path.strip_prefix(dir).ok())
+                .unwrap_or(path);
+            fixed(ui, &relative.to_string_lossy(), Elide::Middle);
         }
         false => {
             PathField::new("build output", &mut settings.output_dir, Browse::Folder)
@@ -445,10 +444,12 @@ fn how_far(
     log(ui, build, STATE_H - used);
 }
 
-/// The last lines of what the build says, in `room`. It is there before the first build too:
-/// a window that grows when the build starts moves its buttons away from the pointer./// The last lines of what the build says.
+/// The log appears with its first line.
 fn log(ui: &mut Ui, build: &BuildDialog, room: f32) {
     let lines = build.recent_lines();
+    if lines.is_empty() {
+        return;
+    }
     ui.add_space(8.0);
     let style = ui.style();
     let palette = style.palette;
@@ -457,8 +458,7 @@ fn log(ui: &mut Ui, build: &BuildDialog, room: f32) {
     let head = ui.allocate(Vec2::new(width, height));
     let dim = palette.text_secondary;
     line_text(ui, head.min.x, head, width * 0.5, "Log", dim);
-    let nothing = lines.is_empty().then_some("Nothing was built yet");
-    let copy = Button::new("Copy Log").blocked(nothing);
+    let copy = Button::new("Copy Log");
     let copy = copy.tooltip("Copy the lines below").takes_focus(false);
     let copy_w = copy.desired_size(ui).x;
     let at = Pos2::new(head.max.x - copy_w, head.min.y);
@@ -473,15 +473,7 @@ fn log(ui: &mut Ui, build: &BuildDialog, room: f32) {
     let slot = Rect::from_min_size(ui.cursor(), Vec2::new(width, log_h));
     let small = style.fonts.small;
     ui.painter()
-        .rect_filled(slot, style.rounding.widget, palette.input);
-    if lines.is_empty() {
-        let text = "What the build says shows here";
-        let size = ui.painter().measure_text(text, small, None);
-        let middle = slot.center();
-        let at = Pos2::new(middle.x - size.x * 0.5, middle.y - size.y * 0.5);
-        ui.painter()
-            .text(at, text, small, palette.text_disabled, None);
-    }
+        .rect_filled(slot, style.rounding.widget, style.read_ground());
     // Once it is over, the first line that says what went wrong comes into view, one time.
     let is_running = build.running().is_some();
     let goes_to = lines.iter().position(|line| is_error_line(line));

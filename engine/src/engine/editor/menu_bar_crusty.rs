@@ -419,8 +419,19 @@ fn about_window(ui: &mut Ui, icons: &HashMap<String, TextureId>) {
             Label::new(line).wrap(true).show(ui);
         }
         ui.add_space(12.0);
-        let bar = ButtonBar::new().right(Button::new("Close").primary());
-        close |= bar.show(ui).is_some();
+        let folder = ["licenses", "licences"]
+            .into_iter()
+            .map(std::path::Path::new)
+            .find(|path| path.is_dir());
+        let mut bar = ButtonBar::new();
+        if folder.is_some() {
+            bar = bar.left(Button::new("Open Licences"));
+        }
+        match (bar.right(Button::new("Close")).show(ui), folder) {
+            (Some(0), Some(path)) => crate::engine::utils::file_manager::reveal(path),
+            (Some(_), _) => close = true,
+            _ => {}
+        }
     });
     if close || !open {
         ui.ctx_mut().memory.get_or_default(about_id()).bool_state = false;
@@ -428,8 +439,7 @@ fn about_window(ui: &mut Ui, icons: &HashMap<String, TextureId>) {
 }
 
 /// What the editor comes with, and under which terms.
-const LICENCES: [&str; 3] = [
+const LICENCES: [&str; 2] = [
     "IBM Plex Sans and JetBrains Mono, the fonts of the editor: SIL Open Font License 1.1.",
     "Vulkano, Rapier, hecs, cosmic-text and the other Rust libraries: MIT or Apache 2.0.",
-    "The full texts are in the folder of each library.",
 ];

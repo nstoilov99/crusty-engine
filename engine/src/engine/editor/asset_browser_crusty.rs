@@ -2185,8 +2185,7 @@ fn used_by(
 ) {
     const USER_H: f32 = 24.0;
     const PAD: f32 = 8.0;
-    /// The half of one says that there are more.
-    const MOST: f32 = 5.5;
+    const MOST: f32 = 6.0;
     let count = group_digits(users.len() as u64);
     let title = SectionTitle::new("Used by").note(&count);
     title.show(ui);
