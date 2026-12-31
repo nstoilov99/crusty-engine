@@ -52,7 +52,7 @@ use super::graph_node_look::{
     field_unit, node_icon, paint_body, paint_pin, paint_title, PinLook, PinShape,
 };
 use super::graph_palette::{self, PaletteEntry, PinFilter};
-use super::graph_pickers::{GraphPickField, Pick};
+use super::graph_pickers::{GraphPickField, Pick, Picked};
 use super::graph_prefs::{WirePrefs, WireStyle};
 use super::graph_problems::{anchor_node, explain, plain_message, problems, property_of};
 use super::graph_wire_router::{self as router, point_polyline_distance, RouteMeta};
@@ -8210,20 +8210,12 @@ fn graph_toolbar(
         }
     };
     let tw = ui.painter().measure_text(shown, px, None).x;
-    let icon_w = TOOLBAR_ICON * s * 2.0 / 3.0;
     let chip = Rect::from_min_size(
-        Pos2::new(
-            rect.max.x - pad - tw - icon_w - pad,
-            rect.center().y - seg_h * 0.5,
-        ),
-        Vec2::new(icon_w + pad * 0.5 + tw + pad * 0.5, seg_h),
+        Pos2::new(rect.max.x - pad - tw - pad, rect.center().y - seg_h * 0.5),
+        Vec2::new(tw + pad, seg_h),
     );
-    if let Some(texture) = state.library.icon("info") {
-        let center = Pos2::new(chip.min.x + icon_w * 0.5, chip.center().y);
-        paint_icon(ui, texture, center, icon_w, st.palette.text_secondary);
-    }
     ui.painter().text(
-        Pos2::new(chip.min.x + icon_w + pad * 0.5, chip.center().y - px * 0.62),
+        Pos2::new(chip.min.x + pad * 0.5, chip.center().y - px * 0.62),
         shown,
         px,
         st.palette.text_secondary,
@@ -10278,7 +10270,7 @@ fn insertion_target(rows: &[(usize, Rect)], p: Pos2) -> Option<usize> {
 fn empty_state(ui: &mut Ui, rect: Rect, st: &Style) {
     let mut p = ui.painter();
     let line1 = "No variables yet";
-    let line2 = "Press + to add one, or drag a";
+    let line2 = "Press Add to make one, or drag a";
     let line3 = "value pin here to promote it";
     let cy = rect.center().y - st.fonts.body;
     for (i, (text, px, col)) in [
@@ -14244,6 +14236,7 @@ fn empty_hint(type_id: &str, slug: &str) -> &'static str {
         (ANIM_PIPE_MACHINE_TYPE_ID, GRAPH_PROP) => "This graph",
         (ANIM_PLAY_ONCE_TYPE_ID, MASK_BONES_PROP) => "Whole body",
         (_, EVENT_NAME_PROP) => "Event name",
+        (EVENT_INPUT_ACTION_TYPE_ID, EVENT_ACTION_PROP) => "Choose\u{2026}",
         // An input of a script node can have any name.
         _ if Pick::of(type_id, slug, false).is_none() => "Empty",
         (_, SPACE_PROP | GRAPH_PROP | IK_PELVIS_PROP) => "None",
@@ -14257,7 +14250,7 @@ fn empty_hint(type_id: &str, slug: &str) -> &'static str {
 /// has to stay (it is the only clue to what the author meant) and the mark has
 /// to be readable without colour, which is why the `?` is in the text rather
 /// than only in the tint (DESIGN-graphscripting ▸ S2, dangling reference).
-fn flagged_value(value: &str, ok: bool) -> String {
+pub(super) fn flagged_value(value: &str, ok: bool) -> String {
     if value.is_empty() {
         "Choose\u{2026}".to_string()
     } else if ok {
@@ -14530,6 +14523,7 @@ pub(super) fn inline_widget(
     }
 
     let mut changed: Option<PropValue> = None;
+    let mut asks_settings = false;
     // A checkbox is smaller than its cell; every other control fills it.
     let cell = match kind {
         InlineKind::Bool(_) => {
@@ -14585,10 +14579,11 @@ pub(super) fn inline_widget(
             }
             InlineKind::Str(v) => {
                 if let Some(picker) = &picker {
-                    changed = picker
-                        .show(ui, cell, id)
-                        .filter(|picked| picked != v)
-                        .map(PropValue::Str);
+                    match picker.show(ui, cell, id) {
+                        Some(Picked::Value(it)) if it != *v => changed = Some(PropValue::Str(it)),
+                        Some(Picked::InputSettings) => asks_settings = true,
+                        _ => {}
+                    }
                     return;
                 }
                 let mut t = v.clone();
@@ -14706,6 +14701,7 @@ pub(super) fn inline_widget(
         },
     );
     ui.ctx_mut().style = saved;
+    state.asks_input_settings |= asks_settings;
 
     if undo {
         if let Some(icon) = state.library.icon("undo") {

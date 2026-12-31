@@ -1618,6 +1618,9 @@ pub struct GraphEditorState {
     /// the host, which owns the world the bound instance lives in (GS-4).
     /// Session-only and one-shot: a command is an event.
     pub debug_request: Option<crate::engine::editor::graph_exec_viz::DebugRequest>,
+    /// "Open Input Settings…" was chosen in the list of a node's action. Taken by the host,
+    /// whose window that is.
+    pub asks_input_settings: bool,
     /// The custom-event payload band's draft/confirm state (GS-1).
     /// Session-only, like `vars`.
     pub payload: PayloadPanel,
@@ -3421,6 +3424,7 @@ impl GraphEditorState {
             exec_picker: false,
             watches: Vec::new(),
             debug_request: None,
+            asks_input_settings: false,
             payload: PayloadPanel::default(),
             rule_scope: None,
             anim_bind: None,
@@ -3479,10 +3483,35 @@ impl GraphEditorState {
     pub fn refresh_domain_errors(&mut self) {
         let report = self.domain.compile_report(&self.doc, &self.path);
         self.domain_errors = report.errors;
+        #[cfg(feature = "editor")]
+        self.warn_of_unknown_actions();
         if let Some(order) = report.applied_order {
             self.applied_order = order;
         }
         self.revision += 1;
+    }
+
+    /// An event that waits for an input action of another name never comes.
+    #[cfg(feature = "editor")]
+    fn warn_of_unknown_actions(&mut self) {
+        use crate::engine::node_graph::{EVENT_ACTION_PROP, EVENT_INPUT_ACTION_TYPE_ID};
+        for node in &self.doc.nodes {
+            let named = node.properties.get(EVENT_ACTION_PROP);
+            let Some(PropValue::Str(name)) = named else {
+                continue;
+            };
+            if node.type_id != EVENT_INPUT_ACTION_TYPE_ID || !self.library.lacks_action(name) {
+                continue;
+            }
+            self.domain_errors.push(DomainError {
+                node: Some(node.id),
+                region_node: None,
+                message: format!(
+                    "The project has no input action \"{name}\" (property `{EVENT_ACTION_PROP}`)."
+                ),
+                warning: true,
+            });
+        }
     }
 
     /// The document's preview mesh (per-document layouts ticket 03): the

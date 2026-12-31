@@ -1,6 +1,6 @@
 //! Lists to choose from where a node names something the project already
-//! knows: a bone of the skeleton, a clip, a curve, a prefab. The value on
-//! disk stays the plain text it always was.
+//! knows: a bone of the skeleton, a clip, a curve, a prefab, an input action.
+//! The value on disk stays the plain text it always was.
 
 use crate::engine::assets::asset_source::{with_slashes, AssetFiles};
 use crate::engine::assets::import::{asset_label, is_clip};
@@ -17,6 +17,7 @@ use crusty_gui::widgets::{Checkbox, ComboBox, ScrollArea, SelectableValue, TextE
 use super::asset_browser::{AssetFilter, AssetRegistry};
 use super::blend_space_preview::bones_cover;
 use super::graph_editor::GraphEditorState;
+use super::graph_editor_crusty::flagged_value;
 use crate::engine::animation::graph::plan::{compile_anim_graph_with, AnimGraphLoader};
 use crate::engine::animation::graph::plan::{
     ANIM_IK_CHAIN_TYPE_ID, ANIM_PLAY_ONCE_TYPE_ID, CLIP_PROP, GRAPH_PROP, IK_BONES_PROP,
@@ -25,8 +26,11 @@ use crate::engine::animation::graph::plan::{
 use crate::engine::animation::graph::{AnimAssetLoader, ANIM_PIPE_LAYER_TYPE_ID};
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::assets::AssetType;
+use crate::engine::input::enhanced_action::InputActionSet;
 use crate::engine::node_graph::std_nodes::SPAWN_PREFAB;
-use crate::engine::node_graph::{PropValue, CURVE_PROP, TIMELINE_TYPE_ID};
+use crate::engine::node_graph::{
+    PropValue, CURVE_PROP, EVENT_ACTION_PROP, EVENT_INPUT_ACTION_TYPE_ID, TIMELINE_TYPE_ID,
+};
 
 /// The open list, at UI scale 1.
 const LIST_W: f32 = 240.0;
@@ -37,12 +41,15 @@ const INDENT: f32 = 10.0;
 const MAX_INDENTS: usize = 8;
 
 /// What the project offers a node, put on the state by the host every frame.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct GraphLibrary {
     /// The editor's icons, by file stem.
     pub icons: HashMap<String, TextureId>,
     /// Content-relative paths a node may name, sorted.
     pub files: HashMap<AssetType, Vec<String>>,
+    /// The names of the input actions, sorted. `None` while their file cannot be read:
+    /// then nobody knows whether a name is right.
+    pub actions: Option<Vec<String>>,
 }
 
 impl GraphLibrary {
@@ -57,6 +64,12 @@ impl GraphLibrary {
 
     pub fn icon(&self, stem: &str) -> Option<TextureId> {
         self.icons.get(stem).copied()
+    }
+
+    /// Whether the project's input file is there to say so, and has no action `name`.
+    pub fn lacks_action(&self, name: &str) -> bool {
+        let known = self.actions.as_ref();
+        !name.is_empty() && known.is_some_and(|all| !all.iter().any(|it| it == name))
     }
 
     fn of_kind(&self, kind: AssetType) -> &[String] {
@@ -97,12 +110,14 @@ struct Source<'a> {
 
 impl GraphLists {
     /// Put the lists on the open graphs. Called once a frame. `true` when they
-    /// were made anew: the files of the project changed.
+    /// were made anew: the files of the project changed. `actions` is what the input file
+    /// has, if it can be read.
     pub fn give(
         &mut self,
         graphs: &mut HashMap<String, GraphEditorState>,
         icons: &HashMap<String, TextureId>,
         registry: &AssetRegistry,
+        actions: Option<&InputActionSet>,
     ) -> bool {
         if graphs.is_empty() {
             *self = Self::default();
@@ -112,6 +127,7 @@ impl GraphLists {
         if assets_changed || self.library.icons.len() != icons.len() {
             self.list(icons, registry);
         }
+        self.list_actions(actions);
         let disk = AssetFiles::game();
         let source = Source {
             assets: &disk,
@@ -152,14 +168,32 @@ impl GraphLists {
         self.library = Arc::new(GraphLibrary {
             icons: icons.clone(),
             files,
+            actions: self.library.actions.clone(),
         });
         self.meshes = registry.mesh_names();
         self.listed = Some(registry.revision());
         self.graphs.clear();
     }
 
+    fn list_actions(&mut self, set: Option<&InputActionSet>) {
+        let is_same = match (&self.library.actions, set) {
+            (Some(names), Some(set)) => set.actions.keys().eq(names),
+            (known, set) => known.is_none() && set.is_none(),
+        };
+        if !is_same {
+            Arc::make_mut(&mut self.library).actions =
+                set.map(|set| set.actions.keys().cloned().collect());
+        }
+    }
+
     fn give_to(&mut self, state: &mut GraphEditorState, source: &Source) {
+        let is_same = Arc::ptr_eq(&state.library, &self.library)
+            || state.library.actions == self.library.actions;
         state.library = self.library.clone();
+        if !is_same {
+            // A node may name one that is gone now, or that is there at last.
+            state.refresh_domain_errors();
+        }
         if !state.domain.is_animation() {
             return;
         }
@@ -272,6 +306,17 @@ pub enum Pick {
     /// The bone that limb starts at, and the one it bends at.
     LimbStart,
     LimbBend,
+    /// An action of the project's input file.
+    Action,
+}
+
+/// What was chosen in an open list.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Picked {
+    /// The new value of the property.
+    Value(String),
+    /// The page where the actions are made.
+    InputSettings,
 }
 
 impl Pick {
@@ -286,6 +331,7 @@ impl Pick {
             (_, GRAPH_PROP) if is_anim => Self::File(AssetType::AnimGraph),
             (TIMELINE_TYPE_ID, CURVE_PROP) => Self::File(AssetType::Curve),
             (SPAWN_PREFAB, "path") => Self::File(AssetType::Prefab),
+            (EVENT_INPUT_ACTION_TYPE_ID, EVENT_ACTION_PROP) => Self::Action,
             (ANIM_IK_CHAIN_TYPE_ID, IK_BONES_PROP) if look_at => Self::Bone,
             (ANIM_IK_CHAIN_TYPE_ID, IK_BONES_PROP) => Self::Limb,
             (ANIM_IK_CHAIN_TYPE_ID, IK_PELVIS_PROP) => Self::Bone,
@@ -303,22 +349,25 @@ impl Pick {
     /// The icon in front of the value: what kind of thing it names. In one
     /// colour, as the titles on the canvas are; the icons of the asset browser
     /// (`AssetType::icon`) have colours of their own.
-    pub fn icon(self) -> &'static str {
-        match self {
+    pub fn icon(self) -> Option<&'static str> {
+        Some(match self {
             Self::File(AssetType::Animation) => "node-clip",
             Self::File(AssetType::BlendSpace) => "blend-space",
             Self::File(AssetType::AnimGraph) => "node-machine",
             Self::File(AssetType::Curve) => "curve",
             Self::File(AssetType::Prefab) => "prefab",
             Self::File(_) => "file",
+            // The node says already what it is.
+            Self::Action => return None,
             _ => "skeleton",
-        }
+        })
     }
 
     /// The value as the closed field shows it.
     pub fn shown(self, value: &str) -> String {
         match self {
             Self::File(_) => asset_label(value).to_string(),
+            Self::Action => value.to_string(),
             Self::Bone | Self::Limb => bone_label(names(value).last().unwrap_or("")).to_string(),
             Self::LimbStart => bone_label(names(value).next().unwrap_or("")).to_string(),
             Self::LimbBend => bone_label(names(value).nth(1).unwrap_or("")).to_string(),
@@ -485,15 +534,20 @@ impl GraphPickField<'_> {
         match self.pick {
             Pick::File(kind) => !self.library.of_kind(kind).is_empty(),
             Pick::Bone | Pick::Bones | Pick::Limb => !self.bones.is_empty(),
+            // Without one there is still the way to make one.
+            Pick::Action => self.library.actions.is_some(),
             part => !limb_parts(self.bones, self.value, part).is_empty(),
         }
     }
 
-    /// Draw the field over `cell`; the new value when one was picked.
-    pub fn show(&self, ui: &mut Ui, cell: Rect, id: Id) -> Option<String> {
+    /// Draw the field over `cell`; what was picked in its list.
+    pub fn show(&self, ui: &mut Ui, cell: Rect, id: Id) -> Option<Picked> {
         let search_id = id.with("search");
         let shown = if self.value.trim().is_empty() {
             self.empty.to_string()
+        } else if self.pick == Pick::Action && self.library.lacks_action(self.value) {
+            // As every other name that is not there.
+            flagged_value(self.value, false)
         } else {
             self.pick.shown(self.value)
         };
@@ -506,16 +560,25 @@ impl GraphPickField<'_> {
             .width(cell.width())
             .height(cell.height())
             .popup_width(width)
-            .max_popup_height((LIST_H + 60.0) * s)
+            .max_popup_height((LIST_H + 90.0) * s)
             .inert_end(self.inert_end);
-        if let Some(icon) = self.library.icon(self.pick.icon()) {
+        if let Some(icon) = self.pick.icon().and_then(|it| self.library.icon(it)) {
             combo = combo.icon(icon, field_style.palette.text_secondary);
         }
         let (mut picked, mut open) = (None, false);
         combo.show_ui(ui, |ui| {
             open = true;
             ui.ctx_mut().style = *st;
-            picked = self.list(ui, search_id, width - 8.0, s);
+            picked = self.list(ui, search_id, width - 8.0, s).map(Picked::Value);
+            if self.pick == Pick::Action {
+                ui.separator();
+                let label = "Open Input Settings\u{2026}";
+                let mut is_chosen = false;
+                let row = SelectableValue::new(&mut is_chosen, true, label);
+                if row.show(ui).clicked {
+                    picked = Some(Picked::InputSettings);
+                }
+            }
             ui.ctx_mut().style = field_style;
         });
         if !open {
@@ -546,6 +609,7 @@ impl GraphPickField<'_> {
             .show(ui, |ui| {
                 picked = match self.pick {
                     Pick::File(kind) => self.files(ui, kind, &wanted),
+                    Pick::Action => self.actions(ui, &wanted),
                     Pick::Bones => self.bone_boxes(ui, &wanted, s),
                     Pick::Bone | Pick::Limb => self.bone_rows(ui, &wanted, s),
                     part => self.part_rows(ui, part, &wanted),
@@ -575,6 +639,19 @@ impl GraphPickField<'_> {
                 .clicked
             {
                 picked = Some(path.to_string());
+            }
+        }
+        picked
+    }
+
+    fn actions(&self, ui: &mut Ui, wanted: &str) -> Option<String> {
+        let mut picked = None;
+        let all = self.library.actions.iter().flatten();
+        for name in all.filter(|name| name.to_lowercase().contains(wanted)) {
+            let mut chosen = name == self.value;
+            let row = SelectableValue::new(&mut chosen, true, name.as_str());
+            if row.show(ui).clicked {
+                picked = Some(name.clone());
             }
         }
         picked
@@ -963,6 +1040,39 @@ mod tests {
         assert_eq!(Pick::Limb.shown("rig:Arm, rig:ForeArm, rig:Hand"), "Hand");
         assert_eq!(Pick::Bones.shown("rig:Chest, rig:Leg"), "Chest +1");
         assert_eq!(Pick::Bone.shown("rig:Head"), "Head");
+    }
+
+    #[test]
+    fn an_action_that_the_input_file_lacks_is_a_warning_until_it_has_it() {
+        use crate::engine::input::enhanced_action::{InputActionDefinition, InputValueType};
+        use crate::engine::node_graph::{NodeInst, NodeRegistry};
+
+        let mut set = InputActionSet::new();
+        set.add_action("jump", InputActionDefinition::new(InputValueType::Digital));
+        let mut doc = GraphDoc::default();
+        doc.nodes.push(NodeInst {
+            id: 1,
+            type_id: EVENT_INPUT_ACTION_TYPE_ID.into(),
+            type_version: 1,
+            position: [0.0, 0.0],
+            properties: [(EVENT_ACTION_PROP.into(), PropValue::Str("dash".into()))].into(),
+        });
+        let registry = NodeRegistry::new();
+        let path = "a.graph".to_string();
+        let mut state = GraphEditorState::from_doc(path, doc, GraphDomain::Script, &registry);
+        let mut lists = GraphLists::default();
+        let files = files();
+        let mut warnings = |set: Option<&InputActionSet>| {
+            lists.list_actions(set);
+            files.give(&mut lists, &mut state);
+            let all = state.domain_errors.iter();
+            all.map(|it| (it.node, it.warning)).collect::<Vec<_>>()
+        };
+        // Nobody knows while the file cannot be read.
+        assert_eq!(warnings(None), []);
+        assert_eq!(warnings(Some(&set)), [(Some(1), true)]);
+        set.rename_action("jump", "dash");
+        assert_eq!(warnings(Some(&set)), []);
     }
 
     #[test]

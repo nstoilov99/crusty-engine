@@ -4291,7 +4291,11 @@ impl App {
             let mesh_editors = &mut self.editor.scene.mesh_editors;
             let graph_editors = &mut self.editor.scene.graph_editors;
             let graph_lists = &mut self.editor.scene.graph_lists;
-            if graph_lists.give(graph_editors, &self.crusty_icons, &asset_browser.registry) {
+            let settings = &self.editor.ui.settings;
+            let is_read = settings.broken_input().is_none();
+            let actions = is_read.then(|| settings.saved_input());
+            let (icons, registry) = (&self.crusty_icons, &asset_browser.registry);
+            if graph_lists.give(graph_editors, icons, registry, actions) {
                 let previews = self.editor.scene.anim_previews.values_mut();
                 previews.for_each(|preview| preview.look_again());
             }
@@ -5063,7 +5067,6 @@ impl App {
                         builds,
                         stops_build,
                         unsaved: &unsaved,
-                        icons,
                         bottom_panel_key: bottom_panel_key.as_deref(),
                         play: play_view,
                         save: SaveTarget {
@@ -5239,6 +5242,10 @@ impl App {
                 }
             }
             None => {}
+        }
+        let mut graphs = self.editor.scene.graph_editors.values_mut();
+        if graphs.any(|it| std::mem::take(&mut it.asks_input_settings)) {
+            self.editor.ui.settings.open_project(ProjectPage::Input);
         }
         // "Clear trace" (GS-3): the taken-path tint and the pulse history are
         // one session's statement, and the recorder that owns them lives on
