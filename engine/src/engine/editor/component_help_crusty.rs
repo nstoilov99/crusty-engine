@@ -3,13 +3,14 @@
 
 use std::collections::HashMap;
 
+use crusty_gui::context::CursorIcon;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{Button, EmptyState, ScrollArea, SearchField, Window};
+use crusty_gui::widgets::{EmptyState, ScrollArea, SearchField, Window};
 use schema::{Angle, Case, Field, Kind, Name, Shape, Step, Type, Value};
 
 use super::component_looks::icon_of;
@@ -24,6 +25,8 @@ const SIZE: Vec2 = Vec2::new(880.0, 600.0);
 const AROUND: f32 = 24.0;
 /// From the top of the page to the field that it was opened for.
 const LANDS: f32 = 12.0;
+/// The band at the top of a page that says which field the text below it is in.
+const PARENT_H: f32 = 24.0;
 /// After the last row of the list.
 const LIST_END: f32 = 24.0;
 const MIN_SIZE: Vec2 = Vec2::new(460.0, 240.0);
@@ -51,7 +54,7 @@ pub struct ComponentHelp {
     field: Vec<Step>,
     /// It is not in view yet.
     goes_there: bool,
-    /// Where that field is in the page, once it was drawn.
+    /// How far the page scrolls to show that field, once it was drawn.
     place: Option<f32>,
     /// What the list is searched for: a component or a field.
     search: String,
@@ -262,7 +265,7 @@ pub fn component_help_window(
             match nothing {
                 // The page of before is no answer to this search.
                 true => nothing_found(ui, page, help),
-                false => component_page(ui, page, help, ty, icons),
+                false => component_page(ui, page, help, ty, registry, icons),
             }
             if let Some((component, path)) = chosen {
                 help.go_to(component, &path);
@@ -414,8 +417,7 @@ fn entry_row(
 
 /// In place of a page, when the search finds no component and no field.
 fn nothing_found(ui: &mut Ui, rect: Rect, help: &mut ComponentHelp) {
-    let title = format!("Nothing matches \u{201c}{}\u{201d}", help.search.trim());
-    let none = EmptyState::new(&title).button(Button::new("Clear search"));
+    let none = EmptyState::nothing_matches(&help.search);
     let cleared = ui.named("page", |ui| none.show(ui, rect));
     if cleared {
         help.search.clear();
@@ -428,39 +430,42 @@ fn component_page(
     rect: Rect,
     help: &mut ComponentHelp,
     ty: &Type,
+    registry: &ComponentRegistry,
     icons: &HashMap<String, TextureId>,
 ) {
     let options = UiOptions {
         padding: Vec2::ZERO,
         spacing: 0.0,
     };
+    let mut linked = None;
     // Each page has its own place to scroll to.
     let id = Id::new("component_help_page").with(&*ty.key);
     ui.run_at(rect, Direction::TopDown, id, options, |ui| {
         // It stays in view, whichever field the page is at.
-        let is_whole = page_title(ui, ty, icons);
+        let is_whole = page_title(ui, ty, registry, icons, &mut linked);
         let height = ui.available_size().y;
+        let page_top = ui.cursor().y;
+        // The field of a case that is in use is the choice above it.
+        let asked = match help.field.split_last() {
+            Some((Step::Case(_), choice)) => choice,
+            _ => &help.field[..],
+        };
         let mut area = ScrollArea::new(height)
             .auto_shrink(false)
             .keep_gutter()
             .inset(0.0)
             .spacing(0.0);
         if help.goes_there {
-            // Close to the top, where the eye begins.
             if let Some(place) = help.place {
-                area = area.reveal(place - LANDS, place - LANDS + height);
+                area = area.reveal(place, place + height);
                 help.goes_there = false;
             } else if help.field.is_empty() {
                 area = area.reveal(0.0, height);
                 help.goes_there = false;
             }
         }
-        // The field of a case that is in use is the choice above it.
-        let asked = match help.field.split_last() {
-            Some((Step::Case(_), choice)) => choice,
-            _ => &help.field[..],
-        };
         let mut place = None;
+        let mut parent = None;
         ui.named("page", |ui| {
             area.show(ui, |ui| {
                 let top = ui.cursor().y;
@@ -468,6 +473,8 @@ fn component_page(
                     asked,
                     used: &help.field,
                     path: Vec::new(),
+                    names: Vec::new(),
+                    parents: Vec::new(),
                     place: None,
                     case: None,
                     left: ui.cursor().x + PAD,
@@ -476,34 +483,156 @@ fn component_page(
                 ui.add_space(PAD - 4.0);
                 page.component(ui, ty, is_whole);
                 // The case in use if the page is too short for both.
-                place = match (page.place, page.case) {
+                let asked = match (page.place, page.case) {
                     (Some(field), Some((case, end))) if end - field > height - PAD => Some(case),
                     (field, _) => field,
-                }
-                .map(|y| y - top);
+                };
+                // Close to the top, and below the band if one comes with it.
+                place = asked.map(|y| match page.parent_at(y - LANDS) {
+                    Some(_) => y - LANDS - PARENT_H - top,
+                    None => y - LANDS - top,
+                });
                 // Room after the end, so that the field it was opened for
                 // can come up to the top.
                 let end = ui.cursor().y - top;
-                let below = place.map_or(0.0, |place| place - LANDS + height - end);
+                let below = place.map_or(0.0, |place| place + height - end);
                 ui.allocate(Vec2::new(1.0, below.max(PAD)));
+                parent = page.parent_at(page_top);
             })
         });
+        if let Some(parent) = parent {
+            let band = Rect::from_min_max(
+                Pos2::new(rect.min.x, page_top),
+                Pos2::new(rect.max.x - ScrollArea::GUTTER, page_top + PARENT_H),
+            );
+            parent_band(ui, band, &parent);
+        }
         // A field that the page does not have.
         help.goes_there &= place.is_some();
         help.place = place;
     });
+    if let Some(component) = linked {
+        help.go_to(component, &[]);
+    }
+}
+
+/// Over the top of a page that is scrolled into a field with fields of its
+/// own: the name of that field, which is out of view.
+fn parent_band(ui: &mut Ui, band: Rect, parent: &str) {
+    let style = ui.style();
+    let palette = style.palette;
+    ui.painter().rect_filled(band, 0.0, palette.elevated);
+    let (font, medium) = (style.fonts.small, FontFamily::Medium);
+    let size = ui.painter().measure_text_family(parent, font, None, medium);
+    let at = Pos2::new(band.min.x + PAD, band.center().y - size.y * 0.5);
+    let dim = palette.text_secondary;
+    ui.painter()
+        .text_family(at, parent, font, dim, None, medium);
+    let line = band.max.y - 0.5;
+    let (from, to) = (Pos2::new(band.min.x, line), Pos2::new(band.max.x, line));
+    ui.painter().line_segment(from, to, 1.0, palette.stroke);
+}
+
+/// A word of the line under the name of a component, where it stands, and the
+/// component that it names a part of.
+struct AboutWord<'a> {
+    text: &'a str,
+    at: Vec2,
+    width: f32,
+    link: Option<&'a Name>,
+    /// Which part of the text it is of: the words of one name have the same.
+    run: usize,
+}
+
+/// The words of `about` in lines no wider than `room`. Where it names another
+/// component, those words lead to its page. Also returns the height of all lines.
+fn about_words<'a>(
+    ui: &mut Ui,
+    about: &'a str,
+    room: f32,
+    others: &'a [(String, Name)],
+) -> (Vec<AboutWord<'a>>, f32) {
+    let font = ui.style().fonts.body;
+    let space = ui.painter().measure_text("a a", font, None).x
+        - ui.painter().measure_text("aa", font, None).x;
+    let line_h = ui.painter().measure_text("Ag", font, None).y;
+    // The parts of the text that are the name of a component, and those between.
+    let mut runs: Vec<(&str, Option<&Name>)> = Vec::new();
+    let mut rest = about;
+    while !rest.is_empty() {
+        let named = |(label, key): &'a (String, Name)| {
+            let at = rest.match_indices(label.as_str()).find(|(at, _)| {
+                let is_letter = |c: char| c.is_alphanumeric();
+                let before = rest[..*at].chars().next_back().is_some_and(is_letter);
+                let after = rest[at + label.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(is_letter);
+                !before && !after
+            })?;
+            Some((at.0, label.len(), key))
+        };
+        // The first, and of two that begin together the longer.
+        let first = others
+            .iter()
+            .filter_map(named)
+            .min_by_key(|it| (it.0, usize::MAX - it.1));
+        let Some((at, len, key)) = first else {
+            runs.push((rest, None));
+            break;
+        };
+        runs.push((&rest[..at], None));
+        runs.push((&rest[at..at + len], Some(key)));
+        rest = &rest[at + len..];
+    }
+    let mut words = Vec::new();
+    let mut at = Vec2::ZERO;
+    for (run, (part, link)) in runs.into_iter().enumerate() {
+        for text in part.split(' ').filter(|it| !it.is_empty()) {
+            let width = ui.painter().measure_text(text, font, None).x;
+            // A sign after a name stays with it.
+            let joins = text.starts_with(|c: char| ",.;:)".contains(c)) && at.x > 0.0;
+            if joins {
+                at.x -= space;
+            } else if at.x > 0.0 && at.x + width > room {
+                at = Vec2::new(0.0, at.y + line_h);
+            }
+            let word = AboutWord {
+                text,
+                at,
+                width,
+                link,
+                run,
+            };
+            words.push(word);
+            at.x += width + space;
+        }
+    }
+    let height = if words.is_empty() { 0.0 } else { at.y + line_h };
+    (words, height)
 }
 
 /// The name of the component and, below it, what it is for in a line. Returns whether
-/// that line is all there is to say.
-fn page_title(ui: &mut Ui, ty: &Type, icons: &HashMap<String, TextureId>) -> bool {
+/// that line is all there is to say. `linked` is the component whose name in that line
+/// was clicked.
+fn page_title(
+    ui: &mut Ui,
+    ty: &Type,
+    registry: &ComponentRegistry,
+    icons: &HashMap<String, TextureId>,
+    linked: &mut Option<Name>,
+) -> bool {
     let style = ui.style();
     let palette = style.palette;
     let about = ty.help.split('\n').find(|it| !it.is_empty()).unwrap_or("");
     let font = style.fonts.body;
+    let others = registry.iter().filter(|it| it.ty.key != ty.key);
+    let others: Vec<(String, Name)> = others
+        .map(|it| (label_of(&it.ty.key), it.ty.key.clone()))
+        .collect();
     // In as many lines as it needs: help does not cut its own text.
     let room = ui.available_size().x - 2.0 * PAD;
-    let about_h = ui.painter().measure_text(about, font, Some(room)).y;
+    let (words, about_h) = about_words(ui, about, room, &others);
     let height = match about.is_empty() {
         true => TITLE_H,
         false => TITLE_H + about_h + ABOUT_GAP,
@@ -523,9 +652,52 @@ fn page_title(ui: &mut Ui, ty: &Type, icons: &HashMap<String, TextureId>) -> boo
     let at = Pos2::new(x, middle - size.y * 0.5);
     ui.painter()
         .text_family(at, &title, TITLE, palette.text, None, medium);
-    let at = Pos2::new(row.min.x + PAD, row.min.y + TITLE_H);
-    ui.painter()
-        .text(at, about, font, palette.text_secondary, Some(room));
+    let origin = Pos2::new(row.min.x + PAD, row.min.y + TITLE_H);
+    let line_h = ui.painter().measure_text("Ag", font, None).y;
+    ui.named("links", |ui| {
+        let mut next = 0;
+        while let Some(word) = words.get(next) {
+            let at = origin + word.at;
+            let Some(key) = word.link else {
+                ui.painter()
+                    .text(at, word.text, font, palette.text_secondary, None);
+                next += 1;
+                continue;
+            };
+            // The words of the name that are in this line are one link.
+            let same = |other: &&AboutWord| other.run == word.run && other.at.y == word.at.y;
+            let part: Vec<&AboutWord> = words[next..].iter().take_while(same).collect();
+            let is_first = next == 0 || words[next - 1].run != word.run;
+            next += part.len();
+            let end = part.last().map_or(word.at.x, |last| last.at.x + last.width);
+            let place = Rect::from_min_size(at, Vec2::new(end - word.at.x, line_h));
+            let id = ui.alloc_id((&**key, word.at.x as i32, word.at.y as i32));
+            let (link, focused) = ui.interact_focusable(id, place.expand(2.0));
+            // A name that goes on in the next line is still one name.
+            if is_first {
+                let name = label_of(key);
+                ui.name_next(&name);
+                ui.record(id, WidgetKind::Button, &name, place);
+            }
+            for word in part {
+                let at = origin + word.at;
+                ui.painter()
+                    .text(at, word.text, font, palette.accent_active, None);
+            }
+            if link.hovered || focused {
+                let under = place.max.y - 1.5;
+                let (from, to) = (Pos2::new(place.min.x, under), Pos2::new(place.max.x, under));
+                ui.painter()
+                    .line_segment(from, to, 1.0, palette.accent_active);
+            }
+            if link.hovered {
+                ui.ctx_mut().set_cursor_icon(CursorIcon::Pointer);
+            }
+            if link.clicked {
+                *linked = Some(key.clone());
+            }
+        }
+    });
     let line = row.max.y - 0.5;
     let (from, to) = (Pos2::new(row.min.x, line), Pos2::new(row.max.x, line));
     ui.painter().line_segment(from, to, 1.0, palette.stroke);
@@ -540,6 +712,11 @@ struct Page<'a> {
     used: &'a [Step],
     /// Of what is drawn now.
     path: Vec<Step>,
+    /// The same in words, as far as it is fields and cases with a name.
+    names: Vec<String>,
+    /// What has fields of its own, in words: where its name ends, and where
+    /// the last of its fields does.
+    parents: Vec<(String, f32, f32)>,
     /// Where the marked one begins.
     place: Option<f32>,
     /// Where the case in use begins and ends.
@@ -549,6 +726,27 @@ struct Page<'a> {
 }
 
 impl Page<'_> {
+    /// What the text at `top`, the top of the page, is in, if the name of that
+    /// is above it: of several, the innermost.
+    fn parent_at(&self, top: f32) -> Option<String> {
+        let spans =
+            |(_, name, end): &&(String, f32, f32)| *name < top + 2.0 && *end > top + PARENT_H + 8.0;
+        let inner = self.parents.iter().filter(spans);
+        let inner = inner.max_by(|a, b| a.1.total_cmp(&b.1));
+        inner.map(|(words, ..)| words.clone())
+    }
+
+    /// With the name of what is drawn now as the last of `names`: it has
+    /// fields of its own if anything was drawn since `from`.
+    fn was_parent(&mut self, ui: &Ui, name: f32, from: f32) {
+        let end = ui.cursor().y;
+        if end > from {
+            let words = self.names.join(" \u{203a} ");
+            self.parents.push((words, name, end));
+        }
+        self.names.pop();
+    }
+
     /// `is_told`: the title says all of its help already.
     fn component(&mut self, ui: &mut Ui, ty: &Type, is_told: bool) {
         if !is_told {
@@ -616,12 +814,13 @@ impl Page<'_> {
                 Pos2::new(self.right, ui.cursor().y + 5.0),
             );
             let text = ui.ctx_mut().paint.split_off(below);
-            ui.painter().rect_filled(mark, 0.0, palette.selection_fill);
-            let edge = Rect::from_min_size(mark.min, Vec2::new(2.0, mark.height()));
-            ui.painter().rect_filled(edge, 0.0, palette.accent_active);
+            ui.painter().selected_row(mark, 0.0, &style);
             ui.ctx_mut().paint.extend(text);
         }
+        let from = ui.cursor().y;
+        self.names.push(label.clone());
         ui.named(&label, |ui| self.inside(ui, &field.kind));
+        self.was_parent(ui, name.max.y, from);
         self.path.pop();
     }
 
@@ -741,7 +940,10 @@ impl Page<'_> {
             ui.add_space(4.0);
             self.help(ui, &case.help, palette.text_secondary);
         }
+        let from = ui.cursor().y;
+        self.names.push(label.clone());
         ui.named(&label, |ui| self.fields(ui, &case.fields));
+        self.was_parent(ui, frame.max.y, from);
         self.left = left;
         let end = ui.cursor().y;
         // Joins the case with what is its own.
