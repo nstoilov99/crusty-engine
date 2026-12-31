@@ -12,7 +12,8 @@ const float A_STEP = 0.1;
 // shows a place that is the jitter away: `slope` is how much the depth of what is drawn
 // changes in a pixel to the right and down, if it can be the surface itself.
 float scene_depth_here(vec2 slope) {
-    float own = texelFetch(scene_depth, ivec2(gl_FragCoord.xy), 0).r;
+    // Not a `texelFetch`: vulkano does not see that as a read, and the draw would not wait.
+    float own = textureLod(scene_depth, gl_FragCoord.xy / frame.render_size, 0.0).r;
     if (frame.jitter == vec2(0.0)) {
         return own;
     }
