@@ -729,7 +729,7 @@ fn tab_skips_unused_ability_fields_in_both_directions() {
 }
 
 #[test]
-fn the_grid_has_the_chosen_columns_that_fit() {
+fn the_grid_has_the_chosen_columns() {
     let mut tab = open("ability_columns", ABILITIES);
     let state = &mut tab.state;
     let all = state.all_columns().len();
@@ -743,18 +743,11 @@ fn the_grid_has_the_chosen_columns_that_fit() {
     // The mark and the sort are for columns that are there.
     state.marked = Some(("heal".into(), name("mana_cost")));
     state.view.sort = Some((SortBy::Field(name("mana_cost")), true));
-    state.fit_columns(3);
-    let keys: Vec<&str> = state.columns().iter().map(|it| &*it.key).collect();
-    assert_eq!(keys, ["name", "kind", "amount"]);
+    state.hide_column(&name("mana_cost"), true);
     assert_eq!(state.marked, Some(("heal".into(), name("name"))));
     assert_eq!(state.view.sort, None);
-    assert_eq!(
-        state.chosen_columns().len(),
-        all - 1,
-        "the others wait for room"
-    );
 
-    state.fit_columns(all);
+    state.hide_column(&name("mana_cost"), false);
     state.hide_column(&name("slot"), false);
     assert_eq!(state.columns().len(), all);
 }
