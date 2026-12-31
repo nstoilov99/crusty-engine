@@ -14,8 +14,8 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::response::Response;
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
-    format_number, paint_chevron, unit_suffix, Button, ChevronDirection, DragValue, KeyCaps, Label,
-    Popup, SelectableValue, Tooltip,
+    format_number, paint_chevron, unit_suffix, Button, ChevronDirection, DragValue, HintStrip,
+    Label, Popup, SelectableValue, Tooltip,
 };
 
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
@@ -599,7 +599,9 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     if *ctx.viewport_hovered {
         ui.ctx_mut().memory.tab_starts_here();
     }
-    draw_overlay(ui, &overlay, (view_button, &speed), ctx, action);
+    ui.tab_group("viewport tools", |ui| {
+        draw_overlay(ui, &overlay, (view_button, &speed), ctx, action)
+    });
 }
 
 /// Which way from the middle of the picture the place `at` of the world is
@@ -695,21 +697,15 @@ fn play_frame(ui: &mut Ui, image: Rect, overlay: &Overlay, play: PlayView) {
         true => "Back to the game",
         false => "Eject",
     };
-    let hints = [(pause, "F6"), (eject, "F8"), ("Stop", "F5")];
+    let hints = [("F6", pause), ("F8", eject), ("F5", "Stop")];
+    let hints = HintStrip::new(&hints);
     let (font, gap, pad, dot) = (style.fonts.body, 6.0, 8.0, 6.0);
     let medium = FontFamily::Medium;
     let state_w = ui
         .painter()
         .measure_text_family(state, font, None, medium)
         .x;
-    let mut width = pad + dot + gap + state_w + pad;
-    let mut parts = Vec::new();
-    for (does, key) in hints {
-        let does_w = ui.painter().measure_text(does, font, None).x;
-        let key_w = KeyCaps::new(key).width(ui);
-        width += 2.0 * gap + does_w + gap + key_w;
-        parts.push((does, key, does_w, key_w));
-    }
+    let width = pad + dot + gap + state_w + 2.0 * gap + hints.width(ui) + pad;
     // In the row of the tools, in the middle, or under it when they are in the way.
     let size = Vec2::new(width.ceil(), GROUP_H);
     let x = (image.center().x - size.x * 0.5).round();
@@ -739,18 +735,12 @@ fn play_frame(ui: &mut Ui, image: Rect, overlay: &Overlay, play: PlayView) {
         .circle_filled(Pos2::new(x + dot * 0.5, mid), dot * 0.5, color);
     x += dot + gap;
     let text_y = mid - font * 1.25 * 0.5;
-    let (text, dim) = (style.palette.text, style.palette.text_secondary);
+    let text = style.palette.text;
     ui.painter()
         .text_family(Pos2::new(x, text_y), state, font, text, None, medium);
-    x += state_w;
-    for (does, key, does_w, key_w) in parts {
-        x += 2.0 * gap;
-        ui.painter()
-            .text(Pos2::new(x, text_y), does, font, dim, None);
-        x += does_w + gap;
-        KeyCaps::new(key).paint(ui, Pos2::new(x, mid));
-        x += key_w;
-    }
+    x += state_w + 2.0 * gap;
+    let keys = Rect::from_min_max(Pos2::new(x, rect.min.y), rect.max);
+    hints.show_in(ui, keys);
 }
 
 fn drag_of_box<'a>(ui: &'a mut Ui) -> &'a mut DragTracker {
