@@ -113,6 +113,8 @@ pub(super) struct AssetSlot<'a> {
     pub window_thumbs: Option<&'a HashMap<AssetId, TextureId>>,
     /// It ends where the fields of the rows around it do, which have a reset arrow behind them.
     pub ends_like_rows: bool,
+    /// What an empty reference means, e.g. automatic preview selection.
+    pub empty_label: &'a str,
 }
 
 impl<'a> AssetSlot<'a> {
@@ -129,6 +131,7 @@ impl<'a> AssetSlot<'a> {
             parent: None,
             window_thumbs: None,
             ends_like_rows: false,
+            empty_label: "None",
         }
     }
 
@@ -267,7 +270,7 @@ impl<'a> AssetSlot<'a> {
         let shown = clip.unwrap_or(asset_name(path));
         let (text, color) = match shown {
             "" if self.mixed => (MIXED, style.palette.text_secondary),
-            "" => ("None", style.palette.text_secondary),
+            "" => (self.empty_label, style.palette.text_secondary),
             name if missing => (name, status.error),
             name => (name, style.palette.text),
         };

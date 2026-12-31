@@ -15,7 +15,12 @@
 //! Policy lives in `curve_editor`: glyphs, footer state, snapping and clamping
 //! are decided — and tested — there. This file draws what those say.
 
+use super::asset_docs::{
+    split_bar,
+    transport::{Transport, Wish},
+};
 use super::document_frame::{section, DocumentFrame};
+use super::row_layout::END_W;
 use super::viewport_crusty::curve_snap;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -27,8 +32,8 @@ use crusty_gui::style::Style;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, Canvas, CanvasScope, Checkbox, ColorPicker, ComboBox, DragValue,
-    FormRow, Label, ReadSlot, SelectableValue, TextEdit,
+    quantity, show_tooltip_for, Button, Canvas, CanvasScope, Checkbox, ColorPicker, ComboBox,
+    DragValue, FormRow, Label, ReadSlot, SelectableValue, TextEdit,
 };
 use curve_asset::{Interp, Track};
 
@@ -47,14 +52,14 @@ const AXIS_STRIP_H: f32 = 22.0;
 /// Key glyph radius in screen pixels: constant against the *view* (a keyframe
 /// is a handle, not content, so it must not shrink as you zoom out) but not
 /// against UI scale.
-const KEY_R: f32 = 5.5;
+const KEY_R: f32 = 6.5;
 /// Half-extent of a key's grab box. Comfortably larger than the glyph without
 /// making a dense track a minefield.
 const KEY_HIT: f32 = 12.0;
 /// Screen length of a tangent arm. Fixed, because an arm is a handle: its
 /// *angle* is the data, and giving it a length would imply weighted tangents,
 /// which the design explicitly punted.
-const ARM_LEN: f32 = 46.0;
+const ARM_LEN: f32 = 54.0;
 /// Target screen spacing between axis ticks. Generous on purpose: the grid is
 /// a backdrop for curves and handles, and a half-second cadence competes with
 /// both.
@@ -152,6 +157,8 @@ pub fn curve_editor_panel(
             ("Double-click", "Add a key"),
             ("Shift", "Select more"),
             ("Right-click", "Options"),
+            ("Space", "Play or pause"),
+            ("F", "Fit"),
         ],
     };
     frame.show(
@@ -161,51 +168,122 @@ pub fn curve_editor_panel(
         |ui, rect, state| {
             let s = ui.style().metrics.row_height / 22.0;
             let h = ui.style().metrics.control_height;
-            ui.add_space(4.0);
-            ui.set_spacing(4.0);
-            ui.row(h, |ui| {
-                ui.add_space(4.0);
-                for (name, icon, tip, one) in [
-                    ("Fit all", "fullscreen", "Frame (F)", false),
-                    ("Fit track", "focus", "Fit selected track (Shift+F)", true),
-                ] {
-                    ui.name_next(name);
-                    if Button::new("")
-                        .icon(icons.get(icon).copied())
-                        .tooltip(tip)
-                        .exact_size(Vec2::splat(h))
-                        .show(ui)
-                        .clicked
-                    {
-                        if one {
-                            state.frame_track();
-                        } else {
-                            state.frame_all();
-                        }
+            let (bar, mut plot_rect) = split_bar(ui, rect);
+            state.tick_preview(crate::engine::utils::clock::now());
+            let length = state.doc.duration();
+            let id = ui.alloc_id("curve transport");
+            let keys = focused
+                && !ui.ctx().text_was_focused()
+                && !ui.ctx().input_blocked_by_modal()
+                && ui.ctx().input.modifiers.is_empty();
+            let (wish, mut left) = Transport {
+                id,
+                is_running: state.playing,
+                is_looped: state.looping,
+                now: state.playhead,
+                length,
+                blocked: (length <= 0.0).then_some("Add a key after zero to play the curve"),
+            }
+            .controls(ui, bar, icons, keys, true);
+            match wish {
+                Some(Wish::PlayOrPause) => {
+                    if !state.playing && state.playhead >= length {
+                        state.playhead = 0.0;
+                    }
+                    state.playing ^= true;
+                }
+                Some(Wish::Loop(on)) => state.looping = on,
+                Some(Wish::GoTo(time)) => {
+                    state.playing = false;
+                    state.playhead = time;
+                }
+                Some(Wish::ToStart) => {
+                    state.playing = false;
+                    state.playhead = 0.0;
+                }
+                None => {}
+            }
+            let mut tools = bar;
+            if bar.max.x - left < 408.0 {
+                (tools, plot_rect) = split_bar(ui, plot_rect);
+                left = tools.min.x + 8.0;
+            }
+            let top = tools.center().y - h * 0.5;
+            if let Some(track) = state.doc.tracks.get(state.selected_track) {
+                let stack = track.keys.iter().any(|key| key.t == state.playhead);
+                let label = if stack { "Stack Key" } else { "Add Key" };
+                ui.name_next("Add key");
+                let add = Button::new(label)
+                    .icon(icons.get("add").copied())
+                    .tooltip(format!(
+                        "{label} at {:.3} s\n{}",
+                        state.playhead, track.label
+                    ))
+                    .blocked(
+                        state
+                            .is_locked(state.selected_track)
+                            .then_some("Unlock this track to add a key"),
+                    )
+                    .at(Rect::from_min_size(
+                        Pos2::new(left, top),
+                        Vec2::new(98.0, h),
+                    ));
+                if add.show(ui).clicked {
+                    state.playing = false;
+                    let value = track.sample(state.playhead);
+                    state.add_key(state.selected_track, state.playhead, value);
+                }
+                left += 112.0;
+            }
+            if tools.max.x - left < 285.0 {
+                (tools, plot_rect) = split_bar(ui, plot_rect);
+                left = tools.min.x + 8.0;
+            }
+            let pos = Pos2::new(left, tools.center().y - h * 0.5);
+            let area = Rect::from_min_max(pos, tools.max);
+            ui.run_at(
+                area,
+                Direction::LeftToRight,
+                id.with("snap"),
+                UiOptions {
+                    padding: Vec2::ZERO,
+                    spacing: 4.0,
+                },
+                |ui| {
+                    curve_snap(ui, icons, true, &mut state.snap.time, &mut state.time_step);
+                    curve_snap(
+                        ui,
+                        icons,
+                        false,
+                        &mut state.snap.value,
+                        &mut state.value_step,
+                    );
+                },
+            );
+            for (name, icon, tip, one) in [
+                ("Fit track", "focus", "Fit Selected Track (Shift+F)", true),
+                ("Fit all", "fullscreen", "Fit (F)", false),
+            ] {
+                let x = tools.max.x - 8.0 - h - if one { h + 4.0 } else { 0.0 };
+                ui.name_next(name);
+                if Button::new("")
+                    .icon(icons.get(icon).copied())
+                    .ghost()
+                    .tooltip(tip)
+                    .at(Rect::from_min_size(Pos2::new(x, pos.y), Vec2::splat(h)))
+                    .blocked((one && state.doc.tracks.is_empty()).then_some("Add a track first"))
+                    .show(ui)
+                    .clicked
+                {
+                    if one {
+                        state.frame_track();
+                    } else {
+                        state.frame_all();
                     }
                 }
-                ui.add_space(6.0);
-                curve_snap(ui, icons, true, &mut state.snap.time, &mut state.time_step);
-                curve_snap(
-                    ui,
-                    icons,
-                    false,
-                    &mut state.snap.value,
-                    &mut state.value_step,
-                );
-            });
-            let plot_rect = Rect::from_min_max(ui.cursor(), rect.max);
-            if rect.width() > 520.0 {
-                draw_toast(
-                    ui,
-                    Rect::from_min_max(
-                        rect.min + Vec2::new(264.0, 0.0),
-                        Pos2::new(rect.max.x, plot_rect.min.y + 4.0),
-                    ),
-                    state,
-                );
             }
             let menu_at = plot(ui, plot_rect, s, selection_outline, state);
+            draw_toast(ui, plot_rect, state);
             key_menu(ui, state, menu_at);
         },
         |ui, state| {
@@ -223,7 +301,7 @@ pub fn curve_editor_panel(
                     keys => format!("{label} · {} Keys", keys.len()),
                 };
                 ui.name_next("Keys");
-                section(ui, &title, |ui| key_details(ui, state, icons));
+                section(ui, &title, |ui| key_details(ui, state));
             }
         },
     );
@@ -236,19 +314,7 @@ pub fn curve_editor_panel(
 fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
     let st = ui.style();
     let h = st.metrics.control_height;
-    let w = ui.available_size().x;
-    let mut time = state.playhead;
-    FormRow::new("Playhead")
-        .label_width(90.0)
-        .help("Time to sample and insert a key")
-        .show(ui, |ui| {
-            DragValue::new(&mut time)
-                .speed(0.01)
-                .unit("s")
-                .width(ui.available_size().x)
-                .show(ui);
-        });
-    state.playhead = time.max(0.0);
+    let w = ui.available_size().x - END_W;
     let mut duration = state.doc.duration();
     let saved = state.saved.duration();
     let row = FormRow::new("Length")
@@ -348,7 +414,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             format!("{n} keys")
         };
         let tip = format!(
-            "{label}  ·  {count}  ·  {:.2} s\nDouble-click to rename",
+            "{label}  ·  {count}  ·  {:.3} s\nDouble-click to rename",
             t.duration()
         );
         let live = format!("{:.3}", t.sample(state.playhead));
@@ -490,6 +556,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
     if !state.adding_track {
         ui.name_next("add track");
         if Button::new("Add Track")
+            .exact_size(Vec2::new(w, h))
             .icon(icons.get("add").copied())
             .show(ui)
             .clicked
@@ -513,7 +580,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
     }
 }
 
-fn key_details(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
+fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
     let f = state.footer();
     let st = ui.style();
     let track = state.selected_track;
@@ -534,6 +601,9 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
                 .is_some_and(|k| state.overlapping.contains(&k))
         {
             let mut picked = None;
+            Label::new(format!("{} keys here", state.overlapping.len()))
+                .color(st.palette.text_secondary)
+                .show(ui);
             ui.named("overlap", |ui| {
                 for &(ti, index) in &state.overlapping {
                     let Some(tr) = state.doc.tracks.get(ti) else {
@@ -545,8 +615,35 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
                     let label = format!("{} · {:.3} s · {:.3}", tr.label, key.t, key.value);
                     ui.name_next(&format!("{} {}", tr.slug, index + 1));
                     let mut selected = state.selected_key();
-                    let choice =
-                        SelectableValue::new(&mut selected, Some((ti, index)), label).show(ui);
+                    let size = Vec2::new(ui.available_size().x - END_W, st.metrics.control_height);
+                    let row = ui.allocate(size);
+                    let id = ui.alloc_id(("overlap", ti, index));
+                    let choice = ui
+                        .run_at(
+                            row,
+                            Direction::TopDown,
+                            id,
+                            UiOptions {
+                                padding: Vec2::ZERO,
+                                spacing: 0.0,
+                            },
+                            |ui| {
+                                SelectableValue::new(&mut selected, Some((ti, index)), label)
+                                    .leading(20.0)
+                                    .show(ui)
+                            },
+                        )
+                        .0;
+                    let center = Pos2::new(choice.rect.min.x + 15.0, choice.rect.center().y);
+                    track_mark(
+                        &mut ui.painter(),
+                        ti,
+                        center,
+                        5.0,
+                        track_tint(state, ti),
+                        st.palette.window,
+                        None,
+                    );
                     if choice.hovered {
                         ui.tooltip_for(
                             choice.rect,
@@ -591,13 +688,16 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
                     "Output of this track at the key"
                 })
                 .show(ui, |ui| {
-                    DragValue::new(&mut v)
-                        .unit(unit)
+                    let edit = DragValue::new(&mut v)
                         .mixed(value.is_none())
                         .speed(0.001)
-                        .decimals(3)
-                        .width(ui.available_size().x)
-                        .show_full(ui)
+                        .width(ui.available_size().x);
+                    if is_time {
+                        edit.unit(unit)
+                    } else {
+                        edit.decimals(3)
+                    }
+                    .show_full(ui)
                 });
             if edit.reset || edit.inner.changed {
                 if edit.reset {
@@ -622,8 +722,10 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
                     .width(ui.available_size().x)
                     .show_ui(ui, |ui| {
                         for mode in Shape::ALL {
-                            let row =
-                                SelectableValue::new(&mut shape, Some(mode), mode.label()).show(ui);
+                            let row = SelectableValue::new(&mut shape, Some(mode), mode.label())
+                                .leading(32.0)
+                                .show(ui);
+                            shape_preview(ui, row.rect, mode);
                             if row.hovered {
                                 let tip = match mode {
                                     Shape::Smooth => {
@@ -669,21 +771,40 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
                 .show(ui, |ui| ReadSlot::new(&format!("{slope:.3} /s")).show(ui));
         }
     }
-    ui.name_next("Add key");
-    let label = format!("Add Key at {:.2} s", state.playhead);
-    if Button::new(&label)
-        .icon(icons.get("add").copied())
-        .tooltip(&label)
-        .blocked(
-            state
-                .is_locked(track)
-                .then_some("Unlock this track to add a key"),
-        )
-        .show(ui)
-        .clicked
-    {
-        let value = state.doc.tracks[track].sample(state.playhead);
-        state.add_key(track, state.playhead, value);
+}
+
+fn shape_preview(ui: &mut Ui, row: Rect, shape: Shape) {
+    let at = Pos2::new(row.min.x + 8.0, row.center().y);
+    let st = ui.style();
+    let mut p = ui.painter();
+    let mut points = Vec::new();
+    for x in 0..=24 {
+        let t = x as f32 / 24.0;
+        let y = match shape {
+            Shape::Smooth => t * t * (3.0 - 2.0 * t),
+            Shape::Flat => 0.5,
+            Shape::Linear => t,
+            Shape::Step => {
+                if x < 20 {
+                    0.0
+                } else {
+                    1.0
+                }
+            }
+            Shape::Free => t + 0.32 * (t * std::f32::consts::TAU).sin(),
+            Shape::Straighten => 1.0 - (2.0 * t - 1.0).abs(),
+        };
+        points.push(at + Vec2::new(x as f32, 5.0 - 10.0 * y));
+    }
+    p.polyline(&points, 1.5, st.palette.text);
+    if matches!(shape, Shape::Free | Shape::Straighten) {
+        for index in [4, 20] {
+            p.rect_filled(
+                Rect::from_center_size(points[index], Vec2::splat(4.0)),
+                0.0,
+                st.palette.text,
+            );
+        }
     }
 }
 
@@ -856,8 +977,8 @@ fn draw_axes(ui: &mut Ui, scope: &CanvasScope, vpu: f32, s: f32, st: &Style) {
     let (t0, v1) = to_curve(scope, vpu, r.min);
     let (t1, v0) = to_curve(scope, vpu, r.max);
     let t_step = nice_step(TICK_PX * s / (PX_PER_SECOND * scope.zoom()));
-    let v_step = nice_step(TICK_PX * s / (vpu * scope.zoom()));
-    let small = st.fonts.body;
+    let v_step = nice_step(56.0 * s / (vpu * scope.zoom()));
+    let small = st.fonts.small;
     // The grid is a white fraction *of the surface it sits on*, mixed in gamma
     // space — see `tokens::grid_minor`. The plot's surface is `window`.
     let plot_bg = st.palette.window;
@@ -883,7 +1004,7 @@ fn draw_axes(ui: &mut Ui, scope: &CanvasScope, vpu: f32, s: f32, st: &Style) {
                 grid_minor(plot_bg)
             },
         );
-        let label = format!("{t:.*} s", decimals(t_step));
+        let label = quantity(t, "s");
         p.text_family(
             Pos2::new(x + small * 0.3, r.max.y - small * 1.6),
             &label,
@@ -903,6 +1024,13 @@ fn draw_axes(ui: &mut Ui, scope: &CanvasScope, vpu: f32, s: f32, st: &Style) {
         if y < r.min.y || y > r.max.y {
             continue;
         }
+        let minor = to_screen(scope, vpu, 0.0, v + 0.5 * v_step).y;
+        p.line_segment(
+            Pos2::new(r.min.x, minor),
+            Pos2::new(r.max.x, minor),
+            st.metrics.border,
+            grid_minor(plot_bg),
+        );
         let zero = v.abs() < v_step * 0.5;
         p.line_segment(
             Pos2::new(r.min.x, y),
@@ -979,14 +1107,14 @@ fn draw_loop_extent(
             r.min.y,
             r.max.y,
             st.metrics.border,
-            st.palette.accent_active.with_alpha(LOOP_LINE_ALPHA),
+            st.palette.text_secondary.with_alpha(LOOP_LINE_ALPHA),
             s,
         );
         p.line_segment(
             Pos2::new(x, strip.min.y),
             Pos2::new(x, strip.max.y),
             2.0 * s,
-            st.palette.accent_active,
+            st.palette.text_secondary,
         );
     }
 }
@@ -1163,27 +1291,31 @@ struct PlotKey {
     handle: Pos2,
 }
 
-// Move only the handles. A short stem points to the exact sample on the line.
-fn spread_handles(keys: &mut [PlotKey], s: f32) {
+// Keep each mark on its true value line. Offset a crowded handle sideways
+// and leave a smaller anchor at the sample's actual time.
+fn spread_handles(keys: &mut [PlotKey], s: f32, bounds: Rect) {
     keys.sort_by(|a, b| a.at.x.total_cmp(&b.at.x));
-    for i in 0..keys.len() {
-        let (before, tail) = keys.split_at_mut(i);
-        let key = &mut tail[0];
-        let near = || {
-            before
-                .iter()
-                .rev()
-                .take_while(|other| key.at.x - other.at.x < 16.0 * s)
-        };
-        // Try both sides of the actual value. A third key must not move
-        // back on top of the first one.
-        for n in 0..=before.len() {
-            let distance = n as f32 * 18.0 * s;
-            if let Some(y) = [key.at.y + distance, key.at.y - distance]
-                .into_iter()
-                .find(|y| near().all(|other| (y - other.handle.y).abs() >= 16.0 * s))
-            {
-                key.handle.y = y;
+    let mut placed = std::collections::HashMap::new();
+    let spacing = 18.0 * s;
+    for key in keys {
+        // Keep leaders short. Dense clusters remain accessible in the chooser.
+        for n in [0.0, 1.0, -1.0, 2.0, -2.0] {
+            let at = key.at + Vec2::new(n * 22.0 * s, 0.0);
+            if n != 0.0 && !bounds.contains(at) {
+                continue;
+            }
+            let x = (at.x / spacing).floor() as i32;
+            let y = (at.y / spacing).floor() as i32;
+            let taken = (x - 1..=x + 1).any(|i| {
+                (y - 1..=y + 1).any(|j| {
+                    placed.get(&(i, j)).is_some_and(|other: &Pos2| {
+                        (at.x - other.x).abs() < spacing && (at.y - other.y).abs() < spacing
+                    })
+                })
+            });
+            if !taken {
+                placed.insert((x, y), at);
+                key.handle = at;
                 break;
             }
         }
@@ -1208,7 +1340,7 @@ fn plot_keys(scope: &CanvasScope, state: &CurveEditorState, s: f32) -> Vec<PlotK
             }
         }
     }
-    spread_handles(&mut keys, s);
+    spread_handles(&mut keys, s, scope.rect().shrink(KEY_HIT * s));
     keys
 }
 
@@ -1297,8 +1429,9 @@ fn draw_tracks(
                     // Thicker than a border: an arm lies *along* the curve it
                     // shapes, so at hairline width it disappears under the
                     // stroke it is sitting on.
-                    p.line_segment(c, h, 1.6 * s, col);
-                    let hb = Rect::from_center_size(h, Vec2::splat(9.0 * s));
+                    p.line_segment(c, h, 4.0 * s, st.palette.window);
+                    p.line_segment(c, h, 2.0 * s, col);
+                    let hb = Rect::from_center_size(h, Vec2::splat(12.0 * s));
                     p.rect_filled(hb, 1.0, if ghost { st.palette.text } else { selection });
                     p.rect_stroke(hb, 1.0, st.metrics.border, st.palette.window);
                 }
@@ -1310,7 +1443,9 @@ fn draw_tracks(
         let (ti, index) = key.addr;
         let tint = track_tint(state, ti);
         if key.handle != key.at {
+            p.line_segment(key.at, key.handle, 4.0 * s, st.palette.window);
             p.line_segment(key.at, key.handle, 1.5 * s, tint);
+            track_mark(&mut p, ti, key.at, 2.5 * s, tint, st.palette.window, None);
         }
         let selected = ti == state.selected_track && state.is_selected(index);
         track_mark(
@@ -1322,6 +1457,17 @@ fn draw_tracks(
             st.palette.window,
             selected.then_some(selection),
         );
+        if key.handle != key.at {
+            track_mark(
+                &mut p,
+                ti,
+                key.handle,
+                key_r - 3.0 * s,
+                st.palette.window,
+                tint,
+                None,
+            );
+        }
     }
 }
 
@@ -1413,15 +1559,27 @@ fn draw_playhead(ui: &mut Ui, scope: &CanvasScope, s: f32, state: &CurveEditorSt
         Pos2::new(x, r.min.y),
         Pos2::new(x, r.max.y),
         st.metrics.border,
-        st.palette.accent_active,
+        st.palette.text,
     );
-    p.triangle(
-        Pos2::new(x - 5.0 * s, r.min.y),
-        Pos2::new(x + 5.0 * s, r.min.y),
-        Pos2::new(x, r.min.y + 7.0 * s),
-        st.palette.accent_active,
+    let label = quantity(state.playhead, "s");
+    let size = p.measure_text_family(&label, st.fonts.small, None, FontFamily::Mono);
+    let width = size.x + 12.0 * s;
+    let left = (x - width * 0.5)
+        .min(r.max.x - width)
+        .max(r.min.x + 38.0 * s);
+    let chip = Rect::from_min_size(
+        Pos2::new(left, r.min.y + s),
+        Vec2::new(width, (AXIS_STRIP_H - 2.0) * s),
     );
-
+    p.rect_filled(chip, st.rounding.small, st.palette.text);
+    p.text_family(
+        chip.center() - size * 0.5,
+        &label,
+        st.fonts.small,
+        st.palette.input,
+        None,
+        FontFamily::Mono,
+    );
     for (i, v) in state.playhead_readouts() {
         let c = to_screen(scope, vpu, state.playhead, v);
         p.circle_filled(c, 3.0 * s, track_tint(state, i));
@@ -1555,7 +1713,7 @@ fn interact(
                             && (single || TangentMode::of(&track.keys[k].tangent).has_arms()))
                         .then(|| arm_handle(scope, vpu, track, k, side, s))
                         .flatten()
-                        .map(|h| (k, side, Rect::from_center_size(h, Vec2::splat(hit_r * 1.6))))
+                        .map(|h| (k, side, Rect::from_center_size(h, Vec2::splat(hit_r * 2.0))))
                     })
             })
             .collect();
@@ -1762,8 +1920,8 @@ fn key_menu(ui: &mut Ui, state: &mut CurveEditorState, open_at: Option<Pos2>) {
     crusty_gui::widgets::context_menu_at(ui, "curve_key_menu", open_at, |ui| {
         ui.menu_group_header("Shape");
         for (shape, key) in Shape::ALL.into_iter().zip(SHAPE_KEYS) {
-            let mut checked = active == Some(shape);
-            if ui.menu_check(shape.label(), Some(&key.to_string()), &mut checked) {
+            if ui.menu_choice_with_key(shape.label(), active == Some(shape), Some(&key.to_string()))
+            {
                 picked = Some(shape);
             }
         }
@@ -1782,7 +1940,7 @@ fn plot_hint(ui: &mut Ui, rect: Rect, state: &CurveEditorState, st: &Style) {
     let (head, sub) = if state.doc.tracks.is_empty() {
         (
             "No tracks yet".to_string(),
-            "Use Add track to start a curve".to_string(),
+            "Use Add Track to start a curve".to_string(),
         )
     } else {
         match state.doc.tracks.get(state.selected_track) {
@@ -1984,12 +2142,18 @@ mod tests {
             at: Pos2::ZERO,
             handle: Pos2::ZERO,
         });
-        spread_handles(&mut keys, 1.0);
+        spread_handles(
+            &mut keys,
+            1.0,
+            Rect::from_min_max(Pos2::new(-100.0, -20.0), Pos2::new(0.0, 20.0)),
+        );
+        assert!(keys.iter().all(|k| k.handle.x <= 0.0));
         assert!(keys.iter().all(|k| k.at == Pos2::ZERO));
         for (i, key) in keys.iter().enumerate() {
             assert!(keys[..i]
                 .iter()
-                .all(|prior| (prior.handle.y - key.handle.y).abs() >= 16.0));
+                .all(|prior| prior.handle.y == key.at.y
+                    && (prior.handle.x - key.handle.x).abs() >= 18.0));
         }
     }
 

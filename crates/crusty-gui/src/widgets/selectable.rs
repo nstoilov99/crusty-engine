@@ -10,6 +10,7 @@ pub struct SelectableValue<'a, T: PartialEq + Copy> {
     value: &'a mut T,
     option: T,
     label: String,
+    leading: f32,
 }
 
 impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
@@ -18,7 +19,14 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
             value,
             option,
             label: label.into(),
+            leading: 0.0,
         }
+    }
+
+    /// Reserve room for a preview drawn by the caller inside the row.
+    pub fn leading(mut self, width: f32) -> Self {
+        self.leading = width;
+        self
     }
 
     pub fn show(self, ui: &mut Ui) -> Response {
@@ -96,7 +104,7 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
             style.palette.text
         };
         let text_pos = Pos2::new(
-            rect.min.x + 8.0,
+            rect.min.x + 8.0 + self.leading,
             rect.min.y + (rect.height() - label_size.y) * 0.5,
         );
         let Ui { ctx, text, .. } = ui;

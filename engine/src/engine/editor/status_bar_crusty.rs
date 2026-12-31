@@ -294,7 +294,7 @@ fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, Men
         // A click still saves: a scene without a file gets its name that way.
         let quiet = ui.style().palette.text_secondary;
         button = button.text_color(quiet).icon_tint(quiet);
-    } else {
+    } else if save.blocked.is_none() {
         button = button.text_color(ui.style().palette.text);
     }
     let width = button.desired_size(ui).x;

@@ -82,7 +82,7 @@ impl Column {
 /// and how far it is scrolled.
 #[derive(Clone, Debug, Default)]
 struct TableState {
-    widths: Vec<f32>,
+    resized: Vec<Option<f32>>,
     sort: Sort,
     offset: Vec2,
 }
@@ -206,9 +206,17 @@ impl Table {
             .data_get::<TableState>(table_id)
             .cloned()
             .unwrap_or_default();
-        if state.widths.len() != self.columns.len() {
-            state.widths = self.columns.iter().map(|c| c.width).collect();
+        // Appending or hiding trailing columns preserves the user's widths.
+        // Unresized columns can still follow changes to their content.
+        if state.resized.len() < self.columns.len() {
+            state.resized.resize(self.columns.len(), None);
         }
+        let mut widths: Vec<_> = self
+            .columns
+            .iter()
+            .zip(&state.resized)
+            .map(|(column, width)| width.unwrap_or(column.width))
+            .collect();
         if let Some(sort) = self.sort {
             state.sort = sort;
         }
@@ -229,11 +237,11 @@ impl Table {
         let resizing = (0..self.columns.len()).find(|i| active == Some(handle_id(*i)));
         let total = |widths: &[f32]| widths.iter().sum::<f32>();
         let fill = self.columns.iter().position(|c| c.fill);
-        let extra = self.max_width.map_or(0.0, |w| {
-            (w - ScrollArea::GUTTER - total(&state.widths)).max(0.0)
-        });
+        let extra = self
+            .max_width
+            .map_or(0.0, |w| (w - ScrollArea::GUTTER - total(&widths)).max(0.0));
         if let (Some(i), true, Some(p)) = (resizing, pointer_down, pointer_pos) {
-            let before = total(&state.widths[..i]);
+            let before = total(&widths[..i]);
             let scrolled = if i > 0 { state.offset.x } else { 0.0 };
             let extra = if fill.is_some_and(|at| at < i) {
                 extra
@@ -241,11 +249,12 @@ impl Table {
                 0.0
             };
             let left = origin.x + before + extra - scrolled;
-            state.widths[i] = (p.x - left).max(self.columns[i].min_width);
+            widths[i] = (p.x - left).max(self.columns[i].min_width);
+            state.resized[i] = Some(widths[i]);
         }
 
         // --- Sideways scroll. ---
-        let mut widths = state.widths.clone();
+
         if let (Some(index), Some(outer)) = (fill, self.max_width) {
             let extra = (outer - ScrollArea::GUTTER - total(&widths)).max(0.0);
             widths[index] += extra;

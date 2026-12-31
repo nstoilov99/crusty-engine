@@ -1,13 +1,14 @@
 //! Mesh asset preview and material assignments.
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel};
-use super::asset_field_crusty::AssetSlot;
+use super::asset_field_crusty::AssetField;
 use super::document_frame::{section, DocumentFrame};
+use super::import_settings::{ImportRows, ImportWhat};
 use super::mesh_editor::{MeshEditorData, MeshPreviewState, MeshView};
-use super::settings_rows::choice;
+use super::row_layout::{End, END_W};
 use crate::engine::assets::{
     asset_type::AssetType, import::is_source, mesh_import::MaterialSlot, AssetId,
 };
-use crate::engine::assets::{import::asset_label, MeshImportSettings, UpAxis};
+use crate::engine::assets::{import::asset_label, UpAxis};
 use crate::engine::camera::right_of;
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
@@ -16,8 +17,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
-    group_digits, Button, ButtonBar, Checkbox, DragValue, EmptyState, FormRow, Label, Note, Popup,
-    ReadSlot,
+    group_digits, quantity, Button, ButtonBar, EmptyState, FormRow, Label, Note, Popup, ReadSlot,
 };
 use glam::Vec3;
 use std::collections::HashMap;
@@ -61,60 +61,83 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
             data.save_requested = true;
         }
     }
-    DocumentFrame {
+    let sheet = DocumentFrame {
         path: &path,
         kind: "Mesh",
         icon: icons.get("mesh").copied(),
         color: "geometry",
         hints: ORBIT_FRAME_HINTS,
-    }
-    .show(
+    };
+    sheet.split(
         ui,
         rect,
         data,
         |ui, rect, data| {
-            let frame = view_toolbar(ui, data, icons, id, fit);
-            let view = Rect::from_min_max(Pos2::new(rect.min.x, ui.cursor().y + 4.0), rect.max);
+            let (bar, view) = super::asset_docs::split_bar(ui, rect);
+            let frame = view_toolbar(ui, bar, data, icons, id, fit);
             preview(ui, view, id, data, texture, frame);
         },
         |ui, data| {
-            details(ui, data, id, asset_browser, icons, float_thumbs);
+            let mut body = |ui: &mut Ui, data: &mut MeshEditorData| {
+                details(ui, data, id, asset_browser, icons, float_thumbs)
+            };
+            if is_source(&path) {
+                let mut reimport = false;
+                sheet.pinned(ui, None, data, body, |ui, data| {
+                    reimport = import_actions(ui, data, icons);
+                });
+                if reimport {
+                    match data.save() {
+                        Ok(_) => asset_browser.events.push(AssetBrowserEvent::Reimport {
+                            path: path.clone().into(),
+                        }),
+                        Err(error) => data.import_error = Some(error.to_string()),
+                    }
+                }
+            } else {
+                sheet.details(ui, ui.available(), |ui| body(ui, data));
+            }
         },
     );
 }
 
 fn view_toolbar(
     ui: &mut Ui,
+    bar: Rect,
     data: &mut MeshEditorData,
     icons: &HashMap<String, TextureId>,
     id: Id,
     fit: bool,
 ) -> bool {
     let h = ui.style().metrics.control_height;
-    let mut frame = fit;
-    ui.add_space(4.0);
-    ui.row(h, |ui| {
-        ui.add_space(6.0);
-        ui.name_next("frame");
-        frame |= Button::new("")
-            .icon(icons.get("focus").copied())
-            .ghost()
-            .exact_size(Vec2::splat(h))
-            .tooltip("Frame (F)")
-            .show(ui)
-            .clicked;
-        let label = match data.view {
-            MeshView::Material => "Material",
-            MeshView::Clay => "Clay",
-            MeshView::Wireframe => "Wireframe",
-        };
-        ui.name_next("view menu");
-        let button = Button::new(label).caret().tooltip("View options").show(ui);
-        let menu = id.with("view menu");
-        if button.clicked {
-            Popup::toggle(ui, menu);
-        }
-        Popup::new(menu, button.rect, 160.0).show(ui, |ui| {
+    let frame = Rect::from_center_size(
+        Pos2::new(bar.max.x - 8.0 - h * 0.5, bar.center().y),
+        Vec2::splat(h),
+    );
+    ui.name_next("frame");
+    let clicked = Button::new("")
+        .at(frame)
+        .icon(icons.get("focus").copied())
+        .ghost()
+        .tooltip("Frame (F)")
+        .show(ui)
+        .clicked;
+    let menu = id.with("view menu");
+    ui.name_next("view menu");
+    let at = Rect::from_min_size(Pos2::new(bar.min.x + 8.0, frame.min.y), Vec2::new(78.0, h));
+    let button = Button::new("View")
+        .icon(icons.get("visible").copied())
+        .caret()
+        .open(Popup::is_open(ui, menu))
+        .tooltip("Shading and overlays")
+        .at(at)
+        .show(ui);
+    if button.clicked {
+        Popup::toggle(ui, menu);
+    }
+    Popup::new(menu, button.rect, 160.0)
+        .opener(button.id)
+        .show(ui, |ui| {
             ui.menu_group_header("Shading");
             ui.menu_radio("Material", &mut data.view, MeshView::Material);
             ui.menu_radio("Clay", &mut data.view, MeshView::Clay);
@@ -137,8 +160,7 @@ fn view_toolbar(
                 ui.menu_check("Skeleton", None, &mut data.show_skeleton);
             }
         });
-    });
-    frame
+    fit || clicked
 }
 
 fn details(
@@ -172,79 +194,32 @@ fn details(
                 .is_some_and(|p| !p.mesh_indices.is_empty() && i >= p.mesh_indices.len());
             let pid = id.with(("slot", i));
             let changed = original != slot.material_path;
-            let st = ui.style();
-            let h = st.metrics.control_height;
-            let label = ui.allocate(Vec2::new(ui.available_size().x, h));
-            let text = if changed {
-                st.palette.text
+            let default = schema::Value::Text(original.to_string());
+            let end = if removable {
+                Some(End::Remove)
+            } else if changed {
+                Some(End::Reset(&default))
             } else {
-                st.palette.text_secondary
+                None
             };
-            super::pick_list::name_text(
-                ui,
-                label.min.x,
-                label,
-                label.width() - h,
-                &slot.name,
-                text,
-            );
-            if ui.contains_pointer(label) {
-                ui.tooltip_for(label, &slot.name);
-            }
-            if removable || changed {
-                let (key, tip) = if removable {
-                    ("delete", "Remove slot".to_owned())
-                } else {
-                    (
-                        "undo",
-                        format!(
-                            "Revert to {}",
-                            if original.is_empty() {
-                                "None"
-                            } else {
-                                asset_label(original)
-                            }
-                        ),
-                    )
-                };
-                let rect =
-                    Rect::from_min_size(Pos2::new(label.max.x - h, label.min.y), Vec2::splat(h));
-                let tint = if removable && ui.contains_pointer(rect) {
-                    super::theme::Palette::invariant_status().error
-                } else {
-                    st.palette.text_secondary
-                };
-                ui.name_next(&format!("{} {key}", slot.name));
-                if Button::new("")
-                    .icon(icons.get(key).copied())
-                    .icon_tint(tint)
-                    .tooltip(tip)
-                    .ghost()
-                    .at(rect)
-                    .show(ui)
-                    .clicked
-                {
-                    if removable {
-                        remove = Some(i);
-                    } else {
-                        slot.material_path = original.to_string();
-                    }
-                }
-            }
-            let field = AssetSlot {
+            let field = AssetField {
                 window_thumbs: float_thumbs,
-                ends_like_rows: true,
-                ..AssetSlot::new(pid, &slot.name, &[AssetType::Material])
+                is_changed: changed,
+                end,
+                ..AssetField::new(pid, &slot.name, &[AssetType::Material])
             };
-            let area = Rect::from_min_size(
-                ui.cursor(),
-                Vec2::new(
-                    ui.available_size().x,
-                    field.height(ui, ui.available_size().x),
-                ),
-            );
-            if let Some(path) = field.show(ui, &slot.material_path, asset_browser, icons) {
+            let top = ui.cursor();
+            let (action, picked) = field.show(ui, &slot.material_path, asset_browser, icons);
+            let area = Rect::from_min_max(top, Pos2::new(ui.available().max.x, ui.cursor().y));
+            if let Some(path) = picked {
                 slot.material_path = path;
+            }
+            if action {
+                if removable {
+                    remove = Some(i);
+                } else {
+                    slot.material_path = original.to_string();
+                }
             }
             if ui.ctx().memory.focused_widget == Some(pid.with("field"))
                 || ui.contains_pointer(area)
@@ -258,6 +233,10 @@ fn details(
         }
         ui.name_next("Add slot");
         if Button::new("Add Slot")
+            .exact_size(Vec2::new(
+                ui.available_size().x - END_W,
+                ui.style().metrics.control_height,
+            ))
             .icon(icons.get("add").copied())
             .show(ui)
             .clicked
@@ -273,20 +252,22 @@ fn details(
             });
         }
     });
-    let mut apply = false;
     if is_source(&path) {
         section(ui, "Import", |ui| {
             let h = ui.style().metrics.control_height;
-            FormRow::new("Source").label_width(102.0).show(ui, |ui| {
+            FormRow::new("Source").show(ui, |ui| {
                 let file =
                     Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x - h - 6.0, h));
                 let file = ui.allocate(file.size());
+                let why =
+                    format!("{path}\nThe source is fixed at import. Reimport to read its changes.");
                 ReadSlot::new(asset_label(&path))
-                    .why(&path)
+                    .why(&why)
                     .show_in(ui, file);
                 ui.name_next("reveal source");
                 if Button::new("")
-                    .icon(icons.get("folder-open").copied())
+                    .icon(icons.get(super::icons::PLAIN_FOLDER).copied())
+                    .icon_tint(ui.style().palette.text_secondary)
                     .exact_size(Vec2::splat(h))
                     .ghost()
                     .tooltip("Show source in file manager")
@@ -300,13 +281,34 @@ fn details(
                         });
                 }
             });
-            import_fields(
-                ui,
-                &mut changes.settings,
-                &data.original.settings,
-                &path,
-                data.has_clips,
-            );
+            let was = &data.original.settings;
+            let obj = path.to_ascii_lowercase().ends_with(".obj");
+            let animations = !obj && (data.has_clips || !was.import_animations);
+            // The preview already has the scale and axis of the last import.
+            let size = data
+                .preview
+                .as_ref()
+                .and_then(|p| p.bind.as_ref())
+                .map(|bind| {
+                    let mut size = bind.size / was.scale;
+                    if obj && was.up_axis == UpAxis::ZUp {
+                        std::mem::swap(&mut size.y, &mut size.z);
+                    }
+                    size
+                });
+            ImportRows {
+                id: id.with("import"),
+                source: &path,
+                what: if animations {
+                    &ImportWhat::ALL[..2]
+                } else {
+                    &[]
+                },
+                size,
+                was: Some(was),
+                label_w: super::row_layout::label_width(ui.available_size().x),
+            }
+            .show(ui, &mut changes.settings);
             let pending = changes.settings != data.original.settings;
             if let Some(why) = &data.import_error {
                 Note::new(why).warning().show(ui);
@@ -317,147 +319,40 @@ fn details(
                 )
                 .show(ui);
             }
-            let revert = Button::new("Revert")
-                .blocked((!pending).then_some("Import settings match the source settings"));
-            let reimport = Button::new("Reimport")
-                .icon(icons.get("refresh").copied())
-                .tooltip("Save assignments and rebuild from the source");
-            match ButtonBar::new()
-                .right(revert)
-                .right(if pending {
-                    reimport.primary()
-                } else {
-                    reimport
-                })
-                .show(ui)
-            {
-                Some(0) => changes.settings.clone_from(&data.original.settings),
-                Some(1) => apply = true,
-                _ => {}
-            }
         });
     }
     data.edit_settings(changes, ui.ctx().input.pointer_down);
-    if apply {
-        match data.save() {
-            Ok(_) => asset_browser.events.push(AssetBrowserEvent::Reimport {
-                path: path.clone().into(),
-            }),
-            Err(error) => data.import_error = Some(error.to_string()),
-        }
-    }
 }
 
-fn import_fields(
+fn import_actions(
     ui: &mut Ui,
-    settings: &mut MeshImportSettings,
-    original: &MeshImportSettings,
-    path: &str,
-    has_clips: bool,
-) {
-    let row = |label, help| {
-        FormRow::new(label)
-            .label_width(102.0)
-            .help(help)
-            .reset_to("imported value")
-    };
-    let scale = row(
-        "Scale",
-        "Multiply the file dimensions by this value to convert to metres. 0.001 to 1000",
-    )
-    .reset((settings.scale != original.scale).then(|| original.scale.to_string()))
-    .show(ui, |ui| {
-        let room = ui.available_size().x;
-        let presets = room >= 140.0;
-        DragValue::new(&mut settings.scale)
-            .speed(0.01)
-            .range(0.001..=1000.0)
-            .range_line(false)
-            .unit("×")
-            .width(if presets { room - 76.0 } else { room })
-            .show(ui);
-        if presets {
-            for (label, value) in [("m", 1.0), ("cm", 0.01)] {
-                if Button::new(label)
-                    .exact_size(Vec2::new(32.0, ui.style().metrics.control_height))
-                    .tooltip(format!("Source in {label} · scale {value}"))
-                    .toggled(settings.scale == value)
-                    .show(ui)
-                    .clicked
-                {
-                    settings.scale = value;
-                }
-            }
+    data: &mut MeshEditorData,
+    icons: &HashMap<String, TextureId>,
+) -> bool {
+    let pending = data.changes.settings != data.original.settings;
+    let revert = Button::new("Revert")
+        .tooltip("Revert import settings")
+        .blocked((!pending).then_some("Import settings match the source settings"));
+    let reimport = Button::new("Reimport")
+        .icon(icons.get("refresh").copied())
+        .tooltip("Save assignments and rebuild from the source");
+    match ButtonBar::new()
+        .right(revert)
+        .right(if pending {
+            reimport.primary()
+        } else {
+            reimport
+        })
+        .show(ui)
+    {
+        Some(0) => {
+            let mut changes = data.changes.clone();
+            changes.settings.clone_from(&data.original.settings);
+            data.edit_settings(changes, false);
+            false
         }
-    });
-    if scale.reset {
-        settings.scale = original.scale;
-    }
-    if path.to_ascii_lowercase().ends_with(".obj") {
-        let label = |axis| match axis {
-            UpAxis::YUp => "Y",
-            UpAxis::ZUp => "Z",
-        };
-        if row("Up axis", "Which direction points up in the file")
-            .reset((settings.up_axis != original.up_axis).then(|| label(original.up_axis)))
-            .show(ui, |ui| {
-                choice(
-                    ui,
-                    "import up axis",
-                    &mut settings.up_axis,
-                    &[UpAxis::YUp, UpAxis::ZUp],
-                    label,
-                )
-            })
-            .reset
-        {
-            settings.up_axis = original.up_axis;
-        }
-    } else {
-        row("Up axis", "Read from this file format").show(ui, |ui| {
-            ReadSlot::new("From source")
-                .why("Set by the source file. Only OBJ needs an up axis.")
-                .show(ui)
-        });
-    }
-    for (label, help, value, old) in [
-        (
-            "Materials",
-            "Include colours and textures from the source",
-            &mut settings.import_materials,
-            original.import_materials,
-        ),
-        (
-            "Tangents",
-            "Generate tangents for normal maps",
-            &mut settings.generate_tangents,
-            original.generate_tangents,
-        ),
-        (
-            "Flip textures",
-            "Flip the vertical texture coordinates",
-            &mut settings.flip_uvs,
-            original.flip_uvs,
-        ),
-        (
-            "Animations",
-            "Import each animation as a clip",
-            &mut settings.import_animations,
-            original.import_animations,
-        ),
-    ] {
-        if label == "Animations"
-            && (!has_clips && old || path.to_ascii_lowercase().ends_with(".obj"))
-        {
-            continue;
-        }
-        if row(label, help)
-            .reset((*value != old).then_some(if old { "On" } else { "Off" }))
-            .show(ui, |ui| Checkbox::new(value, "").show(ui))
-            .reset
-        {
-            *value = old;
-        }
+        Some(1) => true,
+        _ => false,
     }
 }
 
@@ -473,6 +368,12 @@ fn preview(
         EmptyState::new("Loading preview").show(ui, rect);
         return;
     };
+    let stats_h = if rect.width() < 660.0 { 62.0 } else { 34.0 };
+    let bottom = rect.max.y;
+    let rect = Rect::from_min_max(
+        rect.min,
+        Pos2::new(rect.max.x, (bottom - stats_h).max(rect.min.y)),
+    );
     let first = preview.size.0 == 0 || preview.size.1 == 0;
     preview.size = ui.ctx().pixel_size(rect);
     if first || frame {
@@ -487,6 +388,8 @@ fn preview(
     let Some(texture) = texture else {
         return;
     };
+    ui.painter()
+        .rect_filled(rect, 0.0, super::anim_preview_crusty::PREVIEW_BG);
     ui.ctx_mut().paint.push(PaintCmd::Image {
         rect,
         uv_min: Pos2::new(0.0, 0.0),
@@ -508,19 +411,47 @@ fn preview(
                 })
             };
             ui.ctx_mut().paint.push(PaintCmd::PushClip(rect));
-            for &(a, b) in &bind.skeleton {
-                if let (Some(a), Some(b)) = (project(a), project(b)) {
+            let ink = super::theme::Palette::invariant_status().info;
+            let mut joints = Vec::new();
+            for (a, b, name) in &bind.skeleton {
+                if let (Some(a), Some(b)) = (project(*a), project(*b)) {
                     let mut painter = ui.painter();
-                    painter.line_segment(a, b, 3.5, st.palette.window);
-                    painter.line_segment(a, b, 1.5, st.palette.text);
-                    painter.circle_filled(b, 3.5, st.palette.window);
-                    painter.circle_filled(b, 2.0, st.palette.text);
+                    painter.line_segment(a, b, 4.0, st.palette.window);
+                    painter.line_segment(a, b, 2.0, ink);
+                    joints.push((b, name));
                 }
+            }
+            let distance = |p: Pos2, q: Pos2| (p.x - q.x).hypot(p.y - q.y);
+            let hovered = ui
+                .ctx()
+                .input
+                .pointer_pos
+                .filter(|_| ui.contains_pointer(rect))
+                .and_then(|pos| {
+                    joints
+                        .iter()
+                        .filter(|(p, _)| distance(*p, pos) <= 11.0)
+                        .min_by(|(p, _), (q, _)| distance(*p, pos).total_cmp(&distance(*q, pos)))
+                });
+            let mut shown: Vec<Pos2> = Vec::new();
+            for &(joint, _) in &joints {
+                if shown.iter().any(|p| distance(*p, joint) < 6.0) {
+                    continue;
+                }
+                shown.push(joint);
+                let mut painter = ui.painter();
+                painter.circle_filled(joint, 3.5, st.palette.window);
+                painter.circle_filled(joint, 2.5, ink);
+            }
+            if let Some((point, name)) = hovered {
+                ui.painter().circle_filled(*point, 5.0, st.palette.window);
+                ui.painter().circle_filled(*point, 4.0, st.palette.text);
+                ui.tooltip_for(Rect::from_center_size(*point, Vec2::splat(22.0)), name);
             }
             ui.ctx_mut().paint.push(PaintCmd::PopClip);
         }
         let v = bind.size;
-        let mut at = Pos2::new(rect.min.x + 8.0, rect.max.y - 32.0);
+        let mut at = Pos2::new(rect.min.x + 8.0, rect.max.y + 5.0);
         for (caption, tip) in [
             (
                 format!("{} triangles", group_digits(bind.triangles as u64)),
@@ -535,7 +466,12 @@ fn preview(
                 "Bones in the bind pose".into(),
             ),
             (
-                format!("X {:.2}   Y {:.2}   Z {:.2} m", v.x, v.y, v.z),
+                format!(
+                    "X {}   Y {}   Z {}",
+                    quantity(v.x, "m"),
+                    quantity(v.y, "m"),
+                    quantity(v.z, "m")
+                ),
                 format!("X {} m   Y {} m   Z {} m", v.x, v.y, v.z),
             ),
         ] {
@@ -545,7 +481,7 @@ fn preview(
             let width = size.x + 16.0;
             if at.x + width > rect.max.x - 8.0 {
                 at.x = rect.min.x + 8.0;
-                at.y -= 28.0;
+                at.y += 28.0;
             }
             let tile = Rect::from_min_size(at, Vec2::new(width, 24.0));
             ui.painter()
@@ -579,7 +515,7 @@ fn bounds(ui: &mut Ui, rect: Rect, preview: &MeshPreviewState) {
         (p.z > 0.0 && p.z < 1.0)
             .then(|| rect.center() + Vec2::new(p.x * rect.width() * 0.5, p.y * rect.height() * 0.5))
     };
-    let color = ui.style().palette.accent_active;
+    let color = ui.style().palette.text_secondary.with_alpha(0.7);
     ui.ctx_mut().paint.push(PaintCmd::PushClip(rect));
     for i in 0..8 {
         for mask in [1, 2, 4] {

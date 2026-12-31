@@ -1,0 +1,362 @@
+//! How a model file is read: the same rows in the import window and in the mesh editor.
+
+use crusty_gui::context::Ui;
+use crusty_gui::id::Id;
+use crusty_gui::widgets::{format_number, Checkbox, DragValue, FormRow, Note};
+use glam::Vec3;
+
+use super::row_layout::END_W;
+use super::settings_rows::{below, choice, GAP};
+use crate::engine::assets::mesh_import::{MeshImportSettings, UpAxis};
+use crate::engine::math::axes::FROM_Z_UP_READ_AS_Y_UP;
+
+/// What is taken from the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ImportWhat {
+    All,
+    Mesh,
+    Animations,
+}
+
+impl ImportWhat {
+    /// The first two are for a file whose mesh is there already.
+    pub const ALL: [Self; 3] = [Self::All, Self::Mesh, Self::Animations];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "Mesh and animations",
+            Self::Mesh => "Mesh",
+            Self::Animations => "Animations",
+        }
+    }
+
+    pub fn of(settings: &MeshImportSettings) -> Self {
+        match (settings.animation_only, settings.import_animations) {
+            (true, _) => Self::Animations,
+            (false, true) => Self::All,
+            (false, false) => Self::Mesh,
+        }
+    }
+
+    pub fn set(self, settings: &mut MeshImportSettings) {
+        settings.animation_only = self == Self::Animations;
+        settings.import_animations = self != Self::Mesh;
+    }
+}
+
+/// The unit that the file is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileUnit {
+    Metres,
+    Centimetres,
+    Custom,
+}
+
+impl FileUnit {
+    const ALL: [Self; 3] = [Self::Metres, Self::Centimetres, Self::Custom];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Metres => "Metres",
+            Self::Centimetres => "Centimetres",
+            Self::Custom => "Custom",
+        }
+    }
+
+    fn of(scale: f32) -> Self {
+        match scale {
+            1.0 => Self::Metres,
+            0.01 => Self::Centimetres,
+            _ => Self::Custom,
+        }
+    }
+
+    /// So many metres is 1 of the file.
+    fn scale(self) -> Option<f32> {
+        match self {
+            Self::Metres => Some(1.0),
+            Self::Centimetres => Some(0.01),
+            Self::Custom => None,
+        }
+    }
+}
+
+/// Why a model of this height, in metres, is in another unit than `scale` says, and in which
+/// one, if that gives it a size that things have.
+fn strange_height(height: f32, scale: f32) -> Option<(&'static str, Option<FileUnit>)> {
+    const HIGH: f32 = 50.0;
+    const SMALL: f32 = 0.05;
+    let (why, unit) = match () {
+        _ if height >= HIGH => (
+            "Very high. Is the file in centimetres?",
+            FileUnit::Centimetres,
+        ),
+        _ if height <= SMALL => ("Very small. Is the file in metres?", FileUnit::Metres),
+        _ => return None,
+    };
+    let other = unit.scale().map(|it| height / scale * it);
+    match other {
+        Some(other) if (SMALL..HIGH).contains(&other) => Some((why, Some(unit))),
+        _ if height >= HIGH => Some(("Very high. Is the scale right?", None)),
+        _ => Some(("Very small. Is the scale right?", None)),
+    }
+}
+
+/// OBJ files do not say which way is up. The readers of the others heed what the file says.
+fn says_what_is_up(source: &str) -> bool {
+    !source.to_ascii_lowercase().ends_with(".obj")
+}
+
+/// The rows of a model's import settings.
+///
+/// ```ignore
+/// ImportRows {
+///     id: Id::new("import").with(&path),
+///     source: &path,
+///     what: if has_clips { &ImportWhat::ALL[..2] } else { &[] },
+///     size: Some(size_in_the_file),
+///     was: Some(&original.settings),
+///     label_w: 116.0,
+/// }
+/// .show(ui, &mut settings);
+/// ```
+pub(super) struct ImportRows<'a> {
+    /// Another one for each file: `Custom` stays chosen while its number is that of a unit.
+    pub id: Id,
+    /// The name or the path of the file.
+    pub source: &'a str,
+    /// What can be taken from the file. The row is not there if it is empty.
+    pub what: &'a [ImportWhat],
+    /// How long, wide and high it is as the file has it, before the scale and if Y is up.
+    pub size: Option<Vec3>,
+    /// What the arrows go back to. Without it there are none, as in a dialog.
+    pub was: Option<&'a MeshImportSettings>,
+    pub label_w: f32,
+}
+
+impl ImportRows<'_> {
+    pub fn show(self, ui: &mut Ui, settings: &mut MeshImportSettings) {
+        if !self.what.is_empty() {
+            self.what_row(ui, settings);
+        }
+        self.unit_rows(ui, settings);
+        if !says_what_is_up(self.source) {
+            self.up_row(ui, settings);
+        }
+        if let Some(height) = self.height(settings) {
+            let height = format!("{} m high in the game", format_number(height, 1, 2));
+            let end = if self.was.is_some() { END_W } else { 0.0 };
+            let field_w = ui.available_size().x - self.label_w - end;
+            below(ui, self.label_w, field_w, |ui| Note::new(&height).show(ui));
+        }
+        // Clips alone have none of this.
+        if !settings.animation_only {
+            self.mesh_rows(ui, settings);
+        }
+    }
+
+    fn row<'b>(&self, label: &'b str, help: &'b str) -> FormRow<'b> {
+        let row = FormRow::new(label).help(help).label_width(self.label_w);
+        match self.was {
+            Some(_) => row.reset_to("the imported value"),
+            None => row.no_reset(),
+        }
+    }
+
+    /// How high the model is in the game, in metres. A wrong unit or a wrong axis shows here.
+    fn height(&self, settings: &MeshImportSettings) -> Option<f32> {
+        let size = self.size.filter(|size| *size != Vec3::ZERO)?;
+        let is_turned = settings.up_axis == UpAxis::ZUp && !says_what_is_up(self.source);
+        let size = match is_turned {
+            true => FROM_Z_UP_READ_AS_Y_UP.abs() * size,
+            false => size,
+        };
+        Some(size.z * settings.scale)
+    }
+
+    fn what_row(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
+        let help = match self.what.contains(&ImportWhat::Animations) {
+            true => "Take only the animations if the project has the model already",
+            false => "Whether the animations of the file are clips of the project, too",
+        };
+        let mut what = ImportWhat::of(settings);
+        let was = self.was.map(ImportWhat::of).filter(|was| *was != what);
+        let row = self.row("Import", help).reset(was.map(ImportWhat::label));
+        let row = row.show(ui, |ui| {
+            choice(ui, "import what", &mut what, self.what, ImportWhat::label);
+        });
+        if what != ImportWhat::of(settings) {
+            what.set(settings);
+        }
+        if let Some(was) = was.filter(|_| row.reset) {
+            was.set(settings);
+        }
+        ui.add_space(GAP);
+    }
+
+    fn unit_rows(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
+        let own = self.id.with("own scale");
+        let is_own = ui.ctx().memory.data_get(own).copied().unwrap_or(false);
+        let before = match is_own {
+            true => FileUnit::Custom,
+            false => FileUnit::of(settings.scale),
+        };
+        let mut unit = before;
+        let was = self.was.map(|was| was.scale);
+        let was = was.filter(|was| *was != settings.scale);
+        let was_label = was.map(|was| match FileUnit::of(was) {
+            FileUnit::Custom => format_number(was, 1, 4),
+            unit => unit.label().into(),
+        });
+        let height = self.height(settings);
+        let strange = height.and_then(|height| strange_height(height, settings.scale));
+        let other = strange.and_then(|(_, unit)| unit);
+        let does = other.map(|unit| format!("Use {}", unit.label()));
+        let help = "The unit that it was made in. The game counts in metres";
+        let row = self.row("The file is in", help).reset(was_label);
+        let row = row
+            .warning(strange.map(|(why, _)| why))
+            .fix(does.as_deref());
+        let row = row.show(ui, |ui| {
+            choice(
+                ui,
+                "import unit",
+                &mut unit,
+                &FileUnit::ALL,
+                FileUnit::label,
+            );
+        });
+        if let Some(other) = other.filter(|_| row.fix) {
+            unit = other;
+        }
+        if unit != before {
+            settings.scale = unit.scale().unwrap_or(settings.scale);
+        }
+        let mut is_own = unit == FileUnit::Custom;
+        if let Some(was) = was.filter(|_| row.reset) {
+            settings.scale = was;
+            is_own = false;
+        }
+        ui.ctx_mut().memory.data_insert(own, is_own);
+        ui.add_space(GAP);
+        if unit != FileUnit::Custom {
+            return;
+        }
+        let row = self.row("Metres per unit", "So many metres is 1 of the file");
+        row.show(ui, |ui| {
+            let width = ui.available_size().x;
+            DragValue::new(&mut settings.scale)
+                .speed(0.01)
+                .decimals(4)
+                .min_decimals(1)
+                .range(0.001..=1000.0)
+                .range_line(false)
+                .width(width)
+                .show(ui);
+        });
+        ui.add_space(GAP);
+    }
+
+    fn up_row(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
+        let label = |axis| match axis {
+            UpAxis::YUp => "Y",
+            UpAxis::ZUp => "Z",
+        };
+        let up = &mut settings.up_axis;
+        let was = self.was.map(|was| was.up_axis).filter(|was| was != up);
+        let row = self.row(
+            "Up in the file",
+            "The wrong one leaves the model on its back",
+        );
+        let row = row.reset(was.map(label)).show(ui, |ui| {
+            choice(ui, "import up axis", up, &[UpAxis::YUp, UpAxis::ZUp], label);
+        });
+        if let Some(was) = was.filter(|_| row.reset) {
+            *up = was;
+        }
+        ui.add_space(GAP);
+    }
+
+    fn mesh_rows(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
+        let was = self.was;
+        for (label, help, value, was) in [
+            (
+                "Import materials",
+                "Also the colours and the textures of the file",
+                &mut settings.import_materials,
+                was.map(|was| was.import_materials),
+            ),
+            (
+                "Compute tangents",
+                "Normal maps, which give a surface fine bumps, need them",
+                &mut settings.generate_tangents,
+                was.map(|was| was.generate_tangents),
+            ),
+            (
+                "Flip textures",
+                "Turns textures upside down, for files that have them the other way",
+                &mut settings.flip_uvs,
+                was.map(|was| was.flip_uvs),
+            ),
+        ] {
+            let was = was.filter(|was| was != value);
+            let default = was.map(|was| if was { "on" } else { "off" });
+            let row = self.row(label, help).reset(default);
+            let row = row.show(ui, |ui| Checkbox::new(value, "").show(ui));
+            if let Some(was) = was.filter(|_| row.reset) {
+                *value = was;
+            }
+            ui.add_space(GAP);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_strange_height_is_found_whatever_the_unit_is_called() {
+        let unit = |height, scale| strange_height(height, scale).map(|(_, unit)| unit);
+        assert_eq!(unit(180.92, 1.0), Some(Some(FileUnit::Centimetres)));
+        assert_eq!(unit(1.81, 0.01), None);
+        assert_eq!(unit(0.018, 0.01), Some(Some(FileUnit::Metres)));
+        // Its own scale, and it is as high as before.
+        assert_eq!(unit(180.92, 0.5), Some(Some(FileUnit::Centimetres)));
+        // A mountain in metres: neither unit is the answer.
+        assert_eq!(unit(90_000.0, 1.0), Some(None));
+    }
+
+    #[test]
+    fn what_is_taken_comes_back_from_the_settings() {
+        let mut settings = MeshImportSettings::default();
+        for what in ImportWhat::ALL {
+            what.set(&mut settings);
+            assert_eq!(ImportWhat::of(&settings), what);
+        }
+    }
+
+    #[test]
+    fn only_a_file_that_does_not_say_it_has_an_axis_that_is_up() {
+        assert!(!says_what_is_up("models/Tree.OBJ"));
+        assert!(says_what_is_up("Tree.fbx") && says_what_is_up("Tree.glb"));
+        let mut settings = MeshImportSettings {
+            up_axis: UpAxis::ZUp,
+            ..Default::default()
+        };
+        settings.scale = 2.0;
+        let height = |source| {
+            let rows = ImportRows {
+                id: Id::new(""),
+                source,
+                what: &[],
+                size: Some(Vec3::new(1.0, 2.0, 3.0)),
+                was: None,
+                label_w: 0.0,
+            };
+            rows.height(&settings)
+        };
+        assert_eq!(height("tree.fbx"), Some(6.0));
+        assert_ne!(height("tree.obj"), Some(6.0));
+    }
+}

@@ -607,8 +607,10 @@ pub struct CurveEditorState {
     /// Where the key context menu was opened, in screen pixels. `Some` for as
     /// long as it is open, so it survives the frames after the click.
     pub menu_anchor: Option<(f32, f32)>,
-    /// Preview cursor, in seconds. Never played back — GS-5b ships no
-    /// transport; this is the "what does the runtime say at this time" probe.
+    /// Local preview only. Playback must never enter the document history.
+    pub playing: bool,
+    pub looping: bool,
+    last_tick: Option<Instant>,
     pub playhead: f32,
     pub playhead_drag: bool,
     /// View state, by slug so it survives reordering, and deliberately **not**
@@ -669,6 +671,9 @@ impl CurveEditorState {
             colors: Default::default(),
             scrubbing: false,
             menu_anchor: None,
+            playing: false,
+            looping: true,
+            last_tick: None,
             playhead: 0.0,
             playhead_drag: false,
             hidden: HashSet::new(),
@@ -1544,9 +1549,31 @@ impl CurveEditorState {
             .collect()
     }
 
+    pub fn tick_preview(&mut self, now: Instant) {
+        let last = self.last_tick.replace(now);
+        if !self.playing {
+            return;
+        }
+        let length = self.doc.duration();
+        // Coming back to a hidden tab must not skip the whole curve.
+        let dt = last.map_or(0.0, |t| {
+            now.saturating_duration_since(t).as_secs_f32().min(0.1)
+        });
+        self.playhead += dt;
+        if self.playhead >= length {
+            if self.looping && length > 0.0 {
+                self.playhead %= length;
+            } else {
+                self.playhead = length;
+                self.playing = false;
+            }
+        }
+    }
+
     /// Move the preview cursor. Never negative, and snapping applies — the
     /// playhead is read against the same grid as the keys.
     pub fn set_playhead(&mut self, t: f32, snap: SnapSettings) {
+        self.playing = false;
         let t = if snap.time {
             snap_to(t, self.time_step)
         } else {
@@ -1677,6 +1704,26 @@ mod tests {
 
     fn state() -> CurveEditorState {
         CurveEditorState::from_doc(doc(), "curves/test.curve")
+    }
+
+    #[test]
+    fn playback_loops_or_holds_the_end_and_scrubbing_pauses() {
+        let mut s = state();
+        let now = Instant::now();
+        s.playing = true;
+        s.playhead = 1.99;
+        s.tick_preview(now);
+        s.tick_preview(now + std::time::Duration::from_millis(30));
+        assert!((s.playhead - 0.02).abs() < 1e-5);
+        s.looping = false;
+        s.playhead = 1.99;
+        s.tick_preview(now + std::time::Duration::from_millis(60));
+        assert_eq!(s.playhead, 2.0);
+        assert!(!s.playing);
+        s.playing = true;
+        s.set_playhead(0.2, SnapSettings::default());
+        assert!(!s.playing);
+        assert!(!s.dirty);
     }
 
     #[test]

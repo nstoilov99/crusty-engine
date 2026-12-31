@@ -5,8 +5,9 @@ use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::paint::PaintCmd;
+use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::widgets::{Button, DragValue};
+use std::collections::HashMap;
 
 use super::timeline::time_in_words;
 use super::{bar_button, in_place, Panel};
@@ -17,7 +18,7 @@ pub(super) const TIME_W: f32 = 84.0;
 /// How far an arrow key goes: a frame of most films and clips.
 const STEP: f32 = 1.0 / 30.0;
 
-pub(super) struct Transport {
+pub(crate) struct Transport {
     pub id: Id,
     pub is_running: bool,
     pub is_looped: bool,
@@ -30,7 +31,7 @@ pub(super) struct Transport {
 
 /// What the user wants of it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Wish {
+pub(crate) enum Wish {
     PlayOrPause,
     /// And stay there.
     ToStart,
@@ -41,24 +42,37 @@ pub(super) enum Wish {
 
 impl Transport {
     /// At the left end of `bar`. Returns where the rest of the bar begins.
-    pub fn show(self, ui: &mut Ui, bar: Rect, panel: &Panel) -> (Option<Wish>, f32) {
+    pub(super) fn show(self, ui: &mut Ui, bar: Rect, panel: &Panel) -> (Option<Wish>, f32) {
+        self.controls(ui, bar, panel.icons, panel.has_keys, false)
+    }
+
+    /// Curve authors can also place a key past the current end.
+    pub fn controls(
+        self,
+        ui: &mut Ui,
+        bar: Rect,
+        icons: &HashMap<String, TextureId>,
+        has_keys: bool,
+        extend: bool,
+    ) -> (Option<Wish>, f32) {
+        let icon_for = |name: &str| icons.get(name).copied();
         let style = ui.style();
         let (pad, height) = (style.spacing.padding, style.metrics.control_height);
         let step = height + 4.0;
         let mut left = bar.min.x + pad;
-        let mut wish = self.by_key(ui, panel);
+        let mut wish = self.by_key(ui, has_keys);
 
         // Not the green one of the toolbar, which plays the game.
         let (icon, tip) = match self.is_running {
             true => ("pause", "Pause (Space)"),
             false => ("caret-right", "Play (Space)"),
         };
-        let play = bar_button(ui, bar, left, "Play", panel.icon(icon), tip);
+        let play = bar_button(ui, bar, left, "Play", icon_for(icon), tip);
         if play.blocked(self.blocked).show(ui).clicked {
             wish = Some(Wish::PlayOrPause);
         }
         left += step;
-        if start_button(ui, bar, left, panel) {
+        if start_button(ui, bar, left, icon_for("step")) {
             wish = Some(Wish::ToStart);
         }
         left += step;
@@ -66,7 +80,7 @@ impl Transport {
             true => "Starts again at the end. Click to play it once",
             false => "Plays once. Click to start again at the end",
         };
-        let icon = panel.icon("loop");
+        let icon = icon_for("loop");
         let button = bar_button(ui, bar, left, "Loop", icon, tip).toggled(self.is_looped);
         if button.show(ui).clicked {
             wish = Some(Wish::Loop(!self.is_looped));
@@ -78,7 +92,9 @@ impl Transport {
         let mut now = self.now;
         let is_set = in_place(ui, self.id, place, |ui| {
             ui.name_next("now");
-            time_field(&mut now, self.length).show_full(ui).changed
+            time_field(&mut now, if extend { f32::MAX } else { self.length })
+                .show_full(ui)
+                .changed
         });
         if is_set {
             wish = Some(Wish::GoTo(now));
@@ -91,8 +107,11 @@ impl Transport {
         (wish, left + size + 2.0 * pad)
     }
 
-    fn by_key(&self, ui: &Ui, panel: &Panel) -> Option<Wish> {
-        if panel.has_key(ui, Key::Space) && self.blocked.is_none() {
+    fn by_key(&self, ui: &Ui, has_keys: bool) -> Option<Wish> {
+        if !has_keys {
+            return None;
+        }
+        if ui.ctx().input.key_pressed(Key::Space) && self.blocked.is_none() {
             return Some(Wish::PlayOrPause);
         }
         // The arrows are for the control that has the keyboard, if one has.
@@ -106,15 +125,16 @@ impl Transport {
             (Key::ArrowLeft, go(self.now - STEP)),
             (Key::ArrowRight, go(self.now + STEP)),
         ];
-        let mut pressed = keys.into_iter().filter(|(key, _)| panel.has_key(ui, *key));
+        let mut pressed = keys
+            .into_iter()
+            .filter(|(key, _)| ui.ctx().input.key_pressed(*key));
         pressed.next().map(|(_, wish)| wish)
     }
 }
 
 /// The icon of one step on, the other way round.
-fn start_button(ui: &mut Ui, bar: Rect, left: f32, panel: &Panel) -> bool {
+fn start_button(ui: &mut Ui, bar: Rect, left: f32, icon: Option<TextureId>) -> bool {
     const ICON: f32 = 16.0;
-    let icon = panel.icon("step");
     let size = ui.style().metrics.control_height;
     let at = Pos2::new(left, bar.center().y - size * 0.5);
     ui.name_next("To start");

@@ -416,7 +416,7 @@ impl Button {
         }
         // One of a toolbar shows where the keyboard is even while it is off:
         // its tooltip says why.
-        if focused && (self.enabled || self.tab_stop) {
+        if focused && !is_open && (self.enabled || self.tab_stop) {
             ui.painter().focus_ring(rect, style.rounding.widget, &style);
         }
 
