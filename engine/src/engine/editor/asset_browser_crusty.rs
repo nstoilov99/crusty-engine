@@ -388,11 +388,18 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                             render_folder_pane(ui, &mut cell.borrow_mut(), icons, &tree);
                         },
                         |ui| {
-                            render_content(ui, &mut cell.borrow_mut(), icons, &rows, &visible_ids);
+                            render_content(
+                                ui,
+                                &mut cell.borrow_mut(),
+                                icons,
+                                &rows,
+                                &visible_ids,
+                                shows_folders,
+                            );
                         },
                     );
             } else {
-                render_content(ui, panel, icons, &rows, &visible_ids);
+                render_content(ui, panel, icons, &rows, &visible_ids, shows_folders);
             }
 
             render_delete_confirmation(ui, panel, icons);
@@ -1349,6 +1356,7 @@ fn render_content(
     icons: &HashMap<String, TextureId>,
     rows: &[AssetRow],
     visible_ids: &[AssetId],
+    tree_open: bool,
 ) {
     // Below the toolbar, which is in the same `Ui` while there are no folders.
     let mut content_rect = ui.available();
@@ -1376,7 +1384,7 @@ fn render_content(
     }
 
     let over_row = ui.named("items", |ui| match panel.view_mode {
-        ViewMode::Grid => render_grid(ui, panel, icons, rows, visible_ids),
+        ViewMode::Grid => render_grid(ui, panel, icons, rows, visible_ids, tree_open),
         ViewMode::List => render_list(ui, panel, icons, rows, visible_ids),
     });
     let bg = if over_row { Rect::ZERO } else { content_rect };
@@ -1419,12 +1427,15 @@ pub(super) fn tile_width(size: f32) -> f32 {
     (size * 0.75 + 48.0).round().max(124.0)
 }
 
+const GRID_FOLDER_H: f32 = 26.0;
+
 /// Folder cards and file tiles each fill complete rows. Keep their geometry
 /// together so keyboard reveal uses the same offsets as painting.
 struct Grid {
     columns: usize,
     size: Vec2,
     thumb: f32,
+    row_pitch: f32,
 }
 
 impl Grid {
@@ -1439,18 +1450,29 @@ impl Grid {
             columns,
             size: Vec2::new(w, h),
             thumb,
+            row_pitch: h + gap,
         }
+    }
+
+    fn folders(width: f32, gap: f32, compact: bool, tree_open: bool) -> Self {
+        let mut grid = Self::new(width, gap, if compact { 130.0 } else { 164.0 }, Some(36.0));
+        if tree_open {
+            grid.size.y = GRID_FOLDER_H;
+            grid.row_pitch = grid.size.y;
+            grid.thumb = 16.0;
+        }
+        grid
     }
 
     fn offset(&self, index: usize, gap: f32) -> Vec2 {
         Vec2::new(
             (index % self.columns) as f32 * (self.size.x + gap),
-            (index / self.columns) as f32 * (self.size.y + gap),
+            (index / self.columns) as f32 * self.row_pitch,
         )
     }
 
-    fn pitch(&self, count: usize, gap: f32) -> f32 {
-        count.div_ceil(self.columns) as f32 * (self.size.y + gap)
+    fn pitch(&self, count: usize) -> f32 {
+        count.div_ceil(self.columns) as f32 * self.row_pitch
     }
 }
 
@@ -1460,6 +1482,7 @@ fn render_grid(
     icons: &HashMap<String, TextureId>,
     rows: &[AssetRow],
     visible_ids: &[AssetId],
+    tree_open: bool,
 ) -> bool {
     let avail_h = ui.available_size().y;
     let width = ui.available().width();
@@ -1471,10 +1494,15 @@ fn render_grid(
     let count = rows.len() - visible_ids.len();
     let layout = |width: f32| {
         let room = (width - 2.0 * inset).max(1.0);
-        let folders = Grid::new(room, gap, if compact { 130.0 } else { 164.0 }, Some(36.0));
+        let folders = Grid::folders(room, gap, compact, tree_open);
         let files = Grid::new(room, gap, wanted, thumb);
-        let split = folders.pitch(count, gap);
-        let height = split + files.pitch(visible_ids.len(), gap) + 2.0 * inset - gap;
+        let split = folders.pitch(count);
+        let trailing = if tree_open && visible_ids.is_empty() {
+            0.0
+        } else {
+            gap
+        };
+        let height = split + files.pitch(visible_ids.len()) + 2.0 * inset - trailing;
         (folders, files, split, height)
     };
     let mut grid = layout(width);
@@ -1592,6 +1620,42 @@ fn render_grid_card(
         n.checked = Some(is_selected)
     });
 
+    if let Some(count) = row.folder_count.filter(|_| card.height() == GRID_FOLDER_H) {
+        let style = ui.style();
+        if resp.hovered {
+            ui.painter().hovered_row(card, style.rounding.small, &style);
+        }
+        let center = Pos2::new(card.min.x + 14.0, card.center().y);
+        thumbnail(
+            ui,
+            icons,
+            row,
+            Rect::from_center_size(center, Vec2::splat(thumb_h)),
+        );
+        let count = count.to_string();
+        let size = ui.painter().measure_text(&count, style.fonts.body, None);
+        let at = Pos2::new(card.max.x - 6.0 - size.x, center.y - size.y * 0.5);
+        ui.painter().text(
+            at,
+            &count,
+            style.fonts.body,
+            style.palette.text_secondary,
+            None,
+        );
+        let x = center.x + 14.0;
+        super::pick_list::found_text(
+            ui,
+            x,
+            card,
+            at.x - x - 6.0,
+            &row.label,
+            &panel.search_text,
+            style.palette.text,
+        );
+        folder_tile(ui, icons, panel, row, &resp);
+        ui.end_scope();
+        return;
+    }
     let style = ui.style();
     if is_selected {
         ui.painter()
@@ -2221,6 +2285,17 @@ mod tests {
     }
 
     #[test]
+    fn open_tree_leaves_the_first_files_in_view_at_720p() {
+        let folders = Grid::folders(1100.0, 4.0, true, true);
+        assert_eq!(folders.pitch(16), 52.0);
+        assert_eq!(
+            folders.offset(15, 4.0).y + folders.size.y,
+            folders.pitch(16)
+        );
+        assert_eq!(Grid::folders(1100.0, 4.0, true, false).pitch(16), 92.0);
+    }
+
+    #[test]
     fn tile_sizes_and_kinds_stay_readable() {
         for width in [245.0, 474.0, 1096.0, 1410.0] {
             let folders = Grid::new(width, 4.0, 130.0, Some(36.0));
@@ -2229,7 +2304,7 @@ mod tests {
             assert_eq!(files.thumb + 2.0, files.size.x);
             for grid in [folders, files] {
                 assert!((grid.offset(grid.columns - 1, 4.0).x + grid.size.x - width).abs() < 0.01);
-                assert_eq!(grid.offset(grid.columns, 4.0).y, grid.pitch(1, 4.0));
+                assert_eq!(grid.offset(grid.columns, 4.0).y, grid.pitch(1));
             }
         }
         assert_eq!(compact_thumbnail(48.0), 32.0);

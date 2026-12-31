@@ -69,14 +69,14 @@ pub struct InspectorPanel {
 }
 
 /// See [`InspectorPanel::take_request`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum InspectorRequest {
     Select(Entity),
     CookCollision,
     /// Project Settings, on its Physics page.
     OpenPhysicsSettings,
     /// The same, on its Input page.
-    OpenInputSettings,
+    OpenInputSettings(super::input_page::InputLink),
 }
 
 impl Default for InspectorPanel {

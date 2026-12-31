@@ -28,6 +28,19 @@ fn search<'a>(palette: &'a mut CommandPalette, query: &str) -> Vec<&'a str> {
 }
 
 #[test]
+fn both_graph_panel_names_find_the_outline() {
+    let mut palette = CommandPalette::default();
+    palette.open(
+        &ALL_WORDS,
+        commands(&Keymap::default(), "Save Scene", |_| None),
+        &[],
+    );
+    for query in ["outline", "variables"] {
+        assert!(search(&mut palette, query).contains(&"Show Graph Outline"));
+    }
+}
+
+#[test]
 fn the_best_name_comes_first() {
     use Kind::*;
     let names = [

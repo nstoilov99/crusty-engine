@@ -23,6 +23,8 @@ pub struct InputPage {
     changed_outside: bool,
     /// What the right side of the page shows.
     pub(super) selected: Option<Selected>,
+    /// Reveal a link once, then leave both scroll positions to the user.
+    pub(super) reveal: bool,
     pub(super) search: String,
     pub(super) naming: Option<Naming>,
     pub(super) listening: Option<Listening>,
@@ -51,6 +53,10 @@ pub(super) enum Named {
     NewContext,
     Context(String),
 }
+
+/// A link from a field. Empty or mixed values lead to the list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InputLink(pub(super) Option<Selected>);
 
 /// An action or a context, by its name.
 #[derive(Clone, Debug, PartialEq)]
@@ -93,6 +99,7 @@ impl InputPage {
             broken: None,
             changed_outside: false,
             selected: None,
+            reveal: false,
             search: String::new(),
             naming: None,
             listening: None,
@@ -162,22 +169,34 @@ impl InputPage {
         &mut self.edited
     }
 
-    /// Shows this action.
-    pub(super) fn select(&mut self, action: &str) {
-        self.selected = Some(Selected::Action(action.into()));
+    pub(super) fn follow(&mut self, link: InputLink) {
+        self.stop_asking();
         self.search.clear();
+        self.selected = link.0;
+        self.reveal = true;
     }
 
-    /// What the right side shows: what was chosen if it is still there, or else the first
-    /// action.
+    pub(super) fn select(&mut self, action: &str) {
+        self.follow(InputLink(Some(Selected::Action(action.into()))));
+    }
+
+    /// Keep a missing destination visible instead of editing a different action.
     pub(super) fn shown(&self) -> Option<Selected> {
-        let is_there = |it: &&Selected| match it {
+        self.selected.clone().or_else(|| {
+            self.edited
+                .actions
+                .keys()
+                .next()
+                .cloned()
+                .map(Selected::Action)
+        })
+    }
+
+    pub(super) fn contains(&self, row: &Selected) -> bool {
+        match row {
             Selected::Action(name) => self.edited.actions.contains_key(name),
             Selected::Context(name) => self.edited.context(name).is_some(),
-        };
-        let first = || self.edited.actions.keys().next().cloned();
-        let chosen = self.selected.as_ref().filter(is_there).cloned();
-        chosen.or_else(|| first().map(Selected::Action))
+        }
     }
 
     pub(crate) fn revert(&mut self) {
@@ -244,6 +263,7 @@ impl InputPage {
             Named::NewContext | Named::Context(_) => Selected::Context(name.clone()),
         });
         self.search.clear();
+        self.reveal = true;
         let set = &mut self.edited;
         match naming.what {
             Named::NewAction => {
@@ -403,6 +423,27 @@ mod tests {
             name: name.into(),
             just_opened: false,
         }
+    }
+
+    #[test]
+    fn links_follow_the_edited_set_and_never_substitute_an_unrelated_action() {
+        let mut page = page();
+        page.search = "dive".into();
+        page.listen(first());
+        let jump = Selected::Action("jump".into());
+        let context = Selected::Context("gameplay".into());
+        for target in [&jump, &context] {
+            page.follow(InputLink(Some(target.clone())));
+            assert_eq!(page.shown().as_ref(), Some(target));
+            assert!(page.contains(target));
+            assert!(page.search.is_empty() && page.reveal && page.listening.is_none());
+            assert!(!page.dirty());
+        }
+        page.give_name(naming(Named::Action("jump".into()), "hop"));
+        page.select("jump");
+        assert_eq!(page.shown(), Some(jump.clone()));
+        assert!(!page.contains(&jump));
+        assert!(page.edited().actions.contains_key("hop"));
     }
 
     #[test]

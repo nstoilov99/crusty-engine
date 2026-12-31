@@ -44,7 +44,7 @@ const MARGIN: f32 = 8.0;
 /// Between two groups of tools.
 const GROUP_GAP: f32 = 6.0;
 /// Around the buttons of a group.
-const GROUP_PAD: f32 = 3.0;
+pub(super) const GROUP_PAD: f32 = 3.0;
 const GROUP_H: f32 = BUTTON_H + 2.0 * GROUP_PAD;
 const SPLIT_ICON_W: f32 = 24.0;
 /// The least for the value of a split button and the arrow after it.
@@ -1135,7 +1135,7 @@ fn placeholder(ui: &mut Ui, rect: Rect) {
 // ── toolbar ─────────────────────────────────────────────────────────────────
 
 /// The background of a group of tools. Returns where its first button goes.
-fn group(ui: &mut Ui, rect: Rect) -> Pos2 {
+pub(super) fn group(ui: &mut Ui, rect: Rect) -> Pos2 {
     let style = ui.style();
     ui.painter()
         .rect_filled(rect, style.rounding.widget, style.palette.window);

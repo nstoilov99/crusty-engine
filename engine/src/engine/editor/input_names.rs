@@ -11,6 +11,7 @@ use schema::Name;
 
 use super::asset_field_crusty::action_row;
 use super::input_labels::{pretty_name, value_type_label, VALUE_TYPES};
+use super::input_page::{InputLink, Selected};
 use super::pick_list::{Pick, PickField, PickList, Picked, Picture};
 use crate::engine::input::enhanced_action::InputActionSet;
 use crate::engine::input::value::InputValueType;
@@ -100,7 +101,7 @@ pub(super) enum InputPick {
     /// This name, which is empty for none.
     Name(String),
     /// To the Input page of Project Settings.
-    OpenSettings,
+    OpenSettings(InputLink),
 }
 
 impl InputNameField<'_> {
@@ -181,7 +182,11 @@ impl InputNameField<'_> {
         });
         if opens {
             Popup::close(ui, id);
-            return Some(InputPick::OpenSettings);
+            let target = key.map(|name| match self.what {
+                InputName::Action(_) => Selected::Action(name),
+                InputName::Context => Selected::Context(name),
+            });
+            return Some(InputPick::OpenSettings(InputLink(target)));
         }
         Some(InputPick::Name(match picked? {
             Picked::This(name) => name,

@@ -13,16 +13,17 @@ const GRAPH: &str = "graphs/runner_demo.graph";
 const CURVE: &str = "curves/duck_hop.curve";
 const NAMED: &str = "AssertNamed";
 
+const OPEN_GRAPH: [&str; 4] = [
+    r#"Click(widget: "dock/assets/search")"#,
+    r#"Type("runner")"#,
+    r#"DoubleClick(widget: "dock/assets/items/graphs|runner_demo.graph")"#,
+    r#"MoveTo(Widget("dock/graph:graphs|runner_demo.graph/background"))"#,
+];
+
 /// `GRAPH/` in a step is the tab of the graph.
 fn on_the_graph(name: &str, steps: &[&str]) -> std::path::PathBuf {
     let dir = project(name, &[GRAPH, CURVE]);
-    let open = [
-        r#"Click(widget: "dock/assets/search")"#,
-        r#"Type("runner")"#,
-        r#"DoubleClick(widget: "dock/assets/items/graphs|runner_demo.graph")"#,
-        r#"MoveTo(Widget("GRAPH/background"))"#,
-    ];
-    let steps = open.iter().chain(steps);
+    let steps = OPEN_GRAPH.iter().chain(steps);
     let steps: Vec<_> = steps
         .map(|step| step.replace("GRAPH/", "dock/graph:graphs|runner_demo.graph/"))
         .collect();
@@ -63,13 +64,32 @@ fn a_wire_gets_a_bend_from_its_menu() {
     if vulkan_support().is_none() {
         return;
     }
-    // A long wire with nothing beside it, once the whole graph is in view.
-    let (over, down, up) = ("MoveTo(At(600, 303))", "MouseDown(Right)", "MouseUp(Right)");
+    // The straight wire leaving Begin Play moves with the canvas. Read its
+    // endpoints in the same layout so we right-click the wire on every run.
+    let dir = project("panels-pins", &[GRAPH, CURVE]);
+    let file = dir.join("pins.json");
+    let output = common::project::editor(&dir, &OPEN_GRAPH)
+        .arg("--dump-ui")
+        .arg(&file)
+        .output()
+        .expect("the client starts");
+    assert!(output.status.success(), "{}", stderr(&output));
+    let tree: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    let pin = |name: &str| {
+        let path = format!("dock/graph:graphs|runner_demo.graph/nodes/{name}");
+        let widgets = tree["widgets"].as_array().unwrap();
+        let widget = widgets.iter().find(|it| it["path"] == path).expect(name);
+        let [x, y, w, h]: [f32; 4] = serde_json::from_value(widget["rect"].clone()).unwrap();
+        (x + w * 0.5, y + h * 0.5)
+    };
+    let (x, y) = pin("Begin Play/out/exec_out");
+    let (x2, y2) = pin("For Loop/in/exec_in");
+    let over = format!("MoveTo(At({}, {}))", (x + x2) * 0.5, (y + y2) * 0.5);
+    let (down, up) = ("MouseDown(Right)", "MouseUp(Right)");
     on_the_graph(
         "panels-wire",
         &[
-            "Tap(key: Home)",
-            over,
+            &over,
             down,
             up,
             NAMED,
@@ -77,12 +97,12 @@ fn a_wire_gets_a_bend_from_its_menu() {
             r##"AssertWidget(widget: "GRAPH/nodes/reroute#2")"##,
             r#"Tap(key: KeyZ, with: [ControlLeft])"#,
             r##"AssertWidget(widget: "GRAPH/nodes/reroute#2", exists: false)"##,
-            over,
+            &over,
             down,
             up,
             r#"Click(widget: "GRAPH/context/Break Link")"#,
             // There is no wire any more.
-            over,
+            &over,
             down,
             up,
             r#"AssertWidget(widget: "GRAPH/context/Break Link", exists: false)"#,

@@ -94,7 +94,7 @@ impl<'open> Window<'open> {
         self
     }
 
-    /// Without it, the width is that of [`default_size`](Self::default_size).
+    /// Without resizing or automatic height, both dimensions follow [`default_size`](Self::default_size).
     pub fn resizable(mut self, v: bool) -> Self {
         self.resizable = v;
         self
@@ -185,6 +185,9 @@ impl<'open> Window<'open> {
         };
         if !self.resizable {
             size.x = self.default_size.x;
+            if !self.auto_size {
+                size.y = self.default_size.y;
+            }
         }
         size = size.max(min_size);
         if self.anchor_center {

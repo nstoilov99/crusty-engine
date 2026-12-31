@@ -40,7 +40,9 @@ use crate::engine::utils::window_config::VSyncMode;
 
 /// Of both windows: it fits a screen of 1280 by 720, and the pages Input and Plugins have two
 /// columns.
-const SIZE: Vec2 = Vec2::new(980.0, 620.0);
+fn window_size(screen: Vec2) -> Vec2 {
+    (screen - Vec2::splat(120.0)).min(Vec2::new(1180.0, 780.0))
+}
 const PAGES_W: f32 = 180.0;
 const PAGE_H: f32 = 24.0;
 const FOOTER_H: f32 = 42.0;
@@ -130,6 +132,12 @@ impl SettingsState {
     pub fn open_project(&mut self, page: ProjectPage) {
         self.project_page = page as usize;
         self.open_project_window();
+    }
+
+    /// Follow the field even when the unsaved page differs from the game.
+    pub fn open_input(&mut self, link: super::input_page::InputLink) {
+        self.open_project(ProjectPage::Input);
+        self.input.follow(link);
     }
 
     /// `input` is what was read of the project's input actions.
@@ -493,6 +501,8 @@ fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, changed: &str) -> Option<usiz
 
 /// The rows, which scroll if there are more than fit.
 pub(super) fn scrolling<R>(ui: &mut Ui, area: Rect, id: Id, body: impl FnOnce(&mut Ui) -> R) -> R {
+    let mut area = area;
+    area.max.x = area.max.x.min(area.min.x + 760.0);
     // The scroll bar is in the margin: nothing moves when it comes.
     let area = Rect::from_min_max(area.min, area.max + Vec2::new(ScrollArea::GUTTER, 0.0));
     let options = UiOptions {
@@ -622,13 +632,13 @@ fn is_changing(ui: &Ui) -> bool {
 }
 
 /// Of both windows with settings.
-fn window(window: Window, size: Vec2, open: &mut bool, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+fn window(window: Window, open: &mut bool, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     window
         .modal(true)
         .resizable(false)
         .collapsible(false)
         .anchor_center(true)
-        .default_size(size)
+        .default_size(window_size(ui.ctx().screen_rect().size()))
         .open(open)
         .show(ui, body);
 }
@@ -661,7 +671,7 @@ pub fn editor_prefs_window(
     let mut open = true;
     let mut opens_project = false;
     let shown = Window::new("Editor Preferences").scope("This computer");
-    window(shown, SIZE, &mut open, ui, |ui| {
+    window(shown, &mut open, ui, |ui| {
         let shell = shell(ui);
         search_field(ui, shell.pages, &mut state.prefs_search);
         let search = state.prefs_search.clone();
@@ -797,7 +807,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
 
     let mut open = true;
     let mut opens_prefs = false;
-    window(Window::new("Project Settings"), SIZE, &mut open, ui, |ui| {
+    window(Window::new("Project Settings"), &mut open, ui, |ui| {
         let shell = shell(ui);
         search_field(ui, shell.pages, &mut state.project_search);
         let titles: Vec<String> = ctx.plugin_pages.iter().map(|it| it.title.clone()).collect();
@@ -940,6 +950,18 @@ fn project_footer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_leave_room_around_the_window() {
+        assert_eq!(
+            window_size(Vec2::new(1280.0, 720.0)),
+            Vec2::new(1160.0, 600.0)
+        );
+        assert_eq!(
+            window_size(Vec2::new(1920.0, 1080.0)),
+            Vec2::new(1180.0, 780.0)
+        );
+    }
 
     /// A search left from before would hide the page it opens at.
     #[test]

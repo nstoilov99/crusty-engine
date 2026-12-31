@@ -1846,8 +1846,8 @@ fn component_rows(
                 panel.object_pick = Some(pick);
             }
             Request::StopEyedropper => panel.object_pick = None,
-            Request::OpenInputSettings => {
-                panel.request = Some(InspectorRequest::OpenInputSettings);
+            Request::OpenInputSettings(link) => {
+                panel.request = Some(InspectorRequest::OpenInputSettings(link));
             }
             Request::ToPrefab(path) => {
                 if let Back::ToPrefab(prefabs) = back {
@@ -4140,7 +4140,9 @@ mod tests {
         screen.click(field);
         screen.click("Player Input/Move action/Open Input Settings\u{2026}");
         let asked = screen.panel.request.take();
-        assert_eq!(asked, Some(InspectorRequest::OpenInputSettings));
+        let target = super::super::input_page::Selected::Action("move_around".into());
+        let link = super::super::input_page::InputLink(Some(target));
+        assert_eq!(asked, Some(InspectorRequest::OpenInputSettings(link)));
         assert_eq!(action(&screen), text("move_around"));
     }
 
