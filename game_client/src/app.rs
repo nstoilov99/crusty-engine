@@ -8968,7 +8968,7 @@ impl App {
         }
         match written {
             Written::WithoutGround(why) => {
-                Err(format!("The objects are saved, but not the ground: {why}").into())
+                Err(format!("The entities are saved, but not the ground: {why}").into())
             }
             _ => Ok(()),
         }

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 /// Position, rotation and scale of the entity.
 #[derive(Debug, Clone, Copy, Schema)]
-#[schema(group = "Object")]
+#[schema(group = "Entity")]
 pub struct Transform {
     /// Position in the world, or relative to the parent.
     #[schema(unit = "m")]

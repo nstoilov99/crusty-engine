@@ -33,7 +33,7 @@ pub fn why_fixed(scene: SceneView<'_>, entity: Entity, key: &str) -> Option<&'st
             Some("Physics uses this while the game runs. Stop the game to change it")
         }
         TRANSFORM if scene.has::<RigidBody>(entity) => {
-            Some("Physics moves this object while the game runs. Stop the game to change it")
+            Some("Physics moves this entity while the game runs. Stop the game to change it")
         }
         _ => None,
     }
@@ -159,7 +159,7 @@ impl Asked {
         let known = named_in(ty, old);
         let mut named = named_in(ty, &new).into_iter();
         if named.any(|id| !known.contains(&id) && doc.find(id).is_none()) {
-            return Err("it names an object that is not in the scene");
+            return Err("it names an entity that is not in the scene");
         }
         let mut next = now.clone();
         let new = New::Value {
@@ -288,7 +288,7 @@ impl<'a> Outcome<'a> {
             // The last word on a place counts.
             left_out.retain(|(it, _)| !it.is_at(asked));
             let Some(&entity) = found.get(&asked.id) else {
-                left_out.push((asked, "the object is not in the scene any more"));
+                left_out.push((asked, "the entity is not in the scene any more"));
                 continue;
             };
             let of_it = places.entry(asked.id).or_default();

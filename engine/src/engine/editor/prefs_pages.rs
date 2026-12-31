@@ -255,7 +255,7 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
     rows.section("Grid and gizmos");
     let words = ["Show grid", "The lines on the ground"];
     rows.check(ui, words, &mut p.grid_visible, d.grid_visible);
-    let words = ["Gizmo size", "Of the arrows that move an object"];
+    let words = ["Gizmo size", "Of the arrows that move an entity"];
     let span = Span {
         range: 40.0..=120.0,
         unit: "px",
@@ -266,19 +266,19 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
     rows.section("Snapping");
     let snaps = [
         (
-            ["Move in steps", "Objects move by so much at once"],
+            ["Move in steps", "Entities move by so much at once"],
             (&mut p.grid_snap_enabled, d.grid_snap_enabled),
             (&mut p.snap_translate, d.snap_translate),
             (GRID_SNAP_RANGE, "m", 2),
         ),
         (
-            ["Rotate in steps", "Objects turn by so much at once"],
+            ["Rotate in steps", "Entities turn by so much at once"],
             (&mut p.rotation_snap_enabled, d.rotation_snap_enabled),
             (&mut p.snap_rotate, d.snap_rotate),
             (ROTATION_SNAP_RANGE, "\u{b0}", 1),
         ),
         (
-            ["Scale in steps", "Objects grow by so much at once"],
+            ["Scale in steps", "Entities grow by so much at once"],
             (&mut p.scale_snap_enabled, d.scale_snap_enabled),
             (&mut p.snap_scale, d.snap_scale),
             (SCALE_SNAP_RANGE, "\u{d7}", 2),

@@ -242,7 +242,7 @@ impl Applying<'_> {
         if let Some(stranger) = stranger {
             let name = match self.scene.find(stranger) {
                 Some(entity) => format!("'{}'", name_of(self.scene.world, entity)),
-                None => "an object that is gone".into(),
+                None => "an entity that is gone".into(),
             };
             let prefab = file_name(self.prefab.path);
             return Err(format!("it names {name}, which is not in {prefab}"));

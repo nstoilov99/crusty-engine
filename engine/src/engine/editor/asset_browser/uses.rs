@@ -103,7 +103,7 @@ impl AssetUses {
             let mut object = entity
                 .get::<&Name>()
                 .map(|n| n.0.clone())
-                .unwrap_or_else(|| "Unnamed object".into());
+                .unwrap_or_else(|| "Unnamed entity".into());
             if let Some(parent) = entity.get::<&Parent>() {
                 if let Ok(n) = world.get::<&Name>(parent.entity()) {
                     object = format!("{} / {object}", n.0);

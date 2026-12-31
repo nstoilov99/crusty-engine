@@ -1607,7 +1607,7 @@ impl<'a> Rows<'a> {
         let field = Rect::from_min_max(cell.min, Pos2::new(eye.min.x - GAP, cell.max.y));
 
         let (text, color, picture) = match &object {
-            _ if picking => ("Click an object", style.palette.accent_active, None),
+            _ if picking => ("Click an entity", style.palette.accent_active, None),
             None if mixed => (MIXED, style.palette.text_secondary, None),
             None => ("None", style.palette.text_secondary, None),
             Some(None) => ("Not in the scene", Palette::invariant_status().error, None),

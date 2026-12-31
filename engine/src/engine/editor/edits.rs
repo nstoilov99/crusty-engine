@@ -51,9 +51,9 @@ use crate::engine::ecs::{ComponentRegistry, KeptData, SceneView, Transform};
 use crate::engine::scene::instance::Instance;
 
 const UNKNOWN: &str = "This build has no such component";
-const HAS_NONE: &str = "An object does not have the component";
-const NOT_IN_SCENE: &str = "An object is not of the scene";
-const NO_OBJECT: &str = "There is no object";
+const HAS_NONE: &str = "An entity does not have the component";
+const NOT_IN_SCENE: &str = "An entity is not of the scene";
+const NO_OBJECT: &str = "There is no entity";
 
 #[derive(Default)]
 pub struct Edits {
@@ -178,7 +178,7 @@ impl Targets<'_> {
         takes_along: bool,
     ) -> Result<ChangeCommand, &'static str> {
         if values.len() != self.entities.len() {
-            return Err("Each object needs a value");
+            return Err("Each entity needs a value");
         }
         let component = self.registry.get(key).ok_or(UNKNOWN)?;
         let part = Part::Component(component.ty.key.clone());
@@ -223,7 +223,7 @@ impl Targets<'_> {
     pub fn add(&self, key: &str) -> Result<ChangeCommand, &'static str> {
         let component = self.registry.get(key).ok_or(UNKNOWN)?;
         if key == ONE_IN_SCENE && self.entities.len() > 1 {
-            return Err("Only one object can have it");
+            return Err("Only one entity can have it");
         }
         if self.entities.is_empty() {
             return Err(NO_OBJECT);

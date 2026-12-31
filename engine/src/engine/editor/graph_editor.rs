@@ -496,9 +496,9 @@ impl GraphEdit {
             }
             .to_string(),
             GraphEdit::SetVariablePerObject { new, .. } => if *new {
-                "Set Variable per Object"
+                "Set Variable per Entity"
             } else {
-                "Set Variable for All Objects"
+                "Set Variable for All Entities"
             }
             .to_string(),
             GraphEdit::ReorderVariable { .. } => "Reorder Variable".to_string(),

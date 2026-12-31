@@ -19,8 +19,8 @@ use crate::engine::scene::links::Resolved;
 use crate::engine::scene::scene_format::EntityData;
 use crate::engine::scene::scene_serializer::{copy_of, serialize_subtree};
 
-pub(super) const GONE: &str = "the object is not in the scene any more";
-const ID_IS_TAKEN: &str = "an object with the same id is in the scene";
+pub(super) const GONE: &str = "the entity is not in the scene any more";
+const ID_IS_TAKEN: &str = "an entity with the same id is in the scene";
 
 /// An edit that can be undone. `apply` and `revert` look first whether they can
 /// do all of it: one that fails has changed nothing. They give the ids of what
@@ -439,9 +439,9 @@ impl Edited {
         }
         let done = self.now.as_mut().is_some_and(|now| now.change(path, new));
         done.then_some(()).ok_or_else(|| match &self.part {
-            Part::Name => "the object has no name any more".to_string(),
-            Part::Component(key) => format!("the object has no {key} any more, or another one"),
-            Part::Kept => "the object has not this component any more".into(),
+            Part::Name => "the entity has no name any more".to_string(),
+            Part::Component(key) => format!("the entity has no {key} any more, or another one"),
+            Part::Kept => "the entity has not this component any more".into(),
         })
     }
 
@@ -482,7 +482,7 @@ impl Edited {
                 let component = doc.registry.get(key).ok_or("nobody knows this component")?;
                 if self.before.is_none() && component.is_refused(doc.world, self.entity) {
                     return Err(format!(
-                        "the {key} of the object is kept as its file has it"
+                        "the {key} of the entity is kept as its file has it"
                     ));
                 }
                 value.as_ref().is_none_or(|value| component.takes(value))

@@ -367,7 +367,7 @@ actions! {
     PASTE     => "edit.paste", "Paste", "Selection", Global, Live;
     DUPLICATE => "edit.duplicate", "Duplicate", "Selection", Global, Live;
     DELETE    => "edit.delete", "Delete", "Selection", Global, Live;
-    RENAME_OBJECT => "edit.rename", "Rename Object", "Selection", Global, Live;
+    RENAME_OBJECT => "edit.rename", "Rename Entity", "Selection", Global, Live;
     FOCUS_SELECTION => "view.focus_selection", "Frame Selection", "Selection", Global, Live;
     SELECT_ALL => "edit.select_all", "Select All", "Selection", Global, Live;
     TOGGLE_HIDDEN => "view.toggle_hidden", "Hide or Show in Editor", "Selection", Global, Live;

@@ -265,7 +265,7 @@ pub(super) fn conflict(
     scene: SceneView<'_>,
 ) -> Option<&'static str> {
     if ONE_OF.contains(&key) && ONE_OF.iter().any(|other| has(other)) {
-        return Some("An object is a camera or one light");
+        return Some("An entity is a camera or one light");
     }
     (key == ONE_IN_SCENE && sky::has_own_sky(scene.world())).then_some("The scene has a Sky")
 }
