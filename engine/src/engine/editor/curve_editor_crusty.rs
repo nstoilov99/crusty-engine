@@ -16,7 +16,6 @@
 //! are decided — and tested — there. This file draws what those say.
 
 use super::document_frame::{section, DocumentFrame};
-use super::pick_list::line_text;
 use super::viewport_crusty::curve_snap;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -674,15 +673,6 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
     }
 }
 
-/// Format a footer number: mono, three decimals, `\u{2014}` when the selection
-/// disagrees. Public so the tests can pin the em-dash rule.
-pub fn footer_field_text(v: Option<f32>) -> String {
-    match v {
-        Some(v) => format!("{v:.3}"),
-        None => "\u{2014}".to_string(),
-    }
-}
-
 // ── plot ────────────────────────────────────────────────────────────────────
 
 fn plot(
@@ -731,13 +721,21 @@ fn plot(
                 .show(ui, &mut view, |ui, scope| {
                     // Interact first, draw second: a drag then renders at the
                     // position it just reached rather than a frame behind it.
+                    let full = ui.clip_rect();
+                    let mut graph = full.intersect(scope.rect());
+                    graph.min.x += (38.0 * s).min(graph.width() * 0.1);
+                    graph.max.y -= (23.0 * s).min(graph.height() * 0.15);
+                    ui.set_clip(graph);
                     let menu = interact(ui, scope, s, state);
+                    ui.set_clip(full);
                     draw_axes(ui, scope, state.value_px, s, &st);
+                    ui.set_clip(graph);
                     draw_loop_extent(ui, scope, s, state, &st);
                     draw_snap_guides(ui, scope, s, state, &st);
                     draw_playhead(ui, scope, s, state, &st);
                     draw_tracks(ui, scope, s, selection, state, &st);
                     draw_marquee(ui, scope, state, &st);
+                    ui.set_clip(full);
                     menu
                 });
             menu_at = out.inner;
@@ -796,7 +794,8 @@ pub fn fit_view(state: &CurveEditorState, size: Vec2) -> (crusty_gui::widgets::C
     let w = t_max * PX_PER_SECOND;
     // Time decides the zoom (it is the axis whose unit is fixed and shared
     // with the runtime); the value scale then fills the height that is left.
-    let zoom = (size.x * 0.90 / w).clamp(ZOOM_MIN, ZOOM_MAX);
+    let zoom =
+        ((size.x * 0.90).min((size.x - 100.0).max(size.x * 0.6)) / w).clamp(ZOOM_MIN, ZOOM_MAX);
     let value_px = (size.y * 0.80 / (zoom * (v_max - v_min))).clamp(VALUE_PX_MIN, VALUE_PX_MAX);
     // Centre the content box in the viewport: pan is the world point at the
     // canvas's top-left corner.
@@ -1156,14 +1155,22 @@ fn spread_handles(keys: &mut [PlotKey], s: f32) {
     for i in 0..keys.len() {
         let (before, tail) = keys.split_at_mut(i);
         let key = &mut tail[0];
-        let near = before
-            .iter()
-            .rev()
-            .take_while(|other| key.at.x - other.at.x < 16.0 * s);
-        for other in near {
-            if (key.handle.y - other.handle.y).abs() < 16.0 * s {
-                let direction = if key.at.y >= other.at.y { 1.0 } else { -1.0 };
-                key.handle.y = other.handle.y + direction * 18.0 * s;
+        let near = || {
+            before
+                .iter()
+                .rev()
+                .take_while(|other| key.at.x - other.at.x < 16.0 * s)
+        };
+        // Try both sides of the actual value. A third key must not move
+        // back on top of the first one.
+        for n in 0..=before.len() {
+            let distance = n as f32 * 18.0 * s;
+            if let Some(y) = [key.at.y + distance, key.at.y - distance]
+                .into_iter()
+                .find(|y| near().all(|other| (y - other.handle.y).abs() >= 16.0 * s))
+            {
+                key.handle.y = y;
+                break;
             }
         }
     }
@@ -1975,8 +1982,6 @@ mod tests {
         d
     }
 
-    /// Tick steps are 1/2/5 × 10ⁿ and never finer than asked for — the
-    /// property that keeps labels from colliding at any zoom.
     #[test]
     fn overlapping_handles_separate_without_changing_samples() {
         let mut keys = [(0, 0), (1, 0), (2, 0)].map(|addr| PlotKey {
@@ -1986,9 +1991,11 @@ mod tests {
         });
         spread_handles(&mut keys, 1.0);
         assert!(keys.iter().all(|k| k.at == Pos2::ZERO));
-        assert!(keys
-            .windows(2)
-            .all(|pair| (pair[0].handle.y - pair[1].handle.y).abs() >= 16.0));
+        for (i, key) in keys.iter().enumerate() {
+            assert!(keys[..i]
+                .iter()
+                .all(|prior| (prior.handle.y - key.handle.y).abs() >= 16.0));
+        }
     }
 
     #[test]
@@ -2155,13 +2162,5 @@ mod tests {
         assert_eq!(numeric_shortcut('8', &f), Some(CurveShortcut::Flatten));
         assert_eq!(numeric_shortcut('9', &f), Some(CurveShortcut::Straighten));
         assert_eq!(numeric_shortcut('0', &f), None);
-    }
-
-    /// The footer's number formatting is the design's: mono three decimals, or
-    /// the em dash when the selection disagrees.
-    #[test]
-    fn footer_fields_show_an_em_dash_when_mixed() {
-        assert_eq!(footer_field_text(Some(1.5)), "1.500");
-        assert_eq!(footer_field_text(None), "\u{2014}");
     }
 }

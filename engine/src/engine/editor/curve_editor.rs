@@ -411,26 +411,6 @@ pub fn tangent_for_mode(track: &Track, index: usize, mode: TangentMode) -> Tange
     }
 }
 
-/// Key shape — mode is the glyph, colour stays the track's, selection is the
-/// ring. Derived here so the painter has no policy in it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyGlyph {
-    /// Auto, and the two explicit modes (their arms carry the distinction).
-    Circle,
-    /// Flat — a level hold.
-    Square,
-    /// Linear — a mechanical ramp.
-    Diamond,
-}
-
-pub fn key_glyph(t: &Tangent) -> KeyGlyph {
-    match TangentMode::of(t) {
-        TangentMode::Flat => KeyGlyph::Square,
-        TangentMode::Linear => KeyGlyph::Diamond,
-        _ => KeyGlyph::Circle,
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Footer detail bar state
 // ---------------------------------------------------------------------------
@@ -763,8 +743,12 @@ impl CurveEditorState {
                             track, index, to, ..
                         } = &edit
                         {
-                            if let Some(CurveEdit::MoveKey{to:last,..})=prior.iter_mut().find(|e|matches!(e,CurveEdit::MoveKey{track:t,index:i,..} if track==t&&index==i)){
-                                *last=*to;
+                            let previous = prior.iter_mut().find(|e| {
+                                matches!(e, CurveEdit::MoveKey { track: t, index: i, .. }
+                                    if track == t && index == i)
+                            });
+                            if let Some(CurveEdit::MoveKey { to: last, .. }) = previous {
+                                *last = *to;
                                 continue;
                             }
                         }
@@ -2281,21 +2265,9 @@ mod tests {
         assert_eq!(s.stack.undo_description().as_deref(), Some("Straighten"));
     }
 
-    /// Glyph is mode; the two arm modes share the circle because their arms
-    /// carry the distinction.
     #[test]
-    fn glyphs_encode_the_mode() {
-        assert_eq!(key_glyph(&Tangent::Auto), KeyGlyph::Circle);
-        assert_eq!(key_glyph(&Tangent::User { tangent: 1.0 }), KeyGlyph::Circle);
-        assert_eq!(
-            key_glyph(&Tangent::Break {
-                in_tan: 0.0,
-                out_tan: 0.0
-            }),
-            KeyGlyph::Circle
-        );
-        assert_eq!(key_glyph(&Tangent::Flat), KeyGlyph::Square);
-        assert_eq!(key_glyph(&Tangent::Linear), KeyGlyph::Diamond);
+    fn only_explicit_slopes_have_arms() {
+        assert!(!TangentMode::Flat.has_arms() && !TangentMode::Linear.has_arms());
         assert!(TangentMode::User.has_arms() && TangentMode::Break.has_arms());
         assert!(!TangentMode::Auto.has_arms());
     }
