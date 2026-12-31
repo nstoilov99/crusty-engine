@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use crusty_gui::input::DragTracker;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use image::{imageops, DynamicImage, Rgba, RgbaImage};
 use vulkano::image::view::ImageView;
@@ -117,7 +118,8 @@ pub struct TextureDoc {
     pub ground: Ground,
     pub look: Look,
     /// The pointer when the picture was moved last.
-    pub dragged_from: Option<Pos2>,
+    pub drag: DragTracker,
+    pub pinned: Option<(u32, u32)>,
     /// What the tab needs now. `None` until it is drawn.
     pub wanted: Option<Shown>,
     /// What the host uploaded.
@@ -139,7 +141,8 @@ impl TextureDoc {
             channels: Channels::All,
             ground: Ground::default(),
             look: Look::FIT,
-            dragged_from: None,
+            drag: DragTracker::default(),
+            pinned: None,
             wanted: None,
             uploaded: None,
             problem: None,
@@ -150,6 +153,7 @@ impl TextureDoc {
     pub fn file_changed(&mut self) {
         match read(&self.files, &self.path) {
             Ok((picture, facts, has_alpha)) => {
+                self.pinned = None;
                 self.flat = flat(&picture);
                 (self.picture, self.facts, self.has_alpha) = (picture, facts, has_alpha);
                 (self.uploaded, self.problem) = (None, None);
@@ -199,6 +203,20 @@ impl TextureDoc {
         }
         let (x, y) = (from.x as u32, from.y as u32);
         Some((x, y, self.picture.get_pixel_checked(x, y)?.0))
+    }
+
+    /// The sample stays at the same image coordinates through pans and zooms.
+    pub fn sample(&self, view: Rect, pointer: Option<Pos2>) -> Option<(u32, u32, [u8; 4])> {
+        if let Some((x, y)) = self.pinned {
+            return Some((x, y, self.picture.get_pixel_checked(x, y)?.0));
+        }
+        self.texel_at(view, pointer?)
+    }
+
+    pub fn pixel_rect(&self, view: Rect, x: u32, y: u32) -> Rect {
+        let zoom = self.zoom_in(view);
+        let at = self.place(view).min + Vec2::new(x as f32, y as f32) * zoom;
+        Rect::from_min_size(at, Vec2::splat(zoom))
     }
 
     /// Which power of two of the picture is closest to what is on the screen. `scale` is how
@@ -267,21 +285,20 @@ fn read(files: &AssetFiles, path: &str) -> Result<Read, String> {
     }
     let has_alpha = picture.color().has_alpha();
     let side = picture.width().max(picture.height());
-    let size = format!("{} \u{D7} {} px", picture.width(), picture.height());
-    let mut channels = channels_of(&picture);
+    let size = format!("{}×{} px", picture.width(), picture.height());
+    let channels = channels_of(&picture);
     let picture = picture.into_rgba8();
-    // Else a pattern that is painted in the picture looks like one behind it.
-    if has_alpha && picture.pixels().all(|texel| texel.0[3] == 255) {
-        channels += " \u{B7} Opaque";
-    }
-    // The longest one is in the last line, where there are fewer.
-    let facts = vec![
+    let mut facts = vec![
         ("Size", size),
         ("Format", format_of(path, &bytes)),
         ("File size", size_in_words(bytes.len() as u64)),
         ("Channels", channels),
         ("Mip levels", (side.ilog2() + 1).to_string()),
     ];
+    if has_alpha {
+        let opaque = picture.pixels().all(|texel| texel.0[3] == 255);
+        facts.push(("Alpha", if opaque { "Opaque" } else { "In use" }.into()));
+    }
     Ok((picture, facts, has_alpha))
 }
 
@@ -332,7 +349,7 @@ mod tests {
     fn it_says_what_the_file_is() {
         let doc = doc(8, 4);
         assert!(doc.has_alpha);
-        assert_eq!(doc.facts[0].1, "8 \u{D7} 4 px");
+        assert_eq!(doc.facts[0].1, "8×4 px");
         assert_eq!(doc.facts[1].1, "PNG");
         assert_eq!(doc.facts[3].1, "RGBA 8-bit");
     }
@@ -358,6 +375,24 @@ mod tests {
         doc.zoom_at(view(), at, 1e9);
         assert_eq!(doc.zoom_in(view()), MOST_ZOOM);
         assert_eq!(doc.texel_at(view(), Pos2::new(-9e6, 0.0)), None);
+    }
+
+    #[test]
+    fn a_pinned_pixel_follows_the_picture() {
+        let mut doc = doc(12, 9);
+        let view = view();
+        let pointer = doc.pixel_rect(view, 8, 3).center();
+        let (x, y, _) = doc.sample(view, Some(pointer)).unwrap();
+        assert_eq!((x, y), (8, 3));
+        doc.pinned = Some((x, y));
+        doc.zoom_at(view, pointer, 2.0);
+        doc.look.offset += Vec2::new(30.0, 0.0);
+        let sample = doc.sample(view, None).unwrap();
+        assert_eq!((sample.0, sample.1), (8, 3));
+        let center = doc.pixel_rect(view, 8, 3).center();
+        assert_eq!(doc.texel_at(view, center), Some(sample));
+        doc.pinned = None;
+        assert_eq!(doc.sample(view, None), None);
     }
 
     #[test]

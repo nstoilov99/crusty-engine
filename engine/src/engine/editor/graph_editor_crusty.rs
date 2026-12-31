@@ -52,11 +52,12 @@ use super::graph_node_look::{
     field_unit, node_icon, paint_body, paint_pin, paint_title, PinLook, PinShape,
 };
 use super::graph_palette::{self, PaletteEntry, PinFilter};
-use super::graph_pickers::{GraphPickField, Pick, Picked};
+use super::graph_pickers::{GraphPickField, Pick};
 use super::graph_prefs::{WirePrefs, WireStyle};
 use super::graph_problems::{anchor_node, explain, plain_message, problems, property_of};
 use super::graph_wire_router::{self as router, point_polyline_distance, RouteMeta};
 use super::icons::paint_icon;
+use super::input_names::{InputName, InputNameField, InputPick};
 use super::keymap::{Action, ActionStatus, Context, Keymap};
 use super::row_layout::axis_colors;
 use super::theme::{
@@ -12953,6 +12954,12 @@ fn faded_tone(tone: &NodeTone, dim: f32, bg: Color) -> NodeTone {
     }
 }
 
+/// Whether the property `slug` of a node of type `type_id` is an action of the input
+/// settings, which is chosen as in a component.
+fn is_input_action(type_id: &str, slug: &str) -> bool {
+    type_id == EVENT_INPUT_ACTION_TYPE_ID && slug == EVENT_ACTION_PROP
+}
+
 /// `kind` as its field shows it: something picked from a list goes by its
 /// short name.
 fn shown_kind<'a>(
@@ -12962,6 +12969,12 @@ fn shown_kind<'a>(
     kind: &'a InlineKind,
 ) -> std::borrow::Cow<'a, InlineKind> {
     if let (InlineKind::Str(value), Some(n)) = (kind, state.doc.node(node)) {
+        if let Some(input) = &state.library.input {
+            if is_input_action(&n.type_id, slug) {
+                let (shown, _) = InputName::Action(None).shown(input, value);
+                return std::borrow::Cow::Owned(InlineKind::Str(shown));
+            }
+        }
         if value.trim().is_empty() {
             let hint = empty_hint(&n.type_id, slug);
             return std::borrow::Cow::Owned(InlineKind::Str(hint.to_string()));
@@ -14236,7 +14249,7 @@ fn empty_hint(type_id: &str, slug: &str) -> &'static str {
         (ANIM_PIPE_MACHINE_TYPE_ID, GRAPH_PROP) => "This graph",
         (ANIM_PLAY_ONCE_TYPE_ID, MASK_BONES_PROP) => "Whole body",
         (_, EVENT_NAME_PROP) => "Event name",
-        (EVENT_INPUT_ACTION_TYPE_ID, EVENT_ACTION_PROP) => "Choose\u{2026}",
+        (EVENT_INPUT_ACTION_TYPE_ID, EVENT_ACTION_PROP) => "Action name",
         // An input of a script node can have any name.
         _ if Pick::of(type_id, slug, false).is_none() => "Empty",
         (_, SPACE_PROP | GRAPH_PROP | IK_PELVIS_PROP) => "None",
@@ -14250,7 +14263,7 @@ fn empty_hint(type_id: &str, slug: &str) -> &'static str {
 /// has to stay (it is the only clue to what the author meant) and the mark has
 /// to be readable without colour, which is why the `?` is in the text rather
 /// than only in the tint (DESIGN-graphscripting ▸ S2, dangling reference).
-pub(super) fn flagged_value(value: &str, ok: bool) -> String {
+fn flagged_value(value: &str, ok: bool) -> String {
     if value.is_empty() {
         "Choose\u{2026}".to_string()
     } else if ok {
@@ -14326,6 +14339,7 @@ fn config_cell_w(
             (own + m.icon_w).max(m.config_value_w())
         }
         (InlineKind::Bool(_), _) => m.icon_w,
+        _ if is_input_action(&n.type_id, key) => (own + m.icon_w).max(m.config_value_w()),
         _ => own,
     }
 }
@@ -14501,8 +14515,24 @@ pub(super) fn inline_widget(
     }
     .filter(GraphPickField::has_options);
 
+    // The action of an input event, from the same list as in a component.
+    let library = state.library.clone();
+    let action = match (kind, &library.input) {
+        (InlineKind::Str(current), Some(input)) if is_input_action(type_id, slug) => {
+            Some(InputNameField {
+                id: id.with("input name"),
+                rect: cell,
+                what: InputName::Action(None),
+                input,
+                current,
+                mixed: false,
+            })
+        }
+        _ => None,
+    };
+
     // Under the pointer, a changed value has an arrow that takes it back. A
-    // part of a value cannot go back alone.
+    // part of a value cannot go back alone. A list with "None" in it needs none.
     let undo_w = cell.height();
     let has_list =
         picker.is_some() || matches!(kind, InlineKind::Enum { .. } | InlineKind::Choice { .. });
@@ -14516,14 +14546,14 @@ pub(super) fn inline_widget(
         Rect::from_min_size(Pos2::new(at, cell.min.y), Vec2::splat(undo_w))
     };
     let is_part = matches!(pick, Some(Pick::LimbStart | Pick::LimbBend));
-    let undo = *is_changed && can_reset(slug) && !is_part && ui.contains_pointer(cell);
+    let can_undo = can_reset(slug) && !is_part && action.is_none();
+    let undo = *is_changed && can_undo && ui.contains_pointer(cell);
     let inert_end = if undo { undo_w } else { 0.0 };
     if let Some(picker) = &mut picker {
         picker.inert_end = inert_end;
     }
 
     let mut changed: Option<PropValue> = None;
-    let mut asks_settings = false;
     // A checkbox is smaller than its cell; every other control fills it.
     let cell = match kind {
         InlineKind::Bool(_) => {
@@ -14578,12 +14608,15 @@ pub(super) fn inline_widget(
                 }
             }
             InlineKind::Str(v) => {
+                if let Some(action) = &action {
+                    action.field(ui);
+                    return;
+                }
                 if let Some(picker) = &picker {
-                    match picker.show(ui, cell, id) {
-                        Some(Picked::Value(it)) if it != *v => changed = Some(PropValue::Str(it)),
-                        Some(Picked::InputSettings) => asks_settings = true,
-                        _ => {}
-                    }
+                    changed = picker
+                        .show(ui, cell, id)
+                        .filter(|picked| picked != v)
+                        .map(PropValue::Str);
                     return;
                 }
                 let mut t = v.clone();
@@ -14701,7 +14734,14 @@ pub(super) fn inline_widget(
         },
     );
     ui.ctx_mut().style = saved;
-    state.asks_input_settings |= asks_settings;
+    if let Some(action) = action {
+        let before = action.current;
+        match action.list(ui) {
+            Some(InputPick::Name(name)) if name != before => changed = Some(PropValue::Str(name)),
+            Some(InputPick::OpenSettings) => state.asks_input_settings = true,
+            _ => {}
+        }
+    }
 
     if undo {
         if let Some(icon) = state.library.icon("undo") {

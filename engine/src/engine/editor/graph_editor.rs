@@ -3507,7 +3507,7 @@ impl GraphEditorState {
                 node: Some(node.id),
                 region_node: None,
                 message: format!(
-                    "The project has no input action \"{name}\" (property `{EVENT_ACTION_PROP}`)."
+                    "The input settings have no action \"{name}\" (property `{EVENT_ACTION_PROP}`)."
                 ),
                 warning: true,
             });

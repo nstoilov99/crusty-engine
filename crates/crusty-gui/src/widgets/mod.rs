@@ -40,7 +40,7 @@ pub use canvas::{Canvas, CanvasOutput, CanvasScope, CanvasView};
 pub use checkbox::Checkbox;
 pub use chip::{CountChip, FilterChip};
 pub use collapsing::CollapsingHeader;
-pub use color_field::ColorField;
+pub use color_field::{ColorField, hex_of};
 pub use color_picker::{ColorPicker, ColorPickerOutput, EyedropperState};
 pub use combo_box::{ComboBox, paint_field_chevron};
 pub use context_menu::{context_menu_at, context_menu_for, context_menu_opens};
@@ -163,7 +163,7 @@ pub(crate) fn tab_stop_interact(ui: &mut Ui, id: crate::id::Id) -> (bool, bool) 
 /// The ground of a field drawn as a slot ([`Style::slot_fields`]
 /// (crate::style::Style::slot_fields)): dark, lighter with a thin edge under
 /// the pointer, an accent edge while it is `busy` (typed in, or open).
-pub(crate) fn paint_slot(ui: &mut Ui, rect: Rect, fill: Option<Color>, hover: f32, busy: bool) {
+pub fn paint_slot(ui: &mut Ui, rect: Rect, fill: Option<Color>, hover: f32, busy: bool) {
     let style = ui.style();
     let p = &style.palette;
     let hover = if busy { 0.0 } else { hover };

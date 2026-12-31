@@ -9,10 +9,12 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    marked_text, paint_field_chevron, show_tooltip_for, EmptyState, Popup, ScrollArea, SearchField,
+    marked_text, paint_field_chevron, paint_slot, show_tooltip_for, EmptyState, Popup, ScrollArea,
+    SearchField,
 };
 
 use super::icons::{own_colors, paint_icon};
+use super::row_layout::FIELD_H;
 
 pub(super) const ROW_H: f32 = 24.0;
 /// The name above those of one group.
@@ -116,9 +118,17 @@ impl PickField<'_> {
             true => style.palette.hover,
             false => style.palette.input,
         };
-        ui.painter().rect_filled(rect, 3.0, fill);
-        ui.painter().rect_stroke(rect, 3.0, 1.0, border);
-        let mut x = rect.min.x + 6.0;
+        // On a node of a graph all is smaller, and a field has no edge of its own.
+        let scale = (rect.height() / FIELD_H).min(1.0);
+        if style.slot_fields {
+            let hover = if resp.hovered { 1.0 } else { 0.0 };
+            let fill = open.then_some(style.palette.selection_fill);
+            paint_slot(ui, rect, fill, hover, focused && !open);
+        } else {
+            ui.painter().rect_filled(rect, 3.0, fill);
+            ui.painter().rect_stroke(rect, 3.0, 1.0, border);
+        }
+        let mut x = rect.min.x + 6.0 * scale;
         let center = Pos2::new(x + ICON * 0.5, rect.center().y);
         match self.picture {
             Some(Picture::Icon(Some(icon))) => {
@@ -131,9 +141,9 @@ impl PickField<'_> {
             }
             Some(Picture::Icon(None)) | None => {}
         }
-        let caret = rect.max.x - 16.0;
+        let caret = rect.max.x - 16.0 * scale;
         let dim = style.palette.text_secondary;
-        let mut end = caret - 4.0;
+        let mut end = caret - 4.0 * scale;
         if let Some(note) = self.note {
             let size = ui.painter().measure_text(note, style.fonts.small, None);
             end -= size.x + 6.0;
@@ -395,7 +405,8 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, search: &str, marks: (bool, 
     let center = Pos2::new(x + ICON * 0.5, rect.center().y);
     match pick.picture {
         Picture::Icon(Some(icon)) => paint_icon(ui, icon, center, ICON, own_colors(false)),
-        Picture::Icon(None) => {}
+        // Nothing to make room for.
+        Picture::Icon(None) => x -= ICON + 8.0,
         Picture::Framed { image, icon, color } => framed(ui, center, image, icon, color),
     }
     x += ICON + 8.0;

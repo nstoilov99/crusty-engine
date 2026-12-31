@@ -4,7 +4,6 @@
 
 use std::io::Cursor;
 
-use crusty_gui::widgets::group_digits;
 use kira::sound::static_sound::StaticSoundData;
 
 use crate::engine::assets::asset_source::AssetFiles;
@@ -73,7 +72,7 @@ impl SoundDoc {
         let ending = path.rsplit('.').next().unwrap_or_default();
         let mut facts = vec![(
             "Sample rate",
-            format!("{} Hz", group_digits(sound.sample_rate.into())),
+            format!("{} kHz", f64::from(sound.sample_rate) / 1000.0),
         )];
         facts.insert(0, ("Length", time_in_words(length)));
         facts.extend(channels.map(|count| ("Channels", channels_in_words(count))));
@@ -316,7 +315,7 @@ mod tests {
         let mono = doc(1);
         assert_eq!(mono.length, 1.0);
         assert_eq!(mono.facts[0].1, "1.000 s");
-        assert_eq!(mono.facts[1].1, "8\u{2009}000 Hz");
+        assert_eq!(mono.facts[1].1, "8 kHz");
         assert_eq!(mono.facts[2].1, "Mono");
         assert!(mono.wave[1].is_empty());
         let stereo = doc(2);

@@ -328,7 +328,8 @@ pub fn marked_text(ui: &mut Ui, at: Pos2, text: &str, mark: &str, font: f32, col
     marked_text_family(ui, at, text, mark, font, color, FontFamily::Ui);
 }
 
-/// The same in another font: for a name that is medium.
+/// [`marked_text`] in another font: the name of the row that is selected is bold, whatever was
+/// found in it.
 pub fn marked_text_family(
     ui: &mut Ui,
     at: Pos2,

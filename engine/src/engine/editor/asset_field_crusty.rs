@@ -34,8 +34,6 @@ const PICTURE: f32 = 44.0;
 const LEAST_NAME: f32 = 160.0;
 /// Between the big picture and what is beside it.
 const PICTURE_GAP: f32 = 6.0;
-/// The eyedropper and the key that shows the asset.
-const BUTTONS_W: f32 = 2.0 * ICON_BUTTON + GAP;
 
 /// The name of an asset as a field and a list show it: without the folders and the
 /// ending, which the picture and the tooltip tell.
@@ -104,6 +102,8 @@ pub(super) struct AssetSlot<'a> {
     pub can_be_none: bool,
     /// It stands for several that are not the same.
     pub mixed: bool,
+    /// What the tooltip says below "Mixed".
+    pub more: &'a str,
     /// One line of the height of a control, for a list of them.
     pub is_compact: bool,
     /// A row of a window with settings: the name and its list, without a picture and without
@@ -121,6 +121,8 @@ pub(super) struct AssetSlot<'a> {
     pub ends_like_rows: bool,
     /// What an empty reference means, e.g. automatic preview selection.
     pub empty_label: &'a str,
+    /// Without the key that shows the file in the asset browser: a menu has it.
+    pub no_locate: bool,
 }
 
 impl<'a> AssetSlot<'a> {
@@ -131,6 +133,7 @@ impl<'a> AssetSlot<'a> {
             types,
             can_be_none: true,
             mixed: false,
+            more: "",
             is_compact: false,
             in_window: false,
             is_read_only: false,
@@ -138,6 +141,7 @@ impl<'a> AssetSlot<'a> {
             window_thumbs: None,
             ends_like_rows: false,
             empty_label: "None",
+            no_locate: false,
         }
     }
 
@@ -160,8 +164,16 @@ impl<'a> AssetSlot<'a> {
     fn name_width(&self, width: f32) -> f32 {
         match self.layout(width) {
             Layout::Line if self.is_read_only || self.in_window => width,
-            Layout::Line => width - BUTTONS_W - GAP,
+            Layout::Line => width - self.buttons_width() - GAP,
             Layout::Big => width - (PICTURE + 4.0 + 2.0) - PICTURE_GAP,
+        }
+    }
+
+    /// The eyedropper and the key that shows the asset.
+    fn buttons_width(&self) -> f32 {
+        match self.no_locate {
+            true => ICON_BUTTON,
+            false => 2.0 * ICON_BUTTON + GAP,
         }
     }
 
@@ -224,7 +236,7 @@ impl<'a> AssetSlot<'a> {
 
         // At the right end in both, so that they are below each other in a panel.
         let buttons = Pos2::new(
-            rect.max.x - BUTTONS_W,
+            rect.max.x - self.buttons_width(),
             rect.max.y - (control + ICON_BUTTON) * 0.5,
         );
         let (thumb, name_rect) = match layout {
@@ -260,11 +272,10 @@ impl<'a> AssetSlot<'a> {
                 // A dark one is a picture, too, and no empty frame.
                 let edge = style.palette.stroke_strong;
                 ui.painter().rect_stroke(inner, 2.0, 1.0, edge);
-            } else if let Some(tex) = type_icon {
-                // Also for none: the frame says what goes in it.
-                let is_dim = missing || path.is_empty();
-                paint_icon(ui, tex, thumb.center(), 32.0, own_colors(is_dim));
+            } else if let Some(tex) = type_icon.filter(|_| !path.is_empty()) {
+                paint_icon(ui, tex, thumb.center(), 32.0, own_colors(missing));
             }
+            // For none it is empty: any picture would look like something that is chosen.
             ui.painter().rect_filled(
                 Rect::from_min_max(
                     Pos2::new(inner.min.x, thumb.max.y - 3.0),
@@ -332,6 +343,9 @@ impl<'a> AssetSlot<'a> {
         };
         field.show(ui);
         ui.is_the_field(name_rect);
+        if self.mixed && !Popup::is_open(ui, pid) {
+            show_tooltip_for(ui, name_rect, &format!("{MIXED}\n{}", self.more));
+        }
         if !path.is_empty() && !Popup::is_open(ui, pid) {
             // The name has no folders and no ending: here is all of it.
             let title = match missing {
@@ -381,6 +395,18 @@ impl<'a> AssetSlot<'a> {
             });
             clicked
         };
+        let tip = match meta.is_some() {
+            true => "Show it in the asset browser",
+            false => "There is no file of it to show",
+        };
+        // Beside a picture it is quiet: only the slot under the pointer shows it.
+        let is_away = layout == Layout::Big && !ui.contains_pointer(rect);
+        let icon = if is_away { "" } else { "locate" };
+        if !self.in_window && !self.no_locate && button(ui, "locate", tip, icon, meta.is_some()) {
+            if let Some(m) = &meta {
+                asset_browser.show_asset(m.id);
+            }
+        }
         let tip = match &browser_pick {
             Some(pick) => format!("Use {} from the asset browser", asset_name(pick)),
             None => format!("Select {} in the asset browser to use it", a(primary_type)),
@@ -388,15 +414,6 @@ impl<'a> AssetSlot<'a> {
         let can_use = browser_pick.is_some();
         if !self.in_window && button(ui, "use selection", &tip, "eyedropper", can_use) {
             chosen = browser_pick.clone();
-        }
-        let tip = match meta.is_some() {
-            true => "Show it in the asset browser",
-            false => "There is no file of it to show",
-        };
-        if !self.in_window && button(ui, "locate", tip, "locate", meta.is_some()) {
-            if let Some(m) = &meta {
-                asset_browser.show_asset(m.id);
-            }
         }
 
         // Picker popover (E3): search + type chip, list, actions, mono footer.
@@ -443,6 +460,8 @@ pub(super) struct AssetField<'a> {
     pub is_changed: bool,
     /// One line, for an asset that has no picture of its own.
     pub is_compact: bool,
+    /// See [`AssetSlot::no_locate`].
+    pub no_locate: bool,
     /// See [`AssetSlot::is_read_only`].
     pub is_read_only: bool,
     /// See [`AssetSlot::parent`].
@@ -468,6 +487,7 @@ impl<'a> AssetField<'a> {
             mixed: false,
             is_changed: false,
             is_compact: false,
+            no_locate: false,
             is_read_only: false,
             parent: None,
             window_thumbs: None,
@@ -490,7 +510,9 @@ impl<'a> AssetField<'a> {
         AssetSlot {
             can_be_none: self.can_be_none,
             mixed: self.mixed,
+            more: self.more,
             is_compact: self.is_compact,
+            no_locate: self.no_locate,
             is_read_only: self.is_read_only,
             parent: self.parent,
             window_thumbs: self.window_thumbs,
@@ -680,10 +702,11 @@ pub(super) fn asset_picker(
 
 /// A row below the list that does something. `blocked`: why it cannot now, which its
 /// tooltip says.
-fn action_row(ui: &mut Ui, id: Id, label: &str, blocked: Option<&str>) -> bool {
+pub(super) fn action_row(ui: &mut Ui, id: Id, label: &str, blocked: Option<&str>) -> bool {
     let enabled = blocked.is_none();
     let width = ui.available().width();
     let rect = ui.allocate(Vec2::new(width, ROW_H));
+    ui.name_next(label);
     let resp = ui.interact(id, rect);
     if let Some(why) = blocked.filter(|_| resp.hovered) {
         show_tooltip_for(ui, rect, why);

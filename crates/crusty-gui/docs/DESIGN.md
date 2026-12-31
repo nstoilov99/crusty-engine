@@ -25,7 +25,7 @@ better layout instead.
 
 - DO: 2px active-tab top edge, of the open document and of the panel with the focus (`stroke_strong` in the others); the mark of a selected row, segment or tool (see Selection); checked checkbox (with a tick; a dash when mixed)/toggle; slider & progress fill (a `quiet` slider, for how something is shown, has none); live profiler chips; the fill of the
   one primary button of a view (Save in a dialog); the mark of what differs from its prefab, a small
-  dot in a row of the Hierarchy and an arrow back beside a value, however many there are.
+  dot at the end of a row of the Hierarchy or of the bar of a component, however many there are.
 - DON'T: the fill of a selected thing, menu hover, panel headers, filter chips at rest, window frame, scrollbars.
 
 ## Selection
@@ -132,6 +132,8 @@ Every control is `metrics.control_height` (24) high, on `input`, with a 1px `str
   so that it does not jump. The tooltip has all digits.
 - **One of a few** — `segmented_control(ui, id, rect, &labels, active, enabled)`. One Tab stop,
   Left and Right choose. If `segmented_width(ui, &labels)` is more than the room: a `ComboBox`.
+- **X Y Z, only to read** — one ground for all three, with the letters where the fields have them,
+  and no strips: those say that something can be typed.
 - **Colour** — `ColorField::new(id, &mut colour).alpha(false)`: a swatch that opens the picker, and
   the hex digits, which can be typed.
 - **File or folder** — `PathField` of the engine: the path and "Browse…".
@@ -165,7 +167,9 @@ rows share, and 24px at the end for the way back.
 - Labels are sentences: "Linear damping", "UI scale". The engine makes them with `sentence(key)`.
   Names of components, panels, assets, menus and buttons are in Title Case.
 - A value that is not the default has its label in `text` and the arrow back, always in sight:
-  `.reset(Some("0.5"))`. No dot and no outline: dots are for tabs and pages.
+  `.reset(Some("0.5"))`. No dot and no outline: dots are for tabs and pages. In an instance the way
+  back to the prefab is a straight arrow (`row_layout::TO_PREFAB`), as quiet as the bent one that
+  leads to the default: the shape tells them apart.
 - Something is wrong: `.warning(Some("This name is taken")).fix(Some("Use the other"))` gives the
   field a `warning` border (also while it is typed in: `Painter::warning_edge`), and the icon, the
   words and the button below it. Alone:

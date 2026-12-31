@@ -113,14 +113,19 @@ pub fn jump_velocity(height: f32, gravity: f32) -> f32 {
 pub struct PlayerInput {
     /// The input context to turn on with this object. It stays on until the game stops. All
     /// names here come from the Input page of Project Settings.
+    #[schema(flags("input_context"))]
     pub mapping_context: String,
     /// The action that moves it.
+    #[schema(flags("input_action", "Axis2D"))]
     pub move_action: String,
     /// The action that turns the camera.
+    #[schema(flags("input_action", "Axis2D"))]
     pub look_action: String,
     /// The action that jumps.
+    #[schema(flags("input_action", "Digital"))]
     pub jump_action: String,
     /// The action that sprints while held.
+    #[schema(flags("input_action", "Digital"))]
     pub sprint_action: String,
     /// The input context is on.
     #[schema(transient)]

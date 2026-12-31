@@ -206,9 +206,18 @@ fn tools(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, find: bool)
     }
     let compact = available < 335.0;
     let count = view.selected.len();
-    let caption = if compact { "" } else { "Copy" };
-    let copy_width = if compact { size } else { 72.0 };
-    let clear_width = if compact { size } else { 92.0 };
+    // A word where there is room for it, else the icon: never both.
+    let key = |icon, word| {
+        if compact {
+            bar_button(ctx.icons.get(icon), "")
+        } else {
+            bar_button(None, word)
+        }
+    };
+    let copy = key("copy", "Copy");
+    let clear = key("delete", "Clear Log");
+    let copy_width = if compact { size } else { 56.0 };
+    let clear_width = if compact { size } else { 78.0 };
     // Reserve the jump button even at the bottom, so selection and clear
     // never put a different action under a second click.
     let room = available - copy_width - clear_width - size - 20.0;
@@ -257,7 +266,7 @@ fn tools(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, find: bool)
             group_digits(count as u64)
         )
     };
-    let copy = bar_button(ctx.icons.get("copy"), caption)
+    let copy = copy
         .exact_size(Vec2::new(copy_width, size))
         .ghost()
         .tooltip(hint)
@@ -272,16 +281,13 @@ fn tools(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, find: bool)
     ui.add_space(8.0);
     ui.name_next("clear");
     let empty = ctx.messages.iter().next().is_none();
-    if bar_button(
-        ctx.icons.get("delete"),
-        if compact { "" } else { "Clear Log" },
-    )
-    .exact_size(Vec2::new(clear_width, size))
-    .ghost()
-    .tooltip("Clear log")
-    .blocked(empty.then_some("The log is empty"))
-    .show(ui)
-    .clicked
+    if clear
+        .exact_size(Vec2::new(clear_width, size))
+        .ghost()
+        .tooltip("Clear log")
+        .blocked(empty.then_some("The log is empty"))
+        .show(ui)
+        .clicked
     {
         view.clear(ctx.messages, ui.ctx().time());
     }
@@ -915,7 +921,6 @@ fn command(ui: &mut Ui, ctx: ConsolePanelCtx, view: &mut LogView, id: Id, picked
         let out = TextEdit::new(ctx.input)
             .mono()
             .id(id)
-            .icon(ctx.icons.get("node-text").copied())
             .width(ui.available_size().x)
             .hint("Command")
             .keep_focus_on_submit(true)

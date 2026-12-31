@@ -44,9 +44,9 @@ it is without a label. It has to read at **16 px**; judge it there first.
 | Tools, buttons, paper, supports | `#E6EFF9` `#9FB5CF` |
 | Entities and bodies | `#FFB962` `#FF9137` `#FF8035` |
 | Scene, prefab, camera, texture, code, Z axis, info | `#77CBFF` `#509BFF` `#5376B9` |
-| Terrain, Y axis, play, success | `#52DA93` `#38B68A` `#28977E` |
+| Terrain, Y axis, play, success, sound | `#8BD172` `#52DA93` `#38B68A` `#28977E` |
 | Folder, light, warning | `#FFC546` `#E89727` |
-| Mesh, sound | `#57DDCA` |
+| Mesh | `#57DDCA` |
 | Material, particle stars | `#B99AFF` `#845ADF` |
 | Animation, particles, characters | `#F486BC` |
 | X axis, stop, error | `#FF646F` |

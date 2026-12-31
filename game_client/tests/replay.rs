@@ -492,7 +492,7 @@ mod editor {
             "dock/inspector/Rigid Body/Gravity scale",
             "dock/inspector/Rigid Body/Linear damping",
             "dock/inspector/Rigid Body/Lock rotation/y",
-            "dock/inspector/Player Input/Jump action",
+            "dock/inspector/Player Input/Jump action/name",
         ] {
             assert!(
                 paths.contains(&known),

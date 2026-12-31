@@ -180,22 +180,22 @@ impl<'a> DragValue<'a> {
 
     /// A [`mixed`](Self::mixed) field shows the dash also where the word has room: another
     /// field of its row has none, and one row says it in one way. See
-    /// [`width_with_axis`](Self::width_with_axis).
+    /// [`mixed_width`](Self::mixed_width).
     pub fn mixed_dash(mut self, is_dash: bool) -> Self {
         self.mixed_dash = is_dash;
         self
     }
 
-    /// How wide a field with the letter of an [`axis`](Self::axis) is that has room for
-    /// `text` behind it.
-    pub fn width_with_axis(ui: &mut Ui, text: &str) -> f32 {
+    /// How wide a [`mixed`](Self::mixed) field with the letter of an [`axis`](Self::axis) is
+    /// that has room for the word.
+    pub fn mixed_width(ui: &mut Ui) -> f32 {
         let style = ui.style();
-        let (font, mono) = (style.fonts.body, FontFamily::Mono);
+        let font = style.fonts.body;
         let k = font / 12.0;
         let mut painter = ui.painter();
-        let letter = painter.measure_text_family("X", 10.0 * k, None, mono).x;
-        let text = painter.measure_text_family(text, font, None, mono).x;
-        style.metrics.border + 12.0 * k + letter + text
+        let letter = painter.measure_text_family("X", 10.0 * k, None, FontFamily::Mono);
+        let word = painter.measure_text_family(MIXED, font, None, FontFamily::Ui);
+        style.metrics.border + 12.0 * k + letter.x + word.x
     }
 
     /// Value change per dragged pixel (default 0.1).
@@ -673,8 +673,6 @@ impl<'a> DragValue<'a> {
         let style = ui.style();
         let palette = style.palette;
         let (font, mono) = (style.fonts.body, FontFamily::Mono);
-        let is_dash = self.mixed && self.mixed_dash;
-        let number = if is_dash { "\u{2014}" } else { number };
         // All of it is smaller on a canvas that is seen from afar.
         let k = font / 12.0;
         let border = style.metrics.border;
@@ -709,8 +707,7 @@ impl<'a> DragValue<'a> {
             left = at.x + width_of(ui, name, size) + 3.0 * k;
             end += 3.0 * k;
         }
-        // Several that are not the same have no number that could have a unit.
-        let unit = match self.is_unit_elsewhere || self.mixed {
+        let unit = match self.is_unit_elsewhere {
             true => "",
             false => &*self.unit,
         };
@@ -724,11 +721,27 @@ impl<'a> DragValue<'a> {
             unit => width_of(ui, unit, small) + 3.0 * k,
         };
 
+        if self.mixed {
+            // It is a word, and not a number: in the letters that it has in every other field.
+            let font_of = FontFamily::Ui;
+            let word = ui.painter().measure_text_family(MIXED, font, None, font_of);
+            // The dash is whole where the word would be cut.
+            let text = match self.mixed_dash || word.x > end - left {
+                true => "\u{2014}",
+                false => MIXED,
+            };
+            let at = Pos2::new(left, rect.center().y - word.y * 0.5);
+            let color = palette.text_secondary;
+            ui.painter()
+                .text_family(at, text, font, color, None, font_of);
+            ui.ctx_mut().paint.push(PaintCmd::PopClip);
+            // What there is to say of it is for its row to say.
+            return true;
+        }
+
         // The texts there can be, the best first.
         let mut texts = vec![number.to_string()];
         match &self.value {
-            // A dash is whole where the word would be cut.
-            _ if self.mixed => texts.push("\u{2014}".into()),
             Number::F32(value) => {
                 let least = if value.abs() < 10.0 { 1 } else { 0 };
                 let shorter = (least..max_dec).rev();
@@ -765,16 +778,11 @@ impl<'a> DragValue<'a> {
             let color = palette.text_secondary;
             ui.painter().text_family(at, unit, small, color, None, mono);
         }
-        let color = match self.mixed {
-            true => palette.text_secondary,
-            false => palette.text,
-        };
         let at = at(ui, left, size);
         ui.painter()
-            .text_family(at, &shown, size, color, None, mono);
+            .text_family(at, &shown, size, palette.text, None, mono);
         ui.ctx_mut().paint.push(PaintCmd::PopClip);
-        // The dash stands for the word, which the tooltip then has.
-        shown == number && (unit_w > 0.0 || unit.is_empty()) && !is_dash
+        shown == number && (unit_w > 0.0 || unit.is_empty())
     }
 }
 
