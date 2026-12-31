@@ -134,12 +134,9 @@ pub(super) fn binding_row(
         is_open |= field.show(ui, binding);
         x += WAY_W + PAD;
     }
-    let trash = place(row.max.x - height, height);
+    let trash = place(x, height);
     if !is_open {
-        let room = Rect::from_min_max(
-            Pos2::new(x, row.min.y),
-            Pos2::new(trash.min.x - PAD, row.max.y),
-        );
+        let room = Rect::from_min_max(Pos2::new(trash.max.x + GAP, row.min.y), row.max);
         first_mark(ui, id, room, &binding.modifiers, icons);
     }
     ui.ctx_mut().memory.data_insert(fold, is_open);

@@ -7,7 +7,7 @@ use crate::engine::input::enhanced_action::{
 use crate::engine::input::input_file::{self, INPUT_FILE_SHOWN};
 use crate::engine::input::value::InputValueType;
 
-use super::input_labels::{first_way, ways};
+use super::input_labels::{first_way, pretty_name, ways};
 
 pub(super) const CHANGED_OUTSIDE: &str = "Another program changed the file.";
 
@@ -28,7 +28,7 @@ pub struct InputPage {
     pub(super) search: String,
     pub(super) naming: Option<Naming>,
     pub(super) deleting: Option<Selected>,
-    pub(super) can_undo_rename: bool,
+    pub(super) renamed_to: Option<String>,
     pub(super) undo_rename: bool,
     pub(super) listening: Option<Listening>,
     /// A new binding whose key is picked from the list.
@@ -46,6 +46,22 @@ pub(super) struct Naming {
     pub what: Named,
     pub name: String,
     pub just_opened: bool,
+}
+
+impl Naming {
+    /// Opening a rename and accepting the display name must preserve the exact existing key.
+    pub fn saved_as(&self) -> String {
+        let text = self.name.trim();
+        match &self.what {
+            Named::Action(old) | Named::Context(old) if pretty_name(old) == text => old.clone(),
+            Named::Action(_) | Named::Context(_) => text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join("_")
+                .to_lowercase(),
+            _ => text.to_string(),
+        }
+    }
 }
 
 /// What gets the name.
@@ -106,7 +122,7 @@ impl InputPage {
             search: String::new(),
             naming: None,
             deleting: None,
-            can_undo_rename: false,
+            renamed_to: None,
             undo_rename: false,
             listening: None,
             picking: None,
@@ -244,7 +260,7 @@ impl InputPage {
     pub(super) fn ask_for_name(&mut self, what: Named) {
         let name = match &what {
             Named::NewAction | Named::NewContext => String::new(),
-            Named::Action(name) | Named::Context(name) => name.clone(),
+            Named::Action(name) | Named::Context(name) => pretty_name(name),
         };
         self.naming = Some(Naming {
             what,
@@ -260,29 +276,27 @@ impl InputPage {
     }
 
     /// Check the entire change, including the renamed bindings and chord references.
-    pub(super) fn missing_after_rename(&self, before: &InputActionSet) -> bool {
+    pub(super) fn missing_after_rename(&self, before: &InputActionSet) -> Option<String> {
         let Some(Selected::Action(old)) = &self.selected else {
-            return false;
+            return None;
         };
         if self.edited.actions.contains_key(old) || !before.actions.contains_key(old) {
-            return false;
+            return None;
         }
-        let Some(new) = self
+        let new = self
             .edited
             .actions
             .keys()
-            .find(|name| !before.actions.contains_key(*name))
-        else {
-            return false;
-        };
+            .find(|name| !before.actions.contains_key(*name))?;
         let mut renamed = before.clone();
         renamed.rename_action(old, new);
-        renamed == self.edited
+        (renamed == self.edited).then(|| new.clone())
     }
 
     /// Whether another one of its kind has the name.
     pub(super) fn is_taken(&self, naming: &Naming) -> bool {
-        let name = naming.name.trim();
+        let stored = naming.saved_as();
+        let name = stored.as_str();
         match &naming.what {
             Named::Action(old) | Named::Context(old) if old == name => false,
             Named::NewAction => self.edited.actions.contains_key(name),
@@ -292,7 +306,7 @@ impl InputPage {
     }
 
     pub(super) fn give_name(&mut self, naming: Naming) {
-        let name = naming.name.trim().to_string();
+        let name = naming.saved_as();
         self.selected = Some(match naming.what {
             Named::NewAction | Named::Action(_) => Selected::Action(name.clone()),
             Named::NewContext | Named::Context(_) => Selected::Context(name.clone()),
@@ -458,12 +472,12 @@ mod tests {
         let before = page.edited.clone();
         page.give_name(naming(Named::Action("jump".into()), "leap"));
         page.select("jump");
-        assert!(page.missing_after_rename(&before));
+        assert_eq!(page.missing_after_rename(&before).as_deref(), Some("leap"));
         page.edited.contexts[0].priority = 10;
-        assert!(!page.missing_after_rename(&before));
+        assert!(page.missing_after_rename(&before).is_none());
         page.edited = before.clone();
         page.edited.remove_action("jump");
-        assert!(!page.missing_after_rename(&before));
+        assert!(page.missing_after_rename(&before).is_none());
     }
 
     fn naming(what: Named, name: &str) -> Naming {
@@ -493,6 +507,21 @@ mod tests {
         assert_eq!(page.shown(), Some(jump.clone()));
         assert!(!page.contains(&jump));
         assert!(page.edited().actions.contains_key("hop"));
+    }
+
+    #[test]
+    fn rename_edits_the_title_and_preserves_unchanged_keys() {
+        let mut page = page();
+        page.ask_for_name(Named::Action("jump".into()));
+        let mut rename = page.naming.take().unwrap();
+        assert_eq!(rename.name, "Jump");
+        assert_eq!(rename.saved_as(), "jump");
+        rename.name = "Dive".into();
+        assert!(page.is_taken(&rename));
+        rename.name = "Spring forward".into();
+        assert_eq!(rename.saved_as(), "spring_forward");
+        let context = naming(Named::Context("On-Foot".into()), "On Foot");
+        assert_eq!(context.saved_as(), "On-Foot");
     }
 
     #[test]

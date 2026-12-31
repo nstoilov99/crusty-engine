@@ -213,6 +213,7 @@ fn stick_dead_zone(
         let row = FormRow::new(label).label_width(LABEL_W).max_field(FIELD_W);
         let row = row.help(modifier_help(&NEW_DEAD_ZONE)).no_reset();
         let row = row.warning(problem).fix(swaps.then_some("Swap"));
+        let mut focus = None;
         let row = row.show(ui, |ui| {
             ui.name_next("on");
             Checkbox::new(&mut is_on, "").show(ui);
@@ -223,7 +224,7 @@ fn stick_dead_zone(
                     is_wrong: problem.is_some(),
                     goes_here,
                 };
-                fields.show(ui, [lower, upper]);
+                focus = fields.show(ui, [lower, upper]);
             }
         });
         label_toggles(ui, start, (LABEL_W, label), &mut is_on);
@@ -235,7 +236,7 @@ fn stick_dead_zone(
             if row.fix {
                 swap(zone);
             }
-            dead_zone_more(ui, zone, shape);
+            dead_zone_more(ui, zone, shape, focus);
         }
     });
     (at, is_on)
@@ -264,18 +265,23 @@ fn modifier_rows(
         ui.scroll_to(with_message(row.rect));
     }
     ui.add_space(GAP);
-    dead_zone_more(ui, it, shape);
+    dead_zone_more(ui, it, shape, row.inner);
 }
 
 /// The kind of a dead zone if there is a choice, and the picture of it, below its numbers.
-fn dead_zone_more(ui: &mut Ui, modifier: &mut InputModifier, shape: ZoneShape) {
+fn dead_zone_more(
+    ui: &mut Ui,
+    modifier: &mut InputModifier,
+    shape: ZoneShape,
+    focus: Option<usize>,
+) {
     let is_wrong = modifier_problem(modifier).is_some();
     let InputModifier::DeadZone { lower, upper, kind } = modifier else {
         return;
     };
     below(ui, LABEL_W, FIELD_W, |ui| {
         if shape != ZoneShape::Area {
-            return explain_line(ui, [*lower, *upper], shape, is_wrong);
+            return explain_line(ui, [*lower, *upper], shape, is_wrong, focus);
         }
         dead_zone_kind(ui, kind);
         ui.add_space(GAP);
@@ -319,7 +325,11 @@ pub(super) fn small_number(
     field
 }
 
-fn modifier_fields(ui: &mut Ui, modifier: &mut InputModifier, value_type: InputValueType) {
+fn modifier_fields(
+    ui: &mut Ui,
+    modifier: &mut InputModifier,
+    value_type: InputValueType,
+) -> Option<usize> {
     let axes = match value_type {
         InputValueType::Digital | InputValueType::Axis1D => 1,
         InputValueType::Axis2D => 2,
@@ -340,7 +350,7 @@ fn modifier_fields(ui: &mut Ui, modifier: &mut InputModifier, value_type: InputV
                 is_wrong,
                 goes_here: false,
             };
-            fields.show(ui, [lower, upper]);
+            return fields.show(ui, [lower, upper]);
         }
         InputModifier::Scale { factor } => {
             let all = [
@@ -383,6 +393,7 @@ fn modifier_fields(ui: &mut Ui, modifier: &mut InputModifier, value_type: InputV
             choice(ui, "axis order", order, SWIZZLE_ORDERS, swizzle_label);
         }
     }
+    None
 }
 
 /// Each of two numbers that do not fit together has an edge. The row draws that of the last.
@@ -404,9 +415,10 @@ struct DeadZoneFields {
 }
 
 impl DeadZoneFields {
-    fn show(self, ui: &mut Ui, numbers: [&mut f32; 2]) {
+    fn show(self, ui: &mut Ui, numbers: [&mut f32; 2]) -> Option<usize> {
+        let mut focus = None;
         let dim = ui.style().palette.text_secondary;
-        for (name, value) in ["Inner", "Outer"].into_iter().zip(numbers) {
+        for (i, (name, value)) in ["Inner", "Outer"].into_iter().zip(numbers).enumerate() {
             ui.name_next(name);
             let field = DragValue::new(value)
                 .range(0.0..=1.0)
@@ -420,7 +432,17 @@ impl DeadZoneFields {
                 false => field.show(ui),
             };
             wrong_edge(ui, field.rect, self.is_wrong);
+            if field.pressed
+                || ui
+                    .ctx()
+                    .memory
+                    .focused_widget
+                    .is_some_and(|id| id == field.id || id == field.id.with("text"))
+            {
+                focus = Some(i);
+            }
         }
+        focus
     }
 }
 
@@ -452,42 +474,53 @@ fn explain_dead_zone(ui: &mut Ui, numbers: [f32; 2], kind: DeadZoneKind, is_wron
             kind,
             is_wrong,
         );
-        Note::new(zone_words(ZoneShape::Area, is_wrong)).show(ui);
+        if !is_wrong {
+            Note::new("The dark area ignores small movements. The outline marks full input.")
+                .show(ui);
+        }
     });
 }
 
-fn zone_words(shape: ZoneShape, is_wrong: bool) -> &'static str {
-    match (shape, is_wrong) {
-        (ZoneShape::Pull, false) => {
-            "A pull inside the dark part does nothing. From the orange line on it counts as a \
-             full pull."
-        }
-        (_, true) => "The red line marks full input. It has to be outside the dark area.",
-        (_, false) => {
-            "A push inside the dark middle does nothing. From the orange line on it counts as \
-             a full push."
-        }
-    }
-}
-
-/// What the numbers mean where there is one axis: a bar from end to end, or from nothing to
-/// a full pull.
-fn explain_line(ui: &mut Ui, numbers: [f32; 2], shape: ZoneShape, is_wrong: bool) {
-    const HEIGHT: f32 = 14.0;
-    let palette = ui.style().palette;
-    let line = match is_wrong {
-        true => super::theme::Palette::invariant_status().error,
-        false => palette.accent_active,
-    };
-    let bar = ui.allocate(Vec2::new(ui.available_size().x.min(FIELD_W), HEIGHT));
+/// Zero is the resting position. A trigger pulls one way and a stick moves both ways.
+fn explain_line(
+    ui: &mut Ui,
+    numbers: [f32; 2],
+    shape: ZoneShape,
+    is_wrong: bool,
+    focus: Option<usize>,
+) {
+    let style = ui.style();
+    let palette = style.palette;
+    let font = style.fonts.small;
+    let mono = crusty_gui::text::FontFamily::Mono;
+    let room = ui.allocate(Vec2::new(ui.available_size().x.min(FIELD_W), 38.0));
+    let bar = Rect::from_min_size(
+        room.min + Vec2::new(4.0, 7.0),
+        Vec2::new(room.width() - 8.0, 12.0),
+    );
     let [inner, outer] = numbers.map(|it| it.clamp(0.0, 1.0));
-    // Where nothing is pushed, how long a full push is, and to which sides it goes.
     let (zero, whole, sides) = match shape {
         ZoneShape::Pull => (bar.min.x, bar.width(), &[1.0][..]),
         _ => (bar.center().x, bar.width() * 0.5, &[-1.0, 1.0][..]),
     };
     let mut painter = ui.painter();
     painter.rect_filled(bar, 0.0, palette.active);
+    painter.rect_stroke(bar, 0.0, 1.0, palette.stroke_strong);
+    let mut number = |x, text: &str| {
+        let w = painter.measure_text_family(text, font, None, mono).x;
+        painter.text_family(
+            Pos2::new(x - w * 0.5, bar.max.y + 2.0),
+            text,
+            font,
+            palette.text_secondary,
+            None,
+            mono,
+        );
+    };
+    number(zero, "0");
+    for side in sides {
+        number(zero + side * whole, "1");
+    }
     for side in sides {
         let end = zero + side * whole * inner;
         let dead = Rect::from_min_max(
@@ -495,15 +528,34 @@ fn explain_line(ui: &mut Ui, numbers: [f32; 2], shape: ZoneShape, is_wrong: bool
             Pos2::new(zero.max(end), bar.max.y),
         );
         painter.rect_filled(dead, 0.0, palette.input);
+        let width = if focus == Some(0) { 3.0 } else { 1.5 };
+        painter.line_segment(
+            Pos2::new(end, bar.min.y),
+            Pos2::new(end, bar.max.y),
+            width,
+            palette.text,
+        );
+        let x = zero + side * whole * outer;
+        let mark = if focus == Some(1) { 5.0 } else { 3.5 };
+        let tip = Pos2::new(x, bar.min.y + 1.0);
+        let color = if is_wrong {
+            palette.warning
+        } else {
+            palette.accent_active
+        };
+        painter.convex_polygon_filled(
+            vec![
+                tip,
+                tip - Vec2::new(mark, mark + 2.0),
+                tip + Vec2::new(mark, -mark - 2.0),
+            ],
+            color,
+        );
+        painter.line_segment(tip, Pos2::new(x, bar.max.y), 1.5, color);
     }
-    painter.rect_stroke(bar, 0.0, 1.0, palette.stroke_strong);
-    for side in sides {
-        let x = zero + side * (whole * outer - 1.0);
-        let (top, bottom) = (Pos2::new(x, bar.min.y), Pos2::new(x, bar.max.y));
-        painter.line_segment(top, bottom, 2.0, line);
+    if !is_wrong {
+        Note::new("The dark area ignores small movements. The ticks mark full input.").show(ui);
     }
-    ui.add_space(GAP);
-    Note::new(zone_words(shape, is_wrong)).show(ui);
 }
 
 /// A stick from above: dark where a push does nothing, a line from where it is all.

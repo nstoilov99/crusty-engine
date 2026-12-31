@@ -28,7 +28,7 @@ const NAME: &str = "Name";
 pub(super) fn modifier_problem(modifier: &InputModifier) -> Option<&'static str> {
     match modifier {
         InputModifier::DeadZone { lower, upper, .. } => {
-            (lower >= upper).then_some("Inner must be less than Outer.")
+            (lower >= upper).then_some("Outer must exceed Inner.")
         }
         InputModifier::Clamp { min, max } => {
             let is_wrong = min.cmpgt(*max).any();

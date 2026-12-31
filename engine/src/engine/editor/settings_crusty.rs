@@ -870,13 +870,11 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
     let now = (state.project.clone(), state.input.edited().clone());
     state.project_history.begin(&now);
     let mut step = None;
-    state.input.can_undo_rename =
-        state
-            .project_history
-            .previous()
-            .is_some_and(|(project, input)| {
-                *project == state.project && state.input.missing_after_rename(input)
-            });
+    state.input.renamed_to = state
+        .project_history
+        .previous()
+        .filter(|(project, _)| *project == state.project)
+        .and_then(|(_, input)| state.input.missing_after_rename(input));
     if state.input.naming.is_some() || state.input.deleting.is_some() {
         input_page_dialogs(ui, &mut state.input);
     } else if state.plugins.pending_cascade.is_some() {
@@ -887,43 +885,39 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
 
     let mut open = true;
     let mut opens_prefs = false;
-    window(
-        Window::new("Project Settings").unsaved(state.project_dirty()),
-        &mut open,
-        ui,
-        |ui| {
-            let shell = shell(ui);
-            search_field(ui, shell.pages, &mut state.project_search);
-            let titles: Vec<String> = ctx.plugin_pages.iter().map(|it| it.title.clone()).collect();
-            let pages = project_pages::PAGES.iter().copied();
-            let pages: Vec<&str> = pages.chain(titles.iter().map(String::as_str)).collect();
-            // The plugin of the page can be off now.
-            let selected = state.project_page.min(pages.len() - 1);
-            let search = state.project_search.clone();
-            let mut rows = Rows::new(&search, &pages, selected, "the saved value").errors(
-                state.project_errors(),
-                state.goes_to.take().map(str::to_string),
-            );
-            project_pages::show(ui, shell.content, &mut rows, state_parts(state), &mut ctx);
-            if std::mem::take(&mut state.input.undo_rename) {
-                step = Some(true);
-            }
-            if rows.found_nothing() {
-                nothing_found(ui, shell.content, &mut state.project_search);
-            }
-            rows.changed[ProjectPage::Input as usize] = usize::from(state.input.dirty());
-            let plugins_changed = state.project.plugins != state.project_saved.plugins;
-            rows.changed[ProjectPage::Plugins as usize] = usize::from(plugins_changed);
-            let opened = rows.opened.take();
-            let page = ui.rows_of_panel(shell.pages, |ui| page_list(ui, shell.pages, &rows, true));
-            if let Some(page) = opened.or(page) {
-                state.project_page = page;
-                state.project_search.clear();
-            }
-            step = step.or(project_footer(ui, shell.footer, state, &ctx, &rows));
-            opens_prefs = rows.opens_other;
-        },
-    );
+    let shown = Window::new("Project Settings").unsaved(state.project_dirty());
+    window(shown, &mut open, ui, |ui| {
+        let shell = shell(ui);
+        search_field(ui, shell.pages, &mut state.project_search);
+        let titles: Vec<String> = ctx.plugin_pages.iter().map(|it| it.title.clone()).collect();
+        let pages = project_pages::PAGES.iter().copied();
+        let pages: Vec<&str> = pages.chain(titles.iter().map(String::as_str)).collect();
+        // The plugin of the page can be off now.
+        let selected = state.project_page.min(pages.len() - 1);
+        let search = state.project_search.clone();
+        let mut rows = Rows::new(&search, &pages, selected, "the saved value").errors(
+            state.project_errors(),
+            state.goes_to.take().map(str::to_string),
+        );
+        project_pages::show(ui, shell.content, &mut rows, state_parts(state), &mut ctx);
+        if std::mem::take(&mut state.input.undo_rename) {
+            step = Some(true);
+        }
+        if rows.found_nothing() {
+            nothing_found(ui, shell.content, &mut state.project_search);
+        }
+        rows.changed[ProjectPage::Input as usize] = usize::from(state.input.dirty());
+        let plugins_changed = state.project.plugins != state.project_saved.plugins;
+        rows.changed[ProjectPage::Plugins as usize] = usize::from(plugins_changed);
+        let opened = rows.opened.take();
+        let page = ui.rows_of_panel(shell.pages, |ui| page_list(ui, shell.pages, &rows, true));
+        if let Some(page) = opened.or(page) {
+            state.project_page = page;
+            state.project_search.clear();
+        }
+        step = step.or(project_footer(ui, shell.footer, state, &ctx, &rows));
+        opens_prefs = rows.opens_other;
+    });
     if opens_prefs {
         open = false;
         state.prefs_open = true;

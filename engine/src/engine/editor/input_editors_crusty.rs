@@ -85,44 +85,49 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
                 Selected::Context(name) => ("context", name, Named::NewContext),
             };
             let title = format!("No {kind} named “{name}”");
-            let mut zone = detail;
-            if page.can_undo_rename {
-                zone.max.y -= 32.0;
-            }
-            let create = Button::new(format!("Create “{name}”…"));
-            if ui.named("missing", |ui| {
-                EmptyState::new(&title).button(create).show(ui, zone)
-            }) {
-                page.ask_for_name(what);
-                if let Some(naming) = &mut page.naming {
-                    naming.name = name;
+            if let Some(new) = page.renamed_to.clone() {
+                let show = Button::new(format!("Use {}", pretty_name(&new))).primary()
+                    .tooltip("Open the renamed action and its keys. Pick it in the original field after saving.");
+                let mut zone = detail;
+                zone.max.y -= 40.0;
+                if EmptyState::new(&title).button(show).show(ui, zone) {
+                    page.select(&new);
                 }
-            }
-            if page.can_undo_rename {
+                let create = Button::new(format!("Create “{name}”…"));
                 let undo = Button::new("Undo Rename");
-                let size = undo.desired_size(ui);
-                let rect = Rect::from_center_size(zone.center() + Vec2::new(0.0, 46.0), size);
-                page.undo_rename = undo.at(rect).show(ui).clicked;
+                let (a, b) = (create.desired_size(ui), undo.desired_size(ui));
+                let at = zone.center() + Vec2::new(-(a.x + b.x + PAD) * 0.5, 37.0);
+                if ui.named("missing", |ui| {
+                    create.at(Rect::from_min_size(at, a)).show(ui).clicked
+                }) {
+                    page.ask_for_name(what);
+                    if let Some(naming) = &mut page.naming {
+                        naming.name = name;
+                    }
+                }
+                let after = at + Vec2::new(a.x + PAD, 0.0);
+                page.undo_rename = undo.at(Rect::from_min_size(after, b)).show(ui).clicked;
+            } else {
+                let create = Button::new(format!("Create “{name}”…"));
+                if ui.named("missing", |ui| {
+                    EmptyState::new(&title).button(create).show(ui, detail)
+                }) {
+                    page.ask_for_name(what);
+                    if let Some(naming) = &mut page.naming {
+                        naming.name = name;
+                    }
+                }
             }
         }
         Some(row) => {
-            let (kind, name, rename, delete) = match &row {
-                Selected::Action(name) => (
-                    "action",
-                    name,
-                    "Graphs and the game find an action by its name",
-                    "Delete this action and its keys",
-                ),
-                Selected::Context(name) => (
-                    "context",
-                    name,
-                    "The game turns a context on by its name",
-                    "Delete this context and the keys in it",
-                ),
+            let (kind, name) = match &row {
+                Selected::Action(name) => ("action", name),
+                Selected::Context(name) => ("context", name),
             };
             let id = Id::new("input detail").with((kind, name));
             ui.named(kind, |ui| {
-                let head_h = style.metrics.control_height + PAD;
+                let head_h =
+                    style.metrics.control_height + PAD + if page.renaming() { 22.0 } else { 0.0 };
                 let head = Rect::from_min_size(detail.min, Vec2::new(detail.width(), head_h));
                 let options = UiOptions {
                     padding: Vec2::new(16.0, PAD),
@@ -134,7 +139,7 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
                             inline_name(ui, page);
                             return [false, false];
                         }
-                        heading(ui, name, rename, delete)
+                        heading(ui, name)
                     });
                 if renames
                     || (!ui.ctx().text_focused()
@@ -183,6 +188,7 @@ fn inline_name(ui: &mut Ui, page: &mut InputPage) {
     let Some(mut naming) = page.naming.take() else {
         return;
     };
+    let mut hint = String::new();
     ui.horizontal(|ui| {
         ui.set_spacing(PAD);
         ui.name_next("name");
@@ -200,9 +206,7 @@ fn inline_name(ui: &mut Ui, page: &mut InputPage) {
         };
         let apply = Button::new("Rename").blocked(problem).show(ui).clicked;
         let cancel = Button::new("Cancel").show(ui).clicked;
-        if let Some(why) = problem {
-            Label::new(why).color(ui.style().palette.warning).show(ui);
-        }
+        hint = problem.map_or_else(|| format!("Saved as {}", naming.saved_as()), str::to_owned);
         if cancel || out.cancelled {
             return;
         }
@@ -214,6 +218,10 @@ fn inline_name(ui: &mut Ui, page: &mut InputPage) {
             page.naming = Some(naming);
         }
     });
+    Label::new(hint)
+        .wrap(false)
+        .color(ui.style().palette.text_secondary)
+        .show(ui);
 }
 
 /// The question which of the two to keep. Returns where it ends.
@@ -252,7 +260,7 @@ pub(super) fn input_page_dialogs(ui: &mut Ui, page: &mut InputPage) {
             Selected::Context(name) => ("Context", name),
         };
         let title = format!("Delete {kind}?");
-        let why = format!("Delete “{name}” and its keys?");
+        let why = format!("Delete “{}” and its keys?", pretty_name(name));
         if let Some(yes) = confirm_dialog(ui, [&title, &why, "Delete"]) {
             if yes {
                 match row.clone() {
@@ -378,7 +386,27 @@ fn list_heading(ui: &mut Ui, page: &mut InputPage, title: &str, what: Named) {
             spacing: 0.0,
         },
         |ui| {
-            SectionTitle::new(title).first().show(ui);
+            let head = SectionTitle::new(title).first();
+            let set = page.edited();
+            let without = if what == Named::NewAction {
+                set.actions
+                    .keys()
+                    .filter(|name| {
+                        !set.contexts.iter().any(|context| {
+                            context.entries.iter().any(|entry| {
+                                entry.action_name == **name && !entry.bindings.is_empty()
+                            })
+                        })
+                    })
+                    .count()
+            } else {
+                0
+            };
+            if without > 0 {
+                head.note(&format!("{without} without a key")).show(ui);
+            } else {
+                head.show(ui);
+            }
         },
     );
     if what == Named::NewContext {
@@ -404,6 +432,7 @@ fn input_list(
     empty: &str,
 ) {
     let mut scroll = ScrollArea::new(height)
+        .keep_gutter()
         .auto_shrink(false)
         .inset(0.0)
         .spacing(0.0);
@@ -422,6 +451,10 @@ fn input_list(
             if list_row(ui, page, row, shown == Some(row), icons) {
                 page.naming = None;
                 page.selected = Some(row.clone());
+                ui.scroll_to(Rect::from_min_size(
+                    ui.cursor() - Vec2::new(0.0, ROW_H),
+                    Vec2::new(ui.available_size().x, ROW_H),
+                ));
                 if ui.ctx().input.press_was_double {
                     page.ask_for_name(match row {
                         Selected::Action(name) => Named::Action(name.clone()),
@@ -611,20 +644,6 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
                 KeyCaps::new(label).paint(ui, Pos2::new(x, middle));
                 x += width;
             }
-            if sources.is_empty() {
-                let width = ui
-                    .painter()
-                    .measure_text("No key", style.fonts.body, None)
-                    .x;
-                right -= width;
-                line_at(
-                    ui,
-                    Pos2::new(right, middle),
-                    "No key",
-                    palette.text_secondary,
-                    width + 1.0,
-                );
-            }
             if resp.hovered {
                 let keys = match sources.is_empty() {
                     true => "No key yet".to_string(),
@@ -633,7 +652,7 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
                 // A key that does two things is allowed: here alone it is said.
                 let warning = wrong.map(ToString::to_string).or(clash);
                 let warning = warning.map_or(String::new(), |why| format!("\n{why}"));
-                show_tooltip_for(ui, rect, &format!("{name}\n{keys}{warning}"));
+                show_tooltip_for(ui, rect, &format!("{}\n{keys}{warning}", pretty_name(name)));
             }
         }
     }
@@ -674,22 +693,15 @@ pub(super) fn line_at(ui: &mut Ui, at: Pos2, text: &str, color: Color, room: f32
 
 /// The name as the title of the page, with the buttons for the whole of it. Returns whether
 /// it gets another name, and whether it goes away.
-fn heading(ui: &mut Ui, name: &str, rename: &str, delete: &str) -> [bool; 2] {
+fn heading(ui: &mut Ui, name: &str) -> [bool; 2] {
     let title = pretty_name(name);
     let style = ui.style();
     let height = style.metrics.control_height;
     let row = ui.allocate(Vec2::new(ui.available_size().x, height));
-    let remove = Button::new("Delete…").danger_outline().tooltip(delete);
-    let width = remove.desired_size(ui).x;
-    let trash = Rect::from_min_size(
-        Pos2::new(row.max.x - width, row.min.y),
-        Vec2::new(width, height),
+    let place = Rect::from_min_size(
+        Pos2::new(row.max.x - height, row.min.y),
+        Vec2::splat(height),
     );
-    let button = Button::new("Rename\u{2026}").tooltip(rename);
-    let width = button.desired_size(ui).x;
-    let at = Pos2::new(trash.min.x - PAD - width, row.min.y);
-    let place = Rect::from_min_size(at, Vec2::new(width, height));
-
     let room = place.min.x - PAD - row.min.x;
     let (large, medium) = (super::settings_crusty::PAGE_TITLE, FontFamily::Medium);
     let mut painter = ui.painter();
@@ -697,12 +709,6 @@ fn heading(ui: &mut Ui, name: &str, rename: &str, delete: &str) -> [bool; 2] {
     let size = painter.measure_text_family(&shown, large, None, medium);
     let at = Pos2::new(row.min.x, row.center().y - size.y * 0.5);
     painter.text_family(at, &shown, large, style.palette.text, None, medium);
-    // What the code calls it, if that is not the same.
-    if !title.eq_ignore_ascii_case(name) {
-        let after = Pos2::new(row.min.x + size.x + PAD, row.center().y);
-        let room = place.min.x - PAD - after.x;
-        line_at(ui, after, name, style.palette.text_secondary, room);
-    }
     let title_area = Rect::from_min_size(row.min, Vec2::new(room, height));
     let id = ui.alloc_id("input title");
     ui.name_next("title");
@@ -711,9 +717,24 @@ fn heading(ui: &mut Ui, name: &str, rename: &str, delete: &str) -> [bool; 2] {
     if press.hovered {
         show_tooltip_for(ui, title_area, "Double-click to rename (F2)");
     }
-    let renames = button.at(place).show(ui).clicked || press.double_clicked(ui);
-    ui.name_next("delete");
-    let deletes = remove.at(trash).show(ui).clicked;
+    let mut renames = press.double_clicked(ui);
+    let mut deletes = false;
+    let menu = id.with("actions");
+    ui.name_next("more");
+    let button = Button::new("…")
+        .tooltip("Rename or delete")
+        .ghost()
+        .at(place)
+        .show(ui);
+    if button.clicked {
+        Popup::toggle(ui, menu);
+    }
+    Popup::new(menu, place, 120.0).show(ui, |ui| {
+        ui.name_next("Rename…");
+        renames |= ui.menu_item_shortcut("Rename…", "F2", true);
+        ui.name_next("delete");
+        deletes = ui.menu_item_danger("Delete…", None, None);
+    });
     [renames, deletes]
 }
 
@@ -770,12 +791,13 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
     ui.add_space(2.0);
     explain(ui, value_type_help(value_type));
     let start = ui.cursor();
-    let label = "Block other actions";
-    let blocks = "While it is on, its keys do nothing in contexts with a lower priority";
+    let label = "Use up the key";
+    let blocks = "Actions in contexts with a lower priority do not get it.";
     row(label, blocks).show(ui, |ui| {
         Checkbox::new(&mut action.consumes_input, "").show(ui);
     });
     label_toggles(ui, start, (LABEL_W, label), &mut action.consumes_input);
+    explain(ui, blocks);
 
     for context in by_priority(page.edited()) {
         let title = page.edited().contexts[context].name.clone();
@@ -833,9 +855,8 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
         bar("Action triggers", "Triggers", triggers_id(name), &triggers),
         |ui| {
             ui.add_space(6.0);
-            if action.triggers.is_empty() {
-                Note::new("Default: active while the key is held.").show(ui);
-            }
+            Note::new("Triggers decide when the action starts, such as after a long press.")
+                .show(ui);
             let triggers = &mut action.triggers;
             trigger_list(ui, triggers, name, &others, icons, to_trigger);
         },
@@ -850,9 +871,7 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
         ),
         |ui| {
             ui.add_space(6.0);
-            if action.modifiers.is_empty() {
-                Note::new("A modifier changes the value of all keys of this action.").show(ui);
-            }
+            Note::new("Modifiers change the value from all keys of this action.").show(ui);
             let modifiers = &mut action.modifiers;
             let of = ModifiersOf::Action;
             modifier_list(ui, modifiers, value_type, icons, to_modifier, of);
@@ -881,13 +900,16 @@ fn context_side(ui: &mut Ui, page: &mut InputPage, name: &str) {
     ui.add_space(PAD);
     let row = FormRow::new("Priority").label_width(LABEL_W);
     let row = row.help("If two contexts use a key, the one with the higher number gets it");
-    row.max_field(FIELD_W).no_reset().show(ui, |ui| {
+    row.no_reset().show(ui, |ui| {
         DragValue::int(&mut context.priority, -1000..=1000)
             .range_line(false)
             .width(NUMBER_W)
             .show(ui);
         let dim = ui.style().palette.text_secondary;
-        Label::new("higher wins").color(dim).wrap(false).show(ui);
+        Label::new("(highest goes first)")
+            .color(dim)
+            .wrap(false)
+            .show(ui);
     });
     let mut entries: Vec<_> = context.entries.iter().collect();
     entries.sort_by(|a, b| name_order(&a.action_name, &b.action_name));
