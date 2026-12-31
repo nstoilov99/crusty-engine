@@ -34,6 +34,7 @@ use super::viewport_texture::ViewportTexture;
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::import::ImportFile;
 use crate::engine::assets::mesh_import::MaterialSlot;
+use crate::engine::assets::model_loader::Model;
 use crate::engine::rendering::frame_packet::PreviewPass;
 use crate::engine::rendering::rendering_3d::SkinningBackend;
 use crate::engine::rendering::rendering_3d::Vertex3D;
@@ -261,6 +262,49 @@ impl MeshPreviewRenderer {
 // MeshPreviewState — per-editor preview (texture, framebuffer, orbit camera)
 // ---------------------------------------------------------------------------
 
+/// Imported positions and bounds are already in the bind pose. At bind,
+/// each bone's model transform cancels its inverse bind. The shader still
+/// indexes *every* joint, so one identity for the whole skeleton is invalid.
+pub struct BindPose {
+    pub palette: Vec<Mat4>,
+    pub vertices: usize,
+    pub triangles: usize,
+    pub size: Vec3,
+    center: Vec3,
+}
+
+impl BindPose {
+    pub fn from_model(model: &Model) -> Option<Self> {
+        let first = model.meshes.first()?;
+        let mut min = first.aabb_min;
+        let mut max = first.aabb_max;
+        for mesh in &model.meshes {
+            min = min.min(mesh.aabb_min);
+            max = max.max(mesh.aabb_max);
+        }
+        Some(Self {
+            palette: vec![Mat4::IDENTITY; model.bones.len()],
+            vertices: model.meshes.iter().map(|m| m.vertices.len()).sum(),
+            triangles: model.meshes.iter().map(|m| m.indices.len() / 3).sum(),
+            size: max - min,
+            center: (min + max) * 0.5,
+        })
+    }
+}
+
+/// Fit all corners in both dimensions, including the ones nearest the camera.
+fn fit_distance(size: Vec3, view: Mat4, aspect: f32) -> f32 {
+    let slope = (22.5_f32.to_radians()).tan();
+    let mut distance = 0.001_f32;
+    for i in 0..8 {
+        let sign = |mask| if i & mask == 0 { -0.5 } else { 0.5 };
+        let p = view.transform_vector3(size * Vec3::new(sign(1), sign(2), sign(4)));
+        let edge = (p.x.abs() / aspect.max(0.01)).max(p.y.abs());
+        distance = distance.max(p.z + edge / slope);
+    }
+    distance * 1.1
+}
+
 pub struct MeshPreviewState {
     pub texture: ViewportTexture,
     pub depth_image: Arc<Image>,
@@ -276,6 +320,7 @@ pub struct MeshPreviewState {
     pub mesh_indices: Vec<usize>,
     pub mesh_center: Vec3,
     pub mesh_radius: f32,
+    pub bind: Option<BindPose>,
 }
 
 impl MeshPreviewState {
@@ -355,7 +400,27 @@ impl MeshPreviewState {
             mesh_indices: indices,
             mesh_center: center,
             mesh_radius: radius,
+            bind: None,
         })
+    }
+
+    pub fn set_bind_pose(&mut self, model: &Model) {
+        self.bind = BindPose::from_model(model);
+        if let Some(bind) = &self.bind {
+            self.mesh_center = bind.center;
+            self.mesh_radius = (bind.size.length() * 0.5).max(0.001);
+            self.orbit_yaw = 160.0_f32.to_radians();
+            self.orbit_pitch = 8.0_f32.to_radians();
+        }
+    }
+
+    pub fn frame(&mut self) {
+        self.orbit_target = self.mesh_center;
+        let aspect = self.size.0 as f32 / self.size.1.max(1) as f32;
+        let view = look_at(self.camera_position(), self.orbit_target, Vec3::Z);
+        if let Some(bind) = &self.bind {
+            self.orbit_distance = fit_distance(bind.size, view, aspect);
+        }
     }
 
     pub fn camera_position(&self) -> Vec3 {
@@ -368,7 +433,7 @@ impl MeshPreviewState {
     pub fn compute_view_projection(&self, aspect: f32) -> Mat4 {
         let fov = 45.0_f32.to_radians();
         let camera_pos = self.camera_position();
-        let near = (self.orbit_distance * 0.01).max(0.01);
+        let near = self.orbit_distance * 0.01;
         let far = self.orbit_distance * 10.0;
         let view = look_at(camera_pos, self.orbit_target, Vec3::Z);
         let mut proj = Mat4::perspective_rh(fov, aspect, near, far);
@@ -481,5 +546,26 @@ impl MeshEditorData {
         ImportFile::edit(&AssetFiles::game(), &self.mesh_path, |import| {
             import.materials = self.material_slots.clone();
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fit_accounts_for_depth_and_portrait_windows() {
+        let size = Vec3::new(1.0, 3.0, 2.0);
+        let view = look_at(Vec3::new(2.0, 1.0, 1.0), Vec3::ZERO, Vec3::Z);
+        let wide = fit_distance(size, view, 2.0);
+        let narrow = fit_distance(size, view, 0.5);
+        assert!(narrow > wide);
+        for aspect in [0.5, 2.0] {
+            let distance = fit_distance(size, view, aspect);
+            let proj = Mat4::perspective_rh(45.0_f32.to_radians(), aspect, 0.01, 100.0);
+            for corner in [Vec3::new(0.5, 1.5, 1.0), Vec3::new(0.5, -1.5, 1.0)] {
+                let ndc = proj.project_point3(view.transform_vector3(corner) - Vec3::Z * distance);
+                assert!(ndc.abs().max_element() < 1.0);
+            }
+        }
     }
 }

@@ -2830,7 +2830,12 @@ impl App {
                             &meshes,
                             &data.mesh_path,
                         ) {
-                            Ok(state) => {
+                            Ok(mut state) => {
+                                if let Ok(model) =
+                                    self.core.asset_manager.models.peek_or_read(&data.mesh_path)
+                                {
+                                    state.set_bind_pose(&model);
+                                }
                                 // Initialize the image layout (General) before any
                                 // GUI pass can sample it — a fresh image is in
                                 // Undefined layout, which is a validation panic.
@@ -2880,7 +2885,11 @@ impl App {
                     // leaves frames without a preview, and the UI builder
                     // then inserts an Undefined→ShaderReadOnlyOptimal barrier
                     // that can discard content (white square).
-                    if !preview.mesh_indices.is_empty() && pw > 0 && ph > 0 {
+                    if !preview.mesh_indices.is_empty()
+                        && preview.bind.is_some()
+                        && pw > 0
+                        && ph > 0
+                    {
                         if let Some(ref renderer) = self.editor.mesh_preview_renderer {
                             let gpu_meshes: Vec<_> = preview
                                 .mesh_indices
@@ -2897,7 +2906,7 @@ impl App {
                                     ph,
                                     gpu_meshes,
                                     vp,
-                                    None,
+                                    preview.bind.as_ref().map(|b| b.palette.as_slice()),
                                 ) {
                                     Ok(preview) => {
                                         result.push((key.clone(), preview));
