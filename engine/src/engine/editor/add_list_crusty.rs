@@ -54,7 +54,7 @@ pub(super) fn add_list(
         id,
         anchor,
         nothing: None,
-        hint: "Search objects",
+        hint: "Search entities to add",
         empty: "Nothing to add",
         mixed: false,
         rows: (room / pick_list::ROW_H).clamp(8.0, 24.0) as usize,
