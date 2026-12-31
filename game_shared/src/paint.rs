@@ -402,6 +402,11 @@ impl Paint {
             .collect()
     }
 
+    /// The others are no part of the world any more.
+    pub fn retain(&mut self, stays: impl Fn(IVec2) -> bool) {
+        self.sectors.retain(|(y, x), _| stays(IVec2::new(*x, *y)));
+    }
+
     /// Whether the sector has a file that nobody has read yet.
     pub fn is_unread(&self, at: IVec2) -> bool {
         self.sectors.get(&(at.y, at.x)) == Some(&Slot::Unread)

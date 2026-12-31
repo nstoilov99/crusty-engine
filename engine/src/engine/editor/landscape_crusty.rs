@@ -375,7 +375,8 @@ fn add_button(
     }
     if let Some(material) = chosen.filter(|it| !it.is_empty()) {
         // It is what one wants to paint with.
-        let known = materials.iter().position(|it| it.material == material);
+        let is_it = |it: &PaintMaterial| it.material.eq_ignore_ascii_case(&material);
+        let known = materials.iter().position(is_it);
         let layer = known.unwrap_or(materials.len());
         mode.layer = layer;
         if known.is_none() {

@@ -17,6 +17,7 @@ use rust_engine::engine::scene::prefab::edited_prefab;
 use rust_engine::engine::scene::scene_text;
 use rust_engine::engine::utils::{clock, user_files};
 use std::cmp::Reverse;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -247,11 +248,13 @@ impl App {
         paint.check(&sectors)?;
         let old = self.open_scene_on_file(path);
         // Those of the file may be newer than those of the copy.
-        let saved = match Roots::are_objects_saved(text) {
-            true => asset_source::read_bytes(path).ok(),
-            false => None,
+        let saved = match Roots::are_objects_saved(text).then(|| asset_source::read_bytes(path)) {
+            Some(Ok(bytes)) => Some(String::from_utf8(bytes).map_err(|e| format!("{path}: {e}"))?),
+            Some(Err(error)) if error.kind() != io::ErrorKind::NotFound => {
+                return Err(format!("{path}: {error}"));
+            }
+            _ => None,
         };
-        let saved = saved.and_then(|bytes| String::from_utf8(bytes).ok());
         let are_saved = saved.is_some();
         self.open_in_new_tab(path, |registry, world| {
             load_scene_from_string(registry, world, saved.as_deref().unwrap_or(text), path)
@@ -418,7 +421,7 @@ impl App {
         let (path, name, world, roots, history) = if id == scene.registry.active_id {
             let history = &scene.command_history;
             if let Some(snapshot) = &self.editor.play.snapshot {
-                let ground = scene.roots.ground_text(history.has_saved_objects());
+                let ground = scene.roots.ground_text(history);
                 return Ok(snapshot.scene_data.clone() + &ground);
             }
             let (path, name) = (&scene.current_scene_relative, &scene.current_scene_name);
@@ -442,6 +445,6 @@ impl App {
             return Ok(prefab.to_text(registry));
         }
         let text = scene_text(registry, world, name, order, editor);
-        Ok(text + &roots.ground_text(history.has_saved_objects()))
+        Ok(text + &roots.ground_text(history))
     }
 }

@@ -5,6 +5,7 @@ use hecs::{Component, Entity, World};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
+use super::commands::CommandHistory;
 use super::ground_edits::{GroundEdits, LINE, OBJECTS_ARE_SAVED};
 use super::paint_edits::{self, PaintEdits};
 use crate::engine::assets::asset_source::AssetFiles;
@@ -70,10 +71,11 @@ impl Roots {
     }
 
     /// That, to be put after the text of the scene in its copy, and whether its file has all of
-    /// its objects.
-    pub fn ground_text(&self, are_objects_saved: bool) -> String {
+    /// its objects. The history knows of steps after which all is as it was, too.
+    pub fn ground_text(&self, history: &CommandHistory) -> String {
         let ground = self.ground.to_text() + &self.paint.to_text();
-        match are_objects_saved && !ground.is_empty() {
+        let is_unsaved = history.is_dirty() || !ground.is_empty();
+        match is_unsaved && history.has_saved_objects() {
             true => format!("\n{OBJECTS_ARE_SAVED}{ground}"),
             false => ground,
         }

@@ -79,7 +79,7 @@ fn paint_is_saved_and_the_objects_stay_as_somebody_else_made_them() {
         &add_red(),
         // Another stroke than the one that was undone, so the history has no way back.
         &[STROKE, UNDO, STROKE, AWAY, UNSAVED, r#"Capture("red")"#],
-        &[&theirs, SAVE, SAVED],
+        &[&theirs, SAVE, SAVED, SAVE, SAVED],
     ];
     run(&dir, &steps.concat());
     let [grey, red] = ["grey", "red"].map(|name| view(&dir, name));
@@ -109,7 +109,7 @@ fn paint_comes_back_after_a_crash_without_the_objects_of_then() {
     std::fs::write(dir.join("content").join(SCENE), &goose).expect("writable");
     let restore = r#"Click(widget: "Unsaved Work Found/Restore")"#;
     let there = r#"AssertWidget(widget: "dock/hierarchy/entities/Goose")"#;
-    run(&dir, &[restore, there, UNSAVED, SAVE, SAVED]);
+    run(&dir, &[restore, there, UNSAVED, SAVE, SAVED, SAVE]);
     assert!(content(&dir, SCENE) == goose, "the scene was written");
     assert!(exists(&dir, "paint/hills/0_0.weights"));
 }

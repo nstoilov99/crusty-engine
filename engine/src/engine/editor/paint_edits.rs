@@ -488,6 +488,14 @@ impl PaintEdits {
     /// Sectors that are as saved again are the saved ones, as with the heights.
     fn has_changed(&mut self) {
         self.now.weights.share(&self.saved.weights);
+        // One that the world lost was only there for what was not saved of it.
+        let unsaved = self.now.weights.others_than(&self.saved.weights);
+        let unsaved: BTreeSet<_> = unsaved.map(|at| (at.y, at.x)).collect();
+        let stays = |at: IVec2| [&self.places, &unsaved].map(|it| it.contains(&(at.y, at.x)));
+        let stays = |at: IVec2| stays(at).contains(&true);
+        self.now.weights.retain(stays);
+        self.saved.weights.retain(stays);
+        self.files.retain(|at, _| stays(*at));
         self.is_new = true;
     }
 
@@ -1339,9 +1347,12 @@ mod tests {
         }
         assert_eq!(paint.change(&step, true), Ok(true));
         assert!(!paint.is_unsaved());
+        assert_eq!(paint.files.len(), 1);
+        // Nobody paints there any more.
+        stroke(&mut paint, DVec2::new(512.0, 100.0));
         let told = paint.read_again(Ok(Some(&list)), &ground(), two);
         assert_eq!(told, Ok(vec![]));
-        assert_eq!(paint.files.len(), 1);
+        assert!(paint.files_to_save(two).is_ok());
     }
 
     #[test]

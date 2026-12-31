@@ -8604,8 +8604,7 @@ impl App {
     ) -> Result<Written, Box<dyn std::error::Error>> {
         let (mut ground, mut paint, mut without) = (Vec::new(), None, None);
         let mut saving = None;
-        let has_unsaved_ground = self.editor.scene.roots.has_unsaved_ground();
-        if has_unsaved_ground {
+        if self.editor.scene.roots.has_unsaved_ground() {
             let content = asset_source::content_root_path();
             // From here on no other editor and no cook saves, and what one saved before is seen.
             saving = Some(Saving::start(&content.ok_or("a package is not written")?)?);
@@ -8619,7 +8618,8 @@ impl App {
         let world = self.core.game_world.hecs();
         let path = asset_source::resolve(relative);
         // If it has them, somebody else may have changed them there since.
-        let has_objects = scene.command_history.has_saved_objects() && path.exists();
+        let has_ground = scene.roots.ground().heights().sectors().next().is_some();
+        let has_objects = has_ground && scene.command_history.has_saved_objects() && path.exists();
         let saving = saving.filter(|_| !ground.is_empty());
         let saved = if let Some(mut saving) = saving {
             if !has_objects {
@@ -8646,7 +8646,7 @@ impl App {
         } else {
             // Or a save that was cut short would come over this one.
             let _saves = asset_source::finish_saves()?;
-            if !(has_unsaved_ground && has_objects) {
+            if !has_objects {
                 let path = path.to_string_lossy();
                 save_scene(&scene.components, world, &path, name, order, editor)?;
             }
