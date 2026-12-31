@@ -29,6 +29,10 @@ pub(super) const MARGIN: f32 = 8.0;
 /// How wide the column of the labels is in rows of this width.
 pub(super) use crusty_gui::widgets::label_width;
 
+/// The picture of the way back to what the prefab has. Another shape than the way back to the
+/// default, as a colour alone would not tell them apart.
+pub(super) const TO_PREFAB: &str = "arrow-left";
+
 /// What the button at the end of a row does with the whole of it.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum End<'a> {
@@ -56,7 +60,8 @@ impl End<'_> {
 
     pub fn icon(self) -> &'static str {
         match self {
-            Self::Reset(_) | Self::Prefab { .. } => "undo",
+            Self::Reset(_) => "undo",
+            Self::Prefab { .. } => TO_PREFAB,
             Self::Remove => "delete",
         }
     }
@@ -81,7 +86,6 @@ impl End<'_> {
         let palette = ui.style().palette;
         let is_pointed = ui.contains_pointer(rect);
         let tint = match self {
-            Self::Prefab { .. } => palette.accent_active,
             Self::Remove if is_pointed => Palette::invariant_status().error,
             _ if is_pointed => palette.text,
             _ => palette.text_secondary,
@@ -255,6 +259,25 @@ pub(super) fn draw_label(ui: &mut Ui, line: Rect, all: Rect, label: LabelOf<'_>,
 pub(super) fn center_checkbox(ui: &mut Ui) {
     let (at, size) = (ui.cursor(), ui.style().sizes.checkbox);
     ui.set_cursor(Pos2::new(at.x, at.y + (FIELD_H - size) * 0.5));
+}
+
+/// `path` in this much room. The name of the file counts most: `scenes/\u{2026}/arena.scene`, then
+/// `\u{2026}/arena.scene`, and a name that is too long itself is cut in the middle.
+pub(super) fn cut_path(ui: &mut Ui, path: &str, font: f32, room: f32) -> String {
+    let mut fits = |text: &str| ui.painter().measure_text(text, font, None).x <= room;
+    if fits(path) {
+        return path.to_string();
+    }
+    let Some((folders, file)) = path.rsplit_once('/') else {
+        return ui.painter().elide(path, font, room, Elide::Middle);
+    };
+    let first = folders.split_once('/').map(|(first, _)| first);
+    let shorter = first.map(|first| format!("{first}/\u{2026}/{file}"));
+    let shorter = shorter.into_iter().chain([format!("\u{2026}/{file}")]);
+    match { shorter }.find(|text| fits(text)) {
+        Some(text) => text,
+        None => ui.painter().elide(file, font, room, Elide::Middle),
+    }
 }
 
 /// Short, for a tooltip.

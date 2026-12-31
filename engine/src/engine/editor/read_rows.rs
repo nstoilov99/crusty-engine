@@ -12,7 +12,9 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{decimals_of, format_number, show_tooltip_for, unit_suffix, MIXED};
+use crusty_gui::widgets::{
+    decimals_of, format_number, hex_of, show_tooltip_for, unit_suffix, ColorField, MIXED,
+};
 use glam::Quat;
 use schema::{Angle, Field, Kind, Step, Value};
 
@@ -21,7 +23,9 @@ use super::asset_field_crusty::{asset_name, AssetField};
 use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::quaternion_to_euler_degrees;
 use super::pick_list::Picture;
-use super::row_layout::{axis_colors, sentence, FIELD_H, GAP};
+use super::row_layout::{
+    axis_colors, cut_path, draw_label, label_width, sentence, LabelOf, END_W, FIELD_H, GAP,
+};
 use super::rows::{
     alone, cell_widths, field_label, is_hidden, is_pointed, is_vector, line, mixed_fits, numbers,
     screen_color, unknown, About, Objects, INDENT,
@@ -29,17 +33,20 @@ use super::rows::{
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
 
-const CHIP_H: f32 = 20.0;
-/// Between two states in a line: they have no box that would part them.
-const STATE_GAP: f32 = 16.0;
+/// Of a line of what is on or off.
+const STATE_H: f32 = 20.0;
+/// Between two of them in a line: they have no box that would part them.
+const STATE_GAP: f32 = 12.0;
 /// What an empty slot says, as that of an asset does.
 const NOTHING: &str = "None";
 /// What a value says that the game has only at times, while it has none.
 const NOT_NOW: &str = "Not now";
 /// What a setting says that can be left out, as the button of its field does.
 const NOT_SET: &str = "Not set";
+/// From the edge of the field of an axis to its letter, behind the strip in its colour.
+const AXIS_X: f32 = 7.0;
 /// Between the edge of a slot and the text in it, as in a field.
-const SLOT_PAD: f32 = 6.0;
+pub(super) const SLOT_PAD: f32 = 6.0;
 
 /// What the row of an asset needs for its picture.
 pub(super) struct Pictures<'a> {
@@ -137,68 +144,82 @@ impl<'a> ReadRows<'a> {
         self.others = others;
     }
 
-    /// What is on or off, side by side: before each the box of a switch that nobody can click,
-    /// with or without its tick, as the rows of the components below have it.
+    /// What is on or off, in one row: before each the box of a switch that nobody can click,
+    /// with or without its tick, as the rows of the components below have it. One alone is a
+    /// row like any other.
     pub fn switches(&mut self, ui: &mut Ui, fields: &[&Field], value: &Value) {
+        if let [field] = fields {
+            self.field(ui, field, value.field(&field.key));
+            return;
+        }
         let style = ui.style();
         let font = style.fonts.body;
-        let mut at = ui.cursor();
-        let (start, end) = (at.x, ui.available().max.x);
+        let lead = style.sizes.checkbox + style.spacing.box_label_gap;
+        let mut states = Vec::new();
         for field in fields {
             let Some(Value::Bool(on)) = value.field(&field.key) else {
                 continue;
             };
             let label = field_label(field);
             let same = |other: &Value| other.field(&field.key) == Some(&Value::Bool(*on));
-            let is_mixed = !self.others.iter().all(same);
-            let on = *on && !is_mixed;
-            let shown = match is_mixed {
-                true => format!("{label}: {MIXED}"),
-                false => label.clone(),
+            let state = self.others.iter().all(same).then_some(*on);
+            let shown = match state {
+                None => format!("{label}: {MIXED}"),
+                Some(_) => label.clone(),
             };
-            let size = ui.painter().measure_text(&shown, font, None);
-            let lead = style.sizes.checkbox + style.spacing.box_label_gap;
-            let width = lead + size.x;
-            if at.x > start && at.x + width > end {
-                at = Pos2::new(start, at.y + CHIP_H + GAP);
-            }
-            let chip = Rect::from_min_size(at, Vec2::new(width, CHIP_H));
-            at.x += width + STATE_GAP;
-
-            let state = match is_mixed {
-                true => None,
-                false => Some(on),
-            };
+            let width = lead + ui.painter().measure_text(&shown, font, None).x;
+            states.push((field, label, shown, state, width));
+        }
+        // All in columns of one width, in as many lines as they need.
+        let widths = states.iter().map(|(.., width)| *width);
+        let column = widths.fold(0.0, f32::max) + STATE_GAP;
+        let width = ui.available_size().x;
+        let start = label_width(width);
+        let room = (width - start - END_W).max(1.0);
+        let columns = (((room + STATE_GAP) / column) as usize).clamp(1, states.len().max(1));
+        let lines = states.len().div_ceil(columns);
+        let height = lines as f32 * (STATE_H + GAP) - GAP + (FIELD_H - STATE_H);
+        let all = ui.allocate(Vec2::new(width, height.max(FIELD_H)));
+        let line = Rect::from_min_size(all.min, Vec2::new(width, FIELD_H));
+        let about = LabelOf {
+            text: "State",
+            ..Default::default()
+        };
+        draw_label(ui, line, line, about, start);
+        let top = all.min.y + (FIELD_H - STATE_H) * 0.5;
+        for (place, (field, label, shown, state, width)) in states.into_iter().enumerate() {
+            let at = Pos2::new(
+                all.min.x + start + (place % columns) as f32 * column,
+                top + (place / columns) as f32 * (STATE_H + GAP),
+            );
+            let chip = Rect::from_min_size(at, Vec2::new(width, STATE_H));
             read_box(ui, chip, state);
             // What is on stands out; what is off is still to be read.
-            let text = match on {
-                true => style.palette.text,
-                false => style.palette.text_secondary,
+            let text = match state {
+                Some(true) => style.palette.text,
+                _ => style.palette.text_secondary,
             };
+            let size = ui.painter().measure_text(&shown, font, None);
             let text_at = Pos2::new(chip.min.x + lead, chip.center().y - size.y * 0.5);
             ui.painter().text(text_at, &shown, font, text, None);
             let id = ui.alloc_id(&field.key);
             ui.name_next(&label);
             if let Some(node) = ui.record(id, WidgetKind::Label, &shown, chip) {
-                node.checked = Some(on);
+                node.checked = Some(state == Some(true));
             }
             if ui.contains_pointer(chip) {
                 self.pointed = Some(vec![Step::Field(field.key.clone())]);
-                let state = match (is_mixed, on) {
-                    (true, _) => "Not the same for all",
-                    (false, true) => "Yes",
-                    (false, false) => "No",
+                let now = match state {
+                    None => "Not the same for all",
+                    Some(true) => "Yes",
+                    Some(false) => "No",
                 };
                 let tip = match field.help.is_empty() {
-                    true => format!("{label}: {state}"),
-                    false => format!("{state}. {}", field.help),
+                    true => format!("{label}: {now}"),
+                    false => format!("{label}: {now}\n{}", field.help),
                 };
                 show_tooltip_for(ui, chip, &tip);
             }
-        }
-        if at.x > start {
-            let height = at.y - ui.cursor().y + CHIP_H + GAP;
-            ui.allocate(Vec2::new(ui.available_size().x, height));
         }
     }
 
@@ -521,6 +542,8 @@ impl<'a> ReadRows<'a> {
         };
         let unit = about.unit;
         self.row(ui, about, |rows, ui, room| {
+            // One ground for all of it, as every value that is only read has: no fields.
+            slot(ui, room);
             let [x, y, z] = axis_colors();
             let axes = [("X", x), ("Y", y), ("Z", z)];
             let palette = ui.style().palette;
@@ -543,20 +566,11 @@ impl<'a> ReadRows<'a> {
                     Pos2::new(left, room.min.y),
                     Vec2::new(width, room.height()),
                 );
-                // As the field of an axis: its strip and its letter, then the number.
-                let style = ui.style();
-                ui.painter()
-                    .rect_filled(cell, style.rounding.widget, style.read_ground());
-                let strip = Rect::from_min_size(
-                    Pos2::new(cell.min.x + 1.0, cell.min.y + 1.0),
-                    Vec2::new(3.0, cell.height() - 2.0),
-                );
-                ui.painter().rect_filled(strip, 0.0, color);
                 // As in its field: a small letter needs more light than a strip.
                 let light = color.lerp(Color::WHITE, 0.12);
                 let letter = Piece::new(name, FontFamily::Mono, light);
                 // Where the field has them: nothing moves when the game starts.
-                let at = Pos2::new(strip.max.x + 3.0, cell.min.y);
+                let at = Pos2::new(cell.min.x + AXIS_X, cell.min.y);
                 let end = paint_piece_at(ui, Rect::from_min_max(at, cell.max), &letter, 10.0);
                 let inner = Rect::from_min_max(
                     Pos2::new(end + 3.0, cell.min.y),
@@ -572,8 +586,7 @@ impl<'a> ReadRows<'a> {
                 };
                 ui.name_next(&name.to_lowercase());
                 if !others.iter().all(same) {
-                    let piece = Piece::new(mixed, FontFamily::Mono, dim);
-                    read_out(ui, inner, &[piece], MIXED);
+                    read_out(ui, inner, &[word(mixed, dim)], MIXED);
                     continue;
                 }
                 let whole = rows.shown(*number, unit);
@@ -706,7 +719,8 @@ fn read_box(ui: &mut Ui, room: Rect, state: Option<bool>) -> f32 {
     let rect = Rect::from_min_size(at, Vec2::splat(size));
     let round = style.rounding.small;
     ui.painter().rect_filled(rect, round, style.palette.input);
-    let (border, line) = (style.metrics.border, style.palette.stroke);
+    // Without a tick the edge is all that there is to see: it has to stand out.
+    let (border, line) = (style.metrics.border, style.palette.text_disabled);
     ui.painter().rect_stroke(rect, round, border, line);
     match state {
         Some(true) => tick(ui, rect.center(), size, style.palette.text),
@@ -772,7 +786,8 @@ pub(super) fn read_out(ui: &mut Ui, room: Rect, pieces: &[Piece], whole: &str) -
         let mut shown = piece.text.clone();
         if size.x > left {
             is_cut = true;
-            shown = ui.painter().elide(&piece.text, font, left, Elide::End);
+            let mut painter = ui.painter();
+            shown = painter.elide_family(&piece.text, font, left, Elide::End, piece.family);
             size = measure(ui, &shown);
         }
         let at = Pos2::new(x, room.center().y - size.y * 0.5);
@@ -794,16 +809,11 @@ pub(super) fn read_out(ui: &mut Ui, room: Rect, pieces: &[Piece], whole: &str) -
     is_cut
 }
 
-/// A text, or a path: of one that does not fit, the end is what counts.
-fn path_text(ui: &mut Ui, room: Rect, text: &str) {
+/// A text, or a path: of one that does not fit, the name of the file is what counts.
+pub(super) fn path_text(ui: &mut Ui, room: Rect, text: &str) {
     let font = ui.style().fonts.body;
     let color = ui.style().palette.text;
-    let from = if text.contains('/') {
-        Elide::Start
-    } else {
-        Elide::Middle
-    };
-    let shown = ui.painter().elide(text, font, room.width(), from);
+    let shown = cut_path(ui, text, font, room.width());
     read_out(ui, room, &[word(&shown, color)], text);
     if shown != text && ui.contains_pointer(room) {
         show_tooltip_for(ui, room, text);
@@ -814,22 +824,26 @@ fn swatch(ui: &mut Ui, room: Rect, numbers: &[f32], srgb: bool) {
     let Some(color) = screen_color(numbers, srgb) else {
         return;
     };
-    let room = slot(ui, room);
     let style = ui.style();
-    let height = FIELD_H - 10.0;
-    let at = Pos2::new(room.min.x, room.center().y - height * 0.5);
-    let chip = Rect::from_min_size(at, Vec2::new(28.0, height));
+    // Both are where the field has them: the swatch, and the digits behind it.
+    let (width, gap) = ColorField::SWATCH;
+    let chip = Rect::from_min_size(room.min, Vec2::new(width, room.height()));
     let round = style.rounding.widget;
     ui.painter().rect_filled(chip, round, color);
     let (border, line) = (style.metrics.border, style.palette.stroke);
     ui.painter().rect_stroke(chip, round, border, line);
-    let text: Vec<_> = numbers.iter().map(|number| short(*number)).collect();
-    let text = text.join(", ");
-    let left = Rect::from_min_max(Pos2::new(chip.max.x + 6.0, room.min.y), room.max);
-    let mono = Piece {
-        text: text.clone(),
-        family: FontFamily::Mono,
-        color: style.palette.text_secondary,
+    let parts: Vec<_> = numbers.iter().map(|number| short(*number)).collect();
+    let parts = parts.join(", ");
+    // Digits cannot say of a light that it is brighter than white.
+    let text = match numbers.iter().all(|part| (0.0..=1.0).contains(part)) {
+        true => hex_of(color, numbers.len() > 3),
+        false => parts.clone(),
     };
+    let left = Rect::from_min_max(Pos2::new(chip.max.x + gap, room.min.y), room.max);
+    let left = slot(ui, left);
+    let mono = Piece::new(&text, FontFamily::Mono, style.palette.text);
     read_out(ui, left, &[mono], &text);
+    if text != parts && ui.contains_pointer(room) {
+        show_tooltip_for(ui, room, &format!("{text}\n{parts}"));
+    }
 }
