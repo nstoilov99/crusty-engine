@@ -1608,6 +1608,9 @@ impl App {
     }
 
     pub fn begin_frame(&mut self) {
+        if let Ok(mut began) = crate::headless::BEGAN.lock() {
+            *began = Some((std::time::Instant::now(), crate::headless::cpu()));
+        }
         puffin::GlobalProfiler::lock().new_frame();
         #[cfg(feature = "tracy")]
         tracy_client::Client::running().map(|c| c.frame_mark());
@@ -5150,7 +5153,9 @@ impl App {
             }
         }
         // Before the camera, which leaves the mouse to a stroke.
+        crate::headless::step("before sculpt");
         self.sculpt(viewport_action.brush.take());
+        crate::headless::step("sculpted");
         self.handle_frame_input(&crusty_result);
         // Now the camera knows how far the mouse went, in pixels; the panel
         // measured in points.
@@ -7829,9 +7834,11 @@ impl App {
         if !self.core.world_streamer.is_active() {
             return;
         }
+        crate::headless::step("before set");
         if let Some(heights) = self.editor.scene.roots.ground_mut().take_new() {
             self.core.world_streamer.set_heights(heights);
         }
+        crate::headless::step("set");
         // The eyedropper may be out, and has the ground of before. The new one comes below.
         if self.core.world_streamer.is_changing() {
             self.editor.viewport.pick_models.clear();
@@ -7850,6 +7857,7 @@ impl App {
         );
         let output =
             self.with_streaming_ctx(|streamer, ctx| streamer.update_streaming(center, &views, ctx));
+        crate::headless::step("streamed");
         if self.play_mode() != PlayMode::Edit {
             if let Some(physics) = self.core.game_world.resource_mut::<PhysicsWorld>() {
                 self.core.world_streamer.lay_ground(physics);
@@ -8116,7 +8124,8 @@ impl App {
     /// The answer is kept in a [`CookStatusCache`] while the Inspector shows
     /// it; an edit or a selection drops it.
     fn cooked_collision(&mut self) -> CookedCollision {
-        let is_shown = self.editor.scene.selection.is_empty() && !self.in_prefab();
+        let selection = &self.editor.scene.selection;
+        let is_shown = selection.is_empty() && !selection.world_selected() && !self.in_prefab();
         if !is_shown || !self.scene_is_as_saved() {
             self.editor.scene.cooked_collision.invalidate();
             return CookedCollision::Unsaved;
@@ -9351,6 +9360,7 @@ impl App {
         if self.play_mode() != PlayMode::Edit {
             return;
         }
+        crate::headless::step("before history");
         self.look_for_the_same_ground();
         let (mut doc, history, _) = self.document_parts();
         match step(history, &mut doc) {
@@ -9361,6 +9371,7 @@ impl App {
             }
             Err(error) => self.after_edit(verb, Err(error)),
         }
+        crate::headless::step("history");
     }
 
     /// Selects what an edit brought into the scene, and tells how it went.

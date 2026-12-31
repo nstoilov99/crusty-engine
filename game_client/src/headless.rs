@@ -75,6 +75,22 @@ const AUTOSAVE: &str = "--autosave";
 const SAMPLE_TABLES: &str = "--sample-tables";
 
 /// Flags the editor build refuses: its frame is the editor's, not the game's.
+/// Not to be merged: when the main thread began its frame.
+pub static BEGAN: std::sync::Mutex<Option<(Instant, f64)>> = std::sync::Mutex::new(None);
+
+/// The computing time of this thread, in ms.
+pub fn cpu() -> f64 {
+    let text = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
+    let ns = text.split(' ').next().and_then(|it| it.parse::<f64>().ok());
+    ns.unwrap_or(0.0) / 1e6
+}
+
+pub fn step(what: &str) {
+    if let Some((began, before)) = *BEGAN.lock().expect("one thread") {
+        eprintln!("  STEP {what} {:.2} {:.2}", began.elapsed().as_secs_f64() * 1e3, cpu() - before);
+    }
+}
+
 const STANDALONE_ONLY: &[&str] = &[
     "--timings",
     "--preset",
@@ -584,6 +600,10 @@ impl Output {
                 timings,
                 ..
             } => {
+                if let Some(began) = BEGAN.lock().ok().and_then(|mut it| it.take()) {
+                    let ms = began.0.elapsed().as_secs_f64() * 1e3;
+                    eprintln!("MAIN {frame_number} {ms:.3} {:.3}", cpu() - began.1);
+                }
                 let main_thread = timings.as_ref().map(|sink| sink.started.elapsed());
                 let mut frame = render_thread.wait_frame_finished(frame_number)?;
                 if let (Some(sink), Some(cpu)) = (timings, main_thread) {
