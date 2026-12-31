@@ -207,6 +207,21 @@ fn what_lies_along_an_edge_stands_still_when_the_scene_jitters() {
 }
 
 #[test]
+fn the_scene_is_drawn_once_more_only_for_what_it_can_hide() {
+    let Some(mut stage) = dark() else {
+        return;
+    };
+    stage.jitter = jitter(1);
+    let line = [[PLACE, PLACE + Vec3::Y]];
+    for can_be_hidden in [false, true] {
+        stage.lines = lines(&stage, &line, can_be_hidden);
+        stage.draw(&front().view(), &[]);
+        let depth = stage.renderer.still_depth_pass.target();
+        assert_eq!(depth.is_some(), can_be_hidden);
+    }
+}
+
+#[test]
 fn a_line_before_a_surface_does_not_flicker_and_one_behind_it_is_not_seen() {
     let Some(mut stage) = dark() else {
         return;
@@ -452,6 +467,24 @@ fn what_is_drawn_over_a_smaller_scene_is_as_fine_as_the_picture() {
     .map(|line| lines(&stage, &line, true));
     let mut low = Camera3D::new(SIZE[0] as f32, SIZE[1] as f32);
     low.look_at(Vec3::new(3.0, 4.0, 2.0), Vec3::new(13.0, 6.0, 0.0));
+    // It covers the middle of the last column and no more, so a jitter to the right moves it out
+    // of the picture. The line is a meter behind it.
+    let on_the_right = |ahead: f32, pixels: f32| {
+        let ndc = 1.0 - 2.0 * pixels / SIZE[0] as f32;
+        let view = front().view();
+        let a_meter = view
+            .clip_from_relative()
+            .project_point3(Vec3::new(ahead, 1.0, 0.0))
+            .x;
+        view.position + Vec3::new(ahead, ndc / a_meter, 0.0)
+    };
+    let plate = Thing {
+        model: Mat4::from_translation(on_the_right(10.0, 0.75) + Vec3::Y)
+            * Mat4::from_scale(Vec3::new(1e-3, 2.0, 20.0)),
+        ..thing
+    };
+    let last = on_the_right(11.0, 0.5);
+    let last = lines(&stage, &[[last - Vec3::Z, last + Vec3::Z]], true);
     let nothing = DebugDrawData::empty;
     for (what, things, lines, grid) in [
         ("the grid", vec![], nothing(), true),
@@ -459,6 +492,7 @@ fn what_is_drawn_over_a_smaller_scene_is_as_fine_as_the_picture() {
         ("a line", vec![thing], before, false),
         ("a line behind it", vec![thing], behind, false),
         ("a line on its edge", vec![thing], edge, false),
+        ("a line behind the last column", vec![plate], last, false),
         ("an outline", vec![thing], nothing(), false),
     ] {
         stage.grid = grid;
@@ -471,6 +505,8 @@ fn what_is_drawn_over_a_smaller_scene_is_as_fine_as_the_picture() {
         stage.settings.anti_aliasing = false;
         stage.draw(&camera, &things);
         let whole = stage.picture();
+        let is_hidden = ["behind", "under"].iter().any(|word| what.contains(word));
+        assert_eq!(lit(&whole) < 20, is_hidden, "{what}: {}", lit(&whole));
         stage.settings.anti_aliasing = true;
         for percent in [67, 50] {
             stage.settings.render_scale_percent = percent;
@@ -480,6 +516,11 @@ fn what_is_drawn_over_a_smaller_scene_is_as_fine_as_the_picture() {
                 let others = picture.iter().zip(&whole).filter(|(a, b)| a != b).count();
                 assert_eq!(others, 0, "{what} at {percent}%, frame {frame}");
             }
+            let [width, height] = render_size(SIZE, percent);
+            let depth = stage.renderer.still_depth_pass.target().expect("a depth");
+            let sizes = [&stage.renderer.gbuffer.framebuffer, &depth.framebuffer];
+            let sizes = sizes.map(|framebuffer| framebuffer.extent());
+            assert_eq!(sizes, [[width, height], SIZE]);
         }
     }
 }

@@ -76,7 +76,7 @@ struct Turn {
 }
 
 /// Made for one size, when a frame needs it, and anew after a frame that was recorded and not
-/// submitted, for the reason that `OutlinePass::forget_mask` gives.
+/// submitted (`DeferredRenderer::begin_frame` says why).
 pub struct Resolve {
     pipeline: Arc<GraphicsPipeline>,
     turns: [Turn; 2],

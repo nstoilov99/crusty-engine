@@ -100,8 +100,8 @@ pub struct DeferredRenderer {
     /// Of the finished picture. The scene is drawn at so many percent of it each way.
     output: [u32; 2],
     render_percent: u32,
-    /// Everything has these sizes. If something could not be made it has not, and the next
-    /// frame tries again.
+    /// Everything has these sizes, and the GPU knows it. If something could not be made it
+    /// has not, and the next frame tries again.
     is_fit: bool,
     composite_render_pass: Arc<RenderPass>,
     /// `None` on a device without `khr_swapchain` (headless): the
@@ -336,6 +336,15 @@ pub fn cull_views(
         });
     }
     views
+}
+
+/// What `camera` sees, and a texel more on each side. A jitter moves the scene by less: so what
+/// is drawn with it and what is drawn without can have the same meshes.
+fn frustum_with_border(camera: &CameraView, render_size: Vec2) -> Frustum {
+    let smaller = render_size / (render_size + 2.0);
+    Frustum::from_view_projection(
+        Mat4::from_scale(smaller.extend(1.0)) * camera.clip_from_relative(),
+    )
 }
 
 /// What [`DeferredRenderer::prepare_frame`] made.
@@ -1098,8 +1107,9 @@ impl DeferredRenderer {
     pub fn begin_frame(&mut self, number: u64, shot: Shot, palette: Option<&SkinnedPaletteFrame>) {
         let has_last_places = palette.is_some_and(|palette| palette.last.is_some());
         if self.last_frame.begin(number, shot, has_last_places) {
-            self.outline_pass.forget_mask();
-            self.resolve = None;
+            // Vulkano takes the first recording that uses an image for the one that gave it
+            // its layout, and the GPU never got that one.
+            self.is_fit = false;
         }
     }
 
@@ -1209,7 +1219,7 @@ impl DeferredRenderer {
 
         // What is drawn over the picture has no jitter and all of its pixels. Where that is not
         // true of the scene, it needs a depth of which it is.
-        let over_scene = grid_visible || has_outline || !debug_draw.is_empty();
+        let over_scene = grid_visible || has_outline || debug_draw.can_be_hidden();
         let is_still = jitter == Vec2::ZERO && render_size == output_size;
         let needs_still_depth = over_scene && is_picture && !is_still;
         if needs_still_depth {
@@ -1239,12 +1249,15 @@ impl DeferredRenderer {
             (target_framebuffer, overlay_render_pass, builder)
         };
 
-        let views = cull_views(
+        let mut views = cull_views(
             clip_from_relative,
             output_size.y,
             camera_pos,
             cascades.as_ref(),
         );
+        if !is_still {
+            views[0].frustum = frustum_with_border(camera, render_size);
+        }
         let uniforms = FrameUniforms::new(
             camera,
             jitter,
@@ -3894,6 +3907,7 @@ mod tests {
             palette: &[],
         }];
         let camera = front().view();
+        stage.settings.anti_aliasing = true;
         stage.draw(&camera, &things);
         let plain = stage.picture();
         stage.outline = Outline {
@@ -3906,15 +3920,18 @@ mod tests {
             scale: 1.0,
             ..Default::default()
         };
-        let mask = |stage: &Stage| {
+        let images = |stage: &Stage| {
             let mask = stage.renderer.outline_pass.mask().expect("a mask");
-            mask.framebuffer.clone()
+            let depth = stage.renderer.still_depth_pass.target().expect("a depth");
+            [mask.framebuffer.clone(), depth.framebuffer.clone()]
         };
         stage.record(&camera, &things);
-        let lost = mask(&stage);
+        let lost = images(&stage);
         stage.draw(&camera, &things);
         // Only Vulkan's validation layer sees what is wrong with a kept one.
-        assert!(!Arc::ptr_eq(&lost, &mask(&stage)));
+        for (lost, now) in lost.iter().zip(&images(&stage)) {
+            assert!(!Arc::ptr_eq(lost, now));
+        }
         assert!(stage.picture() != plain);
     }
 
