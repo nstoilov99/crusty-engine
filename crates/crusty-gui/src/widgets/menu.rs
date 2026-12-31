@@ -116,9 +116,11 @@ impl Ui<'_> {
             self.ctx_mut().memory.focus_scope_requested = Some(panel_area(id));
         }
 
+        // While the keys have the menus, the pointer that rests on a title does not light
+        // it: one title is lit, the one whose menu is open.
         let fill = if is_open {
             style.palette.active
-        } else if hovered {
+        } else if hovered && !rests {
             style.palette.hover
         } else {
             Color::TRANSPARENT

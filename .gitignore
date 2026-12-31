@@ -66,3 +66,7 @@ editor_graph_state.ron
 
 # What imports make, made again when it is missing
 /.cache/
+
+# What a failing picture test writes beside the expected picture
+/crates/crusty-gui/tests/snapshots/*.actual.png
+/crates/crusty-gui/tests/snapshots/*.diff.png

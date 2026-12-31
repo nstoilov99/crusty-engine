@@ -251,6 +251,29 @@ impl Memory {
         self.focusable.push((id, scope));
     }
 
+    /// How many widgets have registered: a place in the order of Tab, for
+    /// [`Self::register_focusable_at`].
+    pub fn tab_place(&self) -> usize {
+        self.focusable.len()
+    }
+
+    /// [`Self::register_focusable`] at a `place` that was taken earlier in the frame, for
+    /// what is drawn late and is further up on the screen. What registered since then
+    /// comes after it.
+    pub fn register_focusable_at(&mut self, place: usize, id: Id, scope: Option<Id>) {
+        let place = place.min(self.focusable.len());
+        self.focusable.insert(place, (id, scope));
+        // The toolbars behind it are one further on.
+        let groups = self.tab_groups.iter_mut().chain(&mut self.tab_group_open);
+        for group in groups {
+            group.from += usize::from(group.from >= place);
+            group.to += usize::from(group.to > place);
+        }
+        if let Some(start) = self.tab_start.as_mut().filter(|start| **start >= place) {
+            *start += 1;
+        }
+    }
+
     /// The same for a text field.
     pub(crate) fn register_text_field(&mut self, id: Id, scope: Option<Id>) {
         self.register_focusable(id, scope);
@@ -648,6 +671,29 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The document tabs are drawn with the dock, after the toolbar that is below them.
+    #[test]
+    fn a_stop_that_registers_late_goes_to_its_place_and_a_toolbar_stays_whole() {
+        let mut mem = Memory::default();
+        let id = |name: &str| Id::ROOT.with(name);
+        mem.register_focusable(id("menu"), None);
+        let place = mem.tab_place();
+        mem.tab_group_starts(id("toolbar"), None);
+        mem.register_focusable(id("add"), None);
+        mem.register_focusable(id("play"), None);
+        mem.tab_group_ends();
+        mem.register_focusable(id("panel"), None);
+        mem.register_focusable_at(place, id("tabs"), None);
+
+        let mut order = Vec::new();
+        for _ in 0..5 {
+            mem.focus_next(false, None);
+            order.extend(mem.focused_widget);
+        }
+        let names = ["menu", "tabs", "add", "panel", "menu"];
+        assert_eq!(order, names.map(id));
+    }
 
     #[test]
     fn typed_store_round_trip() {

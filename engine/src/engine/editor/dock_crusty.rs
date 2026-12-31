@@ -1494,15 +1494,6 @@ pub fn tab_context_menu(
                 act.close
                     .extend(tabs.iter().filter(|t| **t != tab).cloned());
             }
-            ui.separator();
-            // Ship disabled until Task 58.5 (multi-window viewport & tabs v2);
-            // rows stay in place, dimmed, so the menu never changes shape.
-            let later = Some("Not built yet");
-            let _ = ui.menu_item_blocked("Unpin", None, later);
-            let _ = ui.menu_item_blocked("Split Right", None, later);
-            let _ = ui.menu_item_blocked("Move to New Window", None, later);
-            ui.separator();
-            let _ = ui.menu_item_blocked("Focus Viewport", None, later);
         })
     });
     act

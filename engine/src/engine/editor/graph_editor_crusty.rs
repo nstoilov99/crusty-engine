@@ -7199,7 +7199,8 @@ fn node_menu(
         }
         // What cannot be taken back by a look goes last, on its own.
         ui.separator();
-        if menu_row_for(ui, keymap, Action::DELETE_SELECTION, "Delete", None) {
+        let keys = keymap.chord_label(Action::DELETE_SELECTION);
+        if ui.menu_item_danger("Delete", keys.as_deref(), None) {
             del = true;
         }
     });
@@ -7243,7 +7244,8 @@ fn wire_menu(
         if ui.menu_item("Add Reroute") {
             add = true;
         }
-        if ui.menu_item("Break Link") {
+        ui.separator();
+        if ui.menu_item_danger("Break Link", None, None) {
             brk = true;
         }
     });
@@ -7316,7 +7318,8 @@ fn annotation_menu(
             }
         }
         ui.separator();
-        if menu_row_for(ui, keymap, Action::DELETE_SELECTION, "Delete", None) {
+        let keys = keymap.chord_label(Action::DELETE_SELECTION);
+        if ui.menu_item_danger("Delete", keys.as_deref(), None) {
             delete = true;
         }
     });
@@ -8032,7 +8035,7 @@ fn toolbar_text(
     if resp.hovered {
         ui.painter()
             .rect_filled(rect, st.rounding.small, st.palette.hover);
-        Tooltip::new(tip.0).meta(tip.1).show_for(ui, rect);
+        Tooltip::new(format!("{}\n{}", tip.0, tip.1)).show_for(ui, rect);
     }
     let px = match family {
         FontFamily::Mono => st.fonts.small,
@@ -8067,7 +8070,7 @@ fn toolbar_icon(
     if resp.hovered {
         ui.painter()
             .rect_filled(rect, st.rounding.small, st.palette.hover);
-        Tooltip::new(tip.0).meta(tip.1).show_for(ui, rect);
+        Tooltip::new(format!("{}\n{}", tip.0, tip.1)).show_for(ui, rect);
     }
     if let Some(texture) = state.library.icon(icon) {
         paint_icon(ui, texture, rect.center(), rect.width() * 2.0 / 3.0, color);

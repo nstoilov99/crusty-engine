@@ -1297,11 +1297,7 @@ fn focus_ring(ui: &mut Ui, rect: Rect, rounding: Rounding) {
 
 /// The name of a tool under it, for the pointer and for the keyboard.
 fn tool_tooltip(ui: &mut Ui, rect: Rect, text: &str, focused: bool) {
-    // The name and the key in the first line, what it does below.
-    let tooltip = match text.split_once('\n') {
-        Some((name, more)) => Tooltip::new(name).meta(more),
-        None => Tooltip::new(text),
-    };
+    let tooltip = Tooltip::new(text);
     if ui.contains_pointer(rect) {
         tooltip.under(rect).show_for(ui, rect);
     } else if focused {
@@ -1731,7 +1727,6 @@ fn camera_speed_button(
                 DragValue::new(camera_speed)
                     .range(SPEED_RANGE)
                     .speed(0.01)
-                    .decimals(2)
                     .unit("\u{d7}")
                     .width(SPEED_FIELD_W)
                     .show(ui);
@@ -1780,7 +1775,6 @@ fn camera_speed_button(
                 DragValue::new(camera_speed_scalar)
                     .range(0.1..=10.0)
                     .speed(0.1)
-                    .decimals(1)
                     .unit("\u{d7}")
                     .width(SPEED_FIELD_W)
                     .show(ui);

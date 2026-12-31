@@ -5,6 +5,7 @@ use std::ops::RangeInclusive;
 use crusty_gui::context::{CursorIcon, Ui};
 use crusty_gui::input::Modifiers;
 use crusty_gui::math::{Color, Pos2, Rect};
+use crusty_gui::widgets::quantity;
 use game_shared::brush::Brush;
 use game_shared::sculpt::{Sculpt, Tool, RADIUS};
 use game_shared::terrain::Terrain;
@@ -130,10 +131,10 @@ impl SculptMode {
 fn summary(sculpt: Sculpt) -> String {
     let name = TOOLS.iter().find(|(it, _)| *it == sculpt.tool);
     let name = name.map_or("", |(_, name)| *name);
-    let radius = sculpt.brush.radius as f32 / 100.0;
+    let radius = quantity(sculpt.brush.radius as f32 / 100.0, "m");
     let [falloff, strength] = [sculpt.brush.falloff, sculpt.strength].map(|it| it * 100.0);
     format!(
-        "{name} \u{b7} radius {radius:.1} m \u{b7} falloff {falloff:.0} % \u{b7} strength {strength:.0} %"
+        "{name} \u{b7} radius {radius} \u{b7} falloff {falloff:.0} % \u{b7} strength {strength:.0} %"
     )
 }
 

@@ -36,6 +36,8 @@ pub struct StatusBarCtx<'a> {
     pub log_filter: &'a mut LogFilter,
     /// What runs in the background, with its progress.
     pub task: Option<&'a str>,
+    /// A build runs that was not told to end yet: it can be ended here.
+    pub stops_build: bool,
     pub unsaved: &'a [UnsavedItem],
     pub save: SaveTarget<'a>,
     pub play: PlayView,
@@ -153,15 +155,34 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     let left = unsaved_button(ui, left - 4.0, chip_y, &ctx, &mut action);
 
     if let Some(task) = ctx.task {
-        task_text(ui, task_x, left - 12.0, cy, task);
+        // A build is ended here as in its window, which may be hidden. The button is
+        // behind the words, which get the room that it leaves.
+        let palette = ui.style().palette;
+        let stop = ctx.stops_build.then(|| {
+            bar_button(None, "Stop Build")
+                .ghost()
+                .text_color(palette.danger_text)
+                .tooltip("Stop Build\nEnds the build that runs, as its window does.")
+        });
+        let stop_w = stop.as_ref().map_or(0.0, |it| it.desired_size(ui).x + 8.0);
+        let end = task_text(ui, task_x, left - 12.0 - stop_w, cy, task);
+        if let Some((stop, end)) = stop.zip(end) {
+            let size = Vec2::new(stop_w - 8.0, CHIP_H);
+            let rect = Rect::from_min_size(Pos2::new(end + 8.0, chip_y), size);
+            ui.name_next("stop build");
+            if stop.at(rect).show(ui).clicked {
+                action = MenuAction::StopBuild;
+            }
+        }
     }
     action
 }
 
-/// The running task between `left` and `right`.
-fn task_text(ui: &mut Ui, left: f32, right: f32, cy: f32, task: &str) {
+/// The running task between `left` and `right`. Returns where its words end, if
+/// there was room for them.
+fn task_text(ui: &mut Ui, left: f32, right: f32, cy: f32, task: &str) -> Option<f32> {
     if right - left < TASK_MIN_W {
-        return;
+        return None;
     }
     let style = ui.style();
     let size = style.fonts.body;
@@ -172,6 +193,7 @@ fn task_text(ui: &mut Ui, left: f32, right: f32, cy: f32, task: &str) {
     let id = ui.alloc_id("task");
     ui.name_next("task");
     ui.record(id, WidgetKind::Label, task, Rect::from_min_size(at, used));
+    Some(at.x + used.x)
 }
 
 /// How much is unsaved, with its right edge at `right`: a click lists it.

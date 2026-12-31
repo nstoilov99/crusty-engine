@@ -11,7 +11,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{Button, EmptyState, ScrollArea, SearchField, Window};
+use crusty_gui::widgets::{format_number, Button, EmptyState, ScrollArea, SearchField, Window};
 use schema::{Angle, Case, Field, Kind, Name, Shape, Step, Type, Value};
 
 use super::component_looks::icon_of;
@@ -19,7 +19,7 @@ use super::icons::{own_colors, paint_icon};
 use super::pick_list::{group_row, line_text, GROUP_H};
 use super::row_layout::{in_words, label_of, sentence};
 use super::rows::field_label;
-use crate::engine::ecs::ComponentRegistry;
+use crate::engine::ecs::{ComponentRegistry, ComponentType};
 
 const SIZE: Vec2 = Vec2::new(880.0, 600.0);
 /// Between the window and the edges of the panels that it opens over.
@@ -250,13 +250,15 @@ fn entries<'a>(registry: &'a ComponentRegistry, search: &str) -> Vec<(&'a str, V
 }
 
 /// The window with the list of all components, and the page of one. It opens inside
-/// `area`, where the panels are: the toolbar stays free.
+/// `area`, where the panels are: the toolbar stays free. `now`: the component of that kind
+/// that the selected entity has, whose values the page says beside the defaults.
 pub fn component_help_window(
     ui: &mut Ui,
     help: &mut ComponentHelp,
     registry: &ComponentRegistry,
     icons: &HashMap<String, TextureId>,
     area: Rect,
+    now: impl Fn(&ComponentType) -> Option<Value>,
 ) {
     if !help.is_open {
         return;
@@ -284,6 +286,7 @@ pub fn component_help_window(
     let Some(ty) = help.component.as_ref().and_then(|key| registry.get(key)) else {
         return;
     };
+    let now = now(ty);
     let ty = ty.ty;
     let nothing = entries(registry, &help.search).is_empty();
     Window::new("Component Help")
@@ -325,7 +328,7 @@ pub fn component_help_window(
             match nothing {
                 // The page of before is no answer to this search.
                 true => nothing_found(ui, page, help),
-                false => component_page(ui, page, help, ty, registry, icons),
+                false => component_page(ui, page, help, (ty, now.as_ref()), registry, icons),
             }
             match chosen {
                 Some((component, path, true)) => help.visit(component, &path),
@@ -501,7 +504,7 @@ fn component_page(
     ui: &mut Ui,
     rect: Rect,
     help: &mut ComponentHelp,
-    ty: &Type,
+    (ty, now): (&Type, Option<&Value>),
     registry: &ComponentRegistry,
     icons: &HashMap<String, TextureId>,
 ) {
@@ -545,6 +548,7 @@ fn component_page(
                 let mut page = Page {
                     asked,
                     used: &help.field,
+                    now,
                     path: Vec::new(),
                     names: Vec::new(),
                     parents: Vec::new(),
@@ -827,6 +831,8 @@ struct Page<'a> {
     asked: &'a [Step],
     /// What the page was opened for: a case on the way there is the one in use.
     used: &'a [Step],
+    /// The component of the selected entity, if it has one of this kind.
+    now: Option<&'a Value>,
     /// Of what is drawn now.
     path: Vec<Step>,
     /// The same in words, as far as it is fields and cases with a name.
@@ -916,12 +922,17 @@ impl Page<'_> {
         let name = self.text(ui, &label, TEXT, palette.text, medium);
         let id = ui.alloc_id(&label);
         let is_asked = self.path == self.asked;
+        let mut facts = facts_of(field);
+        let now = self.now.and_then(|now| now.at(&self.path));
+        if let Some(now) = now.and_then(|now| words_of_now(field, now)) {
+            facts.push(format!("now {now}"));
+        }
         if let Some(node) = ui.record(id, WidgetKind::Label, &label, name) {
-            node.value = Some(about_field(field));
+            node.value = Some(facts.join(" \u{b7} "));
             node.checked = Some(is_asked);
         }
         ui.add_space(3.0);
-        self.facts(ui, &facts_of(field));
+        self.facts(ui, &facts);
         ui.add_space(3.0);
         self.help(ui, &field.help, palette.text);
         if is_asked {
@@ -941,25 +952,30 @@ impl Page<'_> {
         self.path.pop();
     }
 
-    /// What a field takes: its kind, then its limits and its default. One quiet line,
-    /// under the name and over what the field is for.
+    /// What a field takes: its kind, then its limits and its default, and what the
+    /// selected entity has there now. One quiet line, under the name and over what the
+    /// field is for.
     fn facts(&mut self, ui: &mut Ui, facts: &[String]) {
         let style = ui.style();
         let dim = style.palette.text_secondary;
         // Words in the font of words, numbers in that of numbers.
         let word = (FontFamily::Ui, style.fonts.body, dim);
         let number = (FontFamily::Mono, style.fonts.mono, dim);
+        // What it has now is what one looks for: as bright as the name.
+        let live = (FontFamily::Mono, style.fonts.mono, style.palette.text);
         let is_number = |text: &str| text.starts_with(|c: char| c.is_ascii_digit() || c == '-');
         let mut parts = Vec::new();
         for (place, fact) in facts.iter().enumerate() {
             if place > 0 {
                 parts.push((" \u{b7} ", word));
             }
-            match (place, fact.strip_prefix("default ")) {
-                (0, _) => parts.push((fact.as_str(), word)),
-                (_, Some(value)) => parts.extend([("Default ", word), (value, number)]),
+            let default = fact.strip_prefix("default ");
+            match (place, default, fact.strip_prefix("now ")) {
+                (0, ..) => parts.push((fact.as_str(), word)),
+                (_, Some(value), _) => parts.extend([("Default ", word), (value, number)]),
+                (_, _, Some(value)) => parts.extend([("Now ", word), (value, live)]),
                 // "0 to 10 m": the numbers of it alone, and the gaps as wide as in words.
-                (_, None) => {
+                (_, None, None) => {
                     for (at, part) in fact.split(' ').enumerate() {
                         if at > 0 {
                             parts.push((" ", word));
@@ -1109,11 +1125,6 @@ impl Page<'_> {
     }
 }
 
-/// What a field takes, in a line: `Number · 0 to 10 m · default 2.5`.
-fn about_field(field: &Field) -> String {
-    facts_of(field).join(" · ")
-}
-
 /// Its kind first, then its limits and its default if it has them.
 fn facts_of(field: &Field) -> Vec<String> {
     let mut all = vec![words_of_kind(&field.kind)];
@@ -1153,20 +1164,44 @@ fn in_degrees(radians: f64) -> f64 {
 
 /// What a new one has there, if that is short to say.
 fn words_of_default(field: &Field) -> Option<String> {
-    if field.transient {
-        return None;
+    match field.transient {
+        true => None,
+        false => words_of(field, &field.default),
     }
-    match (&field.kind, &field.default) {
+}
+
+/// A value of this field, if that is short to say.
+fn words_of(field: &Field, value: &Value) -> Option<String> {
+    match (&field.kind, value) {
         (Kind::Angle(Angle::Radians), Value::F32(angle)) => {
             Some(format!("{}°", in_degrees(f64::from(*angle))))
         }
         (Kind::Angle(Angle::Degrees), Value::F32(angle)) => Some(format!("{angle}°")),
-        (_, Value::Bool(_) | Value::Int(_) | Value::F32(_)) => Some(in_words(&field.default)),
-        (Kind::Vector(_), Value::List(items)) if !items.is_empty() => {
-            Some(in_words(&field.default))
-        }
-        (Kind::Type(_), Value::Choice(..)) => Some(in_words(&field.default)),
+        (_, Value::Bool(_) | Value::Int(_) | Value::F32(_)) => Some(in_words(value)),
+        (Kind::Vector(_), Value::List(items)) if !items.is_empty() => Some(in_words(value)),
+        (Kind::Type(_), Value::Choice(..)) => Some(in_words(value)),
         _ => None,
+    }
+}
+
+/// What the selected entity has there now. A number that a drag or the game left has
+/// more digits than anybody reads: it is rounded as a field rounds it.
+fn words_of_now(field: &Field, now: &Value) -> Option<String> {
+    let short = |number: &Value| match number {
+        Value::F32(number) => format_number(*number, 0, 3),
+        other => in_words(other),
+    };
+    match (&field.kind, now) {
+        (Kind::Angle(Angle::Degrees), Value::F32(angle)) => {
+            Some(format!("{}°", format_number(*angle, 0, 1)))
+        }
+        (Kind::Angle(Angle::Radians), _) => words_of(field, now),
+        (_, Value::F32(_)) => Some(short(now)),
+        (Kind::Vector(_), Value::List(items)) if !items.is_empty() => {
+            let items: Vec<_> = items.iter().map(short).collect();
+            Some(items.join(", "))
+        }
+        _ => words_of(field, now),
     }
 }
 
@@ -1202,6 +1237,11 @@ mod tests {
     use crate::engine::ecs::components::{Camera, SpawnShape};
     use schema::{Range, Schema};
 
+    /// What a field takes, in a line: `Number · 0 to 10 m · default 2.5`.
+    fn about_field(field: &Field) -> String {
+        facts_of(field).join(" · ")
+    }
+
     #[test]
     fn an_angle_is_told_in_degrees_however_it_is_kept() {
         let Shape::Choice(choice) = &SpawnShape::describe().shape else {
@@ -1219,6 +1259,35 @@ mod tests {
         let fields = Camera::describe().fields();
         let fov = fields.iter().find(|it| it.key == "fov").unwrap();
         assert_eq!(about_field(fov), "Angle · 30 to 120° · default 60°");
+    }
+
+    /// What the selected entity has now is said as short as a field shows it.
+    #[test]
+    fn what_it_has_now_is_rounded_and_found_inside_the_case_in_use() {
+        let fields = Camera::describe().fields();
+        let fov = fields.iter().find(|it| it.key == "fov").unwrap();
+        let now = |value: f32| words_of_now(fov, &Value::F32(value));
+        assert_eq!(now(74.96), Some("75°".into()));
+        assert_eq!(now(45.5), Some("45.5°".into()));
+
+        let Shape::Choice(choice) = &SpawnShape::describe().shape else {
+            panic!("it is a choice");
+        };
+        let radius_of = |case: &str| {
+            let case = choice.cases.iter().find(|it| it.key == case).unwrap();
+            let radius = case.fields.iter().find(|it| it.key == "radius").unwrap();
+            let path = [Step::Case(case.key.clone()), Step::Field("radius".into())];
+            (radius.clone(), path)
+        };
+        let has = Value::Choice(
+            "Sphere".into(),
+            vec![("radius".into(), Value::F32(0.400_000_04))],
+        );
+        let (radius, path) = radius_of("Sphere");
+        let now = has.at(&path).and_then(|it| words_of_now(&radius, it));
+        assert_eq!(now, Some("0.4".into()));
+        // The cone is not the case that the entity has.
+        assert_eq!(has.at(&radius_of("Cone").1), None);
     }
 
     #[test]

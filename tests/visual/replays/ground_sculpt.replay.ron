@@ -21,6 +21,7 @@
     (frame: 106, do: MouseUp(Left)),
     (frame: 110, do: AssertWidget(widget: "status/unsaved", text: "1 unsaved")),
     (frame: 111, do: Tap(key: KeyZ, with: [ControlLeft])),
-    (frame: 115, do: AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)),
+    // With nothing unsaved, the bar says nothing.
+    (frame: 115, do: AssertWidget(widget: "status/unsaved", exists: false)),
     (frame: 125, do: Capture("undone")),
 ])
