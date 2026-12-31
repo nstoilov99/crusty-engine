@@ -65,19 +65,26 @@ pub struct Cooked {
 /// The collision of this scene as its file is now, made if it is not in the cache.
 /// `progress` is told how much is done, from 0 to 1.
 pub fn cook(files: &AssetFiles, scene: &str, progress: &dyn Fn(f32)) -> Result<Cooked, String> {
-    cook_in(&cache_of(files)?, scene, progress)
+    cook_in(files, &cache_of(files)?, scene, progress)
 }
 
 /// [`cook`] with its cache in this folder.
 pub fn cook_with_cache(files: &AssetFiles, scene: &str, cache: &Path) -> Result<Cooked, String> {
-    cook_in(&cache_in(files, cache), scene, &|_| {})
+    cook_in(files, &cache_in(files, cache), scene, &|_| {})
 }
 
-fn cook_in(cache: &Cache, scene: &str, progress: &dyn Fn(f32)) -> Result<Cooked, String> {
+fn cook_in(
+    files: &AssetFiles,
+    cache: &Cache,
+    scene: &str,
+    progress: &dyn Fn(f32),
+) -> Result<Cooked, String> {
+    // What the cache has may be of before a save that was cut short.
+    drop(files.finish_saves().map_err(|e| e.to_string())?);
     let scene = clean(scene);
     let dir = collision_dir_rel(&scene)
         .ok_or_else(|| format!("'{scene}' is no scene in `scenes`, or its name ends in a dot"))?;
-    let make = |work: &mut Work| make(work, &scene, progress);
+    let make = |work: &mut Work| make(files, work, &scene, progress);
     let made = cache.run(COLLISION, &scene, |_| true, make);
     let cooked = made.and_then(|made| Cooked::of(dir, cache, made));
     cooked.map_err(|e| format!("the collision of '{scene}': {e}"))
@@ -204,7 +211,15 @@ fn cache_in(files: &AssetFiles, folder: &Path) -> Cache {
 }
 
 /// Reads through `work` alone, or the cache would not know of it.
-fn make(work: &mut Work, scene: &str, progress: &dyn Fn(f32)) -> Result<(), Error> {
+fn make(
+    files: &AssetFiles,
+    work: &mut Work,
+    scene: &str,
+    progress: &dyn Fn(f32),
+) -> Result<(), Error> {
+    // For the scene and its ground, and not for all of the cook: the editor waits for this
+    // when it saves.
+    let saves = files.finish_saves()?;
     let file = work.read(scene)?;
     let mut world = World::new();
     let registry = ComponentRegistry::engine();
@@ -213,6 +228,7 @@ fn make(work: &mut Work, scene: &str, progress: &dyn Fn(f32)) -> Result<(), Erro
     report.missing.extend(read.missing.iter().cloned());
     spawn_scene(&registry, &mut world, read);
     let ground = read_ground(work, scene, &mut report.missing)?;
+    drop(saves);
     let mut read_model = |mesh: &str| {
         let bytes = work.read(&clean(mesh)).map_err(|e| e.to_string());
         let model = bytes.and_then(|bytes| {

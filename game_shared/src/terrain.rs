@@ -25,6 +25,10 @@ const VERSION: u32 = 1;
 /// In meters, up and down. More is a mistake, and far more has no normal and no middle.
 pub const HIGHEST: f32 = 16_384.0;
 
+/// An empty file of this name beside the heights says that somebody has changed them by hand.
+/// Then no generator writes over them.
+pub const SCULPTED: &str = "sculpted";
+
 /// The heights of a cell, both edges included: row by row, X first.
 pub type CellHeights = Box<[f32; HEIGHTS * HEIGHTS]>;
 

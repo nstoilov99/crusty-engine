@@ -4,6 +4,7 @@
 use cook::collision::{cook, cook_with_cache, kept, Cooked};
 use game_shared::brush::Brush;
 use game_shared::collision::cooked::CookedWorld;
+use game_shared::hash::fnv1a_64;
 use game_shared::sculpt::{Sculpt, Stroke, Tool};
 use game_shared::terrain::{Sector, Terrain};
 use rust_engine::engine::assets::asset_source::AssetFiles;
@@ -190,6 +191,26 @@ fn a_changed_height_cooks_only_the_cells_that_have_it() {
         write(None, &[0, 1]);
         // The other way round it is the same cells.
         assert_eq!(written(), (cells.to_string(), level), "{at:?}");
+    }
+
+    // A save that a crash cut short, with none or one of its files in place: the cook ends
+    // it first.
+    for old in [&[0, 1][..], &[1]] {
+        write(Some((128, 40)), &[0, 1]);
+        let mut list = String::new();
+        for sector in 0..2 {
+            let file = format!("content/terrain/{sector}_0.heights");
+            let new = std::fs::read(project.0.join(file)).expect("written");
+            project.write(&format!(".saving/content/files/{sector}"), &new);
+            let hash = fnv1a_64(&new);
+            list += &format!(r#"("terrain/{sector}_0.heights",{hash}),"#);
+        }
+        let list = format!("[{list}]");
+        project.write(".saving/content/list.ron", list.as_bytes());
+        write(None, old);
+        assert_eq!(written().0, "3_1 4_1", "{old:?}");
+        write(None, &[0, 1]);
+        assert_eq!(written().1, level);
     }
 
     write(Some((128, 40)), &[1]);
