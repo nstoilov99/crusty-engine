@@ -315,11 +315,12 @@ mod tests {
     fn it_says_what_the_file_is() {
         let mono = doc(1);
         assert_eq!(mono.length, 1.0);
-        assert_eq!(mono.facts[0].1, "8\u{2009}000 Hz");
-        assert_eq!(mono.facts[1].1, "Mono");
+        assert_eq!(mono.facts[0].1, "1.00 s");
+        assert_eq!(mono.facts[1].1, "8\u{2009}000 Hz");
+        assert_eq!(mono.facts[2].1, "Mono");
         assert!(mono.wave[1].is_empty());
         let stereo = doc(2);
-        assert_eq!(stereo.facts[1].1, "Stereo");
+        assert_eq!(stereo.facts[2].1, "Stereo");
         assert_eq!(part_of(&stereo.wave[0], 0.0, 0.2), (-0.5, 0.5));
         assert_eq!(part_of(&stereo.wave[1], 0.0, 0.2), (-0.25, 0.25));
         assert_eq!(part_of(&stereo.wave[0], 0.6, 1.0), (0.0, 0.0));
