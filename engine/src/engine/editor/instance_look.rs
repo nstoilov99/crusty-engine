@@ -226,7 +226,7 @@ pub(super) fn line_of<'a>(
 }
 
 /// The field that `path` leads to, if it is one with a value in one line.
-fn field_at<'a>(ty: &'a Type, path: &[Step]) -> Option<&'a Field> {
+pub(super) fn field_at<'a>(ty: &'a Type, path: &[Step]) -> Option<&'a Field> {
     let (Step::Field(key), above) = path.split_last()? else {
         return None;
     };

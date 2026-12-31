@@ -25,10 +25,18 @@ pub(super) struct EditState {
 }
 
 impl App {
+    /// What Undo and Redo go through: while the game runs, the edits that end with it.
+    fn history_in_front(&self) -> &CommandHistory {
+        match self.play_mode() {
+            PlayMode::Edit => &self.editor.scene.command_history,
+            _ => self.editor.play.edits.history(),
+        }
+    }
+
     /// The Edit menu, for the document or the scene that has the keys.
     pub(super) fn edit_menu(&self) -> EditMenu {
         use EditorAction as Do;
-        let history = &self.editor.scene.command_history;
+        let history = self.history_in_front();
         let label = |verb: &str, what: Option<&str>| match what {
             Some(what) => format!("{verb} {what}"),
             None => verb.to_string(),
@@ -241,17 +249,20 @@ impl App {
         use EditorAction as Do;
         let scene = &self.editor.scene;
         let is_playing = self.play_mode() != PlayMode::Edit;
+        let history = self.history_in_front();
         let root = scene.roots.order().first().filter(|_| self.in_prefab());
         let has_root = root.is_some_and(|root| scene.selection.all().contains(root));
         match action {
             // From a game that runs it takes entities out.
             Do::Delete if is_playing => {}
+            // Values can be changed, but for those that a server has.
+            Do::Undo | Do::Redo if self.can_change_values() => {}
             _ if is_playing => return Some(STOP),
             _ => {}
         }
         match action {
-            Do::Undo => (!scene.command_history.can_undo()).then_some("Nothing to undo"),
-            Do::Redo => (!scene.command_history.can_redo()).then_some("Nothing to redo"),
+            Do::Undo => (!history.can_undo()).then_some("Nothing to undo"),
+            Do::Redo => (!history.can_redo()).then_some("Nothing to redo"),
             Do::Paste => scene.clipboard.is_empty().then_some("Nothing to paste"),
             _ if scene.selection.is_empty() => Some("Select an entity first"),
             Do::Cut | Do::Duplicate | Do::Delete if has_root => Some("A prefab keeps its one root"),

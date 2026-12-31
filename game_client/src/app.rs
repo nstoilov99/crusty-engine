@@ -57,6 +57,8 @@ use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::local_server::host_command;
 use rust_engine::engine::editor::make_prefab::NewPrefab;
 use rust_engine::engine::editor::paint_edits::PaintSave;
+use rust_engine::engine::editor::play_changes_crusty::{play_changes_window, ChangesAnswer};
+use rust_engine::engine::editor::play_edits::{self, PlayChanges, PlayEdits};
 #[cfg(feature = "editor")]
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::play_settings::NetPlayMode;
@@ -76,13 +78,13 @@ use rust_engine::engine::editor::viewport::CameraPose;
 use rust_engine::engine::editor::viewport_crusty::{PictureBox, PictureClick, ViewportAction};
 use rust_engine::engine::editor::{
     AssetBrowserEvent, AssetBrowserPanel, AssetDocKind, BuildDialog, ChangeCommand, CommandHistory,
-    ConsoleCommandSystem, ConsoleLog, DeleteCommand, Done, DormantScene, EditorAction,
-    EditorCamera, EditorServices, EditorTab, Edits, GizmoHandler, GpuThumbnailContext,
-    HierarchyPanel, HierarchyRequest, ImportDialogAction, ImportDialogState, ImportPreview,
-    InspectorPanel, InspectorRequest, InstanceEdit, LogFilter, LogMessage, MenuAction, MoveCommand,
-    NewEntity, OutlinerCommand, PictureChange, Placement, ProfilerPanel, RenameTarget,
-    SaveAsCommit, SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind, Selection, Shading,
-    SpawnCommand, ViewportSettings, ViewportTexture, WindowConfig,
+    ConsoleCommandSystem, ConsoleLog, DeleteCommand, DormantScene, EditorAction, EditorCamera,
+    EditorServices, EditorTab, Edits, GizmoHandler, GpuThumbnailContext, HierarchyPanel,
+    HierarchyRequest, ImportDialogAction, ImportDialogState, ImportPreview, InspectorPanel,
+    InspectorRequest, InstanceEdit, LogFilter, LogMessage, MenuAction, MoveCommand, NewEntity,
+    OutlinerCommand, PictureChange, Placement, ProfilerPanel, RenameTarget, SaveAsCommit,
+    SaveAsDialog, SceneId, SceneRegistry, SecondaryWindowKind, Selection, Shading, SpawnCommand,
+    ViewportSettings, ViewportTexture, WindowConfig,
 };
 #[cfg(feature = "editor")]
 use rust_engine::engine::gui::crusty::{
@@ -513,6 +515,14 @@ pub struct PlayModeState {
     /// scene this play session (M9.6: PIE keeps the open scene, warns on
     /// mismatch instead of swapping it).
     pub net_scene_warned: bool,
+    /// What is changed in the Inspector while the game runs.
+    pub edits: PlayEdits,
+    /// The game that runs is joined to a server, which has the values.
+    pub is_online: bool,
+    /// After Stop, what was changed in that scene, until it is kept or let go.
+    pub changes: Option<(SceneId, PlayChanges)>,
+    /// The list of them is open.
+    pub shows_changes: bool,
 }
 
 /// Editor-specific state, decomposed into semantic sub-structures.
@@ -1241,6 +1251,10 @@ impl App {
                 steps: false,
                 sound: None,
                 net_scene_warned: false,
+                edits: PlayEdits::default(),
+                is_online: false,
+                changes: None,
+                shows_changes: false,
             },
             background: BackgroundWork::default(),
             mesh_preview_renderer:
@@ -4118,6 +4132,7 @@ impl App {
             rust_engine::engine::editor::graph_editor::GraphOpenRequest,
         > = None;
         let mut viewport_action = ViewportAction::default();
+        let mut changes_answer = None;
         let mut viewport_tab = None;
         // Set by a graph toolbar's "Clear trace"; applied after the UI, where
         // the world is reachable (GS-3).
@@ -4481,6 +4496,12 @@ impl App {
                 (focused_document.as_deref()).is_some_and(|it| it.starts_with("graph:"));
             let mut save_as_cancel = false;
             let mut new_prefab_cancel = false;
+            let play_is_online = self.editor.play.is_online;
+            let shows_changes = self.editor.play.shows_changes;
+            let changes = self.editor.play.changes.as_ref();
+            // Its own scene can be in the back.
+            let changes = changes.filter(|(scene, _)| *scene == active_scene_id);
+            let play_changes = changes.map(|(_, changes)| changes);
             let mut crusty_menu_action = MenuAction::None;
             let crusty_result = self.crusty_gui.layout(|ui| {
                 ui.ctx_mut().icons = rust_engine::engine::editor::icons::of_widgets(icons);
@@ -4512,6 +4533,12 @@ impl App {
                         }
                         false => vp.sculpt.turn_off(),
                     }
+                }
+                let has_scene_keys = keys_are_free && key_owner == KeyOwner::Scene;
+                let drags = vp.gizmo_handler.is_dragging() || ui.ctx().dnd.is_dragging();
+                let can_discard = play_changes.is_some() && has_scene_keys && !drags;
+                if can_discard && ui.ctx_mut().input.consume_key(CKey::Escape) {
+                    changes_answer = Some(ChangesAnswer::Discard);
                 }
                 // Panels read some keys by themselves.
                 let keys_taken = ui.ctx().modal_window_open()
@@ -4661,6 +4688,7 @@ impl App {
                                             registry: components,
                                             selection: &*sel,
                                             play_mode: current_play_mode,
+                                            is_online: play_is_online,
                                             asset_browser: &mut *asset_browser,
                                             icons,
                                             keymap: graph_keymap,
@@ -4709,6 +4737,7 @@ impl App {
                                             selection: &*sel,
                                             scene: scene_view,
                                             play: play_view,
+                                            changes: play_changes,
                                             icons,
                                             strip_hidden: dock_hidden_tabs.contains(tab),
                                             can_show_wireframe,
@@ -5117,6 +5146,13 @@ impl App {
                 if let Some(dialog) = new_prefab.as_mut() {
                     new_prefab_cancel = dialogs_crusty::new_prefab_panel(ui, dialog);
                 }
+                if let Some(changes) = play_changes {
+                    let shown = shows_changes.then_some(changes);
+                    let answer = shown.and_then(|changes| {
+                        play_changes_window(ui, changes, scene_view, components, icons)
+                    });
+                    changes_answer = changes_answer.or(answer).or(viewport_action.changes);
+                }
                 if let Some(dialog) = save_layout_dialog.as_mut() {
                     use rust_engine::engine::editor::layout_menu_crusty::save_layout_panel;
                     save_layout_answer = save_layout_panel(ui, dialog, crusty_dock);
@@ -5227,6 +5263,9 @@ impl App {
             self.add_entity(&NewEntity::Prefab(prefab), at);
         }
         self.take_panel_edits();
+        if let Some(answer) = changes_answer {
+            self.answer_changes(answer);
+        }
         if layout_saved {
             self.write_layout();
         }
@@ -5668,7 +5707,7 @@ impl App {
         use rust_engine::engine::ecs::components::name_of;
         use rust_engine::engine::world::StreamedGround;
 
-        let can_edit = self.play_mode() == PlayMode::Edit;
+        let can_edit = self.can_change_values();
         let scene = &mut self.editor.scene;
         let row = scene.hierarchy_panel.take_picked();
         let world = self.core.game_world.hecs();
@@ -5973,8 +6012,17 @@ impl App {
     /// switches scenes: a click on a tab ends a field edit in the same frame.
     #[cfg(feature = "editor")]
     fn take_panel_edits(&mut self) {
-        let edits: Vec<_> = self.panel_edits().map(Edits::take).collect();
         let can_edit = self.play_mode() == PlayMode::Edit;
+        if !can_edit && self.can_change_values() {
+            let (steps, pictures) = self.editor.scene.inspector_panel.edits.take();
+            for step in steps {
+                self.edit_game(step);
+            }
+            for (entity, change) in pictures {
+                self.change_picture(entity, change);
+            }
+        }
+        let edits: Vec<_> = self.panel_edits().map(Edits::take).collect();
         for (commands, pictures) in edits {
             for edit in commands.into_iter().filter(|_| can_edit) {
                 self.edit(edit);
@@ -6063,6 +6111,61 @@ impl App {
         let (mut doc, history, _) = self.document_parts();
         if let Err(error) = history.edit(step, &mut doc) {
             self.after_edit(&what, Err(error));
+        }
+    }
+
+    /// Whether the Inspector is there to change values, also those of a game that runs.
+    fn can_change_values(&self) -> bool {
+        self.play_mode() == PlayMode::Edit || !self.editor.play.is_online
+    }
+
+    /// The world of the game that runs, with the edits that end with it.
+    fn game_parts(&mut self) -> (SceneDocument<'_>, &mut PlayEdits) {
+        let scene = &mut self.editor.scene;
+        // Not undone: Stop brings the scene back whole, and these edits have a history of their own.
+        let doc = SceneDocument {
+            world: self.core.game_world.hecs_mut(),
+            roots: &mut scene.roots,
+            registry: &scene.components,
+            files: &scene.files,
+            path: &scene.current_scene_relative,
+        };
+        (doc, &mut self.editor.play.edits)
+    }
+
+    /// As [`edit`](Self::edit), in the game that runs.
+    fn edit_game(&mut self, step: ChangeCommand) {
+        let what = step.description().to_string();
+        let (mut doc, edits) = self.game_parts();
+        if let Err(error) = edits.edit(step, &mut doc) {
+            self.after_edit(&what, Err(error));
+        }
+    }
+
+    /// What becomes of the values that were changed while the game ran.
+    fn answer_changes(&mut self, answer: ChangesAnswer) {
+        let play = &mut self.editor.play;
+        play.shows_changes = answer == ChangesAnswer::Show;
+        match answer {
+            ChangesAnswer::Show | ChangesAnswer::Close => return,
+            ChangesAnswer::Discard => {
+                play.changes = None;
+                return;
+            }
+            ChangesAnswer::Keep => {}
+        }
+        let Some((scene, changes)) = play.changes.take() else {
+            return;
+        };
+        self.interrupt_edit();
+        let Some(command) = changes.keep(&self.document()) else {
+            let text = "Nothing to keep: the scene has these values, or not their objects";
+            self.editor.services.toasts.info(text.to_string());
+            return;
+        };
+        if !self.try_command(command) {
+            // For another try.
+            self.editor.play.changes = Some((scene, changes));
         }
     }
 
@@ -7416,6 +7519,7 @@ impl App {
                                 registry: components,
                                 selection: &*sel,
                                 play_mode,
+                                is_online: editor.play.is_online,
                                 asset_browser: &mut *asset_browser,
                                 icons,
                                 keymap: graph_keymap,
@@ -8585,6 +8689,7 @@ impl App {
 
     fn commit_edit(&mut self) {
         self.editor.scene.command_history.finish();
+        self.editor.play.edits.finish();
         self.tell_edits();
     }
 
@@ -8715,8 +8820,10 @@ impl App {
     /// Says in the console what edits did that ended.
     fn tell_edits(&mut self) {
         let ended = self.editor.scene.command_history.take_ended();
+        let in_game = self.editor.play.edits.take_ended();
+        let ended = ended.into_iter().chain(in_game);
         let messages = &mut self.editor.console.messages;
-        messages.extend(ended.into_iter().map(LogMessage::info));
+        messages.extend(ended.map(LogMessage::info));
     }
 
     /// Write the active scene to `relative`, which becomes its file, and
@@ -9228,6 +9335,12 @@ impl App {
         let snapshot = PlayModeSnapshot::take(&mut doc, &name, selection);
         self.editor.play.snapshot = Some(snapshot);
         self.editor.scene.command_history.set_recording(false);
+        let play = &mut self.editor.play;
+        play.is_online = online;
+        play.edits = PlayEdits::default();
+        // Nobody kept them.
+        play.changes = None;
+        play.shows_changes = false;
 
         if let Some(state) = self.core.game_world.resource_mut::<EditorState>() {
             state.play_mode = PlayMode::Playing;
@@ -9355,6 +9468,10 @@ impl App {
         let missing = missing.map(|why| LogMessage::warning(why.clone()));
         self.editor.console.messages.extend(missing);
 
+        // What was asked of the game must not reach the scene.
+        self.interrupt_edit();
+        self.panel_edits().for_each(|edits| drop(edits.take()));
+
         if let Some(state) = self.core.game_world.resource_mut::<EditorState>() {
             state.play_mode = PlayMode::Edit;
         }
@@ -9409,6 +9526,11 @@ impl App {
         if let Some(snapshot) = self.editor.play.snapshot.take() {
             let (mut doc, _, selection) = self.document_parts();
             snapshot.restore(scene, &mut doc, selection);
+            let (doc, edits) = self.game_parts();
+            let changes = std::mem::take(edits).changed(&doc);
+            let changes = Some(changes).filter(|changes| !changes.is_empty());
+            let id = self.editor.scene.registry.active_id;
+            self.editor.play.changes = changes.map(|changes| (id, changes));
             // The same objects as before Play: the tree stays as it is.
             let scene = &mut self.editor.scene;
             scene.hierarchy_panel.selected_in_tree(&scene.selection);
@@ -9680,18 +9802,20 @@ impl App {
         is_done
     }
 
-    /// Ctrl+Z and Ctrl+Y of the scene.
-    fn step_history(
-        &mut self,
-        verb: &str,
-        step: fn(&mut CommandHistory, &mut SceneDocument) -> Result<Option<Done>, String>,
-    ) {
-        if self.play_mode() != PlayMode::Edit {
+    /// Ctrl+Z and Ctrl+Y of the scene, or of the values that were changed in the game that runs.
+    fn step_history(&mut self, verb: &str, step: play_edits::Step) {
+        if !self.can_change_values() {
             return;
         }
-        self.look_for_the_same_ground();
-        let (mut doc, history, _) = self.document_parts();
-        match step(history, &mut doc) {
+        let done = if self.play_mode() == PlayMode::Edit {
+            self.look_for_the_same_ground();
+            let (mut doc, history, _) = self.document_parts();
+            step(history, &mut doc)
+        } else {
+            let (mut doc, edits) = self.game_parts();
+            edits.step(step, &mut doc)
+        };
+        match done {
             Ok(None) => {}
             Ok(Some(done)) => {
                 let text = format!("{verb}: {}", done.description);
@@ -9975,7 +10099,9 @@ impl App {
                 && !gui.text_was_focused()
                 && !gui.text_focused()
                 && self.edit_target_document().is_some();
-            if (!typing || history) && !dialog && !menu && self.play_mode() == PlayMode::Edit {
+            let is_step = matches!(edit, EditorAction::Undo | EditorAction::Redo);
+            let can_edit = self.play_mode() == PlayMode::Edit || is_step;
+            if (!typing || history) && !dialog && !menu && can_edit {
                 self.handle_editor_action(edit);
             }
         }

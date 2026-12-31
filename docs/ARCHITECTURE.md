@@ -754,7 +754,7 @@ does that after the keys that are still in the queue, and `App::after_typing` go
 
 **Panels cannot write a scene.** Those of the engine and of plugins get a `SceneView` (`ecs/scene_view.rs`), which only gives shared
 references, and leave what the user does in their `Edits` (`editor/edits.rs`). `App::take_panel_edits` puts that on the history after
-the frame, and drops it while the game runs. `Targets` makes the `ChangeCommand`s: set a place, add or remove a component, for one
+the frame. While the game runs it takes only the values of the Inspector, for `PlayEdits`, and drops the rest. `Targets` makes the `ChangeCommand`s: set a place, add or remove a component, for one
 object or for several at once, all of them or none. What no file has, such as whether a collider is drawn and where an animation is, is a
 `PictureChange` (`editor/picture.rs`), without an undo. The test `engine/tests/scene_writes.rs` looks for writes in the rest of the editor.
 
@@ -2009,6 +2009,9 @@ set while Playing or Paused, survives a pause and ends with Stop. While it is se
 - **Stop**: Clear world, deserialize from snapshot, rebuild physics
 - **EntityGuid**: `uuid::Uuid` component on every entity for identity across restore
 - **Selection**: Stored as GUID, remapped to new Entity handle after restore
+- **Values changed while it runs**: `PlayEdits` (`editor/play_edits.rs`) has a `CommandHistory` of its own. Stop makes `PlayChanges`
+  of it: each place with another value in the restored scene, by id and path. `PlayChanges::keep` is one `ChangeCommand` of those
+  that still have a place; the chip and the list are `play_changes_crusty.rs`
 
 ### Run Criteria Integration
 

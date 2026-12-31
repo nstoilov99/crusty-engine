@@ -441,7 +441,11 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   reference inside the copy at the copy, by the schema (`Type::entities`); `spawn_subtree` keeps the ids it is given.
   Paste and Duplicate hand it the result of `copy_of`, and Add that of `new_instance`. Both look at the ids of the scene:
   a run with a seed draws the ids of the last run again.
-- **Nothing done while playing enters the history** (`set_recording`), which outlives Play and
+- **What the Inspector changes while playing has a history of its own** (`play_edits.rs`), which ends at Stop.
+  `PlayEdits::edit` takes values alone, and none that physics makes a body of: a new body begins at rest. What Keep
+  writes is what the user asked for, made once more on the scene from before Play, and not what the world had at Stop:
+  the game writes to the same components.
+- **Nothing done while playing enters the history of the scene** (`set_recording`), which outlives Play and
   Stop. Stop reads the snapshot before it touches the world. If that fails, the game is paused and
   the snapshot stays, and the scene cannot leave the front until it is back.
 - **The gizmo moves one handle, and the selected entities follow it.** The library never sees them.

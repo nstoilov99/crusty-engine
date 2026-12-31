@@ -1132,6 +1132,71 @@ mod editor {
         dump("one-palette", "45", Some(steps));
     }
 
+    /// What is changed in the Inspector while the game runs is back at Stop. Keep makes it one
+    /// step of undo of the scene, and Escape, or the next Play, lets it go.
+    #[test]
+    fn a_value_of_a_running_game_can_be_kept() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        const CHIP: &str = "dock/viewport:0/play changes";
+        let value = "dock/inspector/Directional Light/Intensity";
+        let is = |text: &str| format!("AssertWidget(widget: \"{value}\", value: \"{text}\")");
+        let is_there =
+            |widget: &str, yes: bool| format!("AssertWidget(widget: \"{widget}\", exists: {yes})");
+        let click = |widget: &str| format!("Click(widget: \"{widget}\")");
+        let play = || "Tap(key: F5)".to_string();
+        let set_in_game = || {
+            [
+                play(),
+                "Tap(key: F8)".into(),
+                format!("DoubleClick(widget: \"{value}\")"),
+                "Tap(key: KeyA, with: [ControlLeft])".into(),
+                "Type(\"9\")".into(),
+                "Tap(key: Enter)".into(),
+                is("9.0"),
+            ]
+        };
+        let step = |key: &str| format!("Tap(key: {key}, with: [ControlLeft])");
+        let steps = [
+            vec![
+                click("dock/hierarchy/search"),
+                "Type(\"Sun\")".into(),
+                click("dock/hierarchy/entities/Sun"),
+                is("4.0"),
+            ],
+            set_in_game().into(),
+            // The undo of the game, and not that of the scene.
+            vec![step("KeyZ"), is("4.0"), step("KeyY"), is("9.0")],
+            vec![is_there("status/unsaved", false), play()],
+            vec![is("4.0"), is_there(CHIP, true)],
+            vec!["Tap(key: Escape)".into(), is_there(CHIP, false), is("4.0")],
+            set_in_game().into(),
+            vec![play(), is_there(CHIP, true), play(), play()],
+            vec![is_there(CHIP, false), is("4.0")],
+            set_in_game().into(),
+            vec![play(), is_there("status/unsaved", false)],
+            vec![
+                click("dock/viewport:0/Show"),
+                click("Changed While Playing/Keep"),
+            ],
+            vec![
+                is("9.0"),
+                is_there(CHIP, false),
+                is_there("status/unsaved", true),
+            ],
+            vec![step("KeyZ"), is("4.0"), is_there("status/unsaved", false)],
+            vec![step("KeyY"), is("9.0")],
+        ];
+        let steps: Vec<_> = steps.concat();
+        let frames = 3 + 7 * steps.len();
+        let steps = steps.iter().enumerate();
+        let steps = steps.map(|(at, step)| format!("(frame: {}, do: {step}),", 3 + 7 * at));
+        let steps = steps.collect::<Vec<_>>().join("\n");
+        let text = format!("(steps: [{steps}])");
+        dump("keep-after-play", &frames.to_string(), Some(&text));
+    }
+
     /// The popups of the default layout: a tab's menu, the play settings,
     /// the Hierarchy's rename field, the Inspector's Add Component menu and
     /// a colour picker.

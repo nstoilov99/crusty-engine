@@ -66,12 +66,16 @@ pub(super) struct ReadRows<'a> {
     pub help_key: &'a str,
     /// See [`Rows::mark`](super::rows::Rows::mark).
     pub mark: &'a str,
+    /// Why the rows between others that can be changed cannot: their tooltips say so.
+    pub why: &'a str,
     /// Of the same type: a row says where one of them is not the same.
     pub others: Cow<'a, [Value]>,
     path: Vec<Step>,
     /// Nothing is cut: a value that has no room beside its label is below it. Not for rows in
     /// the place of fields, which would be somewhere else then.
     pub is_whole: bool,
+    /// The value alone, over the whole width: its name stands elsewhere.
+    pub is_bare: bool,
     /// The line of the first value, for a button at its end.
     pub first: Option<Rect>,
     /// The field below the pointer.
@@ -107,9 +111,11 @@ impl<'a> ReadRows<'a> {
             pictures: None,
             help_key: "",
             mark: "",
+            why: "",
             others: Cow::Borrowed(others),
             path: Vec::new(),
             is_whole: false,
+            is_bare: false,
             first: None,
             pointed: None,
             is_live: false,
@@ -125,8 +131,13 @@ impl<'a> ReadRows<'a> {
     /// The row of `field` with another label.
     pub fn called(&mut self, ui: &mut Ui, label: &str, field: &Field, value: &Value) {
         let top = ui.cursor();
+        let help = match field.help.is_empty() || self.why.is_empty() {
+            true => format!("{}{}", field.help, self.why),
+            false => format!("{}\n{}", field.help, self.why),
+        };
         self.below(Step::Field(field.key.clone()), |rows| {
             let about = About {
+                help: &help,
                 help_key: rows.help_key,
                 mark: rows.mark,
                 ..About::of(label, field)
@@ -492,8 +503,21 @@ impl<'a> ReadRows<'a> {
         about: &About<'_>,
         value: impl FnOnce(&mut Self, &mut Ui, Rect),
     ) {
-        let Line { line, room } = line(ui, about, self.indent());
+        let Line { line, room } = match self.is_bare {
+            true => {
+                let all = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
+                Line {
+                    line: all,
+                    room: all,
+                }
+            }
+            false => line(ui, about, self.indent()),
+        };
         self.first.get_or_insert(line);
+        // Before the value: what that has to say goes before it.
+        if !self.why.is_empty() {
+            show_tooltip_for(ui, room, self.why);
+        }
         ui.named_field(about.label, |ui| value(self, ui, room));
     }
 
@@ -521,9 +545,9 @@ impl<'a> ReadRows<'a> {
 
     fn number(&mut self, ui: &mut Ui, about: &About<'_>, number: f32, unit: &str) {
         let shown = self.shown(number, unit);
-        self.row(ui, about, |_, ui, room| {
+        self.row(ui, about, |rows, ui, room| {
             number_slot(ui, room, &shown, unit);
-            all_digits(ui, room, &shown, number, unit);
+            all_digits(ui, room, &shown, number, unit, rows.why);
         });
     }
 
@@ -614,7 +638,7 @@ impl<'a> ReadRows<'a> {
                 let shown = fitted(ui, *number, &whole, inner);
                 // A script sees the small step that one decimal hides.
                 read_out(ui, inner, &[shown], &at_rest(*number, unit));
-                all_digits(ui, inner, &whole, *number, unit);
+                all_digits(ui, inner, &whole, *number, unit, rows.why);
             }
         });
     }
@@ -635,12 +659,14 @@ pub(super) fn axis_slot(ui: &mut Ui, cell: Rect, name: &str, color: Color) -> Re
     )
 }
 
-/// The number as the game has it, for one that is `shown` with fewer digits.
-fn all_digits(ui: &mut Ui, room: Rect, shown: &str, number: f32, unit: &str) {
+/// The number as the game has it, for one that is `shown` with fewer digits, and `why` nobody
+/// can change it.
+fn all_digits(ui: &mut Ui, room: Rect, shown: &str, number: f32, unit: &str, why: &str) {
     let whole = number.to_string();
     let is_whole = shown == whole || shown.strip_suffix(".0") == Some(&*whole);
     if !is_whole && ui.contains_pointer(room) {
-        show_tooltip_for(ui, room, &format!("{whole}{}", unit_suffix(unit)));
+        let text = format!("{whole}{}\n{why}", unit_suffix(unit));
+        show_tooltip_for(ui, room, text.trim_end());
     }
 }
 

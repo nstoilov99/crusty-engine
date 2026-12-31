@@ -41,6 +41,10 @@ pub trait Command: Send + Sync {
     fn is_of_ground(&self) -> bool {
         false
     }
+    /// The values that the user gave with it, also while it is undone.
+    fn asked(&self) -> &[Change] {
+        &[]
+    }
     /// For the menu and the console.
     fn description(&self) -> &str;
 }
@@ -321,6 +325,13 @@ impl CommandHistory {
         self.recording && !self.redo_stack.is_empty()
     }
 
+    /// The values that the edits gave which are not undone, one after another.
+    pub fn asked(&self) -> Vec<Change> {
+        let done = self.undo_stack.iter().map(|it| it.command.asked());
+        let open = self.open.iter().map(|(open, _)| open.asked());
+        done.chain(open).flatten().cloned().collect()
+    }
+
     pub fn undo_description(&self) -> Option<&str> {
         if let Some((open, _)) = &self.open {
             return Some(&open.description);
@@ -373,6 +384,8 @@ pub struct ChangeCommand {
     /// What the user edits: the object, a part of it and the place in that. `None` for
     /// what goes on with nothing.
     place: Option<(Uuid, Part, Vec<Step>)>,
+    /// See [`Command::asked`].
+    asked: Vec<Change>,
     /// What to change, one after another. Once that is done, the way back: only what is
     /// different, so that an undo leaves all else as it is by then.
     changes: Vec<(Uuid, Part, Put)>,
@@ -524,9 +537,11 @@ impl ChangeCommand {
     pub fn new(changes: Vec<Change>, description: impl Into<String>) -> Self {
         let first = changes.first();
         let place = first.map(|it| (it.id, it.part.clone(), it.path.clone()));
+        let asked = changes.clone();
         let changes = changes.into_iter();
         Self {
             place,
+            asked,
             changes: changes
                 .map(|it| (it.id, it.part, put(it.path, it.value)))
                 .collect(),
@@ -736,6 +751,14 @@ impl ChangeCommand {
     /// `later` was made after this one, and is undone together with it.
     fn take_in(&mut self, later: Self, doc: &SceneDocument) {
         self.description = later.description;
+        // A step of a drag has the places of the one before it.
+        let is_at =
+            |(a, b): (&Change, &Change)| (a.id, &a.part, &a.path) == (b.id, &b.part, &b.path);
+        if self.asked.len() == later.asked.len() && self.asked.iter().zip(&later.asked).all(is_at) {
+            self.asked = later.asked;
+        } else {
+            self.asked.extend(later.asked);
+        }
         let known = self.lists.iter().enumerate();
         let known: HashMap<Uuid, usize> = known.map(|(at, it)| (it.root(), at)).collect();
         for list in later.lists {
@@ -771,6 +794,10 @@ impl Command for ChangeCommand {
 
     fn did_all(&self) -> bool {
         !self.left_out
+    }
+
+    fn asked(&self) -> &[Change] {
+        &self.asked
     }
 
     fn description(&self) -> &str {

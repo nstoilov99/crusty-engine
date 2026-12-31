@@ -170,6 +170,8 @@ pub mod path_field;
 #[cfg(feature = "editor")]
 mod pick_list;
 mod picture;
+pub mod play_changes_crusty;
+pub mod play_edits;
 pub mod play_mode;
 pub mod play_settings;
 #[cfg(feature = "editor")]

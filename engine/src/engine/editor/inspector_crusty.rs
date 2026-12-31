@@ -41,6 +41,7 @@ use super::object_values::ObjectPick;
 use super::object_values_crusty::{object_value_rows, read_object_values, SceneObjects};
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
+use super::play_edits::why_fixed;
 use super::prefab_apply::Applied;
 use super::property_panel::{header, rows_area, section, Bar, BarAction, Header, Tile, BODY_X};
 use super::read_rows::{
@@ -80,6 +81,10 @@ const COPY_LIVE: BarAction<'static> = BarAction {
           the component.",
 };
 const PAUSED: &str = "Paused values";
+/// Why nothing can be changed while the game runs.
+const OF_SERVER: &str = "The server has the values while you are joined to it";
+const OF_GAME: &str = "The game made this, so there is nothing to change in the scene";
+const OF_PROJECT: &str = "Stop the game to change the scene and its settings";
 /// Of what it says when the search finds nothing.
 const NOTHING_H: f32 = 150.0;
 /// What a search field needs beside its hint: the glass, the edges and the \u{d7}.
@@ -113,6 +118,8 @@ pub struct InspectorPanelCtx<'a> {
     pub registry: &'a ComponentRegistry,
     pub selection: &'a Selection,
     pub play_mode: PlayMode,
+    /// The game that runs is joined to a server, which has the values.
+    pub is_online: bool,
     pub asset_browser: &'a mut AssetBrowserPanel,
     /// GPU-uploaded icon set (same map as the hierarchy panel); the color
     /// pickers use the `color-picker` stem for the eyedropper button.
@@ -167,6 +174,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 registry,
                 selection,
                 play_mode,
+                is_online,
                 asset_browser,
                 icons,
                 keymap,
@@ -214,8 +222,15 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
             if ids.len() != selection.count() && !read_only {
                 return;
             }
+            // Why nothing of it can be changed while the game runs.
+            let fixed = match read_only {
+                true if *is_online => Some(OF_SERVER),
+                true if ids.len() != selection.count() => Some(OF_GAME),
+                _ => None,
+            };
             let shown = Shown {
                 scene: *scene,
+                fixed,
                 icons,
                 help_key: keymap
                     .chord_label(Action::COMPONENT_HELP)
@@ -230,7 +245,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                     registry,
                     entities: selection.all(),
                 },
-                parts: match read_only {
+                parts: match fixed.is_some() {
                     true => Vec::new(),
                     false => {
                         let all = selection.all().iter();
@@ -245,7 +260,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 let top = ui.cursor().y;
                 if read_only {
                     let paused = *play_mode == PlayMode::Paused;
-                    read_components(ui, panel, &shown, asset_browser, paused);
+                    running_components(ui, panel, &shown, asset_browser, paused);
                     say_nothing_found(ui, panel, top);
                     return;
                 }
@@ -326,7 +341,7 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, mod
             ui.painter().text_family(at, &id, font, dim, None, mono);
             if read_only {
                 let small = Rect::from_min_max(small.min, Pos2::new(end - 6.0, small.max.y));
-                say_read_only(ui, small);
+                say_playing(ui, small, shown.fixed);
                 return;
             }
             let registry = shown.targets.registry.iter();
@@ -337,7 +352,7 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, mod
             }
         }
         _ if read_only => {
-            say_read_only(ui, small);
+            say_playing(ui, small, shown.fixed);
             return;
         }
         // More than there is room for.
@@ -428,7 +443,7 @@ fn render_scene_settings(
     let header = header(ui, tile);
     if read_only {
         header.say(ui, name, "");
-        say_read_only(ui, header.small);
+        say_playing(ui, header.small, Some(OF_PROJECT));
     } else {
         header.say(ui, name, about);
     }
@@ -906,6 +921,8 @@ fn row_path(ui: &mut Ui, path: &str) {
 /// The objects that the panel shows, and all that their rows need.
 struct Shown<'a> {
     scene: SceneView<'a>,
+    /// Why all of it is only to read: it is of a game that runs.
+    fixed: Option<&'static str>,
     icons: &'a HashMap<String, TextureId>,
     /// That of [`Action::COMPONENT_HELP`].
     help_key: String,
@@ -1002,6 +1019,13 @@ impl Shown<'_> {
         let instance = self.scene.get::<&Instance>(part.root).ok()?;
         let name = instance.base.as_ref()?.part(&part.at)?.name.clone();
         Some((self.scene.id_of(part.root)?, change, Value::Text(name)))
+    }
+
+    /// Why the component `key` of one of them cannot be changed while the game runs.
+    fn why_fixed(&self, key: &str) -> Option<&'static str> {
+        let mut each = self.targets.entities.iter();
+        let of_one = || each.find_map(|it| why_fixed(self.scene, *it, key));
+        self.fixed.or_else(of_one)
     }
 
     fn is_one(&self) -> bool {
@@ -1202,8 +1226,8 @@ struct Live<'a> {
 
 /// The components while the game runs: what the game does with them first, under one
 /// title, then what they are set to, in the rows and the places that they have while the
-/// game does not run. Nothing here can be changed.
-fn read_components(
+/// game does not run. Values can be changed until Stop, but for those that `why_fixed` names.
+fn running_components(
     ui: &mut Ui,
     panel: &mut InspectorPanel,
     shown: &Shown<'_>,
@@ -1258,13 +1282,15 @@ fn read_components(
             return;
         };
         let key = &ty.key;
+        let fixed = shown.why_fixed(key);
         let bar = Bar {
+            is_changed: shown.is_changed(ty),
             mark: &shown.search,
             more: Some(shown.icon("more")),
             action: cannot_copy(&values).is_none().then_some(COPY_LIVE),
             ..Bar::new(shown.icon(icon_of(key)), &title)
         };
-        // Nothing of it can be changed now, but what is found while the game runs can be kept.
+        // What the game itself has found can be kept, too.
         let menu = ComponentMenu {
             help: Some(&shown.help_key),
             values: Some(ValuesMenu::Live {
@@ -1278,7 +1304,15 @@ fn read_components(
             if let Some(entity) = note_strips(ui, shown, &notes_of_all(key, panel, shown)) {
                 panel.request = Some(InspectorRequest::Select(entity));
             }
+            in_groups(&mut fields);
+            let Some(why) = fixed else {
+                let back = shown.back_of(key);
+                component_rows(ui, panel, shown, assets, key, &fields, &values, &back);
+                return;
+            };
             let mut rows = ReadRows::new(&objects, others);
+            // The head says why there is nothing to change at all.
+            rows.why = if shown.fixed.is_none() { why } else { "" };
             rows.help_key = &shown.help_key;
             rows.mark = &shown.search;
             rows.is_moving = key == TRANSFORM && !paused;
@@ -1286,7 +1320,6 @@ fn read_components(
                 assets: &mut *assets,
                 icons: shown.icons,
             });
-            in_groups(&mut fields);
             let mut group = "";
             for field in fields {
                 if field.group != group {
@@ -1503,31 +1536,39 @@ fn shown_fields<'a>(
     (all || !fields.is_empty()).then_some(fields)
 }
 
-/// Says once for the whole panel why nothing in it can be changed: in the small line of the
-/// header, so that no row is lower than before. The keys and the state itself are in the
-/// picture.
-fn say_read_only(ui: &mut Ui, line: Rect) {
-    const WHY: &str = "Read-only while the game runs";
+/// Says once for the whole panel what becomes of an edit while the game runs, or `fixed`, why
+/// there can be none: in the small line of the header, so that no row is lower than before.
+/// The keys and the state itself are in the picture.
+fn say_playing(ui: &mut Ui, line: Rect, fixed: Option<&str>) {
     let style = ui.style();
     let (font, color) = (style.fonts.body, style.palette.text);
     let mut painter = ui.painter();
+    let (name, texts) = match fixed {
+        Some(_) => ("read-only", ["Read-only while the game runs", "Read-only"]),
+        None => (
+            "playing",
+            ["Playing. Values go back at Stop", "Values go back at Stop"],
+        ),
+    };
     // The longest that has room.
-    let texts = ["Read-only. Values go back at Stop", WHY, "Read-only"];
     let fits = |text: &&str| painter.measure_text(text, font, None).x <= line.width();
-    let text = texts.into_iter().find(fits).unwrap_or(texts[2]);
+    let text = texts.into_iter().find(fits).unwrap_or(texts[1]);
     let height = painter.measure_text(text, font, None).y;
     // Larger than the line below a name is: up from where that ends.
     let at = Pos2::new(line.min.x, line.max.y - height);
     let all = Rect::from_min_max(at, line.max);
     painter.text(at, text, font, color, None);
-    ui.name_next("read-only");
-    let id = Id::new("inspector read-only");
+    ui.name_next(name);
+    let id = Id::new("inspector playing");
     ui.record(id, WidgetKind::Label, text, all);
     if ui.contains_pointer(all) {
-        let tip = format!(
-            "{WHY}\nStop puts every value back. To keep some, use Copy Values on the bar of the \
-             component, then paste them after Stop."
-        );
+        let tip = match fixed {
+            Some(why) => format!("{}\n{why}", texts[0]),
+            None => format!(
+                "{}\nChange what you like while the game runs. After Stop you can keep it.",
+                texts[0]
+            ),
+        };
         show_tooltip_for(ui, all, &tip);
     }
 }
@@ -2367,6 +2408,7 @@ mod tests {
         history: CommandHistory,
         said: Vec<String>,
         mode: PlayMode,
+        is_online: bool,
         width: f32,
     }
 
@@ -2391,6 +2433,7 @@ mod tests {
                 history: CommandHistory::new(1000),
                 said: Vec::new(),
                 mode: PlayMode::Edit,
+                is_online: false,
                 width: 400.0,
             })
         }
@@ -2449,6 +2492,7 @@ mod tests {
                 registry: &self.registry,
                 selection: &selection,
                 play_mode: self.mode,
+                is_online: self.is_online,
                 asset_browser: &mut self.assets,
                 icons: &Default::default(),
                 keymap: &Default::default(),
@@ -3862,6 +3906,8 @@ mod tests {
             return;
         };
         let mut dice = Dice::new(9);
+        // The server has the values. Else most of them are fields: see below.
+        screen.is_online = true;
         screen.mode = PlayMode::Playing;
         let types: Vec<_> = screen.registry.iter().map(|it| it.ty.clone()).collect();
         for ty in types {
@@ -3895,6 +3941,49 @@ mod tests {
                 assert!(!add.enabled && !screen.has("Name/Name"));
             }
         }
+    }
+
+    /// Nothing but what physics makes a body of, and what the game itself writes.
+    #[test]
+    fn the_values_of_a_running_game_are_fields() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show_text("RigidBody", "(gravity_scale: 0.5)");
+        let mut parts = screen.registry.build([]);
+        parts.add(PointLight::default()).add(Transform::default());
+        let entity = screen.entity;
+        screen.world.insert(entity, parts.build()).expect("there");
+        let kinds = |screen: &mut Screen, mode: PlayMode| {
+            screen.mode = mode;
+            screen.at("filter");
+            ["Point Light", "Rigid Body", "Transform"].map(|title| {
+                let fields = screen.fields(title);
+                let of_bar = |it: &str| it.ends_with("/menu") || it.ends_with("/action");
+                let mut fields = fields.iter().filter(|(name, _)| !of_bar(name));
+                fields.any(|(_, kind)| *kind != WidgetKind::Label)
+            })
+        };
+        assert_eq!(kinds(&mut screen, PlayMode::Edit), [true; 3]);
+        for mode in [PlayMode::Playing, PlayMode::Paused] {
+            // A body moves the object, so its place is only to read.
+            assert_eq!(kinds(&mut screen, mode), [true, false, false], "{mode:?}");
+        }
+        screen.world.remove_one::<RigidBody>(entity).expect("there");
+        let light_and_place = kinds(&mut screen, PlayMode::Playing);
+        assert_eq!(light_and_place, [true, false, true]);
+        assert_eq!(screen.says("playing"), "Playing. Values go back at Stop");
+
+        screen.is_online = true;
+        assert_eq!(kinds(&mut screen, PlayMode::Playing), [false; 3]);
+        assert_eq!(screen.says("read-only"), "Read-only while the game runs");
+        // One that the game made has no place in the scene.
+        screen.is_online = false;
+        screen
+            .world
+            .remove_one::<EntityGuid>(entity)
+            .expect("there");
+        assert_eq!(kinds(&mut screen, PlayMode::Playing), [false; 3]);
     }
 
     /// Two walks go through a value, one for fields and one for texts. A row of the one is
@@ -3933,6 +4022,7 @@ mod tests {
             screen.show(&ty.key, &dice.of_type(ty, 0));
             let mut rows_in = |mode| {
                 screen.mode = mode;
+                screen.is_online = mode != PlayMode::Edit;
                 screen.at("filter");
                 let paths = screen.fields(&title).into_iter().map(|(path, _)| path);
                 paths.collect::<Vec<_>>()
@@ -4122,14 +4212,12 @@ mod tests {
         screen.world.insert_one(entity, movement).expect("there");
         screen.at("filter");
         for (field, says) in [
-            ("read-only", "Read-only. Values go back at Stop"),
+            ("playing", "Playing. Values go back at Stop"),
             ("Live/Character Movement/Grounded", "Grounded"),
             ("Live/Character Movement/Speed", "1.6 m/s"),
             // It has one decimal on the screen, and a script reads them all.
             ("Live/Character Movement/Velocity/z", "-1.26"),
             ("Live/Character Movement/Climbing to", "Not now"),
-            ("Character Movement/Walk speed", "1.6 m/s"),
-            ("Character Movement/Turn rate", "720.0 °/s"),
         ] {
             assert_eq!(screen.says(field), says, "{field}");
         }

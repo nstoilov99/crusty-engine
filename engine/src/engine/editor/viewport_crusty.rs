@@ -20,6 +20,8 @@ use crusty_gui::widgets::{
 
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
 use super::icons::{own_colors, paint_icon};
+use super::play_changes_crusty::ChangesAnswer;
+use super::play_edits::PlayChanges;
 use super::play_mode::PlayView;
 use super::sculpt_mode::{brush, BrushInput, BrushSummary, Ground, SculptMode};
 use super::viewport::{
@@ -86,6 +88,8 @@ pub struct ViewportPanelCtx<'a> {
     pub selection: &'a Selection,
     pub scene: SceneView<'a>,
     pub play: PlayView,
+    /// What was changed while it ran, until somebody keeps it or lets it go.
+    pub changes: Option<&'a PlayChanges>,
     /// SVG file stem → crusty texture id.
     pub icons: &'a HashMap<String, TextureId>,
     /// The host leaf's tab strip is hidden — the corner triangle occupies
@@ -147,6 +151,8 @@ pub struct ViewportAction {
     pub dropped: Option<(String, glam::Vec2)>,
     /// Bring what is selected into view, as Focus Selection does.
     pub frame_selection: bool,
+    /// What is to become of what was changed while the game ran.
+    pub changes: Option<ChangesAnswer>,
 }
 
 /// A click on the picture itself, not on a tool or a handle.
@@ -201,6 +207,8 @@ struct Overlay {
     show_tabs: Option<Rect>,
     /// The arrow to a selection that is out of view, and which way that is.
     arrow: Option<(Rect, Vec2)>,
+    /// The chip about what was changed while the game ran.
+    changes: Option<Rect>,
 }
 
 /// How wide the groups are whose width comes from their text.
@@ -269,6 +277,7 @@ impl Overlay {
             compass,
             show_tabs,
             arrow: None,
+            changes: None,
         }
     }
 
@@ -295,7 +304,14 @@ impl Overlay {
     /// Whether the pointer at `at` is on one of them, and not on the picture.
     fn covers(&self, at: Pos2, camera: &EditorCamera) -> bool {
         let arrow = self.arrow.map(|(rect, _)| rect);
-        let groups = [self.snap, self.view, self.speed, self.show_tabs, arrow];
+        let groups = [
+            self.snap,
+            self.view,
+            self.speed,
+            self.show_tabs,
+            arrow,
+            self.changes,
+        ];
         let on_compass = self
             .compass
             .is_some_and(|center| viewport_compass::covers(center, camera, at));
@@ -357,6 +373,11 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         let middle = super::viewport::middle_of(ctx.scene.world(), &selected);
         let away = middle.and_then(|at| out_of_view(ctx.camera, at));
         overlay.arrow = away.and_then(|away| Some((arrow_rect(image_rect, away)?, away)));
+    }
+    let changes = ctx.changes.filter(|_| ctx.play.mode == PlayMode::Edit);
+    if let Some(changes) = changes {
+        let width = changes_width(ui, changes.len());
+        overlay.changes = overlay.chip(image_rect, width);
     }
     let in_panel = ui.contains_pointer(image_rect);
     let pointer = ui.ctx().input.pointer_pos;
@@ -642,6 +663,9 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     }
 
     play_frame(ui, image_rect, &overlay, ctx.play);
+    if let Some((changes, rect)) = changes.zip(overlay.changes) {
+        action.changes = changes_chip(ui, rect, changes.len());
+    }
     // With the pointer over the picture, Tab starts at its tools.
     if *ctx.viewport_hovered {
         ui.ctx_mut().memory.tab_starts_here();
@@ -867,6 +891,65 @@ fn play_chip(play: PlayView, color: Color) -> Chip<'static> {
     }
 }
 
+const KEEP: [(&str, ChangesAnswer, &str); 3] = [
+    (
+        "Keep",
+        ChangesAnswer::Keep,
+        "Keep\nPuts them into the scene, as one step that Undo takes back.",
+    ),
+    ("Show", ChangesAnswer::Show, "Show what was changed"),
+    (
+        "Discard",
+        ChangesAnswer::Discard,
+        "Discard (Esc)\nThe scene stays as it was before Play.",
+    ),
+];
+
+/// How many values were changed while the game ran.
+fn changes_text(count: usize) -> String {
+    match count {
+        1 => "1 value changed while playing".into(),
+        count => format!("{count} values changed while playing"),
+    }
+}
+
+fn changes_width(ui: &mut Ui, count: usize) -> f32 {
+    let font = ui.style().fonts.body;
+    let text = changes_text(count);
+    let mut painter = ui.painter();
+    let text = painter.measure_text_family(&text, font, None, FontFamily::Medium);
+    let buttons = KEEP.map(|(label, ..)| Button::new(label).desired_size(ui).x + CHIP_GAP);
+    (CHIP_PAD + text.x + CHIP_PART - CHIP_GAP + buttons.iter().sum::<f32>() + GROUP_PAD).ceil()
+}
+
+/// After Stop, where the state of the game was: the way to keep what was changed.
+fn changes_chip(ui: &mut Ui, rect: Rect, count: usize) -> Option<ChangesAnswer> {
+    let style = ui.style();
+    let text = changes_text(count);
+    let id = ui.alloc_id("vp_changes");
+    ui.name_next("play changes");
+    ui.record(id, crusty_gui::ui_tree::WidgetKind::Label, &text, rect);
+    group(ui, rect);
+    let font = style.fonts.body;
+    let at = Pos2::new(rect.min.x + CHIP_PAD, rect.center().y - font * 1.25 * 0.5);
+    let (color, medium) = (style.palette.text, FontFamily::Medium);
+    let used = ui
+        .painter()
+        .text_family(at, &text, font, color, None, medium);
+    let mut x = at.x + used.x + CHIP_PART;
+    let mut answer = None;
+    for (label, does, tip) in KEEP {
+        let button = Button::new(label).tooltip(tip);
+        let size = Vec2::new(button.desired_size(ui).x, BUTTON_H);
+        let at = Rect::from_min_size(Pos2::new(x, rect.min.y + GROUP_PAD), size);
+        if button.at(at).show(ui).clicked {
+            answer = Some(does);
+        }
+        x += size.x + CHIP_GAP;
+    }
+    answer
+}
+
 /// A key with the gap to what it does.
 fn cap_width(ui: &mut Ui, key: &str) -> f32 {
     HintStrip::new(&[(key, "")]).width(ui)
@@ -950,7 +1033,8 @@ fn draw_overlay(
         camera_speed_button(ui, Rect::from_min_size(at, size), icon, speed, settings);
     }
     let brush = ground.and_then(|it| it.summary(shift));
-    if let Some(brush) = brush {
+    // Both want one place, and the brush says less.
+    if let Some(brush) = brush.filter(|_| overlay.changes.is_none()) {
         brush_chip(ui, image, overlay, &brush);
     }
     let mode = ctx.camera.current_mode();
