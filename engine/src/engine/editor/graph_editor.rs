@@ -8862,8 +8862,14 @@ mod tests {
             let on_screen = |x: f32, pan: f32| (x - pan) * view.zoom;
             let (left, right) = (on_screen(0.0, view.pan.x), on_screen(width, view.pan.x));
             let (top, bottom) = (on_screen(0.0, view.pan.y), on_screen(height, view.pan.y));
-            assert!(left >= 47.9 && right <= vp.x - 47.9, "{width}: {left} {right}");
-            assert!(top >= 47.9 && bottom <= vp.y - 47.9, "{height}: {top} {bottom}");
+            assert!(
+                left >= 47.9 && right <= vp.x - 47.9,
+                "{width}: {left} {right}"
+            );
+            assert!(
+                top >= 47.9 && bottom <= vp.y - 47.9,
+                "{height}: {top} {bottom}"
+            );
         }
         // A small one is not blown up.
         let small = opening_view((Vec2::ZERO, Vec2::new(200.0, 100.0)), vp, 0.1);

@@ -661,7 +661,8 @@ impl Page<'_> {
         for ((text, (family, font, color)), size) in parts.into_iter().zip(sizes) {
             // On one line, whichever font is taller.
             let at = Pos2::new(x, line.max.y - size.y);
-            ui.painter().text_family(at, text, font, color, None, family);
+            ui.painter()
+                .text_family(at, text, font, color, None, family);
             x += size.x;
         }
     }
