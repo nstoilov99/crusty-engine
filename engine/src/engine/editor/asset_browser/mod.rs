@@ -220,7 +220,7 @@ impl AssetBrowserPanel {
                     self.type_filter.clear();
                 }
                 let folder = path.parent().unwrap_or(Path::new(""));
-                if !path.starts_with(&self.current_folder) {
+                if folder != self.current_folder {
                     self.current_folder = folder.to_path_buf();
                 }
                 self.selection.select(id);
@@ -245,12 +245,8 @@ impl AssetBrowserPanel {
             },
             asset_types: (!self.type_filter.is_empty()).then(|| self.type_filter.clone()),
             tags: None,
-            folder: if self.current_folder.as_os_str().is_empty() {
-                None
-            } else {
-                Some(self.current_folder.clone())
-            },
-            include_subfolders: true,
+            folder: Some(self.current_folder.clone()),
+            include_subfolders: !self.search_text.is_empty() || !self.type_filter.is_empty(),
             sort_by: SortCriteria::Name,
             sort_ascending: true,
         }
@@ -271,9 +267,7 @@ impl AssetBrowserPanel {
         // Expand parent folders
         let mut current = folder.as_path();
         while let Some(parent) = current.parent() {
-            if !parent.as_os_str().is_empty() {
-                self.folder_expanded.insert(parent.to_path_buf());
-            }
+            self.folder_expanded.insert(parent.to_path_buf());
             current = parent;
         }
     }

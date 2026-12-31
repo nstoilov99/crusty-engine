@@ -502,8 +502,7 @@ impl AssetRegistry {
 
         if let Ok(entries) = std::fs::read_dir(&full_path) {
             for entry in entries.filter_map(|e| e.ok()) {
-                let entry_path = entry.path();
-                if entry_path.is_dir() {
+                if entry.file_type().is_ok_and(|ty| ty.is_dir()) {
                     // Calculate relative path from root
                     let folder_relative = if relative_path.as_os_str().is_empty() {
                         PathBuf::from(entry.file_name())
@@ -523,7 +522,7 @@ impl AssetRegistry {
 
     /// Generate a folder tree structure
     pub fn get_folder_tree(&self) -> FolderNode {
-        let mut root = FolderNode::new("assets".to_string(), PathBuf::new());
+        let mut root = FolderNode::new("Content".to_string(), PathBuf::new());
 
         // Count assets per folder
         let mut folder_counts: HashMap<PathBuf, usize> = HashMap::new();
