@@ -395,6 +395,12 @@ impl App {
             self.close_scene(id);
             return;
         };
+        // The question is about this tab, so it is the one in front while it is asked. A
+        // game that runs is not stopped for that.
+        if self.play_mode() == PlayMode::Edit {
+            self.switch_to_scene(id);
+            self.editor.ui.crusty_dock.open_viewport_tab(id);
+        }
         self.editor.services.dialogs.save_discard_cancel(
             ("close_scene", id),
             format!("Unsaved {}", scene.kind()),
@@ -478,6 +484,10 @@ impl App {
             kind,
             key: key.clone(),
         };
+        // The same for a document: one sees what one is asked about.
+        if let Some(asked) = tab_of(&(kind, key.clone())) {
+            self.show_tab(asked);
+        }
         self.editor.services.dialogs.save_discard_cancel(
             ("close_document", tab),
             format!("Unsaved {}", kind.document_name().unwrap_or("Changes")),
