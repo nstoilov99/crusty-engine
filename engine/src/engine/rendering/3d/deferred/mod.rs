@@ -16,6 +16,7 @@ pub mod plankton;
 pub mod shadow_pass;
 pub mod sky_pass;
 pub mod ssao_pass;
+pub mod supersample;
 
 pub use debug_view_pass::DebugView;
 pub use deferred_renderer::*;

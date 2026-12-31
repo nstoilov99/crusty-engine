@@ -66,6 +66,7 @@ const HEADLESS_ONLY: &[&str] = &[
     "--bench-world",
     "--bench-lights",
     "--every-light",
+    "--supersample",
     "--hour",
     "--day-minutes",
     "--offset",
@@ -91,6 +92,7 @@ const STANDALONE_ONLY: &[&str] = &[
     "--bench-world",
     "--bench-lights",
     "--every-light",
+    "--supersample",
     "--hour",
     "--day-minutes",
 ];
@@ -150,6 +152,8 @@ pub struct HeadlessOptions {
     /// `--every-light`: `FramePacket::every_light`.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub every_light: bool,
+    /// `--supersample`: `OffscreenConfig::supersample`.
+    pub supersample: bool,
     /// `--hour`: what the scene's `Sky` starts with.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub hour: Option<f32>,
@@ -335,6 +339,13 @@ impl HeadlessOptions {
             ))?),
             None => None,
         };
+        let supersample = is_given(args, "--supersample");
+        if supersample && timings.is_some() {
+            return Err("--timings: a supersampled frame is drawn many times".into());
+        }
+        if supersample && debug_view != DebugView::None {
+            return Err("--supersample: only of the picture, and of no --debug-view".into());
+        }
         let bench_world = parsed(args, "--bench-world", 0)?;
         let bench_lights = parsed(args, "--bench-lights", 0)?;
         if bench_lights > 0 && bench_world == 0 {
@@ -367,6 +378,7 @@ impl HeadlessOptions {
             bench_world,
             bench_lights,
             every_light: is_given(args, "--every-light"),
+            supersample,
             hour,
             day_minutes,
             offset,
@@ -434,6 +446,7 @@ impl HeadlessOptions {
         OffscreenConfig {
             size: self.size,
             capture_frames: self.capture_frames.clone(),
+            supersample: self.supersample,
             timings: self.timings.is_some(),
         }
     }

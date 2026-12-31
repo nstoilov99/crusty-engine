@@ -8,6 +8,7 @@ ec0e55af5040d5ff cull/cull_commands.comp
 2eed0e868938bb4b cull/cull_list.comp
 7fa68aa5332cd04c cull/cull_sum.comp
 8534e17231415d2e cull/cull_test.comp
+d6542e2cf2e6fd39 deferred/accumulate.frag
 bfb651f61324c249 deferred/bloom_downsample.frag
 bd5de1eae449b874 deferred/bloom_threshold.frag
 5ef56fc66014f204 deferred/bloom_upsample.frag

@@ -1422,7 +1422,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   failed run.
 - **Add a scenario** to your track's file in `tests/visual/`, run
   `cargo xtask verify --bless <name>`, look at the capture, and commit the
-  new folder under `tests/visual/golden/`.
+  new folder under `tests/visual/golden/`. A scene that only a test needs goes
+  into `tests/visual/project/`, with `project` in the scenario: in `content/`
+  the editor would list it, in the goldens too.
 - **A scenario with a server** (`server: {"<SQL>": "<rows as JSON>"}`) runs only with `cargo xtask verify --server`,
   which runs no other. Each one gets a server on a free port, with the module, the world and the abilities of this
   checkout, and is the server of the editor's Play settings. The run works on a copy of the project, publishes
@@ -1430,8 +1432,23 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   not run it: run it after a change to the table editor, `publish-data` or the abilities on the server. The path of the checkout must have
   no space in it.
 - **`--bless` does not get past everything.** A counter above its scenario's
-  `limits` and an image that differs from the scenario in `golden_of` still
-  fail.
+  `limits`, an image that differs from the scenario in `golden_of` and one that
+  looks too little like the scenario in `similar_to` still fail, and so does
+  a `trail`.
+- **What anti-aliasing is held to is `--supersample`.** It draws each captured
+  frame 16 times, at the centres of a 4 x 4 grid in the pixel, and takes the
+  mean before bloom and tone mapping. It is one frame, not a frozen game: the
+  render thread draws one packet again and again, and moves the particles in
+  the first drawing only. A new step that goes on from frame to frame needs
+  the same (`sample` in `DeferredRenderer::render`).
+- **The similarity of a whole picture says little about anti-aliasing.** Flat
+  areas are alike in any case: without any, `reference_ssao` has 0.998 with its
+  reference, `greybox` 0.999 and `wires` 0.986. At the edges alone they have
+  0.969, 0.971 and 0.926, so give `similar_to` its `edges`. A limit that the
+  picture without anti-aliasing would pass too fails the scenario.
+  What a scenario is held to in `similar_to` or `trail` must have the same
+  arguments, but for `--supersample`: at another hour or speed the pictures say
+  nothing about edges or trails.
 - **Bless only what you meant to change.** `--bless` replaces every golden
   that differs, so name the scenarios. A PR that blesses shows the before,
   after and difference images in its description: after a bless they are the

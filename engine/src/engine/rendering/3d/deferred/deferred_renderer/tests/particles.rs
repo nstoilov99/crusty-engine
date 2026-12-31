@@ -16,7 +16,7 @@ const EYE: Vec3 = Vec3::new(3000.0, -2000.0, 50.0);
 const PLACE: Vec3 = Vec3::new(3010.0, -2000.0, 50.0);
 
 /// One particle that stays where it is, emitted in the first frame.
-fn emitter(at: Vec3) -> PlanktonEmitterFrameData {
+pub(super) fn emitter(at: Vec3) -> PlanktonEmitterFrameData {
     PlanktonEmitterFrameData {
         entity_guid: uuid::Uuid::from_u128(1),
         world_transform: Mat4::from_translation(at).to_cols_array_2d(),
