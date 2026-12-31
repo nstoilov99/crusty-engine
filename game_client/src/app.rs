@@ -2100,8 +2100,7 @@ impl App {
             MenuAction::ResetAllLayouts => self.editor.services.dialogs.confirm(
                 "reset all layouts",
                 "Reset All Layouts?",
-                "The panels go back to where they were at first, for every kind of \
-                 document. Layouts that you saved under a name stay."
+                "Restore the default panel positions for all document types? Named layouts will be kept."
                     .to_string(),
                 DialogButtons::Resets("Reset All Layouts"),
                 DialogActions::confirm(EditorAction::ResetAllLayouts),
