@@ -91,12 +91,7 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
             painter.hovered_row(rect, rounding, &style);
         }
         if shows_focus {
-            painter.rect_stroke(
-                rect,
-                rounding,
-                style.metrics.border,
-                style.palette.focus_ring,
-            );
+            painter.row_focus_ring(rect, rounding, &style);
         }
 
         let text_color = if is_selected {

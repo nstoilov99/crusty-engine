@@ -200,6 +200,11 @@ impl<'a> Painter<'a> {
         self.rect_stroke(around, round, FOCUS_W, style.palette.focus_ring);
     }
 
+    /// The same ring inside of `rect`, for a row that others touch.
+    pub fn row_focus_ring(&mut self, rect: Rect, rounding: impl Into<Rounding>, style: &Style) {
+        self.rect_stroke(rect, rounding, FOCUS_W, style.palette.focus_ring);
+    }
+
     // ── selection ────────────────────────────────────────────────────────
 
     /// Behind a selected row: the neutral selection surface, and an accent

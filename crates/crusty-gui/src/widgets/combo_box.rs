@@ -328,7 +328,7 @@ impl ComboBox {
         let focus_id = id.with("popup_focus");
         let mut measured_h = None;
         if is_open {
-            let popup_w = popup_width(ui);
+            let popup_w = popup_width(ui).max(trigger_rect.width());
             let dropdown_root = id.with("popup");
             let dropdown_pos =
                 super::popup_pos(ui, popup_area_id, trigger_rect, popup_w, trigger_h, 2.0);
