@@ -634,7 +634,7 @@ folder, with every mistake; `--write` also brings a file that was edited by hand
 checks it with the same code as everybody (`combat::Abilities::read`). All rows and their hash in `config` change in one step, or nothing does.
 
 ```
-abilities.table ──> fill_collision (AbilityFile) ──> publish_abilities ──> ability, config.abilities_hash ──> SpacetimeNetClient::abilities
+abilities.table ──> fill_world (AbilityFile) ──> publish_abilities ──> ability, config.abilities_hash ──> SpacetimeNetClient::abilities
                       host, publish.ps1, publish-data    checks again           cast, end of a cast, hit            one whole set, by its hash
 ```
 

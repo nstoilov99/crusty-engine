@@ -1,4 +1,4 @@
-//! `cargo xtask fill-collision`, which makes published databases a world and gives them
+//! `cargo xtask fill-world`, which makes published databases a world and gives them
 //! its collision and abilities, for a server elsewhere (`server/publish.ps1`). `cargo xtask
 //! collision-check`, which tries that on a server of its own.
 
@@ -9,8 +9,8 @@ use crate::project::{cargo, root};
 use crate::spacetime::{Throwaway, address, check_cli, rows_at};
 use crate::world::{Division, Filler, Found, check_protocol, find_world, login};
 
-const USAGE: &str = "usage: cargo xtask fill-collision [--zones] --server <address or name> --module <name>\n       \
-                     cargo xtask fill-collision [--zones] --check [--wipe] --server <address or name> --module <name>  (before a publish)";
+const USAGE: &str = "usage: cargo xtask fill-world [--zones] --server <address or name> --module <name>\n       \
+                     cargo xtask fill-world [--zones] --check [--wipe] --server <address or name> --module <name>  (before a publish)";
 
 /// `--check` finds all that can go wrong before the publish, and sends nothing. With
 /// `--wipe` the publish is to delete the database, so it may be of an older protocol.
@@ -139,9 +139,9 @@ mod tests {
         let script = std::fs::read_to_string(root().join("server/publish.ps1"));
         let script = script.expect("the script");
         let find = |line: &str| script.find(&format!("\n{line}")).expect(line);
-        let check = find("    cargo xtask fill-collision --check @checkArgs --server $Server");
+        let check = find("    cargo xtask fill-world --check @checkArgs --server $Server");
         let publish = find("& spacetime @modArgs");
-        let fill = find("    cargo xtask fill-collision --server $Server --module $Module");
+        let fill = find("    cargo xtask fill-world --server $Server --module $Module");
         assert!(check < publish && publish < fill && fill < find("exit 0"));
     }
 }

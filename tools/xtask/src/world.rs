@@ -1,6 +1,6 @@
 //! A world on a server: one database, or one for each zone of the world manifest. What
 //! there is of it, whether it can go on, how it is published, and the program
-//! `fill_collision` of `game_client_net`, which gives it its zones, collision and abilities.
+//! `fill_world` of `game_client_net`, which gives it its zones, collision and abilities.
 
 use std::fs;
 use std::io::Write;
@@ -78,7 +78,7 @@ impl Filler {
         only_data_of: Option<&Path>,
     ) -> Result<Self, String> {
         let filler = Self {
-            program: build_tool("game_client_net", "fill_collision", release)?,
+            program: build_tool("game_client_net", "fill_world", release)?,
             division,
             content: only_data_of.map_or_else(|| root().join("content"), Path::to_path_buf),
             world: world.to_string(),

@@ -1,4 +1,4 @@
-//! `fill_collision <server> <world> <content>`: makes the published database `<world>`
+//! `fill_world <server> <world> <content>`: makes the published database `<world>`
 //! a world of one zone, with the cooked collision of its scene and the abilities from the
 //! `content` folder. With `--zones` it is a zone for each one in the world manifest, and
 //! all their databases have to be published.
@@ -31,9 +31,9 @@ use game_shared::world_manifest::WorldManifest;
 use game_shared::zones::{self, from_manifest, Division, Zone};
 
 const USAGE: &str = "\
-usage: fill_collision [--zones] <server> <world> <content>  (stdin: the login, and what --databases prints)
-       fill_collision [--zones] --databases <world> [--data] <content>
-       fill_collision --abilities <server> <content>  (stdin: the login, and the name of each database)";
+usage: fill_world [--zones] <server> <world> <content>  (stdin: the login, and what --databases prints)
+       fill_world [--zones] --databases <world> [--data] <content>
+       fill_world --abilities <server> <content>  (stdin: the login, and the name of each database)";
 
 fn manifest_at(content: &str) -> PathBuf {
     Path::new(content).join(WORLD_MANIFEST)
