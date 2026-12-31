@@ -516,8 +516,11 @@ fn preview(
             ui.ctx_mut().paint.push(PaintCmd::PushClip(rect));
             for &(a, b) in &bind.skeleton {
                 if let (Some(a), Some(b)) = (project(a), project(b)) {
-                    ui.painter().line_segment(a, b, 1.5, st.palette.text);
-                    ui.painter().circle_filled(b, 2.5, st.palette.text);
+                    let mut painter = ui.painter();
+                    painter.line_segment(a, b, 3.5, st.palette.window);
+                    painter.line_segment(a, b, 1.5, st.palette.text);
+                    painter.circle_filled(b, 3.5, st.palette.window);
+                    painter.circle_filled(b, 2.0, st.palette.text);
                 }
             }
             ui.ctx_mut().paint.push(PaintCmd::PopClip);
