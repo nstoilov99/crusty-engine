@@ -11,8 +11,8 @@ use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::response::Response;
 use crusty_gui::widgets::{
-    format_number, paint_chevron, with_unit_of, ChevronDirection, DragValue, Label, Popup,
-    SelectableValue, Tooltip,
+    checkbox_lead, format_number, paint_checkbox, paint_chevron, with_unit_of, ChevronDirection,
+    DragValue, Label, Popup, SelectableValue, Tooltip,
 };
 
 use super::icons::paint_icon;
@@ -24,8 +24,8 @@ const LIST_W: f32 = 36.0;
 const VALUE_PAD: [f32; 2] = [6.0, 16.0];
 /// The size of the value in a split button: as the labels of the other tools.
 const VALUE_FONT: f32 = 12.0;
-/// Around the word of a switch that has no icon, both sides together.
-const WORD_PAD: f32 = 14.0;
+/// Between the word of a checkbox and the list of its steps.
+const WORD_GAP: f32 = 6.0;
 /// How high a tool is.
 pub(super) const TOOL_H: f32 = 24.0;
 /// Between two kinds of snapping, each of which is two parts already.
@@ -102,7 +102,7 @@ pub(super) struct SnapTool {
     pub name: &'static str,
     pub tooltip: &'static str,
     pub icon: &'static str,
-    /// The word on the switch, for one whose `icon` is empty.
+    /// The word of the checkbox that it is without an `icon`.
     pub word: &'static str,
     pub unit: &'static str,
     pub steps: &'static [f32],
@@ -126,7 +126,7 @@ impl SnapTool {
             return SWITCH_W;
         }
         let word = ui.painter().measure_text(self.word, VALUE_FONT, None).x;
-        (word.ceil() + WORD_PAD).max(SWITCH_W)
+        checkbox_lead(&ui.style()) + word.ceil() + WORD_GAP
     }
 
     /// Draws it with its top left at `at`, and says how wide it is. `off`: why it cannot be
@@ -157,8 +157,10 @@ impl SnapTool {
         let split = split_button_chrome(
             ui,
             Rect::from_min_size(at, Vec2::new(width, TOOL_H)),
-            icons.get(self.icon).copied(),
-            self.word,
+            match self.icon {
+                "" => Face::Checkbox(self.word),
+                icon => Face::Icon(icons.get(icon).copied(), "\u{2022}"),
+            },
             Some((*on, switch_w)),
             &self.text(*step),
             self.name,
@@ -220,6 +222,15 @@ impl SnapTool {
     }
 }
 
+/// What the first part of a split button shows.
+#[derive(Clone, Copy)]
+pub(super) enum Face<'a> {
+    /// A picture, or these letters until it is loaded.
+    Icon(Option<TextureId>, &'a str),
+    /// A checkbox with this word: what is only a word does not look as if it were on or off.
+    Checkbox(&'a str),
+}
+
 /// What happened to a split button, and where its list hangs.
 pub(super) struct Split {
     /// Its switch was pressed.
@@ -246,8 +257,7 @@ pub(super) fn split_width(ui: &mut Ui, switch_w: f32, value: &str) -> f32 {
 pub(super) fn split_button_chrome(
     ui: &mut Ui,
     total_rect: Rect,
-    icon: Option<TextureId>,
-    fallback: &str,
+    face: Face,
     switch: Option<(bool, f32)>,
     value_text: &str,
     name: &str,
@@ -314,15 +324,28 @@ pub(super) fn split_button_chrome(
             se: r,
         },
     );
-    let list_rounding = if on.is_some() { right } else { rounding };
-    ui.painter()
-        .rect_filled(total_rect, rounding, style.palette.header);
+    let is_box = matches!(face, Face::Checkbox(_));
+    let list_rounding = match on {
+        Some(_) if !is_box => right,
+        _ => rounding,
+    };
+    // The list of a checkbox is a field of its own beside it.
+    let ground = if is_box { dropdown_rect } else { total_rect };
+    let fill = match is_box && usable {
+        true => style.palette.input,
+        false => style.palette.header,
+    };
+    ui.painter().rect_filled(ground, rounding, fill);
+    if is_box {
+        let (width, edge) = (style.metrics.border, style.palette.stroke);
+        ui.painter().rect_stroke(ground, rounding, width, edge);
+    }
     // On: the look of every tool that is on, under the switch alone. The list beside it is
     // used in the same way in both states.
-    if enabled && usable {
+    if enabled && usable && !is_box {
         ui.painter().selected_segment(icon_rect, left, &style);
     }
-    if on.is_some() {
+    if on.is_some() && !is_box {
         ui.painter().line_segment(
             Pos2::new(icon_rect.max.x, icon_rect.min.y),
             Pos2::new(icon_rect.max.x, icon_rect.max.y),
@@ -339,11 +362,23 @@ pub(super) fn split_button_chrome(
         (true, true) => palette.text,
         (true, false) => palette.text_secondary,
     };
-    paint_icon_centered(ui, icon_rect, icon, fallback, tint);
+    match face {
+        Face::Icon(icon, fallback) => paint_icon_centered(ui, icon_rect, icon, fallback, tint),
+        Face::Checkbox(word) => {
+            paint_checkbox(ui, icon_rect, enabled, switch_hovered && usable, usable);
+            let height = ui.painter().measure_text(word, VALUE_FONT, None).y;
+            let at = Pos2::new(
+                icon_rect.min.x + checkbox_lead(&style),
+                (icon_rect.center().y - height * 0.5).round(),
+            );
+            let color = if usable { palette.text } else { tint };
+            ui.painter().text(at, word, VALUE_FONT, color, None);
+        }
+    }
     let value_color = match on {
-        Some(_) => tint,
-        None if usable => palette.text,
-        None => palette.text_disabled,
+        Some(_) if !is_box => tint,
+        _ if usable => palette.text,
+        _ => palette.text_disabled,
     };
     let text_h = ui.painter().measure_text(value_text, VALUE_FONT, None).y;
     let value_at = Pos2::new(
@@ -362,7 +397,7 @@ pub(super) fn split_button_chrome(
     let down = ChevronDirection::Down;
     paint_chevron(ui.painter().paint_mut(), cc, 3.0, 1.2, down, arrow);
 
-    if usable && switch_hovered {
+    if usable && switch_hovered && !is_box {
         ui.painter()
             .rect_stroke(icon_rect, left, 1.0, style.palette.stroke_strong);
     } else if usable && list.hovered {

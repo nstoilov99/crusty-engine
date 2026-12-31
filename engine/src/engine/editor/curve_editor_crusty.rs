@@ -360,7 +360,7 @@ fn snap_group(ui: &mut Ui, at: Pos2, state: &mut CurveEditorState, icons: &Icons
             range: 0.01..=100.0,
             speed: 0.01,
         };
-        at.x += tool.show(ui, at, icons, on, step, None) + SNAP_GAP;
+        at.x += tool.show(ui, at, icons, on, step, None) + 2.0 * SNAP_GAP;
     }
 }
 

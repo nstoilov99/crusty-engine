@@ -25,8 +25,8 @@ use super::play_edits::AfterPlay;
 use super::play_mode::PlayView;
 use super::sculpt_mode::{brush, BrushInput, BrushSummary, Ground, SculptMode};
 use super::snap::{
-    focus_ring, paint_icon_centered, popup, split_button_chrome, split_width, tool_tooltip, Opens,
-    SnapTool, SNAP_GAP, TOOL_H,
+    focus_ring, paint_icon_centered, popup, split_button_chrome, split_width, tool_tooltip, Face,
+    Opens, SnapTool, SNAP_GAP, TOOL_H,
 };
 use super::viewport::{
     CameraControlMode, EditorCamera, GizmoHandler, GizmoInteractionResult, GizmoOrientation,
@@ -1520,8 +1520,7 @@ fn camera_speed_button(
     let split = split_button_chrome(
         ui,
         rect,
-        icon,
-        "📷",
+        Face::Icon(icon, "📷"),
         None,
         value_text,
         "camera speed",
