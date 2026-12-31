@@ -25,8 +25,10 @@
     (frame: 73, do: AssertNamed),
     (frame: 73, do: Tap(key: Enter)),
 
-    (frame: 75, do: Click(widget: "dock/table:data|abilities.table/more")),
-    (frame: 78, do: Click(widget: "dock/table:data|abilities.table/Duplicate")),
+    // Duplicate the marked row with its key: the bar has no button for it any more.
+    (frame: 75, do: KeyDown(ControlLeft)),
+    (frame: 76, do: Tap(key: KeyD)),
+    (frame: 77, do: KeyUp(ControlLeft)),
     (frame: 80, do: AssertNamed),
     (frame: 80, do: Capture("copy")),
     (frame: 81, do: Tap(key: Enter)),
