@@ -18,6 +18,7 @@ pub struct Tooltip {
     title: String,
     meta: Option<String>,
     path: Option<String>,
+    outside: Option<Rect>,
 }
 
 impl Tooltip {
@@ -26,6 +27,7 @@ impl Tooltip {
             title: title.into(),
             meta: None,
             path: None,
+            outside: None,
         }
     }
 
@@ -36,6 +38,12 @@ impl Tooltip {
 
     pub fn path(mut self, path: impl Into<String>) -> Self {
         self.path = Some(path.into());
+        self
+    }
+
+    /// Keep the entire item in sight, even when the pointer is over its title.
+    pub fn outside(mut self, item: Rect) -> Self {
+        self.outside = Some(item);
         self
     }
 
@@ -110,9 +118,9 @@ impl Tooltip {
         let x = (pointer.x + 12.0)
             .min(screen.max.x - tip_size.x - margin)
             .max(screen.min.x + margin);
-        let mut y = pointer.y + 18.0;
+        let mut y = self.outside.map_or(pointer.y + 18.0, |r| r.max.y + margin);
         if y + tip_size.y > screen.max.y - margin {
-            y = pointer.y - 8.0 - tip_size.y;
+            y = self.outside.map_or(pointer.y - 8.0, |r| r.min.y - margin) - tip_size.y;
         }
         let y = y.max(screen.min.y + margin);
         let tip_rect = Rect::from_min_size(Pos2::new(x, y), tip_size);
