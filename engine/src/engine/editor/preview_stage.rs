@@ -4,10 +4,9 @@
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
-use crusty_gui::paint::{PaintCmd, TextureId};
+use crusty_gui::paint::PaintCmd;
 use crusty_gui::widgets::{Button, Popup};
 use glam::{Mat4, Vec3};
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::mesh_editor::MeshPreviewState;
@@ -22,22 +21,14 @@ const REACH: i32 = 6;
 static HAS_FLOOR: AtomicBool = AtomicBool::new(true);
 
 /// Of [`view_menu`].
-pub(super) const VIEW_W: f32 = 78.0;
+pub(super) const VIEW_W: f32 = 56.0;
 
 /// The View button in the bar of a preview, from `at` on. Its menu has what `body` adds and
 /// at the end the switch of the floor.
-pub(super) fn view_menu(
-    ui: &mut Ui,
-    id: Id,
-    at: Pos2,
-    tip: &str,
-    icons: &HashMap<String, TextureId>,
-    body: impl FnOnce(&mut Ui),
-) {
+pub(super) fn view_menu(ui: &mut Ui, id: Id, at: Pos2, tip: &str, body: impl FnOnce(&mut Ui)) {
     let size = Vec2::new(VIEW_W, ui.style().metrics.control_height);
     ui.name_next("view menu");
     let button = Button::new("View")
-        .icon(icons.get("visible").copied())
         .caret()
         .open(Popup::is_open(ui, id))
         .tooltip(tip)

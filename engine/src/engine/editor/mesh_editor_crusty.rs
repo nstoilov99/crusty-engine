@@ -126,7 +126,7 @@ fn view_toolbar(
     let menu = id.with("view menu");
     let at = Pos2::new(bar.min.x + 8.0, frame.min.y);
     let tip = "Shading and overlays";
-    view_menu(ui, menu, at, tip, icons, |ui| {
+    view_menu(ui, menu, at, tip, |ui| {
         ui.menu_group_header("Shading");
         ui.menu_radio("Material", &mut data.view, MeshView::Material);
         ui.menu_radio("Clay", &mut data.view, MeshView::Clay);

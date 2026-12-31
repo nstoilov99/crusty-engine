@@ -277,9 +277,16 @@ in text-secondary, control left-aligned) · footer bar (mono file path + save st
 ## Typography
 
 IBM Plex Sans (UI) 18 / 14 / 12 / 10.5 · JetBrains Mono 12 for values, paths, shortcuts, logs,
-counts. Mono everywhere a number can change width — it stops layout jitter.
+counts. Use `TextEdit::mono()` for commands, including their hint and caret placement.
+Mono everywhere a number can change width — it stops layout jitter.
 
 ## Iconography
+
+Few icons. One stays only if it tells kinds apart in a list or a slot (entity, component, asset,
+folder), if it is a tool or key that everybody knows and that has no room for its word, or if it
+warns; everything else is a word or nothing. So no shared part needs one: `Bar::new(None, title)`,
+`header(ui, None)`, and an `AssetSlot { in_window: true, .. }` of a settings window is the name
+and its list alone.
 
 The editor's icons, their palette and when they are tinted: `docs/editor-ui-style.md` in the
 engine. Tile edges use `type_colors`. The logo renders in chrome as a flat single-tint glyph;

@@ -3186,8 +3186,8 @@ mod tests {
         screen.key(Key::Enter);
         screen.frame(vec![]);
         assert_eq!(places(&screen), [[10.0, 2.0, 3.0]; 2]);
-        // Metres, said once, in the last of them.
-        assert_eq!(axes(&mut screen, "Position"), ["10.0", "2.0", "3.0 m"]);
+        // The unit is beside the label, not in a field.
+        assert_eq!(axes(&mut screen, "Position"), ["10.0", "2.0", "3.0"]);
 
         assert_eq!(axes(&mut screen, "Rotation"), ["0.0", "Mixed", "Mixed"]);
         screen.type_in("Transform/Rotation/x", "20");
@@ -3915,6 +3915,7 @@ mod tests {
             ("state", "Playing"),
             ("Live/Character Movement/Grounded", "Grounded"),
             ("Live/Character Movement/Speed", "1.6 m/s"),
+            // It has one decimal on the screen, and a script reads them all.
             ("Live/Character Movement/Velocity/z", "-0.25"),
             ("Live/Character Movement/Climbing to", "Not now"),
             ("Character Movement/Walk speed", "1.6 m/s"),

@@ -129,7 +129,7 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut ClipDoc, panel: &Panel) {
     if left <= view {
         let at = Pos2::new(view, min.y);
         let id = Id::new(("clip view menu", &doc.path));
-        view_menu(ui, id, at, "What the preview shows", panel.icons, |_| ());
+        view_menu(ui, id, at, "What the preview shows", |_| ());
     }
     let has_room = place.max.x + pad <= view;
     if has_room {

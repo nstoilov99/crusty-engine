@@ -185,9 +185,6 @@ impl ConsoleLog {
     }
 
     fn increment(&mut self, msg: &LogMessage) {
-        if msg.origin == Origin::Command {
-            return;
-        }
         match msg.level {
             LogLevel::Info => self.info_count += 1,
             LogLevel::Warning => self.warn_count += 1,
@@ -196,9 +193,6 @@ impl ConsoleLog {
     }
 
     fn decrement(&mut self, msg: &LogMessage) {
-        if msg.origin == Origin::Command {
-            return;
-        }
         match msg.level {
             LogLevel::Info => self.info_count = self.info_count.saturating_sub(1),
             LogLevel::Warning => self.warn_count = self.warn_count.saturating_sub(1),
@@ -243,9 +237,6 @@ impl LogFilter {
 
     /// Check if a message should be shown based on filter settings
     pub fn should_show(&self, message: &LogMessage) -> bool {
-        if message.origin == Origin::Command {
-            return self.show_info;
-        }
         match message.level {
             LogLevel::Info => self.show_info,
             LogLevel::Warning => self.show_warning,
@@ -266,6 +257,8 @@ pub(crate) struct LogIndex {
     filter: LogFilter,
     query: String,
     next: u64,
+    // IDs per level, before hiding any levels. Only needed during a search.
+    hits: [VecDeque<u64>; 3],
     pub runs: VecDeque<LogRun>,
 }
 
@@ -280,6 +273,18 @@ impl ConsoleLog {
 }
 
 impl LogIndex {
+    pub fn counts(&self, log: &ConsoleLog) -> (usize, usize, usize) {
+        if self.query.trim().is_empty() {
+            return log.counts();
+        }
+        let count = |level: LogLevel| self.hits[level as usize].len();
+        (
+            count(LogLevel::Info),
+            count(LogLevel::Warning),
+            count(LogLevel::Error),
+        )
+    }
+
     /// Only changed filters revisit old entries. A quiet log costs no scan or allocation.
     pub fn update(&mut self, log: &ConsoleLog, filter: &LogFilter, query: &str) -> bool {
         let first = log.first_id();
@@ -289,6 +294,14 @@ impl LogIndex {
             self.query = query.to_string();
             self.runs.clear();
             self.next = first;
+        }
+        for hits in &mut self.hits {
+            if reset {
+                hits.clear();
+            }
+            while hits.front().is_some_and(|id| *id < first) {
+                hits.pop_front();
+            }
         }
         while self.runs.front().is_some_and(|run| run.last < first) {
             self.runs.pop_front();
@@ -300,14 +313,18 @@ impl LogIndex {
             let needle = query.trim().to_lowercase();
             for id in self.next.max(first)..log.next_id {
                 let message = log.message(id);
-                if !filter.should_show(message)
-                    || (!needle.is_empty()
-                        && !message.text.to_lowercase().contains(&needle)
+                if !needle.is_empty() {
+                    if !message.text.to_lowercase().contains(&needle)
                         && !message
                             .source
                             .as_ref()
-                            .is_some_and(|s| s.to_lowercase().contains(&needle)))
-                {
+                            .is_some_and(|s| s.to_lowercase().contains(&needle))
+                    {
+                        continue;
+                    }
+                    self.hits[message.level as usize].push_back(id);
+                }
+                if !filter.should_show(message) {
                     continue;
                 }
                 if let Some(prev) = self.runs.back_mut() {
@@ -348,7 +365,11 @@ mod tests {
         index.update(&log, &LogFilter::default(), "");
         assert_eq!(index.runs.len(), 3);
         assert_eq!(index.runs[1].last, 2);
-        assert_eq!(log.counts(), (3, 0, 0));
+        assert_eq!(log.counts(), (4, 0, 0));
+        let saved = log.take_messages();
+        assert_eq!(saved.len(), 4);
+        log.restore_messages(saved);
+        assert_eq!(log.counts(), (4, 0, 0));
     }
 
     #[test]
@@ -397,13 +418,19 @@ mod tests {
         log.push(LogMessage::error("9999"));
         index.update(&log, &filter, "9999");
         assert_eq!(index.runs.len(), 2);
+        assert_eq!(index.counts(&log), (5, 0, 1));
         log.set_max_messages(10);
         log.extend((0..7).map(|_| LogMessage::warning("other")));
         index.update(&log, &filter, "9999");
         assert_eq!(index.runs[0].first, 10_002);
+        assert_eq!(index.counts(&log), (2, 0, 1));
+        index.update(&log, &LogFilter::only(LogLevel::Error), "9999");
+        assert_eq!(index.runs.len(), 1);
+        assert_eq!(index.counts(&log), (2, 0, 1));
         log.clear();
         index.update(&log, &filter, "9999");
         assert!(index.runs.is_empty());
+        assert_eq!(index.counts(&log), (0, 0, 0));
     }
 
     #[test]

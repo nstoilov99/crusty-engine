@@ -180,6 +180,16 @@ fn truncate_to_width_family(
         .elide_family(text, size, max_w, Elide::Middle, family)
 }
 
+/// The search may include an extension that the tile leaves off.
+fn name_query<'a>(name: &str, query: &'a str) -> &'a str {
+    if let Some((stem, _)) = query.rsplit_once('.') {
+        if !name.to_lowercase().contains(&query.to_lowercase()) {
+            return stem;
+        }
+    }
+    query
+}
+
 fn item_count(count: usize) -> String {
     match count {
         0 => "Empty".into(),
@@ -260,6 +270,10 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             }
             if panel.view_mode == ViewMode::List {
                 sort_rows(&mut rows, sort);
+            }
+            if !panel.search_text.is_empty() {
+                let query = panel.search_text.to_lowercase();
+                rows.sort_by_key(|row| !row.label.to_lowercase().contains(&query));
             }
             let visible_ids: Vec<AssetId> = rows.iter().map(|r| r.id).collect();
             let tree = panel.registry.folder_tree();
@@ -835,7 +849,7 @@ fn render_folder_node(
                 font,
             );
             if text != node.name {
-                ui.tooltip_for(row_rect, &node.name);
+                Tooltip::new(&node.name).show_for(ui, row_rect);
             }
             let sz = ui.painter().measure_text_family(&text, body, None, font);
             ui.painter().text_family(
@@ -1386,6 +1400,41 @@ pub(super) fn tile_width(size: f32) -> f32 {
     (size * 0.75 + 48.0).round()
 }
 
+/// Folder cards and file tiles each fill complete rows. Keep their geometry
+/// together so keyboard reveal uses the same offsets as painting.
+struct Grid {
+    columns: usize,
+    size: Vec2,
+    thumb: f32,
+}
+
+impl Grid {
+    fn new(width: f32, gap: f32, wanted: f32, compact_thumb: Option<f32>) -> Self {
+        let columns = (((width + gap) / (wanted + gap)).floor() as usize).max(1);
+        let w = (width + gap) / columns as f32 - gap;
+        let (thumb, h) = match compact_thumb {
+            Some(side) => (side, (side + 4.0).max(42.0)),
+            None => (w - 2.0, w + 40.0),
+        };
+        Self {
+            columns,
+            size: Vec2::new(w, h),
+            thumb,
+        }
+    }
+
+    fn offset(&self, index: usize, gap: f32) -> Vec2 {
+        Vec2::new(
+            (index % self.columns) as f32 * (self.size.x + gap),
+            (index / self.columns) as f32 * (self.size.y + gap),
+        )
+    }
+
+    fn pitch(&self, count: usize, gap: f32) -> f32 {
+        count.div_ceil(self.columns) as f32 * (self.size.y + gap)
+    }
+}
+
 fn render_grid(
     ui: &mut Ui,
     panel: &mut AssetBrowserPanel,
@@ -1394,87 +1443,58 @@ fn render_grid(
     visible_ids: &[AssetId],
 ) -> bool {
     let avail_h = ui.available_size().y;
-    let compact = avail_h < 196.0 || ui.available().width() < 270.0 || panel.grid_item_size < 80.0;
-    let gap = if compact { 4.0 } else { 10.0 };
-    let inset = if compact { 3.0 } else { 10.0 };
-    let wanted = if compact {
-        compact_thumbnail(panel.grid_item_size) + 150.0
-    } else {
-        tile_width(panel.grid_item_size)
-    };
-    let card_w = wanted.min(ui.available().width() - inset * 2.0 - ScrollArea::GUTTER);
-    let thumb_h = if compact {
-        compact_thumbnail(panel.grid_item_size)
-    } else {
-        card_w - 2.0
-    };
-    let card_h = if compact {
-        (thumb_h + 2.0).max(42.0)
-    } else {
-        thumb_h + 54.0
-    };
-    let mut over_card = false;
-    let columns = |width: f32| {
-        let fit = ((width - inset * 2.0 + gap) / (card_w + gap)).floor();
-        (fit as usize).max(1)
-    };
-    let height = |cols: usize| {
-        let grid_rows = rows.len().div_ceil(cols);
-        grid_rows as f32 * (card_h + gap) - gap + inset * 2.0
-    };
-    // The scroll bar can take the room of the last column.
     let width = ui.available().width();
-    let has_gutter = height(columns(width)) > avail_h;
-    let gutter = if has_gutter { ScrollArea::GUTTER } else { 0.0 };
-    let cols = columns(width - gutter);
-    let card_w = if compact {
-        ((width - gutter - inset * 2.0 + gap) / cols as f32 - gap)
-            .floor()
-            .min(250.0)
-    } else {
-        card_w
+    let compact = avail_h < 196.0 || width < 270.0 || panel.grid_item_size < 80.0;
+    let gap = if compact { 4.0 } else { 8.0 };
+    let inset = if compact { 3.0 } else { 8.0 };
+    let thumb = compact.then(|| compact_thumbnail(panel.grid_item_size));
+    let wanted = thumb.map_or_else(|| tile_width(panel.grid_item_size), |side| side + 150.0);
+    let count = rows.len() - visible_ids.len();
+    let layout = |width: f32| {
+        let room = (width - 2.0 * inset).max(1.0);
+        let folders = Grid::new(room, gap, if compact { 130.0 } else { 164.0 }, Some(36.0));
+        let files = Grid::new(room, gap, wanted, thumb);
+        let split = folders.pitch(count, gap);
+        let height = split + files.pitch(visible_ids.len(), gap) + 2.0 * inset - gap;
+        (folders, files, split, height)
     };
+    let mut grid = layout(width);
+    let has_gutter = grid.3 > avail_h;
+    if has_gutter {
+        grid = layout(width - ScrollArea::GUTTER);
+    }
+    let (folders, files, split, height) = grid;
     let mut area = ScrollArea::new(avail_h)
         .auto_shrink(false)
         .inset(0.0)
         .spacing(0.0)
         .gutter(has_gutter);
     if let Some(place) = place_to_show(panel, visible_ids) {
-        let row = (place + rows.len() - visible_ids.len()) / cols;
-        let top = inset + row as f32 * (card_h + gap);
-        area = area.reveal(top - inset, top + card_h + inset);
+        let top = inset + split + files.offset(place, gap).y;
+        area = area.reveal(top - inset, top + files.size.y + inset);
     }
+    let mut over_card = false;
     area.show(ui, |ui| {
-        let width = ui.available().width();
-        let origin = ui.cursor();
-        ui.allocate(Vec2::new(width, height(cols)));
+        let origin = ui.cursor() + Vec2::splat(inset);
+        ui.allocate(Vec2::new(ui.available().width(), height));
         let clip = ui.clip_rect();
-
-        for (i, row) in rows.iter().enumerate() {
-            let r = i / cols;
-            let c = i % cols;
-            let min = Pos2::new(
-                origin.x + inset + c as f32 * (card_w + gap),
-                origin.y + inset + r as f32 * (card_h + gap),
-            );
-            let card = Rect::from_min_size(min, Vec2::new(card_w, card_h));
-            if card.max.y < clip.min.y || card.min.y > clip.max.y {
-                record_scrolled_away(ui, row, card_id(row));
-                continue;
+        for (group, grid, y) in [
+            (&rows[..count], folders, 0.0),
+            (&rows[count..], files, split),
+        ] {
+            for (i, row) in group.iter().enumerate() {
+                let min = origin + Vec2::new(0.0, y) + grid.offset(i, gap);
+                let card = Rect::from_min_size(min, grid.size);
+                if card.max.y <= clip.min.y || card.min.y >= clip.max.y {
+                    record_scrolled_away(ui, row, card_id(row));
+                    continue;
+                }
+                over_card |= ui.contains_pointer(card);
+                render_grid_card(ui, panel, icons, row, card, grid.thumb, visible_ids);
             }
-            over_card |= ui.contains_pointer(card);
-            render_grid_card(ui, panel, icons, row, card, thumb_h, visible_ids);
         }
     });
     over_card
-}
-
-fn tile_kind(kind: &str, width: f32) -> &str {
-    match kind {
-        "Material Instance" if width < 112.0 => "Mat. Instance",
-        "Animation Graph" if width < 100.0 => "Anim. Graph",
-        _ => kind,
-    }
 }
 
 fn thumbnail(ui: &mut Ui, icons: &HashMap<String, TextureId>, row: &AssetRow, thumb: Rect) {
@@ -1517,7 +1537,11 @@ fn thumbnail(ui: &mut Ui, icons: &HashMap<String, TextureId>, row: &AssetRow, th
             ui,
             tex,
             thumb.center(),
-            (thumb.height() * 0.72).clamp(16.0, 40.0),
+            if row.folder_count.is_some() {
+                thumb.height().min(22.0)
+            } else {
+                (thumb.height() * 0.72).clamp(16.0, 40.0)
+            },
             own_colors(false),
         );
     }
@@ -1566,7 +1590,7 @@ fn render_grid_card(
             .rect_stroke(card, style.rounding.small, 1.0, style.palette.focus_ring);
     }
 
-    let compact = thumb_h + 2.0 < card.width();
+    let compact = card.height() < thumb_h + 40.0;
     let y = if compact {
         (card.center().y - thumb_h * 0.5).floor()
     } else {
@@ -1575,22 +1599,15 @@ fn render_grid_card(
     let thumb = Rect::from_min_size(Pos2::new(card.min.x + 1.0, y), Vec2::splat(thumb_h));
     thumbnail(ui, icons, row, thumb);
     let thickness = style.metrics.edge_accent;
-    let edge = if compact {
-        Rect::from_min_size(
-            Pos2::new(thumb.max.x, thumb.min.y),
-            Vec2::new(thickness, thumb_h),
-        )
-    } else {
-        Rect::from_min_size(
-            Pos2::new(thumb.min.x, thumb.max.y),
-            Vec2::new(thumb.width(), thickness),
-        )
-    };
+    let edge = Rect::from_min_size(
+        Pos2::new(thumb.min.x, thumb.max.y),
+        Vec2::new(thumb.width(), thickness),
+    );
     if let Some(kind) = row.kind {
         ui.painter().rect_filled(edge, 0.0, type_color(kind.ty));
     }
     let start = if compact {
-        Pos2::new(edge.max.x + 8.0, card.min.y)
+        Pos2::new(edge.max.x + 6.0, card.min.y)
     } else {
         Pos2::new(card.min.x + 6.0, edge.max.y)
     };
@@ -1613,65 +1630,28 @@ fn render_grid_card(
         let type_line = label_rect.height() >= 34.0;
         let x = label_rect.min.x;
         let max = label_rect.max.x - x;
-        let font = if panel.selection.primary() != Some(row.id) {
-            FontFamily::Ui
-        } else {
-            FontFamily::Medium
-        };
-        let mut name = row.name.as_str();
-        let mut first = None;
-        if label_rect.height() >= 42.0
-            && ui.painter().measure_text_family(name, body, None, font).x > max
-        {
-            // Prefer a whole first token. The next line keeps both ends of the rest.
-            let mut last = 0;
-            let mut token = None;
-            for (at, ch) in name.char_indices().skip(1) {
-                if ui
-                    .painter()
-                    .measure_text_family(&name[..at], body, None, font)
-                    .x
-                    > max
-                {
-                    break;
-                }
-                last = at;
-                if matches!(ch, '_' | '-' | ' ') {
-                    token = Some(at);
-                }
-            }
-            if last != 0 {
-                let (a, b) = name.split_at(token.filter(|n| *n >= last / 2).unwrap_or(last));
-                first = Some(a);
-                name = b;
-            }
-        }
-        let text = truncate_to_width_family(ui, name, body, max, font);
-        let lines = if first.is_some() { 3.0 } else { 2.0 };
-        let line_h = if label_rect.height() < 48.0 {
-            14.0
-        } else {
-            16.0
-        };
-        let y = (label_rect.center().y - lines * line_h * 0.5).floor();
-        if let Some(head) = first {
-            ui.painter()
-                .text_family(Pos2::new(x, y), head, body, name_color, None, font);
-        }
-        let next = if first.is_some() { line_h } else { 0.0 };
-        ui.painter()
-            .text_family(Pos2::new(x, y + next), &text, body, name_color, None, font);
+        let text = truncate_to_width(ui, &row.name, body, max);
+        let y = (label_rect.center().y - 16.0).floor();
+        crusty_gui::widgets::marked_text(
+            ui,
+            Pos2::new(x, y),
+            &text,
+            name_query(&row.name, &panel.search_text),
+            body,
+            name_color,
+        );
         if type_line {
             let kind = row
                 .folder_count
                 .map(item_count)
                 .unwrap_or_else(|| row.kind().to_owned());
-            let text = tile_kind(&kind, label_rect.width());
+            let size = style.fonts.small.max(11.0);
+            let text = truncate_to_width_family(ui, &kind, size, max, FontFamily::Mono);
             ui.painter().text_family(
-                Pos2::new(label_rect.min.x, y + next + line_h),
-                text,
-                style.fonts.small,
-                style.palette.text_secondary,
+                Pos2::new(x, y + 16.0),
+                &text,
+                size,
+                style.palette.text_secondary.lerp(style.palette.text, 0.18),
                 None,
                 FontFamily::Mono,
             );
@@ -1708,15 +1688,15 @@ fn render_grid_card(
 const LIST_ROW_H: f32 = 24.0;
 /// Drop less important columns before they squeeze out the name.
 fn list_columns(width: f32, desired: f32) -> [f32; 4] {
-    let modified = if width >= 526.0 { 150.0 } else { 0.0 };
+    let modified = if width >= 526.0 { 120.0 } else { 0.0 };
     let size = if width >= 370.0 { 90.0 } else { 0.0 };
     let kind = if width >= 240.0 {
-        140.0_f32.min(width - 136.0)
+        124.0_f32.min(width - 136.0)
     } else {
         0.0
     };
     [
-        (width - kind - size - modified).min(desired),
+        (width - kind - size - modified).min(desired.min(420.0)),
         kind,
         size,
         modified,
@@ -1746,11 +1726,26 @@ fn render_list(
     let mut x = header.min.x + 8.0;
     let resize = Id::new("asset name width");
     let desired = ui
-        .ctx()
+        .ctx_mut()
         .memory
-        .data_get::<f32>(resize)
+        .data_get_mut::<f32>(resize)
         .copied()
-        .unwrap_or(f32::INFINITY);
+        .unwrap_or_else(|| {
+            let mut painter = ui.painter();
+            let mut desired: f32 = 180.0;
+            for row in rows {
+                desired = desired.max(
+                    painter
+                        .measure_text_family(&row.name, body, None, FontFamily::Medium)
+                        .x
+                        + 52.0,
+                );
+                if desired >= 420.0 {
+                    break;
+                }
+            }
+            desired.ceil()
+        });
     let available = header.width() - 8.0 - ScrollArea::GUTTER;
     let widths = list_columns(available, desired);
     for (i, label) in ["Name", "Type", "Size", "Modified"].into_iter().enumerate() {
@@ -1842,7 +1837,7 @@ fn render_list(
             ui.ctx_mut().memory.data_remove::<f32>(resize);
         } else if hit.pressed {
             if let Some(pointer) = ui.ctx().input.pointer_pos {
-                let max = (available - widths[1] - widths[2] - widths[3]).max(136.0);
+                let max = (available - widths[1] - widths[2] - widths[3]).clamp(136.0, 420.0);
                 ui.ctx_mut()
                     .memory
                     .data_insert(resize, (pointer.x - header.min.x).clamp(136.0, max));
@@ -1853,7 +1848,13 @@ fn render_list(
 
     let avail_h = ui.available_size().y;
     let mut over_row = false;
-    let mut area = ScrollArea::new(avail_h)
+    let height = if avail_h >= LIST_ROW_H {
+        (avail_h / LIST_ROW_H).floor() * LIST_ROW_H
+    } else {
+        avail_h
+    };
+    let mut area = ScrollArea::new(height)
+        .rows(LIST_ROW_H)
         .auto_shrink(false)
         .inset(0.0)
         .keep_gutter()
@@ -1922,15 +1923,21 @@ fn render_list_row(
             style.palette.focus_ring,
         );
     }
+    ui.painter().line_segment(
+        Pos2::new(row_rect.min.x, row_rect.max.y - 1.0),
+        Pos2::new(row_rect.max.x, row_rect.max.y - 1.0),
+        1.0,
+        style.palette.stroke.with_alpha(0.4),
+    );
     let center_y = row_rect.center().y;
     let left = row_rect.min.x + 8.0;
 
-    let icon_rect = Rect::from_min_size(Pos2::new(left, center_y - 10.0), Vec2::splat(20.0));
+    let icon_rect = Rect::from_min_size(Pos2::new(left, center_y - 11.0), Vec2::splat(20.0));
     thumbnail(ui, icons, row, icon_rect);
     if let Some(kind) = row.kind {
         let edge = Rect::from_min_size(
-            icon_rect.min,
-            Vec2::new(style.metrics.edge_accent, icon_rect.height()),
+            Pos2::new(icon_rect.min.x, icon_rect.max.y),
+            Vec2::new(icon_rect.width(), style.metrics.edge_accent),
         );
         ui.painter().rect_filled(edge, 0.0, type_color(kind.ty));
     }
@@ -1957,20 +1964,14 @@ fn render_list_row(
             RenameResult::Pending => {}
         }
     } else {
-        let font = if panel.selection.primary() == Some(row.id) {
-            FontFamily::Medium
-        } else {
-            FontFamily::Ui
-        };
-        let text = truncate_to_width_family(ui, &row.name, body, widths[0] - 36.0, font);
-        let sz = ui.painter().measure_text_family(&text, body, None, font);
-        ui.painter().text_family(
-            Pos2::new(name_x, center_y - sz.y * 0.5),
-            &text,
-            body,
+        super::pick_list::found_text(
+            ui,
+            name_x,
+            row_rect,
+            widths[0] - 36.0,
+            &row.name,
+            name_query(&row.name, &panel.search_text),
             style.palette.text,
-            None,
-            font,
         );
     }
 
@@ -1989,11 +1990,7 @@ fn render_list_row(
         } else {
             FontFamily::Mono
         };
-        let text = if i == 0 {
-            tile_kind(label, w - 8.0).to_string()
-        } else {
-            truncate_to_width_family(ui, label, body, w - 8.0, family)
-        };
+        let text = truncate_to_width_family(ui, label, body, w - 8.0, family);
         let sz = ui.painter().measure_text_family(&text, body, None, family);
         let x = if i == 0 {
             cx + 2.0
@@ -2187,24 +2184,39 @@ mod tests {
     }
 
     #[test]
+    fn matching_a_file_extension_still_marks_the_displayed_name() {
+        assert_eq!(name_query("abilities", "abilities.table"), "abilities");
+        assert_eq!(name_query("floor.v2", "floor.v2"), "floor.v2");
+        assert_eq!(name_query("floor", "flo"), "flo");
+    }
+
+    #[test]
     fn tile_sizes_and_kinds_stay_readable() {
-        assert_eq!(tile_kind("Material Instance", 109.0), "Mat. Instance");
-        assert_eq!(tile_kind("Material Instance", 140.0), "Material Instance");
+        for width in [245.0, 474.0, 1096.0, 1410.0] {
+            let folders = Grid::new(width, 4.0, 130.0, Some(36.0));
+            let files = Grid::new(width, 4.0, 120.0, None);
+            assert_eq!(folders.size.y, 42.0);
+            assert_eq!(files.thumb + 2.0, files.size.x);
+            for grid in [folders, files] {
+                assert!((grid.offset(grid.columns - 1, 4.0).x + grid.size.x - width).abs() < 0.01);
+                assert_eq!(grid.offset(grid.columns, 4.0).y, grid.pitch(1, 4.0));
+            }
+        }
         assert_eq!(compact_thumbnail(48.0), 32.0);
         assert_eq!(compact_thumbnail(192.0), 64.0);
     }
 
     #[test]
-    fn file_columns_use_the_width_until_the_user_resizes_name() {
+    fn name_column_resizes_up_to_the_limit_without_detaching_metadata() {
         for width in [190.0, 260.0, 386.0, 492.0, 1440.0] {
             assert_eq!(
                 list_columns(width, f32::INFINITY).iter().sum::<f32>(),
-                width
+                width.min(754.0)
             );
             let cols = list_columns(width, 420.0);
-            assert_eq!(cols.iter().sum::<f32>(), width.min(800.0));
+            assert_eq!(cols.iter().sum::<f32>(), width.min(754.0));
             assert!(cols[0] >= 134.0);
-            assert!(cols[2] == 0.0 || cols[1] == 140.0);
+            assert!(cols[2] == 0.0 || cols[1] == 124.0);
         }
     }
 }

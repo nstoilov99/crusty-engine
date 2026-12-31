@@ -1,6 +1,6 @@
 // The content browser: show only some types, a chip for each, and a toolbar that wraps.
 (steps: [
-    (frame: 2, do: Click(widget: "dock/assets/folders/Content/expand")),
+    (frame: 2, do: AssertWidget(widget: "dock/assets/folders/anims")),
     (frame: 5, do: Drag(from: Widget("dock/split/hierarchy+assets"), to: At(640, 300))),
     (frame: 12, do: Click(widget: "dock/assets/filter")),
     (frame: 16, do: AssertNamed),
