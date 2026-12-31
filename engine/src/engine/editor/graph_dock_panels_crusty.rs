@@ -18,6 +18,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::style::Style;
 use crusty_gui::text::Elide;
+use crusty_gui::ui_tree::unique_segments;
 use crusty_gui::widgets::{ComboBox, ScrollArea, SelectableValue, TextEdit};
 
 use super::anim_preview::AnimPreview;
@@ -221,9 +222,12 @@ fn node_list(
     locate: &mut Option<u64>,
 ) {
     section(ui, title, st);
-    for &node in nodes {
-        let id = ctx.root.with(("graph_details_node", node));
-        ctx.link(state, node).show(ui, id, "", None, st, locate);
+    let links: Vec<_> = nodes.iter().map(|node| ctx.link(state, *node)).collect();
+    let names = unique_segments(links.iter().map(|link| link.name.as_str()));
+    for (link, name) in links.iter().zip(&names) {
+        let id = ctx.root.with(("graph_details_node", link.node));
+        ui.name_next(name);
+        link.show(ui, id, "", None, st, locate);
     }
 }
 
@@ -264,6 +268,9 @@ fn summary_body(
         }
         let id = ctx.root.with(("graph_details_problem", i));
         let go = p.node.is_some().then_some((id, &mut *locate));
+        if go.is_some() {
+            ui.name_next(&format!("problem {}", i + 1));
+        }
         problem_row(ui, state, &p, go, st);
     }
     let entry = |n: &NodeInst| n.type_id == ANIM_ENTRY_TYPE_ID;
@@ -405,8 +412,10 @@ fn node_body(
     }
     if !links.is_empty() {
         section(ui, "Connections", st);
-        for (i, (label, arrow, link)) in links.iter().enumerate() {
+        let names = unique_segments(links.iter().map(|(_, _, link)| link.name.as_str()));
+        for (i, ((label, arrow, link), name)) in links.iter().zip(&names).enumerate() {
             let id = ctx.root.with(("graph_details_link", n.id, i));
+            ui.name_next(name);
             link.show(ui, id, label, Some(arrow), st, locate);
         }
     }
@@ -1066,7 +1075,8 @@ impl NodeLink {
         }
     }
 
-    /// Draw it behind `label`, or over the whole width without one.
+    /// Draw it behind `label`, or over the whole width without one. The
+    /// caller names it: two links of a list may lead to nodes of one title.
     /// `arrow` says which way the wire goes.
     fn show(
         &self,
@@ -1087,7 +1097,6 @@ impl NodeLink {
             None => row.min.x,
         };
         let cell = Rect::from_min_max(Pos2::new(start, row.min.y), row.max);
-        ui.name_next(&self.name);
         let hit = ui.interact(id, cell);
         if hit.hovered {
             let round = st.rounding.small;
@@ -1138,7 +1147,6 @@ fn problem_row(
     let pad = 4.0 * s;
     let row = ui.allocate(Vec2::new(w, h + pad * 2.0));
     if let Some((id, locate)) = go {
-        ui.name_next("problem");
         let hit = ui.interact(id, row);
         if hit.hovered {
             let round = st.rounding.small;
