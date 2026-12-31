@@ -54,6 +54,8 @@ pub struct FormRow<'a> {
     height: Option<f32>,
     indent: f32,
     reset: Option<String>,
+    goes_back_to: &'a str,
+    name: &'a str,
     has_end: bool,
     enabled: bool,
 }
@@ -76,6 +78,8 @@ impl<'a> FormRow<'a> {
             height: None,
             indent: 0.0,
             reset: None,
+            goes_back_to: "the default",
+            name: label,
             has_end: true,
             enabled: true,
         }
@@ -114,6 +118,18 @@ impl<'a> FormRow<'a> {
     /// The value is not the default, which is this: shows the way back. `None`: it is.
     pub fn reset(mut self, default: Option<impl Into<String>>) -> Self {
         self.reset = default.map(Into::into);
+        self
+    }
+
+    /// What the way back leads to, if it is not the default: `the saved value`.
+    pub fn goes_back_to(mut self, what: &'a str) -> Self {
+        self.goes_back_to = what;
+        self
+    }
+
+    /// What a script calls the field, if not by its label.
+    pub fn name(mut self, name: &'a str) -> Self {
+        self.name = name;
         self
     }
 
@@ -180,14 +196,14 @@ impl<'a> FormRow<'a> {
             spacing: 6.0,
         };
         let (inner, _) = ui.run_at(place, Direction::LeftToRight, id, options, |ui| {
-            ui.named_field(self.label, |ui| ui.row(height, field))
+            ui.named_field(self.name, |ui| ui.row(height, field))
         });
 
         let mut reset = false;
         if let (true, Some(default)) = (self.has_end, &self.reset) {
             let at = Pos2::new(place.max.x + 4.0, start.y + 2.0);
             let rect = Rect::from_min_size(at, Vec2::splat(control - 4.0));
-            let tip = format!("Back to the default: {default}");
+            let tip = format!("Back to {}: {default}", self.goes_back_to);
             let icon = ui.ctx().icons.reset;
             let button = Button::new(if icon.is_some() { "" } else { "\u{21BA}" })
                 .icon(icon)
@@ -200,7 +216,7 @@ impl<'a> FormRow<'a> {
                 .takes_focus(false)
                 .at(rect);
             (reset, _) = ui.run_at(row, Direction::LeftToRight, id.with("end"), NO_ROOM, |ui| {
-                ui.named(self.label, |ui| {
+                ui.named(self.name, |ui| {
                     ui.name_next("reset");
                     button.show(ui).clicked
                 })

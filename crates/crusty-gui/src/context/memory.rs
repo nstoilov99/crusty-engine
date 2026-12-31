@@ -90,6 +90,10 @@ impl AreaState {
     pub fn rect(&self) -> Rect {
         Rect::from_min_size(self.pos, self.size)
     }
+
+    fn is_open_modal(&self) -> bool {
+        self.seen_this_frame && self.order == Order::Modal
+    }
 }
 
 #[derive(Default)]
@@ -122,11 +126,11 @@ pub struct Memory {
     /// just-clicked widget gets to re-claim it.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub focused_widget: Option<Id>,
-    /// Was an [`Order::Modal`] area drawn last frame? Areas are known only
+    /// The [`Order::Modal`] areas drawn last frame. Areas are known only
     /// once drawn, so this is one frame behind; read through
     /// [`Context::input_blocked_by_modal`](super::Context::input_blocked_by_modal).
     #[cfg_attr(feature = "serde", serde(skip))]
-    modal_window_open: bool,
+    modal_windows: Vec<Id>,
     /// Is the focused widget a *text* field? `focused_widget` alone can't say —
     /// buttons and sliders take focus too — and single-key shortcuts must not
     /// fire mid-typing. Text widgets set this every frame they hold focus;
@@ -369,6 +373,12 @@ impl Memory {
                 frames_unseen: 0,
             }
         });
+        // A dialog that opens again is over the window that it is about.
+        let opens = !entry.seen_this_frame && !self.modal_windows.contains(&id);
+        if order == Order::Modal && opens {
+            entry.z = *next_z;
+            *next_z += 1;
+        }
         entry.order = order;
         entry.seen_this_frame = true;
         entry
@@ -395,7 +405,14 @@ impl Memory {
     }
 
     pub(super) fn modal_window_open(&self) -> bool {
-        self.modal_window_open
+        !self.modal_windows.is_empty()
+    }
+
+    /// Has one been drawn in the frame that just ended, and not in the one before? Must be
+    /// called before [`begin_frame`](Self::begin_frame), as [`hovered_area`](Self::hovered_area).
+    pub(super) fn modal_window_opened(&self) -> bool {
+        let mut open = self.areas.iter().filter(|(_, area)| area.is_open_modal());
+        open.any(|(id, _)| !self.modal_windows.contains(id))
     }
 
     /// Topmost interactable area at `pointer` using last-frame rects, or
@@ -470,9 +487,11 @@ impl Memory {
         for entry in self.widgets.values_mut() {
             entry.seen_this_frame = false;
         }
-        self.modal_window_open = false;
-        for area in self.areas.values_mut() {
-            self.modal_window_open |= area.seen_this_frame && area.order == Order::Modal;
+        self.modal_windows.clear();
+        for (id, area) in &mut self.areas {
+            if area.is_open_modal() {
+                self.modal_windows.push(*id);
+            }
             area.seen_this_frame = false;
         }
         for entry in self.data.values_mut() {

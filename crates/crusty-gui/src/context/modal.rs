@@ -20,6 +20,7 @@
 //! - `Escape` pops one surface;
 //! - a wheel outside dismisses the whole stack;
 //! - losing window focus (or minimizing) dismisses the whole stack;
+//! - a modal window that opens dismisses the whole stack, which would cover it;
 //! - running a command from inside dismisses (via `popup_close_requested`).
 //!
 //! One exception, because the intent is unambiguous: a *right* press outside
@@ -65,6 +66,8 @@ pub enum DismissCause {
     ScrollOutside,
     /// The window lost focus or was minimized.
     FocusLost,
+    /// A modal window opened over it.
+    WindowOpened,
 }
 
 /// Stack of open transient surfaces, innermost last.
@@ -185,7 +188,13 @@ impl ModalStack {
 
     /// The whole dismissal decision, run once per frame from `begin_frame`
     /// before any widget reads the input. Consumes whatever it acts on.
-    pub(crate) fn resolve(&mut self, input: &mut InputState, focus_lost: bool, frame: u64) {
+    pub(crate) fn resolve(
+        &mut self,
+        input: &mut InputState,
+        focus_lost: bool,
+        window_opened: bool,
+        frame: u64,
+    ) {
         self.dismissed.clear();
         self.reopen_at = None;
         // A surface that stopped drawing last frame is gone; do not keep
@@ -197,6 +206,11 @@ impl ModalStack {
 
         if focus_lost {
             self.dismiss_from(0, DismissCause::FocusLost);
+            return;
+        }
+        if window_opened {
+            // The input of this frame is for the window.
+            self.dismiss_from(0, DismissCause::WindowOpened);
             return;
         }
 

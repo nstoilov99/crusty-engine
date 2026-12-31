@@ -697,3 +697,57 @@ fn acceptance_12_a_bare_alt_does_nothing_at_all() {
         "a held modifier does not claim the keyboard"
     );
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// A dialog is over what was open before it
+// ─────────────────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_dialog_that_opens_closes_the_menus() {
+    let menu = Rect::from_min_size(Pos2::new(200.0, 200.0), Vec2::new(180.0, 120.0));
+    let dialog = crusty_gui::id::Id::ROOT.with("dialog");
+    let mut ctx = Context::new();
+    let mut frame = |has_dialog: bool| {
+        ctx.begin_frame(input_at(0.0, Vec::new()));
+        let dismissed = ctx.modal_dismissed(menu_id());
+        if dismissed.is_none() {
+            open_menu(&mut ctx, menu);
+        }
+        if has_dialog {
+            let order = crusty_gui::layer::Order::Modal;
+            ctx.memory.area_entry(dialog, Pos2::ZERO, order);
+        }
+        ctx.end_frame();
+        dismissed
+    };
+    assert_eq!(frame(false), None);
+    assert_eq!(frame(true), None, "the dialog is known once it is drawn");
+    let opened = crusty_gui::context::DismissCause::WindowOpened;
+    assert_eq!(frame(true), Some(opened));
+    assert_eq!(frame(true), None, "a menu of the dialog itself stays");
+}
+
+#[test]
+fn a_dialog_that_opens_again_is_in_front() {
+    let id = |name: &str| crusty_gui::id::Id::ROOT.with(name);
+    let [window, question] = [id("window"), id("question")];
+    let order = crusty_gui::layer::Order::Modal;
+    let mut ctx = Context::new();
+    let mut frame = |asks: bool, clicks: bool| {
+        ctx.begin_frame(input_at(0.0, Vec::new()));
+        if asks {
+            ctx.memory.area_entry(question, Pos2::ZERO, order);
+        }
+        ctx.memory.area_entry(window, Pos2::ZERO, order);
+        if clicks {
+            ctx.memory.bring_area_to_front(window);
+        }
+        ctx.end_frame();
+        ctx.memory.is_area_front(question)
+    };
+    frame(false, false);
+    assert!(frame(true, false));
+    assert!(!frame(false, true), "a click in the window raises it");
+    assert!(frame(true, false));
+    assert!(frame(true, false));
+}
