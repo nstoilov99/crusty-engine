@@ -55,7 +55,7 @@ pub struct CharacterMovement {
     /// Whether it sprints now.
     #[schema(transient, label = "Sprint")]
     pub run: bool,
-    /// Whether it is to jump now.
+    /// Whether the jump key was pressed in this frame.
     #[schema(transient, label = "Jump")]
     pub jump_requested: bool,
     /// Whether it stands on something.
@@ -67,10 +67,12 @@ pub struct CharacterMovement {
     /// How fast it goes now, along the axes of the world.
     #[schema(transient, unit = "m/s")]
     pub velocity: [f32; 3],
-    /// How long after a jump it does not look for ground yet.
+    /// The time left after a jump before it can land again. Without it the ground would
+    /// catch it as it takes off.
     #[schema(transient, unit = "s")]
     pub jump_hold: f32,
-    /// The height that it is climbing to, while it climbs a step.
+    /// How high the step is that it is climbing right now, measured in the world.
+    /// Between two steps there is none.
     #[schema(transient, unit = "m", label = "Climbing To")]
     pub step_lift_target: Option<f32>,
 }
@@ -123,7 +125,7 @@ pub struct PlayerInput {
     pub jump_action: String,
     /// What sprints, while it is held.
     pub sprint_action: String,
-    /// Whether it has asked for its set of keys.
+    /// Whether its keys work now.
     #[schema(transient)]
     pub context_active: bool,
 }
