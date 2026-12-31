@@ -314,6 +314,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             write_json(&reference_file, reference)?;
             let Reference { device, driver } = reference;
             println!("\nreference.json now records {driver} on {device}");
+            println!("next, for the scenarios with a server: cargo xtask verify --server --bless");
         } else {
             println!("\nreference.json was not updated: bless every scenario again");
         }

@@ -432,6 +432,25 @@ fn an_override_that_makes_no_sense_is_refused() {
     }
 }
 
+/// Saved, they would be there twice, or in the place of something else.
+#[test]
+fn an_instance_with_what_only_an_object_has_is_refused() {
+    let files = street("", "");
+    let instance = link("x", 9, None, LAMP, "");
+    for (wrong, why) in [
+        ("components: []", "no 'components'"),
+        (
+            r#"parent: (type: "Socket", parent_name: "y")"#,
+            "'type' in its parent",
+        ),
+    ] {
+        let instance = instance.replacen("overrides:", &format!("{wrong}, overrides:"), 1);
+        assert!(instance.contains(wrong), "{instance}");
+        let error = files.read(&instance).expect_err(wrong);
+        assert!(error.contains(why) && error.starts_with("line"), "{error}");
+    }
+}
+
 /// It lost the arm, or all of it: what the scene had put there is below the instance, and
 /// names the arm in the file.
 #[test]

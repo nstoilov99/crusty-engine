@@ -43,7 +43,7 @@ use schema::{Step, Type, Value};
 use uuid::Uuid;
 
 use super::commands::{Change, ChangeCommand, Part};
-use super::component_looks::{comes_with, conflict, take_along, ONE_IN_SCENE};
+use super::component_looks::{comes_with, conflict, does_without, take_along, ONE_IN_SCENE};
 use super::picture::PictureChange;
 use super::row_layout::label_of;
 use super::rows::words_of;
@@ -281,6 +281,7 @@ impl Targets<'_> {
             changes.push(change(entity, key)?);
             let all = self.registry.iter().map(|it| &*it.ty.key);
             let with = all.filter(|it| comes_with(it).contains(&key) && self.has(entity, it));
+            let with = with.filter(|it| !does_without(it, self.scene, entity));
             for with in with {
                 changes.push(change(entity, with)?);
             }

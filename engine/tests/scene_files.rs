@@ -387,6 +387,31 @@ fn what_nobody_knows_stays_in_the_file() {
     }
 }
 
+/// Such a name can be read in curly brackets, and not be written back.
+#[test]
+fn an_unknown_field_that_has_no_name_is_refused() {
+    let file = |more: &str, inside: &str| {
+        format!(r#"{{"name": "s", "entities": [], {more} "editor": {{{inside}}}}}"#)
+    };
+    let mut world = World::new();
+    let good = file(r#""future-key": 7,"#, r#""a.b": 1"#);
+    load_scene_from_string(&engine(), &mut world, &good, "").expect("names");
+    let once = saved_in_editor(&good);
+    assert!(
+        once.contains("r#future-key: 7") && once.contains("r#a.b: 1"),
+        "{once}"
+    );
+    assert_eq!(saved_in_editor(&once), once);
+    for wrong in [
+        file(r#""future key": 7,"#, ""),
+        file("", r#""future key": 7"#),
+    ] {
+        let error = read_scene(&engine(), &wrong, "").expect_err("refused");
+        let error = error.to_string();
+        assert!(error.contains("'future key', which is no name"), "{error}");
+    }
+}
+
 /// Which of the two did the author mean?
 #[test]
 fn an_entity_with_the_same_component_twice_is_refused() {

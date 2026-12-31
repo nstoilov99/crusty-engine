@@ -7,6 +7,7 @@ use game_shared::table::TableRow;
 use rust_engine::engine::editor::local_server::publish_data_command;
 use rust_engine::engine::editor::table_samples;
 use std::sync::mpsc::TryRecvError;
+use std::time::Duration;
 
 impl App {
     /// Loads a `.table` for a tab that is there already.
@@ -121,9 +122,13 @@ impl App {
         let Some((rx, before)) = &self.data_rx else {
             return;
         };
-        // A headless run waits for it, so that it is the same every time.
+        // A headless run waits for it, so that it is the same every time. One that hangs
+        // fails the run, and then finds no server to publish to.
+        const LONGEST: Duration = Duration::from_secs(600);
         let ended = match self.core.output.is_headless() {
-            true => rx.recv().map_err(|_| TryRecvError::Disconnected),
+            true => rx
+                .recv_timeout(LONGEST)
+                .map_err(|_| TryRecvError::Disconnected),
             false => rx.try_recv(),
         };
         let (printed, result) = match ended {

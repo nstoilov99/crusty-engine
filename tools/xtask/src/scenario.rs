@@ -189,6 +189,12 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
         if let Some(arg) = scenario.args.iter().find(own) {
             return Err(format!("scenario {name}: {arg} has a field of its own"));
         }
+        let connects = |arg: &String| arg.split('=').next() == Some("--connect");
+        if !scenario.server.is_empty() && scenario.args.iter().any(connects) {
+            return Err(format!(
+                "scenario {name}: --connect names another server than its own"
+            ));
+        }
         if let Some(other) = &scenario.golden_of {
             // Earlier in the list and with the same build it also runs
             // earlier, so `--bless` has written its golden by then.
@@ -346,6 +352,14 @@ mod tests {
             let refused = validate(&[changed]).expect_err("refused");
             assert!(refused.contains("field of its own"), "{refused}");
         }
+        let mut changed = scenario.clone();
+        changed.replay = Some("demo.replay.ron".into());
+        changed.writes = vec!["project.ron".into()];
+        changed.server = [("SELECT 1".into(), "[]".into())].into();
+        assert_eq!(validate(&[changed.clone()]), Ok(()));
+        changed.args = vec!["--connect".into(), "http://127.0.0.1:3100".into()];
+        let refused = validate(&[changed]).expect_err("refused");
+        assert!(refused.contains("another server"), "{refused}");
         // One that is compared with itself has no golden either.
         assert!(
             with(|s| (s.name, s.golden_of) = ("b".into(), Some("b".into()))).contains("needs b")

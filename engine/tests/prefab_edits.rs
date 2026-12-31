@@ -2773,6 +2773,28 @@ fn what_nobody_knows_stays_beside_an_instance_and_in_a_prefab() {
     assert_eq!(scene.save_prefab().expect("saved"), saved);
 }
 
+/// What nobody knows of the place of an object below another stays with the place.
+#[test]
+fn what_nobody_knows_of_a_parent_stays_with_the_new_instance() {
+    let mut scene = Scene::new("unknown_parent");
+    let hat = entity("hat", 2, Some(id(1)), TRANSFORM);
+    let hat = hat.replacen("parent_name:", "bone: Left(\"hand\"), parent_name:", 1);
+    let before = scene.open(&(entity("top", 1, None, TRANSFORM) + &hat));
+    assert!(before.contains("bone: Left(\"hand\")"), "{before}");
+    scene.make(id(2), "hat.prefab").expect("made");
+    let after = scene.text();
+    assert!(after.contains("prefab: \"hat.prefab\""), "{after}");
+    assert!(after.contains("bone: Left(\"hand\")"), "{after}");
+    let file = scene.files.read_bytes("hat.prefab").expect("there");
+    assert!(!String::from_utf8_lossy(&file).contains("bone"));
+    scene.undo();
+    assert_eq!(scene.text(), before);
+    scene.redo();
+    assert_eq!(scene.text(), after);
+    scene.reopen();
+    assert_eq!(scene.text(), after);
+}
+
 #[test]
 fn a_prefab_in_its_own_tab_has_one_root() {
     let mut scene = Scene::new("one_root");

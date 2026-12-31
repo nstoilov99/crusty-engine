@@ -3,12 +3,16 @@
 //! hand-written readers, and are never written again. What is saved in another way
 //! since then is in `data/component_files_changes.txt`.
 
-use rust_engine::engine::ecs::{ComponentRegistry, EntityGuid, KeptData, Name};
+use rust_engine::engine::ecs::{EntityGuid, KeptData, Name};
 use rust_engine::engine::scene::scene_serializer::spawn_scene;
 use rust_engine::engine::scene::{
     load_scene_from_string, read_scene, scene_to_binary, serialize_scene_to_string,
 };
 use schema::sample::Dice;
+
+#[path = "common/plugin.rs"]
+mod plugin;
+use plugin::with_plugin;
 
 const DOES_NOT_LOAD: &str = "does not load\n";
 const ANSWERS: &str = include_str!("data/component_files.txt");
@@ -516,8 +520,7 @@ fn load(components: &str) -> Option<(hecs::World, hecs::Entity)> {
         r#"(name: "s", entities: [(name: "e", guid: Some("33333333-3333-4333-8333-333333333333"), components: [{components}])])"#
     );
     let mut world = hecs::World::new();
-    let loaded =
-        load_scene_from_string(&ComponentRegistry::engine(), &mut world, &scene, "").ok()?;
+    let loaded = load_scene_from_string(&with_plugin(), &mut world, &scene, "").ok()?;
     is_same_in_a_package(&scene);
     Some((world, loaded.roots[0]))
 }
@@ -525,7 +528,7 @@ fn load(components: &str) -> Option<(hecs::World, hecs::Entity)> {
 /// A package has the scene in its binary form. That is without the text of what this
 /// engine does not know, so what Rust has of it is compared.
 fn is_same_in_a_package(scene: &str) {
-    let registry = ComponentRegistry::engine();
+    let registry = with_plugin();
     let values = |file: &[u8]| {
         let read = read_scene(&registry, file, "").expect(scene);
         let mut world = hecs::World::new();
@@ -548,7 +551,7 @@ fn a_component_that_nobody_knows_does_not_stop_a_package() {
 
 /// The lines of the components of `entity`, as a scene file has them.
 fn save(world: &hecs::World, entity: hecs::Entity) -> String {
-    let scene = serialize_scene_to_string(&ComponentRegistry::engine(), world, "s", &[entity]);
+    let scene = serialize_scene_to_string(&with_plugin(), world, "s", &[entity]);
     let Some((_, rest)) = scene.split_once("            components: [\n") else {
         return String::new();
     };
@@ -619,7 +622,8 @@ fn a_component_loads_and_is_saved_as_ever() {
 
 #[test]
 fn any_value_is_the_same_after_a_file() {
-    let registry = ComponentRegistry::engine();
+    let registry = with_plugin();
+    assert!(registry.get("Follows").is_some(), "that of a plugin too");
     let mut dice = Dice::new(18);
     for component in registry.iter() {
         for _ in 0..500 {
@@ -642,7 +646,7 @@ fn any_value_is_the_same_after_a_file() {
 
 #[test]
 fn an_entity_with_all_components_is_saved_as_with_each_alone() {
-    let registry = ComponentRegistry::engine();
+    let registry = with_plugin();
     let known: Vec<_> = COMPONENTS.iter().map(|(key, _)| *key).collect();
     let keys = registry.iter().map(|component| component.ty.key.as_ref());
     let keys: Vec<_> = keys.filter(|key| known.contains(key)).collect();

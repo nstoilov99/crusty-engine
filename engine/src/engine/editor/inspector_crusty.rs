@@ -2006,6 +2006,9 @@ mod tests {
     use crate::engine::editor::{Change, CommandHistory};
     use crate::engine::node_graph::{PinType, VarDecl};
     use crate::engine::physics::ColliderShape;
+    use crate::engine::plugins::{
+        EnginePlugin, PluginContext, PluginError, PluginManifest, PluginSet,
+    };
     use crate::engine::rendering::GpuContext;
     use crate::engine::scene::links::{self, Link};
     use crate::engine::scene::scene_format::SceneFile;
@@ -2663,6 +2666,23 @@ mod tests {
         },
     }
 
+    /// A plugin that is not switched on: its component is there all the same.
+    struct IsOff;
+
+    impl EnginePlugin for IsOff {
+        fn manifest(&self) -> PluginManifest {
+            PluginManifest::new("off", "Off")
+        }
+
+        fn components(&self, registry: &mut ComponentRegistry) {
+            registry.add::<NobodyKnowsMe>();
+        }
+
+        fn build(&self, _: &mut PluginContext) -> Result<(), PluginError> {
+            panic!("it is off")
+        }
+    }
+
     impl Screen {
         /// The widgets in a section with which a value is changed.
         fn fields(&mut self, section: &str) -> Vec<(String, WidgetKind)> {
@@ -2768,7 +2788,9 @@ mod tests {
         let Some(mut screen) = Screen::new() else {
             return;
         };
-        screen.registry.add::<NobodyKnowsMe>();
+        let mut plugins = PluginSet::new();
+        plugins.add(IsOff);
+        screen.registry = plugins.component_registry();
         let keys: Vec<_> = screen.registry.iter().map(|it| it.ty.key.clone()).collect();
         // Whatever is registered there is in the panel.
         let mut shared = ComponentRegistry::default();

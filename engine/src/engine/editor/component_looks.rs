@@ -11,6 +11,7 @@ use hecs::Entity;
 use schema::{Data, Step, Type, Value};
 
 use super::InspectorPanel;
+use crate::engine::audio::AudioEmitter;
 use crate::engine::ecs::sky;
 use crate::engine::ecs::{ParticleEffect, SceneView};
 use crate::engine::physics::{Collider, RigidBody};
@@ -20,13 +21,14 @@ use crate::engine::scripting::normalize_graph_path;
 const ONE_OF: [&str; 4] = ["Camera", "DirectionalLight", "PointLight", "SpotLight"];
 
 /// Those that do nothing without a place.
-const PLACED: [&str; 8] = [
+const PLACED: [&str; 9] = [
     "MeshRenderer",
     "Camera",
     "PointLight",
     "SpotLight",
     "RigidBody",
     "Collider",
+    "CharacterMovement",
     "AudioEmitter",
     "AudioListener",
 ];
@@ -255,6 +257,13 @@ pub(super) fn comes_with(key: &str) -> &'static [&'static str] {
     }
 }
 
+/// Whether the component of `entity` works also without what [comes with](comes_with) it: a
+/// sound that is the same everywhere needs no place.
+pub(super) fn does_without(key: &str, scene: SceneView<'_>, entity: Entity) -> bool {
+    let emitter = scene.world().get::<&AudioEmitter>(entity);
+    key == "AudioEmitter" && emitter.is_ok_and(|it| !it.spatial)
+}
+
 /// Looks for a Particle Effect to begin with.
 pub(super) const PRESETS: [(&str, fn() -> ParticleEffect); 4] = [
     ("Fire", ParticleEffect::fire),
@@ -286,7 +295,7 @@ mod tests {
     #[test]
     fn every_name_here_is_one_of_the_engine() {
         let registry = ComponentRegistry::engine();
-        let fields: [(&str, &[&str]); 16] = [
+        let fields: [(&str, &[&str]); 17] = [
             ("Camera", &["fov", "projection", "near", "far"]),
             (
                 "DirectionalLight",
@@ -296,6 +305,7 @@ mod tests {
             ("SpotLight", &[]),
             ("RigidBody", &["body_type", "gravity_scale"]),
             ("Collider", &[]),
+            ("CharacterMovement", &[]),
             (
                 "AudioEmitter",
                 &["spatial", "max_distance", "hide_range_in_game"],

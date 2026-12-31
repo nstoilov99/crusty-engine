@@ -10,7 +10,7 @@
 //! `.spacetime/<port>/cli.toml`: change that path in both.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -374,10 +374,16 @@ impl Throwaway {
         loop {
             let port = free_port()?;
             let dir = crate::host::folder(port);
-            // It has the players of somebody whose server does not run now.
-            if !dir.exists() {
-                let server = Server::new(dir.clone(), port);
-                return Ok(Self { dir, server });
+            let above = dir.parent().ok_or("no folder for a server")?;
+            fs::create_dir_all(above).map_err(at(above))?;
+            match fs::create_dir(&dir) {
+                Ok(()) => {
+                    let server = Server::new(dir.clone(), port);
+                    return Ok(Self { dir, server });
+                }
+                // It has the players of somebody whose server may not run now.
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(at(&dir)(e)),
             }
         }
     }
@@ -398,8 +404,12 @@ fn free_port() -> Result<u16, String> {
 /// However the check ends.
 impl Drop for Throwaway {
     fn drop(&mut self) {
-        if let Err(e) = self.server.stop() {
-            eprintln!("{e}");
+        // Nobody else has this folder, so its process is ours, also if it no longer answers.
+        if self.server.pid().is_ok() {
+            if let Err(e) = self.server.end_by_pid_file(true) {
+                eprintln!("{e}: its folder {} stays", self.dir.display());
+                return;
+            }
         }
         let _ = fs::remove_dir_all(&self.dir);
     }

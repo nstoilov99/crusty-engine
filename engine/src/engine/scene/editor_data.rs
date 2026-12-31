@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 use super::instance::Instance;
-use super::scene_format::{parse_id, read_unknown, text_field, write_unknown};
+use super::scene_format::{parse_id, read_unknown, text_field, write_unknown, Read};
 use crate::engine::ecs::guid::ids_in;
 
 /// The field of the file that has it.
@@ -238,27 +238,27 @@ fn write_ids<'a>(writer: &mut Writer, key: &str, ids: impl Iterator<Item = &'a U
 impl EditorData {
     /// Of the whole `file`, which has `in_file` that this build does not know. What cannot be
     /// read is left out and told: no scene is lost for its folders.
-    pub(super) fn read(file: &Node, in_file: Fields, messages: &mut Vec<String>) -> Self {
+    pub(super) fn read(file: &Node, in_file: Fields, messages: &mut Vec<String>) -> Read<Self> {
         let mut data = Self {
             in_file,
             ..Self::default()
         };
         let Some(node) = file.field(FIELD) else {
-            return data;
+            return Ok(data);
         };
         let Is::Fields { fields, .. } = &node.is else {
             messages.push(format!(
                 "'{FIELD}' cannot be read: it is gone when this is saved"
             ));
-            return data;
+            return Ok(data);
         };
         let known = ["folders", "hidden", "locked"];
-        data.unknown = read_unknown(node, &known, &format!("'{FIELD}'"), messages);
+        data.unknown = read_unknown(node, &known, &format!("'{FIELD}'"), messages)?;
         for (key, value) in fields {
             match &**key {
                 "folders" => {
                     for node in items(key, value, messages) {
-                        data.read_folder(node, messages);
+                        data.read_folder(node, messages)?;
                     }
                 }
                 "hidden" => data.hidden.extend(ids(key, value, messages)),
@@ -281,24 +281,24 @@ impl EditorData {
                 ));
             }
         }
-        data
+        Ok(data)
     }
 
-    fn read_folder(&mut self, node: &Node, messages: &mut Vec<String>) {
+    fn read_folder(&mut self, node: &Node, messages: &mut Vec<String>) -> Read<()> {
         let id = node.field(folder::ID).and_then(as_id);
         let name = node.field(folder::NAME).and_then(Node::as_text);
         let (Some(folder), Some(name)) = (id, name) else {
             messages.push("a folder without its id or its name is left out".into());
-            return;
+            return Ok(());
         };
         if self.folders.contains_key(&folder) {
             messages.push(format!(
                 "the folder '{name}' has the id of another one and is left out"
             ));
-            return;
+            return Ok(());
         }
         let whose = format!("the folder '{name}'");
-        let unknown = read_unknown(node, &folder::ALL, &whose, messages);
+        let unknown = read_unknown(node, &folder::ALL, &whose, messages)?;
         if !unknown.is_empty() {
             self.in_folders.insert(folder, unknown);
         }
@@ -316,6 +316,7 @@ impl EditorData {
                 self.inside.entry(entity).or_insert(folder);
             }
         }
+        Ok(())
     }
 
     pub(super) fn write(&self, writer: &mut Writer) {
@@ -387,7 +388,7 @@ mod tests {
         let mut messages = Vec::new();
         let node = Node::parse(text).expect("RON");
         (
-            EditorData::read(&node, Fields::new(), &mut messages),
+            EditorData::read(&node, Fields::new(), &mut messages).expect("names"),
             messages,
         )
     }

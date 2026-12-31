@@ -182,12 +182,13 @@ pub(crate) fn parse_id(id: &str) -> Option<Uuid> {
 }
 
 /// What is wrong with a file, and where in its text.
-struct Wrong {
+#[derive(Debug)]
+pub(super) struct Wrong {
     at: usize,
     message: String,
 }
 
-type Read<T> = Result<T, Wrong>;
+pub(super) type Read<T> = Result<T, Wrong>;
 
 fn wrong<T>(node: &Node, message: impl Into<String>) -> Read<T> {
     let message = message.into();
@@ -252,17 +253,21 @@ pub(super) fn read_unknown(
     known: &[&str],
     whose: &str,
     messages: &mut Vec<String>,
-) -> Fields {
+) -> Read<Fields> {
     let Is::Fields { fields, .. } = &node.is else {
-        return Fields::new();
+        return Ok(Fields::new());
     };
     let unknown = fields.iter().filter(|(key, _)| !known.contains(&&**key));
     let unknown = unknown.map(|(key, value)| {
+        // In curly brackets it may be any text, and what is written here has none.
+        if !schema::is_name(key) {
+            return wrong(value, format!("{whose} has '{key}', which is no name"));
+        }
         messages.push(format!(
             "{whose} has '{key}', which this engine does not know: it does nothing, and it stays \
              in the file"
         ));
-        (key.to_string().into(), schema::raw(value))
+        Ok((key.to_string().into(), schema::raw(value)))
     });
     unknown.collect()
 }
@@ -293,7 +298,7 @@ impl EntityData {
         }
         let known = ["name", "guid", "components"];
         let mut unknown = UnknownFields {
-            entity: read_unknown(node, &known, &format!("'{name}'"), messages),
+            entity: read_unknown(node, &known, &format!("'{name}'"), messages)?,
             ..UnknownFields::default()
         };
         let (mut parent, mut components) = (None, Vec::<(Name, Value)>::new());
@@ -341,8 +346,16 @@ impl EntityData {
             "rotation",
             "overrides",
         ];
-        let entity = read_unknown(node, &known, &format!("'{name}'"), messages);
+        if let Some(node) = node.field("components") {
+            let why = "is an instance of a prefab, which has changes and no 'components'";
+            return wrong(node, format!("'{name}' {why}"));
+        }
+        let entity = read_unknown(node, &known, &format!("'{name}'"), messages)?;
         let parent = node.field("parent");
+        if let Some(node) = parent.and_then(|parent| parent.field(TYPE)) {
+            let why = "has a 'type' in its parent, which only a component has";
+            return wrong(node, format!("'{name}' {why}"));
+        }
         let parent = parent.map(|parent| read_parent(parent, &name, messages));
         let (parent, others) = parent.transpose()?.unzip();
         let overrides = match node.field("overrides") {
@@ -464,7 +477,7 @@ impl EntityData {
 /// And the fields of it that this build does not know.
 fn read_parent(node: &Node, whose: &str, messages: &mut Vec<String>) -> Read<(ParentData, Fields)> {
     let known = [TYPE, "parent_name", "parent_guid", "parent_instance"];
-    let unknown = read_unknown(node, &known, &format!("the parent of '{whose}'"), messages);
+    let unknown = read_unknown(node, &known, &format!("the parent of '{whose}'"), messages)?;
     let parent = ParentData {
         name: text(node, "parent_name")?,
         guid: optional_text(node, "parent_guid")?,
@@ -537,7 +550,7 @@ fn read_override(
         "Remove" => &["at", "path"][..],
         _ => &["at", "path", "value"],
     };
-    let unknown = read_unknown(node, known, &format!("a change of '{whose}'"), messages);
+    let unknown = read_unknown(node, known, &format!("a change of '{whose}'"), messages)?;
     for key in ["at", "path"] {
         if items(node, key)?.len() > MOST_STEPS {
             return wrong(node, format!("'{key}' has more than {MOST_STEPS} steps"));
@@ -710,7 +723,7 @@ impl SceneFile {
     ) -> Result<Self, String> {
         parse(SCENE, file.as_ref(), |node| {
             let known = ["version", "name", "entities", editor_data::FIELD];
-            let unknown = read_unknown(node, &known, "the scene", messages);
+            let unknown = read_unknown(node, &known, "the scene", messages)?;
             let entities = items(node, "entities")?.iter();
             let entities = entities.map(|node| EntityData::read(node, registry, messages));
             let entities = entities.collect::<Read<Vec<_>>>()?;
@@ -718,7 +731,7 @@ impl SceneFile {
             Ok(Self {
                 name: text(node, "name")?,
                 entities,
-                editor: EditorData::read(node, unknown, messages),
+                editor: EditorData::read(node, unknown, messages)?,
             })
         })
     }
@@ -782,7 +795,7 @@ impl Prefab {
                 "entities",
                 editor_data::FIELD,
             ];
-            let unknown = read_unknown(node, &known, "the prefab", messages);
+            let unknown = read_unknown(node, &known, "the prefab", messages)?;
             let entities = match node.field("template") {
                 // Before version 2 it was one entity.
                 Some(only) if node.field("entities").is_none() => std::slice::from_ref(only),
@@ -807,7 +820,7 @@ impl Prefab {
                 name: text(node, "name")?,
                 description: text(node, "description")?,
                 entities,
-                editor: EditorData::read(node, unknown, messages),
+                editor: EditorData::read(node, unknown, messages)?,
             })
         })
     }

@@ -701,66 +701,77 @@ fn ten_thousand_rows_are_no_work_to_draw() {
 /// By their keys: those that cross the body of the grid, and no other one.
 #[test]
 fn only_the_rows_in_view_are_laid_out() {
-    let mut s = screen!("ui_in_view", &table_samples::beasts(10_000));
-    let (mut height, mut counts) = (None, Vec::new());
-    let mut check = |s: &mut Screen, first: Option<usize>, last: Option<usize>| {
+    const ROWS: usize = 10_000;
+    const ROW: f32 = 26.0;
+    /// What one line of the wheel scrolls.
+    const LINE: f32 = 30.0;
+    let mut s = screen!("ui_in_view", &table_samples::beasts(ROWS));
+    // The rows that there are, with one cell of each.
+    let laid_out = |s: &mut Screen| -> Vec<(String, Rect)> {
         s.wait();
-        let all = s.rows();
         let tree = s.ctx.ui_tree().unwrap();
         let cells = tree.widgets.iter().filter_map(|it| {
             let (row, field) = it.path.strip_prefix("rows/")?.split_once('/')?;
-            (field == "legs").then_some((row, it.rect))
+            (field == "legs").then_some((row.to_string(), it.rect))
         });
-        let cells: Vec<_> = cells.collect();
-        let from = all.iter().position(|key| key == cells[0].0).unwrap();
-        let expected = all[from..].iter().take(cells.len());
-        assert!(cells.iter().map(|(row, _)| row).eq(expected), "{cells:?}");
-        // Of a row that is just in view, its cells may be just outside.
-        let gap = cells[2].1.min.y - cells[1].1.max.y;
-        assert!(
-            cells.iter().all(|(_, rect)| rect.height() > -gap),
-            "{cells:?}"
-        );
-        let next = cells.windows(2).map(|two| two[1].1.min.y - two[0].1.max.y);
-        assert!(
-            next.into_iter().all(|it| (it - gap).abs() < 0.1),
-            "{cells:?}"
-        );
-        // They fill it, wherever it is scrolled to.
-        let (top, bottom) = (cells[0].1.min.y, cells[cells.len() - 1].1.max.y);
-        let height = *height.get_or_insert(bottom - top);
-        assert!((bottom - top - height).abs() < gap + 0.5, "{cells:?}");
-        assert!(first.is_none_or(|it| it == from), "{from}");
-        assert!(last.is_none_or(|it| it + 1 == from + cells.len()), "{from}");
-        counts.push(cells.len());
+        cells.collect()
     };
-    let scroll = |s: &mut Screen, lines: f32| {
-        let over = s
-            .ctx
-            .widget_point("rows")
-            .unwrap_or(Pos2::new(300.0, 300.0));
-        s.frame(Modifiers::empty(), vec![Event::PointerMoved(over)]);
-        let lines = Event::Scroll(Vec2::new(0.0, lines));
+    let scroll = |s: &mut Screen, by: f32| {
+        s.frame(
+            Modifiers::empty(),
+            vec![Event::PointerMoved(Pos2::new(300.0, 300.0))],
+        );
+        let lines = Event::Scroll(Vec2::new(0.0, -by / LINE));
         s.frame(Modifiers::empty(), vec![lines]);
     };
-    check(&mut s, Some(0), None);
-    // Half a row is one more.
-    scroll(&mut s, -0.5);
-    check(&mut s, Some(0), None);
-    scroll(&mut s, -5000.0);
-    check(&mut s, None, None);
-    scroll(&mut s, -1e6);
-    check(&mut s, None, Some(9_999));
-    // By another order, those that are there now.
+    // Its two ends say where the body is: the first row begins it, and the last one ends it.
+    let first = laid_out(&mut s)[0].1;
+    let margin = (ROW - first.height()) / 2.0;
+    let top = first.min.y - margin;
+    scroll(&mut s, 1e7);
+    let bottom = laid_out(&mut s).last().unwrap().1.max.y + margin;
+    let height = bottom - top;
+    assert!((300.0..SIZE.y).contains(&height), "{height}");
+    let end = ROWS as f32 * ROW - height;
+
+    let check = |s: &mut Screen, offset: f32| {
+        let found = laid_out(s);
+        let is_seen = |at: &usize| {
+            let top = *at as f32 * ROW - offset;
+            top < height && top + ROW > 0.0
+        };
+        let all = s.rows();
+        let expected = (0..ROWS).filter(is_seen);
+        let expected: Vec<_> = expected
+            .map(|at| (&all[at], at as f32 * ROW - offset + top))
+            .collect();
+        assert_eq!(found.len(), expected.len(), "at {offset}: {found:?}");
+        for ((key, cell), (wanted, at)) in found.iter().zip(expected) {
+            // Nothing of a cell is above the body.
+            let y = (at + margin).max(top);
+            let is_there = (cell.min.y - y).abs() < 0.1;
+            assert!(
+                key == wanted && is_there,
+                "at {offset}: {key} {cell:?}, {y}"
+            );
+        }
+        found.len()
+    };
+    let last = check(&mut s, end);
+    scroll(&mut s, -1e7);
+    check(&mut s, 0.0);
+    // Half a row, and a place in the middle where both ends cut one.
+    scroll(&mut s, ROW / 2.0);
+    check(&mut s, ROW / 2.0);
+    scroll(&mut s, 4_321.0 * ROW);
+    let half = check(&mut s, 4_321.5 * ROW);
+    assert!(half <= last + 1 && half < 40, "{half} and {last}");
+    // By another order, those that are there now: it goes to the marked row, now the last.
     s.state.view.sort = Some((SortBy::Key, true));
-    check(&mut s, None, Some(9_999));
-    scroll(&mut s, 1e6);
-    check(&mut s, Some(0), None);
+    check(&mut s, end);
+    scroll(&mut s, -1e7);
+    check(&mut s, 0.0);
     assert_eq!(s.rows()[0], "beast_9999");
-    assert!(
-        counts[1] >= counts[0] && counts.iter().all(|it| *it < 40),
-        "{counts:?}"
-    );
 }
 
 /// A CSV file cannot have it, so there is none, and none is read.

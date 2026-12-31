@@ -6,6 +6,7 @@
 use glam::Vec3;
 use hecs::{Entity, World};
 use rust_engine::engine::assets::asset_source::AssetFiles;
+use rust_engine::engine::audio::AudioEmitter;
 use rust_engine::engine::ecs::components::{
     EditorHidden, EditorLocked, EntityGuid, Name, Transform, TransformDirty,
 };
@@ -21,9 +22,6 @@ use rust_engine::engine::editor::{
     Selection, SpawnCommand, Targets,
 };
 use rust_engine::engine::physics::{rebuild_bodies_from_world, Collider, PhysicsWorld, RigidBody};
-use rust_engine::engine::plugins::{
-    EnginePlugin, PluginContext, PluginError, PluginManifest, PluginSet,
-};
 use rust_engine::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
 use rust_engine::engine::scene::scene_serializer::{save_scene, serialize_subtree, spawn_scene};
 use rust_engine::engine::scene::{
@@ -32,6 +30,10 @@ use rust_engine::engine::scene::{
 use rust_engine::engine::scripting::GraphRunner;
 use schema::{Data, Step, Value};
 use uuid::Uuid;
+
+#[path = "common/plugin.rs"]
+mod plugin;
+use plugin::{with_plugin, Follows};
 
 /// The whole component `key` of `id`.
 fn whole(id: Uuid, key: &'static str, value: Option<Value>) -> Change {
@@ -1389,36 +1391,6 @@ fn a_move_that_is_undone_leaves_what_nobody_knows() {
     }
 }
 
-/// Of a plugin that is off.
-#[derive(Debug, Clone, Default, PartialEq, schema::Schema)]
-struct Follows {
-    whom: Option<Uuid>,
-    #[schema(range(0.0..))]
-    speed: f32,
-}
-
-struct Followers;
-
-impl EnginePlugin for Followers {
-    fn manifest(&self) -> PluginManifest {
-        PluginManifest::new("followers", "Followers")
-    }
-
-    fn components(&self, registry: &mut ComponentRegistry) {
-        registry.add::<Follows>();
-    }
-
-    fn build(&self, _: &mut PluginContext) -> Result<(), PluginError> {
-        panic!("it is off")
-    }
-}
-
-fn with_plugin() -> ComponentRegistry {
-    let mut set = PluginSet::new();
-    set.add(Followers);
-    set.component_registry()
-}
-
 #[test]
 fn a_reference_in_a_component_of_a_plugin_that_is_off_follows_a_copy() {
     let mut scene = Scene::new(50);
@@ -1779,6 +1751,31 @@ fn a_component_goes_with_those_that_need_it() {
     scene.undo();
     assert_eq!(scene.text(), before);
     scene.redo();
+    assert_eq!(scene.text(), without);
+
+    // A sound that is the same everywhere works without a place. A character does not.
+    scene.undo();
+    for key in ["AudioEmitter", "CharacterMovement", "RigidBody"] {
+        let add = targets(&scene, &entities).add(key);
+        run(&mut scene, add);
+    }
+    for (entity, spatial) in entities.into_iter().zip([true, false]) {
+        let mut emitter = scene.world.get::<&mut AudioEmitter>(entity).expect("added");
+        emitter.spatial = spatial;
+    }
+    let before = scene.text();
+    let remove = targets(&scene, &entities).remove("Transform");
+    run(&mut scene, remove);
+    let has_sound = entities.map(|it| scene.world.get::<&AudioEmitter>(it).is_ok());
+    assert_eq!(has_sound, [false, true]);
+    let text = scene.text();
+    assert!(!text.contains("CharacterMovement") && !text.contains("RigidBody"));
+    for _ in 0..4 {
+        scene.undo();
+        assert!(before.len() >= scene.text().len());
+    }
+    let remove = targets(&scene, &entities).remove("Transform");
+    run(&mut scene, remove);
     assert_eq!(scene.text(), without);
 
     // And one brings the other.
