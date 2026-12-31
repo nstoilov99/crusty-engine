@@ -155,7 +155,7 @@ void main() {
             float left = left_by_fog(frame.camera_position.z, towards * FOG_END);
             background = min(sky(towards) + sun_disc(towards) * left, vec3(MAX_COLOR));
         }
-        out_color = vec4(background, 1.0);
+        out_color = vec4(background, 0.0);
         return;
     }
     vec3 relative_pos = relative_position(frag_uv, depth);
@@ -214,5 +214,5 @@ void main() {
         color = mix(sky(-V), color, left_by_fog(frame.camera_position.z, relative_pos));
     }
 
-    out_color = vec4(min(color, vec3(MAX_COLOR)), 1.0);
+    out_color = vec4(min(color, vec3(MAX_COLOR)), 0.0);
 }

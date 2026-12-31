@@ -82,6 +82,11 @@ impl DebugDrawData {
             && self.overlay_buffer.is_none()
             && self.static_depth_buffer.is_none()
     }
+
+    /// Whether there are lines that the scene can hide.
+    pub fn can_be_hidden(&self) -> bool {
+        self.depth_buffer.is_some() || self.static_depth_buffer.is_some()
+    }
 }
 
 /// Debug draw rendering pass. The lines that something can hide and those over everything

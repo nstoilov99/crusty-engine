@@ -8,7 +8,8 @@
 //! - **Fullscreen post-process** (the default): no vertex input, triangle
 //!   list, no depth, one opaque color attachment — `new(..).build()`.
 //! - **Mesh passes** add `.vertex_input(..)` and `.depth(..)`.
-//! - **Depth-only** (shadow) adds `.no_color_attachments()`.
+//! - **Depth-only** (shadow) adds `.no_color_attachments()`; without a fragment stage
+//!   it starts from `depth_only(..)` instead.
 //! - **Blended overlays** (grid, debug lines, bloom upsample, plankton) add
 //!   `.blend(..)` and/or `.topology(..)` / `.rasterization(..)`.
 //!
@@ -38,7 +39,8 @@ pub struct PassPipelineBuilder {
     device: Arc<Device>,
     render_pass: Arc<RenderPass>,
     vs: EntryPoint,
-    fs: EntryPoint,
+    /// `None` = the depth of what is rasterized and nothing else.
+    fs: Option<EntryPoint>,
     vertex_input: VertexInputState,
     input_assembly: InputAssemblyState,
     rasterization: RasterizationState,
@@ -63,13 +65,22 @@ impl PassPipelineBuilder {
             device,
             render_pass,
             vs,
-            fs,
+            fs: Some(fs),
             vertex_input: VertexInputState::default(),
             input_assembly: InputAssemblyState::default(),
             rasterization: RasterizationState::default(),
             depth_stencil: None,
             color_attachment: Some(ColorBlendAttachmentState::default()),
             layout: None,
+        }
+    }
+
+    /// Only the depth of what is rasterized: no fragment stage and no color.
+    pub fn depth_only(device: Arc<Device>, render_pass: Arc<RenderPass>, vs: EntryPoint) -> Self {
+        Self {
+            fs: None,
+            color_attachment: None,
+            ..Self::new(device, render_pass, vs.clone(), vs)
         }
     }
 
@@ -126,10 +137,11 @@ impl PassPipelineBuilder {
     pub fn build(
         self,
     ) -> Result<(Arc<GraphicsPipeline>, Arc<PipelineLayout>), Box<dyn std::error::Error>> {
-        let stages = [
-            PipelineShaderStageCreateInfo::new(self.vs),
-            PipelineShaderStageCreateInfo::new(self.fs),
-        ];
+        let stages: Vec<_> = [Some(self.vs), self.fs]
+            .into_iter()
+            .flatten()
+            .map(PipelineShaderStageCreateInfo::new)
+            .collect();
 
         let layout = match self.layout {
             Some(layout) => layout,

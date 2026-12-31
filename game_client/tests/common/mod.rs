@@ -79,8 +79,16 @@ impl Drop for Client {
 }
 
 /// The client, headless, started in the repository root with lavapipe's
-/// vector width pinned as `verify` pins it. Waits for a place to run.
+/// vector width pinned as `verify` pins it, and like there without anti-aliasing: with it a
+/// picture depends on the frames before it. Waits for a place to run.
 pub fn client() -> Client {
+    let mut client = client_with_anti_aliasing();
+    client.arg("--no-anti-aliasing");
+    client
+}
+
+/// [`client`] with the anti-aliasing that a player gets.
+pub fn client_with_anti_aliasing() -> Client {
     let running = RUNNING.lock().expect("nothing panics with it");
     *ONE_ENDED
         .wait_while(running, |running| *running >= CLIENTS_AT_ONCE)

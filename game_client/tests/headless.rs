@@ -10,7 +10,9 @@
 
 mod common;
 
-use common::{client, repo_root, vulkan_support, Client, CLIENTS_AT_ONCE};
+use common::{
+    client, client_with_anti_aliasing, repo_root, vulkan_support, Client, CLIENTS_AT_ONCE,
+};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
@@ -51,7 +53,7 @@ fn capture_from(
     frames: &str,
     validate: bool,
 ) -> BTreeMap<String, Vec<u8>> {
-    let mut command = client();
+    let mut command = client_with_anti_aliasing();
     command
         .current_dir(game)
         .args(["--scene", scene, "--size", "640x360"])
@@ -184,7 +186,7 @@ fn a_scene_keeps_its_materials() {
         return;
     };
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("headless-keeps");
-    let mut command = client();
+    let mut command = client_with_anti_aliasing();
     command
         .args(["--scene", "scenes/main.scene"])
         .args(["--size", "64x36", "--frames", "621"])
