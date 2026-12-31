@@ -43,14 +43,21 @@ pub fn vulkan_support() -> Option<bool> {
     found
 }
 
-/// The client, headless, started in the repository root with lavapipe's
-/// vector width pinned as `verify` pins it.
+/// Holds lavapipe to what `verify` does (`use_lavapipe`), so that it draws the
+/// same on every CPU.
+pub fn pin_lavapipe(command: &mut Command) -> &mut Command {
+    command
+        .env("GALLIUM_OVERRIDE_CPU_CAPS", "avx")
+        .env_remove("LP_NATIVE_VECTOR_WIDTH")
+}
+
+/// The client, headless, started in the repository root, with lavapipe as
+/// `verify` has it.
 pub fn client() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_game"));
-    command
+    pin_lavapipe(&mut command)
         // The content directory is found from the working directory.
         .current_dir(repo_root())
-        .env("LP_NATIVE_VECTOR_WIDTH", "256")
         .arg("--headless");
     command
 }

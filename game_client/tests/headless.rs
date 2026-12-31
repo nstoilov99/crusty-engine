@@ -10,7 +10,7 @@
 
 mod common;
 
-use common::{repo_root, vulkan_support};
+use common::{pin_lavapipe, repo_root, vulkan_support};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
@@ -32,11 +32,8 @@ fn capture_from(
     validate: bool,
 ) -> BTreeMap<String, Vec<u8>> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_game"));
-    command
+    pin_lavapipe(&mut command)
         .current_dir(game)
-        // lavapipe compiles shaders for the host CPU; pinning the vector
-        // width keeps its output the same across machines (M11.3 relies on it).
-        .env("LP_NATIVE_VECTOR_WIDTH", "256")
         .args(["--headless", "--scene", scene, "--size", "640x360"])
         .args(["--frames", "30", "--capture-frames", frames, "--capture"])
         .arg(dir);

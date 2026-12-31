@@ -1424,26 +1424,21 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   one. The `crusty-gui` tolerance (2 per channel, 0.05% of the pixels) would
   let a 2% change of the ambient light through: that change moves no channel
   by more than 2.
-- **lavapipe is held to SSE4.1, and that is what makes exact possible.** It
-  compiles shaders for the host CPU. With AVX and FMA, GitHub's Intel
-  runners and its AMD ones round about 1% of the pixels one level apart, so
-  the Linux check passed or failed with the CPU it was given. `verify` sets
-  `GALLIUM_OVERRIDE_CPU_CAPS=sse4.1`; with it an Intel Xeon 8573C, a Xeon
-  6975P-C, an AMD EPYC 7763 and the agent machine's Ryzen 7 9700X write the
-  same bytes. A capture made by hand without that variable will not match
-  the goldens. `verify` prints the CPU model so that a machine that
-  disagrees can be named.
-- **lavapipe can corrupt its own heap with `LP_NATIVE_VECTOR_WIDTH`** (Mesa
-  25.2, seen as "double free or corruption" or "invalid size (unsorted)"
-  before the first frame; CRU-255). For each shader that it compiles it sets
-  the width to that of the CPU (128 with SSE4.1), reads the variable, and
-  sets it to 256. A draw in another thread in between takes a buffer that is
-  too small for the vertices. Nor does its shader cache tell the widths
-  apart, so a run with 128 must not use the cache of runs with 256. `verify`
-  still asks for 256, or every golden would be another: it happens about once
-  in some hundred runs, and more in a large world. `fly` compares no picture
-  and uses AVX, which is 256 wide without the variable. Do the same for a run
-  by hand.
+- **lavapipe is held to AVX, and that is what makes exact possible.** It
+  compiles shaders for the host CPU. With FMA, GitHub's Intel runners and its
+  AMD ones round about 1% of the pixels one level apart, so the Linux check
+  passed or failed with the CPU it was given. `verify` sets
+  `GALLIUM_OVERRIDE_CPU_CAPS=avx`, which leaves out FMA and AVX2. A capture
+  made by hand without that variable will not match the goldens. `verify`
+  prints the CPU model so that a machine that disagrees can be named.
+- **Never set `LP_NATIVE_VECTOR_WIDTH`** (Mesa 25.2; CRU-255). For each shader
+  that it compiles lavapipe sets the width to that of the CPU, reads the
+  variable, and sets the width again. If the two differ, a draw in another
+  thread in between takes a buffer that is too small for the vertices: "double
+  free or corruption" or "invalid size (unsorted)" before the first frame.
+  `verify` did that until the end of 2026, with SSE4.1, which is 128 wide, and
+  a width of 256. AVX is 256 wide by itself. Nor does the shader cache tell the
+  widths apart, so a run with 128 must not use the cache of runs with 256.
 - **The goldens belong to one Mesa package.** `reference.json` records it.
   When Ubuntu publishes a new `mesa-vulkan-drivers`, `verify` stops with
   "this machine renders with …" on whichever machine upgraded first. Upgrade

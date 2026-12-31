@@ -637,12 +637,12 @@ pub fn use_lavapipe(command: &mut Command) {
     if REFERENCE_PLATFORM {
         // lavapipe only, even beside a real GPU.
         command.env("VK_LOADER_DRIVERS_SELECT", "*lvp*");
-        // lavapipe compiles shaders for the host CPU. With AVX and FMA an
-        // Intel and an AMD CPU round about 1% of the pixels differently, so
-        // it is held to SSE4.1, where both draw the same bytes, and to one
-        // vector width.
-        command.env("GALLIUM_OVERRIDE_CPU_CAPS", "sse4.1");
-        command.env("LP_NATIVE_VECTOR_WIDTH", "256");
+        // lavapipe compiles shaders for the host CPU. With FMA an Intel and
+        // an AMD CPU round about 1% of the pixels differently, so it is held
+        // to AVX, which has none and is 256 bits wide on every CPU. Never
+        // ask for a width: that corrupts its heap (docs/KNOWLEDGE.md).
+        command.env("GALLIUM_OVERRIDE_CPU_CAPS", "avx");
+        command.env_remove("LP_NATIVE_VECTOR_WIDTH");
     }
 }
 
