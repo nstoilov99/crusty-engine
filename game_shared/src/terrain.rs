@@ -61,6 +61,11 @@ impl Sector {
         &self.material
     }
 
+    pub fn with_material(mut self, material: &str) -> Self {
+        self.material = material.to_string();
+        self
+    }
+
     /// [`SECTOR_HEIGHTS`] rows of as many, X first.
     pub fn heights(&self) -> &[f32] {
         &self.heights
@@ -117,7 +122,7 @@ impl Sector {
     }
 
     /// At a place in the sector, from 0 to 128 each way.
-    fn height(&self, at: IVec2) -> f32 {
+    pub fn height(&self, at: IVec2) -> f32 {
         self.heights[Self::index(at)]
     }
 
@@ -157,6 +162,10 @@ impl Terrain {
         self.sectors.insert((at.y, at.x), Arc::new(sector));
     }
 
+    pub fn remove(&mut self, at: IVec2) {
+        self.sectors.remove(&(at.y, at.x));
+    }
+
     pub fn sector(&self, at: IVec2) -> Option<&Sector> {
         self.sectors.get(&(at.y, at.x)).map(Arc::as_ref)
     }
@@ -169,7 +178,12 @@ impl Terrain {
 
     /// The height at a place on the grid, from whichever sector has it.
     pub fn height(&self, at: IVec2) -> Option<f32> {
-        holders(at, SECTOR_SQUARES).find_map(|(sector, place)| {
+        self.heights(at).next()
+    }
+
+    /// That of each sector that has the place.
+    fn heights(&self, at: IVec2) -> impl Iterator<Item = f32> + '_ {
+        holders(at, SECTOR_SQUARES).filter_map(|(sector, place)| {
             let found = self.sector(sector)?;
             Some(found.height(place))
         })
@@ -186,7 +200,10 @@ impl Terrain {
         debug_assert!(height.abs() <= HIGHEST, "{height} at {at}");
         for (sector, place) in holders(at, SECTOR_SQUARES) {
             if let Some(sector) = self.sectors.get_mut(&(sector.y, sector.x)) {
-                Arc::make_mut(sector).heights[Sector::index(place)] = height + 0.0;
+                // Whoever shares the sector goes on doing so if nothing changes.
+                if sector.height(place) != height {
+                    Arc::make_mut(sector).heights[Sector::index(place)] = height + 0.0;
+                }
             }
         }
     }
@@ -201,6 +218,41 @@ impl Terrain {
             !old.is_some_and(|old| Arc::ptr_eq(old, sector))
         });
         new.map(|(&(y, x), sector)| (IVec2::new(x, y), sector.as_ref()))
+    }
+
+    /// The same without those that have the same heights and material.
+    pub fn others_than<'a>(
+        &'a self,
+        before: &'a Self,
+    ) -> impl Iterator<Item = (IVec2, &'a Sector)> {
+        let new = self.sectors_since(before);
+        new.filter(|(at, sector)| before.sector(*at) != Some(sector))
+    }
+
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.sectors.len() == other.sectors.len() && self.others_than(other).next().is_none()
+    }
+
+    /// Has the sectors that are the same in `other` together with it, as a copy of it would.
+    pub fn share(&mut self, other: &Self) {
+        for (at, sector) in &mut self.sectors {
+            if let Some(same) = other.sectors.get(at).filter(|it| *it == sector) {
+                *sector = same.clone();
+            }
+        }
+    }
+
+    /// The same sectors with the heights that those have in `other`, as far as it has them.
+    pub fn with_heights_of(&self, other: &Self) -> Self {
+        let with = |at, own: &Arc<Sector>| match other.sectors.get(at) {
+            None => own.clone(),
+            Some(new) if new.material == own.material => new.clone(),
+            Some(new) => Arc::new(Sector::clone(new).with_material(&own.material)),
+        };
+        let sectors = self.sectors.iter().map(|(at, own)| (*at, with(at, own)));
+        Self {
+            sectors: sectors.collect(),
+        }
     }
 
     /// What is another height than in `before`, which has the same sectors.
@@ -295,16 +347,29 @@ impl HeightChange {
         self.0.iter().map(|(at, _)| *at)
     }
 
-    pub fn apply(&self, terrain: &mut Terrain) {
-        for (at, (_, new)) in &self.0 {
-            terrain.set(*at, *new);
-        }
+    /// Leaves out the places that something else has changed since, and says whether there
+    /// was none.
+    pub fn apply(&self, terrain: &mut Terrain) -> bool {
+        self.set(terrain, |(_, new)| new)
     }
 
-    pub fn revert(&self, terrain: &mut Terrain) {
-        for (at, (old, _)) in &self.0 {
-            terrain.set(*at, *old);
+    /// The same.
+    pub fn revert(&self, terrain: &mut Terrain) -> bool {
+        self.set(terrain, |(old, _)| old)
+    }
+
+    fn set(&self, terrain: &mut Terrain, wanted: impl Fn((f32, f32)) -> f32) -> bool {
+        let mut is_all = true;
+        for (at, both) in &self.0 {
+            // Another program can have changed one of the sectors that share a height.
+            let is_known = |height: f32| height == both.0 || height == both.1;
+            let is_there = terrain.height(*at).is_some();
+            match is_there && terrain.heights(*at).all(is_known) {
+                true => terrain.set(*at, wanted(*both)),
+                false => is_all = false,
+            }
         }
+        is_all
     }
 
     /// The cells of these sectors that have one of the places, row by row: those whose
@@ -338,6 +403,37 @@ mod tests {
             terrain.insert(at, sector(at));
         }
         terrain
+    }
+
+    #[test]
+    fn an_undo_looks_at_each_sector_that_has_the_height() {
+        let before = terrain(&[(0, 0), (1, 0)]);
+        let mut after = before.clone();
+        let edge = IVec2::new(SECTOR_SQUARES, 5);
+        after.set(edge, 900.0);
+        let change = after.changes_since(&before);
+        let mut other = after.clone();
+        // Another program wrote one of the two.
+        let first = Sector::new("a.material", |_, _| 7.0);
+        other.insert(IVec2::ZERO, first.clone());
+        assert!(!change.revert(&mut other));
+        assert_eq!(other.sector(IVec2::ZERO), Some(&first));
+        assert!(change.revert(&mut after));
+        assert!(after.is_same(&before));
+    }
+
+    #[test]
+    fn heights_are_taken_for_the_same_sectors_with_their_materials() {
+        let own = terrain(&[(0, 0), (1, 0)]);
+        let mut other = Terrain::default();
+        for at in [IVec2::ZERO, IVec2::Y] {
+            other.insert(at, Sector::new("b.material", |_, _| 7.0));
+        }
+        let taken = own.with_heights_of(&other);
+        let first = Sector::new("a.material", |_, _| 7.0);
+        assert_eq!(taken.sector(IVec2::ZERO), Some(&first));
+        assert_eq!(taken.sector(IVec2::X), own.sector(IVec2::X));
+        assert_eq!(taken.sectors().count(), 2);
     }
 
     #[test]
@@ -399,6 +495,25 @@ mod tests {
         for (x, y) in [(-1, 0), (129, 5), (5, 129), (257, 200)] {
             assert_eq!(height(x, y), None, "{x} {y}");
         }
+    }
+
+    #[test]
+    fn worlds_share_the_sectors_that_are_the_same() {
+        let read = terrain(&[(0, 0), (1, 0)]);
+        let mut own = terrain(&[(0, 0), (1, 0)]);
+        assert_eq!(own.sectors_since(&read).count(), 2);
+        assert_eq!(own.others_than(&read).count(), 0);
+        own.share(&read);
+        assert_eq!(own.sectors_since(&read).count(), 0);
+
+        let edge = IVec2::new(128, 5);
+        own.set(edge, own.height(edge).expect("there"));
+        assert_eq!(own.sectors_since(&read).count(), 0, "it is what it was");
+        own.set(IVec2::splat(5), 7.0);
+        let others: Vec<_> = own.others_than(&read).map(|(at, _)| at).collect();
+        assert_eq!(others, [IVec2::ZERO]);
+        own.share(&read);
+        assert_eq!(own.height(IVec2::splat(5)), Some(7.0));
     }
 
     #[test]

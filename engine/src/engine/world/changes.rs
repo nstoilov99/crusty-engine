@@ -113,16 +113,22 @@ impl Changed {
 }
 
 impl WorldStreamer {
-    /// The ground is to have these heights, in the same sectors. It has them some frames later,
-    /// and those that are set meanwhile after that.
+    /// The ground is to have these heights in the sectors that it has. It has them some frames
+    /// later, and those that are set meanwhile after that. Before the first update of a world it
+    /// has them at once, and gets the other sectors too.
     pub fn set_heights(&mut self, heights: Terrain) {
-        debug_assert!(
-            self.world.as_ref().is_none_or(|world| {
-                let of = |heights: &Terrain| heights.sectors().map(|it| it.0).collect::<Vec<_>>();
-                of(world.ground.heights()) == of(&heights)
-            }),
-            "other sectors"
-        );
+        let now = self.heights();
+        if now.is_none_or(|now| heights.is_same(now)) {
+            return;
+        }
+        if let Some(world) = self.world.as_mut().filter(|_| self.runtime.is_empty()) {
+            world.ground = Arc::new(world.ground.with(heights));
+            return;
+        }
+        let Some(world) = &self.world else {
+            return;
+        };
+        let heights = world.ground.heights().with_heights_of(&heights);
         let change = &mut self.runtime.change;
         change.wanted = Some(heights);
         change.is_new = true;
@@ -408,6 +414,22 @@ mod tests {
         assert_eq!(slots(&view), slots_before);
         view.with(|streamer, ctx| streamer.flush(ctx));
         assert_eq!((view.meshes.mesh_count(), view.world.len()), (0, 0));
+    }
+
+    /// The heights of a scene that nobody has saved, when its tab comes to the front again.
+    #[test]
+    fn a_world_that_nobody_has_seen_yet_has_other_heights_at_once() {
+        let after = raised(&rough(), &PLACES);
+        let mut loaded = world(8);
+        loaded.ground = Arc::new(Ground::new(rough()));
+        let mut streamer = WorldStreamer::default();
+        streamer.set_heights(after.clone());
+        assert!(streamer.heights().is_none(), "there is no world");
+        streamer.world = Some(loaded);
+        streamer.set_heights(after.clone());
+        let ground = &streamer.world.as_ref().expect("a world").ground;
+        assert_eq!(ground.heights(), &after);
+        assert!(!streamer.is_loading());
     }
 
     /// While the world loads, and with others before the first are drawn.
