@@ -70,14 +70,14 @@ impl Entry {
     /// What Enter does with it, `None` when it cannot.
     pub(crate) fn enter(&self) -> Option<&'static str> {
         let does = match &self.action {
-            EditorAction::ShowEntity(_) => "select",
+            EditorAction::ShowEntity(_) => "Select",
             EditorAction::OpenAsset(path)
                 if !has_editor(AssetType::from_path(path.as_ref()), path) =>
             {
-                "show"
+                "Show"
             }
-            EditorAction::OpenAsset(_) => "open",
-            _ => "run",
+            EditorAction::OpenAsset(_) => "Open",
+            _ => "Run",
         };
         self.refused.is_none().then_some(does)
     }
@@ -188,26 +188,26 @@ pub struct PaletteWords {
     /// Its widgets are under this name.
     pub name: &'static str,
     pub hint: &'static str,
-    /// Before what was typed, in quotes, when nothing has it.
-    pub none: &'static str,
+    /// While there is nothing to search in.
+    pub empty: &'static str,
 }
 
 pub const ALL_WORDS: PaletteWords = PaletteWords {
     name: "command palette",
     hint: "Search commands, entities and assets\u{2026}",
-    none: "Nothing matches",
+    empty: "No commands",
 };
 
 pub const SCENE_WORDS: PaletteWords = PaletteWords {
     name: "open scene",
     hint: "Open a scene\u{2026}",
-    none: "No scene matches",
+    empty: "No scenes yet",
 };
 
 pub const ENTITY_WORDS: PaletteWords = PaletteWords {
     name: "find entity",
     hint: "Find an entity\u{2026}",
-    none: "No entity matches",
+    empty: "No entities yet",
 };
 
 /// Closed as long as it has no words.

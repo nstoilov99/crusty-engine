@@ -77,7 +77,9 @@ pub fn main_toolbar(ui: &mut Ui, rect: Rect, ctx: MainToolbarCtx) -> MenuAction 
     };
     let id = Id::new("main_toolbar");
     ui.run_at(rect, Direction::LeftToRight, id, opts, |ui| {
-        ui.named("toolbar", |ui| toolbar_body(ui, rect, ctx, &mut action));
+        ui.named("toolbar", |ui| {
+            ui.tab_group("toolbar", |ui| toolbar_body(ui, rect, ctx, &mut action))
+        });
     });
     action
 }
@@ -175,7 +177,7 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
         anchor: rect,
         nothing: None,
         hint: "Search",
-        empty: "Nothing matches",
+        empty: "Nothing to add",
         mixed: false,
         rows: (room / pick_list::ROW_H).clamp(8.0, 24.0) as usize,
     };

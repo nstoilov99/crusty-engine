@@ -171,10 +171,29 @@ pub struct Memory {
     /// How many widgets had registered when [`Self::tab_starts_here`] was called.
     #[cfg_attr(feature = "serde", serde(skip))]
     tab_start: Option<usize>,
+    /// The toolbars of this frame: each is one stop for Tab.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    tab_groups: Vec<TabGroup>,
+    /// The one that is being drawn.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    tab_group_open: Option<TabGroup>,
+    /// Of each toolbar, the widget that had the keyboard last: Tab comes back to it.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    tab_group_last: HashMap<Id, Id>,
     /// Request to focus the first focusable registered under this scope
     /// (e.g. ComboBox ArrowDown enters its dropdown list).
     #[cfg_attr(feature = "serde", serde(skip))]
     pub focus_scope_requested: Option<Id>,
+}
+
+/// A run of [`Memory::focusable`] that Tab stops at once: the widgets of `scope`
+/// that registered `from` one index up to another.
+#[derive(Clone, Copy, Debug)]
+struct TabGroup {
+    id: Id,
+    scope: Option<Id>,
+    from: usize,
+    to: usize,
 }
 
 /// Serde adapter: persist a `HashMap<Id, V>` as a `Vec<(Id, V)>` so it works
@@ -238,28 +257,39 @@ impl Memory {
     /// With nothing focused, cycles `fallback_scope` (the hovered area)
     /// starting at its first (or last) entry.
     pub fn focus_next(&mut self, backward: bool, fallback_scope: Option<Id>) {
-        let scope = self
-            .focused_widget
+        let focused = self.focused_widget;
+        let scope = focused
             .and_then(|f| self.focusable.iter().find(|(i, _)| *i == f))
             .map(|(_, s)| *s)
             .unwrap_or(fallback_scope);
-        let list: Vec<Id> = self
-            .focusable
-            .iter()
-            .filter(|(_, s)| *s == scope)
-            .map(|(i, _)| *i)
+        // A toolbar is one stop: the widget of it that has the keyboard, or
+        // had it last, or its first.
+        let stop_of = |group: &TabGroup| {
+            let has = |id: &Id| self.tab_group_members(group).any(|member| member == *id);
+            let last = self.tab_group_last.get(&group.id).copied();
+            let kept = focused.filter(has).or_else(|| last.filter(has));
+            kept.or_else(|| self.tab_group_members(group).next())
+        };
+        let is_stop = |at: usize, id: Id| {
+            let mut groups = self.tab_groups.iter();
+            let group = groups.find(|g| g.scope == scope && (g.from..g.to).contains(&at));
+            group.is_none_or(|group| stop_of(group) == Some(id))
+        };
+        let in_scope = self.focusable.iter().enumerate();
+        let in_scope = in_scope.filter(|(_, (_, s))| *s == scope);
+        let stops: Vec<(usize, Id)> = in_scope
+            .filter(|(at, (id, _))| is_stop(*at, *id))
+            .map(|(at, (id, _))| (at, *id))
             .collect();
-        let n = list.len();
+        let n = stops.len();
         if n == 0 {
             return;
         }
-        let cur = self
-            .focused_widget
-            .and_then(|f| list.iter().position(|&i| i == f));
-        // Of the scope's widgets, the first that registered after the call.
-        let start = self.tab_start.map(|at| {
-            let before = self.focusable[..at.min(self.focusable.len())].iter();
-            before.filter(|(_, s)| *s == scope).count() % n
+        let cur = focused.and_then(|f| stops.iter().position(|&(_, id)| id == f));
+        // Of the scope's stops, the first that registered after the call.
+        let start = self.tab_start.map(|from| {
+            let after = stops.iter().position(|&(at, _)| at >= from);
+            after.unwrap_or(0)
         });
         let next = match (cur, start) {
             (Some(i), _) if backward => (i + n - 1) % n,
@@ -268,7 +298,46 @@ impl Memory {
             (None, None) if backward => n - 1,
             (None, None) => 0,
         };
-        self.move_focus(list[next]);
+        self.move_focus(stops[next].1);
+    }
+
+    fn tab_group_members(&self, group: &TabGroup) -> impl Iterator<Item = Id> + '_ {
+        let scope = group.scope;
+        let run = &self.focusable[group.from..group.to.min(self.focusable.len())];
+        run.iter()
+            .filter(move |(_, s)| *s == scope)
+            .map(|(id, _)| *id)
+    }
+
+    /// From here to [`Self::tab_group_ends`], what registers under `scope` is one
+    /// stop for Tab: a toolbar. `false` inside another, which it is a part of then.
+    pub(crate) fn tab_group_starts(&mut self, id: Id, scope: Option<Id>) -> bool {
+        if self.tab_group_open.is_some() {
+            return false;
+        }
+        let from = self.focusable.len();
+        let to = from;
+        self.tab_group_open = Some(TabGroup {
+            id,
+            scope,
+            from,
+            to,
+        });
+        true
+    }
+
+    /// Returns the widgets of the toolbar, in their order.
+    pub(crate) fn tab_group_ends(&mut self) -> Vec<Id> {
+        let Some(mut group) = self.tab_group_open.take() else {
+            return Vec::new();
+        };
+        group.to = self.focusable.len();
+        let members: Vec<Id> = self.tab_group_members(&group).collect();
+        if let Some(focused) = self.focused_widget.filter(|id| members.contains(id)) {
+            self.tab_group_last.insert(group.id, focused);
+        }
+        self.tab_groups.push(group);
+        members
     }
 
     /// While nothing has the keyboard, Tab goes first to the widget that
@@ -499,6 +568,8 @@ impl Memory {
         self.focus_move_requested = None;
         self.focus_scope_requested = None;
         self.tab_start = None;
+        self.tab_groups.clear();
+        self.tab_group_open = None;
         self.text_focus_before = std::mem::take(&mut self.text_focus);
         self.took_typed = false;
         for entry in self.widgets.values_mut() {

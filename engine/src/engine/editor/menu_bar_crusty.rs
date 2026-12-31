@@ -28,16 +28,18 @@ pub struct EditMenu {
     /// They name what they undo and redo.
     pub undo_label: String,
     pub redo_label: String,
-    pub undo: bool,
-    pub redo: bool,
-    pub cut: bool,
-    pub copy: bool,
-    pub paste: bool,
-    pub duplicate: bool,
-    pub delete: bool,
+    /// Why each would do nothing now, which its row says: `None` where it works.
+    pub undo: Option<&'static str>,
+    pub redo: Option<&'static str>,
+    pub cut: Option<&'static str>,
+    pub copy: Option<&'static str>,
+    pub paste: Option<&'static str>,
+    pub duplicate: Option<&'static str>,
+    pub delete: Option<&'static str>,
+    pub rename: Option<&'static str>,
     /// A scene has the keys: these two are about its entities.
-    pub select_all: bool,
-    pub find_entity: bool,
+    pub select_all: Option<&'static str>,
+    pub find_entity: Option<&'static str>,
 }
 
 pub struct MenuBarCtx<'a> {
@@ -86,7 +88,10 @@ pub const PROGRAM: &str = "Crusty Engine";
 pub fn menu_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
     let icons = ctx.icons;
     // Everything in the bar is under `menu`: `menu/File/Exit`.
-    let action = ui.named("menu", |ui| menu_bar_body(ui, bar_rect, ctx));
+    // One stop for Tab: Left and Right go through the menus.
+    let action = ui.named("menu", |ui| {
+        ui.tab_group("menu bar", |ui| menu_bar_body(ui, bar_rect, ctx))
+    });
     about_window(ui, icons);
     action
 }
@@ -173,14 +178,15 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                     action = MenuAction::Save;
                 }
                 let save_as = key(Action::SAVE_SCENE_AS);
-                if ui.menu_item_shortcut("Save Scene As\u{2026}", save_as, !in_prefab) {
+                let not_prefab = in_prefab.then_some("Not for a prefab");
+                if ui.menu_item_blocked("Save Scene As\u{2026}", Some(&save_as), not_prefab) {
                     action = MenuAction::SaveSceneAs;
                 }
                 if ui.menu_item("Save All") {
                     action = MenuAction::SaveAll;
                 }
                 ui.separator();
-                if ui.menu_item_enabled("Cook Collision", !in_prefab) {
+                if ui.menu_item_blocked("Cook Collision", None, not_prefab) {
                     action = MenuAction::CookCollision;
                 }
                 ui.separator();
@@ -196,36 +202,42 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
             ui.menu_button("Edit", |ui| {
                 // The labels name the command ("Undo Delete Player").
                 ui.name_next("Undo");
-                if ui.menu_item_shortcut(edit.undo_label, key(Action::UNDO), edit.undo) {
+                if ui.menu_item_blocked(edit.undo_label, Some(&key(Action::UNDO)), edit.undo) {
                     action = MenuAction::Undo;
                 }
                 ui.name_next("Redo");
-                if ui.menu_item_shortcut(edit.redo_label, key(Action::REDO), edit.redo) {
+                if ui.menu_item_blocked(edit.redo_label, Some(&key(Action::REDO)), edit.redo) {
                     action = MenuAction::Redo;
                 }
 
                 ui.separator();
-                if ui.menu_item_shortcut("Cut", key(Action::CUT), edit.cut) {
+                if ui.menu_item_blocked("Cut", Some(&key(Action::CUT)), edit.cut) {
                     action = MenuAction::Cut;
                 }
-                if ui.menu_item_shortcut("Copy", key(Action::COPY), edit.copy) {
+                if ui.menu_item_blocked("Copy", Some(&key(Action::COPY)), edit.copy) {
                     action = MenuAction::Copy;
                 }
-                if ui.menu_item_shortcut("Paste", key(Action::PASTE), edit.paste) {
+                if ui.menu_item_blocked("Paste", Some(&key(Action::PASTE)), edit.paste) {
                     action = MenuAction::Paste;
                 }
-                if ui.menu_item_shortcut("Duplicate", key(Action::DUPLICATE), edit.duplicate) {
+                let duplicate = key(Action::DUPLICATE);
+                if ui.menu_item_blocked("Duplicate", Some(&duplicate), edit.duplicate) {
                     action = MenuAction::Duplicate;
                 }
-                if ui.menu_item_shortcut("Delete", key(Action::DELETE), edit.delete) {
+                if ui.menu_item_blocked("Delete", Some(&key(Action::DELETE)), edit.delete) {
                     action = MenuAction::Delete;
+                }
+                let rename = key(Action::RENAME_OBJECT);
+                if ui.menu_item_blocked("Rename", Some(&rename), edit.rename) {
+                    action = MenuAction::Rename;
                 }
 
                 ui.separator();
-                if ui.menu_item_shortcut("Select All", key(Action::SELECT_ALL), edit.select_all) {
+                let select_all = key(Action::SELECT_ALL);
+                if ui.menu_item_blocked("Select All", Some(&select_all), edit.select_all) {
                     action = MenuAction::SelectAll;
                 }
-                if ui.menu_item_enabled("Find Entity\u{2026}", edit.find_entity) {
+                if ui.menu_item_blocked("Find Entity\u{2026}", None, edit.find_entity) {
                     action = MenuAction::FindEntity;
                 }
 

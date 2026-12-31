@@ -1481,24 +1481,28 @@ pub fn tab_context_menu(
             if ui.menu_item("Close") {
                 act.close.push(tab.clone());
             }
-            if ui.menu_item_enabled("Close Tabs to the Left", idx > 0) {
+            let none_left = (idx == 0).then_some("No tabs to the left");
+            let none_right = (idx + 1 >= tabs.len()).then_some("No tabs to the right");
+            let alone = (tabs.len() <= 1).then_some("It is the only tab here");
+            if ui.menu_item_blocked("Close Tabs to the Left", None, none_left) {
                 act.close.extend(tabs[..idx].iter().cloned());
             }
-            if ui.menu_item_enabled("Close Tabs to the Right", idx + 1 < tabs.len()) {
+            if ui.menu_item_blocked("Close Tabs to the Right", None, none_right) {
                 act.close.extend(tabs[idx + 1..].iter().cloned());
             }
-            if ui.menu_item_enabled("Close Other Tabs", tabs.len() > 1) {
+            if ui.menu_item_blocked("Close Other Tabs", None, alone) {
                 act.close
                     .extend(tabs.iter().filter(|t| **t != tab).cloned());
             }
             ui.separator();
             // Ship disabled until Task 58.5 (multi-window viewport & tabs v2);
             // rows stay in place, dimmed, so the menu never changes shape.
-            let _ = ui.menu_item_enabled("Unpin", false);
-            let _ = ui.menu_item_enabled("Split Right", false);
-            let _ = ui.menu_item_enabled("Move to New Window", false);
+            let later = Some("Not built yet");
+            let _ = ui.menu_item_blocked("Unpin", None, later);
+            let _ = ui.menu_item_blocked("Split Right", None, later);
+            let _ = ui.menu_item_blocked("Move to New Window", None, later);
             ui.separator();
-            let _ = ui.menu_item_enabled("Focus Viewport", false);
+            let _ = ui.menu_item_blocked("Focus Viewport", None, later);
         })
     });
     act

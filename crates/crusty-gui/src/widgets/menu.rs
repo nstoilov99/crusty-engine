@@ -91,24 +91,29 @@ impl Ui<'_> {
         if is_open && open_sibling.is_some_and(|o| o != id) {
             is_open = false;
         }
+        // Where the pointer was when the keyboard went to another menu: while
+        // it rests there, it does not take the menu back.
+        let keys_at = Id::ROOT.with("menu_bar_keys_at");
+        let pointer = self.ctx().input.pointer_pos;
+        // `data_get_mut` keeps it from being dropped as unused.
+        let kept = self.ctx_mut().memory.data_get_mut::<Option<Pos2>>(keys_at);
+        let rests = kept.is_some_and(|at| *at == pointer);
         if self.ctx().input.pointer_pressed && hovered {
             is_open = !is_open;
-        } else if hovered && !is_open && open_sibling.is_some_and(|o| o != id) {
+        } else if hovered && !is_open && !rests && open_sibling.is_some_and(|o| o != id) {
             // With a sibling menu open, hovering this button switches to it.
             is_open = true;
         }
         // With the keyboard: Tab comes here, Enter or Down opens it and goes to
-        // its first row, Left and Right go to the menus beside it.
+        // its first row. Left and Right go to the menus beside it: the bar is a
+        // [`tab_group`](Ui::tab_group). With a menu open, that opens this one.
         let (focused, activated) = super::tab_stop_interact(self, id);
-        let key = |ui: &Ui, key| focused && ui.ctx().input.key_pressed(key);
-        if !is_open && (activated || key(self, Key::ArrowDown)) {
+        let down = focused && self.ctx().input.key_pressed(Key::ArrowDown);
+        let switches = focused && open_sibling.is_some_and(|o| o != id);
+        if down || (!is_open && (activated || switches)) {
             is_open = true;
+            self.ctx_mut().memory.data_insert(keys_at, pointer);
             self.ctx_mut().memory.focus_scope_requested = Some(panel_area(id));
-        }
-        for (arrow, backward) in [(Key::ArrowLeft, true), (Key::ArrowRight, false)] {
-            if key(self, arrow) {
-                self.ctx_mut().memory.focus_move_requested = Some(backward);
-            }
         }
 
         let fill = if is_open {
@@ -696,6 +701,7 @@ fn menu_panel(
     let style = ui.style();
     let id = owner.with("panel");
     let area_id = panel_area(owner);
+    let focused_before = ui.ctx().memory.focused_widget;
     let width = menu_width(ui, id, width);
     let scratch = Rect::from_min_size(anchor, Vec2::new(width, 2000.0));
 
@@ -761,9 +767,18 @@ fn menu_panel(
     let memory = &ui.ctx().memory;
     let focused = memory.focused_widget;
     let has_keys = focused.is_some_and(|it| memory.focusable_in(area_id).contains(&it));
-    // Left leaves a submenu, as Right opened it. In a menu of the bar it goes
-    // to the menu beside it, which that menu's button does.
+    // Left leaves a submenu, as Right opened it.
     let leaves = has_keys && is_submenu && ui.ctx().input.key_pressed(Key::ArrowLeft);
+    // In a menu of the bar, Left and Right go to the menu beside it: its button
+    // takes the keyboard, and the bar moves it on. Not if a row used the key
+    // for its submenu.
+    let pressed = |key| ui.ctx().input.key_pressed(key);
+    let aside = pressed(Key::ArrowLeft) || pressed(Key::ArrowRight);
+    let is_free = focused.is_none() || focused == Some(owner) || has_keys;
+    let row_took = focused != focused_before || memory.focus_scope_requested.is_some();
+    if !is_submenu && aside && is_free && !row_took {
+        ui.ctx_mut().memory.focused_widget = Some(owner);
+    }
     // A menu that the mouse opened: Down goes to its first row.
     if focused.is_none() && !is_submenu && ui.ctx().input.key_pressed(Key::ArrowDown) {
         ui.ctx_mut().memory.focus_scope_requested = Some(area_id);

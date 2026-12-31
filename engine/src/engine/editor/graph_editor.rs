@@ -6370,17 +6370,44 @@ pub fn centered_view(bbox_min: Vec2, bbox_max: Vec2, viewport_size: Vec2, zoom: 
 }
 
 /// The view a graph without a saved one opens on: all of it, with room around
-/// it, at 100% at most. One too large even for the smallest zoom opens on its
-/// middle. ([`frame_view`] answers `Home`, with less room.)
-pub fn opening_view(content: (Vec2, Vec2), viewport: Vec2, zoom_min: f32) -> CanvasView {
+/// it, at 100% at most. A graph that would be too small to read then opens at
+/// [`OPENING_PART_ZOOM`] on `start`, the node that it begins with: that is at
+/// the left, and the nodes beside it are in the middle of the height. `nodes`
+/// are the boxes of all of them. ([`frame_view`] answers `Home`: always all.)
+pub fn opening_view(
+    content: (Vec2, Vec2),
+    start: (Vec2, Vec2),
+    nodes: &[(Vec2, Vec2)],
+    viewport: Vec2,
+) -> CanvasView {
     /// Free space around the content, screen pixels.
     const MARGIN: f32 = 48.0;
     let size = content.1 - content.0;
     let room = viewport - Vec2::splat(2.0 * MARGIN);
     let fit = (room.x / size.x.max(1.0)).min(room.y / size.y.max(1.0));
-    let zoom = fit.min(1.0).max(zoom_min);
-    centered_view(content.0, content.1, viewport, zoom)
+    if fit >= OPENING_WHOLE_FROM {
+        return centered_view(content.0, content.1, viewport, fit.min(1.0));
+    }
+    let zoom = OPENING_PART_ZOOM;
+    let (margin, seen) = (MARGIN / zoom, viewport / zoom);
+    let left = start.0.x - margin;
+    let beside = |node: &&(Vec2, Vec2)| node.1.x > left && node.0.x < left + seen.x;
+    let rows = nodes.iter().filter(beside);
+    let (top, bottom) = rows.fold((start.0.y, start.1.y), |(top, bottom), node| {
+        (top.min(node.0.y), bottom.max(node.1.y))
+    });
+    // The start stays in view where what is beside it is higher than the canvas.
+    let highest = start.0.y - margin;
+    let lowest = start.1.y + margin - seen.y;
+    let middle = (top + bottom - seen.y) * 0.5;
+    let pan = Vec2::new(left, middle.max(lowest).min(highest));
+    CanvasView { pan, zoom }
 }
+
+/// The smallest zoom at which a graph opens with all of it in view.
+pub const OPENING_WHOLE_FROM: f32 = 0.5;
+/// The zoom of a graph that opens on its start alone.
+pub const OPENING_PART_ZOOM: f32 = 0.6;
 
 /// Read-only display string for a stored input constant.
 pub fn prop_display(v: &PropValue) -> String {
@@ -8857,8 +8884,9 @@ mod tests {
     #[test]
     fn a_graph_opens_with_all_of_it_in_view() {
         let vp = Vec2::new(800.0, 600.0);
-        for (width, height) in [(900.0, 400.0), (4000.0, 2000.0), (300.0, 2500.0)] {
-            let view = opening_view((Vec2::ZERO, Vec2::new(width, height)), vp, 0.1);
+        for (width, height) in [(900.0, 400.0), (1400.0, 1000.0), (300.0, 1000.0)] {
+            let content = (Vec2::ZERO, Vec2::new(width, height));
+            let view = opening_view(content, content, &[content], vp);
             let on_screen = |x: f32, pan: f32| (x - pan) * view.zoom;
             let (left, right) = (on_screen(0.0, view.pan.x), on_screen(width, view.pan.x));
             let (top, bottom) = (on_screen(0.0, view.pan.y), on_screen(height, view.pan.y));
@@ -8870,14 +8898,43 @@ mod tests {
                 top >= 47.9 && bottom <= vp.y - 47.9,
                 "{height}: {top} {bottom}"
             );
+            assert!(view.zoom >= OPENING_WHOLE_FROM);
         }
         // A small one is not blown up.
-        let small = opening_view((Vec2::ZERO, Vec2::new(200.0, 100.0)), vp, 0.1);
-        assert_eq!(small.zoom, 1.0);
-        // One too large for the smallest zoom: that zoom, on its middle.
-        let huge = opening_view((Vec2::ZERO, Vec2::new(40_000.0, 100.0)), vp, 0.25);
-        assert_eq!(huge.zoom, 0.25);
-        assert!((huge.pan.x + vp.x / (2.0 * 0.25) - 20_000.0).abs() < 1e-2);
+        let small = (Vec2::ZERO, Vec2::new(200.0, 100.0));
+        assert_eq!(opening_view(small, small, &[small], vp).zoom, 1.0);
+    }
+
+    /// One that would be too small to read opens on the node it begins with.
+    #[test]
+    fn a_large_graph_opens_on_its_start() {
+        let vp = Vec2::new(800.0, 600.0);
+        let node = |x: f32, y: f32| (Vec2::new(x, y), Vec2::new(x + 200.0, y + 100.0));
+        // The start, two rows beside it, and one far to the right and far down.
+        let start = node(500.0, 1000.0);
+        let nodes = [
+            start,
+            node(900.0, 800.0),
+            node(900.0, 1300.0),
+            node(6000.0, 5000.0),
+        ];
+        let content = (Vec2::new(500.0, 800.0), Vec2::new(6200.0, 5100.0));
+        let view = opening_view(content, start, &nodes, vp);
+        assert_eq!(view.zoom, OPENING_PART_ZOOM);
+        let on_screen = |at: Vec2| (at - view.pan) * view.zoom;
+        assert!((on_screen(start.0).x - 48.0).abs() < 1e-3);
+        // The rows beside it, from 800 to 1400, are in the middle of the height.
+        let (top, bottom) = (
+            on_screen(Vec2::new(0.0, 800.0)).y,
+            on_screen(Vec2::new(0.0, 1400.0)).y,
+        );
+        assert!((top - (vp.y - bottom)).abs() < 1e-2, "{top} {bottom}");
+
+        // Rows that are higher than the canvas do not push the start out of it.
+        let nodes = [start, node(900.0, 1000.0), node(900.0, 4000.0)];
+        let view = opening_view(content, start, &nodes, vp);
+        let bottom = (start.1.y - view.pan.y) * view.zoom;
+        assert!(bottom <= vp.y - 47.9, "{bottom}");
     }
 
     /// The panel's count and the delete dialog see every use, not only Get and

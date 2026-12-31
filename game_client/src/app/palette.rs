@@ -43,20 +43,43 @@ impl App {
                 label("Redo", history.redo_description()),
             ),
         };
-        let can = |action| self.why_not(&action).is_none();
+        let why = |action| self.why_not(&action);
         EditMenu {
             undo_label,
             redo_label,
-            undo: can(Do::Undo),
-            redo: can(Do::Redo),
-            cut: can(Do::Cut),
-            copy: can(Do::Copy),
-            paste: can(Do::Paste),
-            duplicate: can(Do::Duplicate),
-            delete: can(Do::Delete),
-            select_all: can(Do::SelectAll),
-            find_entity: can(Do::FindEntity),
+            undo: why(Do::Undo),
+            redo: why(Do::Redo),
+            cut: why(Do::Cut),
+            copy: why(Do::Copy),
+            paste: why(Do::Paste),
+            duplicate: why(Do::Duplicate),
+            delete: why(Do::Delete),
+            rename: self.why_not_rename(),
+            select_all: why(Do::SelectAll),
+            find_entity: why(Do::FindEntity),
         }
+    }
+
+    /// Why Edit ▸ Rename would do nothing now.
+    fn why_not_rename(&self) -> Option<&'static str> {
+        if self.edit_target_document().is_some() {
+            return Some("Not in this editor");
+        }
+        let one = self.editor.scene.selection.all().len() == 1;
+        (!one).then_some("Select one entity for this")
+    }
+
+    /// The name of the selected entity becomes a field in the Hierarchy.
+    pub(super) fn rename_selected(&mut self) {
+        let Some(entity) = self.editor.scene.selection.primary() else {
+            return;
+        };
+        if self.why_not_rename().is_some() {
+            return;
+        }
+        self.editor.ui.crusty_dock.open_tab(EditorTab::Hierarchy);
+        let view = SceneView::new(self.core.game_world.hecs());
+        self.editor.scene.hierarchy_panel.rename(view, entity);
     }
 
     /// What Ctrl+S saves now, as the menu and the palette call it.

@@ -73,7 +73,9 @@ const TASK_MIN_W: f32 = 60.0;
 
 pub fn status_bar_panel(ui: &mut Ui, bar_rect: Rect, ctx: StatusBarCtx) -> MenuAction {
     let mut action = MenuAction::None;
-    ui.named("status", |ui| action = status_bar_body(ui, bar_rect, ctx));
+    ui.named("status", |ui| {
+        action = ui.tab_group("status bar", |ui| status_bar_body(ui, bar_rect, ctx))
+    });
     action
 }
 

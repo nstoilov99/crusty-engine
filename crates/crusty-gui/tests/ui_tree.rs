@@ -477,11 +477,12 @@ fn a_panel_takes_what_was_typed_before_another_tab_is_in_front() {
         repeat: false,
         modifiers: Modifiers::empty(),
     }];
-    // Tab goes to what is in front by then.
+    // Tab goes to the tabs, and once more to what is in front by then.
     let batch = [
         click("dock/one/field"),
         text("7"),
         click("dock/tabs/two"),
+        tab.clone(),
         tab,
         text("x"),
     ];
