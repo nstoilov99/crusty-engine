@@ -64,6 +64,7 @@ use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::{
     sky, ComponentRegistry, KeptData, MeshRenderer, Name, ParticleEffect, SceneView, Transform,
 };
+use crate::engine::input::enhanced_action::InputActionSet;
 use crate::engine::physics::Collider;
 use crate::engine::scene::instance::{part_of, without_case, Instance};
 use crate::engine::scene::is_prefab;
@@ -128,6 +129,8 @@ pub struct InspectorPanelCtx<'a> {
     /// the world the editor started with.
     pub claw_inactive: bool,
     pub settings: SceneSettings<'a>,
+    /// Of the project, as they are saved.
+    pub input: &'a InputActionSet,
     /// What was applied to a prefab that is not saved since.
     pub waiting: &'a [Applied],
 }
@@ -169,6 +172,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 scripting_inactive,
                 claw_inactive,
                 settings,
+                input,
                 waiting,
             } = ctx;
             panel.physics_inactive = *physics_inactive;
@@ -213,6 +217,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                     .unwrap_or_default(),
                 search: panel.search_filter.clone(),
                 graph_editors,
+                input,
                 entity,
                 ids: &ids,
                 targets: Targets {
@@ -908,6 +913,7 @@ struct Shown<'a> {
     /// What the panel is searched for.
     search: String,
     graph_editors: &'a HashMap<String, GraphEditorState>,
+    input: &'a InputActionSet,
     /// The first of them, whose values the rows show.
     entity: Entity,
     ids: &'a [Uuid],
@@ -1713,6 +1719,7 @@ fn component_rows(
     let id = id.with(shown.ids[0]).with(&**key);
     let mut rows = Rows::new(id, shown.icons, assets, colors, &objects);
     rows.eyedropper_at = waits;
+    rows.input = Some(shown.input);
     rows.help_key = &shown.help_key;
     rows.mark = &shown.search;
     rows.others = Cow::Borrowed(others);
@@ -1785,6 +1792,9 @@ fn component_rows(
                 panel.object_pick = Some(pick);
             }
             Request::StopEyedropper => panel.object_pick = None,
+            Request::OpenInputSettings => {
+                panel.request = Some(InspectorRequest::OpenInputSettings);
+            }
             Request::ToPrefab(path) => {
                 if let Back::ToPrefab(prefabs) = back {
                     let each = prefabs.iter().map(|it| it.value.at(&path).cloned());
@@ -2303,6 +2313,8 @@ mod tests {
     use crate::engine::editor::document::{Roots, SceneDocument};
     use crate::engine::editor::graph_editor::GraphDomain;
     use crate::engine::editor::{Change, CommandHistory};
+    use crate::engine::input::enhanced_action::InputActionDefinition;
+    use crate::engine::input::value::InputValueType;
     use crate::engine::node_graph::{PinType, VarDecl};
     use crate::engine::physics::{ColliderShape, RigidBody};
     use crate::engine::rendering::GpuContext;
@@ -2334,6 +2346,7 @@ mod tests {
         more: Vec<Entity>,
         /// Those that are open.
         graphs: HashMap<String, GraphEditorState>,
+        input: InputActionSet,
         history: CommandHistory,
         said: Vec<String>,
         mode: PlayMode,
@@ -2357,6 +2370,7 @@ mod tests {
                 entity: Entity::DANGLING,
                 more: Vec::new(),
                 graphs: HashMap::new(),
+                input: InputActionSet::new(),
                 history: CommandHistory::new(1000),
                 said: Vec::new(),
                 mode: PlayMode::Edit,
@@ -2433,6 +2447,7 @@ mod tests {
                     gravity_z: -9.81,
                     collision: CookedCollision::Missing,
                 },
+                input: &self.input,
                 waiting: &[],
             };
             self.ctx.run_root(&mut self.text, screen_rect, |ui| {
@@ -3005,14 +3020,15 @@ mod tests {
         }
 
         /// Changes the value of a widget, as somebody does it. False for a list of
-        /// assets or objects: there are none here.
+        /// assets, objects or input names: there are none here.
         fn change(&mut self, field: &str, kind: WidgetKind) -> bool {
             let before = self.text();
             match kind {
                 WidgetKind::Checkbox => self.click(field),
                 WidgetKind::ComboBox => {
                     self.click(field);
-                    let entries = self.fields(field.trim_end_matches("/object"));
+                    let list = (field.strip_suffix("/object")).or(field.strip_suffix("/name"));
+                    let entries = self.fields(list.unwrap_or(field));
                     if entries.iter().any(|it| it.1 == WidgetKind::TextEdit) {
                         self.key(Key::Escape);
                         return false;
@@ -3845,6 +3861,8 @@ mod tests {
             "locate",
             "pick",
             "object",
+            "name",
+            "missing",
             "code",
             "x",
             "y",
@@ -3917,6 +3935,50 @@ mod tests {
         screen.is_one_entry(&before, "reset");
         choose(&mut screen, "Paste Values");
         assert_eq!(scale(&screen), Some(Value::F32(0.5)));
+    }
+
+    #[test]
+    fn the_name_of_an_input_action_is_picked_from_a_list() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        for (name, ty) in [
+            ("jump", InputValueType::Digital),
+            ("move_around", InputValueType::Axis2D),
+        ] {
+            screen
+                .input
+                .add_action(name, InputActionDefinition::new(ty));
+        }
+        screen.show_text("PlayerInput", "(move_action: \"walk\")");
+        let action = |screen: &Screen| {
+            let value = screen.value("PlayerInput").expect("there");
+            value.field("move_action").cloned()
+        };
+        let text = |name: &str| Some(Value::Text(name.into()));
+        // The settings do not have it: it stays, and the field says so.
+        let (field, missing) = (
+            "Player Input/Move action/name",
+            "Player Input/Move action/missing",
+        );
+        assert_eq!(screen.says(field), "walk");
+        assert_eq!(
+            screen.says(missing),
+            "The input settings have no action \"walk\""
+        );
+        let before = screen.text();
+        screen.click(field);
+        screen.click("Player Input/Move action/move_around");
+        assert_eq!(action(&screen), text("move_around"));
+        assert_eq!(screen.says(field), "move_around");
+        assert!(!screen.has(missing));
+        screen.is_one_entry(&before, "picked");
+
+        screen.click(field);
+        screen.click("Player Input/Move action/Open Input Settings\u{2026}");
+        let asked = screen.panel.request.take();
+        assert_eq!(asked, Some(InspectorRequest::OpenInputSettings));
+        assert_eq!(action(&screen), text("move_around"));
     }
 
     /// What was found while the game ran is kept: copied then, and pasted once it is over.
@@ -4026,7 +4088,8 @@ mod tests {
 
         screen.click("filter");
         screen.frame(vec![Event::Text("grounded".into())]);
-        assert_eq!(screen.says("Live/Character Movement/Grounded"), "Grounded");
+        // Alone it is a row of its own, with its name as the label.
+        assert_eq!(screen.says("Live/Character Movement/Grounded"), "on");
         assert!(!screen.has("Character Movement"), "nothing of it is there");
         for _ in 0..8 {
             screen.key(Key::Backspace);

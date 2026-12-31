@@ -20,6 +20,7 @@ use schema::{Angle, Case, Choice, Field, Int, Kind, Shape, Step, Type, Value};
 
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetField;
+use super::input_names::{InputName, InputNameField, InputPick};
 use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
 use super::pick_list::{line_text, Pick, PickField, PickList, Picked};
 use super::row_layout::{
@@ -28,6 +29,7 @@ use super::row_layout::{
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
+use crate::engine::input::enhanced_action::InputActionSet;
 use crate::engine::scene::links::{is_of_the_place, Part, TRANSFORM};
 
 /// How much further right the labels of a part inside another begin.
@@ -87,6 +89,8 @@ pub(super) enum Request {
     /// The next object that is clicked in the scene is the one at the path.
     StartEyedropper(Vec<Step>),
     StopEyedropper,
+    /// Project Settings, on the Input page.
+    OpenInputSettings,
     /// The value of its prefab for each of them, at this path.
     ToPrefab(Vec<Step>),
 }
@@ -170,6 +174,8 @@ pub(super) struct Rows<'a> {
     pub assets: &'a mut AssetBrowserPanel,
     pub colors: Colors<'a>,
     pub objects: &'a dyn Objects,
+    /// With them the name of an action or a context is a list, and else a text.
+    pub input: Option<&'a InputActionSet>,
     /// The path that waits for a click on an object.
     pub eyedropper_at: Option<Vec<Step>>,
     /// Its row was drawn.
@@ -200,6 +206,8 @@ pub(super) struct About<'a> {
     pub range: schema::Range,
     /// The numbers of a colour are as a screen has them, and not linear.
     pub srgb: bool,
+    /// The text is the name of an action or a context of the input settings.
+    pub input_name: Option<InputName>,
     /// How many of them are side by side in it.
     pub numbers: usize,
     /// They are no numbers, but on or off.
@@ -225,6 +233,7 @@ impl<'a> About<'a> {
             unit: "",
             range: Default::default(),
             srgb: false,
+            input_name: None,
             numbers: 1,
             switches: false,
             is_changed: false,
@@ -242,6 +251,7 @@ impl<'a> About<'a> {
             unit: &field.unit,
             range: field.range,
             srgb: field.flags.iter().any(|flag| flag == "srgb"),
+            input_name: InputName::of(&field.flags),
             numbers: 1,
             switches: false,
             is_changed: false,
@@ -524,6 +534,7 @@ impl<'a> Rows<'a> {
             assets,
             colors,
             objects,
+            input: None,
             eyedropper_at: None,
             waits_for_object: false,
             only_set: false,
@@ -1191,6 +1202,28 @@ impl<'a> Rows<'a> {
                 memory.took_typed = true;
                 Some(Value::Text(now))
             }),
+            (Kind::Text, Value::Text(before))
+                if self.input.is_some() && about.input_name.is_some() =>
+            {
+                let (input, what) = self.input.zip(about.input_name)?;
+                let field = InputNameField {
+                    id: id.with("input name"),
+                    rect: room,
+                    what,
+                    input,
+                    current: before,
+                    mixed,
+                };
+                match field.show(ui)? {
+                    InputPick::Name(name) => {
+                        (mixed || name != **before).then_some(Value::Text(name))
+                    }
+                    InputPick::OpenSettings => {
+                        self.requests.push(Request::OpenInputSettings);
+                        None
+                    }
+                }
+            }
             (Kind::Text, Value::Text(before)) => in_cell(ui, room, id, |ui, width| {
                 let before = if mixed { "" } else { before };
                 let mut now = before.to_string();

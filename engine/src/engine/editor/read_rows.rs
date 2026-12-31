@@ -21,6 +21,7 @@ use schema::{Angle, Field, Kind, Step, Value};
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::{asset_name, AssetField};
 use super::icons::{own_colors, paint_icon};
+use super::input_labels::pretty_name;
 use super::inspector_panel::quaternion_to_euler_degrees;
 use super::pick_list::Picture;
 use super::row_layout::{
@@ -446,6 +447,10 @@ impl<'a> ReadRows<'a> {
                         show_tooltip_for(ui, room, path);
                     }
                 });
+            }
+            // As its list shows it.
+            (_, Value::Text(name)) if about.input_name.is_some() => {
+                self.words(ui, about, &pretty_name(name), false);
             }
             (_, Value::Text(text)) => {
                 self.row(ui, about, |_, ui, room| {

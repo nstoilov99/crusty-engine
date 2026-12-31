@@ -700,10 +700,11 @@ pub(super) fn asset_picker(
 
 /// A row below the list that does something. `blocked`: why it cannot now, which its
 /// tooltip says.
-fn action_row(ui: &mut Ui, id: Id, label: &str, blocked: Option<&str>) -> bool {
+pub(super) fn action_row(ui: &mut Ui, id: Id, label: &str, blocked: Option<&str>) -> bool {
     let enabled = blocked.is_none();
     let width = ui.available().width();
     let rect = ui.allocate(Vec2::new(width, ROW_H));
+    ui.name_next(label);
     let resp = ui.interact(id, rect);
     if let Some(why) = blocked.filter(|_| resp.hovered) {
         show_tooltip_for(ui, rect, why);

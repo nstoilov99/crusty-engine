@@ -116,14 +116,19 @@ pub fn jump_velocity(height: f32, gravity: f32) -> f32 {
 pub struct PlayerInput {
     /// The set of keys that comes on with the object, and stays on until the game
     /// stops. The names here are those of the input settings.
+    #[schema(flags("input_context"))]
     pub mapping_context: String,
     /// What walks.
+    #[schema(flags("input_action", "Axis2D"))]
     pub move_action: String,
     /// What turns the camera.
+    #[schema(flags("input_action", "Axis2D"))]
     pub look_action: String,
     /// What jumps.
+    #[schema(flags("input_action", "Digital"))]
     pub jump_action: String,
     /// What sprints, while it is held.
+    #[schema(flags("input_action", "Digital"))]
     pub sprint_action: String,
     /// Whether its keys work now.
     #[schema(transient)]
