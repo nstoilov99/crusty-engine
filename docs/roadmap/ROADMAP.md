@@ -551,7 +551,8 @@ virtual texturing; hosting the 8 km world on a server, and with it collision tha
 - A resolve in the HDR picture after the particles and before bloom: jitter of 8 places, history taken along the velocity, held to the colours
   around it, and thrown away where the last frame's depth says that something else was there.
 - **One owner of "this frame follows the last one":** the render thread decides it once for each frame, from the last frame it really drew, the shot and
-  the size, and every pass asks it. Camera, shot and jitter move into the frame packet together (CRU-148). Velocity stays free of jitter,
+  the size, and every pass asks it. The shot is in the frame packet beside the camera, and the
+  jitter is chosen where it is known which frames were drawn (CRU-148). Velocity stays free of jitter,
   as it is today and as a test asserts.
 - Particles are added to the picture and may overlap, so a pixel has no one velocity for them. They write a mask of how much they add, and history counts
   less where the mask of this frame or of the last one is set. This replaces the particles in the velocity target that M14.6 left to do here.

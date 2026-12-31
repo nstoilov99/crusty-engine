@@ -1179,13 +1179,18 @@ What anti-aliasing over several frames needs (M16). Only its debug view reads it
   instance, `last` is `NO_LAST`. For the whole frame, `has_last` in the frame's
   uniforms (and the counter `has_last_frame`) is 0: the first one, after a resize,
   after a packet that was not drawn, and in another **shot**.
-- **A shot** (`CameraView::shot`) is the cut it began with and the camera
+- **One type decides whether a frame goes on from the last one:** `LastFrame`
+  (`deferred/last_frame.rs`), in the renderer. It does if that was the frame before, the GPU
+  got its commands (`DeferredRenderer::frame_submitted`) and it is of the same shot. What
+  keeps something from one frame to the next asks it, and does not look by itself.
+- **A shot** (`FramePacket::shot`) is the cut it began with and the camera
   entity that shows it. `GameWorld::camera_cut_id` changes with every `GameWorld::camera_cut()`,
   which `after_world_populated` calls, because entities of new contents can
   have the ids of old ones. Whatever makes the camera jump calls it too (Focus
   Selection, Play).
-- **Jitter** (`CameraView::jitter`, in render pixels, zero by default) moves the
-  picture. The renderer puts it in the projection that every pass uses, so what
+- **Jitter** (`Drawing::jitter`, in render pixels, zero by default) moves the
+  picture. It is not in the packet: the main thread does not know which frames were
+  drawn. The renderer puts it in the projection that every pass uses, so what
   is rebuilt from depth fits. The last camera gets this frame's jitter as well:
   velocity then has none of it, and is exactly zero for a still scene.
 

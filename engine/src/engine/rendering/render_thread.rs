@@ -5,7 +5,6 @@
 //! response channel. The thread creates its own `DeferredRenderer` during
 //! initialization to validate GPU object construction off the main thread.
 
-use crate::engine::camera::CameraView;
 use crate::engine::rendering::common::gpu_context::{GpuContext, InFlight, Presents};
 use crate::engine::rendering::common::readback::read_back;
 use crate::engine::rendering::counters::RenderCounters;
@@ -17,7 +16,7 @@ use crate::engine::rendering::gpu_timer::{FrameTimings, GpuTimer};
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::deferred::supersample;
 use crate::engine::rendering::rendering_3d::{
-    CullCheck, DebugView, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW,
+    CullCheck, DebugView, DeferredRenderer, Drawing, PaletteRingSync, RecordedFrame, CAMERA_VIEW,
     FIRST_CASCADE_VIEW,
 };
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
@@ -360,8 +359,6 @@ impl RenderThread {
             return;
         }
 
-        // The number of the frame before, if it was submitted.
-        let mut last_drawn: Option<u64> = None;
         loop {
             // Headless: answers the packet when it drops, whichever path the
             // frame takes, so the waiting main thread always wakes. Declared
@@ -386,11 +383,11 @@ impl RenderThread {
                     break;
                 }
             };
-            // Each way out of the loop's body before the frame is submitted leaves
-            // `last_drawn` empty.
-            if last_drawn.take().map(|last| last + 1) != Some(packet.frame_number) {
-                deferred_renderer.forget_last_frame();
-            }
+            let drawing = Drawing {
+                frame: packet.frame_number,
+                shot: packet.shot,
+                ..Drawing::default()
+            };
             // For `record_ms`. An offscreen frame waits for nothing before it is
             // submitted: no image to acquire, no fence of an older frame.
             let received = std::time::Instant::now();
@@ -675,7 +672,7 @@ impl RenderThread {
                             &packet.outline,
                             &packet.plankton_emitters,
                             packet.palette.as_ref(),
-                            None,
+                            drawing,
                             None,
                         ) {
                             Ok(frame) => Some(frame),
@@ -758,8 +755,9 @@ impl RenderThread {
                                 None,
                                 received,
                             );
-                            let drawn = deferred.is_some() && ack.error.is_none();
-                            last_drawn = drawn.then_some(packet.frame_number);
+                            if deferred.is_some() && ack.error.is_none() {
+                                deferred_renderer.frame_submitted();
+                            }
                             continue;
                         };
                         let submit_guard =
@@ -771,7 +769,9 @@ impl RenderThread {
                                 None
                             } else {
                                 palette_guard.set_gpu_flushed();
-                                last_drawn = deferred.is_some().then_some(packet.frame_number);
+                                if deferred.is_some() {
+                                    deferred_renderer.frame_submitted();
+                                }
                                 unsafe { future.signal_finished() };
                                 match presents.present(
                                     &submit_guard,
@@ -832,7 +832,7 @@ impl RenderThread {
                 // then composite the HUD overlay (if any) on top.
                 let deferred = {
                     crate::profile_scope!("record_deferred");
-                    let mut draw = |camera: &CameraView, sample| {
+                    let mut draw = |drawing: Drawing| {
                         let image = target_image.clone();
                         let render_target = match present_to {
                             Some(_) => RenderTarget::Swapchain { image },
@@ -850,7 +850,7 @@ impl RenderThread {
                             render_target,
                             packet.is_wireframe(),
                             packet.grid_visible,
-                            camera,
+                            &packet.camera,
                             &packet.debug_draw,
                             &packet.post_processing,
                             &packet.shadows,
@@ -858,13 +858,13 @@ impl RenderThread {
                             &packet.outline,
                             &packet.plankton_emitters,
                             packet.palette.as_ref(),
-                            sample,
+                            drawing,
                             timer.as_mut(),
                         )
                     };
                     let drawn = match supersample {
-                        true => draw_supersampled(gpu, &packet.camera, draw),
-                        false => draw(&packet.camera, None),
+                        true => draw_supersampled(gpu, drawing, draw),
+                        false => draw(drawing),
                     };
                     match drawn {
                         Ok(frame) => frame,
@@ -941,7 +941,9 @@ impl RenderThread {
                         timer.as_ref(),
                         received,
                     );
-                    last_drawn = ack.error.is_none().then_some(packet.frame_number);
+                    if ack.error.is_none() {
+                        deferred_renderer.frame_submitted();
+                    }
                     continue;
                 };
 
@@ -958,7 +960,7 @@ impl RenderThread {
                         unsafe { future.signal_finished() };
                     } else {
                         palette_guard.set_gpu_flushed();
-                        last_drawn = Some(packet.frame_number);
+                        deferred_renderer.frame_submitted();
                         unsafe { future.signal_finished() };
                         match presents.present(
                             &submit_guard,
@@ -1116,12 +1118,16 @@ enum Target {
 /// Draws one frame once for each sample, and leaves the last one to the caller to submit.
 fn draw_supersampled(
     gpu: &GpuContext,
-    camera: &CameraView,
-    mut draw: impl FnMut(&CameraView, Option<u32>) -> Result<RecordedFrame, RenderError>,
+    drawing: Drawing,
+    mut draw: impl FnMut(Drawing) -> Result<RecordedFrame, RenderError>,
 ) -> Result<RecordedFrame, RenderError> {
     let mut draw = |sample| {
         let jitter = supersample::jitter(sample);
-        draw(&CameraView { jitter, ..*camera }, Some(sample))
+        draw(Drawing {
+            jitter,
+            sample: Some(sample),
+            ..drawing
+        })
     };
     let last = supersample::SAMPLES - 1;
     for sample in 0..last {

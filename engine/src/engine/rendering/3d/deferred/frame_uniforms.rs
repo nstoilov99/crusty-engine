@@ -25,15 +25,16 @@ use super::sky_pass::{DrawnSky, SkyTables, SkyUniforms, SkyView};
 impl FrameUniforms {
     /// `cascades` are those of the sun's shadow, `None` when the light casts none.
     /// `last` is the last frame's camera, `None` when nothing is known of it. Both
-    /// cameras get this frame's jitter (`camera.jitter`) in their projection.
+    /// cameras get this frame's `jitter`, so the velocity has none of it.
     pub fn new(
         camera: &CameraView,
+        jitter: Vec2,
         cascades: Option<&[Cascade; CASCADES]>,
         last: Option<&CameraView>,
         render_size: Vec2,
     ) -> Self {
         let clip_from_relative = |view: &CameraView| {
-            view.jittered_projection(camera.jitter, render_size) * view.camera_from_relative
+            view.jittered_projection(jitter, render_size) * view.camera_from_relative
         };
         let has_last = last.is_some();
         let last = last.unwrap_or(camera);

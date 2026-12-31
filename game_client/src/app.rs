@@ -5383,11 +5383,11 @@ impl App {
         // The interface can cut too (Focus Selection, Play, Stop). Then the
         // camera is from after the cut and the meshes are from before it, so
         // the next frame starts again as well.
-        packet.camera.shot = Shot {
+        packet.shot = Shot {
             cut: self.core.game_world.camera_cut_id(),
             ..shot
         };
-        if packet.camera.shot != shot {
+        if packet.shot != shot {
             self.core.game_world.camera_cut();
         }
         // The interface can bring another scene to the front too. Then the

@@ -1,6 +1,6 @@
-use super::{scene_projection, view_matrix, CameraView, Shot};
+use super::{scene_projection, view_matrix, CameraView};
 use crate::engine::math::Frustum;
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Mat4, Vec3};
 
 /// 3D perspective camera, in world space (X forward, Y right, Z up)
 pub struct Camera3D {
@@ -55,8 +55,6 @@ impl Camera3D {
             projection: self.projection_matrix(),
             near: self.near,
             far: self.far,
-            jitter: Vec2::ZERO,
-            shot: Shot::default(),
         }
     }
 
