@@ -16,6 +16,7 @@ mod server_gate;
 mod smoke;
 mod spacetime;
 mod verify;
+mod world;
 mod zones;
 
 use std::fmt::Display;

@@ -1988,6 +1988,12 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   the zones with the collision (`use_world`). Take another name than `rust-engine-dev`, where you have a
   world of one zone: a world may only grow. Before it publishes, `host` refuses to turn one zone into four,
   to drop a zone and to take a cell from one. `cargo xtask zones-check` tries this on a server of its own.
+- **Playing in another zone than the first:** `--connect <address> <world>-2 --world <world> --net-id <name>`. Without
+  `--net-id` that zone refuses you, because a real player begins in zone 0. Without `--world` you get a login of
+  your own for that database, which no other zone knows.
+- **In the client, key by who and not by number** (`game_shared::net::protocol`): `ActorId` for a player or an NPC,
+  `ActorRef` for one life of them, `NetId` for a row. Two zones give out the same `entity_id`s, and a player gets another one
+  in each. Only a call to the server still takes a bare `entity_id`, until M17.6.
 - **`--wipe` deletes a world as a whole,** all databases that it has, also zones that the new one will not have. It
   refuses a database that belongs to another world (`w-1` may be zone 1 of `w`). A wipe that was interrupted
   leaves a world that `host` refuses until you wipe again. By hand (`spacetime delete`) take the
