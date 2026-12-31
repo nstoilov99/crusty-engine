@@ -5,7 +5,7 @@ use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 
 use super::field_errors::FieldError;
-use super::input_labels::{modifier_label, pretty_name};
+use super::input_labels::{modifier_label, pretty_name, source_label};
 use super::input_page::{BindingAt, InputPage, Named, Place, Selected};
 use super::settings_crusty::ProjectPage;
 use crate::engine::input::enhanced_action::InputActionSet;
@@ -17,6 +17,8 @@ pub(super) struct InputError {
     pub place: Place,
     field: &'static str,
     pub why: &'static str,
+    /// The key that has it, as its row calls it. An action can have many.
+    key: Option<String>,
 }
 
 /// Of the fields of a trigger, whatever it is.
@@ -57,7 +59,22 @@ pub(super) fn trigger_problem(
 pub(super) fn errors(set: &InputActionSet) -> Vec<InputError> {
     let mut all = Vec::new();
     let mut add = |place: Place, field: &'static str, why: Option<&'static str>| {
-        all.extend(why.map(|why| InputError { place, field, why }));
+        let key = match &place {
+            Place::Key(at, _) => set.contexts[at.context]
+                .entries
+                .iter()
+                .find(|entry| entry.action_name == at.action)
+                .and_then(|entry| entry.bindings.get(at.binding))
+                .map(|binding| source_label(&binding.source)),
+            _ => None,
+        };
+        let error = |why| InputError {
+            place,
+            field,
+            why,
+            key,
+        };
+        all.extend(why.map(error));
     };
     let is_there = |name: &str| set.actions.contains_key(name);
     for (name, action) in &set.actions {
@@ -116,24 +133,35 @@ impl InputError {
 
     pub fn as_field(&self) -> FieldError {
         let (Selected::Action(owner) | Selected::Context(owner)) = self.owner();
+        let owner = pretty_name(owner.trim());
         FieldError {
             page: ProjectPage::Input as usize,
-            thing: pretty_name(owner.trim()),
+            // Of the keys of an action the link says which one.
+            thing: match &self.key {
+                Some(key) => format!("{owner} \u{25b8} {key}"),
+                None => owner,
+            },
             field: self.field,
             why: self.why.into(),
         }
     }
 }
 
-/// Of the header above the triggers and the modifiers of an action.
-pub(super) fn header_id(action: &str) -> Id {
-    Id::new("triggers and modifiers").with(action)
+/// Of the bar above the triggers of an action, which keeps whether it is open.
+pub(super) fn triggers_id(action: &str) -> Id {
+    Id::new("triggers of an action").with(action)
+}
+
+/// The same for its modifiers.
+pub(super) fn modifiers_id(action: &str) -> Id {
+    Id::new("modifiers of an action").with(action)
 }
 
 impl InputPage {
-    /// Shows the first thing that is wrong: the link of the footer leads there.
-    pub(super) fn go_to_error(&mut self, ui: &mut Ui) {
-        let Some(error) = errors(self.edited()).into_iter().next() else {
+    /// Shows the thing at this place among those that are wrong: a link of the footer leads
+    /// there.
+    pub(super) fn go_to_error(&mut self, ui: &mut Ui, nth: usize) {
+        let Some(error) = errors(self.edited()).into_iter().nth(nth) else {
             return;
         };
         self.stop_listening();
@@ -144,14 +172,17 @@ impl InputPage {
             Place::Name(Selected::Context(name)) => {
                 self.ask_for_name(Named::Context(name.clone()));
             }
-            Place::Modifier(action, _) | Place::Trigger(action, _) => {
-                let header = ui.ctx_mut().memory.get_or_default(header_id(action));
-                (header.bool_state, header.aux_anim) = (true, 1.0);
-            }
+            Place::Modifier(action, _) => open_bar(ui, modifiers_id(action)),
+            Place::Trigger(action, _) => open_bar(ui, triggers_id(action)),
             Place::Key(..) => {}
         }
         self.goes_to = Some(error.place);
     }
+}
+
+/// What is in a bar that is folded cannot take the keyboard.
+fn open_bar(ui: &mut Ui, id: Id) {
+    ui.ctx_mut().memory.get_or_default(id).bool_state = true;
 }
 
 #[cfg(test)]
@@ -196,7 +227,7 @@ mod tests {
         assert_eq!(
             links(&set),
             [
-                "Fix Input \u{25b8} Jump \u{25b8} Dead zone",
+                "Fix Input \u{25b8} Jump \u{25b8} Space \u{25b8} Dead zone",
                 "Fix Input \u{25b8} Jump \u{25b8} Trigger",
             ]
         );

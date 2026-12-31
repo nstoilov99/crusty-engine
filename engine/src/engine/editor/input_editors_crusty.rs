@@ -9,22 +9,24 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::text::Elide;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, Checkbox, CollapsingHeader, DragValue, EmptyState, FormRow, KeyCaps,
-    Label, Note, ScrollArea, SearchField, SectionTitle,
+    show_tooltip_for, Button, Checkbox, DragValue, EmptyState, FormRow, KeyCaps, Label, Note,
+    ScrollArea, SearchField, SectionTitle,
 };
 
 use super::dialogs_crusty::{name_dialog, NameAnswer, NameState};
 use super::icons::{own_colors, paint_icon};
 use super::input_binding::{binding_row, hear_mouse, is_picking};
-use super::input_errors::{errors, header_id};
+use super::input_errors::{errors, modifiers_id, triggers_id};
 use super::input_labels::{
-    pretty_name, source_label, value_type_help, value_type_label, VALUE_TYPES,
+    first_of_each_device, keys_by_device, pretty_name, source_label, value_type_help,
+    value_type_label, VALUE_TYPES,
 };
 use super::input_modifiers::{modifier_list, trigger_list};
 use super::input_page::{BindingAt, InputPage, Named, Place, Selected, CHANGED_OUTSIDE};
+use super::property_panel::{section, Bar};
 use super::settings_crusty::scrolling;
 use super::settings_rows::{below, choice, label_toggles};
 use crate::engine::input::enhanced_action::{EnhancedBinding, InputActionSet};
@@ -34,7 +36,8 @@ use crate::engine::utils::file_manager::{reveal, REVEAL_LABEL};
 
 pub(super) type Icons = HashMap<String, TextureId>;
 
-const LIST_W: f32 = 250.0;
+/// For a name, a key of the keyboard and one of the gamepad.
+const LIST_W: f32 = 290.0;
 const ROW_H: f32 = 24.0;
 const ICON: f32 = 16.0;
 pub(super) const PAD: f32 = 8.0;
@@ -104,7 +107,7 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
             let empty = EmptyState::new("No actions yet")
                 .hint("An action is something that a player does, such as Jump. Keys lead to it.")
                 .icon(icons.get("input-mapping").copied())
-                .button(Button::new("New Action"));
+                .button(Button::new("Add Action"));
             if ui.named("empty", |ui| empty.show(ui, detail)) {
                 page.ask_for_name(Named::NewAction);
             }
@@ -212,14 +215,6 @@ fn left_side(
     };
     let id = Id::new("input list");
     ui.run_at(area, Direction::TopDown, id, options, |ui| {
-        let width = ui.available_size().x;
-        let new = Button::new("New Action")
-            .icon(icons.get("add").copied())
-            .min_size(Vec2::new(width, ui.style().metrics.control_height));
-        ui.name_next("New action");
-        if new.show(ui).clicked {
-            page.ask_for_name(Named::NewAction);
-        }
         SearchField::new(&mut page.search, "Search actions and keys")
             .name("search actions")
             .show(ui);
@@ -242,6 +237,11 @@ fn left_side(
             if !page.search.is_empty() {
                 return;
             }
+            ui.add_space(GAP);
+            ui.name_next("New action");
+            if Button::add(ui, "Add Action").show(ui).clicked {
+                page.ask_for_name(Named::NewAction);
+            }
             contexts(ui, page, shown, icons);
         });
     });
@@ -256,22 +256,18 @@ fn contexts(ui: &mut Ui, page: &mut InputPage, shown: Option<&Selected>, icons: 
     if ui.contains_pointer(title) {
         show_tooltip_for(ui, title, about);
     }
-    let size = Vec2::splat(ROW_H);
-    let at = Pos2::new(title.max.x - size.x, title.max.y - size.y);
-    let new = Button::new("")
-        .icon(icons.get("add").copied())
-        .ghost()
-        .tooltip("New context\u{2026}")
-        .at(Rect::from_min_size(at, size));
-    ui.name_next("New context");
-    if new.show(ui).clicked {
-        page.ask_for_name(Named::NewContext);
-    }
+    // They are no settings of the project alone: scenes name them.
+    Note::new("Player Input components pick one by name.").show(ui);
     for at in by_priority(page.edited()) {
         let row = Selected::Context(page.edited().contexts[at].name.clone());
         if list_row(ui, page, &row, shown == Some(&row), icons) {
             page.selected = Some(row);
         }
+    }
+    ui.add_space(GAP);
+    ui.name_next("New context");
+    if Button::add(ui, "Add Context").show(ui).clicked {
+        page.ask_for_name(Named::NewContext);
     }
 }
 
@@ -368,20 +364,25 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
     right -= ICON + 4.0;
     match row {
         Selected::Context(name) => {
+            // A number like those in the fields: the title above says what it is.
             let priority = page.edited().context(name).map_or(0, |it| it.priority);
-            let shown = format!("priority {priority}");
-            let width = ui.painter().measure_text(&shown, style.fonts.body, None).x;
-            right -= width;
-            line_at(ui, Pos2::new(right, middle), &shown, dim, width + 1.0);
+            let shown = priority.to_string();
+            let (font, mono) = (style.fonts.small, FontFamily::Mono);
+            let mut painter = ui.painter();
+            let size = painter.measure_text_family(&shown, font, None, mono);
+            right -= size.x;
+            let at = Pos2::new(right, middle - size.y * 0.5);
+            painter.text_family(at, &shown, font, dim, None, mono);
+            if resp.hovered {
+                show_tooltip_for(ui, rect, &format!("Priority {priority}"));
+            }
         }
         Selected::Action(name) => {
             let bindings = bindings_of(page.edited(), name);
-            // The first ones: the name needs room, too.
+            let sources: Vec<_> = bindings.into_iter().map(|(.., it)| it.source).collect();
+            // The name needs room, too.
             let least = rect.min.x + 100.0;
-            let labels: Vec<String> = bindings
-                .iter()
-                .map(|(.., binding)| source_label(&binding.source))
-                .collect();
+            let labels = first_of_each_device(&sources);
             let mut widths: Vec<f32> = Vec::new();
             for label in &labels {
                 let width = KeyCaps::new(label).width(ui) + 4.0;
@@ -390,7 +391,7 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
                 }
                 widths.push(width);
             }
-            let rest = labels.len() - widths.len();
+            let rest = sources.len() - widths.len();
             if rest > 0 {
                 let more = format!("+{rest}");
                 let measure = |ui: &mut Ui, text: &str| {
@@ -403,7 +404,7 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
                         break;
                     }
                 }
-                let more = format!("+{}", labels.len() - widths.len());
+                let more = format!("+{}", sources.len() - widths.len());
                 right -= width;
                 line_at(ui, Pos2::new(right + 6.0, middle), &more, dim, width);
             }
@@ -413,7 +414,7 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
                 KeyCaps::new(label).paint(ui, Pos2::new(x, middle));
                 x += width;
             }
-            if labels.is_empty() {
+            if sources.is_empty() {
                 let width = ui
                     .painter()
                     .measure_text("No key", style.fonts.body, None)
@@ -422,9 +423,9 @@ fn list_row(ui: &mut Ui, page: &InputPage, row: &Selected, is_chosen: bool, icon
                 line_at(ui, Pos2::new(right, middle), "No key", dim, width + 1.0);
             }
             if resp.hovered {
-                let keys = match labels.is_empty() {
+                let keys = match sources.is_empty() {
                     true => "No key yet".to_string(),
-                    false => labels.join(", "),
+                    false => keys_by_device(&sources),
                 };
                 let warning = warning.map_or(String::new(), |why| format!("\n{why}"));
                 show_tooltip_for(ui, rect, &format!("{name}\n{keys}{warning}"));
@@ -480,7 +481,7 @@ fn heading(ui: &mut Ui, name: &str, icons: &Icons, rename: &str, delete: &str) -
         Pos2::new(title.max.x - height, title.min.y),
         Vec2::splat(height),
     );
-    let deletes = trash_button(ui, trash, "delete", delete, icons, false);
+    let deletes = trash_button(ui, trash, "delete", delete, icons);
     let button = Button::new("Rename\u{2026}").tooltip(rename);
     let width = button.desired_size(ui).x;
     let at = Pos2::new(trash.min.x - PAD - width, title.min.y);
@@ -490,20 +491,12 @@ fn heading(ui: &mut Ui, name: &str, icons: &Icons, rename: &str, delete: &str) -
     [renames, deletes]
 }
 
-/// Quiet until the pointer is on it, or not to be seen at all. What it takes away comes back
-/// with undo.
-pub(super) fn trash_button(
-    ui: &mut Ui,
-    rect: Rect,
-    name: &str,
-    tip: &str,
-    icons: &Icons,
-    is_hidden: bool,
-) -> bool {
-    let tint = match (ui.contains_pointer(rect), is_hidden) {
-        (true, _) => super::theme::Palette::invariant_status().error,
-        (false, true) => Color::TRANSPARENT,
-        (false, false) => ui.style().palette.text_secondary,
+/// Quiet until the pointer is on it, as every button at the end of a row. What it takes
+/// away comes back with undo.
+pub(super) fn trash_button(ui: &mut Ui, rect: Rect, name: &str, tip: &str, icons: &Icons) -> bool {
+    let tint = match ui.contains_pointer(rect) {
+        true => super::theme::Palette::invariant_status().error,
+        false => ui.style().palette.text_disabled,
     };
     ui.name_next(name);
     let button = Button::new("").icon(icons.get("delete").copied()).ghost();
@@ -537,19 +530,25 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
     explain(ui, value_type_help(value_type));
     let start = ui.cursor();
     let label = "Block other actions";
-    row(label, "").show(ui, |ui| {
+    let blocks = "While it is on, its keys do nothing in contexts with a lower priority";
+    row(label, blocks).show(ui, |ui| {
         Checkbox::new(&mut action.consumes_input, "").show(ui);
     });
     label_toggles(ui, start, (LABEL_W, label), &mut action.consumes_input);
-    explain(
-        ui,
-        match action.consumes_input {
-            true => "Its keys do nothing in contexts with a lower priority.",
-            false => "Its keys also work in contexts with a lower priority.",
-        },
-    );
 
-    for context in by_priority(page.edited()) {
+    // Those with keys first: the others are one button each.
+    let has_keys = |context: &usize| {
+        let entries = &page.edited().contexts[*context].entries;
+        let mut entries = entries.iter().filter(|it| it.action_name == name);
+        entries.any(|it| !it.bindings.is_empty())
+    };
+    let all = by_priority(page.edited());
+    let (with_keys, without): (Vec<usize>, Vec<usize>) = all.into_iter().partition(has_keys);
+    let gap_before = with_keys.len();
+    for (at, context) in with_keys.into_iter().chain(without).enumerate() {
+        if at == gap_before {
+            ui.add_space(PAD);
+        }
         let title = page.edited().contexts[context].name.clone();
         ui.named(&title, |ui| {
             context_bindings(ui, page, context, name, value_type, icons);
@@ -560,17 +559,13 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
         let dim = ui.style().palette.text_secondary;
         let text = "Keys are in contexts, and there is none yet.";
         Label::new(text).color(dim).show(ui);
-        ui.add_space(PAD);
-        if Button::new("New Context").show(ui).clicked {
+        ui.add_space(GAP);
+        if Button::add(ui, "Add Context").show(ui).clicked {
             page.ask_for_name(Named::NewContext);
         }
     }
 
-    ui.add_space(PAD);
-    let Some(action) = page.edited_mut().actions.get(name) else {
-        return;
-    };
-    let count = action.triggers.len() + action.modifiers.len();
+    ui.add_space(PAD + GAP);
     let goes_to = page.goes_to.take();
     let [to_trigger, to_modifier] = match &goes_to {
         Some(Place::Trigger(of, item)) if of == name => [Some(*item), None],
@@ -578,40 +573,39 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
         _ => [None, None],
     };
     let others: Vec<String> = page.edited().actions.keys().cloned().collect();
-    ui.name_next(TRIGGERS);
-    CollapsingHeader::new(match count {
-        0 => TRIGGERS.to_string(),
-        count => format!("{TRIGGERS} \u{b7} {count}"),
-    })
-    .id(header_id(name))
-    .show(ui, |ui| {
-        if let Some(action) = page.edited_mut().actions.get_mut(name) {
-            let says = |ui: &mut Ui, text: &str| {
-                Note::new(text).show(ui);
-                ui.add_space(GAP);
-            };
-            ui.add_space(GAP);
-            says(ui, "A trigger decides when the action happens. Without one it does while a key is held.");
-            ui.named("triggers", |ui| {
-                trigger_list(
-                    ui,
-                    &mut action.triggers,
-                    name,
-                    &others,
-                    icons,
-                    to_trigger,
-                );
-            });
-            ui.add_space(PAD);
-            says(ui, "A modifier changes the value of all its keys together.");
-            ui.named("modifiers", |ui| {
-                modifier_list(ui, &mut action.modifiers, value_type, icons, to_modifier);
-            });
+    let Some(action) = page.edited_mut().actions.get_mut(name) else {
+        return;
+    };
+    let counts = [action.triggers.len(), action.modifiers.len()];
+    let [triggers, modifiers] = counts.map(|count| match count {
+        0 => "none".to_string(),
+        count => count.to_string(),
+    });
+    // Folded, with how many there are: most actions have none, and the keys come first.
+    let bar = |title, id, state| Bar {
+        id: Some(id),
+        is_open: false,
+        state: Some(state),
+        ..Bar::new(None, title)
+    };
+    section(ui, bar("Triggers", triggers_id(name), &triggers), |ui| {
+        if action.triggers.is_empty() {
+            Note::new("Default: active while the key is held.").show(ui);
         }
+        let triggers = &mut action.triggers;
+        trigger_list(ui, triggers, name, &others, icons, to_trigger);
+    });
+    section(ui, bar("Modifiers", modifiers_id(name), &modifiers), |ui| {
+        if action.modifiers.is_empty() {
+            Note::new("A modifier changes the value of all keys of this action.").show(ui);
+        }
+        let modifiers = &mut action.modifiers;
+        modifier_list(ui, modifiers, value_type, icons, to_modifier, false);
     });
 }
 
-const TRIGGERS: &str = "Triggers and modifiers";
+/// Of a number, as in all settings.
+const NUMBER_W: f32 = 160.0;
 
 /// What the row before it does, in line with its field.
 fn explain(ui: &mut Ui, text: &str) {
@@ -634,25 +628,19 @@ fn context_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
         return;
     };
     Note::new(
-        "A set of keys that the game turns on and off as one, such as those on foot, in a car or \
-         in a menu.",
+        "Keys that the game turns on and off together, such as those on foot, in a car or in a \
+         menu.",
     )
     .show(ui);
     ui.add_space(PAD);
     let row = FormRow::new("Priority").label_width(LABEL_W);
-    let row = row.max_field(FIELD_W).no_reset();
-    row.show(ui, |ui| {
-        let width = ui.available_size().x;
+    let row = row.help("If two contexts use a key, the one with the higher number gets it");
+    row.max_field(FIELD_W).no_reset().show(ui, |ui| {
         DragValue::int(&mut context.priority, -1000..=1000)
             .range_line(false)
-            .width(width)
+            .width(NUMBER_W)
             .show(ui);
     });
-    ui.add_space(2.0);
-    explain(
-        ui,
-        "If two contexts use a key, the one with the higher number gets it.",
-    );
     let actions: Vec<String> = context
         .entries
         .iter()
@@ -685,28 +673,20 @@ fn context_bindings(
     let entries = &set.contexts[context].entries;
     let entry = entries.iter().find(|it| it.action_name == action);
     let bindings = entry.map_or_else(Vec::new, |entry| entry.bindings.clone());
-    let title = format!("Keys in {}", pretty_name(&set.contexts[context].name));
-    let title = SectionTitle::new(&title);
-    let title = match bindings.is_empty() {
-        true => title.note("none yet"),
-        false => title,
-    };
-    let title = title.show(ui);
-    let button = Button::new("Add Key").icon(icons.get("add").copied());
-    let button = button.ghost().tooltip("Then press the key or the button");
-    let size = Vec2::new(button.desired_size(ui).x, ui.style().metrics.control_height);
-    let at = title.max - size;
-    let place = Rect::from_min_size(at, size);
-    let adds = button.at(place).show(ui).clicked;
-    ui.add_space(GAP);
-
+    let context_name = pretty_name(&set.contexts[context].name);
     let at = |binding| BindingAt {
         context,
         action: action.into(),
         binding,
     };
-    if adds {
-        page.listen(at(bindings.len()));
+    let new = Some(at(bindings.len()));
+    let is_new = page.listening.as_ref().map(|it| &it.binding) == new.as_ref();
+    let is_new = is_new || page.picking == new;
+    // A context without keys of the action is one line: the button that adds the first.
+    let is_empty = bindings.is_empty() && !is_new;
+    if !is_empty {
+        SectionTitle::new(&format!("Keys in {context_name}")).show(ui);
+        ui.add_space(GAP);
     }
     let mut removed = None;
     for (index, before) in bindings.iter().enumerate() {
@@ -724,17 +704,24 @@ fn context_bindings(
             }
         }
     }
-    let new = Some(at(bindings.len()));
     if page.picking == new && !new.as_ref().is_some_and(|it| is_picking(ui, it)) {
         page.picking = None;
     }
-    let is_new = page.listening.as_ref().map(|it| &it.binding) == new.as_ref();
-    let is_new = is_new || page.picking == new;
     if is_new {
         ui.named("new binding", |ui| {
             binding_row(ui, page, at(bindings.len()), None, value_type, icons);
         });
     }
+    let label = match is_empty {
+        true => format!("Add Key in {context_name}"),
+        false => "Add Key".to_string(),
+    };
+    ui.name_next("Add Key");
+    let button = Button::add(ui, label).tooltip("Then press the key or the button");
+    if button.show(ui).clicked {
+        page.listen(at(bindings.len()));
+    }
+    ui.add_space(GAP);
     if let Some(index) = removed {
         let entries = &mut page.edited_mut().contexts[context].entries;
         if let Some(entry) = entries.iter_mut().find(|it| it.action_name == action) {

@@ -14,7 +14,7 @@ use super::input_labels::{
     trigger_label, SWIZZLE_ORDERS,
 };
 use super::row_layout::axis_colors;
-use super::settings_rows::{below, choice};
+use super::settings_rows::{below, choice, label_toggles};
 use crate::engine::input::modifier::{CurveType, DeadZoneKind, InputModifier, SwizzleOrder};
 use crate::engine::input::trigger::InputTrigger;
 use crate::engine::input::value::InputValueType;
@@ -47,35 +47,34 @@ fn add_menu(ui: &mut Ui, label: &str, options: &[(&'static str, &'static str)]) 
     chosen
 }
 
-/// What an item of a list does, below its fields.
-fn explain(ui: &mut Ui, text: &str) {
-    Note::new(text).show(ui);
+/// The row of what a link leads to, with the lines below it that say what is wrong.
+fn with_message(row: Rect) -> Rect {
+    let below = Vec2::new(0.0, row.height() * 2.5);
+    Rect::from_min_max(row.min, row.max + below)
 }
 
-/// Rows of a list, each with the button that takes it out: `1/Dead zone/lower`, `1/remove`, `add`.
-/// The way of a link leads to the item `goes_to`.
+/// Rows of a list, each with the button that takes it out: `1/Dead zone/Inner`, `1/remove`,
+/// `add`. `draw` hears whether the way of a link leads to its item. The item `skip` is
+/// drawn elsewhere.
 fn list_of<T>(
     ui: &mut Ui,
     items: &mut Vec<T>,
-    goes_to: Option<usize>,
-    draw: impl Fn(&mut Ui, &mut T) -> Rect,
+    [goes_to, skip]: [Option<usize>; 2],
+    draw: impl Fn(&mut Ui, &mut T, bool),
     icons: &Icons,
 ) {
     let mut removed = None;
     for (at, item) in items.iter_mut().enumerate() {
+        if skip == Some(at) {
+            continue;
+        }
         ui.named(&(at + 1).to_string(), |ui| {
             let height = ui.style().metrics.control_height;
             let start = ui.cursor();
-            if goes_to == Some(at) {
-                let row = ui.focus_first(|ui| draw(ui, item));
-                // With the line that says what is wrong.
-                ui.scroll_to(row.expand(row.height()));
-            } else {
-                draw(ui, item);
-            }
+            draw(ui, item, goes_to == Some(at));
             let at_end = start + Vec2::new(LABEL_W + FIELD_W + 3.0 * GAP, 0.0);
             let trash = Rect::from_min_size(at_end, Vec2::splat(height));
-            if trash_button(ui, trash, "remove", "Remove", icons, false) {
+            if trash_button(ui, trash, "remove", "Remove", icons) {
                 removed = Some(at);
             }
         });
@@ -86,16 +85,30 @@ fn list_of<T>(
     }
 }
 
+/// As it is when it is added.
+const NEW_DEAD_ZONE: InputModifier = InputModifier::DeadZone {
+    lower: 0.15,
+    upper: 0.95,
+    kind: DeadZoneKind::Radial,
+};
+
+/// `of_stick`: the modifiers of a stick or a trigger of a gamepad, whose dead zone is a
+/// switch above the list.
 pub(super) fn modifier_list(
     ui: &mut Ui,
     modifiers: &mut Vec<InputModifier>,
     value_type: InputValueType,
     icons: &Icons,
     goes_to: Option<usize>,
+    of_stick: bool,
 ) {
-    let draw = |ui: &mut Ui, it: &mut InputModifier| modifier_rows(ui, it, value_type);
-    list_of(ui, modifiers, goes_to, draw, icons);
-    let all = [
+    let zone = of_stick.then(|| stick_dead_zone(ui, modifiers, goes_to));
+    let skip = zone.and_then(|(at, _)| at);
+    let draw = |ui: &mut Ui, it: &mut InputModifier, goes_here: bool| {
+        modifier_rows(ui, it, value_type, goes_here);
+    };
+    list_of(ui, modifiers, [goes_to, skip], draw, icons);
+    let mut all = vec![
         InputModifier::Negate {
             x: true,
             y: false,
@@ -104,11 +117,7 @@ pub(super) fn modifier_list(
         InputModifier::Scale {
             factor: glam::Vec3::ONE,
         },
-        InputModifier::DeadZone {
-            lower: 0.15,
-            upper: 0.95,
-            kind: DeadZoneKind::Radial,
-        },
+        NEW_DEAD_ZONE,
         InputModifier::Smooth {
             speed: 10.0,
             previous: None,
@@ -124,37 +133,108 @@ pub(super) fn modifier_list(
             order: SwizzleOrder::YXZ,
         },
     ];
-    let names = all
-        .each_ref()
-        .map(|it| (modifier_label(it), modifier_help(it)));
+    all.retain(|it| !(of_stick && is_dead_zone(it)));
+    let names: Vec<_> = all
+        .iter()
+        .map(|it| (modifier_label(it), modifier_help(it)))
+        .collect();
     if let Some(at) = add_menu(ui, "Add Modifier", &names) {
         modifiers.extend(all.into_iter().nth(at));
     }
+    // After the list, which counts the places as they were.
+    match zone {
+        Some((None, true)) => modifiers.insert(0, NEW_DEAD_ZONE),
+        Some((Some(at), false)) => {
+            modifiers.remove(at);
+        }
+        _ => {}
+    }
 }
 
-fn modifier_rows(ui: &mut Ui, it: &mut InputModifier, value_type: InputValueType) -> Rect {
+fn is_dead_zone(modifier: &InputModifier) -> bool {
+    matches!(modifier, InputModifier::DeadZone { .. })
+}
+
+/// A stick has its dead zone as a switch of its own, and not as one more thing in a list:
+/// nearly every stick needs one. Returns where it is among the modifiers, and whether the
+/// user wants one.
+fn stick_dead_zone(
+    ui: &mut Ui,
+    modifiers: &mut [InputModifier],
+    goes_to: Option<usize>,
+) -> (Option<usize>, bool) {
+    let at = modifiers.iter().position(is_dead_zone);
+    let mut is_on = at.is_some();
+    let goes_here = at.is_some() && goes_to == at;
+    let mut zone = at.and_then(|at| modifiers.get_mut(at));
+    let label = modifier_label(&NEW_DEAD_ZONE);
+    // What scripts call the first of a list, which it is when it is new.
+    ui.named(&(at.unwrap_or(0) + 1).to_string(), |ui| {
+        let problem = zone.as_deref().and_then(modifier_problem);
+        let swaps = zone.as_deref().is_some_and(can_swap);
+        let start = ui.cursor();
+        let row = FormRow::new(label).label_width(LABEL_W).max_field(FIELD_W);
+        let row = row.help(modifier_help(&NEW_DEAD_ZONE)).no_reset();
+        let row = row.warning(problem).fix(swaps.then_some("Swap"));
+        let row = row.show(ui, |ui| {
+            ui.name_next("on");
+            Checkbox::new(&mut is_on, "").show(ui);
+            if let Some(InputModifier::DeadZone { lower, upper, .. }) = zone.as_deref_mut() {
+                let width = ((ui.available_size().x - 6.0) * 0.5).floor();
+                let fields = DeadZoneFields {
+                    width,
+                    is_wrong: problem.is_some(),
+                    goes_here,
+                };
+                fields.show(ui, [lower, upper]);
+            }
+        });
+        label_toggles(ui, start, (LABEL_W, label), &mut is_on);
+        if goes_here {
+            ui.scroll_to(with_message(row.rect));
+        }
+        ui.add_space(GAP);
+        if let Some(zone) = zone {
+            if row.fix {
+                swap(zone);
+            }
+            dead_zone_more(ui, zone);
+        }
+    });
+    (at, is_on)
+}
+
+fn modifier_rows(ui: &mut Ui, it: &mut InputModifier, value_type: InputValueType, goes_here: bool) {
     let [label, help] = [modifier_label(it), modifier_help(it)];
     let problem = modifier_problem(it);
     let row = FormRow::new(label).label_width(LABEL_W).max_field(FIELD_W);
-    let row = row.no_reset().warning(problem);
+    let row = row.help(help).no_reset().warning(problem);
     let row = row.fix(can_swap(it).then_some("Swap"));
-    let row = row.show(ui, |ui| modifier_fields(ui, it, value_type));
+    let row = row.show(ui, |ui| match goes_here {
+        true => ui.focus_first(|ui| modifier_fields(ui, it, value_type)),
+        false => modifier_fields(ui, it, value_type),
+    });
     if row.fix {
         swap(it);
     }
+    if goes_here {
+        ui.scroll_to(with_message(row.rect));
+    }
     ui.add_space(GAP);
-    below(ui, LABEL_W, FIELD_W, |ui| match it {
-        InputModifier::DeadZone { lower, upper, kind } => {
-            dead_zone_kind(ui, kind);
-            // Of numbers that make no sense it would be a picture of nothing.
-            if problem.is_none() {
-                ui.add_space(GAP);
-                explain_dead_zone(ui, [*lower, *upper], *kind);
-            }
-        }
-        _ => explain(ui, help),
+    dead_zone_more(ui, it);
+}
+
+/// The shape of a dead zone and the picture of it, below its numbers.
+fn dead_zone_more(ui: &mut Ui, modifier: &mut InputModifier) {
+    let is_wrong = modifier_problem(modifier).is_some();
+    let InputModifier::DeadZone { lower, upper, kind } = modifier else {
+        return;
+    };
+    below(ui, LABEL_W, FIELD_W, |ui| {
+        dead_zone_kind(ui, kind);
+        ui.add_space(GAP);
+        explain_dead_zone(ui, [*lower, *upper], *kind, is_wrong);
     });
-    row.rect
 }
 
 /// Whether the two numbers are right the other way round. Two that are the same are not.
@@ -199,15 +279,8 @@ fn modifier_fields(ui: &mut Ui, modifier: &mut InputModifier, value_type: InputV
         InputValueType::Axis2D => 2,
         InputValueType::Axis3D => 3,
     };
-    // Each of the two that do not fit together has an edge. The row draws that of the last.
     let is_wrong = modifier_problem(modifier).is_some();
-    let edge = |ui: &mut Ui, field: Rect| {
-        if is_wrong {
-            let style = ui.style();
-            ui.painter().warning_edge(field, &style);
-            ui.is_the_field(field);
-        }
-    };
+    let edge = |ui: &mut Ui, field: Rect| wrong_edge(ui, field, is_wrong);
     match modifier {
         InputModifier::Negate { x, y, z } => {
             let all = [(x, "x"), (y, "y"), (z, "z")];
@@ -216,19 +289,12 @@ fn modifier_fields(ui: &mut Ui, modifier: &mut InputModifier, value_type: InputV
             }
         }
         InputModifier::DeadZone { lower, upper, .. } => {
-            let dim = ui.style().palette.text_secondary;
-            for (name, value) in [("Inner", lower), ("Outer", upper)] {
-                ui.name_next(name);
-                let field = DragValue::new(value)
-                    .range(0.0..=1.0)
-                    .speed(0.01)
-                    .decimals(2)
-                    .axis(name, dim)
-                    .range_line(true)
-                    .width((FIELD_W - 6.0) * 0.5)
-                    .show(ui);
-                edge(ui, field.rect);
-            }
+            let fields = DeadZoneFields {
+                width: (FIELD_W - 6.0) * 0.5,
+                is_wrong,
+                goes_here: false,
+            };
+            fields.show(ui, [lower, upper]);
         }
         InputModifier::Scale { factor } => {
             let all = [
@@ -273,6 +339,45 @@ fn modifier_fields(ui: &mut Ui, modifier: &mut InputModifier, value_type: InputV
     }
 }
 
+/// Each of two numbers that do not fit together has an edge. The row draws that of the last.
+fn wrong_edge(ui: &mut Ui, field: Rect, is_wrong: bool) {
+    if is_wrong {
+        let style = ui.style();
+        ui.painter().warning_edge(field, &style);
+        ui.is_the_field(field);
+    }
+}
+
+/// The two numbers of a dead zone, side by side.
+struct DeadZoneFields {
+    /// Of each.
+    width: f32,
+    is_wrong: bool,
+    /// A link leads here: the first one takes the keyboard.
+    goes_here: bool,
+}
+
+impl DeadZoneFields {
+    fn show(self, ui: &mut Ui, numbers: [&mut f32; 2]) {
+        let dim = ui.style().palette.text_secondary;
+        for (name, value) in ["Inner", "Outer"].into_iter().zip(numbers) {
+            ui.name_next(name);
+            let field = DragValue::new(value)
+                .range(0.0..=1.0)
+                .speed(0.01)
+                .decimals(2)
+                .axis(name, dim)
+                .range_line(true)
+                .width(self.width);
+            let field = match self.goes_here && name == "Inner" {
+                true => ui.focus_first(|ui| field.show(ui)),
+                false => field.show(ui),
+            };
+            wrong_edge(ui, field.rect, self.is_wrong);
+        }
+    }
+}
+
 /// The shape of a dead zone.
 fn dead_zone_kind(ui: &mut Ui, kind: &mut DeadZoneKind) {
     let height = ui.style().metrics.control_height;
@@ -287,31 +392,53 @@ fn dead_zone_kind(ui: &mut Ui, kind: &mut DeadZoneKind) {
     });
 }
 
-/// What its two numbers mean on a stick.
-fn explain_dead_zone(ui: &mut Ui, numbers: [f32; 2], kind: DeadZoneKind) {
+/// What its two numbers mean on a stick. Numbers that do not fit together keep their
+/// picture: it shows which of them is in the way.
+fn explain_dead_zone(ui: &mut Ui, numbers: [f32; 2], kind: DeadZoneKind, is_wrong: bool) {
     const PICTURE: f32 = 56.0;
     ui.horizontal(|ui| {
         ui.set_spacing(10.0);
         let place = ui.allocate(Vec2::splat(PICTURE));
-        paint_dead_zone(ui, place, numbers, kind);
-        let text = "Within the dark middle a push does nothing. From the bright line on it \
-                    counts as pushed all the way.";
+        paint_dead_zone(
+            ui,
+            place,
+            numbers.map(|it| it.clamp(0.0, 1.0)),
+            kind,
+            is_wrong,
+        );
+        let text = match is_wrong {
+            true => "The red line is inside the dark middle, where a push does nothing.",
+            false => {
+                "A push inside the dark middle does nothing. From the bright line on it counts \
+                 as a full push."
+            }
+        };
         Note::new(text).show(ui);
     });
 }
 
 /// A stick from above: dark where a push does nothing, a line from where it is all.
-fn paint_dead_zone(ui: &mut Ui, place: Rect, [inner, outer]: [f32; 2], kind: DeadZoneKind) {
+fn paint_dead_zone(
+    ui: &mut Ui,
+    place: Rect,
+    [inner, outer]: [f32; 2],
+    kind: DeadZoneKind,
+    is_wrong: bool,
+) {
     let palette = ui.style().palette;
     let center = place.center();
     let whole = place.width() * 0.5 - 1.0;
     let works = palette.active;
+    let line = match is_wrong {
+        true => super::theme::Palette::invariant_status().error,
+        false => palette.accent_active,
+    };
     let mut painter = ui.painter();
     match kind {
         DeadZoneKind::Radial => {
             painter.circle_filled(center, whole, works);
             painter.circle_filled(center, whole * inner, palette.input);
-            painter.circle_stroke(center, whole * outer, 1.5, palette.accent_active);
+            painter.circle_stroke(center, whole * outer, 1.5, line);
             painter.circle_stroke(center, whole, 1.0, palette.stroke_strong);
         }
         DeadZoneKind::PerAxis => {
@@ -331,7 +458,7 @@ fn paint_dead_zone(ui: &mut Ui, place: Rect, [inner, outer]: [f32; 2], kind: Dea
             );
             painter.rect_filled(upright, 0.0, palette.input);
             painter.rect_filled(level, 0.0, palette.input);
-            painter.rect_stroke(square(whole * outer), 0.0, 1.5, palette.accent_active);
+            painter.rect_stroke(square(whole * outer), 0.0, 1.5, line);
             painter.rect_stroke(all, 0.0, 1.0, palette.stroke_strong);
         }
     }
@@ -345,8 +472,10 @@ pub(super) fn trigger_list(
     icons: &Icons,
     goes_to: Option<usize>,
 ) {
-    let draw = |ui: &mut Ui, it: &mut InputTrigger| trigger_rows(ui, it, own, actions);
-    list_of(ui, triggers, goes_to, draw, icons);
+    let draw = |ui: &mut Ui, it: &mut InputTrigger, goes_here: bool| {
+        trigger_rows(ui, it, (own, actions), goes_here);
+    };
+    list_of(ui, triggers, [goes_to, None], draw, icons);
     let all = every_trigger();
     let names = all
         .each_ref()
@@ -384,15 +513,32 @@ fn every_trigger() -> [InputTrigger; 7] {
     ]
 }
 
-/// Which one it is, and under it the numbers of those that have some.
-fn trigger_rows(ui: &mut Ui, it: &mut InputTrigger, own: &str, actions: &[String]) -> Rect {
+/// What the row below the kind of a trigger is called.
+fn fields_label(trigger: &InputTrigger) -> &'static str {
+    match trigger {
+        InputTrigger::Held { .. } => "Hold time",
+        InputTrigger::Tap { .. } => "Longest press",
+        InputTrigger::Pulse { .. } => "Every",
+        InputTrigger::ChordAction { .. } => "Action",
+        InputTrigger::Down | InputTrigger::Pressed | InputTrigger::Released => "",
+    }
+}
+
+/// Which one it is, and under it the numbers of those that have some. `others` is the
+/// action that has it, and all there are.
+fn trigger_rows(
+    ui: &mut Ui,
+    it: &mut InputTrigger,
+    (own, actions): (&str, &[String]),
+    goes_here: bool,
+) {
     let label = trigger_label(it);
     let row = |label| {
         let row = FormRow::new(label).label_width(LABEL_W);
         row.no_reset().max_field(FIELD_W)
     };
     let mut other = None;
-    let first = row(TRIGGER).help("When the action happens").show(ui, |ui| {
+    let first = row(TRIGGER).help(trigger_help(it)).show(ui, |ui| {
         ui.name_next("kind");
         let list = ComboBox::new("trigger").selected_text(label).width(FIELD_W);
         list.show_ui(ui, |ui| {
@@ -410,27 +556,27 @@ fn trigger_rows(ui: &mut Ui, it: &mut InputTrigger, own: &str, actions: &[String
         });
     });
     ui.add_space(GAP);
-    let is_plain = matches!(
-        it,
-        InputTrigger::Down | InputTrigger::Pressed | InputTrigger::Released
-    );
     let is_there = |name: &str| actions.iter().any(|it| it == name);
     let problem = trigger_problem(it, own, is_there);
     let mut rect = first.rect;
-    if !is_plain {
-        let fields = row("").name(label).warning(problem);
-        rect = fields
-            .show(ui, |ui| trigger_fields(ui, it, own, actions))
-            .rect;
+    let fields = fields_label(it);
+    if !fields.is_empty() {
+        // What scripts call it stays the kind, whatever its row says.
+        let fields = row(fields).name(label).warning(problem);
+        let fields = fields.show(ui, |ui| match goes_here {
+            // The field that is wrong, and not the kind above it.
+            true => ui.focus_first(|ui| trigger_fields(ui, it, own, actions)),
+            false => trigger_fields(ui, it, own, actions),
+        });
+        rect = fields.rect;
         ui.add_space(GAP);
     }
-    if problem.is_none() {
-        below(ui, LABEL_W, FIELD_W, |ui| explain(ui, trigger_help(it)));
+    if goes_here {
+        ui.scroll_to(with_message(rect));
     }
     if let Some(other) = other {
         *it = other;
     }
-    rect
 }
 
 fn trigger_fields(ui: &mut Ui, trigger: &mut InputTrigger, own: &str, actions: &[String]) {
