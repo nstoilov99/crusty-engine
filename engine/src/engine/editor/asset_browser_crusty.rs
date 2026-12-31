@@ -21,8 +21,8 @@ use crusty_gui::widgets::{paint_chevron, ChevronDirection, EmptyState, Label, To
 use crusty_gui::widgets::{Button, ScrollArea, Splitter, TextEdit};
 
 use super::asset_browser::{
-    who_uses, AssetBrowserEvent, AssetBrowserPanel, AssetDragPayload, DeleteConfirmation,
-    DeleteTarget, DragPayload, FolderNode, RenameTarget, ViewMode,
+    AssetBrowserEvent, AssetBrowserPanel, AssetDragPayload, DeleteConfirmation, DeleteTarget,
+    DragPayload, FolderNode, RenameTarget, ViewMode,
 };
 use super::asset_toolbar_crusty::{asset_toolbar, FOLDERS_MIN_W};
 use super::dialogs_crusty::confirm_dialog;
@@ -1795,6 +1795,9 @@ fn render_list_row(
 // ─── delete confirmation ────────────────────────────────────────────────
 
 fn confirm_delete(panel: &mut AssetBrowserPanel) {
+    if panel.delete_confirmation.as_ref().is_none_or(|q| !q.shown) {
+        return;
+    }
     if let Some(confirmation) = panel.delete_confirmation.take() {
         match confirmation.target {
             DeleteTarget::Asset { id, path } => {
@@ -1828,24 +1831,40 @@ fn render_delete_confirmation(
         DeleteTarget::Folder { .. } => (format!("Delete the folder {name}?"), "Delete Folder"),
     };
 
-    let mut message = String::new();
-    if let DeleteTarget::Folder { is_empty, .. } = &confirmation.target {
-        message += &match (is_empty, confirmation.file_count) {
-            (true, _) => "It is empty.\n\n".to_string(),
-            (_, 1) => "The item in it goes, too.\n\n".to_string(),
-            (_, count) => format!("The {count} items in it go, too.\n\n"),
-        };
-    }
+    let mut message = match &confirmation.target {
+        DeleteTarget::Asset { .. } => {
+            "This deletes the file from disk. You can’t undo it.".to_string()
+        }
+        DeleteTarget::Folder { .. } => format!(
+            "This deletes the folder and everything in it from disk ({} items). You can’t undo it.",
+            confirmation.file_count
+        ),
+    };
     if !users.is_empty() {
-        message += &format!("{}\n\n", who_uses(users, &path));
+        message.push_str("\n\nUsed by");
+        for user in users.iter().take(5) {
+            message.push('\n');
+            message.push_str(user);
+        }
+        if users.len() > 5 {
+            message.push_str(&format!("\nand {} more", users.len() - 5));
+        }
     }
-    message += "It goes from the disk for good: you cannot undo this.";
-
+    if confirmation.unreadable > 0 {
+        message.push_str(&format!(
+            "\n\nCouldn’t check {} files for references.",
+            confirmation.unreadable
+        ));
+    }
     ui.name_next(called);
     match confirm_dialog(ui, [&title, &message, "Delete"], icons) {
         Some(true) => confirm_delete(panel),
         Some(false) => panel.delete_confirmation = None,
-        None => {}
+        None => {
+            if let Some(q) = &mut panel.delete_confirmation {
+                q.shown = true;
+            }
+        }
     }
 }
 

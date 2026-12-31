@@ -10,6 +10,8 @@
 mod events;
 mod registry;
 mod selection;
+mod uses;
+pub use uses::AssetUses;
 pub mod templates;
 mod thumbnail;
 pub mod thumbnail_renderer;
@@ -59,9 +61,10 @@ pub struct DeleteConfirmation {
     pub target: DeleteTarget,
     /// Number of files in folder (for non-empty folder warnings)
     pub file_count: usize,
-    /// The scenes and prefabs that lose a prefab by it. The question is not shown before
-    /// somebody has looked for them.
+    /// Do not show the question until direct references have been checked.
+    pub unreadable: usize,
     pub users: Option<Vec<String>>,
+    pub(crate) shown: bool,
 }
 
 impl DeleteConfirmation {
@@ -70,6 +73,8 @@ impl DeleteConfirmation {
             target,
             file_count,
             users: None,
+            unreadable: 0,
+            shown: false,
         }
     }
 

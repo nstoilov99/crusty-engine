@@ -41,9 +41,38 @@ impl App {
         let question = self.editor.scene.asset_browser.delete_confirmation.as_ref();
         let asked = question.filter(|it| it.users.is_none());
         if let Some(path) = asked.map(|it| it.path()) {
-            let users = self.users_of(&path);
+            let scene = &self.editor.scene;
+            let mut users = rust_engine::engine::editor::asset_browser::AssetUses::default();
+            users.scene(
+                &path,
+                &scene.components,
+                self.core.game_world.hecs(),
+                &scene.current_scene_relative,
+                "this scene",
+            );
+            for other in &scene.registry.dormant {
+                users.scene(
+                    &path,
+                    &scene.components,
+                    other.world.hecs(),
+                    &other.relative_path,
+                    &other.display_name,
+                );
+            }
+            // Include edits that have not reached disk yet, even a table cell
+            // that still has the keyboard. Use the same snapshot as autosave.
+            for (kind, key) in self.documents_to_save(true) {
+                use rust_engine::engine::editor::autosave::CopyOf;
+                let of = CopyOf::Document(kind, key.clone());
+                match self.text_to_copy(&of) {
+                    Ok(text) => users.document(&path, &key, &text),
+                    Err(_) => users.unreadable += 1,
+                }
+            }
+            users.saved(&path, &scene.files, &scene.asset_browser.registry);
             if let Some(question) = &mut self.editor.scene.asset_browser.delete_confirmation {
-                question.users = Some(users);
+                question.unreadable = users.unreadable;
+                question.users = Some(users.names());
             }
         }
     }

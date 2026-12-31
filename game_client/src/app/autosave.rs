@@ -331,7 +331,7 @@ impl App {
         all
     }
 
-    fn text_to_copy(&self, of: &CopyOf) -> Result<String, String> {
+    pub(super) fn text_to_copy(&self, of: &CopyOf) -> Result<String, String> {
         let scene = &self.editor.scene;
         let gone = || "it is not open any more".to_string();
         match of {
