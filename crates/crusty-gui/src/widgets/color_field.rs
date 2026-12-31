@@ -21,6 +21,16 @@ pub struct ColorField<'a> {
     eyedropper_icon: Option<TextureId>,
 }
 
+impl ColorField<'_> {
+    /// The room of the swatch, and between it and the digits.
+    pub const SWATCH: (f32, f32) = (SWATCH_W, GAP);
+}
+
+/// The digits that the field has for a colour: `#2666FF`.
+pub fn hex_of(color: Color, alpha: bool) -> String {
+    format_hex(color.to_srgb_u8(), alpha)
+}
+
 const SWATCH_W: f32 = 28.0;
 const GAP: f32 = 4.0;
 /// With less than this for the digits, the swatch has all the room.

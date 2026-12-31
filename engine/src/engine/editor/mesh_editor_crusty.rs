@@ -487,7 +487,6 @@ fn preview(
             ui.name_next(name);
             let value = bind.size[i];
             let shown = format_number(value, 1, 3);
-            // The axis already provides the ground and the padding.
             let piece = super::read_rows::Piece::new(&shown, FontFamily::Mono, st.palette.text);
             super::read_rows::read_out(ui, inner, &[piece], &shown);
             if ui.contains_pointer(cell) {

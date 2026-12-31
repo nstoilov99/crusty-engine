@@ -75,6 +75,8 @@ pub enum InspectorRequest {
     CookCollision,
     /// Project Settings, on its Physics page.
     OpenPhysicsSettings,
+    /// The same, on its Input page.
+    OpenInputSettings,
 }
 
 impl Default for InspectorPanel {
