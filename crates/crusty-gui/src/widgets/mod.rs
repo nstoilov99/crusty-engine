@@ -56,6 +56,7 @@ pub use form::{
 pub use grid::{Grid, GridUi};
 pub use image::{Image, ImageButton};
 pub use label::Label;
+pub use menu::MENU_WIDTH;
 pub use popup::Popup;
 pub use progress::ProgressBar;
 pub use radio::Radio;
@@ -83,13 +84,16 @@ use crate::response::Response;
 
 /// Place a popup of `width` next to `anchor` so it stays inside the screen:
 /// prefer below the anchor, then above, then beside it, and over it as a
-/// last resort. Popups are laid out before their height is known, so the
-/// height comes from the popup's area size last frame (`area_id`), falling
-/// back to `fallback_h` on the first open frame (one-frame correction).
+/// last resort. It starts at the left edge of `anchor`; where it would leave
+/// `panel`, the right edges meet, so that it does not cover the panel beside it. Popups are
+/// laid out before their height is known, so the height comes from the popup's area size last
+/// frame (`area_id`), falling back to `fallback_h` on the first open frame (one-frame
+/// correction).
 pub(crate) fn popup_pos(
     ui: &Ui,
     area_id: crate::id::Id,
     anchor: Rect,
+    panel: Rect,
     width: f32,
     fallback_h: f32,
     gap: f32,
@@ -103,9 +107,12 @@ pub(crate) fn popup_pos(
         .map(|a| a.size.y)
         .filter(|h| *h > 0.0)
         .unwrap_or(fallback_h);
-    let x = anchor
-        .min
-        .x
+    let end = panel.max.x.min(screen.max.x);
+    let x = match anchor.min.x + width <= end {
+        true => anchor.min.x,
+        false => anchor.max.x - width,
+    };
+    let x = x
         .min(screen.max.x - width - MARGIN)
         .max(screen.min.x + MARGIN);
     let below = anchor.max.y + gap;

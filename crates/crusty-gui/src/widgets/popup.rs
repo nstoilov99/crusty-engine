@@ -1,7 +1,7 @@
 use crate::context::{Direction, Ui, UiOptions};
 use crate::id::Id;
 use crate::layer::Order;
-use crate::math::{Rect, Vec2};
+use crate::math::{Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 
 /// Anchored dropdown popup — the ComboBox overlay mechanism as a reusable
@@ -101,6 +101,7 @@ impl Popup {
                 ui,
                 popup_area_id,
                 self.anchor,
+                ui.clip_rect(),
                 width,
                 self.anchor.height(),
                 2.0,
@@ -110,7 +111,7 @@ impl Popup {
             let above = height.map(|height| self.anchor.min.y - 2.0 - height);
             let top = ui.ctx().screen_rect().min.y + 4.0;
             let pos = match above.filter(|y| self.upward && *y >= top) {
-                Some(y) => crate::math::Pos2::new(pos.x, y),
+                Some(y) => Pos2::new(pos.x, y),
                 None => pos,
             };
             let mut pos = pos;
@@ -124,9 +125,17 @@ impl Popup {
                     pos.y = self.anchor.min.y.min(panel.max.y - height).max(top);
                 }
             }
+            if let Some(menu) = menu_around(ui) {
+                pos = beside_menu(
+                    ui,
+                    menu,
+                    self.anchor,
+                    Vec2::new(width, height.unwrap_or(0.0)),
+                );
+            }
             // As high as the screen: rows below it could not be clicked.
-            let height = ui.ctx().screen_rect().height().max(600.0);
-            let scratch = Rect::from_min_size(pos, Vec2::new(width, height));
+            let room = ui.ctx().screen_rect().height().max(600.0);
+            let scratch = Rect::from_min_size(pos, Vec2::new(width, room));
 
             // Body commands go to the main list first, then move to the
             // overlay above a background fill (same trick as ComboBox).
@@ -217,4 +226,24 @@ impl Popup {
         mem.seen_this_frame = true;
         mem.bool_state = is_open;
     }
+}
+
+/// The menu or the list that `ui` is in.
+fn menu_around(ui: &Ui) -> Option<Rect> {
+    let area = ui.ctx().memory.area(ui.area()?)?;
+    (area.order == Order::Tooltip).then(|| Rect::from_min_size(area.pos, area.size))
+}
+
+/// Where a list that is `size` large goes when `anchor` is in a menu: beside it, level with
+/// `anchor`, so that the other rows of the menu can still be read.
+fn beside_menu(ui: &Ui, menu: Rect, anchor: Rect, size: Vec2) -> Pos2 {
+    const GAP: f32 = 4.0;
+    let screen = ui.ctx().screen_rect().shrink(GAP);
+    let (right, left) = (menu.max.x + GAP, menu.min.x - GAP - size.x);
+    let x = match right + size.x <= screen.max.x || left < screen.min.x {
+        true => right.min(screen.max.x - size.x),
+        false => left,
+    };
+    let y = anchor.min.y.min(screen.max.y - size.y).max(screen.min.y);
+    Pos2::new(x, y)
 }

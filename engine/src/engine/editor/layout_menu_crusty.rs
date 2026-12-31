@@ -4,7 +4,7 @@
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::text::Elide;
-use crusty_gui::widgets::{Button, Popup};
+use crusty_gui::widgets::{Button, Popup, MENU_WIDTH};
 
 use super::dialogs_crusty::{name_dialog, NameAnswer, NameState};
 use super::dock_crusty::{CrustyDockLayout, LayoutName, NameClash, ReadyLayout};
@@ -12,7 +12,6 @@ use super::menu_bar::MenuAction;
 
 const BUTTON_H: f32 = 24.0;
 const MARGIN: f32 = 8.0;
-const MENU_W: f32 = 220.0;
 /// The widest a layout's name gets on the button.
 const NAME_W: f32 = 160.0;
 
@@ -50,7 +49,7 @@ pub fn layout_menu(
         Popup::toggle(ui, popup);
     }
     ui.named("layout", |ui| {
-        Popup::new(popup, rect, MENU_W).show(ui, |ui| layout_rows(ui, dock, &current, action));
+        Popup::new(popup, rect, MENU_WIDTH).show(ui, |ui| layout_rows(ui, dock, &current, action));
     });
     rect.min.x
 }

@@ -19,7 +19,8 @@ use crate::paint::{PaintCmd, RectShape};
 use crate::widgets::ScrollArea;
 use std::time::Duration;
 
-const MENU_WIDTH: f32 = 200.0;
+/// The least width of a menu. Its rows make it wider.
+pub const MENU_WIDTH: f32 = 160.0;
 /// The widest a menu gets for its rows: a longer label is cut.
 const MENU_MAX_WIDTH: f32 = 440.0;
 /// From the edge of a row to its label, and from its key to the other edge.
@@ -338,27 +339,11 @@ impl Ui<'_> {
         self.ctx_mut().memory.skip_on_entry.push(id);
         let (focused, _) = super::focus_interact(self, id, false);
         self.row_keys(focused);
-        // The reason is in the row, where its keys are else. The menu is always as wide as it
-        // needs: nothing moves when the pointer comes.
-        let style = self.style();
-        let font = style.fonts.small;
-        let text_w = self.text_mut().measure(label, style.fonts.body, None).x;
-        let why_w = self.text_mut().measure(why, font, None).x;
-        self.menu_asks(text_w + MENU_KEY_GAP + why_w, false);
-        let says = focused || self.contains_pointer(rect);
-        let clicked = self.menu_row_marked(label, shortcut.filter(|_| !says), false, None, color);
-        if says {
-            let room = rect.width() - 2.0 * MENU_INSET;
-            let why = self
-                .painter()
-                .elide(why, font, room, crate::text::Elide::End);
-            let size = self.painter().measure_text(&why, font, None);
-            let at = Pos2::new(
-                rect.max.x - MENU_INSET - size.x,
-                rect.center().y - size.y * 0.5,
-            );
-            let color = style.palette.text_secondary;
-            self.painter().text(at, &why, font, color, None);
+        let clicked = self.menu_row_marked(label, shortcut, false, None, color);
+        // Beside the menu: the key of the command stays in its place.
+        super::show_tooltip_for(self, rect, why);
+        if focused && self.shows_focus() {
+            super::Tooltip::new(why).show_focused(self, rect);
         }
         if focused {
             self.focus_ring(rect);
@@ -693,7 +678,7 @@ impl Ui<'_> {
     /// A row tells its menu how wide its label and key are, without the
     /// insets, and whether it has a mark. Returns whether the rows of this
     /// menu leave room for a mark.
-    fn menu_asks(&mut self, content: f32, mark: bool) -> bool {
+    pub(crate) fn menu_asks(&mut self, content: f32, mark: bool) -> bool {
         let style = self.style();
         let mark_w = style.sizes.checkbox + style.spacing.box_label_gap;
         let Some(now) = self
