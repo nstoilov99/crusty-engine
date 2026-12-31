@@ -922,7 +922,7 @@ fn render_folder_node(
             }
             if !is_root {
                 ui.separator();
-                if ui.menu_item_shortcut("Delete", "Del", true) {
+                if ui.menu_item_danger("Delete", Some("Del"), None) {
                     delete = true;
                 }
             }
@@ -1189,7 +1189,7 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
             crusty_gui::clipboard::set_text(with_slashes(&row.path));
         }
         ui.separator();
-        if ui.menu_item_shortcut("Delete", "Del", true) {
+        if ui.menu_item_danger("Delete", Some("Del"), None) {
             delete = true;
         }
     });

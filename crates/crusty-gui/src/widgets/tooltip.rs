@@ -212,8 +212,13 @@ impl Tooltip {
             }
         }
         if let Some((edge, about)) = self.left_of.zip(about) {
-            let x = edge - BESIDE_GAP - size.x;
-            if x >= screen.min.x {
+            let left = edge - BESIDE_GAP - size.x;
+            if left >= screen.min.x {
+                return Pos2::new(left, down(about.min.y));
+            }
+            // Above a tile at the left of its panel are the tools of that panel.
+            let right = self.outside.map(|item| item.max.x + BESIDE_GAP);
+            if let Some(x) = right.filter(|x| x + size.x <= screen.max.x) {
                 return Pos2::new(x, down(about.min.y));
             }
         }
