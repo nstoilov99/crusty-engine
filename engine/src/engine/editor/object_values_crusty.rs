@@ -195,7 +195,7 @@ pub(super) fn object_value_rows(
                 Request::SetObject(_, object) => Request::SetObject(path, object),
                 Request::StartEyedropper(_) => Request::StartEyedropper(path),
                 Request::StopEyedropper => Request::StopEyedropper,
-                Request::OpenInputSettings => Request::OpenInputSettings,
+                Request::OpenInputSettings(link) => Request::OpenInputSettings(link),
                 Request::ToPrefab(_) => Request::ToPrefab(path),
             });
         }

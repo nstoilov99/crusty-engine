@@ -1620,7 +1620,7 @@ pub struct GraphEditorState {
     pub debug_request: Option<crate::engine::editor::graph_exec_viz::DebugRequest>,
     /// "Open Input Settings…" was chosen in the list of a node's action. Taken by the host,
     /// whose window that is.
-    pub asks_input_settings: bool,
+    pub asks_input_settings: Option<super::input_page::InputLink>,
     /// The custom-event payload band's draft/confirm state (GS-1).
     /// Session-only, like `vars`.
     pub payload: PayloadPanel,
@@ -3423,7 +3423,7 @@ impl GraphEditorState {
             exec_picker: false,
             watches: Vec::new(),
             debug_request: None,
-            asks_input_settings: false,
+            asks_input_settings: None,
             payload: PayloadPanel::default(),
             rule_scope: None,
             anim_bind: None,

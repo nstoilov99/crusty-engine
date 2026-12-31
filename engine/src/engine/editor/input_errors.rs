@@ -167,6 +167,7 @@ impl InputPage {
         self.stop_listening();
         self.search.clear();
         self.selected = Some(error.owner());
+        self.reveal = true;
         match &error.place {
             Place::Name(Selected::Action(name)) => self.ask_for_name(Named::Action(name.clone())),
             Place::Name(Selected::Context(name)) => {

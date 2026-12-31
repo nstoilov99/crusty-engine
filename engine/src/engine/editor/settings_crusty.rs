@@ -134,6 +134,12 @@ impl SettingsState {
         self.open_project_window();
     }
 
+    /// Follow the field even when the unsaved page differs from the game.
+    pub fn open_input(&mut self, link: super::input_page::InputLink) {
+        self.open_project(ProjectPage::Input);
+        self.input.follow(link);
+    }
+
     /// `input` is what was read of the project's input actions.
     pub fn new(
         prefs: EditorPrefs,

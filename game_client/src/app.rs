@@ -5254,8 +5254,8 @@ impl App {
             None => {}
         }
         let mut graphs = self.editor.scene.graph_editors.values_mut();
-        if graphs.any(|it| std::mem::take(&mut it.asks_input_settings)) {
-            self.editor.ui.settings.open_project(ProjectPage::Input);
+        if let Some(link) = graphs.find_map(|it| it.asks_input_settings.take()) {
+            self.editor.ui.settings.open_input(link);
         }
         // A variable was chosen: it is edited in Details, wherever that is.
         let graphs = self.editor.scene.graph_editors.values_mut();
@@ -5340,8 +5340,8 @@ impl App {
             Some(InspectorRequest::OpenPhysicsSettings) => {
                 self.editor.ui.settings.open_project(ProjectPage::World)
             }
-            Some(InspectorRequest::OpenInputSettings) => {
-                self.editor.ui.settings.open_project(ProjectPage::Input)
+            Some(InspectorRequest::OpenInputSettings(link)) => {
+                self.editor.ui.settings.open_input(link)
             }
         }
         // Before the camera, which leaves the mouse to a stroke.

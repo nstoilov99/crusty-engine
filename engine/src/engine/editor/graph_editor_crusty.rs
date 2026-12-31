@@ -13819,7 +13819,7 @@ pub(super) fn inline_widget(
         let before = action.current;
         match action.list(ui) {
             Some(InputPick::Name(name)) if name != before => changed = Some(PropValue::Str(name)),
-            Some(InputPick::OpenSettings) => state.asks_input_settings = true,
+            Some(InputPick::OpenSettings(link)) => state.asks_input_settings = Some(link),
             _ => {}
         }
     }

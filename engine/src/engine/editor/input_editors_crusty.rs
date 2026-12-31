@@ -90,17 +90,76 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
 
     let shown = page.shown();
     left_side(ui, list, page, shown.as_ref(), icons);
+    let reveal = std::mem::take(&mut page.reveal);
     match shown {
-        Some(Selected::Action(name)) => {
-            let id = Id::new("input action").with(&name);
-            scrolling(ui, detail, id, |ui| {
-                ui.named("action", |ui| action_side(ui, page, &name, icons));
-            });
+        Some(row) if !page.contains(&row) => {
+            let (kind, name) = match row {
+                Selected::Action(name) => ("action", name),
+                Selected::Context(name) => ("context", name),
+            };
+            let title = format!("No {kind} named “{name}”");
+            let empty = EmptyState::new(&title)
+                .hint("Choose another one from the list.")
+                .button(Button::new("Show All Actions"));
+            if ui.named("missing", |ui| empty.show(ui, detail)) {
+                page.selected = None;
+                page.search.clear();
+                page.reveal = true;
+            }
         }
-        Some(Selected::Context(name)) => {
-            let id = Id::new("input context").with(&name);
-            scrolling(ui, detail, id, |ui| {
-                ui.named("context", |ui| context_side(ui, page, &name, icons));
+        Some(row) => {
+            let (kind, name, rename, delete) = match &row {
+                Selected::Action(name) => (
+                    "action",
+                    name,
+                    "Graphs and the game find an action by its name",
+                    "Delete this action and its keys",
+                ),
+                Selected::Context(name) => (
+                    "context",
+                    name,
+                    "The game turns a context on by its name",
+                    "Delete this context and the keys in it",
+                ),
+            };
+            let id = Id::new("input detail").with((kind, name));
+            ui.named(kind, |ui| {
+                let head_h = style.metrics.control_height + PAD;
+                let head = Rect::from_min_size(detail.min, Vec2::new(detail.width(), head_h));
+                let options = UiOptions {
+                    padding: Vec2::new(16.0, PAD),
+                    spacing: 0.0,
+                };
+                let ([renames, deletes], _) =
+                    ui.run_at(head, Direction::TopDown, id.with("head"), options, |ui| {
+                        heading(ui, name, icons, rename, delete)
+                    });
+                if renames {
+                    page.ask_for_name(match &row {
+                        Selected::Action(name) => Named::Action(name.clone()),
+                        Selected::Context(name) => Named::Context(name.clone()),
+                    });
+                }
+                if deletes {
+                    match &row {
+                        Selected::Action(name) => page.edited_mut().remove_action(name),
+                        Selected::Context(name) => {
+                            page.edited_mut().contexts.retain(|it| it.name != *name)
+                        }
+                    }
+                    page.selected = None;
+                    return;
+                }
+                detail.min.y += head_h;
+                scrolling(ui, detail, id, |ui| {
+                    if reveal && ui.cursor().y < ui.clip_rect().min.y {
+                        ui.scroll_to(Rect::from_min_size(ui.cursor(), Vec2::splat(1.0)));
+                    }
+                    match &row {
+                        Selected::Action(name) => action_side(ui, page, name, icons),
+                        Selected::Context(name) => context_side(ui, page, name, icons),
+                    }
+                });
             });
         }
         None => {
@@ -218,57 +277,103 @@ fn left_side(
         SearchField::new(&mut page.search, "Search actions and keys")
             .name("search actions")
             .show(ui);
-        let height = ui.available_size().y;
-        let scroll = ScrollArea::new(height).auto_shrink(false).inset(0.0);
-        scroll.spacing(0.0).show(ui, |ui| {
-            let found = found_actions(page);
-            if found.is_empty() && !page.search.is_empty() {
-                let dim = ui.style().palette.text_secondary;
-                Label::new("No action or key is called this.")
-                    .color(dim)
-                    .show(ui);
-            }
-            for name in found {
-                let row = Selected::Action(name);
-                if list_row(ui, page, &row, shown == Some(&row), icons) {
-                    page.selected = Some(row);
-                }
-            }
-            if !page.search.is_empty() {
-                return;
-            }
-            ui.add_space(GAP);
-            ui.name_next("New action");
-            if Button::add(ui, "Add Action").show(ui).clicked {
-                page.ask_for_name(Named::NewAction);
-            }
-            contexts(ui, page, shown, icons);
-        });
+        let actions = found_actions(page)
+            .into_iter()
+            .map(Selected::Action)
+            .collect::<Vec<_>>();
+        let contexts = by_priority(page.edited())
+            .into_iter()
+            .map(|at| Selected::Context(page.edited().contexts[at].name.clone()))
+            .collect::<Vec<_>>();
+        let head_h = ui.style().metrics.control_height;
+        let context_h = ROW_H * contexts.len().clamp(1, 3) as f32;
+        list_heading(ui, page, "Actions", Named::NewAction);
+        let height = (ui.available_size().y - context_h - head_h - 2.0 * GAP).max(ROW_H);
+        let empty = if page.search.is_empty() {
+            "No actions yet"
+        } else {
+            "No matching actions or keys"
+        };
+        input_list(ui, page, &actions, shown, height, icons, empty);
+        list_heading(ui, page, "Contexts", Named::NewContext);
+        input_list(
+            ui,
+            page,
+            &contexts,
+            shown,
+            context_h,
+            icons,
+            "No contexts yet",
+        );
     });
 }
 
-fn contexts(ui: &mut Ui, page: &mut InputPage, shown: Option<&Selected>, icons: &Icons) {
-    ui.add_space(GAP);
-    let title = SectionTitle::new("Contexts");
-    let title = title.note("highest priority first").show(ui);
-    let about = "When the keys work: global always, gameplay while it is played. The game turns \
-                 the others on by their names";
-    if ui.contains_pointer(title) {
-        show_tooltip_for(ui, title, about);
+fn list_heading(ui: &mut Ui, page: &mut InputPage, title: &str, what: Named) {
+    let (name, tip) = match what {
+        Named::NewAction => ("New action", "Add Action"),
+        _ => ("New context", "Add Context"),
+    };
+    let add = Button::add(ui, "Add").tooltip(tip);
+    let size = add.desired_size(ui);
+    let row = ui.allocate(Vec2::new(ui.available_size().x, size.y));
+    let button = Rect::from_min_size(Pos2::new(row.max.x - size.x, row.min.y), size);
+    let end = Pos2::new(button.min.x - PAD, row.max.y);
+    let label = Rect::from_min_max(row.min + Vec2::new(0.0, (size.y - 18.0) * 0.5), end);
+    ui.run_at(
+        label,
+        Direction::TopDown,
+        Id::new(title),
+        UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        },
+        |ui| {
+            SectionTitle::new(title).first().show(ui);
+        },
+    );
+    if what == Named::NewContext {
+        show_tooltip_for(
+            ui,
+            label,
+            "Highest priority first. Player Input components pick a context by name.",
+        );
     }
-    // They are no settings of the project alone: scenes name them.
-    Note::new("Player Input components pick one by name.").show(ui);
-    for at in by_priority(page.edited()) {
-        let row = Selected::Context(page.edited().contexts[at].name.clone());
-        if list_row(ui, page, &row, shown == Some(&row), icons) {
-            page.selected = Some(row);
+    ui.name_next(name);
+    if add.at(button).show(ui).clicked {
+        page.ask_for_name(what);
+    }
+}
+
+fn input_list(
+    ui: &mut Ui,
+    page: &mut InputPage,
+    rows: &[Selected],
+    shown: Option<&Selected>,
+    height: f32,
+    icons: &Icons,
+    empty: &str,
+) {
+    let mut scroll = ScrollArea::new(height)
+        .auto_shrink(false)
+        .inset(0.0)
+        .spacing(0.0);
+    if page.reveal {
+        if let Some(at) = rows.iter().position(|row| Some(row) == shown) {
+            scroll = scroll.reveal(at as f32 * ROW_H, (at + 1) as f32 * ROW_H);
         }
     }
-    ui.add_space(GAP);
-    ui.name_next("New context");
-    if Button::add(ui, "Add Context").show(ui).clicked {
-        page.ask_for_name(Named::NewContext);
-    }
+    scroll.show(ui, |ui| {
+        if rows.is_empty() {
+            Label::new(empty)
+                .color(ui.style().palette.text_secondary)
+                .show(ui);
+        }
+        for row in rows {
+            if list_row(ui, page, row, shown == Some(row), icons) {
+                page.selected = Some(row.clone());
+            }
+        }
+    });
 }
 
 /// The places of the contexts, the first one first.
@@ -297,6 +402,9 @@ fn bindings_of(set: &InputActionSet, action: &str) -> Vec<(usize, usize, Enhance
 fn found_actions(page: &InputPage) -> Vec<String> {
     let wanted = page.search.trim().to_lowercase();
     let set = page.edited();
+    if wanted.is_empty() {
+        return set.actions.keys().cloned().collect();
+    }
     let has = |text: &str| text.to_lowercase().contains(&wanted);
     // `w` is a key, and in half of all names.
     let is_key = |name: &str| {
@@ -497,7 +605,6 @@ fn heading(ui: &mut Ui, name: &str, icons: &Icons, rename: &str, delete: &str) -
     }
     let renames = button.at(place).show(ui).clicked;
     let deletes = trash_button(ui, None, trash, "delete", delete, icons);
-    ui.add_space(PAD);
     [renames, deletes]
 }
 
@@ -539,15 +646,6 @@ pub(super) fn trash_button(
 }
 
 fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
-    let rename = "Graphs and the game find an action by its name";
-    let [renames, deletes] = heading(ui, name, icons, rename, "Delete this action and its keys");
-    if renames {
-        page.ask_for_name(Named::Action(name.into()));
-    }
-    if deletes {
-        page.edited_mut().remove_action(name);
-        return;
-    }
     let Some(action) = page.edited_mut().actions.get_mut(name) else {
         return;
     };
@@ -614,27 +712,41 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
         count => count.to_string(),
     });
     // Folded, with how many there are: most actions have none, and the keys come first.
-    let bar = |title, id, state| Bar {
+    let bar = |title, name, id, state| Bar {
+        name,
         id: Some(id),
         is_open: false,
         state: Some(state),
         ..Bar::new(None, title)
     };
-    section(ui, bar("Triggers", triggers_id(name), &triggers), |ui| {
-        if action.triggers.is_empty() {
-            Note::new("Default: active while the key is held.").show(ui);
-        }
-        let triggers = &mut action.triggers;
-        trigger_list(ui, triggers, name, &others, icons, to_trigger);
-    });
-    section(ui, bar("Modifiers", modifiers_id(name), &modifiers), |ui| {
-        if action.modifiers.is_empty() {
-            Note::new("A modifier changes the value of all keys of this action.").show(ui);
-        }
-        let modifiers = &mut action.modifiers;
-        let of = ModifiersOf::Action;
-        modifier_list(ui, modifiers, value_type, icons, to_modifier, of);
-    });
+    section(
+        ui,
+        bar("Action triggers", "Triggers", triggers_id(name), &triggers),
+        |ui| {
+            if action.triggers.is_empty() {
+                Note::new("Default: active while the key is held.").show(ui);
+            }
+            let triggers = &mut action.triggers;
+            trigger_list(ui, triggers, name, &others, icons, to_trigger);
+        },
+    );
+    section(
+        ui,
+        bar(
+            "Action modifiers",
+            "Modifiers",
+            modifiers_id(name),
+            &modifiers,
+        ),
+        |ui| {
+            if action.modifiers.is_empty() {
+                Note::new("A modifier changes the value of all keys of this action.").show(ui);
+            }
+            let modifiers = &mut action.modifiers;
+            let of = ModifiersOf::Action;
+            modifier_list(ui, modifiers, value_type, icons, to_modifier, of);
+        },
+    );
 }
 
 /// Of a number, as in all settings.
@@ -646,17 +758,7 @@ fn explain(ui: &mut Ui, text: &str) {
 }
 
 fn context_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
-    let rename = "The game turns a context on by its name";
-    let delete = "Delete this context and the keys in it";
-    let [renames, deletes] = heading(ui, name, icons, rename, delete);
-    if renames {
-        page.ask_for_name(Named::Context(name.into()));
-    }
     let set = page.edited_mut();
-    if deletes {
-        set.contexts.retain(|context| context.name != name);
-        return;
-    }
     let Some(context) = set.context_mut(name) else {
         return;
     };
@@ -688,9 +790,8 @@ fn context_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
         Label::new(text).color(dim).show(ui);
     }
     for action in actions {
-        let row = Selected::Action(action);
-        if list_row(ui, page, &row, false, icons) {
-            page.selected = Some(row);
+        if list_row(ui, page, &Selected::Action(action.clone()), false, icons) {
+            page.select(&action);
         }
     }
 }

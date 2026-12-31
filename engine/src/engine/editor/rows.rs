@@ -90,7 +90,7 @@ pub(super) enum Request {
     StartEyedropper(Vec<Step>),
     StopEyedropper,
     /// Project Settings, on the Input page.
-    OpenInputSettings,
+    OpenInputSettings(super::input_page::InputLink),
     /// The value of its prefab for each of them, at this path.
     ToPrefab(Vec<Step>),
 }
@@ -1222,8 +1222,8 @@ impl<'a> Rows<'a> {
                     InputPick::Name(name) => {
                         (mixed || name != **before).then_some(Value::Text(name))
                     }
-                    InputPick::OpenSettings => {
-                        self.requests.push(Request::OpenInputSettings);
+                    InputPick::OpenSettings(link) => {
+                        self.requests.push(Request::OpenInputSettings(link));
                         None
                     }
                 }
