@@ -123,9 +123,14 @@ fn row(ui: &mut Ui, objects: &SceneObjects<'_>, change: &PlayChange) {
     if shown != change.field && ui.contains_pointer(name) {
         show_tooltip_for(ui, name, &change.field);
     }
+    if let Some(why) = change.left_out {
+        left_out(ui, Rect::from_min_max(old.min, new.max), change, why);
+        ui.add_space(4.0);
+        return;
+    }
     for (rect, what, value) in [
         (old, "before", change.old.as_ref()),
-        (new, "now", change.now()),
+        (new, "now", change.now.as_ref()),
     ] {
         let options = UiOptions {
             padding: Vec2::ZERO,
@@ -141,6 +146,17 @@ fn row(ui: &mut Ui, objects: &SceneObjects<'_>, change: &PlayChange) {
         });
     }
     ui.add_space(4.0);
+}
+
+/// In the place of both values: why the scene cannot have the new one.
+fn left_out(ui: &mut Ui, rect: Rect, change: &PlayChange, why: &str) {
+    let text = format!("Left out: {why}");
+    let color = ui.style().palette.text_secondary;
+    let room = slot(ui, rect);
+    ui.named(&change.field, |ui| {
+        ui.name_next("left out");
+        read_out(ui, room, &[word(&text, color)], &text);
+    });
 }
 
 fn value_in(ui: &mut Ui, objects: &SceneObjects<'_>, change: &PlayChange, value: &Value) {

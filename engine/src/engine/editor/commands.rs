@@ -5,7 +5,7 @@
 //! same objects back as other entities.
 
 use hecs::Entity;
-use schema::{Data, New, Put, Schema, Step, Value};
+use schema::{Data, Kind, New, Put, Schema, Step, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
 use uuid::Uuid;
 
@@ -40,10 +40,6 @@ pub trait Command: Send + Sync {
     /// Whether it leaves the objects alone, and with them the file of the scene.
     fn is_of_ground(&self) -> bool {
         false
-    }
-    /// The values that the user gave with it, also while it is undone.
-    fn asked(&self) -> &[Change] {
-        &[]
     }
     /// For the menu and the console.
     fn description(&self) -> &str;
@@ -325,13 +321,6 @@ impl CommandHistory {
         self.recording && !self.redo_stack.is_empty()
     }
 
-    /// The values that the edits gave which are not undone, one after another.
-    pub fn asked(&self) -> Vec<Change> {
-        let done = self.undo_stack.iter().map(|it| it.command.asked());
-        let open = self.open.iter().map(|(open, _)| open.asked());
-        done.chain(open).flatten().cloned().collect()
-    }
-
     pub fn undo_description(&self) -> Option<&str> {
         if let Some((open, _)) = &self.open {
             return Some(&open.description);
@@ -378,14 +367,20 @@ pub struct Change {
     pub value: Option<Value>,
 }
 
+/// The angles about the axes, in degrees, that somebody typed for a rotation. `None` for
+/// those that they left alone.
+pub type Turn = [Option<f32>; 3];
+
 /// Changes values: a field, a component that comes or goes, a name.
 #[derive(Debug)]
 pub struct ChangeCommand {
     /// What the user edits: the object, a part of it and the place in that. `None` for
     /// what goes on with nothing.
     place: Option<(Uuid, Part, Vec<Step>)>,
-    /// See [`Command::asked`].
-    asked: Vec<Change>,
+    /// How many of the first changes the user gave. The others go with them.
+    given: usize,
+    /// What of a rotation is new. The changes have it whole.
+    turn: Option<Turn>,
     /// What to change, one after another. Once that is done, the way back: only what is
     /// different, so that an undo leaves all else as it is by then.
     changes: Vec<(Uuid, Part, Put)>,
@@ -458,12 +453,16 @@ impl Edited {
         self.now.as_ref()
     }
 
+    pub fn before(&self) -> Option<&Value> {
+        self.before.as_ref()
+    }
+
     /// Whether something is there now.
     pub fn has(&self, path: &[Step]) -> bool {
         self.now.as_ref().is_some_and(|now| now.at(path).is_some())
     }
 
-    fn differs(&self) -> bool {
+    pub fn differs(&self) -> bool {
         self.now != self.before
     }
 
@@ -537,11 +536,12 @@ impl ChangeCommand {
     pub fn new(changes: Vec<Change>, description: impl Into<String>) -> Self {
         let first = changes.first();
         let place = first.map(|it| (it.id, it.part.clone(), it.path.clone()));
-        let asked = changes.clone();
+        let given = changes.len();
         let changes = changes.into_iter();
         Self {
             place,
-            asked,
+            given,
+            turn: None,
             changes: changes
                 .map(|it| (it.id, it.part, put(it.path, it.value)))
                 .collect(),
@@ -557,6 +557,32 @@ impl ChangeCommand {
     pub fn at_once(mut self) -> Self {
         self.place = None;
         self
+    }
+
+    /// Only the first `given` changes are what the user gave.
+    pub(super) fn given_first(mut self, given: usize) -> Self {
+        self.given = given;
+        self
+    }
+
+    /// The changes are of rotations, and the user typed these angles.
+    pub fn turned(mut self, turn: Option<Turn>) -> Self {
+        self.turn = turn;
+        self
+    }
+
+    pub(super) fn turn(&self) -> Option<Turn> {
+        self.turn
+    }
+
+    /// All that it is to change, before that is done.
+    pub(super) fn changes(&self) -> &[(Uuid, Part, Put)] {
+        &self.changes
+    }
+
+    /// What the user gave of that.
+    pub(super) fn given(&self) -> &[(Uuid, Part, Put)] {
+        &self.changes[..self.given.min(self.changes.len())]
     }
 
     /// Whether another step can go on with it.
@@ -743,22 +769,52 @@ impl ChangeCommand {
         self.changes = parts.iter().flat_map(of_part).collect();
     }
 
+    /// The way back leaves out what is not in the scene any more.
+    pub(super) fn drop_gone(&mut self, doc: &SceneDocument) {
+        let found = self.entities(doc);
+        self.changes.retain(|(id, ..)| found.contains_key(id));
+        find_roots(doc, &mut self.lists);
+        self.lists.retain(|list| list.check(doc).is_ok());
+    }
+
+    /// The way back of a list is that of the items that are different now, so that it leaves
+    /// the others as they are by then. A rotation is one value.
+    pub(super) fn narrow(&mut self, doc: &SceneDocument) {
+        let entities = self.entities(doc);
+        let items = |(id, part, put): &(Uuid, Part, Put)| {
+            let (Part::Component(key), New::Value { value, .. }) = (part, &put.new) else {
+                return None;
+            };
+            let component = doc.registry.get(key)?;
+            let now = component.read(doc.world, *entities.get(id)?)?;
+            let (Value::List(old), Value::List(now)) = (value, now.at(&put.path)?) else {
+                return None;
+            };
+            let is_one = component.ty.kind_at(&put.path) == Some(&Kind::Rotation);
+            if is_one || old.len() != now.len() {
+                return None;
+            }
+            let both = old.iter().zip(now).enumerate();
+            let new = both.filter(|(_, (old, now))| old != now);
+            let new = new.map(|(at, (old, _))| {
+                let path = [&put.path[..], &[Step::Index(at)]].concat();
+                (*id, part.clone(), self::put(path, Some(old.clone())))
+            });
+            Some(new.collect::<Vec<_>>())
+        };
+        let changes = self.changes.iter();
+        let changes = changes.flat_map(|it| items(it).unwrap_or_else(|| vec![it.clone()]));
+        self.changes = changes.collect();
+    }
+
     /// Whether the edit goes on with `later`.
-    fn goes_on_with(&self, later: &Self) -> bool {
+    pub(super) fn goes_on_with(&self, later: &Self) -> bool {
         self.place.is_some() && self.place == later.place
     }
 
     /// `later` was made after this one, and is undone together with it.
-    fn take_in(&mut self, later: Self, doc: &SceneDocument) {
+    pub(super) fn take_in(&mut self, later: Self, doc: &SceneDocument) {
         self.description = later.description;
-        // A step of a drag has the places of the one before it.
-        let is_at =
-            |(a, b): (&Change, &Change)| (a.id, &a.part, &a.path) == (b.id, &b.part, &b.path);
-        if self.asked.len() == later.asked.len() && self.asked.iter().zip(&later.asked).all(is_at) {
-            self.asked = later.asked;
-        } else {
-            self.asked.extend(later.asked);
-        }
         let known = self.lists.iter().enumerate();
         let known: HashMap<Uuid, usize> = known.map(|(at, it)| (it.root(), at)).collect();
         for list in later.lists {
@@ -794,10 +850,6 @@ impl Command for ChangeCommand {
 
     fn did_all(&self) -> bool {
         !self.left_out
-    }
-
-    fn asked(&self) -> &[Change] {
-        &self.asked
     }
 
     fn description(&self) -> &str {

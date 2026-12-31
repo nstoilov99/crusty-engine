@@ -190,6 +190,7 @@ pub(super) fn object_value_rows(
                         before: own[0].cloned(),
                         after: after.pop().flatten(),
                         others,
+                        turn: None,
                     })
                 }
                 Request::SetObject(_, object) => Request::SetObject(path, object),

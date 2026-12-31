@@ -25,18 +25,20 @@ pub(super) struct EditState {
 }
 
 impl App {
-    /// What Undo and Redo go through: while the game runs, the edits that end with it.
-    fn history_in_front(&self) -> &CommandHistory {
-        match self.play_mode() {
-            PlayMode::Edit => &self.editor.scene.command_history,
-            _ => self.editor.play.edits.history(),
+    /// What an Undo and a Redo would do: while the game runs, of the edits that end with it.
+    fn undo_and_redo(&self) -> [Option<&str>; 2] {
+        if self.play_mode() != PlayMode::Edit {
+            let edits = &self.editor.play.edits;
+            return [edits.undo_description(), edits.redo_description()];
         }
+        let history = &self.editor.scene.command_history;
+        [history.undo_description(), history.redo_description()]
     }
 
     /// The Edit menu, for the document or the scene that has the keys.
     pub(super) fn edit_menu(&self) -> EditMenu {
         use EditorAction as Do;
-        let history = self.history_in_front();
+        let [undo, redo] = self.undo_and_redo();
         let label = |verb: &str, what: Option<&str>| match what {
             Some(what) => format!("{verb} {what}"),
             None => verb.to_string(),
@@ -46,10 +48,7 @@ impl App {
                 let state = self.edit_state_of(&document);
                 (state.undo_label, state.redo_label)
             }
-            None => (
-                label("Undo", history.undo_description()),
-                label("Redo", history.redo_description()),
-            ),
+            None => (label("Undo", undo), label("Redo", redo)),
         };
         let why = |action| self.why_not(&action);
         EditMenu {
@@ -253,7 +252,7 @@ impl App {
         use EditorAction as Do;
         let scene = &self.editor.scene;
         let is_playing = self.play_mode() != PlayMode::Edit;
-        let history = self.history_in_front();
+        let [undo, redo] = self.undo_and_redo();
         let root = scene.roots.order().first().filter(|_| self.in_prefab());
         let has_root = root.is_some_and(|root| scene.selection.all().contains(root));
         match action {
@@ -265,8 +264,8 @@ impl App {
             _ => {}
         }
         match action {
-            Do::Undo => (!history.can_undo()).then_some("Nothing to undo"),
-            Do::Redo => (!history.can_redo()).then_some("Nothing to redo"),
+            Do::Undo => undo.is_none().then_some("Nothing to undo"),
+            Do::Redo => redo.is_none().then_some("Nothing to redo"),
             Do::Paste => scene.clipboard.is_empty().then_some("Nothing to paste"),
             _ if scene.selection.is_empty() => Some("Select an entity first"),
             Do::Cut | Do::Duplicate | Do::Delete if has_root => Some("A prefab keeps its one root"),

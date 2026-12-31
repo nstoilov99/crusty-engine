@@ -1832,6 +1832,7 @@ fn component_rows(
             Request::Edit(edit) => {
                 let each = std::iter::once(edit.after).chain(edit.others);
                 let command = shown.targets.set_each(key, edit.path, each.collect());
+                let command = command.map(|it| it.turned(edit.turn));
                 let command = command.map(|it| if at < typed { it.at_once() } else { it });
                 panel.edits.extend(command);
                 // It may have been for something that is gone or moved now.
@@ -1983,7 +1984,7 @@ fn materials_of<'a>(shown: &Shown<'_>, field: &Field, values: &'a [Value]) -> Ve
 }
 
 /// What a slot of the materials shows: while the object names none, that of the mesh.
-fn material_of<'a>(list: &'a [Value], own: &'a [String], place: usize) -> &'a str {
+pub(super) fn material_of<'a>(list: &'a [Value], own: &'a [String], place: usize) -> &'a str {
     let text = |place: usize| list.get(place).and_then(Value::as_text).unwrap_or("");
     match (0..list.len()).all(|place| text(place).is_empty()) {
         true => own.get(place).map_or("", |path| path),
@@ -2109,6 +2110,7 @@ fn material_rows(
                 before: first.list.cloned(),
                 after: new.pop(),
                 others: others.into_iter().map(Some).collect(),
+                turn: None,
             }));
         }
     }

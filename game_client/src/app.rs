@@ -41,7 +41,7 @@ use rust_engine::engine::ecs::ComponentRegistry;
 use rust_engine::engine::ecs::SceneView;
 use rust_engine::engine::editor::build_dialog::{BuildSample, BuildState};
 use rust_engine::engine::editor::command_palette::CloseTarget;
-use rust_engine::engine::editor::commands::Command as EditCommand;
+use rust_engine::engine::editor::commands::{Command as EditCommand, Done};
 use rust_engine::engine::editor::dialogs::{DialogActions, DialogButtons};
 use rust_engine::engine::editor::dock_crusty::{self, key_owner, KeyOwner};
 use rust_engine::engine::editor::document::{Place, Roots, SceneDocument};
@@ -58,7 +58,7 @@ use rust_engine::engine::editor::local_server::host_command;
 use rust_engine::engine::editor::make_prefab::NewPrefab;
 use rust_engine::engine::editor::paint_edits::PaintSave;
 use rust_engine::engine::editor::play_changes_crusty::{play_changes_window, ChangesAnswer};
-use rust_engine::engine::editor::play_edits::{self, PlayChanges, PlayEdits};
+use rust_engine::engine::editor::play_edits::{PlayChanges, PlayEdits};
 #[cfg(feature = "editor")]
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::play_settings::NetPlayMode;
@@ -1832,8 +1832,8 @@ impl App {
                     self.unlink(root, &known);
                 }
             }
-            EditorAction::Undo => self.step_history("Undo", CommandHistory::undo),
-            EditorAction::Redo => self.step_history("Redo", CommandHistory::redo),
+            EditorAction::Undo => self.step_history("Undo", CommandHistory::undo, PlayEdits::undo),
+            EditorAction::Redo => self.step_history("Redo", CommandHistory::redo, PlayEdits::redo),
             EditorAction::Cut => {
                 if self.play_mode() == PlayMode::Edit {
                     self.cut_selection();
@@ -6159,25 +6159,38 @@ impl App {
         let play = &mut self.editor.play;
         play.shows_changes = answer == ChangesAnswer::Show;
         match answer {
-            ChangesAnswer::Show | ChangesAnswer::Close => return,
+            ChangesAnswer::Show => {
+                // The scene may be another one than at Stop.
+                if let Some((scene, mut changes)) = play.changes.take() {
+                    changes.look_again(&self.document());
+                    self.editor.play.changes = Some((scene, changes));
+                }
+                return;
+            }
+            ChangesAnswer::Close => return,
             ChangesAnswer::Discard => {
                 play.changes = None;
                 return;
             }
             ChangesAnswer::Keep => {}
         }
-        let Some((scene, changes)) = play.changes.take() else {
+        let Some((scene, mut changes)) = play.changes.take() else {
             return;
         };
         self.interrupt_edit();
-        let Some(command) = changes.keep(&self.document()) else {
-            let text = "Nothing to keep: the scene has these values, or not their objects";
-            self.editor.services.toasts.info(text.to_string());
+        let command = changes.keep(&self.document());
+        let left_out = changes.left_out();
+        let Some(command) = command else {
+            let text = "Nothing to keep: the scene has these values";
+            let text = left_out.unwrap_or_else(|| text.to_string());
+            self.editor.services.toasts.info(text);
             return;
         };
         if !self.try_command(command) {
             // For another try.
             self.editor.play.changes = Some((scene, changes));
+        } else if let Some(text) = left_out {
+            self.editor.services.toasts.info(text);
         }
     }
 
@@ -9827,7 +9840,12 @@ impl App {
     }
 
     /// Ctrl+Z and Ctrl+Y of the scene, or of the values that were changed in the game that runs.
-    fn step_history(&mut self, verb: &str, step: play_edits::Step) {
+    fn step_history(
+        &mut self,
+        verb: &str,
+        step: fn(&mut CommandHistory, &mut SceneDocument) -> Result<Option<Done>, String>,
+        in_game: fn(&mut PlayEdits, &mut SceneDocument) -> Result<Option<Done>, String>,
+    ) {
         if !self.can_change_values() {
             return;
         }
@@ -9837,7 +9855,7 @@ impl App {
             step(history, &mut doc)
         } else {
             let (mut doc, edits) = self.game_parts();
-            edits.step(step, &mut doc)
+            in_game(edits, &mut doc)
         };
         match done {
             Ok(None) => {}

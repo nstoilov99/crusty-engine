@@ -2011,9 +2011,11 @@ set while Playing or Paused, survives a pause and ends with Stop. While it is se
 - **Stop**: Clear world, deserialize from snapshot, rebuild physics
 - **EntityGuid**: `uuid::Uuid` component on every entity for identity across restore
 - **Selection**: Stored as GUID, remapped to new Entity handle after restore
-- **Values changed while it runs**: `PlayEdits` (`editor/play_edits.rs`) has a `CommandHistory` of its own. Stop makes `PlayChanges`
-  of it: each place with another value in the restored scene, by id and path. `PlayChanges::keep` is one `ChangeCommand` of those
-  that still have a place; the chip and the list are `play_changes_crusty.rs`
+- **Values changed while it runs**: `PlayEdits` (`editor/play_edits.rs`) has an undo of its own, and for each edit what the
+  user gave: the numbers of a vector that they typed, and not the others, which the game may have moved. A redo gives that again.
+  Stop makes `PlayChanges` of it, by id and path. `PlayChanges::keep` gives it all to the scene as it is by then, with what the
+  Inspector takes along, as one `ChangeCommand`, and leaves out what has no place or names an object that is not there. The chip
+  and the list are `play_changes_crusty.rs`
 
 ### Run Criteria Integration
 

@@ -20,6 +20,7 @@ use schema::{Angle, Case, Choice, Field, Int, Kind, Shape, Step, Type, Value};
 
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetField;
+use super::commands::Turn;
 use super::input_names::{InputName, InputNameField, InputPick};
 use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
 use super::pick_list::{line_text, Pick, PickField, PickList, Picked};
@@ -64,6 +65,8 @@ pub(super) struct Edit {
     pub after: Option<Value>,
     /// What the [`others`](Rows::others) have there after it, in their order.
     pub others: Vec<Option<Value>>,
+    /// Of rotations: which angles are new.
+    pub turn: Option<Turn>,
 }
 
 /// What the user made of a value in a row.
@@ -71,12 +74,16 @@ struct New {
     value: Value,
     /// Of the others, if not all of them get the same.
     others: Option<Vec<Value>>,
+    turn: Option<Turn>,
 }
 
 impl From<Value> for New {
     fn from(value: Value) -> Self {
-        let others = None;
-        Self { value, others }
+        Self {
+            value,
+            others: None,
+            turn: None,
+        }
     }
 }
 
@@ -723,15 +730,22 @@ impl<'a> Rows<'a> {
 
     fn edit(&mut self, before: &Value, after: Option<Value>) {
         let others = vec![after.clone(); self.others.len()];
-        self.request(Some(before.clone()), after, others);
+        self.request(Some(before.clone()), after, others, None);
     }
 
-    fn request(&mut self, before: Option<Value>, after: Option<Value>, others: Vec<Option<Value>>) {
+    fn request(
+        &mut self,
+        before: Option<Value>,
+        after: Option<Value>,
+        others: Vec<Option<Value>>,
+        turn: Option<Turn>,
+    ) {
         self.requests.push(Request::Edit(Edit {
             path: self.path.clone(),
             before,
             after,
             others,
+            turn,
         }));
     }
 
@@ -741,6 +755,7 @@ impl<'a> Rows<'a> {
         let new = New {
             value: change(value),
             others: Some(others.collect()),
+            turn: None,
         };
         self.take_new(value, new);
     }
@@ -749,7 +764,7 @@ impl<'a> Rows<'a> {
         match new.others {
             Some(others) => {
                 let others = others.into_iter().map(Some).collect();
-                self.request(Some(before.clone()), Some(new.value), others);
+                self.request(Some(before.clone()), Some(new.value), others, new.turn);
             }
             None => self.edit(before, Some(new.value)),
         }
@@ -986,7 +1001,7 @@ impl<'a> Rows<'a> {
         if add && !name.is_empty() && !map.contains_key(name) {
             self.below(Step::Key(name.to_string()), |rows| {
                 let new = Some(item.new_value());
-                rows.request(None, new.clone(), vec![new; rows.others.len()]);
+                rows.request(None, new.clone(), vec![new; rows.others.len()], None);
             });
             key.clear();
         }
@@ -1257,6 +1272,7 @@ impl<'a> Rows<'a> {
                     is_new.contains(&true).then(|| New {
                         value: from_numbers(&now),
                         others: Some(others.iter().map(own).collect()),
+                        turn: None,
                     })
                 });
             }
@@ -1303,6 +1319,7 @@ impl<'a> Rows<'a> {
                     is_new.contains(&true).then(|| New {
                         others: Some(others.iter().map(own).collect()),
                         value: Value::List(now.clone()),
+                        turn: None,
                     })
                 });
             }
@@ -1349,8 +1366,11 @@ impl<'a> Rows<'a> {
         let value = from_numbers(&after.next()?);
         let others: Vec<_> = after.map(|own| from_numbers(&own)).collect();
         let is_same = others.is_empty() && value == from_numbers(before);
-        let others = Some(others);
-        (!is_same).then_some(New { value, others })
+        (!is_same).then_some(New {
+            value,
+            others: Some(others),
+            turn: None,
+        })
     }
 
     /// An object: its icon and name, which open the list, and the eyedropper.
@@ -1614,8 +1634,12 @@ fn rotation(ui: &mut Ui, width: f32, id: Id, all: &[Quat]) -> Option<New> {
     let value = after.next()?;
     let others: Vec<_> = after.collect();
     let is_same = others.is_empty() && value == from_numbers(&all[0].to_array());
-    let others = Some(others);
-    (!is_same).then_some(New { value, others })
+    let typed = |axis: usize| is_new[axis].then_some(now[axis]);
+    (!is_same).then_some(New {
+        value,
+        others: Some(others),
+        turn: Some([0, 1, 2].map(typed)),
+    })
 }
 
 /// Three or four numbers as a colour to draw.
@@ -1873,6 +1897,7 @@ mod tests {
             before: Some(Value::F32(before)),
             after: Some(Value::F32(after)),
             others: vec![],
+            turn: None,
         };
         assert_eq!(screen.edits(), [damage(5.0, 100.0)]);
         screen.click("Base damage/reset");
