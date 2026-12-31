@@ -5934,6 +5934,7 @@ impl App {
         let world = self.core.game_world.hecs();
         let before = BeforeEdit::of(world, moved.into_values().collect());
         self.edit(step);
+        // Not undone: Stop brings back the scene, and with it the bodies.
         let (world, resources) = self.core.game_world.world_and_resources_mut();
         if let Some(physics) = resources.get_mut::<PhysicsWorld>() {
             before.make_bodies(physics, world);
