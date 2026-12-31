@@ -58,7 +58,7 @@ use rust_engine::engine::editor::local_server::host_command;
 use rust_engine::engine::editor::make_prefab::NewPrefab;
 use rust_engine::engine::editor::paint_edits::PaintSave;
 use rust_engine::engine::editor::play_changes_crusty::{play_changes_window, ChangesAnswer};
-use rust_engine::engine::editor::play_edits::{PlayChanges, PlayEdits};
+use rust_engine::engine::editor::play_edits::{AfterPlay, PlayEdits};
 #[cfg(feature = "editor")]
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::play_settings::NetPlayMode;
@@ -520,9 +520,7 @@ pub struct PlayModeState {
     /// The game that runs is joined to a server, which has the values.
     pub is_online: bool,
     /// After Stop, what was changed in that scene, until it is kept or let go.
-    pub changes: Option<(SceneId, PlayChanges)>,
-    /// The list of them is open.
-    pub shows_changes: bool,
+    pub changes: Option<AfterPlay>,
 }
 
 /// Editor-specific state, decomposed into semantic sub-structures.
@@ -1254,7 +1252,6 @@ impl App {
                 edits: PlayEdits::default(),
                 is_online: false,
                 changes: None,
-                shows_changes: false,
             },
             background: BackgroundWork::default(),
             mesh_preview_renderer:
@@ -4501,11 +4498,11 @@ impl App {
             let mut save_as_cancel = false;
             let mut new_prefab_cancel = false;
             let play_is_online = self.editor.play.is_online;
-            let shows_changes = self.editor.play.shows_changes;
-            let changes = self.editor.play.changes.as_ref();
+            let changes = &mut self.editor.play.changes;
+            let now = rust_engine::engine::utils::clock::now();
+            changes.take_if(|it| it.is_over(now));
             // Its own scene can be in the back.
-            let changes = changes.filter(|(scene, _)| *scene == active_scene_id);
-            let play_changes = changes.map(|(_, changes)| changes);
+            let play_changes = changes.as_ref().filter(|it| it.is_in(active_scene_id));
             let mut crusty_menu_action = MenuAction::None;
             let crusty_result = self.crusty_gui.layout(|ui| {
                 ui.ctx_mut().icons = rust_engine::engine::editor::icons::of_widgets(icons);
@@ -4540,7 +4537,8 @@ impl App {
                 }
                 let has_scene_keys = keys_are_free && key_owner == KeyOwner::Scene;
                 let drags = vp.gizmo_handler.is_dragging() || ui.ctx().dnd.is_dragging();
-                let can_discard = play_changes.is_some() && has_scene_keys && !drags;
+                let waits = play_changes.is_some_and(|it| !it.is_discarded());
+                let can_discard = waits && has_scene_keys && !drags;
                 if can_discard && ui.ctx_mut().input.consume_key(CKey::Escape) {
                     changes_answer = Some(ChangesAnswer::Discard);
                 }
@@ -5159,7 +5157,7 @@ impl App {
                     new_prefab_cancel = dialogs_crusty::new_prefab_panel(ui, dialog);
                 }
                 if let Some(changes) = play_changes {
-                    let shown = shows_changes.then_some(changes);
+                    let shown = changes.is_listed().then_some(&changes.changes);
                     let answer = shown.and_then(|changes| {
                         play_changes_window(ui, changes, scene_view, components, icons)
                     });
@@ -6156,42 +6154,50 @@ impl App {
 
     /// What becomes of the values that were changed while the game ran.
     fn answer_changes(&mut self, answer: ChangesAnswer) {
-        let play = &mut self.editor.play;
-        play.shows_changes = answer == ChangesAnswer::Show;
-        match answer {
-            ChangesAnswer::Show => {
-                // The scene may be another one than at Stop.
-                if let Some((scene, mut changes)) = play.changes.take() {
-                    changes.look_again(&self.document());
-                    self.editor.play.changes = Some((scene, changes));
-                }
-                return;
-            }
-            ChangesAnswer::Close => return,
-            ChangesAnswer::Discard => {
-                play.changes = None;
-                return;
-            }
-            ChangesAnswer::Keep => {}
-        }
-        let Some((scene, mut changes)) = play.changes.take() else {
+        let Some(mut after) = self.editor.play.changes.take() else {
             return;
         };
+        match answer {
+            ChangesAnswer::Keep => {
+                if self.keep_changes(&mut after) {
+                    return;
+                }
+                // For another try.
+                after.close();
+            }
+            ChangesAnswer::Show => {
+                // The scene may be another one than at Stop.
+                after.changes.look_again(&self.document());
+                after.show();
+            }
+            ChangesAnswer::Check { row, is_kept } => {
+                after.changes.set_kept(row, is_kept, &self.document());
+            }
+            ChangesAnswer::Close => after.close(),
+            ChangesAnswer::Discard => after.discard(rust_engine::engine::utils::clock::now()),
+            ChangesAnswer::BringBack => after.bring_back(&self.document()),
+        }
+        self.editor.play.changes = Some(after);
+    }
+
+    /// Puts those that have their check into the scene. Whether that is settled.
+    fn keep_changes(&mut self, after: &mut AfterPlay) -> bool {
         self.interrupt_edit();
-        let command = changes.keep(&self.document());
-        let left_out = changes.left_out();
+        let command = after.changes.keep(&self.document());
+        let left_out = after.changes.left_out();
         let Some(command) = command else {
             let text = "Nothing to keep: the scene has these values";
             let text = left_out.unwrap_or_else(|| text.to_string());
             self.editor.services.toasts.info(text);
-            return;
+            return true;
         };
         if !self.try_command(command) {
-            // For another try.
-            self.editor.play.changes = Some((scene, changes));
-        } else if let Some(text) = left_out {
+            return false;
+        }
+        if let Some(text) = left_out {
             self.editor.services.toasts.info(text);
         }
+        true
     }
 
     #[cfg(feature = "editor")]
@@ -9403,7 +9409,6 @@ impl App {
         play.edits = PlayEdits::default();
         // Nobody kept them.
         play.changes = None;
-        play.shows_changes = false;
 
         if let Some(state) = self.core.game_world.resource_mut::<EditorState>() {
             state.play_mode = PlayMode::Playing;
@@ -9593,7 +9598,7 @@ impl App {
             let changes = std::mem::take(edits).changed(&doc);
             let changes = Some(changes).filter(|changes| !changes.is_empty());
             let id = self.editor.scene.registry.active_id;
-            self.editor.play.changes = changes.map(|changes| (id, changes));
+            self.editor.play.changes = changes.map(|changes| AfterPlay::new(id, changes));
             // The same objects as before Play: the tree stays as it is.
             let scene = &mut self.editor.scene;
             scene.hierarchy_panel.selected_in_tree(&scene.selection);

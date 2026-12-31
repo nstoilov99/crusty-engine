@@ -9,6 +9,7 @@ mod prefabs;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
@@ -19,8 +20,9 @@ use rust_engine::engine::ecs::components::{
 };
 use rust_engine::engine::ecs::{ComponentRegistry, SceneView};
 use rust_engine::engine::editor::document::{Roots, SceneDocument};
-use rust_engine::engine::editor::play_edits::{PlayChanges, PlayEdits};
+use rust_engine::engine::editor::play_edits::{AfterPlay, PlayChanges, PlayEdits};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
+use rust_engine::engine::editor::scene_tab::SceneId;
 use rust_engine::engine::editor::{
     Change, ChangeCommand, CommandHistory, DeleteCommand, Part, Selection, Targets,
 };
@@ -69,10 +71,10 @@ fn field(name: &'static str) -> Vec<Step> {
     vec![Step::Field(name.into())]
 }
 
-fn change(id: Uuid, key: &'static str, path: Vec<Step>, value: Value) -> Change {
+fn change(id: Uuid, key: &str, path: Vec<Step>, value: Value) -> Change {
     Change {
         id,
-        part: Part::Component(key.into()),
+        part: Part::Component(key.to_string().into()),
         path,
         value: Some(value),
     }
@@ -824,4 +826,337 @@ fn the_only_item_of_a_list_has_no_number() {
     let changes = scene.stop();
     let rows: Vec<_> = changes.iter().map(|it| &*it.field).collect();
     assert_eq!(rows, ["Material"]);
+}
+
+/// Takes the check from these rows, one after another.
+fn without(scene: &mut Scene, changes: &PlayChanges, rows: &[usize]) -> PlayChanges {
+    let mut changes = changes.clone();
+    for row in rows {
+        changes.set_kept(*row, false, &doc!(scene));
+        assert!(!changes.iter().nth(*row).expect("a row").is_kept, "{row}");
+    }
+    changes
+}
+
+#[test]
+fn only_what_is_checked_is_kept_as_one_step() {
+    let mut scene = two_lights("checked");
+    let before = scene.text();
+    scene.play();
+    scene.shine(id(1), 9.0);
+    scene.change(id(1), "PointLight", field("radius"), 33.0f32.to_value());
+    scene.shine(id(2), 8.0);
+    let all = scene.stop();
+    assert_eq!((all.kept(), all.len()), (3, 3));
+    let changes = without(&mut scene, &all, &[1]);
+    assert_eq!((changes.kept(), changes.len()), (2, 3));
+    assert_eq!(scene.text(), before, "a check writes nothing");
+    let old = scene.value(id(1), "PointLight", &field("radius"));
+    assert!(scene.keep(&changes));
+    assert_eq!((scene.intensity(id(1)), scene.intensity(id(2))), (9.0, 8.0));
+    assert_eq!(scene.value(id(1), "PointLight", &field("radius")), old);
+    assert_eq!(
+        scene.history.undo_description(),
+        Some("Keep 2 Values from Play")
+    );
+    scene.undo();
+    assert_eq!(scene.text(), before);
+    assert!(!scene.history.can_undo());
+
+    let changes = without(&mut scene, &all, &[0, 1]);
+    assert!(scene.keep(&changes));
+    assert_eq!(
+        scene.history.undo_description(),
+        Some("Keep Intensity of Right")
+    );
+    scene.undo();
+    let mut changes = without(&mut scene, &all, &[2, 0, 1]);
+    assert!(!scene.keep(&changes), "nothing is checked");
+    assert_eq!(scene.text(), before);
+    // The list stays as it was: what lost its check can get it back, as it was typed.
+    changes.set_kept(0, true, &doc!(scene));
+    let rows: Vec<_> = changes.iter().map(|it| it.is_kept).collect();
+    assert_eq!(rows, [true, false, false]);
+    assert_eq!(
+        changes.iter().next().expect("a row").now,
+        Some(9.0f32.to_value())
+    );
+    assert!(scene.keep(&changes));
+    assert_eq!((scene.intensity(id(1)), scene.intensity(id(2))), (9.0, 4.0));
+}
+
+/// The earlier values of a field go with the last one: they were nobody's last word.
+#[test]
+fn a_field_without_its_check_has_none_of_its_values() {
+    let mut scene = two_lights("typed_twice");
+    let before = scene.text();
+    scene.play();
+    for x in [5.0f32, 6.0, 7.0] {
+        scene.set(
+            id(1),
+            "Transform",
+            field("position"),
+            [x, 2.0, 3.0].to_value(),
+        );
+    }
+    scene.set(
+        id(1),
+        "Transform",
+        field("position"),
+        [7.0f32, 8.0, 3.0].to_value(),
+    );
+    scene.set(
+        id(1),
+        "Transform",
+        field("scale"),
+        [2.0f32, 1.0, 1.0].to_value(),
+    );
+    let all = scene.stop();
+    assert_eq!(all.len(), 2);
+    let changes = without(&mut scene, &all, &[0]);
+    assert!(scene.keep(&changes));
+    assert_eq!(scene.position(id(1)), [1.0, 2.0, 3.0]);
+    scene.undo();
+    assert_eq!(scene.text(), before);
+    let mut changes = without(&mut scene, &all, &[1]);
+    changes.set_kept(1, true, &doc!(scene));
+    changes.set_kept(1, false, &doc!(scene));
+    assert!(scene.keep(&changes));
+    assert_eq!(scene.position(id(1)), [7.0, 8.0, 3.0]);
+}
+
+/// Of a mesh that has the materials of its file, too: there the first one that somebody gives
+/// makes the whole list.
+#[test]
+fn each_material_has_a_check_of_its_own() {
+    for has_own_list in [true, false] {
+        let list = match has_own_list {
+            true => r#"material_paths: ["red.material", "blue.material"]"#,
+            false => "",
+        };
+        let mesh =
+            format!(r#"(type: "Transform"),(type: "MeshRenderer", mesh_path: "a.fbx", {list}),"#);
+        let mut scene = Scene::new("slots", &[], &entity("Box", 1, None, &mesh));
+        let model = Arc::new(ModelMaterials {
+            mesh_path: "a.fbx".into(),
+            material_paths: ["red.material", "blue.material"].map(String::from).into(),
+        });
+        let load = |scene: &mut Scene| {
+            let entity = scene.find(id(1));
+            let mesh = scene.world.get::<&mut MeshRenderer>(entity);
+            mesh.expect("a mesh").model_materials = Some(model.clone());
+        };
+        let before = scene.text();
+        scene.play();
+        load(&mut scene);
+        let text = |path: &str| Value::Text(path.into());
+        let list = |all: [&str; 2]| Value::List(all.map(text).into());
+        let path = || field("material_paths");
+        let first = list(["red.material", "green.material"]);
+        scene.set(id(1), "MeshRenderer", path(), first);
+        let both = list(["pink.material", "green.material"]);
+        scene.set(id(1), "MeshRenderer", path(), both.clone());
+        let all = scene.stop();
+        load(&mut scene);
+        assert_eq!(all.len(), 2);
+        for (gone, wanted) in [
+            (0, ["red.material", "green.material"]),
+            (1, ["pink.material", "blue.material"]),
+        ] {
+            let changes = without(&mut scene, &all, &[gone]);
+            assert_eq!(changes.kept(), 1, "{has_own_list} {gone}");
+            assert!(scene.keep(&changes));
+            let kept = scene.value(id(1), "MeshRenderer", &path());
+            assert_eq!(kept, Some(list(wanted)), "{has_own_list}");
+            scene.undo();
+            assert_eq!(scene.text(), before);
+        }
+        assert!(scene.keep(&all));
+        let kept = scene.value(id(1), "MeshRenderer", &path());
+        assert_eq!(kept, Some(both));
+    }
+}
+
+/// A Near above the Far takes that along, and another graph has other values: what cannot
+/// stand alone goes and comes together, and the checks say so.
+#[test]
+fn what_belongs_together_has_its_checks_together() {
+    let camera = r#"(type: "Transform"),(type: "Camera", near: 0.1, far: 100.0),"#;
+    let mut scene = Scene::new("together", &[], &entity("Eye", 1, None, camera));
+    let before = scene.text();
+    scene.play();
+    scene.set(id(1), "Camera", field("near"), 200.0f32.to_value());
+    let all = scene.stop();
+    let names: Vec<_> = all.iter().map(|it| &*it.field).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    for row in 0..2 {
+        let mut changes = without(&mut scene, &all, &[row]);
+        assert_eq!(changes.kept(), 0, "{row}");
+        assert!(!scene.keep(&changes));
+        changes.set_kept(row, true, &doc!(scene));
+        assert_eq!(changes.kept(), 2, "{row}");
+    }
+    assert_eq!(scene.text(), before);
+}
+
+/// Whatever is checked: the scene gets the values of the rows with a check, as the list shows
+/// them, and nothing else is another one.
+#[test]
+fn the_list_says_what_keep_does_for_every_choice() {
+    let things = |more: &str| {
+        format!(
+            r#"(type: "Transform", position: (1.0, 2.0, 3.0)),(type: "Camera", near: 0.1,
+            far: 100.0),(type: "MeshRenderer", mesh_path: "a.fbx",
+            material_paths: ["red.material", "blue.material"]),{more}"#
+        )
+    };
+    let entities = [
+        entity(
+            "Left",
+            1,
+            None,
+            &things(&door_graph(r#""speed": Float(1.0)"#)),
+        ),
+        entity("Right", 2, None, &things(&light(4.0))),
+    ];
+    let mut scene = Scene::new("every_choice", &[], &entities.concat());
+    let before = scene.text();
+    scene.play();
+    let text = |path: &str| Value::Text(path.into());
+    let list = |all: [&str; 2]| Value::List(all.map(text).into());
+    scene.set(id(1), "Camera", field("near"), 200.0f32.to_value());
+    scene.set(id(1), "Camera", field("far"), 900.0f32.to_value());
+    scene.set(id(1), "GraphRunner", target(), object(id(2)));
+    scene.set(
+        id(1),
+        "GraphRunner",
+        field("graph"),
+        text("graphs/gate.graph"),
+    );
+    let both = vec![[1.0f32, 7.0, 3.0].to_value(); 2];
+    scene.set_each(&[id(1), id(2)], "Transform", field("position"), both);
+    let first = list(["red.material", "green.material"]);
+    scene.set(id(2), "MeshRenderer", field("material_paths"), first);
+    let second = list(["pink.material", "green.material"]);
+    scene.set(id(2), "MeshRenderer", field("material_paths"), second);
+    scene.shine(id(2), 9.0);
+    let all = scene.stop();
+    let count = all.len();
+    assert!((8..12).contains(&count), "{count}");
+    for choice in 0..1usize << count {
+        let gone: Vec<_> = (0..count).filter(|row| choice >> row & 1 == 1).collect();
+        let changes = without_all(&mut scene, &all, &gone);
+        let rows: Vec<_> = changes.iter().cloned().collect();
+        let is_kept = scene.keep(&changes);
+        assert_eq!(is_kept, changes.kept() > 0);
+        for row in &rows {
+            let (id, key, path) = row.place();
+            let wanted = if row.is_kept { &row.now } else { &row.old };
+            let is = scene.value(id, key, path);
+            assert_eq!(&is, wanted, "{choice:b}: {} of {}", row.field, row.object);
+        }
+        if is_kept {
+            // With those that are kept put back by hand, nothing is left.
+            for row in rows.iter().filter(|it| it.is_kept) {
+                let (id, key, path) = row.place();
+                let mut put = change(id, key, path.to_vec(), Value::None);
+                put.value = row.old.clone();
+                let step = ChangeCommand::new(vec![put], "Back").at_once();
+                let done = scene.history.execute(Box::new(step), &mut doc!(scene));
+                done.expect("put back");
+            }
+            assert_eq!(scene.text(), before, "{choice:b}");
+            while scene.history.can_undo() {
+                scene.undo();
+            }
+        }
+        assert_eq!(scene.text(), before, "{choice:b}");
+    }
+}
+
+/// As [`without`], where some went with another one already.
+fn without_all(scene: &mut Scene, changes: &PlayChanges, rows: &[usize]) -> PlayChanges {
+    let mut changes = changes.clone();
+    for row in rows {
+        changes.set_kept(*row, false, &doc!(scene));
+    }
+    for row in rows {
+        assert!(!changes.iter().nth(*row).expect("a row").is_kept, "{row}");
+    }
+    changes
+}
+
+/// The checks are about what was typed, and stay when the scene becomes another one.
+#[test]
+fn a_check_stays_off_after_an_edit_of_the_scene() {
+    let mut scene = two_lights("stays_off");
+    scene.play();
+    scene.shine(id(1), 9.0);
+    scene.shine(id(2), 8.0);
+    let all = scene.stop();
+    let mut changes = without(&mut scene, &all, &[0]);
+    scene.set(id(1), "PointLight", field("radius"), 5.0f32.to_value());
+    changes.look_again(&doc!(scene));
+    let rows: Vec<_> = changes.iter().map(|it| it.is_kept).collect();
+    assert_eq!(rows, [false, true]);
+    // The other object is gone: what lost its check does not take its place.
+    let right = scene.find(id(2));
+    let delete = DeleteCommand::new(&doc!(scene), &[right], "Delete");
+    let done = scene.history.execute(Box::new(delete), &mut doc!(scene));
+    done.expect("deleted");
+    assert!(!scene.keep(&changes));
+    assert_eq!(scene.intensity(id(1)), ODD);
+}
+
+/// Discard touches nothing, so for a while all of it can come back: also the checks, and also
+/// if the scene was edited meanwhile.
+#[test]
+fn what_was_discarded_can_come_back_for_a_while() {
+    let mut scene = two_lights("discarded");
+    let before = scene.text();
+    scene.play();
+    scene.shine(id(1), 9.0);
+    scene.shine(id(2), 8.0);
+    let all = scene.stop();
+    let mut after = AfterPlay::new(SceneId(3), all);
+    after.changes.set_kept(1, false, &doc!(scene));
+    let start = Instant::now();
+    let later = |ms: u64| start + Duration::from_millis(ms);
+    assert!(after.is_in(SceneId(3)) && !after.is_in(SceneId(4)));
+    assert!(!after.is_over(later(60_000)), "it waits for an answer");
+
+    after.show();
+    after.discard(start);
+    assert!(after.is_discarded() && !after.is_listed());
+    assert_eq!(scene.text(), before, "nothing of it is in the scene");
+    assert!(!after.is_over(later(4_900)) && after.is_over(later(5_000)));
+
+    // An edit of the scene stays, and is undone alone.
+    scene.set(id(1), "PointLight", field("radius"), 5.0f32.to_value());
+    let edited = scene.text();
+    after.bring_back(&doc!(scene));
+    assert!(!after.is_discarded() && !after.is_over(later(60_000)));
+    assert_eq!((after.changes.kept(), after.changes.len()), (1, 2));
+    assert_eq!(scene.text(), edited);
+    assert!(scene.keep(&after.changes));
+    assert_eq!((scene.intensity(id(1)), scene.intensity(id(2))), (9.0, 4.0));
+    let radius = scene.value(id(1), "PointLight", &field("radius"));
+    assert_eq!(radius, Some(5.0f32.to_value()));
+    scene.undo();
+    assert_eq!(scene.text(), edited);
+    scene.undo();
+    assert_eq!(scene.text(), before);
+}
+
+/// Another click on Discard, or Escape, does not make it last longer.
+#[test]
+fn what_is_discarded_already_goes_in_its_time() {
+    let mut scene = two_lights("discarded_twice");
+    scene.play();
+    scene.shine(id(1), 9.0);
+    let mut after = AfterPlay::new(SceneId(0), scene.stop());
+    let start = Instant::now();
+    after.discard(start);
+    after.discard(start + Duration::from_secs(4));
+    assert!(after.is_over(start + Duration::from_secs(5)));
 }
