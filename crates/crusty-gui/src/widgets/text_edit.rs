@@ -64,13 +64,15 @@ impl<'a> TextEdit<'a> {
     pub fn focus_at_end(ui: &mut Ui, id: Id) {
         let memory = &mut ui.ctx_mut().memory;
         memory.focused_widget = Some(id);
-        memory.data_insert(id, TextEditState {
-            cursor: usize::MAX,
-            anchor: usize::MAX,
-            scroll: 0.0,
-        });
+        memory.data_insert(
+            id,
+            TextEditState {
+                cursor: usize::MAX,
+                anchor: usize::MAX,
+                scroll: 0.0,
+            },
+        );
     }
-
 
     pub fn new(value: &'a mut String) -> Self {
         Self {

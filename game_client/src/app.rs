@@ -4472,6 +4472,8 @@ impl App {
                                     ui,
                                     rect,
                                     ConsolePanelCtx {
+                                        icons,
+                                        assets: &mut *asset_browser,
                                         messages: &mut console.messages,
                                         filter: &mut console.log_filter,
                                         command_system: &mut console.command_system,
@@ -7117,6 +7119,8 @@ impl App {
                             ui,
                             rect,
                             ConsolePanelCtx {
+                                icons,
+                                assets: &mut *asset_browser,
                                 messages: &mut console.messages,
                                 filter: &mut console.log_filter,
                                 command_system: &mut console.command_system,
