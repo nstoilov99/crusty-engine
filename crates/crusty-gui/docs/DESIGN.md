@@ -40,7 +40,8 @@ better layout instead.
     its own
   - an asset card: the fill of its caption, and the line at its bottom —
     `Painter::selection_line`
-  - a status bar chip whose panel can be seen: the fill alone, the tab above it has the line
+  - a status bar chip stands for a tab of the bottom panel while that panel is hidden, and is
+    never selected: with the panel in view its own tabs say which one is in front
 - Applies to: hierarchy rows, asset tiles, dropdown current value, mode-selector current mode,
   command-palette highlighted row.
 - Pointer hover is always the *neutral* `hover` surface. Selected ≠ hovered — different colors,
@@ -76,8 +77,12 @@ One step = adjacent surface in the stack (panel → hover → active).
 colour. Each group is an opaque E0 surface with a `stroke` border, so that it reads the same on a
 bright scene and on a dark one. The compass has no surface: its letters stand on filled ends.
 
-While the game runs, the Play segment of the toolbar has a 15% tint of `status.success` or, paused,
-`status.warning`, and the status bar names the state. The picture itself stays free of it.
+While the game runs, the control of the toolbar that says what happens now has the selected look
+(`Painter::selected_segment`): Play while it runs, Pause while it is paused. The viewport has a
+2px line around the picture in the state's colour (`status.success`, or `status.warning` while
+paused) and a small chip with the state and the keys that leave it, and the status bar names the
+state. The tools that the game's input makes useless are faded, and their tooltip says how to get
+them back.
 
 Translucency is allowed ONLY at E3, is simple alpha (no blur), and is globally tunable /
 disableable via `popover_alpha`.
