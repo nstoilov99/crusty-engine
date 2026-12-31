@@ -9,22 +9,25 @@ use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
 use crusty_gui::dock::SHOW_TABS_CORNER;
 use crusty_gui::id::Id;
 use crusty_gui::input::{DragTracker, GestureEnd, Key, Modifiers, DRAG_THRESHOLD};
-use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
+use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::response::Response;
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
     format_number, paint_chevron, with_unit_of, Button, ChevronDirection, DragValue, HintStrip,
-    Label, Popup, SelectableValue, Tooltip,
+    Label, Tooltip,
 };
 
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
 use super::hints::leave_hints;
-use super::icons::{own_colors, paint_icon};
+use super::icons::own_colors;
 use super::play_changes_crusty::ChangesAnswer;
 use super::play_edits::PlayChanges;
 use super::play_mode::PlayView;
 use super::sculpt_mode::{brush, BrushInput, BrushSummary, Ground, SculptMode};
+use super::snap::{
+    focus_ring, paint_icon_centered, popup, split_button_chrome, split_width, tool_tooltip, Opens,
+    SnapTool, SNAP_GAP, TOOL_H,
+};
 use super::viewport::{
     CameraControlMode, EditorCamera, GizmoHandler, GizmoInteractionResult, GizmoOrientation,
     Shading, ToolMode, ViewportSettings, GRID_SNAP_RANGE, GRID_SNAP_VALUES, ROTATION_SNAP_RANGE,
@@ -46,25 +49,14 @@ const GROUP_GAP: f32 = 6.0;
 /// Around the buttons of a group.
 pub(super) const GROUP_PAD: f32 = 3.0;
 const GROUP_H: f32 = BUTTON_H + 2.0 * GROUP_PAD;
-const SPLIT_ICON_W: f32 = 24.0;
-/// The least for the value of a split button and the arrow after it.
-const SPLIT_DROPDOWN_W: f32 = 36.0;
-const SPLIT_BUTTON_W: f32 = SPLIT_ICON_W + SPLIT_DROPDOWN_W;
-/// Around the value of a split button: before it, and to and with the arrow.
-const SPLIT_VALUE_PAD: [f32; 2] = [6.0, 16.0];
-/// The size of the value in a split button: as the labels of the other tools.
-const VALUE_FONT: f32 = 12.0;
-/// The picture is this wide before the camera's speed says what it is.
-const SPEED_WORD_FROM: f32 = 900.0;
-const SNAP_MENU_W: f32 = 148.0;
-const CUSTOM_STEP_W: f32 = 76.0;
+/// The menu that has all three kinds of snapping, where there is no room for them side by side.
+const SNAP_MENU_W: f32 = 168.0;
 const BUTTON_GAP: f32 = 2.0;
 const SEPARATOR_W: f32 = 11.0;
 const BUTTON_W: f32 = 26.0;
-const BUTTON_H: f32 = 24.0;
+const BUTTON_H: f32 = TOOL_H;
 /// That of the box that somebody drags around objects.
 const BOX_ALPHA: f32 = 0.06;
-const ICON_PX: f32 = 16.0; // uniform icon size, centered with padding
 /// How much of a tool is left to see while it cannot be used.
 const OFF_ALPHA: f32 = 0.4;
 /// Why the tools are faded while the game has the mouse and the keys.
@@ -198,7 +190,10 @@ pub fn viewport_panel(ui: &mut Ui, tab_rect: Rect, ctx: ViewportPanelCtx) -> Vie
 /// it is in the preferences, on a key or in the command palette too.
 struct Overlay {
     tools: Rect,
+    /// The three kinds of snapping side by side.
     snap: Option<Rect>,
+    /// Or all of them in a menu, where that is too wide.
+    snap_menu: Option<Rect>,
     view: Option<Rect>,
     speed: Option<Rect>,
     full_size: Rect,
@@ -217,6 +212,7 @@ struct Overlay {
 struct Widths {
     /// The three kinds of snapping, each with its value.
     snaps: [f32; 3],
+    snap_menu: f32,
     view: f32,
     speed: f32,
 }
@@ -229,7 +225,8 @@ impl Overlay {
             false => 0.0,
         };
         let tools_w = padded(5.0 * BUTTON_W + 4.0 * BUTTON_GAP + SEPARATOR_W + sculpt_w);
-        let snap_w = padded(widths.snaps.iter().sum::<f32>() + 2.0 * BUTTON_GAP);
+        let snap_w = padded(widths.snaps.iter().sum::<f32>() + 2.0 * SNAP_GAP);
+        let snap_menu_w = padded(widths.snap_menu);
         let view_w = padded(widths.view);
         let speed_w = padded(widths.speed);
         let full_w = padded(BUTTON_W);
@@ -250,6 +247,7 @@ impl Overlay {
         };
         let view_fits = fits(view_w);
         let snap_fits = fits(snap_w);
+        let snap_menu_fits = !snap_fits && fits(snap_menu_w);
         let speed_fits = fits(speed_w);
 
         let top = image.min.y + MARGIN;
@@ -257,7 +255,8 @@ impl Overlay {
         let tools = group(left, tools_w);
         let mut x = tools.max.x + GROUP_GAP;
         let snap = snap_fits.then(|| group(x, snap_w));
-        if let Some(snap) = snap {
+        let snap_menu = snap_menu_fits.then(|| group(x, snap_menu_w));
+        if let Some(snap) = snap.or(snap_menu) {
             x = snap.max.x + GROUP_GAP;
         }
         let view = view_fits.then(|| group(x, view_w));
@@ -272,6 +271,7 @@ impl Overlay {
         Self {
             tools,
             snap,
+            snap_menu,
             view,
             speed,
             full_size,
@@ -286,7 +286,7 @@ impl Overlay {
     /// those at the right, in the middle of the picture if it is free there. Without the room
     /// under that row, in the middle. `None` in a picture too small.
     fn chip(&self, image: Rect, width: f32) -> Option<Rect> {
-        let left = [Some(self.tools), self.snap, self.view]
+        let left = [Some(self.tools), self.snap, self.snap_menu, self.view]
             .into_iter()
             .flatten();
         let right = [self.speed, Some(self.full_size)].into_iter().flatten();
@@ -307,6 +307,7 @@ impl Overlay {
         let arrow = self.arrow.map(|(rect, _)| rect);
         let groups = [
             self.snap,
+            self.snap_menu,
             self.view,
             self.speed,
             self.show_tabs,
@@ -357,11 +358,12 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         image_rect,
     );
     let view_button = view_button(ctx.icons, ctx.settings.shading);
-    let speed = speed_text(ctx.settings.camera_speed, image_rect.width());
+    let speed = speed_text(ctx.settings.camera_speed);
     let widths = Widths {
-        snaps: snap_tools_of(ctx.settings).map(|(tool, _, step)| tool.width_for(ui, *step)),
+        snaps: snap_tools_of(ctx.settings).map(|(tool, _, step)| tool.width(ui, *step)),
+        snap_menu: snap_button(ctx.settings, None).desired_size(ui).x,
         view: view_button.desired_size(ui).x,
-        speed: split_width(ui, SPLIT_ICON_W, &speed, SPLIT_BUTTON_W),
+        speed: split_width(ui, SPEED_ICON_W, &speed),
     };
     // In play mode the camera is the game's, and there is nothing to turn.
     let turns = ctx.play.camera_is_the_editors();
@@ -1044,6 +1046,9 @@ fn draw_overlay(
     if let Some(rect) = overlay.snap {
         snap_tools(ui, rect, settings, icons, off);
     }
+    if let Some(rect) = overlay.snap_menu {
+        snap_menu(ui, rect, settings, icons, off);
+    }
     if let Some(rect) = overlay.view {
         view_menu(ui, rect, view_button, settings, ctx.can_show_wireframe);
     }
@@ -1235,39 +1240,33 @@ fn snap_tools_of(settings: &mut ViewportSettings) -> [(SnapTool, &mut bool, &mut
         name: "grid snap",
         tooltip: "Grid snapping",
         icon: "snap-grid",
-        fallback: "▦",
+        word: "Grid",
         unit: "m",
         steps: GRID_SNAP_VALUES,
         range: GRID_SNAP_RANGE,
         speed: 0.01,
-        switch_w: SPLIT_ICON_W,
-        width: SPLIT_BUTTON_W,
     };
     let rotation = SnapTool {
         id: Id::new(("vp_snap", "rotation snap")),
         name: "rotation snap",
         tooltip: "Rotation snapping",
         icon: "snap-angle",
-        fallback: "∠",
+        word: "Rotation",
         unit: "\u{b0}",
         steps: ROTATION_SNAP_VALUES,
         range: ROTATION_SNAP_RANGE,
         speed: 0.5,
-        switch_w: SPLIT_ICON_W,
-        width: SPLIT_BUTTON_W,
     };
     let scale = SnapTool {
         id: Id::new(("vp_snap", "scale snap")),
         name: "scale snap",
         tooltip: "Scale snapping",
         icon: "snap-scale",
-        fallback: "⊞",
+        word: "Scale",
         unit: "\u{d7}",
         steps: SCALE_SNAP_VALUES,
         range: SCALE_SNAP_RANGE,
         speed: 0.01,
-        switch_w: SPLIT_ICON_W,
-        width: SPLIT_BUTTON_W,
     };
     let s = settings;
     [
@@ -1286,10 +1285,58 @@ fn snap_tools(
 ) {
     let mut at = group(ui, rect);
     for (tool, on, step) in snap_tools_of(settings) {
-        let width = tool.width_for(ui, *step);
-        tool.show(ui, at, width, icons, on, step, off);
-        at.x += width + BUTTON_GAP;
+        at.x += tool.show(ui, at, icons, on, step, off) + SNAP_GAP;
     }
+}
+
+/// On as soon as one of the three is.
+fn snap_button(settings: &ViewportSettings, off: Option<&str>) -> Button {
+    Button::new("Snap")
+        .caret()
+        .ghost()
+        .toggled(settings.any_snap_enabled())
+        .tooltip("Snapping\nMove, rotate and scale in steps. Hold Ctrl for the opposite.")
+        .blocked(off)
+}
+
+/// The three kinds of snapping in the menu of one button.
+fn snap_menu(
+    ui: &mut Ui,
+    rect: Rect,
+    settings: &mut ViewportSettings,
+    icons: &HashMap<String, TextureId>,
+    off: Option<&str>,
+) {
+    let at = group(ui, rect);
+    let size = Vec2::new(rect.width() - 2.0 * GROUP_PAD, BUTTON_H);
+    let button = snap_button(settings, off).at(Rect::from_min_size(at, size));
+    ui.name_next("snap menu");
+    let button = button.show(ui);
+    let opens = Opens::by(ui, button.clicked);
+    popup(
+        ui,
+        Id::new("vp_snap_menu"),
+        &button,
+        SNAP_MENU_W,
+        opens,
+        |ui, _| {
+            ui.named("snap menu", |ui| {
+                let widths = snap_tools_of(settings).map(|(tool, _, step)| tool.width(ui, *step));
+                let widest = widths.into_iter().fold(0.0, f32::max);
+                for (tool, on, step) in snap_tools_of(settings) {
+                    let row = ui.allocate(Vec2::new(ui.available().width(), BUTTON_H + 4.0));
+                    let style = ui.style();
+                    let font = style.fonts.body;
+                    let y = (row.center().y - font * 1.25 * 0.5).round();
+                    let name = Pos2::new(row.min.x + 8.0, y);
+                    ui.painter()
+                        .text(name, tool.word, font, style.palette.text, None);
+                    let at = Pos2::new(row.max.x - widest - 4.0, row.min.y + 2.0);
+                    tool.show(ui, at, icons, on, step, None);
+                }
+            });
+        },
+    );
 }
 
 /// Its tooltip says how the scene is drawn now: the menu has more than the
@@ -1345,7 +1392,7 @@ fn camera_mode_chip(ui: &mut Ui, above: Rect, mode: CameraControlMode, speed: f3
     let (state, color) = match mode {
         CameraControlMode::Fly => {
             let status = super::theme::Palette::invariant_status();
-            (format!("Fly {}", speed_text(speed, 0.0)), status.success)
+            (format!("Fly {}", speed_text(speed)), status.success)
         }
         CameraControlMode::Orbit => ("Orbit".into(), super::theme::asset_color("cameras")),
         CameraControlMode::Pan => ("Pan".into(), super::theme::asset_color("vfx")),
@@ -1450,375 +1497,6 @@ fn pill_button(
     resp.clicked
 }
 
-/// The line around the tool that has the keyboard.
-fn focus_ring(ui: &mut Ui, rect: Rect, rounding: Rounding) {
-    let style = ui.style();
-    ui.painter().focus_ring(rect, rounding, &style);
-}
-
-/// The name of a tool under it, for the pointer and for the keyboard.
-fn tool_tooltip(ui: &mut Ui, rect: Rect, text: &str, focused: bool) {
-    let tooltip = Tooltip::new(text);
-    if ui.contains_pointer(rect) {
-        tooltip.under(rect).show_for(ui, rect);
-    } else if focused {
-        tooltip.show_focused(ui, rect);
-    }
-}
-
-/// How a button was asked to open its list.
-#[derive(Clone, Copy, PartialEq)]
-enum Opens {
-    No,
-    ByPointer,
-    /// The list takes the keyboard then.
-    ByKey,
-}
-
-impl Opens {
-    /// For a button that says only that it was pressed.
-    fn by(ui: &Ui, clicked: bool) -> Self {
-        match (clicked, ui.ctx().input.pointer_released) {
-            (false, _) => Self::No,
-            (true, true) => Self::ByPointer,
-            (true, false) => Self::ByKey,
-        }
-    }
-}
-
-fn paint_icon_centered(
-    ui: &mut Ui,
-    rect: Rect,
-    icon: Option<TextureId>,
-    fallback: &str,
-    tint: Color,
-) {
-    if let Some(texture) = icon {
-        paint_icon(ui, texture, rect.center(), ICON_PX, tint);
-    } else {
-        let font = 12.0;
-        let size = ui.painter().measure_text(fallback, font, None);
-        let c = rect.center();
-        ui.painter().text(
-            Pos2::new(c.x - size.x * 0.5, c.y - font * 1.25 * 0.5),
-            fallback,
-            font,
-            tint,
-            None,
-        );
-    }
-}
-
-/// One kind of snapping: a button that switches it, and the menu of its steps. Every
-/// editor that snaps has this one.
-pub(super) struct SnapTool {
-    pub id: Id,
-    /// Its path in the UI tree.
-    pub name: &'static str,
-    pub tooltip: &'static str,
-    pub icon: &'static str,
-    /// The word on the switch of one without an icon.
-    pub fallback: &'static str,
-    pub unit: &'static str,
-    pub steps: &'static [f32],
-    pub range: RangeInclusive<f32>,
-    /// Of a drag over the custom step.
-    pub speed: f64,
-    /// How wide the switch is.
-    pub switch_w: f32,
-    /// The least: it is as wide as its value needs.
-    pub width: f32,
-}
-
-impl SnapTool {
-    /// How wide it is: as its longest step needs, whatever `step` is now, so that choosing
-    /// another moves nothing beside it. Only a longer one that somebody typed makes it wider.
-    pub fn width_for(&self, ui: &mut Ui, step: f32) -> f32 {
-        let steps = self.steps.iter().copied().chain([step]);
-        let widths = steps.map(|step| split_width(ui, self.switch_w, &self.text(step), self.width));
-        widths.fold(self.width, f32::max)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn show(
-        &self,
-        ui: &mut Ui,
-        at: Pos2,
-        width: f32,
-        icons: &HashMap<String, TextureId>,
-        on: &mut bool,
-        step: &mut f32,
-        off: Option<&str>,
-    ) {
-        let id = self.id;
-        // The state in words too: the colour alone must not say it.
-        let (state, click) = match *on {
-            true => ("on", "Click to switch it off."),
-            false => ("off", "Click to switch it on."),
-        };
-        let tooltip = format!(
-            "{}: {state}\n{click} Hold Ctrl to turn it round.",
-            self.tooltip
-        );
-        let hint = match *on {
-            true => "Snapping is on. Choose another step here.",
-            false => "Snapping is off. Click the icon to switch it on, or choose a step here.",
-        };
-        let steps = format!("{} step: {}\n{hint}", self.tooltip, self.text(*step));
-        let split = split_button_chrome(
-            ui,
-            Rect::from_min_size(at, Vec2::new(width, BUTTON_H)),
-            icons.get(self.icon).copied(),
-            self.fallback,
-            Some((*on, self.switch_w)),
-            &self.text(*step),
-            self.name,
-            [&tooltip, &steps],
-            id,
-            off,
-        );
-        if split.switched {
-            *on = !*on;
-        }
-        let before = *step;
-        // A list that a key opened has the keyboard on the step that is chosen.
-        popup(
-            ui,
-            id,
-            &split.list,
-            SNAP_MENU_W,
-            split.opens,
-            |ui, starts| {
-                ui.named(self.name, |ui| {
-                    for &offered in self.steps {
-                        let is_current = *step == offered;
-                        let row = SelectableValue::new(step, offered, self.text(offered)).show(ui);
-                        if starts && is_current {
-                            ui.ctx_mut().memory.focused_widget = Some(row.id);
-                        }
-                    }
-                    ui.separator();
-                    let height = ui.style().metrics.control_height;
-                    if !self.steps.contains(step) {
-                        let size = Vec2::new(ui.available().width(), height);
-                        let row = Rect::from_min_size(ui.cursor(), size);
-                        let style = ui.style();
-                        let rounding = style.rounding.small;
-                        ui.painter().selected_row(row, rounding, &style);
-                    }
-                    // A row, so that the word is level with the number in its field.
-                    ui.row(height, |ui| {
-                        // Under the numbers above it.
-                        ui.add_space(8.0);
-                        Label::new("Custom").show(ui);
-                        ui.name_next("custom");
-                        DragValue::new(step)
-                            .range(self.range.clone())
-                            .speed(self.speed)
-                            .min_decimals(0)
-                            .decimals(5)
-                            .unit(self.unit)
-                            .width(CUSTOM_STEP_W)
-                            .show(ui);
-                    });
-                });
-            },
-        );
-        // Somebody who chooses a step wants it used.
-        if *step != before {
-            *on = true;
-        }
-    }
-
-    /// The step with its unit, short enough for the button. The field in the menu has all
-    /// digits.
-    fn text(&self, step: f32) -> String {
-        with_unit_of(&format_number(step, 0, 2), self.unit)
-    }
-}
-
-/// What happened to a split button, and where its list hangs.
-struct Split {
-    /// Its switch was pressed.
-    switched: bool,
-    opens: Opens,
-    /// The part that opens the list, which gets the keyboard back from it.
-    list: Response,
-}
-
-/// How wide a split button is for `value` beside a part of `switch_w`, and at least `least`.
-fn split_width(ui: &mut Ui, switch_w: f32, value: &str, least: f32) -> f32 {
-    let text = ui.painter().measure_text(value, VALUE_FONT, None).x;
-    let [before, after] = SPLIT_VALUE_PAD;
-    (switch_w + before + text.ceil() + after).max(least)
-}
-
-/// Shared chrome for split buttons: an icon that switches something and,
-/// beside it, a value with the arrow of a list. Tab goes to each of the two:
-/// Enter or Space presses it, and Alt+Down opens the list from either.
-/// `switch` is the state and the width of one whose icon switches something, and `None` for one
-/// that is only a value: its two parts are one button then. `tooltips` are
-/// those of the switch and of the list. `off`: why it cannot be used now.
-#[allow(clippy::too_many_arguments)]
-fn split_button_chrome(
-    ui: &mut Ui,
-    total_rect: Rect,
-    icon: Option<TextureId>,
-    fallback: &str,
-    switch: Option<(bool, f32)>,
-    value_text: &str,
-    name: &str,
-    tooltips: [&str; 2],
-    id: Id,
-    off: Option<&str>,
-) -> Split {
-    let on = switch.map(|(on, _)| on);
-    let enabled = on == Some(true);
-    let between = total_rect.min.x + switch.map_or(SPLIT_ICON_W, |(_, width)| width);
-    let icon_rect = Rect::from_min_max(total_rect.min, Pos2::new(between, total_rect.max.y));
-    let dropdown_rect = match on {
-        Some(_) => Rect::from_min_max(Pos2::new(between, total_rect.min.y), total_rect.max),
-        None => total_rect,
-    };
-    let [switch_tip, list_tip] = tooltips;
-
-    // The toggle is `name` and holds its dropdown, `<name>/value`. The
-    // tooltip is only its text: copy may be reworded, a path may not.
-    ui.name_next(name);
-    let usable = off.is_none();
-    // One that only shows a value has no switch to stop at.
-    let switch = on.map(|_| ui.interact_tab_stop(id.with("icon"), icon_rect));
-    ui.record_scope(
-        id.with("icon"),
-        crusty_gui::ui_tree::WidgetKind::Toggle,
-        switch_tip,
-        icon_rect,
-        |node| {
-            node.checked = Some(enabled);
-            node.enabled = usable;
-        },
-    );
-    ui.name_next("value");
-    let (list, list_focused) = ui.interact_tab_stop(id.with("dd"), dropdown_rect);
-    if let Some(node) = ui.record(
-        id.with("dd"),
-        crusty_gui::ui_tree::WidgetKind::ComboBox,
-        list_tip,
-        dropdown_rect,
-    ) {
-        node.value = Some(value_text.to_string());
-        node.enabled = usable;
-    }
-    ui.end_scope();
-    let switch_focused = switch.as_ref().is_some_and(|(_, focused)| *focused);
-    let switch = switch.map(|(response, _)| response);
-    let switch_hovered = switch.as_ref().is_some_and(|it| it.hovered);
-
-    let style = ui.style();
-    let r = style.rounding.small.nw;
-    let rounding = Rounding::same(r);
-    let (left, right) = (
-        Rounding {
-            nw: r,
-            sw: r,
-            ne: 0.0,
-            se: 0.0,
-        },
-        Rounding {
-            nw: 0.0,
-            sw: 0.0,
-            ne: r,
-            se: r,
-        },
-    );
-    let list_rounding = if on.is_some() { right } else { rounding };
-    ui.painter()
-        .rect_filled(total_rect, rounding, style.palette.header);
-    // On: the look of every tool that is on, the fill and the line under both
-    // parts, which are as bright as text. Off: no fill, and both gray, so that a
-    // step beside a switch that is off does not look like one that is used.
-    if enabled && usable {
-        ui.painter().selected_segment(total_rect, rounding, &style);
-    }
-    if on.is_some() {
-        ui.painter().line_segment(
-            Pos2::new(icon_rect.max.x, icon_rect.min.y + 4.0),
-            Pos2::new(icon_rect.max.x, icon_rect.max.y - 4.0),
-            1.0,
-            style.palette.stroke,
-        );
-    }
-
-    // Only what cannot be used now is as dim as something disabled: the step of a
-    // snapping that is switched off can still be read, and changed.
-    let palette = style.palette;
-    let tint = match (usable, enabled) {
-        (false, _) => palette.text_disabled,
-        (true, true) => palette.text,
-        (true, false) => palette.text_secondary,
-    };
-    paint_icon_centered(ui, icon_rect, icon, fallback, tint);
-    let value_color = match on {
-        Some(_) => tint,
-        None if usable => palette.text,
-        None => palette.text_disabled,
-    };
-    let text_h = ui.painter().measure_text(value_text, VALUE_FONT, None).y;
-    let value_at = Pos2::new(
-        between + SPLIT_VALUE_PAD[0],
-        (total_rect.center().y - text_h * 0.5).round(),
-    );
-    ui.painter()
-        .text(value_at, value_text, VALUE_FONT, value_color, None);
-
-    // The thin arrow of a list.
-    let cc = Pos2::new(total_rect.max.x - 8.0, total_rect.center().y);
-    let arrow = match usable {
-        true => palette.text_secondary,
-        false => palette.text_disabled,
-    };
-    let down = ChevronDirection::Down;
-    paint_chevron(ui.painter().paint_mut(), cc, 3.0, 1.2, down, arrow);
-
-    if usable && switch_hovered {
-        ui.painter()
-            .rect_stroke(icon_rect, left, 1.0, style.palette.stroke_strong);
-    } else if usable && list.hovered {
-        ui.painter().rect_stroke(
-            dropdown_rect,
-            list_rounding,
-            1.0,
-            style.palette.stroke_strong,
-        );
-    }
-    if switch_focused {
-        focus_ring(ui, icon_rect, left);
-    }
-    if list_focused {
-        focus_ring(ui, dropdown_rect, list_rounding);
-    }
-    if on.is_some() {
-        tool_tooltip(ui, icon_rect, off.unwrap_or(switch_tip), switch_focused);
-    }
-    tool_tooltip(ui, dropdown_rect, off.unwrap_or(list_tip), list_focused);
-
-    // Alt+Down opens a list from its button, as in a form.
-    let input = &ui.ctx().input;
-    let alt_down = (switch_focused || list_focused)
-        && input.modifiers.contains(Modifiers::ALT)
-        && input.key_pressed(Key::ArrowDown);
-    let opens = match (usable, alt_down) {
-        (false, _) => Opens::No,
-        (true, true) => Opens::ByKey,
-        (true, false) => Opens::by(ui, list.clicked),
-    };
-    Split {
-        switched: usable && switch.is_some_and(|it| it.clicked),
-        opens,
-        list,
-    }
-}
-
 /// The speed of the camera with its list: a line to drag, and the numbers.
 fn camera_speed_button(
     ui: &mut Ui,
@@ -1910,6 +1588,8 @@ fn camera_speed_button(
     });
 }
 
+/// Of the icon before the speed.
+const SPEED_ICON_W: f32 = 24.0;
 const SPEED_FIELD_W: f32 = 64.0;
 const SPEED_RANGE: RangeInclusive<f32> = 0.03..=8.0;
 /// Presses of an arrow key from the slowest to the fastest.
@@ -1929,44 +1609,9 @@ fn speed_row(ui: &mut Ui, label: &str, field: impl FnOnce(&mut Ui)) {
     });
 }
 
-/// The speed of the camera as the button shows it: `1×`, `0.5×`, and with the
-/// word where the picture is `picture_w` wide and has the room.
-fn speed_text(speed: f32, picture_w: f32) -> String {
-    let word = match picture_w >= SPEED_WORD_FROM {
-        true => " speed",
-        false => "",
-    };
-    format_number(speed, 0, 2) + "\u{d7}" + word
-}
-
-/// The list of the button `opener`, hanging under it: opened or closed as
-/// `opens` says, then drawn if it is open. One that a key opened takes the
-/// keyboard, and gives it back to its button when it closes.
-/// `body` hears whether a key opened it in this frame: it may give the
-/// keyboard to the widget of the value that is chosen. Else the first has it.
-fn popup(
-    ui: &mut Ui,
-    id: Id,
-    opener: &Response,
-    width: f32,
-    opens: Opens,
-    body: impl FnOnce(&mut Ui, bool),
-) {
-    match opens {
-        Opens::No | Opens::ByKey => {}
-        Opens::ByPointer => Popup::toggle(ui, id),
-    }
-    let had_keys = ui.ctx().memory.focused_widget;
-    if opens == Opens::ByKey {
-        Popup::toggle(ui, id);
-    }
-    let starts = opens == Opens::ByKey && Popup::is_open(ui, id);
-    Popup::new(id, opener.rect, width)
-        .opener(opener.id)
-        .show(ui, |ui| body(ui, starts));
-    if starts && ui.ctx().memory.focused_widget == had_keys {
-        ui.ctx_mut().memory.focus_scope_requested = Some(id.with("popup_area"));
-    }
+/// The speed of the camera as the button shows it: `×1`, `×0.5`.
+fn speed_text(speed: f32) -> String {
+    with_unit_of(&format_number(speed, 0, 2), "\u{d7}")
 }
 
 #[cfg(test)]
@@ -1987,13 +1632,14 @@ mod tests {
             let image = Rect::from_min_size(Pos2::ZERO, Vec2::new(width as f32, 400.0));
             let widths = Widths {
                 snaps: [76.0, 60.0, 60.0],
+                snap_menu: 62.0,
                 view: 78.0,
                 speed: 60.0,
             };
             let overlay = Overlay::new(image, false, widths, true, can_sculpt);
             let groups = [
                 Some(overlay.tools),
-                overlay.snap,
+                overlay.snap.or(overlay.snap_menu),
                 overlay.view,
                 overlay.speed,
                 Some(overlay.full_size),
@@ -2009,9 +1655,8 @@ mod tests {
 
     #[test]
     fn the_speed_is_short_and_has_its_unit() {
-        assert_eq!(speed_text(1.0, 600.0), "1\u{d7}");
-        assert_eq!(speed_text(0.5, 600.0), "0.5\u{d7}");
-        assert_eq!(speed_text(0.25, 600.0), "0.25\u{d7}");
-        assert_eq!(speed_text(1.0, 1200.0), "1\u{d7} speed");
+        assert_eq!(speed_text(1.0), "\u{d7}1");
+        assert_eq!(speed_text(0.5), "\u{d7}0.5");
+        assert_eq!(speed_text(0.25), "\u{d7}0.25");
     }
 }

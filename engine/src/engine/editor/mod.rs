@@ -214,6 +214,7 @@ pub mod settings_crusty;
 mod settings_history;
 mod settings_rows;
 mod shortcuts_page;
+mod snap;
 #[cfg(feature = "editor")]
 pub mod start_screen_crusty;
 #[cfg(feature = "editor")]
