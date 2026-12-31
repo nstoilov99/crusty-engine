@@ -7,7 +7,7 @@ use crate::engine::input::enhanced_action::{
 use crate::engine::input::input_file::{self, INPUT_FILE_SHOWN};
 use crate::engine::input::value::InputValueType;
 
-use super::input_labels::first_way;
+use super::input_labels::{first_way, ways};
 
 pub(super) const CHANGED_OUTSIDE: &str = "Another program changed the file.";
 
@@ -28,6 +28,10 @@ pub struct InputPage {
     pub(super) listening: Option<Listening>,
     /// A new binding whose key is picked from the list.
     pub(super) picking: Option<BindingAt>,
+    /// A new binding of an action with more than one axis: which way it goes is asked for.
+    pub(super) asks_way: Option<BindingAt>,
+    /// What the footer has a link to: it comes into view and gets the keyboard.
+    pub(super) goes_to: Option<Place>,
     /// Held since a binding took it.
     heard_key: Option<KeyCode>,
 }
@@ -63,6 +67,15 @@ pub(super) struct BindingAt {
     pub binding: usize,
 }
 
+/// Where something is wrong. The numbers are places in the lists of modifiers and triggers.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Place {
+    Name(Selected),
+    Key(BindingAt, usize),
+    Modifier(String, usize),
+    Trigger(String, usize),
+}
+
 /// A binding that waits for its input.
 pub(super) struct Listening {
     pub binding: BindingAt,
@@ -84,6 +97,8 @@ impl InputPage {
             naming: None,
             listening: None,
             picking: None,
+            asks_way: None,
+            goes_to: None,
             heard_key: None,
         };
         page.file_changed(file);
@@ -116,6 +131,8 @@ impl InputPage {
         self.naming = None;
         self.listening = None;
         self.picking = None;
+        self.asks_way = None;
+        self.goes_to = None;
     }
 
     pub fn dirty(&self) -> bool {
@@ -290,6 +307,11 @@ impl InputPage {
             }
             None => {
                 let (x, y) = first_way(&source, value_type, bindings);
+                let has_ways = !ways(&source, value_type).is_empty();
+                self.asks_way = has_ways.then(|| BindingAt {
+                    binding: bindings.len(),
+                    ..at.clone()
+                });
                 bindings.push(EnhancedBinding::axis_2d(source, x, y));
             }
         }

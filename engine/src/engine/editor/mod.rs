@@ -128,6 +128,8 @@ mod import_settings;
 mod input_binding;
 #[cfg(feature = "editor")]
 mod input_editors_crusty;
+#[cfg(feature = "editor")]
+mod input_errors;
 mod input_labels;
 #[cfg(feature = "editor")]
 mod input_modifiers;

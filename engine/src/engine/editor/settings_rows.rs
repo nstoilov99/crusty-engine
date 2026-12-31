@@ -7,7 +7,7 @@
 use std::ops::RangeInclusive;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
-use crusty_gui::math::{Rect, Vec2};
+use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::widgets::{
     decimals_of, format_number, quantity, segmented_width, show_tooltip_for, unit_suffix, Button,
     Checkbox, ComboBox, DragValue, FormRow, Note, ReadSlot, SectionTitle, SelectableValue,
@@ -21,7 +21,7 @@ use super::widgets::segmented_control;
 
 pub(super) const LABEL_W: f32 = 190.0;
 /// All fields have the same width.
-pub(super) const FIELD_W: f32 = 360.0;
+pub(super) const FIELD_W: f32 = 460.0;
 /// Between two rows.
 pub(super) const GAP: f32 = 4.0;
 /// A number with a longer range than this has no line for it, as in the Inspector.
@@ -38,19 +38,15 @@ pub(super) struct Span {
     pub decimals: usize,
 }
 
-/// What a search shows: first what is called so, then what is about it, and last what does
-/// nothing now.
+/// Why a search shows something: it is called so, or it is about it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Found {
     ByName,
     ByHelp,
-    Idle,
 }
 
 pub(super) struct Rows<'a> {
     query: String,
-    /// Those that are drawn in this round of a search.
-    round: Found,
     pages: &'a [&'a str],
     selected: usize,
     /// The page whose rows are named now.
@@ -61,8 +57,11 @@ pub(super) struct Rows<'a> {
     is_first: bool,
     /// Why the next rows do nothing.
     idle: Option<&'static str>,
-    /// Whether the row before is in view.
+    /// Whether the row before is in view, and why if there is a search.
     was_shown: bool,
+    found_by: Option<Found>,
+    /// The field of the next row is as wide as the page.
+    is_wide: bool,
     /// What is wrong with the value of the next row, and what the button says that solves it.
     problem: Option<(String, Option<String>)>,
     /// What cannot be saved, on all pages.
@@ -88,7 +87,6 @@ impl<'a> Rows<'a> {
     pub fn new(query: &str, pages: &'a [&'a str], selected: usize, reset_to: &'static str) -> Self {
         Self {
             query: query.trim().to_lowercase(),
-            round: Found::ByName,
             pages,
             selected,
             at: 0,
@@ -97,6 +95,8 @@ impl<'a> Rows<'a> {
             is_first: true,
             idle: None,
             was_shown: false,
+            found_by: None,
+            is_wide: false,
             problem: None,
             errors: Vec::new(),
             goes_to: None,
@@ -123,24 +123,9 @@ impl<'a> Rows<'a> {
         error.or(self.problems[at].as_deref())
     }
 
-    /// Name all rows once in each of these.
-    pub fn rounds(&self) -> &'static [Found] {
-        match self.is_searching() {
-            true => &[Found::ByName, Found::ByHelp, Found::Idle],
-            false => &[Found::ByName],
-        }
-    }
-
-    pub fn begin(&mut self, round: Found) {
-        self.round = round;
-        // Each row says it again.
-        self.changed.fill(0);
-        self.problems.fill(None);
-    }
-
-    /// Whether what is found by its name is drawn now, or a page without a search.
-    pub fn is_first_round(&self) -> bool {
-        self.round == Found::ByName
+    /// For a value that is long, as a path: the field of the next row has all the room.
+    pub fn whole_width(&mut self) {
+        self.is_wide = true;
     }
 
     /// What the search is for.
@@ -207,12 +192,10 @@ impl<'a> Rows<'a> {
 
     /// Whether something with this name draws now. If so, the title is above it.
     pub fn shows(&mut self, ui: &mut Ui, name: &str, about: &[&str]) -> bool {
-        let shows = match self.is_searching() {
-            true => {
-                let found = self.finds(name, about);
-                let found = found.map(|it| self.idle.map_or(it, |_| Found::Idle));
-                found == Some(self.round)
-            }
+        let is_searching = self.is_searching();
+        self.found_by = is_searching.then(|| self.finds(name, about)).flatten();
+        let shows = match is_searching {
+            true => self.found_by.is_some(),
             false => self.at == self.selected && self.idle.is_none(),
         };
         self.was_shown = shows;
@@ -265,6 +248,10 @@ impl<'a> Rows<'a> {
     ) -> bool {
         self.changed[self.at] += usize::from(is_changed);
         self.is_fixed = false;
+        let most = match std::mem::take(&mut self.is_wide) {
+            true => f32::MAX,
+            false => FIELD_W,
+        };
         let [label, help] = words;
         let is_here = |error: &&FieldError| error.page == self.at && error.field == label;
         let error = self.errors.iter().find(is_here).map(|it| it.why.clone());
@@ -286,7 +273,7 @@ impl<'a> Rows<'a> {
             .warning(why.as_deref())
             .fix(fix.as_ref().and_then(|fix| fix.as_deref()))
             .label_width(LABEL_W)
-            .max_field(FIELD_W)
+            .max_field(most)
             .reset_to(self.reset_to)
             .reset((is_changed && idle.is_none()).then(default))
             .show(ui, |ui| match idle {
@@ -304,17 +291,22 @@ impl<'a> Rows<'a> {
         ui.add_space(GAP);
         self.is_fixed = row.fix;
         // The label does not have what the search is for: here is where it is.
-        if self.round == Found::ByHelp {
-            note(ui, help);
+        if self.found_by == Some(Found::ByHelp) {
+            under_field(ui, Note::new(help).mark(&self.query));
         }
         row.reset
     }
 
     pub fn check(&mut self, ui: &mut Ui, words: Words, value: &mut bool, default: bool) {
         let say = || if default { "on" } else { "off" }.into();
+        let start = ui.cursor();
+        let can_change = self.idle.is_none();
         let back = self.row(ui, words, *value != default, say, |ui| {
             Checkbox::new(value, "").show(ui);
         });
+        if self.was_shown && can_change {
+            label_toggles(ui, start, LABEL_W, value);
+        }
         if back {
             *value = default;
         }
@@ -417,7 +409,7 @@ impl<'a> Rows<'a> {
     /// A line under the field of the row before: what it is for, or what follows from its
     /// value. For what is wrong with it there is [`problem`](Self::problem).
     pub fn note(&self, ui: &mut Ui, text: &str) {
-        if self.was_shown && self.round != Found::ByHelp {
+        if self.was_shown && self.found_by != Some(Found::ByHelp) {
             note(ui, text);
         }
     }
@@ -436,12 +428,33 @@ impl<'a> Rows<'a> {
 }
 
 impl Span {
+    /// How many times as large.
+    pub fn times(range: RangeInclusive<f32>) -> Self {
+        Self {
+            range,
+            unit: "\u{d7}",
+            decimals: 2,
+        }
+    }
+
     /// The number as its field shows it.
     pub fn words(&self, number: f32) -> String {
         match decimals_of(self.unit) {
             Some(_) => quantity(number, self.unit),
             None => format_number(number, 0, self.decimals) + &unit_suffix(self.unit),
         }
+    }
+}
+
+/// A click on the label of a row with a checkbox does the same as one on the box. The row
+/// began at `start`.
+pub(super) fn label_toggles(ui: &mut Ui, start: Pos2, label_w: f32, value: &mut bool) {
+    let height = ui.style().metrics.control_height;
+    // Not up to the box, whose own target is larger than it.
+    let label = Rect::from_min_size(start, Vec2::new(label_w - 8.0, height));
+    let id = ui.alloc_id("label of a checkbox");
+    if ui.interact(id, label).clicked {
+        *value = !*value;
     }
 }
 
