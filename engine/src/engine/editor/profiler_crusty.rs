@@ -216,8 +216,12 @@ fn toolbar(
         let current = state.current_view as usize;
         if narrow {
             ui.name_next("view");
+            let label = ui
+                .painter()
+                .measure_text(labels[0], style.fonts.body, None)
+                .x;
             ComboBox::new("profiler_view")
-                .width(97.0)
+                .width(label + ComboBox::chrome_width(&style, size))
                 .selected_text(labels[current])
                 .show_ui(ui, |ui| {
                     for (name, view) in labels.into_iter().zip(views) {
@@ -287,7 +291,11 @@ fn toolbar(
                 {
                     zoom_center(
                         state,
-                        if drawer { width } else { graph_width(width) },
+                        if drawer {
+                            width - SUMMARY_LABEL
+                        } else {
+                            graph_width(width) - 8.0
+                        },
                         factor,
                     );
                 }
@@ -335,10 +343,10 @@ fn toolbar(
                     state.reset_flamegraph_view();
                 }
                 if ui.menu_item_blocked("Zoom In", Some("+"), no_scopes) {
-                    zoom_center(state, width, 2.0);
+                    zoom_center(state, width - if drawer { SUMMARY_LABEL } else { 8.0 }, 2.0);
                 }
                 if ui.menu_item_blocked("Zoom Out", Some("-"), no_scopes) {
-                    zoom_center(state, width, 0.5);
+                    zoom_center(state, width - if drawer { SUMMARY_LABEL } else { 8.0 }, 0.5);
                 }
                 ui.separator();
             }
@@ -361,7 +369,9 @@ fn toolbar(
 }
 
 // Room for the hint strip, ruler and a stack of calls.
-const MIN_GRAPH_HEIGHT: f32 = 146.0;
+const MIN_GRAPH_HEIGHT: f32 = 192.0;
+const SUMMARY_LABEL: f32 = 86.0;
+const LANE: f32 = 22.0;
 
 fn compact_history(
     ui: &mut Ui,
@@ -376,7 +386,7 @@ fn compact_history(
         frame_caption(ui, state, icons, true);
     }
     if body.y < MIN_GRAPH_HEIGHT && state.current_view == ProfilerView::Flamegraph {
-        calls_button(ui, state, body.x, body.y);
+        calls_button(ui, state, body.x, body.y, true);
         ui.name_next("help");
         if bar_button(icons.get("info"), "")
             .exact_size(Vec2::splat(size))
@@ -864,7 +874,7 @@ fn frame_range(frame: &ProfileFrame) -> (i64, f64) {
 fn zoom_center(state: &mut ProfilerState, width: f32, factor: f64) {
     if let Some(frame) = state.selected_frame() {
         let (_, range) = frame_range(frame);
-        let width = (width - 8.0).max(1.0);
+        let width = width.max(1.0);
         let (zoom, start) = effective_view(state, width, range);
         zoom_about(
             state,
@@ -896,6 +906,7 @@ struct FgCtx {
     pointer: Option<Pos2>,
     selected: Option<(String, f64)>,
     row_h: f32,
+    summary: bool,
 }
 
 struct HoveredScope {
@@ -913,19 +924,23 @@ struct FgDrag {
 }
 
 fn effective_view(state: &ProfilerState, width: f32, time_range: f64) -> (f64, f64) {
-    if state.user_zoomed {
-        (state.flamegraph_zoom.max(1e-9), state.flamegraph_pan_ms)
-    } else {
-        (width as f64 / time_range, 0.0)
+    // Also bound views restored from a breadcrumb, a wider dock or a different frame.
+    let fit = width as f64 / time_range;
+    if !state.user_zoomed {
+        return (fit, 0.0);
     }
+    let zoom = state.flamegraph_zoom.max(fit);
+    let last = (time_range - width as f64 / zoom).max(0.0);
+    (zoom, state.flamegraph_pan_ms.clamp(0.0, last))
 }
 
 fn zoom_about(state: &mut ProfilerState, factor: f64, center_ms: f64, width: f32, time_range: f64) {
     let (zoom, start) = effective_view(state, width, time_range);
     let auto = width as f64 / time_range;
-    let new_zoom = (zoom * factor).clamp((auto * 0.1).min(10_000_000.0), 10_000_000.0);
+    let new_zoom = (zoom * factor).clamp(auto, auto.max(10_000_000.0));
     let px = (center_ms - start) * zoom;
-    state.flamegraph_pan_ms = center_ms - px / new_zoom;
+    let last = (time_range - width as f64 / new_zoom).max(0.0);
+    state.flamegraph_pan_ms = (center_ms - px / new_zoom).clamp(0.0, last);
     state.flamegraph_zoom = new_zoom;
     state.user_zoomed = true;
 }
@@ -1018,13 +1033,20 @@ fn frame_calls<'a>(frame: &'a ProfileFrame, state: &ProfilerState, compact: bool
     }
     let mut calls = Vec::new();
     let mut top = 0.0;
-    let row = if compact { 20.0 } else { 22.0 };
+    let row = LANE;
     let query = state.filter_text.to_lowercase();
     for thread in &frame.threads {
         if !compact {
             top += row;
         }
-        visit(&mut calls, &thread.name, &thread.scopes, top, row, &query);
+        visit(
+            &mut calls,
+            &thread.name,
+            &thread.scopes,
+            top,
+            if compact { 0.0 } else { row },
+            &query,
+        );
         top += thread_height(
             thread.max_depth,
             state.collapsed_threads.contains(&thread.name),
@@ -1036,19 +1058,13 @@ fn frame_calls<'a>(frame: &'a ProfileFrame, state: &ProfilerState, compact: bool
 }
 
 fn thread_height(depth: usize, collapsed: bool, compact: bool, row: f32) -> f32 {
-    if collapsed {
-        if compact {
-            row
-        } else {
-            4.0
-        }
+    if compact {
+        row
+    } else if collapsed {
+        4.0
     } else {
-        (depth + 1) as f32 * row + if compact { 0.0 } else { 8.0 }
+        (depth + 1) as f32 * row + 8.0
     }
-}
-
-fn compact_graph(width: f32, height: f32) -> bool {
-    height < 132.0 && width >= 440.0
 }
 
 fn frame_share(duration: f64, total: f64) -> String {
@@ -1066,8 +1082,8 @@ fn call_list(
     frame: &ProfileFrame,
     width: f32,
     height: f32,
+    compact: bool,
 ) -> bool {
-    let compact = compact_graph(width, height);
     let mut calls = frame_calls(frame, state, compact);
     calls.sort_by_key(|c| std::cmp::Reverse(c.scope.duration_ns));
     let mut zoomed = false;
@@ -1129,16 +1145,21 @@ fn call_list(
                     painter.rect_stroke(row, style.rounding.small, 1.0, p.focus_ring);
                 }
                 let color = if over {
-                    Palette::invariant_status().error
+                    Palette::invariant_status().warning
                 } else {
                     p.text
                 };
-                let dur = duration_text(duration);
+                let dur = if over {
+                    format!("{duration:.2} / {budget:.2} ms")
+                } else {
+                    duration_text(duration)
+                };
                 let share = frame_share(duration, ms);
                 let tw = painter
                     .measure_text_family(&dur, font, None, FontFamily::Mono)
                     .x;
-                let end = row.max.x - if row.width() > 300.0 { 94.0 } else { 46.0 };
+                let share_visible = !over && row.width() > 300.0;
+                let end = row.max.x - if share_visible { 94.0 } else { 46.0 };
                 let y = text_y(row, font);
                 let name = painter.elide(
                     &scope.name,
@@ -1160,7 +1181,7 @@ fn call_list(
                     None,
                     FontFamily::Mono,
                 );
-                if row.width() > 300.0 {
+                if share_visible {
                     let tag = &share;
                     let w = painter
                         .measure_text_family(tag, font, None, FontFamily::Medium)
@@ -1169,18 +1190,20 @@ fn call_list(
                         Pos2::new(row.max.x - 48.0 - w, y),
                         tag,
                         font,
-                        if over { color } else { p.text_secondary },
+                        p.text_secondary,
                         None,
                         FontFamily::Medium,
                     );
                 }
-                if over || r.hovered || focus {
-                    let action = if r.hovered || focus { "Zoom" } else { "Over" };
-                    painter.text(Pos2::new(row.max.x - 37.0, y), action, font, color, None);
+                if r.hovered || focus {
+                    painter.text(Pos2::new(row.max.x - 37.0, y), "Zoom", font, color, None);
                 }
                 let tip = format!(
-                    "{} · {}\n{}\n{dur} · {share} of frame\nBudget {budget:.2} ms\nClick to zoom",
-                    call.thread, scope.name, scope.location
+                    "{} · {}\n{}\n{} · {share} of frame\nBudget {budget:.2} ms\nClick to zoom",
+                    call.thread,
+                    scope.name,
+                    scope.location,
+                    duration_text(duration)
                 );
                 Tooltip::new(format!(
                     "{tip}\n{} ns",
@@ -1194,7 +1217,7 @@ fn call_list(
                     state.push_breadcrumb(scope.name.to_string(), start, duration);
                     state.navigate_to_breadcrumb(
                         0,
-                        (width - if compact { 86.0 } else { 8.0 }).max(1.0),
+                        (width - if compact { SUMMARY_LABEL } else { 8.0 }).max(1.0),
                     );
                     let crumb = if height >= 140.0 { 26.0 } else { 0.0 };
                     state.scroll_offset_y =
@@ -1256,7 +1279,7 @@ fn flame_body(ui: &mut Ui, s: f32, state: &mut ProfilerState, bottom: f32) {
         spacing: 0.0,
     };
     if bottom == 0.0 {
-        timeline(ui, s, state);
+        timeline(ui, s, state, true);
     } else if graph < width && area.height() >= 120.0 {
         let left = Rect::from_min_size(area.min, Vec2::new(graph, area.height()));
         let right = Rect::from_min_max(
@@ -1268,10 +1291,10 @@ fn flame_body(ui: &mut Ui, s: f32, state: &mut ProfilerState, bottom: f32) {
             Direction::TopDown,
             Id::new("flamegraph"),
             opts,
-            |ui| timeline(ui, s, state),
+            |ui| timeline(ui, s, state, false),
         );
         ui.run_at(right, Direction::TopDown, Id::new("calls"), opts, |ui| {
-            call_list(ui, state, &frame, graph, area.height());
+            call_list(ui, state, &frame, graph, area.height(), false);
         });
     } else {
         ui.row(ui.style().metrics.control_height, |ui| {
@@ -1281,6 +1304,7 @@ fn flame_body(ui: &mut Ui, s: f32, state: &mut ProfilerState, bottom: f32) {
                 state,
                 width,
                 area.height() - ui.style().metrics.control_height,
+                false,
             );
             if width < 620.0 {
                 let excess = frame.duration_ms() - f64::from(state.settings.slow_threshold_ms);
@@ -1298,11 +1322,11 @@ fn flame_body(ui: &mut Ui, s: f32, state: &mut ProfilerState, bottom: f32) {
                 Label::new(text).color(color).wrap(false).show(ui);
             }
         });
-        timeline(ui, s, state);
+        timeline(ui, s, state, false);
     }
 }
 
-fn calls_button(ui: &mut Ui, state: &mut ProfilerState, width: f32, height: f32) {
+fn calls_button(ui: &mut Ui, state: &mut ProfilerState, width: f32, height: f32, compact: bool) {
     let Some(frame) = state.selected_frame().cloned() else {
         return;
     };
@@ -1332,7 +1356,7 @@ fn calls_button(ui: &mut Ui, state: &mut ProfilerState, width: f32, height: f32)
         };
         zoomed = ui
             .run_at(rect, Direction::TopDown, Id::new("calls"), opts, |ui| {
-                call_list(ui, state, &frame, width, height)
+                call_list(ui, state, &frame, width, height, compact)
             })
             .0;
         ui.allocate(rect.size());
@@ -1342,7 +1366,7 @@ fn calls_button(ui: &mut Ui, state: &mut ProfilerState, width: f32, height: f32)
     }
 }
 
-fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
+fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState, compact: bool) {
     let Some(frame) = state.selected_frame().cloned() else {
         centered_message(ui, "No frame selected");
         return;
@@ -1367,14 +1391,13 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         return;
     }
 
-    let compact = compact_graph(ui.available_size().x, ui.available_size().y);
-    let left_margin = if compact { 86.0 } else { 8.0 * s };
-    let row_h = if compact { 20.0 } else { 22.0 * s };
+    let left_margin = if compact { SUMMARY_LABEL } else { 8.0 * s };
+    let row_h = LANE * s;
     let header_h = if compact { 0.0 } else { 22.0 * s };
 
     // In a short dock Fit still returns to the frame. Leave room for the
     // selected call instead of using the last visible row for breadcrumbs.
-    if !state.breadcrumb_path.is_empty() && ui.available_size().y >= 140.0 * s {
+    if !compact && !state.breadcrumb_path.is_empty() && ui.available_size().y >= 140.0 * s {
         let bc_h = 26.0 * s;
         let avail_w = ui.available_size().x;
         let bc_rect = ui.allocate(Vec2::new(avail_w, bc_h));
@@ -1504,6 +1527,7 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             .last()
             .map(|b| (b.name.clone(), b.start_ms)),
         row_h,
+        summary: compact,
     };
 
     let mut hovered: Option<HoveredScope> = None;
@@ -1649,7 +1673,7 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         let mut t = first;
         while t < start_ms + visible_range + spacing {
             let x = fg.origin_x + ((t - start_ms) * zoom) as f32;
-            if x >= axis_rect.min.x && x <= axis_rect.max.x {
+            if x >= fg.origin_x && x <= axis_rect.max.x && t <= time_range {
                 p.line_segment(
                     Pos2::new(x, axis_rect.max.y - 6.0 * s),
                     Pos2::new(x, axis_rect.max.y),
@@ -1672,7 +1696,7 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
 
         // Cursor line + time readout.
         if let Some(pt) = pointer {
-            if content.contains(pt) || axis_rect.contains(pt) {
+            if pt.x >= fg.origin_x && (content.contains(pt) || axis_rect.contains(pt)) {
                 let (line_x, line_color) = if shift_down {
                     if let Some(h) = &hovered {
                         let snap = if (pt.x - h.rect.min.x).abs() < (pt.x - h.rect.max.x).abs() {
@@ -1687,6 +1711,7 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                 } else {
                     (pt.x, ax_text.with_alpha(0.7))
                 };
+                let line_x = line_x.clamp(fg.origin_x, content.max.x);
                 p.line_segment(
                     Pos2::new(line_x, axis_rect.min.y),
                     Pos2::new(line_x, content.max.y),
@@ -1847,7 +1872,14 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         }
         // The entire row is the anchor so the choices cannot cover it.
         let rect = Rect::from_min_max(
-            Pos2::new(pt.x, pt.y - row_h),
+            Pos2::new(
+                pt.x,
+                if compact {
+                    axis_rect.min.y - 2.0 * (style.metrics.control_height + 4.0)
+                } else {
+                    pt.y - row_h
+                },
+            ),
             Pos2::new(pt.x + 1.0, pt.y + row_h),
         );
         let current = chooser.with("current");
@@ -2053,6 +2085,10 @@ fn draw_scopes(
                     p.rect_stroke(rect, 2.0, 1.0, Palette::invariant_selection().outline);
                 }
             }
+        }
+        // The compact lane paints the thread roots. Nested calls remain in the chooser.
+        if fg.summary {
+            continue;
         }
         for item in group {
             let matched =
@@ -2775,13 +2811,13 @@ fn settings_popup(ui: &mut Ui, state: &mut ProfilerState) {
             let slow = settings.slow_threshold_ms;
             for (name, value, default, range) in [
                 (
-                    "Normal from",
+                    "Good below",
                     &mut settings.fast_threshold_ms,
                     defaults.fast_threshold_ms,
                     0.1..=(warn - 0.1).max(0.1),
                 ),
                 (
-                    "Warning from",
+                    "Too slow above",
                     &mut settings.warning_threshold_ms,
                     defaults.warning_threshold_ms,
                     (fast + 0.1)..=(slow - 0.1).max(fast + 0.1),
@@ -2966,6 +3002,20 @@ fn tracy_popup(ui: &mut Ui, state: &mut ProfilerState) {
 mod tests {
     use super::*;
     #[test]
+    fn zoom_pan_and_resize_stay_in_the_recording() {
+        let mut state = ProfilerState::default();
+        zoom_about(&mut state, 0.125, 10.0, 200.0, 20.0);
+        assert_eq!(effective_view(&state, 200.0, 20.0), (10.0, 0.0));
+        zoom_about(&mut state, 2.0, 10.0, 200.0, 20.0);
+        assert_eq!(effective_view(&state, 200.0, 20.0), (20.0, 5.0));
+        state.flamegraph_pan_ms = -39.0;
+        assert_eq!(effective_view(&state, 200.0, 20.0), (20.0, 0.0));
+        state.flamegraph_pan_ms = 25.0;
+        assert_eq!(effective_view(&state, 200.0, 20.0), (20.0, 10.0));
+        assert_eq!(effective_view(&state, 500.0, 20.0), (25.0, 0.0));
+    }
+
+    #[test]
     fn small_calls_have_a_nonzero_share_and_obey_the_edited_thresholds() {
         let limits = ProfilerSettings {
             fast_threshold_ms: 2.0,
@@ -3018,7 +3068,7 @@ mod tests {
     }
 
     #[test]
-    fn compact_stacks_fit_four_calls_and_measure_self_time() {
+    fn compact_threads_share_one_lane_and_keep_nested_calls() {
         let mut scope = ProfileScope {
             id: String::new(),
             name: "leaf".into(),
@@ -3061,7 +3111,11 @@ mod tests {
         let frame = state.selected_frame().expect("previous frame");
         assert_eq!(frame.frame_number, 1);
         let calls = frame_calls(frame, &state, true);
-        assert_eq!(calls[3].y + 20.0, 80.0);
+        assert_eq!(calls.len(), 4);
+        assert!(calls.iter().all(|call| call.y == 0.0));
+        assert_eq!(thread_height(3, false, true, LANE), 22.0);
+        let full = frame_calls(frame, &state, false);
+        assert_eq!(full[3].y, 4.0 * LANE);
         assert!(state
             .get_scope_stats()
             .iter()
