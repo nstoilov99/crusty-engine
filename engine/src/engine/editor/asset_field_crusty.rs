@@ -715,7 +715,11 @@ pub(super) fn asset_picker(
     let path = current.filter(|path| !path.is_empty());
     let paste = asset_browser.copied_reference.clone();
     let clipboard = path.is_some() || paste.is_some();
-    let mut popup = Popup::new(id, anchor, anchor.width().max(pick_list::LIST_W));
+    // As wide as its field, but no wider than names need: a field can have a whole row.
+    let width = anchor
+        .width()
+        .clamp(pick_list::LIST_W, 2.0 * pick_list::LIST_W);
+    let mut popup = Popup::new(id, anchor, width);
     let rows = 10;
     if ty == AssetType::Material {
         let count = (picks.len() + usize::from(can_be_none)).min(rows);
