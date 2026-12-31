@@ -209,7 +209,7 @@
         name: "object_values",
         scene: "scenes/two_doors.scene",
         features: ["editor"],
-        frames: 90,
+        frames: 94,
         replay: "tests/visual/replays/object_values.replay.ron",
         size: (1280, 720),
     ),

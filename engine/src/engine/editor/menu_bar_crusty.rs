@@ -308,19 +308,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 if ui.menu_check("Full Size", key, &mut full) {
                     dock_state.toggle_full_size(ctx.focused_document);
                 }
-
-                // The same three, in the same words, as in the layout's menu.
-                ui.separator();
-                if ui.menu_item("Save Layout As\u{2026}") {
-                    action = MenuAction::SaveLayoutAs;
-                }
-                if ui.menu_item("Reset This Layout") {
-                    action = MenuAction::ResetLayout;
-                }
-                ui.separator();
-                if ui.menu_item_danger("Reset All Layouts\u{2026}", None, None) {
-                    action = MenuAction::ResetAllLayouts;
-                }
             });
 
             ui.menu_button("Debug", |ui| {

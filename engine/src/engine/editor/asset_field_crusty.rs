@@ -660,6 +660,16 @@ pub(super) fn asset_picker(
     }
 
     let mut chosen = None;
+    let path = current.filter(|path| !path.is_empty());
+    let paste = asset_browser.copied_reference.clone();
+    let clipboard = path.is_some() || paste.is_some();
+    let mut popup = Popup::new(id, anchor, anchor.width().max(220.0));
+    let rows = 10;
+    if ty == AssetType::Material {
+        let count = (picks.len() + usize::from(can_be_none)).min(rows);
+        let tools = if clipboard { 124.0 } else { 72.0 };
+        popup = popup.beside_if_tall(tools + count as f32 * ROW_H);
+    }
     let list = PickList {
         id,
         anchor,
@@ -667,32 +677,29 @@ pub(super) fn asset_picker(
         hint: &format!("Search {}", ty.plural()),
         empty: &format!("No {} yet", ty.plural()),
         mixed: current.is_none(),
-        rows: 10,
+        rows,
     };
-    let path = current.filter(|path| !path.is_empty());
-    let picked = list.show(ui, &picks, path.map(String::from).as_ref(), |ui, found| {
-        ui.separator();
-        let unless = |is_there: bool, why: &'static str| (!is_there).then_some(why);
-        let paste = asset_browser.copied_reference.clone();
-        let nothing = "Nothing is set here";
-        let why = unless(path.is_some(), nothing);
-        if action_row(ui, id.with("copy_ref"), "Copy Reference", why) {
-            asset_browser.copied_reference = path.map(String::from);
-        }
-        let why = unless(paste.is_some(), "Copy a reference first");
-        if action_row(ui, id.with("paste_ref"), "Paste Reference", why) {
-            chosen = paste;
-        }
-        let why = match can_be_none {
-            true => unless(current != Some(""), nothing),
-            false => Some("This cannot be empty"),
-        };
-        if action_row(ui, id.with("clear_ref"), "Clear", why) {
-            chosen = Some(String::new());
-        }
-        ui.separator();
-        footer(ui, &format!("{found} of {} {}", picks.len(), ty.plural()));
-    });
+    let picked = list.show_in(
+        ui,
+        popup,
+        &picks,
+        path.map(String::from).as_ref(),
+        |ui, found| {
+            if clipboard {
+                ui.separator();
+                let why = path.is_none().then_some("Nothing is set here");
+                if action_row(ui, id.with("copy_ref"), "Copy Reference", why) {
+                    asset_browser.copied_reference = path.map(String::from);
+                }
+                let why = paste.is_none().then_some("Copy a reference first");
+                if action_row(ui, id.with("paste_ref"), "Paste Reference", why) {
+                    chosen = paste;
+                }
+            }
+            ui.separator();
+            footer(ui, &format!("{found} of {} {}", picks.len(), ty.plural()));
+        },
+    );
     let picked = picked.map(|picked| match picked {
         Picked::This(path) => path,
         Picked::Nothing => String::new(),
