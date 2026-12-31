@@ -16,7 +16,7 @@ use crusty_gui::widgets::{
 };
 use glam::Quat;
 use hecs::Entity;
-use schema::{Angle, Case, Choice, Field, Int, Kind, Shape, Step, Type, Value};
+use schema::{Angle, Case, Choice, Field, Int, Kind, Name, Shape, Step, Type, Value};
 
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::{asset_name, AssetField};
@@ -204,6 +204,9 @@ pub(super) struct Rows<'a> {
     pub help_key: &'a str,
     /// What the panel is searched for: the labels show where it is in them.
     pub mark: &'a str,
+    /// Fields whose numbers are whole wherever they are shown beside this value, as in the
+    /// column of a table: they have no ".0" here either.
+    pub whole: &'a [Name],
     requests: Vec<Request>,
 }
 
@@ -274,6 +277,8 @@ pub(super) struct About<'a> {
     pub count: usize,
     /// They do not have the same value.
     pub is_mixed: bool,
+    /// See [`Rows::whole`].
+    pub is_whole: bool,
 }
 
 impl<'a> About<'a> {
@@ -294,6 +299,7 @@ impl<'a> About<'a> {
             was: "",
             count: 0,
             is_mixed: false,
+            is_whole: false,
         }
     }
 
@@ -314,6 +320,7 @@ impl<'a> About<'a> {
             was: "",
             count: 0,
             is_mixed: false,
+            is_whole: false,
         }
     }
 }
@@ -655,6 +662,7 @@ impl<'a> Rows<'a> {
             pointed: None,
             help_key: "",
             mark: "",
+            whole: &[],
             requests: Vec::new(),
         }
     }
@@ -702,6 +710,7 @@ impl<'a> Rows<'a> {
         let was = self.was_at(&here, field, shown);
         let was = was.as_deref();
         let top = ui.cursor();
+        let is_whole = self.path.is_empty() && self.whole.contains(&field.key);
         self.below(Step::Field(field.key.clone()), |rows| {
             let earlier = rows.requests.len();
             let about = About {
@@ -711,6 +720,7 @@ impl<'a> Rows<'a> {
                 mark: rows.mark,
                 was: was.unwrap_or_default(),
                 count: rows.others.len() + 1,
+                is_whole,
                 ..About::of(label, field)
             };
             if rows.node(ui, &about, &field.kind, shown, end) {
@@ -1383,7 +1393,8 @@ impl<'a> Rows<'a> {
                 })
             }
             (Kind::F32, Value::F32(before)) => in_cell(ui, room, id, |ui, width| {
-                number(ui, width, *before, about.range, 0.01, about.unit, mixed).map(Value::F32)
+                let unit = Unit(about.unit, about.is_whole);
+                number(ui, width, *before, about.range, 0.01, unit, mixed).map(Value::F32)
             }),
             (Kind::Angle(angle), Value::F32(before)) => in_cell(ui, room, id, |ui, width| {
                 let radians = *angle == Angle::Radians;
@@ -1391,7 +1402,7 @@ impl<'a> Rows<'a> {
                     true => (before.to_degrees(), in_degrees(about.range)),
                     false => (*before, about.range),
                 };
-                let now = number(ui, width, shown, range, 0.5, "\u{b0}", mixed)?;
+                let now = number(ui, width, shown, range, 0.5, Unit("\u{b0}", false), mixed)?;
                 // Only an edit goes back: a degree has other bits than its radian.
                 Some(Value::F32(match radians {
                     true => now.to_radians(),
@@ -1747,13 +1758,16 @@ fn span_of(range: schema::Range) -> Option<f64> {
 }
 
 /// A number. Returns a new one. If it is `mixed`, that can be the same.
+/// The unit of a number, and whether it is whole where no unit says how many digits it has.
+struct Unit<'a>(&'a str, bool);
+
 fn number(
     ui: &mut Ui,
     width: f32,
     before: f32,
     range: schema::Range,
     least_speed: f64,
-    unit: &str,
+    Unit(unit, is_whole): Unit,
     mixed: bool,
 ) -> Option<f32> {
     let mut value = before;
@@ -1763,7 +1777,7 @@ fn number(
     let field = drag(ui, DragValue::new(&mut value));
     let field = match decimals_of(unit) {
         Some(_) => field,
-        None => field.min_decimals(1),
+        None => field.min_decimals(usize::from(!is_whole)),
     };
     let out = field
         .speed(span.map_or(speed, |span| span / f64::from(width)))
