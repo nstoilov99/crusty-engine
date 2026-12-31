@@ -13,9 +13,9 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    group_digits, show_tooltip_for, Button, ButtonBar, Checkbox, Column, ComboBox, DragValue,
-    EmptyState, EyedropperState, FormRow, Label, Note, Popup, ScrollArea, SelectableValue, SortDir,
-    Table, TextEdit,
+    decimals_of, format_number, group_digits, show_tooltip_for, Button, ButtonBar, Checkbox,
+    Column, ComboBox, DragValue, EmptyState, EyedropperState, FormRow, Label, Note, Popup,
+    ScrollArea, SectionTitle, SelectableValue, SortDir, Table, TextEdit,
 };
 use game_shared::table::{inner_kind, Mistake};
 use schema::{Angle, Case, Field, Kind, Name, Value};
@@ -110,38 +110,94 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
     let step = take_tab(ui, state, has_keys, is_typing);
     let has_keys = has_keys && !is_typing;
     ui.run_at(rect, Direction::TopDown, id, options, |ui| {
-        toolbar(ui, icons, state);
-        strips(ui, state);
-        let room = Rect::from_min_max(ui.cursor(), rect.max);
         let path = state.path.clone();
+        let selection = state
+            .selected()
+            .filter(|_| !state.is_one_row())
+            .and_then(|key| {
+                let (index, (_, value)) = state
+                    .table()
+                    .rows()
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (k, _))| k == key)?;
+                let name = match value.field("name") {
+                    Some(Value::Text(name)) if !name.is_empty() => name.clone(),
+                    _ => key.to_owned(),
+                };
+                let (icon, tint) = kind_icon(value);
+                let subtitle = format!(
+                    "Row {} of {}",
+                    group_digits((index + 1) as u64),
+                    stem(&path)
+                );
+                Some((name, subtitle, icon, tint))
+            });
         let frame = DocumentFrame {
             path: &path,
-            kind: if state.is_one_row() {
-                "Data asset"
-            } else {
-                "Table"
-            },
+            kind: selection.as_ref().map_or(
+                if state.is_one_row() {
+                    "Data asset"
+                } else {
+                    "Table"
+                },
+                |s| s.1.as_str(),
+            ),
             icon: icons
-                .get(crate::engine::assets::asset_type::AssetType::Table.icon())
+                .get(selection.as_ref().map_or(
+                    crate::engine::assets::asset_type::AssetType::Table.icon(),
+                    |s| s.2,
+                ))
                 .copied(),
             color: "scripting",
             hints: &[
                 ("F2", "Edit"),
                 ("Tab", "Next"),
-                ("Click", "Sort, at a heading"),
-                ("Drag", "Resize, at its edge"),
+                ("Drag", "Adjust a value"),
+                ("Click", "Sort by heading"),
+                ("Drag", "Resize column edge"),
             ],
         };
         let acts = if state.is_one_row() {
-            frame.details(ui, room, |ui| details(ui, id, icons, assets, state));
+            toolbar(ui, icons, state);
+            strips(ui, state);
+            frame.pinned(
+                ui,
+                None,
+                state,
+                |ui, state| details(ui, id, icons, assets, state),
+                row_actions,
+            );
             Vec::new()
         } else {
-            frame.show(
+            frame.split(
                 ui,
-                room,
+                rect,
                 state,
-                |ui, _, state| grid(ui, state, has_keys, step, icons),
-                |ui, state| details(ui, id, icons, assets, state),
+                |ui, _, state| {
+                    toolbar(ui, icons, state);
+                    strips(ui, state);
+                    // A warning adds widgets above the table. Give the grid its
+                    // own IDs so its scroll position, list and open cell survive.
+                    ui.run_at(
+                        Rect::from_min_size(ui.cursor(), ui.available_size()),
+                        Direction::TopDown,
+                        id.with("grid"),
+                        options,
+                        |ui| grid(ui, state, has_keys, step, icons),
+                    )
+                    .0
+                },
+                |ui, state| {
+                    let mut body = |ui: &mut Ui, state: &mut TableEditorState| {
+                        details(ui, id, icons, assets, state)
+                    };
+                    if let Some((name, _, _, tint)) = selection.as_ref() {
+                        frame.pinned(ui, Some((name, *tint)), state, body, row_actions);
+                    } else {
+                        frame.details(ui, ui.available(), |ui| body(ui, state));
+                    }
+                },
             )
         };
         for act in acts {
@@ -239,8 +295,10 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
             state.wants_publish |= publish.show(ui).clicked;
         }
         ui.name_next("more");
-        let more = button("more", "Import or export CSV").show(ui);
         let popup = id.with("csv");
+        let more = button("more", "Import or export CSV")
+            .open(Popup::is_open(ui, popup))
+            .show(ui);
         if more.clicked {
             Popup::toggle(ui, popup);
         }
@@ -286,7 +344,7 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         ui.name_next("Delete");
         let danger = ui.contains_pointer(Rect::from_min_size(ui.cursor(), Vec2::splat(h)));
         let delete = button("delete", "Delete row (Ctrl+Delete)").icon_tint(if danger && is_some {
-            style.palette.danger
+            style.palette.danger_text
         } else {
             style.palette.text_secondary
         });
@@ -346,9 +404,16 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
             });
             if before != state.all_fields {
                 state.leave_cell();
-                state.view.sort = None;
+                let columns = state.columns();
+                if let Some((SortBy::Field(field), _)) = &state.view.sort {
+                    if !columns.iter().any(|f| &f.key == field) {
+                        state.view.sort = None;
+                    }
+                }
                 if let Some((_, field)) = &mut state.marked {
-                    *field = "name".into();
+                    if !columns.iter().any(|f| f.key == *field) {
+                        *field = "name".into();
+                    }
                 }
                 ui.ctx_mut().clear_focus();
             }
@@ -402,14 +467,14 @@ fn strips(ui: &mut Ui, state: &mut TableEditorState) {
     let (text, answers): (_, &[&str]) = match disk.error() {
         Some(error) => (
             format!("The file changed on disk, and cannot be read: {error}"),
-            &["Keep mine"],
+            &["Keep Mine"],
         ),
         None => {
             let text = match state.is_dirty() {
                 true => "The file changed on disk, and you have unsaved changes.",
                 false => "The file changed on disk while you edit it.",
             };
-            (text.into(), &["Reload", "Keep mine"])
+            (text.into(), &["Reload", "Keep Mine"])
         }
     };
     match strip(ui, "changed on disk", &text, answers) {
@@ -498,6 +563,7 @@ struct Cells<'a> {
     error: Color,
     /// The marked one opens its list.
     opens_list: bool,
+    keyboard: bool,
     list: std::cell::Cell<Option<Id>>,
 }
 
@@ -514,6 +580,7 @@ impl<'a> Cells<'a> {
             mistakes,
             error: Palette::invariant_status().error,
             opens_list,
+            keyboard: false,
             list: Default::default(),
         }
     }
@@ -546,7 +613,31 @@ fn grid(
     let marked = state.marked.clone();
     let reveal = state.reveal.take();
     let is_row_only = std::mem::take(&mut state.reveals_row_only);
-    let cells = Cells::new(marked.as_ref(), &mistakes, opens_list);
+    let mut cells = Cells::new(marked.as_ref(), &mistakes, opens_list);
+    let focus = ui.alloc_id("keyboard navigation");
+    if ui.ctx().input.pointer_pressed {
+        ui.ctx_mut().memory.data_insert(focus, false);
+    } else if step.is_some()
+        || has_keys && is_ours(ui, state) && !ui.ctx().input.key_presses.is_empty()
+    {
+        ui.ctx_mut().memory.data_insert(focus, true);
+    }
+    cells.keyboard = has_keys
+        && is_ours(ui, state)
+        && ui
+            .ctx()
+            .memory
+            .data_get::<bool>(focus)
+            .copied()
+            .unwrap_or_default();
+    let font = ui.style().fonts.body;
+    let name_width = joined.then(|| {
+        state.name_width(font, |name| {
+            ui.painter()
+                .measure_text_family(name, font, None, FontFamily::Medium)
+                .x
+        })
+    });
     let rows = state.table().rows();
     let place = |key: &str| shown.iter().position(|&at| rows[at].0 == key);
     // A warning strip or resize can hide the last visible row. Keep its
@@ -593,12 +684,14 @@ fn grid(
             inner_kind(&field.kind),
             Kind::Int(_) | Kind::F32 | Kind::Angle(_)
         );
-        let mut col = sortable(header(field), width_of(field))
+        let width = if field.key == "name" {
+            name_width.unwrap_or(116.0)
+        } else {
+            width_of(field)
+        };
+        let col = sortable(field_label(field), width)
             .help(column_help(field, abilities))
             .numeric(numeric && field.key != "slot");
-        if joined && field.key == "name" {
-            col = col.min_width(116.0).fill();
-        }
         table = table.column(col);
     }
 
@@ -643,13 +736,11 @@ fn grid(
                             {
                                 let (icon, tint) = kind_icon(value);
                                 if let Some(icon) = icons.get(icon) {
-                                    super::icons::paint_icon(
-                                        ui,
-                                        *icon,
-                                        Pos2::new(area.min.x + 14.0, area.center().y),
-                                        22.0,
-                                        tint,
-                                    );
+                                    let center = Pos2::new(area.min.x + 14.0, area.center().y);
+                                    let tile = Rect::from_center_size(center, Vec2::splat(28.0));
+                                    let bg = ui.style().palette.panel.lerp(tint, 0.12);
+                                    ui.painter().rect_filled(tile, 6.0, bg);
+                                    super::icons::paint_icon(ui, *icon, center, 20.0, tint);
                                     area.min.x += 34.0;
                                 }
                                 let key_area = Rect::from_min_max(
@@ -722,7 +813,7 @@ fn grid(
         let searched = !state.view.filter.trim().is_empty() && !state.view.only_mistakes;
         let empty = match (filtered, searched) {
             (_, true) => EmptyState::nothing_matches(&state.view.filter),
-            (true, _) => EmptyState::new("No matching rows").button(Button::new("Clear filters")),
+            (true, _) => EmptyState::new("No matching rows").button(Button::new("Clear Filters")),
             (false, _) => EmptyState::new("No rows yet").button(Button::new("Add Row")),
         };
         let rest = Rect::from_min_max(ui.cursor(), room.max);
@@ -801,14 +892,6 @@ fn column_unit(field: &Field) -> &str {
     }
 }
 
-fn header(field: &Field) -> String {
-    let unit = column_unit(field);
-    match unit.is_empty() {
-        true => field_label(field),
-        false => format!("{} ({unit})", field_label(field)),
-    }
-}
-
 fn column_help(field: &Field, abilities: bool) -> &str {
     if !abilities {
         return &field.help;
@@ -837,7 +920,7 @@ fn kind_icon_for(name: &str) -> (&'static str, Color) {
     let (icon, hue) = match name {
         "Strike" => ("node-event", 0),
         "Projectile" => ("particles", 1),
-        "NovaAoe" | "Nova aoe" | "Nova Aoe" => ("point-light", 8),
+        "NovaAoe" | "Nova AoE" | "Nova aoe" | "Nova Aoe" => ("point-light", 2),
         "Heal" => ("add", 5),
         _ => ("list-view", 6),
     };
@@ -846,22 +929,19 @@ fn kind_icon_for(name: &str) -> (&'static str, Color) {
 
 fn width_of(field: &Field) -> f32 {
     if field.key == "kind" {
-        return 160.0;
+        return 170.0;
     }
-    if field.key == "amount" || field.key == "cooldown_secs" {
-        return 136.0;
-    }
-    if field.key == "name" {
-        return 156.0;
+    if field.key == "slot" {
+        return 80.0;
     }
     let least = match inner_kind(&field.kind) {
         Kind::Text => 116.0,
         Kind::Bool => 80.0,
         Kind::Type(_) => 104.0,
-        _ => 76.0,
+        _ => 120.0,
     };
     // Room for the mark of the sort.
-    (header(field).chars().count() as f32 * 6.7 + 24.0).max(least)
+    (field_label(field).chars().count() as f32 * 6.7 + 24.0).max(least)
 }
 
 fn key_cell(ui: &mut Ui, cells: &Cells, key: &str, first: Option<&Field>, acts: &mut Vec<Act>) {
@@ -901,21 +981,24 @@ fn cell(
     let wrong = cells.mistakes.get(&(row, Some(&*field.key))).copied();
     let room = ui.available();
     let style = ui.style();
-    if is_marked || ui.contains_pointer(room) {
-        ui.painter().rect_filled_translucent(
-            around(room),
-            style.rounding.small,
-            style.palette.input.with_alpha(0.65),
+    let selected = cells.marked.is_some_and(|(key, _)| key == row);
+    let numeric = matches!(value, Some(Value::F32(_) | Value::Int(_)));
+    if numeric && (selected || ui.contains_pointer(room)) {
+        ui.painter()
+            .rect_filled(room, style.rounding.widget, style.palette.input);
+        ui.painter().rect_stroke(
+            room,
+            style.rounding.widget,
+            style.metrics.border,
+            style.palette.stroke,
         );
+    }
+    if is_marked && wrong.is_none() && cells.keyboard {
+        ui.painter().focus_ring(room, style.rounding.widget, &style);
     }
     if let Some(wrong) = wrong {
         // Also where there is no text that could be red.
-        ui.painter().rect_stroke(
-            around(room),
-            style.rounding.small,
-            style.metrics.border,
-            style.palette.warning,
-        );
+        ui.painter().warning_edge(around(room), &style);
         if ui.contains_pointer(room) {
             show_tooltip_for(ui, room, wrong);
         }
@@ -998,39 +1081,25 @@ fn cell(
             node.enabled = wrong.is_none();
         }
         let font = style.fonts.body;
-        if field.key == "kind" || field.key == "slot" {
-            let tint = if field.key == "kind" {
-                kind_icon_for(&text).1
-            } else {
-                style.palette.text_secondary
-            };
-            let chip_text = ui.painter().elide(
+        if field.key == "kind" {
+            let tint = kind_icon_for(&text).1;
+            let at = Pos2::new(room.min.x + 5.0, room.center().y);
+            ui.painter().circle_filled(at, 4.0, tint);
+            super::pick_list::name_text(
+                ui,
+                room.min.x + 16.0,
+                room,
+                (room.width() - 38.0).max(0.0),
                 &text,
-                font,
-                (room.width() - 28.0).max(0.0),
-                crusty_gui::text::Elide::End,
+                color,
             );
-            let size = ui
-                .painter()
-                .measure_text_family(&chip_text, font, None, family);
-            let chip = Rect::from_min_size(
-                Pos2::new(room.min.x, room.center().y - 10.0),
-                Vec2::new(size.x + 16.0, 20.0),
-            );
-            ui.painter()
-                .rect_filled(chip, style.rounding.widget, tint.with_alpha(0.17));
-            ui.painter().text_family(
-                chip.center() - size * 0.5,
-                &chip_text,
-                font,
-                tint.lerp(style.palette.text, 0.42),
-                None,
-                family,
-            );
+        } else if field.key == "slot" && !selected && !ui.contains_pointer(room) && numeric {
+            crusty_gui::widgets::KeyCaps::new(&text)
+                .paint(ui, Pos2::new(room.min.x, room.center().y));
         } else if family == FontFamily::Mono {
             let unit = column_unit(field);
             let unit_size = ui.painter().measure_text(unit, font, None);
-            let x = room.max.x - unit_size.x;
+            let x = room.max.x - unit_size.x - CELL_PAD;
             if !unit.is_empty() {
                 ui.painter().text(
                     Pos2::new(x, room.center().y - unit_size.y * 0.5),
@@ -1043,7 +1112,11 @@ fn cell(
             let size = ui.painter().measure_text_family(&text, font, None, family);
             ui.painter().text_family(
                 Pos2::new(
-                    x - size.x - if unit.is_empty() { 0.0 } else { 4.0 },
+                    if field.key == "slot" {
+                        room.min.x + CELL_PAD
+                    } else {
+                        x - size.x - if unit.is_empty() { 0.0 } else { 4.0 }
+                    },
                     room.center().y - size.y * 0.5,
                 ),
                 &text,
@@ -1093,6 +1166,10 @@ fn cell(
 fn shown_text(field: &Field, value: &Value) -> String {
     match value {
         Value::Choice(case, _) => sentence(case),
+        Value::F32(n) => match decimals_of(column_unit(field)) {
+            Some((min, max)) => format_number(*n, min, max),
+            None => text_of(&field.kind, value).unwrap_or_default(),
+        },
         Value::Text(text) => text.replace(['\n', '\r'], " "),
         value => text_of(&field.kind, value).unwrap_or_default(),
     }
@@ -1204,9 +1281,7 @@ fn open_cell(ui: &mut Ui, open: &mut OpenCell, field: &Field) -> Option<Leave> {
     open.has_keys = edit.focused || is_new;
     if let Some(wrong) = &open.wrong {
         let style = ui.style();
-        let error = style.palette.warning;
-        let (rounding, width) = (style.rounding.small, style.metrics.border);
-        ui.painter().rect_stroke(room, rounding, width, error);
+        ui.painter().warning_edge(room, &style);
         show_tooltip_for(ui, room, wrong);
     }
     match (edit.submitted, edit.cancelled, open.has_keys) {
@@ -1367,7 +1442,9 @@ fn details(
                 .data_get::<String>(key_id)
                 .cloned()
                 .unwrap_or_else(|| row.clone());
+            let wrong = (key != row).then(|| state.wrong_key(&key)).flatten();
             let edit = FormRow::new("Key")
+                .warning(wrong.as_deref())
                 .help("Lowercase letters, digits and _")
                 .label_width(super::row_layout::label_width(
                     ui.available_size().x.min(DETAILS_W),
@@ -1378,17 +1455,12 @@ fn details(
                         .width(ui.available_size().x)
                         .show_full(ui)
                 });
-            let wrong = (key != row).then(|| state.wrong_key(&key)).flatten();
             if edit.inner.cancelled {
                 key = row.clone();
-            } else if edit.inner.submitted || !edit.inner.focused {
-                if key != row {
-                    let result = state.rename_row(&row, &key);
-                    tell(state, result);
-                    key = row.clone();
-                }
-            } else if let Some(wrong) = wrong {
-                Note::new(&wrong).warning().show(ui);
+            } else if (edit.inner.submitted || !edit.inner.focused) && key != row {
+                let result = state.rename_row(&row, &key);
+                tell(state, result);
+                key = row.clone();
             }
             ui.ctx_mut().memory.data_insert(key_id, key);
         }
@@ -1448,22 +1520,22 @@ fn details(
                     field.help = column_help(&field, true).to_string().into();
                     match &*field.key {
                         "amount" => {
-                            label = if kind == Some("Heal") {
-                                "Healing"
+                            field.help = if kind == Some("Heal") {
+                                "Health restored to the target."
                             } else {
-                                "Damage"
+                                "Damage dealt to each target."
                             }
-                            .into()
+                            .into();
                         }
                         "range_m" if kind == Some("NovaAoe") => label = "Radius".into(),
                         "cast_secs" | "cooldown_secs" if !timing => {
                             timing = true;
-                            super::pick_list::group_row(ui, "Timing and cost");
+                            SectionTitle::new("Timing and cost").show(ui);
                         }
                         _ => {}
                     }
                     if field.key == "range_m" || field.key == "amount" && kind == Some("Heal") {
-                        super::pick_list::group_row(ui, "Effect");
+                        SectionTitle::new("Effect").show(ui);
                     }
                 }
                 if let Some(saved) = state
@@ -1485,12 +1557,7 @@ fn details(
                             style.metrics.control_height,
                         ),
                     );
-                    ui.painter().rect_stroke(
-                        rect,
-                        style.rounding.widget,
-                        style.metrics.border,
-                        style.palette.warning,
-                    );
+                    ui.painter().warning_edge(rect, &style);
                 }
             }
         });
@@ -1506,6 +1573,13 @@ fn details(
         unknown_fields(ui, icons, state, &row);
         ui.add_space(6.0);
     });
+}
+
+fn row_actions(ui: &mut Ui, state: &mut TableEditorState) {
+    let Some(row) = state.selected().map(String::from) else {
+        return;
+    };
+    let is_one_row = state.is_one_row();
     let changed = state
         .saved(&row)
         .is_some_and(|saved| Some(saved) != state.row(&row));
@@ -1515,11 +1589,28 @@ fn details(
     let revert = Button::new(if is_one_row { "Revert" } else { "Revert Row" })
         .tooltip("Back to the last saved values")
         .blocked((!changed).then_some("No changes since the last save"));
-    let reset = Button::new("Restore Defaults")
-        .tooltip("Replace all fields with their default values (Ctrl+Z to undo)")
-        .blocked(defaults.then_some("All fields already have their default values"));
+    let reset = Button::new(if ui.available_size().x < 205.0 {
+        "Reset Row"
+    } else {
+        "Restore Defaults"
+    })
+    .tooltip("Replace all fields with their default values (Ctrl+Z to undo)")
+    .blocked(defaults.then_some("All fields already have their default values"));
     let bar = ButtonBar::new().right(reset).right(revert);
-    match bar.show(ui) {
+    let mut area = ui.available();
+    area.max.x = area
+        .max
+        .x
+        .min(area.min.x + DETAILS_W - super::row_layout::END_W);
+    let id = ui.alloc_id("row actions");
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    match ui
+        .run_at(area, Direction::TopDown, id, options, |ui| bar.show(ui))
+        .0
+    {
         Some(0) => state.reset_row(&row),
         Some(1) => state.revert_row(&row),
         _ => {}

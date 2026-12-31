@@ -480,6 +480,10 @@ fn a_broken_row_can_be_put_right_and_comes_back() {
     let mut open = open("broken", &text);
     let before = open.state.table().write();
     assert_eq!(open.state.mistakes().len(), 2);
+    open.set("strike", "amount", 7.0);
+    assert!(open.state.save(&open.file).is_err());
+    assert_eq!(std::fs::read_to_string(&open.file).unwrap(), text);
+    open.state.undo();
     open.state.view.only_mistakes = true;
     assert_eq!(open.shown(), ["nova", "Heal"]);
     open.type_in("nova", "mana_cost", "40");
@@ -685,22 +689,45 @@ fn rename_preserves_row_order_and_undo() {
 }
 
 #[test]
+fn name_column_follows_names_and_keys_but_skips_scrubs() {
+    let mut tab = open("name_width", ABILITIES);
+    let measure = |s: &str| s.len() as f32 * 8.0;
+    let width = tab.state.name_width(12.0, measure);
+    assert_eq!(width, 8.0 * 8.0 + 34.0 + 24.0);
+    tab.set("strike", "amount", 7.0);
+    assert_eq!(
+        tab.state
+            .name_width(12.0, |_| panic!("unexpected measurement")),
+        width
+    );
+    tab.type_in("nova", "name", &"Long".repeat(12));
+    assert!(tab.state.close_cell());
+    assert_eq!(tab.state.name_width(12.0, measure), 320.0);
+    tab.state.undo();
+    assert_eq!(tab.state.name_width(12.0, measure), width);
+}
+
+#[test]
 fn tab_skips_unused_ability_fields_in_both_directions() {
     let mut tab = open("ability_nav", ABILITIES);
     let state = &mut tab.state;
-    assert_eq!(state.columns().len(), 5);
+    let compact = state.columns();
+    assert_eq!(compact.len(), 5);
     state.all_fields = true;
-    state.marked = Some(("strike".into(), name("slot")));
+    let all = state.columns();
+    assert!(all.len() > compact.len());
+    assert!(all.iter().zip(compact).all(|(a, b)| a.key == b.key));
+    state.marked = Some(("strike".into(), name("cooldown_secs")));
     state.step_mark(1);
-    assert_eq!(state.marked, Some(("strike".into(), name("cooldown_secs"))));
-    state.marked = Some(("strike".into(), name("amount")));
+    assert_eq!(state.marked, Some(("strike".into(), name("mana_cost"))));
+    state.marked = Some(("strike".into(), name("range_m")));
     state.step_mark(1);
     assert_eq!(state.marked, Some(("firebolt".into(), name("name"))));
     state.step_mark(-1);
-    assert_eq!(state.marked, Some(("strike".into(), name("amount"))));
-    state.go_to("heal");
+    assert_eq!(state.marked, Some(("strike".into(), name("range_m"))));
+    state.marked = Some(("heal".into(), name("mana_cost")));
     state.step_mark(-1);
-    assert_eq!(state.marked, Some(("heal".into(), name("mana_cost"))));
+    assert_eq!(state.marked, Some(("heal".into(), name("cast_secs"))));
 }
 
 #[test]

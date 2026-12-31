@@ -104,7 +104,7 @@ impl DocumentFrame<'_> {
         actions: impl FnOnce(&mut Ui, &mut T),
     ) {
         let st = ui.style();
-        let rect = ui.available();
+        let rect = Rect::from_min_size(ui.cursor(), ui.available_size());
         let height = st.metrics.control_height + 12.0;
         let y = (rect.max.y - height).max(rect.min.y);
         let sheet = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, y));
