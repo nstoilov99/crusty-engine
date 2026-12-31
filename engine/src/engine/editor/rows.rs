@@ -210,8 +210,11 @@ pub(super) struct About<'a> {
     pub help_key: &'a str,
     /// See [`LabelOf::mark`].
     pub mark: &'a str,
-    /// How many objects the row stands for, if they do not have the same in it. Else 0.
-    pub mixed: usize,
+    /// How many objects the row stands for: a new value is for all of them. 0 if it is only
+    /// to read.
+    pub count: usize,
+    /// They do not have the same value.
+    pub is_mixed: bool,
 }
 
 impl<'a> About<'a> {
@@ -227,7 +230,8 @@ impl<'a> About<'a> {
             is_changed: false,
             help_key: "",
             mark: "",
-            mixed: 0,
+            count: 0,
+            is_mixed: false,
         }
     }
 
@@ -243,7 +247,8 @@ impl<'a> About<'a> {
             is_changed: false,
             help_key: "",
             mark: "",
-            mixed: 0,
+            count: 0,
+            is_mixed: false,
         }
     }
 }
@@ -324,11 +329,11 @@ fn more_of(about: &About<'_>) -> String {
         (_, key) => format!("{key} for more"),
     };
     // What somebody types in a row of several is for all of them.
-    let mixed = match about.mixed {
-        0 => String::new(),
-        count => format!("A new value replaces those of all {count}"),
+    let of_all = match about.count {
+        0 | 1 => String::new(),
+        count => format!("A new value is for all {count} entities"),
     };
-    let parts = [mixed, limits, key];
+    let parts = [of_all, limits, key];
     let parts: Vec<_> = parts.iter().filter(|it| !it.is_empty()).cloned().collect();
     parts.join("  \u{b7}  ")
 }
@@ -434,7 +439,7 @@ pub(super) fn cell_widths(width: f32, count: usize) -> (f32, f32) {
 /// Whether the word for values that are not the same has room in the field of an axis that
 /// is this wide.
 pub(super) fn mixed_fits(ui: &mut Ui, width: f32) -> bool {
-    width >= DragValue::width_with_axis(ui, MIXED)
+    width >= DragValue::mixed_width(ui)
 }
 
 /// The numbers of a vector, each with the colour and the letter of its axis. The `unit` is
@@ -576,13 +581,11 @@ impl<'a> Rows<'a> {
         self.below(Step::Field(field.key.clone()), |rows| {
             let earlier = rows.requests.len();
             let about = About {
+                is_mixed: !matches!(shown, Value::Struct(_)) && rows.is_mixed(shown),
                 is_changed: is_own || matches!(end, Some(End::Reset(_))),
                 help_key: rows.help_key,
                 mark: rows.mark,
-                mixed: match rows.is_mixed(shown) {
-                    true => rows.others.len() + 1,
-                    false => 0,
-                },
+                count: rows.others.len() + 1,
                 ..About::of(label, field)
             };
             if rows.node(ui, &about, &field.kind, shown, end) {
@@ -1064,6 +1067,10 @@ impl<'a> Rows<'a> {
     ) -> (bool, R) {
         let Line { line, room } = line(ui, about, self.indent());
         ui.named_field(about.label, |ui| {
+            // First: a button in the row says what it does instead.
+            if about.is_mixed {
+                show_tooltip_for(ui, room, &format!("{MIXED}\n{}", more_of(about)));
+            }
             let result = value(self, ui, room);
             let show = |end: End<'_>| end.show(ui, self.id, line, self.icons);
             (end.is_some_and(show), result)
