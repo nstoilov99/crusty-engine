@@ -113,16 +113,13 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut SoundDoc, panel: &Panel) {
     line.paint_bounds(ui);
     line.playhead(ui, id.with("playhead"), doc.now, &mut doc.seen);
     line.bar(ui, id.with("bar"), &mut doc.seen);
-    if !doc.has_device {
-        cannot_hear(ui, below, panel);
-    }
 }
 
 /// Which ear it is for. Beside the playhead at the start, not under it.
 fn lane_name(ui: &mut Ui, lane: Rect, name: &str) {
     let style = ui.style();
     let chip = Rect::from_min_size(lane.min + Vec2::new(18.0, 6.0), Vec2::splat(18.0));
-    let (font, color) = (style.fonts.small, style.palette.text_secondary);
+    let (font, color) = (style.fonts.body, style.palette.text);
     let mut painter = ui.painter();
     painter.rect_filled(chip, style.rounding.small, style.palette.elevated);
     let at = chip.center() - painter.measure_text(name, font, None) * 0.5;
@@ -173,7 +170,7 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut SoundDoc, panel: &Panel) {
         length: doc.length,
         blocked: (!doc.has_device).then_some(NO_DEVICE),
     };
-    let (wish, _) = transport.with_step(ui, bar, panel, STEP);
+    let (wish, left) = transport.with_step(ui, bar, panel, STEP);
     match wish {
         Some(Wish::PlayOrPause) => doc.play_or_pause(),
         Some(Wish::ToStart) => doc.stop(),
@@ -194,29 +191,36 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut SoundDoc, panel: &Panel) {
     if all.clicked || panel.has_key(ui, Key::Char('f')) {
         doc.seen = Seen::default();
     }
+    if !doc.has_device {
+        let room = Rect::from_min_max(
+            Pos2::new(left, bar.min.y),
+            Pos2::new(button - pad, bar.max.y),
+        );
+        cannot_hear(ui, room, panel);
+    }
 }
 
-/// Over the wave, at the top.
-fn cannot_hear(ui: &mut Ui, wave: Rect, panel: &Panel) {
+/// In the bar, beside the buttons that do nothing for that reason.
+fn cannot_hear(ui: &mut Ui, room: Rect, panel: &Panel) {
     const SIGN: f32 = 16.0;
-    const HEIGHT: f32 = 28.0;
+    const TEXT: &str = "No audio device: nothing can be heard";
+    if room.width() < SIGN {
+        return;
+    }
     let style = ui.style();
-    let pad = style.spacing.padding;
-    let text = "No audio device: nothing can be heard";
-    let words = ui.painter().measure_text(text, style.fonts.body, None).x;
-    let width = (words + SIGN + 6.0 + 2.0 * pad).min(wave.width());
-    let at = Pos2::new(wave.center().x - width * 0.5, wave.min.y + pad);
-    let room = Rect::from_min_size(at, Vec2::new(width, HEIGHT));
-    let mut painter = ui.painter();
-    painter.rect_filled(room, style.rounding.widget, style.palette.elevated);
-    painter.rect_stroke(room, style.rounding.widget, 1.0, style.palette.stroke);
+    let left = room.min.x + SIGN + 6.0;
+    let words = ui.painter().measure_text(TEXT, style.fonts.body, None).x;
+    let end = (left + words).min(room.max.x);
     if let Some(icon) = panel.icon("warning") {
-        let at = Pos2::new(room.min.x + pad + SIGN * 0.5, room.center().y);
+        let at = Pos2::new(room.min.x + SIGN * 0.5, room.center().y);
         paint_icon(ui, icon, at, SIGN, own_colors(false));
     }
-    let left = room.min.x + pad + SIGN + 6.0;
-    let width = (room.max.x - left).max(1.0);
-    line_text(ui, left, room, width, text, style.palette.text);
+    let width = room.max.x - left;
+    // In a narrow tab the sign is left, and says it under the pointer.
+    if width > words * 0.5 {
+        line_text(ui, left, room, width, TEXT, style.palette.text);
+    }
+    let room = Rect::from_min_max(room.min, Pos2::new(end, room.max.y));
     ui.name_next("no device");
     let id = Id::new("no audio device");
     ui.record_named(id, WidgetKind::Label, NO_DEVICE, room);
@@ -251,7 +255,7 @@ fn details(ui: &mut Ui, doc: &mut SoundDoc, panel: &mut Panel) {
         let text = "Preview only. Set volume, pitch and looping on the Audio Emitter in the scene.";
         note(ui, Note::new(text));
     });
-    let nothing = "Nothing yet. Add an Audio Emitter to an object and choose this sound in it.";
+    let nothing = "Nothing yet. Add an Audio Emitter to an entity and choose this sound in it.";
     facts::used_by(ui, &doc.path, nothing, panel);
     facts::about(ui, &doc.facts, None);
 }

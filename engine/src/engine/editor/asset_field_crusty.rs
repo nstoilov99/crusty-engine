@@ -31,10 +31,6 @@ const TILE: f32 = 44.0;
 const TILE_GAP: f32 = 6.0;
 /// Of the picture of a kind in the tile.
 const KIND: f32 = 28.0;
-/// With less room than this for the name, the two keys are on a line of their own.
-const LEAST_NAME: f32 = 128.0;
-/// Between the name and the keys below it.
-const LINE_GAP: f32 = 2.0;
 
 /// The name of an asset as a field and a list show it: without the folders and the
 /// ending, which the picture and the tooltip tell.
@@ -70,33 +66,11 @@ fn in_order(a: &str, b: &str) -> std::cmp::Ordering {
     parts(a).cmp(&parts(b)).then_with(|| a.cmp(b))
 }
 
-/// Where the parts of the field are.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Layout {
-    /// The tile, the name and the keys in one line.
-    Beside,
-    /// The keys are below the name, at its right end.
-    Below,
-    /// Without a tile: the picture is in the field of the name, the keys are behind it.
-    Compact,
-}
-
-impl Layout {
-    fn height(self) -> f32 {
-        match self {
-            Self::Beside => TILE,
-            Self::Below => FIELD_H + LINE_GAP + ICON_BUTTON,
-            Self::Compact => FIELD_H,
-        }
-    }
-
-    /// How far below the top the field of the name is.
-    fn name_y(self) -> f32 {
-        match self {
-            Self::Beside => (TILE - FIELD_H) * 0.5,
-            Self::Below | Self::Compact => 0.0,
-        }
-    }
+/// What one tells apart by its picture: it has a tile, and its label is above it. The others, a
+/// map or a clip, are rows like every other.
+fn has_picture(ty: AssetType) -> bool {
+    use AssetType::{Material, Mesh, Model, Prefab};
+    matches!(ty, Mesh | Model | Material | Prefab)
 }
 
 /// The field of an asset without a row around it: the picture with the colour of the
@@ -109,7 +83,7 @@ impl Layout {
 ///     is_compact: true,
 ///     ..AssetSlot::new(id, "Preview Mesh", &[AssetType::Mesh])
 /// };
-/// // In a `FormRow`: `.height(slot.height(ui, width))`.
+/// // In a `FormRow`: `.height(slot.height())`.
 /// if let Some(path) = slot.show(ui, &mesh, asset_browser, icons) {
 ///     mesh = path;
 /// }
@@ -125,7 +99,7 @@ pub(super) struct AssetSlot<'a> {
     pub mixed: bool,
     /// What the tooltip says below "Mixed".
     pub more: &'a str,
-    /// One line of the height of a control, for a list of them.
+    /// One line of the height of a control also for what has a picture, for a list of them.
     pub is_compact: bool,
     /// The row that it is in has the picture.
     pub has_no_picture: bool,
@@ -148,8 +122,6 @@ pub(super) struct AssetSlot<'a> {
     pub note: Option<&'a str>,
     /// The list alone, without the two keys: a cell of a table, whose row has them in its menu.
     pub is_bare: bool,
-    /// Without the key that shows the file in the asset browser: a menu has it.
-    pub no_locate: bool,
 }
 
 impl<'a> AssetSlot<'a> {
@@ -171,34 +143,29 @@ impl<'a> AssetSlot<'a> {
             empty_label: "None",
             note: None,
             is_bare: false,
-            no_locate: false,
         }
     }
 
     /// Whatever is set in it: nothing moves when that changes.
-    fn layout(&self, width: f32) -> Layout {
-        if self.is_compact {
-            return Layout::Compact;
-        }
-        let name = width - TILE - TILE_GAP - GAP - self.buttons_width();
-        match name >= LEAST_NAME {
-            true => Layout::Beside,
-            false => Layout::Below,
+    fn has_tile(&self) -> bool {
+        !self.is_compact && has_picture(self.types[0])
+    }
+
+    pub fn height(&self) -> f32 {
+        match self.has_tile() {
+            true => TILE,
+            false => FIELD_H,
         }
     }
 
-    /// How high it is with this much room.
-    pub fn height(&self, width: f32) -> f32 {
-        self.layout(width).height()
+    /// The key that shows the asset, which one that cannot be changed has, too.
+    fn has_locate(&self) -> bool {
+        !(self.in_window || self.is_bare)
     }
 
-    fn has_keys(&self) -> bool {
+    /// The key that takes what is selected in the asset browser.
+    fn has_eyedropper(&self) -> bool {
         !(self.is_read_only || self.in_window || self.is_bare)
-    }
-
-    /// The eyedropper and the key that shows the asset.
-    fn buttons_width(&self) -> f32 {
-        keys_width(!self.no_locate)
     }
 
     /// At the cursor, as wide as the room there. Returns the path that the user chose,
@@ -212,7 +179,7 @@ impl<'a> AssetSlot<'a> {
     ) -> Option<String> {
         let end = if self.ends_like_rows { END_W } else { 0.0 };
         let width = (ui.available_size().x - end).max(0.0);
-        let rect = ui.allocate(Vec2::new(width, self.height(width)));
+        let rect = ui.allocate(Vec2::new(width, self.height()));
         self.draw(ui, rect, path, asset_browser, icons)
     }
 
@@ -231,7 +198,7 @@ impl<'a> AssetSlot<'a> {
         let primary_type = allowed_types[0];
         let tcol = type_color(primary_type);
         let type_icon = icons.get(primary_type.icon()).copied();
-        let layout = self.layout(rect.width());
+        let has_tile = self.has_tile();
 
         // Resolve the current reference. A clip of a model is `file#clip`.
         let (source, clip) = split_clip(path);
@@ -258,27 +225,23 @@ impl<'a> AssetSlot<'a> {
         let icon = type_icon.filter(|_| !path.is_empty());
 
         // One that does nothing is not there.
-        let can_locate = !self.no_locate && meta.is_some();
+        let locate = meta.as_ref().filter(|_| self.has_locate());
+        let locate = locate.map(|meta| meta.id);
         // At the right end in all, so that they are below each other in a panel.
-        let keys_y = match layout {
-            Layout::Below => rect.min.y + FIELD_H + LINE_GAP,
-            _ => rect.center().y - ICON_BUTTON * 0.5,
-        };
-        let buttons = Pos2::new(rect.max.x - keys_width(can_locate), keys_y);
+        let keys = usize::from(self.has_eyedropper()) + usize::from(locate.is_some());
+        let keys_w = keys as f32 * (ICON_BUTTON + GAP);
+        let keys_y = rect.center().y - ICON_BUTTON * 0.5;
+        let buttons = Pos2::new(rect.max.x - keys_w + GAP, keys_y);
         let tile = Rect::from_min_size(rect.min, Vec2::splat(TILE));
-        let name_x = match layout {
-            Layout::Compact => rect.min.x,
-            _ => tile.max.x + TILE_GAP,
+        let name_x = match has_tile {
+            true => tile.max.x + TILE_GAP,
+            false => rect.min.x,
         };
-        let name_end = match layout != Layout::Below && self.has_keys() {
-            true => buttons.x - GAP,
-            false => rect.max.x,
-        };
-        let name_at = Pos2::new(name_x, rect.min.y + layout.name_y());
-        let name_size = Vec2::new((name_end - name_x).max(0.0), FIELD_H);
+        let name_at = Pos2::new(name_x, rect.center().y - FIELD_H * 0.5);
+        let name_size = Vec2::new((rect.max.x - keys_w - name_x).max(0.0), FIELD_H);
         let name_rect = Rect::from_min_size(name_at, name_size);
 
-        if layout != Layout::Compact {
+        if has_tile {
             let palette = style.palette;
             ui.painter().rect_filled(tile, 3.0, palette.window);
             ui.painter().rect_stroke(tile, 3.0, 1.0, palette.stroke);
@@ -325,12 +288,13 @@ impl<'a> AssetSlot<'a> {
             name => (name, style.palette.text),
         };
         if self.is_read_only {
-            // It has no keys, and is where the name is while it can be changed.
+            // It is where the name is while it can be changed.
             let slot = name_rect;
-            let icon = icon.filter(|_| layout == Layout::Compact);
+            let icon = thumb_tex.or(icon).filter(|_| !has_tile && !self.in_window);
             ReadSlot::new(text)
                 .color(color)
-                .icon(icon.filter(|_| !self.in_window))
+                .icon(icon)
+                .note(self.note.unwrap_or_default())
                 .show_in(ui, slot);
             ui.name_next(self.name);
             if let Some(node) = ui.record(pid.with("read"), WidgetKind::Label, "", slot) {
@@ -341,7 +305,12 @@ impl<'a> AssetSlot<'a> {
                 None => shown.to_string(),
             };
             if !title.is_empty() {
-                Tooltip::new(title).path(path).show_for(ui, rect);
+                Tooltip::new(title).path(path).show_for(ui, slot);
+            }
+            if let Some(asset) = locate {
+                if self.key(ui, buttons, "locate", "Show in Assets", icons) {
+                    asset_browser.show_asset(asset);
+                }
             }
             return None;
         }
@@ -357,7 +326,7 @@ impl<'a> AssetSlot<'a> {
             script_value: if self.mixed { MIXED } else { path },
             shown: text,
             color,
-            picture: (layout == Layout::Compact && !path.is_empty())
+            picture: (!has_tile && !path.is_empty())
                 .then_some(picture)
                 .filter(|_| !self.in_window && !self.has_no_picture),
             note: match (missing, self.parent) {
@@ -402,25 +371,8 @@ impl<'a> AssetSlot<'a> {
         if let Some(asset) = ui.dnd_drop_target::<DragAsset>(rect).filter(|a| fits(a)) {
             chosen = Some(with_slashes(&asset.path));
         }
-        let no_room = UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        };
         let mut place = buttons;
-        let mut button = |ui: &mut Ui, key: &str, tip: &str, icon: &str| {
-            let at = Rect::from_min_size(place, Vec2::splat(ICON_BUTTON));
-            place.x += ICON_BUTTON + GAP;
-            let button = icon_button(ui, icons.get(icon).copied(), tip).at(at);
-            let across = Direction::LeftToRight;
-            let (clicked, _) = ui.run_at(at, across, pid.with(key), no_room, |ui| {
-                ui.named(self.name, |ui| {
-                    ui.name_next(key);
-                    button.show(ui).clicked
-                })
-            });
-            clicked
-        };
-        if self.has_keys() {
+        if self.has_eyedropper() {
             let tip = match &browser_pick {
                 Some(pick) => format!("Use {} from Assets", asset_name(pick)),
                 None => format!(
@@ -428,16 +380,17 @@ impl<'a> AssetSlot<'a> {
                     a(primary_type)
                 ),
             };
-            if button(ui, "use selection", &tip, "eyedropper") {
+            if self.key(ui, place, "use selection", &tip, icons) {
                 if browser_pick.is_none() {
                     asset_browser.show_panel();
                 }
                 chosen = browser_pick;
             }
+            place.x += ICON_BUTTON + GAP;
         }
-        if let Some(meta) = meta.filter(|_| self.has_keys() && can_locate) {
-            if button(ui, "locate", "Show in Assets", "locate") {
-                asset_browser.show_asset(meta.id);
+        if let Some(asset) = locate {
+            if self.key(ui, place, "locate", "Show in Assets", icons) {
+                asset_browser.show_asset(asset);
             }
         }
 
@@ -462,19 +415,40 @@ impl<'a> AssetSlot<'a> {
         }
         chosen
     }
-}
 
-/// Of the two keys behind a name, or of the eyedropper alone.
-fn keys_width(can_locate: bool) -> f32 {
-    match can_locate {
-        true => 2.0 * ICON_BUTTON + GAP,
-        false => ICON_BUTTON,
+    /// One of the keys behind the name. Returns whether it was clicked.
+    fn key(
+        &self,
+        ui: &mut Ui,
+        at: Pos2,
+        name: &str,
+        tip: &str,
+        icons: &HashMap<String, TextureId>,
+    ) -> bool {
+        let icon = match name {
+            "locate" => "locate",
+            _ => "eyedropper",
+        };
+        let at = Rect::from_min_size(at, Vec2::splat(ICON_BUTTON));
+        let button = icon_button(ui, icons.get(icon).copied(), tip).at(at);
+        let no_room = UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        };
+        let across = Direction::LeftToRight;
+        let (clicked, _) = ui.run_at(at, across, self.id.with(name), no_room, |ui| {
+            ui.named(self.name, |ui| {
+                ui.name_next(name);
+                button.show(ui).clicked
+            })
+        });
+        clicked
     }
 }
 
-/// The row of an asset in the Inspector: the label, the [`AssetSlot`], and the way back
-/// at its end. With nothing in it, or with several that are not the same, it is a row like
-/// every other. The picture, and the label above where there is no room, come with an asset.
+/// The row of an asset in the Inspector: the label, the [`AssetSlot`], and the way back at its
+/// end. One with a tile has the label above it, whether something is set or not: what is below
+/// stays where it is.
 pub(super) struct AssetField<'a> {
     pub id: Id,
     pub label: &'a str,
@@ -492,8 +466,10 @@ pub(super) struct AssetField<'a> {
     pub mixed: bool,
     /// It is not the default, or not that of the prefab.
     pub is_changed: bool,
-    /// See [`AssetSlot::no_locate`].
-    pub no_locate: bool,
+    /// See [`AssetSlot::note`].
+    pub note: Option<&'a str>,
+    /// See [`AssetSlot::empty_label`].
+    pub empty_label: &'a str,
     /// See [`AssetSlot::is_read_only`].
     pub is_read_only: bool,
     /// See [`AssetSlot::parent`].
@@ -522,7 +498,8 @@ impl<'a> AssetField<'a> {
             can_be_none: true,
             mixed: false,
             is_changed: false,
-            no_locate: false,
+            note: None,
+            empty_label: "None",
             is_read_only: false,
             parent: None,
             window_thumbs: None,
@@ -533,34 +510,28 @@ impl<'a> AssetField<'a> {
         }
     }
 
-    /// The label is above the slot where the column is too narrow for all of it in one line.
-    fn label_above(&self, width: f32, path: &str) -> f32 {
-        let beside = width - label_width(width) - END_W;
-        match self.slot(path).layout(beside) {
-            Layout::Below => LABEL_ABOVE_H,
-            _ => 0.0,
+    /// How much room the label has above the slot.
+    fn label_above(&self) -> f32 {
+        match self.slot().has_tile() {
+            true => LABEL_ABOVE_H,
+            false => 0.0,
         }
     }
 
-    /// The line of the name in a row that is this wide and shows `path`, from the top of the
-    /// row: for a button at its end.
-    pub fn line(&self, width: f32, path: &str) -> Rect {
-        let above = self.label_above(width, path);
-        let room = match above > 0.0 {
-            true => width - self.indent - END_W,
-            false => width - label_width(width) - END_W,
-        };
-        let y = above + self.slot(path).layout(room).name_y();
+    /// The line of the name in a row that is this wide, from the top of the row: for a button at
+    /// its end.
+    pub fn line(&self, width: f32) -> Rect {
+        let y = self.label_above() + (self.slot().height() - FIELD_H) * 0.5;
         Rect::from_min_size(Pos2::new(0.0, y), Vec2::new(width, FIELD_H))
     }
 
-    fn slot(&self, path: &str) -> AssetSlot<'a> {
+    fn slot(&self) -> AssetSlot<'a> {
         AssetSlot {
-            is_compact: self.mixed || path.is_empty(),
             can_be_none: self.can_be_none,
             mixed: self.mixed,
             more: self.more,
-            no_locate: self.no_locate,
+            note: self.note,
+            empty_label: self.empty_label,
             is_read_only: self.is_read_only,
             parent: self.parent,
             window_thumbs: self.window_thumbs,
@@ -576,20 +547,20 @@ impl<'a> AssetField<'a> {
         asset_browser: &mut AssetBrowserPanel,
         icons: &HashMap<String, TextureId>,
     ) -> (bool, Option<String>) {
-        let slot = self.slot(path);
-        let is_compact = slot.is_compact;
+        let slot = self.slot();
+        let has_tile = slot.has_tile();
         let width = ui.available_size().x;
         let column = label_width(width);
-        let above = self.label_above(width, path);
+        let above = self.label_above();
         // Where the field starts, and the room of the label.
         let (label_w, label_room) = match above > 0.0 {
             true => (self.indent, width - self.indent - END_W),
             false => (column, column - self.indent),
         };
         let room = (width - label_w - END_W).max(0.0);
-        let row = ui.allocate(Vec2::new(width, above + slot.height(room)));
+        let row = ui.allocate(Vec2::new(width, above + slot.height()));
         // That of the name, for all that is beside it.
-        let line = self.line(width, path).translate(row.min.to_vec2());
+        let line = self.line(width).translate(row.min.to_vec2());
         let label_y = if above > 0.0 { row.min.y } else { line.min.y };
         let name = Pos2::new(row.min.x + self.indent, label_y);
         let name = Rect::from_min_max(name, row.max);
@@ -635,7 +606,7 @@ impl<'a> AssetField<'a> {
             });
             ui.allocate(Vec2::new(width, used.height()));
         }
-        if !is_compact {
+        if has_tile {
             // Apart from the next tile.
             ui.add_space(4.0);
         }
@@ -813,36 +784,43 @@ mod tests {
     }
 
     #[test]
-    fn the_slot_is_one_line_where_the_name_has_room() {
+    fn what_is_told_by_its_picture_has_a_tile_and_the_others_are_rows() {
+        let field = |ty: &'static [AssetType]| AssetField::new(Id::new(""), "", ty);
+        for ty in [
+            &[AssetType::Mesh],
+            &[AssetType::Material],
+            &[AssetType::Prefab],
+        ] {
+            let empty = field(ty);
+            let height = LABEL_ABOVE_H + 44.0;
+            assert_eq!(empty.label_above() + empty.slot().height(), height);
+            // The name is in the middle of the tile.
+            assert_eq!(empty.line(300.0).min.y, LABEL_ABOVE_H + 10.0);
+            let several = AssetField {
+                mixed: true,
+                ..empty
+            };
+            assert_eq!(several.label_above() + several.slot().height(), height);
+        }
+        for ty in [
+            &[AssetType::Texture],
+            &[AssetType::Animation],
+            &[AssetType::Curve],
+        ] {
+            assert_eq!(field(ty).label_above(), 0.0);
+            assert_eq!(field(ty).slot().height(), FIELD_H);
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_changed_can_be_found() {
         let slot = AssetSlot::new(Id::new(""), "", &[AssetType::Mesh]);
-        // The tile, the name, the two keys, and what is between them.
-        let least = 44.0 + 6.0 + 128.0 + 4.0 + 48.0;
-        assert_eq!(slot.layout(least), Layout::Beside);
-        assert_eq!(slot.layout(least - 1.0), Layout::Below);
-        assert_eq!((slot.height(least), slot.height(least - 1.0)), (44.0, 48.0));
-        // What is only read has no keys, and nothing moves for that.
+        assert!(slot.has_eyedropper() && slot.has_locate());
         let read = AssetSlot {
             is_read_only: true,
             ..slot
         };
-        assert_eq!(read.layout(least - 1.0), Layout::Below);
-    }
-
-    #[test]
-    fn a_row_with_no_picture_is_like_every_other() {
-        let field = AssetField::new(Id::new(""), "", &[AssetType::Mesh]);
-        // Narrow: with an asset the label is above the slot.
-        let width = 280.0;
-        assert_eq!(field.label_above(width, "a.mesh"), LABEL_ABOVE_H);
-        let several = AssetField {
-            mixed: true,
-            ..AssetField::new(Id::new(""), "", &[AssetType::Mesh])
-        };
-        for (field, path) in [(field, ""), (several, "a.mesh")] {
-            assert_eq!(field.label_above(width, path), 0.0);
-            assert_eq!(field.line(width, path).min.y, 0.0);
-            assert_eq!(field.slot(path).height(width), FIELD_H);
-        }
+        assert!(!read.has_eyedropper() && read.has_locate());
     }
 
     #[test]

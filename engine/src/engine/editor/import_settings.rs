@@ -3,13 +3,12 @@
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::widgets::{
-    format_number, segmented_control_named, segmented_width, Checkbox, DragValue, FormRow, Note,
-    ReadSlot,
+    format_number, segmented_control_named, segmented_width, Checkbox, DragValue, FormRow, ReadSlot,
 };
 use glam::Vec3;
 
 use super::row_layout::{draw_label, LabelOf, END_W, LABEL_ABOVE_H};
-use super::settings_rows::{below, choice, GAP};
+use super::settings_rows::{choice, GAP};
 use crate::engine::assets::mesh_import::{MeshImportSettings, UpAxis};
 use crate::engine::math::axes::FROM_Z_UP_READ_AS_Y_UP;
 use crusty_gui::math::Vec2;
@@ -64,6 +63,15 @@ impl FileUnit {
 
     fn label(self) -> &'static str {
         match self {
+            Self::Metres => "m",
+            Self::Centimetres => "cm",
+            Self::Custom => "Custom",
+        }
+    }
+
+    /// What a script calls it.
+    fn name(self) -> &'static str {
+        match self {
             Self::Metres => "Metres",
             Self::Centimetres => "Centimetres",
             Self::Custom => "Custom",
@@ -95,10 +103,10 @@ fn strange_height(height: f32, scale: f32) -> Option<(&'static str, Option<FileU
     const SMALL: f32 = 0.05;
     let (why, unit) = match () {
         _ if height >= HIGH => (
-            "Very high. Is the file in centimetres?",
+            "Very high. Is the file in centimeters?",
             FileUnit::Centimetres,
         ),
-        _ if height <= SMALL => ("Very small. Is the file in metres?", FileUnit::Metres),
+        _ if height <= SMALL => ("Very small. Is the file in meters?", FileUnit::Metres),
         _ => return None,
     };
     let other = unit.scale().map(|it| height / scale * it);
@@ -155,15 +163,9 @@ impl ImportRows<'_> {
             self.what_row(ui, settings);
         }
         self.unit_rows(ui, settings);
+        self.height_row(ui, settings);
         if !says_what_is_up(self.source) {
             self.up_row(ui, settings);
-        }
-        if let Some(height) = self.height(settings) {
-            let height = format_number(height, 1, 2);
-            let help = "How high the model is with these units";
-            self.row("Height in the game", help).show(ui, |ui| {
-                ReadSlot::number(&height, "m").show(ui);
-            });
         }
         // Clips alone have none of this.
         if !settings.animation_only {
@@ -249,16 +251,10 @@ impl ImportRows<'_> {
             FileUnit::Custom => format_number(was, 1, 4),
             unit => unit.label().into(),
         });
-        let height = self.height(settings);
-        let strange = height.and_then(|height| strange_height(height, settings.scale));
-        let other = strange.and_then(|(_, unit)| unit);
-        let does = other.map(|unit| format!("Use {}", unit.label()));
-        let help = "The units used by the source file. The game uses metres.";
+        let help = "The units used by the source file. The game uses meters.";
         let labels = FileUnit::ALL.map(FileUnit::label);
-        let short = ["m", "cm", "Custom"];
-        let full = segmented_width(ui, &labels);
         // Beside its label if it can be, as the rows around it.
-        let above = segmented_width(ui, &short) > self.width(ui) - self.label_w;
+        let above = segmented_width(ui, &labels) > self.width(ui) - self.label_w;
         let label = "Units in file";
         if above {
             self.label_above(ui, label, help, was.is_some());
@@ -273,8 +269,7 @@ impl ImportRows<'_> {
         let row = row.show(ui, |ui| {
             let size = Vec2::new(ui.available_size().x, ui.style().metrics.control_height);
             let rect = ui.allocate(size);
-            let words = if size.x < full { short } else { labels };
-            let named = std::array::from_fn::<_, 3, _>(|i| (labels[i], words[i]));
+            let named = FileUnit::ALL.map(|unit| (unit.name(), unit.label()));
             let active = FileUnit::ALL
                 .iter()
                 .position(|it| *it == unit)
@@ -284,17 +279,6 @@ impl ImportRows<'_> {
                 unit = FileUnit::ALL[i];
             }
         });
-        let fix = strange.is_some_and(|(why, _)| {
-            let left = if above { 0.0 } else { self.label_w };
-            ui.named("The file is in", |ui| {
-                below(ui, left, f32::MAX, |ui| {
-                    Note::new(why).button(does.as_deref()).show(ui)
-                })
-            })
-        });
-        if let Some(other) = other.filter(|_| fix) {
-            unit = other;
-        }
         if unit != before {
             settings.scale = unit.scale().unwrap_or(settings.scale);
         }
@@ -307,7 +291,7 @@ impl ImportRows<'_> {
             ui.ctx_mut().memory.data_remove::<f32>(own);
             return;
         }
-        let row = self.row("Metres per unit", "So many metres is 1 of the file");
+        let row = self.row("Meters per unit", "So many meters is 1 of the file");
         row.show(ui, |ui| {
             let width = ui.available_size().x;
             DragValue::new(&mut settings.scale)
@@ -320,6 +304,29 @@ impl ImportRows<'_> {
                 .show(ui);
         });
         ui.ctx_mut().memory.data_insert(own, settings.scale);
+    }
+
+    /// Right below the units, which it is the proof of: a wrong one is said here, with the answer.
+    fn height_row(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
+        let Some(height) = self.height(settings) else {
+            return;
+        };
+        let (why, unit) = strange_height(height, settings.scale).unzip();
+        let unit = unit.flatten();
+        let does = unit.map(|unit| format!("Use {}", unit.label()));
+        let height = format_number(height, 1, 2);
+        let row = self.row(
+            "Height in the game",
+            "How high the model is with these units",
+        );
+        let row = row.name("Height").warning(why).fix(does.as_deref());
+        let row = row.show(ui, |ui| ReadSlot::number(&height, "m").show(ui));
+        if let Some(scale) = unit.and_then(FileUnit::scale).filter(|_| row.fix) {
+            settings.scale = scale;
+            ui.ctx_mut()
+                .memory
+                .data_remove::<f32>(self.id.with("own scale"));
+        }
     }
 
     fn up_row(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
@@ -347,7 +354,7 @@ impl ImportRows<'_> {
             (
                 "Import materials",
                 "Import materials",
-                "Also the colours and the textures of the file",
+                "Also the colors and the textures of the file",
                 &mut settings.import_materials,
                 was.map(|was| was.import_materials),
             ),

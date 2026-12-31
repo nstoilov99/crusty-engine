@@ -191,15 +191,22 @@ pub fn reveal(ui: &mut Ui, path: &str, rect: Rect) {
 
 /// A bar over the full width, and rows below it: `body` draws one after the other.
 pub fn section(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
-    section_that_is(ui, title, true, body);
+    section_that_is(ui, title, None, None, body);
 }
 
-/// `is_open` until somebody folds it, or opens it.
-pub fn section_that_is(ui: &mut Ui, title: &str, is_open: bool, body: impl FnOnce(&mut Ui)) {
+/// With the `state` that it is in behind the title, and while it is closed with how many are in it.
+pub fn section_that_is(
+    ui: &mut Ui,
+    title: &str,
+    state: Option<&str>,
+    count: Option<usize>,
+    body: impl FnOnce(&mut Ui),
+) {
     let id = ui.alloc_id(("properties", title));
     let bar = Bar {
         id: Some(id),
-        is_open,
+        state,
+        count,
         ..Bar::new(None, title)
     };
     property_panel::section(ui, bar, body);

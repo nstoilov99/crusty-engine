@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_browser_crusty::type_color;
+use super::asset_field_crusty::asset_name;
 use super::commands::ChangeCommand;
 use super::component_looks::{
     color_of, has_no_effect, icon_of, look_of, notes, other_names, Note, PRESETS,
@@ -43,7 +44,7 @@ use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
 use super::play_edits::{why_fixed, PlayEdits, WasBefore};
 use super::prefab_apply::Applied;
-use super::property_panel::{header, rows_area, section, Bar, BarAction, Header, Tile, BODY_X};
+use super::property_panel::{header, rows_area, section, Bar, Header, Tile, BODY_X};
 use super::read_rows::{
     number_slot, path_text, read_out, slot, word, Pictures, Piece, ReadRows, SLOT_PAD,
 };
@@ -73,13 +74,6 @@ use crate::engine::scene::links::{Override, Part, TRANSFORM};
 
 /// The section with what the game does right now, and what it is called while that stands still.
 const LIVE: &str = "Live";
-/// On the bar of a component while the game runs.
-const COPY_LIVE: BarAction<'static> = BarAction {
-    label: "Copy Values",
-    short: "Copy",
-    tip: "Copy Values\nKeeps what the game has now. Stop, then choose Paste Values in the menu of \
-          the component.",
-};
 const PAUSED: &str = "Paused values";
 /// Why nothing can be changed while the game runs.
 const OF_SERVER: &str = "The server has the values while you are joined to it";
@@ -306,8 +300,9 @@ fn say_nothing_found(ui: &mut Ui, panel: &mut InspectorPanel, top: f32) {
 fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, mode: PlayMode) {
     let read_only = mode != PlayMode::Edit;
     let style = ui.style();
+    let instance_of = shown.instance_of();
     let icon = match shown.is_one() {
-        true if shown.is_instance() => "prefab",
+        true if instance_of.is_some() => "prefab",
         true => HierarchyPanel::entity_icon_stem(shown.scene, shown.entity),
         false => "group",
     };
@@ -353,9 +348,10 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, mod
             }
             let registry = shown.targets.registry.iter();
             let count = registry.filter(|it| it.is_in(scene.world(), *entity));
-            match count.count() {
-                1 => "1 component".to_string(),
-                count => format!("{count} components"),
+            match (instance_of, count.count()) {
+                (Some(prefab), _) => format!("Instance of {prefab}"),
+                (None, 1) => "1 component".to_string(),
+                (None, count) => format!("{count} components"),
             }
         }
         _ if read_only => {
@@ -778,7 +774,7 @@ fn component_section(
 ) -> Option<Chosen> {
     let title = bar.title;
     let section = bar.show(ui);
-    let mut chosen = section.is_acted.then_some(Chosen::Copy);
+    let mut chosen = None;
     let at = section.opens_menu(ui);
     context_menu_at(ui, ("inspector_section_ctx", title), at, |ui| {
         ui.named(title, |ui| {
@@ -1035,13 +1031,15 @@ impl Shown<'_> {
         parts.any(|part| part.changes_of(&ty.key).any(is_shown))
     }
 
-    /// Whether the first of them is one, also one inside another.
-    fn is_instance(&self) -> bool {
-        let Some((root, at)) = part_of(self.scene.world(), self.entity) else {
-            return false;
+    /// The prefab that the first of them is an instance of, also one inside another.
+    fn instance_of(&self) -> Option<String> {
+        let (root, at) = part_of(self.scene.world(), self.entity)?;
+        let instance = self.scene.get::<&Instance>(root).ok()?;
+        let prefab = match &at[..] {
+            [] => &*instance.link.prefab,
+            at => instance.prefab_at(at)?.0,
         };
-        let instance = self.scene.get::<&Instance>(root);
-        at.is_empty() || instance.is_ok_and(|it| it.prefab_at(&at).is_some())
+        Some(asset_name(prefab).to_string())
     }
 
     /// If the name of the first one is not that of its prefab: the instance, the change, and
@@ -1286,9 +1284,8 @@ fn running_components(
         let fields = shown_fields(panel, shown, component.ty, &title, &live, true);
         let fields = fields.unwrap_or_default();
         if !fields.is_empty() && !live.is_empty() {
-            // What it is doing, before how much.
             let mut fields = fields;
-            fields.sort_by_key(|it| it.kind != Kind::Bool);
+            fields.sort_by_key(|it| live_place(it));
             lives.push(Live {
                 ty: component.ty,
                 title: title.clone(),
@@ -1300,6 +1297,8 @@ fn running_components(
             all.push((component.ty, title, saved, values));
         }
     }
+    // What it is doing is at the top, whatever components were before that one.
+    lives.sort_by_key(|live| live.fields.first().map(|it| live_place(it)));
     if !lives.is_empty() {
         // The same section in both: it stays open or closed.
         let bar = Bar {
@@ -1319,12 +1318,12 @@ fn running_components(
         let fixed = shown.why_fixed(key);
         let was_changed = shown.was.iter().any(|it| it.component == *key);
         let bar = Bar {
-            is_changed: shown.is_changed(ty) || was_changed,
+            is_changed: shown.is_changed(ty),
+            is_unsaved: was_changed,
             // The head says it if all of them are.
             fixed: fixed.filter(|_| shown.fixed.is_none()),
             mark: &shown.search,
             more: Some(shown.icon("more")),
-            action: cannot_copy(&values).is_none().then_some(COPY_LIVE),
             ..Bar::new(shown.icon(icon_of(key)), &title)
         };
         // What the game itself has found can be kept, too.
@@ -1390,7 +1389,16 @@ fn running_components(
     }
 }
 
-/// What the game does with the components, of which the first rows are enough for most.
+/// Where a value of the game is in the list: how somebody moves is what most look for, and then
+/// what it is doing, before how much.
+fn live_place(field: &Field) -> usize {
+    const FIRST: [&str; 3] = ["grounded", "horizontal_speed", "velocity"];
+    let first = FIRST.iter().position(|key| *key == &*field.key);
+    first.unwrap_or(FIRST.len() + usize::from(field.kind != Kind::Bool))
+}
+
+/// What the game does with the components, of which the first rows are enough for most: what
+/// can be changed is below them, and should be in view.
 fn live_section(
     ui: &mut Ui,
     panel: &mut InspectorPanel,
@@ -1399,7 +1407,7 @@ fn live_section(
     lives: &mut Vec<Live<'_>>,
     paused: bool,
 ) {
-    const FIRST: usize = 6;
+    const FIRST: usize = 3;
     let id = Id::new("inspector live rows");
     let shows_all = ui.ctx().memory.data_get(id).copied().unwrap_or(false);
     let count: usize = lives.iter().map(|live| live.fields.len()).sum();
@@ -1413,7 +1421,12 @@ fn live_section(
         }
         lives.retain(|live| !live.fields.is_empty());
     }
+    // Which component it is of, where there are several.
+    let has_titles = lives.len() > 1;
     for live in lives.iter() {
+        if has_titles {
+            group_label(ui, &live.title);
+        }
         live_rows(ui, panel, shown, objects, live, paused);
     }
     if can_fold {
@@ -1429,7 +1442,7 @@ fn live_section(
     }
 }
 
-/// The name of one component in the live block, then its values.
+/// The values of one component in the live block.
 fn live_rows(
     ui: &mut Ui,
     panel: &mut InspectorPanel,
@@ -1442,7 +1455,6 @@ fn live_rows(
         return;
     };
     let start = ui.cursor();
-    group_label(ui, &live.title);
     let mut rows = ReadRows::new(objects, others);
     rows.help_key = &shown.help_key;
     rows.mark = &shown.search;
@@ -1608,47 +1620,28 @@ fn shown_fields<'a>(
 }
 
 /// Says once for the whole panel what becomes of the `changed` values while the game runs, or
-/// `fixed`, why there can be none: in the small line of the header, so that no row is lower than before.
-/// The keys and the state itself are in the picture.
+/// `fixed`, why there can be none: in the small line of the header, where the number of the
+/// components is otherwise.
 fn say_playing(ui: &mut Ui, line: Rect, fixed: Option<&str>, changed: usize) {
+    const ASKS: &str = "Stop asks what to keep";
     let style = ui.style();
-    let (font, color) = (style.fonts.body, style.palette.text);
-    let mut painter = ui.painter();
-    let (name, texts) = match (fixed, changed) {
-        (Some(_), _) => (
-            "read-only",
-            ["Read only while playing".to_string(), "Read only".into()],
-        ),
-        (None, 0) => (
-            "playing",
-            [
-                "Stop resets what you change".into(),
-                "Stop resets changes".into(),
-            ],
-        ),
-        (None, count) => {
-            let them = if count == 1 { "it" } else { "them" };
-            let long = format!("{count} changed, Stop resets {them} unless kept");
-            ("playing", [long, format!("{count} changed, reset at Stop")])
-        }
+    let (font, color) = (style.fonts.small, style.palette.text_secondary);
+    let (name, text) = match (fixed, changed) {
+        (Some(_), _) => ("read-only", "Read only".to_string()),
+        (None, 0) => ("playing", ASKS.to_string()),
+        (None, 1) => ("playing", format!("1 change \u{b7} {ASKS}")),
+        (None, count) => ("playing", format!("{count} changes \u{b7} {ASKS}")),
     };
-    // The longest that has room.
-    let fits = |text: &&String| painter.measure_text(text, font, None).x <= line.width();
-    let text = texts.iter().find(fits).unwrap_or(&texts[1]);
-    let height = painter.measure_text(text, font, None).y;
-    // Larger than the line below a name is, and on the line of the number at its right.
-    let at = Pos2::new(line.min.x, line.max.y + 1.0 - height);
-    let all = Rect::from_min_max(at, line.max);
-    painter.text(at, text, font, color, None);
+    let mut painter = ui.painter();
+    let shown = painter.elide(&text, font, line.width(), Elide::End);
+    let size = painter.text(line.min, &shown, font, color, None);
+    let all = Rect::from_min_size(line.min, size);
     ui.name_next(name);
     let id = Id::new("inspector playing");
-    ui.record(id, WidgetKind::Label, text, all);
+    ui.record(id, WidgetKind::Label, &text, all);
     if ui.contains_pointer(all) {
-        let tip = match fixed {
-            Some(why) => format!("{}\n{why}", texts[0]),
-            None => format!("{}\nAfter Stop you choose which of them to keep.", texts[0]),
-        };
-        show_tooltip_for(ui, all, &tip);
+        let why = fixed.unwrap_or("What you change while the game runs is not in the scene yet");
+        show_tooltip_for(ui, all, &format!("{text}\n{why}"));
     }
 }
 
@@ -2097,8 +2090,16 @@ fn choose_material(
     }
 }
 
-/// The label and the description of one of `count` slots.
-fn material_slot(field: &Field, place: usize, count: usize, own: Value) -> (String, Field) {
+/// The label and the description of one of `count` slots, where `all` show the first of them. One
+/// that nobody chose says where it is from, small in the slot.
+fn material_slot(
+    field: &Field,
+    place: usize,
+    count: usize,
+    all: &[Materials<'_>],
+) -> (String, Field) {
+    let own = all.first().map_or("", |it| it.shown(place));
+    let is_of_mesh = !own.is_empty() && all.iter().all(|it| it.is_own(place));
     let label = match count {
         1 => "Material".to_string(),
         _ => format!("Material {place}"),
@@ -2106,7 +2107,8 @@ fn material_slot(field: &Field, place: usize, count: usize, own: Value) -> (Stri
     let key = schema::Name::from(format!("material {place}"));
     let slot = Field {
         help: field.help.clone(),
-        ..Field::new(key, Kind::Asset("material".into()), own)
+        unit: if is_of_mesh { "From mesh" } else { "" }.into(),
+        ..Field::new(key, Kind::Asset("material".into()), Value::Text(own.into()))
     };
     (label, slot)
 }
@@ -2119,7 +2121,7 @@ fn read_materials(ui: &mut Ui, rows: &mut ReadRows<'_>, field: &Field, all: &[Ma
     let count = all.iter().map(Materials::count).min().unwrap_or(0);
     for place in 0..count {
         let shown = |it: &Materials<'_>| Value::Text(it.shown(place).into());
-        let (label, slot) = material_slot(field, place, count, shown(first));
+        let (label, slot) = material_slot(field, place, count, all);
         rows.stand_in(ui, &label, &slot, &shown(first), others.iter().map(shown));
     }
 }
@@ -2153,7 +2155,7 @@ fn material_rows(
     let mut request = None;
     for place in 0..count {
         let shown = |it: &Materials<'_>| Value::Text(it.shown(place).into());
-        let (label, slot) = material_slot(field, place, count, shown(first));
+        let (label, slot) = material_slot(field, place, count, all);
         let is_set = !all.iter().all(|it| it.is_own(place));
         let now = is_set.then(|| shown(first));
         let others_shown = others.iter().map(shown);
@@ -2986,7 +2988,7 @@ mod tests {
         screen.show("Sky", &crate::engine::ecs::Sky::default().to_value());
         screen.panel.search_filter = "fog".into();
         screen.frame(vec![]);
-        assert!(screen.has("Sky/Density") && !screen.has("Sky/Hour"));
+        assert!(screen.has("Sky/Fog density") && !screen.has("Sky/Hour"));
         let effect = ParticleEffect::default().to_value();
         screen.show("ParticleEffect", &effect);
         screen.panel.search_filter = "plankton".into();
@@ -4074,8 +4076,7 @@ mod tests {
             screen.at("filter");
             ["Point Light", "Rigid Body", "Transform"].map(|title| {
                 let fields = screen.fields(title);
-                let of_bar = |it: &str| it.ends_with("/menu") || it.ends_with("/action");
-                let mut fields = fields.iter().filter(|(name, _)| !of_bar(name));
+                let mut fields = fields.iter().filter(|(name, _)| !name.ends_with("/menu"));
                 fields.any(|(_, kind)| *kind != WidgetKind::Label)
             })
         };
@@ -4087,11 +4088,11 @@ mod tests {
         screen.world.remove_one::<RigidBody>(entity).expect("there");
         let light_and_place = kinds(&mut screen, PlayMode::Playing);
         assert_eq!(light_and_place, [true, false, true]);
-        assert_eq!(screen.says("playing"), "Stop resets what you change");
+        assert_eq!(screen.says("playing"), "Stop asks what to keep");
 
         screen.is_online = true;
         assert_eq!(kinds(&mut screen, PlayMode::Playing), [false; 3]);
-        assert_eq!(screen.says("read-only"), "Read only while playing");
+        assert_eq!(screen.says("read-only"), "Read only");
         // One that the game made has no place in the scene.
         screen.is_online = false;
         screen
@@ -4113,8 +4114,8 @@ mod tests {
         let entity = screen.entity;
         screen.world.insert(entity, parts.build()).expect("there");
         screen.mode = PlayMode::Playing;
-        assert_eq!(screen.says("playing"), "Stop resets what you change");
-        assert_eq!(screen.says("Rigid Body/fixed"), "Read only while playing");
+        assert_eq!(screen.says("playing"), "Stop asks what to keep");
+        assert_eq!(screen.says("Rigid Body/fixed"), "Read only");
         assert!(!screen.has("Point Light/fixed"));
         let set = |screen: &mut Screen, field: &str, value: Value| {
             let change = Change {
@@ -4135,14 +4136,11 @@ mod tests {
             screen.in_game.finish();
         };
         set(&mut screen, "intensity", Value::F32(77.0));
-        let one = "1 changed, Stop resets it unless kept";
+        let one = "1 change \u{b7} Stop asks what to keep";
         assert_eq!(screen.says("playing"), one);
         set(&mut screen, "radius", Value::F32(3.0));
-        let two = "2 changed, Stop resets them unless kept";
+        let two = "2 changes \u{b7} Stop asks what to keep";
         assert_eq!(screen.says("playing"), two);
-        // In a narrow panel it is still one line.
-        screen.width = 280.0;
-        assert_eq!(screen.says("playing"), "2 changed, reset at Stop");
     }
 
     /// Two walks go through a value, one for fields and one for texts. A row of the one is
@@ -4193,11 +4191,11 @@ mod tests {
                     .filter_map(|it| it.strip_prefix(row))
                     .any(|rest| rest.is_empty() || rest.starts_with('/'))
             };
-            // The buttons of the bar are no rows.
-            let bar = ["menu", "action"].map(|it| format!("{title}/{it}"));
-            let of_read = read.iter().filter(|row| !bar.contains(row));
+            // The button of the bar is no row.
+            let menu = format!("{title}/menu");
+            let of_read = read.iter().filter(|row| **row != menu);
             only_one.extend(of_read.filter(|row| !is_in(row, &edit)).cloned());
-            for row in edit.iter().filter(|row| !bar.contains(row)) {
+            for row in edit.iter().filter(|row| **row != menu) {
                 // A button of the row, whose name is not one of a field.
                 let row = match row.rsplit_once('/') {
                     Some((above, button)) if buttons.contains(&button) => above,
@@ -4212,15 +4210,15 @@ mod tests {
     }
 
     #[test]
-    fn copy_values_on_the_bar_keeps_them_for_after_the_game() {
+    fn the_values_of_the_game_can_be_copied_for_after_it() {
         let Some(mut screen) = Screen::new() else {
             return;
         };
         screen.show_text("RigidBody", "(gravity_scale: 0.5)");
-        assert!(!screen.has("Rigid Body/action"), "only while the game runs");
         screen.mode = PlayMode::Playing;
         screen.at("filter");
-        screen.click("Rigid Body/action");
+        screen.click("Rigid Body/menu");
+        screen.click("context/Rigid Body/Copy Live Values");
         screen.mode = PlayMode::Edit;
         for entry in ["Reset to Defaults", "Paste Values"] {
             screen.click("Rigid Body/menu");
@@ -4375,7 +4373,7 @@ mod tests {
         assert!(!screen.has("Live/Character Movement/Climbing to"));
         screen.click("Live/more");
         for (field, says) in [
-            ("playing", "Stop resets what you change"),
+            ("playing", "Stop asks what to keep"),
             ("Live/Character Movement/Grounded", "Yes"),
             ("Live/Character Movement/Speed", "1.6 m/s"),
             // It has one decimal on the screen, and a script reads them all.

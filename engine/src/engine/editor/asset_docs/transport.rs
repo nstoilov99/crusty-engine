@@ -110,6 +110,8 @@ impl Transport {
             false => ("caret-right", format!("Play {} (Space)", self.what)),
         };
         let play = bar_button(ui, bar, left, "Play", icon_for(icon), &tip);
+        // As loud as the loop beside it while that is on: it is what most come for.
+        let play = play.icon_tint(style.palette.text);
         if play.blocked(self.blocked).show(ui).clicked {
             wish = Some(Wish::PlayOrPause);
         }

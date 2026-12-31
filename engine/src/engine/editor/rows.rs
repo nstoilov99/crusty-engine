@@ -21,7 +21,6 @@ use schema::{Angle, Case, Choice, Field, Int, Kind, Shape, Step, Type, Value};
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::{asset_name, AssetField};
 use super::commands::Turn;
-use super::hierarchy_crusty::CHANGED_DOT;
 use super::input_names::{InputName, InputNameField, InputPick};
 use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
 use super::pick_list::{line_text, Pick, PickField, PickList, Picked};
@@ -375,6 +374,11 @@ pub(super) struct Line {
     pub room: Rect,
 }
 
+/// What a slot says behind the name, small: its field has that in the place of a unit.
+pub(super) fn note_of<'a>(about: &About<'a>) -> Option<&'a str> {
+    Some(about.unit).filter(|it| !it.is_empty())
+}
+
 /// The limits of a number in words, for the help of its row: `0 to 2 m`.
 fn limits_in_words(range: schema::Range, unit: &str) -> String {
     let number = |limit: f64| with_unit_of(&(limit as f32).to_string(), unit);
@@ -403,11 +407,39 @@ fn more_of(about: &About<'_>) -> String {
     parts.join("  \u{b7}  ")
 }
 
+/// How wide the label of numbers side by side is in a row of this width. In a panel as low as that
+/// of a small window they are beside a label with less room, so that what is below them is in
+/// view: `Position`, `Rotation` and `Scale` take three lines and not six.
+fn beside_numbers(ui: &mut Ui, about: &About<'_>, width: f32, indent: f32) -> f32 {
+    const LOW: f32 = 460.0;
+    const SHORT: f32 = 88.0;
+    let whole = label_width(width);
+    let each = |start: f32| cell_widths(width - start - END_W, about.numbers).0;
+    if ui.clip_rect().height() >= LOW || each(whole) >= NARROW || each(SHORT) < NARROW {
+        return whole;
+    }
+    let font = ui.style().fonts.body;
+    let small = ui.style().fonts.small;
+    let mut painter = ui.painter();
+    let label = painter.measure_text(about.label, font, None).x;
+    let unit = match about.unit {
+        "" => 0.0,
+        unit => painter.measure_text(unit, small, None).x + 6.0,
+    };
+    match indent + label + unit + GAP <= SHORT {
+        true => SHORT,
+        false => whole,
+    }
+}
+
 /// The label of a row, and where its value is. Numbers that are side by side are below the
 /// label where the panel is narrow.
 pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> Line {
     let width = ui.available_size().x;
-    let start = label_width(width);
+    let start = match about.numbers > 1 && !about.switches {
+        true => beside_numbers(ui, about, width, indent),
+        false => label_width(width),
+    };
     let least = match about.switches {
         true => NARROW_SWITCH,
         false => NARROW,
@@ -622,14 +654,6 @@ fn is_quiet(end: Option<End<'_>>) -> bool {
     matches!(end, Some(End::Reset(_)))
 }
 
-/// At the left of a row whose value somebody changed while the game runs. `at`: where the row
-/// begins, in the middle of its height.
-pub(super) fn changed_mark(ui: &mut Ui, at: Pos2) {
-    let color = ui.style().palette.accent_active;
-    let at = Pos2::new(at.x - 8.0, at.y);
-    ui.painter().circle_filled(at, CHANGED_DOT * 0.5, color);
-}
-
 impl<'a> Rows<'a> {
     pub fn new(
         id: Id,
@@ -749,17 +773,6 @@ impl<'a> Rows<'a> {
                 rows.requests.push(request);
             }
         });
-        if was.is_some() {
-            let end = ui.cursor().y - GAP;
-            // Of a choice the first row, and the fields of its case are below that.
-            let is_one = !matches!(shown, Value::Choice(..));
-            let y = if is_one {
-                (top.y + end) * 0.5
-            } else {
-                top.y + FIELD_H * 0.5
-            };
-            changed_mark(ui, Pos2::new(top.x, y));
-        }
         // One in it was first.
         if self.pointed.is_none() && is_pointed(ui, top) {
             self.pointed = Some(here);
@@ -1320,6 +1333,7 @@ impl<'a> Rows<'a> {
             end,
             count: about.count,
             is_quiet_end: is_quiet(end),
+            note: note_of(about),
             ..AssetField::new(self.id, about.label, types)
         };
         let (clicked, new) = field.show(ui, path, self.assets, self.icons);
