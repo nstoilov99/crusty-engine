@@ -36,7 +36,7 @@ use super::anim_graph_preview::PANEL_INSTANCE_NAME;
 use super::anim_preview::{AnimParamEdit, AnimPreview, PANEL_INSTANCE_ID};
 use super::graph_editor::{
     alias_is_global, alias_name, alias_states, alias_states_value, anchored_comments,
-    centered_view, frame_view, nodes_captured_by_rect, opening_view, payload_reader_count,
+    centered_view, frame_view, nodes_captured_by_rect, opening_view, payload_reader_count, OpensAt,
     pin_type_label, prop_display, region_find_matches, retype_default_outcome, rule_scope_registry,
     variable_matches, variable_mismatch, variable_slug, variable_use_nodes, variables_view,
     watch_chip_text, AlignMode, Annotation, AnnotationDrag, AnnotationEdit, AnnotationResize,
@@ -3569,7 +3569,8 @@ fn draw_and_interact(
         let last = memory.data_get_or_insert_with(id, || Vec2::ZERO);
         state.frame_all_on_open = *last != size;
         *last = size;
-        if let (Some(content), Some(start)) = (content_bbox(state, &geoms), start_node(&geoms)) {
+        let start = start_node(state, &geoms);
+        if let (Some(content), Some(start)) = (content_bbox(state, &geoms), start) {
             let boxes = geoms.iter().filter(|g| !g.reroute);
             let boxes: Vec<_> = boxes
                 .filter_map(|g| geoms_bbox(std::iter::once(g)))
@@ -15079,9 +15080,17 @@ fn geoms_bbox<'a>(gs: impl Iterator<Item = &'a NodeGeom>) -> Option<(Vec2, Vec2)
     any.then_some((Vec2::new(minx, miny), Vec2::new(maxx, maxy)))
 }
 
-/// The box of the node a graph starts at: the ENTRY of a state machine, the
-/// leftmost event that runs something, else the leftmost node.
-fn start_node(geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
+/// The box of the node a graph opens on, and the side of the canvas it is at
+/// then: the ENTRY of a state machine, the leftmost event that runs something,
+/// else the leftmost node. An animation graph ends in its Output Pose, which
+/// everything else leads to: that one, at the right.
+fn start_node(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<((Vec2, Vec2), OpensAt)> {
+    use crate::engine::animation::graph::ANIM_PIPE_OUTPUT_TYPE_ID;
+    let output = state.doc.nodes.iter().find(|n| n.type_id == ANIM_PIPE_OUTPUT_TYPE_ID);
+    let output = output.and_then(|n| geoms.iter().find(|g| g.id == n.id));
+    if let Some(end) = geoms_bbox(output.into_iter()) {
+        return Some((end, OpensAt::Right));
+    }
     let is_start = |g: &NodeGeom| {
         let exec = |p: &&PinGeom| p.ty == PinType::Exec;
         g.pins.iter().filter(exec).any(|p| p.output && p.connected)
@@ -15096,7 +15105,7 @@ fn start_node(geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
         .find(is_entry)
         .or_else(|| nodes().filter(|g| is_start(g)).min_by(left))
         .or_else(|| nodes().min_by(left));
-    geoms_bbox(start.into_iter())
+    Some((geoms_bbox(start.into_iter())?, OpensAt::Left))
 }
 
 /// Bbox of whatever is currently selected — nodes, or the selected comment /

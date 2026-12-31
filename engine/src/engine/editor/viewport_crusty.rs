@@ -815,7 +815,7 @@ fn play_chip(ui: &mut Ui, play: PlayView) -> PlayChip {
         _ => "Pause",
     };
     let eject = match play.ejected {
-        true => "Back to the game",
+        true => "Back to the Game",
         false => "Eject",
     };
     let hints = [("F6", pause), ("F8", eject), ("F5", "Stop")];

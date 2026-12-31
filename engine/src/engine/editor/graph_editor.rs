@@ -6369,14 +6369,24 @@ pub fn centered_view(bbox_min: Vec2, bbox_max: Vec2, viewport_size: Vec2, zoom: 
     CanvasView { pan, zoom }
 }
 
+/// Which side of the canvas the node is at that a graph opens on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OpensAt {
+    /// Where a script begins: what it runs is at its right.
+    Left,
+    /// Where an animation graph ends: what makes the pose is at its left.
+    Right,
+}
+
 /// The view a graph without a saved one opens on: all of it, with room around
-/// it, at 100% at most. A graph that would be too small to read then opens at
-/// [`OPENING_PART_ZOOM`] on `start`, the node that it begins with: that is at
-/// the left, and the nodes beside it are in the middle of the height. `nodes`
-/// are the boxes of all of them. ([`frame_view`] answers `Home`: always all.)
+/// it, at 100% at most. A graph whose text would be too small to read then
+/// opens at [`OPENING_PART_ZOOM`] on `start`, the node that it begins or ends
+/// with: that is at the side `at`, and the nodes beside it are in the middle of
+/// the height. `nodes` are the boxes of all of them. ([`frame_view`] answers
+/// `Home`: always all.)
 pub fn opening_view(
     content: (Vec2, Vec2),
-    start: (Vec2, Vec2),
+    (start, at): ((Vec2, Vec2), OpensAt),
     nodes: &[(Vec2, Vec2)],
     viewport: Vec2,
 ) -> CanvasView {
@@ -6390,7 +6400,10 @@ pub fn opening_view(
     }
     let zoom = OPENING_PART_ZOOM;
     let (margin, seen) = (MARGIN / zoom, viewport / zoom);
-    let left = start.0.x - margin;
+    let left = match at {
+        OpensAt::Left => start.0.x - margin,
+        OpensAt::Right => start.1.x + margin - seen.x,
+    };
     let beside = |node: &&(Vec2, Vec2)| node.1.x > left && node.0.x < left + seen.x;
     let rows = nodes.iter().filter(beside);
     let (top, bottom) = rows.fold((start.0.y, start.1.y), |(top, bottom), node| {
@@ -6404,10 +6417,11 @@ pub fn opening_view(
     CanvasView { pan, zoom }
 }
 
-/// The smallest zoom at which a graph opens with all of it in view.
-pub const OPENING_WHOLE_FROM: f32 = 0.5;
+/// The smallest zoom at which a graph opens with all of it in view: smaller,
+/// the names of its pins are too small to read.
+pub const OPENING_WHOLE_FROM: f32 = 0.8;
 /// The zoom of a graph that opens on its start alone.
-pub const OPENING_PART_ZOOM: f32 = 0.6;
+pub const OPENING_PART_ZOOM: f32 = 1.0;
 
 /// Read-only display string for a stored input constant.
 pub fn prop_display(v: &PropValue) -> String {
@@ -8884,9 +8898,9 @@ mod tests {
     #[test]
     fn a_graph_opens_with_all_of_it_in_view() {
         let vp = Vec2::new(800.0, 600.0);
-        for (width, height) in [(900.0, 400.0), (1400.0, 1000.0), (300.0, 1000.0)] {
+        for (width, height) in [(800.0, 400.0), (600.0, 620.0), (300.0, 600.0)] {
             let content = (Vec2::ZERO, Vec2::new(width, height));
-            let view = opening_view(content, content, &[content], vp);
+            let view = opening_view(content, (content, OpensAt::Left), &[content], vp);
             let on_screen = |x: f32, pan: f32| (x - pan) * view.zoom;
             let (left, right) = (on_screen(0.0, view.pan.x), on_screen(width, view.pan.x));
             let (top, bottom) = (on_screen(0.0, view.pan.y), on_screen(height, view.pan.y));
@@ -8902,7 +8916,8 @@ mod tests {
         }
         // A small one is not blown up.
         let small = (Vec2::ZERO, Vec2::new(200.0, 100.0));
-        assert_eq!(opening_view(small, small, &[small], vp).zoom, 1.0);
+        let view = opening_view(small, (small, OpensAt::Left), &[small], vp);
+        assert_eq!(view.zoom, 1.0);
     }
 
     /// One that would be too small to read opens on the node it begins with.
@@ -8919,7 +8934,7 @@ mod tests {
             node(6000.0, 5000.0),
         ];
         let content = (Vec2::new(500.0, 800.0), Vec2::new(6200.0, 5100.0));
-        let view = opening_view(content, start, &nodes, vp);
+        let view = opening_view(content, (start, OpensAt::Left), &nodes, vp);
         assert_eq!(view.zoom, OPENING_PART_ZOOM);
         let on_screen = |at: Vec2| (at - view.pan) * view.zoom;
         assert!((on_screen(start.0).x - 48.0).abs() < 1e-3);
@@ -8932,9 +8947,34 @@ mod tests {
 
         // Rows that are higher than the canvas do not push the start out of it.
         let nodes = [start, node(900.0, 1000.0), node(900.0, 4000.0)];
-        let view = opening_view(content, start, &nodes, vp);
+        let view = opening_view(content, (start, OpensAt::Left), &nodes, vp);
         let bottom = (start.1.y - view.pan.y) * view.zoom;
         assert!(bottom <= vp.y - 47.9, "{bottom}");
+    }
+
+    /// One that only just does not fit opens at full size too: at four fifths
+    /// of it the names of the pins cannot be read.
+    #[test]
+    fn a_graph_that_fits_only_small_opens_at_full_size() {
+        let vp = Vec2::new(800.0, 600.0);
+        let content = (Vec2::ZERO, Vec2::new(1000.0, 300.0));
+        let start = (Vec2::ZERO, Vec2::new(200.0, 100.0));
+        let view = opening_view(content, (start, OpensAt::Left), &[content], vp);
+        assert_eq!(view.zoom, 1.0);
+    }
+
+    /// An animation graph opens on the node that gives the pose, at the right:
+    /// what makes the pose is at its left, and in view.
+    #[test]
+    fn an_animation_graph_opens_on_its_end() {
+        let vp = Vec2::new(800.0, 600.0);
+        let node = |x: f32| (Vec2::new(x, 0.0), Vec2::new(x + 200.0, 100.0));
+        let nodes = [node(0.0), node(400.0), node(800.0), node(1200.0)];
+        let content = (Vec2::ZERO, Vec2::new(1400.0, 100.0));
+        let view = opening_view(content, (nodes[3], OpensAt::Right), &nodes, vp);
+        assert_eq!(view.zoom, 1.0);
+        let right = (nodes[3].1.x - view.pan.x) * view.zoom;
+        assert!((right - (vp.x - 48.0)).abs() < 1e-3, "{right}");
     }
 
     /// The panel's count and the delete dialog see every use, not only Get and
