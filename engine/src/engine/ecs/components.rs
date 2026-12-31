@@ -380,20 +380,20 @@ pub struct Sky {
     #[schema(degrees, range(-90.0..=90.0), label = "Sun Tilt")]
     pub tilt: f32,
     /// Air density, 1 on Earth. More makes days bluer and sunsets redder.
-    #[schema(range(0.0..=SKY_MAX_AMOUNT))]
+    #[schema(range(0.0..=SKY_MAX_AMOUNT), label = "Air Density")]
     pub air: f32,
     /// Haze, 1 on a clear day. More whitens the horizon and the area around the sun.
     #[schema(range(0.0..=SKY_MAX_AMOUNT))]
     pub haze: f32,
     /// Fog density. At 1, about a third of the light from 1 km away gets through. 0 is no
     /// fog.
-    #[schema(range(0.0..=SKY_MAX_FOG), unit = "/km", label = "Density", group = "Fog")]
+    #[schema(range(0.0..=SKY_MAX_FOG), unit = "/km", label = "Fog Density", group = "Fog")]
     pub fog: f32,
     /// Full density up to this height (Z).
-    #[schema(range(-1e5..=1e5), unit = "m", label = "Base", group = "Fog")]
+    #[schema(range(-1e5..=1e5), unit = "m", label = "Fog Height", group = "Fog")]
     pub fog_base: f32,
     /// How quickly fog thins above the base: about a third is left at this height above it.
-    #[schema(range(1.0..=1e5), unit = "m", label = "Falloff", group = "Fog")]
+    #[schema(range(1.0..=1e5), unit = "m", label = "Fog Falloff", group = "Fog")]
     pub fog_falloff: f32,
 }
 
