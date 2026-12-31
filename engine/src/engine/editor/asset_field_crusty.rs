@@ -12,7 +12,12 @@ use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{Popup, MIXED};
 
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
-use super::asset_browser_crusty::{type_color, type_icon_stem};
+use super::asset_browser_crusty::{type_color, type_icon_stem, DragAsset};
+use crate::engine::assets::{
+    import::{asset_label, split_clip},
+    AssetId,
+};
+type Thumbnails = HashMap<AssetId, TextureId>;
 use super::icons::{own_colors, paint_icon};
 use super::pick_list::{self, Pick, PickField, PickList, Picked, Picture, ROW_H};
 use super::row_layout::{draw_label, label_width, End, END_W, FIELD_H};
@@ -58,6 +63,30 @@ impl AssetField<'_> {
         asset_browser: &mut AssetBrowserPanel,
         icons: &HashMap<String, TextureId>,
     ) -> (bool, Option<String>) {
+        self.show_inner(ui, path, asset_browser, icons, None, false)
+    }
+
+    /// The label is already above the field. Floating windows have their own textures.
+    pub fn show_wide(
+        self,
+        ui: &mut Ui,
+        path: &str,
+        asset_browser: &mut AssetBrowserPanel,
+        icons: &HashMap<String, TextureId>,
+        thumbs: Option<&Thumbnails>,
+    ) -> (bool, Option<String>) {
+        self.show_inner(ui, path, asset_browser, icons, thumbs, true)
+    }
+
+    fn show_inner(
+        self,
+        ui: &mut Ui,
+        path: &str,
+        asset_browser: &mut AssetBrowserPanel,
+        icons: &HashMap<String, TextureId>,
+        thumbs: Option<&Thumbnails>,
+        wide: bool,
+    ) -> (bool, Option<String>) {
         let (pid, label, allowed_types) = (self.id, self.label, self.types);
         let path = if self.mixed { "" } else { path };
         let mut chosen = None;
@@ -68,22 +97,24 @@ impl AssetField<'_> {
         let type_icon = icons.get(type_icon_stem(primary_type)).copied();
 
         // Resolve the current reference.
+        let (source, clip) = split_clip(path);
         let is_primitive = PRIMITIVE_PATHS.contains(&path);
         let meta = if path.is_empty() || is_primitive {
             None
         } else {
             asset_browser
                 .registry
-                .get_by_path(std::path::Path::new(path))
+                .get_by_path(std::path::Path::new(source))
                 .cloned()
         };
         let missing = !path.is_empty() && !is_primitive && meta.is_none();
-        let thumb_tex = meta
-            .as_ref()
-            .and_then(|m| asset_browser.thumbnails.crusty_texture_id(m));
+        let thumb_tex = meta.as_ref().and_then(|m| {
+            let main = asset_browser.thumbnails.crusty_texture_id(m);
+            thumbs.map_or(main, |ids| ids.get(&m.id).copied())
+        });
 
         let width = ui.available_size().x;
-        let label_w = label_width(width);
+        let label_w = if wide { 0.0 } else { label_width(width) };
         let is_narrow = width - label_w - END_W < NARROW;
         let (height, thumb_size) = match is_narrow {
             true => (NARROW_H, FIELD_H),
@@ -93,7 +124,25 @@ impl AssetField<'_> {
         let name = Pos2::new(row.min.x + self.indent, row.min.y);
         let name = Rect::from_min_max(name, row.max);
         let label_room = label_w - self.indent;
-        draw_label(ui, name, label, self.help, label_room, self.is_own);
+        if !wide {
+            draw_label(ui, name, label, self.help, label_room, self.is_own);
+        } else {
+            if ui.dnd_hovering::<DragAsset>(row)
+                && ui
+                    .ctx()
+                    .dnd
+                    .peek::<DragAsset>()
+                    .is_some_and(|a| allowed_types.contains(&a.asset_type))
+            {
+                ui.painter()
+                    .rect_stroke(row, 3.0, 1.0, style.palette.accent_active);
+            }
+            if let Some(drop) = ui.dnd_drop_target::<DragAsset>(row) {
+                if allowed_types.contains(&drop.asset_type) {
+                    chosen = Some(with_slashes(&drop.path));
+                }
+            }
+        }
         let show = |end: End<'_>| ui.named(label, |ui| end.show(ui, pid, row, icons));
         let clicked = self.end.is_some_and(show);
         row.max.x -= END_W;
@@ -169,13 +218,16 @@ impl AssetField<'_> {
             rect: name_rect,
             name: label,
             script_value: if self.mixed { MIXED } else { path },
-            shown: text,
+            shown: clip.unwrap_or(text),
             color,
             icon: None,
             note: missing.then_some("missing"),
             waits: false,
         };
         field.show(ui);
+        if !path.is_empty() && ui.contains_pointer(name_rect) {
+            ui.tooltip_for(name_rect, path);
+        }
 
         // Utility strip: use-browser-selection / locate.
         let strip_y = name_rect.max.y + 4.0;
@@ -241,6 +293,14 @@ impl AssetField<'_> {
             }
         }
 
+        if wide
+            && self.can_be_none
+            && !path.is_empty()
+            && strip_btn(ui, "clear", "Clear", icons.get("close").copied(), true)
+        {
+            chosen = Some(String::new());
+        }
+
         // Picker popover (E3): search + type chip, list, actions, mono footer.
         if Popup::is_open(ui, pid) {
             let current = (!self.mixed).then_some(path);
@@ -254,6 +314,7 @@ impl AssetField<'_> {
                     asset_browser,
                     icons,
                     name_rect,
+                    thumbs,
                 )
             });
             chosen = picked.or(chosen);
@@ -275,6 +336,7 @@ fn asset_picker(
     asset_browser: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
     anchor: Rect,
+    thumbs: Option<&Thumbnails>,
 ) -> Option<String> {
     let ty = allowed_types[0];
     let color = type_color(ty);
@@ -307,10 +369,20 @@ fn asset_picker(
         .map(|(path, name)| pick(path.clone(), name, path, None));
     let assets = assets.into_iter().map(|asset| {
         let image = asset_browser.thumbnails.crusty_texture_id(asset);
+        let image = thumbs.map_or(image, |ids| ids.get(&asset.id).copied());
         let words = format!("{}\n{}", asset.filename(), asset.tags.join("\n"));
         pick(with_slashes(&asset.path), &asset.display_name, words, image)
     });
-    let picks: Vec<_> = primitives.chain(assets).collect();
+    let mut picks: Vec<_> = primitives.chain(assets).collect();
+    if ty == AssetType::Animation {
+        for path in registry
+            .clip_names()
+            .into_iter()
+            .filter(|p| split_clip(p).1.is_some())
+        {
+            picks.push(pick(path.clone(), asset_label(&path), path.clone(), None));
+        }
+    }
 
     let mut chosen = None;
     let list = PickList {
