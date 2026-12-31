@@ -162,6 +162,7 @@ pub fn build_manifest() -> WorldManifest {
             let sectors = sectors.map(|at| SectorEntry {
                 coord: at.into(),
                 heights: sector_path(at),
+                props: None,
             });
             sectors.collect()
         },
@@ -185,6 +186,8 @@ pub fn build_manifest() -> WorldManifest {
             sp.extend(crate::gym::gym_spawn_points());
             sp
         },
+        prop_kinds: Vec::new(),
+        large_props: None,
     }
 }
 

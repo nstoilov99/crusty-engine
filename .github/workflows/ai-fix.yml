@@ -27,7 +27,6 @@ env:
   AI_FIX_MAX_ROUNDS: "2"
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 
 jobs:
   # Skips (instead of failing) until CLAUDE_CODE_OAUTH_TOKEN exists and the
@@ -91,7 +90,7 @@ jobs:
         if: steps.guard.outputs.run == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config libssl-dev libvulkan-dev libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev
+          sudo apt-get install -y --no-install-recommends glslc pkg-config libssl-dev libvulkan-dev libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev
 
       - name: Install Rust toolchain (version from rust-toolchain.toml)
         if: steps.guard.outputs.run == 'true'

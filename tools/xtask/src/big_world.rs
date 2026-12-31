@@ -27,6 +27,8 @@ pub enum Small {
     Smooth,
     /// With bumps on it, which the ground of far away has not.
     Rough,
+    /// With four materials on its ground.
+    Painted,
 }
 
 /// Makes it, if it is not there, and gives its folder.
@@ -36,6 +38,10 @@ pub fn small(world: Small) -> Result<PathBuf, String> {
         Small::Rough => (
             vec!["--cells", "32", "--no-pak", "--rough"],
             "big-world/32-rough",
+        ),
+        Small::Painted => (
+            vec!["--cells", "32", "--no-pak", "--painted"],
+            "big-world/32-painted",
         ),
     };
     let args: Vec<String> = args.into_iter().map(String::from).collect();

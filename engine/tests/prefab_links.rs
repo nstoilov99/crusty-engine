@@ -376,6 +376,11 @@ fn an_override_that_makes_no_sense_is_refused() {
         (r#"Set(at: [], path: [], value: 1)"#, "'Set' cannot"),
         (r#"Put(at: [], path: [Name], value: 1)"#, "'Put' cannot"),
         (r#"Remove(at: [], path: [Name])"#, "'Remove' cannot"),
+        // It would be there twice, once the change is an Add.
+        (
+            r#"Remove(at: [], path: [Component("a")], value: 7)"#,
+            "'Remove' has no value",
+        ),
         (
             r#"Remove(at: [], path: [Field("a")])"#,
             "a path starts with",
@@ -428,6 +433,25 @@ fn an_override_that_makes_no_sense_is_refused() {
     ] {
         let error = files.read(&link("x", 9, None, LAMP, wrong));
         let error = error.expect_err(wrong);
+        assert!(error.contains(why) && error.starts_with("line"), "{error}");
+    }
+}
+
+/// Saved, they would be there twice, or in the place of something else.
+#[test]
+fn an_instance_with_what_only_an_object_has_is_refused() {
+    let files = street("", "");
+    let instance = link("x", 9, None, LAMP, "");
+    for (wrong, why) in [
+        ("components: []", "no 'components'"),
+        (
+            r#"parent: (type: "Socket", parent_name: "y")"#,
+            "'type' in its parent",
+        ),
+    ] {
+        let instance = instance.replacen("overrides:", &format!("{wrong}, overrides:"), 1);
+        assert!(instance.contains(wrong), "{instance}");
+        let error = files.read(&instance).expect_err(wrong);
         assert!(error.contains(why) && error.starts_with("line"), "{error}");
     }
 }

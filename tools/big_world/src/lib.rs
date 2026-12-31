@@ -7,6 +7,7 @@
 #[cfg(test)]
 mod count;
 pub mod height;
+mod paint;
 pub mod project;
 pub mod props;
 pub mod textures;

@@ -15,6 +15,7 @@ use super::{game_setup, input_handler, render_loop, world_setup};
 use crate::systems::player_input::missing_names;
 use crate::viewport_pick::Locked;
 use background::{BackgroundWork, Job};
+use game_shared::paint::PaintList;
 use game_shared::terrain::Terrain;
 use game_shared::world_manifest::SectorEntry;
 use rust_engine::assets::asset_source::{self, AssetFiles};
@@ -24,7 +25,9 @@ use rust_engine::assets::{AssetManager, HotReloadWatcher, ReloadEvent};
 use rust_engine::engine::animation::AnimationUpdateSystem;
 use rust_engine::engine::audio::{AudioEngine, AudioReloadQueue, AudioSystem};
 use rust_engine::engine::camera::Shot;
-use rust_engine::engine::collision::{collision_dir_rel, world_manifest_rel, CollisionWorld};
+use rust_engine::engine::collision::{
+    collision_dir_rel, scene_name, world_manifest_rel, CollisionWorld,
+};
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
@@ -43,6 +46,7 @@ use rust_engine::engine::editor::dock_crusty::{self, key_owner, KeyOwner};
 use rust_engine::engine::editor::document::{Place, Roots, SceneDocument};
 use rust_engine::engine::editor::graph_prefs::WireStyle;
 use rust_engine::engine::editor::graph_state_store::GraphStateStore;
+use rust_engine::engine::editor::ground_edits::mark_beside;
 use rust_engine::engine::editor::inspector_crusty::{CookedCollision, SceneSettings};
 use rust_engine::engine::editor::instance_look::{self, clicked};
 use rust_engine::engine::editor::instances::{
@@ -51,13 +55,16 @@ use rust_engine::engine::editor::instances::{
 use rust_engine::engine::editor::keymap;
 use rust_engine::engine::editor::local_server::host_command;
 use rust_engine::engine::editor::make_prefab::NewPrefab;
+use rust_engine::engine::editor::paint_edits::PaintSave;
 #[cfg(feature = "editor")]
 use rust_engine::engine::editor::play_mode::{self, PlayModeSnapshot, PlayView};
 use rust_engine::engine::editor::play_settings::NetPlayMode;
 use rust_engine::engine::editor::recent_scenes::remember_scene;
 use rust_engine::engine::editor::scene_pictures::PictureQueue;
 use rust_engine::engine::editor::scene_template::{load_prefab, load_prefab_from, SceneTemplate};
-use rust_engine::engine::editor::sculpt_mode::{BrushInput, Ground, SculptMode, AGAIN_AFTER};
+use rust_engine::engine::editor::sculpt_mode::{
+    BrushInput, Ground, Landscape, MaterialRequest, SculptMode, Work, AGAIN_AFTER,
+};
 use rust_engine::engine::editor::settings_crusty::{self, ProjectPage};
 use rust_engine::engine::editor::start_screen_crusty::{
     start_screen_panel, StartScreen, StartScreenCtx,
@@ -98,7 +105,6 @@ use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::engine::rendering::rendering_3d::{
     DrawList, MaterialStore, Outline, SkinningBackend,
 };
-use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
 use rust_engine::engine::scene::prefab::save_prefab;
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_subtree};
@@ -107,7 +113,10 @@ use rust_engine::engine::scene::{
 };
 use rust_engine::engine::utils::file_manager;
 use rust_engine::engine::utils::save_together::{Saved, Saving};
-use rust_engine::engine::world::streamer::{has_world, read_manifest, WorldLoadReport};
+use rust_engine::engine::world::paint::read_list;
+use rust_engine::engine::world::streamer::{
+    has_world, read_manifest, LoadedWorld, WorldLoadReport,
+};
 use rust_engine::engine::world::{StreamingCtx, WorldStreamer};
 use rust_engine::{GameLoop, InputManager, Renderer};
 use std::sync::mpsc::Receiver;
@@ -346,7 +355,7 @@ impl SceneEditorState {
     /// Whether the active scene has something that its files do not have. An undo can lead back
     /// to what was saved and another program can have changed the ground since.
     fn is_dirty(&self) -> bool {
-        self.command_history.is_dirty() || self.roots.ground().is_unsaved()
+        self.command_history.is_dirty() || self.roots.has_unsaved_ground()
     }
 }
 
@@ -357,6 +366,15 @@ enum Written {
     Later,
     /// The unsaved ground still is, and why.
     WithoutGround(String),
+}
+
+/// That of the files that a world was read from. An error is why it was not used.
+#[cfg(feature = "editor")]
+fn paint_list_of(world: &LoadedWorld) -> Result<Option<PaintList>, String> {
+    match &world.paint {
+        Some(paint) => Ok(Some(paint.list().clone())),
+        None => read_list(&world.name, &world.manifest),
+    }
 }
 
 /// What waits until each window has taken what somebody types in it: see
@@ -1305,11 +1323,7 @@ impl App {
         if scene_loaded {
             app.open_collision(&startup_scene);
         }
-        if let Some(addr) = headless
-            .is_none()
-            .then(|| crate::net_config::connect_addr(&args))
-            .flatten()
-        {
+        if let Some(addr) = crate::net_config::connect_addr(&args) {
             let ps = &mut app.editor.ui.settings.prefs.play;
             ps.mode = NetPlayMode::Client;
             ps.host = addr.host;
@@ -1740,9 +1754,8 @@ impl App {
                 return;
             }
             // As Escape does. It may have done nothing yet, and what was before it stays.
-            let ground = self.editor.scene.roots.ground_mut();
-            if matches!(action, EditorAction::Undo) && ground.is_sculpting() {
-                ground.cancel_stroke();
+            if matches!(action, EditorAction::Undo) && self.has_stroke() {
+                self.cancel_stroke();
                 return;
             }
             self.interrupt_edit();
@@ -2553,8 +2566,10 @@ impl App {
                 }
             }
         }
+        let streamer = &self.core.world_streamer;
         let errors = crate::asset_resolve::resolve_materials(
             self.core.game_world.hecs(),
+            streamer.prop_materials().chain(streamer.paint_materials()),
             &self.core.asset_manager,
             &mut self.core.materials,
         );
@@ -2654,9 +2669,9 @@ impl App {
                 .push(LogMessage::info(format!("Material changed: {file}")));
         }
         if !changed_shaders.is_empty() {
-            self.rebuild_shaders(|pipelines, compiler, device| {
+            self.rebuild_shaders(|pipelines, device| {
                 let paths = changed_shaders.iter().map(|path| path.as_ref());
-                pipelines.rebuild_for_shaders(paths, compiler, device)
+                pipelines.rebuild_for_shaders(paths, device)
             });
         }
     }
@@ -2838,7 +2853,7 @@ impl App {
                     .mesh_editors
                     .values()
                     .filter(|data| data.preview.is_none())
-                    .filter(|data| meshes.indices_for_path(&data.mesh_path).is_none())
+                    .filter(|data| !meshes.is_pinned(&data.mesh_path))
                     .filter(|data| !self.failed_meshes.1.contains_key(&data.mesh_path))
                     .map(|data| data.mesh_path.clone())
                     .collect()
@@ -3040,10 +3055,7 @@ impl App {
     ) {
         let to_load: Vec<&String> = {
             let meshes = assets.meshes.read();
-            wanted
-                .iter()
-                .filter(|p| meshes.indices_for_path(p).is_none())
-                .collect()
+            wanted.iter().filter(|p| !meshes.is_pinned(p)).collect()
         };
         for path in to_load {
             if let Err(e) = assets.load_model_gpu(path) {
@@ -3144,6 +3156,7 @@ impl App {
             Default::default()
         };
         crate::headless::step("before prepare");
+        let paint = (self.core.world_streamer).frame_paint(&self.core.materials);
         let prepared = render_loop::prepare_mesh_data(
             self.core.game_world.hecs(),
             &self.core.asset_manager,
@@ -3155,6 +3168,7 @@ impl App {
             self.core.output.checks(self.core.frame_number),
             false,
             &outlined,
+            paint.as_ref(),
         )?;
         crate::headless::step("prepared");
         let (light_data, sky) = self.outdoor_light.prepare(self.core.game_world.hecs());
@@ -3308,6 +3322,10 @@ impl App {
         let drawn_scene = self.scene_as_saved();
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
+        let streamer = &self.core.world_streamer;
+        packet.paint = paint;
+        packet.props =
+            streamer.frame_props(self.core.draw_list.forced_level, &self.core.materials)?;
         packet.local_lights = local_lights;
         if self.editor.viewport.settings.shading == Shading::Wireframe {
             packet.show_wireframe();
@@ -3724,7 +3742,6 @@ impl App {
                                         std::path::PathBuf::new();
                                 }
                             }
-                            self.editor.scene.asset_browser.request_rescan();
                         }
                         Err(e) => {
                             self.editor
@@ -3734,6 +3751,8 @@ impl App {
                             eprintln!("Failed to delete folder: {}", e);
                         }
                     }
+                    // One that failed may have deleted some of it.
+                    self.editor.scene.asset_browser.request_rescan();
                 }
                 AssetBrowserEvent::RevealFolderInExplorer { path } => {
                     let full_path = self
@@ -4413,11 +4432,16 @@ impl App {
                 inspector.escape_object_pick(ui);
                 let sculpts = vp.sculpt.is_on() && !ui.ctx().modal_any_open();
                 // A graph has the key for itself, but for a stroke that goes on.
-                let is_free = keys_are_free && (!in_graph || roots.ground().is_sculpting());
+                let has_stroke =
+                    roots.ground().is_sculpting() || roots.paint().painting().is_some();
+                let is_free = keys_are_free && (!in_graph || has_stroke);
                 if sculpts && is_free && ui.ctx_mut().input.consume_key(CKey::Escape) {
                     // The stroke first, then the mode.
-                    match roots.ground().is_sculpting() {
-                        true => roots.ground_mut().cancel_stroke(),
+                    match has_stroke {
+                        true => {
+                            roots.ground_mut().cancel_stroke();
+                            roots.paint_mut().cancel_stroke();
+                        }
                         false => vp.sculpt.turn_off(),
                     }
                 }
@@ -4586,7 +4610,10 @@ impl App {
                                         keymap: graph_keymap,
                                         graph_editors: &*graph_editors,
                                         world_object: world_object_info.as_ref(),
-                                        sculpt: can_sculpt.then_some(&mut vp.sculpt),
+                                        landscape: can_sculpt.then(|| Landscape {
+                                            mode: &mut vp.sculpt,
+                                            paint: roots.paint(),
+                                        }),
                                         physics_inactive,
                                         scripting_inactive,
                                         claw_inactive,
@@ -4631,6 +4658,7 @@ impl App {
                                             ground: can_sculpt.then(|| Ground {
                                                 mode: &mut vp.sculpt,
                                                 edits: roots.ground(),
+                                                paint: roots.paint(),
                                             }),
                                             show_stat_fps: *show_stat_fps,
                                             fps,
@@ -5184,6 +5212,7 @@ impl App {
         crate::headless::step("before sculpt");
         self.sculpt(viewport_action.brush.take());
         crate::headless::step("sculpted");
+        self.change_ground_materials();
         self.handle_frame_input(&crusty_result);
         // Now the camera knows how far the mouse went, in pixels; the panel
         // measured in points.
@@ -5628,7 +5657,7 @@ impl App {
             view,
             relative_path: std::mem::take(&mut self.editor.scene.current_scene_relative),
             display_name: std::mem::take(&mut self.editor.scene.current_scene_name),
-            dirty: parked_history.is_dirty() || parked_roots.ground().is_unsaved(),
+            dirty: parked_history.is_dirty() || parked_roots.has_unsaved_ground(),
             world: parked_world,
             selection: parked_selection,
             command_history: parked_history,
@@ -7240,7 +7269,10 @@ impl App {
                                 keymap: graph_keymap,
                                 graph_editors: &*graph_editors,
                                 world_object: world_object_info.as_ref(),
-                                sculpt: can_sculpt.then_some(&mut editor.viewport.sculpt),
+                                landscape: can_sculpt.then(|| Landscape {
+                                    mode: &mut editor.viewport.sculpt,
+                                    paint: editor.scene.roots.paint(),
+                                }),
                                 physics_inactive: float_physics_inactive,
                                 scripting_inactive: float_scripting_inactive,
                                 claw_inactive: float_claw_inactive,
@@ -7867,6 +7899,12 @@ impl App {
             self.core.world_streamer.set_heights(heights);
         }
         crate::headless::step("set");
+        let paint = self.editor.scene.roots.paint_mut();
+        if let Some((materials, sectors)) = paint.take_new() {
+            if paint.is_painted() || self.core.world_streamer.has_paint() {
+                self.core.world_streamer.set_paint(materials, sectors);
+            }
+        }
         // The eyedropper may be out, and has the ground of before. The new one comes below.
         if self.core.world_streamer.is_changing() {
             self.editor.viewport.pick_models.clear();
@@ -7948,7 +7986,8 @@ impl App {
         self.warn_of_unread_world(scene_relative, &report);
         if let Some(world) = self.core.world_streamer.world() {
             let (heights, sectors) = (world.ground.heights().clone(), &world.manifest.sectors);
-            self.ground_was_read(&heights, &sectors.clone());
+            let paint = paint_list_of(world);
+            self.ground_was_read(&heights, &sectors.clone(), paint);
             if let Some(collision) = self.core.game_world.resource_mut::<CollisionWorld>() {
                 collision.begin_streaming(scene_relative);
             }
@@ -7956,13 +7995,27 @@ impl App {
         report
     }
 
-    /// The files of the ground of the scene in front have these heights. Its unsaved ones stay.
-    fn ground_was_read(&mut self, heights: &Terrain, sectors: &[SectorEntry]) {
-        if self.editor.scene.roots.ground().is_other_than(heights) {
+    /// The files of the ground of the scene in front have these heights and this list of paint.
+    /// What is not saved stays.
+    fn ground_was_read(
+        &mut self,
+        heights: &Terrain,
+        sectors: &[SectorEntry],
+        paint: Result<Option<PaintList>, String>,
+    ) {
+        let list = paint.as_ref().map(Option::as_ref).map_err(String::clone);
+        let roots = &self.editor.scene.roots;
+        let has_other_paint = list
+            .as_ref()
+            .is_ok_and(|it| roots.paint().is_other_than(*it));
+        if roots.ground().is_other_than(heights) || has_other_paint {
             // A stroke would take what another program did for its own.
             self.end_stroke();
         }
-        let told = (self.editor.scene.roots.ground_mut()).loaded(heights, sectors);
+        let scene = &mut self.editor.scene;
+        let mut told = scene.roots.ground_mut().loaded(heights, sectors);
+        let (paint, path) = (scene.roots.paint_mut(), &scene.current_scene_relative);
+        told.extend(paint.loaded(path, list, heights, sectors));
         self.tell_of_ground(told);
     }
 
@@ -8014,32 +8067,99 @@ impl App {
             self.end_stroke();
             return;
         };
-        if let Some(sculpt) = input.begins {
+        if let Some(work) = input.begins {
             self.interrupt_edit();
-            self.look_for_the_same_ground();
-            if let Err(reason) = self.editor.scene.roots.ground().check_free() {
-                let text = format!("Sculpt Ground: {reason}");
-                self.editor.services.toasts.warning(text);
-                return;
+            if let Err(reason) = self.begin_stroke(work) {
+                return self.tell_of_no_stroke(work, &reason);
             }
-            self.editor.scene.roots.ground_mut().begin_stroke(sculpt);
             self.editor.viewport.held_still = 0.0;
         }
-        let ground = self.editor.scene.roots.ground_mut();
+        if let Err(reason) = self.go_on_with_stroke(&input) {
+            let text = format!("Paint Ground: {reason}");
+            self.editor.services.toasts.warning(text);
+        }
+        if input.ends {
+            self.end_stroke();
+        }
+    }
+
+    fn begin_stroke(&mut self, work: Work) -> Result<(), String> {
+        match work {
+            Work::Sculpt(sculpt) => {
+                self.look_for_the_same_ground();
+                let ground = self.editor.scene.roots.ground_mut();
+                ground.check_free()?;
+                ground.begin_stroke(sculpt);
+            }
+            Work::Paint(painting) => {
+                let paint = self.editor.scene.roots.paint_mut();
+                paint.check()?;
+                paint.begin_stroke(painting);
+            }
+        }
+        Ok(())
+    }
+
+    fn tell_of_no_stroke(&mut self, work: Work, reason: &str) {
+        let what = match work {
+            Work::Sculpt(_) => "Sculpt",
+            Work::Paint(_) => "Paint",
+        };
+        let text = format!("{what} Ground: {reason}");
+        self.editor.services.toasts.warning(text);
+    }
+
+    /// An error is why paint cannot be put there. The stroke is over then.
+    fn go_on_with_stroke(&mut self, input: &BrushInput) -> Result<(), String> {
         let still = &mut self.editor.viewport.held_still;
         *still += self.core.game_loop.delta();
-        for place in input.places {
-            if ground.move_stroke(place) {
+        let roots = &mut self.editor.scene.roots;
+        for place in &input.places {
+            // Only one of the two has a stroke.
+            let sculpts = roots.ground_mut().move_stroke(*place);
+            if roots.paint_mut().move_stroke(*place)? || sculpts {
                 *still = 0.0;
             }
         }
         // A click is one, however long its frame took.
         while !input.ends && *still >= AGAIN_AFTER {
             *still -= AGAIN_AFTER;
-            ground.press_again();
+            roots.ground_mut().press_again();
+            roots.paint_mut().press_again()?;
         }
-        if input.ends {
-            self.end_stroke();
+        Ok(())
+    }
+
+    fn has_stroke(&self) -> bool {
+        let roots = &self.editor.scene.roots;
+        roots.ground().is_sculpting() || roots.paint().painting().is_some()
+    }
+
+    /// The ground is as before it.
+    fn cancel_stroke(&mut self) {
+        let roots = &mut self.editor.scene.roots;
+        roots.ground_mut().cancel_stroke();
+        roots.paint_mut().cancel_stroke();
+    }
+
+    /// What somebody did in the list of the materials that the ground is painted with.
+    fn change_ground_materials(&mut self) {
+        let asked = self.editor.viewport.sculpt.asked.take();
+        let paint = self.editor.scene.roots.paint_mut();
+        match asked {
+            Some(MaterialRequest::Resize { layer, metres }) => paint.resize(layer, metres),
+            Some(MaterialRequest::Use { layer, material }) => {
+                match paint.with_material(layer, &material) {
+                    Ok(command) => self.run_command(command),
+                    Err(reason) => {
+                        let text = format!("Ground Material: {reason}");
+                        self.editor.services.toasts.warning(text);
+                    }
+                }
+            }
+            // One step of the history for all of a drag.
+            None if !self.crusty_gui.pointer_is_down() => self.end_resize(),
+            None => {}
         }
     }
 
@@ -8068,6 +8188,16 @@ impl App {
     /// Makes a step of the history of a stroke of the brush that still goes on.
     fn end_stroke(&mut self) {
         if let Some(command) = self.editor.scene.roots.ground_mut().end_stroke() {
+            self.run_command(command);
+        }
+        if let Some(command) = self.editor.scene.roots.paint_mut().end_stroke() {
+            self.run_command(command);
+        }
+    }
+
+    /// The same of the size of a ground material that somebody still drags.
+    fn end_resize(&mut self) {
+        if let Some(command) = self.editor.scene.roots.paint_mut().end_resize() {
             self.run_command(command);
         }
     }
@@ -8152,6 +8282,7 @@ impl App {
     /// The answer is kept in a [`CookStatusCache`] while the Inspector shows
     /// it; an edit or a selection drops it.
     fn cooked_collision(&mut self) -> CookedCollision {
+        // On a large world the check takes 60 ms, after each undo that leads to what is saved.
         let selection = &self.editor.scene.selection;
         let is_shown = selection.is_empty() && !selection.world_selected() && !self.in_prefab();
         if !is_shown || !self.scene_is_as_saved() {
@@ -8244,6 +8375,7 @@ impl App {
     fn interrupt_edit(&mut self) {
         self.editor.viewport.gizmo_handler.cancel_drag();
         self.end_stroke();
+        self.end_resize();
         self.editor.scene.inspector_panel.forget_input();
         self.panel_edits().for_each(Edits::let_go);
         self.commit_edit();
@@ -8448,14 +8580,51 @@ impl App {
         }
     }
 
-    /// The files of the ground that is not saved, laid over what is on disk now.
-    fn ground_to_save(&mut self, scene_relative: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
-        let sectors = read_manifest(scene_relative)?.sectors;
-        let edits = self.editor.scene.roots.ground_mut();
-        let told = edits.read_again(&sectors, asset_source::read_bytes)?;
-        let files = edits.files_to_save(&sectors)?;
+    /// The files of the ground that is not saved, laid over what is on disk now. Those of the
+    /// paint are among them.
+    fn ground_to_save(
+        &mut self,
+        scene_relative: &str,
+    ) -> Result<(Vec<(String, Vec<u8>)>, Option<PaintSave>), String> {
+        let manifest = read_manifest(scene_relative)?;
+        let sectors = &manifest.sectors;
+        let roots = &mut self.editor.scene.roots;
+        let edits = roots.ground_mut();
+        let mut told = edits.read_again(sectors, asset_source::read_bytes)?;
+        let mut files = edits.files_to_save(sectors)?;
+        let heights = edits.heights().clone();
+        let paint = roots.paint_mut();
+        let mut save = None;
+        if paint.is_unsaved() {
+            let name = scene_name(scene_relative).ok_or("the scene has no name")?;
+            let list = read_list(&name, &manifest)?;
+            // The first list is drawn in place of the materials that all sectors have now.
+            let ground = match list {
+                Some(_) => heights,
+                None => {
+                    let read = |path: &str| {
+                        let bytes = asset_source::read_bytes(path);
+                        bytes.map_err(|e| format!("{path}: {e}"))
+                    };
+                    let (ground, missing) = Terrain::read(sectors, read);
+                    match missing.into_iter().next() {
+                        Some(why) => return Err(why),
+                        None => ground,
+                    }
+                }
+            };
+            told.extend(paint.read_again(Ok(list.as_ref()), &ground, sectors)?);
+            save = paint.files_to_save(sectors)?;
+        }
+        if let (Some(save), Some(sector)) = (&mut save, sectors.first()) {
+            files.append(&mut save.files);
+            let mark = (mark_beside(&sector.heights), Vec::new());
+            if !files.contains(&mark) {
+                files.push(mark);
+            }
+        }
         self.tell_of_ground(told);
-        Ok(files)
+        Ok((files, save))
     }
 
     /// The scene, and with it the sectors of its world that are not as in their files.
@@ -8464,14 +8633,15 @@ impl App {
         relative: &str,
         name: &str,
     ) -> Result<Written, Box<dyn std::error::Error>> {
-        let (mut ground, mut without) = (Vec::new(), None);
+        let (mut ground, mut paint, mut without) = (Vec::new(), None, None);
         let mut saving = None;
-        if self.editor.scene.roots.ground().is_unsaved() {
+        let is_ground_unsaved = self.editor.scene.roots.has_unsaved_ground();
+        if is_ground_unsaved {
             let content = asset_source::content_root_path();
             // From here on no other editor and no cook saves, and what one saved before is seen.
             saving = Some(Saving::start(&content.ok_or("a package is not written")?)?);
             match self.ground_to_save(relative) {
-                Ok(files) => ground = files,
+                Ok(files) => (ground, paint) = files,
                 Err(error) => without = Some(error),
             }
         }
@@ -8479,19 +8649,40 @@ impl App {
         let (order, editor) = (scene.roots.order(), scene.roots.editor());
         let world = self.core.game_world.hecs();
         let path = asset_source::resolve(relative);
+        // If it has them, somebody else may have changed them there since.
+        let has_ground =
+            is_ground_unsaved || scene.roots.ground().heights().sectors().next().is_some();
+        let has_objects = has_ground && scene.command_history.has_saved_objects() && path.exists();
         let saving = saving.filter(|_| !ground.is_empty());
         let saved = if let Some(mut saving) = saving {
-            let text = scene_text(&scene.components, world, name, order, editor);
-            let relative = asset_source::with_slashes(relative.as_ref());
-            ground.push((relative, text.into_bytes()));
+            if !has_objects {
+                let text = scene_text(&scene.components, world, name, order, editor);
+                let relative = asset_source::with_slashes(relative.as_ref());
+                ground.push((relative, text.into_bytes()));
+            }
             let saved = saving.save(&ground)?;
-            self.editor.scene.roots.ground_mut().mark_saved();
+            let roots = &mut self.editor.scene.roots;
+            roots.ground_mut().mark_saved();
+            if let Some(paint) = paint {
+                roots.paint_mut().mark_saved(&paint);
+                // Until all files are in their places, the list from before may still name them.
+                let gone = paint
+                    .gone
+                    .iter()
+                    .filter(|_| matches!(saved, Saved::InPlace));
+                for gone in gone {
+                    // Nothing reads it any more, so it does no harm if it stays.
+                    let _ = std::fs::remove_file(asset_source::resolve(gone));
+                }
+            }
             saved
         } else {
             // Or a save that was cut short would come over this one.
             let _saves = asset_source::finish_saves()?;
-            let path = path.to_string_lossy();
-            save_scene(&scene.components, world, &path, name, order, editor)?;
+            if !has_objects {
+                let path = path.to_string_lossy();
+                save_scene(&scene.components, world, &path, name, order, editor)?;
+            }
             Saved::InPlace
         };
         println!("Scene saved to {}", path.display());
@@ -8846,25 +9037,9 @@ impl App {
     /// thread draws its next frame with those that worked.
     fn rebuild_shaders(
         &mut self,
-        rebuild: impl FnOnce(
-            &PipelineRegistry,
-            &ShaderCompiler,
-            &Arc<vulkano::device::Device>,
-        ) -> Vec<RebuildResult>,
+        rebuild: impl FnOnce(&PipelineRegistry, &Arc<vulkano::device::Device>) -> Vec<RebuildResult>,
     ) {
-        let results = match ShaderCompiler::new() {
-            Ok(compiler) => rebuild(
-                &self.core.pipelines,
-                &compiler,
-                &self.core.renderer.gpu.device,
-            ),
-            Err(e) => {
-                self.editor.console.messages.push(LogMessage::error(format!(
-                    "Shader compiler init failed: {e}"
-                )));
-                return;
-            }
-        };
+        let results = rebuild(&self.core.pipelines, &self.core.renderer.gpu.device);
         for RebuildResult { id, outcome } in results {
             self.editor.console.messages.push(match outcome {
                 Ok(()) => LogMessage::info(format!("Rebuilt pipeline {id:?}")),
@@ -9677,8 +9852,7 @@ impl App {
 
         // A drag that Play cut short ends only after Stop.
         let gizmo_active = self.play_mode() == PlayMode::Edit
-            && (self.editor.viewport.gizmo_handler.is_dragging()
-                || self.editor.scene.roots.ground().is_sculpting());
+            && (self.editor.viewport.gizmo_handler.is_dragging() || self.has_stroke());
         let delta_time = self.core.game_loop.delta();
 
         let camera_is_ours = self.camera_is_the_editors();

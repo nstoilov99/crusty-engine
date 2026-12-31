@@ -19,15 +19,13 @@ use vulkano::render_pass::RenderPass;
 
 mod plankton_vs {
     vulkano_shaders::shader! {
-        ty: "vertex",
-        path: "src/engine/rendering/shaders/plankton/plankton_render.vert",
+        bytes: "src/engine/rendering/shaders/spirv/plankton_render.vert.spv",
     }
 }
 
 mod plankton_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/plankton/plankton_render.frag",
+        bytes: "src/engine/rendering/shaders/spirv/plankton_render.frag.spv",
     }
 }
 

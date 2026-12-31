@@ -140,20 +140,13 @@ fn place_all(
     meshes.collect()
 }
 
-/// Reference state of a path's meshes.
-///
-/// Pinned paths live for the manager's lifetime (resolver-loaded assets,
-/// primitives). Streamed paths are refcounted by the world streamer and their
-/// GPU slots are recycled when the count hits zero. "Pin wins": registering a
-/// streamed path through the pinned API promotes it permanently.
-enum RefState {
-    Pinned,
-    Streamed(u32),
-}
-
+/// Who holds a path's meshes. Its GPU slots are free again once nobody does.
 struct PathEntry {
     indices: Vec<usize>,
-    state: RefState,
+    /// Held until it is evicted: assets that the resolver loaded, primitives.
+    is_pinned: bool,
+    /// How many times the world streamer holds it, pinned or not.
+    streamed: u32,
     /// Its meshes were evicted and a streamer still holds it. Whoever loads it next
     /// gives it meshes again (`refill`).
     is_evicted: bool,
@@ -193,12 +186,9 @@ impl<M> MeshManager<M> {
     }
 
     /// Bumps the streamed refcount if `path` is resident, returning its slots.
-    /// Pinned paths return their slots without refcounting (pin wins).
     pub fn touch_streamed(&mut self, path: &str) -> Option<Vec<usize>> {
         let entry = self.path_index.get_mut(path)?;
-        if let RefState::Streamed(n) = &mut entry.state {
-            *n += 1;
-        }
+        entry.streamed += 1;
         Some(entry.indices.clone())
     }
 
@@ -214,7 +204,8 @@ impl<M> MeshManager<M> {
             path.to_string(),
             PathEntry {
                 indices: indices.clone(),
-                state: RefState::Streamed(1),
+                is_pinned: false,
+                streamed: 1,
                 is_evicted: false,
             },
         );
@@ -222,24 +213,16 @@ impl<M> MeshManager<M> {
     }
 
     /// Releases a streamed reference. On the last release the path's GPU
-    /// slots are freed for reuse. No-op on pinned paths (pin wins).
+    /// slots are freed for reuse, unless it is pinned.
     pub fn release_streamed(&mut self, path: &str) {
         let Some(entry) = self.path_index.get_mut(path) else {
             debug_assert!(false, "release_streamed on unknown path: {path}");
             return;
         };
-        match &mut entry.state {
-            RefState::Pinned => {}
-            RefState::Streamed(n) => {
-                *n -= 1;
-                if *n == 0 {
-                    let entry = self.path_index.remove(path).expect("entry exists");
-                    for slot in entry.indices {
-                        self.meshes[slot] = None;
-                        self.free_slots.push(slot);
-                    }
-                }
-            }
+        entry.streamed = entry.streamed.saturating_sub(1);
+        if entry.streamed == 0 && !entry.is_pinned {
+            self.replace(path, Vec::new());
+            self.path_index.remove(path);
         }
     }
 
@@ -260,19 +243,27 @@ impl<M> MeshManager<M> {
             .and_then(|e| e.indices.first().copied())
     }
 
+    /// Whether its meshes stay until somebody evicts them. Those that only the world streamer
+    /// holds go with the world: who is to draw them for longer pins them too.
+    pub fn is_pinned(&self, path: &str) -> bool {
+        self.path_index.get(path).is_some_and(|it| it.is_pinned)
+    }
+
     /// Gets all GPU mesh slots for a content-relative path.
     pub fn indices_for_path(&self, path: &str) -> Option<&[usize]> {
         self.path_index.get(path).map(|e| e.indices.as_slice())
     }
 
     /// Manually register a content-relative path → mesh slot mapping (pinned).
-    /// Promotes an already-streamed path (pin wins).
+    /// Who streamed it still holds it.
     pub fn register_path(&mut self, path: &str, indices: Vec<usize>) {
+        let streamed = self.path_index.get(path).map_or(0, |it| it.streamed);
         self.path_index.insert(
             path.to_string(),
             PathEntry {
                 indices,
-                state: RefState::Pinned,
+                is_pinned: true,
+                streamed,
                 is_evicted: false,
             },
         );
@@ -297,12 +288,15 @@ impl<M> MeshManager<M> {
         self.path_index.insert(path.to_string(), entry);
     }
 
-    /// Removes a path's meshes regardless of ref state, freeing its slots. Who
+    /// Removes a path's meshes whoever holds them, freeing its slots. Who
     /// streamed it still holds it, without meshes.
     pub fn evict_path(&mut self, path: &str) {
         self.replace(path, Vec::new());
         match self.path_index.get_mut(path) {
-            Some(entry) if matches!(entry.state, RefState::Streamed(_)) => entry.is_evicted = true,
+            Some(entry) if entry.streamed > 0 => {
+                entry.is_evicted = true;
+                entry.is_pinned = false;
+            }
             _ => drop(self.path_index.remove(path)),
         }
     }
@@ -353,11 +347,11 @@ impl MeshManager<GpuMesh> {
         store: &GeometryStore,
         asset_path: Option<&str>,
     ) -> Result<Vec<usize>, Box<dyn std::error::Error>> {
-        // Pin wins: a path already resident gets promoted, not added again.
+        // A path already resident is not added again.
         if let Some(path) = asset_path {
             self.refill(path, model, store)?;
             if let Some(entry) = self.path_index.get_mut(path) {
-                entry.state = RefState::Pinned;
+                entry.is_pinned = true;
                 return Ok(entry.indices.clone());
             }
         }
@@ -369,7 +363,8 @@ impl MeshManager<GpuMesh> {
                 path.to_string(),
                 PathEntry {
                     indices: mesh_indices.clone(),
-                    state: RefState::Pinned,
+                    is_pinned: true,
+                    streamed: 0,
                     is_evicted: false,
                 },
             );
@@ -513,8 +508,30 @@ mod tests {
         assert_eq!(mm.mesh_count(), 1);
         assert_eq!(mm.indices_for_path("shared"), Some(indices.as_slice()));
 
-        // Touch on pinned returns slots without refcounting
         assert_eq!(mm.touch_streamed("shared"), Some(indices));
+    }
+
+    #[test]
+    fn a_pinned_mesh_that_is_evicted_is_still_held_by_who_streamed_it() {
+        for is_pinned_first in [true, false] {
+            let mut mm: MeshManager<u32> = MeshManager::new();
+            if is_pinned_first {
+                let slot = mm.insert_mesh(1);
+                mm.register_path("rock", vec![slot]);
+                mm.touch_streamed("rock");
+            } else {
+                let slots = mm.insert_streamed("rock", vec![1]);
+                mm.register_path("rock", slots);
+            }
+            mm.evict_path("rock");
+            assert_eq!(mm.mesh_count(), 0);
+            // Nobody pins what comes instead.
+            mm.replace("rock", vec![2]);
+            assert_eq!(mm.mesh_count(), 1);
+            mm.release_streamed("rock");
+            assert_eq!(mm.mesh_count(), 0);
+            assert!(mm.indices_for_path("rock").is_none());
+        }
     }
 
     #[test]

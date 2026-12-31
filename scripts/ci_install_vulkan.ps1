@@ -32,6 +32,8 @@ Fetch "https://sdk.lunarg.com/sdk/download/$Sdk/windows/vulkansdk-windows-X64-$S
 $install = Start-Process "$Downloads\vulkansdk.exe" -Wait -PassThru -ArgumentList `
     "--root", $SdkRoot, "--accept-licenses", "--default-answer", "--confirm-command", "install"
 if ($install.ExitCode -ne 0) { throw "the Vulkan SDK installer stopped with $($install.ExitCode)" }
+# Where the tests of the shader reload find glslc.
+"VULKAN_SDK=$SdkRoot" | Add-Content $env:GITHUB_ENV
 
 $MesaRoot = "C:\mesa-$Mesa"
 Fetch "https://github.com/pal1000/mesa-dist-win/releases/download/$Mesa/mesa3d-$Mesa-release-msvc.7z" $MesaSha "$Downloads\mesa.7z"

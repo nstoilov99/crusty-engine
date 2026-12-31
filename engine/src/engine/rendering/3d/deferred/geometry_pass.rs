@@ -18,22 +18,19 @@ use crate::engine::rendering::rendering_3d::Vertex3D;
 // G-Buffer shaders (compile-time SPIR-V for initial pipeline creation)
 pub mod gbuffer_vs {
     vulkano_shaders::shader! {
-        ty: "vertex",
-        path: "src/engine/rendering/shaders/deferred/gbuffer.vert",
+        bytes: "src/engine/rendering/shaders/spirv/gbuffer.vert.spv",
     }
 }
 
 pub mod gbuffer_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/deferred/gbuffer.frag",
+        bytes: "src/engine/rendering/shaders/spirv/gbuffer.frag.spv",
     }
 }
 
 pub mod wireframe_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/deferred/wireframe.frag",
+        bytes: "src/engine/rendering/shaders/spirv/wireframe.frag.spv",
     }
 }
 

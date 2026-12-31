@@ -305,6 +305,28 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   those sets, as a binding; a fifth set works on the RTX 5080 and fails on a card
   that has only the guaranteed four.
 
+### Shaders Are Compiled Ahead of Time (M16.13)
+
+`cargo xtask shaders` compiles each `.vert`, `.frag` and `.comp` under
+`rendering/shaders` to `shaders/spirv/<file>.spv`, which is in Git. The build
+only reads those, through `vulkano_shaders::shader! { bytes: … }`, so it needs
+no shader compiler.
+
+- **Run it after every change to GLSL,** also to a file that others include.
+  The build does not notice that a compiled file is old. A test of `xtask` does
+  on every system, by the fingerprints in `spirv/sources.txt`, and `cargo xtask
+  shaders --check`, a step of the Linux gate, compiles again and compares.
+- **The version of `glslc` is pinned** (`glslc::PINNED`, Ubuntu 24.04's
+  package), for another one writes other code. With another, as that of the
+  Vulkan SDK on Windows, the command works and says so: good to try a change
+  with, but what is committed comes from the pinned one.
+- **After a merge with a conflict in `spirv/`** take either side and run the
+  command: the file follows from the GLSL.
+- File names are the names of the compiled files, so two folders cannot have a
+  shader of the same name. A file that is only included ends in `.glsl`.
+- `crates/vulkano-shaders` is the crate from crates.io without its compiler
+  (its README says when it can go).
+
 ### Shader Reload Reaches the Render Thread's Pipelines (M14.4)
 
 The editor recompiles the G-buffer and the lighting shaders when their files
@@ -320,6 +342,12 @@ change; the other passes need a build.
   or other vertex or instance data, needs a build.
 - The files watched are those of the checkout the editor was **built** in
   (`pipeline_registry::shader_dir`), not those of the current directory.
+- It runs the `glslc` on the `PATH`, or else that of the Vulkan SDK
+  (`VULKAN_SDK`), of any version. Without one the Console says what to install.
+  A reload writes no `.spv`: `cargo xtask shaders` does.
+- **A change to a file that passes share** (`frame_uniforms.glsl`,
+  `local_lights.glsl`, `sky.glsl`, `props.glsl`) is refused with a message: the
+  passes that are not reloaded would read the old layout.
 
 ## Editor Patterns
 
@@ -653,7 +681,7 @@ cargo xtask cook [scenes/<name>.scene…]   # without a name: every scene
 - Nobody has to run it for a game: the editor and the game that runs from the project cook a scene when
   they open it, the editor also when it is saved, and `cargo xtask package` cooks the scenes that it packs.
 - It is a rule of `crates/cook` (`collision`), so it runs only if the scene, its world manifest, the heights of a sector or an imported
-  mesh with collision is another. It then writes only the cells that came out as others. The results are in `.cache/cook/`, outside Git; the engine reads them through
+  mesh with collision, or a list of props that collide is another. It then writes only the cells that came out as others. The results are in `.cache/cook/`, outside Git; the engine reads them through
   `asset_source` as `collision/<scene name>/manifest.ron` + `<x>_<y>.ccol`. The scene name is the path below
   `scenes/`, so `scenes/sub/demo.scene` has `collision/sub/demo`. A scene elsewhere has no collision.
 - **Only the servers' world (`greybox`) has its collision in Git,** in `content/collision/greybox`: servers are filled
@@ -709,7 +737,19 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
   `App::load_streamed_world`, or `ground_was_read` after it, or work that is not saved is gone from the picture.
 - **The step of a stroke has the heights themselves, before and after it.** Its undo leaves out the places that have neither, because somebody else has changed them since.
 - **The mouse is on the ground of before the stroke** (`GroundEdits::under_the_mouse`), or a hill that grows under the pointer would pull the brush towards the camera.
+- **A place on an edge has the same weights in all its sectors,** as with heights, at each level. `Paint::set` leaves a place alone if one of them is not read: it would make a line.
+- **The weights of a place add up to 255.** A file where they do not is refused. The brush keeps finer ones while a stroke goes on, or a weak one would do nothing.
+- **Painted files belong to one scene:** `paint/<scene>/`. Another scene on the same heights has its own list, or none.
+- **To paint a world, all its sectors need one material,** which becomes the first of the list. The Inspector says so where they do not.
 - **A client or a listen server does not start while the ground is unsaved:** the server has that of the files, and players would hang above it.
+
+### Collision of props (M16.12)
+
+- **A kind of prop collides only with a mesh of its own for that,** `collision` in the world manifest's `prop_kinds`; what is drawn never counts. Keep it to
+  some 20 triangles: every prop of the kind has its own copy in the collision of its cell, and in each cell that it reaches into.
+- **A triangle's id is made of the path of the list, the prop's place in it and the triangle's number.** So another order in a list is another collision.
+- **The parity trace `props` runs in a cell of its own,** `game_shared/src/motion/traces/props.ccol`, and not in the servers' world. After a change of the format:
+  `cargo test -p cook write_the_cell -- --ignored`, then `cargo test -p game_shared record_props -- --ignored`.
 
 ### Levels of a mesh (M16.11)
 
@@ -724,6 +764,17 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
 - **The same mesh gets the same levels on every system.** They are in the hash of the big world and of the import tests, so the simplifier uses no function that rounds differently.
 - **A corner is a place, and vertices that look alike are one:** an FBX file gives each triangle three of its own. Another normal or place in the texture makes a seam, another tangent does not.
 - **A crowd gets thinner far away,** for what is under two pixels is not drawn: `bench_100k` shows 24,900 of its 42,500 boxes. One pixel would be 2.1 million triangles over the big world.
+
+### Streamed props (M16.12)
+
+- **A click in the editor goes through a prop** and selects what is behind it, for it is no entity.
+- **A mesh of a kind that changes on the disk shows once the scene is loaded again,** and so does a list of small ones with the same numbers of each kind.
+  A `.mesh` file that an entity or a preview of the editor has too shows once the editor starts again, as it does for them.
+- **Ask `MeshManager::is_pinned` before drawing a mesh for longer than the world is there,** and load it if it is not: one that only a prop has goes with the world, and another takes its slot.
+- **Props that are missing never hold back the ground.** Without a mesh of one kind the world has none at all, and a warning says which; without its list a sector has no small ones.
+- **The pictures of the ground are taken with `--no-props`.** Dense rocks differ more from their whole meshes than the level tolerance allows: 0.9 to 2.4% of the pixels of the
+  small big world, for a level may be a pixel off and each rock has an edge. Half a pixel comes to 0.4 to 1.5% and nearly twice the camera's triangles.
+- **That the small ones end with their sector cannot be seen:** `big_world_props_near_whole` and `…_above_whole` draw them everywhere.
 
 ### Sectors and levels of the ground (M16.10)
 
@@ -740,8 +791,8 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
 
 ### The big world (M16.9)
 
-- **Fly before a merge that touches streaming, the cull, the cook or the geometry store:** `cargo xtask fly --headless`, 2.5 minutes on the
-  agent machine. `cargo xtask verify` has three frames of the small world only. `docs/FLAGS.md` has the commands.
+- **Fly before a merge that touches streaming, the cull, the cook or the geometry store:** `cargo xtask fly --headless`, about 9 minutes on the
+  agent machine while others build there. `cargo xtask verify` has three frames of the small world only. `docs/FLAGS.md` has the commands.
 - **A flight without a window cannot show a cell that comes late,** for it waits for each. With `--slow <frames>` all of it comes so much later: then no sector may have a hole, some have to wait for their cells, and those around the camera must still be there in time. `cargo xtask fly` can, and counts on a real GPU and a
   release build. On a software renderer it shows only that the run works.
 - **A cell is missing as soon as the camera is in the next one,** because the 25 cells are those around the camera of that frame. So whoever loads only
@@ -863,8 +914,11 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   stand-in. `ComponentRegistry::read` gives both together; never save or copy the Rust component alone.
 - **Change a component of the scene through its value** (`ComponentType::read`, then `insert`), as a
   `ChangeCommand` does. Rust does not see what nobody knows, such as an item between two others of a list.
-- **A field of the scene file, the prefab file, an entity itself or its `Parent` entry that nobody knows is lost at the
-  next save,** and the load says so. Only what is in a component is kept.
+- **A field outside the components that nobody knows is kept too:** of an entity or its `Parent` entry in `KeptData` (`UnknownFields`), of a change of
+  an instance in its `Override`, and of the whole file or its `editor` part in `EditorData`. What reads a new part of these
+  files calls `read_unknown`, and what writes it `write_unknown`. Refused is what a save could not write back: a field whose key
+  is no name, and in an instance what only an object has, `components` or a `type` in the parent. A damaged value of a known part, such as text where
+  `editor` has a list, is left out, and the load says so.
 - **What a file means that leaves a field out is not always the default of a new component:** a
   body without `linear_damping` has 0, a new one 0.05. That is `missing`.
 - **`Data` has to be in scope** for `to_value` and `from_value`; `EntityData::with` and `get` need
@@ -1362,6 +1416,12 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **Add a scenario** to your track's file in `tests/visual/`, run
   `cargo xtask verify --bless <name>`, look at the capture, and commit the
   new folder under `tests/visual/golden/`.
+- **A scenario with a server** (`server: {"<SQL>": "<rows as JSON>"}`) runs only with `cargo xtask verify --server`,
+  which runs no other. Each one gets a server on a free port, with the module, the world and the abilities of this
+  checkout, and is the server of the editor's Play settings. The run works on a copy of the project, publishes
+  what it saved there, and then the database has to give those answers and still have the same module. It needs `spacetime`, so CI does
+  not run it: run it after a change to the table editor, `publish-data` or the abilities on the server. The path of the checkout must have
+  no space in it.
 - **`--bless` does not get past everything.** A counter above its scenario's
   `limits` and an image that differs from the scenario in `golden_of` still
   fail.
@@ -1382,6 +1442,17 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   same bytes. A capture made by hand without that variable will not match
   the goldens. `verify` prints the CPU model so that a machine that
   disagrees can be named.
+- **lavapipe can corrupt its own heap with `LP_NATIVE_VECTOR_WIDTH`** (Mesa
+  25.2, seen as "double free or corruption" or "invalid size (unsorted)"
+  before the first frame; CRU-255). For each shader that it compiles it sets
+  the width to that of the CPU (128 with SSE4.1), reads the variable, and
+  sets it to 256. A draw in another thread in between takes a buffer that is
+  too small for the vertices. Nor does its shader cache tell the widths
+  apart, so a run with 128 must not use the cache of runs with 256. `verify`
+  still asks for 256, or every golden would be another: it happens about once
+  in some hundred runs, and more in a large world. `fly` compares no picture
+  and uses AVX, which is 256 wide without the variable. Do the same for a run
+  by hand.
 - **The goldens belong to one Mesa package.** `reference.json` records it.
   When Ubuntu publishes a new `mesa-vulkan-drivers`, `verify` stops with
   "this machine renders with …" on whichever machine upgraded first. Upgrade
@@ -1624,15 +1695,13 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   name and then path, and the Preview plays on the fixed time step.
 - **What no test opens.** Their hand-drawn parts were given names by
   reading the code; nothing checks them.
-  - A plugin's panel: no plugin registers one in an `editor` build.
-  - In the graph editor: comments, the shortcut sheet, the wire and
-    annotation menus, the error list, the Get/Set popup of a dropped
-    variable, the confirm dialogs, a rule opened full size, and the
-    instance pickers and PAUSED banner, which need a running graph.
-  - In the Inspector: the Animation Player (no entity of the test scene
-    has one) and the Particle Effect's Rendering group, closed by default.
-  - The rename field of an asset or a folder, and the Plugins page's
-    "Disable anyway" prompt.
+  - A plugin's panel: no plugin registers one in an `editor` build. The test
+    for it needs `--features editor,dev_nodes`, which the gate does not
+    build: `cargo test -p game_client --features editor,dev_nodes --test panels`.
+  - The Animation Player in the Inspector: no entity of the test scene has
+    one.
+  - In the graph editor: the questions before the fields of an event change,
+    and before the unused nodes are purged.
 
 ## Smoke Test Gotchas (M11.5)
 
@@ -1717,10 +1786,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   the only device, the validation layer, and `vulkan-1.dll` in `System32`.
   Otherwise a run on another device could pass: `verify`'s counters match on
   any.
-- **Do not pass `VULKAN_SDK` to the build.** With it set, `shaderc-sys`
-  links the SDK's shader compiler instead of building its own. The script
-  exports nothing, and what the installer writes to the machine's
-  environment does not reach later steps.
+- **The script exports `VULKAN_SDK`,** for what the installer writes to the
+  machine's environment does not reach later steps, and the tests of the
+  shader reload need the SDK's `glslc`. The build itself does not read it.
 - **What a Windows pass proves.** The client starts and finishes headless
   and in a window on a real Vulkan loader, the validation layer stays
   quiet, every capture is drawn at its size, and the renderer's CPU-side
@@ -1779,7 +1847,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   is fine.
 - **A scene must not stream while it is measured.** Headless streaming reads
   the disk inside the frame. The world loads around the camera, so a camera
-  path stays inside the cell it starts in.
+  path stays inside the cell it starts in. The two scenes of the big world stream all the same, in under a hundredth
+  of their frames, so that p99 leaves those out: keep it so when their `args` change.
+- **`big_world` has no baseline before the next `--bless`,** so a full `--check` says so and compares nothing. A scene by its name still compares.
 - **"The runs differ in frame N"** means two runs drew different things:
   something in the scene does not follow the fixed time step or the seed.
 - **A baseline is one machine's, and one set of scenes'.** Device, driver and
@@ -1968,7 +2038,12 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   driver's. The buffers have room for every instance in every view, and each
   frame in flight has its own (`SlotBuffers`).
 - **`gl_InstanceIndex` is a place in `visible`,** not an instance. A new
-  shader that draws the scene reads `instances[visible[gl_InstanceIndex]]`.
+  shader that draws the scene checks bit 31 of that entry. Clear means a ring instance.
+  Set means a prop in the low 30 bits. Bit 30 says its page has no history.
+- **A page comes back with `PropArena::show`,** without another read or upload. Only the
+  render thread knows which pages the last frame drew. Reloading even the same world needs
+  another arena. Keep each kind's material wanted and get its index after `MaterialStore::update`:
+  an index stored with the page could name another material next frame.
 - **An object that vanishes at the edge of the screen has wrong bounds.** The
   GPU tests `GpuMesh::aabb_min` and `aabb_max`, turned into the world by the
   instance's matrix.
@@ -2132,7 +2207,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 
 ## Server Gate Gotchas (M13.1)
 
-- **`cargo xtask server-gate` measures the server.** Each scenario gets a new
+- **`cargo xtask server-gate` measures the server.** Without the name of a scenario it begins with `cargo xtask verify --server`,
+  and stops if that fails. Each scenario gets a new
   server on port 3190 with a new database and 2,000 offline players, 60 s to
   warm up, and one window of 10 minutes. `--minutes 1 uniform-250` is a quick look,
   `hotspot-150` another crowd, `--offline 0` a database without old players,
@@ -2425,6 +2501,7 @@ These crates are forked in `crates/` directory:
 
 | Crate | Reason | Issue |
 |-------|--------|-------|
+| `vulkano-shaders` | No GLSL compiler, so no `shaderc` and no CMake | CRU-101 |
 | `emath` | DragValue crash fix | egui #7747 |
 | `transform-gizmo` | Z-up coordinate system | Custom |
 | `transform-gizmo-egui` | Z-up coordinate system | Custom |

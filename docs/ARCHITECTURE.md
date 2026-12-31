@@ -592,10 +592,15 @@ struct ──> Type ───────> key, Type, offsets,   <────�
 
 **What Claw (M21) uses of it.** The description has the Rust path of a type and the name and Rust type of
 each field, so `claw` can write Rust that reads a component's field directly. Where that field lies in the running
-program is `Schema::offsets`, which holds for one build only and is why `Schema` is an `unsafe trait`. The `[Edit]` fields of a
-script become a `Type` made when the script loads. Their values are a map by field name inside `ClawScript`, saved and
-copied by the same code. After a reload `Type::read` brings the old values to the new description: what fits
-stays, a new field has its default, and what no longer fits is kept until the field is back.
+program is `Schema::offsets`, which holds for one build only and is why `Schema` is an `unsafe trait`.
+
+**How a script's fields will join it.** Not built yet: `ClawScript` has only the script and whether it is on. The plan is
+that the `[Edit]` fields of a script become a `Type` made when the script loads, and that their values are a map by field name inside
+`ClawScript`, saved, copied and undone by the same code as every other component. After a reload `Type::read` brings the old values to the
+new description: what fits stays, a new field has its default, and what no longer fits is kept until the field is back. The
+variables of a graph already work like this, so copy them: `GraphRunner::values` is such a map, and
+`editor/object_values_crusty.rs` makes the `Type` from the variables of the graph and draws the values with `Rows` and `only_set`, so that
+a field that nobody set shows the default of the graph and is in no file.
 
 ### Tables (M18.6)
 
@@ -609,6 +614,17 @@ reads, checks, writes and hashes them, the same for the client, the server modul
 | `CheckedTable` | One without a mistake. Only it has typed rows and the hash |
 | The hash | Over the values of the known fields, sorted, each number by its bits. So the order of the rows, former names and values that are left out make no difference, and a client can tell whether a server has the same numbers |
 | `assets::tables` | Reads a table of the content folder or the pak. The pak has it without unknown fields |
+
+**A new table** is a struct with `#[derive(Schema)]` and `TableRow`, and one line in `table::types()`. The editor, the cook, `check-tables` and the
+CSV take it from there. What to know first:
+
+- A row is flat: numbers, texts, `bool`, choices whose cases have no fields, and an `Option` of one of these. A list, a
+  nested struct or a reference to a scene's object stops the program at its start. Something with parts is two tables, whose rows name each other by key,
+  and `TableRow::check` looks only at the rows of its own.
+- A key has only a to z, 0 to 9 and `_`. It is what other files and code hold, so nothing renames it for them.
+- `VERSION` goes up only when an older program would misread the new files. A new field needs no new version: it has
+  `#[schema(missing = …)]`, or is written into the files.
+- No table but the abilities reaches a server. Another one needs its own server table, reducer and hash, like `ability`.
 
 The client says at its start which tables it read, with the number of rows and the hash. `cargo xtask check-tables` does so for the content
 folder, with every mistake; `--write` also brings a file that was edited by hand to the form that the editor writes.
@@ -691,6 +707,22 @@ prefab files ──resolve──> world + Instance ──compare with Base──
 | Apply | `plan_apply`, `Applied`, `ends` (`editor/prefab_apply.rs`), `app/prefab_apply.rs` in the client | A change becomes a `ChangeCommand` in the prefab's own document, which opens behind the scene, with ids as the prefab has them. In the scene it stays an override that waits, which only the open editor knows (`Waiting`). The save of the prefab updates all instances and then ends those without which the instance looks the same (`Base::needless`), through `CommandHistory::execute_keeping_redo` |
 
 The path of the document is known to a resolve, so a command cannot place a prefab in itself.
+
+**What counts as a change** of an instance (`Compared` in `instance.rs`). An object spawned from a prefab in a saved game (M19) can be written
+the same way, as its link and these:
+
+- Two values are the same when their `Value`s are, so a number that is typed again is no change. The first that differs on the way
+  down decides the path: one override for each field. A vector or a list is one value.
+  A map is compared by its keys, and each entry has an override of its own.
+- A field inside a case of a choice has the case in its path (`Step::Case`). The override counts only while the prefab has that case.
+  Another case is one override of the whole choice. An entry of a map that can be of several kinds is always one value.
+- What was set as a whole stays that: with an override on a component, a later change of one of its fields goes into that override.
+- An override that is there stays, also when the prefab gets the same value later. It ends in two ways: somebody sets the
+  prefab's value by hand (`settle`), or it was applied to the prefab and that is saved (`needless`).
+- One whose part or field the prefab does not have now changes nothing and stays in the file. It counts again when the target is back.
+- The name, the position and the rotation of the root belong to the instance and are never an override. Its scale is one.
+- A part that is gone is one override. What was below it in the prefab goes along and has none. An object that the scene added below a
+  part is an entity of the scene.
 
 ### Reading and Editing a Scene (M18.1)
 
@@ -1089,7 +1121,7 @@ the very packet it is building. Both indices derive from the one packet counter
   has finished the frame: once for a saved scene. A worker of the thumbnail cache writes
   them to `.thumbnails/` (`scene_pictures.rs`).
 - **Uploads cross outside the packet** (`GeometryStore`, `TextureUploads`): the
-  main thread adds a mesh or a texture, the render thread copies it in a
+  main thread adds a mesh, a page of props or a texture, the render thread copies it in a
   submission of its own before the next frame it submits. In the store and not in
   a packet, so a dropped packet loses no upload. Both are in `GpuContext`, beside
   the queue they depend on. The `GeometryStore` is the one part of `rendering/3d`
@@ -1125,6 +1157,11 @@ element 0 of every palette region).
   The packet carries one `DrawnMesh` for each mesh in it: its place in the
   shared blocks, its local bounds, its number of instances. An instance names
   its mesh and its rank among that mesh's instances.
+- **Props stay in one buffer per world** (`3d/props.rs`). A worker stages a list, the main thread
+  adds it to the `PropArena` once. The packet shares a snapshot of the pages to draw and carries
+  the material index of each kind. The manifest gives each page its range and each kind its
+  ranks before any list arrives. Kinds come first in the mesh table. Test and list each run
+  a second time over groups of 64 on the pages present. Both dispatches feed the same draws.
 - **The GPU culls** (`3d/gpu_cull.rs`, `shaders/cull/`) for a list of views, now
   the camera and the four cascades of the sun's shadow. Five compute passes: test each instance's box,
   choose its level and set a bit at (mesh, level, rank); count the bits, in two steps; write each seen
@@ -1139,7 +1176,7 @@ element 0 of every palette region).
   An import and the cook make them and write them into the `.mesh`; the engine's own shapes get theirs when they
   are uploaded. Where two materials of a model meet, all corners stay (`Model::levels`).
 - **One call for each block and view:** `draw_indexed_indirect_count`. The
-  vertex shaders read `instances[visible[gl_InstanceIndex]]`; the geometry pass
+  vertex shaders look up the instance or prop in `visible[gl_InstanceIndex]`; the geometry pass
   and each cascade have a set of their own, with their view's part of `visible`.
 - **Skinned meshes** keep the bounds of their bind pose for the camera, and are
   always drawn into every cascade. The camera draws them whole. Their levels for the cascades come from
@@ -1153,10 +1190,10 @@ element 0 of every palette region).
   (`deferred/frame_uniforms.rs`), and a cascade's pass gets its number. There is one
   buffer per ring slot, which the renderer writes from `packet.camera`, `packet.light_data`
   and `packet.shadows`. Geometry, shadow, SSAO, lighting and the debug views all read them. Set 0 is `{palette region, frame
-  uniforms, instance region, visible instances}`, and in the geometry pass the
-  last frame's palette and instance regions too, bound once per pass; descriptor sets are cached
-  per slot and rebuilt only on ring growth. The
-  editor thumbnail/preview paths (`thumbnail_vs.glsl`) keep their own
+  uniforms, instance region, visible instances, prop arena}`. The geometry pass also binds
+  the last frame's palette and instance regions and the prop material indices. Each slot
+  keeps its sets until a buffer changes. The
+  editor thumbnail/preview paths (`thumbnail.vert`) keep their own
   push-constant shader with fresh one-off buffers — single-mesh draws,
   nothing to batch, no ring discipline needed.
 
@@ -2057,7 +2094,7 @@ tests/visual/<track>.ron ──► scenario::load_all ──► one build per fe
 | Command runner | `tools/xtask` (`cargo xtask`, alias in `.cargo/config.toml`) | One Rust program for Linux and Windows; each command is a module. It depends on no engine crate, so it builds in seconds. |
 | Local server | `xtask::spacetime`, `xtask::world` (the databases of one world); `cargo xtask host`, `cargo xtask publish-data`, `cargo xtask zones-check`, `cargo xtask idc-check` | Starts SpacetimeDB with data, signing keys and CLI config in a directory of its own, publishes, calls, queries, stops. The public key that the server hands out tells it from any other on the port. `host` leaves the server running for clients, with one database or with `--zones` one for each zone of the world manifest (`game_shared::zones`); `publish-data` gives a running world only its abilities. `zones-check` hosts four, runs `game_client_net/tests/zones.rs`, kills the server and hosts them again; `idc-check` runs `server/idc_check` (two modules, one calling the other) on a free port, in a temporary directory, and stops it. |
 | Server gate | `xtask::server_gate`, `tools/net_bots`; `cargo xtask server-gate` | Runs each load scenario on a new local server with 2,000 offline players. `net_bots` are headless clients on the game's own network and prediction code, 50 per process, five per thread; all count the same window of wall-clock time and print it as JSON. The command adds the tick times from the module's log and the CPU and memory of both sides, and holds each number against its bar (in `server_gate.rs`; the run that decided is in `COMPLETED.md` ▸ M13.4). |
-| Scenarios | `tests/visual/*.ron`, one file per track; `xtask::scenario` | `name`, `scene`, `features`, `frames`, `capture`, `size` or `preset`; optional `replay`, `args`, `tolerance`, `limits` for counters, `golden_of`, another scenario to compare with, and `writes`, the files that the run writes in a copy of the project. |
+| Scenarios | `tests/visual/*.ron`, one file per track; `xtask::scenario` | `name`, `scene`, `features`, `frames`, `capture`, `size` or `preset`; optional `replay`, `args`, `tolerance`, `limits` for counters, `golden_of`, another scenario to compare with, `writes`, the files that the run writes in a copy of the project, and `server`, what the database of a local game server has to answer afterwards. Those with a server run only with `verify --server`, which `server-gate` begins with, because CI has no SpacetimeDB. |
 | Goldens | `tests/visual/golden/<name>/` | The expected `frame_NNNNN.png` files and a `counters.json` with the per-frame counters only. |
 | Reference platform | `tests/visual/golden/reference.json` | The device and driver strings the goldens were made with: Mesa's lavapipe on Linux. `verify` pins the loader to lavapipe (`VK_LOADER_DRIVERS_SELECT=*lvp*`), the CPU features lavapipe compiles for (`GALLIUM_OVERRIDE_CPU_CAPS=sse4.1`) and its vector width (`LP_NATIVE_VECTOR_WIDTH=256`), and stops when a run reports another driver. |
 | Comparison | `crates/golden_image` | `compare(actual, golden, tolerance)` counts the pixels that differ and draws them in red over a dimmed golden. The `crusty-gui` snapshot tests use the same crate with their own tolerance. |
@@ -2215,16 +2252,20 @@ A scene with a file `world/<scene name>.world.ron` streams its cells of 64 m. AD
 
 | Part | Where | What it does |
 |---|---|---|
-| World manifest | `game_shared::world_manifest` | Lists the sectors with their files, the cells with zone and id, zones and spawn points |
+| World manifest | `game_shared::world_manifest` | Lists the sectors with their files, the cells with zone and id, zones, spawn points, the kinds of prop and where their lists are |
 | Heights | `game_shared::terrain` | `Sector` is one `.heights` file, wherever the manifest says; `Terrain` is all of a world, and finds a height or the grid of a cell in it |
+| Lists of props | `game_shared::props` | A `PropKind` in the manifest is a mesh, a material and maybe a mesh to collide with. A `.props` file is a list of places, 28 bytes for each prop, which is no entity: one list for the large ones of the world, one for the small ones of each sector |
 | Sculpting | `game_shared::brush`, `game_shared::sculpt` | What the brush does to the heights: pure code, the same bits on every system. A `Stroke` keeps the ground of its start and gives a `HeightChange`, which knows the cells whose collision changes. |
-| Unsaved ground | `engine/src/engine/editor/ground_edits.rs` | The heights as the open scene has them, and as the files have them. `SculptCommand` is a stroke in the undo history |
-| Landscape mode | `engine/src/engine/editor/sculpt_mode.rs` | The settings of the brush, its circles, and what the mouse did with it in a frame (`BrushInput`). `App::sculpt` gives that to the stroke. On only while the world is selected and nothing plays |
-| Collision | `crates/cook/src/collision` | Copies each cell's heights into its `.ccol`, beside the triangles of what stands there. Two sectors that disagree along their edge are an error |
+| Paint | `game_shared::paint`, `game_shared::painting` | Up to four materials for a world, and how much of each is at every metre: `PaintList` is `world/<scene>.paint.ron`, `Weights` and `Far` are the two files of a painted sector. `PaintStroke` is what the brush does to them, in whole numbers |
+| Unsaved ground | `engine/src/engine/editor/ground_edits.rs`, `paint_edits.rs` | The heights and the paint as the open scene has them, and as the files have them. `SculptCommand` and `PaintCommand` are a stroke in the undo history, `MaterialsCommand` a change in the list of materials |
+| Landscape mode | `engine/src/engine/editor/sculpt_mode.rs`, `landscape_crusty.rs` | The settings of the brush, its circles, and what the mouse did with it in a frame (`BrushInput`); its half of the Inspector. `App::sculpt` gives that to the stroke, of heights or of paint. On only while the world is selected and nothing plays |
+| Collision | `crates/cook/src/collision` | Copies each cell's heights into its `.ccol`, beside the triangles of what stands there, entities and props. Two sectors that disagree along their edge are an error |
 | Heights and meshes | `engine/src/engine/world/ground.rs` | `load_world` reads all heights of the world at the start, measures how far each level of each mesh is off them, and keeps both. `Ground::mesh` makes the mesh of a cell or a sector, with three coarser levels and skirts |
 | Sectors | `engine/src/engine/world/sectors.rs` | What draws the ground of each sector: its own mesh, or near the camera those of its 16 cells. They change places in one frame, once all 16 are loaded |
 | Who is near | `engine/src/engine/world/near.rs` | Within 512 m, or where the sector's own mesh would be off by more than the camera or a cascade allows. 64 m farther out it is far again |
-| Workers | `engine/src/engine/world/lifecycle.rs` | One to four threads make the cells' meshes, fill their upload buffers and read collision. The main thread gives the meshes their places and spawns the entities within a budget |
+| Props | `engine/src/engine/world/props.rs` | Which pages of the `PropArena` show: the large ones of the world always, the small ones of a sector while it is near. A page that has come once stays on the GPU |
+| Painted ground | `engine/src/engine/world/paint.rs`, `engine/src/engine/rendering/3d/ground_paint.rs` | Which weights are on the GPU, and their pages in one buffer. See below |
+| Workers | `engine/src/engine/world/lifecycle.rs` | One to four threads make the cells' meshes, fill their upload buffers, and read collision, lists of props and weights. The main thread gives the meshes their places and spawns the entities within a budget |
 
 `WorldStreamer::set_heights` gives a world other heights while it is drawn (`engine/src/engine/world/changes.rs`). A worker measures the sectors that
 are others and makes every mesh that reads one of the heights or hangs a deeper skirt; then all of them take their places in one frame, and the
@@ -2239,6 +2280,18 @@ sectors around them again first, then writes those that differ from their files,
 has other sectors now, the objects alone are saved, and the user is told. Unsaved ground is never dropped: a sector that the world does not list any more stays in the
 document until the list has it again or an undo takes the edits back, and a copy that does not fit the world is not restored but kept. The copy for a crash has the sectors behind the text of the scene.
 
+**Paint is a file of its own, and only the picture needs it.** Neither the cook of collision nor the server reads it. A world without a list is drawn as before, each sector
+with the material of its heights. With one, every sector is drawn with the list, and a sector that is not in it has all of the first material. The weights of all sectors with 4 m
+and more between two texels are on the GPU as long as the world is there (23 KB each). Those with 1 and 2 m (331 KB) have one of 48 pages while the camera is within 512 m, by the
+distance alone: the mesh of a sector and those of its cells name the same pages, so nothing changes when they switch. From 240 m to 480 m the shader goes over to the coarse ones,
+so a page is not missed before it comes. The two free words of `InstanceData` say which pages a piece of ground has, or that it is not painted. A page is never written while a
+frame may read it: new weights get another page, and the sectors of a stroke change in one frame, up to 128 at once. `WorldStreamer::set_paint` gives a world other paint.
+
+`PaintEdits` reads the weights of a sector once the brush or an undo comes there. If that fails, the stroke does nothing and the user is told. Before a save it reads the list
+again: sectors that somebody else painted are theirs unless they are changed here too, and with other materials on disk nothing is saved over them. The first list takes the
+place of the material that all sectors have, so all of them are read again before that save. A save after nothing but strokes and changes of materials does not write the scene
+(`CommandHistory::has_saved_objects`), and no cell is cooked because of paint. The copy for a crash has only the weights that differ from the files.
+
 Rapier knows neither the ground nor the cooked collision. While a scene plays, `PhysicsWorld::lay_ground` puts the triangles of the cells
 around each body that can fall under it, from the heights of now: so one walks on a hill that nobody has saved or cooked.
 
@@ -2247,7 +2300,9 @@ A piece of ground's entity stands at its corner, and its mesh begins there. The 
 
 All sectors' meshes are made in the first update of a world and stay, so the ground reaches to the horizon from the first frame on, and a
 cell that is late or fails is coarse, never a hole. What to load is decided from the frame's **views**: `render_loop::streaming_views` gives the
-camera and the cascades as the renderer will have them. Collision has its own ring around the player and goes first.
+camera and the cascades as the renderer will have them. Collision has its own ring around the player and goes first. Then come the sectors, the nearest first, and of each its
+cells and then its small props: the ground of a sector does not wait for its props, and the props of the nearest do not wait for all ground. The meshes and the arena of the props are made in the first update, too. Their materials have no entity that names them, so whoever draws the world hands
+`WorldStreamer::prop_materials` to `resolve_materials` in every frame, and puts `WorldStreamer::frame_props` into the packet.
 
 The cull chooses a level of the ground for each piece and view as for any mesh, but the camera's is off by at most half a pixel (`Detail::of_ground`).
 
@@ -2259,7 +2314,7 @@ M16's gate is measured in a world of 128 × 128 cells that nobody commits: `carg
 |---|---|---|
 | Generator | `tools/big_world` | Heights, materials, prop meshes and the places of the props from a seed, as a project of its own in `<target>/big-world`; then the cook and the pak |
 | The path | `engine/src/engine/world/flight.rs` | The camera at a second of the path, from the heights of the world |
-| What is missing | `engine/src/engine/world/detail.rs` | Which parts of the 5 × 5 cells around the camera a frame does not have: its ground from the list of what is drawn, its textures from the material table, its collision from the store. The streamer is not asked. `uncovered` finds the ground that nothing draws, or that is drawn twice, in the whole world |
+| What is missing | `engine/src/engine/world/detail.rs` | Which parts of the 5 × 5 cells around the camera a frame does not have: its ground from the list of what is drawn, its textures from the material table, its collision from the store, its sector's props from the packet and their textures from the material table. The streamer is not asked. `uncovered` finds the ground that nothing draws, or that is drawn twice, in the whole world |
 | `cargo xtask fly --headless` | `--flight`, `game_client/src/headless.rs` | 535 frames that wait for everything, or with `--slow` get it later. `tools/xtask/src/fly.rs` holds each to the gate: calls, triangles, memory, missing cells, holes |
 | `cargo xtask fly` | `--fly`, `game_client/src/fly.rs` | The path in a window by the clock, with a release build. It waits for the start and then for nothing |
 | The count | `tools/big_world/src/count.rs`, a test | Triangles, calls and geometry blocks along the path by the rules of M16.10 to M16.12, before they are built |

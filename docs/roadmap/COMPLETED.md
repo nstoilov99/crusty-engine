@@ -5616,6 +5616,81 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **Rocks far away have a slightly darker rim** than whole ones, a pixel wide, within the tolerance.
 - **Levels take time to make:** 0.13 s for 1,000 triangles, 1 s for 10,000, 8 s for 100,000, on one thread, once for each import. A `.mesh` file from before has none, and they are made each time it loads. After this update every model is imported once more; those that the first scene names, before it shows.
 
+### M16.12 Props and foliage
+**Status:** ✅ **Complete** (2026-12-31), in [#191](https://github.com/nstoilov99/crusty-engine/pull/191) (the lists and their collision), [#192](https://github.com/nstoilov99/crusty-engine/pull/192) (the GPU) and [#193](https://github.com/nstoilov99/crusty-engine/pull/193) (streaming, pictures and the bench). Closes CRU-210.
+
+**Goal:** a cell can have thousands of things in it without an entity for each.
+
+**What changed**
+
+- **A prop is 28 bytes in a list** and no entity: a mesh, a material, a place, a size and a turn. The world has one list of the large ones, which is always there, and each sector one of its small ones, which shows while the camera is near.
+- **A list is uploaded once.** All of a world have a fixed place in one buffer, so one that comes or goes moves no other, and one that comes back costs nothing. The cull goes through them in groups of 64, then one by one, with a level for each view.
+- **A kind of prop may name a small mesh for its collision.** The cook puts it into the cells that the prop reaches into, so client and server need nothing new for it.
+- **The big world has its 1.3 million rocks and stones,** and `fly` names a cell whose props, or their textures, are not there.
+- **`bench` has two scenes of the big world,** with and without the props. They time 460 m of the flight, without the checks of `fly` (`--unchecked`).
+
+**Decisions**
+
+- **Fixed places instead of an allocator:** the counts of each list are in the manifest, so the size of the buffer is known when the world loads. The plan had pages that are given back and used again.
+- **The nearest sector first, of each its cells and then its props.** With all ground first, a camera that keeps moving could keep the props away for good.
+- **Rocks keep one pixel of error,** though dense fields of them are over the level tolerance: 0.9 to 2.4% of the pixels differ from whole meshes by more than 8 of 255, and 0.5% may. Each rock has an edge. Half a pixel comes to 0.4 to 1.5% and nearly twice the camera's triangles.
+  Anti-aliasing (M16.14) works on such edges.
+
+| Acceptance | |
+|---|---|
+| The gate's limits in every frame of the path | ✅ below, without a window |
+| No missing cell in real time | **Not run:** it needs the owner's PC |
+| Made in at most 5 minutes, flown without a window in at most 10 | ✅ 12.8 s; 9 min 51 s with a minute of building, while others built on the machine |
+| Recording and main thread as fast with the props as without, within 0.1 ms | **Not run:** it needs the owner's PC, `cargo xtask bench big_world big_world_ground` |
+| Loading and leaving 1,000 times leaves no prop and no gap, and uploads nothing again | ✅ `prop_pages_have_one_place_and_one_copy` |
+| `fly` names the cell when a list is late | ✅ `--late props:-22,-22:50` names the 16 cells of that sector and no other |
+| A new trace of the parity suite over props, native and in WASM | ✅ `props` |
+
+| The flight without a window | Most in any frame | Limit |
+|---|---|---|
+| Calls | 35 | 64 |
+| Triangles | 2.29 million | 3 million |
+| GPU memory | 671 MB | 3 GB |
+| Process memory | 1.41 GB | 6 GB |
+
+**Deferred ledger**
+
+- **Not run: `cargo xtask fly` and `cargo xtask bench` on the owner's PC.** The two new scenes have no baseline until the next `--bless`, so a full `bench --check` compares nothing before that.
+- **A click in the editor goes through a prop** and selects what is behind it. Placing them by hand is not in M16.
+- **A prop's `.mesh` file that changes on the disk** shows once the scene is loaded again, and once the editor starts again if something else in it uses the file.
+- **A prop does not follow the ground:** its height is in its list, so whoever changes the heights under it writes the list again.
+- **The pak of the big world is twice as large,** 347.8 MB, for each cell holds the triangles of its rocks. 263 cells lie beyond the world's edge, for rocks that reach over it.
+
+### M16.13 Shaders ahead of time
+**Status:** ✅ **Complete** (2026-12-31), in [#199](https://github.com/nstoilov99/crusty-engine/pull/199). Closes CRU-211 and CRU-101.
+
+**Goal:** no C++ compiler project in the build.
+
+**What changed**
+
+- **`cargo xtask shaders` compiles all 38 shaders** with `glslc`, and the SPIR-V is in Git, 296 KB. The build only reads it. The gate on Linux compiles again and compares.
+- **`crates/vulkano-shaders` is that crate without its compiler,** and makes the Rust types from the SPIR-V as before. No release of Vulkano without `shaderc` is out.
+- **The editor's hot reload calls `glslc`** and keeps its three pipelines. Without `glslc` it says in the Console what to install.
+- `deferred/shaders.rs`, which no module included, is gone, and so are CMake and Ninja from CI.
+
+**Decisions**
+
+- **A copy of the crate instead of a build script:** the types stay as they were to the last name, and nothing that uses the macro has to change when Vulkano drops `shaderc` itself.
+- **The compiled files have no debug information,** or they would hold the whole source. Names stay, for the types need them.
+- **`spirv/sources.txt` has a fingerprint of each source.** A test compares them on every system, also without `glslc`, so a forgotten `cargo xtask shaders` shows before the gate on Linux.
+- **Another version of `glslc` is allowed, with a message,** to try a change on Windows with that of the Vulkan SDK. What is committed has to come from the pinned one.
+
+| Acceptance | |
+|---|---|
+| `shaderc`, `shaderc-sys` and `cmake` gone from `Cargo.lock`, `CMAKE_POLICY_VERSION_MINIMUM` from every script | ✅ |
+| No image changes | ✅ `verify`: 78 of 78, and each of the 181 pictures that the run before the change has too differs from its golden by exactly as many pixels as there |
+| A build from nothing is not slower | ✅ 5 min 1 s against 5 min 16 s, and 27% less processor time (1,611 s against 2,217 s): the client with the editor, both at once with 7 jobs each, while others built on the machine |
+| A checkout without the Vulkan SDK builds and runs | ✅ built on Linux without the SDK, `glslc`, CMake and Ninja |
+
+**Deferred ledger**
+
+- **Whoever changes a shader on Windows** needs Ubuntu 24.04 (WSL, or the build server) for the files to commit.
+
 ---
 
 ## M17: Server scale II
@@ -6119,7 +6194,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 | Exactly the cells with a changed height are cooked | ✅ `a_stroke_cooks_exactly_the_cells_that_it_names` |
 | Sculpt, fly away, switch tabs, play, stop, save; the player stands on it | ✅ In parts: `a_hill_is_made_undone_and_saved_with_the_mouse`, `unsaved_ground_comes_back_and_is_saved_with_its_scene`, `a_world_that_is_taken_down_keeps_its_new_heights`, `a_character_runs_over_the_hills_of_a_streamed_world` |
 | Stopped at each step of a save: all old or all new | ✅ `a_save_that_is_cut_short_is_ended_or_was_none`, `both_files_of_an_edge_are_saved` |
-| A brush of 50 m on the 8 km world under 8 ms at p99 | **Not run:** needs the owner's PC |
+| A brush of 50 m on the 8 km world under 8 ms at p99 | **Not run:** needs the owner's PC: CRU-258 |
 | Goldens: the mode with circle and panel, before and after a stroke | ✅ `tests/visual/golden/ground_sculpt` |
 
 **Deferred ledger**
@@ -6127,6 +6202,39 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 - **Two open scenes on the same ground:** only one can have unsaved ground. The other refuses the brush, and Undo of a stroke, until that is saved.
 - **Objects stay where they are** when the ground under them moves.
 - **lavapipe stopped once with a broken heap** before the first frame, and never again in 143 runs (CRU-255).
+
+### M18.10 Painting the ground
+**Status:** ✅ **Complete** (2026-12-31), in [#194](https://github.com/nstoilov99/crusty-engine/pull/194) (files and brush), [#196](https://github.com/nstoilov99/crusty-engine/pull/196) (drawing and loading) and [#198](https://github.com/nstoilov99/crusty-engine/pull/198) (the paint mode). Closes CRU-219.
+
+**Goal:** grass, rock and path blend on one ground.
+
+**What changed**
+
+- **Paint, beside Sculpt in the Landscape mode:** up to four materials in a list, and the tools Paint, Erase and Smooth with the same radius, falloff and strength.
+- **The materials blend near and far.** Their weights are files of their own beside the heights, one for each metre, so painting cooks no collision and a world without paint costs nothing.
+- **A stroke is one undo step,** and so is a material that is added, replaced or given another size. Unsaved paint stays with the scene, as unsaved ground does.
+- **`big-world --painted`** paints every sector of the big world, and `fly --headless --painted` compares it with the plain one.
+
+**Decisions**
+
+- **The first material is where nothing is painted.** A world without a list has that of its heights, and gets its list with the first save.
+- **The weights near the camera go by distance alone,** apart from the cells: no mesh waits for them.
+- **All sectors of a change show in one frame,** or a line would run between two of them.
+- **What somebody else saved meanwhile is taken over** before a save, sector by sector. Other materials on disk stop the save, for the weights would mean something else.
+
+| Acceptance | |
+|---|---|
+| A scripted stroke over a corner of four sectors gives its golden weights, and undo the bytes back | ✅ `game_shared/src/painting.rs`; `a_stroke_is_one_step_that_is_undone_and_saved_with_the_scene` |
+| No collision is cooked | ✅ `a_stroke_cooks_exactly_the_cells_that_it_names`: with the files of a painted sector saved, the cook has nothing to write |
+| Goldens: a painted ground near and far, without a line at sectors or where the far mesh starts | ✅ scenarios `painted_world`, `painted_world_near`; the paint mode in `ground_paint` |
+| No indirect call more, and at most 100 MiB of GPU memory, in every frame of the headless flight | ✅ `fly --headless --painted`: 535 frames, no call more, at most 80 MB |
+| On the RTX 5080 within the limits of `fly` | **Not run:** needs the owner's PC: CRU-258 |
+
+**Deferred ledger**
+
+- **A material cannot be taken out of the list** or moved in it, other than by undo.
+- **A brush of 300 m takes 30 to 46 ms** each time that it comes down, on the busy build machine. At 50 m it is about 1 ms.
+- **A sector whose finest weights are not there yet is less sharp than its neighbour.** It shows for a moment after a jump of the camera, and stays only where a file is broken.
 
 ### M18.11 Selecting and sorting
 **Status:** ✅ **Complete** (2026-12-30), in [#165](https://github.com/nstoilov99/crusty-engine/pull/165) (the rows in view), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) (box and gizmo) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (folders, hide and lock). Closes CRU-124, CRU-49, CRU-78, CRU-80 and CRU-195.
@@ -6182,7 +6290,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 |---|---|
 | A replay finds an entity, an asset and a command, and opens each | ✅ scenario `command_palette` |
 | Goldens: results, chips on, the snapping menu, an F1 page | ✅ scenarios `command_palette`, `asset_filter`, `snapping`, `component_help` |
-| 20,000 names searched in under 5 ms for each letter (owner's PC) | ⏳ 0.8 ms on the build machine; the owner's PC with M18.13 |
+| 20,000 names searched in under 5 ms for each letter (owner's PC) | ⏳ 0.8 ms on the build machine; the owner's PC: CRU-258 |
 | Killed with unsaved work of each kind, the editor offers it, and the files are untouched | ✅ `game_client/tests/autosave.rs` |
 
 **Deferred ledger**
@@ -6190,6 +6298,52 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 - **Commands that only the menus have, marked letters, keys in the dialogs:** CRU-249.
 - **Fields of components that nothing reads:** CRU-248.
 - **A start scene that cannot be read:** CRU-247.
+
+### M18.13 The whole gate
+**Status:** ✅ **Complete** (2026-12-31), in [#200](https://github.com/nstoilov99/crusty-engine/pull/200). Closes CRU-220 and CRU-143.
+
+**Goal:** the demo runs, and nothing was forgotten.
+
+**What changed**
+
+- **The demo is one replay with a game server:** `cargo xtask verify --server`. A light is changed, one lamp of a prefab gets its own
+  brightness, Nova gets another cooldown, all is saved, and Publish Data gives it to the server.
+- **A scene loses nothing any more that this build does not know,** also beside the components: at the scene, an
+  entity, its parent, a folder, an override. So far only what was inside a component stayed.
+- **The Transform can be removed.** What does nothing without a place goes with it, as one step of undo.
+- **Tests for parts of the editor that nothing opened:** comments, the sheet of keys and the menus in the graph editor, renaming in the content browser, a plugin that others need.
+
+**Decisions**
+
+- **`verify` leaves out what needs a server,** because CI has no SpacetimeDB. `server-gate` begins with it.
+- **Remove takes along what does nothing without the component,** and names it. It refuses only the place of an instance's root, for that belongs to the instance.
+- **A file that a save could not write back is refused:** an unknown field whose key is no name, and an instance with `components`.
+
+**The gate of M18, line by line**
+
+| Gate | What proves it |
+|---|---|
+| Every component round-trips through the schema | `engine/tests/component_files.rs`: `any_value_is_the_same_after_a_file` for each of the registry, `an_entity_with_all_components_is_saved_as_with_each_alone` against the list from before |
+| An edit, an add and a remove of each is one entry that restores identical bytes | `inspector_crusty.rs`: `each_component_comes_is_edited_and_goes_through_the_panel`, with the text of the whole scene; `scene_edits.rs`: `any_change_of_a_component_can_be_undone` |
+| A component of `game_shared` is in Add Component without a change to the editor | The same panel test, which goes through what `game_shared::components::register` has and through a type that only the test knows |
+| Prefabs nest three deep; the base updates 100 instances, which keep their overrides | `prefab_edits.rs`: `a_hundred_instances_of_three_prefabs_follow_the_innermost`, in an open scene, a parked tab and a closed scene; on the built editor `game_client/tests/prefabs.rs` |
+| 10,000 rows: only the visible ones are laid out | `table_editor_crusty_tests.rs`: `only_the_rows_in_view_are_laid_out`, by their keys, at both ends and in the middle; `only_the_rows_that_cross_the_body_are_built` in `crusty-gui`; scenario `table_samples` |
+| CSV out and in is lossless | `table_editor_tests.rs`: `a_table_is_the_same_bytes_after_csv`; `a_table_with_an_unknown_field_says_why_it_has_no_csv` |
+| Publishing what is there already does nothing | `cargo xtask collision-check`: `only_a_new_table_of_the_owner_is_written` |
+| A cooldown changes without a publish of the module | Scenario `data_demo`: the row changed, the hash of the module did not. `collision-check`: `a_cooldown_changes_while_people_play`, and no client loses its connection |
+| A stroke matches its golden heightfield, and undo restores the bytes | `game_shared/src/sculpt.rs` and `painting.rs`, with the hashes of the files; `an_undo_of_what_was_saved_brings_the_files_back` in `game_client/tests/sculpting.rs` and `painting.rs` |
+| Only the touched cells are cooked | `crates/cook/tests/collision.rs`: `a_stroke_cooks_exactly_the_cells_that_it_names` |
+| Each surface has a golden | `inspector`, `inspector_live` (Details), `asset_filter` (content browser), `outliner_folders`, `viewport_view`, `document_tabs`, `prefab_instance`, `prefab_tab`, `prefab_make`, `prefab_apply`, `table_editor`, `table_samples`, `ground_sculpt`, `ground_paint`, `command_palette`, `component_help` |
+| Nothing in a file is lost by opening and saving it | `engine/tests/scene_files.rs`: `what_nobody_knows_stays_in_the_file`, all committed scenes and prefabs; `prefab_edits.rs`: `what_nobody_knows_stays_beside_an_instance_and_in_a_prefab`; `game_shared/tests/tables.rs`: `a_save_keeps_what_the_program_does_not_know` |
+| The demo, with a golden at each step | Scenario `data_demo` |
+
+**Deferred ledger**
+
+- **On the owner's RTX 5080:** the brush at 50 m (M18.9), painted ground in `fly` (M18.10) and a letter in the palette (M18.12): CRU-258.
+- **What the demo showed in the editor,** such as the hierarchy's dot on the wrong row: CRU-257.
+- **Ctrl+C leaves the server of a check running:** CRU-259.
+- **A value of the wrong kind in the scene's `editor` part** (a folder without a name, for example) is left out with a message, and not kept.
+- **No test opens** a plugin's panel in the gate, the Animation Player in the Inspector, or the questions about the fields of an event: `docs/KNOWLEDGE.md`, Replay Gotchas.
 
 ---
 

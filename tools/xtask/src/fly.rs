@@ -2,6 +2,8 @@
 //! In a window it takes as long as the path does, and nothing may be missing near the camera.
 //! `--headless` waits for everything, and holds each frame to the limits of M16's gate. With
 //! `--slow` everything comes so many frames late, and still no frame may have a hole.
+//! `--painted` flies over the painted world, and without a window over the plain one as well:
+//! no frame may cost more than paint is allowed to.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -27,6 +29,8 @@ const CALLS: u64 = 45;
 const TRIANGLES: u64 = 3_000_000;
 const GPU_MEMORY: u64 = 3 * GB;
 const PROCESS_MEMORY: u64 = 6 * GB;
+/// What painted ground may have more than the same without paint. It has no more draw calls.
+const PAINT_MEMORY: u64 = 100 * 1024 * 1024;
 
 /// The client's `--timings` file, as far as it is of interest here.
 #[derive(Deserialize)]
@@ -53,7 +57,7 @@ struct Seen {
     missing: Vec<Missing>,
     /// The sectors that were not drawn, or twice.
     uncovered: Vec<[i32; 2]>,
-    /// How many sectors were near and still showed their coarse ground.
+    /// How many sectors were near and still showed their coarse ground, or lacked props.
     waiting: usize,
 }
 
@@ -61,6 +65,7 @@ struct Seen {
 struct Counters {
     geometry_indirect_draws: u64,
     shadow_indirect_draws: Vec<u64>,
+    gpu_memory_bytes: u64,
 }
 
 impl Counters {
@@ -76,11 +81,16 @@ struct Missing {
     ground: bool,
     textures: bool,
     collision: bool,
+    props: bool,
 }
 
 pub fn run(args: &[String]) -> Result<bool, String> {
+    let (args, painted) = match args {
+        [args @ .., last] if last == "--painted" => (args, true),
+        _ => (args, false),
+    };
     let (option, slow) = match args {
-        [] => return in_a_window(),
+        [] => return in_a_window(painted),
         [headless, option @ ..] if headless == "--headless" => match option {
             [] => (option, 0),
             [late, _] if late == "--late" => (option, 0),
@@ -92,14 +102,29 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         },
         _ => return Err(crate::USAGE.into()),
     };
-    let from = world()?;
-    let game = build(root(), &[], Profile::Dev)?;
-    // The client reads a preset where it is started.
-    let (preset, presets) = (root().join("presets/floor.ron"), from.join("presets"));
-    std::fs::create_dir_all(&presets).map_err(at(&presets))?;
-    std::fs::copy(&preset, presets.join("floor.ron")).map_err(at(&preset))?;
+    let (plain, mut problems) = headless(false, option, slow)?;
+    if painted {
+        let (flight, more) = headless(true, option, slow)?;
+        problems.extend(more);
+        problems.extend(flight.more_than(&plain));
+    }
+    for problem in &problems {
+        println!("FAILED  {problem}");
+    }
+    Ok(problems.is_empty())
+}
 
-    let file = target_dir(root())?.join("big-world/flight.json");
+/// A flight, and what was wrong with it.
+fn headless(
+    painted: bool,
+    option: &[String],
+    slow: usize,
+) -> Result<(Flight, Vec<String>), String> {
+    let from = world_for("floor", painted)?;
+    let game = build(root(), &[], Profile::Dev)?;
+
+    let name = ["flight.json", "painted-flight.json"][usize::from(painted)];
+    let file = target_dir(root())?.join("big-world").join(name);
     let mut client = Command::new(&game);
     client
         .current_dir(&from)
@@ -111,19 +136,30 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     println!("{}", flight.summary());
     let mut problems = flight.problems(slow);
     problems.extend(failure);
-    for problem in &problems {
-        println!("FAILED  {problem}");
-    }
     println!("Every frame is in {}", file.display());
-    Ok(problems.is_empty())
+    Ok((flight, problems))
 }
 
 /// Makes the big world and gives the folder that its pak is in.
-fn world() -> Result<PathBuf, String> {
-    if !big_world::run(&[])? {
+fn world(painted: bool) -> Result<PathBuf, String> {
+    let (args, folder) = match painted {
+        true => (vec!["--painted".to_string()], "big-world/128-painted/game"),
+        false => (Vec::new(), "big-world/128/game"),
+    };
+    if !big_world::run(&args)? {
         return Err("making the big world failed".into());
     }
-    Ok(target_dir(root())?.join("big-world/128/game"))
+    Ok(target_dir(root())?.join(folder))
+}
+
+/// The same, for a client with this preset: it reads one where it is started.
+pub fn world_for(preset: &str, painted: bool) -> Result<PathBuf, String> {
+    let from = world(painted)?;
+    let name = format!("{preset}.ron");
+    let (preset, presets) = (root().join("presets").join(&name), from.join("presets"));
+    std::fs::create_dir_all(&presets).map_err(at(&presets))?;
+    std::fs::copy(&preset, presets.join(name)).map_err(at(&preset))?;
+    Ok(from)
 }
 
 /// The flight, and why the client was not content with it: a file that it could not read, for
@@ -131,6 +167,10 @@ fn world() -> Result<PathBuf, String> {
 fn fly(mut client: Command, game: &Path, file: &Path) -> Result<(Flight, Option<String>), String> {
     remove(file)?;
     verify::use_lavapipe(&mut client);
+    // The vector width that the goldens need makes lavapipe stop now and then: KNOWLEDGE.md ▸
+    // Visual Verification Gotchas. With AVX it has that width by itself.
+    client.env("GALLIUM_OVERRIDE_CPU_CAPS", "avx");
+    client.env_remove("LP_NATIVE_VECTOR_WIDTH");
     let output = client.output().map_err(at(game))?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     let failure = format!("the client stopped with {}:\n{stderr}", output.status);
@@ -183,6 +223,31 @@ impl Flight {
                 "process memory: at most {} MB",
                 mb(self.process_memory_bytes)
             )
+    }
+
+    /// One line for each frame that costs more over painted ground than it may.
+    fn more_than(&self, plain: &Flight) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut most = 0;
+        for (i, (painted, plain)) in self.frames.iter().zip(&plain.frames).enumerate() {
+            let (painted, plain) = (&painted.counters, &plain.counters);
+            if painted.calls() > plain.calls() {
+                let calls = [painted.calls(), plain.calls()];
+                problems.push(format!(
+                    "frame {i}: {} draw calls with paint and {} without",
+                    calls[0], calls[1]
+                ));
+            }
+            let more = (painted.gpu_memory_bytes).saturating_sub(plain.gpu_memory_bytes);
+            most = most.max(more);
+            if more > PAINT_MEMORY {
+                problems.push(format!(
+                    "frame {i}: paint takes {more} bytes of GPU memory, the limit is {PAINT_MEMORY}"
+                ));
+            }
+        }
+        println!("paint takes at most {} MB of GPU memory", most / 1_000_000);
+        problems
     }
 
     /// One line for each thing that the gate does not allow. What loads comes `slow` frames
@@ -239,7 +304,7 @@ impl Flight {
         let late = seen.iter().skip(slow).filter(|seen| seen.waiting > 0);
         match (slow, late.count()) {
             (0, frames @ 1..) => problems.push(format!(
-                "sectors near the camera show no cells in {frames} frames"
+                "sectors near the camera lack cells or props in {frames} frames"
             )),
             (1.., 0) => problems.push("nothing came late".into()),
             _ => {}
@@ -251,7 +316,7 @@ impl Flight {
 fn waiting<'a>(seen: impl Iterator<Item = &'a Seen>) -> String {
     let waiting: Vec<usize> = seen.map(|seen| seen.waiting).filter(|it| *it > 0).collect();
     let (most, frames) = (waiting.iter().max().unwrap_or(&0), waiting.len());
-    format!("sectors that wait for their cells: at most {most}, in {frames} frames\n")
+    format!("sectors that wait for cells or props: at most {most}, in {frames} frames\n")
 }
 
 /// One line for each sector and for each time that it was not drawn once.
@@ -281,10 +346,11 @@ fn late(frames: &[&Seen], from: usize) -> Vec<String> {
             ground,
             textures,
             collision,
+            props,
             ..
         } = *missing;
         // Without the ground its textures are not drawn either.
-        [ground, textures && !ground, collision]
+        [ground, textures && !ground, collision, props]
     };
     let is_missing = |frame: usize, cell: [i32; 2], part: usize| {
         let mut cells = frames.get(frame).into_iter().flat_map(|seen| &seen.missing);
@@ -294,7 +360,8 @@ fn late(frames: &[&Seen], from: usize) -> Vec<String> {
     for (i, frame) in frames.iter().enumerate().skip(from) {
         for missing in &frame.missing {
             let cell @ [x, y] = missing.cell;
-            for (part, name) in ["ground", "textures", "collision"].iter().enumerate() {
+            let names = ["ground", "textures", "collision", "props"];
+            for (part, name) in names.iter().enumerate() {
                 let was_before = i > from && is_missing(i - 1, cell, part);
                 if !parts(missing)[part] || was_before {
                     continue;
@@ -335,8 +402,8 @@ const P99_STREAMING: f32 = 1.0;
 /// The client itself gives up a start that is not whole after one minute.
 const TIMEOUT: Duration = Duration::from_secs(300);
 
-fn in_a_window() -> Result<bool, String> {
-    let from = world()?;
+fn in_a_window(painted: bool) -> Result<bool, String> {
+    let from = world(painted)?;
     let game = build(root(), &[], Profile::Release)?;
     let file = target_dir(root())?.join("big-world/timed-flight.json");
     remove(&file)?;
@@ -430,6 +497,7 @@ mod tests {
         let counters = Counters {
             geometry_indirect_draws: 9,
             shadow_indirect_draws: vec![9; 4],
+            gpu_memory_bytes: 2_000_000_000,
         };
         let frame = |i: usize| {
             let place = (i as f32 * 15.0 - 4_000.0).min(4_000.0) / 2f32.sqrt();
@@ -486,25 +554,43 @@ mod tests {
     }
 
     #[test]
+    fn paint_costs_no_call_and_little_memory_in_every_frame() {
+        let mut painted = good();
+        painted.frames[8].counters.gpu_memory_bytes += PAINT_MEMORY;
+        assert_eq!(painted.more_than(&good()), [""; 0]);
+        painted.frames[8].counters.gpu_memory_bytes += 1;
+        painted.frames[9].counters.geometry_indirect_draws += 1;
+        let problems = painted.more_than(&good());
+        assert_eq!(problems.len(), 2);
+        assert!(problems[0].starts_with("frame 8: paint takes 104857601 bytes"));
+        assert_eq!(
+            problems[1],
+            "frame 9: 46 draw calls with paint and 45 without"
+        );
+    }
+
+    #[test]
     fn what_is_late_is_named_with_its_cell_and_its_frames() {
-        let missing = |cell, [ground, textures, collision]: [bool; 3]| Missing {
+        let missing = |cell, [ground, textures, collision, props]: [bool; 4]| Missing {
             cell,
             ground,
             textures,
             collision,
+            props,
         };
         let late = problem(|it| {
             for frame in [5, 6, 7, 9] {
-                it.frames[frame].seen.missing = vec![missing([-3, 4], [true, true, false])];
+                it.frames[frame].seen.missing = vec![missing([-3, 4], [true, true, false, false])];
             }
             it.frames[7].seen.missing[0].ground = false;
-            it.frames[534].seen.missing = vec![missing([1, 1], [false, false, true])];
+            it.frames[534].seen.missing = vec![missing([1, 1], [false, false, true, true])];
         });
         let expected = [
             "cell -3, 4: ground missing in frames 5 to 6",
             "cell -3, 4: textures missing in frames 7 to 7",
             "cell -3, 4: ground missing in frames 9 to 9",
             "cell 1, 1: collision missing in frames 534 to 534",
+            "cell 1, 1: props missing in frames 534 to 534",
         ];
         assert_eq!(late, expected.join("; "));
     }
@@ -522,7 +608,10 @@ mod tests {
         ];
         assert_eq!(holes, expected.join("; "));
         let coarse = problem(|it| it.frames[7].seen.waiting = 3);
-        assert_eq!(coarse, "sectors near the camera show no cells in 1 frames");
+        assert_eq!(
+            coarse,
+            "sectors near the camera lack cells or props in 1 frames"
+        );
     }
 
     #[test]
@@ -534,6 +623,7 @@ mod tests {
             ground: true,
             textures: true,
             collision: true,
+            props: true,
         };
         for frame in &mut flight.frames[..2] {
             frame.seen.missing = vec![missing.clone()];
@@ -578,6 +668,7 @@ mod tests {
             ground: false,
             textures: false,
             collision: true,
+            props: false,
         }];
         let expected = ["cell 1, 1: collision missing in frames 20 to 20"];
         assert_eq!(flight.problems(), expected);

@@ -1,5 +1,8 @@
 // What the culling passes share. `gpu_cull.rs` says how they work together.
 
+#define PROP_BINDING 9
+#include "../props.glsl"
+
 struct InstanceData {
     mat4 model;
     uint palette_base;  // 0 for a mesh that is not skinned
@@ -59,6 +62,12 @@ layout(set = 0, binding = 6) writeonly buffer Visible { uint visible[]; };
 layout(set = 0, binding = 7) writeonly buffer Commands { Command commands[]; };
 layout(set = 0, binding = 8) buffer Counts { uint counts[]; };
 
+layout(set = 0, binding = 10) readonly buffer Groups { uvec2 groups[]; };
+// For each invocation of the test, those over the ring first: three bits for each view, which
+// are the level that it draws and one, or 0. Most are seen by no view, and the list is done with
+// them after one look.
+layout(set = 0, binding = 11) buffer Chosen { uint chosen[]; };
+
 layout(push_constant) uniform Push {
     uint view_count;
     uint instance_count;
@@ -68,6 +77,8 @@ layout(push_constant) uniform Push {
     uint visible_stride;
     uint command_stride;
     uint block_count;
+    uint kinds;       // at the front of meshes, before those of the ring
+    uint prop_groups; // 0 for a dispatch over the ring
 } push;
 
 const uint WORDS_PER_CHUNK = 256;
@@ -78,6 +89,29 @@ const uint CASTS_SHADOWS = 1;  // `skinning::CASTS_SHADOWS`
 // gl_WorkGroupSize: it is 1 here, before the shader has declared its own.
 uint invocation_index() {
     return gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 64;
+}
+
+// Only test and list run twice. Their second dispatch follows the pages of this frame.
+bool item(out uint index, out InstanceData instance) {
+    uint i = invocation_index();
+    if (push.prop_groups == 0) {
+        if (i >= push.instance_count) return false;
+        index = i;
+        instance = instances[i];
+        instance.mesh += push.kinds;
+    } else {
+        if (i / 64 >= push.prop_groups) return false;
+        uvec2 group = groups[i / 64];
+        if (i % 64 >= group.y) return false;
+        index = group.x + i % 64;
+        PropData prop = props[index & PROP_INDEX];
+        instance = InstanceData(prop_model(prop), 0, 0, prop.kind, prop.rank, 0, CASTS_SHADOWS);
+    }
+    return true;
+}
+
+uint chosen_at() {
+    return invocation_index() + (push.prop_groups == 0 ? 0 : push.instance_count);
 }
 
 // A mesh has a slot for each of its instances at each of its levels.

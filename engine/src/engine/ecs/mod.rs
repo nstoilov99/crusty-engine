@@ -28,7 +28,7 @@ pub use events::*;
 pub use game_world::GameWorld;
 pub use hecs::{Entity, World};
 pub use hierarchy::*;
-pub use registry::{ComponentRegistry, ComponentType, KeptData};
+pub use registry::{ComponentRegistry, ComponentType, KeptData, UnknownFields};
 pub use resources::*;
 pub use scene_view::SceneView;
 pub use schedule::{

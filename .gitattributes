@@ -6,3 +6,6 @@ crates/node_graph_types/src/fixtures/** text=auto eol=lf
 engine/tests/data/* text eol=lf
 # Goes into the big world, which has one hash.
 tools/big_world/src/*.ron text eol=lf
+# Compiled shaders.
+*.spv binary
+engine/src/engine/rendering/shaders/spirv/sources.txt text eol=lf

@@ -365,6 +365,7 @@ impl StandaloneApp {
         world_streamer.fault = headless.and_then(|o| o.late);
         world_streamer.slow = headless.map_or(0, |o| o.slow);
         world_streamer.whole_ground = headless.is_some_and(|o| o.whole_ground);
+        world_streamer.no_props = headless.is_some_and(|o| o.no_props);
         let preset = headless.and_then(|options| options.preset.as_ref());
         let (post_processing, shadows) = preset
             .map(|(_, preset)| (preset.post_processing.clone(), preset.shadows.clone()))
@@ -564,6 +565,7 @@ impl StandaloneApp {
     fn resolve_materials(&mut self) {
         let errors = crate::asset_resolve::resolve_materials(
             self.game_world.hecs(),
+            (self.world_streamer.prop_materials()).chain(self.world_streamer.paint_materials()),
             &self.asset_manager,
             &mut self.materials,
         );
@@ -927,11 +929,14 @@ impl StandaloneApp {
             camera: self.place_camera(),
         };
 
-        let flies = self.flight_second().is_some();
+        let is_checked = self.output.checks(self.frame_number);
+        // What a flight's frame lacks is looked up in it.
+        let is_judged = self.flight_second().is_some() && (self.fly.is_some() || is_checked);
         let tc = self
             .game_world
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
+        let paint = self.world_streamer.frame_paint(&self.materials);
         let prepared = render_loop::prepare_mesh_data(
             self.game_world.hecs(),
             &self.asset_manager,
@@ -940,9 +945,10 @@ impl StandaloneApp {
             self.frame_number,
             &self.materials,
             &mut self.draw_list,
-            self.output.checks(self.frame_number),
-            flies,
+            is_checked,
+            is_judged,
             &Default::default(),
+            paint.as_ref(),
         )?;
         let (light_data, sky) = self.outdoor_light.prepare(self.game_world.hecs());
 
@@ -979,6 +985,9 @@ impl StandaloneApp {
         packet.sky = sky;
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
+        packet.paint = paint;
+        packet.props =
+            (self.world_streamer).frame_props(self.draw_list.forced_level, &self.materials)?;
         let (lights, warning) = self.local_lights.gather(
             self.game_world.hecs(),
             self.game_world
@@ -1005,9 +1014,16 @@ impl StandaloneApp {
 
         let camera = packet.camera.position - self.offset.extend(0.0);
         let seen = match self.world_streamer.world() {
-            Some(world) if flies => Some(crate::headless::Seen {
+            Some(world) if is_judged => Some(crate::headless::Seen {
                 camera: camera.into(),
-                missing: detail::missing(camera, &prepared.ground, self.collision.store()),
+                missing: detail::missing(
+                    camera,
+                    &prepared.ground,
+                    self.collision.store(),
+                    &self
+                        .world_streamer
+                        .without_props(packet.props.as_ref(), &self.materials),
+                ),
                 uncovered: detail::uncovered(&prepared.ground, &world.manifest.sectors),
                 waiting: self.world_streamer.waiting_sectors(),
             }),

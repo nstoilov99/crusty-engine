@@ -5,7 +5,9 @@ use crate::engine::camera::CameraView;
 use crate::engine::rendering::common::GpuAllocator;
 use crate::engine::rendering::rendering_3d::shadow::{Cascade, CASCADES};
 use crate::engine::rendering::rendering_3d::skinning::PALETTE_RING_REGIONS;
-use crate::engine::rendering::rendering_3d::{Atmosphere, LocalLight, MAX_LOCAL_LIGHTS};
+use crate::engine::rendering::rendering_3d::{
+    Atmosphere, FramePaint, LocalLight, MAX_LOCAL_LIGHTS,
+};
 use glam::{Vec2, Vec3};
 use std::sync::Arc;
 use vulkano::buffer::{Buffer, BufferContents, BufferCreateInfo, BufferUsage, Subbuffer};
@@ -52,7 +54,18 @@ impl FrameUniforms {
             has_last: has_last.into(),
             last_camera_position: last.position.to_array().into(),
             render_size: render_size.into(),
+            paint_materials: [0; 4],
+            paint_metres: [0.0; 4],
         }
+    }
+
+    /// For the ground that is painted.
+    pub fn with_paint(mut self, paint: Option<&FramePaint>) -> Self {
+        if let Some(paint) = paint {
+            self.paint_materials = paint.materials;
+            self.paint_metres = paint.metres;
+        }
+        self
     }
 }
 

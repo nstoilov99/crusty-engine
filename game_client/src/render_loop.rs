@@ -19,8 +19,9 @@ use rust_engine::engine::rendering::frame_packet::{
 };
 use rust_engine::engine::rendering::rendering_3d::{
     cascades_around, cull_views, gpu_cull::CullView, shadow::shadow_up, Atmosphere, CullCheck,
-    DrawInstance, DrawList, DrawnMesh, DrawnSky, LocalLight, MaterialStore, Outline, Owner,
-    SceneLight, ShadowSettings, SkinnedPaletteFrame, SkinningBackend, MAX_LOCAL_LIGHTS,
+    DrawInstance, DrawList, DrawnMesh, DrawnSky, FramePaint, LocalLight, MaterialStore, Outline,
+    Owner, SceneLight, ShadowSettings, SkinnedPaletteFrame, SkinningBackend, MAX_LOCAL_LIGHTS,
+    NO_PAINT,
 };
 use rust_engine::engine::world::{detail::DrawnGround, StreamedGround};
 #[cfg(feature = "editor")]
@@ -74,7 +75,8 @@ pub struct PreparedMeshes {
 /// The caller keeps `draw_list` for its memory. With `want_check`, the frame
 /// checks the GPU's culling and counts what the views see; `want_ground` is for
 /// [`PreparedMeshes::ground`]. `outlined` has the
-/// entities to draw a line around, and whether each belongs to the first.
+/// entities to draw a line around, and whether each belongs to the first. `paint` is for the
+/// streamed ground.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare_mesh_data(
     world: &World,
@@ -87,6 +89,7 @@ pub fn prepare_mesh_data(
     want_check: bool,
     want_ground: bool,
     outlined: &HashMap<Entity, bool>,
+    paint: Option<&FramePaint>,
 ) -> Result<PreparedMeshes, Box<dyn std::error::Error>> {
     rust_engine::profile_scope!("prepare_mesh_data");
     let mut hashes = want_check.then(Vec::new);
@@ -166,6 +169,14 @@ pub fn prepare_mesh_data(
             0
         };
 
+        let is_asked = want_ground || paint.is_some();
+        let piece = is_asked.then(|| world.get::<&StreamedGround>(entity).ok());
+        let piece = piece.flatten().map(|streamed| streamed.0);
+        let painted = paint.zip(piece).map(|(paint, piece)| {
+            let (sector, cell) = piece.in_sector();
+            paint.of(sector, cell)
+        });
+
         let material_paths = mesh_renderer.materials();
         for (sub_i, &mesh_idx) in submesh_indices.iter().enumerate() {
             if let Some(gpu_mesh) = meshes.get(mesh_idx) {
@@ -194,18 +205,20 @@ pub fn prepare_mesh_data(
                     material,
                     casts_shadows: mesh_renderer.cast_shadows,
                     receives_shadows: mesh_renderer.receive_shadows,
+                    paint: painted.unwrap_or(NO_PAINT),
                 };
                 let drawn = draw_list.add(owner, mesh_idx, gpu_mesh, instance);
                 if let Some(line) = &mut line {
                     line.push(drawn);
                 }
-                if want_ground {
-                    if let Ok(streamed) = world.get::<&StreamedGround>(entity) {
-                        ground.push(DrawnGround {
-                            piece: streamed.0,
-                            has_textures: materials.is_whole(material),
-                        });
-                    }
+                if let Some(piece) = piece.filter(|_| want_ground) {
+                    ground.push(DrawnGround {
+                        piece,
+                        has_textures: match paint {
+                            Some(paint) => paint.is_whole(materials),
+                            None => materials.is_whole(material),
+                        },
+                    });
                 }
             }
         }
@@ -798,6 +811,7 @@ mod tests {
                 true,
                 false,
                 &HashMap::new(),
+                None,
             );
             let check = prepared.expect("prepared").cull_check.expect("wanted");
             let found: Vec<_> = check.instances.iter().map(|i| i.shadows).collect();

@@ -193,6 +193,17 @@
         replay: "tests/visual/replays/ground_sculpt.replay.ron",
         size: (1280, 720),
     ),
+    // Paint on the same ground: another material, a stroke of it, its undo, and a save, which
+    // writes neither the scene nor its collision. Then the files are read again.
+    (
+        name: "ground_paint",
+        scene: "scenes/greybox.scene",
+        features: ["editor"],
+        frames: 260,
+        replay: "tests/visual/replays/ground_paint.replay.ron",
+        writes: ["content/world/greybox.paint.ron", "content/paint/greybox/", "content/terrain/greybox/sculpted"],
+        size: (1280, 900),
+    ),
     // Set the variables a graph leaves to each object.
     (
         name: "object_values",
@@ -369,6 +380,21 @@
         replay: "tests/visual/replays/table_editor.replay.ron",
         writes: ["content/data/abilities.table"],
         size: (1280, 900),
+    ),
+    // The demo of the editor's data model, with a game server: only with `--server`. A
+    // component, an override and a row change, and the row is given to the server, which
+    // keeps its module.
+    (
+        name: "data_demo",
+        scene: "scenes/lamps.scene",
+        features: ["editor"],
+        frames: 126,
+        replay: "tests/visual/replays/data_demo.replay.ron",
+        writes: ["content/data/abilities.table", "content/scenes/lamps.scene"],
+        server: {
+            "SELECT name, cooldown_secs FROM ability WHERE id = 3": "[[\"Nova\", 4.5]]",
+        },
+        size: (1280, 1100),
     ),
     // Ten thousand rows in the table editor, and a data asset.
     (

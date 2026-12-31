@@ -86,9 +86,9 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M13 | Server scale I, ending in the 250-player go/no-go | Server | M12 | ✅ **go** | [#40](https://github.com/nstoilov99/crusty-engine/pull/40) (M13.1), [#46](https://github.com/nstoilov99/crusty-engine/pull/46) (M13.2), [#47](https://github.com/nstoilov99/crusty-engine/pull/47) (M13.3), [#49](https://github.com/nstoilov99/crusty-engine/pull/49) (M13.4) |
 | M14 | Renderer foundation and GPU-driven rendering | Render/World | M12 | ✅ | [#52](https://github.com/nstoilov99/crusty-engine/pull/52), [#53](https://github.com/nstoilov99/crusty-engine/pull/53), [#54](https://github.com/nstoilov99/crusty-engine/pull/54), [#55](https://github.com/nstoilov99/crusty-engine/pull/55), [#56](https://github.com/nstoilov99/crusty-engine/pull/56) (M14.1), [#57](https://github.com/nstoilov99/crusty-engine/pull/57), [#58](https://github.com/nstoilov99/crusty-engine/pull/58), [#59](https://github.com/nstoilov99/crusty-engine/pull/59) (M14.2), [#60](https://github.com/nstoilov99/crusty-engine/pull/60), [#61](https://github.com/nstoilov99/crusty-engine/pull/61) (M14.3), [#69](https://github.com/nstoilov99/crusty-engine/pull/69), [#70](https://github.com/nstoilov99/crusty-engine/pull/70) (M14.4), [#71](https://github.com/nstoilov99/crusty-engine/pull/71) (M14.5), [#72](https://github.com/nstoilov99/crusty-engine/pull/72) (M14.6) |
 | M15 | Clustered lights, cascaded shadows, sky and fog | Render/World | M14 | ✅ | [#76](https://github.com/nstoilov99/crusty-engine/pull/76) (plan), [#78](https://github.com/nstoilov99/crusty-engine/pull/78) (M15.1), [#81](https://github.com/nstoilov99/crusty-engine/pull/81), [#83](https://github.com/nstoilov99/crusty-engine/pull/83) (M15.2), [#84](https://github.com/nstoilov99/crusty-engine/pull/84), [#85](https://github.com/nstoilov99/crusty-engine/pull/85) (M15.3), [#86](https://github.com/nstoilov99/crusty-engine/pull/86) (M15.4), [#87](https://github.com/nstoilov99/crusty-engine/pull/87), [#88](https://github.com/nstoilov99/crusty-engine/pull/88) (M15.5), [#89](https://github.com/nstoilov99/crusty-engine/pull/89), [#90](https://github.com/nstoilov99/crusty-engine/pull/90), [#96](https://github.com/nstoilov99/crusty-engine/pull/96) (M15.6) |
-| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 to M16.11 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1), [#119](https://github.com/nstoilov99/crusty-engine/pull/119), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (M16.2), [#127](https://github.com/nstoilov99/crusty-engine/pull/127), [#129](https://github.com/nstoilov99/crusty-engine/pull/129), [#137](https://github.com/nstoilov99/crusty-engine/pull/137), [#138](https://github.com/nstoilov99/crusty-engine/pull/138) (M16.3), [#142](https://github.com/nstoilov99/crusty-engine/pull/142) (M16.4), [#144](https://github.com/nstoilov99/crusty-engine/pull/144) and [#147](https://github.com/nstoilov99/crusty-engine/pull/147) (M16.5), [#150](https://github.com/nstoilov99/crusty-engine/pull/150) (M16.6), [#156](https://github.com/nstoilov99/crusty-engine/pull/156) (M16.7), [#157](https://github.com/nstoilov99/crusty-engine/pull/157), [#158](https://github.com/nstoilov99/crusty-engine/pull/158) and [#159](https://github.com/nstoilov99/crusty-engine/pull/159) (M16.8), [#172](https://github.com/nstoilov99/crusty-engine/pull/172), [#173](https://github.com/nstoilov99/crusty-engine/pull/173), [#174](https://github.com/nstoilov99/crusty-engine/pull/174) and [#175](https://github.com/nstoilov99/crusty-engine/pull/175) (M16.9), [#177](https://github.com/nstoilov99/crusty-engine/pull/177), [#178](https://github.com/nstoilov99/crusty-engine/pull/178), [#179](https://github.com/nstoilov99/crusty-engine/pull/179) and [#180](https://github.com/nstoilov99/crusty-engine/pull/180) (M16.10), [#181](https://github.com/nstoilov99/crusty-engine/pull/181) and [#182](https://github.com/nstoilov99/crusty-engine/pull/182) (M16.11) |
+| M16 | World: camera-relative rendering, level of detail, terrain, cooking, anti-aliasing and upscaling | Render/World | M15 | 🚧 M16.1 to M16.13 done, the rest in Linear | [#115](https://github.com/nstoilov99/crusty-engine/pull/115) (plan), [#116](https://github.com/nstoilov99/crusty-engine/pull/116) and [#117](https://github.com/nstoilov99/crusty-engine/pull/117) (M16.1), [#119](https://github.com/nstoilov99/crusty-engine/pull/119), [#121](https://github.com/nstoilov99/crusty-engine/pull/121) and [#123](https://github.com/nstoilov99/crusty-engine/pull/123) (M16.2), [#127](https://github.com/nstoilov99/crusty-engine/pull/127), [#129](https://github.com/nstoilov99/crusty-engine/pull/129), [#137](https://github.com/nstoilov99/crusty-engine/pull/137), [#138](https://github.com/nstoilov99/crusty-engine/pull/138) (M16.3), [#142](https://github.com/nstoilov99/crusty-engine/pull/142) (M16.4), [#144](https://github.com/nstoilov99/crusty-engine/pull/144) and [#147](https://github.com/nstoilov99/crusty-engine/pull/147) (M16.5), [#150](https://github.com/nstoilov99/crusty-engine/pull/150) (M16.6), [#156](https://github.com/nstoilov99/crusty-engine/pull/156) (M16.7), [#157](https://github.com/nstoilov99/crusty-engine/pull/157), [#158](https://github.com/nstoilov99/crusty-engine/pull/158) and [#159](https://github.com/nstoilov99/crusty-engine/pull/159) (M16.8), [#172](https://github.com/nstoilov99/crusty-engine/pull/172), [#173](https://github.com/nstoilov99/crusty-engine/pull/173), [#174](https://github.com/nstoilov99/crusty-engine/pull/174) and [#175](https://github.com/nstoilov99/crusty-engine/pull/175) (M16.9), [#177](https://github.com/nstoilov99/crusty-engine/pull/177), [#178](https://github.com/nstoilov99/crusty-engine/pull/178), [#179](https://github.com/nstoilov99/crusty-engine/pull/179) and [#180](https://github.com/nstoilov99/crusty-engine/pull/180) (M16.10), [#181](https://github.com/nstoilov99/crusty-engine/pull/181) and [#182](https://github.com/nstoilov99/crusty-engine/pull/182) (M16.11), [#191](https://github.com/nstoilov99/crusty-engine/pull/191), [#192](https://github.com/nstoilov99/crusty-engine/pull/192) and [#193](https://github.com/nstoilov99/crusty-engine/pull/193) (M16.12), [#199](https://github.com/nstoilov99/crusty-engine/pull/199) (M16.13) |
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 and M17.2 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1), [#131](https://github.com/nstoilov99/crusty-engine/pull/131), [#135](https://github.com/nstoilov99/crusty-engine/pull/135) and [#176](https://github.com/nstoilov99/crusty-engine/pull/176) (M17.2) |
-| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | 🚧 M18.1 to M18.9, M18.11 and M18.12 done, the rest in Linear | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5), [#161](https://github.com/nstoilov99/crusty-engine/pull/161) and [#162](https://github.com/nstoilov99/crusty-engine/pull/162) (M18.6), [#183](https://github.com/nstoilov99/crusty-engine/pull/183) and [#184](https://github.com/nstoilov99/crusty-engine/pull/184) (M18.7), [#163](https://github.com/nstoilov99/crusty-engine/pull/163) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (M18.8), [#185](https://github.com/nstoilov99/crusty-engine/pull/185), [#186](https://github.com/nstoilov99/crusty-engine/pull/186), [#187](https://github.com/nstoilov99/crusty-engine/pull/187), [#188](https://github.com/nstoilov99/crusty-engine/pull/188), [#189](https://github.com/nstoilov99/crusty-engine/pull/189) and [#190](https://github.com/nstoilov99/crusty-engine/pull/190) (M18.9), [#165](https://github.com/nstoilov99/crusty-engine/pull/165), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (M18.11), [#168](https://github.com/nstoilov99/crusty-engine/pull/168), [#169](https://github.com/nstoilov99/crusty-engine/pull/169), [#170](https://github.com/nstoilov99/crusty-engine/pull/170) and [#171](https://github.com/nstoilov99/crusty-engine/pull/171) (M18.12) |
+| M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | ✅ but for speeds on the owner's PC | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5), [#161](https://github.com/nstoilov99/crusty-engine/pull/161) and [#162](https://github.com/nstoilov99/crusty-engine/pull/162) (M18.6), [#183](https://github.com/nstoilov99/crusty-engine/pull/183) and [#184](https://github.com/nstoilov99/crusty-engine/pull/184) (M18.7), [#163](https://github.com/nstoilov99/crusty-engine/pull/163) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (M18.8), [#185](https://github.com/nstoilov99/crusty-engine/pull/185), [#186](https://github.com/nstoilov99/crusty-engine/pull/186), [#187](https://github.com/nstoilov99/crusty-engine/pull/187), [#188](https://github.com/nstoilov99/crusty-engine/pull/188), [#189](https://github.com/nstoilov99/crusty-engine/pull/189) and [#190](https://github.com/nstoilov99/crusty-engine/pull/190) (M18.9), [#194](https://github.com/nstoilov99/crusty-engine/pull/194), [#196](https://github.com/nstoilov99/crusty-engine/pull/196) and [#198](https://github.com/nstoilov99/crusty-engine/pull/198) (M18.10), [#165](https://github.com/nstoilov99/crusty-engine/pull/165), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (M18.11), [#168](https://github.com/nstoilov99/crusty-engine/pull/168), [#169](https://github.com/nstoilov99/crusty-engine/pull/169), [#170](https://github.com/nstoilov99/crusty-engine/pull/170) and [#171](https://github.com/nstoilov99/crusty-engine/pull/171) (M18.12), [#200](https://github.com/nstoilov99/crusty-engine/pull/200) (M18.13) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
 | M20 | Global illumination | Render/World | M16 | in Linear | |
 | M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 M21.1 done, the rest in Linear | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
@@ -541,62 +541,6 @@ at work on M17; `tools/xtask` and `game_client/` (most). Each goes first, in a s
 (M18.9, M18.10); placing props by hand in the editor; grass that covers the ground; water; roads; occlusion culling;
 virtual texturing; hosting the 8 km world on a server, and with it collision that streams to a networked client.
 
-### M16.12 Props and foliage
-
-**Goal:** a cell can have thousands of things in it without an entity for each.
-
-**Scope:** (decision 7)
-- A placed **prop** is a mesh, a material, a place, a turn and a size. It is not an entity, and a script does not find it. A sector has a file with the small ones of its cells; the large ones
-  of a world are in one file, which is read at the start.
-- They are written to the GPU once, when their file loads, into pages beside the ring that holds what moves, and the culling reads both. The upload goes through the queue of
-  `GeometryStore`, not in a frame packet, which may be dropped. Meshes and materials have
-  places that stay the same while a prop names them. Each page, and the ring, has a range of its own in the lists of the cull, so that one that leaves shifts no other. The list of what is visible says
-  which of the two one is in. Pages, meshes and materials are given back when no frame in flight reads them.
-- A prop takes its last place from its own record and the last camera; in the first frame of a page there is no history.
-- Large props are always loaded; small ones exist within the distance at which their sector shows its cells.
-- Collision: a prop's asset may bring a small collision mesh. The cook puts it into the cell for the props that have one; in the big world the
-  large ones do, with at most 20 triangles each, about 40 KB for a cell in memory.
-- The big world gets its props. The scene's static entities stay entities.
-- The materials of all props of a world are known when it loads, and are read then: one that came with its first prop would hold up a frame for its textures.
-- Two scenes with foliage in the harness: near the ground, and from 80 m.
-
-**Out of scope:** wind; harvesting or destroying a prop; placing them in the editor.
-
-**Depends on:** M16.5, M16.11.
-
-**Acceptance:**
-- The big world with its 1.3 million props: the gate's limits for memory, calls and triangles, in every frame of the path, and no missing cell in real time (owner's PC). It is still made in 5 minutes and flown headless in 10.
-- Recording and main thread take the same time with and without the props, within 0.1 ms at p50 (owner's PC).
-- Loading and leaving cells 1,000 times leaves no prop and no gap that is never used again. Test: one mesh in two pages and in the ring, the first page
-  leaves and is used again while the camera moves; the others keep their ids, levels and velocities, and nothing of the pages that stayed is uploaded again.
-- `fly` names the cell when a list of props is late.
-- A new trace of the parity suite, over a test cell with props, native and in WASM: a player stands on a rock and is stopped by a tree.
-
-**Verify:** `cargo xtask verify`; `cargo xtask fly`, both ways; `cargo xtask bench` with the new scene `big_world`.
-
-### M16.13 Shaders ahead of time
-
-**Goal:** no C++ compiler project in the build (CRU-101).
-
-**Scope:**
-- `cargo xtask shaders` compiles all GLSL with `glslc` to SPIR-V, which is committed. One version of `glslc` is pinned, as Mesa is. The gate on
-  Linux compiles them again and compares.
-- The Rust types of the shaders' blocks and the pipeline layouts come from that SPIR-V. `vulkano-shaders` does this only with
-  `shaderc` in its dependencies, so: the next Vulkano release if it is out by then, and otherwise a build script with a reflection crate.
-- The editor's hot reload keeps its three shaders and says so when `glslc` is not installed.
-- The files in `deferred/shaders.rs` that no module includes go.
-
-**Out of scope:** another shader language; variants; hot reload of more shaders.
-
-**Depends on:** nothing. It comes before the shaders of M16.14.
-
-**Acceptance:**
-- `shaderc`, `shaderc-sys` and `cmake` are gone from `Cargo.lock`, and `CMAKE_POLICY_VERSION_MINIMUM` from every script.
-- No image changes. A build from nothing is not slower; both times are reported.
-- A checkout without the Vulkan SDK builds and runs.
-
-**Verify:** the full gate on both systems.
-
 ### M16.14 Temporal anti-aliasing
 
 **Goal:** edges stand still and look smooth.
@@ -1019,12 +963,15 @@ and made a build refuse a scene newer than itself, and M18.4 the places of child
 ([close-out](COMPLETED.md#m186-tables-as-data)); M18.7 Abilities from a table
 ([close-out](COMPLETED.md#m187-abilities-from-a-table)); M18.8 The table editor
 ([close-out](COMPLETED.md#m188-the-table-editor)); M18.9 Sculpting
-([close-out](COMPLETED.md#m189-sculpting)); M18.11 Selecting and sorting
+([close-out](COMPLETED.md#m189-sculpting)); M18.10 Painting the ground
+([close-out](COMPLETED.md#m1810-painting-the-ground)); M18.11 Selecting and sorting
 ([close-out](COMPLETED.md#m1811-selecting-and-sorting)); M18.12 Finding and explaining
-([close-out](COMPLETED.md#m1812-finding-and-explaining)).
+([close-out](COMPLETED.md#m1812-finding-and-explaining)); M18.13 The whole gate
+([close-out](COMPLETED.md#m1813-the-whole-gate)), with the test for each line of the gate.
 
-**Order:** M18.10, painting the ground, then M18.13.
-Where two tasks, here or in M16 and M17, may land in either order, the later one adapts and tests what they share. M21 needs M18.2, and its `[Edit]` fields M18.3.
+**Left for the owner's PC:** the speed of the brush, of painted ground and of the palette on the RTX 5080.
+
+**Order:** Where two tasks, here or in M16 and M17, may land in either order, the later one adapts and tests what they share. M21 needs M18.2, and its `[Edit]` fields M18.3.
 
 **Hot paths:** `engine/src/engine/{plugins,physics,scripting}` and `game_client/` (M18.1 to M18.4), the ECS API (M18.1),
 `game_shared` and `crates/{schema,schema_macros}` (M18.2, M18.6, M18.7), both `Cargo.lock` files (M18.2, M18.8), `game_client_net` and `server/` (M18.7, reviewed by the Server track), `crates/cook`
@@ -1032,46 +979,6 @@ Where two tasks, here or in M16 and M17, may land in either order, the later one
 
 **Out of scope of the milestone:** gameplay tags, until something reads them; stripping Rapier from exports; the gizmo of our own (CRU-98); placing
 props by hand; moving and renaming assets with their references; several people in one scene; new gameplay, such as abilities offline.
-
-### M18.10 Painting the ground
-
-**Goal:** grass, rock and path blend on one ground.
-
-**Scope:** (the Render/World track reviews it)
-- Up to four materials for a world, with room in the file's version for more. Weights of 8 bits each, one texel per metre, 257 × 257 for a sector, with the shared edge repeated as for heights.
-- They are **a file of their own** beside the heights, so painting cooks no collision and the client's start does not read them. A sector without one has the first material and costs nothing.
-- The full weights load and leave with a sector's cells. The far mesh uses 65 × 65 of them, always loaded: 17 MiB for the world.
-- The one G-buffer shader blends them, near and far, and divides by their sum. They are not compressed, so a shared edge is the same on both sides.
-- A paint mode with the same brush: pick a material, add, take away, smooth. Weights at a texel add up to 255. Undo and saving as in M18.9.
-- `big-world --painted` paints every sector.
-
-**Out of scope:** blending by height, tessellation, footstep sounds by material, painting props.
-
-**Depends on:** M18.9 and M16.5.
-
-**Acceptance:**
-- A scripted stroke over a corner of four sectors matches its golden weights; undo restores the bytes; no collision is cooked.
-- Golden: a painted ground near and far, without a line at sectors or where the far mesh starts.
-- The painted world adds no indirect call, and at most 100 MiB of GPU memory in every frame of the headless flight. On the RTX 5080 it stays within the limits that `fly` has by then (owner's PC).
-
-**Verify:** `cargo xtask verify`; `cargo xtask fly`, both ways.
-
-### M18.13 The whole gate
-
-**Goal:** the demo runs, and nothing was forgotten.
-
-**Scope:**
-- The demo as one scenario, on a copy of the project and with a local database. It runs with `server-gate`, because CI has no SpacetimeDB.
-- The table of surfaces in `docs/EDITOR-UX.md` is brought up to date, and each one that the gate names has its golden. The panels that no test opens (CRU-143).
-- What M19 and M21 build on, in `ARCHITECTURE.md`: comparing and applying overrides, tables, how a script's fields join the schema.
-
-**Out of scope:** new features.
-
-**Depends on:** M18.1 to M18.12.
-
-**Acceptance:** every line of the gate, with the test that proves it.
-
-**Verify:** `cargo xtask server-gate`; the full gate on both systems.
 
 ## M19: Offline slice
 

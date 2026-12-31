@@ -21,8 +21,8 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use crate::at;
 use crate::project::{Profile, build, cpu_model, read_json, root, target_dir, write_json};
+use crate::{at, fly};
 
 const SCENES: &str = "benchmarks/scenes.ron";
 const BASELINE: &str = "benchmarks/baseline-5080.json";
@@ -56,6 +56,9 @@ struct Scene {
     name: String,
     /// Passed to `--scene`, so relative to `content/`.
     scene: String,
+    /// It is in the pak of the big world, which is made first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    big_world: bool,
     preset: String,
     frames: usize,
     /// Files, relative to the repository: `--replay` and `--camera-path`.
@@ -226,14 +229,22 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         println!("WARNING: {why}, so these times are not the engine's alone");
     }
 
+    let mut folders = Vec::new();
+    for scene in &scenes {
+        folders.push(match scene.big_world {
+            true => fly::world_for(&scene.preset, false)?,
+            false => root.to_path_buf(),
+        });
+    }
+
     // Round by round, not scene by scene, so that a slow moment of the
     // machine falls on one run of each scene and not on all runs of one.
     let mut runs: Vec<Vec<Run>> = vec![Vec::new(); scenes.len()];
     for round in 1..=RUNS {
         println!("round {round} of {RUNS}");
-        for (scene, runs) in scenes.iter().zip(&mut runs) {
+        for ((scene, folder), runs) in scenes.iter().zip(&folders).zip(&mut runs) {
             let file = out.join(format!("{}_{round}.json", scene.name));
-            let run = run_client(root, &client, scene, &file)?;
+            let run = run_client(folder, &client, scene, &file)?;
             if options.bless && !run.device.contains(BASELINE_GPU) {
                 return Err(format!(
                     "{BASELINE} is for the {BASELINE_GPU}, this is {}",
@@ -325,11 +336,11 @@ fn select(mut scenes: Vec<Scene>, names: &[String]) -> Result<Vec<Scene>, String
     }
 }
 
-fn run_client(root: &Path, client: &Path, scene: &Scene, file: &Path) -> Result<Run, String> {
+fn run_client(folder: &Path, client: &Path, scene: &Scene, file: &Path) -> Result<Run, String> {
     let _ = fs::remove_file(file);
     let mut command = Command::new(client);
-    // The client finds `content/` from the working directory.
-    command.current_dir(root).arg("--headless");
+    // The client finds `content/` or its pak from the working directory.
+    command.current_dir(folder).arg("--headless");
     command.args(["--scene", &scene.scene, "--preset", &scene.preset]);
     command.args(["--frames", &scene.frames.to_string()]);
     if let Some(replay) = &scene.replay {
@@ -601,6 +612,7 @@ mod tests {
         Scene {
             name: "demo".into(),
             scene: "scenes/demo.scene".into(),
+            big_world: false,
             preset: "floor".into(),
             frames,
             replay: None,

@@ -5,7 +5,9 @@ use hecs::{Component, Entity, World};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-use super::ground_edits::GroundEdits;
+use super::commands::CommandHistory;
+use super::ground_edits::{GroundEdits, LINE, OBJECTS_ARE_SAVED};
+use super::paint_edits::{self, PaintEdits};
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::ecs::components::{EditorHidden, EditorLocked, EntityGuid, Name};
 use crate::engine::ecs::guid::{ids_in, object_by_id, objects_by_id};
@@ -21,7 +23,7 @@ use crate::engine::scene::scene_serializer::spawn_subtrees;
 use crate::engine::scene::{is_prefab, EntityData};
 
 /// The entities without a parent, in the order that the hierarchy shows and a
-/// save writes, what is for the editor only, and the heights of its world.
+/// save writes, what is for the editor only, and the ground of its world.
 #[derive(Debug, Default)]
 pub struct Roots {
     order: Vec<Entity>,
@@ -35,6 +37,7 @@ pub struct Roots {
     /// Those that have one.
     marked: Vec<Entity>,
     ground: GroundEdits,
+    paint: PaintEdits,
 }
 
 impl Roots {
@@ -54,8 +57,34 @@ impl Roots {
     /// After Play. The ground did not go away, so it is not in the text that was kept.
     pub(super) fn put_back(&mut self, order: Vec<Entity>, editor: EditorData) {
         let ground = std::mem::take(&mut self.ground);
-        *self = Self::with(order, editor);
-        self.ground = ground;
+        let paint = std::mem::take(&mut self.paint);
+        *self = Self {
+            ground,
+            paint,
+            ..Self::with(order, editor)
+        };
+    }
+
+    /// Whether the files of its world do not have all of its heights and paint.
+    pub fn has_unsaved_ground(&self) -> bool {
+        self.ground.is_unsaved() || self.paint.is_unsaved()
+    }
+
+    /// That, to be put after the text of the scene in its copy, and whether its file has all of
+    /// its objects. The history knows of steps after which all is as it was, too.
+    pub fn ground_text(&self, history: &CommandHistory) -> String {
+        let ground = self.ground.to_text() + &self.paint.to_text();
+        let is_unsaved = history.is_dirty() || !ground.is_empty();
+        match is_unsaved && history.has_saved_objects() {
+            true => format!("\n{OBJECTS_ARE_SAVED}{ground}"),
+            false => ground,
+        }
+    }
+
+    /// Whether the text of a copy says so. Somebody else may have changed them since.
+    pub fn are_objects_saved(text: &str) -> bool {
+        let is_ground = |line: &&str| line.starts_with(LINE) || line.starts_with(paint_edits::LINE);
+        text.lines().rev().find(|line| !is_ground(line)) == Some(OBJECTS_ARE_SAVED)
     }
 
     pub fn ground(&self) -> &GroundEdits {
@@ -64,6 +93,14 @@ impl Roots {
 
     pub fn ground_mut(&mut self) -> &mut GroundEdits {
         &mut self.ground
+    }
+
+    pub fn paint(&self) -> &PaintEdits {
+        &self.paint
+    }
+
+    pub fn paint_mut(&mut self) -> &mut PaintEdits {
+        &mut self.paint
     }
 
     pub fn editor(&self) -> &EditorData {

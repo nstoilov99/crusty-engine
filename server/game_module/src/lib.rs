@@ -2166,10 +2166,9 @@ pub struct ParityResult {
 #[reducer]
 pub fn run_parity_trace(ctx: &ReducerContext, trace_id: String) -> Result<(), String> {
     let store = collision_store(ctx).ok_or("collision unavailable")?;
-    let trace = motion::trace::load_embedded(&trace_id)?;
     let report = {
         let _watch = spacetimedb::log_stopwatch::LogStopwatch::new("parity_trace_replay");
-        trace.replay(&store)?
+        motion::trace::replay_embedded(&trace_id, &store)?
     };
     log::info!(
         "parity trace {trace_id:?}: {} steps, end {:?}, max err {:.6}",

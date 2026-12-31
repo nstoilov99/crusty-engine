@@ -7,10 +7,13 @@
 
 use super::geometry_pool::{BlockSize, BlockSource, GeometryPool, PoolRange};
 use super::gpu_cull::GROUND_PIXELS;
+use super::ground_paint::PaintPage;
+use super::props::PropData;
 use super::shadow_mesh::LEVELS;
 use super::Vertex3D;
 use crate::engine::rendering::common::gpu_context::lock_queue_submit;
 use crate::engine::rendering::common::GpuAllocator;
+use game_shared::paint::Texel;
 use std::borrow::Cow;
 use std::error::Error;
 use std::ops::Range;
@@ -22,7 +25,7 @@ use vulkano::command_buffer::{
     AutoCommandBufferBuilder, CommandBufferExecFuture, CommandBufferUsage, CopyBufferInfoTyped,
     PrimaryAutoCommandBuffer, PrimaryCommandBufferAbstract,
 };
-use vulkano::device::Queue;
+use vulkano::device::{DeviceOwned, Queue};
 use vulkano::memory::allocator::{AllocationCreateInfo, MemoryTypeFilter};
 use vulkano::sync::future::{FenceSignalFuture, NowFuture};
 use vulkano::sync::GpuFuture;
@@ -258,17 +261,27 @@ struct Waiting {
     indices: Subbuffer<[u32]>,
 }
 
+/// The same for a page of weights.
+struct WaitingPaint {
+    page: Weak<PaintPage>,
+    copy: CopyBufferInfoTyped<Texel>,
+}
+
 type Done = FenceSignalFuture<CommandBufferExecFuture<NowFuture>>;
 
 /// Copies the GPU may still be making, and the meshes whose place they fill.
 struct Running {
     done: Done,
     copies: Vec<(Arc<MeshGeometry>, Waiting)>,
+    #[allow(dead_code, reason = "nobody else gets the pages before it is done")]
+    paint: Vec<Arc<PaintPage>>,
 }
 
 #[derive(Default)]
 struct Uploads {
     waiting: Vec<Waiting>,
+    pages: Vec<CopyBufferInfoTyped<PropData>>,
+    paint: Vec<WaitingPaint>,
     running: Vec<Running>,
 }
 
@@ -373,7 +386,41 @@ impl GeometryStore {
         Ok(mesh)
     }
 
-    fn buffer<T: BufferContents + Copy>(
+    pub(super) fn prop_buffer(&self, len: u32) -> Result<Subbuffer<[PropData]>, Box<dyn Error>> {
+        self.storage_buffer(len, "the world's props")
+    }
+
+    pub(super) fn paint_buffer(&self, len: u32) -> Result<Subbuffer<[Texel]>, Box<dyn Error>> {
+        self.storage_buffer(len, "the paint of the ground")
+    }
+
+    fn storage_buffer<T: BufferContents>(
+        &self,
+        len: u32,
+        what: &str,
+    ) -> Result<Subbuffer<[T]>, Box<dyn Error>> {
+        let limit = self
+            .queue
+            .device()
+            .physical_device()
+            .properties()
+            .max_storage_buffer_range;
+        if u64::from(len) * size_of::<T>() as u64 > u64::from(limit) {
+            return Err(format!("{what} exceeds the GPU's storage buffer range").into());
+        }
+        GpuBlocks(self.allocator.clone()).buffer(BufferUsage::STORAGE_BUFFER, len)
+    }
+
+    pub(super) fn queue_props(&self, copy: CopyBufferInfoTyped<PropData>) {
+        self.lock().pages.push(copy);
+    }
+
+    pub(super) fn queue_paint(&self, page: &Arc<PaintPage>, copy: CopyBufferInfoTyped<Texel>) {
+        let page = Arc::downgrade(page);
+        self.lock().paint.push(WaitingPaint { page, copy });
+    }
+
+    pub(super) fn buffer<T: BufferContents + Copy>(
         &self,
         data: &[T],
     ) -> Result<Subbuffer<[T]>, Box<dyn Error>> {
@@ -392,27 +439,48 @@ impl GeometryStore {
         )?)
     }
 
-    /// Copies the meshes that wait. The render thread calls it before it
+    /// Copies the meshes and pages that wait. The render thread calls it before it
     /// submits a frame, which may then draw every mesh its packet holds. After
     /// an error they still wait.
     pub fn upload(&self) -> Result<(), Box<dyn Error>> {
         let _copying = self.copying.lock().unwrap_or_else(PoisonError::into_inner);
         self.finish_uploads();
-        let waiting = std::mem::take(&mut self.lock().waiting);
+        let (waiting, pages, paint) = {
+            let mut uploads = self.lock();
+            (
+                std::mem::take(&mut uploads.waiting),
+                std::mem::take(&mut uploads.pages),
+                std::mem::take(&mut uploads.paint),
+            )
+        };
         let copies: Vec<(Arc<MeshGeometry>, Waiting)> = waiting
             .into_iter()
             .filter_map(|waiting| Some((waiting.mesh.upgrade()?, waiting)))
             .collect();
-        if copies.is_empty() {
+        let paint = paint.into_iter();
+        let paint: Vec<(Arc<PaintPage>, WaitingPaint)> = paint
+            .filter_map(|waiting| Some((waiting.page.upgrade()?, waiting)))
+            .collect();
+        if copies.is_empty() && pages.is_empty() && paint.is_empty() {
             return Ok(());
         }
-        match submit(&copies, &self.queue, self.commands.clone()) {
+        match submit(&copies, &pages, &paint, &self.queue, self.commands.clone()) {
             Ok(done) => {
-                self.lock().running.push(Running { done, copies });
+                let paint = paint.into_iter().map(|(page, _)| page).collect();
+                let running = Running {
+                    done,
+                    copies,
+                    paint,
+                };
+                self.lock().running.push(running);
                 Ok(())
             }
             Err(e) => {
-                self.lock()
+                let mut uploads = self.lock();
+                uploads.pages.extend(pages);
+                let paint = paint.into_iter().map(|(_, waiting)| waiting);
+                uploads.paint.extend(paint);
+                uploads
                     .waiting
                     .extend(copies.into_iter().map(|(_, waiting)| waiting));
                 Err(e)
@@ -448,6 +516,8 @@ impl GeometryStore {
 /// is a memory dependency on this submission, not only submission order.
 fn submit(
     copies: &[(Arc<MeshGeometry>, Waiting)],
+    pages: &[CopyBufferInfoTyped<PropData>],
+    paint: &[(Arc<PaintPage>, WaitingPaint)],
     queue: &Arc<Queue>,
     allocator: Arc<StandardCommandBufferAllocator>,
 ) -> Result<Done, Box<dyn Error>> {
@@ -475,6 +545,13 @@ fn submit(
                     .clone()
                     .slice(part(range.first_index, range.allocated_indices)),
             ))?;
+    }
+    // The command buffer holds both buffers until its fence signals.
+    for page in pages {
+        commands.copy_buffer(page.clone())?;
+    }
+    for (_, waiting) in paint {
+        commands.copy_buffer(waiting.copy.clone())?;
     }
     let commands = commands.build()?;
     let _submit_guard = lock_queue_submit();
