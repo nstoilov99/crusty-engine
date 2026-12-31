@@ -100,7 +100,11 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, short: bool) {
         ("Info", info, LogLevel::Info, &mut ctx.filter.show_info),
     ] {
         let text = if short {
-            format!("{} {}", &name[..1], count.min(999))
+            if count > 999 {
+                format!("{} 999+", &name[..1])
+            } else {
+                format!("{} {count}", &name[..1])
+            }
         } else {
             format!("{name} {count}")
         };
@@ -210,6 +214,7 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
         if copy
             || (keys
                 && !ui.ctx().text_focused()
+                && !ui.ctx().text_was_focused()
                 && ui
                     .ctx_mut()
                     .input
@@ -410,7 +415,12 @@ fn command(ui: &mut Ui, ctx: ConsolePanelCtx) {
     let height = style.metrics.control_height;
     let out = ui.row(height + 4.0, |ui| {
         ui.set_spacing(4.0);
-        let width = ui.available_size().x.min(660.0);
+        let room = ui.available_size().x;
+        let width = if ctx.input.is_empty() {
+            room.min(660.0)
+        } else {
+            (room - 108.0).clamp(110.0, 660.0)
+        };
         ui.name_next("command");
         let out = TextEdit::new(ctx.input)
             .icon(ctx.icons.get("caret-right").copied())
@@ -421,11 +431,14 @@ fn command(ui: &mut Ui, ctx: ConsolePanelCtx) {
             .show_full(ui);
         if !ctx.input.is_empty() && !ctx.input.contains(char::is_whitespace) {
             let prefix = ctx.input.to_lowercase();
-            let matches = ctx.command_system.command_names();
-            for name in matches
+            let mut matches = ctx.command_system.command_names();
+            // An exact alias such as "ec" must not hide the longer "echo".
+            matches.sort_by_key(|name| *name == prefix);
+            for (i, name) in matches
                 .into_iter()
                 .filter(|n| n.starts_with(&prefix))
                 .take(5)
+                .enumerate()
             {
                 let completion = Button::new(name).ghost().takes_focus(false);
                 let fits = completion.desired_size(ui).x <= ui.available_size().x;
@@ -440,7 +453,9 @@ fn command(ui: &mut Ui, ctx: ConsolePanelCtx) {
                     break;
                 }
                 if !fits {
-                    Tooltip::new(name).meta("Tab to complete").show_now(ui);
+                    if i == 0 && out.focused {
+                        Tooltip::new(name).outside(out.response.rect).meta("Tab to complete").show_now(ui);
+                    }
                     break;
                 }
             }
