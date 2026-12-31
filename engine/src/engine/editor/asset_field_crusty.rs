@@ -135,6 +135,8 @@ pub(super) struct AssetSlot<'a> {
     pub ends_like_rows: bool,
     /// What an empty reference means, e.g. automatic preview selection.
     pub empty_label: &'a str,
+    /// The list alone, without the two keys: a cell of a table, whose row has them in its menu.
+    pub is_bare: bool,
 }
 
 impl<'a> AssetSlot<'a> {
@@ -152,6 +154,7 @@ impl<'a> AssetSlot<'a> {
             window_thumbs: None,
             ends_like_rows: false,
             empty_label: "None",
+            is_bare: false,
         }
     }
 
@@ -228,9 +231,11 @@ impl<'a> AssetSlot<'a> {
         let icon = type_icon.filter(|_| !path.is_empty());
 
         // At the right end in both, so that they are below each other in a panel.
-        let buttons_w = match self.in_window {
-            true => control,
-            false => 2.0 * control + GAP,
+        let buttons_w = match (self.is_bare, self.in_window) {
+            // The name ends where the slot does.
+            (true, _) => -GAP,
+            (false, true) => control,
+            (false, false) => 2.0 * control + GAP,
         };
         let buttons = Pos2::new(rect.max.x - buttons_w, rect.max.y - control);
         let (thumb, name_rect) = match layout {
@@ -420,14 +425,15 @@ impl<'a> AssetSlot<'a> {
             None => format!("Select {} in the asset browser to use it", a(primary_type)),
         };
         let can_use = browser_pick.is_some();
-        if !self.in_window && button(ui, "use selection", &tip, "eyedropper", can_use) {
+        let has_keys = !self.is_bare;
+        if has_keys && !self.in_window && button(ui, "use selection", &tip, "eyedropper", can_use) {
             chosen = browser_pick.clone();
         }
         let tip = match meta.is_some() {
             true => "Show it in the asset browser",
             false => "There is no file of it to show",
         };
-        if button(ui, "locate", tip, "locate", meta.is_some()) {
+        if has_keys && button(ui, "locate", tip, "locate", meta.is_some()) {
             if let Some(m) = &meta {
                 asset_browser.show_asset(m.id);
             }
