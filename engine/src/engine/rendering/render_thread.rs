@@ -383,11 +383,9 @@ impl RenderThread {
                     break;
                 }
             };
-            let drawing = Drawing {
-                frame: packet.frame_number,
-                shot: packet.shot,
-                ..Drawing::default()
-            };
+            // Whatever becomes of the packet.
+            let palette = packet.palette.as_ref();
+            deferred_renderer.begin_frame(packet.frame_number, packet.shot, palette);
             // For `record_ms`. An offscreen frame waits for nothing before it is
             // submitted: no image to acquire, no fence of an older frame.
             let received = std::time::Instant::now();
@@ -672,7 +670,7 @@ impl RenderThread {
                             &packet.outline,
                             &packet.plankton_emitters,
                             packet.palette.as_ref(),
-                            drawing,
+                            Drawing::default(),
                             None,
                         ) {
                             Ok(frame) => Some(frame),
@@ -863,8 +861,8 @@ impl RenderThread {
                         )
                     };
                     let drawn = match supersample {
-                        true => draw_supersampled(gpu, drawing, draw),
-                        false => draw(drawing),
+                        true => draw_supersampled(gpu, draw),
+                        false => draw(Drawing::default()),
                     };
                     match drawn {
                         Ok(frame) => frame,
@@ -1118,7 +1116,6 @@ enum Target {
 /// Draws one frame once for each sample, and leaves the last one to the caller to submit.
 fn draw_supersampled(
     gpu: &GpuContext,
-    drawing: Drawing,
     mut draw: impl FnMut(Drawing) -> Result<RecordedFrame, RenderError>,
 ) -> Result<RecordedFrame, RenderError> {
     let mut draw = |sample| {
@@ -1126,7 +1123,6 @@ fn draw_supersampled(
         draw(Drawing {
             jitter,
             sample: Some(sample),
-            ..drawing
         })
     };
     let last = supersample::SAMPLES - 1;

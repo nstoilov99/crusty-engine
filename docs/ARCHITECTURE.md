@@ -1180,9 +1180,11 @@ What anti-aliasing over several frames needs (M16). Only its debug view reads it
   uniforms (and the counter `has_last_frame`) is 0: the first one, after a resize,
   after a packet that was not drawn, and in another **shot**.
 - **One type decides whether a frame goes on from the last one:** `LastFrame`
-  (`deferred/last_frame.rs`), in the renderer. It does if that was the frame before, the GPU
-  got its commands (`DeferredRenderer::frame_submitted`) and it is of the same shot. What
-  keeps something from one frame to the next asks it, and does not look by itself.
+  (`deferred/last_frame.rs`), in the renderer, when the packet arrives
+  (`DeferredRenderer::begin_frame`). It does if that was the frame before, the GPU got its
+  commands (`frame_submitted`), it is of the same shot, and the ring still has the places
+  of its instances, which only the ring knows. What the renderer keeps from one frame to
+  the next asks it, and does not look by itself.
 - **A shot** (`FramePacket::shot`) is the cut it began with and the camera
   entity that shows it. `GameWorld::camera_cut_id` changes with every `GameWorld::camera_cut()`,
   which `after_world_populated` calls, because entities of new contents can

@@ -16,7 +16,7 @@ use super::shadow_pass::{shadow_vs, ShadowPass};
 use super::sky_pass::SkyPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
 use super::supersample::Supersample;
-use crate::engine::camera::CameraView;
+use crate::engine::camera::{CameraView, Shot};
 use crate::engine::debug_draw::{DebugDrawData, DebugDrawPass};
 use crate::engine::math::Frustum;
 use crate::engine::rendering::common::{GpuAllocator, SCENE_DEPTH_CLEAR};
@@ -1088,8 +1088,17 @@ impl DeferredRenderer {
         })
     }
 
-    /// The GPU got the commands of the last [`render`](Self::render), which had no error. The
-    /// next frame does not go on from it before this is called.
+    /// Before a frame is drawn, and once for each: decides whether it goes on from the last
+    /// one.
+    pub fn begin_frame(&mut self, number: u64, shot: Shot, palette: Option<&SkinnedPaletteFrame>) {
+        let has_last_places = palette.is_some_and(|palette| palette.last.is_some());
+        if self.last_frame.begin(number, shot, has_last_places) {
+            self.outline_pass.forget_mask();
+        }
+    }
+
+    /// The GPU got the commands of the last [`render`](Self::render), and nothing about the
+    /// frame failed. The next one goes on from it only then.
     pub fn frame_submitted(&mut self) {
         self.last_frame.submit();
     }
@@ -1132,18 +1141,9 @@ impl DeferredRenderer {
 
         let extent = self.gbuffer.framebuffer.extent();
         let render_size = Vec2::new(extent[0] as f32, extent[1] as f32);
-        let Drawing {
-            frame,
-            jitter,
-            sample,
-            ..
-        } = drawing;
-        if self.last_frame.is_lost_before(frame) {
-            self.outline_pass.forget_mask();
-        }
-        let last_camera = self.last_frame.record(&drawing, camera);
-        // Without a palette (tests) there are no last places of the instances.
-        let last_camera = last_camera.filter(|_| palette.is_some_and(|p| p.last.is_some()));
+        let Drawing { jitter, sample } = drawing;
+        self.last_frame.record(camera);
+        let last_camera = self.last_frame.camera().copied();
         self.render_counters.has_last_frame = last_camera.is_some().into();
         // The jitter goes into every pass, so that what they draw agrees with
         // the depth (`FrameUniforms::new` puts it into the mesh passes' own).
@@ -2763,7 +2763,7 @@ mod tests {
 
     use super::super::supersample::SAMPLES;
     use super::*;
-    use crate::engine::camera::{Camera3D, Shot};
+    use crate::engine::camera::Camera3D;
     use crate::engine::math::Aabb;
     use crate::engine::rendering::common::readback::read_back;
     use crate::engine::rendering::common::GpuContext;
@@ -3017,6 +3017,8 @@ mod tests {
                 .expect("written");
             let palette = self.skinning.end_frame();
             self.slot = palette.slot;
+            self.renderer
+                .begin_frame(self.frame, self.shot, Some(&palette));
             let mut render = |jitter, sample| {
                 let recorded = self.renderer.render(
                     &drawn.meshes,
@@ -3040,12 +3042,7 @@ mod tests {
                     &self.outline,
                     &self.emitters,
                     Some(&palette),
-                    Drawing {
-                        frame: self.frame,
-                        shot: self.shot,
-                        jitter,
-                        sample,
-                    },
+                    Drawing { jitter, sample },
                     None,
                 );
                 recorded.expect("recorded")
