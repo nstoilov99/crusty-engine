@@ -10,7 +10,7 @@
     (frame: 8, do: MoveTo(Widget("dock/hierarchy/entities/Block 11"))),
     (frame: 9, do: Scroll(20)),
     (frame: 10, do: AssertWidget(widget: "dock/hierarchy/entities/Player", checked: true)),
-    (frame: 10, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "0.95 m")),
+    (frame: 10, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "0.95")),
     (frame: 10, do: AssertWidget(widget: "dock/split/hierarchy+viewport:0")),
     (frame: 10, do: Capture("before")),
 
@@ -41,6 +41,6 @@
     (frame: 29, do: Click(widget: "dock/hierarchy/search")),
     (frame: 33, do: Type("Player")),
     (frame: 36, do: Click(widget: "dock/hierarchy/entities/Player")),
-    (frame: 41, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "0.95 m")),
+    (frame: 41, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "0.95")),
     (frame: 41, do: Capture("after")),
 ])
