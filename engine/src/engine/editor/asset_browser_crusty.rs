@@ -136,33 +136,10 @@ pub(super) fn path_name(path: &std::path::Path) -> String {
     with_slashes(path)
 }
 
-/// Gregorian calendar day in UTC, including leap days.
 fn format_date(t: SystemTime) -> String {
-    let Ok(elapsed) = t.duration_since(std::time::UNIX_EPOCH) else {
-        return "—".into();
-    };
-    let mut days = elapsed.as_secs() / 86400;
-    let mut year = 1970 + 400 * (days / 146097);
-    days %= 146097;
-    let leap = |y: u64| y.is_multiple_of(4) && (!y.is_multiple_of(100) || y.is_multiple_of(400));
-    loop {
-        let length = if leap(year) { 366 } else { 365 };
-        if days < length {
-            break;
-        }
-        days -= length;
-        year += 1;
-    }
-    let feb = if leap(year) { 29 } else { 28 };
-    let mut month = 1;
-    for length in [31, feb, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
-        if days < length {
-            break;
-        }
-        days -= length;
-        month += 1;
-    }
-    format!("{year}-{month:02}-{:02}", days + 1)
+    chrono::DateTime::<chrono::Local>::from(t)
+        .format("%Y-%m-%d %H:%M")
+        .to_string()
 }
 
 pub(super) fn truncate_to_width(ui: &mut Ui, text: &str, size: f32, max_w: f32) -> String {
@@ -180,14 +157,56 @@ fn truncate_to_width_family(
         .elide_family(text, size, max_w, Elide::Middle, family)
 }
 
-/// The search may include an extension that the tile leaves off.
-fn name_query<'a>(name: &str, query: &'a str) -> &'a str {
-    if let Some((stem, _)) = query.rsplit_once('.') {
-        if !name.to_lowercase().contains(&query.to_lowercase()) {
-            return stem;
+/// Keep the filename when the search reached into its extension.
+fn display_name<'a>(stem: &'a str, filename: &'a str, query: &str) -> &'a str {
+    if !query.is_empty() {
+        let wanted = query.to_lowercase();
+        let lower = filename.to_lowercase();
+        if lower.ends_with(&wanted)
+            || (lower.contains(&wanted) && !stem.to_lowercase().contains(&wanted))
+        {
+            return filename;
         }
     }
-    query
+    stem
+}
+
+/// Split a long name only on a character boundary. Keep a matching suffix together.
+fn name_lines<'a>(
+    name: &'a str,
+    query: &str,
+    mut fits: impl FnMut(&str) -> bool,
+) -> (&'a str, &'a str) {
+    if fits(name) {
+        return (name, "");
+    }
+    let mut low = 0;
+    let mut high = name.len();
+    while low + 1 < high {
+        let mid = name.ceil_char_boundary((low + high) / 2);
+        if mid == high {
+            break;
+        }
+        if fits(&name[..mid]) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    // Prefer a boundary between words if the second line will still fit.
+    let mut split = name[..low]
+        .rfind(['_', ' ', '-'])
+        .map(|at| at + 1)
+        .filter(|&at| fits(&name[at..]))
+        .unwrap_or(low);
+    if !query.is_empty() && name.to_lowercase().ends_with(&query.to_lowercase()) {
+        if let Some((at, _)) = name.char_indices().rev().nth(query.chars().count() - 1) {
+            if at > 0 && at < low && fits(&name[at..]) {
+                split = at;
+            }
+        }
+    }
+    name.split_at(split)
 }
 
 fn item_count(count: usize) -> String {
@@ -1397,7 +1416,7 @@ pub(super) fn compact_thumbnail(size: f32) -> f32 {
 }
 
 pub(super) fn tile_width(size: f32) -> f32 {
-    (size * 0.75 + 48.0).round()
+    (size * 0.75 + 48.0).round().max(124.0)
 }
 
 /// Folder cards and file tiles each fill complete rows. Keep their geometry
@@ -1414,7 +1433,7 @@ impl Grid {
         let w = (width + gap) / columns as f32 - gap;
         let (thumb, h) = match compact_thumb {
             Some(side) => (side, (side + 4.0).max(42.0)),
-            None => (w - 2.0, w + 40.0),
+            None => (w - 2.0, w + 56.0),
         };
         Self {
             columns,
@@ -1627,35 +1646,40 @@ fn render_grid_card(
     } else {
         let name_color = style.palette.text;
         let body = style.fonts.body;
-        let type_line = label_rect.height() >= 34.0;
         let x = label_rect.min.x;
         let max = label_rect.max.x - x;
-        let text = truncate_to_width(ui, &row.name, body, max);
-        let y = (label_rect.center().y - 16.0).floor();
-        crusty_gui::widgets::marked_text(
-            ui,
-            Pos2::new(x, y),
-            &text,
-            name_query(&row.name, &panel.search_text),
-            body,
-            name_color,
-        );
-        if type_line {
-            let kind = row
-                .folder_count
-                .map(item_count)
-                .unwrap_or_else(|| row.kind().to_owned());
-            let size = style.fonts.small.max(11.0);
-            let text = truncate_to_width_family(ui, &kind, size, max, FontFamily::Mono);
-            ui.painter().text_family(
-                Pos2::new(x, y + 16.0),
-                &text,
-                size,
-                style.palette.text_secondary.lerp(style.palette.text, 0.18),
-                None,
-                FontFamily::Mono,
-            );
+        let query = &panel.search_text;
+        let name = display_name(&row.name, &row.label, query);
+        let (first, rest) = if compact {
+            ("", name)
+        } else {
+            name_lines(name, query, |s| {
+                ui.painter().measure_text(s, body, None).x <= max
+            })
+        };
+        let two_lines = !first.is_empty() && !rest.is_empty();
+        let kind_y = (label_rect.center().y + if two_lines { 8.0 } else { 0.0 }).floor();
+        let mut y = kind_y - if two_lines { 32.0 } else { 16.0 };
+        if !first.is_empty() {
+            crusty_gui::widgets::marked_text(ui, Pos2::new(x, y), first, query, body, name_color);
+            y += 16.0;
         }
+        if !rest.is_empty() {
+            let text = truncate_to_width(ui, rest, body, max);
+            crusty_gui::widgets::marked_text(ui, Pos2::new(x, y), &text, query, body, name_color);
+        }
+        let kind = row
+            .folder_count
+            .map(item_count)
+            .unwrap_or_else(|| row.kind().to_owned());
+        let size = style.fonts.small.max(11.0);
+        ui.painter().text(
+            Pos2::new(x, kind_y),
+            &kind,
+            size,
+            style.palette.text_secondary.lerp(style.palette.text, 0.18),
+            None,
+        );
     }
 
     // Interactions.
@@ -1688,19 +1712,15 @@ fn render_grid_card(
 const LIST_ROW_H: f32 = 24.0;
 /// Drop less important columns before they squeeze out the name.
 fn list_columns(width: f32, desired: f32) -> [f32; 4] {
-    let modified = if width >= 526.0 { 120.0 } else { 0.0 };
+    let modified = if width >= 564.0 { 140.0 } else { 0.0 };
     let size = if width >= 370.0 { 90.0 } else { 0.0 };
-    let kind = if width >= 240.0 {
-        124.0_f32.min(width - 136.0)
-    } else {
-        0.0
-    };
-    [
-        (width - kind - size - modified).min(desired.min(420.0)),
-        kind,
-        size,
-        modified,
-    ]
+    if width < 260.0 {
+        return [width, 0.0, 0.0, 0.0];
+    }
+    // A drag trades room with Type. Size and Modified stay at the right edge.
+    let room = width - size - modified;
+    let name = desired.clamp(136.0, room - 124.0);
+    [name, room - name, size, modified]
 }
 
 fn render_list(
@@ -1730,22 +1750,7 @@ fn render_list(
         .memory
         .data_get_mut::<f32>(resize)
         .copied()
-        .unwrap_or_else(|| {
-            let mut painter = ui.painter();
-            let mut desired: f32 = 180.0;
-            for row in rows {
-                desired = desired.max(
-                    painter
-                        .measure_text_family(&row.name, body, None, FontFamily::Medium)
-                        .x
-                        + 52.0,
-                );
-                if desired >= 420.0 {
-                    break;
-                }
-            }
-            desired.ceil()
-        });
+        .unwrap_or(f32::INFINITY);
     let available = header.width() - 8.0 - ScrollArea::GUTTER;
     let widths = list_columns(available, desired);
     for (i, label) in ["Name", "Type", "Size", "Modified"].into_iter().enumerate() {
@@ -1837,7 +1842,7 @@ fn render_list(
             ui.ctx_mut().memory.data_remove::<f32>(resize);
         } else if hit.pressed {
             if let Some(pointer) = ui.ctx().input.pointer_pos {
-                let max = (available - widths[1] - widths[2] - widths[3]).clamp(136.0, 420.0);
+                let max = available - 124.0 - widths[2] - widths[3];
                 ui.ctx_mut()
                     .memory
                     .data_insert(resize, (pointer.x - header.min.x).clamp(136.0, max));
@@ -1969,8 +1974,8 @@ fn render_list_row(
             name_x,
             row_rect,
             widths[0] - 36.0,
-            &row.name,
-            name_query(&row.name, &panel.search_text),
+            display_name(&row.name, &row.label, &panel.search_text),
+            &panel.search_text,
             style.palette.text,
         );
     }
@@ -2181,19 +2186,38 @@ fn sync_drag_payload(ui: &Ui, panel: &mut AssetBrowserPanel) {
 mod tests {
     use super::*;
     #[test]
-    fn dates_cross_leap_days_and_years() {
-        let date =
-            |secs| format_date(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs));
-        assert_eq!(date(0), "1970-01-01");
-        assert_eq!(date(1709164800), "2024-02-29");
-        assert_eq!(date(1798675200), "2026-12-31");
+    fn modified_shows_the_local_date_and_minute() {
+        use chrono::TimeZone;
+        let local = chrono::Local
+            .with_ymd_and_hms(2024, 2, 29, 14, 5, 58)
+            .single()
+            .expect("leap day");
+        assert_eq!(format_date(local.into()), "2024-02-29 14:05");
     }
 
     #[test]
-    fn matching_a_file_extension_still_marks_the_displayed_name() {
-        assert_eq!(name_query("abilities", "abilities.table"), "abilities");
-        assert_eq!(name_query("floor.v2", "floor.v2"), "floor.v2");
-        assert_eq!(name_query("floor", "flo"), "flo");
+    fn matching_extensions_are_part_of_the_caption() {
+        for query in ["table", ".table", "abilities.table", "TABLE"] {
+            assert_eq!(
+                display_name("abilities", "abilities.table", query),
+                "abilities.table"
+            );
+        }
+        assert_eq!(display_name("floor", "floor.FBX", ".fbx"), "floor.FBX");
+        assert_eq!(display_name("floor", "floor.FBX", "flo"), "floor");
+    }
+
+    #[test]
+    fn captions_use_two_lines_before_eliding_the_tail() {
+        let fits = |text: &str| text.chars().count() <= 6;
+        assert_eq!(name_lines("short", "", fits), ("short", ""));
+        assert_eq!(name_lines("géométrie", "", fits), ("géomét", "rie"));
+        assert_eq!(name_lines("walk.fbx", ".fbx", fits), ("walk", ".fbx"));
+        assert_eq!(name_lines("Beta_Joint", "", fits), ("Beta_", "Joint"));
+        assert_eq!(
+            name_lines("a_very_long_name", "", fits),
+            ("a_very", "_long_name")
+        );
     }
 
     #[test]
@@ -2213,16 +2237,15 @@ mod tests {
     }
 
     #[test]
-    fn name_column_resizes_up_to_the_limit_without_detaching_metadata() {
+    fn name_fills_the_list_and_resizes_without_detaching_metadata() {
         for width in [190.0, 260.0, 386.0, 492.0, 1440.0] {
-            assert_eq!(
-                list_columns(width, f32::INFINITY).iter().sum::<f32>(),
-                width.min(754.0)
-            );
-            let cols = list_columns(width, 420.0);
-            assert_eq!(cols.iter().sum::<f32>(), width.min(754.0));
-            assert!(cols[0] >= 134.0);
-            assert!(cols[2] == 0.0 || cols[1] == 124.0);
+            let auto = list_columns(width, f32::INFINITY);
+            assert_eq!(auto.iter().sum::<f32>(), width);
+            assert!(auto[1] == 0.0 || auto[1] == 124.0);
+            let resized = list_columns(width, 420.0);
+            assert_eq!(resized.iter().sum::<f32>(), width);
+            assert_eq!(resized[2..], auto[2..]);
+            assert_eq!(resized[0], auto[0].min(420.0));
         }
     }
 }
