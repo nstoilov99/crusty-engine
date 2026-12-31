@@ -666,7 +666,7 @@ pub(super) fn choice_in<T: Copy + PartialEq>(
     }
     ComboBox::new(id)
         .selected_text(label(*value))
-        .width(room.min(LIST_W))
+        .width(room)
         .show_ui(ui, |ui| {
             for option in options {
                 SelectableValue::new(value, *option, label(*option)).show(ui);

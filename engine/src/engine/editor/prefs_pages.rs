@@ -11,7 +11,7 @@ use super::graph_wire_router::{self as router, RouteMeta};
 use super::play_settings::{NetPlayMode, PlaySettings};
 use super::settings_rows::{
     address_problem, module_problem, number, with_https, Idle, Rows, Span, ADD_HTTPS, CHOICE_W,
-    FIELD_W, GAP, LABEL_W,
+    GAP, LABEL_W,
 };
 use super::theme::{wire_color, Density};
 use super::viewport::{GRID_SNAP_RANGE, ROTATION_SNAP_RANGE, SCALE_SNAP_RANGE};
@@ -415,7 +415,7 @@ fn graph(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
         label,
     );
     if rows.is_page_shown() {
-        super::settings_rows::below(ui, LABEL_W, FIELD_W, |ui| wire_preview(ui, wires));
+        super::settings_rows::below(ui, LABEL_W, CHOICE_W, |ui| wire_preview(ui, wires));
     }
     let has_corners = wires.style.is_orthogonal();
     rows.idle((!has_corners).then_some(Idle {

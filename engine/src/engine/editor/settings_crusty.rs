@@ -987,6 +987,7 @@ fn project_footer(
     let keys = keys.map_or(String::new(), |keys| format!(" ({keys})"));
     let save = Button::new(if many { "Save All" } else { "Save" }).primary();
     let save = save
+        .tab_stop()
         .tooltip(format!("Save {pages}{keys}"))
         .blocked(wrong.as_deref().or(nothing));
     if buttons.show(ui, save, "Save", 84.0) {
@@ -994,6 +995,7 @@ fn project_footer(
     }
     let revert = Button::new(if many { "Revert All" } else { "Revert" })
         .danger_outline()
+        .tab_stop()
         .tooltip(format!("Revert {pages} to the saved settings"));
     let revert = revert.blocked((!dirty).then_some("Nothing to revert"));
     if buttons.show(ui, revert, "Revert", 84.0) {
