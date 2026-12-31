@@ -872,8 +872,8 @@ fn play_chip(play: PlayView, color: Color) -> Chip<'static> {
         PlayMode::Paused => "Resume",
         _ => "Pause",
     };
-    // Ejected and paused: the dashes around the picture and "Resume" say the second.
     let (state, eject) = match (play.ejected, play.mode) {
+        (true, PlayMode::Paused) => ("Paused \u{b7} Ejected", "Return"),
         (true, _) => ("Ejected", "Return"),
         (false, PlayMode::Paused) => ("Paused", "Eject"),
         (false, _) => ("Playing", "Eject"),
@@ -882,7 +882,10 @@ fn play_chip(play: PlayView, color: Color) -> Chip<'static> {
     Chip {
         name: "play state",
         dot: Some(color),
-        state: slot(state, &["Playing", "Paused", "Ejected"]),
+        state: slot(
+            state,
+            &["Playing", "Paused", "Ejected", "Paused \u{b7} Ejected"],
+        ),
         settings: "",
         keys: vec![
             ("F5", slot("Stop", &[])),

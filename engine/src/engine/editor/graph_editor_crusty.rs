@@ -10502,7 +10502,7 @@ fn var_confirm_dialog(ui: &mut Ui, state: &mut GraphEditorState, registry: &Node
     let (title, detail, verb, danger) = match &confirm {
         VarConfirm::Retype { slug, ty, uses } => {
             let mut detail = format!(
-                "{} is used by {} {}. Wires that expect {} will flag until re-wired.",
+                "{} is used by {} {}. Wires that need {} show an error until you connect them again.",
                 label(slug),
                 uses,
                 plural(*uses),
@@ -10587,8 +10587,8 @@ fn payload_confirm_dialog(ui: &mut Ui, state: &mut GraphEditorState, registry: &
         PayloadConfirm::Remove { .. } => (
             format!("Remove Field \u{201c}{slug}\u{201d}?"),
             format!(
-                "{readers} {} in {graphs} {} read this field. Their {slug} pins become ghost \
-                 rows until re-wired.",
+                "{readers} {} in {graphs} {} read this field. Their pin “{slug}” shows an \
+                 error until you connect something else.",
                 plural(readers, "listener", "listeners"),
                 plural(graphs, "graph", "graphs"),
             ),
@@ -10602,8 +10602,8 @@ fn payload_confirm_dialog(ui: &mut Ui, state: &mut GraphEditorState, registry: &
             ),
             format!(
                 "{readers} {} in {graphs} {} read this field. Wires in this graph follow the \
-                 rename; wires in other graphs cannot, and their {slug} pins become ghost rows \
-                 until re-wired.",
+                 rename; wires in other graphs cannot, and show an error until you connect them \
+                 again.",
                 plural(readers, "listener", "listeners"),
                 plural(graphs, "graph", "graphs"),
             ),

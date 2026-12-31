@@ -999,15 +999,18 @@ pub fn retype_default_outcome(decl: &VarDecl, ty: &PinType) -> Option<String> {
     let old = decl.default.as_ref()?;
     let shown = prop_display(old);
     if old.matches_type(ty) {
-        return Some(format!("Default {shown} is kept."));
+        return Some(format!("The default value {shown} is kept."));
     }
     match PropValue::zero_of(ty) {
         Some(zero) => Some(format!(
-            "Default {shown} \u{2192} {} (reset \u{2014} no silent coercion).",
-            prop_display(&zero)
+            "The default value {shown} is replaced by {}.",
+            match prop_display(&zero) {
+                empty if empty.is_empty() => "an empty text".to_string(),
+                zero => zero,
+            }
         )),
         None => Some(format!(
-            "Default {shown} is dropped \u{2014} {} has no literal.",
+            "The default value {shown} is dropped: {} has none.",
             pin_type_label(ty)
         )),
     }
@@ -9667,16 +9670,16 @@ mod tests {
         // Same shape survives…
         assert_eq!(
             retype_default_outcome(&decl, &PinType::Float).as_deref(),
-            Some("Default 100 is kept.")
+            Some("The default value 100 is kept.")
         );
         // …anything else resets to the new type's zero, and says so.
         assert!(retype_default_outcome(&decl, &PinType::Int)
             .unwrap()
-            .contains("reset"));
+            .contains("is replaced by 0"));
         // A type with no literal drops it, and says that instead.
         assert!(retype_default_outcome(&decl, &PinType::Entity)
             .unwrap()
-            .contains("no literal"));
+            .contains("is dropped"));
         decl.default = None;
         assert_eq!(retype_default_outcome(&decl, &PinType::Int), None);
     }

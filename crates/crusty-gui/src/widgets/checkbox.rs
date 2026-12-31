@@ -188,11 +188,7 @@ pub(crate) fn paint_box_tinted(
     let size = rect.width();
     let on = state.on;
     let (fill, outline, mut mark_color) = if state.disabled {
-        (
-            p.header,
-            p.stroke.with_alpha(p.stroke.a * 0.5),
-            p.text_disabled,
-        )
+        (p.header, p.stroke_strong, p.text_secondary)
     } else {
         // Neither on nor off: the accent says "on".
         let accent = if state.mixed { 0.0 } else { on };
