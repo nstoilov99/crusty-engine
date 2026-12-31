@@ -52,7 +52,8 @@ impl Writer {
         self.out.push_str(": ");
     }
 
-    fn entry(&mut self, key: &str) {
+    /// Starts an entry of a map, as [`field`](Self::field) does with a field.
+    pub fn entry(&mut self, key: &str) {
         self.new_line();
         self.text(key);
         self.out.push_str(": ");

@@ -5901,6 +5901,133 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 - **Two scenes that wait for one prefab** are not tested in the real editor.
 - **Apply cannot take a whole added or removed object.** It is pasted or deleted in the prefab's tab.
 
+### M18.6 Tables as data
+**Status:** ✅ **Complete** (2026-12-30), in [#161](https://github.com/nstoilov99/crusty-engine/pull/161) (the format) and [#162](https://github.com/nstoilov99/crusty-engine/pull/162) (the package and the game). Decision: ADR 0008, 15. Closes CRU-122.
+
+**Goal:** the game reads its numbers from a file that everybody can check.
+
+**What changed**
+
+- **`.table` files:** rows of one Rust struct in `game_shared`, each with a key. `content/data/abilities.table` is the first, with the four abilities.
+- **One reader, one check, one writer** (`game_shared::table`), the same for the client, the cook, the editor and the server module. A file has all its mistakes at once, each with its line, column, row and field.
+- **A hash over what a table means,** pinned in a test: the order of rows, former names and values that are left out make no difference.
+- **The cook packs tables,** and stops at one with a mistake. The client says at its start which it read, with the hash.
+- **`cargo xtask check-tables`** checks the content folder, and with `--write` brings a file to the form that the editor will save.
+
+**Decisions**
+
+- **A missing value is a mistake,** unlike in a scene, and `range` is a check: a forgotten zero should not reach the game.
+- **A table with a mistake can still be shown and saved,** with the wrong value in it. Only one without a mistake has typed rows and a hash.
+- **The key of a row is its only identity.** Which ability a key is, and what kind, says the code, since its effects are code.
+- **The numbers of the abilities have upper ends,** since the server goes through all cells in the radius of Nova and on the way of a projectile.
+
+| Acceptance | |
+|---|---|
+| Each kind of mistake gives an error with its place, never a panic | ✅ `game_shared/tests/tables.rs`: `every_mistake_says_where_it_is`, `no_broken_text_is_a_table_and_none_stops_the_program` (every place cut off, and each character changed in ten ways) |
+| One pinned hash, also with the rows in another order; another number, name or key gives another | ✅ `the_hash_never_changes`, `the_hash_is_the_same_for_rows_from_anywhere`, `the_hash_is_of_what_a_table_means`, on Linux and Windows. wasm32 compiles it; the module computes it in M18.7 |
+| An unknown field stays through two saves with an edit of another one | ✅ `a_save_keeps_what_the_program_does_not_know` |
+| The client without networking reads a table of a test project from a pak, away from the checkout | ✅ `game_client/tests/headless.rs`, `a_game_in_a_pak_reads_its_tables`; CI runs it in the default build, and it was run by hand with `--no-default-features --features no-net-defaults` |
+
+**Deferred ledger**
+
+- **Nothing plays by the file yet:** the numbers are in `combat::ABILITIES` too, and a test holds both equal until M18.7.
+- **A field that is there under its former and its new name** can be put right only in a text editor, since nothing takes a field away before M18.8.
+- **A comment in a table is lost** when it is written, as in a scene.
+
+### M18.8 The table editor
+**Status:** ✅ **Complete** (2026-12-30), in [#163](https://github.com/nstoilov99/crusty-engine/pull/163) (an open table) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (the grid). Closes CRU-218.
+
+**Goal:** game data is edited in a grid, by people who do not write Rust.
+
+**What changed**
+
+- **A `.table` opens as a tab:** a grid above the details of the selected row, with sort, filter, undo, new rows and duplicates.
+- **CSV out and in.** An import is checked as a whole, shows what is wrong and which rows would go, and is one undo step.
+- **A file that another program changes** is never taken over unsaved work, an open cell or somebody who types.
+- **A data asset** (one row) opens without the grid.
+
+**Decisions**
+
+- **An edit belongs to a key and a field,** never to a place in the grid.
+- **Rows keep their order while the pointer is down or a cell is open:** the click that ends an edit lands on the row that it was meant for.
+- **A table with a mistake can be saved.** The editor says that the game will not take it.
+
+| Acceptance | |
+|---|---|
+| CSV gives back the same table, also with commas, quotes, line breaks and any `f32` | ✅ `engine/src/engine/editor/table_editor_tests.rs` |
+| An edit lands in its row after a sort, a filter and a scroll | ✅ scenario `table_samples` |
+| A mistake in a CSV changes nothing, and a shorter file names the rows that would go | ✅ `table_editor_tests.rs`, `an_import_names_every_row_that_goes` |
+| Goldens: the grid with details, the middle of 10,000 rows, a data asset | ✅ scenarios `table_editor`, `table_samples` |
+
+**Deferred ledger**
+
+- **Publish Data** came to M18.7, with the reducer that it needs.
+- **Tables have the picture of a list,** and Export the arrow up, until the owner picks an icon.
+- **No blocks of cells** can be copied; CSV covers that.
+
+### M18.11 Selecting and sorting
+**Status:** ✅ **Complete** (2026-12-30), in [#165](https://github.com/nstoilov99/crusty-engine/pull/165) (the rows in view), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) (box and gizmo) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (folders, hide and lock). Closes CRU-124, CRU-49, CRU-78, CRU-80 and CRU-195.
+
+**Goal:** a scene with a thousand entities stays easy to handle.
+
+**What changed**
+
+- **Ctrl+Alt and drag draws a box** that selects, and one gizmo moves, turns and scales all that is selected, as one undo step.
+- **Folders in the outliner, and a lock beside the eye.** All three are saved with the scene, undone, and kept by Play and Stop.
+- **Several rows move in one drag,** also into a folder.
+- **The outliner lays out only the rows in view.** A search opens the way to what it finds, and says when that is nothing.
+- **Flat objects can be clicked,** and the gizmo of a child is where the child is.
+
+**Decisions**
+
+- **A box takes what is in it as a whole,** or it would always take the floor. An instance of a prefab is one thing.
+- **What is for the editor only is a list of ids in the file** (`editor`), so parts of an instance can be in it. A package does not have it, and Play shows what the package shows.
+- **Folders are for what is at the top of the tree.** They are not selected: a click opens one.
+- **A click goes past what is locked,** to what is behind it. That holds during Play, too.
+- **A scale is along an object's own axes,** whatever the setting for the axes says, as in Unreal.
+
+| Acceptance | |
+|---|---|
+| By box and by range, 20 entities moved and undone: the same bytes | ✅ scenario `select_many`; `engine/tests/scene_edits.rs`, `a_drag_of_twenty_is_undone_at_once_to_the_same_bytes` |
+| Folders, eye and lock survive save, load, Play and Stop, and are not in the package | ✅ scenario `outliner_folders`; `scene_edits.rs`, `the_file_has_it_and_a_package_does_not` |
+| With 5,000 entities exactly the rows in view are laid out | ✅ `engine/src/engine/editor/hierarchy_crusty_tests.rs` |
+| Goldens: a box in mid-drag, folders with both columns, a range | ✅ scenarios `select_many`, `outliner_folders` |
+
+**Deferred ledger**
+
+- **Keys for hide and show, Move to Folder in the menu, scrolling while a row is dragged:** CRU-245.
+
+### M18.12 Finding and explaining
+**Status:** ✅ **Complete** (2026-12-30), in [#168](https://github.com/nstoilov99/crusty-engine/pull/168) (autosave), [#169](https://github.com/nstoilov99/crusty-engine/pull/169) (palette), [#170](https://github.com/nstoilov99/crusty-engine/pull/170) (snapping, chips) and [#171](https://github.com/nstoilov99/crusty-engine/pull/171) (F1). Closes CRU-125, CRU-36, CRU-59, CRU-71 and CRU-75.
+
+**Goal:** whatever one looks for is a few letters away, and explains itself.
+
+**What changed**
+
+- **Copies of all unsaved work every few minutes,** offered after a crash.
+- **The command palette finds commands, entities and assets,** and says why something cannot be done now.
+- **Snapping in metres,** with a number of one's own; types as chips in the content browser, and a toolbar that wraps.
+- **F1 on a component or a field opens its help,** made from the doc comments. All of them were written anew for users.
+
+**Decisions**
+
+- **A copy is never written over a file,** and restoring one makes unsaved changes. The user decides when the file changes.
+- **The palette matches the beginnings of words,** not letters anywhere: fewer rows, and none by chance.
+- **What only a programmer needs is in a `//` comment.** The doc comment of a component is the text that users read.
+
+| Acceptance | |
+|---|---|
+| A replay finds an entity, an asset and a command, and opens each | ✅ scenario `command_palette` |
+| Goldens: results, chips on, the snapping menu, an F1 page | ✅ scenarios `command_palette`, `asset_filter`, `snapping`, `component_help` |
+| 20,000 names searched in under 5 ms for each letter (owner's PC) | ⏳ 0.8 ms on the build machine; the owner's PC with M18.13 |
+| Killed with unsaved work of each kind, the editor offers it, and the files are untouched | ✅ `game_client/tests/autosave.rs` |
+
+**Deferred ledger**
+
+- **Commands that only the menus have, marked letters, keys in the dialogs:** CRU-249.
+- **Fields of components that nothing reads:** CRU-248.
+- **A start scene that cannot be read:** CRU-247.
+
 ---
 
 ## ✅ Validation Milestone: Single-Player Vertical Slice

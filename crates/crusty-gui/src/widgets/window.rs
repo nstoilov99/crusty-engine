@@ -24,6 +24,7 @@ pub struct Window<'open> {
     open: Option<&'open mut bool>,
     default_pos: Pos2,
     default_size: Vec2,
+    min_size: Vec2,
     resizable: bool,
     collapsible: bool,
     modal: bool,
@@ -49,6 +50,7 @@ impl<'open> Window<'open> {
             open: None,
             default_pos: Pos2::new(160.0, 160.0),
             default_size: Vec2::new(320.0, 260.0),
+            min_size: Vec2::new(140.0, 60.0),
             resizable: true,
             collapsible: true,
             modal: false,
@@ -74,6 +76,12 @@ impl<'open> Window<'open> {
 
     pub fn default_size(mut self, size: Vec2) -> Self {
         self.default_size = size;
+        self
+    }
+
+    /// The user cannot make it smaller than this; the title bar comes on top.
+    pub fn min_size(mut self, size: Vec2) -> Self {
+        self.min_size = size;
         self
     }
 
@@ -156,7 +164,7 @@ impl<'open> Window<'open> {
         };
         let collapsible = self.collapsible && self.title_bar;
         let has_close = self.title_bar && self.open.is_some();
-        let min_size = Vec2::new(140.0, title_h + 60.0);
+        let min_size = self.min_size + Vec2::new(0.0, title_h);
         let screen = ui.ctx().screen_rect();
 
         // ── Persistent state

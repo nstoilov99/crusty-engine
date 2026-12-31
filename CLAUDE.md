@@ -95,6 +95,7 @@ cargo run -p game_client --features editor   # editor (crusty-gui)
 cargo run -p game_client --features asset-disk   # standalone game, on the project's content/
 cargo run -p game_client --features asset-disk -- --scene scenes/locomotion_demo.scene   # standalone, offline scene
 cargo xtask import-anim <source.fbx> <folder in content> --scale 0.01   # a model file for its clips alone
+cargo xtask check-tables [--write]   # the numbers in content/data, checked and written in the one form
 ```
 
 `editor` pulls the workspace crate `crates/crusty-gui`. `crusty` is a deprecated alias for `editor`. `hud` (default)

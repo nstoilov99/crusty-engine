@@ -64,7 +64,12 @@ const HEADLESS_ONLY: &[&str] = &[
     "--hour",
     "--day-minutes",
     "--offset",
+    SAMPLE_TABLES,
+    AUTOSAVE,
 ];
+/// Every so many seconds.
+const AUTOSAVE: &str = "--autosave";
+const SAMPLE_TABLES: &str = "--sample-tables";
 
 /// Flags the editor build refuses: its frame is the editor's, not the game's.
 const STANDALONE_ONLY: &[&str] = &[
@@ -129,6 +134,13 @@ pub struct HeadlessOptions {
     pub day_minutes: Option<f32>,
     /// `--offset`: how far to move the scene, in metres along X and Y.
     pub offset: Vec2,
+    /// `--sample-tables`: write the samples of the table editor.
+    #[cfg_attr(not(feature = "editor"), expect(dead_code))]
+    pub sample_tables: bool,
+    /// `--autosave`: seconds between two copies of unsaved work, which a run without a window
+    /// does not make by itself.
+    #[cfg_attr(not(feature = "editor"), expect(dead_code))]
+    pub autosave: Option<f32>,
 }
 
 fn is_given(args: &[String], name: &str) -> bool {
@@ -199,6 +211,21 @@ impl HeadlessOptions {
                 return Err(format!("{name} needs the standalone build"));
             }
         }
+        let sample_tables = is_given(args, SAMPLE_TABLES);
+        if sample_tables && !cfg!(feature = "editor") {
+            return Err(format!("{SAMPLE_TABLES} needs the editor"));
+        }
+        let autosave = match arg_value(args, AUTOSAVE) {
+            _ if !is_given(args, AUTOSAVE) => None,
+            _ if !cfg!(feature = "editor") => return Err(format!("{AUTOSAVE} needs the editor")),
+            Some(v) => Some(
+                v.parse()
+                    .ok()
+                    .filter(|seconds| (0.0..f32::MAX).contains(seconds))
+                    .ok_or(format!("{AUTOSAVE}: expected seconds, got '{v}'"))?,
+            ),
+            None => return Err(format!("{AUTOSAVE}: expected seconds")),
+        };
         let preset = match arg_value(args, "--preset") {
             Some(name) => {
                 let preset = QualityPreset::load(&name).map_err(|e| format!("--preset: {e}"))?;
@@ -308,6 +335,8 @@ impl HeadlessOptions {
             hour,
             day_minutes,
             offset,
+            sample_tables,
+            autosave,
         }))
     }
 }

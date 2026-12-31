@@ -4,6 +4,7 @@
 //! validation live in `hierarchy_panel.rs`). An edit is a request to the host.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::time::Duration;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
@@ -11,6 +12,7 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
+use crusty_gui::response::Response;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{
@@ -20,33 +22,55 @@ use hecs::Entity;
 use uuid::Uuid;
 
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
-use super::document::{is_between_parts, DropMode};
+use super::document::{is_between_parts, label, DropMode, DropTarget, Roots};
 use super::hierarchy_panel::{
-    HierarchyPanel, HierarchyRequest, COL_PAD, ICON_SIZE, INDENT, ROW_HEIGHT, VISIBILITY_COL_WIDTH,
+    folder_name, row_id, shown_name, HierarchyPanel, HierarchyRequest, RowLook, VisibleRow,
+    COL_PAD, FLAG_WIDTH, ICON_SIZE, INDENT, ROW_HEIGHT,
 };
-use super::icons::{own_colors, paint_icon};
+use super::icons::{own_colors, paint_icon, row_colors};
 use super::instance_look::{Mark, Role};
 use super::keymap::{Action, Context, Keymap};
 use super::row_layout::{GAP, MARGIN};
 use super::search_field::{search_field, SEARCH_H};
 use super::Selection;
 use crate::engine::assets::asset_source::with_slashes;
-use crate::engine::ecs::hierarchy::{can_set_parent, children_of, Parent};
+use crate::engine::ecs::hierarchy::{children_of, Parent};
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::SceneView;
+use crate::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
 
 /// How wide the dot is that says that an instance is not as its prefab.
 pub(super) const CHANGED_DOT: f32 = 6.0;
 
 /// dnd payload carried while a hierarchy row is dragged.
-struct DragEntity(Entity);
+#[derive(Clone, Copy, PartialEq)]
+enum DragRow {
+    Entity(Entity),
+    Folder(Uuid),
+}
+
+/// What all rows are drawn from.
+#[derive(Clone, Copy)]
+struct Tree<'a> {
+    scene: SceneView<'a>,
+    roots: &'a Roots,
+    icons: &'a HashMap<String, TextureId>,
+    keymap: &'a Keymap,
+    read_only: bool,
+}
+
+impl<'a> Tree<'a> {
+    fn editor(&self) -> &'a EditorData {
+        self.roots.editor()
+    }
+}
 
 /// Borrowed hierarchy state (shared with `hierarchy_panel.rs`).
 pub struct HierarchyPanelCtx<'a> {
     pub panel: &'a mut HierarchyPanel,
     pub scene: SceneView<'a>,
     /// What is at the top of the tree, in its order.
-    pub roots: &'a [Entity],
+    pub roots: &'a Roots,
     pub selection: &'a mut Selection,
     pub play_mode: PlayMode,
     /// GPU-uploaded hierarchy icon set keyed by SVG file stem
@@ -98,7 +122,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             if ui.ctx().input.key_pressed(Key::Escape) {
                 if panel.renaming.is_some() {
                     panel.renaming = None;
-                } else if ui.ctx().dnd.holds::<DragEntity>() {
+                } else if ui.ctx().dnd.holds::<DragRow>() {
                     ui.ctx_mut().dnd.clear();
                 } else if has_keys {
                     selection.clear();
@@ -108,21 +132,20 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             ui.add_space((panel_top + 8.0 - ui.cursor().y).max(0.0));
             render_tools(ui, panel, icons, read_only);
             ui.add_space(4.0);
-            panel.follow_selection(scene, selection);
+            panel.follow_selection(scene, roots.editor(), selection);
             panel.build_visible_rows(scene, roots);
+            panel.follow_rename(scene, roots);
             let tree = ui.available();
-            render_tree(
-                ui,
-                panel,
+            let of = Tree {
                 scene,
-                selection,
+                roots,
                 icons,
-                read_only,
-                world_object,
                 keymap,
-            );
+                read_only,
+            };
+            render_tree(ui, panel, of, selection, world_object);
             if !read_only {
-                below_the_rows(ui, panel, scene, roots, keymap, tree);
+                below_the_rows(ui, panel, of, selection, tree);
             }
             if has_keys && !read_only {
                 handle_keyboard_shortcuts(ui, panel, scene, selection, keymap);
@@ -163,41 +186,16 @@ fn render_tools(
     ui.set_cursor(after);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_tree(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
-    scene: SceneView<'_>,
+    tree: Tree<'_>,
     selection: &mut Selection,
-    icons: &HashMap<String, TextureId>,
-    read_only: bool,
     world_object: Option<&super::world_object::WorldObjectInfo>,
-    keymap: &Keymap,
 ) {
-    let total_rows = panel.flat_rows.len();
-
-    // Selected entity's ancestor chain → indices into `flat_rows`, so tree
-    // guides can be range-tested per row (same scheme as the historical panel).
-    let chain_indices: Vec<usize> = if let Some(primary) = selection.primary() {
-        let chain = panel
-            .flat_rows
-            .iter()
-            .find(|r| r.entity == primary)
-            .map(|r| r.entity_chain.clone())
-            .unwrap_or_default();
-        chain
-            .iter()
-            .map(|&e| {
-                panel
-                    .flat_rows
-                    .iter()
-                    .position(|r| r.entity == e)
-                    .unwrap_or(usize::MAX)
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+    // The way down to the selected row, for the lines that lead to it.
+    let primary = selection.primary();
+    let to_selected = primary.map_or(Vec::new(), |it| panel.rows_down_to(it));
 
     let avail_h = ui.available_size().y;
     let mut area = ScrollArea::new(avail_h);
@@ -214,10 +212,12 @@ fn render_tree(
         .spacing(0.0)
         .show(ui, |ui| {
             if let Some(info) = world_object {
-                render_world_row(ui, selection, icons, &info.name, panel.picking);
+                render_world_row(ui, selection, tree.icons, &info.name, panel.picking);
             }
-            if total_rows == 0 {
-                if world_object.is_none() {
+            if panel.flat_rows.is_empty() {
+                if panel.filter_active {
+                    say_nothing_found(ui, panel);
+                } else if world_object.is_none() {
                     let dim = ui.style().palette.text_secondary;
                     Label::new("No entities in scene").color(dim).show(ui);
                 }
@@ -226,78 +226,164 @@ fn render_tree(
             }
             // A row's path is `entities/<name>`; a second entity of the
             // same name is `<name>#2`, in row order.
-            let naming = ui.ctx().recording();
-            // Each row's path, its own among the rows: `Player`, `Player#2`.
-            let paths = naming
-                .then(|| unique_segments(panel.flat_rows.iter().map(|row| row.name.as_str())));
+            let names = ui.ctx().recording().then(|| {
+                let rows = panel.flat_rows.iter();
+                let names: Vec<_> = rows
+                    .map(|row| row.name(tree.scene, tree.editor()))
+                    .collect();
+                let paths = unique_segments(names.iter().map(String::as_str));
+                names.into_iter().zip(paths).collect::<Vec<_>>()
+            });
+            let count = panel.flat_rows.len();
+            let shown = rows_in_view(ui.cursor().y, ui.clip_rect(), count);
+            // The one with the text field also when it is scrolled away: a click on something
+            // else still has to end the edit.
+            let renamed = panel.renamed_row().filter(|row| !shown.contains(row));
+            let above = renamed.filter(|row| *row < shown.start);
+            let below = renamed.filter(|row| *row >= shown.end);
+            let drawn = above.into_iter().chain(shown).chain(below);
             ui.named("entities", |ui| {
-                for idx in 0..panel.flat_rows.len() {
-                    let row = &panel.flat_rows[idx];
-                    let entity = row.entity;
-                    let id = row.id;
-                    let missing_parent = row.missing_parent.clone();
-                    let role = row.role.clone();
-                    let depth = row.depth;
-                    let has_children = row.has_children;
-                    let is_expanded = row.is_expanded;
-                    let icon_stem = row.icon_stem;
-                    let is_visible = row.is_visible;
-                    let name = row.name.clone();
-                    let path = paths.as_ref().map(|paths| paths[idx].clone());
-                    render_row(
-                        ui,
-                        panel,
-                        scene,
-                        selection,
-                        icons,
-                        read_only,
-                        keymap,
-                        idx,
-                        &chain_indices,
-                        RowData {
-                            entity,
-                            id,
-                            missing_parent,
-                            role,
-                            depth,
-                            name,
-                            path,
-                            has_children,
-                            is_expanded,
-                            icon_stem,
-                            is_visible,
-                        },
-                    );
+                let names = names.as_deref();
+                let mut next = 0;
+                for row in drawn {
+                    leave_out(ui, panel, selection, names, next..row);
+                    next = row + 1;
+                    let path = names.as_ref().map(|names| names[row].1.as_str());
+                    render_row(ui, panel, tree, selection, &to_selected, row, path);
                 }
+                leave_out(ui, panel, selection, names, next..count);
             });
             panel.rows_end = ui.cursor().y;
+            // So that a long list has a place without a row, too, for a drop and for the menu.
+            ui.allocate(Vec2::new(0.0, ROW_HEIGHT));
         });
 }
 
-/// The rest of `tree`, where no row is.
+/// Of `count` rows that start at `top`, those that are in `clip`.
+pub(super) fn rows_in_view(top: f32, clip: Rect, count: usize) -> Range<usize> {
+    let row = |y: f32| ((y - top) / ROW_HEIGHT).max(0.0);
+    // What is negative or too large is cut off.
+    let end = (row(clip.max.y).ceil() as usize).min(count);
+    (row(clip.min.y).floor() as usize).min(end)..end
+}
+
+/// Room for `rows`, which are out of view. In the UI tree they are: a script that asks for one
+/// is told that it is scrolled away, not that it does not exist.
+fn leave_out(
+    ui: &mut Ui,
+    panel: &HierarchyPanel,
+    selection: &Selection,
+    names: Option<&[(String, String)]>,
+    rows: Range<usize>,
+) {
+    if rows.is_empty() {
+        return;
+    }
+    ui.allocate(Vec2::new(0.0, rows.len() as f32 * ROW_HEIGHT));
+    let Some(names) = names else {
+        return;
+    };
+    for (row, (name, path)) in panel.flat_rows[rows.clone()].iter().zip(&names[rows]) {
+        ui.name_next(path);
+        if let Some(node) = ui.record_hidden(widget_id(row), WidgetKind::TreeNode, name) {
+            node.checked = row.entity.map(|it| selection.is_selected(it));
+        }
+    }
+}
+
+fn widget_id(row: &VisibleRow) -> Id {
+    match row.entity {
+        Some(entity) => Id::new("hierarchy_row").with(entity.id() as u64),
+        None => Id::new("hierarchy_folder").with(row.id),
+    }
+}
+
+/// Instead of the rows, when the search has no result.
+fn say_nothing_found(ui: &mut Ui, panel: &mut HierarchyPanel) {
+    let (at, style) = (ui.cursor(), ui.style());
+    let room = ui.available().width() - 2.0 * MARGIN;
+    let text = format!("No entities match \"{}\"", panel.search_text);
+    let size = style.fonts.body;
+    let shown = ui.painter().elide(&text, size, room, Elide::End);
+    ui.set_cursor(Pos2::new(at.x + MARGIN, at.y + MARGIN));
+    ui.name_next("nothing_found");
+    Label::new(shown)
+        .color(style.palette.text_secondary)
+        .show(ui);
+    let below = ui.cursor().y + GAP;
+    ui.set_cursor(Pos2::new(at.x + MARGIN, below));
+    ui.name_next("clear_search");
+    if Button::new("Clear").show(ui).clicked {
+        panel.search_text.clear();
+    }
+}
+
+/// The rest of `area`, where no row is.
 fn below_the_rows(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
-    scene: SceneView<'_>,
-    roots: &[Entity],
-    keymap: &Keymap,
-    tree: Rect,
+    tree: Tree<'_>,
+    selection: &Selection,
+    area: Rect,
 ) {
     let rows = std::mem::take(&mut panel.rows_end);
-    let rest = Rect::from_min_max(Pos2::new(tree.min.x, rows.max(tree.min.y)), tree.max);
+    let rest = Rect::from_min_max(Pos2::new(area.min.x, rows.max(area.min.y)), area.max);
     ui.context_menu_for("hierarchy_empty_ctx", rest, |ui| {
-        empty_menu(ui, panel, scene, roots, keymap);
+        empty_menu(ui, panel, tree);
     });
-    if carries_prefab(ui) && ui.contains_pointer(rest) {
-        let line = Rect::from_min_size(rest.min, Vec2::new(rest.width(), ROW_HEIGHT));
+    if !ui.contains_pointer(rest) {
+        return;
+    }
+    let line = Rect::from_min_size(rest.min, Vec2::new(rest.width(), ROW_HEIGHT));
+    let target = DropTarget::Folder(None);
+    if carries_prefab(ui) {
         show_drop(ui, line, Some(DropMode::InsertAbove));
         if let Some(asset) = ui.dnd_drop_target::<DragAsset>(rest) {
             let path = with_slashes(&asset.path);
-            let target = None;
             let request = HierarchyRequest::DropPrefab { path, target };
             panel.requests.push(request);
         }
+    } else if ui.ctx().dnd.holds::<DragRow>() {
+        let changes = drop_in_folder(ui, panel, tree, selection, None);
+        show_drop(ui, line, changes.as_ref().map(|_| DropMode::InsertAbove));
+        if changes.is_some() && ui.dnd_drop_target::<DragRow>(rest).is_some() {
+            panel.requests.extend(changes);
+        }
     }
+}
+
+/// All that goes along when `source` is dragged.
+fn taken_with<'a>(source: &'a Entity, selection: &'a Selection) -> &'a [Entity] {
+    match selection.is_selected(*source) {
+        true => selection.all(),
+        false => std::slice::from_ref(source),
+    }
+}
+
+/// What a drop of the row that is dragged into a folder asks for. None if it cannot go there.
+fn drop_in_folder(
+    ui: &Ui,
+    panel: &HierarchyPanel,
+    tree: Tree<'_>,
+    selection: &Selection,
+    parent: Option<Uuid>,
+) -> Option<HierarchyRequest> {
+    let folder = match *ui.ctx().dnd.peek::<DragRow>()? {
+        DragRow::Folder(folder) => folder,
+        DragRow::Entity(source) => {
+            let target = DropTarget::Folder(parent);
+            let can_go = panel.can_go(tree.scene, taken_with(&source, selection));
+            return can_go.then_some(HierarchyRequest::Drop { source, target });
+        }
+    };
+    let editor = tree.editor();
+    let name = editor.folders().get(&folder)?.name.clone();
+    if !editor.can_be_in(folder, parent) {
+        return None;
+    }
+    let what = format!("Move Folder {name}");
+    let change = OutlinerEdit::Folder(folder, Some(Folder { name, parent }));
+    Some(HierarchyRequest::Outliner(vec![change], what))
 }
 
 /// Synthetic streamed-world row pinned above the entity tree (UE
@@ -362,79 +448,55 @@ fn render_world_row(
     }
 }
 
-struct RowData {
-    entity: Entity,
-    id: Uuid,
-    missing_parent: Option<String>,
-    role: Role,
-    depth: usize,
-    name: String,
-    /// The row's path in the UI tree, while one is being recorded.
-    path: Option<String>,
-    has_children: bool,
-    is_expanded: bool,
-    icon_stem: &'static str,
-    is_visible: bool,
-}
-
-#[allow(clippy::too_many_arguments)]
+/// `path`: that of the row in the UI tree, while one is being recorded.
 fn render_row(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
-    scene: SceneView<'_>,
+    tree: Tree<'_>,
     selection: &mut Selection,
-    icons: &HashMap<String, TextureId>,
-    read_only: bool,
-    keymap: &Keymap,
+    to_selected: &[usize],
     row_idx: usize,
-    chain_indices: &[usize],
-    row: RowData,
+    path: Option<&str>,
 ) {
-    let RowData {
+    let Tree {
+        scene,
+        icons,
+        read_only,
+        ..
+    } = tree;
+    let row = panel.flat_rows[row_idx];
+    let VisibleRow {
         entity,
         id,
-        missing_parent,
-        role,
         depth,
-        name,
-        path,
         has_children,
         is_expanded,
-        icon_stem,
-        is_visible,
+        is_on_the_way,
+        ..
     } = row;
-    let entity_id = entity.id() as u64;
-    let is_selected = selection.is_selected(entity);
+    let RowLook {
+        name,
+        icon_stem,
+        missing_parent,
+        role,
+    } = row.look(scene, tree.editor());
+    let hidden = panel.flag_of(tree.editor(), Flag::Hidden, row_idx);
+    let is_visible = hidden.is_none();
+    let is_selected = entity.is_some_and(|it| selection.is_selected(it));
     let is_renaming = panel.renaming == Some(id);
 
     let width = ui.available().width();
     let row_rect = ui.allocate(Vec2::new(width, ROW_HEIGHT));
+    let row_id = widget_id(&row);
 
-    // Cull rows outside the scroll viewport: the allocation above still
-    // advances the cursor (so scroll extent stays correct) but paint and
-    // interaction are skipped.
-    let row_id = Id::new("hierarchy_row").with(entity_id);
-    let clip = ui.clip_rect();
-    if row_rect.max.y < clip.min.y || row_rect.min.y > clip.max.y {
-        // Not drawn, but in the UI tree: a script that asks for the row is
-        // told that it is scrolled away, not that it does not exist.
-        if let Some(path) = &path {
-            ui.name_next(path);
-            if let Some(node) = ui.record_hidden(row_id, WidgetKind::TreeNode, &name) {
-                node.checked = Some(is_selected);
-            }
-        }
-        return;
-    }
-
-    if let Some(path) = &path {
+    if let Some(path) = path {
         ui.name_next(path);
     }
     let row_resp = ui.interact(row_id, row_rect);
     // The row holds its parts and its menu, to the end of this function:
     // `Player/expand`, `Player/visible`, `Player/context/Delete`.
     ui.record_scope(row_id, WidgetKind::TreeNode, &name, row_rect, |node| {
-        node.checked = Some(is_selected)
+        node.checked = entity.map(|_| is_selected)
     });
     let dragging = ui.ctx().dnd.is_dragging();
 
@@ -454,10 +516,17 @@ fn render_row(
     // drag can't double as a click. Chevron / eye presses re-claim the
     // active widget below, which disarms this source.
     if !read_only && !is_renaming {
-        ui.dnd_drag_source(row_id, row_rect, name.clone(), || DragEntity(entity));
+        let what = match selection.count() {
+            count if is_selected && count > 1 => format!("{count} Entities"),
+            _ => name.clone(),
+        };
+        ui.dnd_drag_source(row_id, row_rect, what, || match entity {
+            Some(entity) => DragRow::Entity(entity),
+            None => DragRow::Folder(id),
+        });
     }
 
-    draw_tree_guides(ui, row_rect, depth, row_idx, chain_indices);
+    draw_tree_guides(ui, row_rect, depth, row_idx, to_selected);
 
     let left = row_rect.min.x;
     let indent = depth as f32 * INDENT;
@@ -473,7 +542,9 @@ fn render_row(
         let ch_resp = ui.interact(row_id.with("chevron"), chevron_rect);
         let center = chevron_rect.center();
         let s = 3.5;
-        let color = if ch_resp.hovered {
+        let color = if is_on_the_way {
+            style.palette.text_disabled
+        } else if ch_resp.hovered {
             style.palette.text
         } else {
             style.palette.text_secondary
@@ -496,10 +567,10 @@ fn render_row(
 
         // Tail under the chevron: only when this row is an ancestor of the
         // selection and the trunk continues below.
-        let selected_depth = chain_indices.len().saturating_sub(1);
-        let chevron_on_path = !chain_indices.is_empty()
+        let selected_depth = to_selected.len().saturating_sub(1);
+        let chevron_on_path = !to_selected.is_empty()
             && depth < selected_depth
-            && chain_indices.get(depth).copied() == Some(row_idx);
+            && to_selected.get(depth).copied() == Some(row_idx);
         if is_expanded && chevron_on_path {
             let tail_top = center.y + s + 2.0;
             let tail_bottom = row_rect.max.y + 1.0;
@@ -513,7 +584,8 @@ fn render_row(
             }
         }
 
-        if ch_resp.clicked {
+        // The search holds it open, and what was open before is for after it.
+        if ch_resp.clicked && !is_on_the_way {
             if is_expanded {
                 panel.expanded.remove(&id);
             } else {
@@ -524,8 +596,7 @@ fn render_row(
 
     // Entity icon: SVG texture when uploaded, faint dot fallback otherwise.
     // x layout: chevron box + 8px item spacing.
-    // Hidden entities are dimmed.
-    let tint = own_colors(!is_visible);
+    let tint = row_colors(!is_visible, is_selected || row_resp.hovered);
     let icon_x = left + indent + INDENT + 8.0;
     let icon_rect = Rect::from_min_size(
         Pos2::new(icon_x, center_y - ICON_SIZE * 0.5),
@@ -546,7 +617,7 @@ fn render_row(
         None => role.mark().filter(|it| !(read_only && *it == Mark::Added)),
     };
     if let Some(mark) = mark {
-        let x = row_rect.max.x - VISIBILITY_COL_WIDTH - ICON_SIZE * 0.5;
+        let x = row_rect.max.x - 2.0 * FLAG_WIDTH - 0.5 * GAP - ICON_SIZE * 0.5;
         let at = Pos2::new(x, center_y);
         let icon = |stem| icons.get(stem).copied();
         match mark {
@@ -575,7 +646,7 @@ fn render_row(
     // Label / rename editor. Label x layout: icon + 8px spacing + 4px.
     let label_x = icon_rect.max.x + 12.0;
     if is_renaming {
-        let edit_right = (label_x + 108.0).min(row_rect.max.x - VISIBILITY_COL_WIDTH);
+        let edit_right = (label_x + 108.0).min(row_rect.max.x - 2.0 * FLAG_WIDTH);
         let edit_rect = Rect::from_min_max(
             Pos2::new(label_x, row_rect.min.y),
             Pos2::new(edit_right, row_rect.max.y),
@@ -598,11 +669,11 @@ fn render_row(
             },
         );
         if out.submitted {
-            panel.commit_rename(scene, entity);
+            panel.commit_rename(scene, tree.editor(), &row);
         } else if out.cancelled {
             panel.renaming = None;
         } else if !out.focused && !request_focus {
-            panel.commit_rename(scene, entity);
+            panel.commit_rename(scene, tree.editor(), &row);
         }
     } else {
         let color = if !is_visible {
@@ -616,8 +687,8 @@ fn render_row(
         };
         let size = style.fonts.body;
         let end = match mark {
-            Some(_) => VISIBILITY_COL_WIDTH + ICON_SIZE + GAP,
-            None => VISIBILITY_COL_WIDTH,
+            Some(_) => 2.0 * FLAG_WIDTH + ICON_SIZE + 1.5 * GAP,
+            None => 2.0 * FLAG_WIDTH,
         };
         let room = row_rect.max.x - end - label_x;
         let shown = ui.painter().elide(&name, size, room, Elide::End);
@@ -631,62 +702,201 @@ fn render_row(
         );
     }
 
-    ui.name_next("visible");
-    if render_visibility_toggle(ui, row_id, row_rect, is_visible, read_only, icons) {
-        panel
-            .requests
-            .push(HierarchyRequest::Show(entity, !is_visible));
+    let locked = panel.flag_of(tree.editor(), Flag::Locked, row_idx);
+    for (flag, now) in [(Flag::Locked, locked), (Flag::Hidden, hidden)] {
+        let by = now.map(|by| (by == row_idx, panel.flat_rows[by]));
+        if flag_button(ui, tree, row_id, row_rect, flag, by) {
+            let is_on = tree.editor().has(flag, id);
+            let request = set_flag(tree, selection, &row, flag, !is_on);
+            panel.requests.push(request);
+        }
     }
 
     // ─── row-wide interactions ────────────────────────────────────────
-    if panel.picking && row_resp.clicked {
+    match entity {
+        Some(entity) => {
+            use_entity_row(
+                ui, panel, tree, selection, &row, entity, &role, row_rect, &row_resp,
+            );
+        }
+        None => use_folder_row(ui, panel, tree, selection, &row, row_rect, &row_resp),
+    }
+    if !read_only {
+        open_under_drag(ui, panel, &row, row_rect);
+    }
+    ui.end_scope();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn use_entity_row(
+    ui: &mut Ui,
+    panel: &mut HierarchyPanel,
+    tree: Tree<'_>,
+    selection: &mut Selection,
+    row: &VisibleRow,
+    entity: Entity,
+    role: &Role,
+    rect: Rect,
+    resp: &Response,
+) {
+    let scene = tree.scene;
+    if panel.picking && resp.clicked {
         panel.picked = Some(entity);
-    } else if !is_renaming && row_resp.clicked {
+    } else if panel.renaming != Some(row.id) && resp.clicked {
         let is_down = |key| ui.ctx().input.modifiers.contains(key);
         let (ctrl, shift) = (is_down(Modifiers::CTRL), is_down(Modifiers::SHIFT));
         panel.click_row(selection, entity, ctrl, shift);
     }
-    if !read_only {
-        if row_resp.double_clicked(ui) && !panel.picking {
-            panel.start_rename(scene, entity);
-        }
-        // The menu is about what is selected, so that is what somebody points at.
-        let menu_at = context_menu_opens(ui, row_rect);
-        if menu_at.is_some() && !selection.is_selected(entity) {
-            panel.click_row(selection, entity, false, false);
-        }
-        context_menu_at(ui, ("hierarchy_ctx", entity_id), menu_at, |ui| {
-            row_menu(ui, panel, scene, selection, keymap, (entity, &role));
-        });
-        handle_drop_of_prefab(ui, panel, scene, (entity, id), row_rect);
-        handle_drag_drop(
-            ui,
-            panel,
-            scene,
-            entity,
-            id,
-            row_rect,
-            has_children,
-            is_expanded,
-        );
+    if tree.read_only {
+        return;
     }
-    ui.end_scope();
+    if resp.double_clicked(ui) && !panel.picking {
+        panel.start_rename(row.id, shown_name(scene, entity));
+    }
+    // The menu is about what is selected, so that is what somebody points at.
+    let menu_at = context_menu_opens(ui, rect);
+    if menu_at.is_some() && !selection.is_selected(entity) {
+        panel.click_row(selection, entity, false, false);
+    }
+    context_menu_at(ui, ("hierarchy_ctx", entity.id() as u64), menu_at, |ui| {
+        row_menu(ui, panel, tree, selection, (entity, role));
+    });
+    handle_drop_of_prefab(ui, panel, scene, (entity, row.id), rect);
+    handle_drag_drop(ui, panel, scene, selection, (entity, row.id), rect);
+}
+
+/// A click opens and closes a folder: it is nothing that can be selected.
+fn use_folder_row(
+    ui: &mut Ui,
+    panel: &mut HierarchyPanel,
+    tree: Tree<'_>,
+    selection: &mut Selection,
+    row: &VisibleRow,
+    rect: Rect,
+    resp: &Response,
+) {
+    let id = row.id;
+    // The second click of a double-click would undo the first one.
+    let is_click = resp.clicked && !resp.double_clicked(ui);
+    if is_click && panel.renaming != Some(id) && !panel.expanded.remove(&id) {
+        panel.expanded.insert(id);
+    }
+    if tree.read_only {
+        return;
+    }
+    let menu_at = context_menu_opens(ui, rect);
+    context_menu_at(ui, ("hierarchy_folder_ctx", id), menu_at, |ui| {
+        folder_menu(ui, panel, tree, selection, id);
+    });
+    if !ui.contains_pointer(rect) {
+        return;
+    }
+    if carries_prefab(ui) {
+        show_drop(ui, rect, Some(DropMode::MakeChild));
+        if let Some(asset) = ui.dnd_drop_target::<DragAsset>(rect) {
+            panel.expanded.insert(id);
+            panel.requests.push(HierarchyRequest::DropPrefab {
+                path: with_slashes(&asset.path),
+                target: DropTarget::Folder(Some(id)),
+            });
+        }
+    } else if ui
+        .ctx()
+        .dnd
+        .peek::<DragRow>()
+        .is_some_and(|it| *it != DragRow::Folder(id))
+    {
+        let request = drop_in_folder(ui, panel, tree, selection, Some(id));
+        show_drop(ui, rect, request.as_ref().map(|_| DropMode::MakeChild));
+        if request.is_some() && ui.dnd_drop_target::<DragRow>(rect).is_some() {
+            panel.expanded.insert(id);
+            panel.requests.extend(request);
+        }
+    }
+}
+
+fn folder_menu(
+    ui: &mut Ui,
+    panel: &mut HierarchyPanel,
+    tree: Tree<'_>,
+    selection: &mut Selection,
+    folder: Uuid,
+) {
+    let editor = tree.editor();
+    if ui.menu_item("New Subfolder") {
+        panel.add_folder(tree.scene, editor, Some(folder), &[]);
+    }
+    ui.separator();
+    if ui.menu_item("Rename") {
+        panel.start_rename(folder, folder_name(editor, folder).to_string());
+    }
+    if ui.menu_item("Remove Folder (Keep Contents)") {
+        panel.delete_folder(tree.scene, tree.roots, folder);
+    }
+    ui.separator();
+    let is_inside = |it: &&Entity| {
+        let its = tree.scene.id_of(**it).and_then(|id| editor.folder_of(id));
+        editor.way_up(its).any(|it| it == folder)
+    };
+    let inside: Vec<Entity> = tree
+        .roots
+        .order()
+        .iter()
+        .filter(is_inside)
+        .copied()
+        .collect();
+    if ui.menu_item_enabled("Select Contents", !inside.is_empty()) {
+        selection.clear();
+        inside.iter().for_each(|it| selection.add(*it));
+        panel.selected_in_tree(selection);
+    }
+}
+
+/// Marks a row, or all that is selected if it is that.
+fn set_flag(
+    tree: Tree<'_>,
+    selection: &Selection,
+    row: &VisibleRow,
+    flag: Flag,
+    on: bool,
+) -> HierarchyRequest {
+    let is_selected = row.entity.is_some_and(|it| selection.is_selected(it));
+    let ids: Vec<Uuid> = match is_selected {
+        true => (selection
+            .all()
+            .iter()
+            .filter_map(|it| tree.scene.id_of(*it)))
+        .collect(),
+        false => vec![row.id],
+    };
+    let verb = match (flag, on) {
+        (Flag::Hidden, true) => "Hide",
+        (Flag::Hidden, false) => "Show",
+        (Flag::Locked, true) => "Lock",
+        (Flag::Locked, false) => "Unlock",
+    };
+    let what = label(verb, ids.len(), Some(row.name(tree.scene, tree.editor())));
+    let changes = ids.into_iter().map(|id| OutlinerEdit::Flag(flag, id, on));
+    HierarchyRequest::Outliner(changes.collect(), what)
 }
 
 /// What can be done with the selection, where `entity` with this role is the row that was clicked.
 fn row_menu(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
-    scene: SceneView<'_>,
+    Tree {
+        scene,
+        roots,
+        keymap,
+        ..
+    }: Tree<'_>,
     selection: &Selection,
-    keymap: &Keymap,
     (entity, role): (Entity, &Role),
 ) {
     let key = |action| keymap.chord_label(action).unwrap_or_default();
     let parent_of = |entity| scene.get::<&Parent>(entity).ok().map(|it| it.0);
     let is_one = selection.all().len() == 1;
-    // The root of a prefab stays, and stays the only one.
-    let can_go = !panel.in_prefab || selection.all().iter().all(|it| parent_of(*it).is_some());
+    let can_go = panel.can_go(scene, selection.all());
     let mut ask = None;
     if ui.menu_item_shortcut("Cut", key(Action::CUT), can_go) {
         ask = Some(HierarchyRequest::Cut);
@@ -701,8 +911,9 @@ fn row_menu(
         ask = Some(HierarchyRequest::Duplicate);
     }
     ui.separator();
+    let id = row_id(scene, entity);
     if ui.menu_item_shortcut("Rename", key(Action::RENAME_OBJECT), is_one) {
-        panel.start_rename(scene, entity);
+        panel.start_rename(id, shown_name(scene, entity));
     }
     if ui.menu_item_shortcut("Delete", key(Action::DELETE), can_go) {
         ask = Some(HierarchyRequest::Delete);
@@ -716,6 +927,23 @@ fn row_menu(
     let can_leave = is_one && !role.is_part && above == Some(true);
     if ui.menu_item_enabled("Unparent", can_leave) {
         ask = Some(HierarchyRequest::Unparent(entity));
+    }
+    if !panel.in_prefab {
+        // A folder is for what is at the top of the tree.
+        let ids = selection.all().iter().map(|it| match parent_of(*it) {
+            Some(_) => None,
+            None => scene.id_of(*it),
+        });
+        let ids: Option<Vec<Uuid>> = ids.collect();
+        if ui.menu_item_enabled("Move to New Folder", ids.is_some()) {
+            let editor = roots.editor();
+            panel.add_folder(
+                scene,
+                editor,
+                editor.folder_of(id),
+                &ids.unwrap_or_default(),
+            );
+        }
     }
     if ui.menu_item_shortcut("Focus", key(Action::FOCUS_SELECTION), true) {
         ask = Some(HierarchyRequest::Focus);
@@ -761,23 +989,35 @@ fn expand_items(ui: &mut Ui, what: &str, can: bool) -> Option<bool> {
 }
 
 /// Where there is no row.
-fn empty_menu(
-    ui: &mut Ui,
-    panel: &mut HierarchyPanel,
-    scene: SceneView<'_>,
-    roots: &[Entity],
-    keymap: &Keymap,
-) {
+fn empty_menu(ui: &mut Ui, panel: &mut HierarchyPanel, tree: Tree<'_>) {
     if ui.menu_item("Add Entity") {
         panel.requests.push(HierarchyRequest::Add);
     }
-    let key = keymap.chord_label(Action::PASTE).unwrap_or_default();
+    if !panel.in_prefab && ui.menu_item("New Folder") {
+        panel.add_folder(tree.scene, tree.editor(), None, &[]);
+    }
+    let key = tree.keymap.chord_label(Action::PASTE).unwrap_or_default();
     if ui.menu_item_shortcut("Paste", key, panel.can_paste) {
         panel.requests.push(HierarchyRequest::Paste(None));
     }
     ui.separator();
+    let hidden = tree.editor().flagged(Flag::Hidden);
+    if ui.menu_item_enabled("Show All Hidden", !hidden.is_empty()) {
+        let show = |id: &Uuid| OutlinerEdit::Flag(Flag::Hidden, *id, false);
+        let request =
+            HierarchyRequest::Outliner(hidden.iter().map(show).collect(), "Show All".into());
+        panel.requests.push(request);
+    }
+    ui.separator();
+    let roots = tree.roots.order();
     if let Some(open) = expand_items(ui, "All", !roots.is_empty()) {
-        panel.expand_all(scene, roots, open);
+        panel.expand_all(tree.scene, roots, open);
+        for folder in tree.editor().folders().keys() {
+            match open {
+                true => _ = panel.expanded.insert(*folder),
+                false => _ = panel.expanded.remove(folder),
+            }
+        }
     }
 }
 
@@ -807,7 +1047,7 @@ fn handle_drop_of_prefab(
         }
         panel.requests.push(HierarchyRequest::DropPrefab {
             path: with_slashes(&asset.path),
-            target: Some((entity, mode)),
+            target: DropTarget::Row(entity, mode),
         });
     }
 }
@@ -823,11 +1063,6 @@ fn show_drop(ui: &mut Ui, row: Rect, mode: Option<DropMode>) {
         Some(DropMode::MakeChild) => {
             let accent = style.palette.accent_active;
             ui.painter().rect_stroke(row, round, edge, accent);
-            let plus_size = 14.0;
-            let sz = ui.painter().measure_text("+", plus_size, None);
-            let center = Pos2::new(row.max.x - 16.0, row.center().y);
-            let at = Pos2::new(center.x - sz.x * 0.5, center.y - sz.y * 0.5);
-            ui.painter().text(at, "+", plus_size, accent, None);
         }
         None => {
             let danger = style.palette.danger;
@@ -836,63 +1071,59 @@ fn show_drop(ui: &mut Ui, row: Rect, mode: Option<DropMode>) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn handle_drag_drop(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
     scene: SceneView<'_>,
-    entity: Entity,
-    id: Uuid,
+    selection: &Selection,
+    (entity, id): (Entity, Uuid),
     row_rect: Rect,
-    has_children: bool,
-    is_expanded: bool,
 ) {
-    let source = ui.ctx().dnd.peek::<DragEntity>().map(|d| d.0);
-    let Some(source) = source else {
+    let Some(&dragged) = ui.ctx().dnd.peek::<DragRow>() else {
         return;
     };
-    if source == entity {
+    if dragged == DragRow::Entity(entity) || !ui.contains_pointer(row_rect) {
         return;
     }
-
-    let is_hovered = ui.contains_pointer(row_rect);
-    if is_hovered {
-        let mouse_y = ui.ctx().input.pointer_pos.map(|p| p.y).unwrap_or(0.0);
-        let mode = panel.calculate_drop_mode(mouse_y, row_rect.min.y, row_rect.max.y);
-        let is_valid = panel.is_valid_drop(scene, source, entity, mode);
-
-        show_drop(ui, row_rect, is_valid.then_some(mode));
-        if is_valid {
-            if let Some(DragEntity(source)) = ui.dnd_drop_target::<DragEntity>(row_rect) {
-                panel.requests.push(HierarchyRequest::Drop {
-                    source,
-                    target: entity,
-                    mode,
-                });
-                if mode == DropMode::MakeChild {
-                    panel.expanded.insert(id);
-                }
-            }
+    let DragRow::Entity(source) = dragged else {
+        // Folders come before all else, in the order of their names.
+        show_drop(ui, row_rect, None);
+        return;
+    };
+    let mouse_y = ui.ctx().input.pointer_pos.map(|p| p.y).unwrap_or(0.0);
+    let mode = panel.calculate_drop_mode(mouse_y, row_rect.min.y, row_rect.max.y);
+    let sources = taken_with(&source, selection);
+    let is_valid = panel.is_valid_drop(scene, sources, entity, mode);
+    show_drop(ui, row_rect, is_valid.then_some(mode));
+    if is_valid && ui.dnd_drop_target::<DragRow>(row_rect).is_some() {
+        let target = DropTarget::Row(entity, mode);
+        let request = HierarchyRequest::Drop { source, target };
+        panel.requests.push(request);
+        if mode == DropMode::MakeChild {
+            panel.expanded.insert(id);
         }
+    }
+}
 
-        if source != entity && can_set_parent(scene.world(), source, entity) {
-            // Auto-expand a collapsed branch after hovering it for 500ms.
-            if has_children && !is_expanded {
-                if panel.drag_hover_entity != Some(entity) {
-                    panel.drag_hover_entity = Some(entity);
-                    panel.drag_hover_start = Some(crate::engine::utils::clock::now());
-                } else if let Some(start) = panel.drag_hover_start {
-                    if crate::engine::utils::clock::elapsed(start) > Duration::from_millis(500) {
-                        panel.expanded.insert(id);
-                        panel.drag_hover_entity = None;
-                        panel.drag_hover_start = None;
-                    }
-                }
-            }
+/// Opens a closed row when something is held over it for half a second.
+fn open_under_drag(ui: &Ui, panel: &mut HierarchyPanel, row: &VisibleRow, rect: Rect) {
+    let is_over = ui.ctx().dnd.holds::<DragRow>() && ui.contains_pointer(rect);
+    if !is_over || !row.has_children || row.is_expanded {
+        if panel.drag_hover == Some(row.id) {
+            panel.drag_hover = None;
+            panel.drag_hover_start = None;
         }
-    } else if panel.drag_hover_entity == Some(entity) {
-        panel.drag_hover_entity = None;
-        panel.drag_hover_start = None;
+        return;
+    }
+    let start = match panel.drag_hover_start {
+        Some(start) if panel.drag_hover == Some(row.id) => start,
+        _ => {
+            panel.drag_hover = Some(row.id);
+            *(panel.drag_hover_start).insert(crate::engine::utils::clock::now())
+        }
+    };
+    if crate::engine::utils::clock::elapsed(start) > Duration::from_millis(500) {
+        panel.expanded.insert(row.id);
     }
 }
 
@@ -916,67 +1147,74 @@ fn draw_insertion_line(ui: &mut Ui, line_y: f32, rect: Rect) {
     );
 }
 
-/// Whether it was clicked.
-fn render_visibility_toggle(
+/// The eye, or the lock left of it. `by`: the row that is marked, and whether it is this one or
+/// one that it is under. Returns whether it was clicked.
+fn flag_button(
     ui: &mut Ui,
+    tree: Tree<'_>,
     row_id: Id,
     row_rect: Rect,
-    is_visible: bool,
-    read_only: bool,
-    icons: &HashMap<String, TextureId>,
+    flag: Flag,
+    by: Option<(bool, VisibleRow)>,
 ) -> bool {
-    let center_y = 0.5 * (row_rect.min.y + row_rect.max.y);
-    let eye_rect = Rect::from_center_size(
-        Pos2::new(row_rect.max.x - VISIBILITY_COL_WIDTH * 0.5, center_y),
-        Vec2::new(VISIBILITY_COL_WIDTH, ROW_HEIGHT - 2.0),
-    );
+    let is_marked = by.is_some();
+    let own = by.is_some_and(|(own, _)| own);
+    // What the row above it says holds for this one, whatever this one says.
+    let is_live = !tree.read_only && (own || !is_marked);
+    // Off, on, and what each of them says.
+    let (name, column, stems, off, on, marked) = match flag {
+        Flag::Hidden => (
+            "visible",
+            0.5,
+            ["visible", "hidden"],
+            "Hide in editor",
+            "Show in editor",
+            "Hidden",
+        ),
+        Flag::Locked => (
+            "locked",
+            1.5,
+            ["unlock", "lock"],
+            "Lock: a click in the viewport does not select it",
+            "Unlock",
+            "Locked",
+        ),
+    };
+    let at = Pos2::new(row_rect.max.x - FLAG_WIDTH * column, row_rect.center().y);
+    let rect = Rect::from_center_size(at, Vec2::new(FLAG_WIDTH, ROW_HEIGHT - 2.0));
+    let id = row_id.with(name);
+    ui.name_next(name);
     // While nothing can be edited, a click there is one on the row.
-    let resp = (!read_only).then(|| ui.interact(row_id.with("eye"), eye_rect));
-    if let Some(node) = ui.record(row_id.with("eye"), WidgetKind::Toggle, "", eye_rect) {
-        node.checked = Some(is_visible);
-        node.enabled = !read_only;
+    let resp = (!tree.read_only).then(|| ui.interact(id, rect));
+    if let Some(node) = ui.record(id, WidgetKind::Toggle, "", rect) {
+        node.checked = Some(is_marked == (flag == Flag::Locked));
+        node.enabled = is_live;
     }
 
     // The same eye in each row says nothing: it is there to click, and where it is shut.
-    if is_visible && (read_only || !ui.contains_pointer(row_rect)) {
+    let is_pointed_at = ui.contains_pointer(row_rect) && !ui.ctx().dnd.is_dragging();
+    if !is_marked && (tree.read_only || !is_pointed_at) {
         return false;
     }
     let is_hovered = resp.as_ref().is_some_and(|resp| resp.hovered);
     let palette = ui.style().palette;
-    let tint = match is_hovered || !is_visible {
+    let tint = match own || !is_marked && is_hovered {
         true => palette.text,
+        false if is_marked => palette.text_disabled,
         false => palette.text_secondary,
     };
-
-    let icon_rect = Rect::from_center_size(eye_rect.center(), Vec2::splat(ICON_SIZE));
-    let stem = if is_visible { "visible" } else { "hidden" };
-    if let Some(&tex) = icons.get(stem) {
-        paint_icon(ui, tex, icon_rect.center(), ICON_SIZE, tint);
-    } else {
-        let glyph = if is_visible { "\u{25C9}" } else { "\u{25CB}" };
-        let sz = ui.painter().measure_text(glyph, ICON_SIZE, None);
-        let c = icon_rect.center();
-        ui.painter().text(
-            Pos2::new(c.x - sz.x * 0.5, c.y - sz.y * 0.5),
-            glyph,
-            ICON_SIZE,
-            tint,
-            None,
-        );
+    if let Some(&tex) = tree.icons.get(stems[usize::from(is_marked)]) {
+        paint_icon(ui, tex, at, ICON_SIZE, tint);
     }
-
     if is_hovered {
-        ui.tooltip_for(
-            eye_rect,
-            if is_visible {
-                "Hide in editor"
-            } else {
-                "Show in editor"
-            },
-        );
+        let tip = match by {
+            Some((true, _)) => on.to_string(),
+            Some((_, by)) => format!("{marked} by {}", by.name(tree.scene, tree.editor())),
+            None => off.to_string(),
+        };
+        ui.tooltip_for(rect, &tip);
     }
-
-    resp.is_some_and(|resp| resp.clicked)
+    is_live && resp.is_some_and(|resp| resp.clicked)
 }
 
 /// Draw the Godot-style guide path leading to the selected entity — a port
@@ -987,9 +1225,9 @@ fn draw_tree_guides(
     row_rect: Rect,
     depth: usize,
     row_idx: usize,
-    chain_indices: &[usize],
+    to_selected: &[usize],
 ) {
-    if depth == 0 || chain_indices.is_empty() {
+    if depth == 0 || to_selected.is_empty() {
         return;
     }
 
@@ -999,13 +1237,13 @@ fn draw_tree_guides(
     let left = row_rect.min.x;
 
     let stroke_color = ui.style().palette.stroke_strong;
-    let selected_depth = chain_indices.len().saturating_sub(1);
+    let selected_depth = to_selected.len().saturating_sub(1);
 
     let trunk_top = |c: usize| -> bool {
-        c < selected_depth && chain_indices[c] < row_idx && row_idx <= chain_indices[c + 1]
+        c < selected_depth && to_selected[c] < row_idx && row_idx <= to_selected[c + 1]
     };
     let trunk_bottom = |c: usize| -> bool {
-        c < selected_depth && chain_indices[c] <= row_idx && row_idx < chain_indices[c + 1]
+        c < selected_depth && to_selected[c] <= row_idx && row_idx < to_selected[c + 1]
     };
 
     for c in 0..depth.saturating_sub(1) {
@@ -1033,7 +1271,7 @@ fn draw_tree_guides(
         );
     }
 
-    let hook_lit = depth <= selected_depth && chain_indices.get(depth).copied() == Some(row_idx);
+    let hook_lit = depth <= selected_depth && to_selected.get(depth).copied() == Some(row_idx);
     if hook_lit {
         ui.painter().line_segment(
             Pos2::new(x_parent, row_middle),
@@ -1068,7 +1306,7 @@ fn handle_keyboard_shortcuts(
     let pressed = keymap.pressed(&ui.ctx().input, Context::Global);
     if (pressed.iter()).any(|(_, action)| *action == Action::RENAME_OBJECT) {
         if let Some(entity) = selection.primary() {
-            panel.start_rename(scene, entity);
+            panel.start_rename(row_id(scene, entity), shown_name(scene, entity));
         }
     }
 }

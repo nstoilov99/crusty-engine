@@ -32,6 +32,7 @@ use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::{InspectorPanel, InspectorRequest};
 use super::instance_strip_crusty::{instance_strip, InstanceEdit};
 use super::instances::Target;
+use super::keymap::{Action, Keymap};
 use super::object_values::ObjectPick;
 use super::object_values_crusty::{object_value_rows, read_object_values, SceneObjects};
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
@@ -42,7 +43,7 @@ use super::row_layout::{
     center_checkbox, draw_label, label_of, label_width, End, END_W, FIELD_H, MARGIN,
 };
 use super::rows::{
-    field_label, is_flagged_hidden, is_hidden, unknown, Back, Colors, Edit, OfPrefab, Request, Rows,
+    field_label, is_hidden, is_pointed, unknown, Back, Colors, Edit, OfPrefab, Request, Rows,
 };
 use super::search_field::{search_field, SEARCH_H};
 use super::theme::Palette;
@@ -97,6 +98,7 @@ pub struct InspectorPanelCtx<'a> {
     /// GPU-uploaded icon set (same map as the hierarchy panel); the color
     /// pickers use the `color-picker` stem for the eyedropper button.
     pub icons: &'a HashMap<String, TextureId>,
+    pub keymap: &'a Keymap,
     /// The open graphs, by path: they can have variables their files do not.
     pub graph_editors: &'a HashMap<String, GraphEditorState>,
     /// Streamed-world object info, shown read-only when the world row is
@@ -119,6 +121,7 @@ pub struct InspectorPanelCtx<'a> {
 pub fn inspector_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: InspectorPanelCtx) {
     let selected = ctx.scene.ids_of(ctx.selection.all());
     ctx.panel.show_objects(selected);
+    ctx.panel.pointed = None;
     draw_panel(ui, tab_rect, &mut ctx);
     ctx.panel.edits.after_drawing(ui);
 }
@@ -143,6 +146,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 play_mode,
                 asset_browser,
                 icons,
+                keymap,
                 graph_editors,
                 world_object,
                 physics_inactive,
@@ -186,6 +190,9 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
             let shown = Shown {
                 scene: *scene,
                 icons,
+                help_key: keymap
+                    .chord_label(Action::COMPONENT_HELP)
+                    .unwrap_or_default(),
                 graph_editors,
                 entity,
                 ids: &ids,
@@ -573,8 +580,16 @@ struct Bar<'a> {
     title: &'a str,
     /// With the dot of something that is not as in the prefab.
     is_changed: bool,
-    /// Right-click on it opens a "Remove Component" menu.
+    /// The key of its help, for one that has any.
+    help: Option<&'a str>,
     removable: bool,
+}
+
+/// What was chosen in the menu that a right-click on a bar opens.
+#[derive(PartialEq)]
+enum Chosen {
+    Help,
+    Remove,
 }
 
 impl<'a> Bar<'a> {
@@ -583,18 +598,19 @@ impl<'a> Bar<'a> {
             icon,
             title,
             is_changed: false,
+            help: None,
             removable: false,
         }
     }
 }
 
-/// Component section: header bar with chevron, picture and title, collapsible body. Returns
-/// true when removal was requested.
-fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> bool {
+/// Component section: header bar with chevron, picture and title, collapsible body.
+fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> Option<Chosen> {
     let Bar {
         icon,
         title,
         is_changed,
+        help,
         removable,
     } = bar;
     let style = ui.style();
@@ -674,12 +690,20 @@ fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> b
         ui.painter().circle_filled(at, CHANGED_DOT * 0.5, color);
     }
 
-    let mut remove = false;
-    if removable {
+    let mut chosen = None;
+    if removable || help.is_some() {
         ui.context_menu_for(("inspector_section_ctx", title), header_rect, |ui| {
             ui.named(title, |ui| {
-                if ui.menu_item("Remove Component") {
-                    remove = true;
+                if removable && ui.menu_item("Remove Component") {
+                    chosen = Some(Chosen::Remove);
+                }
+                if let Some(key) = help {
+                    if removable {
+                        ui.separator();
+                    }
+                    if ui.menu_item_shortcut("Component Help", key, true) {
+                        chosen = Some(Chosen::Help);
+                    }
                 }
             });
         });
@@ -694,7 +718,7 @@ fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> b
         ui.add_space(2.0);
     }
 
-    remove
+    chosen
 }
 
 /// What a click opens (▶) or closes (▼), drawn like in the hierarchy.
@@ -769,6 +793,8 @@ fn row_path(ui: &mut Ui, path: &str) {
 struct Shown<'a> {
     scene: SceneView<'a>,
     icons: &'a HashMap<String, TextureId>,
+    /// That of [`Action::COMPONENT_HELP`].
+    help_key: String,
     graph_editors: &'a HashMap<String, GraphEditorState>,
     /// The first of them, whose values the rows show.
     entity: Entity,
@@ -904,10 +930,12 @@ fn render_components(
         let removable = !component.is::<Transform>();
         let bar = Bar {
             is_changed: shown.is_changed(ty),
+            help: Some(&shown.help_key),
             removable,
             ..Bar::new(shown.icon(icon_of(key)), &title)
         };
-        let remove = component_section(ui, bar, |ui| {
+        let top = ui.cursor();
+        let chosen = component_section(ui, bar, |ui| {
             for note in notes_of_all(key, panel, shown) {
                 let (text, color) = match note {
                     Note::Dim(text) => (text, ui.style().palette.text_secondary),
@@ -941,9 +969,10 @@ fn render_components(
                 }
             }
         });
-        if remove {
+        if chosen == Some(Chosen::Remove) {
             panel.edits.extend(shown.targets.remove(key));
         }
+        after_section(ui, panel, key, top, chosen);
     }
     let kept = shown.targets.entities.iter();
     let kept = kept.map(|it| KeptData::components_of(scene.world(), *it));
@@ -983,6 +1012,23 @@ fn render_components(
     }
 }
 
+/// Notes that the pointer is in the section of the component `key`, which began at `top`, if
+/// it is in none of its fields. Opens its help if that was chosen.
+fn after_section(
+    ui: &Ui,
+    panel: &mut InspectorPanel,
+    key: &schema::Name,
+    top: Pos2,
+    chosen: Option<Chosen>,
+) {
+    if chosen == Some(Chosen::Help) {
+        panel.help.show(key.clone(), &[]);
+    }
+    if panel.pointed.is_none() && is_pointed(ui, top) {
+        panel.pointed = Some((key.clone(), Vec::new()));
+    }
+}
+
 /// The components while the game runs: what the game does with them first, then what
 /// they are set to. Nothing here can be changed.
 fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
@@ -1005,6 +1051,7 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
         let live = shown_fields(panel, shown, component.ty, &title, &lives, true);
         let live = live.unwrap_or_default();
         if let Some((value, others)) = lives.split_first().filter(|_| !live.is_empty()) {
+            let start = ui.cursor();
             live_heading(ui, shown.icon(icon_of(&component.ty.key)), &title);
             let mut rows = ReadRows::new(&objects, others);
             let (switches, live): (Vec<_>, Vec<_>) =
@@ -1020,6 +1067,12 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
                     });
                 });
             });
+            let key = &component.ty.key;
+            panel.pointed = panel
+                .pointed
+                .take()
+                .or(rows.pointed.map(|path| (key.clone(), path)));
+            after_section(ui, panel, key, start, None);
         }
         if let Some(saved) = shown_fields(panel, shown, component.ty, &title, &values, false) {
             all.push((component.ty, title, saved, values));
@@ -1031,8 +1084,12 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
             return;
         };
         let key = &ty.key;
-        let bar = Bar::new(shown.icon(icon_of(key)), &title);
-        component_section(ui, bar, |ui| {
+        let bar = Bar {
+            help: Some(&shown.help_key),
+            ..Bar::new(shown.icon(icon_of(key)), &title)
+        };
+        let top = ui.cursor();
+        let chosen = component_section(ui, bar, |ui| {
             let mut rows = ReadRows::new(&objects, others);
             in_groups(&mut fields);
             let mut group = "";
@@ -1042,6 +1099,7 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
                     group_label(ui, group);
                 }
                 let now = value.field(&field.key);
+                let top = ui.cursor();
                 match rows_of(key, field) {
                     RowsOf::Materials => {
                         let all = materials_of(shown, field, &values);
@@ -1054,8 +1112,13 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
                     }
                     RowsOf::Field => rows.field(ui, field, now),
                 }
+                if is_pointed(ui, top) {
+                    let path = path_in(field, rows.pointed.take());
+                    panel.pointed = Some((key.clone(), path));
+                }
             }
         });
+        after_section(ui, panel, key, top, chosen);
     }
 }
 
@@ -1091,7 +1154,7 @@ fn is_found_in(panel: &InspectorPanel, kind: &Kind, value: &Value) -> bool {
         (Kind::Type(ty), _) => ty.fields(),
         _ => &[],
     };
-    let mut fields = fields.iter().filter(|field| !is_flagged_hidden(field));
+    let mut fields = fields.iter().filter(|field| !field.is_flagged_hidden());
     fields.any(|field| is_found(panel, field, value.field(&field.key)))
 }
 
@@ -1111,6 +1174,14 @@ fn rows_of(component: &str, field: &Field) -> RowsOf {
         ("GraphRunner", "values") => RowsOf::Variables,
         _ => RowsOf::Field,
     }
+}
+
+/// Where the pointer is in the rows of `field`: `inner` if that is about it. The rows of
+/// its materials, for one, are of no field.
+fn path_in(field: &Field, inner: Option<Vec<Step>>) -> Vec<Step> {
+    let start = Step::Field(field.key.clone());
+    let inner = inner.filter(|path| path.first() == Some(&start));
+    inner.unwrap_or_else(|| vec![start])
 }
 
 fn have_several_graphs(values: &[Value]) -> bool {
@@ -1206,7 +1277,7 @@ fn shown_fields<'a>(
     };
     let fields = ty.fields().iter();
     let fields = fields.filter(|it| it.transient == live);
-    let fields = fields.filter(|it| !is_flagged_hidden(it) && has_effect(it));
+    let fields = fields.filter(|it| !it.is_flagged_hidden() && has_effect(it));
     let fields: Vec<_> = fields.filter(|field| is_wanted(field)).collect();
     (all || !fields.is_empty()).then_some(fields)
 }
@@ -1286,7 +1357,7 @@ fn kept_component(
         removable: true,
         ..Bar::new(shown.icon("file"), &title)
     };
-    let remove = component_section(ui, bar, |ui| {
+    let chosen = component_section(ui, bar, |ui| {
         let status = Palette::invariant_status();
         Label::new(why).color(status.warning).show(ui);
         let dim = ui.style().palette.text_secondary;
@@ -1296,7 +1367,7 @@ fn kept_component(
             property_row(ui, "In the file", |ui| row_path(ui, text));
         }
     });
-    if remove {
+    if chosen == Some(Chosen::Remove) {
         panel.edits.extend(shown.targets.remove(key));
     }
 }
@@ -1364,6 +1435,7 @@ fn component_rows(
     rows.eyedropper_at = waits;
     rows.others = Cow::Borrowed(others);
     rows.back = back.clone();
+    let mut pointed = None;
     let mut requests = Vec::new();
     // Those of the fields that took what somebody typed.
     let mut typed = 0;
@@ -1377,6 +1449,7 @@ fn component_rows(
         }
         let now = value.field(&field.key);
         let before = requests.len();
+        let top = ui.cursor();
         match rows_of(key, field) {
             RowsOf::Materials => {
                 let all = materials_of(shown, field, values);
@@ -1393,6 +1466,9 @@ fn component_rows(
                 requests.extend(rows.take());
             }
         }
+        if is_pointed(ui, top) {
+            pointed = Some((key.clone(), path_in(field, rows.pointed.take())));
+        }
         // They were first: the pointer went down elsewhere after that.
         if std::mem::take(&mut ui.ctx_mut().memory.took_typed) {
             let new = requests.len() - before;
@@ -1402,6 +1478,9 @@ fn component_rows(
     }
     let is_drawn = rows.waits_for_object;
     drop(rows);
+    if pointed.is_some() {
+        panel.pointed = pointed;
+    }
     if let Some(pick) = panel.object_pick.as_mut().filter(|_| is_drawn) {
         pick.is_drawn = true;
     }
@@ -2071,6 +2150,7 @@ mod tests {
                 play_mode: self.mode,
                 asset_browser: &mut self.assets,
                 icons: &Default::default(),
+                keymap: &Default::default(),
                 graph_editors: &self.graphs,
                 world_object: None,
                 physics_inactive: false,
@@ -3034,6 +3114,7 @@ mod tests {
                     entities: vec![root().with_id(id(1)), part],
                     name: String::new(),
                     description: String::new(),
+                    editor: Default::default(),
                 };
                 files.insert(format!("{place}.prefab"), prefab.to_text(&self.registry));
             }
@@ -3048,6 +3129,7 @@ mod tests {
             let scene = SceneFile {
                 entities: links.collect(),
                 name: "s".into(),
+                editor: Default::default(),
             };
             let read = &mut |path: &str| Ok(files[path].clone().into_bytes());
             let text = scene.to_text(&self.registry);
@@ -3451,7 +3533,7 @@ mod tests {
                 // The first field that always has a row.
                 let is_plain = |it: &&Field| {
                     let has_row = matches!(it.kind, Kind::F32 | Kind::Bool | Kind::Int(_));
-                    has_row && !it.transient && !is_flagged_hidden(it)
+                    has_row && !it.transient && !it.is_flagged_hidden()
                 };
                 if let Some(plain) = ty.fields().iter().find(is_plain) {
                     let name = format!("{title}/{}", field_label(plain));

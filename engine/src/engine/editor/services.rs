@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use super::command_palette::{CommandPalette, CommandRegistry};
+use super::command_palette::CommandPalette;
 use super::dialogs::DialogStack;
 use super::dirty_state::DirtyState;
 use super::keymap::Keymap;
@@ -27,13 +27,8 @@ pub struct EditorServices {
     /// user's `keymap.ron`. Nothing dispatches through it yet; the consumers
     /// (menus, tooltips, preferences, the cheat sheet) land in B2.
     pub keymap: Keymap,
-    /// Central command registry and palette UI state.
-    pub command_registry: CommandRegistry,
-    pub command_palette: CommandPalette,
-    /// The scenes of the project while the user chooses one, in a palette of
-    /// their own.
-    pub scene_palette: CommandPalette,
-    pub scenes: CommandRegistry,
+    /// The one that is open, for commands or for something to choose.
+    pub palette: CommandPalette,
 }
 
 impl EditorServices {
@@ -45,10 +40,7 @@ impl EditorServices {
             dialogs: DialogStack::new(),
             toasts: ToastStack::new(),
             keymap: Keymap::default(),
-            command_registry: CommandRegistry::new(),
-            command_palette: CommandPalette::new(),
-            scene_palette: CommandPalette::new(),
-            scenes: CommandRegistry::of(Vec::new()),
+            palette: CommandPalette::default(),
         }
     }
 

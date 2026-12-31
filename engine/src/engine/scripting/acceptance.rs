@@ -64,6 +64,7 @@ fn write_prefab(root: &std::path::Path, path: &str, description: &str, template:
         name: template.name.clone(),
         description: description.to_string(),
         entities: vec![template],
+        editor: Default::default(),
     };
     let registry = ComponentRegistry::engine();
     let files = AssetFiles::in_folder(root);
@@ -845,6 +846,7 @@ fn a_spawned_tree_has_its_bodies_in_place() {
         name: "Gate".into(),
         description: String::new(),
         entities: vec![hinge, door],
+        editor: Default::default(),
     };
     let registry = ComponentRegistry::engine();
     let files = AssetFiles::in_folder(&root);

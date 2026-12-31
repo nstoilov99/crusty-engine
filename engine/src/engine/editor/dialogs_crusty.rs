@@ -53,7 +53,10 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
         close = true;
     };
 
-    dialog_window(&dialog.title, 360.0).show(ui, |ui| {
+    // Its lines are files with what happened to them.
+    let is_list = matches!(dialog.buttons, DialogButtons::RestoreDeleteLater);
+    let width = if is_list { 460.0 } else { 360.0 };
+    dialog_window(&dialog.title, width).show(ui, |ui| {
         message_lines(ui, &dialog.message);
         ui.add_space(12.0);
         ui.horizontal(|ui| {
@@ -84,6 +87,17 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
                         clicked(&dialog.actions.secondary);
                     }
                     if button(ui, Button::new("Cancel").ghost()) {
+                        clicked(&dialog.actions.cancel);
+                    }
+                }
+                DialogButtons::RestoreDeleteLater => {
+                    if button(ui, Button::new("Restore").primary()) {
+                        clicked(&dialog.actions.primary);
+                    }
+                    if button(ui, Button::new("Delete Copies").danger_outline()) {
+                        clicked(&dialog.actions.secondary);
+                    }
+                    if button(ui, Button::new("Later").ghost()) {
                         clicked(&dialog.actions.cancel);
                     }
                 }

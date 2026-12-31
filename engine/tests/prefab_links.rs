@@ -356,6 +356,7 @@ fn only_a_file_with_a_link_has_version_2() {
     let mut scene = SceneFile {
         name: "s".into(),
         entities: vec![EntityData::new("e").with_id(id(1))],
+        editor: Default::default(),
     };
     let registry = engine();
     assert!(scene.to_text(&registry).contains("version: 1,"));

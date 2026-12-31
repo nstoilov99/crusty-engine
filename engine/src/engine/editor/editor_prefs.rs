@@ -9,6 +9,7 @@ use super::graph_prefs::GraphPrefs;
 use super::play_settings::PlaySettings;
 use super::recent_scenes::RecentScene;
 use super::theme::EditorTheme;
+use super::viewport::{GRID_SNAP_RANGE, ROTATION_SNAP_RANGE, SCALE_SNAP_RANGE};
 
 pub const PREFS_FILE: &str = "editor_prefs.ron";
 
@@ -94,6 +95,8 @@ pub struct EditorPrefs {
 
     // Editing
     pub undo_limit: usize,
+    /// How often unsaved work is copied to `.autosave/`. 0 is never.
+    pub autosave_minutes: u32,
 
     // Graph editor (Task 40) — canvas zoom limits and wire routing.
     pub graph: GraphPrefs,
@@ -123,6 +126,9 @@ pub struct EditorPrefs {
     pub show_start_screen: bool,
     /// Not a preference: kept when the others are reset.
     pub recent_scenes: Vec<RecentScene>,
+
+    /// What was chosen in the command palette. Neither is this one.
+    pub recent_choices: Vec<String>,
 }
 
 impl Default for EditorPrefs {
@@ -145,6 +151,7 @@ impl Default for EditorPrefs {
             snap_rotate: 15.0,
             snap_scale: 0.1,
             undo_limit: 100,
+            autosave_minutes: 5,
             graph: GraphPrefs::default(),
             legacy_graph_zoom_min: 0.0,
             legacy_graph_zoom_max: 0.0,
@@ -156,16 +163,17 @@ impl Default for EditorPrefs {
             play: PlaySettings::default(),
             show_start_screen: true,
             recent_scenes: Vec::new(),
+            recent_choices: Vec::new(),
         }
     }
 }
 
 impl EditorPrefs {
-    /// Back to the defaults. The scenes used last are no preference and stay.
+    /// Back to the defaults. What was used last is no preference and stays.
     pub fn reset(&mut self) {
-        let recent_scenes = std::mem::take(&mut self.recent_scenes);
         *self = Self {
-            recent_scenes,
+            recent_scenes: std::mem::take(&mut self.recent_scenes),
+            recent_choices: std::mem::take(&mut self.recent_choices),
             ..Self::default()
         };
     }
@@ -209,6 +217,26 @@ impl EditorPrefs {
             self.ui_scale = 1.0;
         }
         self.ui_scale = self.ui_scale.clamp(UI_SCALE_MIN, UI_SCALE_MAX);
+        // A step of 0 or NaN would put objects nowhere.
+        let default = Self::default();
+        for (step, range, usual) in [
+            (
+                &mut self.snap_translate,
+                GRID_SNAP_RANGE,
+                default.snap_translate,
+            ),
+            (
+                &mut self.snap_rotate,
+                ROTATION_SNAP_RANGE,
+                default.snap_rotate,
+            ),
+            (&mut self.snap_scale, SCALE_SNAP_RANGE, default.snap_scale),
+        ] {
+            *step = match step.is_finite() {
+                true => step.clamp(*range.start(), *range.end()),
+                false => usual,
+            };
+        }
         // Fold the pre-nesting flat zoom fields into the `graph` section.
         if self.legacy_graph_zoom_min > 0.0 {
             self.graph.zoom_min = std::mem::take(&mut self.legacy_graph_zoom_min);
@@ -298,5 +326,22 @@ mod tests {
         p.normalize();
         assert_eq!(p.theme_preset, ThemePreset::Steel);
         assert_eq!(p.ui_scale, UI_SCALE_MAX);
+    }
+
+    #[test]
+    fn a_broken_snapping_step_is_repaired() {
+        let text = "(snap_translate: NaN, snap_rotate: 0.0, snap_scale: -3.0)";
+        let mut p: EditorPrefs = ron::from_str(text).expect("parse");
+        p.normalize();
+        assert_eq!(p.snap_translate, 1.0);
+        assert_eq!(p.snap_rotate, 1.0);
+        assert_eq!(p.snap_scale, 0.01);
+
+        let text = "(snap_translate: inf, snap_rotate: 1e9, snap_scale: 0.25)";
+        let mut p: EditorPrefs = ron::from_str(text).expect("parse");
+        p.normalize();
+        assert_eq!(p.snap_translate, 1.0);
+        assert_eq!(p.snap_rotate, 180.0);
+        assert_eq!(p.snap_scale, 0.25, "one that is fine stays");
     }
 }

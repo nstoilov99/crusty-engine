@@ -657,6 +657,17 @@ impl CurveEditorState {
         }
     }
 
+    /// What a save would write now.
+    pub fn text(&self) -> Result<String, String> {
+        serialize_curve(&self.doc).map_err(|e| e.to_string())
+    }
+
+    /// The document is not what its file has.
+    pub fn mark_unsaved(&mut self) {
+        self.stack.mark_unsaved();
+        self.dirty = true;
+    }
+
     /// Write the doc back to disk, canonical, clearing dirty.
     ///
     /// Canonicalizes **in memory first**, for the reason `GraphEditorState::

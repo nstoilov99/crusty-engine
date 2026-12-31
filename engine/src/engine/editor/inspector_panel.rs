@@ -46,6 +46,12 @@ pub struct InspectorPanel {
     /// Part of the ids of all rows: see [`forget_input`](Self::forget_input).
     #[cfg(feature = "editor")]
     pub(crate) epoch: u64,
+    /// The help on components, which the host draws above its panels.
+    #[cfg(feature = "editor")]
+    pub help: super::component_help_crusty::ComponentHelp,
+    /// The component below the pointer, and where in it.
+    #[cfg(feature = "editor")]
+    pub(crate) pointed: Option<(schema::Name, Vec<schema::Step>)>,
     /// A button of the scene settings that only the host can act on.
     pub(crate) request: Option<InspectorRequest>,
     /// Unreal-style saved color swatches shared by all inspector color pickers.
@@ -101,6 +107,10 @@ impl InspectorPanel {
             shown: Vec::new(),
             #[cfg(feature = "editor")]
             epoch: 0,
+            #[cfg(feature = "editor")]
+            help: Default::default(),
+            #[cfg(feature = "editor")]
+            pointed: None,
             request: None,
             #[cfg(feature = "editor")]
             crusty_swatches: Vec::new(),
@@ -120,6 +130,22 @@ impl InspectorPanel {
         self.object_pick = None;
         self.crusty_eyedropper = Default::default();
         self.edits.let_go();
+    }
+
+    /// After the panels of each window. The help key opens the help on what is below the
+    /// pointer; where there is nothing, it opens and closes the window. Returns whether
+    /// that is open because of it.
+    #[cfg(feature = "editor")]
+    pub fn after_help_key(&mut self, pressed: bool) -> bool {
+        let pointed = self.pointed.take();
+        if !pressed {
+            return false;
+        }
+        match pointed {
+            Some((component, path)) => self.help.show(component, &path),
+            None => self.help.toggle(),
+        }
+        self.help.is_open()
     }
 
     /// What the user did in the rows of some objects ends with others.

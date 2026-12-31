@@ -43,9 +43,9 @@ mod value;
 mod write;
 
 pub use data::{Components, Data, Number, Schema};
-pub use describe::{Angle, Case, Choice, Field, Kind, Range, Shape, Type};
+pub use describe::{raw, Angle, Case, Choice, Field, Kind, Range, Shape, Type};
 pub use kept::{Kept, Step};
-pub use node::{Is, Node, TextError};
+pub use node::{is_name, Is, Node, TextError};
 pub use schema_macros::Schema;
 pub use value::{Fields, Int, IntType, Name, New, Put, Value};
 pub use write::Writer;

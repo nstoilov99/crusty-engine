@@ -13,6 +13,8 @@ pub enum SecondaryWindowKind {
     Curve,
     /// A `.blendspace` document editor (Task 41.5).
     BlendSpace,
+    /// A `.table` document editor.
+    Table,
     /// A plugin-contributed panel (Task 39.8 D6), keyed by panel id.
     Plugin,
 }
@@ -26,6 +28,7 @@ impl SecondaryWindowKind {
             Self::Graph => Some("Graph"),
             Self::Curve => Some("Curve"),
             Self::BlendSpace => Some("Blend Space"),
+            Self::Table => Some("Table"),
             Self::Plugin => None,
         }
     }

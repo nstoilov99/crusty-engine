@@ -66,13 +66,16 @@ impl SubGizmoKind for Scale {
     }
 
     fn update(subgizmo: &mut ScaleSubGizmo, ray: Ray) -> Option<GizmoResult> {
-        let mut delta = distance_from_origin_2d(subgizmo, ray.screen_pos)?;
-        delta /= subgizmo.state.start_delta;
+        // What the pointer did since the press, so a press alone is no change: also at the very
+        // centre, and with a step that 1 is no multiple of.
+        let start = subgizmo.state.start_delta;
+        let moved = distance_from_origin_2d(subgizmo, ray.screen_pos)? - start;
+        let mut delta = moved / start.max(1.0);
 
         if subgizmo.config.snapping {
             delta = round_to_interval(delta, subgizmo.config.snap_scale as f64);
         }
-        delta = delta.max(1e-4) - 1.0;
+        delta = delta.max(1e-4 - 1.0);
 
         let direction = match (subgizmo.transform_kind, subgizmo.direction) {
             (TransformKind::Axis, _) => gizmo_local_normal(&subgizmo.config, subgizmo.direction),

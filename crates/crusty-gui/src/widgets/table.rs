@@ -1,7 +1,9 @@
 use crate::context::{Direction, Ui, UiOptions};
 use crate::id::Id;
+use crate::input::Modifiers;
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::PaintCmd;
+use crate::widgets::scroll_area::{ScrollArea, scrollbar};
 
 /// Sort direction reported for a sortable column.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,18 +54,25 @@ impl Column {
 
 /// Persistent table state kept in the typed [`Memory`](crate::context::Memory)
 /// store: live column widths (so resizes survive frames), the active sort,
-/// and the vertical scroll offset of the virtualized body.
+/// and how far it is scrolled.
 #[derive(Clone, Debug, Default)]
 struct TableState {
     widths: Vec<f32>,
-    sort_col: Option<usize>,
-    sort_asc: bool,
-    offset_y: f32,
+    sort: Sort,
+    offset: Vec2,
 }
+
+/// The column, and in which direction.
+type Sort = Option<(usize, SortDir)>;
 
 /// A column-based data table with optionally resizable / sortable columns
 /// and a vertically virtualized body — only rows intersecting the viewport
 /// are built each frame, so very long tables (the profiler) stay cheap.
+/// With a [`max_width`](Self::max_width) wider columns scroll sideways, and
+/// the first one stays.
+///
+/// A click on a sortable header sorts by it, a second one the other way
+/// round, a third one not at all.
 ///
 /// ```ignore
 /// let out = Table::new("entities")
@@ -84,7 +93,11 @@ pub struct Table {
     columns: Vec<Column>,
     row_height: f32,
     max_height: f32,
+    max_width: Option<f32>,
     striped: bool,
+    sort: Option<Sort>,
+    reveal_row: Option<usize>,
+    reveal_column: Option<usize>,
 }
 
 /// Result of [`Table::show`] — the active sort, also handed to the body
@@ -101,7 +114,11 @@ impl Table {
             columns: Vec::new(),
             row_height: 22.0,
             max_height: 240.0,
+            max_width: None,
             striped: true,
+            sort: None,
+            reveal_row: None,
+            reveal_column: None,
         }
     }
 
@@ -122,8 +139,34 @@ impl Table {
         self
     }
 
+    /// The width of the whole, scrollbar included. Wider columns scroll sideways.
+    pub fn max_width(mut self, w: f32) -> Self {
+        self.max_width = Some(w);
+        self
+    }
+
     pub fn striped(mut self, v: bool) -> Self {
         self.striped = v;
+        self
+    }
+
+    /// For a caller that keeps the sort itself: the one to show. The output has the one
+    /// after this frame's clicks.
+    pub fn sort(mut self, sort: Option<(usize, SortDir)>) -> Self {
+        self.sort = Some(sort);
+        self
+    }
+
+    /// Scroll as little as needed to show this row. For the frame in which a key moved the
+    /// selection there; on every frame it would hold the wheel back.
+    pub fn reveal_row(mut self, row: Option<usize>) -> Self {
+        self.reveal_row = row;
+        self
+    }
+
+    /// The same for a column.
+    pub fn reveal_column(mut self, column: Option<usize>) -> Self {
+        self.reveal_column = column;
         self
     }
 
@@ -141,116 +184,128 @@ impl Table {
         if state.widths.len() != self.columns.len() {
             state.widths = self.columns.iter().map(|c| c.width).collect();
         }
+        if let Some(sort) = self.sort {
+            state.sort = sort;
+        }
 
         let origin = ui.cursor();
         let header_h = self.row_height.max(style.fonts.body + 8.0);
 
-        // Column left edges from current widths.
-        let mut col_left = Vec::with_capacity(self.columns.len() + 1);
+        // --- Column resize handles (right border of each resizable column). ---
+        // Which one is dragged comes before the edges are known, so that the column
+        // follows the pointer in the same frame.
+        let pointer_pos = ui.ctx().input.pointer_pos;
+        let pointer_down = ui.ctx().input.pointer_down;
+        let handle_id = |i: usize| table_id.with(("resize", i as u64));
+        let active = ui.ctx().memory.active_widget;
+        let resizing = (0..self.columns.len()).find(|i| active == Some(handle_id(*i)));
+        let total = |widths: &[f32]| widths.iter().sum::<f32>();
+        if let (Some(i), true, Some(p)) = (resizing, pointer_down, pointer_pos) {
+            let before = total(&state.widths[..i]);
+            let scrolled = if i > 0 { state.offset.x } else { 0.0 };
+            let left = origin.x + before - scrolled;
+            state.widths[i] = (p.x - left).max(self.columns[i].min_width);
+        }
+
+        // --- Sideways scroll. ---
+        let total_w = total(&state.widths);
+        let outer_w = self.max_width.unwrap_or(total_w);
+        let view_w = match self.max_width {
+            Some(_) => (outer_w - ScrollArea::GUTTER).max(1.0),
+            None => total_w,
+        };
+        let pinned_w = state.widths.first().copied().unwrap_or(0.0).min(view_w);
+        let max_x = (total_w - view_w).max(0.0);
+        if let Some(column) = self.reveal_column.filter(|column| *column > 0) {
+            let left = total(&state.widths[..column.min(state.widths.len())]) - pinned_w;
+            let width = state.widths.get(column).copied().unwrap_or(0.0);
+            let room = view_w - pinned_w;
+            state.offset.x = state.offset.x.max(left + width - room).min(left);
+        }
+        state.offset.x = state.offset.x.clamp(0.0, max_x);
+
+        let mut columns = Columns {
+            left: Vec::with_capacity(self.columns.len()),
+            widths: state.widths.clone(),
+            pinned: Rect::from_min_size(origin, Vec2::new(pinned_w, f32::INFINITY)),
+            scrolled: Rect::from_min_max(
+                Pos2::new(origin.x + pinned_w, origin.y),
+                Pos2::new(origin.x + view_w, f32::INFINITY),
+            ),
+        };
         let mut x = origin.x;
-        for w in &state.widths {
-            col_left.push(x);
+        for (i, w) in state.widths.iter().enumerate() {
+            columns
+                .left
+                .push(if i == 0 { x } else { x - state.offset.x });
             x += *w;
         }
-        col_left.push(x);
-        let total_w = x - origin.x;
 
-        let header_rect = Rect::from_min_size(origin, Vec2::new(total_w, header_h));
-        let _ = ui.allocate(Vec2::new(total_w, header_h));
-
-        // Header background.
+        let header_rect = Rect::from_min_size(origin, Vec2::new(outer_w, header_h));
+        let _ = ui.allocate(header_rect.size());
         ui.ctx_mut().paint.push(PaintCmd::Rect {
             rect: header_rect,
             color: style.palette.active,
         });
 
-        let pointer_pos = ui.ctx().input.pointer_pos;
         let pointer_pressed = ui.ctx().input.pointer_pressed;
         let pointer_released = ui.ctx().input.pointer_released;
-        let pointer_down = ui.ctx().input.pointer_down;
-
-        // --- Column resize handles (right border of each resizable column). ---
-        let mut resizing_any = false;
-        for (i, col) in self.columns.iter().enumerate() {
-            if !col.resizable {
-                continue;
-            }
-            let border_x = col_left[i + 1];
-            let handle = Rect::from_min_size(
-                Pos2::new(border_x - 3.0, origin.y),
-                Vec2::new(6.0, header_h),
-            );
-            let handle_id = table_id.with(("resize", i as u64));
-            let hovered = ui.contains_pointer(handle);
-            let active = ui.ctx().memory.active_widget;
-            if pointer_pressed && hovered {
-                ui.ctx_mut().memory.active_widget = Some(handle_id);
-            }
-            let is_active = active == Some(handle_id);
-            if is_active && pointer_down {
-                resizing_any = true;
-                if let Some(p) = pointer_pos {
-                    let new_w = (p.x - col_left[i]).max(col.min_width);
-                    state.widths[i] = new_w;
-                }
-            }
-            if is_active && pointer_released {
-                ui.ctx_mut().memory.active_widget = None;
-            }
-            if hovered || is_active {
-                ui.ctx_mut().paint.push(PaintCmd::Rect {
-                    rect: Rect::from_min_size(
-                        Pos2::new(border_x - 1.0, origin.y),
-                        Vec2::new(2.0, header_h),
-                    ),
-                    color: style.palette.accent_active,
-                });
-            }
-        }
-
-        // Recompute edges in case a resize changed a width this frame.
-        col_left.clear();
-        let mut x = origin.x;
-        for w in &state.widths {
-            col_left.push(x);
-            x += *w;
-        }
-        col_left.push(x);
-        let total_w = x - origin.x;
 
         // --- Header labels + sort handling. ---
         for (i, col) in self.columns.iter().enumerate() {
-            let cell = Rect::from_min_size(
-                Pos2::new(col_left[i], origin.y),
-                Vec2::new(state.widths[i], header_h),
-            );
+            let cell = columns.cell(i, origin.y, header_h);
+            let seen = cell.intersect(columns.clip(i)).intersect(header_rect);
             if col.sortable {
                 ui.record(
                     table_id.with(("header", i as u64)),
                     crate::ui_tree::WidgetKind::Column,
                     &col.header,
-                    cell,
+                    seen,
                 );
             }
+            if seen.width() <= 0.0 {
+                continue;
+            }
+            let handle = Rect::from_min_max(
+                Pos2::new(cell.max.x - 6.0, cell.min.y),
+                Pos2::new(cell.max.x, cell.max.y),
+            );
+            let on_handle = col.resizable && ui.contains_pointer(handle.intersect(seen));
+            if on_handle && pointer_pressed {
+                ui.ctx_mut().memory.active_widget = Some(handle_id(i));
+            }
             // Sort click (ignore the click if we were dragging a border).
-            if col.sortable && !resizing_any {
-                let hovered = ui.contains_pointer(cell);
-                if pointer_released && hovered {
-                    if state.sort_col == Some(i) {
-                        state.sort_asc = !state.sort_asc;
-                    } else {
-                        state.sort_col = Some(i);
-                        state.sort_asc = true;
-                    }
-                }
+            let is_click = pointer_released && resizing.is_none() && !on_handle;
+            if col.sortable && is_click && ui.contains_pointer(seen) {
+                state.sort = match state.sort {
+                    Some((by, SortDir::Ascending)) if by == i => Some((i, SortDir::Descending)),
+                    Some((by, SortDir::Descending)) if by == i => None,
+                    _ => Some((i, SortDir::Ascending)),
+                };
             }
 
-            ui.ctx_mut().paint.push(PaintCmd::PushClip(cell));
+            ui.ctx_mut().paint.push(PaintCmd::PushClip(seen));
+            let is_pointed = col.sortable && resizing.is_none() && !on_handle;
+            if is_pointed && ui.contains_pointer(seen) {
+                ui.ctx_mut().paint.push(PaintCmd::Rect {
+                    rect: seen,
+                    color: style.palette.hover,
+                });
+            }
+            if col.resizable {
+                // Where to pull.
+                let from = Pos2::new(cell.max.x - 1.0, cell.min.y + 5.0);
+                let to = Pos2::new(cell.max.x, cell.max.y - 5.0);
+                ui.ctx_mut().paint.push(PaintCmd::Rect {
+                    rect: Rect::from_min_max(from, to),
+                    color: style.palette.stroke_strong,
+                });
+            }
             let text_pos = Pos2::new(
                 cell.min.x + 6.0,
                 cell.min.y + (header_h - style.fonts.body) * 0.5,
             );
-            {
+            let text_w = {
                 let Ui { ctx, text, .. } = ui;
                 text.add_text(
                     &mut ctx.paint,
@@ -260,21 +315,24 @@ impl Table {
                     style.palette.text,
                     None,
                 );
-            }
+                text.measure(&col.header, style.fonts.body, None).x
+            };
             // Sort indicator: an up chevron (^) for ascending, a down
             // chevron (v) for descending.
-            if state.sort_col == Some(i) {
-                let half = style.fonts.small * 0.28;
+            if let Some((_, dir)) = state.sort.filter(|(by, _)| *by == i) {
+                let half = style.fonts.small * 0.4;
                 let width = (style.fonts.small * 0.12).max(1.5);
-                let color = style.palette.text_secondary;
-                let cx = cell.max.x - 9.0;
+                let color = style.palette.text;
+                // Beside the label, or over the end of a long one.
+                let cx = (text_pos.x + text_w + 6.0 + half).min(cell.max.x - 9.0);
                 let cy = cell.min.y + header_h * 0.5;
                 // Outer arms sit on one side of `cy`, the tip on the other.
-                let (arm_y, tip_y) = if state.sort_asc {
-                    (cy + half * 0.5, cy - half * 0.5)
+                let up = if dir == SortDir::Ascending {
+                    half
                 } else {
-                    (cy - half * 0.5, cy + half * 0.5)
+                    -half
                 };
+                let (arm_y, tip_y) = (cy + up * 0.5, cy - up * 0.5);
                 let left = Pos2::new(cx - half, arm_y);
                 let mid = Pos2::new(cx, tip_y);
                 let right = Pos2::new(cx + half, arm_y);
@@ -292,6 +350,12 @@ impl Table {
                     color,
                 });
             }
+            if on_handle || resizing == Some(i) {
+                ui.ctx_mut().paint.push(PaintCmd::Rect {
+                    rect: Rect::from_min_max(Pos2::new(cell.max.x - 2.0, cell.min.y), cell.max),
+                    color: style.palette.accent_active,
+                });
+            }
             ui.ctx_mut().paint.push(PaintCmd::PopClip);
         }
 
@@ -300,9 +364,10 @@ impl Table {
             ui,
             table_id,
             origin: Pos2::new(origin.x, origin.y + header_h),
-            col_left,
-            widths: state.widths.clone(),
-            total_w,
+            columns,
+            outer_w,
+            view_w,
+            max_x,
             row_height: self.row_height,
             max_height: self.max_height,
             striped: self.striped,
@@ -311,26 +376,42 @@ impl Table {
                 c.a *= 0.5;
                 c
             },
-            sort: state.sort_col.map(|c| {
-                (
-                    c,
-                    if state.sort_asc {
-                        SortDir::Ascending
-                    } else {
-                        SortDir::Descending
-                    },
-                )
-            }),
-            offset_y: state.offset_y,
+            sort: state.sort,
+            reveal: self.reveal_row,
+            offset: state.offset,
         };
         add_body(&mut body);
-        state.offset_y = body.offset_y;
+        state.offset = body.offset;
 
-        let sort = body.sort;
+        let sort = state.sort;
         ui.ctx_mut()
             .memory
             .data_insert::<TableState>(table_id, state);
         TableOutput { sort }
+    }
+}
+
+/// Where the columns are, with the sideways scroll in it.
+struct Columns {
+    left: Vec<f32>,
+    widths: Vec<f32>,
+    /// Where the first one is seen, and where the others are.
+    pinned: Rect,
+    scrolled: Rect,
+}
+
+impl Columns {
+    fn cell(&self, column: usize, top: f32, height: f32) -> Rect {
+        let size = Vec2::new(self.widths[column], height);
+        Rect::from_min_size(Pos2::new(self.left[column], top), size)
+    }
+
+    fn clip(&self, column: usize) -> Rect {
+        if column == 0 {
+            self.pinned
+        } else {
+            self.scrolled
+        }
     }
 }
 
@@ -341,15 +422,17 @@ pub struct TableBody<'ui, 'p> {
     ui: &'p mut Ui<'ui>,
     table_id: Id,
     origin: Pos2,
-    col_left: Vec<f32>,
-    widths: Vec<f32>,
-    total_w: f32,
+    columns: Columns,
+    outer_w: f32,
+    view_w: f32,
+    max_x: f32,
     row_height: f32,
     max_height: f32,
     striped: bool,
     stripe_color: Color,
-    sort: Option<(usize, SortDir)>,
-    offset_y: f32,
+    sort: Sort,
+    reveal: Option<usize>,
+    offset: Vec2,
 }
 
 impl TableBody<'_, '_> {
@@ -361,16 +444,16 @@ impl TableBody<'_, '_> {
     /// Build `num_rows` rows, virtualized: `add_row` is only invoked for the
     /// rows currently intersecting the (scrolled) viewport.
     ///
-    /// In the UI tree each row is the scope `row<n>`, by index: a sort or a
-    /// filter moves what is under `row3`. Use [`rows_named`](Self::rows_named)
-    /// when a script is to find a row by what it shows.
+    /// Each row is `row<n>`, by index: a sort or a filter moves what is under
+    /// `row3`, and an open list or a text field stays at its place. Use
+    /// [`rows_named`](Self::rows_named) for rows with widgets in them.
     pub fn rows(&mut self, num_rows: usize, add_row: impl FnMut(usize, &mut TableRow)) {
         self.rows_named(num_rows, |r| format!("row{r}"), add_row);
     }
 
-    /// [`rows`](Self::rows), with each row's scope in the UI tree named by
-    /// `name` (the row's own data, such as the asset's name), so that a
-    /// path survives a sort.
+    /// [`rows`](Self::rows), with each row named by the row's own data, such as
+    /// the asset's name: its widgets keep their state, and its scope in the UI
+    /// tree its path, wherever a sort puts it. No two rows have one name.
     pub fn rows_named(
         &mut self,
         num_rows: usize,
@@ -379,32 +462,53 @@ impl TableBody<'_, '_> {
     ) {
         let style = self.ui.style();
         let total_h = num_rows as f32 * self.row_height;
-        let body_h = total_h.min(self.max_height);
-        let outer = Rect::from_min_size(self.origin, Vec2::new(self.total_w, body_h));
-        let _ = self.ui.allocate(Vec2::new(self.total_w, body_h));
+        let bar_h = if self.max_x > 0.5 {
+            ScrollArea::GUTTER
+        } else {
+            0.0
+        };
+        let body_h = total_h.min((self.max_height - bar_h).max(0.0));
+        let body = Rect::from_min_size(self.origin, Vec2::new(self.view_w, body_h));
+        let outer = Rect::from_min_size(self.origin, Vec2::new(self.outer_w, body_h + bar_h));
+        let _ = self.ui.allocate(outer.size());
 
         // Scroll handling.
-        let max_offset = (total_h - body_h).max(0.0);
-        let mut offset = self.offset_y.clamp(0.0, max_offset);
+        let max_y = (total_h - body_h).max(0.0);
         if self.ui.contains_pointer(outer) {
-            let wheel = self.ui.ctx().input.scroll_delta.y;
-            if wheel != 0.0 {
-                offset = (offset - wheel * 30.0).clamp(0.0, max_offset);
+            let input = &self.ui.ctx().input;
+            let mut wheel = input.scroll_delta;
+            if input.modifiers.contains(Modifiers::SHIFT) {
+                wheel = Vec2::new(wheel.x + wheel.y, 0.0);
             }
+            self.offset -= wheel * 30.0;
         }
-        self.offset_y = offset;
+        if let Some(row) = self.reveal {
+            let top = row as f32 * self.row_height;
+            let bottom = top + self.row_height;
+            self.offset.y = self.offset.y.max(bottom - body_h).min(top);
+        }
+        self.offset.x = self.offset.x.clamp(0.0, self.max_x);
+        self.offset.y = self.offset.y.clamp(0.0, max_y);
+        let offset = self.offset.y;
+        // A row goes on to the edge if no bar is there.
+        let row_w = if max_y > 0.5 {
+            self.view_w
+        } else {
+            self.outer_w
+        };
+        let rows = Rect::from_min_size(body.min, Vec2::new(row_w, body_h));
 
-        self.ui.ctx_mut().paint.push(PaintCmd::PushClip(outer));
+        self.ui.ctx_mut().paint.push(PaintCmd::PushClip(rows));
 
         // Visible row range.
         let first = (offset / self.row_height).floor() as usize;
         let last = (((offset + body_h) / self.row_height).ceil() as usize).min(num_rows);
 
         for r in first..last {
-            let row_top = outer.min.y - offset + r as f32 * self.row_height;
+            let row_top = body.min.y - offset + r as f32 * self.row_height;
             let row_rect = Rect::from_min_size(
-                Pos2::new(outer.min.x, row_top),
-                Vec2::new(self.total_w, self.row_height),
+                Pos2::new(body.min.x, row_top),
+                Vec2::new(row_w, self.row_height),
             );
             if self.striped && r % 2 == 1 {
                 self.ui.ctx_mut().paint.push(PaintCmd::Rect {
@@ -413,21 +517,20 @@ impl TableBody<'_, '_> {
                 });
             }
 
+            let name = name(r);
             let mut row = TableRow {
                 ui: self.ui,
-                table_id: self.table_id,
-                col_left: &self.col_left,
-                widths: &self.widths,
-                row_index: r,
-                row_top,
-                row_height: self.row_height,
+                row_id: self.table_id.with(("row", &*name)),
+                columns: &self.columns,
+                body,
+                rect: row_rect,
                 col: 0,
                 spacing: style.spacing.item,
             };
             // Rows repeat the same widgets, so each is a scope.
             let naming = row.ui.ctx().recording();
             if naming {
-                row.ui.ctx_mut().push_name(&name(r));
+                row.ui.ctx_mut().push_name(&name);
             }
             add_row(r, &mut row);
             if naming {
@@ -436,6 +539,35 @@ impl TableBody<'_, '_> {
         }
 
         self.ui.ctx_mut().paint.push(PaintCmd::PopClip);
+
+        if self.offset.x > 0.0 {
+            // The other columns go on below the first one.
+            let x = self.columns.pinned.max.x;
+            self.ui.ctx_mut().paint.push(PaintCmd::Rect {
+                rect: Rect::from_min_max(Pos2::new(x - 1.0, body.min.y), Pos2::new(x, body.max.y)),
+                color: style.palette.stroke_strong,
+            });
+        }
+
+        if self.outer_w > self.view_w {
+            let track = Rect::from_min_max(
+                Pos2::new(outer.max.x - ScrollArea::GUTTER, body.min.y),
+                Pos2::new(outer.max.x, body.max.y),
+            );
+            let id = self.table_id.with("thumb");
+            self.offset.y = scrollbar(self.ui, id, track, false, total_h, offset);
+        }
+        if bar_h > 0.0 {
+            // The first column does not scroll, and has none of the bar.
+            let pinned_w = self.columns.pinned.width();
+            let track = Rect::from_min_max(
+                Pos2::new(body.min.x + pinned_w, body.max.y),
+                Pos2::new(body.max.x, outer.max.y),
+            );
+            let id = self.table_id.with("thumb x");
+            let content = self.view_w + self.max_x - pinned_w;
+            self.offset.x = scrollbar(self.ui, id, track, true, content, self.offset.x);
+        }
     }
 }
 
@@ -443,36 +575,44 @@ impl TableBody<'_, '_> {
 /// column in order.
 pub struct TableRow<'a, 'ui, 'p> {
     ui: &'p mut Ui<'ui>,
-    table_id: Id,
-    col_left: &'a [f32],
-    widths: &'a [f32],
-    row_index: usize,
-    row_top: f32,
-    row_height: f32,
+    row_id: Id,
+    columns: &'a Columns,
+    body: Rect,
+    rect: Rect,
     col: usize,
     spacing: f32,
 }
 
 impl TableRow<'_, '_, '_> {
-    /// Render the next column's cell. Content is clipped to the column.
+    /// Draws behind the cells, such as for a selected row. Call it before them.
+    pub fn background(&mut self, draw: impl FnOnce(&mut Ui, Rect)) {
+        draw(self.ui, self.rect);
+    }
+
+    /// Render the next column's cell. Content is clipped to the column, and
+    /// what is not seen of it cannot be clicked. A cell of which nothing is
+    /// seen is not built.
     pub fn cell<R>(&mut self, f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
         let c = self.col;
         self.col += 1;
-        let left = *self.col_left.get(c)?;
-        let width = *self.widths.get(c)?;
-        let cell_rect = Rect::from_min_size(
-            Pos2::new(left, self.row_top),
-            Vec2::new(width, self.row_height),
-        );
-        let root = self
-            .table_id
-            .with(("cell", self.row_index as u64, c as u64));
+        if c >= self.columns.left.len() {
+            return None;
+        }
+        let rect = self.columns.cell(c, self.rect.min.y, self.rect.height());
+        let seen = rect.intersect(self.columns.clip(c)).intersect(self.body);
+        if seen.width() <= 0.0 || seen.height() <= 0.0 {
+            return None;
+        }
         let opts = UiOptions {
             padding: Vec2::new(6.0, 3.0),
             spacing: self.spacing,
         };
-        self.ui.ctx_mut().paint.push(PaintCmd::PushClip(cell_rect));
-        let (result, _) = self.ui.run_at(cell_rect, Direction::TopDown, root, opts, f);
+        self.ui.ctx_mut().paint.push(PaintCmd::PushClip(seen));
+        let id = self.row_id.with(c as u64);
+        let (result, _) = self.ui.run_at(rect, Direction::TopDown, id, opts, |ui| {
+            ui.set_clip(ui.clip_rect().intersect(seen));
+            f(ui)
+        });
         self.ui.ctx_mut().paint.push(PaintCmd::PopClip);
         Some(result)
     }

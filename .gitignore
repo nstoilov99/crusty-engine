@@ -49,10 +49,15 @@ nul
 editor_graph_state.ron
 # Pictures of the scenes, for their cards
 /.thumbnails/
+# Copies of unsaved work
+/.autosave/
 .p2_play*
 
 # Model files to try out: another checkout has none of them, so nothing in Git may use one
 /content/import/
+
+# CSV files of the table editor
+/exports/
 
 # Agent working area (tickets, specs, review transcripts, video frames) — never shipped
 /.scratch/

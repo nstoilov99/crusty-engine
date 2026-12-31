@@ -148,6 +148,7 @@ fn a_look_at_a_prefab_changes_nothing() {
         name: "All".into(),
         description: String::new(),
         entities,
+        editor: Default::default(),
     };
     let text = prefab.to_text(&registry);
     let odd = "components: [\n                (type: \"Hologram\", power: 3),";

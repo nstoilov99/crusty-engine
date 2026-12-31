@@ -669,7 +669,10 @@ pub fn float_window_attrs(tab: &str) -> (String, u32, u32) {
         // Node canvas and curve plot both want more room than the default
         // asset editor: one is a graph, the other is a chart.
         Some(
-            t @ (EditorTab::GraphEditor(_) | EditorTab::CurveEditor(_) | EditorTab::BlendSpace(_)),
+            t @ (EditorTab::GraphEditor(_)
+            | EditorTab::CurveEditor(_)
+            | EditorTab::BlendSpace(_)
+            | EditorTab::Table(_)),
         ) => (t.title_string(), 900, 600),
         Some(tab) => (tab.title_string(), 600, 500),
         None => (tab.to_string(), 600, 500),

@@ -5,12 +5,15 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use hecs::{Entity, World};
 use rust_engine::engine::assets::{AssetManager, Model};
-use rust_engine::engine::ecs::components::{MeshRenderer, Transform};
-use rust_engine::engine::ecs::hierarchy::{children_of, is_editor_visible, TransformCache};
-use rust_engine::engine::editor::viewport::{pick, PickGeometry, PickSource};
+use rust_engine::engine::camera::CameraView;
+use rust_engine::engine::ecs::components::{EditorLocked, MeshRenderer, Transform};
+use rust_engine::engine::ecs::hierarchy::{
+    children_of, is_editor_visible, is_marked, TransformCache,
+};
+use rust_engine::engine::editor::viewport::{in_box, pick, PickGeometry, PickSource};
 use rust_engine::engine::math::{Aabb, WorldRay};
 use rust_engine::engine::rendering::rendering_3d::mesh::create_primitive;
 use rust_engine::engine::world::LoadedWorld;
@@ -26,11 +29,20 @@ impl ReadModels {
     }
 }
 
+/// Whether what is locked is there.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Locked {
+    /// For a selection.
+    Skip,
+    Hit,
+}
+
 struct Drawn<'a> {
     world: &'a World,
     assets: &'a AssetManager,
     transforms: &'a TransformCache,
     read: &'a ReadModels,
+    locked: Locked,
     /// The streamed one, whose ground has no file to read.
     ground: Option<&'a LoadedWorld>,
 }
@@ -42,6 +54,7 @@ pub fn entity_on(
     assets: &AssetManager,
     transforms: &TransformCache,
     read: &ReadModels,
+    locked: Locked,
     ground: Option<&LoadedWorld>,
 ) -> Option<(Entity, f32)> {
     let drawn = Drawn {
@@ -49,9 +62,30 @@ pub fn entity_on(
         assets,
         transforms,
         read,
+        locked,
         ground,
     };
     pick(world, ray, &drawn)
+}
+
+/// What a box on the picture selects: [`in_box`].
+pub fn entities_in(
+    area: [Vec2; 2],
+    camera: &CameraView,
+    world: &World,
+    assets: &AssetManager,
+    transforms: &TransformCache,
+) -> Vec<Entity> {
+    let drawn = Drawn {
+        world,
+        assets,
+        transforms,
+        read: &ReadModels::default(),
+        locked: Locked::Skip,
+        // It is for what stands on the ground.
+        ground: None,
+    };
+    in_box(world, camera, area, &drawn)
 }
 
 /// The box around all meshes in `world`. None for a world without any.
@@ -122,6 +156,10 @@ fn bounds_among(
 impl PickSource for Drawn<'_> {
     fn is_shown(&self, entity: Entity) -> bool {
         is_editor_visible(self.world, entity)
+    }
+
+    fn is_locked(&self, entity: Entity) -> bool {
+        self.locked == Locked::Skip && is_marked::<EditorLocked>(self.world, entity)
     }
 
     fn world_matrix(&self, entity: Entity) -> Mat4 {

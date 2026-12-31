@@ -32,6 +32,23 @@ impl WorldRay {
             reach: self.reach,
         })
     }
+
+    /// The same ray, with the camera as the origin.
+    pub fn around_the_camera(self) -> Ray {
+        Ray {
+            origin: Vec3::ZERO,
+            direction: self.direction,
+            start: self.start,
+            reach: self.reach,
+        }
+    }
+
+    /// `to_world` with the camera as the origin.
+    pub fn seen_from_camera(self, mut to_world: Mat4) -> Mat4 {
+        let from = to_world.w_axis.truncate().as_dvec3() - self.origin;
+        to_world.w_axis = from.as_vec3().extend(1.0);
+        to_world
+    }
 }
 
 /// A [`WorldRay`] in the space of an object.

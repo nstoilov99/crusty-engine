@@ -141,8 +141,20 @@ pub fn load_prefab(
     files: &AssetFiles,
     relative: &str,
 ) -> Result<LoadedScene, Box<dyn std::error::Error>> {
-    let read = &mut |path: &str| files.read_bytes(path);
     let file = files.read_bytes(relative)?;
+    load_prefab_from(registry, world, files, relative, file)
+}
+
+/// The same with a `file` that is somewhere else than the prefab, which is at `relative`.
+// Not undone: a new tab.
+pub fn load_prefab_from(
+    registry: &ComponentRegistry,
+    world: &mut World,
+    files: &AssetFiles,
+    relative: &str,
+    file: Vec<u8>,
+) -> Result<LoadedScene, Box<dyn std::error::Error>> {
+    let read = &mut |path: &str| files.read_bytes(path);
     let scene = read_prefab_with(registry, file, relative, read)?;
     let mut loaded = spawn_scene(registry, world, scene);
     light_prefab(world);

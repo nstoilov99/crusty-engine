@@ -51,6 +51,7 @@ pub fn tab_id(tab: &EditorTab) -> String {
         EditorTab::GraphEditor(key) => format!("graph:{key}"),
         EditorTab::CurveEditor(key) => format!("curve:{key}"),
         EditorTab::BlendSpace(key) => format!("blendspace:{key}"),
+        EditorTab::Table(key) => format!("table:{key}"),
         EditorTab::GraphDetails => "graph_details".to_string(),
         EditorTab::GraphVariables => "graph_variables".to_string(),
         EditorTab::AnimPreview => "anim_preview".to_string(),
@@ -82,6 +83,7 @@ pub fn parse_tab(id: &str) -> Option<EditorTab> {
             "graph" => Some(EditorTab::GraphEditor(key.to_string())),
             "curve" => Some(EditorTab::CurveEditor(key.to_string())),
             "blendspace" => Some(EditorTab::BlendSpace(key.to_string())),
+            "table" => Some(EditorTab::Table(key.to_string())),
             // Always parses, even for a panel id nothing registers this
             // session: the tab must keep its place in the tree and degrade
             // visibly, not vanish and quietly reshape the user's layout.
@@ -115,6 +117,7 @@ pub enum LayoutProfile {
     BlendSpace,
     Curve,
     Mesh,
+    Table,
 }
 
 /// Marker tab id standing in for the document strip inside a *stored*
@@ -217,6 +220,7 @@ pub fn profile_of(tab: &EditorTab, graph_domain: Option<GraphDomain>) -> Option<
         EditorTab::MeshEditor(_) => LayoutProfile::Mesh,
         EditorTab::CurveEditor(_) => LayoutProfile::Curve,
         EditorTab::BlendSpace(_) => LayoutProfile::BlendSpace,
+        EditorTab::Table(_) => LayoutProfile::Table,
         EditorTab::GraphEditor(_) => match graph_domain {
             Some(d) if d.is_animation_family() => LayoutProfile::AnimGraph,
             _ => LayoutProfile::ScriptGraph,
@@ -270,9 +274,10 @@ impl ReadyLayout {
             LayoutProfile::Scene => Self::LevelDesign,
             LayoutProfile::AnimGraph => Self::Animation,
             LayoutProfile::ScriptGraph => Self::Scripting,
-            LayoutProfile::BlendSpace | LayoutProfile::Curve | LayoutProfile::Mesh => {
-                Self::AssetEditing
-            }
+            LayoutProfile::BlendSpace
+            | LayoutProfile::Curve
+            | LayoutProfile::Mesh
+            | LayoutProfile::Table => Self::AssetEditing,
         }
     }
 

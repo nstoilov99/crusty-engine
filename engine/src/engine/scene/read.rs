@@ -76,9 +76,13 @@ pub fn read_prefab_with(
 ) -> Result<ReadScene, String> {
     let mut messages = Vec::new();
     let prefab = Prefab::parse(registry, file, &mut messages)?;
-    let (name, mut entities) = (prefab.name, prefab.entities);
+    let (name, mut entities, editor) = (prefab.name, prefab.entities, prefab.editor);
     give_ids(&mut entities, path, &mut messages);
-    let file = SceneFile { name, entities };
+    let file = SceneFile {
+        name,
+        entities,
+        editor,
+    };
     let mut scene = with_links(registry, file, path, read, messages)?;
     all_below_the_first(&scene.file.entities, &mut scene.parents)?;
     Ok(scene)

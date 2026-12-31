@@ -16,7 +16,7 @@ use super::row_layout::FIELD_H;
 
 pub(super) const ROW_H: f32 = 24.0;
 /// The name above those of one group.
-const GROUP_H: f32 = 20.0;
+pub(super) const GROUP_H: f32 = 20.0;
 const ICON: f32 = 16.0;
 
 /// One that can be picked.
@@ -313,7 +313,8 @@ fn nothing_row(ui: &mut Ui, id: Id, name: &str, is_current: bool) -> bool {
     clicked
 }
 
-fn group_row(ui: &mut Ui, name: &str) {
+/// The caption above those of one group.
+pub(super) fn group_row(ui: &mut Ui, name: &str) {
     let width = ui.available().width();
     let rect = ui.allocate(Vec2::new(width, GROUP_H));
     let style = ui.style();

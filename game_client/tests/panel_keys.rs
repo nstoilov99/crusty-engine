@@ -713,7 +713,7 @@ fn the_panel_does_not_open_while_its_last_tab_is_carried() {
 }
 
 /// The panel that comes back covers the row that is being renamed. The rename
-/// goes on when the row is seen again.
+/// goes on meanwhile, and when the row is seen again.
 #[test]
 fn showing_the_panel_over_a_rename_does_not_end_it() {
     if vulkan_support().is_none() {
@@ -740,7 +740,7 @@ fn showing_the_panel_over_a_rename_does_not_end_it() {
             r#"Tap(key: F2)"#,
             r#"Type("Go")"#,
             HIDE_THE_PANEL,
-            &format!("AssertWidget(widget: \"{ROW}/rename\", exists: false)"),
+            &format!("AssertWidget(widget: \"{ROW}/rename\", value: \"Go\")"),
             HIDE_THE_PANEL,
             &format!("AssertWidget(widget: \"{ROW}/rename\", value: \"Go\")"),
         ],
@@ -825,7 +825,7 @@ fn a_hidden_field_does_not_keep_the_keyboard() {
     }
     let dir = project("keys-hidden-field", &[]);
     let mut steps = vec![r#"Click(widget: "dock/hierarchy/search")"#];
-    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 5]);
+    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 8]);
     steps.extend([
         r#"Type("Du")"#,
         r#"AssertWidget(widget: "dock/assets/search", value: "Du")"#,

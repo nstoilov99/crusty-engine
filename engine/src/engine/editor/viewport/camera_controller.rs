@@ -97,6 +97,8 @@ pub struct EditorCamera {
     consumed_input: bool,
     /// Whether we're in an active drag operation (started in viewport, button still held)
     is_active_drag: bool,
+    /// The drag draws a box around objects, and the camera stays.
+    drags_box: bool,
     /// How far the mouse went during the drag, in pixels
     drag_travel: f32,
 }
@@ -121,6 +123,7 @@ impl EditorCamera {
             current_mode: CameraControlMode::None,
             consumed_input: false,
             is_active_drag: false,
+            drags_box: false,
             drag_travel: 0.0,
         }
     }
@@ -230,6 +233,11 @@ impl EditorCamera {
         self.is_active_drag
     }
 
+    /// Whether the drag draws a box: the camera stays, and the cursor is needed to see where.
+    pub fn drags_box(&self) -> bool {
+        self.is_active_drag && self.drags_box
+    }
+
     /// Resets the active drag state
     ///
     /// Call this when the window loses focus or when the viewport becomes unusable
@@ -274,6 +282,10 @@ impl EditorCamera {
         // - End drag when all buttons are released
         if viewport_hovered && any_camera_button && !self.is_active_drag {
             self.is_active_drag = true;
+            let held = |[a, b]: [KeyCode; 2]| input.is_key_pressed(a) || input.is_key_pressed(b);
+            self.drags_box = lmb
+                && held([KeyCode::ControlLeft, KeyCode::ControlRight])
+                && held([KeyCode::AltLeft, KeyCode::AltRight]);
             self.drag_travel = 0.0;
         } else {
             // The frame that lets go still belongs to the drag.
@@ -290,6 +302,11 @@ impl EditorCamera {
         if !self.is_active_drag && !viewport_hovered {
             self.current_mode = CameraControlMode::None;
             return false;
+        }
+
+        if self.drags_box() {
+            self.current_mode = CameraControlMode::None;
+            return true;
         }
 
         let alt = input.is_key_pressed(KeyCode::AltLeft) || input.is_key_pressed(KeyCode::AltRight);
@@ -643,6 +660,37 @@ mod tests {
         camera.focus_on(Vec3::X * 500.0, 100.0);
         camera.set_pose(CameraPose::of_scene_camera(Vec3::Z, Vec3::Y));
         assert_eq!(camera.target(), Vec3::new(0.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn a_drag_with_ctrl_and_alt_draws_a_box_and_leaves_the_camera() {
+        use winit::event::ElementState;
+        use winit::keyboard::KeyCode as Key;
+        for (keys, drags_box) in [
+            (&[Key::ControlLeft, Key::AltLeft][..], true),
+            (&[Key::AltLeft][..], false),
+        ] {
+            let mut camera = EditorCamera::new(800.0, 600.0);
+            let mut input = InputManager::new();
+            input.handle_mouse_move(0.0, 0.0);
+            for key in keys {
+                input.handle_keyboard(Some(*key), ElementState::Pressed);
+            }
+            let left = MouseButton::Left;
+            input.handle_mouse_button(left, ElementState::Pressed);
+            let before = camera.position();
+            for i in 1..5 {
+                input.clear_transient_state();
+                input.handle_mouse_move(10.0 * i as f32, 0.0);
+                camera.update(&input, 0.016, true, false, 1.0);
+                assert!(camera.is_active_drag());
+                assert_eq!(camera.drags_box(), drags_box);
+            }
+            assert_eq!(camera.position() == before, drags_box);
+            input.handle_mouse_button(left, ElementState::Released);
+            camera.update(&input, 0.016, true, false, 1.0);
+            assert!(!camera.drags_box());
+        }
     }
 
     #[test]

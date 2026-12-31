@@ -147,6 +147,23 @@ fn a_press_inside_the_menu_is_left_alone() {
 }
 
 #[test]
+fn what_lies_between_a_popup_and_its_button_is_outside() {
+    let anchor = Rect::from_min_size(Pos2::new(300.0, 100.0), Vec2::new(80.0, 24.0));
+    let popup = Rect::from_min_size(Pos2::new(100.0, 40.0), Vec2::new(190.0, 200.0));
+    let closes_it = |at: Pos2| {
+        let mut ctx = Context::new();
+        ctx.begin_frame(input_at(0.0, vec![Event::PointerMoved(at)]));
+        ctx.modal_push_from(menu_id(), anchor, popup);
+        ctx.end_frame();
+        ctx.begin_frame(input_at(0.1, vec![button(at, MouseButton::Primary, true)]));
+        ctx.modal_dismissed(menu_id()).is_some()
+    };
+    assert!(!closes_it(Pos2::new(150.0, 200.0)), "in the popup");
+    assert!(!closes_it(Pos2::new(320.0, 110.0)), "on its button");
+    assert!(closes_it(Pos2::new(320.0, 200.0)), "below the button");
+}
+
+#[test]
 fn escape_pops_one_surface_and_is_consumed() {
     let outer = Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::new(200.0, 200.0));
     let inner = Rect::from_min_size(Pos2::new(280.0, 120.0), Vec2::new(160.0, 100.0));

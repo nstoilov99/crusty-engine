@@ -14,15 +14,15 @@ use super::instances::{swap_all, swap_lists, ListEdit};
 use crate::engine::assets::asset_source::{
     clean, filename_of, free_file_name, name_in_folder, AssetFiles,
 };
-use crate::engine::ecs::components::{EditorVisibility, Name as EntityName, Transform};
-use crate::engine::ecs::hierarchy::{children_of, id_of, NotInScene};
+use crate::engine::ecs::components::{Name as EntityName, Transform};
+use crate::engine::ecs::hierarchy::{id_of, NotInScene};
 use crate::engine::ecs::ComponentRegistry;
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::{id_in, Link, Override, TRANSFORM};
 use crate::engine::scene::prefab::new_instance;
 use crate::engine::scene::scene_format::parse_id;
 use crate::engine::scene::scene_serializer::serialize_subtree;
-use crate::engine::scene::{EntityData, Prefab};
+use crate::engine::scene::{EditorData, EntityData, Prefab};
 
 /// The question for the name of the file, with which it begins: a link names its prefab by
 /// that, so it is hard to change later.
@@ -131,6 +131,7 @@ pub fn variant_of(
         name: root.name.clone(),
         description: String::new(),
         entities: vec![root],
+        editor: EditorData::default(),
     })
 }
 
@@ -227,6 +228,7 @@ pub fn make_prefab(
         name: entities[0].name.clone(),
         description: String::new(),
         entities,
+        editor: EditorData::default(),
     };
     Ok((prefab, command))
 }
@@ -408,27 +410,13 @@ impl MakePrefabCommand {
     }
 
     fn swap(&mut self, doc: &mut SceneDocument) -> Result<Vec<Uuid>, String> {
-        // What the user has hidden is in no file.
-        let mut hidden = Vec::new();
-        let mut open: Vec<_> = doc.find(self.root).into_iter().collect();
-        while let Some(entity) = open.pop() {
-            open.extend(children_of(doc.world, entity));
-            let shown = doc.world.get::<&EditorVisibility>(entity).ok();
-            let id = id_of(doc.world, entity).and_then(|id| self.ids.get(&id));
-            hidden.extend(shown.zip(id).map(|(shown, id)| (*id, *shown)));
-        }
         swap_lists(doc, &mut self.unseen)?;
         let done = swap_all(doc, self.root, &mut self.other);
         if done.is_err() {
             swap_lists(doc, &mut self.unseen)?;
             return done;
         }
-        for (id, shown) in hidden {
-            if let Some(entity) = doc.find(id) {
-                // Not undone: the ids are other ones, and the rest is as it was.
-                let _ = doc.world.insert_one(entity, shown);
-            }
-        }
+        doc.roots.change_ids(|id| self.ids.get(&id).copied());
         let ids = std::mem::take(&mut self.ids).into_iter();
         self.ids = ids.map(|(now, next)| (next, now)).collect();
         done

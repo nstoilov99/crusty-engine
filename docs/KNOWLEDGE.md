@@ -233,7 +233,7 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   a millimetre in a frame. When the emitter moves, `plankton_simulate.comp` takes the way
   it went off those in the air, so that they stay where they are in the world.
 - **The gizmo's library computes around the place that the camera had when the drag
-  began** (`GizmoHandler::origin`).
+  began** (`Drag::origin`).
 - **Keep the skinned position's `w`.** It is the sum of the joint weights, which
   need not be 1 in a mesh file, and 0 for a vertex without any. The perspective
   divide takes it out; `vec4(position.xyz, 1.0)` moves the vertex.
@@ -415,6 +415,21 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
 - **Nothing done while playing enters the history** (`set_recording`), which outlives Play and
   Stop. Stop reads the snapshot before it touches the world. If that fails, the game is paused and
   the snapshot stays, and the scene cannot leave the front until it is back.
+- **The gizmo moves one handle, and the selected entities follow it.** The library never sees them.
+  The handle is in the middle of `Selection::topmost`, in the world; from where it was when the drag
+  began `Held` works out the place of each entity below its parent. A step of a drag is one
+  `ChangeCommand::transforms` for all, always of the same field, or the history would end the edit.
+- **A box selects what is in it as a whole** (`viewport::in_box`): one that only had to touch would
+  always take the floor. An instance of a prefab counts as one thing.
+- **Folders, the eye and the lock are lists of ids** (`scene/editor_data.rs`), in the field `editor` at the
+  end of the file, and `Roots` has them while the scene is open. They are edits as all others: undone,
+  and unsaved until a save. What is gone from the scene is left out by a save, but not while a prefab is missing. A package
+  has no such field.
+- **`EditorHidden` and `EditorLocked` follow from those lists.** `SceneDocument::apply_flags` gives them to the entities after
+  each command and in `sync`. Never insert one yourself: use an `OutlinerCommand`.
+  Ask `is_marked`, which also looks at what an entity is below.
+- **Play clears what is hidden** (`PlayModeSnapshot::take`), as the package shows it, and Stop brings it back.
+- **A folder is for roots only.** `Place::folder` says which, so every move, copy and undo carries it.
 - **During a gizmo drag no shortcut acts.** Half a drag is no state of the scene: a save or an undo
   there would give the number of a saved state to something else. Play, a save from elsewhere and
   another tab end the drag first (`App::finish_gizmo_drag`). It also ends when its handles or the
@@ -468,6 +483,12 @@ press for the game.
   `from_window_kind`). It does not ask for the rest: add its state to `documents_to_save` and
   `close_document` there, and its save to `save_secondary_editor` in `app.rs`. That gives it the
   dot on its tab, the question on close and its line in the exit dialog.
+- **It also needs a copy in `app/autosave.rs`:** `text_to_copy` gives what a save would write, without
+  changing the document, and `restore` opens it from another place and calls its `mark_unsaved`, so
+  that no undo makes it look saved. `CopyOf::at` in `editor/autosave.rs` knows it by its extension.
+  `work_of_each_kind_comes_back_after_a_crash` goes through all kinds.
+- **A copy goes as soon as its original is saved or closed**, and all of them when the editor closes
+  itself (`prepare_exit`). What ends it in another way leaves them for the next start.
 - **Save All is a close of nothing** (`CloseTarget::Nothing`): the same list and the same save as
   the exit. The status bar's "N unsaved" shows that list.
 - **Slow work goes to `game_client/src/app/background.rs`:** one job at a time runs on a thread
@@ -491,14 +512,14 @@ press for the game.
 ### Layout profiles (per-document layouts)
 
 The dock has one tree per *document kind* (`dock_crusty::LayoutProfile`: `Scene`, `AnimGraph`,
-`ScriptGraph`, `BlendSpace`, `Curve`, `Mesh`); the focused document picks which one is live.
+`ScriptGraph`, `BlendSpace`, `Curve`, `Mesh`, `Table`); the focused document picks which one is live.
 Gotchas:
 
 - **The `documents` marker is never rendered.** A stored (inactive) profile tree holds the tab id
   `documents` where its document strip goes; `swap_profile` splices the real document tabs in
   there. Every default tree has exactly one marker (test-pinned); a stored tree that lost its
   marker falls back to `default_tree`. A marker that leaks into the live tree is stripped on load.
-- **Gather rule.** Document tabs (`viewport:*`, `graph:*`, `curve:*`, `blendspace:*`, `mesh:*`,
+- **Gather rule.** Document tabs (`viewport:*`, `graph:*`, `curve:*`, `blendspace:*`, `mesh:*`, `table:*`,
   `ia:*`, `mc:*` — `is_document`) live in one leaf. Docking one beside another works until the next
   swap, which gathers every document back into the incoming profile's strip (strip order, then
   strays in traversal order). Side panels stay in whichever profile tree they were docked in.
@@ -813,6 +834,27 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **`tests/data/component_files.txt` was written by the code before M18.2** and is never written
   again. Differences since are in `component_files_changes.txt`: `WRITE_COMPONENT_FILES=1` writes
   that one, and its diff is what a reviewer reads.
+
+## Table Gotchas (M18.6)
+
+- **A new table:** a struct with `#[derive(Schema)]` and flat fields in `game_shared`, `impl TableRow` with its path, one line in
+  `table::types()`, and the file. Nothing else has to know it: the cook packs it and the client reads it.
+- **A field without a value is a mistake,** unlike in a scene. A new field needs `#[schema(missing = …)]`, or the files have to get it.
+- **A row is known by its key,** also in the database later. A new key is a new row, and the old one is gone.
+- **`range` is a check here** and not only a limit of the editor. Give a number an upper end too, if the server loops or adds with it:
+  a radius of 1000 km is a finite number, and Nova would look at a billion cells.
+- **The hash is pinned** in `game_shared/tests/tables.rs`. If the number of the sample changes without its text, clients and servers of two
+  builds refuse each other over the same rows. That of `abilities.table` changes with each new number in it.
+
+- **In the grid only the cells in sight are built.** What belongs to a cell for longer, such as the text that somebody types, is in
+  `TableEditorState`. A cell that is scrolled or filtered away closes and gives its text to its row.
+- **The details are drawn before a click in the grid counts.** A number field there takes its text when it loses the keys, in the frame of
+  the click, and that number belongs to the row that was marked until then.
+- **For a key at the start of a frame ask `text_was_focused`.** `text_focused` is false until the field that has the keys is drawn, and
+  the grid would take the Enter that ends a text. A dialog is a reason to leave the keys alone too: `input_blocked_by_modal`, since
+  `modal_any_open` knows only menus and lists.
+- **The rows keep their order while the pointer is down** (`hold_order`). The press ends an edit, by which a sorted row can move, and the
+  click would end on another one.
 
 ## Node Graph Patterns (Task 40)
 
@@ -1426,9 +1468,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   name takes the first free `<name>#n`, in row order (an entity named
   `Player#2` keeps its name wherever it stands; the next `Player` is
   `Player#3`), and a name with nothing to read is `unnamed`. Graph nodes
-  follow the same rule in node-id order: it is
+  follow the same rule in node-id order, and a folder is a row as any other: it is
   `crusty_gui::ui_tree::unique_segments`. A row's parts are under it: `entities/Player/expand`,
-  `/visible`, `/rename`, and its context menu's items
+  `/visible`, `/locked`, `/rename`, and its context menu's items
   `entities/Player/context/Delete`.
 - **Scrolled away is not missing.** A hierarchy row, an asset or a graph
   node outside the visible part of its panel is in the tree with an empty
@@ -1473,7 +1515,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   under `content/`: `dock/assets/items/graphs|runner_demo.graph`,
   `dock/assets/folders/graphs`. The tab is then
   `dock/graph:graphs|runner_demo.graph`. `default.input` opens Project Settings.
-  The command palette's "File: Open Scene" also opens the Assets tab.
+  Or by the command palette: `Tap(key: KeyP, with: [ControlLeft, ShiftLeft])`, the name, Enter.
 - **At 1280x720 the bottom panel covers the end of a long Hierarchy.** Scroll
   to the row, or start with `Tap(key: Space, with: [ControlLeft])`, which
   hides the panel.
@@ -1722,10 +1764,25 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **A frame of `bench_100k` takes about half a second** in a debug build on
   lavapipe, most of it shadows. Keep the captured frames few.
 
+## Command Palette Gotchas
+
+- **A command is a line in `command_palette/commands.rs`**, in the order that the palette lists them in,
+  with an `EditorAction` that `handle_editor_action` does. Its id is in the user's preferences: never
+  give it to another command. What is in the menu bar already is `EditorAction::Menu(…)`.
+- **When it would do nothing, `App::why_not` says why**, and the palette shows that instead of its keys.
+  Do not add one that only tells the user that it is not built. `why_not_in` has the reasons of the
+  document in front, `why_not_in_scene` those of the scene. The Edit menu goes by the same
+  `App::edit_menu_of`: change what a document can do there, not in one of the two.
+- **It is open for one scene** (`palette_scene`): when another one comes in front, it closes, because its
+  entities are gone.
+- **The key that opens it is taken before the panels are drawn**, so `CrustyGui::expect_popup` keeps the
+  keys of that frame from them.
+- **A kind of asset that no editor opens** is shown in the asset browser (`App::open_asset`).
+
 ## Debug Views (M15.1)
 
 - **Keys 2 to 9** with the pointer over the editor's viewport (0 goes back), the command palette's
-  "Render: Debug View …", and `--debug-view <name>` in a headless run show one
+  "Debug View: …", and `--debug-view <name>` in a headless run show one
   target instead of the picture. The names are in `DebugView::ALL`.
 - **A byte in the picture is the value times 255,** except in the albedo view, which
   shows colours. So a capture can be measured (in the editor without the grid, which
@@ -1737,7 +1794,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   (64 and more). The squares are the tiles, the steps along the ground the slices.
 - **A new view** is a variant with an entry in `DebugView::ALL` (name and label; the
   palette commands come from the list), a case in the shader and a key at the same place
-  in `input_handler::DEBUG_VIEW_KEYS`. One of a new target also needs that target in
+  in `input_handler::DEBUG_VIEW_KEYS` and `command_palette/commands.rs::VIEW_KEYS`. One of a new target also needs that target in
   `PassInputs`, in the pass's `rebind` and in the reads it declares to the graph. The
   shader has the frame's uniforms and lights in set 1.
 

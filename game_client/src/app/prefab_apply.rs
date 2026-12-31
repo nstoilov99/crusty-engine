@@ -187,14 +187,12 @@ impl App {
             console.push(LogMessage::error(error));
         }
         // Else nobody knows why the scene is unsaved.
-        let text = match count {
-            0 => return,
-            1 => "1 applied change is the prefab's now".to_string(),
-            count => format!("{count} applied changes are the prefab's now"),
-        };
-        console.push(LogMessage::info(format!(
-            "{name}: {text}. Save it to keep that."
-        )));
+        if count > 0 {
+            let changes = changes(count);
+            console.push(LogMessage::info(format!(
+                "{name}: {changes} applied. Save it to keep that."
+            )));
+        }
     }
 
     /// A tab was closed. What was applied in it, or to it, is an override as any other.
