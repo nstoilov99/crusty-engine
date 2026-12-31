@@ -537,9 +537,16 @@ press for the game.
 - **An Inspector row edits only when the user does.** A row that normalizes, clamps or
   fills in a default while it is drawn marks the scene unsaved as soon as its entity is selected.
   `a_look_at_an_object_is_no_edit` draws every component with odd values.
-- **While the game runs the Inspector's widgets are texts:** a script reads them with
-  `AssertWidget(…, text: …)` and not `value`. Runtime state is under `Live`:
+- **While the game runs the Inspector still edits values,** and nothing else: `App::edit_in_game` takes only
+  commands that are `is_of_values`. They do not enter the history, and Stop brings the scene back. It calls
+  `interrupt_edit` first, or a number that is half typed would go into the scene after it: the objects have the same ids.
+  Physics makes a body only once, so an edit of a Transform, Rigid Body or Collider has to go through `physics::BeforeEdit`.
+- **What the game made without an id cannot be edited,** as no command can name it, and its widgets are texts: a script reads them with
+  `AssertWidget(…, text: …)` and not `value`. So is runtime state, which is under `Live`:
   `dock/inspector/Live/Character Movement/Speed`.
+  What a graph spawns from a prefab has one.
+- **The game has no keys while a text field of the editor has them,** nor one that is still held after that.
+  Whatever gives it the mouse ends that (`give_mouse_to_game`).
 
 ### Layout profiles (per-document layouts)
 
