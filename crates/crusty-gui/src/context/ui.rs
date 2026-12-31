@@ -685,6 +685,23 @@ impl<'a> Ui<'a> {
         self.spacing = spacing;
     }
 
+    /// `rows` draws rows, one below the other, that fill `panel`: their tooltips are beside it.
+    /// The outermost panel counts, as a list in it has no room around it.
+    pub(crate) fn rows_of_panel<R>(&mut self, panel: Rect, rows: impl FnOnce(&mut Ui) -> R) -> R {
+        let before = self.ctx.tooltip.rows;
+        if self.panel_of_rows().is_none() {
+            self.ctx.tooltip.rows = Some((self.area, panel));
+        }
+        let result = rows(self);
+        self.ctx.tooltip.rows = before;
+        result
+    }
+
+    pub(crate) fn panel_of_rows(&self) -> Option<Rect> {
+        let (area, panel) = self.ctx.tooltip.rows?;
+        (area == self.area).then_some(panel)
+    }
+
     /// Run `f` in a nested left-to-right layout starting at the current
     /// cursor. The cursor advances in the parent direction by the bounding
     /// box of whatever the children produced.

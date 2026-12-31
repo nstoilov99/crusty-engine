@@ -98,6 +98,12 @@ impl Button {
         self
     }
 
+    /// It makes something new: `+ Add` in the bar of a panel, and `+ Add Track` below the
+    /// list that gets one more, at its left edge. In both it is as wide as its words.
+    pub fn add(ui: &Ui, label: impl Into<String>) -> Self {
+        Self::new(label).icon(ui.ctx().icons.add)
+    }
+
     /// Override the icon's colour: white for one with colours of its own.
     pub fn icon_tint(mut self, tint: Color) -> Self {
         self.icon_tint = Some(tint);
@@ -172,8 +178,8 @@ impl Button {
         self.variant(ButtonVariant::Ghost)
     }
 
-    /// The button is on: the selection surface, with an accent line under the
-    /// label or, without a label, an accent icon.
+    /// The button is on: the gray ground of what is chosen, with the accent line
+    /// at its bottom. The same with and without a label.
     pub fn toggled(mut self, on: bool) -> Self {
         self.toggled = on;
         self
@@ -341,11 +347,7 @@ impl Button {
                 press: p.selection_fill,
                 border: Color::TRANSPARENT,
                 border_hover: Color::TRANSPARENT,
-                text: if self.text.is_empty() {
-                    p.accent_active
-                } else {
-                    p.selection_text
-                },
+                text: p.selection_text,
             }
         } else {
             match self.variant {
@@ -408,7 +410,7 @@ impl Button {
             RectShape::fill(rect, style.rounding.widget, fill)
         }
         .with_stroke(style.metrics.border, stroke);
-        if self.toggled && self.enabled && !self.text.is_empty() {
+        if self.toggled && self.enabled {
             let rounding = style.rounding.widget;
             ui.painter().selected_segment(rect, rounding, &style);
         } else {
@@ -435,7 +437,10 @@ impl Button {
                 rect: ui.ctx().snap_square(center, ICON),
                 uv_min: Pos2::new(0.0, 0.0),
                 uv_max: Pos2::new(1.0, 1.0),
-                tint: self.icon_tint.unwrap_or(text_color),
+                tint: match self.toggled {
+                    true => text_color,
+                    false => self.icon_tint.unwrap_or(text_color),
+                },
                 texture,
             };
             ui.ctx_mut().paint.push(icon);
