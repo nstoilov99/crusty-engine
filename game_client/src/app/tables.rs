@@ -109,6 +109,17 @@ impl App {
                 is_wanted = std::mem::take(&mut table.wants_publish);
             }
         }
+        // A script can run on any project, and its settings can name a server with people on it.
+        let is_named = || {
+            let args: Vec<String> = std::env::args().collect();
+            let named = crate::net_config::connect_addr(&args);
+            named.is_some_and(|it| it.host == play.host && it.module == play.module)
+        };
+        if is_wanted && self.core.output.is_headless() && !is_named() {
+            let text = "Publish Data failed: a headless run publishes only to its --connect";
+            self.editor.console.messages.push(LogMessage::error(text));
+            return;
+        }
         if let Some(port) = server.ok().filter(|_| is_wanted) {
             let command = publish_data_command(port, &play.module);
             self.data_rx = Some((crate::listen_server::run(command), abilities_file()));

@@ -546,6 +546,9 @@ fn read_override(
     else {
         return wrong(node, "this is no change, like Set(…)");
     };
+    if let Some(node) = node.field("value").filter(|_| change == "Remove") {
+        return wrong(node, "a 'Remove' has no value");
+    }
     let known = match change {
         "Remove" => &["at", "path"][..],
         _ => &["at", "path", "value"],

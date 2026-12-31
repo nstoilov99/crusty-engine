@@ -1774,9 +1774,10 @@ fn a_component_goes_with_those_that_need_it() {
     assert_eq!(has_sound, [false, true]);
     let text = scene.text();
     assert!(!text.contains("CharacterMovement") && !text.contains("RigidBody"));
-    for _ in 0..4 {
+    scene.undo();
+    assert_eq!(scene.text(), before);
+    for _ in 0..3 {
         scene.undo();
-        assert!(before.len() >= scene.text().len());
     }
     let remove = targets(&scene, &entities).remove("Transform");
     run(&mut scene, remove);

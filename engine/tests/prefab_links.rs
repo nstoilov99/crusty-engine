@@ -376,6 +376,11 @@ fn an_override_that_makes_no_sense_is_refused() {
         (r#"Set(at: [], path: [], value: 1)"#, "'Set' cannot"),
         (r#"Put(at: [], path: [Name], value: 1)"#, "'Put' cannot"),
         (r#"Remove(at: [], path: [Name])"#, "'Remove' cannot"),
+        // It would be there twice, once the change is an Add.
+        (
+            r#"Remove(at: [], path: [Component("a")], value: 7)"#,
+            "'Remove' has no value",
+        ),
         (
             r#"Remove(at: [], path: [Field("a")])"#,
             "a path starts with",
