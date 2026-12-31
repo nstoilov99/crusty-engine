@@ -640,14 +640,15 @@ fn render_brush(ui: &mut Ui, icon: Option<TextureId>, mode: &mut SculptMode, key
             property_row(ui, label, |ui| {
                 let width = ui.available_size().x;
                 let field = DragValue::new(value).range(range).speed(0.5).unit(unit);
-                let field = field.decimals(if is_share { 0 } else { 1 });
+                // Metres have their digits from the unit; a share is whole.
+                let field = if is_share { field.decimals(0) } else { field };
                 let field = field.width(width).height(FIELD_H);
                 let field = field.range_line(is_share).fill(ui.style().palette.input);
                 let field = field.show(ui);
                 if field.hovered {
                     let key = |action| keymap.chord_label(action).unwrap_or_default();
-                    let title = format!("{label} ({} and {})", key(less), key(more));
-                    Tooltip::new(&title).meta(tip).show_for(ui, field.rect);
+                    let text = format!("{label} ({} and {})\n{tip}", key(less), key(more));
+                    Tooltip::new(text).show_for(ui, field.rect);
                 }
             });
             ui.add_space(4.0);

@@ -241,7 +241,7 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> MenuAction {
                 }
                 // What destroys is the last of its block, after a line.
                 ui.separator();
-                if ui.menu_item_blocked("Delete", Some(&key(Action::DELETE)), edit.delete) {
+                if ui.menu_item_danger("Delete", Some(&key(Action::DELETE)), edit.delete) {
                     action = MenuAction::Delete;
                 }
 

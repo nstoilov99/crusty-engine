@@ -4493,6 +4493,9 @@ impl App {
                         save_name: save_row,
                     },
                 );
+                // The document tabs are the row below the menus, and are drawn with the
+                // dock: Tab goes to them from here.
+                let strip_tab_place = ui.ctx().memory.tab_place();
                 let toolbar_action = main_toolbar(
                     ui,
                     crusty_toolbar_rect,
@@ -4537,6 +4540,7 @@ impl App {
                         .min_tab_width(dock_crusty::MIN_TAB_W)
                         .tab_bar_height(dock_crusty::TAB_BAR_H)
                         .strip(crusty_strip_rect)
+                        .strip_tab_place(strip_tab_place)
                         .can_join(&dock_crusty::can_join)
                         .dirty_tabs(&dirty_tabs, theme.palette.status.warning)
                         .min_panel_width(&dock_crusty::min_panel_width)
@@ -5043,6 +5047,8 @@ impl App {
                         components,
                         icons,
                         dock_rect,
+                        // The one of the entity whose values the Inspector shows.
+                        |ty| ty.read(world, sel.primary()?),
                     );
                 }
                 {
