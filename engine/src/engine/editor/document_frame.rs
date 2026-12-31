@@ -12,7 +12,7 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::widgets::{show_tooltip_for, Splitter};
+use crusty_gui::widgets::{show_tooltip_for, Button, Popup, Splitter};
 
 pub struct DocumentFrame<'a> {
     pub path: &'a str,
@@ -35,7 +35,22 @@ pub struct Part<'a> {
     /// A file stem in `engine/icons`.
     pub icon: &'a str,
     pub color: Color,
+    /// What can be done with it, at the end of the header.
+    pub menu: Option<PartMenu<'a>>,
 }
+
+/// The menu of a part of a document. Its button has a word, so that nobody takes it for the
+/// menu of the file, which is three dots.
+pub struct PartMenu<'a> {
+    /// On the button, and its name for a script: `Row`.
+    pub word: &'a str,
+    pub tip: &'a str,
+    /// The rows of the menu.
+    pub entries: &'a dyn Fn(&mut Ui),
+}
+
+/// The least width of the menu of a part.
+const PART_MENU_W: f32 = 196.0;
 
 impl DocumentFrame<'_> {
     /// The canvas runs first so its selection is visible in Details this frame.
@@ -150,15 +165,41 @@ impl DocumentFrame<'_> {
         };
         let top = ui.cursor();
         let mut header = header(ui, tile);
-        let size = file_menu::SIZE;
+        let menu = self.part.as_ref().and_then(|part| part.menu.as_ref());
+        let caret = menu.map(|menu| Button::new(menu.word).caret().tooltip(menu.tip));
+        let size = match &caret {
+            Some(caret) => Vec2::new(caret.desired_size(ui).x, file_menu::SIZE.y),
+            None if self.file.is_elsewhere() => Vec2::ZERO,
+            None => file_menu::SIZE,
+        };
         let middle = (header.line.min.y + header.small.max.y) * 0.5;
         let button = Pos2::new(header.line.max.x - size.x, middle - size.y * 0.5);
         for line in [&mut header.line, &mut header.small] {
             line.max.x = (button.x - 6.0).max(line.min.x);
         }
         header.say(ui, name, kind);
-        let more = icon("more");
-        self.file.show(ui, Rect::from_min_size(button, size), more);
+        // A menu opens under the header, and not over its second line.
+        let below = ui.cursor().y;
+        let place = Rect::from_min_size(button, size);
+        match (menu, caret) {
+            (Some(menu), Some(caret)) => {
+                let list = Id::new(("part actions", self.path));
+                ui.name_next(menu.word);
+                let caret = caret.open(Popup::is_open(ui, list)).at(place).show(ui);
+                if caret.clicked {
+                    Popup::toggle(ui, list);
+                }
+                // The right edges meet: the panel ends there.
+                let left = (place.max.x - PART_MENU_W).min(place.min.x);
+                let anchor =
+                    Rect::from_min_max(Pos2::new(left, place.min.y), Pos2::new(place.max.x, below));
+                Popup::new(list, anchor, PART_MENU_W)
+                    .opener(caret.id)
+                    .show(ui, |ui| (menu.entries)(ui));
+            }
+            _ if self.file.is_elsewhere() => {}
+            _ => self.file.show(ui, place, below, icon("more")),
+        }
         let rect = Rect::from_min_max(top, Pos2::new(button.x, ui.cursor().y));
         let tip = match self.part {
             Some(_) => format!("{name}\n{}", self.path),

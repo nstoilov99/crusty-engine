@@ -6,7 +6,7 @@ use std::path::Path;
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
-use crusty_gui::math::{Rect, Vec2};
+use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::widgets::Popup;
 
@@ -31,6 +31,7 @@ pub struct FileMenu {
     chosen: Cell<Option<FileAction>>,
     own: Vec<Own>,
     chosen_own: Cell<Option<usize>>,
+    is_elsewhere: bool,
 }
 
 /// An entry of the document itself, above those of its file: what it says, and why it is
@@ -49,6 +50,7 @@ impl FileMenu {
             chosen: Cell::new(None),
             own: Vec::new(),
             chosen_own: Cell::new(None),
+            is_elsewhere: false,
         }
     }
 
@@ -65,8 +67,20 @@ impl FileMenu {
         self.chosen_own.take()
     }
 
-    /// The button at `rect`, and its menu.
-    pub(super) fn show(&self, ui: &mut Ui, rect: Rect, icon: Option<TextureId>) {
+    /// The header has no button for it: the document has a menu of its own for its file, in
+    /// which it shows these [`entries`](Self::entries).
+    pub fn elsewhere(mut self) -> Self {
+        self.is_elsewhere = true;
+        self
+    }
+
+    pub(super) fn is_elsewhere(&self) -> bool {
+        self.is_elsewhere
+    }
+
+    /// The button at `rect`, and its menu, which opens at `below`: under the header, and
+    /// not over its second line.
+    pub(super) fn show(&self, ui: &mut Ui, rect: Rect, below: f32, icon: Option<TextureId>) {
         const NAME: &str = "File Actions";
         let menu = Id::new(("file actions", &self.path));
         ui.name_next(NAME);
@@ -78,37 +92,40 @@ impl FileMenu {
         if button.clicked {
             Popup::toggle(ui, menu);
         }
+        // The longest of the own ones: "Reset to Defaults".
+        let width = if self.own.is_empty() { 168.0 } else { 196.0 };
+        let anchor = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, below.max(rect.max.y)));
+        Popup::new(menu, anchor, width)
+            .opener(button.id)
+            .show(ui, |ui| self.entries(ui));
+    }
+
+    /// The rows of the menu: those of the document, a line, and those of the file.
+    pub fn entries(&self, ui: &mut Ui) {
+        use FileAction::*;
         let missing = self.asset.is_none();
         let missing = missing.then_some("The asset browser does not know the file");
-        let chosen = &self.chosen;
-        // The longest of the own ones: "Reset Row to Defaults".
-        let width = if self.own.is_empty() { 168.0 } else { 196.0 };
-        Popup::new(menu, button.rect, width)
-            .opener(button.id)
-            .show(ui, |ui| {
-                use FileAction::*;
-                for (at, own) in self.own.iter().enumerate() {
-                    if ui.menu_item_blocked(own.label, None, own.why_not) {
-                        self.chosen_own.set(Some(at));
-                    }
-                }
-                if !self.own.is_empty() {
-                    ui.separator();
-                }
-                for (label, action) in [
-                    ("Show in Assets", Show),
-                    ("Open Folder", OpenFolder),
-                    ("Copy Path", CopyPath),
-                    ("Open in Default App", OpenInApp),
-                    ("Reimport", Reimport),
-                ] {
-                    let missing = missing.filter(|_| action != CopyPath);
-                    let is_there = action != Reimport || is_source(&self.path);
-                    if is_there && ui.menu_item_blocked(label, None, missing) {
-                        chosen.set(Some(action));
-                    }
-                }
-            });
+        for (at, own) in self.own.iter().enumerate() {
+            if ui.menu_item_blocked(own.label, None, own.why_not) {
+                self.chosen_own.set(Some(at));
+            }
+        }
+        if !self.own.is_empty() {
+            ui.separator();
+        }
+        for (label, action) in [
+            ("Show in Assets", Show),
+            ("Open Folder", OpenFolder),
+            ("Copy Path", CopyPath),
+            ("Open in Default App", OpenInApp),
+            ("Reimport", Reimport),
+        ] {
+            let missing = missing.filter(|_| action != CopyPath);
+            let is_there = action != Reimport || is_source(&self.path);
+            if is_there && ui.menu_item_blocked(label, None, missing) {
+                self.chosen.set(Some(action));
+            }
+        }
     }
 
     /// Whether `action` was chosen in this frame, for the one that does it itself.
