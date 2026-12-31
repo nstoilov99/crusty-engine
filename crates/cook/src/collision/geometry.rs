@@ -466,8 +466,8 @@ fn assign_and_emit(
     chunks.collect()
 }
 
-/// Its triangles, each in the chunks that it overlaps. Its corners are already shared, so it
-/// needs no welding. `name` is another one for each prop.
+/// Its triangles, each in the chunks that it overlaps. They are not welded: a prop touches no
+/// other, and its mesh is made for this. `name` is another one for each prop.
 fn add_prop(
     chunks: &mut BTreeMap<(i32, i32), ChunkBuild>,
     shape: &CollisionMeshGeometry,
