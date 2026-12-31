@@ -36,13 +36,14 @@ float scene_depth_here(vec2 slope) {
     return mix(rows.x, rows.y, part.y);
 }
 
-// By how much a depth may be rounded. Far away that is more than any share of it: 1 cm at
-// 100 m and 1 m at 1 km.
+// By how much the depth of a slope may be rounded. At the horizon that is more than any
+// share of it.
 const float ROUNDING = 1e-7;
 
 // Whether nothing of the scene is in front of this pixel, or by this share of the depth at
 // most: what is on a surface is rounded in another way than the surface. Reversed: nearer is
 // larger.
 bool is_in_front(float share, vec2 slope) {
-    return gl_FragCoord.z >= scene_depth_here(slope) * (1.0 - share) - ROUNDING;
+    float rounded = min(ROUNDING, abs(slope.x) + abs(slope.y));
+    return gl_FragCoord.z >= scene_depth_here(slope) * (1.0 - share) - rounded;
 }

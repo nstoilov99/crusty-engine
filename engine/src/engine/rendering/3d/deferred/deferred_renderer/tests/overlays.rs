@@ -40,6 +40,20 @@ fn lines(stage: &Stage, lines: &[[Vec3; 2]], can_be_hidden: bool) -> DebugDrawDa
     data
 }
 
+/// The outline of the frame's first thing.
+fn green(first: &Thing) -> Outline {
+    Outline {
+        first: vec![DrawnInstance {
+            instance: 0,
+            mesh: 0,
+            model: first.model,
+        }],
+        first_color: [0.0, 1.0, 0.0],
+        scale: 1.0,
+        ..Default::default()
+    }
+}
+
 fn lit(picture: &[[u8; 4]]) -> usize {
     picture.iter().filter(|pixel| pixel[1] > 8).count()
 }
@@ -68,16 +82,6 @@ fn what_is_drawn_over_the_picture_stands_still_when_the_scene_jitters() {
     let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
     let [entity] = some_entities();
     let thing = turned(entity, &cube);
-    let green = |things: &[Thing]| Outline {
-        first: vec![DrawnInstance {
-            instance: 0,
-            mesh: 0,
-            model: things[0].model,
-        }],
-        first_color: [0.0, 1.0, 0.0],
-        scale: 1.0,
-        ..Default::default()
-    };
     let across = [[
         PLACE - Vec3::new(0.0, 5.0, 2.0),
         PLACE + Vec3::new(0.0, 5.0, 3.0),
@@ -104,7 +108,7 @@ fn what_is_drawn_over_the_picture_stands_still_when_the_scene_jitters() {
             _ => DebugDrawData::empty(),
         };
         stage.outline = match what {
-            "an outline" | "that of the ground" => green(&things),
+            "an outline" | "that of the ground" => green(&things[0]),
             _ => Outline::default(),
         };
         let camera = match what {
@@ -250,6 +254,45 @@ fn a_line_that_comes_out_behind_an_edge_is_not_seen_through_it() {
         assert!(lit(&picture) > 20, "{jitter}: they go on past it");
         let through = (0..depth.len()).filter(|&at| depth[at] > 0.0 && picture[at][1] > 8);
         assert_eq!(through.count(), 0, "{jitter}");
+    }
+}
+
+#[test]
+fn what_is_close_behind_a_far_wall_is_hidden() {
+    let Some(mut stage) = dark() else {
+        return;
+    };
+    let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+    let entities: [_; 2] = some_entities();
+    let camera = front().view();
+    let flat = |entity: usize, away, side| Thing {
+        entity: entities[entity],
+        mesh: &cube,
+        model: Mat4::from_translation(PLACE + Vec3::X * away)
+            * Mat4::from_scale(Vec3::new(0.01, side, side)),
+        palette: &[],
+    };
+    let (behind, wall) = (flat(0, 490.2, 100.0), flat(1, 490.0, 400.0));
+    let across = [Vec3::new(490.2, -80.0, -9.0), Vec3::new(490.2, 80.0, 9.0)];
+    let across = [across.map(|at| PLACE + at)];
+    for jitter in [Vec2::ZERO].into_iter().chain((0..SAMPLES).map(jitter)) {
+        stage.jitter = jitter;
+        stage.outline = green(&behind);
+        let mut greenest = |things: &[Thing]| {
+            stage.draw(&camera, things);
+            stage.picture().iter().map(|pixel| pixel[1]).max()
+        };
+        let (seen, hidden) = (greenest(&[behind]), greenest(&[behind, wall]));
+        assert_eq!(seen, Some(255));
+        assert!(
+            hidden < Some(200),
+            "an outline is pale, {jitter}: {hidden:?}"
+        );
+        stage.outline = Outline::default();
+        stage.lines = lines(&stage, &across, true);
+        stage.draw(&camera, &[wall]);
+        assert_eq!(lit(&stage.picture()), 0, "a line, {jitter}");
+        stage.lines = DebugDrawData::empty();
     }
 }
 
