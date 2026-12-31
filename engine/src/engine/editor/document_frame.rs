@@ -97,6 +97,7 @@ impl DocumentFrame<'_> {
         ui.heavier_text(|ui| {
             ui.run_at(rect, Direction::TopDown, id, opts, |ui| {
                 ScrollArea::new(ui.available_size().y)
+                    .auto_shrink(false)
                     .inset(0.0)
                     .show(ui, |ui| {
                         let tone = NodeTone {
