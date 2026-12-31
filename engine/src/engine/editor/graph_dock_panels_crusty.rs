@@ -24,8 +24,7 @@ use crusty_gui::widgets::{ComboBox, ScrollArea, SelectableValue, TextEdit};
 use super::anim_preview::AnimPreview;
 use super::graph_bone_figure::{moved_bones, paint_figure};
 use super::graph_editor::{
-    alias_name, pin_type_label, prop_display, variable_use_nodes, CanvasScope, DetailsRename,
-    GraphDomain, GraphEditorState,
+    alias_name, CanvasScope, DetailsRename, GraphDomain, GraphEditorState, Renamed,
 };
 use super::graph_editor_crusty::{
     anim_state_name, config_rows, inline_widget, is_changed, is_input_changed, node_doc, pick_of,
@@ -34,8 +33,8 @@ use super::graph_editor_crusty::{
 use super::graph_node_look::node_icon;
 use super::graph_pickers::Pick;
 use super::graph_problems::{problems, Problem};
+use super::graph_variable_crusty::variable_body;
 use super::icons::paint_icon;
-use super::object_values::may_be_per_object;
 use super::property_panel::field_edges;
 use super::theme::tokens::{neutral_tone, node_tone, NodeTone};
 use super::theme::Palette;
@@ -119,6 +118,16 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
     } = ctx;
     if !ui.ctx().input.pointer_down {
         state.flush_prop_edit(registry);
+        state.flush_var_default_edit(registry);
+    }
+    // A name that was typed for what is not shown any more goes to that, as
+    // it does on a click elsewhere.
+    let shown = shown_here(state);
+    if let Some(d) = state
+        .details_rename
+        .take_if(|d| Some(&d.of) != shown.as_ref())
+    {
+        commit_name(state, registry, &d.of, &d.buf);
     }
     let st = ui.style();
     let pad = st.spacing.padding;
@@ -188,14 +197,24 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
     }
 }
 
+/// The one thing that the panel is about, if it is about one.
+fn shown_here(state: &GraphEditorState) -> Option<Renamed> {
+    let mut nodes = (state.selection.iter()).filter(|id| state.doc.node(**id).is_some());
+    match (nodes.next(), nodes.next()) {
+        (Some(id), None) => Some(Renamed::Node(*id)),
+        (None, _) => state.vars.selected.clone().map(Renamed::Variable),
+        _ => None,
+    }
+}
+
 /// The read-only inputs the bodies draw against.
-struct BodyCtx<'a> {
-    registry: &'a NodeRegistry,
+pub(super) struct BodyCtx<'a> {
+    pub registry: &'a NodeRegistry,
     resolvers: DocResolvers<'a>,
     mesh_assets: &'a [String],
     auto_mesh: Option<&'a str>,
-    anim: Option<&'a AnimPreview>,
-    root: Id,
+    pub anim: Option<&'a AnimPreview>,
+    pub root: Id,
 }
 
 impl BodyCtx<'_> {
@@ -210,7 +229,7 @@ impl BodyCtx<'_> {
 }
 
 /// A section that names nodes, each once.
-fn node_list(
+pub(super) fn node_list(
     ui: &mut Ui,
     state: &GraphEditorState,
     ctx: &BodyCtx,
@@ -285,57 +304,6 @@ fn summary_body(
     }
 }
 
-/// The strip's selected variable, read back as a declaration. Read-only on
-/// purpose: its editor is the Variables panel's footer, and a third rename
-/// surface would be one more thing to keep from fighting.
-fn variable_body(
-    ui: &mut Ui,
-    state: &GraphEditorState,
-    ctx: &BodyCtx,
-    slug: &str,
-    st: &Style,
-    locate: &mut Option<u64>,
-) {
-    let Some(decl) = state.doc.variable(slug) else {
-        return;
-    };
-    let icon = state.library.icon("node-variable");
-    let kind = format!("Variable \u{b7} {}", pin_type_label(&decl.ty));
-    header(
-        ui,
-        icon,
-        &node_tone("Data", None),
-        &decl.label,
-        Some(&kind),
-        st,
-    );
-    section(ui, "Value", st);
-    let default = decl
-        .default
-        .as_ref()
-        .map(prop_display)
-        .unwrap_or_else(|| "\u{2014}".to_string());
-    read_row(ui, "Default", &default, st, st.palette.text_mono);
-    if decl.per_object && may_be_per_object(state.domain, &decl.ty) {
-        read_row(ui, "Set on", "Each object", st, st.palette.text);
-    }
-    value_now(ui, ctx.anim, slug, st);
-    if let Some(group) = &decl.group {
-        read_row(ui, "Group", group, st, st.palette.text);
-    }
-    if decl.slug != decl.label {
-        read_row(ui, "Saved as", &decl.slug, st, st.palette.text_mono);
-    }
-    let mut uses = variable_use_nodes(&state.doc, slug);
-    uses.dedup();
-    if uses.is_empty() {
-        section(ui, "Used by", st);
-        caption(ui, "No node uses it.", st);
-    } else {
-        node_list(ui, state, ctx, "Used by", &uses, st, locate);
-    }
-}
-
 /// One node: what it is and what it does, its values in groups, and what it
 /// is connected to. The values are the same rows, with the same widgets, as
 /// on the node itself, plus those the node leaves out.
@@ -382,7 +350,8 @@ fn node_body(
         ANIM_STATE_TYPE_ID | ANIM_STATE_ALIAS_TYPE_ID
     ) {
         let cell = labelled_row(ui, "Name", st);
-        name_row(ui, state, registry, n, cell, ctx.root);
+        let of = Renamed::Node(n.id);
+        name_row(ui, state, registry, of, &shown_name(n), cell, ctx.root);
     }
     if n.type_id == ANIM_TRANSITION_TYPE_ID {
         let rule = state.doc.regions.get(&n.id).map_or(0, |r| r.nodes.len());
@@ -602,7 +571,7 @@ fn limb_rows(
 }
 
 /// What the variable `slug` is at this moment, while the graph plays.
-fn value_now(ui: &mut Ui, anim: Option<&AnimPreview>, slug: &str, st: &Style) {
+pub(super) fn value_now(ui: &mut Ui, anim: Option<&AnimPreview>, slug: &str, st: &Style) {
     let Some(param) = anim.and_then(|a| a.params.iter().find(|p| p.slug == slug)) else {
         return;
     };
@@ -703,7 +672,7 @@ fn ends_of(doc: &GraphDoc, node: u64, pin: &str, output: bool) -> Vec<u64> {
 }
 
 /// A row with its label drawn; the rest of it, for the value.
-fn labelled_row(ui: &mut Ui, label: &str, st: &Style) -> Rect {
+pub(super) fn labelled_row(ui: &mut Ui, label: &str, st: &Style) -> Rect {
     let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.control_height));
     row_label(ui, row, label, st);
     let (left, right) = edges_of(row, st);
@@ -837,76 +806,65 @@ fn preview_mesh_row(
 
 /// The Name entry: one text field over a draft that lives on the state, so
 /// typing survives frames; committed on Enter or on losing a focus it had,
-/// as one `SetNodeTitle` (never per keystroke). Until edited, the field
-/// shows the name as the canvas spells it.
-fn name_row(
+/// as one edit (never per keystroke). Until edited, the field shows the name
+/// that the thing has.
+pub(super) fn name_row(
     ui: &mut Ui,
     state: &mut GraphEditorState,
     registry: &NodeRegistry,
-    n: &NodeInst,
+    of: Renamed,
+    shown: &str,
     cell: Rect,
     root: Id,
 ) {
-    let shown = shown_name(n);
-    let mut draft = None;
-    if let Some(d) = state.details_rename.take() {
-        if d.node == n.id {
-            draft = Some(d);
-        } else if d.seen_focus {
-            // Selecting another node while typing is a blur: the text goes
-            // to the node it was typed for, exactly as clicking away would.
-            commit_title(state, registry, d.node, &d.buf);
-        }
-    }
-    let seen_focus = draft.as_ref().is_some_and(|d| d.seen_focus);
-    let mut buf = draft.map(|d| d.buf).unwrap_or_else(|| shown.clone());
+    let draft = state.details_rename.take_if(|d| d.of == of);
+    let had_focus = draft.is_some();
+    let mut buf = draft.map_or_else(|| shown.to_string(), |d| d.buf);
     let (mut submitted, mut cancelled, mut focused) = (false, false, false);
     let field_bg = ui.style().palette.input;
-    ui.run_at(
-        cell,
-        Direction::TopDown,
-        root.with(("graph_details_name", n.id)),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        },
-        |ui| {
-            ui.name_next("name");
-            let out = TextEdit::new(&mut buf)
-                .width(cell.width())
-                .fill(field_bg)
-                .show_full(ui);
-            submitted = out.submitted;
-            cancelled = out.cancelled;
-            focused = out.focused;
-        },
-    );
+    let id = match &of {
+        Renamed::Node(id) => root.with(("graph_details_name", *id)),
+        Renamed::Variable(slug) => root.with(("graph_details_name", slug.as_str())),
+    };
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    ui.run_at(cell, Direction::TopDown, id, options, |ui| {
+        ui.name_next("name");
+        let out = TextEdit::new(&mut buf)
+            .width(cell.width())
+            .fill(field_bg)
+            .show_full(ui);
+        submitted = out.submitted;
+        cancelled = out.cancelled;
+        focused = out.focused;
+    });
     if cancelled {
         return;
     }
-    if submitted || (seen_focus && !focused) {
-        commit_title(state, registry, n.id, &buf);
-        return;
-    }
-    if focused {
-        state.details_rename = Some(DetailsRename {
-            node: n.id,
-            buf,
-            seen_focus: true,
-        });
+    if submitted || (had_focus && !focused) {
+        commit_name(state, registry, &of, &buf);
+    } else if focused {
+        state.details_rename = Some(DetailsRename { of, buf });
     }
 }
 
-/// Apply a typed name to `node` as one undo entry — unless it is blank or
-/// already what the canvas shows for that node.
-fn commit_title(state: &mut GraphEditorState, registry: &NodeRegistry, node: u64, buf: &str) {
+/// Give what `of` says the typed name, as one undo entry — unless it is blank,
+/// already its name, or the thing is gone.
+fn commit_name(state: &mut GraphEditorState, registry: &NodeRegistry, of: &Renamed, buf: &str) {
     let text = buf.trim();
-    let Some(current) = state.doc.node(node).map(shown_name) else {
-        return;
+    let now = match of {
+        Renamed::Node(id) => state.doc.node(*id).map(shown_name),
+        Renamed::Variable(slug) => state.doc.variable(slug).map(|v| v.label.clone()),
     };
-    if !text.is_empty() && text != current {
-        state.set_node_title(node, Some(text.to_string()), registry);
+    if text.is_empty() || now.is_none_or(|now| now == text) {
+        return;
     }
+    match of {
+        Renamed::Node(id) => state.set_node_title(*id, Some(text.to_string()), registry),
+        Renamed::Variable(slug) => state.rename_variable(slug, text, registry),
+    };
 }
 
 /// The name the canvas spells for a state or alias — the Name row's baseline.
@@ -978,7 +936,7 @@ fn domain_label(domain: GraphDomain) -> &'static str {
     }
 }
 
-fn ui_scale(st: &Style) -> f32 {
+pub(super) fn ui_scale(st: &Style) -> f32 {
     (st.metrics.row_height / BASE_ROW_H).max(0.1)
 }
 
@@ -1019,7 +977,7 @@ pub(super) fn header(
 }
 
 /// The start of a group of rows: a hairline, and what they are about.
-fn section(ui: &mut Ui, title: &str, st: &Style) {
+pub(super) fn section(ui: &mut Ui, title: &str, st: &Style) {
     let s = ui_scale(st);
     let row = ui.allocate(Vec2::new(ui.available().width(), 30.0 * s));
     let line = Rect::from_min_size(
@@ -1187,7 +1145,7 @@ fn paragraph(ui: &mut Ui, text: &str, color: Color, st: &Style) {
 }
 
 /// A note in place of what is not there. It is read, so it is not dimmer than a label.
-fn caption(ui: &mut Ui, text: &str, st: &Style) {
+pub(super) fn caption(ui: &mut Ui, text: &str, st: &Style) {
     let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.row_height));
     ui.painter().text(
         Pos2::new(row.min.x, row.center().y - st.fonts.body * TEXT_MID),
@@ -1274,5 +1232,27 @@ mod tests {
         doc.edges.remove(0);
         doc.edges.push(wire(1, 3));
         assert_eq!(ends_of(&doc, 1, "out", true), [5, 3]);
+    }
+    #[test]
+    fn details_show_what_was_chosen_last_and_take_a_typed_name() {
+        let mut reg = NodeRegistry::new();
+        node_graph_types::register_std_nodes(&mut reg).unwrap();
+        let mut state = super::super::graph_editor::test_state("graphs/test.graph");
+        state.doc.nodes.push(node(7, "print"));
+        let score = state.add_variable("Score", PinType::Int, &reg);
+        state.select_only(7);
+        assert_eq!(shown_here(&state), Some(Renamed::Node(7)));
+        state.choose_variable(Some(score.clone()));
+        let shown = Renamed::Variable(score.clone());
+        assert_eq!(shown_here(&state).as_ref(), Some(&shown));
+        assert!(state.vars.asks_details, "opens Details");
+
+        let depth = state.stack.undo_len();
+        commit_name(&mut state, &reg, &shown, " Points ");
+        // The same again, or nothing, is no edit.
+        commit_name(&mut state, &reg, &shown, "Points");
+        commit_name(&mut state, &reg, &shown, "  ");
+        assert_eq!(state.doc.variable(&score).unwrap().label, "Points");
+        assert_eq!(state.stack.undo_len(), depth + 1);
     }
 }

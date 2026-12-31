@@ -344,7 +344,7 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     let widths = Widths {
         snaps: snap_tools_of(ctx.settings).map(|(tool, _, step)| tool.width_for(ui, *step)),
         view: view_button.desired_size(ui).x,
-        speed: split_width(ui, &speed, SPLIT_BUTTON_W),
+        speed: split_width(ui, SPLIT_ICON_W, &speed, SPLIT_BUTTON_W),
     };
     // In play mode the camera is the game's, and there is nothing to turn.
     let turns = ctx.play.camera_is_the_editors();
@@ -1118,6 +1118,7 @@ fn transform_tools(
 /// The three kinds of snapping, each with what switches it and its step.
 fn snap_tools_of(settings: &mut ViewportSettings) -> [(SnapTool, &mut bool, &mut f32); 3] {
     let grid = SnapTool {
+        id: Id::new(("vp_snap", "grid snap")),
         name: "grid snap",
         tooltip: "Grid snapping",
         icon: "snap-grid",
@@ -1126,9 +1127,11 @@ fn snap_tools_of(settings: &mut ViewportSettings) -> [(SnapTool, &mut bool, &mut
         steps: GRID_SNAP_VALUES,
         range: GRID_SNAP_RANGE,
         speed: 0.01,
+        switch_w: SPLIT_ICON_W,
         width: SPLIT_BUTTON_W,
     };
     let rotation = SnapTool {
+        id: Id::new(("vp_snap", "rotation snap")),
         name: "rotation snap",
         tooltip: "Rotation snapping",
         icon: "snap-angle",
@@ -1137,9 +1140,11 @@ fn snap_tools_of(settings: &mut ViewportSettings) -> [(SnapTool, &mut bool, &mut
         steps: ROTATION_SNAP_VALUES,
         range: ROTATION_SNAP_RANGE,
         speed: 0.5,
+        switch_w: SPLIT_ICON_W,
         width: SPLIT_BUTTON_W,
     };
     let scale = SnapTool {
+        id: Id::new(("vp_snap", "scale snap")),
         name: "scale snap",
         tooltip: "Scale snapping",
         icon: "snap-scale",
@@ -1148,6 +1153,7 @@ fn snap_tools_of(settings: &mut ViewportSettings) -> [(SnapTool, &mut bool, &mut
         steps: SCALE_SNAP_VALUES,
         range: SCALE_SNAP_RANGE,
         speed: 0.01,
+        switch_w: SPLIT_ICON_W,
         width: SPLIT_BUTTON_W,
     };
     let s = settings;
@@ -1390,33 +1396,38 @@ fn paint_icon_centered(
     }
 }
 
-/// One kind of snapping: a button that switches it, and the menu of its steps.
-struct SnapTool {
+/// One kind of snapping: a button that switches it, and the menu of its steps. Every
+/// editor that snaps has this one.
+pub(super) struct SnapTool {
+    pub id: Id,
     /// Its path in the UI tree.
-    name: &'static str,
-    tooltip: &'static str,
-    icon: &'static str,
-    fallback: &'static str,
-    unit: &'static str,
-    steps: &'static [f32],
-    range: RangeInclusive<f32>,
+    pub name: &'static str,
+    pub tooltip: &'static str,
+    pub icon: &'static str,
+    /// The word on the switch of one without an icon.
+    pub fallback: &'static str,
+    pub unit: &'static str,
+    pub steps: &'static [f32],
+    pub range: RangeInclusive<f32>,
     /// Of a drag over the custom step.
-    speed: f64,
+    pub speed: f64,
+    /// How wide the switch is.
+    pub switch_w: f32,
     /// The least: it is as wide as its value needs.
-    width: f32,
+    pub width: f32,
 }
 
 impl SnapTool {
     /// How wide it is: as its longest step needs, whatever `step` is now, so that choosing
     /// another moves nothing beside it. Only a longer one that somebody typed makes it wider.
-    fn width_for(&self, ui: &mut Ui, step: f32) -> f32 {
+    pub fn width_for(&self, ui: &mut Ui, step: f32) -> f32 {
         let steps = self.steps.iter().copied().chain([step]);
-        let widths = steps.map(|step| split_width(ui, &self.text(step), self.width));
+        let widths = steps.map(|step| split_width(ui, self.switch_w, &self.text(step), self.width));
         widths.fold(self.width, f32::max)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn show(
+    pub fn show(
         &self,
         ui: &mut Ui,
         at: Pos2,
@@ -1426,7 +1437,7 @@ impl SnapTool {
         step: &mut f32,
         off: Option<&str>,
     ) {
-        let id = Id::new(("vp_snap", self.name));
+        let id = self.id;
         // The state in words too: the colour alone must not say it.
         let (state, click) = match *on {
             true => ("on", "Click to switch it off."),
@@ -1436,7 +1447,6 @@ impl SnapTool {
             "{}: {state}\n{click} Hold Ctrl to turn it round.",
             self.tooltip
         );
-        // The number is as readable while the snapping is off: this says what is so now.
         let hint = match *on {
             true => "Snapping is on. Choose another step here.",
             false => "Snapping is off. Click the icon to switch it on, or choose a step here.",
@@ -1447,7 +1457,7 @@ impl SnapTool {
             Rect::from_min_size(at, Vec2::new(width, BUTTON_H)),
             icons.get(self.icon).copied(),
             self.fallback,
-            Some(*on),
+            Some((*on, self.switch_w)),
             &self.text(*step),
             self.name,
             [&tooltip, &steps],
@@ -1523,17 +1533,17 @@ struct Split {
     list: Response,
 }
 
-/// How wide a split button is for `value`, and at least `least`.
-fn split_width(ui: &mut Ui, value: &str, least: f32) -> f32 {
+/// How wide a split button is for `value` beside a part of `switch_w`, and at least `least`.
+fn split_width(ui: &mut Ui, switch_w: f32, value: &str, least: f32) -> f32 {
     let text = ui.painter().measure_text(value, VALUE_FONT, None).x;
     let [before, after] = SPLIT_VALUE_PAD;
-    (SPLIT_ICON_W + before + text.ceil() + after).max(least)
+    (switch_w + before + text.ceil() + after).max(least)
 }
 
 /// Shared chrome for split buttons: an icon that switches something and,
 /// beside it, a value with the arrow of a list. Tab goes to each of the two:
 /// Enter or Space presses it, and Alt+Down opens the list from either.
-/// `on` is the state of one whose icon switches something, and `None` for one
+/// `switch` is the state and the width of one whose icon switches something, and `None` for one
 /// that is only a value: its two parts are one button then. `tooltips` are
 /// those of the switch and of the list. `off`: why it cannot be used now.
 #[allow(clippy::too_many_arguments)]
@@ -1542,15 +1552,16 @@ fn split_button_chrome(
     total_rect: Rect,
     icon: Option<TextureId>,
     fallback: &str,
-    on: Option<bool>,
+    switch: Option<(bool, f32)>,
     value_text: &str,
     name: &str,
     tooltips: [&str; 2],
     id: Id,
     off: Option<&str>,
 ) -> Split {
+    let on = switch.map(|(on, _)| on);
     let enabled = on == Some(true);
-    let between = total_rect.min.x + SPLIT_ICON_W;
+    let between = total_rect.min.x + switch.map_or(SPLIT_ICON_W, |(_, width)| width);
     let icon_rect = Rect::from_min_max(total_rect.min, Pos2::new(between, total_rect.max.y));
     let dropdown_rect = match on {
         Some(_) => Rect::from_min_max(Pos2::new(between, total_rect.min.y), total_rect.max),
@@ -1610,10 +1621,11 @@ fn split_button_chrome(
     let list_rounding = if on.is_some() { right } else { rounding };
     ui.painter()
         .rect_filled(total_rect, rounding, style.palette.header);
-    // On: the look of every tool that is on, the fill and the line under it,
-    // and the icon as bright as text. Off: no fill, and the icon gray.
+    // On: the look of every tool that is on, the fill and the line under both
+    // parts, which are as bright as text. Off: no fill, and both gray, so that a
+    // step beside a switch that is off does not look like one that is used.
     if enabled && usable {
-        ui.painter().selected_segment(icon_rect, left, &style);
+        ui.painter().selected_segment(total_rect, rounding, &style);
     }
     if on.is_some() {
         ui.painter().line_segment(
@@ -1624,9 +1636,8 @@ fn split_button_chrome(
         );
     }
 
-    // Only what cannot be used now is as dim as something disabled. A snapping
-    // that is switched off still shows its step, to read and to change: that it is on
-    // is said by the line under its icon.
+    // Only what cannot be used now is as dim as something disabled: the step of a
+    // snapping that is switched off can still be read, and changed.
     let palette = style.palette;
     let tint = match (usable, enabled) {
         (false, _) => palette.text_disabled,
@@ -1634,9 +1645,10 @@ fn split_button_chrome(
         (true, false) => palette.text_secondary,
     };
     paint_icon_centered(ui, icon_rect, icon, fallback, tint);
-    let value_color = match usable {
-        true => palette.text,
-        false => palette.text_disabled,
+    let value_color = match on {
+        Some(_) => tint,
+        None if usable => palette.text,
+        None => palette.text_disabled,
     };
     let text_h = ui.painter().measure_text(value_text, VALUE_FONT, None).y;
     let value_at = Pos2::new(

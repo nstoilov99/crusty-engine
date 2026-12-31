@@ -55,7 +55,7 @@ pub struct UnsavedItem {
 pub struct SaveTarget<'a> {
     pub name: &'a str,
     pub unsaved: bool,
-    /// Why it can not be saved now.
+    /// Why it can not be saved now, in a few words.
     pub blocked: Option<&'a str>,
     /// The shortcut, when it has one.
     pub key: Option<&'a str>,
@@ -72,6 +72,8 @@ const UNSAVED_DOT: f32 = 6.0;
 /// Unsaved items in the list before it only counts the rest.
 const LISTED: usize = 12;
 const UNSAVED_MENU_W: f32 = 280.0;
+/// The most that the reason why Save is off takes.
+const REASON_MAX_W: f32 = 260.0;
 /// The least room the running task needs.
 const TASK_MIN_W: f32 = 60.0;
 
@@ -156,6 +158,7 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     rx = hairline(ui, rx, cy);
 
     let (left, mut action) = save_button(ui, rx + 4.0, chip_y, &ctx);
+    let left = save_reason(ui, left - 4.0, cy, &ctx);
     let left = unsaved_button(ui, left - 4.0, chip_y, &ctx, &mut action);
 
     if let Some(task) = ctx.task {
@@ -332,6 +335,25 @@ fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, Men
         false => MenuAction::None,
     };
     (rect.min.x, action)
+}
+
+/// Why Save is off, with its right edge at `right`. Returns its left edge. While the game
+/// runs the bar says that already.
+fn save_reason(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx) -> f32 {
+    let is_edited = ctx.play.mode == PlayMode::Edit;
+    let Some(reason) = ctx.save.blocked.filter(|_| is_edited) else {
+        return right + 4.0;
+    };
+    let text = ui
+        .painter()
+        .elide(reason, WORD_SIZE, REASON_MAX_W, Elide::End);
+    let at = Pos2::new(right - word_width(ui, &text), cy - WORD_SIZE * 1.25 * 0.5);
+    let color = ui.style().palette.text_secondary;
+    let used = ui.painter().text(at, &text, WORD_SIZE, color, None);
+    let id = ui.alloc_id("save reason");
+    ui.name_next("save reason");
+    ui.record(id, WidgetKind::Label, reason, Rect::from_min_size(at, used));
+    at.x - 4.0
 }
 
 /// The word on the chip of a bottom panel.

@@ -110,6 +110,7 @@ pub mod graph_prefs;
 #[cfg(feature = "editor")]
 mod graph_problems;
 pub mod graph_state_store;
+mod graph_variable_crusty;
 /// The 45-A P6b variables model: declarations, their edits and their undo
 /// behavior. Test-only — the panel that drives them is P6c.
 #[cfg(test)]

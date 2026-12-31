@@ -189,8 +189,6 @@ pub struct TableEditorState {
     saved: HashMap<String, Value>,
     /// The columns that the user took out of the grid, in the list "Columns".
     hidden: Vec<Name>,
-    /// How many of the others the grid has room for. The panel says it: it knows the widths.
-    room: Option<usize>,
     stack: EditStack<TableEdit>,
     pub view: View,
     /// The cell on which the arrow keys work. Its row is the one with the details.
@@ -251,7 +249,6 @@ impl TableEditorState {
             marked: marked.map(|((key, _), field)| (key.clone(), field.key.clone())),
             saved: table.rows().iter().cloned().collect(),
             hidden: Vec::new(),
-            room: None,
             table,
             stack: EditStack::new(),
             view: View::default(),
@@ -300,17 +297,10 @@ impl TableEditorState {
         columns
     }
 
-    /// Those that the user wants to see, whether there is room for them or not.
-    pub fn chosen_columns(&self) -> Vec<&'static schema::Field> {
+    /// The columns of the grid: those that the user wants to see.
+    pub fn columns(&self) -> Vec<&'static schema::Field> {
         let mut columns = self.all_columns();
         columns.retain(|field| !self.hidden.contains(&field.key));
-        columns
-    }
-
-    /// The columns of the grid: the chosen ones that have room, whole.
-    pub fn columns(&self) -> Vec<&'static schema::Field> {
-        let mut columns = self.chosen_columns();
-        columns.truncate(self.room.unwrap_or(usize::MAX).max(1));
         columns
     }
 
@@ -329,14 +319,6 @@ impl TableEditorState {
             self.hidden.push(field.clone());
         }
         self.settle_columns();
-    }
-
-    /// So many of the chosen columns have room in the grid.
-    pub fn fit_columns(&mut self, count: usize) {
-        if self.room != Some(count) {
-            self.room = Some(count);
-            self.settle_columns();
-        }
     }
 
     /// The sort and the mark are for columns that are there.

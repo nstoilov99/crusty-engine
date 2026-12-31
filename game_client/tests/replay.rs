@@ -617,7 +617,7 @@ mod editor {
             // Variables: a row, its details, the add menu and a draft.
             (frame: 27, do: Click(widget: \"dock/graph_variables/steps\")),
             (frame: 32, do: AssertNamed),
-            (frame: 32, do: AssertWidget(widget: \"dock/graph_variables/details/type\", value: \"Int\")),
+            (frame: 32, do: AssertWidget(widget: \"dock/graph_details/Type\", value: \"Int\")),
             (frame: 33, do: Click(widget: \"dock/graph_variables/add\")),
             (frame: 38, do: AssertNamed),
             (frame: 39, do: Click(widget: \"dock/graph_variables/add/Add Variable\")),

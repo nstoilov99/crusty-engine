@@ -35,6 +35,7 @@ use crusty_gui::widgets::{
 
 use super::anim_graph_preview::PANEL_INSTANCE_NAME;
 use super::anim_preview::{AnimParamEdit, AnimPreview, PANEL_INSTANCE_ID};
+use super::dialogs_crusty::{confirm_dialog, question_dialog};
 use super::graph_editor::{
     alias_is_global, alias_name, alias_states, alias_states_value, anchored_comments,
     centered_view, frame_view, nodes_captured_by_rect, opening_view, payload_reader_count,
@@ -59,7 +60,6 @@ use super::graph_wire_router::{self as router, point_polyline_distance, RouteMet
 use super::icons::paint_icon;
 use super::input_names::{InputName, InputNameField, InputPick};
 use super::keymap::{Action, ActionStatus, Context, Keymap};
-use super::row_layout::{axis_colors, icon_button};
 use super::theme::{
     category_tag_color, grid_dot, node_tone, pin_color, ramp, wire_color, NodeTone, Palette,
     GRID_DOT, GRID_MIN_GAP, GRID_STEP,
@@ -89,7 +89,7 @@ const BASE_MIN_W: f32 = 128.0;
 const BASE_MAX_W: f32 = 320.0;
 const BASE_RADIUS: f32 = 8.0;
 /// The corners of a field on a node.
-const BASE_FIELD_RADIUS: f32 = 4.0;
+pub(super) const BASE_FIELD_RADIUS: f32 = 4.0;
 /// The middle of a pin, from the edge of the node: under the middle of the
 /// title's icon.
 const BASE_PIN_INSET: f32 = 16.0;
@@ -116,7 +116,7 @@ const BASE_CONFIG_VALUE_W: f32 = 104.0;
 const BASE_CONFIG_REMOVE_W: f32 = 12.0;
 /// The text of a node against the body font of the editor: labels and values,
 /// and the title.
-const NODE_TEXT: f32 = 0.96;
+pub(super) const NODE_TEXT: f32 = 0.96;
 const NODE_TITLE: f32 = 1.05;
 /// What a row that cannot take the wire in hand is covered with.
 const NO_FIT_VEIL: f32 = 0.68;
@@ -130,7 +130,7 @@ pub(super) const TEXT_MID: f32 = 0.65;
 /// One component field of a vector input, and the space between two.
 const BASE_VEC_FIELD_W: f32 = 46.0;
 const BASE_VEC_FIELD_W_MAX: f32 = 76.0;
-const BASE_VEC_GAP: f32 = 3.0;
+pub(super) const BASE_VEC_GAP: f32 = 3.0;
 /// What a component field needs beside its digits: the strip of its axis.
 const BASE_VEC_LETTER_W: f32 = 14.0;
 const BASE_COMMENT_BAR: f32 = 18.0;
@@ -277,8 +277,9 @@ pub enum ZoomLod {
     /// 15–35% — the node's outline with its title as a block of its color.
     /// The outline is whole, so every wire still ends on its node.
     L3,
-    /// 35–50% — the same with its pins. From here down nothing is written but
-    /// the names of the nodes, which keep their size ([`far_names`]).
+    /// 35–50% — the same, with its pins while a wire is in hand. From here down
+    /// nothing is written but the names of the nodes, which keep their size
+    /// ([`far_names`]).
     L2,
     /// 50–60% — inline widgets fall back to plain values.
     L1,
@@ -946,7 +947,7 @@ fn enum_words(value: &str) -> String {
 }
 
 /// The box of each component of a vector value inside `cell`.
-fn vector_cells(cell: Rect, len: usize, gap: f32) -> impl Iterator<Item = Rect> {
+pub(super) fn vector_cells(cell: Rect, len: usize, gap: f32) -> impl Iterator<Item = Rect> {
     let n = len.max(1) as f32;
     let w = ((cell.width() - gap * (n - 1.0)) / n).max(0.0);
     (0..len).map(move |i| {
@@ -3179,8 +3180,8 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
             state.exec_picker = false;
         }
     }
-    var_confirm_dialog(ui, out.rect, state, registry);
-    payload_confirm_dialog(ui, out.rect, state, registry);
+    var_confirm_dialog(ui, state, registry);
+    payload_confirm_dialog(ui, state, registry);
 
     palette_popover(ui, out.rect, state, registry, subgraph_assets);
     find_overlay(ui, out.rect, state, &out.inner, registry);
@@ -3203,7 +3204,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
         open_palette(state, world, screen, None);
     }
     edit_popup(ui, state, registry, out.rect);
-    purge_confirm(ui, out.rect, state, registry);
+    purge_confirm(ui, state, registry);
     cheat_sheet(ui, out.rect, state, keymap);
     // The rule peek (ticket 05) draws over everything the machine owns; its
     // own transient surfaces stack above it.
@@ -3292,18 +3293,10 @@ fn palette_modal_id(state: &GraphEditorState) -> Id {
     Id::ROOT.with(("graph_palette_overlay", state.path.as_str()))
 }
 
-fn question_modal_id(state: &GraphEditorState) -> Id {
-    Id::ROOT.with(("graph_question", state.path.as_str()))
-}
-
 /// Give the pointer over `rect` to the popup `id` and to what `ui` draws from
 /// here on, and to nothing under it. The caller puts `ui`'s area back.
 fn own_pointer(ui: &mut Ui, id: Id, rect: Rect) {
-    own_pointer_at(ui, id, rect, Order::Tooltip);
-}
-
-fn own_pointer_at(ui: &mut Ui, id: Id, rect: Rect, order: Order) {
-    let area = ui.ctx_mut().memory.area_entry(id, rect.min, order);
+    let area = ui.ctx_mut().memory.area_entry(id, rect.min, Order::Tooltip);
     area.pos = rect.min;
     area.size = rect.size();
     ui.set_area(Some(id));
@@ -3810,7 +3803,7 @@ fn draw_and_interact(
     // matches modifiers exactly, which replaces the old blanket
     // `mods.is_empty()` guard — that existed only to stop Ctrl+A and Ctrl+F
     // over the canvas also framing the view.
-    // The toolbar's two buttons ask for the same, wherever the pointer is. A
+    // The toolbar's buttons ask for the same, wherever the pointer is. A
     // canvas inside a dialog is not the one they are above.
     let asked = match own_modal {
         None => {
@@ -3832,8 +3825,7 @@ fn draw_and_interact(
             *frame_request = Some(centered_view(middle, middle, size, zoom));
         }
         let frame_all = framing.contains(&Action::FIT_GRAPH) || asked == Some(FrameAsk::All);
-        let frame_sel =
-            framing.contains(&Action::FRAME_SELECTION) || asked == Some(FrameAsk::Selection);
+        let frame_sel = framing.contains(&Action::FRAME_SELECTION);
         if frame_all || frame_sel {
             // A frames everything. F frames the selection — nodes *or* the
             // selected comment/group (ruling: F applies to all canvas
@@ -6113,8 +6105,8 @@ fn rule_canvas_pass(
     ) {
         open_palette(child, world, screen, None);
     }
-    purge_confirm(ui, out.rect, child, rreg);
-    var_confirm_dialog(ui, out.rect, child, rreg);
+    purge_confirm(ui, child, rreg);
+    var_confirm_dialog(ui, child, rreg);
 
     // F8 inside the scope cycles the rule's own anchored errors.
     if let Some(forward) = cycle_error_request {
@@ -6857,7 +6849,7 @@ fn find_body(
 }
 
 /// The purge confirm step. Destructive actions confirm with a count.
-fn purge_confirm(ui: &mut Ui, rect: Rect, state: &mut GraphEditorState, registry: &NodeRegistry) {
+fn purge_confirm(ui: &mut Ui, state: &mut GraphEditorState, registry: &NodeRegistry) {
     let Some(ids) = state.purge_confirm.clone() else {
         return;
     };
@@ -6868,12 +6860,15 @@ fn purge_confirm(ui: &mut Ui, rect: Rect, state: &mut GraphEditorState, registry
         ("nodes", "them")
     };
     let question = Question {
-        title: &format!("Purge {n} unused {nodes}?"),
+        title: &format!(
+            "Purge {n} Unused {}?",
+            if n == 1 { "Node" } else { "Nodes" }
+        ),
         detail: &format!("The graph does the same without {them}."),
         verb: "Purge",
         danger: true,
     };
-    let Some(purge) = ask(ui, rect, question_modal_id(state), &question) else {
+    let Some(purge) = ask(ui, state, &question) else {
         return;
     };
     state.purge_confirm = None;
@@ -6895,100 +6890,19 @@ struct Question<'a> {
     danger: bool,
 }
 
-/// Ask a question over the canvas `rect`, which is dimmed and takes no input
-/// meanwhile. `Some(true)` to go on; `Some(false)` when it was called off: by
-/// its button, with Escape, or by a press elsewhere.
-fn ask(ui: &mut Ui, rect: Rect, modal: Id, question: &Question) -> Option<bool> {
-    let under = ui.area();
-    let answer = ask_body(ui, rect, modal, question);
-    ui.set_area(under);
-    if answer.is_some() {
-        ui.ctx_mut().modal_dismiss(modal);
-        // The buttons are gone, and the keys are the canvas's again.
-        ui.ctx_mut().clear_focus();
+/// Ask a question in a dialog of the editor. `Some(true)` to go on; `Some(false)` when it
+/// was called off.
+fn ask(ui: &mut Ui, state: &GraphEditorState, question: &Question) -> Option<bool> {
+    let Question {
+        title,
+        detail,
+        verb,
+        danger,
+    } = *question;
+    if danger {
+        return confirm_dialog(ui, [title, detail, verb], &state.library.icons);
     }
-    answer
-}
-
-fn ask_body(ui: &mut Ui, rect: Rect, modal: Id, question: &Question) -> Option<bool> {
-    if ui.ctx().modal_dismissed(modal).is_some() {
-        return Some(false);
-    }
-    let st = ui.style();
-    let pad = st.spacing.padding;
-    let font = st.fonts.body;
-    // The detail is a sentence or three of consequence, so it wraps to a fixed
-    // measure instead of stretching the dialog across the canvas.
-    let text_w = (rect.width() * 0.32).clamp(240.0, 360.0);
-    let detail_h = (ui.painter())
-        .measure_text(question.detail, st.fonts.small, Some(text_w))
-        .y;
-    let panel = Rect::from_center_size(
-        Pos2::new(rect.center().x, rect.min.y + rect.height() * 0.3),
-        Vec2::new(
-            text_w + pad * 2.0,
-            font * 1.6 + detail_h + st.metrics.control_height + pad * 3.0,
-        ),
-    );
-    ui.ctx_mut().modal_push(modal, rect);
-    // A dialog, to the host too: no shortcut of the editor acts behind it.
-    own_pointer_at(ui, modal, rect, Order::Modal);
-    {
-        let mut p = ui.painter();
-        // A scrim dims what is behind it and still shows it. Glass mode would
-        // blur the graph away entirely, and with it what the question is about.
-        p.rect_filled_translucent(
-            rect,
-            Rounding::ZERO,
-            Color::BLACK.with_alpha(st.palette.scrim_alpha),
-        );
-        p.rect_filled(panel, st.rounding.panel, st.palette.elevated);
-        p.rect_stroke(
-            panel,
-            st.rounding.panel,
-            st.metrics.border,
-            st.palette.stroke_strong,
-        );
-        let at = Pos2::new(panel.min.x + pad, panel.min.y + pad);
-        p.text(at, question.title, font, st.palette.text, None);
-        p.text(
-            Pos2::new(at.x, at.y + font * 1.6),
-            question.detail,
-            st.fonts.small,
-            st.palette.text_secondary,
-            Some(text_w),
-        );
-    }
-    let button = Vec2::new(104.0, st.metrics.control_height);
-    let buttons = Vec2::new(button.x * 2.0 + st.spacing.item, button.y);
-    let mut answer = None;
-    ui.run_at(
-        Rect::from_min_size(
-            Pos2::new(panel.max.x - pad - buttons.x, panel.max.y - pad - buttons.y),
-            buttons,
-        ),
-        Direction::LeftToRight,
-        modal.with("buttons"),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: st.spacing.item,
-        },
-        |ui| {
-            if Button::new("Cancel").exact_size(button).show(ui).clicked {
-                answer = Some(false);
-            }
-            let go = Button::new(question.verb).exact_size(button);
-            let go = if question.danger {
-                go.danger()
-            } else {
-                go.primary()
-            };
-            if go.show(ui).clicked {
-                answer = Some(true);
-            }
-        },
-    );
-    answer
+    question_dialog(ui, [title, detail, verb])
 }
 
 /// The front-most annotation under a world point — comments sit above groups,
@@ -8005,7 +7919,6 @@ const TOOLBAR_ICON: f32 = 24.0;
 #[derive(Clone, Copy, PartialEq)]
 enum FrameAsk {
     All,
-    Selection,
     /// The nodes at their own size, around what is in the middle now.
     ActualSize,
 }
@@ -8014,19 +7927,12 @@ fn frame_ask_id(state: &GraphEditorState) -> Id {
     Id::new("graph_frame_ask").with(&state.path)
 }
 
-/// A command of the toolbar as quiet text: the zoom in the font of numbers,
-/// a command in that of words. `tip` is its name, and below it what it does.
-fn toolbar_text(
-    ui: &mut Ui,
-    rect: Rect,
-    name: &str,
-    text: &str,
-    family: FontFamily,
-    tip: (&str, &str),
-) -> bool {
+/// The zoom, as a quiet number that is a button. `tip` is its name, and below it what a
+/// click does.
+fn toolbar_zoom(ui: &mut Ui, rect: Rect, text: &str, tip: &str) -> bool {
     let st = ui.style();
-    let id = ui.alloc_id(("graph_toolbar_text", name));
-    ui.name_next(name);
+    let id = ui.alloc_id("graph_toolbar_zoom");
+    ui.name_next("zoom");
     let resp = ui.interact(id, rect);
     ui.record(id, WidgetKind::Button, text, rect);
     let color = match resp.hovered {
@@ -8036,48 +7942,15 @@ fn toolbar_text(
     if resp.hovered {
         ui.painter()
             .rect_filled(rect, st.rounding.small, st.palette.hover);
-        Tooltip::new(format!("{}\n{}", tip.0, tip.1)).show_for(ui, rect);
+        Tooltip::new(tip).show_for(ui, rect);
     }
-    let px = match family {
-        FontFamily::Mono => st.fonts.small,
-        _ => st.fonts.body,
-    };
+    let (px, family) = (st.fonts.small, FontFamily::Mono);
     let size = ui.painter().measure_text_family(text, px, None, family);
     let at = Pos2::new(rect.center().x - size.x * 0.5, rect.center().y - px * 0.62);
     ui.painter().text_family(at, text, px, color, None, family);
     resp.clicked
 }
 
-/// A command as an icon, with its name and key in the first line of the
-/// tooltip and what it does below. `name` is what a script calls it. Returns
-/// whether it was clicked.
-fn toolbar_icon(
-    ui: &mut Ui,
-    state: &GraphEditorState,
-    rect: Rect,
-    icon: &str,
-    name: &str,
-    tip: (&str, &str),
-) -> bool {
-    let st = ui.style();
-    let id = ui.alloc_id(("graph_toolbar_icon", name));
-    ui.name_next(name);
-    let resp = ui.interact(id, rect);
-    ui.record(id, WidgetKind::Button, name, rect);
-    let color = match resp.hovered {
-        true => st.palette.text,
-        false => st.palette.text_secondary,
-    };
-    if resp.hovered {
-        ui.painter()
-            .rect_filled(rect, st.rounding.small, st.palette.hover);
-        Tooltip::new(format!("{}\n{}", tip.0, tip.1)).show_for(ui, rect);
-    }
-    if let Some(texture) = state.library.icon(icon) {
-        paint_icon(ui, texture, rect.center(), rect.width() * 2.0 / 3.0, color);
-    }
-    resp.clicked
-}
 /// What the mouse and the keys do on the canvas, in the line under it. With a
 /// node selected that holds a graph of its own, how to get into it comes
 /// first: it is the one of them that cannot be found by trying.
@@ -8116,8 +7989,8 @@ const BANNER_H: f32 = 40.0;
 /// Breakpoint octagon radius, as a multiple of the pin radius (GS-4).
 const BREAK_BADGE_R: f32 = 1.15;
 
-/// The graph tab's toolbar: the commands for the view on the left (Fit All,
-/// Fit Selection, the zoom) and where the document runs on the right.
+/// The graph tab's toolbar: the zoom on the left, where the document runs and
+/// Fit on the right.
 ///
 /// **No setting goes here.** A control from the Preferences ▸ Graph sections
 /// would become a competing settings surface — the panels doc's explicit
@@ -8148,48 +8021,33 @@ fn graph_toolbar(
     let pad = BASE_PAD_X * s;
     let seg_h = st.metrics.control_height.min(rect.height() - 6.0 * s);
 
-    // The two commands for the view, which had their keys alone.
     let side = TOOLBAR_ICON * s;
-    let mut x = rect.min.x + pad;
-    let title = |shown: &str, action| match keymap.chord_label(action) {
-        Some(key) => format!("{shown} ({key})"),
-        None => shown.to_string(),
-    };
     let mut asked = None;
     let place = |x: f32, width: f32| {
         let at = Pos2::new(x, rect.center().y - side * 0.5);
         Rect::from_min_size(at, Vec2::new(width, side))
     };
-    // A word: there is no icon for it that does not already mean something else.
-    let fit_w = ui.painter().measure_text("Fit", st.fonts.body, None).x;
-    let button = place(x, fit_w + 16.0 * s);
-    let tip = (
-        &*title("Fit All", Action::FIT_GRAPH),
-        "Shows the whole graph.",
-    );
-    if toolbar_text(ui, button, "Fit all", "Fit", FontFamily::Ui, tip) {
-        asked = Some(FrameAsk::All);
-    }
-    x = button.max.x + 2.0 * s;
-    let button = place(x, side);
-    let tip = (
-        &*title("Fit Selection", Action::FRAME_SELECTION),
-        "Shows what is selected, or the whole graph when nothing is.",
-    );
-    if toolbar_icon(ui, state, button, "focus", "Frame selection", tip) {
-        asked = Some(FrameAsk::Selection);
-    }
-    x = button.max.x + 2.0 * s;
     // How large the nodes are now. A click makes them their own size.
     let zoom = format!("{:.0} %", state.view.zoom * 100.0);
     let zoom_w = ui
         .painter()
         .measure_text_family("100 %", st.fonts.small, None, FontFamily::Mono)
         .x;
-    let tip = ("Zoom", "Click for 100 %.");
-    let button = place(x + 2.0 * s, zoom_w + 12.0 * s);
-    if toolbar_text(ui, button, "zoom", &zoom, FontFamily::Mono, tip) {
+    let button = place(rect.min.x + pad * 0.5, zoom_w + 12.0 * s);
+    if toolbar_zoom(ui, button, &zoom, "Zoom\nClick for 100 %.") {
         asked = Some(FrameAsk::ActualSize);
+    }
+    // At the right end, where it is above every flat canvas.
+    let title = match keymap.chord_label(Action::FIT_GRAPH) {
+        Some(key) => format!("Fit All ({key})"),
+        None => "Fit All".to_string(),
+    };
+    let fit = Button::new("Fit").tooltip(format!("{title}\nShows the whole graph."));
+    let fit_w = fit.desired_size(ui).x;
+    let place = place(rect.max.x - pad * 0.5 - fit_w, fit_w);
+    ui.name_next("Fit all");
+    if fit.at(place).show(ui).clicked {
+        asked = Some(FrameAsk::All);
     }
     if let Some(ask) = asked {
         let id = frame_ask_id(state);
@@ -8212,7 +8070,7 @@ fn graph_toolbar(
     };
     let tw = ui.painter().measure_text(shown, px, None).x;
     let chip = Rect::from_min_size(
-        Pos2::new(rect.max.x - pad - tw - pad, rect.center().y - seg_h * 0.5),
+        Pos2::new(place.min.x - pad - tw - pad, rect.center().y - seg_h * 0.5),
         Vec2::new(tw + pad, seg_h),
     );
     ui.painter().text(
@@ -9522,7 +9380,7 @@ struct VarDragPayload {
 /// and Trigger, nothing else. The compiler refuses every other type, so the
 /// picker offering one would be a lie; Trigger is the domain-typed one-shot
 /// (`plan::trigger_pin_type`).
-fn var_types(domain: GraphDomain) -> &'static [(&'static str, PinType)] {
+pub(super) fn var_types(domain: GraphDomain) -> &'static [(&'static str, PinType)] {
     use std::sync::OnceLock;
     match domain {
         GraphDomain::Script => {
@@ -9567,7 +9425,7 @@ fn type_label(ty: &PinType) -> String {
 /// Split a declared type into what the two controls hold: (picker index,
 /// array). A type the picker cannot express answers index 0 — the row's tag
 /// still shows the truth, and touching the picker is then an explicit retype.
-fn type_pick(domain: GraphDomain, ty: &PinType) -> (usize, bool) {
+pub(super) fn type_pick(domain: GraphDomain, ty: &PinType) -> (usize, bool) {
     let (elem, array) = match ty {
         PinType::Array(inner) => (inner.as_ref().clone(), true),
         other => (other.clone(), false),
@@ -9580,7 +9438,7 @@ fn type_pick(domain: GraphDomain, ty: &PinType) -> (usize, bool) {
 }
 
 /// Rebuild a `PinType` from the two controls.
-fn type_from_pick(domain: GraphDomain, index: usize, array: bool) -> PinType {
+pub(super) fn type_from_pick(domain: GraphDomain, index: usize, array: bool) -> PinType {
     let ty = var_types(domain)
         .get(index)
         .map(|(_, t)| t.clone())
@@ -9627,23 +9485,10 @@ fn strip_button(ui: &mut Ui, id: Id, rect: Rect, label: &str, variant: u8) -> bo
 /// P6b model ops.
 enum VarRequest {
     Add(String, PinType),
-    Rename(String, String),
-    /// Retype straight through (no uses) or after a confirmation.
-    Retype(String, PinType),
-    /// Ask first: the count is the reason to ask.
-    ConfirmRetype(String, PinType, usize),
-    ConfirmDelete(String, usize),
-    SetDefault(String, PropValue),
     /// Assign (or clear) the panel group — display metadata (GS-2).
     SetGroup(String, Option<String>),
-    /// Leave it to each object that runs the graph.
-    SetPerObject(String, bool),
     /// Move a declaration to a new index. The only order-changing gesture.
     Reorder(usize, usize),
-    AddEntry(String),
-    RemoveEntry(String, usize),
-    MoveEntry(String, usize, usize),
-    SetEntry(String, usize, PropValue),
 }
 
 /// Where a row dragged inside the strip would land.
@@ -9660,9 +9505,6 @@ enum VarDropTarget {
 const VARS_MISMATCH_ROW: f32 = 30.0 / 22.0;
 /// The usage/locate gutter's width, base units.
 const VARS_GUTTER: f32 = 26.0;
-/// Array literal editor: rows visible before it scrolls.
-const VARS_ARRAY_ROWS: usize = 6;
-
 /// The variables side strip: a column beside the canvas listing the document's
 /// declarations, with the whole authoring loop on it — add, rename, retype,
 /// edit the default, group, reorder, delete, locate, and drag a row onto the
@@ -9751,15 +9593,11 @@ pub(super) fn variables_panel(
         .collect();
     let view = variables_view(&state.doc, &state.vars.filter, &state.vars.collapsed);
     let selected = state.vars.selected.clone();
-    let sel_index = selected
-        .as_ref()
-        .and_then(|slug| vars.iter().position(|v| v.slug == *slug));
     let mut request: Option<VarRequest> = None;
     let mut collapse_strip = false;
     let mut select: Option<Option<String>> = None;
     let mut toggle_group: Option<String> = None;
     let mut new_var = state.vars.new_var.clone();
-    let mut rename_buf = state.vars.rename_buf.clone();
     let mut filter = state.vars.filter.clone();
     let mut new_group = state.vars.new_group.clone();
     let mut drop_target: Option<VarDropTarget> = None;
@@ -9910,17 +9748,8 @@ pub(super) fn variables_panel(
         );
     }
 
-    // ── Footer inspector: measured first, because it is pinned ───────────
-    let footer_h = sel_index
-        .map(|i| footer_height(&vars[i], state.domain, &st, s))
-        .unwrap_or(0.0);
-    let footer = Rect::from_min_max(Pos2::new(rect.min.x, rect.max.y - footer_h), rect.max);
-    let list = Rect::from_min_max(
-        Pos2::new(rect.min.x, filter_row.max.y),
-        Pos2::new(rect.max.x, rect.max.y - footer_h),
-    );
-
     // ── The list ─────────────────────────────────────────────────────────
+    let list = Rect::from_min_max(Pos2::new(rect.min.x, filter_row.max.y), rect.max);
     // Row rects, collected as they are drawn, so the drop target can be
     // resolved from the pointer without laying anything out twice.
     let mut row_rects: Vec<(usize, Rect)> = Vec::new();
@@ -10024,7 +9853,10 @@ pub(super) fn variables_panel(
                                 if resp.clicked && over_gutter && uses[i] > 0 {
                                     *locate = state.next_locate(&v.slug);
                                 } else if resp.clicked {
-                                    select = Some(if is_sel { None } else { Some(v.slug.clone()) });
+                                    // With a node selected Details has that one, and the
+                                    // click asks for the variable.
+                                    let shown = is_sel && state.selection.is_empty();
+                                    select = Some((!shown).then(|| v.slug.clone()));
                                 }
                                 if resp.hovered && over_gutter && !dragged {
                                     let tip = match uses[i] {
@@ -10124,23 +9956,6 @@ pub(super) fn variables_panel(
         }
     }
 
-    // ── Footer inspector ─────────────────────────────────────────────────
-    if let Some(i) = sel_index {
-        let v = &vars[i];
-        if rename_buf.is_none() {
-            rename_buf = Some(v.label.clone());
-        }
-        let buf = rename_buf.get_or_insert_with(|| v.label.clone());
-        let edit = ui.named("details", |ui| {
-            footer_inspector(
-                ui, footer, v, uses[i], buf, &st, pad, s, registry, root, locate, state,
-            )
-        });
-        if let Some(req) = edit {
-            request = Some(req);
-        }
-    }
-
     // ── New-group name entry (from the + menu) ───────────────────────────
     if let (Some(name), Some(slug)) = (new_group.as_mut(), selected.as_ref()) {
         let entry = Rect::from_min_size(
@@ -10184,7 +9999,6 @@ pub(super) fn variables_panel(
 
     // ── Write session state back, then apply the one request ─────────────
     state.vars.new_var = new_var.filter(|d| !d.done);
-    state.vars.rename_buf = rename_buf;
     state.vars.new_group = new_group;
     if filter_cleared {
         state.vars.filter.clear();
@@ -10200,50 +10014,18 @@ pub(super) fn variables_panel(
         }
     }
     if let Some(sel) = select {
-        state.vars.selected = sel;
-        state.vars.rename_buf = None;
+        state.choose_variable(sel);
     }
     match request {
         Some(VarRequest::Add(name, ty)) => {
             let slug = state.add_variable(&name, ty, registry);
-            state.vars.selected = Some(slug);
-            state.vars.rename_buf = None;
-        }
-        Some(VarRequest::Rename(slug, label)) => {
-            state.rename_variable(&slug, &label, registry);
-        }
-        Some(VarRequest::Retype(slug, ty)) => {
-            state.retype_variable(&slug, ty, registry);
-        }
-        Some(VarRequest::ConfirmRetype(slug, ty, uses)) => {
-            state.vars.confirm = Some(VarConfirm::Retype { slug, ty, uses });
-        }
-        Some(VarRequest::ConfirmDelete(slug, uses)) => {
-            state.vars.confirm = Some(VarConfirm::Delete { slug, uses });
-        }
-        Some(VarRequest::SetDefault(slug, value)) => {
-            state.set_variable_default(&slug, Some(value), registry);
+            state.choose_variable(Some(slug));
         }
         Some(VarRequest::SetGroup(slug, group)) => {
             state.set_variable_group(&slug, group, registry);
         }
-        Some(VarRequest::SetPerObject(slug, per_object)) => {
-            state.set_variable_per_object(&slug, per_object, registry);
-        }
         Some(VarRequest::Reorder(from, to)) => {
             state.reorder_variable(from, to, registry);
-        }
-        Some(VarRequest::AddEntry(slug)) => {
-            state.add_array_entry(&slug, registry);
-        }
-        Some(VarRequest::RemoveEntry(slug, i)) => {
-            state.remove_array_entry(&slug, i, registry);
-        }
-        Some(VarRequest::MoveEntry(slug, from, to)) => {
-            state.move_array_entry(&slug, from, to, registry);
-        }
-        Some(VarRequest::SetEntry(slug, i, value)) => {
-            state.set_array_entry(&slug, i, value, registry);
         }
         None => {}
     }
@@ -10641,669 +10423,6 @@ fn add_draft_block(
     None
 }
 
-/// How tall the pinned footer is for this declaration: the fixed blocks plus,
-/// for an array, its bounded entry list.
-fn footer_height(
-    decl: &crate::engine::node_graph::VarDecl,
-    domain: GraphDomain,
-    st: &Style,
-    s: f32,
-) -> f32 {
-    let pad = st.spacing.padding;
-    let mut base = st.metrics.control_height * 4.0 + pad * 5.0;
-    if super::object_values::may_be_per_object(domain, &decl.ty) {
-        base += st.metrics.control_height + pad * 0.5;
-    }
-    match (&decl.ty, &decl.default) {
-        (PinType::Array(inner), _) if PropValue::zero_of(inner).is_some() => {
-            let n = match &decl.default {
-                Some(PropValue::Array(v)) => v.len(),
-                _ => 0,
-            };
-            let rows = n.clamp(1, VARS_ARRAY_ROWS) as f32;
-            base + rows * st.metrics.row_height * 0.9 + st.metrics.control_height + pad * 2.0 * s
-        }
-        _ => base,
-    }
-}
-
-/// The pinned footer inspector: the selected declaration's detail, in the node
-/// inspector's block order (identity, then type, then value), with the list
-/// above it left exactly where it was.
-#[allow(clippy::too_many_arguments)]
-fn footer_inspector(
-    ui: &mut Ui,
-    rect: Rect,
-    decl: &crate::engine::node_graph::VarDecl,
-    uses: usize,
-    rename_buf: &mut String,
-    st: &Style,
-    pad: f32,
-    s: f32,
-    _registry: &NodeRegistry,
-    root: Id,
-    locate: &mut Option<u64>,
-    state: &mut GraphEditorState,
-) -> Option<VarRequest> {
-    let small = st.fonts.small;
-    {
-        let mut p = ui.painter();
-        p.rect_filled(rect, Rounding::ZERO, st.palette.window);
-        p.line_segment(
-            Pos2::new(rect.min.x, rect.min.y),
-            Pos2::new(rect.max.x, rect.min.y),
-            st.metrics.border,
-            st.palette.stroke_strong,
-        );
-    }
-    let mut request: Option<VarRequest> = None;
-    let inner = Rect::from_min_max(
-        rect.min + Vec2::splat(pad * 0.5),
-        Pos2::new(rect.max.x - pad * 0.5, rect.max.y - pad * 0.5),
-    );
-    let label_w = 52.0 * s;
-    let ch = st.metrics.control_height;
-
-    // Header line: the name, and how often it is used, which goes there.
-    let head = Rect::from_min_size(inner.min, Vec2::new(inner.width(), ch * 0.8));
-    let usage = match uses {
-        0 => "Not used".to_string(),
-        1 => "1 use".to_string(),
-        _ => format!("{uses} uses"),
-    };
-    let usage_w = ui.painter().measure_text(&usage, small, None).x;
-    let hit = Rect::from_min_max(Pos2::new(head.max.x - usage_w, head.min.y), head.max);
-    let mut usage_color = st.palette.text_secondary;
-    if uses > 0 {
-        let id = ui.alloc_id(("graph_var_locate", decl.slug.as_str()));
-        ui.name_next("find uses");
-        let resp = ui.interact(id, hit);
-        if resp.hovered {
-            usage_color = st.palette.text;
-            let nodes = if uses == 1 { "node uses" } else { "nodes use" };
-            let tip = format!("{uses} {nodes} this variable. Click to go to the next one.");
-            ui.tooltip_for(hit, &tip);
-        }
-        if resp.clicked {
-            *locate = state.next_locate(&decl.slug);
-        }
-    }
-    {
-        let mut p = ui.painter();
-        let body = st.fonts.body;
-        let name_w = (hit.min.x - head.min.x - pad).max(0.0);
-        let name = p.elide(&decl.label, body, name_w, Elide::End);
-        let line = |x: f32, px: f32| Pos2::new(x, head.center().y - px * 0.62);
-        p.text(line(head.min.x, body), &name, body, st.palette.text, None);
-        p.text(line(hit.min.x, small), &usage, small, usage_color, None);
-    }
-
-    // Name.
-    let mut y = head.max.y + pad * 0.5;
-    let name_row = Rect::from_min_size(Pos2::new(inner.min.x, y), Vec2::new(inner.width(), ch));
-    field_label(ui, name_row, "Name", label_w, st);
-    let (mut submitted, mut focused) = (false, false);
-    ui.run_at(
-        Rect::from_min_max(Pos2::new(inner.min.x + label_w, y), name_row.max),
-        Direction::TopDown,
-        root.with(("graph_var_name", decl.slug.as_str())),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        },
-        |ui| {
-            ui.name_next("name");
-            let out = TextEdit::new(rename_buf)
-                .width(name_row.width() - label_w)
-                .show_full(ui);
-            submitted = out.submitted;
-            focused = out.focused;
-        },
-    );
-    // Commit on Enter or when the field gives the keyboard back — never per
-    // keystroke, which would be one undo entry per letter. "Gives back" is
-    // judged by the surface that held it: the strip and the dock panel draw
-    // this same field over one buffer, and the twin that never had focus
-    // must not commit the other's typing.
-    let owner = state.vars.rename_owner;
-    let rename_done = submitted || (owner == Some(root) && !focused);
-    if focused {
-        state.vars.rename_owner = Some(root);
-    } else if owner == Some(root) {
-        state.vars.rename_owner = None;
-    }
-    if rename_done {
-        let text = rename_buf.trim().to_string();
-        if !text.is_empty() && text != decl.label {
-            request = Some(VarRequest::Rename(decl.slug.clone(), text));
-        }
-    }
-
-    // Type + array.
-    y = name_row.max.y + pad * 0.5;
-    let ty_row = Rect::from_min_size(Pos2::new(inner.min.x, y), Vec2::new(inner.width(), ch));
-    field_label(ui, ty_row, "Type", label_w, st);
-    let (mut pick, mut array) = type_pick(state.domain, &decl.ty);
-    let (pick0, array0) = (pick, array);
-    let domain = state.domain;
-    ui.run_at(
-        Rect::from_min_max(Pos2::new(inner.min.x + label_w, y), ty_row.max),
-        Direction::LeftToRight,
-        root.with(("graph_var_ty", decl.slug.as_str())),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: pad * 0.5,
-        },
-        |ui| {
-            let types = var_types(domain);
-            ui.name_next("type");
-            ComboBox::new(format!("graph_var_ty_{}", decl.slug))
-                .selected_text(types[pick.min(types.len() - 1)].0)
-                .width((ty_row.width() - label_w) * 0.56)
-                .show_ui(ui, |ui| {
-                    for (i, (name, _)) in types.iter().enumerate() {
-                        SelectableValue::new(&mut pick, i, *name).show(ui);
-                    }
-                });
-            if domain == GraphDomain::Script {
-                Checkbox::new(&mut array, "Array").show(ui);
-            }
-        },
-    );
-    let want = type_from_pick(domain, pick, array);
-    if (pick, array) != (pick0, array0) && want != decl.ty && request.is_none() {
-        request = Some(if uses > 0 {
-            VarRequest::ConfirmRetype(decl.slug.clone(), want, uses)
-        } else {
-            VarRequest::Retype(decl.slug.clone(), want)
-        });
-    }
-
-    // Default + delete.
-    y = ty_row.max.y + pad * 0.5;
-    let d_row = Rect::from_min_size(Pos2::new(inner.min.x, y), Vec2::new(inner.width(), ch));
-    field_label(ui, d_row, "Default", label_w, st);
-    let del = Rect::from_min_size(Pos2::new(d_row.max.x - ch, d_row.min.y), Vec2::splat(ch));
-    let cell = Rect::from_min_max(
-        Pos2::new(inner.min.x + label_w, d_row.min.y),
-        Pos2::new(del.min.x - pad * 0.5, d_row.max.y),
-    );
-    let is_array = matches!(decl.ty, PinType::Array(_));
-    if is_array {
-        let n = match &decl.default {
-            Some(PropValue::Array(v)) => v.len(),
-            _ => 0,
-        };
-        ui.painter().text_family(
-            Pos2::new(cell.min.x, cell.center().y - small * 0.62),
-            &format!("{n} entr{}", if n == 1 { "y" } else { "ies" }),
-            small,
-            st.palette.text_secondary,
-            None,
-            FontFamily::Mono,
-        );
-    } else if PropValue::zero_of(&decl.ty).is_none() {
-        // No literal form: the chip says why, instead of a broken "—".
-        let text = if state.domain.is_animation_family() {
-            "fired by gameplay"
-        } else if decl.per_object {
-            "set on each object"
-        } else {
-            "bound at runtime"
-        };
-        runtime_chip(ui, cell, st, text);
-    } else if let Some(v) = ui.named_field("default", |ui| var_default_widget(ui, cell, decl, root))
-    {
-        if request.is_none() {
-            request = Some(VarRequest::SetDefault(decl.slug.clone(), v));
-        }
-    }
-    ui.name_next("delete");
-    let trash = icon_button(ui, state.library.icon("delete"), "Delete variable");
-    let (deletes, _) = ui.run_at(
-        del,
-        Direction::TopDown,
-        root.with(("graph_var_del", decl.slug.as_str())),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        },
-        |ui| trash.exact_size(del.size()).show(ui).clicked,
-    );
-    if deletes && request.is_none() {
-        request = Some(VarRequest::ConfirmDelete(decl.slug.clone(), uses));
-    }
-
-    if super::object_values::may_be_per_object(state.domain, &decl.ty) {
-        let row = Rect::from_min_size(
-            Pos2::new(inner.min.x + label_w, d_row.max.y + pad * 0.5),
-            Vec2::new(inner.width() - label_w, ch),
-        );
-        let mut per_object = decl.per_object;
-        ui.run_at(
-            row,
-            Direction::LeftToRight,
-            root.with(("graph_var_per_object", decl.slug.as_str())),
-            UiOptions {
-                padding: Vec2::ZERO,
-                spacing: 0.0,
-            },
-            |ui| {
-                Checkbox::new(&mut per_object, "Set per object").show(ui);
-            },
-        );
-        if ui.ctx().input.pointer_pos.is_some_and(|p| row.contains(p)) {
-            ui.tooltip_for(
-                row,
-                "Each object with this graph has its own value, in its Details",
-            );
-        }
-        if per_object != decl.per_object && request.is_none() {
-            request = Some(VarRequest::SetPerObject(decl.slug.clone(), per_object));
-        }
-    }
-
-    // The array literal editor, bounded and scrolling.
-    if is_array {
-        let editor = Rect::from_min_max(Pos2::new(inner.min.x, d_row.max.y + pad * 0.5), inner.max);
-        if let Some(req) = array_editor(ui, editor, decl, st, pad, s, root) {
-            if request.is_none() {
-                request = Some(req);
-            }
-        }
-    }
-    request
-}
-
-fn field_label(ui: &mut Ui, row: Rect, text: &str, _label_w: f32, st: &Style) {
-    ui.painter().text(
-        Pos2::new(row.min.x, row.center().y - st.fonts.small * 0.62),
-        text,
-        st.fonts.small,
-        st.palette.text_secondary,
-        None,
-    );
-}
-
-/// The dashed "bound at runtime" chip an `Entity` default wears. An entity has
-/// no literal, and saying so teaches more than an em dash.
-fn runtime_chip(ui: &mut Ui, cell: Rect, st: &Style, text: &str) {
-    let small = st.fonts.small;
-    let mut p = ui.painter();
-    let w = p.measure_text(text, small, None).x + st.spacing.padding;
-    let chip = Rect::from_min_size(
-        Pos2::new(
-            cell.min.x,
-            cell.center().y - st.metrics.control_height * 0.4,
-        ),
-        Vec2::new(w.min(cell.width()), st.metrics.control_height * 0.8),
-    );
-    dashed_rect(&mut p, chip, st.metrics.border, st.palette.stroke_strong);
-    let text = clip_text(&mut p, text, small, chip.width() - st.spacing.padding * 0.5);
-    p.text(
-        Pos2::new(
-            chip.min.x + st.spacing.padding * 0.25,
-            chip.center().y - small * 0.62,
-        ),
-        &text,
-        small,
-        st.palette.text_secondary,
-        None,
-    );
-}
-
-/// The array literal editor: one typed row per entry (index, per-component
-/// fields, drag handle, ✕), a "+ Entry" action, and a hard bound of six
-/// visible rows before it scrolls — an unbounded list would push the rest of
-/// the inspector off a 240px strip.
-fn array_editor(
-    ui: &mut Ui,
-    rect: Rect,
-    decl: &crate::engine::node_graph::VarDecl,
-    st: &Style,
-    pad: f32,
-    s: f32,
-    root: Id,
-) -> Option<VarRequest> {
-    let PinType::Array(elem) = &decl.ty else {
-        return None;
-    };
-    let small = st.fonts.small;
-    let entries: Vec<PropValue> = match &decl.default {
-        Some(PropValue::Array(v)) => v.clone(),
-        _ => Vec::new(),
-    };
-    // An element type with no literal (Entity[]) has nothing to edit; the
-    // chip already said so on the Default row.
-    PropValue::zero_of(elem)?;
-    let mut request: Option<VarRequest> = None;
-    let row_h = st.metrics.row_height * 0.9;
-    let visible = entries.len().clamp(1, VARS_ARRAY_ROWS) as f32;
-    let box_rect = Rect::from_min_size(
-        rect.min,
-        Vec2::new(rect.width(), visible * row_h + st.metrics.border * 2.0),
-    );
-    {
-        let mut p = ui.painter();
-        p.rect_filled(box_rect, st.rounding.small, st.palette.input);
-        p.rect_stroke(
-            box_rect,
-            st.rounding.small,
-            st.metrics.border,
-            st.palette.stroke,
-        );
-    }
-    if entries.is_empty() {
-        ui.painter().text(
-            Pos2::new(
-                box_rect.min.x + pad * 0.5,
-                box_rect.center().y - small * 0.62,
-            ),
-            "no entries",
-            small,
-            st.palette.text_disabled,
-            None,
-        );
-    }
-    ui.run_at(
-        box_rect.shrink(st.metrics.border),
-        Direction::TopDown,
-        root.with(("graph_var_array", decl.slug.as_str())),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        },
-        |ui| {
-            ScrollArea::new(visible * row_h)
-                .inset(0.0)
-                .spacing(0.0)
-                .show(ui, |ui| {
-                    let ew = ui.available().width();
-                    for (i, entry) in entries.iter().enumerate() {
-                        let r = ui.allocate(Vec2::new(ew, row_h));
-                        {
-                            let mut p = ui.painter();
-                            if i + 1 < entries.len() {
-                                p.line_segment(
-                                    Pos2::new(r.min.x, r.max.y),
-                                    Pos2::new(r.max.x, r.max.y),
-                                    st.metrics.border,
-                                    st.palette.stroke,
-                                );
-                            }
-                            p.text_family(
-                                Pos2::new(r.min.x + pad * 0.25, r.center().y - small * 0.62),
-                                &i.to_string(),
-                                small,
-                                st.palette.text_disabled,
-                                None,
-                                FontFamily::Mono,
-                            );
-                        }
-                        let idx_w = 12.0 * s;
-                        let handle = Rect::from_min_size(
-                            Pos2::new(r.max.x - 30.0 * s, r.min.y),
-                            Vec2::new(15.0 * s, r.height()),
-                        );
-                        let kill = Rect::from_min_size(
-                            Pos2::new(r.max.x - 15.0 * s, r.min.y),
-                            Vec2::new(15.0 * s, r.height()),
-                        );
-                        let cell = Rect::from_min_max(
-                            Pos2::new(r.min.x + idx_w + pad * 0.25, r.min.y + 1.0),
-                            Pos2::new(handle.min.x - pad * 0.25, r.max.y - 1.0),
-                        );
-                        if let Some(v) = ui.named_field(&format!("entry {}", i + 1), |ui| {
-                            array_entry_widget(ui, cell, elem, entry, &decl.slug, i, st, root)
-                        }) {
-                            request = Some(VarRequest::SetEntry(decl.slug.clone(), i, v));
-                        }
-                        // ⋮⋮ reorders by one step per click — a drag inside a
-                        // scrolling six-row box is a worse gesture than a nudge,
-                        // and both land as one "Reorder Array Entry" entry.
-                        let hid = ui.alloc_id(("graph_var_entry_move", decl.slug.as_str(), i));
-                        ui.name_next(&format!("move entry {}", i + 1));
-                        let hresp = ui.interact(hid, handle);
-                        if hresp.hovered {
-                            ui.tooltip_for(handle, "Move down (\u{21e7} for up)");
-                        }
-                        if hresp.clicked {
-                            let up = ui.ctx().input.modifiers.contains(Modifiers::SHIFT);
-                            let to = if up { i.saturating_sub(1) } else { i + 1 };
-                            if to < entries.len() {
-                                request = Some(VarRequest::MoveEntry(decl.slug.clone(), i, to));
-                            }
-                        }
-                        let kid = ui.alloc_id(("graph_var_entry_del", decl.slug.as_str(), i));
-                        ui.name_next(&format!("remove entry {}", i + 1));
-                        let kresp = ui.interact(kid, kill);
-                        ui.painter().text(
-                            Pos2::new(handle.center().x - small * 0.3, r.center().y - small * 0.62),
-                            "\u{22ee}\u{22ee}",
-                            small,
-                            if hresp.hovered {
-                                st.palette.text
-                            } else {
-                                st.palette.text_secondary
-                            },
-                            None,
-                        );
-                        ui.painter().text(
-                            Pos2::new(kill.center().x - small * 0.3, r.center().y - small * 0.62),
-                            "\u{2715}",
-                            small,
-                            if kresp.hovered {
-                                st.palette.text
-                            } else {
-                                st.palette.text_secondary
-                            },
-                            None,
-                        );
-                        if kresp.clicked {
-                            request = Some(VarRequest::RemoveEntry(decl.slug.clone(), i));
-                        }
-                    }
-                });
-        },
-    );
-    let actions = Rect::from_min_size(
-        Pos2::new(rect.min.x, box_rect.max.y + pad * 0.6),
-        Vec2::new(rect.width(), st.metrics.control_height),
-    );
-    let add = Rect::from_min_size(actions.min, Vec2::new(64.0 * s, actions.height()));
-    if strip_button(
-        ui,
-        root.with(("graph_var_entry_add", decl.slug.as_str())),
-        add,
-        "+ Entry",
-        0,
-    ) {
-        request = Some(VarRequest::AddEntry(decl.slug.clone()));
-    }
-    if entries.len() > VARS_ARRAY_ROWS {
-        ui.painter().text(
-            Pos2::new(add.max.x + pad * 0.5, actions.center().y - small * 0.62),
-            &format!("{} entries \u{2014} scrolls", entries.len()),
-            small,
-            st.palette.text_disabled,
-            None,
-        );
-    }
-    request
-}
-
-/// One array entry's value editor, keyed by the element type — the same widget
-/// vocabulary the scalar default uses, laid out across the row's components.
-fn array_entry_widget(
-    ui: &mut Ui,
-    cell: Rect,
-    elem: &PinType,
-    value: &PropValue,
-    slug: &str,
-    index: usize,
-    st: &Style,
-    root: Id,
-) -> Option<PropValue> {
-    let mut changed: Option<PropValue> = None;
-    let v = value.clone();
-    ui.run_at(
-        cell,
-        Direction::LeftToRight,
-        root.with(("graph_var_entry", slug, index)),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: st.spacing.item * 0.25,
-        },
-        |ui| match (elem, v) {
-            (PinType::Float, PropValue::Float(x)) => {
-                let mut n = x;
-                DragValue::new(&mut n).width(cell.width()).show(ui);
-                // By bits: a NaN never equals itself.
-                if n.to_bits() != x.to_bits() {
-                    changed = Some(PropValue::Float(n));
-                }
-            }
-            (PinType::Int, PropValue::Int(x)) => {
-                let mut n = x;
-                DragValue::int(&mut n, i32::MIN..=i32::MAX)
-                    .speed(0.05)
-                    .width(cell.width())
-                    .show(ui);
-                if n != x {
-                    changed = Some(PropValue::Int(n));
-                }
-            }
-            (PinType::Bool, PropValue::Bool(b)) => {
-                let mut n = b;
-                Checkbox::new(&mut n, "").show(ui);
-                if n != b {
-                    changed = Some(PropValue::Bool(n));
-                }
-            }
-            (PinType::String, PropValue::Str(t)) => {
-                let mut n = t.clone();
-                TextEdit::new(&mut n).width(cell.width()).show(ui);
-                if n != t {
-                    changed = Some(PropValue::Str(n));
-                }
-            }
-            (PinType::Vec3, PropValue::Vec3(v3)) => {
-                let mut out = v3;
-                let w = (cell.width() - st.spacing.item * 0.5) / 3.0;
-                for (x, axis) in out.iter_mut().zip(["x", "y", "z"]) {
-                    let mut n = *x;
-                    ui.name_next(axis);
-                    DragValue::new(&mut n).width(w).show(ui);
-                    *x = n;
-                }
-                if out.map(f32::to_bits) != v3.map(f32::to_bits) {
-                    changed = Some(PropValue::Vec3(out));
-                }
-            }
-            // Stale data (a hand-edited mixed array): shown, never silently
-            // rewritten — the wire's type rule is what reports it.
-            (_, other) => {
-                ui.painter().text_family(
-                    Pos2::new(cell.min.x, cell.center().y - st.fonts.small * 0.62),
-                    &prop_display(&other),
-                    st.fonts.small,
-                    st.palette.text_disabled,
-                    None,
-                    FontFamily::Mono,
-                );
-            }
-        },
-    );
-    changed
-}
-
-/// The default-value editor for one declaration: the P6a field widgets, keyed
-/// by the declared type. The types with no constant form say so rather than
-/// showing a zero they do not have.
-fn var_default_widget(
-    ui: &mut Ui,
-    cell: Rect,
-    decl: &crate::engine::node_graph::VarDecl,
-    root: Id,
-) -> Option<PropValue> {
-    let st = ui.style();
-    let mut changed: Option<PropValue> = None;
-    let d = decl.default.clone();
-    ui.run_at(
-        cell,
-        Direction::LeftToRight,
-        root.with(("graph_var_default", decl.slug.as_str())),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: st.spacing.item * 0.5,
-        },
-        |ui| match (&decl.ty, d) {
-            (PinType::Float, Some(PropValue::Float(v))) => {
-                let mut x = v;
-                DragValue::new(&mut x).width(cell.width()).show(ui);
-                if x.to_bits() != v.to_bits() {
-                    changed = Some(PropValue::Float(x));
-                }
-            }
-            (PinType::Int, Some(PropValue::Int(v))) => {
-                let mut x = v;
-                DragValue::int(&mut x, i32::MIN..=i32::MAX)
-                    .speed(0.05)
-                    .width(cell.width())
-                    .show(ui);
-                if x != v {
-                    changed = Some(PropValue::Int(x));
-                }
-            }
-            (PinType::Bool, Some(PropValue::Bool(v))) => {
-                let mut b = v;
-                Checkbox::new(&mut b, "").show(ui);
-                if b != v {
-                    changed = Some(PropValue::Bool(b));
-                }
-            }
-            (PinType::String, Some(PropValue::Str(v))) => {
-                let mut t = v.clone();
-                TextEdit::new(&mut t).width(cell.width()).show(ui);
-                if t != v {
-                    changed = Some(PropValue::Str(t));
-                }
-            }
-            (PinType::Vec3, Some(PropValue::Vec3(v))) => {
-                let mut out = v;
-                let w = (cell.width() - st.spacing.item) / 3.0;
-                for (i, axis) in ["X", "Y", "Z"].into_iter().enumerate() {
-                    let mut x = out[i];
-                    ui.name_next(&axis.to_lowercase());
-                    DragValue::new(&mut x)
-                        .axis(axis, axis_colors()[i])
-                        .width(w)
-                        .show(ui);
-                    out[i] = x;
-                }
-                if out.map(f32::to_bits) != v.map(f32::to_bits) {
-                    changed = Some(PropValue::Vec3(out));
-                }
-            }
-            (_, value) => {
-                let text = match value {
-                    Some(v) => prop_display(&v),
-                    None => "\u{2014}".to_string(),
-                };
-                ui.painter().text_family(
-                    Pos2::new(cell.min.x, cell.center().y - st.fonts.small * 0.62),
-                    &text,
-                    st.fonts.small,
-                    st.palette.text_disabled,
-                    None,
-                    FontFamily::Mono,
-                );
-            }
-        },
-    );
-    changed
-}
-
 /// The two-choice popup a variable drop opens: Get or Set, at the cursor.
 ///
 /// Rule 1 surface — it registers on the modal stack, so the press that
@@ -11395,12 +10514,7 @@ fn var_drop_modal_id() -> crusty_gui::id::Id {
 /// Retype / delete confirmation. Both name the usage count, because the count
 /// is the consequence: a retype leaves stale wires for validation to flag, and
 /// a delete leaves `UnknownVariable` placeholders on the nodes that named it.
-fn var_confirm_dialog(
-    ui: &mut Ui,
-    rect: Rect,
-    state: &mut GraphEditorState,
-    registry: &NodeRegistry,
-) {
+fn var_confirm_dialog(ui: &mut Ui, state: &mut GraphEditorState, registry: &NodeRegistry) {
     let Some(confirm) = state.vars.confirm.clone() else {
         return;
     };
@@ -11437,9 +10551,9 @@ fn var_confirm_dialog(
                 detail.push_str(&outcome);
             }
             (
-                format!("Change type to {}?", type_label(ty)),
+                format!("Change Type to {}?", type_label(ty)),
                 detail,
-                "Change type",
+                "Change Type",
                 false,
             )
         }
@@ -11466,7 +10580,7 @@ fn var_confirm_dialog(
         verb,
         danger,
     };
-    let Some(go) = ask(ui, rect, question_modal_id(state), &question) else {
+    let Some(go) = ask(ui, state, &question) else {
         return;
     };
     state.vars.confirm = None;
@@ -11480,7 +10594,6 @@ fn var_confirm_dialog(
                     && state.vars.selected.as_deref() == Some(slug.as_str())
                 {
                     state.vars.selected = None;
-                    state.vars.rename_buf = None;
                 }
             }
         }
@@ -11493,12 +10606,7 @@ fn var_confirm_dialog(
 /// count is the consequence, and the copy names what happens to the wires that
 /// read it. A field with zero readers never reaches here — no ceremony for a
 /// change nothing can notice.
-fn payload_confirm_dialog(
-    ui: &mut Ui,
-    rect: Rect,
-    state: &mut GraphEditorState,
-    registry: &NodeRegistry,
-) {
+fn payload_confirm_dialog(ui: &mut Ui, state: &mut GraphEditorState, registry: &NodeRegistry) {
     let Some(confirm) = state.payload.confirm.clone() else {
         return;
     };
@@ -11507,7 +10615,7 @@ fn payload_confirm_dialog(
     let plural = |n: usize, one: &'static str, many: &'static str| if n == 1 { one } else { many };
     let (title, detail, verb, danger) = match &confirm {
         PayloadConfirm::Remove { .. } => (
-            format!("Remove field \u{201c}{slug}\u{201d}?"),
+            format!("Remove Field \u{201c}{slug}\u{201d}?"),
             format!(
                 "{readers} {} in {graphs} {} read this field. Their {slug} pins become ghost \
                  rows until re-wired.",
@@ -11519,7 +10627,7 @@ fn payload_confirm_dialog(
         ),
         PayloadConfirm::Rename { name, .. } => (
             format!(
-                "Rename field \u{201c}{slug}\u{201d} to \u{201c}{}\u{201d}?",
+                "Rename Field \u{201c}{slug}\u{201d} to \u{201c}{}\u{201d}?",
                 variable_slug(name)
             ),
             format!(
@@ -11539,7 +10647,7 @@ fn payload_confirm_dialog(
         verb,
         danger,
     };
-    let Some(go) = ask(ui, rect, question_modal_id(state), &question) else {
+    let Some(go) = ask(ui, state, &question) else {
         return;
     };
     state.payload.confirm = None;
@@ -13535,7 +12643,9 @@ fn draw_nodes(
             }
         }
 
-        if !lod.rows() {
+        // From far away the wires end at the edge of the block, and the name has
+        // all of it; the pins are there while a wire looks for one.
+        if !lod.rows() || (!lod.glyphs() && wire.is_none()) {
             continue;
         }
 
@@ -15197,9 +14307,9 @@ struct FarName {
 }
 
 /// The names of all nodes, when the nodes are only blocks of color: what they are
-/// is what a reader wants from up there. In two lines at most, and where two would
-/// cover each other, the later one goes: first those of events, where a script
-/// starts, then from left to right.
+/// is what a reader wants from up there. In two lines at most, and none over another
+/// node or its name: where there is no room beside a node, its name is cut to its
+/// width. Those of events come first, where a script starts, then from left to right.
 fn far_names(
     p: &mut Painter,
     scope: &CanvasScope,
@@ -15217,14 +14327,22 @@ fn far_names(
         let first = b.is_event().cmp(&a.is_event());
         first.then(a.rect.min.x.total_cmp(&b.rect.min.x))
     });
+    let boxes: Vec<(u64, Rect)> = nodes
+        .iter()
+        .map(|g| (g.id, scope.world_rect_to_screen(g.body_rect(lod, m))))
+        .collect();
     let mut names: HashMap<u64, FarName> = HashMap::new();
-    for g in nodes {
-        let node = scope.world_rect_to_screen(g.body_rect(lod, m));
+    for (g, (_, node)) in nodes.iter().zip(&boxes) {
+        let own = node.width() - 6.0 * m.scale;
         // A narrow node lends its name a little of the room beside it.
-        let room = (node.width() - 6.0 * m.scale).max(54.0 * m.scale);
-        let two = name_lines(&g.title, room, |text| p.measure_text(text, px, None).x);
-        let one = vec![g.title.clone()];
-        for lines in [two, one] {
+        let room = own.max(54.0 * m.scale);
+        let mut width = |text: &str| p.measure_text(text, px, None).x;
+        let tries = [
+            (name_lines(&g.title, room, &mut width), room),
+            (vec![g.title.clone()], room),
+            (name_lines(&g.title, own, &mut width), own),
+        ];
+        for (lines, room) in tries {
             let lines: Vec<_> = lines
                 .iter()
                 .map(|line| p.elide(line, px, room, Elide::End))
@@ -15232,12 +14350,15 @@ fn far_names(
             let widths = lines.iter().map(|line| p.measure_text(line, px, None).x);
             let size = Vec2::new(widths.fold(0.0, f32::max), line_h * lines.len() as f32);
             let rect = Rect::from_center_size(node.center(), size);
-            let covers = |other: &FarName| {
-                let shared = other.rect.intersect(rect);
-                shared.width() > 0.0 && shared.height() > 0.0
+            let name = FarName { lines, rect };
+            let block = name.block(*node, m);
+            let covers = |other: Rect| overlaps(other, block);
+            let is_free = |(id, at): &(u64, Rect)| {
+                *id == g.id || !covers(names.get(id).map_or(*at, |name| name.block(*at, m)))
             };
-            if !names.values().any(covers) {
-                names.insert(g.id, FarName { lines, rect });
+            // Nodes that lie over each other keep their names, inside of them.
+            if boxes.iter().all(is_free) || (block == *node && room == own) {
+                names.insert(g.id, name);
                 break;
             }
         }
@@ -17294,7 +16415,7 @@ mod tests {
             !L1.inline_widgets() && L1.values(),
             "L1 — plain mono values"
         );
-        assert!(L2.rows() && !L2.config_band(), "L2 — title and pins");
+        assert!(L2.rows() && !L2.config_band(), "L2 — the title");
     }
 
     /// Removing a payload field leaves the wires that read it pointing at a

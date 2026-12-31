@@ -23,6 +23,7 @@ use super::asset_docs::{
 use super::document_frame::{section, section_named, DocumentFrame};
 use super::row_layout::{icon_button, END_W};
 use super::value_chip::{moment, ValueChip};
+use super::viewport_crusty::SnapTool;
 use crate::engine::assets::asset_type::AssetType;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -35,7 +36,7 @@ use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     context_menu_at, context_menu_opens, show_tooltip_for, Button, Canvas, CanvasScope, Checkbox,
-    ColorPicker, ComboBox, DragValue, FormRow, Label, Popup, ReadSlot, SelectableValue, TextEdit,
+    ColorPicker, ComboBox, DragValue, FormRow, Label, ReadSlot, SelectableValue, TextEdit,
 };
 use curve_asset::{Interp, Track};
 
@@ -246,7 +247,7 @@ pub fn curve_editor_panel(
                 left += width + 12.0;
             }
             if tools.max.x - 8.0 - fit_w - left >= SNAP_W {
-                snap_group(ui, Pos2::new(left, top), id.with("snap"), state);
+                snap_group(ui, Pos2::new(left, top), state, icons);
             }
             let menu_at = plot(ui, plot_rect, s, selection_outline, state);
             draw_toast(ui, plot_rect, state);
@@ -279,7 +280,7 @@ pub fn curve_editor_panel(
 /// Room for "Add Key", the snap group and "Fit" beside the transport.
 const BAR_TOOLS_W: f32 = 440.0;
 /// The snap group with its word.
-const SNAP_W: f32 = 280.0;
+const SNAP_W: f32 = 250.0;
 /// The steps that the lists of the snap group offer.
 const SNAP_STEPS: [f32; 6] = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0];
 
@@ -288,7 +289,7 @@ fn fit_button(ui: &mut Ui, end: Pos2, state: &mut CurveEditorState) -> f32 {
     let h = ui.style().metrics.control_height;
     let only = ui.ctx().input.modifiers.contains(Modifiers::SHIFT);
     ui.name_next("Fit all");
-    let fit = Button::new("Fit").ghost().tooltip(
+    let fit = Button::new("Fit").tooltip(
         "Fit (F)\nBring all tracks into the plot\nWith Shift: only the selected track (Shift+F)",
     );
     let width = fit.desired_size(ui).x;
@@ -302,126 +303,59 @@ fn fit_button(ui: &mut Ui, end: Pos2, state: &mut CurveEditorState) -> f32 {
     width
 }
 
-/// Both kinds of snapping as one group: for each a switch with its name, and the list of
-/// its steps.
-fn snap_group(ui: &mut Ui, at: Pos2, id: Id, state: &mut CurveEditorState) {
+/// Both kinds of snapping, with the switches and lists that the viewport has.
+fn snap_group(ui: &mut Ui, at: Pos2, state: &mut CurveEditorState, icons: &Icons) {
     let st = ui.style();
-    let h = st.metrics.control_height;
-    let font = st.fonts.body;
-    let word = "Snap";
-    let size = ui.painter().measure_text(word, font, None);
+    let (h, font) = (st.metrics.control_height, st.fonts.body);
+    let size = ui.painter().measure_text("Snap", font, None);
     let text_at = Pos2::new(at.x, at.y + (h - size.y) * 0.5);
     let color = st.palette.text_secondary;
-    ui.painter().text(text_at, word, font, color, None);
-    let start = at.x + size.x + 8.0;
-    let mut x = start;
-    let mut between = None;
+    ui.painter().text(text_at, "Snap", font, color, None);
+    let mut at = Pos2::new(at.x + size.x + 8.0, at.y);
     let snap = &mut state.snap;
-    for (name, label, unit, on, step) in [
+    let kinds = [
         (
-            "snap time",
-            "Time",
+            ["snap time", "Time snapping", "Time"],
             "s",
             &mut snap.time,
             &mut state.time_step,
         ),
         (
-            "snap value",
-            "Value",
+            ["snap value", "Value snapping", "Value"],
             "",
             &mut snap.value,
             &mut state.value_step,
         ),
-    ] {
-        if x > start {
-            between = Some(x);
-        }
-        let what = label.to_lowercase();
-        let now = match *on {
-            true => "on. Click to switch it off",
-            false => "off. Click to switch it on",
+    ];
+    for ([name, tooltip, word], unit, on, step) in kinds {
+        let word_w = ui.painter().measure_text(word, font, None).x;
+        let tool = SnapTool {
+            id: Id::new(("curve_snap", &state.path, name)),
+            name,
+            tooltip,
+            icon: "",
+            fallback: word,
+            unit,
+            steps: &SNAP_STEPS,
+            range: 0.01..=100.0,
+            speed: 0.01,
+            switch_w: word_w.ceil() + 14.0,
+            width: 0.0,
         };
-        let tip = format!(
-            "Snap {what}: {now}\nKeys and the playhead stop at whole steps. Hold Ctrl while dragging to turn it round"
-        );
-        ui.name_next(name);
-        let switch = Button::new(label).ghost().toggled(*on).tooltip(tip);
-        let width = switch.desired_size(ui).x;
-        let place = Rect::from_min_size(Pos2::new(x, at.y), Vec2::new(width, h));
-        if switch.at(place).show(ui).clicked {
-            *on = !*on;
-        }
-        x += width;
-
-        let list = id.with(name);
-        let before = *step;
-        let steps = step_button(*step, unit)
-            .open(Popup::is_open(ui, list))
-            .tooltip(format!(
-                "Step of snapping the {what}\nChoosing one switches it on"
-            ));
-        // As wide as its widest step: choosing another moves nothing beside it.
-        let widest = SNAP_STEPS.map(|step| step_button(step, unit).desired_size(ui).x);
-        let width = widest.into_iter().fold(steps.desired_size(ui).x, f32::max);
-        let place = Rect::from_min_size(Pos2::new(x, at.y), Vec2::new(width, h));
-        let opens = ui.named(name, |ui| {
-            ui.name_next("step");
-            steps.at(place).show(ui).clicked
-        });
-        if opens {
-            Popup::toggle(ui, list);
-        }
-        Popup::new(list, place, 132.0).show(ui, |ui| {
-            ui.named(name, |ui| {
-                for offered in SNAP_STEPS {
-                    if ui.menu_choice(&step_text(offered, unit), *step == offered) {
-                        *step = offered;
-                    }
-                }
-                ui.separator();
-                ui.row(h, |ui| {
-                    ui.add_space(8.0);
-                    Label::new("Custom").show(ui);
-                    ui.name_next("custom");
-                    let field = DragValue::new(step).range(0.01..=100.0).speed(0.01);
-                    let field = field.min_decimals(0).decimals(5).unit(unit);
-                    field.width(64.0).show(ui);
-                });
-            });
-        });
-        // Somebody who chooses a step wants it used.
-        if *step != before {
-            *on = true;
-        }
-        x += width;
-    }
-    let edge = Rect::from_min_max(Pos2::new(start, at.y), Pos2::new(x, at.y + h));
-    let mut p = ui.painter();
-    p.rect_stroke(
-        edge,
-        st.rounding.small,
-        st.metrics.border,
-        st.palette.stroke,
-    );
-    if let Some(x) = between {
-        let (top, bottom) = (Pos2::new(x, at.y), Pos2::new(x, at.y + h));
-        p.line_segment(top, bottom, st.metrics.border, st.palette.stroke);
+        let width = tool.width_for(ui, *step);
+        tool.show(ui, at, width, icons, on, step, None);
+        at.x += width + 2.0;
     }
 }
 
-/// The button of a step, which opens the list of them.
-fn step_button(step: f32, unit: &str) -> Button {
-    Button::new(step_text(step, unit)).ghost().caret()
-}
-
-/// A step as its list and its button say it: "0.1 s", "0.05".
-fn step_text(step: f32, unit: &str) -> String {
-    let number = format!("{step:.2}");
-    let number = number.trim_end_matches('0').trim_end_matches('.');
-    match unit {
-        "" => number.to_string(),
-        unit => format!("{number} {unit}"),
-    }
+/// Where the name of a track is in its row, which goes on below the value, and the value.
+/// Behind them are two keys that are `key` wide.
+fn track_cells(row: Rect, key: f32) -> (Rect, Rect) {
+    let end = Pos2::new(row.max.x - key * 2.0, row.max.y);
+    let name = Rect::from_min_max(row.min + Vec2::new(30.0, 0.0), end);
+    let width = (name.width() * 0.43).min(76.0);
+    let value = Rect::from_min_max(Pos2::new(end.x - width, row.min.y), end);
+    (name, value)
 }
 
 fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
@@ -486,6 +420,17 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             .wrap(true)
             .show(ui);
     }
+    if !state.doc.tracks.is_empty() {
+        // Over the values: at which time they are.
+        let row = ui.allocate(Vec2::new(w, st.fonts.body * 1.5));
+        let (_, value) = track_cells(row, h);
+        let text = format!("At {:.3} s", state.playhead);
+        let id = ui.alloc_id("value time");
+        ui.name_next("value time");
+        ui.record(id, WidgetKind::Label, &text, value);
+        let (left, color) = (value.min.x + 6.0, st.palette.text_secondary);
+        super::pick_list::line_text(ui, left, value, value.width() - 6.0, &text, color);
+    }
     let (mut delete, mut rename) = (None, None);
     for i in 0..state.doc.tracks.len() {
         let t = &state.doc.tracks[i];
@@ -506,10 +451,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             continue;
         }
         let row = ui.allocate(Vec2::new(w, h));
-        let name = Rect::from_min_max(
-            row.min + Vec2::new(30.0, 0.0),
-            Pos2::new(row.max.x - h * 2.0, row.max.y),
-        );
+        let (name, value) = track_cells(row, h);
         let id = ui.alloc_id(("curve_track_row", i));
         let selected = i == state.selected_track;
         let label = t.label.clone();
@@ -588,22 +530,17 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
         if ui.contains_pointer(swatch) {
             ui.tooltip_for(swatch, "Track color in this view");
         }
-        let width = (name.width() * 0.43).min(76.0);
-        let value = Rect::from_min_size(
-            Pos2::new(name.max.x - width, name.min.y + 2.0),
-            Vec2::new(width, h - 4.0),
-        );
         super::pick_list::name_text(
             ui,
             name.min.x,
             name,
-            (name.width() - width - 6.0).max(0.0),
+            (value.min.x - name.min.x - 6.0).max(0.0),
             &label,
             st.palette.text,
         );
         ReadSlot::new(&live)
             .why("Value at the playhead")
-            .show_in(ui, value);
+            .show_in(ui, value.shrink2(Vec2::new(0.0, 2.0)));
         let (hidden, locked) = (state.is_hidden(i), state.is_locked(i));
         // The two keys of a row are there where they say something: under the pointer, in
         // the selected row, and for a track that is hidden or locked.
@@ -2382,13 +2319,6 @@ mod tests {
         assert_eq!(piles.len(), 1, "a key alone is no pile");
         assert_eq!(piles[0].0, Pos2::ZERO, "the number is at the first key");
         assert_eq!(piles[0].1, vec![(0, 0), (1, 0), (3, 0)]);
-    }
-
-    #[test]
-    fn a_step_is_said_as_its_list_says_it() {
-        assert_eq!(step_text(0.1, "s"), "0.1 s");
-        assert_eq!(step_text(0.05, ""), "0.05");
-        assert_eq!(step_text(1.0, "s"), "1 s");
     }
 
     #[test]

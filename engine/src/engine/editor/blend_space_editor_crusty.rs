@@ -1,7 +1,7 @@
 //! The tab of a blend space: the picture of the blend, the line or the map with its samples,
 //! and beside them the axes and the table of samples.
 
-use super::asset_browser::{AssetBrowserPanel, BrowserKind};
+use super::asset_browser::{file_ref, AssetBrowserPanel, AssetRegistry, BrowserKind};
 use super::asset_docs::{
     split_bar,
     transport::{Transport, Wish},
@@ -14,7 +14,7 @@ use super::pick_list::{line_text, name_text};
 use super::preview_stage::{floor_switch, frame_button};
 use super::row_layout::{icon_button, END_W, ICON_BUTTON};
 use super::value_chip::ValueChip;
-use crate::engine::assets::asset_source::with_slashes;
+use crate::engine::assets::asset_source::{with_slashes, AssetFiles};
 use crate::engine::assets::{asset_type::AssetType, AssetId};
 use crusty_gui::context::{CursorIcon, Direction, DismissCause, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -26,9 +26,11 @@ use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     context_menu_at, context_menu_opens, field_pair, quantity, splitter_color, Button, ComboBox,
-    DragValue, FormRow, Label, Note, Popup, SectionTitle, SelectableValue, TextEdit, Tooltip,
+    DragValue, EmptyState, FormRow, Label, Note, Popup, SectionTitle, SelectableValue, TextEdit,
+    Tooltip,
 };
-use std::collections::HashMap;
+use node_graph_types::{parse_graph, GraphDoc, PinType};
+use std::collections::{BTreeSet, HashMap};
 
 use super::anim_preview_crusty::{skinned_preview_pane, PreviewPaneCtx};
 use super::blend_space_editor::{BlendSpaceEditorState, CanvasMenu, Field, FieldEvent, Fresh};
@@ -64,11 +66,15 @@ const ARROW_GAP: f32 = 8.0;
 const TOAST_MS: f32 = 1800.0;
 /// Of a number in the table of samples, and the least of the clip beside them in one line.
 const NUMBER_W: f32 = 54.0;
-const CLIP_MIN: f32 = 96.0;
+/// The clip: 128 for its name, beside the picture and the arrow of the list.
+const CLIP_MIN: f32 = 128.0 + 50.0;
 /// The room of the dot with the number of a sample.
 const DOT_W: f32 = 24.0;
 /// The longest name of a clip on the canvas.
 const NAME_W: f32 = 132.0;
+
+/// Why no sample can be added.
+const NO_RANGE: &str = "Give the axis a range first";
 
 /// What the pointer and the keys do on the line or the map.
 const MAP_HINTS: &[(&str, &str)] = &[
@@ -78,6 +84,9 @@ const MAP_HINTS: &[(&str, &str)] = &[
     ("Del", "Delete the sample"),
     ("Esc", "Clear the preview"),
 ];
+
+/// The same while there is no sample.
+const EMPTY_HINTS: &[(&str, &str)] = &[("", "Double-click to add a sample")];
 
 /// What the panel wants the host to do after the frame. Save is the host's
 /// job — only it can reach the caches a written `.blendspace` invalidates.
@@ -130,7 +139,10 @@ pub fn blend_space_editor_panel(
     state.tick_preview(mesh_assets);
     // The hints are those of the part under the pointer: the picture, or the line or map.
     let picture = ui.ctx().memory.data_get::<Rect>(panel_id.with("picture"));
-    let over_picture = picture.is_some_and(|picture| ui.contains_pointer(*picture));
+    let over_picture = picture.is_some_and(|picture| ui.contains_pointer(*picture))
+        && !state.doc.samples.is_empty();
+    let has_samples = !state.doc.samples.is_empty();
+    let hints = if has_samples { MAP_HINTS } else { EMPTY_HINTS };
     let frame = DocumentFrame {
         path: &path,
         kind: BrowserKind::of_type(AssetType::BlendSpace),
@@ -139,7 +151,7 @@ pub fn blend_space_editor_panel(
         hints: if over_picture {
             ORBIT_FRAME_HINTS
         } else {
-            MAP_HINTS
+            hints
         },
     };
     let fields = AssetFields {
@@ -166,12 +178,15 @@ pub fn blend_space_editor_panel(
             draw_toast(ui, panes.plot, state);
         },
         |ui, (state, fields)| {
-            section(ui, "Axes", |ui| axes(ui, state, graphs));
+            // First what is edited most: in a low window the axes are out of view.
+            state.row_hover = None;
+            section_named(ui, "samples", "Samples", |ui| samples(ui, state, fields));
             if let Some(problem) = state.problem() {
                 Note::new(&problem).warning().show(ui);
             }
-            state.row_hover = None;
-            section_named(ui, "samples", "Samples", |ui| samples(ui, state, fields));
+            section(ui, "Axes", |ui| {
+                axes(ui, state, graphs, &fields.assets.registry)
+            });
         },
     );
     if focused {
@@ -193,6 +208,7 @@ fn axes(
     ui: &mut Ui,
     state: &mut BlendSpaceEditorState,
     graphs: &HashMap<String, GraphEditorState>,
+    registry: &AssetRegistry,
 ) {
     let h = ui.style().metrics.control_height;
     let mut count = state.doc.axis_count;
@@ -208,15 +224,9 @@ fn axes(
             }
         });
     state.set_axis_count(count);
-    // Float parameters of the animation graphs that are open, to choose from.
-    let parameters: std::collections::BTreeSet<String> = graphs
-        .values()
-        .filter(|graph| graph.domain.is_animation())
-        .flat_map(|graph| graph.doc.variables.iter())
-        .filter(|variable| variable.ty == node_graph_types::PinType::Float)
-        .map(|variable| variable.slug.clone())
-        .collect();
     let two = state.doc.is_2d();
+    let all = |path: &str| graph_parameters(path, graphs, registry, &AssetFiles::game());
+    let mut is_list_open = false;
     for axis in 0..state.doc.active_axes().len() {
         let (name, title) = match (two, axis) {
             (false, _) => ("x axis", "Axis"),
@@ -225,17 +235,50 @@ fn axes(
         };
         ui.named(name, |ui| {
             SectionTitle::new(title).show(ui);
-            axis_fields(ui, state, axis, &parameters);
+            is_list_open |= axis_fields(ui, state, axis, &all);
         });
+    }
+    if !is_list_open {
+        state.parameters = None;
     }
 }
 
+/// The numbers that an axis can follow: those of the animation graphs that use the blend space
+/// at `path`, and those of the graphs that are open, as they are now.
+fn graph_parameters(
+    path: &str,
+    open: &HashMap<String, GraphEditorState>,
+    registry: &AssetRegistry,
+    files: &AssetFiles,
+) -> BTreeSet<String> {
+    let numbers = |doc: &GraphDoc| {
+        let all = doc.variables.iter();
+        let numbers = all.filter(|variable| variable.ty == PinType::Float);
+        numbers.map(|it| it.slug.clone()).collect::<Vec<_>>()
+    };
+    let open_ones = open.values().filter(|graph| graph.domain.is_animation());
+    let mut found: BTreeSet<String> = open_ones.flat_map(|it| numbers(&it.doc)).collect();
+    for file in registry.paths(AssetType::AnimGraph) {
+        if open.contains_key(&file) {
+            continue;
+        }
+        let text = files.read_bytes(&file).ok();
+        let text = text.and_then(|bytes| String::from_utf8(bytes).ok());
+        let text = text.filter(|text| file_ref(text, path));
+        if let Some(doc) = text.and_then(|text| parse_graph(text).ok()) {
+            found.extend(numbers(&doc));
+        }
+    }
+    found
+}
+
+/// Returns whether the list of parameters is open.
 fn axis_fields(
     ui: &mut Ui,
     state: &mut BlendSpaceEditorState,
     axis: usize,
-    parameters: &std::collections::BTreeSet<String>,
-) {
+    find_parameters: &dyn Fn(&str) -> BTreeSet<String>,
+) -> bool {
     let st = ui.style();
     let h = st.metrics.control_height;
     let mut a = state.doc.axes[axis].clone();
@@ -244,10 +287,12 @@ fn axis_fields(
     let field = Field::AxisParam(axis);
     let mut text = state.text_buffer(field, a.param_name());
     let mut chosen = None;
+    let mut is_list_open = false;
     let typed = FormRow::new("Parameter")
         .help(
             "The number of the animation graph that moves along this axis. \
-             Type its name, or choose one of the open graphs from the list",
+             Type its name, or choose one from the list: it has those of the graphs that \
+             use this blend space or are open",
         )
         .show(ui, |ui| {
             ui.row(h, |ui| {
@@ -266,9 +311,16 @@ fn axis_fields(
                     .width(list_w)
                     .popup_width(180.0)
                     .show_ui(ui, |ui| {
+                        is_list_open = true;
+                        let path = &state.path;
+                        let find = || find_parameters(path);
+                        let parameters = &*state.parameters.get_or_insert_with(find);
                         if parameters.is_empty() {
-                            let none = "No animation graph with a number is open";
-                            Label::new(none).color(st.palette.text_secondary).show(ui);
+                            let none = "No animation graph with a number uses it";
+                            Label::new(none)
+                                .wrap(true)
+                                .color(st.palette.text_secondary)
+                                .show(ui);
                         }
                         for slug in parameters {
                             SelectableValue::new(&mut now, slug.as_str(), slug.as_str()).show(ui);
@@ -371,6 +423,7 @@ fn axis_fields(
             FieldEvent::None => {}
         }
     }
+    is_list_open
 }
 
 // ── the samples ─────────────────────────────────────────────────────────────
@@ -466,9 +519,7 @@ fn samples(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFie
     let columns = Columns::new(w, heads.len());
 
     if state.doc.samples.is_empty() {
-        let text = "No samples yet. A sample is a clip at a place on the axis: \
-                    between two of them the clips are blended.";
-        Label::new(text).wrap(true).color(secondary).show(ui);
+        Label::new("No samples yet").color(secondary).show(ui);
     } else {
         // The head, laid out as the rows are.
         let line = st.fonts.body * 1.5;
@@ -518,7 +569,7 @@ fn samples(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFie
     ui.name_next("Add sample");
     let add = Button::add(ui, "Add Sample")
         .tooltip("Add Sample\nAt the value that is previewed, or in the widest gap if a sample is there. Then choose its clip")
-        .blocked(wrong.then_some("Give the axis a range first"))
+        .blocked(wrong.then_some(NO_RANGE))
         .show(ui);
     if add.clicked {
         state.add_at_preview(state.preview_input());
@@ -1017,7 +1068,9 @@ fn top_bar(
         && !ui.ctx().input_blocked_by_modal()
         && !ui.ctx().text_was_focused()
         && ui.ctx().input.modifiers.is_empty();
-    let (wish, left) = Transport {
+    // Without a sample there is nothing that plays, and no value to look at.
+    let has_samples = !state.doc.samples.is_empty();
+    let transport = Transport {
         id: panel_id.with("transport"),
         is_running: pv.playing,
         is_looped: pv.looping,
@@ -1025,8 +1078,11 @@ fn top_bar(
         length: pv.length,
         blocked: (pv.status.is_some() || pv.length <= 0.0)
             .then_some("Add a sample with a clip that the preview mesh can play"),
-    }
-    .controls(ui, bar, icons, keys, false);
+    };
+    let (wish, left) = match has_samples {
+        true => transport.controls(ui, bar, icons, keys, false),
+        false => (None, bar.min.x),
+    };
     match wish {
         Some(Wish::PlayOrPause) => {
             if !pv.playing && time >= pv.length {
@@ -1067,7 +1123,10 @@ fn top_bar(
 
     // The value that the picture shows, for each axis. In a second line where the first
     // has no room for it.
-    let axes = state.doc.active_axes();
+    let axes = match has_samples {
+        true => state.doc.active_axes(),
+        false => &[],
+    };
     const FIELD_W: f32 = 76.0;
     const BETWEEN: f32 = 12.0;
     let labels: Vec<String> = axes.iter().map(|axis| preview_label(&axis.name)).collect();
@@ -1167,6 +1226,10 @@ fn picture_pane(
     bar: &TopBar,
 ) {
     let view = panes.view;
+    if state.doc.samples.is_empty() {
+        no_samples(ui, view, state);
+        return;
+    }
     let s = ui.style().metrics.row_height / 22.0;
     let pv = &mut state.preview;
     let time = pv.time();
@@ -1214,6 +1277,23 @@ fn picture_pane(
             time,
         },
     );
+}
+
+/// Instead of the picture while there is nothing to show: what a sample is, and the way to
+/// add the first one.
+fn no_samples(ui: &mut Ui, view: Rect, state: &mut BlendSpaceEditorState) {
+    let ground = ui.style().palette.panel;
+    ui.painter().rect_filled(view, 0.0, ground);
+    let hint = "A sample is a clip at a place on the axis";
+    let wrong = state.doc.active_axes().iter().any(|a| a.min >= a.max);
+    let add = Button::add(ui, "Add Sample").blocked(wrong.then_some(NO_RANGE));
+    let is_asked = EmptyState::new("No samples yet")
+        .hint(hint)
+        .button(add)
+        .show(ui, view);
+    if is_asked {
+        state.add_at_preview(state.preview_input());
+    }
 }
 
 // ── canvas ──────────────────────────────────────────────────────────────────
@@ -1347,7 +1427,7 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
             let at = doc_to_screen(&state.doc, plot, [sm.x, sm.y]);
             (at.x - p.x).abs() <= hit_r && (at.y - p.y).abs() <= hit_r
         });
-        !on_sample && !handle.contains(p)
+        !on_sample && (state.doc.samples.is_empty() || !handle.contains(p))
     };
     let range_ok = state.doc.active_axes().iter().all(|a| a.min < a.max);
     if on_plot.double_clicked(ui) && !modal && range_ok {
@@ -1372,6 +1452,9 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
         return;
     }
 
+    // There is no value to preview without a sample. The menu can add one.
+    let has_samples = !state.doc.samples.is_empty();
+
     // A live gesture owns the pointer: no hit test can steal it mid-drag.
     if state.drag.is_some() {
         if let Some(p) = pointer {
@@ -1395,22 +1478,24 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
     }
 
     // A separate handle leaves a sample directly under the preview editable.
-    let id = ui.alloc_id("preview point");
-    ui.name_next("preview point");
-    let preview = ui.interact(id, handle);
-    ui.record(id, WidgetKind::Region, "Preview point", handle);
-    if preview.hovered {
-        ui.tooltip_for(
-            handle,
-            "Preview\nDrag to see the blend at another value. Esc puts it back",
-        );
-    }
-    if preview.pressed && pressed && !modal {
-        state.preview_drag = true;
-        state.marker_offset =
-            doc_to_screen(&state.doc, plot, state.preview_input()).y - pointer.unwrap_or(marker).y;
-        state.set_preview(state.preview_input());
-        return;
+    if has_samples {
+        let id = ui.alloc_id("preview point");
+        ui.name_next("preview point");
+        let preview = ui.interact(id, handle);
+        ui.record(id, WidgetKind::Region, "Preview point", handle);
+        if preview.hovered {
+            ui.tooltip_for(
+                handle,
+                "Preview\nDrag to see the blend at another value. Esc puts it back",
+            );
+        }
+        if preview.pressed && pressed && !modal {
+            state.preview_drag = true;
+            state.marker_offset = doc_to_screen(&state.doc, plot, state.preview_input()).y
+                - pointer.unwrap_or(marker).y;
+            state.set_preview(state.preview_input());
+            return;
+        }
     }
     let mut hits: Vec<(usize, Rect)> = state
         .doc
@@ -1514,7 +1599,7 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
     let Some(p) = pointer.filter(|_| ui.contains_pointer(canvas)) else {
         return;
     };
-    if pressed && !modal && !state.preview.split_drag {
+    if pressed && !modal && !state.preview.split_drag && has_samples {
         if ctrl || plot.contains(p) {
             let d = to_doc(&state.doc, p);
             state.marker_offset = 0.0;
@@ -1539,7 +1624,9 @@ fn canvas_menu(ui: &mut Ui, state: &mut BlendSpaceEditorState) {
         if m.sample.is_none() {
             add = ui.menu_item("Add Sample Here");
         }
-        preview = ui.menu_item("Preview Here");
+        if !state.doc.samples.is_empty() {
+            preview = ui.menu_item("Preview Here");
+        }
         if has_preview {
             clear = ui.menu_item_shortcut("Clear Preview", "Esc", true);
         }
@@ -1866,13 +1953,13 @@ fn draw_samples(
     let mut p = ui.painter();
 
     if doc.samples.is_empty() {
-        let lines = ["No samples yet", "Double-click here to add one"];
-        for (line, text) in lines.iter().enumerate() {
-            let size = p.measure_text(text, font, None);
-            let top = plot.center().y + (line as f32 - 1.0) * size.y * 1.3;
-            let at = Pos2::new(plot.center().x - size.x * 0.5, top);
-            p.text(at, text, font, st.palette.text_secondary, None);
-        }
+        let text = "Double-click here to add a sample";
+        let size = p.measure_text(text, font, None);
+        // Over the line of one axis, not on it.
+        let up = if two { size.y * 0.5 } else { size.y * 1.3 };
+        let at = plot.center() - Vec2::new(size.x * 0.5, up);
+        p.text(at, text, font, st.palette.text_secondary, None);
+        return;
     }
 
     // The value that is previewed. On a map two fine lines lead from it to both axes.
@@ -2096,6 +2183,7 @@ fn handle_panel_keys(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use node_graph_types::{PropValue, VarDecl};
 
     fn doc_2d() -> BlendSpaceDoc {
         let mut d = BlendSpaceDoc::default();
@@ -2267,9 +2355,9 @@ mod tests {
 
     #[test]
     fn the_numbers_of_a_sample_get_a_line_of_their_own_in_a_narrow_panel() {
-        let wide = Columns::new(344.0, 3);
+        let wide = Columns::new(404.0, 3);
         assert!(!wide.is_stacked);
-        assert!(wide.clip.1 >= CLIP_MIN);
+        assert!(wide.clip.1 >= 178.0, "128 for the name of the clip");
         let (last, width) = wide.numbers[2];
         assert_eq!(
             last + width,
@@ -2283,7 +2371,44 @@ mod tests {
         let (last, width) = narrow.numbers[2];
         assert!((last + width - narrow.end).abs() < 0.01);
         // One axis has room in one line a bit sooner.
-        assert!(!Columns::new(284.0, 2).is_stacked);
+        let one = [Columns::new(344.0, 2), Columns::new(341.0, 2)];
+        assert_eq!(one.map(|it| it.is_stacked), [false, true]);
+    }
+
+    #[test]
+    fn a_closed_graph_that_uses_the_blend_space_offers_its_numbers() {
+        let name = format!("blend_parameters_{}", std::process::id());
+        let content = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&content).unwrap();
+        let file = |name: &str, clip: &str| {
+            let mut doc = GraphDoc::default();
+            // Which part of the file names the blend space does not matter here.
+            let named = Some(PropValue::Str(clip.into()));
+            for (slug, ty, default) in [
+                ("speed", PinType::Float, None),
+                ("grounded", PinType::Bool, named),
+            ] {
+                doc.variables.push(VarDecl {
+                    slug: format!("{name}_{slug}"),
+                    label: slug.into(),
+                    ty,
+                    default,
+                    group: None,
+                    per_object: false,
+                });
+            }
+            let text = node_graph_types::serialize_graph(&doc).unwrap();
+            std::fs::write(content.join(format!("{name}.animgraph")), text).unwrap();
+        };
+        file("walker", "moves/walk.blendspace");
+        file("other", "moves/swim.blendspace");
+        let mut registry = AssetRegistry::new(content.clone());
+        registry.scan_directory();
+        let files = AssetFiles::in_folder(&content);
+        let path = "moves/walk.blendspace";
+        let found = graph_parameters(path, &HashMap::new(), &registry, &files);
+        std::fs::remove_dir_all(&content).unwrap();
+        assert_eq!(found.into_iter().collect::<Vec<_>>(), ["walker_speed"]);
     }
 
     #[test]

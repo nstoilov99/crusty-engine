@@ -93,7 +93,7 @@
             id: 8,
             type_id: "break_vec3",
             type_version: 1,
-            position: (470.0, 716.0),
+            position: (520.0, 716.0),
             properties: {},
             subgraph: None,
             tint: None,
@@ -103,7 +103,7 @@
             id: 9,
             type_id: "add_float",
             type_version: 1,
-            position: (680.0, 676.0),
+            position: (700.0, 676.0),
             properties: {
                 "b": Float(0.02),
             },
@@ -236,7 +236,7 @@
             id: 21,
             type_id: "var_set",
             type_version: 1,
-            position: (1500.0, 0.0),
+            position: (1570.0, 0.0),
             properties: {
                 "var": Str("hopper"),
             },

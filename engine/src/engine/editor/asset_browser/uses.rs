@@ -29,7 +29,8 @@ fn component_ref(value: &Value, path: &str) -> bool {
     }
 }
 
-fn file_ref(text: &str, path: &str) -> bool {
+/// Whether the file with this `text` has the asset at `path` in it.
+pub fn file_ref(text: &str, path: &str) -> bool {
     any_text(text, path, |it| refers(it, path))
 }
 

@@ -2489,7 +2489,6 @@ impl GraphEditorState {
             let gone = |slug: &String| self.doc.variable(slug).is_none();
             if self.vars.selected.as_ref().is_some_and(gone) {
                 self.vars.selected = None;
-                self.vars.rename_buf = None;
             }
             self.after_edit(registry);
         }
@@ -3071,13 +3070,12 @@ pub struct VarPanel {
     pub open: bool,
     /// The Variables panel is in the dock, so there is no strip.
     pub docked: bool,
-    /// Slug whose detail block (rename / retype / default / delete) is open.
-    /// At most one at a time — an accordion, not a grid of open forms.
+    /// Slug of the variable that Details shows while no node is selected.
     pub selected: Option<String>,
     /// The "new variable" draft row, when the `+` affordance is armed.
     pub new_var: Option<NewVarDraft>,
-    /// Rename buffer for `selected`, so typing does not commit per keystroke.
-    pub rename_buf: Option<String>,
+    /// A variable was chosen: the host shows the Details panel, where it is edited.
+    pub asks_details: bool,
     /// A drop landed on the canvas and is waiting for the Get/Set choice.
     pub drop: Option<VarDrop>,
     /// A destructive/lossy change waiting on confirmation.
@@ -3092,22 +3090,23 @@ pub struct VarPanel {
     pub locate: BTreeMap<String, usize>,
     /// In-flight "New group…" name entry from the `+` menu.
     pub new_group: Option<String>,
-    /// Which surface's rename field holds the keyboard — the tab strip's or
-    /// the Variables dock panel's (their `root` ids). Both draw the same
-    /// footer over the same buffer, and only the one that *had* focus may
-    /// commit on losing it; without this the unfocused twin would commit
-    /// the other's half-typed name every keystroke.
-    pub rename_owner: Option<crusty_gui::id::Id>,
 }
 
 /// The Details panel's in-flight Name entry (per-document layouts ticket
-/// 02): the node it renames, the text so far, and whether the field has held
-/// focus yet — commit-on-blur must not fire before it ever had focus.
-#[derive(Debug, Clone, Default)]
+/// 02): what it renames and the text so far. There is one only while the field
+/// has the keys.
+#[derive(Debug, Clone, PartialEq)]
 pub struct DetailsRename {
-    pub node: u64,
+    pub of: Renamed,
     pub buf: String,
-    pub seen_focus: bool,
+}
+
+/// What Details can give another name.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Renamed {
+    Node(u64),
+    /// By its slug.
+    Variable(String),
 }
 
 /// The add-variable draft: what the row's fields hold before `Add` is pressed.
@@ -3700,6 +3699,16 @@ impl GraphEditorState {
         self.selected_edges.clear();
         self.sel_comment = None;
         self.sel_group = None;
+    }
+
+    /// Pick a variable to edit it in Details, which shows it when no node is
+    /// selected, or none.
+    pub fn choose_variable(&mut self, slug: Option<String>) {
+        if slug.is_some() {
+            self.clear_selection();
+            self.vars.asks_details = true;
+        }
+        self.vars.selected = slug;
     }
 
     /// Select exactly `id` and make it the primary (last-clicked) node.
@@ -6422,7 +6431,8 @@ pub enum OpensAt {
 
 /// The view a graph without a saved one opens on: all of it, with room around
 /// it, at 100% at most. A graph that would be smaller than [`OPENING_LEAST_ZOOM`]
-/// opens at that, on `start`, the node that it begins or ends with: that is at the side `at`, and the nodes beside it are in the middle of
+/// opens at 100%, where everything can be read, on `start`, the node that it begins
+/// or ends with: that is at the side `at`, and the nodes beside it are in the middle of
 /// the height. `nodes` are the boxes of all of them. ([`frame_view`] answers
 /// `Home`: always all.)
 pub fn opening_view(
@@ -6439,7 +6449,7 @@ pub fn opening_view(
     if fit >= OPENING_LEAST_ZOOM {
         return centered_view(content.0, content.1, viewport, fit.min(1.0));
     }
-    let zoom = OPENING_LEAST_ZOOM;
+    let zoom = 1.0;
     let (margin, seen) = (MARGIN / zoom, viewport / zoom);
     let left = match at {
         OpensAt::Left => start.0.x - margin,
@@ -6458,9 +6468,9 @@ pub fn opening_view(
     CanvasView { pan, zoom }
 }
 
-/// The smallest zoom at which a graph opens: smaller, its fields are only pictures
-/// of fields.
-pub const OPENING_LEAST_ZOOM: f32 = 0.6;
+/// The smallest zoom at which a graph opens with all of it in view: smaller, the
+/// names of its pins are hard to read.
+pub const OPENING_LEAST_ZOOM: f32 = 0.8;
 
 /// Read-only display string for a stored input constant.
 pub fn prop_display(v: &PropValue) -> String {
@@ -8974,7 +8984,7 @@ mod tests {
         ];
         let content = (Vec2::new(500.0, 800.0), Vec2::new(6200.0, 5100.0));
         let view = opening_view(content, (start, OpensAt::Left), &nodes, vp);
-        assert_eq!(view.zoom, OPENING_LEAST_ZOOM);
+        assert_eq!(view.zoom, 1.0);
         let on_screen = |at: Vec2| (at - view.pan) * view.zoom;
         assert!((on_screen(start.0).x - 48.0).abs() < 1e-3);
         // The rows beside it, from 800 to 1400, are in the middle of the height.
@@ -8995,10 +9005,10 @@ mod tests {
     #[test]
     fn a_graph_that_is_a_little_too_wide_opens_smaller() {
         let vp = Vec2::new(800.0, 600.0);
-        let content = (Vec2::ZERO, Vec2::new(1000.0, 300.0));
+        let content = (Vec2::ZERO, Vec2::new(800.0, 300.0));
         let start = (Vec2::ZERO, Vec2::new(200.0, 100.0));
         let view = opening_view(content, (start, OpensAt::Left), &[content], vp);
-        assert!((view.zoom - 0.704).abs() < 1e-3, "{}", view.zoom);
+        assert!((view.zoom - 0.88).abs() < 1e-3, "{}", view.zoom);
     }
 
     /// An animation graph that is too wide opens on the node that gives the pose, at the right:
@@ -9010,7 +9020,7 @@ mod tests {
         let nodes = [node(0.0), node(400.0), node(800.0), node(1200.0)];
         let content = (Vec2::new(-400.0, 0.0), Vec2::new(1400.0, 100.0));
         let view = opening_view(content, (nodes[3], OpensAt::Right), &nodes, vp);
-        assert_eq!(view.zoom, OPENING_LEAST_ZOOM);
+        assert_eq!(view.zoom, 1.0);
         let right = (nodes[3].1.x - view.pan.x) * view.zoom;
         assert!((right - (vp.x - 48.0)).abs() < 1e-3, "{right}");
     }
@@ -10361,12 +10371,11 @@ mod rule_scope_tests {
         assert_eq!(scope.child.locate_request.take(), Some(1));
 
         st.vars.selected = Some("speed".into());
-        st.vars.rename_buf = Some("Speed".into());
         let scope = st.rule_scope.as_mut().unwrap();
         assert!(scope.child.remove_variable("speed", rule_scope_registry()));
         st.drain_rule_scope(reg);
         assert!(st.doc.variables.is_empty());
-        assert_eq!((&st.vars.selected, &st.vars.rename_buf), (&None, &None));
+        assert_eq!(st.vars.selected, None);
         assert!(st.rule_scope.unwrap().child.doc.variables.is_empty());
     }
 
