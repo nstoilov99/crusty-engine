@@ -292,13 +292,18 @@ impl Table {
         // A dragged bar, or columns that became wider, leave it between two.
         state.offset.x = stop_near(&stops, state.offset.x).unwrap_or(state.offset.x);
 
+        // Whole columns at the right edge too: one that is cut there is not drawn.
+        let seen_w = match self.whole_columns {
+            true => whole_end(&widths, state.offset.x, view_w),
+            false => view_w,
+        };
         let mut columns = Columns {
             left: Vec::with_capacity(self.columns.len()),
             widths: widths.clone(),
             pinned: Rect::from_min_size(origin, Vec2::new(pinned_w, f32::INFINITY)),
             scrolled: Rect::from_min_max(
                 Pos2::new(origin.x + pinned_w, origin.y),
-                Pos2::new(origin.x + view_w, f32::INFINITY),
+                Pos2::new(origin.x + seen_w, f32::INFINITY),
             ),
         };
         let mut x = origin.x;
@@ -515,6 +520,24 @@ fn stops(widths: &[f32]) -> Vec<f32> {
         stop
     });
     stops.collect()
+}
+
+/// Where the last column ends that is whole in a view of `view` width, scrolled by `offset`.
+/// All of `view` where not even the first one after the pinned column has room.
+fn whole_end(widths: &[f32], offset: f32, view: f32) -> f32 {
+    let Some((pinned, others)) = widths.split_first() else {
+        return view;
+    };
+    let mut left = pinned - offset;
+    let mut end = None;
+    for width in others {
+        let right = left + width;
+        if left >= pinned - 0.5 && right <= view + 0.5 {
+            end = Some(right);
+        }
+        left = right;
+    }
+    end.unwrap_or(view)
 }
 
 /// The first stop that shows all of what `x` shows at the right. `None` without stops.
@@ -749,7 +772,7 @@ impl TableRow<'_, '_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{stop_from, stop_near, stops};
+    use super::{stop_from, stop_near, stops, whole_end};
 
     #[test]
     fn whole_columns_stop_where_a_column_begins() {
@@ -762,6 +785,13 @@ mod tests {
         assert_eq!(stop_from(&stops, 500.0), Some(130.0));
         assert_eq!(stop_near(&stops, 20.0), Some(0.0));
         assert_eq!(stop_near(&stops, 100.0), Some(130.0));
+        // At the right edge a column that is cut is left out: here the last of 60.
+        let widths = [100.0, 50.0, 80.0, 60.0];
+        assert_eq!(whole_end(&widths, 0.0, 250.0), 230.0);
+        assert_eq!(whole_end(&widths, 50.0, 250.0), 240.0);
+        assert_eq!(whole_end(&widths, 0.0, 290.0), 290.0);
+        // One that is wider than the room is shown as far as it goes.
+        assert_eq!(whole_end(&widths, 0.0, 120.0), 120.0);
         // Without them the table scrolls as it always did.
         assert_eq!(stop_from(&[], 40.0), None);
         assert_eq!(stop_near(&[], 40.0), None);
