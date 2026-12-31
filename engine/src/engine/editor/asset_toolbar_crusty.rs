@@ -608,6 +608,7 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
             let out = FormRow::new("Source file")
                 .name("file")
                 .label_width(110.0)
+                .no_reset()
                 .warning(error)
                 .show(ui, |ui| {
                     PathField::new("import asset", input, Browse::Open("Assets", &extensions))
@@ -616,9 +617,10 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
                 })
                 .inner;
             let error = import_folder(root, &panel.import_folder).err();
-            let folder = FormRow::new("Destination")
+            let folder = FormRow::new("Folder")
                 .name("folder")
                 .label_width(110.0)
+                .no_reset()
                 .warning(error)
                 .help("Folder in Content. Use . for Content itself")
                 .show(ui, |ui| {
@@ -635,7 +637,8 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
             if let Ok((relative, dest)) = &result {
                 if dest != &root.join(relative) {
                     let name = dest.file_name().unwrap_or_default().to_string_lossy();
-                    FormRow::new("File name").label_width(110.0).show(ui, |ui| {
+                    let row = FormRow::new("File name").label_width(110.0).no_reset();
+                    row.show(ui, |ui| {
                         ReadSlot::new(&name)
                             .why("A copy keeps the source name unless it is already taken")
                             .show(ui);

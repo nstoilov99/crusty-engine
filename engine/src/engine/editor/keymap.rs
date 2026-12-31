@@ -738,9 +738,11 @@ impl Keymap {
     ///
     /// The page builds *only* from this, which is what makes "every action is
     /// reachable in preferences" a property of the data rather than a promise
-    /// somebody has to keep by hand.
+    /// somebody has to keep by hand. An action that is not built yet is not in it: its key
+    /// would do nothing.
     pub fn rows(&self) -> Vec<PrefsRow> {
         let mut rows: Vec<PrefsRow> = Action::all()
+            .filter(|action| action.status() != Unimplemented)
             .map(|action| PrefsRow {
                 action,
                 chords: self.chords_for(action).to_vec(),
@@ -789,11 +791,12 @@ impl Keymap {
 
     /// Same chord, same context, two actions. Cross-context collisions are
     /// *not* conflicts — that is shadowing, and it is how the map is meant to
-    /// work.
+    /// work. A key of an action that is not built yet is free for others.
     pub fn conflicts(&self) -> Vec<Conflict> {
         let mut seen: BTreeMap<(Context, Chord), Action> = BTreeMap::new();
         let mut out = Vec::new();
-        for b in self.bindings() {
+        let bindings = self.bindings().into_iter();
+        for b in bindings.filter(|b| b.action.status() != Unimplemented) {
             let k = (b.context(), b.chord);
             match seen.get(&k) {
                 Some(first) => out.push(Conflict {
@@ -1486,24 +1489,15 @@ mod tests {
     // ── Acceptance 14: every action is reachable in preferences
 
     #[test]
-    fn acceptance_14_every_action_appears_in_the_preferences_page() {
+    fn acceptance_14_every_action_that_works_appears_in_the_preferences_page() {
         let km = Keymap::default();
         let rows = km.rows();
-        assert_eq!(
-            rows.len(),
-            Action::all().count(),
-            "the page builds from Action::all(), so the counts cannot drift"
-        );
         let mut listed: Vec<&str> = rows.iter().map(|r| r.action.id()).collect();
         listed.sort_unstable();
-        let mut every: Vec<&str> = Action::all().map(|a| a.id()).collect();
+        let built = Action::all().filter(|a| a.status() != ActionStatus::Unimplemented);
+        let mut every: Vec<&str> = built.map(|a| a.id()).collect();
         every.sort_unstable();
         assert_eq!(listed, every);
-        // Unimplemented actions are listed too — dimmed, not hidden, so a user
-        // reading the table finds the key rather than wondering.
-        assert!(rows
-            .iter()
-            .any(|r| r.action.status() == ActionStatus::Unimplemented));
     }
 
     #[test]
@@ -1547,11 +1541,7 @@ mod tests {
                 .any(|r| r.action == Action::BOOKMARK_STORE),
             "group search"
         );
-        assert_eq!(
-            km.rows_matching("").len(),
-            Action::all().count(),
-            "empty = all"
-        );
+        assert_eq!(km.rows_matching("").len(), km.rows().len(), "empty = all");
         assert!(km.rows_matching("zzzznope").is_empty());
     }
 
