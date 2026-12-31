@@ -975,7 +975,7 @@ mod editor {
             (frame: 86, do: RightClick(widget: \"dock/assets/items/Defeated.fbx\")),
             (frame: 91, do: Click(widget: \"dock/assets/items/Defeated.fbx/context/Open Animation\")),
             (frame: 98, do: AssertNamed),
-            (frame: 99, do: Click(widget: \"dock/clip:Defeated.fbx/Add marker\")),
+            (frame: 99, do: Click(widget: \"dock/clip:Defeated.fbx/Add Marker\")),
             (frame: 104, do: AssertNamed),
             (frame: 104, do: AssertWidget(widget: \"dock/clip:Defeated.fbx/Markers/markers/1/time\")),
         ])";
@@ -990,7 +990,7 @@ mod editor {
         }
         let assets = [
             ("materials|floor.material", "material", "Surface/Roughness"),
-            ("models|Duck_red.matinst", "material", "Parent/Open parent"),
+            ("models|Duck_red.matinst", "material", "Parent/Open Parent"),
             ("textures|sprite.png", "texture", "1:1"),
             ("sounds|gold.mp3", "sound", "Listen/Volume"),
             ("anims|Walking.anim", "clip", "Markers/markers/4/delete"),

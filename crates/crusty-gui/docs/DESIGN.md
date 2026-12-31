@@ -174,6 +174,14 @@ One line at the bottom says what the mouse and the keys do: `HintStrip::new(ORBI
 caps, what is most useful first. What is no key has only words: `("", "Drag a diamond to move it")`.
 `DocumentFrame { hints }` has it for all asset editors.
 
+Where a canvas has two parts, the hints are those of the part under the pointer, and so is what F
+does there: "Frame" for the 3D picture, "Fit" for the timeline.
+
+A playhead is a 1px line in `text`, with its time in a tag. Yellow stays for what is selected, and
+the start and the end are lines in `text_secondary`. A playhead out of sight leaves its tag at that
+edge, as a button that brings it back. What plays is above the picture: play, to the start, a step
+back, a step forward, loop, the time.
+
 A splitter is a quiet line. When the pointer rests on it, the line is one step lighter; it has the
 accent only while it is dragged: `splitter_color`.
 
@@ -199,7 +207,8 @@ Two sizes for every asset-typed property (mesh, material slot, animation clip, s
   150px the label goes above the field, which gets the whole width.
 - The name has no folder and no ending, and is cut in the middle; the tooltip has the path. "None"
   in secondary; a missing one in `status.error`; "inherited" behind the name of one that comes from
-  a parent. A field that can only be read has the ground of a `ReadSlot`.
+  a parent. A field that can only be read has the ground of a `ReadSlot`. Beside a big picture
+  its name can have two lines.
 - Names and icons of the kinds come from `AssetType` (`name_of`, `icon_of`, `plural`).
 
 **Picker popover** is E3 (`popover_alpha`, `stroke_strong` border): search auto-focused,

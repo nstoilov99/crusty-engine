@@ -7,7 +7,7 @@ use crusty_gui::input::Modifiers;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::quantity;
+use crusty_gui::widgets::{paint_chevron, quantity, show_tooltip_for, ChevronDirection};
 
 pub(super) const RULER_H: f32 = 22.0;
 /// Room at both sides, so that the first and the last moment can be taken by the pointer.
@@ -20,6 +20,8 @@ const LEAST_SEEN: f32 = 0.05;
 const BAR_H: f32 = 12.0;
 /// Between the tag with the time of now and a number of the ruler.
 const TAG_GAP: f32 = 4.0;
+/// More room in the tag for the arrow to a playhead that is out of sight.
+const ARROW_W: f32 = 14.0;
 
 /// The part of the time that is seen. All of it at first.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -61,6 +63,11 @@ impl Seen {
         self.start_at(from, length);
     }
 
+    /// With `time` in the middle, as near as the start and the end allow.
+    fn center_on(&mut self, time: f32, length: f32) {
+        self.start_at(time - self.seconds(length) * 0.5, length);
+    }
+
     /// Goes on with what plays, a page at a time.
     pub fn follow(&mut self, now: f32, length: f32) {
         let seconds = self.seconds(length);
@@ -68,6 +75,14 @@ impl Seen {
             self.start_at(now, length);
         }
     }
+}
+
+/// Where the playhead is of what is seen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Side {
+    Before,
+    Inside,
+    After,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -128,22 +143,36 @@ impl Timeline {
         (-self.step().log10().floor()).max(0.0) as usize
     }
 
-    /// The tag on the line of now, and what it says. `None` if that is out of sight.
-    fn tag(&self, ui: &mut Ui, now: f32) -> Option<(Rect, String)> {
-        let ruler = self.ruler();
-        let x = self.x_of(now);
-        if x < ruler.min.x || x > ruler.max.x {
-            return None;
+    fn side_of(&self, now: f32) -> Side {
+        let (x, ruler) = (self.x_of(now), self.ruler());
+        match (x < ruler.min.x, x > ruler.max.x) {
+            (true, _) => Side::Before,
+            (_, true) => Side::After,
+            _ => Side::Inside,
         }
+    }
+
+    /// The tag of the playhead in the ruler, and what it says. It is at the edge if the
+    /// playhead is out of sight there.
+    fn tag(&self, ui: &mut Ui, now: f32) -> (Rect, String) {
+        let ruler = self.ruler();
         let text = quantity(now, "s");
         let font = ui.style().fonts.small;
         let mono = FontFamily::Mono;
         let width = ui.painter().measure_text_family(&text, font, None, mono).x + 10.0;
+        let (width, least) = match self.side_of(now) {
+            Side::Inside => (width, ruler.min.y + 1.0),
+            // It is a button then, as high as there is room.
+            _ => (width + ARROW_W, ruler.min.y),
+        };
         let most = (ruler.max.x - width).max(ruler.min.x);
-        let left = (x - width * 0.5).clamp(ruler.min.x, most);
-        let min = Pos2::new(left, ruler.min.y + 1.0);
-        let max = Pos2::new(left + width, ruler.max.y - 5.0);
-        Some((Rect::from_min_max(min, max), text))
+        let left = (self.x_of(now) - width * 0.5).clamp(ruler.min.x, most);
+        let bottom = match self.side_of(now) {
+            Side::Inside => ruler.max.y - 5.0,
+            _ => ruler.max.y,
+        };
+        let (min, max) = (Pos2::new(left, least), Pos2::new(left + width, bottom));
+        (Rect::from_min_max(min, max), text)
     }
 
     /// `now` has its time in a tag of its own: no other number is under it.
@@ -156,7 +185,7 @@ impl Timeline {
         }
         let (step, decimals) = (self.step(), self.decimals());
         let font = style.fonts.small;
-        let tag = self.tag(ui, now).map(|(rect, _)| rect);
+        let (tag, _) = self.tag(ui, now);
         let last = self.time_at(ruler.max.x);
         let first = (self.time_at(ruler.min.x) / step - 1e-3).ceil() as usize;
         for at in first..=(last / step + 1e-3) as usize {
@@ -170,41 +199,92 @@ impl Timeline {
             let mut painter = ui.painter();
             let size = painter.measure_text_family(&text, font, None, FontFamily::Mono);
             let (left, right) = (x + 4.0, x + 4.0 + size.x);
-            let is_under = |tag: Rect| right + TAG_GAP > tag.min.x && left - TAG_GAP < tag.max.x;
+            let is_under = right + TAG_GAP > tag.min.x && left - TAG_GAP < tag.max.x;
             // The last one stays inside.
-            if right <= ruler.max.x && !tag.is_some_and(is_under) {
+            if right <= ruler.max.x && !is_under {
                 let at = Pos2::new(left, ruler.center().y - size.y * 0.5);
                 painter.text_family(at, &text, font, color, None, FontFamily::Mono);
             }
         }
     }
 
-    pub fn paint_now(&self, ui: &mut Ui, now: f32) {
-        let Some((tag, text)) = self.tag(ui, now) else {
-            return;
-        };
-        let style = ui.style();
-        let color = style.palette.accent_active;
-        let (x, ruler) = (self.x_of(now), self.ruler());
-        let mut painter = ui.painter();
-        let (top, bottom) = (Pos2::new(x, ruler.max.y), Pos2::new(x, self.rect.max.y));
-        painter.line_segment(top, bottom, 1.0, color);
-        painter.rect_filled(tag, style.rounding.small, style.palette.active);
-        let tip = [
-            Pos2::new(x - 4.0, tag.max.y),
-            Pos2::new(x + 4.0, tag.max.y),
-            Pos2::new(x, ruler.max.y + 1.0),
-        ];
-        painter.triangle(tip[0], tip[1], tip[2], color);
-        let (font, mono) = (style.fonts.small, FontFamily::Mono);
-        let size = painter.measure_text_family(&text, font, None, mono);
-        let at = tag.center() - size * 0.5;
-        painter.text_family(at, &text, font, style.palette.text, None, mono);
+    /// Where the time starts and ends.
+    pub fn paint_bounds(&self, ui: &mut Ui) {
+        let below = self.below_ruler();
+        let color = ui.style().palette.text_secondary;
+        for x in [self.x_of(0.0), self.x_of(self.length)] {
+            if x >= below.min.x && x <= below.max.x {
+                let (top, bottom) = (Pos2::new(x, below.min.y), Pos2::new(x, below.max.y));
+                ui.painter().line_segment(top, bottom, 1.0, color);
+            }
+        }
     }
 
-    /// Goes where the pointer is held down in `rect`. Returns the time there. The wheel changes
+    /// The playhead with its time. It is near white: yellow is for what is selected. If it is
+    /// out of sight its tag is a button at that edge, which brings it back.
+    pub fn playhead(&self, ui: &mut Ui, id: Id, now: f32, seen: &mut Seen) {
+        let (tag, text) = self.tag(ui, now);
+        let side = self.side_of(now);
+        let style = ui.style();
+        let palette = style.palette;
+        let (font, mono) = (style.fonts.small, FontFamily::Mono);
+        let size = ui.painter().measure_text_family(&text, font, None, mono);
+        let mut at = tag.center() - size * 0.5;
+        if side == Side::Inside {
+            let (x, ruler) = (self.x_of(now).round(), self.ruler());
+            let mut painter = ui.painter();
+            // At the left of its place: the line of a marker at the same time is at the right.
+            let line = Rect::from_min_max(
+                Pos2::new(x - 1.0, ruler.max.y),
+                Pos2::new(x, self.rect.max.y),
+            );
+            painter.rect_filled(line, 0.0, palette.text);
+            painter.rect_filled(tag, style.rounding.small, palette.active);
+            painter.triangle(
+                Pos2::new(x - 4.5, tag.max.y),
+                Pos2::new(x + 3.5, tag.max.y),
+                Pos2::new(x - 0.5, ruler.max.y + 1.0),
+                palette.text,
+            );
+        } else {
+            ui.name_next("to playhead");
+            let response = ui.interact(id, tag);
+            ui.record(id, WidgetKind::Button, "to playhead", tag);
+            let fill = match response.hovered {
+                true => palette.stroke_strong,
+                false => palette.active,
+            };
+            ui.painter().rect_filled(tag, style.rounding.small, fill);
+            let (direction, arrow, shift) = match side {
+                Side::Before => (ChevronDirection::Left, tag.min.x + 10.0, ARROW_W * 0.5),
+                _ => (ChevronDirection::Right, tag.max.x - 10.0, -ARROW_W * 0.5),
+            };
+            at.x += shift;
+            let center = Pos2::new(arrow, tag.center().y);
+            paint_chevron(
+                &mut ui.ctx_mut().paint,
+                center,
+                3.5,
+                1.5,
+                direction,
+                palette.text,
+            );
+            if response.hovered {
+                ui.ctx_mut().set_cursor_icon(CursorIcon::Pointer);
+            }
+            show_tooltip_for(ui, tag, "Show Playhead");
+            if response.clicked {
+                seen.center_on(now, self.length);
+            }
+        }
+        ui.painter()
+            .text_family(at, &text, font, palette.text, None, mono);
+    }
+
+    /// Goes where the pointer is held down in `rect`. Returns the time there. A press on the
+    /// bar or on the button to the playhead at `now` is theirs. The wheel changes
     /// how much is seen, and with Shift which part.
-    pub fn scrub(&self, ui: &mut Ui, id: Id, rect: Rect, seen: &mut Seen) -> Option<f32> {
+    pub fn scrub(&self, ui: &mut Ui, id: Id, rect: Rect, now: f32, seen: &mut Seen) -> Option<f32> {
         ui.name_next("time");
         let response = ui.interact(id, rect);
         ui.record(id, WidgetKind::Slider, "time", rect);
@@ -212,6 +292,7 @@ impl Timeline {
             ui.ctx_mut().set_cursor_icon(CursorIcon::ResizeEw);
         }
         let is_over = ui.contains_pointer(rect);
+        let tag = self.tag(ui, now).0;
         let input = &ui.ctx().input;
         let (wheel, pointer) = (input.scroll_delta, input.pointer_pos);
         if let Some(at) = pointer.filter(|_| is_over && wheel != Vec2::ZERO) {
@@ -225,7 +306,21 @@ impl Timeline {
             }
         }
         let at = pointer.filter(|_| response.pressed)?;
+        // What is above has the pointer only from the next frame on.
+        if input.pointer_pressed && self.is_covered(at, now, tag) {
+            return None;
+        }
         Some(self.time_at(at.x))
+    }
+
+    fn is_covered(&self, at: Pos2, now: f32, tag: Rect) -> bool {
+        let has_bar = !self.seen.is_all() && self.bar_place().contains(at);
+        has_bar || (self.side_of(now) != Side::Inside && tag.contains(at))
+    }
+
+    fn bar_place(&self) -> Rect {
+        let min = Pos2::new(self.rect.min.x, self.rect.max.y - BAR_H);
+        Rect::from_min_max(min, self.rect.max)
     }
 
     /// The bar at the bottom that moves what is seen, while that is not all.
@@ -234,8 +329,7 @@ impl Timeline {
             return;
         }
         let palette = ui.style().palette;
-        let min = Pos2::new(self.rect.min.x, self.rect.max.y - BAR_H);
-        let track = Rect::from_min_max(min, self.rect.max);
+        let track = self.bar_place();
         let share = |time: f32| track.min.x + time / self.length * track.width();
         let end = self.seen.from + self.seen.seconds(self.length);
         let (left, right) = (share(self.seen.from), share(end));
@@ -260,13 +354,13 @@ impl Timeline {
     }
 }
 
-/// `1.25 s`, or `2:05.25` from a minute on.
+/// `1.254 s`, or `2:05.254` from a minute on.
 pub(super) fn time_in_words(seconds: f32) -> String {
-    let hundredths = (seconds.max(0.0) * 100.0).round() as u64;
-    let (minutes, rest) = (hundredths / 6000, (hundredths % 6000) as f32 / 100.0);
+    let thousandths = (f64::from(seconds.max(0.0)) * 1000.0).round() as u64;
+    let (minutes, rest) = (thousandths / 60_000, thousandths % 60_000);
     match minutes {
-        0 => format!("{rest:.2} s"),
-        _ => format!("{minutes}:{rest:05.2}"),
+        0 => quantity(seconds.max(0.0), "s"),
+        _ => format!("{minutes}:{:06.3}", rest as f64 / 1000.0),
     }
 }
 
@@ -317,6 +411,32 @@ mod tests {
     }
 
     #[test]
+    fn a_playhead_out_of_sight_comes_back_to_the_middle() {
+        let mut line = of(4.0, 800.0);
+        assert_eq!(line.side_of(0.0), Side::Inside);
+        line.seen.zoom_at(4.0, 4.0, 4.0);
+        assert_eq!(line.side_of(1.0), Side::Before);
+        line.seen.center_on(1.0, 4.0);
+        assert_eq!((line.seen.from, line.side_of(1.0)), (0.5, Side::Inside));
+        assert_eq!(line.side_of(3.0), Side::After);
+        // The start is as far as it goes.
+        line.seen.center_on(0.1, 4.0);
+        assert_eq!(line.seen.from, 0.0);
+    }
+
+    #[test]
+    fn a_press_on_the_bar_or_the_button_does_not_move_the_playhead() {
+        let mut line = of(4.0, 800.0);
+        let tag = Rect::from_min_size(line.rect.min, Vec2::new(60.0, 20.0));
+        let on_bar = Pos2::new(400.0, line.rect.max.y - 2.0);
+        assert!(!line.is_covered(tag.center(), 1.0, tag) && !line.is_covered(on_bar, 1.0, tag));
+        line.seen.zoom_at(4.0, 4.0, 4.0);
+        assert!(line.is_covered(tag.center(), 1.0, tag) && line.is_covered(on_bar, 1.0, tag));
+        // In sight it is only a mark.
+        assert!(!line.is_covered(tag.center(), 3.5, tag));
+    }
+
+    #[test]
     fn what_plays_stays_in_sight() {
         let mut seen = Seen::default();
         seen.zoom_at(0.0, 4.0, 4.0);
@@ -331,8 +451,8 @@ mod tests {
 
     #[test]
     fn long_times_have_minutes() {
-        assert_eq!(time_in_words(1.254), "1.25 s");
-        assert_eq!(time_in_words(125.5), "2:05.50");
-        assert_eq!(time_in_words(59.999), "1:00.00");
+        assert_eq!(time_in_words(1.254), "1.254 s");
+        assert_eq!(time_in_words(125.5), "2:05.500");
+        assert_eq!(time_in_words(59.9999), "1:00.000");
     }
 }

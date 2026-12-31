@@ -14,8 +14,10 @@ use crate::engine::editor::pick_list::line_text;
 
 /// Of the field with a time.
 pub(super) const TIME_W: f32 = 84.0;
+/// The bar has the buttons for a step if it is at least this wide.
+const STEPS_FROM: f32 = 420.0;
 /// How far an arrow key goes: a frame of most films and clips.
-const STEP: f32 = 1.0 / 30.0;
+pub(super) const STEP: f32 = 1.0 / 30.0;
 
 pub(super) struct Transport {
     pub id: Id,
@@ -62,9 +64,23 @@ impl Transport {
             wish = Some(Wish::ToStart);
         }
         left += step;
+        let steps = [
+            ("Step back", "arrow-left", "Step Back (Left)", -STEP),
+            ("Step forward", "arrow-right", "Step Forward (Right)", STEP),
+        ];
+        // The keys are left in a narrow tab.
+        let steps = steps.iter().filter(|_| bar.width() >= STEPS_FROM);
+        for (name, icon, tip, seconds) in steps {
+            let tip = format!("{tip}\nBy 1/30 s, a frame of most clips");
+            let button = bar_button(ui, bar, left, name, panel.icon(icon), &tip);
+            if button.show(ui).clicked {
+                wish = Some(self.go(self.now + seconds));
+            }
+            left += step;
+        }
         let tip = match self.is_looped {
-            true => "Starts again at the end. Click to play it once",
-            false => "Plays once. Click to start again at the end",
+            true => "Loop\nStarts again at the end. Click to play it once",
+            false => "Loop\nPlays once now. Click to start again at the end",
         };
         let icon = panel.icon("loop");
         let button = bar_button(ui, bar, left, "Loop", icon, tip).toggled(self.is_looped);
@@ -91,6 +107,10 @@ impl Transport {
         (wish, left + size + 2.0 * pad)
     }
 
+    fn go(&self, to: f32) -> Wish {
+        Wish::GoTo(to.clamp(0.0, self.length))
+    }
+
     fn by_key(&self, ui: &Ui, panel: &Panel) -> Option<Wish> {
         if panel.has_key(ui, Key::Space) && self.blocked.is_none() {
             return Some(Wish::PlayOrPause);
@@ -99,12 +119,11 @@ impl Transport {
         if ui.ctx().memory.focused_widget.is_some() {
             return None;
         }
-        let go = |to: f32| Wish::GoTo(to.clamp(0.0, self.length));
         let keys = [
             (Key::Home, Wish::ToStart),
-            (Key::End, go(self.length)),
-            (Key::ArrowLeft, go(self.now - STEP)),
-            (Key::ArrowRight, go(self.now + STEP)),
+            (Key::End, self.go(self.length)),
+            (Key::ArrowLeft, self.go(self.now - STEP)),
+            (Key::ArrowRight, self.go(self.now + STEP)),
         ];
         let mut pressed = keys.into_iter().filter(|(key, _)| panel.has_key(ui, *key));
         pressed.next().map(|(_, wish)| wish)
@@ -119,7 +138,7 @@ fn start_button(ui: &mut Ui, bar: Rect, left: f32, panel: &Panel) -> bool {
     let at = Pos2::new(left, bar.center().y - size * 0.5);
     ui.name_next("To start");
     let button = Button::new("").ghost().takes_focus(false);
-    let button = button.tooltip("Back to the start (Home)");
+    let button = button.tooltip("To Start (Home)");
     let button = button.at(Rect::from_min_size(at, Vec2::splat(size)));
     let response = button.show(ui);
     if let Some(texture) = icon {
