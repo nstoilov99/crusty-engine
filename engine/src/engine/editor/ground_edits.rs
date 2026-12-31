@@ -13,9 +13,12 @@ use uuid::Uuid;
 
 use super::commands::Command;
 use super::document::SceneDocument;
+use super::paint_edits;
 
 /// Before each sector in the copy of a scene. RON reads over it.
-const LINE: &str = "// ground ";
+pub(super) const LINE: &str = "// ground ";
+/// Between the text of a scene and its ground, in the copy of one whose file has its objects.
+pub(super) const OBJECTS_ARE_SAVED: &str = "// its objects are saved";
 
 #[derive(Debug, Default)]
 pub struct GroundEdits {
@@ -144,8 +147,7 @@ impl GroundEdits {
         let mut files = Vec::new();
         for (at, sector) in self.now.others_than(&self.saved) {
             let path = &entry_at(sectors, at).ok_or(OTHERS)?.heights;
-            let folder = path.rfind('/').map_or("", |end| &path[..=end]);
-            let mark = (format!("{folder}{SCULPTED}"), Vec::new());
+            let mark = (mark_beside(path), Vec::new());
             if !files.contains(&mark) {
                 files.push(mark);
             }
@@ -263,6 +265,12 @@ const GONE: &str = "has fewer sectors on disk; your unsaved edits there cannot b
 /// Why a save or a restore of the ground is refused.
 const OTHERS: &str = "on disk the world has other sectors now than the ones that were changed";
 
+/// The file beside the heights of a world that keeps generators from writing over it.
+pub fn mark_beside(heights: &str) -> String {
+    let folder = heights.rfind('/').map_or("", |end| &heights[..=end]);
+    format!("{folder}{SCULPTED}")
+}
+
 fn entry_at(sectors: &[SectorEntry], at: IVec2) -> Option<&SectorEntry> {
     sectors.iter().find(|it| IVec2::from(it.coord) == at)
 }
@@ -298,7 +306,9 @@ impl CopiedGround {
             })
         };
         // The scene itself may have such a text.
-        let lines = text.lines().rev().map_while(|line| line.strip_prefix(LINE));
+        let lines = text.lines().rev();
+        let lines = lines.skip_while(|line| line.starts_with(paint_edits::LINE));
+        let lines = lines.map_while(|line| line.strip_prefix(LINE));
         let sectors: Result<_, String> = lines.map(sector).collect();
         Ok(Self(sectors.map_err(|e| format!("its ground: {e}"))?))
     }
@@ -343,6 +353,10 @@ impl Command for SculptCommand {
 
     fn did_all(&self) -> bool {
         self.did_all
+    }
+
+    fn is_of_ground(&self) -> bool {
+        true
     }
 
     fn description(&self) -> &str {

@@ -232,7 +232,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let mut folders = Vec::new();
     for scene in &scenes {
         folders.push(match scene.big_world {
-            true => fly::world_for(&scene.preset)?,
+            true => fly::world_for(&scene.preset, false)?,
             false => root.to_path_buf(),
         });
     }

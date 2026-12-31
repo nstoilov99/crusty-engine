@@ -33,6 +33,7 @@ use super::inspector_panel::{InspectorPanel, InspectorRequest};
 use super::instance_strip_crusty::{instance_strip, InstanceEdit};
 use super::instances::Target;
 use super::keymap::{Action, Keymap};
+use super::landscape_crusty::landscape_section;
 use super::object_values::ObjectPick;
 use super::object_values_crusty::{object_value_rows, read_object_values, SceneObjects};
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
@@ -45,10 +46,9 @@ use super::row_layout::{
 use super::rows::{
     field_label, is_hidden, is_pointed, unknown, Back, Colors, Edit, OfPrefab, Request, Rows,
 };
-use super::sculpt_mode::{SculptMode, RADIUS_RANGE, TOOLS};
+use super::sculpt_mode::Landscape;
 use super::search_field::{search_field, SEARCH_H};
 use super::theme::Palette;
-use super::widgets::segmented_control;
 use super::{HierarchyPanel, Selection};
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
 use crate::engine::assets::model_loader::BoneData;
@@ -60,7 +60,6 @@ use crate::engine::physics::Collider;
 use crate::engine::scene::instance::{part_of, without_case, Instance};
 use crate::engine::scene::is_prefab;
 use crate::engine::scene::links::{Override, Part, TRANSFORM};
-use game_shared::sculpt::Tool;
 
 const HEADER_H: f32 = 40.0;
 /// How far right the rows of a section begin, below its picture.
@@ -108,7 +107,7 @@ pub struct InspectorPanelCtx<'a> {
     /// selected in the hierarchy.
     pub world_object: Option<&'a super::world_object::WorldObjectInfo>,
     /// The brush for the ground of that. `None` while it cannot be sculpted.
-    pub sculpt: Option<&'a mut SculptMode>,
+    pub landscape: Option<Landscape<'a>>,
     /// `true` when `physics_rapier` is not running this session (39.8 D7).
     /// Physics components still edit, save and load exactly as before — they
     /// just do nothing — so the inspector says so rather than pretending.
@@ -154,7 +153,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 keymap,
                 graph_editors,
                 world_object,
-                sculpt,
+                landscape,
                 physics_inactive,
                 scripting_inactive,
                 claw_inactive,
@@ -170,8 +169,8 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 match world_object {
                     Some(info) => {
                         world_title(ui, &info.name);
-                        if let Some(sculpt) = sculpt {
-                            render_brush(ui, icons.get("terrain").copied(), sculpt, keymap);
+                        if let Some(landscape) = landscape {
+                            landscape_section(ui, landscape, asset_browser, icons, keymap);
                         }
                         render_world_info(ui, info);
                     }
@@ -452,7 +451,7 @@ fn render_scene_settings(
     request
 }
 
-fn hint(ui: &mut Ui, text: &str) {
+pub(super) fn hint(ui: &mut Ui, text: &str) {
     let style = ui.style();
     Label::new(text)
         .size(style.fonts.small)
@@ -530,80 +529,6 @@ fn render_world_info(ui: &mut Ui, info: &super::world_object::WorldObjectInfo) {
     });
 }
 
-/// The tools that shape the ground.
-fn render_brush(ui: &mut Ui, icon: Option<TextureId>, mode: &mut SculptMode, keymap: &Keymap) {
-    component_section(ui, Bar::new(icon, "Landscape"), |ui| {
-        let line = ui.allocate(Vec2::new(ui.available_size().x - END_W, FIELD_H));
-        let labels = TOOLS.map(|(_, label)| label);
-        let at = TOOLS.iter().position(|(tool, _)| *tool == mode.tool);
-        let active = at.filter(|_| mode.is_on()).unwrap_or(usize::MAX);
-        if let Some(clicked) = segmented_control(ui, "sculpt tool", line, &labels, active, true) {
-            match clicked == active {
-                true => mode.turn_off(),
-                false => mode.turn_on(),
-            }
-            mode.tool = TOOLS[clicked].0;
-        }
-        ui.add_space(4.0);
-        let radius = "How far the brush reaches from its middle";
-        let falloff = "How much of the brush fades out towards its edge";
-        let strength = "How much it does each time that it comes down. It does while it moves, \
-                        and while the button is held";
-        let percent = 0.0..=100.0;
-        for (label, value, range, unit, tip, less, more) in [
-            (
-                "Radius",
-                &mut mode.radius,
-                RADIUS_RANGE,
-                "m",
-                radius,
-                Action::BRUSH_SMALLER,
-                Action::BRUSH_LARGER,
-            ),
-            (
-                "Falloff",
-                &mut mode.falloff,
-                percent.clone(),
-                "%",
-                falloff,
-                Action::BRUSH_HARDER,
-                Action::BRUSH_SOFTER,
-            ),
-            (
-                "Strength",
-                &mut mode.strength,
-                percent,
-                "%",
-                strength,
-                Action::BRUSH_WEAKER,
-                Action::BRUSH_STRONGER,
-            ),
-        ] {
-            property_row(ui, label, |ui| {
-                let width = ui.available_size().x;
-                let field = DragValue::new(value).range(range).speed(0.5).unit(unit);
-                let field = field.decimals(0).width(width).height(FIELD_H);
-                let field = field.range_line(true).fill(ui.style().palette.input);
-                let field = field.show(ui);
-                if field.hovered {
-                    let key = |action| keymap.chord_label(action).unwrap_or_default();
-                    let tip = format!("{tip} ({} and {})", key(less), key(more));
-                    show_tooltip_for(ui, field.rect, &tip);
-                }
-            });
-            ui.add_space(4.0);
-        }
-        let what = match mode.tool {
-            Tool::Raise | Tool::Lower => "Drag to sculpt. Shift swaps Raise and Lower.",
-            Tool::Smooth => "Drag to even out the ground.",
-            Tool::Flatten => "Drag to level the ground to where the drag begins.",
-        };
-        hint(ui, what);
-        hint(ui, "Escape takes a stroke back, then ends sculpting.");
-        hint(ui, "Objects on the ground stay where they are.");
-    });
-}
-
 /// The name of what the panel shows, with a dim note at the right end.
 fn title_row(ui: &mut Ui, name: &str, note: &str) {
     let style = ui.style();
@@ -623,7 +548,7 @@ fn title_row(ui: &mut Ui, name: &str, note: &str) {
 // ── Section / row helpers ────────────────────────────────────────────────
 
 /// The bar at the top of a component section.
-struct Bar<'a> {
+pub(super) struct Bar<'a> {
     icon: Option<TextureId>,
     title: &'a str,
     /// With the dot of something that is not as in the prefab.
@@ -635,13 +560,13 @@ struct Bar<'a> {
 
 /// What was chosen in the menu that a right-click on a bar opens.
 #[derive(PartialEq)]
-enum Chosen {
+pub(super) enum Chosen {
     Help,
     Remove,
 }
 
 impl<'a> Bar<'a> {
-    fn new(icon: Option<TextureId>, title: &'a str) -> Self {
+    pub(super) fn new(icon: Option<TextureId>, title: &'a str) -> Self {
         Self {
             icon,
             title,
@@ -653,7 +578,11 @@ impl<'a> Bar<'a> {
 }
 
 /// Component section: header bar with chevron, picture and title, collapsible body.
-fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> Option<Chosen> {
+pub(super) fn component_section(
+    ui: &mut Ui,
+    bar: Bar<'_>,
+    body: impl FnOnce(&mut Ui),
+) -> Option<Chosen> {
     let Bar {
         icon,
         title,
@@ -782,7 +711,7 @@ pub(super) fn chevron(ui: &mut Ui, center: Pos2, open: bool, hovered: bool) {
 }
 
 /// A row that is no field of a component: its label, then what `value` draws.
-fn property_row<R>(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui) -> R) -> R {
+pub(super) fn property_row<R>(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui) -> R) -> R {
     let width = ui.available_size().x;
     let line = ui.allocate(Vec2::new(width, FIELD_H));
     let start = label_width(width);
@@ -2195,7 +2124,7 @@ mod tests {
                 keymap: &Default::default(),
                 graph_editors: &self.graphs,
                 world_object: None,
-                sculpt: None,
+                landscape: None,
                 physics_inactive: false,
                 scripting_inactive: false,
                 claw_inactive: false,

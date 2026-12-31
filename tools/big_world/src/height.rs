@@ -14,7 +14,7 @@ const HALF: i32 = CELLS / 2 * SQUARES as i32;
 
 /// One, in the fixed point that all of this is counted in: it divides evenly into what an
 /// `f32` holds.
-const ONE: i64 = 1 << 16;
+pub(crate) const ONE: i64 = 1 << 16;
 /// Of a ridge and the hollow beside it, in squares.
 const RIDGE: i32 = 256;
 
@@ -56,7 +56,7 @@ fn smooth(at: i32, length: i32) -> i64 {
 }
 
 /// From 0 to [`ONE`], with a value of its own every `period` squares and smooth between them.
-fn noise(x: i32, y: i32, period: i32) -> i64 {
+pub(crate) fn noise(x: i32, y: i32, period: i32) -> i64 {
     let (column, row) = (x.div_euclid(period), y.div_euclid(period));
     let along = |at: i32| smooth(at.rem_euclid(period), period);
     let (along_x, along_y) = (along(x), along(y));

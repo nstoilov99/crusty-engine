@@ -565,7 +565,7 @@ impl StandaloneApp {
     fn resolve_materials(&mut self) {
         let errors = crate::asset_resolve::resolve_materials(
             self.game_world.hecs(),
-            self.world_streamer.prop_materials(),
+            (self.world_streamer.prop_materials()).chain(self.world_streamer.paint_materials()),
             &self.asset_manager,
             &mut self.materials,
         );
@@ -936,6 +936,7 @@ impl StandaloneApp {
             .game_world
             .resource::<TransformCache>()
             .expect("TransformCache resource missing");
+        let paint = self.world_streamer.frame_paint(&self.materials);
         let prepared = render_loop::prepare_mesh_data(
             self.game_world.hecs(),
             &self.asset_manager,
@@ -947,6 +948,7 @@ impl StandaloneApp {
             is_checked,
             is_judged,
             &Default::default(),
+            paint.as_ref(),
         )?;
         let (light_data, sky) = self.outdoor_light.prepare(self.game_world.hecs());
 
@@ -983,6 +985,7 @@ impl StandaloneApp {
         packet.sky = sky;
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
+        packet.paint = paint;
         packet.props =
             (self.world_streamer).frame_props(self.draw_list.forced_level, &self.materials)?;
         let (lights, warning) = self.local_lights.gather(

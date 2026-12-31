@@ -13,6 +13,7 @@
 //! 4. `cull_commands`: a draw for each level of each mesh, over its part of that list.
 
 use super::geometry_store::{Detail, Limits, MeshGeometry};
+use super::ground_paint::NO_PAINT;
 use super::mesh_manager::GpuMesh;
 use super::props::{FrameProps, LastPages, Snapshot, GROUP, PROP, PROP_INDEX};
 use super::shadow::{CASCADES, SHADOW_MAP_SIZE};
@@ -141,6 +142,8 @@ pub struct DrawInstance {
     pub material: u32,
     pub casts_shadows: bool,
     pub receives_shadows: bool,
+    /// Painted ground has [`FramePaint::of`](super::FramePaint::of).
+    pub paint: [u32; 2],
 }
 
 impl DrawInstance {
@@ -153,6 +156,7 @@ impl DrawInstance {
             material: 0,
             casts_shadows: true,
             receives_shadows: true,
+            paint: NO_PAINT,
         }
     }
 }
@@ -238,6 +242,7 @@ impl DrawList {
             rank: drawn.instance_count,
             last: if same { last as u32 } else { NO_LAST },
             shadows: casts | receives,
+            paint: instance.paint,
         });
         drawn.instance_count += 1;
         added
@@ -1286,6 +1291,7 @@ mod tests {
                         rank,
                         last: NO_LAST,
                         shadows: if rank % 5 == 1 { 0 } else { CASTS_SHADOWS },
+                        paint: NO_PAINT,
                     }
                 })
                 .collect();
@@ -1332,6 +1338,7 @@ mod tests {
                 rank: 0,
                 last: NO_LAST,
                 shadows: 0,
+                paint: NO_PAINT,
             };
             let instances = Buffer::from_iter(
                 gpu.memory_allocator.clone(),

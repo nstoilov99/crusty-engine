@@ -16,9 +16,9 @@ e0efe7ffa4ebe169 deferred/composite.frag
 6d6402fe72001c5d deferred/debug_lines.frag
 8f5968ee1fb2d6eb deferred/debug_lines.vert
 c08bd4ccc35abb6b deferred/debug_view.frag
-d82e5aec7fed2bd4 deferred/frame_uniforms.glsl
-4f252ec4447a979a deferred/gbuffer.frag
-3dbaf0e800a3794f deferred/gbuffer.vert
+83ed8f5e20364e22 deferred/frame_uniforms.glsl
+9c3937aadc03aa55 deferred/gbuffer.frag
+ca7be2e8a819aeb6 deferred/gbuffer.vert
 251f410678f81c79 deferred/grid.frag
 a6d8050c84256726 deferred/grid.vert
 4f4f908bdc08482a deferred/light_clusters.comp

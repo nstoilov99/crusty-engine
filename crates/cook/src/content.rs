@@ -1,7 +1,8 @@
 //! What is in the pak of a package, made of the files of the project.
 
 use crate::collision::Cooked;
-use crate::{at, binary, cook_collision, files_of, replace_sources, used, Log, Package};
+use crate::paint::PaintAsPacked;
+use crate::{at, binary, cook_collision, files_of, paint, replace_sources, used, Log, Package};
 use game_shared::hash::fnv1a_64;
 use game_shared::net::schema::WORLD_SCENE;
 use rules::{Cache, Rule, Work};
@@ -32,14 +33,24 @@ pub struct Content {
     /// The rules that ran for it, each with what for. Without those that import models.
     pub ran: Vec<String>,
     collision: Vec<(String, Cooked)>,
+    /// The paint of each scene that has some.
+    paint: Vec<PaintAsPacked>,
 }
 
 impl Content {
     /// An error if the project changed since, so that the pak may have a file and not one
     /// that it names, or a scene with other collision.
     pub fn check_current(&self, package: &Package) -> Result<(), String> {
+        let _saves = asset_source::finish_saves().map_err(|e| e.to_string())?;
         if !used(package)?.1.keys().eq(self.why.keys()) {
             return Err("the project changed while it was packed".into());
+        }
+        // A save has the ground and its paint together, and the ground was read later.
+        if let Some(paint) = self.paint.iter().find(|paint| !paint.is_current()) {
+            return Err(format!(
+                "content/{} changed while it was packed",
+                paint.list
+            ));
         }
         let mut scenes = self.collision.iter();
         match scenes.find(|(_, cooked)| !cooked.is_current()) {
@@ -59,7 +70,7 @@ struct AlwaysPacked {
 /// Cooks what this package needs.
 pub fn content(package: &Package, log: Log) -> Result<Content, String> {
     // Of a save meanwhile, `check_current` tells. The editor does not wait for a package.
-    drop(asset_source::finish_saves().map_err(|e| e.to_string())?);
+    let saves = asset_source::finish_saves().map_err(|e| e.to_string())?;
     let (mut files, why) = used(package)?;
     if package.server.is_some() && !why.contains_key(WORLD_SCENE) {
         return Err(format!(
@@ -72,6 +83,9 @@ pub fn content(package: &Package, log: Log) -> Result<Content, String> {
         .into_iter()
         .partition(|(path, _)| why.contains_key(path));
     let mut files = kept;
+    paint::read(&mut files)?;
+    drop(saves);
+    let paint = paint::check(&files)?;
 
     let collision = cook_collision(&mut files, log)?;
     let ran = collision.iter().filter(|(_, cooked)| cooked.ran);
@@ -102,6 +116,7 @@ pub fn content(package: &Package, log: Log) -> Result<Content, String> {
         left_out: left_out.into_keys().collect(),
         ran,
         collision,
+        paint,
     })
 }
 

@@ -77,8 +77,8 @@ const IDENTITY_MAT: [f32; 16] = [
 ///
 /// std430 layout — must match the shader-side `InstanceData` struct exactly:
 /// `mat4 model` (64 B, offset 0) + `uint palette_base` (4 B, offset 64) +
-/// `uint material`, `uint mesh`, `uint rank`, `uint last`, `uint shadows` = 88 B,
-/// which the matrix's alignment makes a **96 B stride**.
+/// `uint material`, `uint mesh`, `uint rank`, `uint last`, `uint shadows`,
+/// `uvec2 paint` = **96 B stride**.
 #[derive(Clone, Copy, vulkano::buffer::BufferContents)]
 #[repr(C, align(16))]
 pub struct InstanceData {
@@ -97,6 +97,8 @@ pub struct InstanceData {
     pub last: u32,
     /// [`CASTS_SHADOWS`] and [`RECEIVES_SHADOWS`].
     pub shadows: u32,
+    /// [`FramePaint::of`](super::FramePaint::of) or [`NO_PAINT`](super::NO_PAINT).
+    pub paint: [u32; 2],
 }
 
 /// Bits of [`InstanceData::shadows`], as in `cull.glsl` and `gbuffer.vert`.
@@ -670,6 +672,7 @@ mod tests {
     #[test]
     fn the_last_regions_survive_growth() {
         use crate::engine::rendering::common::GpuContext;
+        use crate::engine::rendering::rendering_3d::NO_PAINT;
         let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
@@ -684,6 +687,7 @@ mod tests {
                 rank: 0,
                 last: NO_LAST,
                 shadows: 0,
+                paint: NO_PAINT,
             };
             rings.begin_frame(seq).expect("a region");
             let base = rings.write_palette(1, seq, &vec![model; count]);

@@ -78,6 +78,8 @@ pub(super) enum Wanted {
     Cell(IVec2),
     /// The small ones of this sector.
     Props(IVec2),
+    /// The finest weights of what this sector is painted with.
+    Paint(IVec2),
 }
 
 /// In a sector.
@@ -127,21 +129,33 @@ impl Sectors {
         }
     }
 
-    /// What to ask for, the nearest sector first, and of each its cells before its props. The
-    /// outdated cells come last: a brush that never stops would take the place of all others.
-    pub(super) fn wanted(&self, camera: Vec3, lacks_props: impl Fn(IVec2) -> bool) -> Vec<Wanted> {
+    /// Each sector and how far away it is, squared.
+    pub(super) fn distances(&self, camera: Vec3) -> impl Iterator<Item = (IVec2, f32)> + '_ {
+        let all = self.all.iter();
+        all.map(move |(at, sector)| (place(*at), sector.squared_distance(camera)))
+    }
+
+    /// What to ask for, the nearest sector first, and of each its cells before what else it
+    /// `lacks` near the camera. The outdated cells come last: a brush that never stops would
+    /// take the place of all others.
+    pub(super) fn wanted(
+        &self,
+        camera: Vec3,
+        lacks: impl Fn(IVec2) -> [Option<Wanted>; 2],
+    ) -> Vec<Wanted> {
         let all = self.all.iter().map(|(at, sector)| (place(*at), sector));
         let mut sectors: Vec<_> = all
             .filter_map(|(at, sector)| {
                 let wants_cells = sector.wants_cells() && !sector.shows_cells();
-                let props = (sector.is_near && lacks_props(at)).then_some(Wanted::Props(at));
+                let others = if sector.is_near { lacks(at) } else { [None; 2] };
                 let distance = sector.squared_distance(camera);
-                (wants_cells || props.is_some()).then_some((distance, sector, wants_cells, props))
+                let wants_any = wants_cells || others != [None; 2];
+                wants_any.then_some((distance, sector, wants_cells, others))
             })
             .collect();
         sectors.sort_by(|(a, ..), (b, ..)| a.total_cmp(b));
         let (mut wanted, mut outdated) = (Vec::new(), Vec::new());
-        for (_, sector, wants_cells, props) in sectors {
+        for (_, sector, wants_cells, others) in sectors {
             for (at, cell) in sector.cells.iter().filter(|_| wants_cells) {
                 match cell {
                     Cell::Absent => wanted.push(Wanted::Cell(place(*at))),
@@ -149,7 +163,7 @@ impl Sectors {
                     Cell::Asked(_) | Cell::Loaded | Cell::Shown(_) => {}
                 }
             }
-            wanted.extend(props);
+            wanted.extend(others.into_iter().flatten());
         }
         wanted.append(&mut outdated);
         wanted
@@ -468,10 +482,10 @@ mod tests {
 
     /// The cells to ask for.
     fn wanted(sectors: &Sectors) -> Vec<IVec2> {
-        let wanted = sectors.wanted(Vec3::ZERO, |_| false);
+        let wanted = sectors.wanted(Vec3::ZERO, |_| [None; 2]);
         let cells = wanted.into_iter().map(|it| match it {
             Wanted::Cell(at) => at,
-            Wanted::Props(at) => panic!("sector {at} has its props"),
+            it => panic!("the sectors lack nothing else: {it:?}"),
         });
         cells.collect()
     }
@@ -516,11 +530,13 @@ mod tests {
         let [near, far] = [IVec2::ZERO, IVec2::NEG_X];
         let all = |at| {
             let cells = cells_of(at).map(Wanted::Cell);
-            cells.chain([Wanted::Props(at)]).collect::<Vec<_>>()
+            let others = [Wanted::Props(at), Wanted::Paint(at)];
+            cells.chain(others).collect::<Vec<_>>()
         };
         let camera = Vec3::X * 300.0;
+        let lacks = |at| [Some(Wanted::Props(at)), Some(Wanted::Paint(at))];
         assert_eq!(
-            sectors.wanted(camera, |_| true),
+            sectors.wanted(camera, lacks),
             [all(near), all(far)].concat()
         );
         // A brush on its first cell holds up none of the others.
@@ -529,7 +545,7 @@ mod tests {
         sectors.ask_again(first);
         let mut last = [all(near), all(far)].concat();
         last.rotate_left(1);
-        assert_eq!(sectors.wanted(camera, |_| true), last);
+        assert_eq!(sectors.wanted(camera, lacks), last);
         // Its cells have come, and its props have not.
         for cell in sectors
             .all
@@ -540,7 +556,8 @@ mod tests {
         {
             *cell = Cell::Loaded;
         }
-        let first = sectors.wanted(camera, |at| at == near)[0];
+        let lacks = |at| [(at == near).then_some(Wanted::Props(at)), None];
+        let first = sectors.wanted(camera, lacks)[0];
         assert_eq!(first, Wanted::Props(near));
     }
 

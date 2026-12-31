@@ -6203,6 +6203,39 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 - **Objects stay where they are** when the ground under them moves.
 - **lavapipe stopped once with a broken heap** before the first frame, and never again in 143 runs (CRU-255).
 
+### M18.10 Painting the ground
+**Status:** ✅ **Complete** (2026-12-31), in [#194](https://github.com/nstoilov99/crusty-engine/pull/194) (files and brush), [#196](https://github.com/nstoilov99/crusty-engine/pull/196) (drawing and loading) and [#198](https://github.com/nstoilov99/crusty-engine/pull/198) (the paint mode). Closes CRU-219.
+
+**Goal:** grass, rock and path blend on one ground.
+
+**What changed**
+
+- **Paint, beside Sculpt in the Landscape mode:** up to four materials in a list, and the tools Paint, Erase and Smooth with the same radius, falloff and strength.
+- **The materials blend near and far.** Their weights are files of their own beside the heights, one for each metre, so painting cooks no collision and a world without paint costs nothing.
+- **A stroke is one undo step,** and so is a material that is added, replaced or given another size. Unsaved paint stays with the scene, as unsaved ground does.
+- **`big-world --painted`** paints every sector of the big world, and `fly --headless --painted` compares it with the plain one.
+
+**Decisions**
+
+- **The first material is where nothing is painted.** A world without a list has that of its heights, and gets its list with the first save.
+- **The weights near the camera go by distance alone,** apart from the cells: no mesh waits for them.
+- **All sectors of a change show in one frame,** or a line would run between two of them.
+- **What somebody else saved meanwhile is taken over** before a save, sector by sector. Other materials on disk stop the save, for the weights would mean something else.
+
+| Acceptance | |
+|---|---|
+| A scripted stroke over a corner of four sectors gives its golden weights, and undo the bytes back | ✅ `game_shared/src/painting.rs`; `a_stroke_is_one_step_that_is_undone_and_saved_with_the_scene` |
+| No collision is cooked | ✅ `a_stroke_cooks_exactly_the_cells_that_it_names`: with the files of a painted sector saved, the cook has nothing to write |
+| Goldens: a painted ground near and far, without a line at sectors or where the far mesh starts | ✅ scenarios `painted_world`, `painted_world_near`; the paint mode in `ground_paint` |
+| No indirect call more, and at most 100 MiB of GPU memory, in every frame of the headless flight | ✅ `fly --headless --painted`: 535 frames, no call more, at most 80 MB |
+| On the RTX 5080 within the limits of `fly` | **Not run:** needs the owner's PC, with M18.13 |
+
+**Deferred ledger**
+
+- **A material cannot be taken out of the list** or moved in it, other than by undo.
+- **A brush of 300 m takes 30 to 46 ms** each time that it comes down, on the busy build machine. At 50 m it is about 1 ms.
+- **A sector whose finest weights are not there yet is less sharp than its neighbour.** It shows for a moment after a jump of the camera, and stays only where a file is broken.
+
 ### M18.11 Selecting and sorting
 **Status:** ✅ **Complete** (2026-12-30), in [#165](https://github.com/nstoilov99/crusty-engine/pull/165) (the rows in view), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) (box and gizmo) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (folders, hide and lock). Closes CRU-124, CRU-49, CRU-78, CRU-80 and CRU-195.
 

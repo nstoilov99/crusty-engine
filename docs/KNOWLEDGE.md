@@ -734,6 +734,10 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
   `App::load_streamed_world`, or `ground_was_read` after it, or work that is not saved is gone from the picture.
 - **The step of a stroke has the heights themselves, before and after it.** Its undo leaves out the places that have neither, because somebody else has changed them since.
 - **The mouse is on the ground of before the stroke** (`GroundEdits::under_the_mouse`), or a hill that grows under the pointer would pull the brush towards the camera.
+- **A place on an edge has the same weights in all its sectors,** as with heights, at each level. `Paint::set` leaves a place alone if one of them is not read: it would make a line.
+- **The weights of a place add up to 255.** A file where they do not is refused. The brush keeps finer ones while a stroke goes on, or a weak one would do nothing.
+- **Painted files belong to one scene:** `paint/<scene>/`. Another scene on the same heights has its own list, or none.
+- **To paint a world, all its sectors need one material,** which becomes the first of the list. The Inspector says so where they do not.
 - **A client or a listen server does not start while the ground is unsaved:** the server has that of the files, and players would hang above it.
 
 ### Collision of props (M16.12)
@@ -1426,6 +1430,17 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   same bytes. A capture made by hand without that variable will not match
   the goldens. `verify` prints the CPU model so that a machine that
   disagrees can be named.
+- **lavapipe can corrupt its own heap with `LP_NATIVE_VECTOR_WIDTH`** (Mesa
+  25.2, seen as "double free or corruption" or "invalid size (unsorted)"
+  before the first frame; CRU-255). For each shader that it compiles it sets
+  the width to that of the CPU (128 with SSE4.1), reads the variable, and
+  sets it to 256. A draw in another thread in between takes a buffer that is
+  too small for the vertices. Nor does its shader cache tell the widths
+  apart, so a run with 128 must not use the cache of runs with 256. `verify`
+  still asks for 256, or every golden would be another: it happens about once
+  in some hundred runs, and more in a large world. `fly` compares no picture
+  and uses AVX, which is 256 wide without the variable. Do the same for a run
+  by hand.
 - **The goldens belong to one Mesa package.** `reference.json` records it.
   When Ubuntu publishes a new `mesa-vulkan-drivers`, `verify` stops with
   "this machine renders with …" on whichever machine upgraded first. Upgrade

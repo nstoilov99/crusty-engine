@@ -56,9 +56,11 @@ cargo run -p game_client --features asset-disk -- --smoke --validate # one run b
 
 ```bash
 cargo xtask big-world        # 8 x 8 km from a seed, into <target>/big-world, with its pak
+cargo xtask big-world --cells 32 --painted   # a small one with four materials painted on it
 cargo xtask big-world --cells 32 --rough   # a small one with bumps, on which sectors are farther off the heights
 cargo xtask fly              # along the fixed path in a window, 133 s: nothing may be missing near the camera
 cargo xtask fly --headless   # every frame of the path held to the limits of M16's gate
+cargo xtask fly --headless --painted   # twice, over the plain and over the painted world: paint adds no draw call, and 100 MiB at most
 cargo xtask fly --headless --late textures:-41,-41:40   # ... and it says so when a part of a cell comes 40 frames late
 cargo xtask fly --headless --slow 1   # everything comes one frame (250 ms) late: the ground may be coarse, but have no hole
 ```

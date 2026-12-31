@@ -18,6 +18,10 @@ layout(set = FRAME_SET, binding = FRAME_BINDING) uniform FrameUniforms {
     // The last frame's `clip_from_relative`, with this frame's jitter: the jitter
     // is then no motion.
     mat4 last_clip_from_relative;
+    // What the ground is painted with, by the layers of the weights: each one's place in
+    // Materials, and how many metres one picture of it is wide. 0 for a layer without one.
+    uvec4 paint_materials;
+    vec4 paint_metres;
     vec3 camera_position;       // world space
     uint has_last;              // 0: nothing is known of the last frame
     vec3 last_camera_position;

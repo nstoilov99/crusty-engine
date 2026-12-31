@@ -30,6 +30,7 @@ struct InstanceData {
     uint rank;
     uint last;
     uint shadows;
+    uvec2 paint;
 };
 layout(set = 0, binding = 2) readonly buffer Instances {
     InstanceData data[];
@@ -63,6 +64,10 @@ layout(location = 3) flat out uint frag_material;
 layout(location = 4) out vec3 frag_on_screen;
 layout(location = 5) out vec3 frag_last_on_screen;
 layout(location = 6) flat out float frag_receives_shadows;  // 1 or 0
+layout(location = 7) flat out uvec2 frag_paint;
+layout(location = 8) flat out vec2 frag_origin;  // of the mesh, in the world
+
+const uvec2 NO_PAINT = uvec2(0xffffffff);  // `ground_paint.rs`
 
 vec3 on_screen(vec4 clip) {
     return vec3(clip.xy * 0.5 * frame.render_size, clip.w);
@@ -79,6 +84,8 @@ void main() {
         frag_uv = uv;
         frag_material = prop_materials[prop.kind];
         frag_receives_shadows = 1.0;
+        frag_paint = NO_PAINT;
+        frag_origin = vec2(0.0);
         vec4 point = vec4(position, 1.0);
         gl_Position = frame.clip_from_relative * relative_from_model(model, point, frame.camera_position);
         frag_on_screen = on_screen(gl_Position);
@@ -113,6 +120,8 @@ void main() {
     frag_material = instances.data[instance].material;
     bool receives = (instances.data[instance].shadows & RECEIVES_SHADOWS) != 0;
     frag_receives_shadows = receives ? 1.0 : 0.0;
+    frag_paint = instances.data[instance].paint;
+    frag_origin = model[3].xy;
 
     // Final clip-space position. `outline_mask.vert` and `shadow.vert` place a mesh
     // in the same way: change them too.
