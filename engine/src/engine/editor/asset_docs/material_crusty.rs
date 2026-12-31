@@ -4,7 +4,7 @@ use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
-use crusty_gui::widgets::{Button, ColorField, DragValue, FormRow, Note};
+use crusty_gui::widgets::{format_number, Button, ColorField, DragValue, FormRow, Label, Note};
 use glam::{Quat, Vec3};
 use schema::Value;
 
@@ -20,7 +20,7 @@ use crate::engine::editor::mesh_editor::MeshPreviewState;
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
 use crate::engine::editor::preview_stage::{frame_button, PREVIEW_BG};
 use crate::engine::editor::property_panel::{self, beside_bars, Bar};
-use crate::engine::editor::row_layout::{label_width, End, FIELD_H};
+use crate::engine::editor::row_layout::{label_width, End, END_W, FIELD_H};
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
 use crate::engine::math::axes::right_of;
 
@@ -246,6 +246,9 @@ fn visit(ui: &mut Ui, wanted: bool, body: impl FnOnce(&mut Ui)) {
     ));
 }
 
+/// Between the words and the buttons below the parent.
+const ROW_GAP: f32 = 8.0;
+
 fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) -> bool {
     let path = doc.parent_path().unwrap_or_default().to_string();
     let field = AssetField {
@@ -276,31 +279,36 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) -> bool {
     let why = why.flatten();
     let why = why.or(doc.parent_problem().map(String::from));
     let count = doc.count_own();
-    let own = format!("{count} of {} values changed", MaterialField::FACTORS.len());
-    let changes = Button::new(own)
+    let own = format!("{count} of {} values changed", MaterialDoc::ROWS);
+    let changes = Button::new("Show")
         .tooltip("Show First Change")
         .takes_focus(false)
-        .tab_stop()
-        .blocked((count == 0).then_some("No changes to show"));
+        .tab_stop();
     let open = Button::new("Open Parent").blocked(id.is_none().then_some("The parent is missing"));
-    let width = changes.desired_size(ui).x + open.desired_size(ui).x + 8.0;
-    let actions = |ui: &mut Ui| {
+    let font = ui.style().fonts.body;
+    let words_w = ui.painter().measure_text(&own, font, None).x;
+    let changes_w = changes.desired_size(ui).x;
+    let all_w = words_w + changes_w + open.desired_size(ui).x + 2.0 * ROW_GAP;
+    let is_one_line = all_w <= ui.available_size().x - END_W;
+    let mut open = Some(open);
+    let mut opens = false;
+    let go = ui.row(FIELD_H, |ui| {
+        ui.set_spacing(ROW_GAP);
+        Label::new(own).show(ui);
         ui.name_next("changes");
-        let go = changes.show(ui).clicked;
-        let clicked = open.show(ui).clicked;
-        if let Some(id) = id.filter(|_| clicked) {
-            panel
-                .assets
-                .events
-                .push(AssetBrowserEvent::AssetOpened { id });
+        let go = count > 0 && changes.show(ui).clicked;
+        if let Some(open) = open.take_if(|_| is_one_line) {
+            opens = open.show(ui).clicked;
         }
         go
-    };
-    let go = if ui.available_size().x >= width {
-        ui.row(FIELD_H, actions)
-    } else {
-        actions(ui)
-    };
+    });
+    if let Some(open) = open {
+        opens = open.show(ui).clicked;
+    }
+    if let Some(id) = id.filter(|_| opens) {
+        let opened = AssetBrowserEvent::AssetOpened { id };
+        panel.assets.events.push(opened);
+    }
     if let Some(why) = why {
         note(ui, Note::new(&why).warning());
     }
@@ -312,14 +320,13 @@ fn row<'a>(
     ui: &Ui,
     doc: &MaterialDoc,
     label: &'a str,
-    what: MaterialField,
+    is_own: bool,
     default: impl FnOnce() -> Option<String>,
 ) -> FormRow<'a> {
-    let default = doc.is_own(what).then(default).flatten();
+    let default = is_own.then(default).flatten();
     FormRow::new(label)
         .label_width(label_width(ui.available_size().x))
         .reset_to(match doc.is_instance() {
-            true if what == MaterialField::Emissive => "the parent glow color and strength",
             true => "the parent",
             false => "the default",
         })
@@ -342,13 +349,20 @@ fn color_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, what: Materi
         }
         false => doc.glow(),
     };
+    let is_own = match is_base {
+        true => doc.is_own(what),
+        false => doc.is_glow_own()[0],
+    };
     let default = || {
-        let default = doc.default_factors()?;
-        let [r, g, b, _] = default.base_color;
-        let color = if is_base { [r, g, b] } else { default.emissive };
+        let [r, g, b, _] = doc.default_factors()?.base_color;
+        let color = if is_base {
+            [r, g, b]
+        } else {
+            doc.default_glow()?.0
+        };
         Some(hex(color))
     };
-    let row = row(ui, doc, label, what, default).help(help);
+    let row = row(ui, doc, label, is_own, default).help(help);
     let mut color = Color::rgb(before[0], before[1], before[2]);
     let icon = panel.icon("eyedropper");
     let inspector = &mut *panel.inspector;
@@ -360,7 +374,10 @@ fn color_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, what: Materi
         field.show(ui).edited.contains(&true)
     });
     if out.reset {
-        doc.reset(what);
+        match is_base {
+            true => doc.reset(what),
+            false => doc.reset_glow(false),
+        }
     } else if out.inner {
         let new = [color.r, color.g, color.b];
         match is_base {
@@ -389,7 +406,7 @@ fn share_row(ui: &mut Ui, doc: &mut MaterialDoc, label: &str, help: &str, what: 
     };
     let mut value = of(doc.factors());
     let default = || doc.default_factors().map(|it| of(it).to_string());
-    let out = row(ui, doc, label, what, default)
+    let out = row(ui, doc, label, doc.is_own(what), default)
         .help(help)
         .show(ui, |ui| {
             DragValue::new(&mut value)
@@ -413,12 +430,10 @@ fn share_row(ui: &mut Ui, doc: &mut MaterialDoc, label: &str, help: &str, what: 
 
 fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
     let (color, mut strength) = doc.glow();
-    // An instance overrides one emissive value. Its color arrow resets both parts.
-    let is_changed = !doc.is_instance() && doc.is_own(MaterialField::Emissive) && strength != 1.0;
-    let row = FormRow::new("Glow strength")
-        .reset(is_changed.then_some("1.0"))
-        .help("How many times brighter than its color. Bloom shows from about 1 on")
-        .label_width(label_width(ui.available_size().x));
+    let is_own = doc.is_glow_own()[1];
+    let default = || Some(format_number(doc.default_glow()?.1, 1, 2));
+    let row = row(ui, doc, "Glow strength", is_own, default)
+        .help("How many times brighter than its color. Bloom shows from about 1 on");
     let changed = row.show(ui, |ui| {
         DragValue::new(&mut strength)
             .range(0.0..=MOST_GLOW)
@@ -429,8 +444,7 @@ fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
             .changed
     });
     if changed.reset {
-        doc.set_glow(color, 1.0);
-        doc.end_drag();
+        doc.reset_glow(true);
     } else if changed.inner {
         doc.set_glow(color, strength);
     }
@@ -448,7 +462,6 @@ fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: Text
         let field = AssetField {
             help: "It comes from the parent. Open that to change it",
             is_read_only: true,
-            is_compact: path.is_empty(),
             parent: Some(&parent),
             warning: problem.as_deref(),
             ..AssetField::new(id, slot.label(), types)
@@ -466,8 +479,6 @@ fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: Text
             },
             end: is_own.then_some(End::Reset(&default)),
             is_changed: is_own,
-            // Four empty pictures would push the rest out of a small window.
-            is_compact: path.is_empty(),
             warning: problem.as_deref(),
             ..AssetField::new(id, slot.label(), types)
         };
