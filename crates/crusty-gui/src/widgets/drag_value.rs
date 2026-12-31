@@ -699,7 +699,8 @@ impl<'a> DragValue<'a> {
         // The texts there can be, the best first.
         let mut texts = vec![number.to_string()];
         match &self.value {
-            _ if self.mixed => {}
+            // A dash is whole where the word would be cut.
+            _ if self.mixed => texts.push("\u{2014}".into()),
             Number::F32(value) => {
                 let least = if value.abs() < 10.0 { 1 } else { 0 };
                 let shorter = (least..max_dec).rev();

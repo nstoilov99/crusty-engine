@@ -233,6 +233,7 @@ fn details(
             }
             let field = AssetSlot {
                 window_thumbs: float_thumbs,
+                ends_like_rows: true,
                 ..AssetSlot::new(pid, &slot.name, &[AssetType::Material])
             };
             let area = Rect::from_min_size(

@@ -111,6 +111,8 @@ pub(super) struct AssetSlot<'a> {
     /// The pictures of the assets in a window of its own, whose ids are not those of
     /// the main window.
     pub window_thumbs: Option<&'a HashMap<AssetId, TextureId>>,
+    /// It ends where the fields of the rows around it do, which have a reset arrow behind them.
+    pub ends_like_rows: bool,
 }
 
 impl<'a> AssetSlot<'a> {
@@ -126,6 +128,7 @@ impl<'a> AssetSlot<'a> {
             is_read_only: false,
             parent: None,
             window_thumbs: None,
+            ends_like_rows: false,
         }
     }
 
@@ -153,7 +156,8 @@ impl<'a> AssetSlot<'a> {
         asset_browser: &mut AssetBrowserPanel,
         icons: &HashMap<String, TextureId>,
     ) -> Option<String> {
-        let width = ui.available_size().x;
+        let end = if self.ends_like_rows { END_W } else { 0.0 };
+        let width = (ui.available_size().x - end).max(0.0);
         let rect = ui.allocate(Vec2::new(width, self.height(ui, width)));
         self.draw(ui, rect, path, asset_browser, icons)
     }
