@@ -15,11 +15,20 @@ use super::viewport::EditorCamera;
 pub const RADIUS: f32 = ARM + HIT * 0.5;
 const ARM: f32 = 30.0;
 const BALL: f32 = 9.0;
-const LETTER: f32 = 11.0;
+const LETTER: f32 = 12.0;
 /// What a click on an end has to hit, which is more than the ball.
 const HIT: f32 = 24.0;
-/// The least between the middles of two ends: their balls do not touch.
-const APART: f32 = 2.0 * BALL + 2.0;
+/// The least between the middles of two ends: their balls do not touch, and
+/// each has its whole target.
+const APART: f32 = HIT;
+/// The ring at the other end of an axis, where it points away from.
+const RING: f32 = 4.0;
+/// How far from the centre that ring is: nearer than the ball of the axis.
+const BACK_ARM: f32 = 22.0;
+/// The least between a ring and the ball of an end: nearer, it is left out.
+const RING_GAP: f32 = 4.0;
+/// What a click on a ring has to hit.
+const BACK_HIT: f32 = 18.0;
 
 struct Axis {
     direction: Vec3,
@@ -135,7 +144,18 @@ fn end_at(ends: &[(Axis, Pos2); 3], at: Pos2) -> Option<usize> {
 
 /// Whether the pointer at `at` is on an end. Between them is the scene.
 pub fn covers(center: Pos2, camera: &EditorCamera, at: Pos2) -> bool {
-    end_at(&ends(center, camera), at).is_some()
+    // Also where a ring is left out: a click so near an end is not for the scene.
+    let on_ring = |axis: &Axis| {
+        let ring = back_end(center, camera, axis);
+        Rect::from_center_size(ring, Vec2::splat(BACK_HIT)).contains(at)
+    };
+    end_at(&ends(center, camera), at).is_some() || AXES.iter().any(on_ring)
+}
+
+/// Where the ring of `axis` is: at the side that the axis points away from.
+fn back_end(center: Pos2, camera: &EditorCamera, axis: &Axis) -> Pos2 {
+    let (flat, _) = on_screen(camera, -axis.direction);
+    Pos2::new(center.x + flat.x * BACK_ARM, center.y + flat.y * BACK_ARM)
 }
 
 /// Draw the compass around `center`. Returns the side to look from when an
@@ -151,6 +171,17 @@ pub fn compass(ui: &mut Ui, center: Pos2, camera: &EditorCamera) -> Option<Vec3>
         // Where their targets meet, the nearest end has the pointer.
         let pointed = ui.ctx().input.pointer_pos;
         let pointed = pointed.and_then(|at| end_at(&ends, at));
+        // The other sides, below the ends: an end that lies on one wins.
+        for (axis, _) in &ends {
+            let at = back_end(center, camera, axis);
+            let far = |end: &Pos2| (end.x - at.x).hypot(end.y - at.y);
+            let free = ends
+                .iter()
+                .all(|(_, end)| far(end) >= BALL + RING + RING_GAP);
+            if free && show_back_end(ui, axis, at, pointed.is_none()) {
+                picked = Some(-axis.direction);
+            }
+        }
         for (i, (axis, at)) in ends.iter().enumerate() {
             // From where the camera already is, go to the other side.
             let there = camera.is_looking_from(axis.direction);
@@ -187,6 +218,29 @@ fn show_end(ui: &mut Ui, axis: &Axis, at: Pos2, side: &str, takes_pointer: bool)
     let size = painter.measure_text_family(axis.letter, LETTER, None, medium);
     let pos = Pos2::new(at.x - size.x * 0.5, at.y - size.y * 0.5);
     painter.text_family(pos, axis.letter, LETTER, palette.window, None, medium);
+    if hovered {
+        show_tooltip_for(ui, rect, &tooltip);
+    }
+    resp.is_some_and(|r| r.clicked)
+}
+
+/// The ring at the other side of `axis`: a click looks from there. Returns
+/// whether it was clicked. Without `takes_pointer` the pointer is on an end.
+fn show_back_end(ui: &mut Ui, axis: &Axis, at: Pos2, takes_pointer: bool) -> bool {
+    let rect = Rect::from_center_size(at, Vec2::splat(BACK_HIT));
+    let tooltip = format!("Look from the {}", axis.sides[1]);
+    let name = format!("-{}", axis.name);
+    let id = ui.alloc_id(&name);
+    ui.name_next(&name);
+    let resp = takes_pointer.then(|| ui.interact(id, rect));
+    ui.record(id, WidgetKind::Button, &tooltip, rect);
+    let hovered = resp.as_ref().is_some_and(|r| r.hovered);
+
+    let palette = ui.style().palette;
+    let color = if hovered { palette.text } else { axis.color() };
+    let mut painter = ui.painter();
+    painter.circle_filled(at, RING, palette.window);
+    painter.circle_stroke(at, RING, 1.5, color);
     if hovered {
         show_tooltip_for(ui, rect, &tooltip);
     }

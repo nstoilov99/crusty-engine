@@ -4327,6 +4327,7 @@ impl App {
             let save_as_dialog = &mut self.editor.scene.save_as_dialog;
             let new_prefab = &mut self.editor.scene.new_prefab;
             let save_layout_dialog = &mut self.editor.ui.save_layout_dialog;
+            let focus_key = settings_keymap.chord_label(keymap::Action::FOCUS_SELECTION);
             let start_screen = &mut self.editor.ui.start_screen;
             let mut save_layout_answer = None;
             let bottom_panel_key = settings_keymap.chord_label(keymap::Action::TOGGLE_BOTTOM_PANEL);
@@ -4564,6 +4565,7 @@ impl App {
                                             full_size,
                                             full_size_key: full_size_key.as_deref(),
                                             picks: inspector.object_pick.as_ref(),
+                                            focus_key: focus_key.as_deref(),
                                             show_stat_fps: *show_stat_fps,
                                             fps,
                                             delta_ms,
@@ -5020,6 +5022,9 @@ impl App {
             self.core.game_world.camera_cut();
         }
         self.move_entities(&viewport_action.moved);
+        if viewport_action.frame_selection {
+            self.handle_editor_action(EditorAction::FocusSelection);
+        }
         if let Some((prefab, at)) = viewport_action.dropped.take() {
             let at = self.place_at(at);
             self.add_entity(&NewEntity::Prefab(prefab), at);

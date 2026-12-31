@@ -397,6 +397,14 @@ impl Handle {
 
 /// Those of `entities` that have a place, in the world. One whose parent is flat to nothing is
 /// not among them: there is no place in it that would be another one in the world.
+/// The middle of `entities` in the world, where their handles are. `None`
+/// when none of them has a place.
+pub fn middle_of(world: &World, entities: &[Entity]) -> Option<DVec3> {
+    let held = hold(world, entities);
+    let sum: DVec3 = held.iter().map(|it| it.position).sum();
+    (!held.is_empty()).then(|| sum / held.len() as f64)
+}
+
 fn hold(world: &World, entities: &[Entity]) -> Vec<Held> {
     let local = |entity| world.get::<&Transform>(entity).ok().map(|it| *it);
     let held = entities.iter().filter_map(|&entity| {
