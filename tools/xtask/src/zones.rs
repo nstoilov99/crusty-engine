@@ -7,7 +7,6 @@ use std::fs;
 use std::time::Duration;
 
 use crate::at;
-use crate::fill_world::{live_test, live_tests};
 use crate::project::root;
 use crate::spacetime::{Server, Throwaway, check_cli};
 use crate::world::{Division, Filler, find, publish, publish_data};
@@ -78,7 +77,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     };
     let test = |name: &str| -> Result<bool, String> {
         write_cells()?;
-        live_test(&run, WORLD, "zones", name)
+        run.live_test(WORLD, "zones", name)
     };
     if !test("four_zones")? {
         return Ok(false);
@@ -144,7 +143,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         "a_neighbour_goes_away_and_comes_back",
         "leaving_while_a_neighbour_opens",
     ];
-    if !live_tests(&run, WORLD, "seams", &seams)? {
+    if !run.live_tests(WORLD, "seams", &seams)? {
         return Ok(false);
     }
 

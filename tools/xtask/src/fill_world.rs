@@ -86,7 +86,7 @@ pub fn check(args: &[String]) -> Result<bool, String> {
     if !npcs.is_empty() {
         return Err(format!("NPCs without ground to stand on: {npcs:?}"));
     }
-    let test = |file: &str, name: &str| live_test(&run, DATABASE, file, name);
+    let test = |file: &str, name: &str| run.live_test(DATABASE, file, name);
     if !test("collision", "from_no_collision_to_another_one")? {
         return Ok(false);
     }
@@ -108,37 +108,6 @@ pub fn check(args: &[String]) -> Result<bool, String> {
     server.stop()?;
     server.start(false)?;
     test("collision", "after_a_restart")
-}
-
-/// Runs one test of `game_client_net/tests/<file>.rs` against the server of a check.
-pub fn live_test(run: &Throwaway, database: &str, file: &str, name: &str) -> Result<bool, String> {
-    live_tests(run, database, file, &[name])
-}
-
-/// And several of a file at once.
-pub fn live_tests(
-    run: &Throwaway,
-    database: &str,
-    file: &str,
-    names: &[&str],
-) -> Result<bool, String> {
-    let output = cargo()
-        .current_dir(root())
-        .args(["test", "-p", "game_client_net", "--test", file])
-        .args(["--", "--ignored", "--exact"])
-        .args(names)
-        .env("CHECK_SERVER", run.server.url())
-        .env("CHECK_DATABASE", database)
-        .env("CHECK_LOGIN", login(run.server.cli())?)
-        .env("CHECK_HOME", &run.dir)
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|e| format!("cargo: {e}"))?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    print!("{text}");
-    // A name that no test has is a success to cargo.
-    let all = format!(" {} passed;", names.len());
-    Ok(output.status.success() && text.contains(&all))
 }
 
 #[cfg(test)]

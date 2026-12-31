@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 
 use crate::at;
 use crate::process::{end_tree, stop, wait};
-use crate::project::{root, target_dir};
+use crate::project::{cargo, root, target_dir};
+use crate::world::login;
 
 /// A cold start takes about a second.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -393,6 +394,32 @@ impl Throwaway {
         let dir = target_dir(root())?.join(format!("{check}-{}", std::process::id()));
         let server = Server::new(dir.join("server"), port);
         Ok(Self { dir, server })
+    }
+
+    /// Runs one test of `game_client_net/tests/<file>.rs` against the server.
+    pub fn live_test(&self, database: &str, file: &str, name: &str) -> Result<bool, String> {
+        self.live_tests(database, file, &[name])
+    }
+
+    /// And several of a file at once.
+    pub fn live_tests(&self, database: &str, file: &str, names: &[&str]) -> Result<bool, String> {
+        let output = cargo()
+            .current_dir(root())
+            .args(["test", "-p", "game_client_net", "--test", file])
+            .args(["--", "--ignored", "--exact"])
+            .args(names)
+            .env("CHECK_SERVER", self.server.url())
+            .env("CHECK_DATABASE", database)
+            .env("CHECK_LOGIN", login(self.server.cli())?)
+            .env("CHECK_HOME", &self.dir)
+            .stderr(Stdio::inherit())
+            .output()
+            .map_err(|e| format!("cargo: {e}"))?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        print!("{text}");
+        // A name that no test has is a success to cargo.
+        let all = format!(" {} passed;", names.len());
+        Ok(output.status.success() && text.contains(&all))
     }
 }
 

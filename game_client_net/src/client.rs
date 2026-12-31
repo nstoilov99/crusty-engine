@@ -296,8 +296,8 @@ impl SpacetimeNetClient {
         }
     }
 
-    /// M7 D6: request a cast. Fire-and-forget — rejections are server-side
-    /// only; the client observes effects (hp/mana/cooldown rows).
+    /// M7 D6: request a cast. Fire-and-forget — nobody is told of a refusal, by the server
+    /// or here; the client observes effects (hp/mana/cooldown rows).
     ///
     /// A target in another zone is not sent: its number may be somebody else's in
     /// this one (contract §1.1).
