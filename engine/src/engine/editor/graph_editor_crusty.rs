@@ -46,7 +46,7 @@ use super::graph_editor::{
     GraphDomain, GraphEdit, GraphEditorState, GraphFragment, GraphOpenRequest, MarqueeMode,
     NewVarDraft, NodeDrag, OpensAt, PaletteDragSource, PaletteState, PayloadConfirm, PayloadDraft,
     PeekDrag, PeekDragKind, ResizeHandle, VarConfirm, VarDrop, VarListRow, Watch, ANNOTATION_MIN_H,
-    ANNOTATION_MIN_W, BOOKMARK_SLOTS, DEFAULT_PAYLOAD_TYPE, OPENING_LEAST_ZOOM, TOAST_MS,
+    ANNOTATION_MIN_W, BOOKMARK_SLOTS, DEFAULT_PAYLOAD_TYPE, READABLE_ZOOM, TOAST_MS,
     WATCH_STALE_SECS,
 };
 use super::graph_exec_viz::{DebugRequest, ExecInstance, GraphExecViz, STEADY_HOT_HZ};
@@ -278,11 +278,11 @@ pub enum ZoomLod {
     /// 15–35% — the node's outline with its title as a block of its color.
     /// The outline is whole, so every wire still ends on its node.
     L3,
-    /// 35–65% — the same, with its pins while a wire is in hand. From here down
+    /// 35–75% — the same, with its pins while a wire is in hand. From here down
     /// nothing is written but the names of the nodes, which keep their size
     /// ([`far_names`]).
     L2,
-    /// 65–220% — everything, widgets live. Smaller, no text could be read.
+    /// 75–220% — everything, widgets live. Smaller, no text could be read.
     L0,
 }
 
@@ -290,7 +290,7 @@ impl ZoomLod {
     pub fn from_zoom(zoom: f32) -> Self {
         // Editing is allowed wherever a field can be read (user report 2026-08-14: an
         // uneditable-looking field at 83% zoom reads as a broken editor, not as a zoom level).
-        if zoom >= OPENING_LEAST_ZOOM {
+        if zoom >= READABLE_ZOOM {
             Self::L0
         } else if zoom >= 0.35 {
             Self::L2
@@ -14997,8 +14997,8 @@ mod tests {
         assert_eq!(ZoomLod::from_zoom(2.20), ZoomLod::L0);
         assert_eq!(ZoomLod::from_zoom(0.90), ZoomLod::L0);
         assert_eq!(ZoomLod::from_zoom(0.83), ZoomLod::L0); // user-report zoom: editable
-        assert_eq!(ZoomLod::from_zoom(0.65), ZoomLod::L0);
-        assert_eq!(ZoomLod::from_zoom(0.649), ZoomLod::L2);
+        assert_eq!(ZoomLod::from_zoom(0.75), ZoomLod::L0);
+        assert_eq!(ZoomLod::from_zoom(0.749), ZoomLod::L2);
         assert_eq!(ZoomLod::from_zoom(0.35), ZoomLod::L2);
         assert_eq!(ZoomLod::from_zoom(0.349), ZoomLod::L3);
         assert_eq!(ZoomLod::from_zoom(0.15), ZoomLod::L3);

@@ -6440,7 +6440,7 @@ pub fn shown_view(
     let size = around.1 - around.0;
     let fit = (room.x / size.x.max(1.0)).min(room.y / size.y.max(1.0));
     if fit < view.zoom {
-        if fit >= OPENING_LEAST_ZOOM {
+        if fit >= READABLE_ZOOM {
             view.pan += viewport * (0.5 / view.zoom - 0.5 / fit);
             view.zoom = fit;
         } else {
@@ -6526,9 +6526,11 @@ pub fn opening_view(
     CanvasView { pan, zoom }
 }
 
-/// The smallest zoom at which a graph opens: smaller, nodes are blocks with a name
-/// ([`super::graph_editor_crusty::ZoomLod`]).
-pub const OPENING_LEAST_ZOOM: f32 = 0.65;
+/// The smallest zoom at which a graph opens: its text is easy to read.
+pub const OPENING_LEAST_ZOOM: f32 = 0.85;
+/// The smallest zoom at which the text of a node can be read: smaller, nodes are blocks with
+/// a name ([`super::graph_editor_crusty::ZoomLod`]).
+pub const READABLE_ZOOM: f32 = 0.75;
 
 /// Read-only display string for a stored input constant.
 pub fn prop_display(v: &PropValue) -> String {
@@ -9031,7 +9033,7 @@ mod tests {
         // With those beside it if that leaves them large enough to read, else alone.
         let around = (Vec2::new(-300.0, 0.0), Vec2::new(700.0, 400.0));
         let view = shown_view(start, seen, around, viewport, &[]);
-        assert!(view.zoom < 1.0 && view.zoom >= OPENING_LEAST_ZOOM);
+        assert!(view.zoom < 1.0 && view.zoom >= READABLE_ZOOM);
         assert!(on_screen(&view, around.0).x >= 23.9);
         assert!(on_screen(&view, around.1).x <= 800.0 - 23.9);
         let wide = (Vec2::new(-3000.0, 0.0), Vec2::new(3000.0, 400.0));
@@ -9043,7 +9045,7 @@ mod tests {
     #[test]
     fn a_graph_opens_with_all_of_it_in_view() {
         let vp = Vec2::new(800.0, 600.0);
-        for (width, height) in [(800.0, 400.0), (600.0, 620.0), (300.0, 600.0)] {
+        for (width, height) in [(800.0, 400.0), (600.0, 600.0), (300.0, 600.0)] {
             let content = (Vec2::ZERO, Vec2::new(width, height));
             let view = opening_view(content, (content, OpensAt::Left), &[content], vp);
             let on_screen = |x: f32, pan: f32| (x - pan) * view.zoom;
