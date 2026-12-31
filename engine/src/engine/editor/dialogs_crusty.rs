@@ -154,20 +154,20 @@ pub(super) fn confirm_dialog_with(
     icons: &HashMap<String, TextureId>,
     more: impl FnOnce(&mut Ui),
 ) -> Option<bool> {
-    confirm(ui, texts, icons.get("warning").copied(), more)
+    confirm(ui, texts, Some(icons), more)
 }
 
 fn confirm(
     ui: &mut Ui,
     [title, message, does]: [&str; 3],
-    icon: Option<TextureId>,
+    deletion: Option<&HashMap<String, TextureId>>,
     more: impl FnOnce(&mut Ui),
 ) -> Option<bool> {
     let mut open = true;
     let mut answer = None;
     dialog_window(title, 400.0).open(&mut open).show(ui, |ui| {
         ui.horizontal(|ui| {
-            if let Some(icon) = icon {
+            if let Some(&icon) = deletion.and_then(|icons| icons.get("warning")) {
                 let place = ui.allocate(Vec2::splat(WARNING_SIZE));
                 let warning = own_colors(false);
                 paint_icon(ui, icon, place.center(), WARNING_SIZE, warning);
@@ -179,7 +179,7 @@ fn confirm(
         ui.add_space(12.0);
         let bar = ButtonBar::new().right(Button::new("Cancel"));
         let button = Button::new(does);
-        let button = if icon.is_some() {
+        let button = if deletion.is_some() {
             button.danger()
         } else {
             button.danger_outline()

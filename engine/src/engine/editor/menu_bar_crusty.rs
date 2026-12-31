@@ -398,9 +398,9 @@ fn about_window(ui: &mut Ui, icons: &HashMap<String, TextureId>) {
     window.show(ui, |ui| {
         ui.horizontal(|ui| {
             if let Some(&logo) = icons.get("logo") {
-                let slot = ui.allocate(Vec2::splat(40.0));
+                // The crab fills three quarters of its texture, giving it 32 visible pixels.
+                let rect = ui.allocate(Vec2::splat(42.0));
                 let tint = ui.style().palette.accent_active;
-                let rect = Rect::from_center_size(slot.center(), Vec2::splat(32.0));
                 ui.painter().image(rect, logo, tint);
                 ui.add_space(8.0);
             }

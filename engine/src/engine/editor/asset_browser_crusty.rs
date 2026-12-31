@@ -2322,12 +2322,27 @@ fn used_by(
     const PAD: f32 = 8.0;
     let room = (ui.ctx().screen_rect().height() - 280.0) / USER_H;
     let most = room.floor().clamp(1.0, 10.0);
-    let count = group_digits(users.len() as u64);
-    let title = match (users.len(), pictures.is_empty()) {
-        (1, true) => "1 file uses this".to_owned(),
-        (_, true) => format!("{count} files use this"),
-        (1, false) => "1 reference will break".to_owned(),
-        _ => format!("{count} references will break"),
+    let entities = users
+        .iter()
+        .filter(|name| pictures.contains_key(*name))
+        .count();
+    let files = users.len() - entities;
+    let file_count = if files == 1 {
+        "1 file".to_owned()
+    } else {
+        format!("{} files", group_digits(files as u64))
+    };
+    let entity_count = if entities == 1 {
+        "1 entity".to_owned()
+    } else {
+        format!("{} entities", group_digits(entities as u64))
+    };
+    let title = match (files, entities) {
+        (1, 0) => "1 file uses this".to_owned(),
+        (0, 1) => "1 entity uses this".to_owned(),
+        (_, 0) => format!("{file_count} use this"),
+        (0, _) => format!("{entity_count} use this"),
+        _ => format!("{file_count} and {entity_count} use this"),
     };
     SectionTitle::new(&title).show(ui);
     let style = ui.style();
