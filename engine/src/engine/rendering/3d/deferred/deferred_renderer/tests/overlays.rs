@@ -265,17 +265,20 @@ fn what_is_close_behind_a_far_wall_is_hidden() {
     let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
     let entities: [_; 2] = some_entities();
     let camera = front().view();
-    let flat = |entity: usize, away, side| Thing {
-        entity: entities[entity],
-        mesh: &cube,
-        model: Mat4::from_translation(PLACE + Vec3::X * away)
-            * Mat4::from_scale(Vec3::new(0.01, side, side)),
-        palette: &[],
-    };
-    let (behind, wall) = (flat(0, 490.2, 100.0), flat(1, 490.0, 400.0));
-    let across = [Vec3::new(490.2, -80.0, -9.0), Vec3::new(490.2, 80.0, 9.0)];
-    let across = [across.map(|at| PLACE + at)];
-    for jitter in [Vec2::ZERO].into_iter().chain((0..SAMPLES).map(jitter)) {
+    let jitters = [Vec2::ZERO].into_iter().chain((0..SAMPLES).map(jitter));
+    for (turn, jitter) in jitters.flat_map(|jitter| [(0.0, jitter), (0.2, jitter)]) {
+        let place = Mat4::from_translation(PLACE + Vec3::X * 490.0) * Mat4::from_rotation_z(turn);
+        let flat = |entity: usize, away, side| Thing {
+            entity: entities[entity],
+            mesh: &cube,
+            model: place
+                * Mat4::from_translation(Vec3::X * away)
+                * Mat4::from_scale(Vec3::new(0.01, side, side)),
+            palette: &[],
+        };
+        let (behind, wall) = (flat(0, 0.2, 100.0), flat(1, 0.0, 400.0));
+        let across = [-1.0, 1.0].map(|end| Vec3::new(0.2, 80.0 * end, 9.0 * end));
+        let across = [across.map(|at| place.transform_point3(at))];
         stage.jitter = jitter;
         stage.outline = green(&behind);
         let mut greenest = |things: &[Thing]| {
@@ -286,12 +289,12 @@ fn what_is_close_behind_a_far_wall_is_hidden() {
         assert_eq!(seen, Some(255));
         assert!(
             hidden < Some(200),
-            "an outline is pale, {jitter}: {hidden:?}"
+            "an outline is pale, {turn}, {jitter}: {hidden:?}"
         );
         stage.outline = Outline::default();
         stage.lines = lines(&stage, &across, true);
         stage.draw(&camera, &[wall]);
-        assert_eq!(lit(&stage.picture()), 0, "a line, {jitter}");
+        assert_eq!(lit(&stage.picture()), 0, "a line, {turn}, {jitter}");
         stage.lines = DebugDrawData::empty();
     }
 }
