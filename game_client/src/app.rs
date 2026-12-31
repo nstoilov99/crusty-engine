@@ -3488,6 +3488,9 @@ impl App {
         } = crusty_screen_rect.max;
         let crusty_menu_bar_rect =
             CRect::from_min_max(CPos2::ZERO, CPos2::new(screen_w, menu_bar_crusty::HEIGHT));
+        if self.editor.scene.asset_browser.take_wants_to_show() {
+            self.show_tab(EditorTab::AssetBrowser);
+        }
         // The document tabs, over everything that belongs to the open one.
         // Not while a tab is carried: the strip it left empty keeps its place,
         // which would go to a document docked beside it.
@@ -3505,6 +3508,9 @@ impl App {
             CPos2::new(0.0, screen_h - 28.0),
             CPos2::new(screen_w, screen_h),
         );
+        let dock_h = crusty_status_bar_rect.min.y - crusty_strip_rect.max.y;
+        let window = crusty_screen_rect.size();
+        self.editor.ui.crusty_dock.fit(window, dock_h);
 
         let is_hovering_files = self.crusty_gui.is_hovering_external_files();
 

@@ -288,7 +288,6 @@ impl App {
         }
         if !command_palette::has_editor(kind, path) {
             browser.show_asset(id);
-            self.show_tab(EditorTab::AssetBrowser);
         } else {
             browser.events.push(AssetBrowserEvent::AssetOpened { id });
         }

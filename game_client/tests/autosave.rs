@@ -77,10 +77,12 @@ fn originals(project: &Path) -> BTreeMap<String, Vec<u8>> {
     files
 }
 
-fn open(file: &str) -> [String; 4] {
+/// From the scene: beside the documents Assets is hidden.
+fn open(file: &str) -> [String; 5] {
     let (_, name) = file.rsplit_once('/').unwrap_or(("", file));
     let item = file.replace('/', "|");
     [
+        r#"Click(widget: "dock/tabs/viewport:0")"#.into(),
         r#"Click(widget: "dock/assets/search")"#.into(),
         ALL.into(),
         format!("Type({name:?})"),

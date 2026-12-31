@@ -9,7 +9,8 @@ use crate::paint::{PaintCmd, RectShape, TextureId, scale_alpha};
 use crate::text::TextRenderer;
 use crate::widgets::splitter_color;
 
-const SPLITTER_THICKNESS: f32 = 5.0;
+/// The room between two panels, which a splitter fills.
+pub const SPLITTER_THICKNESS: f32 = 5.0;
 /// What a panel with no minimum width of its own keeps beside one that has.
 const MIN_LEAF_WIDTH: f32 = 48.0;
 const SPLITTER_HIT_PADDING: f32 = 2.0;

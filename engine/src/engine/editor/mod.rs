@@ -74,6 +74,8 @@ pub mod dialogs_crusty;
 #[cfg(feature = "editor")]
 pub mod dock_crusty;
 mod dock_layout;
+#[cfg(feature = "editor")]
+mod dock_sizes;
 pub mod document;
 #[cfg(feature = "editor")]
 pub mod document_frame;
