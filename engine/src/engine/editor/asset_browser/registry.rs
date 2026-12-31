@@ -489,7 +489,7 @@ impl AssetRegistry {
     }
 
     /// Get all folders in the asset directory (including empty folders)
-    pub fn get_folders(&self) -> Vec<PathBuf> {
+    fn get_folders(&self) -> Vec<PathBuf> {
         let mut folders: HashSet<PathBuf> = HashSet::new();
 
         // Walk the filesystem to find ALL folders (including empty ones)
@@ -672,6 +672,7 @@ mod tests {
     #[test]
     fn the_folders_are_read_once_for_each_scan() {
         let root = std::env::temp_dir().join(format!("crusty_folders_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("a/b")).expect("made");
         std::fs::write(root.join("a/one.scene"), "").expect("written");
         let mut registry = AssetRegistry::new(root.clone());
