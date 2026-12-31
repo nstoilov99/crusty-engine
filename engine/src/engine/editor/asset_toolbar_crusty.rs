@@ -93,10 +93,24 @@ fn tools(
     .ghost()
     .caret();
     let filter_w = widest.desired_size(ui).x;
-    let add = bar_button(icons.get("add"), if narrow { "" } else { "Add" })
-        .tooltip("Create or import an asset");
+    let add = bar_button(
+        icons.get("add"),
+        if width + INSET * 2.0 < 240.0 {
+            ""
+        } else {
+            "Add"
+        },
+    )
+    .tooltip("Create or import an asset");
     let add_w = add.desired_size(ui).x;
-    let views_w = 3.0 * BUTTON + 2.0 * GAP;
+    let rescan = if width >= 980.0 {
+        bar_button(icons.get("refresh"), "Refresh").ghost()
+    } else {
+        icon_button(icons, "refresh", "Refresh")
+    }
+    .tooltip("Refresh (F5)\nLook for files added or changed outside the editor");
+    let rescan_w = rescan.desired_size(ui).x.max(BUTTON);
+    let views_w = 2.0 * BUTTON + rescan_w + 2.0 * GAP;
     let has_room = width + INSET * 2.0 >= FOLDERS_MIN_W;
     let around_search = add_w + filter_w + GAP * 2.0 + if has_room { BUTTON + GAP } else { 0.0 };
     let count_text = match count {
@@ -115,7 +129,7 @@ fn tools(
     let views_w = views_w + count_w;
     let one_row = width >= around_search + SEARCH_MIN_W + views_w + 165.0;
     let has_size = panel.view_mode == ViewMode::Grid && one_row && width >= 820.0;
-    let views_w = views_w + if has_size { SIZE_W + 18.0 } else { 0.0 };
+    let views_w = views_w + if has_size { SIZE_W + 28.0 } else { 0.0 };
     let path_w = if one_row {
         (width - around_search - views_w - SEARCH_MAX_W - GAP * 2.0).clamp(145.0, 240.0)
     } else {
@@ -140,11 +154,7 @@ fn tools(
     }
     let add_rect = next(add_w);
     let id = Id::new("ab_add");
-    let add = if Popup::is_open(ui, id) {
-        add.fill(style.palette.selection_fill)
-    } else {
-        add
-    };
+    let add = add.open(Popup::is_open(ui, id));
     if put(ui, add_rect, "add", add) {
         Popup::toggle(ui, id);
     }
@@ -231,7 +241,8 @@ fn tools(
         );
     }
     if has_size {
-        let mut rect = next(SIZE_W + 12.0);
+        let mut rect = next(SIZE_W + 22.0);
+        rect.min.x += 10.0;
         let x = rect.max.x - 3.0;
         ui.painter().line_segment(
             Pos2::new(x, rect.min.y + 3.0),
@@ -272,8 +283,7 @@ fn tools(
                 panel.view_mode = mode;
             }
         }
-        let rescan = icon_button(icons, "refresh", "Look for changed files (F5)");
-        if put(ui, next(BUTTON), "rescan", rescan) {
+        if put(ui, next(rescan_w), "rescan", rescan) {
             panel.request_rescan();
         }
     });
@@ -395,11 +405,7 @@ fn filter_menu(
 ) {
     let id = filter_menu_id();
     at(ui, rect, "filter", |ui| {
-        if Popup::is_open(ui, id) {
-            let style = ui.style();
-            ui.painter()
-                .rect_filled(rect, style.rounding.widget, style.palette.selection_fill);
-        }
+        let button = button.open(Popup::is_open(ui, id));
         ui.name_next("filter");
         if button.at(rect).show(ui).clicked {
             Popup::toggle(ui, id);
@@ -558,7 +564,11 @@ fn import_folder(root: &Path, text: &str) -> Result<PathBuf, &'static str> {
     use crate::engine::assets::asset_source::folder_in_content;
     const OUTSIDE: &str = "Choose a folder inside Content";
     let relative = folder_in_content(text).ok_or(OUTSIDE)?;
-    let folder = root.join(&relative);
+    let relative = match relative.as_str() {
+        "Content" => "",
+        path => path.strip_prefix("Content/").unwrap_or(path),
+    };
+    let folder = root.join(relative);
     if !folder.is_dir() {
         return Err("Choose an existing folder in Content");
     }
@@ -579,11 +589,7 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
     };
     let root = panel.registry.root_path();
     if just_opened {
-        panel.import_folder = if panel.current_folder.as_os_str().is_empty() {
-            ".".into()
-        } else {
-            with_slashes(&panel.current_folder)
-        };
+        panel.import_folder = path_name(&panel.current_folder);
     }
     let mut close = false;
     let mut open = true;
@@ -622,13 +628,16 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
                 .label_width(110.0)
                 .no_reset()
                 .warning(error)
-                .help("Folder in Content. Use . for Content itself")
+                .help("Choose a folder inside Content")
                 .show(ui, |ui| {
                     PathField::new("import folder", &mut panel.import_folder, Browse::Folder)
                         .relative_to(root)
                         .show(ui)
                 })
                 .inner;
+            if !folder.focused && matches!(panel.import_folder.trim(), "" | ".") {
+                panel.import_folder = "Content".into();
+            }
             let path = source(input);
             let result = import_folder(root, &panel.import_folder).and_then(|relative| {
                 let dest = import_destination(&path, &root.join(&relative))?;
@@ -636,13 +645,20 @@ pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opene
             });
             if let Ok((relative, dest)) = &result {
                 if dest != &root.join(relative) {
-                    let name = dest.file_name().unwrap_or_default().to_string_lossy();
-                    let row = FormRow::new("File name").label_width(110.0).no_reset();
+                    let name = format!(
+                        "Content/{}",
+                        with_slashes(&relative.join(dest.file_name().unwrap_or_default()))
+                    );
+                    let row = FormRow::new("Destination").label_width(110.0).no_reset();
                     row.show(ui, |ui| {
-                        ReadSlot::new(&name)
-                            .why("A copy keeps the source name unless it is already taken")
-                            .show(ui);
+                        ReadSlot::new(&name).why(&name).show(ui);
                     });
+                    if dest.file_name() != path.file_name() {
+                        crusty_gui::widgets::Note::new(
+                            "Name already used. The copy will use the name shown above.",
+                        )
+                        .show(ui);
+                    }
                 }
             }
             ui.add_space(12.0);
@@ -685,7 +701,15 @@ mod tests {
         assert!(import_folder(&root, "../content").is_err());
         assert!(import_folder(&root, "missing").is_err());
         assert_eq!(import_folder(&root, ".").expect("root"), PathBuf::new());
+        assert_eq!(
+            import_folder(&root, "Content").expect("root"),
+            PathBuf::new()
+        );
         let folder = import_folder(&root, "textures").expect("textures");
+        assert_eq!(
+            import_folder(&root, "Content/textures").expect("subfolder"),
+            folder
+        );
         let target = import_destination(&root.join("textures/sprite.png"), &root.join(folder))
             .expect("destination");
         assert_eq!(target, root.join("textures/sprite (1).png"));
