@@ -205,12 +205,12 @@ impl MeshPreviewRenderer {
             CommandBufferUsage::OneTimeSubmit,
         )?;
 
-        let bg = super::anim_preview_crusty::PREVIEW_BG;
+        // The pane supplies the background, including the blend space floor.
         builder.begin_render_pass(
             RenderPassBeginInfo {
                 clear_values: vec![
-                    Some([bg.r, bg.g, bg.b, 1.0].into()), // dark gray background
-                    Some(1.0f32.into()),                  // depth
+                    Some([0.0_f32; 4].into()),
+                    Some(1.0f32.into()), // depth
                 ],
                 ..RenderPassBeginInfo::framebuffer(framebuffer.clone())
             },
@@ -269,7 +269,7 @@ impl MeshPreviewRenderer {
 /// indexes *every* joint, so one identity for the whole skeleton is invalid.
 pub struct BindPose {
     pub palette: Vec<Mat4>,
-    pub skeleton: Vec<(Vec3, Vec3)>,
+    pub skeleton: Vec<(Vec3, Vec3, String)>,
     pub vertices: usize,
     pub triangles: usize,
     pub size: Vec3,
@@ -296,6 +296,7 @@ impl BindPose {
                     Some((
                         joint(parent.inverse_bind_matrix),
                         joint(bone.inverse_bind_matrix),
+                        bone.name.clone(),
                     ))
                 })
                 .collect(),
