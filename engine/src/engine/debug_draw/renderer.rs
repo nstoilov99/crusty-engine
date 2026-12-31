@@ -38,15 +38,13 @@ pub struct DebugLineVertex {
 // Debug line shaders
 pub mod debug_lines_vs {
     vulkano_shaders::shader! {
-        ty: "vertex",
-        path: "src/engine/rendering/shaders/deferred/debug_lines.vert",
+        bytes: "src/engine/rendering/shaders/spirv/debug_lines.vert.spv",
     }
 }
 
 pub mod debug_lines_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/deferred/debug_lines.frag",
+        bytes: "src/engine/rendering/shaders/spirv/debug_lines.frag.spv",
     }
 }
 

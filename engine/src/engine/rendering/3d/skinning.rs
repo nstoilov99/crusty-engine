@@ -72,7 +72,7 @@ const IDENTITY_MAT: [f32; 16] = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
 ];
 
-/// One instance of a mesh. `gbuffer.vert` and `shadow_vs.glsl` find it through
+/// One instance of a mesh. `gbuffer.vert` and `shadow.vert` find it through
 /// the list that `gpu_cull` writes for their view.
 ///
 /// std430 layout — must match the shader-side `InstanceData` struct exactly:

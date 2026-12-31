@@ -19,7 +19,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 
 jobs:
   bench:
@@ -54,29 +53,22 @@ jobs:
         id: ready
         run: rustup toolchain install --no-self-update
 
-      # The steps from here on drop VULKAN_SDK, which the SDK's installer
-      # sets: the build would link another shader compiler (docs/KNOWLEDGE.md).
-      # Each runs even when the one before it failed.
+      # Each step from here on runs even when the one before it failed.
 
       # Counters only: images are compared on Linux.
       - name: Visual verification
-        run: |
-          Remove-Item Env:VULKAN_SDK -ErrorAction Ignore
-          cargo xtask verify
+        run: cargo xtask verify
 
       - name: Windowed smoke test
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         timeout-minutes: 15
-        run: |
-          Remove-Item Env:VULKAN_SDK -ErrorAction Ignore
-          cargo xtask smoke
+        run: cargo xtask smoke
 
       # Exits 1 when something got slower, 2 when it could not compare: no
       # baseline for this machine and driver, or a game is running.
       - name: Benchmark against the baseline
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: |
-          Remove-Item Env:VULKAN_SDK -ErrorAction Ignore
           $log = Join-Path $env:RUNNER_TEMP 'bench.txt'
           cargo xtask bench --check | Tee-Object -FilePath $log
           $code = $LASTEXITCODE

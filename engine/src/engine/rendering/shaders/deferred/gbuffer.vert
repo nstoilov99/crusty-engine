@@ -123,7 +123,7 @@ void main() {
     frag_paint = instances.data[instance].paint;
     frag_origin = model[3].xy;
 
-    // Final clip-space position. `outline_mask.vert` and `shadow_vs.glsl` place a mesh
+    // Final clip-space position. `outline_mask.vert` and `shadow.vert` place a mesh
     // in the same way: change them too.
     gl_Position = frame.clip_from_relative *
         relative_from_model(model, skinned_pos, frame.camera_position);

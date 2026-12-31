@@ -17,15 +17,13 @@ use crate::engine::rendering::pipeline_registry::{PipelineId, PipelineRegistry};
 // Lighting shaders
 pub mod lighting_vs {
     vulkano_shaders::shader! {
-        ty: "vertex",
-        path: "src/engine/rendering/shaders/deferred/lighting.vert",
+        bytes: "src/engine/rendering/shaders/spirv/lighting.vert.spv",
     }
 }
 
 pub mod lighting_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/deferred/lighting.frag",
+        bytes: "src/engine/rendering/shaders/spirv/lighting.frag.spv",
     }
 }
 

@@ -45,15 +45,13 @@ use crate::engine::rendering::rendering_3d::Vertex3D;
 
 mod thumbnail_vs {
     vulkano_shaders::shader! {
-        ty: "vertex",
-        path: "src/engine/rendering/shaders/3d/thumbnail_vs.glsl",
+        bytes: "src/engine/rendering/shaders/spirv/thumbnail.vert.spv",
     }
 }
 
 mod thumbnail_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/3d/thumbnail_fs.glsl",
+        bytes: "src/engine/rendering/shaders/spirv/thumbnail.frag.spv",
     }
 }
 

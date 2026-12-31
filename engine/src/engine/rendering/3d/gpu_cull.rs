@@ -45,11 +45,11 @@ use vulkano::pipeline::{
 mod shaders {
     vulkano_shaders::shader! {
         shaders: {
-            test: { ty: "compute", path: "src/engine/rendering/shaders/cull/cull_test.comp" },
-            count: { ty: "compute", path: "src/engine/rendering/shaders/cull/cull_count.comp" },
-            sum: { ty: "compute", path: "src/engine/rendering/shaders/cull/cull_sum.comp" },
-            list: { ty: "compute", path: "src/engine/rendering/shaders/cull/cull_list.comp" },
-            commands: { ty: "compute", path: "src/engine/rendering/shaders/cull/cull_commands.comp" },
+            test: { ty: "compute", bytes: "src/engine/rendering/shaders/spirv/cull_test.comp.spv" },
+            count: { ty: "compute", bytes: "src/engine/rendering/shaders/spirv/cull_count.comp.spv" },
+            sum: { ty: "compute", bytes: "src/engine/rendering/shaders/spirv/cull_sum.comp.spv" },
+            list: { ty: "compute", bytes: "src/engine/rendering/shaders/spirv/cull_list.comp.spv" },
+            commands: { ty: "compute", bytes: "src/engine/rendering/shaders/spirv/cull_commands.comp.spv" },
         },
     }
 }

@@ -659,7 +659,10 @@ impl DeferredRenderer {
                 id,
                 pipeline,
                 #[cfg(feature = "editor")]
-                ShaderSources::new("deferred/gbuffer.vert", fragment),
+                // Every other pass reads the same uniforms, and the cull and the shadows the
+                // same props.
+                ShaderSources::new("deferred/gbuffer.vert", fragment)
+                    .with_fixed(&["deferred/frame_uniforms.glsl", "props.glsl"]),
                 #[cfg(feature = "editor")]
                 Box::new(move |device, vs, fs| {
                     GeometryPass::create_pipeline_from_spirv(
@@ -684,21 +687,14 @@ impl DeferredRenderer {
                 lighting_pipeline,
                 #[cfg(feature = "editor")]
                 // `light_clusters.comp` writes what this reads, and has to find the same place
-                // for a pixel.
-                ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag")
-                    .with_fixed(
+                // for a pixel. `sky_view.comp` shares the last.
+                ShaderSources::new("deferred/lighting.vert", "deferred/lighting.frag").with_fixed(
+                    &[
                         "deferred/local_lights.glsl",
-                        include_str!("../../shaders/deferred/local_lights.glsl"),
-                    )
-                    .with_fixed(
                         "deferred/frame_uniforms.glsl",
-                        include_str!("../../shaders/deferred/frame_uniforms.glsl"),
-                    )
-                    // And `sky_view.comp` this.
-                    .with_fixed(
                         "deferred/sky.glsl",
-                        include_str!("../../shaders/deferred/sky.glsl"),
-                    ),
+                    ],
+                ),
                 #[cfg(feature = "editor")]
                 Box::new(move |device, vs, fs| {
                     LightingPass::create_pipeline_from_spirv(

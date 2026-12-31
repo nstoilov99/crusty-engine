@@ -1465,21 +1465,22 @@ mod tests {
     fn a_changed_shader_reaches_the_thread_that_draws() {
         use crate::engine::rendering::pipeline_registry::{shader_dir, PipelineId};
         use crate::engine::rendering::rendering_3d::{DrawnMesh, Vertex3D};
-        use crate::engine::rendering::shader_compiler::ShaderCompiler;
         let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
+        if !glslc::for_tests() {
+            return;
+        }
         let mut rt = RenderThread::spawn(test_config(gpu.clone(), Vec::new()));
         let ready = wait_ready(&rt);
         let RenderEvent::RenderThreadReady { pipelines, .. } = &ready else {
             unreachable!()
         };
-        let compiler = ShaderCompiler::new().expect("compiler");
         let rebuilt = |files: &[&str]| {
             let before = pipelines.get(PipelineId::Geometry);
             let paths: Vec<_> = files.iter().map(|file| shader_dir().join(file)).collect();
             let paths = paths.iter().map(|path| path.as_path());
-            let results = pipelines.rebuild_for_shaders(paths, &compiler, &gpu.device);
+            let results = pipelines.rebuild_for_shaders(paths, &gpu.device);
             for result in &results {
                 assert!(result.outcome.is_ok(), "{:?}", result.outcome);
             }

@@ -91,10 +91,6 @@ pub fn build(profile: Profile, features: &[String], log: Log) -> Result<PathBuf,
     cargo.args(["--features", &features.join(",")]);
     // cargo says on stdout where the program is, and all else on stderr.
     cargo.arg("--message-format=json-render-diagnostics");
-    if std::env::var_os("CMAKE_POLICY_VERSION_MINIMUM").is_none() {
-        // CMake 4 refuses shaderc-sys' bundled sources without it (see ci.yml).
-        cargo.env("CMAKE_POLICY_VERSION_MINIMUM", "3.5");
-    }
     log(format!("Building the game with {}", features.join(", ")));
     let child = cargo.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
     let mut child = child.map_err(|e| format!("cargo did not start: {e}"))?;

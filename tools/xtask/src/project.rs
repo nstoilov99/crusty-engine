@@ -104,12 +104,7 @@ pub fn build_tool(package: &str, bin: &str, release: bool) -> Result<PathBuf, St
 }
 
 pub fn cargo() -> Command {
-    let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    if std::env::var_os("CMAKE_POLICY_VERSION_MINIMUM").is_none() {
-        // CMake 4 refuses shaderc-sys' bundled sources without it (see ci.yml).
-        command.env("CMAKE_POLICY_VERSION_MINIMUM", "3.5");
-    }
-    command
+    Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
 }
 
 pub fn target_dir(root: &Path) -> Result<PathBuf, String> {

@@ -1193,7 +1193,7 @@ element 0 of every palette region).
   uniforms, instance region, visible instances, prop arena}`. The geometry pass also binds
   the last frame's palette and instance regions and the prop material indices. Each slot
   keeps its sets until a buffer changes. The
-  editor thumbnail/preview paths (`thumbnail_vs.glsl`) keep their own
+  editor thumbnail/preview paths (`thumbnail.vert`) keep their own
   push-constant shader with fresh one-off buffers — single-mesh draws,
   nothing to batch, no ring discipline needed.
 

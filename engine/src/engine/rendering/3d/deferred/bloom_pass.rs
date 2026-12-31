@@ -16,29 +16,25 @@ use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
 pub mod bloom_fullscreen_vs {
     vulkano_shaders::shader! {
-        ty: "vertex",
-        path: "src/engine/rendering/shaders/deferred/composite.vert",
+        bytes: "src/engine/rendering/shaders/spirv/composite.vert.spv",
     }
 }
 
 pub mod bloom_threshold_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/deferred/bloom_threshold.frag",
+        bytes: "src/engine/rendering/shaders/spirv/bloom_threshold.frag.spv",
     }
 }
 
 pub mod bloom_downsample_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/deferred/bloom_downsample.frag",
+        bytes: "src/engine/rendering/shaders/spirv/bloom_downsample.frag.spv",
     }
 }
 
 pub mod bloom_upsample_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/deferred/bloom_upsample.frag",
+        bytes: "src/engine/rendering/shaders/spirv/bloom_upsample.frag.spv",
     }
 }
 
