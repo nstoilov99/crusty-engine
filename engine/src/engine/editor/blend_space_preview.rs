@@ -112,8 +112,10 @@ pub(super) fn shows_any(
 }
 
 pub struct BlendSpacePreview {
-    /// Preview pane share of the right-hand column (session state).
+    /// The share of the picture above the line of one axis (session state).
     pub split: f32,
+    /// The same beside the map of two axes.
+    pub split_wide: f32,
     /// A dragged splitter in flight.
     pub split_drag: bool,
     pub playing: bool,
@@ -144,6 +146,7 @@ impl Default for BlendSpacePreview {
         let plan = Arc::new(AnimGraphPlan::default());
         Self {
             split: DEFAULT_SPLIT,
+            split_wide: DEFAULT_SPLIT,
             split_drag: false,
             playing: true,
             looping: true,
@@ -310,6 +313,9 @@ impl BlendSpacePreview {
         doc: &BlendSpaceDoc,
         compiled: &Result<BlendSpace, String>,
     ) -> Option<String> {
+        if doc.samples.is_empty() {
+            return Some("Add a sample and choose its clip to see it here".into());
+        }
         if let Some(i) = doc.samples.iter().position(|sample| sample.clip.is_empty()) {
             return Some(format!("Choose a clip for sample {}", i + 1));
         }

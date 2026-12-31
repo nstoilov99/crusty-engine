@@ -1,4 +1,5 @@
-//! Blend space preview, draggable input and sample points, and editable axis and sample rows.
+//! The tab of a blend space: the picture of the blend, the line or the map with its samples,
+//! and beside them the axes and the table of samples.
 
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_docs::{
@@ -9,43 +10,49 @@ use super::asset_field_crusty::AssetSlot;
 use super::document_frame::{section, DocumentFrame};
 use super::graph_editor::GraphEditorState;
 use super::mesh_editor_crusty::ORBIT_FRAME_HINTS;
-use super::row_layout::{label_width, END_W};
+use super::pick_list::{line_text, name_text};
+use super::row_layout::END_W;
+use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::{asset_type::AssetType, AssetId};
-use crusty_gui::context::{Direction, Ui, UiOptions};
+use crusty_gui::context::{CursorIcon, Direction, DismissCause, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key as UiKey, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
-use crusty_gui::paint::TextureId;
+use crusty_gui::paint::{Painter, TextureId};
 use crusty_gui::style::Style;
-use crusty_gui::text::FontFamily;
+use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    field_pair, quantity, splitter_color, Button, CollapsingHeader, ComboBox, DragValue, FormRow,
-    Label, Note, Popup, SelectableValue, TextEdit,
+    context_menu_at, context_menu_opens, field_pair, quantity, splitter_color, Button, ComboBox,
+    DragValue, FormRow, Label, Note, Popup, SectionTitle, SelectableValue, TextEdit, Tooltip,
 };
 use std::collections::HashMap;
 
 use super::anim_preview_crusty::{skinned_preview_pane, PreviewPaneCtx};
-use super::blend_space_editor::{BlendSpaceEditorState, CanvasMenu, Field, FieldEvent};
-use super::blend_space_preview::{clamp_split, DEFAULT_SPLIT, MIN_PANE};
+use super::blend_space_editor::{BlendSpaceEditorState, CanvasMenu, Field, FieldEvent, Fresh};
+use super::blend_space_preview::{DEFAULT_SPLIT, MIN_PANE};
 use super::theme::tokens::{asset_color, grid_major, grid_minor};
 use super::widgets::segmented_control;
 use crate::engine::animation::blend_space::{BlendAxis, BlendSample, BlendSpaceDoc};
 use crate::engine::assets::import::asset_label;
 
 // Base metrics at UI scale 1.0; multiplied by the panel's `s` before use.
-/// The preview/plot splitter's drawn height and its (taller) grab target.
+/// The splitter's drawn size across, and its (larger) grab target.
 const SPLITTER_H: f32 = 6.0;
 const SPLITTER_HIT: f32 = 14.0;
 /// Margins the plot frame leaves in the canvas for the axis labels: the
 /// Y column (name, arrows, range) on the left, the X row underneath, the
-/// Ctrl hint / readout on top.
+/// weights of the samples on top.
 pub const MARGIN_L: f32 = 56.0;
 pub const MARGIN_B: f32 = 48.0;
 pub const MARGIN_R: f32 = 16.0;
 pub const MARGIN_T: f32 = 36.0;
 /// Height of the one-axis strip.
 pub const STRIP_H: f32 = 120.0;
+/// What the line of one axis gets of the tab, with its labels.
+const LINE_PANE: f32 = 170.0;
+/// The least length of the axes of a map: under that samples cannot be placed by hand.
+pub const MAP_MIN: f32 = 260.0;
 const SAMPLE_R: f32 = 10.0;
 /// Half-size of a sample's hit box.
 const SAMPLE_HIT: f32 = 12.0;
@@ -53,6 +60,22 @@ const ARROW_LEN: f32 = 22.0;
 const ARROW_HEAD: f32 = 6.0;
 const ARROW_GAP: f32 = 8.0;
 const TOAST_MS: f32 = 1800.0;
+/// Of a number in the table of samples, and the least of the clip beside them in one line.
+const NUMBER_W: f32 = 54.0;
+const CLIP_MIN: f32 = 96.0;
+/// The room of the dot with the number of a sample.
+const DOT_W: f32 = 24.0;
+/// The longest name of a clip on the canvas.
+const NAME_W: f32 = 132.0;
+
+/// What the pointer and the keys do on the line or the map.
+const MAP_HINTS: &[(&str, &str)] = &[
+    ("", "Drag the diamond to preview"),
+    ("", "Double-click to add a sample"),
+    ("Shift", "Move freely"),
+    ("Del", "Delete the sample"),
+    ("Esc", "Clear the preview"),
+];
 
 /// What the panel wants the host to do after the frame. Save is the host's
 /// job — only it can reach the caches a written `.blendspace` invalidates.
@@ -103,18 +126,19 @@ pub fn blend_space_editor_panel(
     let panel_id = Id::new(("blend_space_editor", &path));
     state.shown = true;
     state.tick_preview(mesh_assets);
+    // The hints are those of the part under the pointer: the picture, or the line or map.
+    let picture = ui.ctx().memory.data_get::<Rect>(panel_id.with("picture"));
+    let over_picture = picture.is_some_and(|picture| ui.contains_pointer(*picture));
     let frame = DocumentFrame {
         path: &path,
         kind: "Blend Space",
         icon: icons.get("blend-space").copied(),
         color: "animation",
-        hints: &[
-            ("", "Drag the diamond to preview"),
-            ("Shift", "Move freely"),
-            ("Esc", "Clear preview"),
-            ORBIT_FRAME_HINTS[0],
-            ORBIT_FRAME_HINTS[3],
-        ],
+        hints: if over_picture {
+            ORBIT_FRAME_HINTS
+        } else {
+            MAP_HINTS
+        },
     };
     let fields = AssetFields {
         icons,
@@ -128,49 +152,21 @@ pub fn blend_space_editor_panel(
         &mut both,
         |ui, column, (state, fields)| {
             let s = ui.style().metrics.row_height / 22.0;
-            let split = if !state.doc.is_2d() && state.preview.split == DEFAULT_SPLIT {
-                1.0 - 170.0 * s / column.height().max(1.0)
-            } else {
-                state.preview.split
-            };
-            let (pane, bar, plot) = split_column(column, split, s);
-            preview_pane(ui, pane, panel_id, state, texture, fields, focused);
-            splitter(ui, bar, column, s, state);
-            canvas(ui, plot, s, selection_outline, state);
-            draw_toast(ui, plot, state);
+            let bar = top_bar(ui, column, panel_id, state, fields, focused);
+            let wanted = [state.preview.split, state.preview.split_wide];
+            let wanted = wanted.map(|share| (share != DEFAULT_SPLIT).then_some(share));
+            let panes = panes(&state.doc, bar.rest, wanted, s);
+            let memory = &mut ui.ctx_mut().memory;
+            memory.data_insert(panel_id.with("picture"), panes.view);
+            picture_pane(ui, &panes, panel_id, state, texture, fields.icons, &bar);
+            splitter(ui, &panes, bar.rest, s, state);
+            canvas(ui, panes.plot, s, selection_outline, state);
+            draw_toast(ui, panes.plot, state);
         },
         |ui, (state, fields)| {
-            let h = ui.style().metrics.control_height;
-            section(ui, "Axes", |ui| {
-                let mut count = state.doc.axis_count;
-                FormRow::new("Dimensions").show(ui, |ui| {
-                    let wide = ui.available_size().x >= 192.0;
-                    let labels = if wide {
-                        ["1D (one value)", "2D (two values)"]
-                    } else {
-                        ["1D", "2D"]
-                    };
-                    let rect = ui.allocate(Vec2::new(ui.available_size().x, h));
-                    if let Some(i) = segmented_control(
-                        ui,
-                        "bs_axis_count",
-                        rect,
-                        &labels,
-                        usize::from(state.doc.is_2d()),
-                        true,
-                    ) {
-                        count = i as u32 + 1;
-                    }
-                });
-                state.set_axis_count(count);
-                for axis in 0..state.doc.active_axes().len() {
-                    ui.named(if axis == 0 { "x axis" } else { "y axis" }, |ui| {
-                        axis_fields(ui, state, axis, graphs)
-                    });
-                }
-            });
-            if let Err(e) = &state.compiled {
-                Note::new(e).warning().show(ui);
+            section(ui, "Axes", |ui| axes(ui, state, graphs));
+            if let Some(problem) = state.problem() {
+                Note::new(&problem).warning().show(ui);
             }
             state.row_hover = None;
             ui.name_next("samples");
@@ -189,138 +185,174 @@ struct AssetFields<'a> {
     assets: &'a mut AssetBrowserPanel,
     float_thumbs: Option<&'a HashMap<AssetId, TextureId>>,
 }
+
+// ── the axes ────────────────────────────────────────────────────────────────
+
+fn axes(
+    ui: &mut Ui,
+    state: &mut BlendSpaceEditorState,
+    graphs: &HashMap<String, GraphEditorState>,
+) {
+    let h = ui.style().metrics.control_height;
+    let mut count = state.doc.axis_count;
+    FormRow::new("Count")
+        .name("Dimensions")
+        .help("One value blends along a line, two values over a map")
+        .show(ui, |ui| {
+            let rect = ui.allocate(Vec2::new(ui.available_size().x, h));
+            let labels = ["One", "Two"];
+            let now = usize::from(state.doc.is_2d());
+            if let Some(i) = segmented_control(ui, "bs_axis_count", rect, &labels, now, true) {
+                count = i as u32 + 1;
+            }
+        });
+    state.set_axis_count(count);
+    // Float parameters of the animation graphs that are open, to choose from.
+    let parameters: std::collections::BTreeSet<String> = graphs
+        .values()
+        .filter(|graph| graph.domain.is_animation())
+        .flat_map(|graph| graph.doc.variables.iter())
+        .filter(|variable| variable.ty == node_graph_types::PinType::Float)
+        .map(|variable| variable.slug.clone())
+        .collect();
+    let two = state.doc.is_2d();
+    for axis in 0..state.doc.active_axes().len() {
+        let (name, title) = match (two, axis) {
+            (false, _) => ("x axis", "Axis"),
+            (true, 0) => ("x axis", "X axis"),
+            _ => ("y axis", "Y axis"),
+        };
+        ui.named(name, |ui| {
+            SectionTitle::new(title).group().show(ui);
+            axis_fields(ui, state, axis, &parameters);
+        });
+    }
+}
+
 fn axis_fields(
     ui: &mut Ui,
     state: &mut BlendSpaceEditorState,
     axis: usize,
-    graphs: &HashMap<String, GraphEditorState>,
+    parameters: &std::collections::BTreeSet<String>,
 ) {
+    let st = ui.style();
+    let h = st.metrics.control_height;
     let mut a = state.doc.axes[axis].clone();
-    let label = match (state.doc.is_2d(), axis) {
-        (false, _) => "Driven by",
-        (true, 0) => "X driven by",
-        _ => "Y driven by",
-    };
-    let mut picked = None;
+
+    // A name can be typed: the graph that has the parameter need not be open, or made yet.
     let field = Field::AxisParam(axis);
-    let edit_id = ui.alloc_id(("custom parameter", axis));
-    let editing = ui.ctx().memory.data_get::<bool>(edit_id).copied();
-    FormRow::new(label)
-        .name("Driven by")
-        .help("Float parameter in the animation graph")
+    let mut text = state.text_buffer(field, a.param_name());
+    let mut chosen = None;
+    let typed = FormRow::new("Parameter")
+        .help(
+            "The number of the animation graph that moves along this axis. \
+             Type its name, or choose one of the open graphs from the list",
+        )
         .show(ui, |ui| {
-            if let Some(first) = editing {
-                let mut text = state.text_buffer(field, a.param_name());
-                let o = TextEdit::new(&mut text)
-                    .request_focus(first)
-                    .width(ui.available_size().x)
+            ui.row(h, |ui| {
+                let list_w = h;
+                ui.name_next("parameter");
+                let edit = TextEdit::new(&mut text)
+                    .hint("Name in the graph")
+                    .width((ui.available_size().x - list_w - 2.0).max(40.0))
                     .show_full(ui);
-                let value = state.text_event(
-                    field,
-                    a.param_name(),
-                    text,
-                    o.focused,
-                    o.submitted,
-                    o.cancelled,
-                );
-                if o.cancelled || o.submitted || (!first && !o.focused) {
-                    ui.ctx_mut().memory.data_remove::<bool>(edit_id);
-                    picked = value;
-                } else {
-                    ui.ctx_mut().memory.data_insert(edit_id, false);
-                }
-                return;
-            }
-            let current = a.param_name();
-            ComboBox::new("parameters")
-                .selected_text(current)
-                .width(ui.available_size().x)
-                .show_ui(ui, |ui| {
-                    let mut options: std::collections::BTreeSet<&str> = graphs
-                        .values()
-                        .filter(|g| g.domain.is_animation())
-                        .flat_map(|g| g.doc.variables.iter())
-                        .filter(|v| v.ty == node_graph_types::PinType::Float)
-                        .map(|v| v.slug.as_str())
-                        .collect();
-                    options.insert(current);
-                    let mut chosen = current;
-                    for slug in options {
-                        if SelectableValue::new(&mut chosen, slug, slug)
-                            .show(ui)
-                            .clicked
-                            && slug != current
-                        {
-                            picked = Some(slug.to_owned());
+                ui.add_space(-st.spacing.item + 2.0);
+                let current = a.param_name().to_owned();
+                let mut now = current.as_str();
+                ui.name_next("parameters");
+                ComboBox::new("parameters")
+                    .selected_text("")
+                    .width(list_w)
+                    .popup_width(180.0)
+                    .show_ui(ui, |ui| {
+                        if parameters.is_empty() {
+                            let none = "No animation graph with a number is open";
+                            Label::new(none).color(st.palette.text_secondary).show(ui);
                         }
-                    }
-                    ui.separator();
-                    if ui.menu_item("Enter Name") {
-                        ui.ctx_mut().memory.data_insert(edit_id, true);
-                    }
-                    if ui.menu_item("Use Axis Label") {
-                        picked = Some(String::new());
-                    }
-                });
-        });
-    if let Some(param) = picked {
-        if a.name == a.param_name() && !param.is_empty() {
+                        for slug in parameters {
+                            SelectableValue::new(&mut now, slug.as_str(), slug.as_str()).show(ui);
+                        }
+                    });
+                if now != current {
+                    chosen = Some(now.to_owned());
+                }
+                edit
+            })
+        })
+        .inner;
+    let typed = state.text_event(
+        field,
+        a.param_name(),
+        text,
+        typed.focused,
+        typed.submitted,
+        typed.cancelled,
+    );
+    if let Some(param) = chosen.or(typed).filter(|param| !param.trim().is_empty()) {
+        // A label that nobody wrote goes with the parameter.
+        if a.name == a.param_name() {
             a.name.clone_from(&param);
         }
         a.param = param;
         state.set_axis(axis, a.clone(), "Set graph parameter");
     }
+
     let linked = a.param_name() == a.name;
-    let label = if axis == 0 {
-        "Axis Label"
-    } else {
-        "Y Axis Label"
-    };
-    let field_x = ui.cursor().x + label_width(ui.available_size().x);
-    CollapsingHeader::new(label)
-        .default_open(!linked)
+    let field = Field::AxisName(axis);
+    let current = if linked { "" } else { &a.name };
+    let mut text = state.text_buffer(field, current);
+    let edit = FormRow::new("Label")
+        .help("What the axis is called here. Empty: the name of the parameter")
+        .reset((!linked).then_some("the parameter"))
         .show(ui, |ui| {
-            let field = Field::AxisName(axis);
-            let current = if linked { "" } else { &a.name };
-            let mut text = state.text_buffer(field, current);
-            let o = FormRow::new("Label")
-                .label_width(field_x - ui.cursor().x)
-                .help("Leave blank to use the graph parameter")
-                .show(ui, |ui| {
-                    TextEdit::new(&mut text)
-                        .hint("Same as parameter")
-                        .width(ui.available_size().x)
-                        .show_full(ui)
-                })
-                .inner;
-            if let Some(name) =
-                state.text_event(field, current, text, o.focused, o.submitted, o.cancelled)
-            {
-                let param = a.param_name().to_owned();
-                a.name = if name.is_empty() { param.clone() } else { name };
-                a.param = param;
-                state.set_axis(axis, a.clone(), "Set axis label");
-            }
+            ui.name_next("label");
+            TextEdit::new(&mut text)
+                .hint("Same as parameter")
+                .width(ui.available_size().x)
+                .show_full(ui)
         });
+    let o = &edit.inner;
+    let typed = state.text_event(field, current, text, o.focused, o.submitted, o.cancelled);
+    let new = if edit.reset {
+        Some(String::new())
+    } else {
+        typed
+    };
+    if let Some(name) = new {
+        let param = a.param_name().to_owned();
+        a.name = if name.trim().is_empty() {
+            param.clone()
+        } else {
+            name
+        };
+        a.param = param;
+        state.set_axis(axis, a.clone(), "Set axis label");
+    }
+
     let min = Field::AxisMin(axis);
     let max = Field::AxisMax(axis);
-    let (lo, hi) = pair(
-        ui,
-        "Min / max",
-        ("Minimum", min, a.min),
-        ("Maximum", max, a.max),
-    );
-    let grid = Field::AxisGrid(axis);
-    let divisions = FormRow::new("Grid divisions")
-        .help("Snap positions along the axis. 1 to 32 divisions.")
+    let (lo, hi) = FormRow::new("Range")
+        .help("The lowest and the highest value of the parameter that the axis shows")
+        .warning((a.min >= a.max).then_some("The second must be greater than the first"))
         .show(ui, |ui| {
-            number(ui, "Grid divisions", grid, a.grid_divisions as f32)
+            field_pair(
+                ui,
+                |ui| number(ui, "Minimum", min, a.min),
+                |ui| number(ui, "Maximum", max, a.max),
+            )
+        })
+        .inner;
+    let grid = Field::AxisGrid(axis);
+    let steps = FormRow::new("Grid steps")
+        .help("Into how many steps the axis is cut, 1 to 32. Samples snap to them")
+        .show(ui, |ui| {
+            number(ui, "Grid steps", grid, a.grid_divisions as f32)
         })
         .inner;
     for (field, label, input) in [
         (min, "minimum", lo),
         (max, "maximum", hi),
-        (grid, "grid divisions", divisions),
+        (grid, "grid steps", steps),
     ] {
         let write = |a: &mut BlendAxis, v: f32| match field {
             Field::AxisMin(_) => a.min = v,
@@ -340,183 +372,412 @@ fn axis_fields(
     }
 }
 
+// ── the samples ─────────────────────────────────────────────────────────────
+
+/// Where the parts of a row of the table are, from its left edge.
+struct Columns {
+    /// The clip: where it begins and how wide it is.
+    clip: (f32, f32),
+    /// The numbers: the place on an axis for each axis, and the rate.
+    numbers: Vec<(f32, f32)>,
+    /// The numbers have a line of their own under the clip, in a narrow panel.
+    is_stacked: bool,
+    /// Where the fields end, and the key to delete begins.
+    end: f32,
+}
+
+impl Columns {
+    fn new(width: f32, numbers: usize) -> Self {
+        const GAP: f32 = 4.0;
+        let end = (width - END_W).max(0.0);
+        let count = numbers as f32;
+        let clip_w = end - DOT_W - count * (NUMBER_W + GAP);
+        let is_stacked = clip_w < CLIP_MIN;
+        let (clip_w, each, first) = match is_stacked {
+            true => {
+                let room = (end - DOT_W).max(0.0);
+                (room, (room - GAP * (count - 1.0)) / count, DOT_W)
+            }
+            false => (clip_w, NUMBER_W, DOT_W + clip_w + GAP),
+        };
+        let place = |at: usize| (first + at as f32 * (each + GAP), each.max(0.0));
+        Self {
+            clip: (DOT_W, clip_w.max(0.0)),
+            numbers: (0..numbers).map(place).collect(),
+            is_stacked,
+            end,
+        }
+    }
+
+    fn lines(&self) -> f32 {
+        if self.is_stacked {
+            2.0
+        } else {
+            1.0
+        }
+    }
+}
+
+/// The name of a sample on the canvas and in a tooltip: that of its clip.
+fn sample_name(sample: &BlendSample) -> String {
+    match (&sample.clip_name, sample.clip.is_empty()) {
+        (_, true) => "No clip".into(),
+        (Some(take), _) => take.clone(),
+        (None, _) => asset_label(&sample.clip).to_string(),
+    }
+}
+
+/// The dot of a sample with its number: filled, or hollow while it has no clip.
+fn sample_dot(
+    p: &mut Painter,
+    center: Pos2,
+    radius: f32,
+    number: usize,
+    has_clip: bool,
+    st: &Style,
+) {
+    let font = st.fonts.small;
+    let text = number.to_string();
+    let size = p.measure_text(&text, font, None);
+    let at = center - size * 0.5;
+    if has_clip {
+        p.circle_filled(center, radius, asset_color("animation"));
+        p.text(at, &text, font, st.palette.window, None);
+    } else {
+        p.circle_filled(center, radius, st.palette.window);
+        p.circle_stroke(center, radius - 0.75, 1.5, st.palette.text_secondary);
+        p.text(at, &text, font, st.palette.text, None);
+    }
+}
+
 fn samples(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFields) {
     let st = ui.style();
     let w = ui.available_size().x;
-    let h = st.metrics.control_height;
     let two = state.doc.is_2d();
-    let mut delete = None;
+    let secondary = st.palette.text_secondary;
+    let mut heads: Vec<String> = state
+        .doc
+        .active_axes()
+        .iter()
+        .map(|axis| axis.name.clone())
+        .collect();
+    heads.push("Rate".into());
+    let columns = Columns::new(w, heads.len());
+
     if state.doc.samples.is_empty() {
-        Label::new("Use Add Sample above the preview to choose a clip.")
-            .wrap(true)
-            .color(st.palette.text_secondary)
-            .show(ui);
+        let text = "No samples yet. A sample is a clip at a place on the axis: \
+                    between two of them the clips are blended.";
+        Label::new(text).wrap(true).color(secondary).show(ui);
+    } else {
+        // The head, laid out as the rows are.
+        let line = st.fonts.body * 1.5;
+        let head = ui.allocate(Vec2::new(w, line * columns.lines()));
+        let first = Rect::from_min_size(head.min, Vec2::new(w, line));
+        let second = match columns.is_stacked {
+            true => Rect::from_min_size(head.min + Vec2::new(0.0, line), Vec2::new(w, line)),
+            false => first,
+        };
+        line_text(
+            ui,
+            head.min.x + columns.clip.0,
+            first,
+            columns.clip.1,
+            "Clip",
+            secondary,
+        );
+        for (at, (x, width)) in columns.numbers.iter().enumerate() {
+            let area = Rect::from_min_size(
+                Pos2::new(head.min.x + x, second.min.y),
+                Vec2::new(*width, line),
+            );
+            name_text(ui, area.min.x, area, *width, &heads[at], secondary);
+            let tip = match (at + 1 == heads.len(), two, at) {
+                (true, ..) => {
+                    "Rate\nHow fast the clip plays at this sample. 1 is its own speed".to_string()
+                }
+                (false, false, _) => format!("{}\nWhere the sample is on the axis", heads[at]),
+                (false, true, 0) => format!("{}\nWhere the sample is on the X axis", heads[at]),
+                (false, true, _) => format!("{}\nWhere the sample is on the Y axis", heads[at]),
+            };
+            Tooltip::new(tip).of_row(ui).show_for(ui, area);
+        }
     }
+
+    let mut delete = None;
     for i in 0..state.doc.samples.len() {
         ui.named(&(i + 1).to_string(), |ui| {
-            let sample = state.doc.samples[i].clone();
-            let id = ui.alloc_id(("sample", i));
-            let row = Rect::from_min_size(ui.cursor(), Vec2::new(w, h));
-            let hover = ui.contains_pointer(row);
-            if hover {
-                state.row_hover = Some(i);
-                if ui.ctx().input.pointer_pressed {
-                    state.selection = Some(i);
-                }
-            }
-            if state.selection == Some(i) {
-                ui.painter().selected_row(row, st.rounding.small, &st);
-            } else if hover || state.hovered == Some(i) {
-                ui.painter().hovered_row(row, st.rounding.small, &st);
-            }
-            let left = label_width(w);
-            let compact = w - left - END_W < 150.0;
-            let name_w = if compact { 42.0 } else { left };
-            let button =
-                Rect::from_min_size(row.min + Vec2::new(4.0, 0.0), Vec2::new(name_w - 8.0, h));
-            let summary = if compact {
-                (i + 1).to_string()
-            } else {
-                caption(&sample, i, two)
-            };
-            let shown = ui.painter().elide(
-                &summary,
-                st.fonts.body,
-                button.width() - 12.0,
-                crusty_gui::text::Elide::End,
-            );
-            ui.name_next("select");
-            if Button::new(shown)
-                .tooltip(format!(
-                    "Edit Sample {}\n{}",
-                    i + 1,
-                    caption(&sample, i, two)
-                ))
-                .at(button)
-                .ghost()
-                .show(ui)
-                .clicked
-            {
-                state.selection = Some(i);
-            }
-            let delete_rect = Rect::from_min_size(row.max - Vec2::splat(h), Vec2::splat(h));
-            ui.named("Clip", |ui| {
-                ui.name_next("remove");
-                let tint = if ui.contains_pointer(delete_rect) {
-                    st.palette.danger_text
-                } else {
-                    st.palette.text_secondary
-                };
-                if Button::new("")
-                    .icon(fields.icons.get("delete").copied())
-                    .icon_tint(tint)
-                    .ghost()
-                    .at(delete_rect)
-                    .tooltip("Delete Sample (Delete)")
-                    .show(ui)
-                    .clicked
-                {
-                    delete = Some(i);
-                }
-            });
-            let slot = AssetSlot {
-                is_compact: true,
-                window_thumbs: fields.float_thumbs,
-                ..AssetSlot::new(id.with("clip"), "Clip", &[AssetType::Animation])
-            };
-            let pick = FormRow::new("")
-                .warning(
-                    sample
-                        .clip
-                        .is_empty()
-                        .then_some("Choose a clip for this sample"),
-                )
-                .label_width(name_w)
-                .name("clip")
-                .show(ui, |ui| {
-                    slot.show(ui, &sample.clip, fields.assets, fields.icons)
-                })
-                .inner;
-            if let Some(clip) = pick.filter(|x| *x != sample.clip) {
-                state.set_sample(
-                    i,
-                    BlendSample {
-                        clip,
-                        clip_name: None,
-                        ..sample.clone()
-                    },
-                    "Set sample clip",
-                );
-            }
-            if state.selection != Some(i) {
-                return;
-            }
-            let names = state.clip_names(&sample.clip);
-            if names.len() > 1 {
-                let current = sample.clip_name.clone().unwrap_or_else(|| names[0].clone());
-                let mut new = current.as_str();
-                FormRow::new("Clip name").show(ui, |ui| {
-                    ComboBox::new("take")
-                        .selected_text(&current)
-                        .width(ui.available_size().x)
-                        .show_ui(ui, |ui| {
-                            for n in names {
-                                SelectableValue::new(&mut new, n.as_str(), n).show(ui);
-                            }
-                        });
-                });
-                if current != new {
-                    let clip_name = (new != names[0]).then(|| new.to_string());
-                    state.set_sample(
-                        i,
-                        BlendSample {
-                            clip_name,
-                            ..sample.clone()
-                        },
-                        "Set clip name",
-                    );
-                }
-            }
-            let x = ("X", Field::SampleX(i), sample.x);
-            let y = ("Y", Field::SampleY(i), sample.y);
-            let rate = ("Rate", Field::SampleRate(i), sample.rate_scale);
-            let label = if two {
-                "X / Y".into()
-            } else {
-                format!("{} / rate", state.doc.axes[0].name)
-            };
-            let (first, second) = pair(ui, &label, x, if two { y } else { rate });
-            let extra = two.then(|| {
-                FormRow::new("Rate")
-                    .show(ui, |ui| number(ui, rate.0, rate.1, rate.2))
-                    .inner
-            });
-            for input in [Some(first), Some(second), extra].into_iter().flatten() {
-                let write = |sm: &mut BlendSample, v: f32| match input.field {
-                    Field::SampleX(_) => sm.x = v,
-                    Field::SampleY(_) => sm.y = v,
-                    _ => sm.rate_scale = v,
-                };
-                match input.event(state) {
-                    FieldEvent::Live(v) => write(&mut state.doc.samples[i], v),
-                    FieldEvent::Commit { from, to } => {
-                        let mut before = state.doc.samples[i].clone();
-                        write(&mut before, from);
-                        write(&mut state.doc.samples[i], to);
-                        let label = if input.field == rate.1 {
-                            "Set rate"
-                        } else {
-                            "Move sample"
-                        };
-                        state.record_sample(i, before, label);
-                    }
-                    FieldEvent::None => {}
-                }
-            }
+            sample_row(ui, state, fields, &columns, i, &mut delete);
         });
     }
     if let Some(i) = delete {
         state.remove_sample(i);
+    }
+
+    ui.add_space(2.0);
+    let wrong = state.doc.active_axes().iter().any(|a| a.min >= a.max);
+    ui.name_next("Add sample");
+    let add = Button::new("Add Sample")
+        .icon(fields.icons.get("add").copied())
+        .tooltip("Add Sample\nAt the value that is previewed, or in the widest gap if a sample is there. Then choose its clip")
+        .blocked(wrong.then_some("Give the axis a range first"))
+        .show(ui);
+    if add.clicked {
+        state.add_at_preview(state.preview_input());
+    }
+}
+
+/// One sample: its dot, the clip, where it is, how fast it plays, and the key that deletes it.
+fn sample_row(
+    ui: &mut Ui,
+    state: &mut BlendSpaceEditorState,
+    fields: &mut AssetFields,
+    columns: &Columns,
+    i: usize,
+    delete: &mut Option<usize>,
+) {
+    let st = ui.style();
+    let h = st.metrics.control_height;
+    let w = ui.available_size().x;
+    let two = state.doc.is_2d();
+    let sample = state.doc.samples[i].clone();
+    let id = ui.alloc_id(("sample", i));
+    let takes = state.clip_names(&sample.clip).to_vec();
+    let has_takes = takes.len() > 1;
+    let lines = columns.lines() + if has_takes { 1.0 } else { 0.0 };
+    let gap = st.spacing.item;
+    let row = ui.allocate(Vec2::new(w, h * lines + gap * (lines - 1.0)));
+    let line = |at: f32| {
+        let top = row.min.y + at * (h + gap);
+        Rect::from_min_size(Pos2::new(row.min.x, top), Vec2::new(w, h))
+    };
+    let hover = ui.contains_pointer(row);
+    if hover {
+        state.row_hover = Some(i);
+        if ui.ctx().input.pointer_pressed {
+            state.selection = Some(i);
+        }
+    }
+    let ground = Rect::from_min_max(
+        row.min - Vec2::new(0.0, gap * 0.5),
+        row.max + Vec2::new(0.0, gap * 0.5),
+    );
+    if state.selection == Some(i) {
+        ui.painter().selected_row(ground, st.rounding.small, &st);
+    } else if hover || state.hovered == Some(i) {
+        ui.painter().hovered_row(ground, st.rounding.small, &st);
+    }
+    let dot = Pos2::new(row.min.x + DOT_W * 0.5 + 1.0, line(0.0).center().y);
+    sample_dot(
+        &mut ui.painter(),
+        dot,
+        8.0,
+        i + 1,
+        !sample.clip.is_empty(),
+        &st,
+    );
+    ui.name_next("select");
+    let dot_area = Rect::from_center_size(dot, Vec2::new(DOT_W, h));
+    ui.record(
+        id.with("dot"),
+        WidgetKind::Label,
+        &format!("Sample {}", i + 1),
+        dot_area,
+    );
+    Tooltip::new(format!(
+        "Sample {}\nThe dot with this number on the canvas",
+        i + 1
+    ))
+    .of_row(ui)
+    .show_for(ui, dot_area);
+
+    let inside = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    // The clip. A new sample opens its list at once, and Esc there takes the sample back.
+    let slot_id = id.with("clip");
+    let clip_area = Rect::from_min_size(
+        Pos2::new(row.min.x + columns.clip.0, row.min.y),
+        Vec2::new(columns.clip.1, h),
+    );
+    let is_fresh = state.fresh.is_some_and(|fresh| fresh.index == i);
+    if let Some(Fresh { is_open: false, .. }) = state.fresh.filter(|_| is_fresh) {
+        if !Popup::is_open(ui, slot_id) {
+            Popup::toggle(ui, slot_id);
+        }
+        state.fresh = Some(Fresh {
+            index: i,
+            is_open: true,
+        });
+        ui.scroll_to(row);
+    }
+    let (pick, _) = ui.run_at(
+        clip_area,
+        Direction::TopDown,
+        id.with("clip cell"),
+        inside,
+        |ui| {
+            let slot = AssetSlot {
+                is_compact: true,
+                is_bare: true,
+                can_be_none: false,
+                window_thumbs: fields.float_thumbs,
+                empty_label: "Choose a clip",
+                ..AssetSlot::new(slot_id, "clip", &[AssetType::Animation])
+            };
+            slot.show(ui, &sample.clip, fields.assets, fields.icons)
+        },
+    );
+    if sample.clip.is_empty() && !Popup::is_open(ui, slot_id) {
+        ui.painter().warning_edge(clip_area, &st);
+    }
+    let mut picked = pick.filter(|clip| *clip != sample.clip);
+    if is_fresh && picked.is_none() && !Popup::is_open(ui, slot_id) {
+        // The list was left without a clip: by Esc the sample goes, by a click elsewhere it
+        // stays and waits for one.
+        let cause = ui.ctx().modal_dismissed(slot_id.with("popup_area"));
+        match cause {
+            Some(DismissCause::Escape) => state.take_back_fresh(),
+            _ => state.settle_fresh(),
+        }
+        return;
+    }
+
+    // The numbers, edited where they stand.
+    let top = if columns.is_stacked { 1.0 } else { 0.0 };
+    let x = ("X", Field::SampleX(i), sample.x);
+    let y = ("Y", Field::SampleY(i), sample.y);
+    let rate = ("Rate", Field::SampleRate(i), sample.rate_scale);
+    let cells = if two { vec![x, y, rate] } else { vec![x, rate] };
+    let mut edits = Vec::new();
+    for (cell, (left, width)) in cells.iter().zip(&columns.numbers) {
+        let area = Rect::from_min_size(
+            Pos2::new(row.min.x + left, line(top).min.y),
+            Vec2::new(*width, h),
+        );
+        let (edit, _) = ui.run_at(area, Direction::TopDown, id.with(cell.0), inside, |ui| {
+            number(ui, cell.0, cell.1, cell.2)
+        });
+        edits.push(edit);
+    }
+    for input in edits {
+        let write = |sm: &mut BlendSample, v: f32| match input.field {
+            Field::SampleX(_) => sm.x = v,
+            Field::SampleY(_) => sm.y = v,
+            _ => sm.rate_scale = v,
+        };
+        match input.event(state) {
+            FieldEvent::Live(v) => write(&mut state.doc.samples[i], v),
+            FieldEvent::Commit { from, to } => {
+                let mut before = state.doc.samples[i].clone();
+                write(&mut before, from);
+                write(&mut state.doc.samples[i], to);
+                let label = match input.field {
+                    Field::SampleRate(_) => "Set rate",
+                    _ => "Move sample",
+                };
+                state.record_sample(i, before, label);
+            }
+            FieldEvent::None => {}
+        }
+    }
+
+    // A file with several clips says which one, always: nothing comes or goes with the mark.
+    if has_takes {
+        let area = line(lines - 1.0);
+        let area = Rect::from_min_max(
+            Pos2::new(area.min.x + columns.clip.0, area.min.y),
+            Pos2::new(area.min.x + columns.end, area.max.y),
+        );
+        let current = sample.clip_name.clone().unwrap_or_else(|| takes[0].clone());
+        let mut new = current.as_str();
+        ui.run_at(area, Direction::TopDown, id.with("take"), inside, |ui| {
+            ui.name_next("clip in file");
+            let list = ComboBox::new("take")
+                .selected_text(format!("Clip in the file: {current}"))
+                .width(area.width())
+                .show_ui(ui, |ui| {
+                    for name in &takes {
+                        SelectableValue::new(&mut new, name.as_str(), name.as_str()).show(ui);
+                    }
+                });
+            Tooltip::new(
+                "Clip in the file\nThe file has several clips. This sample plays this one",
+            )
+            .of_row(ui)
+            .show_for(ui, list.rect);
+        });
+        if current != new {
+            let clip_name = (new != takes[0]).then(|| new.to_string());
+            let to = BlendSample {
+                clip_name,
+                ..sample.clone()
+            };
+            state.set_sample(i, to, "Set clip in the file");
+        }
+    }
+
+    let delete_rect = Rect::from_min_size(
+        Pos2::new(
+            row.min.x + columns.end + (END_W - 22.0) * 0.5,
+            row.min.y + 1.0,
+        ),
+        Vec2::splat(22.0),
+    );
+    let tint = match ui.contains_pointer(delete_rect) {
+        true => st.palette.danger_text,
+        false => st.palette.text_secondary,
+    };
+    ui.name_next("remove");
+    let remove = Button::new("")
+        .icon(fields.icons.get("delete").copied())
+        .icon_tint(tint)
+        .ghost()
+        .at(delete_rect)
+        .tooltip("Delete Sample (Del)")
+        .show(ui);
+    if remove.clicked {
+        *delete = Some(i);
+    }
+
+    // What the keys of an asset field do is in the menu of the row.
+    let meta = fields
+        .assets
+        .registry
+        .get_by_path(std::path::Path::new(&sample.clip))
+        .cloned();
+    let types = [AssetType::Animation];
+    let selected = fields.assets.selection.primary();
+    let selected = selected.and_then(|id| fields.assets.registry.get(id));
+    let selected = selected.filter(|it| fields.assets.registry.can_be_picked(it, &types));
+    let selected = selected.map(|it| with_slashes(&it.path));
+    let open_at = context_menu_opens(ui, row);
+    if open_at.is_some() {
+        state.selection = Some(i);
+    }
+    let (mut uses, mut shows, mut deletes) = (false, false, false);
+    context_menu_at(ui, ("sample menu", i), open_at, |ui| {
+        let why = selected
+            .is_none()
+            .then_some("Select a clip in Assets first");
+        let name = selected.as_deref().map_or("the Selected Clip", asset_label);
+        uses = ui.menu_item_blocked(format!("Use {name}"), None, why);
+        let why = meta.is_none().then_some("The sample has no clip to show");
+        shows = ui.menu_item_blocked("Show Clip in Assets", None, why);
+        ui.separator();
+        deletes = ui.menu_item_danger("Delete Sample", Some("Del"), None);
+    });
+    if let (true, Some(clip)) = (uses, selected) {
+        picked = Some(clip);
+    }
+    if let (true, Some(meta)) = (shows, &meta) {
+        fields.assets.show_asset(meta.id);
+    }
+    if deletes {
+        *delete = Some(i);
+    }
+    if let Some(clip) = picked {
+        state.set_clip(i, clip);
     }
 }
 
@@ -533,27 +794,6 @@ impl NumberEdit {
     }
 }
 
-fn pair(
-    ui: &mut Ui,
-    label: &str,
-    a: (&str, Field, f32),
-    b: (&str, Field, f32),
-) -> (NumberEdit, NumberEdit) {
-    FormRow::new(label)
-        .warning(
-            (matches!(a.1, Field::AxisMin(_)) && a.2 >= b.2)
-                .then_some("Maximum must be greater than minimum"),
-        )
-        .show(ui, |ui| {
-            field_pair(
-                ui,
-                |ui| number(ui, a.0, a.1, a.2),
-                |ui| number(ui, b.0, b.1, b.2),
-            )
-        })
-        .inner
-}
-
 fn number(ui: &mut Ui, label: &str, field: Field, before: f32) -> NumberEdit {
     let mut after = before;
     let value = DragValue::new(&mut after)
@@ -565,7 +805,7 @@ fn number(ui: &mut Ui, label: &str, field: Field, before: f32) -> NumberEdit {
             .range_line(true)
             .speed(0.1)
             .decimals(0),
-        Field::SampleRate(_) => value.unit("×"),
+        Field::SampleRate(_) => value.unit("×").range(0.0..=100.0),
         Field::Smoothing => value.unit("s").range(0.0..=5.0).range_line(true),
         _ => value.range(-1.0e6..=1.0e6).decimals(2),
     };
@@ -582,7 +822,8 @@ fn number(ui: &mut Ui, label: &str, field: Field, before: f32) -> NumberEdit {
 fn preview_settings(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFields) {
     let before = state.doc.input_smoothing;
     let edit = FormRow::new("Smoothing")
-        .help("Time to smooth changes in the input, in seconds")
+        .help("How long the blend takes to follow a change of the value, in seconds")
+        .no_reset()
         .show(ui, |ui| number(ui, "Smoothing", Field::Smoothing, before))
         .inner;
     match edit.event(state) {
@@ -594,78 +835,146 @@ fn preview_settings(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut
         FieldEvent::None => {}
     }
     let tip = state.preview.mesh.as_deref().map_or_else(
-        || "Choose a mesh with a matching skeleton".to_string(),
-        |p| format!("Currently previewing {p}"),
+        || "Choose a mesh whose skeleton fits the clips".to_string(),
+        |mesh| format!("Shown now: {}", asset_label(mesh)),
     );
-    let chosen = FormRow::new("Preview mesh").help(&tip).show(ui, |ui| {
-        let slot = AssetSlot {
-            window_thumbs: fields.float_thumbs,
-            is_compact: true,
-            empty_label: "Automatic",
-            ..AssetSlot::new(
-                ui.alloc_id("mesh"),
-                "mesh",
-                &[AssetType::Mesh, AssetType::Model],
-            )
-        };
-        slot.show(ui, &state.doc.preview_mesh, fields.assets, fields.icons)
-    });
+    let chosen = FormRow::new("Preview mesh")
+        .help(&tip)
+        .no_reset()
+        .show(ui, |ui| {
+            let slot = AssetSlot {
+                window_thumbs: fields.float_thumbs,
+                is_compact: true,
+                empty_label: "Automatic",
+                ..AssetSlot::new(
+                    ui.alloc_id("mesh"),
+                    "mesh",
+                    &[AssetType::Mesh, AssetType::Model],
+                )
+            };
+            slot.show(ui, &state.doc.preview_mesh, fields.assets, fields.icons)
+        });
     if let Some(mesh) = chosen.inner {
         state.set_preview_mesh(mesh);
     }
 }
 
-// ── preview pane + splitter (ticket 08) ─────────────────────────────────────
+// ── the picture, the bar over it and the splitter ───────────────────────────
 
-/// Split the canvas into (preview pane, splitter bar, plot) at
-/// `split` (clamped so both panes keep [`MIN_PANE`]).
-pub fn split_column(column: Rect, split: f32, s: f32) -> (Rect, Rect, Rect) {
-    let frac = clamp_split(split, column.height(), (MIN_PANE + SPLITTER_H * 0.5) * s);
-    let y = column.min.y + column.height() * frac;
-    let half = SPLITTER_H * s * 0.5;
-    let pane = Rect::from_min_max(column.min, Pos2::new(column.max.x, y - half));
-    let bar = Rect::from_min_max(
-        Pos2::new(column.min.x, y - half),
-        Pos2::new(column.max.x, y + half),
-    );
-    let plot = Rect::from_min_max(Pos2::new(column.min.x, y + half), column.max);
-    (pane, bar, plot)
+/// Where the picture, the bar between and the line or map are.
+pub struct Panes {
+    pub view: Rect,
+    pub bar: Rect,
+    pub plot: Rect,
+    /// The picture is at the left of the map, and not above it.
+    pub is_wide: bool,
 }
 
-/// The draggable bar between the preview and the plot; the fraction is
-/// session state on the preview.
-fn splitter(ui: &mut Ui, bar: Rect, column: Rect, s: f32, state: &mut BlendSpaceEditorState) {
+/// The least that the line or the map needs along the splitter's way.
+fn plot_least(doc: &BlendSpaceDoc, is_wide: bool, s: f32) -> f32 {
+    match (doc.is_2d(), is_wide) {
+        (false, _) => (STRIP_H + MARGIN_B) * s,
+        (true, true) => (MAP_MIN + MARGIN_L + MARGIN_R) * s,
+        (true, false) => (MAP_MIN + MARGIN_T + MARGIN_B) * s,
+    }
+}
+
+/// One axis: the picture above its line. Two: the picture at the left of a map with axes
+/// of one length, or above it in a tab that is too narrow for both. `wanted` is where the
+/// user put the splitter, for the two ways: the share of the picture.
+pub fn panes(doc: &BlendSpaceDoc, body: Rect, wanted: [Option<f32>; 2], s: f32) -> Panes {
+    let bar = SPLITTER_H * s;
+    let view_least = MIN_PANE * s;
+    let wide_least = plot_least(doc, true, s);
+    let is_wide = doc.is_2d() && body.width() >= wide_least + view_least + bar;
+    let total = if is_wide { body.width() } else { body.height() };
+    let least = plot_least(doc, is_wide, s);
+    let plot = match (doc.is_2d(), is_wide) {
+        (false, _) => LINE_PANE * s,
+        // As wide as the map is high: its axes have one length.
+        (true, true) => body.height() - (MARGIN_T + MARGIN_B) * s + (MARGIN_L + MARGIN_R) * s,
+        (true, false) => least,
+    };
+    let share = wanted[usize::from(is_wide)].unwrap_or(1.0 - (plot + bar) / total.max(1.0));
+    let (low, high) = (view_least, total - least - bar);
+    let view = match low <= high {
+        true => (share * total).clamp(low, high),
+        // Not room for both: the picture gives way first.
+        false => (total - least - bar).max(total * 0.3),
+    };
+    let cut = |from: f32, to: f32| match is_wide {
+        true => Rect::from_min_max(
+            Pos2::new(body.min.x + from, body.min.y),
+            Pos2::new(body.min.x + to, body.max.y),
+        ),
+        false => Rect::from_min_max(
+            Pos2::new(body.min.x, body.min.y + from),
+            Pos2::new(body.max.x, body.min.y + to),
+        ),
+    };
+    Panes {
+        view: cut(0.0, view),
+        bar: cut(view, view + bar),
+        plot: cut(view + bar, total),
+        is_wide,
+    }
+}
+
+/// The draggable bar between the picture and the line or map. Where it is put is kept
+/// while the tab is open, for one axis and for two apart.
+fn splitter(ui: &mut Ui, panes: &Panes, body: Rect, s: f32, state: &mut BlendSpaceEditorState) {
     let st = ui.style();
+    let bar = panes.bar;
     let id = ui.alloc_id(("bs_splitter", state.path.as_str()));
-    // The grab target is taller than the drawn bar — a 6 px line is hard
-    // to catch; the panes underneath only see presses, so overlap is safe.
-    let hit = Rect::from_center_size(bar.center(), Vec2::new(bar.width(), SPLITTER_HIT * s));
+    // The grab target is larger than the drawn bar: a 6 px line is hard to catch. The
+    // panes underneath only see presses, so overlap is safe.
+    let grab = SPLITTER_HIT * s;
+    let hit = match panes.is_wide {
+        true => Rect::from_center_size(bar.center(), Vec2::new(grab, bar.height())),
+        false => Rect::from_center_size(bar.center(), Vec2::new(bar.width(), grab)),
+    };
     ui.name_next("split");
     let resp = ui.interact(id, hit);
     ui.record(id, WidgetKind::Splitter, "split", hit);
     if resp.pressed {
         if let Some(p) = ui.ctx().input.pointer_pos {
-            let frac = (p.y - column.min.y) / column.height().max(1.0);
-            state.preview.split =
-                clamp_split(frac, column.height(), (MIN_PANE + SPLITTER_H * 0.5) * s);
+            let share = match panes.is_wide {
+                true => (p.x - body.min.x) / body.width().max(1.0),
+                false => (p.y - body.min.y) / body.height().max(1.0),
+            };
+            match panes.is_wide {
+                true => state.preview.split_wide = share.clamp(0.0, 1.0),
+                false => state.preview.split = share.clamp(0.0, 1.0),
+            }
         }
+    }
+    if resp.hovered || resp.pressed {
+        ui.ctx_mut().set_cursor_icon(match panes.is_wide {
+            true => CursorIcon::ResizeEw,
+            false => CursorIcon::ResizeNs,
+        });
     }
     state.preview.split_drag = resp.pressed;
     let line = splitter_color(ui.ctx_mut(), id, resp.hovered, resp.pressed);
     let mut p = ui.painter();
     p.rect_filled(bar, 0.0, st.palette.panel);
-    let y = bar.center().y;
-    p.line_segment(
-        Pos2::new(bar.min.x, y),
-        Pos2::new(bar.max.x, y),
-        st.metrics.border,
-        line,
-    );
-    // A short grip in the middle so the bar reads as draggable.
-    let gw = 24.0 * s;
     let c = bar.center();
+    let (from, to, grip) = match panes.is_wide {
+        true => (
+            Pos2::new(c.x, bar.min.y),
+            Pos2::new(c.x, bar.max.y),
+            Vec2::new(2.0 * s, 24.0 * s),
+        ),
+        false => (
+            Pos2::new(bar.min.x, c.y),
+            Pos2::new(bar.max.x, c.y),
+            Vec2::new(24.0 * s, 2.0 * s),
+        ),
+    };
+    p.line_segment(from, to, st.metrics.border, line);
+    // A short grip in the middle so the bar reads as draggable.
     p.rect_filled(
-        Rect::from_center_size(c, Vec2::new(gw, 2.0 * s)),
+        Rect::from_center_size(c, grip),
         1.0 * s,
         match resp.pressed {
             true => line,
@@ -674,36 +983,54 @@ fn splitter(ui: &mut Ui, bar: Rect, column: Rect, s: f32, state: &mut BlendSpace
     );
 }
 
-/// The shared 3D preview, with editable axes in the playback bar.
-fn preview_pane(
+/// What the bar over the picture and the plot leaves, and what it was asked for.
+struct TopBar {
+    rest: Rect,
+    /// The picture is to be framed again.
+    frames: bool,
+    /// The keys without a modifier are for this tab.
+    keys: bool,
+}
+
+/// "Preview speed" for the axis "Speed": a name that is no plain word stays as it is.
+fn preview_label(axis: &str) -> String {
+    let mut letters = axis.chars();
+    let first = letters.next();
+    let plain = letters.clone().all(|c| c.is_lowercase() || c == ' ');
+    match (first, plain) {
+        (Some(first), true) => format!("Preview {}{}", first.to_lowercase(), letters.as_str()),
+        _ => format!("Preview {axis}"),
+    }
+}
+
+/// The bar over both parts: what plays, the value that is previewed, and how it is shown.
+fn top_bar(
     ui: &mut Ui,
-    rect: Rect,
+    column: Rect,
     panel_id: Id,
     state: &mut BlendSpaceEditorState,
-    texture: Option<TextureId>,
     fields: &mut AssetFields,
     focused: bool,
-) {
+) -> TopBar {
     let st = ui.style();
     let h = st.metrics.control_height;
-    let s = st.metrics.row_height / 22.0;
     let icons = fields.icons;
     let mut input = state.preview_input();
-    let (bar, mut view) = split_bar(ui, rect);
+    let (bar, mut rest) = split_bar(ui, column);
     let pv = &mut state.preview;
     let time = pv.time();
     let keys = focused
         && !ui.ctx().input_blocked_by_modal()
         && !ui.ctx().text_was_focused()
         && ui.ctx().input.modifiers.is_empty();
-    let (wish, mut left) = Transport {
+    let (wish, left) = Transport {
         id: panel_id.with("transport"),
         is_running: pv.playing,
         is_looped: pv.looping,
         now: time,
         length: pv.length,
         blocked: (pv.status.is_some() || pv.length <= 0.0)
-            .then_some("Choose a playable clip and matching mesh"),
+            .then_some("Add a sample with a clip that the preview mesh can play"),
     }
     .controls(ui, bar, icons, keys, false);
     match wish {
@@ -726,78 +1053,67 @@ fn preview_pane(
         None => {}
     }
     let frame = Rect::from_center_size(
-        Pos2::new(rect.max.x - h * 0.5 - 8.0, bar.center().y),
+        Pos2::new(bar.max.x - h * 0.5 - 8.0, bar.center().y),
         Vec2::splat(h),
     );
     ui.name_next("frame");
-    let pressed = Button::new("")
+    let frames = Button::new("")
         .at(frame)
         .icon(icons.get("focus").copied())
         .ghost()
-        .tooltip("Frame (F)")
+        .tooltip("Frame (F)\nBring the whole figure into the picture")
         .blocked(pv.status.as_deref())
         .show(ui)
         .clicked;
-    let mut controls = bar;
-    let axes = state.doc.active_axes();
-    if frame.min.x - left < 220.0 + axes.len() as f32 * 120.0 {
-        (controls, view) = split_bar(ui, view);
-        left = controls.min.x + 8.0;
-    }
-    let right = if controls == bar {
-        frame.min.x
-    } else {
-        controls.max.x - 4.0
-    };
-    let top = controls.center().y - h * 0.5;
+    const MENU_W: f32 = 84.0;
     let settings = panel_id.with("settings");
+    let menu_at = Rect::from_min_size(
+        Pos2::new(frame.min.x - 4.0 - MENU_W, bar.center().y - h * 0.5),
+        Vec2::new(MENU_W, h),
+    );
     ui.name_next("Preview");
     let menu = Button::new("Preview")
         .caret()
         .open(Popup::is_open(ui, settings))
-        .at(Rect::from_min_size(
-            Pos2::new(right - 88.0, top),
-            Vec2::new(84.0, h),
-        ))
-        .tooltip("Preview Settings\nSmoothing and preview mesh")
+        .at(menu_at)
+        .tooltip("Preview Settings\nSmoothing, and the mesh that shows the blend")
         .show(ui);
     if menu.clicked {
         Popup::toggle(ui, settings);
     }
-    let x = right - 202.0;
-    ui.name_next("Add sample");
-    let add = Button::new("Add Sample")
-        .tooltip("Add at the preview point or in the widest gap if occupied")
-        .blocked(
-            axes.iter()
-                .any(|a| a.min >= a.max)
-                .then_some("Fix the axis range first"),
-        )
-        .icon(icons.get("add").copied())
-        .at(Rect::from_min_size(Pos2::new(x, top), Vec2::new(108.0, h)))
-        .show(ui);
-    let width = ((x - left) / axes.len() as f32).min(172.0);
+
+    // The value that the picture shows, for each axis. In a second line where the first
+    // has no room for it.
+    let axes = state.doc.active_axes();
+    const FIELD_W: f32 = 76.0;
+    const BETWEEN: f32 = 12.0;
+    let labels: Vec<String> = axes.iter().map(|axis| preview_label(&axis.name)).collect();
+    let font = st.fonts.body;
+    let widths: Vec<f32> = labels
+        .iter()
+        .map(|label| ui.painter().measure_text(label, font, None).x.min(132.0) + 6.0)
+        .collect();
+    let needed: f32 = widths.iter().map(|w| w + FIELD_W + BETWEEN).sum();
+    let mut line = bar;
+    let mut start = left;
+    if menu_at.min.x - left < needed {
+        (line, rest) = split_bar(ui, rest);
+        start = line.min.x + st.spacing.padding;
+    }
+    let top = line.center().y - h * 0.5;
     let mut edited = false;
     for (i, axis) in axes.iter().enumerate() {
-        let start = left + i as f32 * width;
-        let area = Rect::from_min_size(Pos2::new(start, top), Vec2::new((width - 8.0).max(0.0), h));
-        let label = if width >= 136.0 {
-            &axis.name
-        } else if i == 0 {
-            "X"
-        } else {
-            "Y"
-        };
-        let label_w = (width - 100.0).clamp(16.0, 68.0);
-        super::pick_list::name_text(
+        let label_w = widths[i].min((line.max.x - start - FIELD_W - BETWEEN).max(0.0));
+        let area = Rect::from_min_size(Pos2::new(start, top), Vec2::new(label_w, h));
+        name_text(
             ui,
             start,
             area,
-            label_w - 4.0,
-            label,
+            label_w - 6.0,
+            &labels[i],
             st.palette.text_secondary,
         );
-        let field = Rect::from_min_max(area.min + Vec2::new(label_w, 0.0), area.max);
+        let field = Rect::from_min_size(Pos2::new(start + label_w, top), Vec2::new(FIELD_W, h));
         ui.run_at(
             field,
             Direction::TopDown,
@@ -824,10 +1140,57 @@ fn preview_pane(
                     .changed;
             },
         );
+        let both = Rect::from_min_max(area.min, field.max);
+        let tip = format!(
+            "{}\nThe value of {} that the picture shows. The diamond below is the same",
+            labels[i], axis.name
+        );
+        Tooltip::new(tip).under(both).show_for(ui, area);
+        start = field.max.x + BETWEEN;
     }
+    if edited {
+        state.set_preview(input);
+    }
+
+    // Below its button, the right edges in one line, and never over the panel beside.
+    const POPUP_W: f32 = 320.0;
+    let from = (menu.rect.max.x - POPUP_W).max(column.min.x + 4.0);
+    let anchor = Rect::from_min_max(Pos2::new(from, menu.rect.min.y), menu.rect.max);
+    Popup::new(settings, anchor, POPUP_W)
+        .opener(menu.id)
+        .show(ui, |ui| {
+            let area = Rect::from_min_size(ui.cursor(), ui.available_size());
+            let inside = UiOptions {
+                padding: Vec2::splat(4.0),
+                spacing: 4.0,
+            };
+            let id = ui.alloc_id("preview settings");
+            let (_, used) = ui.run_at(area, Direction::TopDown, id, inside, |ui| {
+                preview_settings(ui, state, fields)
+            });
+            ui.allocate(used.size());
+        });
+    TopBar { rest, frames, keys }
+}
+
+/// The picture of the blend, with the floor under it.
+fn picture_pane(
+    ui: &mut Ui,
+    panes: &Panes,
+    panel_id: Id,
+    state: &mut BlendSpaceEditorState,
+    texture: Option<TextureId>,
+    icons: &HashMap<String, TextureId>,
+    bar: &TopBar,
+) {
+    let view = panes.view;
+    let s = ui.style().metrics.row_height / 22.0;
+    let pv = &mut state.preview;
+    let time = pv.time();
     if let Some(gpu) = &mut pv.gpu {
         let first = gpu.size.0 == 0 || gpu.size.1 == 0;
-        if first || pressed || (keys && ui.ctx().input.key_pressed(UiKey::Char('f'))) {
+        let by_key = bar.keys && ui.ctx().input.key_pressed(UiKey::Char('f'));
+        if first || bar.frames || by_key {
             gpu.size = ui.ctx().pixel_size(view);
             gpu.orbit_pitch = 10.0_f32.to_radians();
             gpu.frame();
@@ -871,15 +1234,6 @@ fn preview_pane(
             time,
         },
     );
-    if edited {
-        state.set_preview(input);
-    }
-    if add.clicked {
-        state.add_at_preview(input);
-    }
-    Popup::new(settings, menu.rect, 358.0)
-        .opener(menu.id)
-        .show(ui, |ui| preview_settings(ui, state, fields));
 }
 
 /// A metre grid in the same camera as the preview. The transparent target
@@ -952,13 +1306,15 @@ fn ground(
 /// The plot frame: the canvas rect minus the margins the axis labels live
 /// in. `left` is the Y-label column width (the caller measures it so a
 /// long axis name gets room). One axis: a strip of fixed height centred in
-/// the frame, keeping the same left/bottom margins.
+/// the frame, keeping the same left/bottom margins. Two: a square in the middle of
+/// it, so that a step on X is as long as a step on Y.
 pub fn plot_rect(doc: &BlendSpaceDoc, canvas: Rect, left: f32, s: f32) -> Rect {
     let min = canvas.min + Vec2::new(left, MARGIN_T * s);
     let max = canvas.max - Vec2::new(MARGIN_R * s, MARGIN_B * s);
     let frame = Rect::from_min_max(min, Pos2::new(max.x.max(min.x), max.y.max(min.y)));
     if doc.is_2d() {
-        frame
+        let side = frame.width().min(frame.height());
+        Rect::from_center_size(frame.center(), Vec2::splat(side))
     } else {
         let h = (STRIP_H * s).min(frame.height());
         Rect::from_center_size(frame.center(), Vec2::new(frame.width(), h))
@@ -998,44 +1354,26 @@ pub fn screen_to_doc(doc: &BlendSpaceDoc, plot: Rect, p: Pos2) -> [f32; 2] {
     [x, y]
 }
 
-/// The plot region under the preview pane: a fixed plot frame that
-/// stretches with the panel.
+/// The line or the map beside the picture, with its samples and the value that is previewed.
 fn canvas(ui: &mut Ui, rect: Rect, s: f32, selection: Color, state: &mut BlendSpaceEditorState) {
     let st = ui.style();
-    let name_w = if state.doc.is_2d() {
-        ui.painter()
-            .measure_text(&state.doc.axes[1].name, st.fonts.body, None)
-            .x
+    let font = st.fonts.body;
+    let two = state.doc.is_2d();
+    let (left, right) = if two {
+        (MARGIN_L * s, 0.0)
     } else {
-        0.0
+        // Half of the name under the first and under the last sample has room.
+        let names = state.doc.samples.iter().map(sample_name);
+        let widest = names
+            .map(|name| ui.painter().measure_text(&name, font, None).x)
+            .fold(0.0_f32, f32::max)
+            .min(NAME_W);
+        let margin = (widest * 0.5 + 12.0 * s)
+            .max(24.0 * s)
+            .min(rect.width() * 0.25);
+        (margin, (margin - MARGIN_R * s).max(0.0))
     };
-    let max_label = state
-        .doc
-        .samples
-        .iter()
-        .enumerate()
-        .map(|(i, sm)| {
-            ui.painter()
-                .measure_text(&caption(sm, i, state.doc.is_2d()), st.fonts.body, None)
-                .x
-        })
-        .fold(0.0_f32, f32::max)
-        .min(160.0);
-    let margin = (max_label * 0.5 + 12.0 * s)
-        .max(24.0 * s)
-        .min(rect.width() * 0.25);
-    // Keep endpoint captions and dots clear of the Y axis title.
-    let left = if state.doc.is_2d() {
-        (name_w + st.spacing.padding * 2.0).max(48.0 * s) + margin
-    } else {
-        margin
-    }
-    .max(MARGIN_L * s)
-    .min(rect.width() * 0.32);
-    let inset = Rect::from_min_max(
-        rect.min,
-        Pos2::new(rect.max.x - (margin - MARGIN_R * s).max(0.0), rect.max.y),
-    );
+    let inset = Rect::from_min_max(rect.min, Pos2::new(rect.max.x - right, rect.max.y));
     let plot = plot_rect(&state.doc, inset, left, s);
     ui.run_at(
         rect,
@@ -1050,20 +1388,22 @@ fn canvas(ui: &mut Ui, rect: Rect, s: f32, selection: Color, state: &mut BlendSp
             ui.painter().rect_filled(rect, 0.0, st.palette.window);
             // Interact first, draw second: a drag renders where it landed.
             interact(ui, rect, plot, s, state);
-            let y_labels =
-                Rect::from_min_size(rect.min, Vec2::new((left - margin).max(0.0), rect.height()));
-            draw_frame_and_grid(ui, plot, y_labels, s, state, &st);
-            if state.doc.is_2d() {
+            let y_labels = Rect::from_min_max(
+                Pos2::new((plot.min.x - left).max(rect.min.x), plot.min.y),
+                Pos2::new(plot.min.x - 8.0 * s, plot.max.y),
+            );
+            let y_name = draw_frame_and_grid(ui, plot, y_labels, s, state, &st);
+            if two {
                 draw_triangulation(ui, plot, s, state, &st);
             }
-            draw_samples(ui, plot, s, selection, state, &st);
+            draw_samples(ui, rect, plot, selection, state, &st, y_name);
         },
     );
     canvas_menu(ui, state);
 }
 
 /// Everything the pointer does on the canvas: primary presses on samples
-/// and the background, a right press for the menu.
+/// and the background, a double click that adds a sample, a right press for the menu.
 fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpaceEditorState) {
     let input = &ui.ctx().input;
     let ctrl = input.modifiers.contains(Modifiers::CTRL);
@@ -1076,6 +1416,33 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
     let modal = ui.ctx().modal_any_open();
     let text_focused = ui.ctx().text_focused();
     state.hovered = None;
+    let hit_r = SAMPLE_HIT * s;
+    let to_doc = |doc: &BlendSpaceDoc, p: Pos2| screen_to_doc(doc, plot, p);
+
+    // The ground of the plot, under the samples and the diamond: a double click on it
+    // adds a sample there.
+    let ground = ui.alloc_id("plot");
+    ui.name_next("plot");
+    let on_plot = ui.interact(ground, plot);
+    ui.record(ground, WidgetKind::Region, "Plot", plot);
+    let marker = preview_marker(state, plot, s);
+    let handle = Rect::from_center_size(marker, Vec2::splat(2.0 * hit_r));
+    let is_free = |p: Pos2| {
+        let on_sample = state.doc.samples.iter().any(|sm| {
+            let at = doc_to_screen(&state.doc, plot, [sm.x, sm.y]);
+            (at.x - p.x).abs() <= hit_r && (at.y - p.y).abs() <= hit_r
+        });
+        !on_sample && !handle.contains(p)
+    };
+    let range_ok = state.doc.active_axes().iter().all(|a| a.min < a.max);
+    if on_plot.double_clicked(ui) && !modal && range_ok {
+        if let Some(p) = pointer.filter(|p| is_free(*p)) {
+            state.preview_drag = false;
+            let at = to_doc(&state.doc, p);
+            state.begin_sample_at(at, !shift);
+            return;
+        }
+    }
 
     // Escape: abandon the gesture in flight, else drop the preview point.
     // A canvas gesture, not a bound action, so it works docked and floated.
@@ -1089,7 +1456,6 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
         }
         return;
     }
-    let to_doc = |doc: &BlendSpaceDoc, p: Pos2| screen_to_doc(doc, plot, p);
 
     // A live gesture owns the pointer: no hit test can steal it mid-drag.
     if state.drag.is_some() {
@@ -1113,16 +1479,16 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
         return;
     }
 
-    let hit_r = SAMPLE_HIT * s;
     // A separate handle leaves a sample directly under the preview editable.
-    let marker = preview_marker(state, plot, s);
-    let handle = Rect::from_center_size(marker, Vec2::splat(2.0 * hit_r));
     let id = ui.alloc_id("preview point");
     ui.name_next("preview point");
     let preview = ui.interact(id, handle);
     ui.record(id, WidgetKind::Region, "Preview point", handle);
     if preview.hovered {
-        ui.tooltip_for(handle, "Drag to preview (Esc to clear)");
+        ui.tooltip_for(
+            handle,
+            "Preview\nDrag to see the blend at another value. Esc puts it back",
+        );
     }
     if preview.pressed && pressed && !modal {
         state.preview_drag = true;
@@ -1172,22 +1538,20 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
     }
     if let (Some(i), false) = (state.hovered, pointer_down) {
         let sm = &state.doc.samples[i];
-        let name = if sm.clip.is_empty() {
-            "(no clip)".to_string()
-        } else {
-            asset_label(&sm.clip).to_string()
-        };
-        let text = if state.doc.is_2d() {
-            format!(
-                "{name}  \u{00B7}  {} {:.2}  {} {:.2}",
-                state.doc.axes[0].name, sm.x, state.doc.axes[1].name, sm.y
-            )
-        } else {
-            format!("{name}  \u{00B7}  {} {:.2}", state.doc.axes[0].name, sm.x)
-        };
+        let axes = state.doc.active_axes();
+        let place: Vec<String> = axes
+            .iter()
+            .zip([sm.x, sm.y])
+            .map(|(axis, value)| format!("{} {value:.2}", axis.name))
+            .collect();
+        let text = format!(
+            "{}\n{} · Rate {}",
+            sample_name(sm),
+            place.join(", "),
+            quantity(sm.rate_scale, "×")
+        );
         if let Some((_, b)) = hits.iter().find(|(k, _)| *k == i) {
-            let rate = quantity(sm.rate_scale, "×");
-            crusty_gui::widgets::show_tooltip_for(ui, *b, &format!("{text}\nRate {rate}"));
+            crusty_gui::widgets::show_tooltip_for(ui, *b, &text);
         }
     }
 
@@ -1247,8 +1611,8 @@ fn interact(ui: &mut Ui, canvas: Rect, plot: Rect, s: f32, state: &mut BlendSpac
     }
 }
 
-/// The right-click menu: "Add sample here" on the background, "Delete
-/// sample" on a sample, and the preview point (set here / clear) — the
+/// The right-click menu: "Add Sample Here" on the background, "Delete
+/// Sample" on a sample, and the preview point (set here / clear) — the
 /// discoverable route to what Ctrl+click does.
 fn canvas_menu(ui: &mut Ui, state: &mut BlendSpaceEditorState) {
     let Some(mut m) = state.menu else { return };
@@ -1256,26 +1620,21 @@ fn canvas_menu(ui: &mut Ui, state: &mut BlendSpaceEditorState) {
     state.menu = Some(m);
     let has_preview = state.preview_point.is_some();
     let (mut add, mut delete, mut preview, mut clear) = (false, false, false, false);
-    crusty_gui::widgets::context_menu_at(
-        ui,
-        ("bs_canvas_menu", state.path.as_str()),
-        open_at,
-        |ui| {
-            if m.sample.is_none() {
-                add = ui.menu_item("Add Sample Here");
-            }
-            preview = ui.menu_item("Set Preview Point Here");
-            if has_preview {
-                clear = ui.menu_item("Clear Preview Point");
-            }
-            if m.sample.is_some() {
-                ui.separator();
-                delete = ui.menu_item_danger("Delete Sample", Some("Delete"), None);
-            }
-        },
-    );
+    context_menu_at(ui, ("bs_canvas_menu", state.path.as_str()), open_at, |ui| {
+        if m.sample.is_none() {
+            add = ui.menu_item("Add Sample Here");
+        }
+        preview = ui.menu_item("Preview Here");
+        if has_preview {
+            clear = ui.menu_item_shortcut("Clear Preview", "Esc", true);
+        }
+        if m.sample.is_some() {
+            ui.separator();
+            delete = ui.menu_item_danger("Delete Sample", Some("Del"), None);
+        }
+    });
     if add {
-        state.add_sample_at(m.at, m.snap);
+        state.begin_sample_at(m.at, m.snap);
         state.menu = None;
     }
     if preview {
@@ -1294,7 +1653,8 @@ fn canvas_menu(ui: &mut Ui, state: &mut BlendSpaceEditorState) {
     }
 }
 
-/// The frame, its grid, and the axis labels in the margins around it.
+/// The frame, its grid, and the axis labels in the margins around it. Gives back where the
+/// name of the Y axis is.
 fn draw_frame_and_grid(
     ui: &mut Ui,
     frame: Rect,
@@ -1302,7 +1662,7 @@ fn draw_frame_and_grid(
     s: f32,
     state: &BlendSpaceEditorState,
     st: &Style,
-) {
+) -> Option<Rect> {
     let doc = &state.doc;
     let bg = st.palette.panel;
     let small = st.fonts.body;
@@ -1342,7 +1702,7 @@ fn draw_frame_and_grid(
     }
     p.rect_stroke(frame, 0.0, st.metrics.border, grid_major(bg, true));
 
-    // Margin labels: range ends in mono at the plot's corners, the axis name
+    // Margin labels: the values of the steps in mono along the edges, the axis name
     // (and the parameter it reads, when that differs) centred on the edge
     // between a pair of arrows — the mockup's "← Yaw →".
     let mono = FontFamily::Mono;
@@ -1358,6 +1718,10 @@ fn draw_frame_and_grid(
     let skip = ((count as f32 * 42.0 / frame.width().max(1.0)).ceil() as u32).max(1);
     for i in 0..=count {
         if i != count && i % skip != 0 {
+            continue;
+        }
+        // The last one but one gives way to the last, which is always there.
+        if i != count && (count - i) < skip {
             continue;
         }
         let f = i as f32 / count as f32;
@@ -1381,7 +1745,7 @@ fn draw_frame_and_grid(
         &title,
         st.fonts.body,
         (frame.width() - 70.0 * s).max(0.0),
-        crusty_gui::text::Elide::Middle,
+        Elide::Middle,
     );
     let tw = p.measure_text(&title, st.fonts.body, None).x;
     let ty = below + small * 1.3;
@@ -1410,76 +1774,45 @@ fn draw_frame_and_grid(
         s,
         secondary,
     );
-    if doc.is_2d() {
-        let ay = &doc.axes[1];
-        let cx = y_labels.center().x;
-        let lo = fmt(ay.min);
-        let lw = p.measure_text_family(&lo, small, None, mono).x;
-        p.text_family(
-            Pos2::new(cx - lw * 0.5, frame.max.y - small * 1.2),
-            &lo,
-            small,
-            secondary,
-            None,
-            mono,
-        );
-        let hi = fmt(ay.max);
-        let hw = p.measure_text_family(&hi, small, None, mono).x;
-        p.text_family(
-            Pos2::new(cx - hw * 0.5, frame.min.y),
-            &hi,
-            small,
-            secondary,
-            None,
-            mono,
-        );
-        // Name stacked between an up and a down arrow, centred in the left
-        // column; the arrows step aside when the frame is too short to hold
-        // the stack clear of the range labels.
-        let name = p.elide(
-            &ay.name,
-            st.fonts.body,
-            y_labels.width(),
-            crusty_gui::text::Elide::Middle,
-        );
-        let tw = p.measure_text(&name, st.fonts.body, None).x;
-        let cy = frame.center().y;
-        let half = st.fonts.body * 0.62;
-        p.text(
-            Pos2::new(cx - tw * 0.5, cy - half),
-            &name,
-            st.fonts.body,
-            st.palette.text,
-            None,
-        );
-        if frame.height() > 2.0 * (half + gap + len) + 3.0 * small {
-            arrow(
-                &mut p,
-                Pos2::new(cx, cy - half - gap),
-                Pos2::new(cx, cy - half - gap - len),
-                s,
-                secondary,
-            );
-            arrow(
-                &mut p,
-                Pos2::new(cx, cy + half + gap),
-                Pos2::new(cx, cy + half + gap + len),
-                s,
-                secondary,
-            );
-        }
-        if let Some(param) = param_note(ay) {
-            let pw = p.measure_text_family(&param, small, None, mono).x;
-            p.text_family(
-                Pos2::new(cx - pw * 0.5, cy + half + st.fonts.body * 0.2),
-                &param,
-                small,
-                secondary,
-                None,
-                mono,
-            );
-        }
+    if !doc.is_2d() {
+        return None;
     }
+    let ay = &doc.axes[1];
+    // The values of the steps beside the edge, as under the X axis.
+    let count = ay.grid_divisions.clamp(1, 64);
+    let skip = ((count as f32 * 26.0 / frame.height().max(1.0)).ceil() as u32).max(1);
+    for j in 0..=count {
+        if j != count && (j % skip != 0 || (count - j) < skip) {
+            continue;
+        }
+        let f = j as f32 / count as f32;
+        let y = frame.max.y - frame.height() * f;
+        let label = fmt(ay.min + (ay.max - ay.min) * f);
+        let size = p.measure_text_family(&label, small, None, mono);
+        p.text_family(
+            Pos2::new(y_labels.max.x - size.x, y - size.y * 0.5),
+            &label,
+            small,
+            secondary,
+            None,
+            mono,
+        );
+    }
+    // The name over the axis, with an arrow the way it grows: beside the axis are its values.
+    let title = param_note(ay).map_or_else(
+        || ay.name.clone(),
+        |driver| format!("{} · {driver}", ay.name),
+    );
+    let room = y_labels.width() + frame.width() * 0.5 - len;
+    let title = p.elide(&title, st.fonts.body, room.max(0.0), Elide::Middle);
+    let size = p.measure_text(&title, st.fonts.body, None);
+    let x = (y_labels.max.x - size.x).max(y_labels.min.x + 8.0 * s);
+    let at = Pos2::new(x, frame.min.y - small * 0.7 - 6.0 * s - size.y);
+    p.text(at, &title, st.fonts.body, st.palette.text, None);
+    let up = 12.0 * s;
+    let tip = Pos2::new(at.x + size.x + gap, at.y + (size.y - up) * 0.5);
+    arrow(&mut p, tip + Vec2::new(0.0, up), tip, s, secondary);
+    Some(Rect::from_min_size(at, size + Vec2::new(gap * 2.0, 0.0)))
 }
 
 /// A thin line from `from` to `to` with a filled head at `to`.
@@ -1532,19 +1865,48 @@ fn draw_triangulation(ui: &mut Ui, plot: Rect, s: f32, state: &BlendSpaceEditorS
     }
 }
 
-fn caption(sample: &BlendSample, index: usize, two: bool) -> String {
-    if two {
-        format!("{} · {:.2}, {:.2}", index + 1, sample.x, sample.y)
-    } else {
-        format!(
-            "{} · {:.2}   {}",
-            index + 1,
-            sample.x,
-            quantity(sample.rate_scale, "×")
-        )
-    }
+/// Whether two rects share any room.
+fn overlap(a: Rect, b: Rect) -> bool {
+    a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y
 }
 
+/// The place of a label at a point that is `away` wide: under it, else above it, else
+/// at its right, else at its left. Inside `bounds`, and on nothing that is `occupied`.
+fn place_label(
+    point: Pos2,
+    away: f32,
+    size: Vec2,
+    bounds: Rect,
+    occupied: &mut Vec<Rect>,
+) -> Option<Rect> {
+    let centred = (point.x - size.x * 0.5)
+        .min(bounds.max.x - size.x)
+        .max(bounds.min.x);
+    let level = point.y - size.y * 0.5;
+    let candidates = [
+        Pos2::new(centred, point.y + away),
+        Pos2::new(centred, point.y - away - size.y),
+        Pos2::new(point.x + away + 2.0, level),
+        Pos2::new(point.x - away - 2.0 - size.x, level),
+    ];
+    let free = |at: &Pos2| {
+        let area = Rect::from_min_size(*at, size);
+        let inside = area.min.x >= bounds.min.x
+            && area.max.x <= bounds.max.x
+            && area.min.y >= bounds.min.y
+            && area.max.y <= bounds.max.y;
+        inside
+            && occupied
+                .iter()
+                .all(|other| !overlap(other.expand(2.0), area))
+    };
+    let at = candidates.into_iter().find(free)?;
+    let rect = Rect::from_min_size(at, size);
+    occupied.push(rect);
+    Some(rect)
+}
+
+/// A free place for the weight of a sample: at `at`, else the nearest line above or below.
 fn free_label(at: Pos2, size: Vec2, occupied: &mut Vec<Rect>, low: f32, high: f32) -> Option<Rect> {
     let mut candidates = std::iter::once(at.y).chain((1..=5).flat_map(|i| {
         let d = i as f32 * (size.y + 3.0);
@@ -1554,10 +1916,9 @@ fn free_label(at: Pos2, size: Vec2, occupied: &mut Vec<Rect>, low: f32, high: f3
         let area = Rect::from_min_size(Pos2::new(at.x, *y), size);
         area.min.y >= low
             && area.max.y <= high
-            && occupied.iter().all(|other| {
-                let overlap = other.expand(2.0).intersect(area);
-                overlap.width() <= 0.0 || overlap.height() <= 0.0
-            })
+            && occupied
+                .iter()
+                .all(|other| !overlap(other.expand(2.0), area))
     })?;
     let rect = Rect::from_min_size(Pos2::new(at.x, y), size);
     occupied.push(rect);
@@ -1566,106 +1927,155 @@ fn free_label(at: Pos2, size: Vec2, occupied: &mut Vec<Rect>, low: f32, high: f3
 
 fn draw_samples(
     ui: &mut Ui,
+    canvas: Rect,
     plot: Rect,
-    s: f32,
     selection: Color,
     state: &BlendSpaceEditorState,
     st: &Style,
+    y_name: Option<Rect>,
 ) {
+    let s = st.metrics.row_height / 22.0;
     let doc = &state.doc;
-    let fill = asset_color("animation");
+    let two = doc.is_2d();
     let r = SAMPLE_R * s;
-    let label_px = st.fonts.body;
+    let font = st.fonts.body;
     let weights = state.preview_weights();
     let marker = preview_marker(state, plot, s);
     let at = doc_to_screen(doc, plot, state.preview_input());
-    let accent = st.palette.text;
-    let mut occupied = vec![Rect::from_center_size(marker, Vec2::splat(18.0 * s))];
+    let white = st.palette.text;
+    let centers: Vec<Pos2> = doc
+        .samples
+        .iter()
+        .map(|sm| doc_to_screen(doc, plot, [sm.x, sm.y]))
+        .collect();
     let mut p = ui.painter();
+
+    if doc.samples.is_empty() {
+        let lines = ["No samples yet", "Double-click here to add one"];
+        for (line, text) in lines.iter().enumerate() {
+            let size = p.measure_text(text, font, None);
+            let top = plot.center().y + (line as f32 - 1.0) * size.y * 1.3;
+            let at = Pos2::new(plot.center().x - size.x * 0.5, top);
+            p.text(at, text, font, st.palette.text_secondary, None);
+        }
+    }
+
+    // The value that is previewed. On a map two fine lines lead from it to both axes.
+    if two {
+        let line = white.with_alpha(0.16);
+        let (from, to) = (Pos2::new(plot.min.x, at.y), Pos2::new(plot.max.x, at.y));
+        p.line_segment(from, to, st.metrics.border, line);
+        let (from, to) = (Pos2::new(at.x, plot.min.y), Pos2::new(at.x, plot.max.y));
+        p.line_segment(from, to, st.metrics.border, line);
+        p.circle_filled(at, 2.5 * s, white);
+    }
     let [x, y] = state.preview_input();
-    let text = if doc.is_2d() {
+    let text = if two {
         format!("{x:.2}, {y:.2}")
     } else {
         format!("{x:.2}")
     };
-    let size = p.measure_text_family(&text, label_px, None, FontFamily::Mono);
-    let above = marker - Vec2::new(0.0, 21.0 * s);
-    let cover = Rect::from_center_size(above, size).expand(18.0 * s);
-    let overlaps = doc
-        .samples
-        .iter()
-        .any(|sm| cover.contains(doc_to_screen(doc, plot, [sm.x, sm.y])));
-    let place = if marker.y - plot.min.y < -4.0 * s || overlaps {
-        marker
-            + Vec2::new(
-                (size.x * 0.5 + 18.0 * s)
-                    * if marker.x < plot.center().x {
-                        1.0
-                    } else {
-                        -1.0
-                    },
-                0.0,
-            )
-    } else {
-        above
+    let size = p.measure_text_family(&text, font, None, FontFamily::Mono);
+    let chip_size = size + Vec2::new(12.0 * s, 4.0 * s);
+    // The chip with the value is above the diamond, or on the side that is free.
+    let beside = chip_size.x * 0.5 + 13.0 * s;
+    let places = [
+        marker - Vec2::new(0.0, 13.0 * s + chip_size.y * 0.5),
+        marker + Vec2::new(beside, 0.0),
+        marker - Vec2::new(beside, 0.0),
+    ];
+    let is_free = |place: &Pos2| {
+        let chip = Rect::from_center_size(*place, chip_size);
+        // Beside a map are the values of its Y axis.
+        let left = if two { plot.min.x - 4.0 } else { canvas.min.x };
+        let inside = chip.min.x >= left
+            && chip.max.x <= canvas.max.x
+            && chip.min.y >= canvas.min.y
+            && chip.max.y <= canvas.max.y;
+        // The name of a sample is under its dot.
+        let covers = |c: &Pos2| {
+            let sample = Rect::from_min_max(
+                *c - Vec2::new(NAME_W * 0.25, r + 2.0),
+                *c + Vec2::new(NAME_W * 0.25, r + 22.0 * s),
+            );
+            overlap(sample, chip)
+        };
+        inside && !centers.iter().any(covers)
     };
-    let chip = Rect::from_center_size(place, size + Vec2::new(12.0 * s, 4.0 * s));
-    occupied.push(chip);
+    let place = places.iter().copied().find(|it| is_free(it));
+    let place = place.unwrap_or(places[0]);
+    let chip = Rect::from_center_size(place, chip_size);
+    let mut occupied = vec![Rect::from_center_size(marker, Vec2::splat(18.0 * s)), chip];
+    occupied.extend(y_name);
     p.line_segment(
         marker,
-        at - Vec2::new(0.0, 12.0 * s),
+        at - Vec2::new(0.0, if two { 0.0 } else { 12.0 * s }),
         st.metrics.border,
-        accent,
+        white,
     );
-    p.rect_filled(chip, st.rounding.small, accent);
+    p.rect_filled(chip, st.rounding.small, white);
     p.text_family(
         place - size * 0.5,
         &text,
-        label_px,
+        font,
         st.palette.input,
         None,
         FontFamily::Mono,
     );
+
     for (i, sm) in doc.samples.iter().enumerate() {
-        let c = doc_to_screen(doc, plot, [sm.x, sm.y]);
+        let c = centers[i];
         let hovered = state.hovered == Some(i) || state.row_hover == Some(i);
-        let selected = state.selection == Some(i);
-        let base = if sm.clip.is_empty() {
-            st.palette.text_secondary
-        } else {
-            fill
-        };
-        let radius = if hovered { r + 1.0 * s } else { r };
-        p.circle_filled(
-            c,
-            radius,
-            if hovered {
-                base.lerp(st.palette.text, 0.42)
-            } else {
-                base
-            },
-        );
-        let n = (i + 1).to_string();
-        let size = p.measure_text(&n, label_px, None);
-        p.text(c - size * 0.5, &n, label_px, st.palette.window, None);
-        if selected {
-            p.circle_stroke(c, radius + 3.0 * s, st.metrics.edge_accent * s, selection);
+        if state.selection == Some(i) {
+            p.circle_stroke(c, r + 3.0 * s, st.metrics.edge_accent * s, selection);
+        } else if hovered {
+            p.circle_stroke(c, r + 2.0 * s, st.metrics.border, white);
         }
-        occupied.push(Rect::from_center_size(c, Vec2::splat(28.0 * s)));
+        sample_dot(&mut p, c, r, i + 1, !sm.clip.is_empty(), st);
+        occupied.push(Rect::from_center_size(c, Vec2::splat(2.0 * r + 4.0 * s)));
     }
+
+    // The name of the clip: under its dot, or where there is room beside it.
+    let bounds = match two {
+        true => Rect::from_min_max(
+            Pos2::new(plot.min.x - 6.0 * s, plot.min.y - 30.0 * s),
+            Pos2::new(plot.max.x + 12.0 * s, plot.max.y),
+        ),
+        false => Rect::from_min_max(
+            Pos2::new(canvas.min.x + 2.0, plot.min.y),
+            Pos2::new(canvas.max.x - 2.0, plot.max.y),
+        ),
+    };
+    for (i, sm) in doc.samples.iter().enumerate() {
+        let name = p.elide(&sample_name(sm), font, NAME_W, Elide::Middle);
+        let size = p.measure_text(&name, font, None);
+        let color = match sm.clip.is_empty() {
+            true => st.palette.text_secondary,
+            false => st.palette.text,
+        };
+        if let Some(area) = place_label(centers[i], r + 5.0 * s, size, bounds, &mut occupied) {
+            p.text(area.min, &name, font, color, None);
+        }
+    }
+
+    // How much of each sample is in the blend, while a value is previewed.
     let low = plot.min.y - 32.0 * s;
     let high = plot.max.y;
+    let fill = asset_color("animation");
     for &(i, weight) in &weights {
-        let Some(sm) = doc.samples.get(i) else {
+        let Some(c) = centers.get(i).copied() else {
             continue;
         };
-        let c = doc_to_screen(doc, plot, [sm.x, sm.y]);
         let pct = format!("{:.0}%", weight * 100.0);
-        let size = p.measure_text_family(&pct, label_px, None, FontFamily::Mono);
+        let size = p.measure_text_family(&pct, font, None, FontFamily::Mono);
         let w = size.x.max(48.0 * s);
         let mut x = c.x - w * 0.5;
         if (marker.x - c.x).abs() < w * 0.5 + 12.0 * s {
             x += if c.x < plot.center().x { w } else { -w };
+        }
+        if two {
+            // Beside a map are the values of its Y axis.
+            x = x.min(plot.max.x - w).max(plot.min.x + 2.0);
         }
         if let Some(area) = free_label(
             Pos2::new(x, c.y - 45.0 * s),
@@ -1677,7 +2087,7 @@ fn draw_samples(
             p.text_family(
                 area.min + Vec2::new((w - size.x) * 0.5, 0.0),
                 &pct,
-                label_px,
+                font,
                 st.palette.text,
                 None,
                 FontFamily::Mono,
@@ -1695,25 +2105,6 @@ fn draw_samples(
             );
         }
     }
-    for (i, sm) in doc.samples.iter().enumerate() {
-        let c = doc_to_screen(doc, plot, [sm.x, sm.y]);
-        let label = p.elide(
-            &caption(sm, i, doc.is_2d()),
-            label_px,
-            plot.width().min(160.0),
-            crusty_gui::text::Elide::Middle,
-        );
-        let size = p.measure_text(&label, label_px, None);
-        if let Some(area) = free_label(
-            Pos2::new(c.x - size.x * 0.5, c.y + 17.0 * s),
-            size,
-            &mut occupied,
-            low,
-            high,
-        ) {
-            p.text(area.min, &label, label_px, st.palette.text, None);
-        }
-    }
     let r = 8.0 * s;
     p.convex_polygon_filled(
         vec![
@@ -1722,7 +2113,7 @@ fn draw_samples(
             marker + Vec2::new(0.0, r),
             marker - Vec2::new(r, 0.0),
         ],
-        accent,
+        white,
     );
 }
 
@@ -1810,7 +2201,27 @@ mod tests {
     }
 
     #[test]
-    fn neighbouring_captions_use_separate_lines() {
+    fn a_name_is_under_its_dot_and_goes_to_the_free_side() {
+        let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(300.0, 100.0));
+        let size = Vec2::new(50.0, 14.0);
+        let mut occupied = Vec::new();
+        let dot = Pos2::new(100.0, 40.0);
+        let under = place_label(dot, 15.0, size, bounds, &mut occupied).unwrap();
+        assert_eq!(under.min, Pos2::new(75.0, 55.0));
+        // Another dot at the same place: its name does not lie on the first.
+        let above = place_label(dot, 15.0, size, bounds, &mut occupied).unwrap();
+        assert_eq!(above.max.y, 25.0);
+        // At the lower edge there is no room under the dot.
+        let low = Pos2::new(200.0, 95.0);
+        let name = place_label(low, 15.0, size, bounds, &mut occupied).unwrap();
+        assert!(name.max.y <= 80.0);
+        // At the left edge the name stays inside.
+        let edge = place_label(Pos2::new(5.0, 40.0), 15.0, size, bounds, &mut occupied).unwrap();
+        assert_eq!(edge.min.x, 0.0);
+    }
+
+    #[test]
+    fn neighbouring_weights_use_separate_lines() {
         let mut occupied = Vec::new();
         let mut next = || {
             free_label(
@@ -1879,18 +2290,24 @@ mod tests {
     }
 
     #[test]
-    fn plot_rect_insets_the_margins_and_centres_the_strip() {
+    fn plot_rect_is_a_square_for_two_axes_and_a_strip_for_one() {
         let canvas = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(600.0, 400.0));
         let d = doc_2d();
         let r = plot_rect(&d, canvas, MARGIN_L, 1.0);
-        assert_eq!(r.min, Pos2::new(10.0 + MARGIN_L, 20.0 + MARGIN_T));
-        assert_eq!(r.max, Pos2::new(610.0 - MARGIN_R, 420.0 - MARGIN_B));
+        let side = 400.0 - MARGIN_T - MARGIN_B;
+        assert_eq!(r.size(), Vec2::splat(side), "X and Y have one length");
+        assert_eq!(r.min.y, 20.0 + MARGIN_T);
+        let room = Rect::from_min_max(
+            Pos2::new(10.0 + MARGIN_L, 20.0 + MARGIN_T),
+            Pos2::new(610.0 - MARGIN_R, 420.0 - MARGIN_B),
+        );
+        assert_eq!(r.center(), room.center());
         let mut one = d.clone();
         one.axis_count = 1;
         let strip = plot_rect(&one, canvas, MARGIN_L, 1.0);
         assert_eq!(strip.height(), STRIP_H);
-        assert_eq!(strip.center().y, r.center().y);
-        assert_eq!((strip.min.x, strip.max.x), (r.min.x, r.max.x));
+        assert_eq!(strip.center().y, room.center().y);
+        assert_eq!((strip.min.x, strip.max.x), (room.min.x, room.max.x));
         // Never inverted, however small the panel.
         let tiny = plot_rect(
             &d,
@@ -1899,5 +2316,71 @@ mod tests {
             1.0,
         );
         assert!(tiny.width() >= 0.0 && tiny.height() >= 0.0);
+    }
+
+    #[test]
+    fn two_axes_get_a_map_beside_the_picture_and_one_a_line_below_it() {
+        // The tab at 1280 x 720, under its bar.
+        let body = Rect::from_min_size(Pos2::new(0.0, 130.0), Vec2::new(920.0, 388.0));
+        let two = panes(&doc_2d(), body, [None, None], 1.0);
+        assert!(two.is_wide);
+        assert_eq!(two.view.height(), body.height(), "side by side");
+        let map = plot_rect(&doc_2d(), two.plot, MARGIN_L, 1.0);
+        assert!(
+            map.width() >= MAP_MIN && map.width() == map.height(),
+            "{map:?}"
+        );
+        assert!(two.view.width() >= MIN_PANE);
+
+        let mut one = doc_2d();
+        one.axis_count = 1;
+        let line = panes(&one, body, [None, None], 1.0);
+        assert!(!line.is_wide);
+        assert!((line.plot.height() - LINE_PANE).abs() < 0.01);
+        assert_eq!(line.view.width(), body.width());
+
+        // Too narrow for both beside each other: the map is below, and keeps its size.
+        let narrow = Rect::from_min_size(Pos2::ZERO, Vec2::new(420.0, 700.0));
+        let stacked = panes(&doc_2d(), narrow, [None, None], 1.0);
+        assert!(!stacked.is_wide);
+        assert!(plot_rect(&doc_2d(), stacked.plot, MARGIN_L, 1.0).height() >= MAP_MIN);
+    }
+
+    #[test]
+    fn the_splitter_keeps_room_for_the_map_and_for_the_picture() {
+        let body = Rect::from_min_size(Pos2::ZERO, Vec2::new(920.0, 388.0));
+        let least = MAP_MIN + MARGIN_L + MARGIN_R;
+        let far_right = panes(&doc_2d(), body, [None, Some(1.0)], 1.0);
+        assert_eq!(far_right.plot.width(), least);
+        let far_left = panes(&doc_2d(), body, [None, Some(0.0)], 1.0);
+        assert_eq!(far_left.view.width(), MIN_PANE);
+    }
+
+    #[test]
+    fn the_numbers_of_a_sample_get_a_line_of_their_own_in_a_narrow_panel() {
+        let wide = Columns::new(344.0, 3);
+        assert!(!wide.is_stacked);
+        assert!(wide.clip.1 >= CLIP_MIN);
+        let (last, width) = wide.numbers[2];
+        assert_eq!(
+            last + width,
+            wide.end,
+            "the fields end where those of all rows do"
+        );
+
+        let narrow = Columns::new(244.0, 3);
+        assert!(narrow.is_stacked);
+        assert_eq!(narrow.clip.0 + narrow.clip.1, narrow.end);
+        let (last, width) = narrow.numbers[2];
+        assert!((last + width - narrow.end).abs() < 0.01);
+        // One axis has room in one line a bit sooner.
+        assert!(!Columns::new(284.0, 2).is_stacked);
+    }
+
+    #[test]
+    fn the_value_over_the_picture_is_named_after_the_axis() {
+        assert_eq!(preview_label("Speed"), "Preview speed");
+        assert_eq!(preview_label("Turn rate"), "Preview turn rate");
+        assert_eq!(preview_label("MoveX"), "Preview MoveX");
     }
 }

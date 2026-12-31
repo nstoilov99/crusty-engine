@@ -187,6 +187,23 @@ pub struct CanvasMenu {
     pub snap: bool,
 }
 
+/// A sample that was just added: the list of clips is open for it. Nothing is recorded
+/// until a clip is chosen or the list is left, so that Esc takes it back without a trace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fresh {
+    pub index: usize,
+    /// The panel has opened the list of clips for it.
+    pub is_open: bool,
+}
+
+/// What the preview plays while a sample has no clip: the other samples.
+struct Played {
+    doc: BlendSpaceDoc,
+    compiled: Result<BlendSpace, String>,
+    /// Where each of its samples is in the document.
+    index: Vec<usize>,
+}
+
 /// What a numeric field did this frame (see [`BlendSpaceEditorState::numeric_event`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FieldEvent {
@@ -209,6 +226,10 @@ pub struct BlendSpaceEditorState {
     /// The current document compiled, or why it cannot be. Refreshed after
     /// every doc change; the canvas draws triangles from `Ok`.
     pub compiled: Result<BlendSpace, String>,
+    /// Set while a sample has no clip, which the preview leaves out.
+    played: Option<Played>,
+    /// The sample that waits for its clip.
+    pub fresh: Option<Fresh>,
     /// Selected sample index (session state; ticket 05 drives it from the canvas).
     pub selection: Option<usize>,
     /// Preview input point in axis units (session state; ticket 05).
@@ -265,12 +286,15 @@ impl BlendSpaceEditorState {
 
     pub fn from_doc(doc: BlendSpaceDoc, content_rel: &str) -> Self {
         let compiled = BlendSpace::compile(&doc);
+        let played = played(&doc);
         Self {
             path: content_rel.to_string(),
             doc,
             dirty: false,
             stack: BlendSpaceEditStack::new(),
             compiled,
+            played,
+            fresh: None,
             selection: None,
             preview_point: None,
             drag: None,
@@ -328,8 +352,11 @@ impl BlendSpaceEditorState {
         dt: f32,
     ) {
         if self.preview_stale || self.preview_meshes != mesh_assets {
-            self.preview
-                .rebuild(&self.doc, &self.compiled, mesh_assets, loader);
+            let (doc, compiled) = match &self.played {
+                Some(played) => (&played.doc, &played.compiled),
+                None => (&self.doc, &self.compiled),
+            };
+            self.preview.rebuild(doc, compiled, mesh_assets, loader);
             self.preview_stale = false;
             self.preview_meshes = mesh_assets.to_vec();
         }
@@ -352,7 +379,30 @@ impl BlendSpaceEditorState {
 
     fn recompile(&mut self) {
         self.compiled = BlendSpace::compile(&self.doc);
+        self.played = played(&self.doc);
         self.preview_stale = true;
+    }
+
+    /// What is wrong with the samples, in the words and the numbers of the panel.
+    pub fn problem(&self) -> Option<String> {
+        if self.doc.samples.is_empty() {
+            return None;
+        }
+        let at = |sample: &BlendSample| (sample.x.to_bits(), sample.y.to_bits());
+        let samples = &self.doc.samples;
+        let twice = samples.iter().enumerate().find_map(|(second, sample)| {
+            let first = samples[..second]
+                .iter()
+                .position(|it| at(it) == at(sample))?;
+            Some((first + 1, second + 1))
+        });
+        match (&self.compiled, twice) {
+            (Ok(_), _) => None,
+            (Err(_), Some((first, second))) if self.doc.is_2d() => Some(format!(
+                "Samples {first} and {second} are at the same place. Move one of them."
+            )),
+            (Err(why), _) => Some(why.clone()),
+        }
     }
 
     pub fn save_blocked(&self) -> Option<&'static str> {
@@ -370,6 +420,7 @@ impl BlendSpaceEditorState {
     /// Write the doc back to disk, clearing dirty. Cache invalidation is the
     /// host's job (it owns the resources).
     pub fn save(&mut self, abs_path: &Path) -> Result<(), String> {
+        self.settle_fresh();
         self.field_text = None;
         self.field_drag = None;
         if let Some(reason) = self.save_blocked() {
@@ -391,6 +442,7 @@ impl BlendSpaceEditorState {
     }
 
     pub fn undo(&mut self) {
+        self.settle_fresh();
         self.field_text = None;
         self.field_drag = None;
         if let Some(d) = self.stack.undo(&mut self.doc) {
@@ -400,6 +452,7 @@ impl BlendSpaceEditorState {
     }
 
     pub fn redo(&mut self) {
+        self.settle_fresh();
         self.field_text = None;
         self.field_drag = None;
         if let Some(d) = self.stack.redo(&mut self.doc) {
@@ -417,6 +470,9 @@ impl BlendSpaceEditorState {
         }
         if self.drag.as_ref().is_some_and(|(i, _)| *i >= n) {
             self.drag = None;
+        }
+        if self.fresh.is_some_and(|fresh| fresh.index >= n) {
+            self.fresh = None;
         }
     }
 
@@ -508,19 +564,80 @@ impl BlendSpaceEditorState {
                 }
             }
         }
-        self.add_sample_at(p, false);
+        self.begin_sample_at(p, false);
     }
 
-    /// Append a sample at `p` (snapped unless bypassed) and select it; the
-    /// clip is picked afterwards in the details column.
-    pub fn add_sample_at(&mut self, p: [f32; 2], snap: bool) -> usize {
+    /// A sample at `p` that waits for its clip: the panel opens the list of clips for it.
+    /// It is in the document, and recorded by [`Self::settle_fresh`].
+    pub fn begin_sample_at(&mut self, p: [f32; 2], snap: bool) -> usize {
+        self.settle_fresh();
+        let index = self.doc.samples.len();
+        self.doc.samples.push(self.new_sample(p, snap));
+        self.recompile();
+        self.selection = Some(index);
+        self.fresh = Some(Fresh {
+            index,
+            is_open: false,
+        });
+        index
+    }
+
+    /// The new sample stays: one "Add Sample" entry, with the clip if it has one by now.
+    pub fn settle_fresh(&mut self) {
+        let Some(Fresh { index, .. }) = self.fresh.take() else {
+            return;
+        };
+        if let Some(sample) = self.doc.samples.get(index).cloned() {
+            self.commit(BlendSpaceEdit::AddSample { index, sample });
+        }
+    }
+
+    /// Esc in the list of clips: the new sample goes, and nothing was recorded.
+    pub fn take_back_fresh(&mut self) {
+        let Some(Fresh { index, .. }) = self.fresh.take() else {
+            return;
+        };
+        if index < self.doc.samples.len() {
+            self.doc.samples.remove(index);
+        }
+        self.selection = None;
+        self.recompile();
+    }
+
+    /// Another clip for the sample. For the new one that is the end of adding it.
+    pub fn set_clip(&mut self, index: usize, clip: String) {
+        let Some(sample) = self.doc.samples.get(index).cloned() else {
+            return;
+        };
+        let to = BlendSample {
+            clip,
+            clip_name: None,
+            ..sample
+        };
+        if self.fresh.is_some_and(|fresh| fresh.index == index) {
+            self.doc.samples[index] = to;
+            self.recompile();
+            self.settle_fresh();
+        } else {
+            self.set_sample(index, to, "Set sample clip");
+        }
+    }
+
+    fn new_sample(&self, p: [f32; 2], snap: bool) -> BlendSample {
         let p = self.snap_point(p, snap);
         let y = if self.doc.is_2d() {
             p[1]
         } else {
             (self.doc.axes[1].min + self.doc.axes[1].max) * 0.5
         };
-        let sample = BlendSample::new(p[0], y, "");
+        BlendSample::new(p[0], y, "")
+    }
+
+    /// Append a sample at `p` (snapped unless bypassed) and select it; the
+    /// clip is picked afterwards in the details column.
+    pub fn add_sample_at(&mut self, p: [f32; 2], snap: bool) -> usize {
+        self.settle_fresh();
+        let sample = self.new_sample(p, snap);
         let index = self.doc.samples.len();
         self.doc.samples.push(sample.clone());
         self.commit(BlendSpaceEdit::AddSample { index, sample });
@@ -541,9 +658,18 @@ impl BlendSpaceEditorState {
     /// The samples the preview point blends and their weights (document
     /// indices), empty without a point or a compiled space.
     pub fn preview_weights(&self) -> Vec<(usize, f32)> {
-        match (&self.compiled, self.preview_point) {
-            (Ok(space), Some(p)) => space.weights(p).as_slice().to_vec(),
-            _ => Vec::new(),
+        let Some(p) = self.preview_point else {
+            return Vec::new();
+        };
+        match (&self.played, &self.compiled) {
+            (Some(played), _) => {
+                let weights = played.compiled.as_ref().map(|space| space.weights(p));
+                let weights = weights.map(|it| it.as_slice().to_vec()).unwrap_or_default();
+                let place = |(at, weight): (usize, f32)| (played.index[at], weight);
+                weights.into_iter().map(place).collect()
+            }
+            (None, Ok(space)) => space.weights(p).as_slice().to_vec(),
+            (None, Err(_)) => Vec::new(),
         }
     }
 
@@ -618,6 +744,10 @@ impl BlendSpaceEditorState {
     }
 
     pub fn remove_sample(&mut self, index: usize) {
+        if self.fresh.is_some_and(|fresh| fresh.index == index) {
+            return self.take_back_fresh();
+        }
+        self.settle_fresh();
         if index >= self.doc.samples.len() {
             return;
         }
@@ -936,6 +1066,24 @@ mod tests {
     }
 }
 
+/// The samples that have a clip, if one has none.
+fn played(doc: &BlendSpaceDoc) -> Option<Played> {
+    let has_clip = |at: &usize| !doc.samples[*at].clip.is_empty();
+    let index: Vec<usize> = (0..doc.samples.len()).filter(has_clip).collect();
+    if index.len() == doc.samples.len() {
+        return None;
+    }
+    let doc = BlendSpaceDoc {
+        samples: index.iter().map(|at| doc.samples[*at].clone()).collect(),
+        ..doc.clone()
+    };
+    Some(Played {
+        compiled: BlendSpace::compile(&doc),
+        doc,
+        index,
+    })
+}
+
 /// Which entity a blend space tab previews on: the first selected entity
 /// that has an animation runtime, else the first runtime whose plan
 /// references this blend space. `runtimes` is `(entity bits, references
@@ -1026,6 +1174,62 @@ mod canvas_tests {
         s.undo();
         s.undo();
         assert_eq!(s.doc.samples.len(), 3);
+    }
+
+    #[test]
+    fn a_new_sample_is_recorded_once_and_esc_leaves_nothing() {
+        let mut s = state();
+        let i = s.begin_sample_at([2.6, 0.3], true);
+        assert_eq!(s.fresh.map(|fresh| fresh.index), Some(i));
+        assert_eq!(s.selection, Some(i));
+        assert!(!s.dirty && !s.stack.can_undo(), "it waits for its clip");
+        s.take_back_fresh();
+        assert_eq!(s.doc.samples.len(), 3);
+        assert!(!s.dirty && !s.stack.can_undo() && s.fresh.is_none());
+
+        let i = s.begin_sample_at([2.6, 0.3], true);
+        s.set_clip(i, "d.anim".into());
+        assert!(s.fresh.is_none() && s.dirty);
+        assert_eq!(
+            s.stack.undo_len(),
+            1,
+            "the sample and its clip are one step"
+        );
+        assert_eq!(s.stack.undo_description().as_deref(), Some("Add Sample"));
+        s.undo();
+        assert_eq!(s.doc.samples.len(), 3);
+        s.redo();
+        assert_eq!(s.doc.samples[3].clip, "d.anim");
+
+        // Left without a clip, by a click elsewhere or the next edit: it stays, as one step.
+        let j = s.begin_sample_at([1.0, 0.0], true);
+        s.remove_sample(0);
+        assert!(s.fresh.is_none());
+        assert_eq!(s.stack.undo_len(), 3);
+        assert!(s.doc.samples[j - 1].clip.is_empty());
+    }
+
+    #[test]
+    fn a_sample_without_a_clip_leaves_the_preview_as_it_was() {
+        let mut s = state();
+        s.set_preview([4.0, 0.0]);
+        let before = s.preview_weights();
+        s.begin_sample_at([3.0, 0.0], true);
+        assert_eq!(s.preview_weights(), before, "the new sample is not blended");
+        s.take_back_fresh();
+        assert_eq!(s.preview_weights(), before);
+    }
+
+    #[test]
+    fn two_samples_at_one_place_are_named() {
+        let mut s = state();
+        assert_eq!(s.problem(), None);
+        s.add_sample_at([6.0, 1.0], true);
+        let problem = s.problem().expect("a problem");
+        assert!(
+            problem.starts_with("Samples 3 and 4 are at the same place"),
+            "{problem}"
+        );
     }
 
     #[test]
