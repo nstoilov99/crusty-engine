@@ -924,6 +924,21 @@ impl<'a> HintStrip<'a> {
         }
     }
 
+    /// All of them, in as many lines as `width` needs: for a panel, where a hint that is
+    /// left out cannot be read anywhere else.
+    pub fn show_wrapped(self, ui: &mut Ui, width: f32) {
+        let mut rest = self.hints;
+        while !rest.is_empty() {
+            let mut count = 1;
+            while count < rest.len() && HintStrip::new(&rest[..count + 1]).width(ui) <= width {
+                count += 1;
+            }
+            let line = ui.allocate(Vec2::new(width, Self::HEIGHT));
+            HintStrip::new(&rest[..count]).show_in(ui, line);
+            rest = &rest[count..];
+        }
+    }
+
     /// From the left of `rect`, in the middle of its height.
     pub fn show_in(self, ui: &mut Ui, rect: Rect) {
         let style = ui.style();
