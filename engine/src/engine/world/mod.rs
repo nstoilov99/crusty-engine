@@ -7,6 +7,7 @@ pub mod flight;
 pub mod ground;
 pub mod lifecycle;
 pub mod near;
+mod paint;
 mod props;
 pub mod sectors;
 pub mod streamer;

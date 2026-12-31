@@ -26,6 +26,7 @@ use std::time::Instant;
 
 use super::changes::{Change, Changed, StagedPiece};
 use super::ground::{Ground, Piece};
+use super::paint::{repaint, PaintJob, PaintPages, Painted, Repaint, StagedSector};
 use super::props::{PropJob, Props};
 use super::sectors::{Sectors, Wanted};
 use super::streamer::{diff_ops, Fault, LoadedWorld, Part, StreamOps, WorldStreamer, ZoneChanged};
@@ -46,6 +47,10 @@ pub(super) enum Work {
     Chunk { path: String, hash: Option<u64> },
     /// The small ones of a sector.
     Props(PropJob),
+    /// What a sector is painted with.
+    Paint(PaintJob),
+    /// Sectors that somebody painted on.
+    Repaint(Repaint),
     /// The ground with other heights.
     Change {
         ground: Arc<Ground>,
@@ -67,6 +72,8 @@ pub(super) enum Made {
     CellMesh(Result<StagedGpuMesh, String>),
     Chunk(Result<Box<LoadedChunk>, String>),
     Props(Result<StagedProps, String>),
+    Paint(Result<StagedSector, String>),
+    Repaint(Result<Painted, String>),
     Change(Result<Changed, String>),
 }
 
@@ -103,6 +110,8 @@ impl Job {
                 Made::Chunk(guarded(|| read_chunk(&path, hash).map(Box::new)))
             }
             Work::Props(job) => Made::Props(guarded(|| job.run())),
+            Work::Paint(job) => Made::Paint(guarded(|| job.run())),
+            Work::Repaint(sectors) => Made::Repaint(guarded(|| repaint(sectors))),
         };
         Done {
             id,
@@ -228,6 +237,8 @@ pub struct Runtime {
     pub(super) sectors: Sectors,
     /// If the world has some, and they could be loaded.
     pub(super) props: Option<Props>,
+    /// If the world has some.
+    pub(super) paint: Option<PaintPages>,
     pub(super) change: Change,
 
     // Collision chunks
@@ -280,18 +291,30 @@ impl Runtime {
                 let props = self.props.as_ref();
                 props.is_some_and(|it| it.is_asked(done.coord, done.id))
             }
+            Made::Paint(_) => {
+                let paint = self.paint.as_ref();
+                paint.is_some_and(|it| it.is_asked(done.coord, done.id))
+            }
             Made::Change(_) => self.change.is_job(done.id),
+            Made::Repaint(_) => self.paint.as_ref().is_some_and(|it| it.is_job(done.id)),
         }
     }
 
     fn wanted(&self, camera: Vec3) -> Vec<Wanted> {
         let lacks_props = |at| self.props.as_ref().is_some_and(|it| it.is_absent(at));
-        self.sectors.wanted(camera, lacks_props)
+        let lacks_paint = |at| self.paint.as_ref().is_some_and(|it| it.is_absent(at));
+        self.sectors.wanted(camera, |at| {
+            [
+                lacks_props(at).then_some(Wanted::Props(at)),
+                lacks_paint(at).then_some(Wanted::Paint(at)),
+            ]
+        })
     }
 
     fn waiting(&self) -> usize {
         let of_props = |at| self.props.as_ref().is_some_and(|it| it.is_waiting(at));
-        self.sectors.waiting(of_props)
+        let of_paint = |at| self.paint.as_ref().is_some_and(|it| it.is_waiting(at));
+        self.sectors.waiting(|at| of_props(at) || of_paint(at))
     }
 
     /// The number that its result comes with.
@@ -326,14 +349,16 @@ impl WorldStreamer {
         self.runtime.ready.len()
     }
 
-    /// Whether a sector near the camera does not show its cells or its props yet, the ground
-    /// does not have its new heights, or collision around the player is not there. What failed
+    /// Whether a sector near the camera does not show its cells, its props or all of its paint
+    /// yet, the ground does not have its new heights or paint, or collision around the player is not there. What failed
     /// to load does not count.
     pub fn is_loading(&self) -> bool {
-        self.runtime.loading || self.runtime.change.is_under_way()
+        let rt = &self.runtime;
+        let is_painting = rt.paint.as_ref().is_some_and(PaintPages::is_changing);
+        rt.loading || rt.change.is_under_way() || is_painting
     }
 
-    /// How many sectors near the camera wait for their cells or their props.
+    /// How many sectors near the camera wait for their cells, their props or their paint.
     pub fn waiting_sectors(&self) -> usize {
         self.runtime.waiting()
     }
@@ -371,6 +396,7 @@ impl WorldStreamer {
             self.end_change();
             self.show_sectors(ctx);
             self.show_props(ctx);
+            self.show_paint(ctx);
         }
         let Some(chunks) = self.wanted_chunks(center_cell) else {
             return StreamingFrameOutput::default();
@@ -381,17 +407,23 @@ impl WorldStreamer {
         self.collect_results();
         self.finish_change(ctx);
         self.start_change(ctx.geometry);
+        self.finish_painting();
+        self.start_painting();
         if self.synchronous {
             self.collect_results();
             self.finish_change(ctx);
+            self.finish_painting();
         }
         let rt = &mut self.runtime;
         rt.sectors.look_around(views, self.whole_ground);
         if let Some(props) = &mut rt.props {
             props.look_around(|at| rt.sectors.is_near(at));
         }
-        self.forget_undesired(&chunks.loads);
         let camera = views.first().map_or(center, |view| view.camera_position);
+        if let Some(paint) = &mut rt.paint {
+            paint.look_around(rt.sectors.distances(camera));
+        }
+        self.forget_undesired(&chunks.loads);
         let wanted = self.runtime.wanted(camera);
         self.dispatch(&wanted, &chunks.loads, ctx.geometry);
         self.collect_results();
@@ -433,8 +465,9 @@ impl WorldStreamer {
     }
 
     /// Goes on with `new`, which is the same world cooked again: its cells stay, and only
-    /// chunks that are others are read again, or that failed. It also keeps its heights: give
-    /// it others with [`set_heights`](Self::set_heights). False if more of it changed; then it
+    /// chunks that are others are read again, or that failed. It also keeps its heights and its
+    /// paint: give it others with [`set_heights`](Self::set_heights) and
+    /// [`set_paint`](Self::set_paint). False if more of it changed; then it
     /// has to be loaded anew.
     pub fn replace_chunks(&mut self, mut new: LoadedWorld, ctx: &mut StreamingCtx<'_>) -> bool {
         let is_same = |old: &&LoadedWorld| {
@@ -458,6 +491,7 @@ impl WorldStreamer {
         for coord in others {
             self.unload_chunk(coord, ctx);
         }
+        new.paint = self.world.take().and_then(|old| old.paint);
         self.world = Some(new);
         let rt = &mut self.runtime;
         rt.failed_chunks.clear();
@@ -483,7 +517,8 @@ impl WorldStreamer {
         } else {
             let max = self.config.max_in_flight;
             // A change of the ground has a place of its own, or a brush would leave none.
-            let changes = usize::from(rt.change.has_job());
+            let is_painting = rt.paint.as_ref().is_some_and(PaintPages::has_job);
+            let changes = usize::from(rt.change.has_job()) + usize::from(is_painting);
             (max + changes).saturating_sub(rt.workers().under_way)
         };
         for &coord in chunk_loads {
@@ -511,10 +546,11 @@ impl WorldStreamer {
                 return;
             }
             let (part, coord) = match wanted {
-                Wanted::Cell(at) => (Part::Ground, at),
-                Wanted::Props(at) => (Part::Props, at),
+                Wanted::Cell(at) => (Some(Part::Ground), at),
+                Wanted::Props(at) => (Some(Part::Props), at),
+                Wanted::Paint(at) => (None, at),
             };
-            if is_held_back(&mut self.fault, part, coord) {
+            if part.is_some_and(|part| is_held_back(&mut self.fault, part, coord)) {
                 continue;
             }
             match wanted {
@@ -535,6 +571,15 @@ impl WorldStreamer {
                         props.asked(coord, id);
                     }
                 }
+                Wanted::Paint(_) => {
+                    let pages = rt.paint.as_ref().zip(world.paint.as_ref());
+                    let job = pages.and_then(|(pages, paint)| pages.near_job(paint, coord));
+                    let Some(job) = job else { continue };
+                    let id = rt.start(coord, Work::Paint(job));
+                    if let Some(paint) = &mut rt.paint {
+                        paint.asked(coord, id);
+                    }
+                }
             }
             room -= 1;
         }
@@ -549,6 +594,11 @@ impl WorldStreamer {
                 done.due = rt.frame + u64::from(self.slow);
                 match done.made {
                     Made::Change(_) => rt.change.ready = Some(done),
+                    Made::Repaint(_) => {
+                        if let Some(paint) = &mut rt.paint {
+                            paint.is_ready(done);
+                        }
+                    }
                     _ => rt.ready.push_back(done),
                 }
             }
@@ -576,7 +626,7 @@ impl WorldStreamer {
             } else if let Some(done) = is_due.then(|| rt.ready.pop_front()).flatten() {
                 let sector = match done.made {
                     Made::CellMesh(_) => Some(sector_of(done.coord)),
-                    Made::Chunk(_) | Made::Props(_) | Made::Change(_) => None,
+                    _ => None,
                 };
                 self.apply_load(done, ctx);
                 // Its last cell has come.
@@ -609,8 +659,14 @@ impl WorldStreamer {
                     rt.warn(format!("props of sector {coord}: {e}"));
                 }
             }
-            // It has its own way: `finish_change`.
-            Made::Change(_) => {}
+            Made::Paint(staged) => {
+                let came = rt.paint.as_mut().map(|it| it.came(coord, staged));
+                if let Some(Err(e)) = came {
+                    rt.warn(format!("the paint of sector {coord}: {e}"));
+                }
+            }
+            // They have their own way: `finish_change` and `finish_painting`.
+            Made::Change(_) | Made::Repaint(_) => {}
             Made::Chunk(chunk) => {
                 rt.chunks_in_flight.remove(&coord);
                 match chunk {
@@ -642,6 +698,7 @@ impl WorldStreamer {
         self.end_change();
         self.remove_sectors(ctx);
         self.remove_props(ctx);
+        self.runtime.paint = None;
         self.runtime.has_begun = false;
         let mut chunks: Vec<IVec2> = self.runtime.resident_chunks.iter().copied().collect();
         chunks.sort_by_key(|c| (c.y, c.x));

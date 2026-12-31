@@ -2546,9 +2546,10 @@ impl App {
                 }
             }
         }
+        let streamer = &self.core.world_streamer;
         let errors = crate::asset_resolve::resolve_materials(
             self.core.game_world.hecs(),
-            self.core.world_streamer.prop_materials(),
+            streamer.prop_materials().chain(streamer.paint_materials()),
             &self.core.asset_manager,
             &mut self.core.materials,
         );
@@ -3133,6 +3134,7 @@ impl App {
         } else {
             Default::default()
         };
+        let paint = (self.core.world_streamer).frame_paint(&self.core.materials);
         let prepared = render_loop::prepare_mesh_data(
             self.core.game_world.hecs(),
             &self.core.asset_manager,
@@ -3144,6 +3146,7 @@ impl App {
             self.core.output.checks(self.core.frame_number),
             false,
             &outlined,
+            paint.as_ref(),
         )?;
         let (light_data, sky) = self.outdoor_light.prepare(self.core.game_world.hecs());
         // Here and not after the interface: what that adds has no transform yet.
@@ -3294,6 +3297,7 @@ impl App {
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
         let streamer = &self.core.world_streamer;
+        packet.paint = paint;
         packet.props =
             streamer.frame_props(self.core.draw_list.forced_level, &self.core.materials)?;
         packet.local_lights = local_lights;

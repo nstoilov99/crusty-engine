@@ -638,6 +638,7 @@ impl RenderThread {
                         match deferred_renderer.render(
                             &packet.meshes,
                             packet.props.as_ref(),
+                            packet.paint.as_ref(),
                             &packet.materials,
                             &packet.light_data,
                             packet.sky.as_ref(),
@@ -822,6 +823,7 @@ impl RenderThread {
                     match deferred_renderer.render(
                         &packet.meshes,
                         packet.props.as_ref(),
+                        packet.paint.as_ref(),
                         &packet.materials,
                         &packet.light_data,
                         packet.sky.as_ref(),
@@ -1605,6 +1607,7 @@ mod tests {
         use crate::engine::rendering::rendering_3d::material::solid_texture;
         use crate::engine::rendering::rendering_3d::{
             CullCheck, DrawnMesh, InstanceData, Material, SkinningBackend, Vertex3D, NO_LAST,
+            NO_PAINT,
         };
         let Some(gpu) = GpuContext::for_tests() else {
             return;
@@ -1665,6 +1668,7 @@ mod tests {
                 rank: 0,
                 last: NO_LAST,
                 shadows: 0,
+                paint: NO_PAINT,
             }];
             skinning.write_instances(&instances).expect("an instance");
             let mut packet = empty_packet(&store, frame_number);

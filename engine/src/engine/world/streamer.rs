@@ -7,10 +7,11 @@
 //! M2 collision loading: warn + degrade, never crash.
 
 use super::ground::{Ground, Piece};
+use super::paint::{read_list, GroundPaint};
 use super::props;
 use crate::engine::assets::asset_source;
 use crate::engine::assets::Model;
-use crate::engine::collision::{collision_dir_rel, scene_name, world_manifest_rel};
+use crate::engine::collision::{collision_dir_rel, paint_list_rel, scene_name, world_manifest_rel};
 use crate::engine::ecs::events::Event;
 use game_shared::collision::format::CollisionManifest;
 use game_shared::props::Prop;
@@ -74,6 +75,8 @@ pub struct LoadedWorld {
     pub ground: Arc<Ground>,
     /// Those that are drawn wherever the camera is. `None` if there are none, or no file.
     pub large_props: Option<Vec<Prop>>,
+    /// `None` if nobody has painted on it: each sector has the material of its heights.
+    pub paint: Option<GroundPaint>,
 }
 
 impl LoadedWorld {
@@ -214,6 +217,12 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
     let (terrain, missing) = Terrain::read(&manifest.sectors, |path| {
         asset_source::read_bytes(path).map_err(|e| e.to_string())
     });
+    let list = paint_list_rel(scene_relative).filter(|path| asset_source::exists(path));
+    let paint = list.and_then(|path| {
+        let paint = read_list(&path, &name, &manifest);
+        let paint = paint.map_err(|e| warnings.push(format!("{path}: {e} — no paint")));
+        paint.ok()
+    });
     drop(saves);
     warnings.extend(missing.iter().map(|e| format!("{e} — no ground there")));
 
@@ -232,6 +241,7 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
             cooked_chunks,
             ground: Arc::new(Ground::new(terrain)),
             large_props,
+            paint,
         }),
         WorldLoadReport {
             warnings,
@@ -562,6 +572,7 @@ pub(super) mod tests {
             cooked_chunks: coords.map(|at| (at, 0)).collect(),
             ground: Arc::new(Ground::new(terrain)),
             large_props: None,
+            paint: None,
             manifest: WorldManifest {
                 version: WORLD_MANIFEST_VERSION,
                 scene: "scenes/test.scene".into(),
