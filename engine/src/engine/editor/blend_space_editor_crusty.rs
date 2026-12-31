@@ -445,6 +445,7 @@ fn samples(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFie
         state.remove_sample(i);
     }
     if Button::new("Add sample")
+        .takes_focus(false)
         .icon(fields.icons.get("add").copied())
         .show(ui)
         .clicked

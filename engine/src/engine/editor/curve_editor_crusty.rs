@@ -216,6 +216,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
     let add = Rect::from_min_size(Pos2::new(head.max.x - h, head.min.y), Vec2::splat(h));
     ui.name_next("add track");
     let start = Button::new("")
+        .takes_focus(false)
         .icon(icons.get("add").copied())
         .tooltip("Add track")
         .at(add)
@@ -235,6 +236,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
                 .show_full(ui);
             ui.name_next("confirm track");
             let add = Button::new("")
+                .takes_focus(false)
                 .icon(icons.get("add").copied())
                 .tooltip("Add track (Enter)")
                 .exact_size(Vec2::splat(h))

@@ -158,6 +158,7 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
                     slots.remove(i);
                 }
                 if Button::new("Add slot")
+                    .takes_focus(false)
                     .icon(icons.get("add").copied())
                     .show(ui)
                     .clicked
@@ -177,6 +178,7 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
                 section(ui, "Import", |ui| {
                     fact(ui, "Scale", format!("{}×", data.scale));
                     if Button::new("Reimport")
+                        .takes_focus(false)
                         .icon(icons.get("refresh").copied())
                         .tooltip("Refresh from the source file")
                         .show(ui)
