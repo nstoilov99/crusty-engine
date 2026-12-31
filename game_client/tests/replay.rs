@@ -1302,8 +1302,7 @@ mod editor {
             (frame: 3, do: Click(widget: "menu/Help")),
             (frame: 7, do: Click(widget: "menu/Help/Start Screen")),
             (frame: 12, do: AssertNamed),
-            // Basic, Empty, Open Scene, Project Settings.
-            (frame: 12, do: Tap(key: Tab)),
+            // Basic has the keyboard: Empty, Open Scene, Project Settings.
             (frame: 14, do: Tap(key: Tab)),
             (frame: 16, do: Tap(key: Tab)),
             (frame: 18, do: Tap(key: Tab)),
@@ -1313,8 +1312,8 @@ mod editor {
             (frame: 24, do: Tap(key: Tab)),
             (frame: 26, do: Tap(key: Tab)),
             (frame: 28, do: Tap(key: Tab)),
-            (frame: 32, do: Click(widget: "Start/samples/Graph demo")),
-            (frame: 37, do: AssertWidget(widget: "Start/samples/Graph demo", exists: false)),
+            (frame: 32, do: Click(widget: "Start/samples/Graph Demo")),
+            (frame: 37, do: AssertWidget(widget: "Start/samples/Graph Demo", exists: false)),
         ])"#;
         let dir = scratch("low-start-screen");
         let mut command = client();
