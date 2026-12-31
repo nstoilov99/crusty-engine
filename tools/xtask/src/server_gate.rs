@@ -653,6 +653,13 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         .map_err(at(&lock))?;
     lock.try_lock()
         .map_err(|_| "another server-gate is running on this machine")?;
+    // Before what takes hours. Somebody who names a scenario looks at that one.
+    let is_whole = SCENARIOS
+        .iter()
+        .all(|name| args.scenarios.iter().any(|it| it == name));
+    if is_whole && !crate::verify::run(&["--server".into()])? {
+        return Ok(false);
+    }
     let programs = Programs {
         bots: build_tool("net_bots", "net_bots", true)?,
         filler: Filler::build(true, Division::One, DATABASE)?,

@@ -7,6 +7,9 @@
 //!
 //! With `--packaged` it packages the game and runs it from there, in an empty
 //! folder, against the same goldens.
+//!
+//! With `--server` it runs the scenarios that need a game server, and only those: CI has no
+//! SpacetimeDB. `cargo xtask server-gate` begins with them.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -17,6 +20,7 @@ use std::process::Command;
 use golden_image::{Image, Tolerance, compare, read_png, write_png};
 use serde::{Deserialize, Serialize};
 
+use crate::game_server::GameServer;
 use crate::package::Packaged;
 use crate::project::{
     Profile, build, changed_files, copy_project, cpu_model, project_files, read_json, root,
@@ -78,10 +82,11 @@ struct Mode {
     images: bool,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 struct Options {
     bless: bool,
     packaged: bool,
+    server: bool,
     names: Vec<String>,
 }
 
@@ -89,11 +94,14 @@ impl Options {
     fn parse(args: &[String], reference_platform: bool) -> Result<Self, String> {
         let (flags, names): (Vec<_>, Vec<_>) =
             args.iter().cloned().partition(|a| a.starts_with('-'));
-        let known = ["--bless", "--packaged"];
+        let known = ["--bless", "--packaged", "--server"];
         if let Some(unknown) = flags.iter().find(|flag| !known.contains(&flag.as_str())) {
             return Err(format!("unknown option {unknown}\n{}", crate::USAGE));
         }
-        let [bless, packaged] = known.map(|known| flags.iter().any(|flag| flag == known));
+        let [bless, packaged, server] = known.map(|known| flags.iter().any(|flag| flag == known));
+        if packaged && server {
+            return Err("the scenarios with a server need the editor, which no package has".into());
+        }
         if bless && packaged {
             return Err("goldens are blessed from the project, not from a package".into());
         }
@@ -105,8 +113,14 @@ impl Options {
         Ok(Self {
             bless,
             packaged,
+            server,
             names,
         })
+    }
+
+    /// Whether it is about every scenario that has no server.
+    fn is_whole(&self) -> bool {
+        self.names.is_empty() && !self.server
     }
 
     /// The scenarios asked for, grouped by feature set so each is built once.
@@ -130,6 +144,16 @@ impl Options {
                     "{} needs the editor or files of the harness: a package has neither",
                     scenario.name
                 ));
+            }
+            let has_server = !scenario.server.is_empty();
+            if named && has_server != self.server {
+                return Err(match has_server {
+                    true => format!("{} needs --server", scenario.name),
+                    false => format!("{} has no server", scenario.name),
+                });
+            }
+            if has_server != self.server {
+                continue;
             }
             if named || self.names.is_empty() && (!self.packaged || scenario.runs_packaged()) {
                 groups
@@ -157,12 +181,12 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let groups = options.select(scenarios)?;
     let reference_file = golden_root.join("reference.json");
     let mut recorded: Option<Reference> = read_json(&reference_file)?;
-    let blessing_all = options.bless && options.names.is_empty();
+    let blessing_all = options.bless && options.is_whole();
     let mut out_root = target_dir(root)?.join("visual");
     if options.packaged {
         out_root.push("packaged");
     }
-    if options.names.is_empty() {
+    if options.is_whole() {
         // A full run leaves nothing of an earlier one for CI to upload.
         let _ = fs::remove_dir_all(&out_root);
     }
@@ -220,7 +244,19 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             }
             let world = scenario.big_world.map(big_world::small).transpose()?;
             let from = copy.as_ref().or(world.as_ref()).unwrap_or(&from);
+            let server = match scenario.server.is_empty() {
+                true => None,
+                false => Some(GameServer::start()?),
+            };
+            args.extend(server.iter().flat_map(GameServer::client_args));
             let captured = capture(from, &client, &args, &dirs.out);
+            let captured = match &server {
+                Some(server) => captured.and_then(|capture| {
+                    server.check(&scenario.server)?;
+                    Ok(capture)
+                }),
+                None => captured,
+            };
             let captured = match (&copy, &before_in_copy) {
                 (Some(copy), Some(before)) => captured.and_then(|capture| {
                     let written = changed_files(before, &project_files(copy)?);
@@ -278,6 +314,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             write_json(&reference_file, reference)?;
             let Reference { device, driver } = reference;
             println!("\nreference.json now records {driver} on {device}");
+            println!("next, for the scenarios with a server: cargo xtask verify --server --bless");
         } else {
             println!("\nreference.json was not updated: bless every scenario again");
         }
@@ -651,6 +688,15 @@ fn capture(from: &Path, client: &Path, args: &[String], out: &Path) -> Result<Ca
     let _ = fs::remove_dir_all(out);
     let mut command = Command::new(client);
     command.current_dir(from).args(args);
+    // What the editor runs of it is that of this checkout, also from the copy of a project.
+    let project = root().join("Cargo.toml");
+    command.env(
+        "CARGO_ALIAS_XTASK",
+        format!(
+            "run --quiet --package xtask --manifest-path {} --",
+            project.display()
+        ),
+    );
     use_lavapipe(&mut command);
     let output = command.output().map_err(at(client))?;
     if !output.status.success() {
@@ -730,6 +776,7 @@ mod tests {
             golden_of: None,
             writes: vec![],
             big_world: None,
+            server: Default::default(),
         }
     }
 
@@ -792,12 +839,18 @@ mod tests {
             parsed,
             Options {
                 bless: true,
-                packaged: false,
-                names: strings(&["greybox"])
+                names: strings(&["greybox"]),
+                ..Options::default()
             }
         );
         assert!(Options::parse(&strings(&["--blesss"]), true).is_err());
-        assert!(Options::parse(&strings(&["--bless", "--packaged"]), true).is_err());
+        for other in ["--bless", "--server"] {
+            assert!(Options::parse(&strings(&[other, "--packaged"]), true).is_err());
+        }
+        let parse = |args: &[&str]| Options::parse(&strings(args), true).expect("parses");
+        assert!(parse(&["--bless"]).is_whole());
+        assert!(!parse(&["--bless", "--server"]).is_whole());
+        assert!(!parse(&["--bless", "greybox"]).is_whole());
     }
 
     #[test]
@@ -822,11 +875,7 @@ mod tests {
                 .map(|(features, group)| (features, group.into_iter().map(|s| s.name).collect()))
                 .collect::<Vec<(Vec<String>, Vec<String>)>>()
         };
-        let everything = Options {
-            bless: false,
-            packaged: false,
-            names: vec![],
-        };
+        let everything = Options::default();
         assert_eq!(
             names(&everything),
             [
@@ -835,18 +884,16 @@ mod tests {
             ]
         );
         let one = Options {
-            bless: false,
-            packaged: false,
             names: strings(&["editor_b"]),
+            ..Options::default()
         };
         assert_eq!(
             names(&one),
             [(strings(&["editor"]), strings(&["editor_b"]))]
         );
         let unknown = Options {
-            bless: false,
-            packaged: false,
             names: strings(&["nope"]),
+            ..Options::default()
         };
         assert!(
             unknown
@@ -867,12 +914,10 @@ mod tests {
         let editor = scenario("editor", &["editor"], &[0]);
         let all = vec![editor, flight, preset, scenario("game", &[], &[0])];
         let select = |names: &[&str]| {
-            let names = strings(names);
-            let (bless, packaged) = (false, true);
             Options {
-                bless,
-                packaged,
-                names,
+                packaged: true,
+                names: strings(names),
+                ..Options::default()
             }
             .select(all.clone())
         };
@@ -881,6 +926,34 @@ mod tests {
         assert_eq!(names, ["game"]);
         for name in ["editor", "flight", "preset"] {
             assert!(select(&[name]).is_err(), "{name}");
+        }
+    }
+
+    /// CI has no SpacetimeDB, so a run without `--server` says nothing of them.
+    #[test]
+    fn those_with_a_server_run_only_when_asked_for() {
+        let mut demo = scenario("demo", &["editor"], &[0]);
+        demo.server.insert("SELECT 1".into(), "[[1]]".into());
+        let all = vec![demo, scenario("game", &[], &[0])];
+        let select = |server: bool, names: &[&str]| {
+            let names = strings(names);
+            let options = Options {
+                server,
+                names,
+                ..Options::default()
+            };
+            let groups = options.select(all.clone()).ok()?;
+            let names = groups.into_values().flatten().map(|s| s.name);
+            Some(names.collect::<Vec<_>>())
+        };
+        for server in [false, true] {
+            let (own, other) = match server {
+                true => ("demo", "game"),
+                false => ("game", "demo"),
+            };
+            assert_eq!(select(server, &[]), Some(strings(&[own])));
+            assert_eq!(select(server, &[own]), Some(strings(&[own])));
+            assert_eq!(select(server, &[other]), None);
         }
     }
 

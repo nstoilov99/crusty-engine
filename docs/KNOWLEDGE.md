@@ -914,8 +914,11 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   stand-in. `ComponentRegistry::read` gives both together; never save or copy the Rust component alone.
 - **Change a component of the scene through its value** (`ComponentType::read`, then `insert`), as a
   `ChangeCommand` does. Rust does not see what nobody knows, such as an item between two others of a list.
-- **A field of the scene file, the prefab file, an entity itself or its `Parent` entry that nobody knows is lost at the
-  next save,** and the load says so. Only what is in a component is kept.
+- **A field outside the components that nobody knows is kept too:** of an entity or its `Parent` entry in `KeptData` (`UnknownFields`), of a change of
+  an instance in its `Override`, and of the whole file or its `editor` part in `EditorData`. What reads a new part of these
+  files calls `read_unknown`, and what writes it `write_unknown`. Refused is what a save could not write back: a field whose key
+  is no name, and in an instance what only an object has, `components` or a `type` in the parent. A damaged value of a known part, such as text where
+  `editor` has a list, is left out, and the load says so.
 - **What a file means that leaves a field out is not always the default of a new component:** a
   body without `linear_damping` has 0, a new one 0.05. That is `missing`.
 - **`Data` has to be in scope** for `to_value` and `from_value`; `EntityData::with` and `get` need
@@ -1413,6 +1416,12 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **Add a scenario** to your track's file in `tests/visual/`, run
   `cargo xtask verify --bless <name>`, look at the capture, and commit the
   new folder under `tests/visual/golden/`.
+- **A scenario with a server** (`server: {"<SQL>": "<rows as JSON>"}`) runs only with `cargo xtask verify --server`,
+  which runs no other. Each one gets a server on a free port, with the module, the world and the abilities of this
+  checkout, and is the server of the editor's Play settings. The run works on a copy of the project, publishes
+  what it saved there, and then the database has to give those answers and still have the same module. It needs `spacetime`, so CI does
+  not run it: run it after a change to the table editor, `publish-data` or the abilities on the server. The path of the checkout must have
+  no space in it.
 - **`--bless` does not get past everything.** A counter above its scenario's
   `limits` and an image that differs from the scenario in `golden_of` still
   fail.
@@ -1686,15 +1695,13 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   name and then path, and the Preview plays on the fixed time step.
 - **What no test opens.** Their hand-drawn parts were given names by
   reading the code; nothing checks them.
-  - A plugin's panel: no plugin registers one in an `editor` build.
-  - In the graph editor: comments, the shortcut sheet, the wire and
-    annotation menus, the error list, the Get/Set popup of a dropped
-    variable, the confirm dialogs, a rule opened full size, and the
-    instance pickers and PAUSED banner, which need a running graph.
-  - In the Inspector: the Animation Player (no entity of the test scene
-    has one) and the Particle Effect's Rendering group, closed by default.
-  - The rename field of an asset or a folder, and the Plugins page's
-    "Disable anyway" prompt.
+  - A plugin's panel: no plugin registers one in an `editor` build. The test
+    for it needs `--features editor,dev_nodes`, which the gate does not
+    build: `cargo test -p game_client --features editor,dev_nodes --test panels`.
+  - The Animation Player in the Inspector: no entity of the test scene has
+    one.
+  - In the graph editor: the questions before the fields of an event change,
+    and before the unused nodes are purged.
 
 ## Smoke Test Gotchas (M11.5)
 
@@ -2200,7 +2207,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 
 ## Server Gate Gotchas (M13.1)
 
-- **`cargo xtask server-gate` measures the server.** Each scenario gets a new
+- **`cargo xtask server-gate` measures the server.** Without the name of a scenario it begins with `cargo xtask verify --server`,
+  and stops if that fails. Each scenario gets a new
   server on port 3190 with a new database and 2,000 offline players, 60 s to
   warm up, and one window of 10 minutes. `--minutes 1 uniform-250` is a quick look,
   `hotspot-150` another crowd, `--offline 0` a database without old players,

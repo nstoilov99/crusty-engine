@@ -184,6 +184,7 @@ pub fn make_prefab(
     let mut new = EntityData::new(&*first.name).with_id(id);
     new.link = Some(link);
     new.parent = first.parent.take();
+    new.unknown.parent = std::mem::take(&mut first.unknown.parent);
     if let Some(link) = &mut first.link {
         (link.position, link.rotation) = (None, None);
     }
