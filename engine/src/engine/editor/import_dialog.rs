@@ -97,10 +97,13 @@ impl ImportDialogState {
         let Some(preview) = &self.preview else {
             return self.format_name().to_string();
         };
+        // In a line of words the groups of a number have a comma: the thin space of the
+        // tables is one pixel wide in this face, and "49112" is what one reads.
+        let grouped = |count: usize| group_digits(count as u64).replace('\u{2009}', ",");
         let count = |count: usize, one: &str| match count {
             0 => None,
             1 => Some(format!("1 {one}")),
-            count => Some(format!("{} {one}s", group_digits(count as u64))),
+            count => Some(format!("{} {one}s", grouped(count))),
         };
         let parts = [
             Some(self.format_name().to_string()),
@@ -143,7 +146,7 @@ mod tests {
             size: Vec3::new(1.0, 2.0, 3.0),
         });
         let words =
-            "FBX \u{b7} 2 meshes \u{b7} 1\u{2009}000\u{2009}000 triangles \u{b7} 1 material \u{b7} 1 clip";
+            "FBX \u{b7} 2 meshes \u{b7} 1,000,000 triangles \u{b7} 1 material \u{b7} 1 clip";
         assert_eq!(state.contents(), words);
     }
 
