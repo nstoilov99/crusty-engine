@@ -157,7 +157,7 @@ fn v3(slug: &str, label: &str) -> PinDescriptor {
 /// "act on that one" is the same pin.
 fn entity_in() -> PinDescriptor {
     PinDescriptor::new("entity", "Entity", PinType::Entity)
-        .with_doc("Leave unconnected to act on this graph's own entity")
+        .with_doc("Not connected: the entity that this graph is on")
 }
 
 struct Desc {
@@ -272,7 +272,7 @@ fn control() -> Vec<NodeDescriptor> {
             BRANCH,
             "Branch",
             "Flow",
-            "Continues on True or False",
+            "Goes on at True or at False, depending on the condition.",
             vec![exec_in(), b("condition", "Condition", false)],
             vec![exec("true", "True"), exec("false", "False")],
         ),
@@ -280,7 +280,7 @@ fn control() -> Vec<NodeDescriptor> {
             SEQUENCE,
             "Sequence",
             "Flow",
-            "Runs each connected output in order, each to completion",
+            "Runs what is connected to its outputs, one after the other.",
             vec![exec_in()],
             SEQUENCE_PINS
                 .iter()
@@ -292,7 +292,7 @@ fn control() -> Vec<NodeDescriptor> {
             FOR_LOOP,
             "For Loop",
             "Flow",
-            "Runs the body once per index from First to Last inclusive",
+            "Runs Loop Body once for each whole number from First to Last.",
             vec![exec_in(), i("first", "First", 0), i("last", "Last", 0)],
             vec![
                 exec("body", "Loop Body"),
@@ -304,7 +304,7 @@ fn control() -> Vec<NodeDescriptor> {
             WHILE_LOOP,
             "While Loop",
             "Flow",
-            "Runs the body while Condition is true, re-checking it each pass",
+            "Repeats Loop Body for as long as the condition is true.",
             vec![exec_in(), b("condition", "Condition", false)],
             vec![exec("body", "Loop Body"), exec("completed", "Completed")],
         ),
@@ -312,7 +312,7 @@ fn control() -> Vec<NodeDescriptor> {
             DELAY,
             "Delay",
             "Flow",
-            "Waits, then continues.",
+            "Waits for some seconds, then goes on.",
             vec![exec_in(), f("duration", "Duration", 0.2)],
             vec![PinDescriptor::new(EXEC_OUT_PIN, "Completed", PinType::Exec)],
         ),
@@ -326,8 +326,8 @@ fn control() -> Vec<NodeDescriptor> {
             TIMELINE_TYPE_ID,
             "Timeline",
             "Flow",
-            "Plays a .curve over time: Update fires every tick with the track \
-             values, Finished fires once at the end",
+            "Plays a curve. Update runs every frame with the values of the curve, \
+             Finished once at the end.",
             vec![
                 exec(TIMELINE_PLAY_PIN, "Play"),
                 exec(TIMELINE_REVERSE_PIN, "Reverse"),
@@ -345,7 +345,7 @@ fn control() -> Vec<NodeDescriptor> {
             GATE,
             "Gate",
             "Flow",
-            "Passes Enter through to Exit only while open",
+            "Lets the graph go on only while it is open. Open and Close switch it.",
             vec![
                 exec("enter", "Enter"),
                 exec("open", "Open"),
@@ -359,7 +359,7 @@ fn control() -> Vec<NodeDescriptor> {
             DO_ONCE,
             "Do Once",
             "Flow",
-            "Passes the first Enter through, then nothing until Reset",
+            "Goes on the first time only, until Reset runs.",
             vec![
                 exec("enter", "Enter"),
                 exec("reset", "Reset"),
@@ -371,7 +371,7 @@ fn control() -> Vec<NodeDescriptor> {
             FLIP_FLOP,
             "Flip Flop",
             "Flow",
-            "Alternates between A and B on each entry",
+            "Runs A the first time, B the second time, then A again.",
             vec![exec_in()],
             vec![exec("a", "A"), exec("b", "B"), b("is_a", "Is A", false)],
         ),
@@ -387,7 +387,7 @@ fn control() -> Vec<NodeDescriptor> {
                 id,
                 name,
                 category: "Flow",
-                doc: "Runs the body once per element of the array",
+                doc: "Runs Loop Body once for each element of the list.",
                 pure: false,
                 deterministic: true,
                 inputs: vec![
@@ -430,7 +430,7 @@ fn control() -> Vec<NodeDescriptor> {
             id,
             name,
             "Flow",
-            "Picks one of two values from a condition",
+            "Gives the first value while the condition is true, else the second one.",
             vec![
                 b("condition", "Condition", false),
                 pin("if_true", "If True", ty.clone()).with_default(default.clone()),
@@ -448,7 +448,7 @@ fn logic_math() -> Vec<NodeDescriptor> {
             AND,
             "And",
             "Logic",
-            "True when both inputs are true",
+            "True when both values are true.",
             vec![b("a", "A", false), b("b", "B", false)],
             vec![b("result", "Result", false)],
         ),
@@ -456,7 +456,7 @@ fn logic_math() -> Vec<NodeDescriptor> {
             OR,
             "Or",
             "Logic",
-            "True when either input is true",
+            "True when at least one of the values is true.",
             vec![b("a", "A", false), b("b", "B", false)],
             vec![b("result", "Result", false)],
         ),
@@ -464,7 +464,7 @@ fn logic_math() -> Vec<NodeDescriptor> {
             NOT,
             "Not",
             "Logic",
-            "Inverts a boolean",
+            "Turns true into false, and false into true.",
             vec![b("a", "A", false)],
             vec![b("result", "Result", false)],
         ),
@@ -472,7 +472,7 @@ fn logic_math() -> Vec<NodeDescriptor> {
             LERP_FLOAT,
             "Lerp (Float)",
             "Math",
-            "Blends A to B by Alpha, clamped to 0..1",
+            "Gives a value between A and B. Alpha 0 is A, 1 is B, 0.5 is halfway.",
             vec![f("a", "A", 0.0), f("b", "B", 1.0), f("alpha", "Alpha", 0.0)],
             vec![f("result", "Result", 0.0)],
         ),
@@ -480,7 +480,7 @@ fn logic_math() -> Vec<NodeDescriptor> {
             CLAMP_FLOAT,
             "Clamp (Float)",
             "Math",
-            "Constrains a value to Min..Max",
+            "Keeps a number between Min and Max.",
             vec![
                 f("value", "Value", 0.0),
                 f("min", "Min", 0.0),
@@ -492,7 +492,7 @@ fn logic_math() -> Vec<NodeDescriptor> {
             CLAMP_INT,
             "Clamp (Int)",
             "Math",
-            "Constrains a value to Min..Max",
+            "Keeps a number between Min and Max.",
             vec![
                 i("value", "Value", 0),
                 i("min", "Min", 0),
@@ -504,7 +504,7 @@ fn logic_math() -> Vec<NodeDescriptor> {
             RANDOM_FLOAT,
             "Random Float",
             "Math",
-            "A random value in Min..Max from the instance's seeded generator",
+            "Gives a random number between Min and Max.",
             vec![f("min", "Min", 0.0), f("max", "Max", 1.0)],
             vec![f("value", "Value", 0.0)],
         ),
@@ -512,7 +512,7 @@ fn logic_math() -> Vec<NodeDescriptor> {
             RANDOM_INT,
             "Random Int",
             "Math",
-            "A random value in Min..Max inclusive, from the instance's seeded generator",
+            "Gives a random whole number from Min to Max.",
             vec![i("min", "Min", 0), i("max", "Max", 1)],
             vec![i("value", "Value", 0)],
         ),
@@ -536,7 +536,7 @@ fn logic_math() -> Vec<NodeDescriptor> {
             id,
             name,
             "Logic",
-            "Compares two values with the chosen operator",
+            "Compares two numbers, and is true when the comparison is right.",
             vec![
                 pin("a", "A", ty.clone()).with_default(default.clone()),
                 pin("b", "B", ty).with_default(default),
@@ -550,10 +550,14 @@ fn logic_math() -> Vec<NodeDescriptor> {
     }
     // Arithmetic: one node per operation, per type. No polymorphism (D9).
     for (id, name, doc) in [
-        (ADD_INT, "Add (Int)", "a + b"),
-        (SUB_INT, "Subtract (Int)", "a - b"),
-        (MUL_INT, "Multiply (Int)", "a * b"),
-        (DIV_INT, "Divide (Int)", "a / b, and 0 when b is 0"),
+        (ADD_INT, "Add (Int)", "Adds two numbers."),
+        (SUB_INT, "Subtract (Int)", "Subtracts B from A."),
+        (MUL_INT, "Multiply (Int)", "Multiplies two numbers."),
+        (
+            DIV_INT,
+            "Divide (Int)",
+            "Divides A by B. The result is 0 when B is 0.",
+        ),
     ] {
         v.push(pure(
             id,
@@ -568,10 +572,14 @@ fn logic_math() -> Vec<NodeDescriptor> {
         ));
     }
     for (id, name, doc) in [
-        (ADD_FLOAT, "Add (Float)", "a + b"),
-        (SUB_FLOAT, "Subtract (Float)", "a - b"),
-        (MUL_FLOAT, "Multiply (Float)", "a * b"),
-        (DIV_FLOAT, "Divide (Float)", "a / b, and 0 when b is 0"),
+        (ADD_FLOAT, "Add (Float)", "Adds two numbers."),
+        (SUB_FLOAT, "Subtract (Float)", "Subtracts B from A."),
+        (MUL_FLOAT, "Multiply (Float)", "Multiplies two numbers."),
+        (
+            DIV_FLOAT,
+            "Divide (Float)",
+            "Divides A by B. The result is 0 when B is 0.",
+        ),
     ] {
         v.push(pure(
             id,
@@ -602,7 +610,7 @@ fn data() -> Vec<NodeDescriptor> {
             MAKE_VEC3,
             "Make Vec3",
             "Data",
-            "Builds a vector from components — X forward, Y right, Z up",
+            "Makes a position or a direction from three numbers. X is forward, Y right, Z up.",
             vec![f("x", "X", 0.0), f("y", "Y", 0.0), f("z", "Z", 0.0)],
             vec![v3("result", "Result")],
         ),
@@ -610,7 +618,7 @@ fn data() -> Vec<NodeDescriptor> {
             BREAK_VEC3,
             "Break Vec3",
             "Data",
-            "Splits a vector into components — X forward, Y right, Z up",
+            "Takes a position or a direction apart. X is forward, Y right, Z up.",
             vec![v3("value", "Value")],
             vec![f("x", "X", 0.0), f("y", "Y", 0.0), f("z", "Z", 0.0)],
         ),
@@ -618,7 +626,7 @@ fn data() -> Vec<NodeDescriptor> {
             INT_TO_FLOAT,
             "To Float (Int)",
             "Data",
-            "An Int as a Float",
+            "Turns a whole number into one with decimals.",
             vec![i("value", "Value", 0)],
             vec![f("result", "Result", 0.0)],
         ),
@@ -626,7 +634,7 @@ fn data() -> Vec<NodeDescriptor> {
             FLOAT_TO_INT,
             "To Int (Float)",
             "Data",
-            "A Float as an Int, truncated toward zero",
+            "Turns a number into a whole one, without its decimals: 2.9 is 2.",
             vec![f("value", "Value", 0.0)],
             vec![i("result", "Result", 0)],
         ),
@@ -634,7 +642,7 @@ fn data() -> Vec<NodeDescriptor> {
             INT_TO_STRING,
             "To String (Int)",
             "Data",
-            "An Int as text",
+            "Turns a whole number into text.",
             vec![i("value", "Value", 0)],
             vec![s("text", "Text")],
         ),
@@ -642,7 +650,7 @@ fn data() -> Vec<NodeDescriptor> {
             FLOAT_TO_STRING,
             "To String (Float)",
             "Data",
-            "A Float as text",
+            "Turns a number into text.",
             vec![f("value", "Value", 0.0)],
             vec![s("text", "Text")],
         ),
@@ -650,7 +658,7 @@ fn data() -> Vec<NodeDescriptor> {
             BOOL_TO_STRING,
             "To String (Bool)",
             "Data",
-            "A Bool as 'true' or 'false'",
+            "Turns true or false into text.",
             vec![b("value", "Value", false)],
             vec![s("text", "Text")],
         ),
@@ -663,7 +671,7 @@ fn effects() -> Vec<NodeDescriptor> {
             PRINT,
             "Print",
             "Data",
-            "Writes a line to the console",
+            "Writes a line of text to the Console.",
             vec![exec_in(), s("text", "Text")],
             vec![exec_out()],
         ),
@@ -671,10 +679,10 @@ fn effects() -> Vec<NodeDescriptor> {
             EMIT_EVENT,
             "Emit Event",
             "Event",
-            "Queues a custom event on this graph for the next tick",
+            "Runs the Custom Event with this name in the same graph, in the next frame.",
             vec![
                 exec_in(),
-                s("name", "Name").with_doc("Must match a Custom Event node's name"),
+                s("name", "Name").with_doc("The name of a Custom Event node"),
             ],
             vec![exec_out()],
         ),
@@ -682,26 +690,25 @@ fn effects() -> Vec<NodeDescriptor> {
             SPAWN_PREFAB,
             "Spawn Prefab",
             "Gameplay",
-            "Spawns a prefab and hands back a handle to it",
+            "Puts a new copy of a prefab into the world.",
             vec![
                 exec_in(),
                 // There is no `Asset` pin type; the path is a String and the
                 // stored constant may be a `PropValue::Asset`, which is what
                 // the editor's asset field writes.
-                s("path", "Prefab").with_doc("Content-relative path to a .prefab"),
+                s("path", "Prefab").with_doc("The prefab, by its path in the content folder"),
                 v3("position", "Position"),
             ],
             vec![
                 exec_out(),
-                pin("spawned", "Spawned", PinType::Entity)
-                    .with_doc("Usable immediately; bound to a real entity when the spawn applies"),
+                pin("spawned", "Spawned", PinType::Entity).with_doc("The new entity"),
             ],
         ),
         impure(
             DESTROY_ENTITY,
             "Destroy Entity",
             "Gameplay",
-            "Removes an entity from the world",
+            "Removes an entity from the world.",
             vec![exec_in(), entity_in()],
             vec![exec_out()],
         ),
@@ -709,7 +716,7 @@ fn effects() -> Vec<NodeDescriptor> {
             GET_SELF,
             "Get Self",
             "Gameplay",
-            "The entity this graph is attached to",
+            "Gives the entity that this graph is on.",
             vec![],
             vec![pin("self", "Self", PinType::Entity)],
         ),
@@ -717,7 +724,7 @@ fn effects() -> Vec<NodeDescriptor> {
             GET_POSITION,
             "Get Position",
             "Spatial",
-            "An entity's world position",
+            "Tells where an entity is in the world.",
             vec![entity_in()],
             vec![v3("position", "Position")],
         ),
@@ -725,7 +732,7 @@ fn effects() -> Vec<NodeDescriptor> {
             SET_POSITION,
             "Set Position",
             "Spatial",
-            "Moves an entity",
+            "Moves an entity to a position.",
             vec![exec_in(), entity_in(), v3("position", "Position")],
             vec![exec_out()],
         ),
@@ -733,7 +740,7 @@ fn effects() -> Vec<NodeDescriptor> {
             GET_TRANSFORM,
             "Get Transform",
             "Spatial",
-            "An entity's world position, rotation and scale",
+            "Tells where an entity is, how it is turned and how large it is.",
             vec![entity_in()],
             vec![
                 v3("position", "Position"),
@@ -747,7 +754,7 @@ fn effects() -> Vec<NodeDescriptor> {
             SET_TRANSFORM,
             "Set Transform",
             "Spatial",
-            "Sets an entity's position, rotation and scale",
+            "Moves, turns and scales an entity.",
             vec![
                 exec_in(),
                 entity_in(),

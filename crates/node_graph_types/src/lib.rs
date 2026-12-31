@@ -30,7 +30,7 @@ pub mod std_events;
 pub mod std_nodes;
 pub mod validate;
 
-pub use descriptors::{DocDescriptors, NodeKind};
+pub use descriptors::{label_of_slug, DocDescriptors, NodeKind};
 pub use doc::{
     CommentBox, Edge, GraphDoc, GraphRealm, GraphRegion, GroupBox, IfacePin, NodeInst, NodeRealm,
     PinType, PropValue, VarDecl, COMMENT_FONT_SCALE_MAX, COMMENT_FONT_SCALE_MIN, GRAPH_DOC_VERSION,
