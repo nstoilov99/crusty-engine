@@ -22,7 +22,7 @@ use super::profiler::data::{
     FrameBarScale, FrameHistoryMode, FrameStatistics, ProfileFrame, ProfileScope, ProfilerSettings,
     ProfilerState, ProfilerView, SortColumn, SortDirection,
 };
-use super::profiler::scope_colors::{darken, dim_color, lighten, scope_color};
+use super::profiler::scope_colors::scope_category;
 use super::profiler::{budget, ProfilerPanel};
 use super::theme::Palette;
 
@@ -513,6 +513,13 @@ fn zoom_center(state: &mut ProfilerState, width: f32, factor: f64) {
 // ── flamegraph ──────────────────────────────────────────────────────────────
 
 struct FgCtx {
+    text: Color,
+    secondary: Color,
+    error: Color,
+    background: Color,
+    neutral: Color,
+    edge: f32,
+    font: f32,
     origin_x: f32,
     zoom: f64,
     start_ms: f64,
@@ -613,6 +620,24 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         centered_message(ui, "No frame selected");
         return;
     };
+    if !state.filter_text.is_empty() {
+        let query = state.filter_text.to_lowercase();
+        if !frame
+            .threads
+            .iter()
+            .flat_map(|t| &t.scopes)
+            .any(|s| s.matches_filter_recursive(&query))
+        {
+            let rect = Rect::from_min_max(ui.cursor(), ui.available().max);
+            if EmptyState::new("No matching scopes")
+                .button(Button::new("Clear search"))
+                .show(ui, rect)
+            {
+                state.filter_text.clear();
+            }
+            return;
+        }
+    }
     if frame.threads.iter().all(|t| t.scopes.is_empty()) {
         centered_message(ui, "No profiling data in this frame");
         return;
@@ -725,7 +750,15 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let pointer = ui.ctx().input.pointer_pos;
     let shift_down = ui.ctx().input.modifiers.contains(Modifiers::SHIFT);
 
+    let style = ui.style();
     let fg = FgCtx {
+        text: style.palette.text,
+        secondary: style.palette.text_secondary,
+        error: Palette::invariant_status().error,
+        background: style.palette.window,
+        neutral: style.palette.stroke_strong,
+        edge: style.metrics.edge_accent,
+        font: style.fonts.body,
         origin_x: content.min.x + left_margin,
         zoom,
         start_ms,
@@ -755,7 +788,7 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         p.rect_filled(content, 0.0, fg_bg);
 
         // Grid lines.
-        let spacing = nice_spacing(zoom);
+        let spacing = nice_spacing(zoom).max(state.settings.grid_spacing_ms as f64);
         let sub = state.settings.sub_grid_divisions;
         let first = (start_ms / spacing).floor() * spacing;
         let visible_range = width as f64 / zoom;
@@ -833,9 +866,7 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                 y += 4.0 * s;
                 continue;
             }
-            for scope in &thread.scopes {
-                draw_scope(&mut p, &fg, scope, 0, y, false, &mut hovered);
-            }
+            draw_scopes(&mut p, &fg, &thread.scopes, y, false, &mut hovered);
             y += (thread.max_depth + 1) as f32 * row_h + 8.0 * s;
         }
     }
@@ -858,7 +889,7 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             1.0,
             ax_stroke,
         );
-        let spacing = nice_spacing(zoom);
+        let spacing = nice_spacing(zoom).max(state.settings.grid_spacing_ms as f64);
         let first = (start_ms / spacing).floor() * spacing;
         let visible_range = width as f64 / zoom;
         let mut t = first;
@@ -982,7 +1013,7 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             let factor = if sd.y > 0.0 { 1.15 } else { 0.87 };
             zoom_about(state, factor, center_ms, width, time_range);
         } else {
-            state.scroll_offset_y = (state.scroll_offset_y - sd.y).clamp(0.0, max_scroll);
+            state.scroll_offset_y = (state.scroll_offset_y - sd.y * 20.0).clamp(0.0, max_scroll);
         }
     }
 
@@ -1008,7 +1039,9 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         if zoom_out {
             zoom_about(state, 0.8, center_ms, width, time_range);
         }
-        if left || right {
+        if shift_down && (left || right) {
+            step_scope(state, &frame, right, width, content.height());
+        } else if left || right {
             let delta = visible * 0.1 * if left { -1.0 } else { 1.0 };
             state.flamegraph_pan_ms = start_ms + delta;
             state.flamegraph_zoom = zoom;
@@ -1033,6 +1066,7 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                     state.collapsed_threads.insert(name.clone());
                 }
             } else if let Some(h) = &hovered {
+                state.is_paused = true;
                 state.push_breadcrumb(h.name.clone(), h.start_ms, h.duration_ms);
                 let visible = h.duration_ms / 0.6;
                 state.flamegraph_zoom = (width as f64 / visible).clamp(1.0, 10_000_000.0);
@@ -1052,104 +1086,190 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     }
 }
 
-fn draw_scope(
+fn draw_scopes(
     p: &mut Painter,
     fg: &FgCtx,
-    scope: &ProfileScope,
-    depth: usize,
-    base_y: f32,
+    scopes: &[ProfileScope],
+    y: f32,
     ancestor_match: bool,
     hovered: &mut Option<HoveredScope>,
 ) {
-    let rel_start_ms = (scope.start_ns - fg.t0_ns) as f64 / 1e6;
-    let rel_end_ms = rel_start_ms + scope.duration_ms();
-    let x0 = fg.origin_x + ((rel_start_ms - fg.start_ms) * fg.zoom) as f32;
-    let x1 = fg.origin_x + ((rel_end_ms - fg.start_ms) * fg.zoom) as f32;
-    if x1 < fg.content.min.x || x0 > fg.content.max.x {
+    let row_h = 20.0 * fg.s;
+    if y > fg.content.max.y {
         return;
     }
-    let row_h = 20.0 * fg.s;
-    let w = x1 - x0;
-    let y = base_y + depth as f32 * row_h;
-    let rect = Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x1, y + row_h - 2.0 * fg.s));
-    let visible_v = rect.max.y >= fg.content.min.y && rect.min.y <= fg.content.max.y;
-
-    if w >= 2.0 * fg.s && visible_v {
-        let mut c = scope_color(scope.duration_ms(), &fg.settings);
-        // A match keeps its whole subtree bright (ancestor_match), not just
-        // the path of ancestors above it — dimming children of a match reads
-        // as a broken vertical stripe.
-        if !fg.filter.is_empty() && !ancestor_match && !scope.matches_filter_recursive(&fg.filter) {
-            c = dim_color(c, 0.7);
+    let x = |ns: i64| fg.origin_x + (((ns - fg.t0_ns) as f64 / 1e6 - fg.start_ms) * fg.zoom) as f32;
+    let mut i = 0;
+    while i < scopes.len() {
+        let scope = &scopes[i];
+        let start = x(scope.start_ns);
+        let mut end = x(scope.start_ns + scope.duration_ns);
+        let compact = end - start < 6.0;
+        let begin = i;
+        i += 1;
+        // A run of sub-pixel calls gets one target. Zooming it reveals the individual calls.
+        if compact {
+            while let Some(next) = scopes.get(i) {
+                if x(next.start_ns) > end + 2.0 || next.duration_ms() * fg.zoom >= 6.0 {
+                    break;
+                }
+                end = x(next.start_ns + next.duration_ns);
+                i += 1;
+            }
         }
-        let is_hover = fg
-            .pointer
-            .is_some_and(|pt| rect.contains(pt) && fg.content.contains(pt));
-        if is_hover {
-            c = lighten(c, 0.2);
-            *hovered = Some(HoveredScope {
-                name: scope.name.to_string(),
-                location: scope.location.to_string(),
-                start_ms: rel_start_ms,
-                duration_ms: scope.duration_ms(),
-                children: scope.children.len(),
-                rect,
-            });
+        if end < fg.content.min.x || start > fg.content.max.x {
+            continue;
         }
-        p.rect_filled(rect, Rounding::same(3.0 * fg.s), c);
-        p.rect_stroke(rect, Rounding::same(3.0 * fg.s), 1.0, darken(c, 0.3));
-
-        if w > 40.0 * fg.s {
-            let label = if w > 150.0 * fg.s {
-                format!("{} ({:.2} ms)", scope.name, scope.duration_ms())
-            } else if w > 80.0 * fg.s {
-                scope.name.to_string()
+        let group = &scopes[begin..i];
+        let last = &scopes[i - 1];
+        let duration = (last.start_ns + last.duration_ns - scope.start_ns) as f64 / 1e6;
+        let faded = !fg.filter.is_empty()
+            && !ancestor_match
+            && !group.iter().any(|s| s.matches_filter_recursive(&fg.filter));
+        let next = scopes.get(i).map_or(fg.content.max.x, |s| x(s.start_ns));
+        let right = if compact {
+            end.max((start + 18.0).min(next))
+        } else {
+            end
+        };
+        let rect = Rect::from_min_max(
+            Pos2::new(start, y),
+            Pos2::new(right.max(start + 1.0), y + row_h - 2.0),
+        );
+        if rect.max.y >= fg.content.min.y {
+            let (hue, limit) = scope_category(&scope.name);
+            let budget = limit.unwrap_or(fg.settings.slow_threshold_ms as f64);
+            let over = !compact && duration > budget;
+            let mut fill = if compact {
+                fg.neutral
             } else {
-                let max_chars = ((w - 10.0 * fg.s) / (6.0 * fg.s)) as usize;
-                let n = scope.name.chars().count();
-                if n > max_chars && max_chars > 3 {
-                    let cut: String = scope.name.chars().take(max_chars - 3).collect();
-                    format!("{cut}...")
+                fg.background.lerp(hue.deep, 0.44)
+            };
+            if faded {
+                fill = fill.lerp(fg.background, 0.75);
+            }
+            let hover = fg.pointer.is_some_and(|pt| rect.contains(pt));
+            if hover {
+                fill = fill.lerp(fg.text, 0.08);
+                let name = if group.len() > 1 {
+                    format!("{} scopes", group.len())
                 } else {
                     scope.name.to_string()
-                }
-            };
-            // sRGB u8 luminance for contrast (matches the historical
-            // reference — computed in gamma space, not linear).
-            let [cr, cg, cb, _] = c.to_srgb_u8();
-            let lum = 0.299 * cr as f32 + 0.587 * cg as f32 + 0.114 * cb as f32;
-            let tc = if lum > 140.0 {
-                Color::BLACK
-            } else {
-                Color::WHITE
-            };
+                };
+                let location = if group.len() > 1 {
+                    group
+                        .iter()
+                        .take(6)
+                        .map(|s| format!("{} · {:.3} ms", s.name, s.duration_ms()))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                } else {
+                    format!("{}\nBudget {:.2} ms", scope.location, budget)
+                };
+                *hovered = Some(HoveredScope {
+                    name,
+                    location,
+                    start_ms: (scope.start_ns - fg.t0_ns) as f64 / 1e6,
+                    duration_ms: duration,
+                    children: group.iter().map(|s| s.children.len()).sum(),
+                    rect,
+                });
+            }
+            p.rect_filled(rect, 2.0, fill);
+            if !faded && !compact {
+                let edge = Rect::from_min_size(rect.min, Vec2::new(fg.edge, rect.height()));
+                p.rect_filled(edge, 0.0, if over { fg.error } else { hue.bright });
+            }
             let clip = rect.intersect(fg.content);
-            p.paint_mut().push(PaintCmd::PushClip(clip));
-            let tx = rect.min.x.max(fg.content.min.x) + 4.0 * fg.s;
-            p.text(
-                Pos2::new(tx, text_y(rect, 11.0 * fg.s)),
-                &label,
-                11.0 * fg.s,
-                tc,
-                None,
-            );
-            p.paint_mut().push(PaintCmd::PopClip);
+            if clip.width() > 15.0 {
+                let text = if compact {
+                    "…".into()
+                } else if clip.width() > 150.0 {
+                    format!("{} ({duration:.2} ms)", scope.name)
+                } else {
+                    scope.name.to_string()
+                };
+                let inset = if compact { 3.0 } else { 6.0 };
+                let label = p.elide(
+                    &text,
+                    fg.font,
+                    (clip.width() - inset - 2.0).max(0.0),
+                    Elide::End,
+                );
+                p.paint_mut().push(PaintCmd::PushClip(clip));
+                p.text(
+                    Pos2::new(clip.min.x + inset, text_y(rect, fg.font)),
+                    &label,
+                    fg.font,
+                    if faded { fg.secondary } else { fg.text },
+                    None,
+                );
+                p.paint_mut().push(PaintCmd::PopClip);
+            }
+        }
+        for item in group {
+            let matched =
+                ancestor_match || (!fg.filter.is_empty() && item.matches_filter(&fg.filter));
+            draw_scopes(p, fg, &item.children, y + row_h, matched, hovered);
         }
     }
+}
 
-    let child_ancestor_match =
-        ancestor_match || (!fg.filter.is_empty() && scope.matches_filter(&fg.filter));
-    for child in &scope.children {
-        draw_scope(
-            p,
-            fg,
-            child,
-            depth + 1,
-            base_y,
-            child_ancestor_match,
-            hovered,
-        );
+/// Step in tree order, including calls too short to get their own hit target.
+fn step_scope(
+    state: &mut ProfilerState,
+    frame: &ProfileFrame,
+    forward: bool,
+    width: f32,
+    height: f32,
+) {
+    fn collect<'a>(
+        list: &mut Vec<(&'a ProfileScope, f32)>,
+        scopes: &'a [ProfileScope],
+        y: f32,
+        query: &str,
+    ) {
+        for scope in scopes {
+            if query.is_empty() || scope.matches_filter(query) {
+                list.push((scope, y));
+            }
+            collect(list, &scope.children, y + 20.0, query);
+        }
     }
+    let mut order = Vec::new();
+    let mut y = 0.0;
+    let query = state.filter_text.to_lowercase();
+    for thread in &frame.threads {
+        y += 22.0;
+        if state.collapsed_threads.contains(&thread.name) {
+            y += 4.0;
+            continue;
+        }
+        collect(&mut order, &thread.scopes, y, &query);
+        y += (thread.max_depth + 1) as f32 * 20.0 + 8.0;
+    }
+    if order.is_empty() {
+        return;
+    }
+    let (begin, _) = frame_range(frame);
+    let at = |scope: &ProfileScope| (scope.start_ns - begin) as f64 / 1e6;
+    let current = state.breadcrumb_path.last().and_then(|b| {
+        order
+            .iter()
+            .position(|(s, _)| at(s) == b.start_ms && *s.name == b.name)
+    });
+    let len = order.len();
+    let i = if forward {
+        current.map_or(0, |i| (i + 1) % len)
+    } else {
+        (current.unwrap_or(0) + len - 1) % len
+    };
+    let (scope, y) = order[i];
+    state.is_paused = true;
+    state.breadcrumb_path.clear();
+    state.push_breadcrumb(scope.name.to_string(), at(scope), scope.duration_ms());
+    state.navigate_to_breadcrumb(0, width);
+    state.scroll_offset_y = (y - height * 0.5).max(0.0);
 }
 
 // ── table view (redesigned) ─────────────────────────────────────────────────
@@ -1864,6 +1984,9 @@ fn info_popup(ui: &mut Ui, s: f32, state: &mut ProfilerState, anchor: Pos2) {
             section(ui, s, "flame", |ui| {
                 Label::new("Drag - Pan the view").color(dim).show(ui);
                 Label::new("Ctrl+Scroll - Zoom at cursor")
+                    .color(dim)
+                    .show(ui);
+                Label::new("Shift+Left or Right - Step through scopes")
                     .color(dim)
                     .show(ui);
                 Label::new("Click scope - Zoom to fit").color(dim).show(ui);
