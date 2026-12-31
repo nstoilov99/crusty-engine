@@ -1803,7 +1803,7 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             state.user_zoomed = true;
         }
         if up || down {
-            let delta = 50.0 * s * if up { -1.0 } else { 1.0 };
+            let delta = 2.0 * row_h * if up { -1.0 } else { 1.0 };
             state.scroll_offset_y = (state.scroll_offset_y + delta).clamp(0.0, max_scroll);
         }
     }
