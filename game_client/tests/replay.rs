@@ -773,7 +773,7 @@ mod editor {
                 "(frame: 27, do: Click(widget: \"{TAB}/points/2\")),
                  (frame: 32, do: AssertNamed),
                  (frame: 32, do: AssertWidget(widget: \"{TAB}/Axes/x axis/Range/Maximum\", value: \"6.00\")),
-                 (frame: 32, do: AssertWidget(widget: \"{TAB}/samples/2/Rate\", value: \"1.0 ×\")),
+                 (frame: 32, do: AssertWidget(widget: \"{TAB}/samples/2/Rate\", value: \"×1.0\")),
                  (frame: 33, do: Click(widget: \"{TAB}/samples/2/clip\")),
                  (frame: 38, do: AssertNamed),
                  (frame: 38, do: AssertWidget(widget: \"{TAB}/samples/2/clip/anims|Idle.anim\")),",
