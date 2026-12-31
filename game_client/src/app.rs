@@ -9335,8 +9335,15 @@ impl App {
                 }
                 _ => continue,
             };
-            // Ctrl+C in a field is about its text.
-            if !typing && !dialog && !menu && self.play_mode() == PlayMode::Edit {
+            // Buttons and checkboxes keep Tab focus. They have no text
+            // history of their own, so Ctrl+Z still belongs to the document.
+            let gui = self.crusty_gui.context();
+            let history = matches!(edit, EditorAction::Undo | EditorAction::Redo)
+                && !letter
+                && !gui.text_was_focused()
+                && !gui.text_focused()
+                && self.edit_target_document().is_some();
+            if (!typing || history) && !dialog && !menu && self.play_mode() == PlayMode::Edit {
                 self.handle_editor_action(edit);
             }
         }
