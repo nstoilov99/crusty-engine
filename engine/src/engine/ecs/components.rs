@@ -261,7 +261,7 @@ pub struct DirectionalLight {
     #[schema(range(0.0..=10.0))]
     pub intensity: f32,
     /// What it shines on throws shadows.
-    #[schema(label = "Shadow", group = "Shadow")]
+    #[schema(label = "Cast Shadows", group = "Shadow")]
     pub shadow_enabled: bool,
     /// How far off its surface a point's shadow is looked up, so that the surface
     /// does not shade itself. In texels of the shadow map.

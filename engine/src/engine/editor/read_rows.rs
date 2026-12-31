@@ -465,32 +465,7 @@ impl<'a> ReadRows<'a> {
 
     fn number(&mut self, ui: &mut Ui, about: &About<'_>, number: String, unit: &str) {
         self.row(ui, about, |_, ui, room| {
-            let room = slot(ui, room);
-            let pieces = with_unit(ui, &number, unit);
-            // The unit is at the end, as in the field.
-            let whole = joined(&pieces);
-            let (number, unit) = pieces.split_at(1);
-            let width = |ui: &mut Ui, piece: &Piece| {
-                let font = ui.style().fonts.body;
-                let mut painter = ui.painter();
-                painter
-                    .measure_text_family(piece.text.trim_start(), font, None, piece.family)
-                    .x
-            };
-            let unit_w = unit.first().map_or(0.0, |unit| width(ui, unit));
-            let number_w = number.first().map_or(0.0, |number| width(ui, number));
-            if unit_w == 0.0 || number_w + 6.0 + unit_w > room.width() {
-                read_out(ui, room, &pieces, &whole);
-                return;
-            }
-            read_out(ui, room, number, &whole);
-            let at = Rect::from_min_max(Pos2::new(room.max.x - unit_w, room.min.y), room.max);
-            let unit = Piece {
-                text: unit[0].text.trim_start().into(),
-                family: unit[0].family,
-                color: unit[0].color,
-            };
-            paint_piece(ui, at, &unit);
+            number_slot(ui, room, &number, unit)
         });
     }
 
@@ -640,9 +615,39 @@ fn with_unit(ui: &Ui, number: &str, unit: &str) -> Vec<Piece> {
     ]
 }
 
+/// A number that cannot be changed now, where its field is: the unit is at the end, as in
+/// the field.
+pub(super) fn number_slot(ui: &mut Ui, room: Rect, number: &str, unit: &str) {
+    let room = slot(ui, room);
+    let pieces = with_unit(ui, number, unit);
+    let whole = joined(&pieces);
+    let (number, unit) = pieces.split_at(1);
+    let width = |ui: &mut Ui, piece: &Piece| {
+        let font = ui.style().fonts.body;
+        let mut painter = ui.painter();
+        painter
+            .measure_text_family(piece.text.trim_start(), font, None, piece.family)
+            .x
+    };
+    let unit_w = unit.first().map_or(0.0, |unit| width(ui, unit));
+    let number_w = number.first().map_or(0.0, |number| width(ui, number));
+    if unit_w == 0.0 || number_w + 6.0 + unit_w > room.width() {
+        read_out(ui, room, &pieces, &whole);
+        return;
+    }
+    read_out(ui, room, number, &whole);
+    let at = Rect::from_min_max(Pos2::new(room.max.x - unit_w, room.min.y), room.max);
+    let unit = Piece {
+        text: unit[0].text.trim_start().into(),
+        family: unit[0].family,
+        color: unit[0].color,
+    };
+    paint_piece(ui, at, &unit);
+}
+
 /// The quiet ground of a value that cannot be changed now: where its field is, without
 /// the border of one. Returns the room for the text on it.
-fn slot(ui: &mut Ui, room: Rect) -> Rect {
+pub(super) fn slot(ui: &mut Ui, room: Rect) -> Rect {
     let fill = ui.style().palette.input;
     ui.painter().rect_filled(room, 3.0, fill);
     Rect::from_min_max(

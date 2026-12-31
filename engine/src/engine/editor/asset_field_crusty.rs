@@ -41,8 +41,8 @@ fn flat_color(pixels: &[u8]) -> Option<Color> {
     let first = pixels.first_chunk::<4>()?;
     // Enough to tell a plain picture from one with something in it.
     let step = (pixels.len() / 4 / 64).max(1);
-    let is_near = |pixel: &[u8]| pixel.iter().zip(first).all(|(a, b)| a.abs_diff(*b) <= 3);
-    let mut samples = pixels.chunks_exact(4).step_by(step);
+    let is_near = |pixel: &[u8; 4]| pixel.iter().zip(first).all(|(a, b)| a.abs_diff(*b) <= 3);
+    let mut samples = pixels.as_chunks::<4>().0.iter().step_by(step);
     let [r, g, b, _] = *first;
     samples
         .all(is_near)

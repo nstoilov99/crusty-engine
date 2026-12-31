@@ -15,8 +15,8 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, Checkbox, CollapsingHeader, ComboBox, DragValue, Label, Popup,
-    ScrollArea, SelectableValue, TextEdit,
+    format_number, show_tooltip_for, Button, Checkbox, CollapsingHeader, ComboBox, DragValue,
+    Label, Popup, ScrollArea, SelectableValue, TextEdit,
 };
 use hecs::Entity;
 use schema::{Field, Kind, Schema, Step, Type, Value};
@@ -38,7 +38,7 @@ use super::object_values_crusty::{object_value_rows, read_object_values, SceneOb
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
 use super::prefab_apply::Applied;
-use super::read_rows::{read_out, word, Pictures, ReadRows};
+use super::read_rows::{number_slot, read_out, slot, word, Pictures, ReadRows};
 use super::row_layout::{
     center_checkbox, draw_label, label_of, label_width, End, LabelOf, END_W, FIELD_H, MARGIN,
 };
@@ -172,9 +172,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 panel.request = Some(InspectorRequest::StopGame);
             }
             let Some(entity) = selection.primary() else {
-                let request = ui.named("Scene", |ui| {
-                    render_scene_settings(ui, *scene, settings, read_only)
-                });
+                let request = render_scene_settings(ui, *scene, settings, icons, read_only);
                 if request.is_some() {
                     panel.request = request;
                 }
@@ -247,30 +245,13 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
 /// What is selected: its picture, its name and how much there is of it.
 fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, read_only: bool) {
     let style = ui.style();
-    let room = ui.available();
-    let at = Pos2::new(room.min.x + MARGIN, ui.cursor().y + 4.0);
-    ui.allocate(Vec2::new(room.width(), HEADER_H + 10.0));
-    let tile = Rect::from_min_size(at, Vec2::splat(HEADER_H));
-    ui.painter()
-        .rect_filled(tile, style.rounding.widget, style.palette.window);
-    let (border, color) = (style.metrics.border, style.palette.stroke);
-    ui.painter()
-        .rect_stroke(tile, style.rounding.widget, border, color);
     let icon = match shown.is_one() {
         true if shown.is_instance() => "prefab",
         true => HierarchyPanel::entity_icon_stem(shown.scene, shown.entity),
         false => "group",
     };
-    if let Some(&icon) = shown.icons.get(icon) {
-        paint_icon(ui, icon, tile.center(), 24.0, own_colors(false));
-    }
-
-    let left = tile.max.x + 8.0;
-    let right = room.max.x - MARGIN;
-    let line = Rect::from_min_max(
-        Pos2::new(left, tile.min.y),
-        Pos2::new(right.max(left), tile.min.y + FIELD_H),
-    );
+    let (tile, line) = header_tile(ui, shown.icon(icon));
+    let (left, right) = (line.min.x, line.max.x);
     let scene = shown.scene;
     if shown.is_one() && !read_only {
         edit_name(ui, line, panel, shown);
@@ -292,9 +273,8 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, rea
             let id = format!("ID {}", entity.id());
             let mono = FontFamily::Mono;
             end -= ui.painter().measure_text_family(&id, font, None, mono).x;
-            let color = style.palette.text_disabled;
             let at = Pos2::new(end, y);
-            ui.painter().text_family(at, &id, font, color, None, mono);
+            ui.painter().text_family(at, &id, font, dim, None, mono);
             let registry = shown.targets.registry.iter();
             let count = registry.filter(|it| it.is_in(scene.world(), *entity));
             match count.count() {
@@ -346,13 +326,39 @@ fn render_tools(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, read
     });
 }
 
-/// The scene the way the game sees it: which camera it starts with, the
-/// gravity, and whether its collision is cooked. Values are read-only; the
-/// buttons lead to where each is set.
+/// The picture of what the panel shows, in its tile. Returns the tile, and the line of the
+/// name beside it.
+fn header_tile(ui: &mut Ui, icon: Option<TextureId>) -> (Rect, Rect) {
+    let style = ui.style();
+    let room = ui.available();
+    let at = Pos2::new(room.min.x + MARGIN, ui.cursor().y + 4.0);
+    ui.allocate(Vec2::new(room.width(), HEADER_H + 10.0));
+    let tile = Rect::from_min_size(at, Vec2::splat(HEADER_H));
+    ui.painter()
+        .rect_filled(tile, style.rounding.widget, style.palette.window);
+    let (border, color) = (style.metrics.border, style.palette.stroke);
+    ui.painter()
+        .rect_stroke(tile, style.rounding.widget, border, color);
+    if let Some(icon) = icon {
+        paint_icon(ui, icon, tile.center(), 24.0, own_colors(false));
+    }
+    let left = tile.max.x + 8.0;
+    let right = (room.max.x - MARGIN).max(left);
+    let line = Rect::from_min_max(
+        Pos2::new(left, tile.min.y),
+        Pos2::new(right, tile.min.y + FIELD_H),
+    );
+    (tile, line)
+}
+
+/// The scene the way the game sees it: which camera it starts with, the gravity, and
+/// whether its collision is cooked. In the rows of a component, but none of it is set
+/// here: the button at the end of a row leads to where it is.
 fn render_scene_settings(
     ui: &mut Ui,
     scene: SceneView<'_>,
     settings: &SceneSettings,
+    icons: &HashMap<String, TextureId>,
     read_only: bool,
 ) -> Option<InspectorRequest> {
     let mut request = None;
@@ -360,92 +366,158 @@ fn render_scene_settings(
         "" => "Untitled Scene",
         name => name,
     };
-    let dim = ui.style().palette.text_secondary;
-    let status = Palette::invariant_status();
+    let style = ui.style();
+    let (dim, text) = (style.palette.text_secondary, style.palette.text);
     let in_prefab = is_prefab(settings.file);
     let kind = if in_prefab { "Prefab" } else { "Scene" };
-    ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        ui.vertical(|ui| {
-            title_row(ui, name, kind);
-            ui.separator();
-            ui.add_space(6.0);
+    let icon = |name: &str| icons.get(name).copied();
+    let picture = icon(&kind.to_lowercase());
 
-            property_row(ui, "File", |ui| match settings.file {
-                "" => row_text(ui, "Not saved yet", Some(dim)),
-                file => row_path(ui, file),
-            });
-            if in_prefab {
-                ui.add_space(8.0);
-                hint(ui, "Select an entity to edit its components.");
-                hint(
-                    ui,
-                    "The light and the sky are here to see it by, and are not saved.",
-                );
-                return;
-            }
+    let (tile, line) = header_tile(ui, picture);
+    pick_list::line_text(ui, line.min.x, line, line.width(), name, text);
+    let small = style.fonts.small;
+    let about = match (in_prefab, read_only) {
+        (true, _) => "The light and the sky here are not saved",
+        (false, true) => "Select an entity to see its values",
+        (false, false) => "Select an entity to edit its components",
+    };
+    let about = ui.painter().elide(about, small, line.width(), Elide::End);
+    let at = Pos2::new(line.min.x, tile.max.y - small - 3.0);
+    ui.painter().text(at, &about, small, dim, None);
+    ui.add_space(4.0);
 
-            let camera = crate::engine::camera::active_camera(scene.world()).map(|entity| {
-                let name = scene.get::<&Name>(entity).ok().map(|n| n.0.clone());
-                (entity, name)
-            });
-            property_row(ui, "Start Camera", |ui| match camera {
-                Some((entity, name)) => {
-                    let name = name.unwrap_or_else(|| format!("Entity {}", entity.id()));
-                    let tip = format!("Select {name}. The game starts with this camera.");
-                    if button_with_tip(ui, name, &tip) {
-                        request = Some(InspectorRequest::Select(entity));
-                    }
-                }
-                None => row_text(ui, "No active camera", Some(status.warning)),
-            });
-
-            property_row(ui, "Gravity", |ui| {
-                let gravity = format!("{:.2} m/s\u{b2}", settings.gravity_z);
-                row_text(ui, &gravity, None);
-                let tip = "The same in every scene. Opens Project Settings \u{25b8} Physics.";
-                if !read_only && button_with_tip(ui, "Change\u{2026}", tip) {
-                    request = Some(InspectorRequest::OpenPhysicsSettings);
-                }
-            });
-
-            property_row(ui, "Collision", |ui| {
-                let (text, color) = match settings.collision {
-                    CookedCollision::Current => ("Cooked", status.success),
-                    CookedCollision::Missing => ("Needs cooking", status.warning),
-                    CookedCollision::Unsaved => ("Cooked when you save", dim),
-                    CookedCollision::Cooking => ("Cooking…", dim),
-                };
-                row_text(ui, text, Some(color));
-                let tip = "Build the game's collision from this scene's meshes. \
-                           Saving the scene does it too.";
-                if settings.collision == CookedCollision::Missing
-                    && !read_only
-                    && button_with_tip(ui, "Cook", tip)
-                {
-                    request = Some(InspectorRequest::CookCollision);
-                }
-            });
-
-            ui.add_space(8.0);
-            hint(
-                ui,
-                match read_only {
-                    true => "Select an entity to see its values.",
-                    false => "Select an entity to edit its components.",
-                },
-            );
-        });
+    // In the same frame as the components of an entity, so that the rows are where
+    // those are.
+    let area = ScrollArea::new(ui.available_size().y).auto_shrink(false);
+    let area = area.keep_gutter().inset(0.0).spacing(4.0);
+    area.show(ui, |ui| {
+        scene_rows(ui, scene, settings, icons, read_only, &mut request);
     });
     request
 }
 
-fn hint(ui: &mut Ui, text: &str) {
+fn scene_rows(
+    ui: &mut Ui,
+    scene: SceneView<'_>,
+    settings: &SceneSettings,
+    icons: &HashMap<String, TextureId>,
+    read_only: bool,
+    request: &mut Option<InspectorRequest>,
+) {
     let style = ui.style();
-    Label::new(text)
-        .size(style.fonts.small)
-        .color(style.palette.text_secondary)
-        .show(ui);
+    let (dim, text) = (style.palette.text_secondary, style.palette.text);
+    let in_prefab = is_prefab(settings.file);
+    let kind = if in_prefab { "Prefab" } else { "Scene" };
+    let icon = |name: &str| icons.get(name).copied();
+    component_section(ui, Bar::new(icon(&kind.to_lowercase()), kind), |ui| {
+        property_row(ui, "File", |ui| {
+            let room = slot(ui, ui.available());
+            match settings.file {
+                "" => read_out(ui, room, &[word("Not saved yet", dim)], ""),
+                file => {
+                    let font = ui.style().fonts.body;
+                    let shown = ui.painter().elide(file, font, room.width(), Elide::Start);
+                    read_out(ui, room, &[word(&shown, text)], file);
+                    if shown != file && ui.contains_pointer(room) {
+                        show_tooltip_for(ui, room, file);
+                    }
+                    false
+                }
+            };
+        });
+        if in_prefab {
+            return;
+        }
+
+        let camera = crate::engine::camera::active_camera(scene.world());
+        property_row(ui, "Start Camera", |ui| {
+            let all = ui.available();
+            let room = slot(ui, all);
+            let Some(entity) = camera else {
+                state_text(ui, room, Some(false), "No active camera", icons);
+                return;
+            };
+            let name = scene.name_of(entity);
+            let left = room.min.x + 20.0;
+            if let Some(icon) = icon("camera") {
+                let at = Pos2::new(room.min.x + 8.0, room.center().y);
+                paint_icon(ui, icon, at, 16.0, own_colors(false));
+            }
+            let room = Rect::from_min_max(Pos2::new(left, room.min.y), room.max);
+            read_out(ui, room, &[word(&name, text)], &name);
+            let tip = format!("Select {name}. The game starts with this camera.");
+            if row_action(ui, all, icon("locate"), "Select", &tip) {
+                *request = Some(InspectorRequest::Select(entity));
+            }
+        });
+
+        group_label(ui, "Physics");
+        property_row(ui, "Gravity", |ui| {
+            let all = ui.available();
+            let number = format_number(settings.gravity_z, 1, 2);
+            number_slot(ui, all, &number, "m/s\u{b2}");
+            let tip = "The same in every scene. Opens Project Settings \u{25b8} Physics.";
+            if !read_only && row_action(ui, all, icon("settings"), "Change\u{2026}", tip) {
+                *request = Some(InspectorRequest::OpenPhysicsSettings);
+            }
+        });
+
+        let collision = settings.collision;
+        property_row(ui, "Collision", |ui| {
+            let room = slot(ui, ui.available());
+            let (state, text) = match collision {
+                CookedCollision::Current => (Some(true), "Cooked"),
+                CookedCollision::Missing => (Some(false), "Needs cooking"),
+                CookedCollision::Unsaved => (None, "Cooked when you save"),
+                CookedCollision::Cooking => (None, "Cooking\u{2026}"),
+            };
+            state_text(ui, room, state, text, icons);
+        });
+        if collision == CookedCollision::Missing && !read_only {
+            // Below its state, as the buttons of an asset: both have room in no panel.
+            let cooks = property_row(ui, "", |ui| {
+                let tip = "Build the game's collision from this scene's meshes. \
+                           Saving the scene does it too.";
+                ui.named_field("Collision", |ui| button_with_tip(ui, "Cook", tip))
+            });
+            if cooks {
+                *request = Some(InspectorRequest::CookCollision);
+            }
+        }
+    });
+}
+
+/// A state in a row that cannot be changed: its picture and its word, so that the colour
+/// is not all that says it. `None` is one that is neither good nor bad.
+fn state_text(
+    ui: &mut Ui,
+    room: Rect,
+    state: Option<bool>,
+    text: &str,
+    icons: &HashMap<String, TextureId>,
+) {
+    let palette = ui.style().palette;
+    let (icon, words) = match state {
+        Some(true) => ("success", palette.text),
+        Some(false) => ("warning", palette.text),
+        None => ("info", palette.text_secondary),
+    };
+    if let Some(&icon) = icons.get(icon) {
+        let at = Pos2::new(room.min.x + 8.0, room.center().y);
+        paint_icon(ui, icon, at, 16.0, own_colors(false));
+    }
+    let room = Rect::from_min_max(Pos2::new(room.min.x + 20.0, room.min.y), room.max);
+    read_out(ui, room, &[word(text, words)], text);
+}
+
+/// A button at the end of a row, where the arrow of a field is: it leads to where the
+/// value of the row is set.
+fn row_action(ui: &mut Ui, room: Rect, icon: Option<TextureId>, name: &str, tip: &str) -> bool {
+    let at = Pos2::new(room.max.x + 4.0, room.min.y + 2.0);
+    let rect = Rect::from_min_size(at, Vec2::splat(FIELD_H - 4.0));
+    let button = Button::new("").icon(icon).ghost().takes_focus(false);
+    ui.name_next(name);
+    button.tooltip(tip).at(rect).show(ui).clicked
 }
 
 fn button_with_tip(ui: &mut Ui, label: impl Into<String>, tip: &str) -> bool {
@@ -554,22 +626,6 @@ fn render_world_info(ui: &mut Ui, info: &super::world_object::WorldObjectInfo) {
         ui.name_next(label);
         ui.record(id, WidgetKind::Label, &value, row);
     }
-}
-
-/// The name of what the panel shows, with a dim note at the right end.
-fn title_row(ui: &mut Ui, name: &str, note: &str) {
-    let style = ui.style();
-    let row_top = ui.cursor();
-    let right = ui.available().max.x;
-    Label::new(name).size(16.0).show(ui);
-    let note_w = ui.painter().measure_text(note, style.fonts.small, None).x;
-    ui.painter().text(
-        Pos2::new(right - note_w - 6.0, row_top.y + 4.0),
-        note,
-        style.fonts.small,
-        style.palette.text_secondary,
-        None,
-    );
 }
 
 // ── Section / row helpers ────────────────────────────────────────────────
@@ -940,9 +996,7 @@ fn render_components(
         };
         let top = ui.cursor();
         let chosen = component_section(ui, bar, |ui| {
-            for note in notes_of_all(key, panel, shown) {
-                note_line(ui, shown, note);
-            }
+            note_strips(ui, shown, &notes_of_all(key, panel, shown));
             if component.is::<ParticleEffect>() && all {
                 preset_row(ui, panel, shown);
             }
@@ -1096,9 +1150,7 @@ fn read_components(
         let top = ui.cursor();
         let chosen = component_section(ui, bar, |ui| {
             // What the rows say while the game does not run is true now, too.
-            for note in notes_of_all(key, panel, shown) {
-                note_line(ui, shown, note);
-            }
+            note_strips(ui, shown, &notes_of_all(key, panel, shown));
             let mut rows = ReadRows::new(&objects, others);
             rows.help_key = &shown.help_key;
             rows.pictures = Some(Pictures {
@@ -1368,29 +1420,61 @@ fn live_strip(ui: &mut Ui, mode: PlayMode, icons: &HashMap<String, TextureId>) -
     is_clicked
 }
 
-/// A line above the rows of a component: why it does nothing, or where its values come
-/// from. With the picture that says which of the two it is.
-fn note_line(ui: &mut Ui, shown: &Shown<'_>, note: Note) {
-    const ICON: f32 = 16.0;
-    let style = ui.style();
-    let (text, color, icon) = match note {
-        Note::Dim(text) => (text, style.palette.text_secondary, "info"),
-        Note::Warning(text) => (text, Palette::invariant_status().warning, "warning"),
+/// Above the rows of a component: why it does nothing, or where its values come from. What
+/// is only to know is one strip, and each thing that is wrong has its own.
+fn note_strips(ui: &mut Ui, shown: &Shown<'_>, notes: &[Note]) {
+    let text_of = |note: &Note| match note {
+        Note::Dim(text) | Note::Warning(text) => *text,
     };
+    let is_dim = |note: &&Note| matches!(note, Note::Dim(_));
+    let dim: Vec<&str> = notes.iter().filter(is_dim).map(text_of).collect();
+    if !dim.is_empty() {
+        note_strip(ui, shown, "info", &dim);
+    }
+    for note in notes.iter().filter(|note| !is_dim(note)) {
+        note_strip(ui, shown, "warning", &[text_of(note)]);
+    }
+}
+
+/// Some lines on one quiet ground, with the picture that says what kind they are.
+fn note_strip(ui: &mut Ui, shown: &Shown<'_>, icon: &str, lines: &[&str]) {
+    const ICON: f32 = 16.0;
+    const PAD: f32 = 6.0;
+    let style = ui.style();
     let font = style.fonts.body;
+    let color = match icon {
+        "warning" => style.palette.text,
+        _ => style.palette.text_secondary,
+    };
     let width = ui.available_size().x - END_W;
-    let wrap = Some(width - ICON - 6.0);
-    let size = ui.painter().measure_text(text, font, wrap);
-    let row = ui.allocate(Vec2::new(width, size.y.max(ICON) + 6.0));
+    let left = PAD + ICON + PAD;
+    let wrap = Some(width - left - PAD);
+    let heights: Vec<f32> = lines
+        .iter()
+        .map(|line| ui.painter().measure_text(line, font, wrap).y)
+        .collect();
+    let gaps = 2.0 * lines.len().saturating_sub(1) as f32;
+    let height = (heights.iter().sum::<f32>() + gaps).max(ICON) + 2.0 * PAD;
+    let strip = ui.allocate(Vec2::new(width, height));
+    ui.painter()
+        .rect_filled(strip, style.rounding.widget, style.palette.header);
     if let Some(icon) = shown.icon(icon) {
-        let at = Pos2::new(row.min.x + ICON * 0.5, row.min.y + 3.0 + ICON * 0.5);
+        let at = Pos2::new(
+            strip.min.x + PAD + ICON * 0.5,
+            strip.min.y + PAD + ICON * 0.5,
+        );
         paint_icon(ui, icon, at, ICON, own_colors(false));
     }
-    let at = Pos2::new(row.min.x + ICON + 6.0, row.min.y + 3.0);
-    ui.painter().text(at, text, font, color, wrap);
-    let id = ui.alloc_id(("note", text));
-    ui.name_next("note");
-    ui.record(id, WidgetKind::Label, text, row);
+    let mut y = strip.min.y + PAD;
+    for (line, height) in lines.iter().zip(heights) {
+        let at = Pos2::new(strip.min.x + left, y);
+        ui.painter().text(at, line, font, color, wrap);
+        let row = Rect::from_min_size(at, Vec2::new(width - left, height));
+        let id = ui.alloc_id(("note", line));
+        ui.name_next("note");
+        ui.record(id, WidgetKind::Label, line, row);
+        y += height + 2.0;
+    }
 }
 
 /// What there is to say about the component `key` of any of them.
@@ -3705,6 +3789,11 @@ mod tests {
         ] {
             assert_eq!(screen.says(field), says, "{field}");
         }
+
+        // The way out of it is where it says why nothing can be changed.
+        screen.click("stop");
+        let asked = screen.panel.request.take();
+        assert!(matches!(asked, Some(InspectorRequest::StopGame)));
 
         // A file can have something with the name of what is live.
         screen.mode = PlayMode::Edit;

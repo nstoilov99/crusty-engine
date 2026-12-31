@@ -10,6 +10,7 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
+use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
     show_tooltip_for, unit_suffix, Button, Checkbox, ColorPicker, ComboBox, DragValue,
     EyedropperState, Popup, SelectableValue, TextEdit, MIXED,
@@ -1181,12 +1182,8 @@ impl<'a> Rows<'a> {
                 let all = std::iter::once(Some(value)).chain(self.others());
                 let all: Option<Vec<_>> = all.map(|it| numbers(it?)).collect();
                 let all = all?;
-                return in_cell(ui, room, id, |ui, _| {
-                    let new = self.color(ui, &all, about.srgb);
-                    if mixed {
-                        mixed_text(ui);
-                    }
-                    new
+                return in_cell(ui, room, id, |ui, width| {
+                    self.color(ui, width, &all, about.srgb)
                 });
             }
             (Kind::Array(..), Value::List(items)) => {
@@ -1229,12 +1226,15 @@ impl<'a> Rows<'a> {
 
     /// The color of the first of `all`. The others get the parts that the user sets, and
     /// keep the rest.
-    fn color(&mut self, ui: &mut Ui, all: &[Vec<f32>], srgb: bool) -> Option<New> {
+    fn color(&mut self, ui: &mut Ui, width: f32, all: &[Vec<f32>], srgb: bool) -> Option<New> {
         let before = all.first()?;
         let shown = screen_color(before, srgb)?;
         let mut now = shown;
         let id = format!("{:?}", self.id);
+        // As wide and as high as the other fields: all of it opens the picker.
         let mut picker = ColorPicker::new(id, &mut now)
+            .width(width)
+            .height(FIELD_H)
             .alpha(before.len() > 3)
             .swatches(self.colors.swatches)
             .eyedropper(self.colors.eye);
@@ -1245,7 +1245,9 @@ impl<'a> Rows<'a> {
             let is_same = |own: &Vec<f32>| own.get(part) == before.get(part);
             !all.iter().all(is_same)
         });
-        let edited = picker.mixed(mixed).show_full(ui).edited;
+        let output = picker.mixed(mixed).show_full(ui);
+        color_field(ui, output.response.rect, now, mixed.contains(&true));
+        let edited = output.edited;
         if !edited.contains(&true) {
             return None;
         }
@@ -1486,6 +1488,39 @@ fn mixed_text(ui: &mut Ui) {
     let room = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, FIELD_H));
     let dim = ui.style().palette.text_secondary;
     line_text(ui, room.min.x, room, room.width(), MIXED, dim);
+}
+
+/// The look of a field over the swatch of a colour: the colour itself stays at its start,
+/// and the rest says it in letters, as the fields beside it say their values.
+fn color_field(ui: &mut Ui, field: Rect, color: Color, mixed: bool) {
+    const SWATCH: f32 = 28.0;
+    let style = ui.style();
+    let rest = Rect::from_min_max(Pos2::new(field.min.x + SWATCH, field.min.y), field.max);
+    if rest.width() < 40.0 {
+        return;
+    }
+    let ground = style.palette.input;
+    // Round where the field ends, straight where the swatch is.
+    let straight = Rect::from_min_size(rest.min, Vec2::new(4.0, rest.height()));
+    ui.painter().rect_filled(straight, 0.0, ground);
+    ui.painter().rect_filled(rest, 3.0, ground);
+    let (border, line) = (style.metrics.border, style.palette.stroke);
+    ui.painter().rect_stroke(field, 3.0, border, line);
+    let [red, green, blue, _] = color.to_srgb_u8();
+    let (text, color) = match mixed {
+        true => (MIXED.to_string(), style.palette.text_secondary),
+        false => (
+            format!("#{red:02X}{green:02X}{blue:02X}"),
+            style.palette.text,
+        ),
+    };
+    let (font, mono) = (style.fonts.body, FontFamily::Mono);
+    let size = ui.painter().measure_text_family(&text, font, None, mono);
+    if size.x + 12.0 > rest.width() {
+        return;
+    }
+    let at = Pos2::new(rest.min.x + 6.0, rest.center().y - size.y * 0.5);
+    ui.painter().text_family(at, &text, font, color, None, mono);
 }
 
 /// The angles about the axes, of the first of `all`. One rotation has several, so those
