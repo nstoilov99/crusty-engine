@@ -4328,6 +4328,7 @@ impl App {
             let mut new_prefab_cancel = false;
             let mut crusty_menu_action = MenuAction::None;
             let crusty_result = self.crusty_gui.layout(|ui| {
+                ui.ctx_mut().icons = rust_engine::engine::editor::icons::of_widgets(icons);
                 use rust_engine::engine::gui::crusty::{Key as CKey, Modifiers as CMods};
                 let mut key_state = keymap::HostKeyState {
                     // While the game has the mouse, it has the keys too.

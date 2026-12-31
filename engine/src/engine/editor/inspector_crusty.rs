@@ -337,7 +337,7 @@ fn render_tools(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, read
         let width = (row.width() - add_w).max(40.0);
         let hint = "Search components";
         let search = &mut panel.search_filter;
-        search_field(ui, shown.icons, "filter", search, hint, width);
+        search_field(ui, "filter", search, hint, width);
         if !read_only {
             let at = Pos2::new(row.max.x - add_w + 4.0, row.min.y);
             let rect = Rect::from_min_max(at, row.max);
@@ -1773,7 +1773,7 @@ fn material_rows(
 fn preset_row(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
     let key = &ParticleEffect::describe().key;
     property_row(ui, "Preset", |ui| {
-        let list = ComboBox::new("preset").field();
+        let list = ComboBox::new("preset");
         let list = list.selected_text("Select preset\u{2026}");
         let width = ui.available_size().x;
         list.width(width).height(FIELD_H).show_ui(ui, |ui| {

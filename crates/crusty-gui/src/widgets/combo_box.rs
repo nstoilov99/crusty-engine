@@ -8,9 +8,6 @@ use crate::response::Response;
 use crate::style::Style;
 use crate::text::Elide;
 
-/// The arrow at the end of the closed box.
-const ARROW: &str = "\u{25BC}";
-
 /// Dropdown selector. A trigger button that, when clicked, reveals a
 /// popup containing a closure-provided list of options — typically
 /// [`SelectableValue`](crate::widgets::SelectableValue)s.
@@ -26,7 +23,6 @@ pub struct ComboBox {
     max_popup_height: f32,
     icon: Option<(TextureId, Color)>,
     inert_end: f32,
-    is_field: bool,
     mixed: bool,
     opens: bool,
 }
@@ -82,7 +78,6 @@ impl ComboBox {
             max_popup_height: 200.0,
             icon: None,
             inert_end: 0.0,
-            is_field: false,
             mixed: false,
             opens: false,
         }
@@ -92,12 +87,6 @@ impl ComboBox {
     /// the owner of the box reads.
     pub fn open_now(mut self, opens: bool) -> Self {
         self.opens = opens;
-        self
-    }
-
-    /// Looks like a field among others, and not like a button.
-    pub fn field(mut self) -> Self {
-        self.is_field = true;
         self
     }
 
@@ -143,7 +132,7 @@ impl ComboBox {
         self
     }
 
-    /// Height of the closed box (default: body font size + 12). The space
+    /// Height of the closed box (default: the style's `control_height`). The space
     /// around its text shrinks with it.
     pub fn height(mut self, h: f32) -> Self {
         self.height = Some(h);
@@ -191,11 +180,10 @@ impl ComboBox {
         }
         let style = ui.style();
         let id = ui.alloc_id(("combo", &self.id_source));
-        let has_chevron = style.slot_fields || self.is_field;
         let width = self
             .width
             .unwrap_or_else(|| ui.available().width().min(220.0));
-        let trigger_h = self.height.unwrap_or(style.fonts.body + 12.0);
+        let trigger_h = self.height.unwrap_or(style.metrics.control_height);
         let inset = inset_of(trigger_h);
         let trigger_rect = ui.allocate(Vec2::new(width, trigger_h));
 
@@ -217,11 +205,7 @@ impl ComboBox {
         );
 
         let font = style.fonts.body;
-        let arrow_w = if has_chevron {
-            slot_arrow_w(&style)
-        } else {
-            ui.text_mut().measure(ARROW, font, None).x
-        };
+        let arrow_w = slot_arrow_w(&style);
         // The caller's own button sits before the arrow.
         let inert = before_arrow(trigger_rect, arrow_w, self.inert_end);
         let hovered = ui.contains_pointer(trigger_rect)
@@ -264,10 +248,9 @@ impl ComboBox {
             let hover = if hovered { 1.0 } else { 0.0 };
             super::paint_slot(ui, trigger_rect, None, hover, is_open || focused);
         } else {
-            let fill = match (hovered, self.is_field) {
-                (true, _) => style.palette.hover,
-                (false, true) => style.palette.input,
-                (false, false) => style.palette.header,
+            let fill = match hovered {
+                true => style.palette.hover,
+                false => style.palette.input,
             };
             let stroke = if is_open || focused {
                 style.palette.focus_ring
@@ -291,25 +274,14 @@ impl ComboBox {
             ui.painter().image(rect, texture, tint);
             text_x += side + inset * 0.7;
         }
-        let line_h = ui.text_mut().measure(ARROW, font, None).y;
+        let line_h = ui.text_mut().measure("X", font, None).y;
         let text_max_w =
             trigger_rect.max.x + inset - chrome_w(inset, arrow_w) - self.inert_end - text_x;
         let selected_text = ui
             .text_mut()
             .elide(&self.selected_text, font, text_max_w, Elide::End);
-        let selected_pos = Pos2::new(
-            text_x,
-            // The line box is taller than the font size; a box of the default
-            // height has room for that, a lower one centers it.
-            match self.height {
-                Some(_) => trigger_rect.center().y - line_h * 0.5,
-                None => trigger_rect.min.y + (trigger_h - font) * 0.5,
-            },
-        );
-        let arrow_color = style.palette.text_secondary;
-        if has_chevron {
-            paint_field_chevron(ui, trigger_rect, is_open && self.is_field);
-        }
+        let selected_pos = Pos2::new(text_x, trigger_rect.center().y - line_h * 0.5);
+        paint_field_chevron(ui, trigger_rect, is_open);
         let Ui { ctx, text, .. } = ui;
         text.add_text(
             &mut ctx.paint,
@@ -322,13 +294,6 @@ impl ComboBox {
             },
             None,
         );
-        if !has_chevron {
-            let arrow_pos = Pos2::new(
-                trigger_rect.max.x - inset - arrow_w,
-                trigger_rect.min.y + (trigger_h - line_h) * 0.5,
-            );
-            text.add_text(&mut ctx.paint, ARROW, font, arrow_pos, arrow_color, None);
-        }
 
         // ── Dropdown render (overlay)
         let popup_area_id = id.with("popup_area");

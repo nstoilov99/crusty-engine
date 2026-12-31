@@ -108,7 +108,7 @@ impl<'a> TextEdit<'a> {
         self
     }
 
-    /// Override the field height (default: body font size + 10).
+    /// Override the field height (default: the style's `control_height`).
     pub fn height(mut self, h: f32) -> Self {
         self.height = Some(h);
         self
@@ -154,7 +154,7 @@ impl<'a> TextEdit<'a> {
         let width = self
             .width
             .unwrap_or_else(|| ui.available().width().min(220.0));
-        let height = self.height.unwrap_or(font + 10.0);
+        let height = self.height.unwrap_or(style.metrics.control_height);
         let rect = ui.allocate(Vec2::new(width, height));
         let text_pad = if self.tight { height * 0.3 } else { 6.0 };
         let icon_w = if self.icon.is_some() { ICON + 4.0 } else { 0.0 };

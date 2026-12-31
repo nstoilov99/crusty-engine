@@ -14,8 +14,8 @@ use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    Button, Checkbox, ComboBox, DragValue, ScrollArea, SelectableValue, Slider, TextEdit, Toggle,
-    Window,
+    Button, Checkbox, ComboBox, DragValue, FormRow, Label, ScrollArea, SearchField, SectionTitle,
+    SelectableValue, Slider, TextEdit, Toggle, Window,
 };
 
 use super::build_dialog::BuildTarget;
@@ -47,9 +47,10 @@ const CAT_ROW_H: f32 = 24.0;
 const SECTION_H: f32 = 26.0;
 const ROW_H: f32 = 28.0;
 const GUTTER_W: f32 = 8.0;
-const LABEL_W: f32 = 170.0;
-const RESET_W: f32 = 22.0;
-const FIELD_H: f32 = 18.0;
+const LABEL_W: f32 = 180.0;
+/// The most that a control is wide.
+const FIELD_W: f32 = 260.0;
+const FIELD_H: f32 = 24.0;
 
 /// Categories: (sidebar label, row labels for search matching).
 const PREFS_CATS: &[(&str, &[&str])] = &[
@@ -561,9 +562,10 @@ fn shell_chrome(
             FontFamily::Mono,
         );
     }
-    ui.set_cursor(Pos2::new(header.max.x - 210.0, header.min.y + 6.0));
-    ui.name_next("search");
-    TextEdit::new(search).width(200.0).hint("Search…").show(ui);
+    ui.set_cursor(Pos2::new(header.max.x - 210.0, header.center().y - 12.0));
+    SearchField::new(search, "Search settings")
+        .width(200.0)
+        .show(ui);
 
     let content_top = header.max.y + 1.0;
     let footer = Rect::from_min_max(
@@ -647,20 +649,10 @@ fn shell_chrome(
     (content, footer, filter)
 }
 
-/// 26px section header bar spanning the content width.
+/// The title of a page, or of a part of one.
 fn section_bar(ui: &mut Ui, label: &str) {
-    let style = ui.style();
-    let w = ui.available().width();
-    let rect = ui.allocate(Vec2::new(w, SECTION_H));
-    ui.painter().rect_filled(rect, 3.0, style.palette.header);
-    ui.painter().text(
-        Pos2::new(rect.min.x + 8.0, rect.min.y + 6.0),
-        label,
-        11.5,
-        style.palette.text_secondary,
-        None,
-    );
-    ui.add_space(3.0);
+    SectionTitle::new(label).first().show(ui);
+    ui.add_space(4.0);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1052,9 +1044,8 @@ fn keymap_row(
     changed
 }
 
-/// 28px setting row: modified dot gutter, 170px label column, control,
-/// then right-aligned mono hint + R reset (only when modified) and an
-/// optional RESTART chip. Returns true when reset was clicked.
+/// A row of a page: the label, the control, and the way back to the default, which is
+/// `hint`, when the value is another. Returns true when that was clicked.
 fn setting_row(
     ui: &mut Ui,
     filter: &Filter,
@@ -1067,97 +1058,21 @@ fn setting_row(
     if !filter.matches(label) {
         return false;
     }
-    let style = ui.style();
-    let pal = style.palette;
-    let status = super::theme::Palette::invariant_status();
-    let top = ui.cursor().y;
-    let mut reset = false;
-    ui.horizontal(|ui| {
-        let start = ui.cursor();
-        let right = ui.available().max.x;
-        if modified {
-            ui.painter().rect_filled(
-                Rect::from_center_size(
-                    Pos2::new(start.x + 2.5, start.y + ROW_H * 0.5),
-                    Vec2::splat(5.0),
-                ),
-                2.5,
-                status.warning,
-            );
-        }
-        let label_color = if modified {
-            pal.text
-        } else {
-            pal.text_secondary
-        };
-        ui.painter().text(
-            Pos2::new(start.x + GUTTER_W, start.y + 6.0),
-            label,
-            style.fonts.body,
-            label_color,
-            None,
-        );
-        ui.set_cursor(Pos2::new(start.x + GUTTER_W + LABEL_W, start.y + 3.0));
-        // The row's label names its control; a second control in the row
-        // and the reset button are under it.
-        ui.named_field(label, control);
-
-        let mut right_edge = right;
-        if restart {
-            let text = "RESTART";
-            let w = ui
-                .painter()
-                .measure_text_family(text, 9.0, None, FontFamily::Mono)
-                .x;
-            let chip = Rect::from_min_size(
-                Pos2::new(right - w - 12.0, start.y + 6.0),
-                Vec2::new(w + 12.0, 16.0),
-            );
-            ui.painter()
-                .rect_filled(chip, 8.0, status.warning.with_alpha(0.12));
-            ui.painter().text_family(
-                Pos2::new(chip.min.x + 6.0, chip.min.y + 3.5),
-                text,
-                9.0,
-                status.warning.with_alpha(0.9),
-                None,
-                FontFamily::Mono,
-            );
-            right_edge = chip.min.x - 8.0;
-        }
-        if modified {
-            ui.set_cursor(Pos2::new(right_edge - RESET_W, start.y + 5.0));
-            let b = ui.named(label, |ui| {
-                ui.name_next("reset");
-                Button::new("R")
-                    .exact_size(Vec2::new(RESET_W, FIELD_H))
-                    .show(ui)
-            });
-            if b.hovered {
-                ui.tooltip_for(b.rect, "Reset");
+    let default = hint.unwrap_or("the value it had");
+    let default = default.strip_prefix("default ").unwrap_or(default);
+    let row = FormRow::new(label)
+        .label_width(LABEL_W)
+        .max_field(FIELD_W)
+        .reset(modified.then_some(default))
+        .show(ui, |ui| {
+            control(ui);
+            if restart {
+                let warning = super::theme::Palette::invariant_status().warning;
+                Label::new("After a restart").color(warning).show(ui);
             }
-            reset = b.clicked;
-            if let Some(h) = hint {
-                let w = ui
-                    .painter()
-                    .measure_text_family(h, 10.0, None, FontFamily::Mono)
-                    .x;
-                ui.painter().text_family(
-                    Pos2::new(right_edge - RESET_W - 8.0 - w, start.y + 8.0),
-                    h,
-                    10.0,
-                    pal.text_disabled,
-                    None,
-                    FontFamily::Mono,
-                );
-            }
-        }
-    });
-    let advanced = ui.cursor().y - top;
-    if advanced < ROW_H {
-        ui.add_space(ROW_H - advanced);
-    }
-    reset
+        });
+    ui.add_space(ROW_H - row.rect.height());
+    row.reset
 }
 
 /// Compact float formatting for default hints ("1", "0.003", "45").

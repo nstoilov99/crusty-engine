@@ -114,7 +114,7 @@ fn tools(
         } else {
             "Search assets"
         };
-        search_field(ui, icons, "search", &mut panel.search_text, hint, search_w);
+        search_field(ui, "search", &mut panel.search_text, hint, search_w);
     });
     filter_menu(ui, next(filter_w), filter, &mut panel.type_filter);
 

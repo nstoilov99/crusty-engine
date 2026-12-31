@@ -6,11 +6,11 @@ use crusty_gui::context::Ui;
 use crusty_gui::input::MouseButton as CMouseButton;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, Checkbox, CollapsingHeader, ComboBox, DragValue, Label,
+    show_tooltip_for, Button, ButtonBar, Checkbox, CollapsingHeader, ComboBox, DragValue, Label,
     SelectableValue, TextEdit,
 };
 
-use super::dialogs_crusty::{dialog_window, name_dialog, NameAnswer, NameState, BUTTON_SIZE};
+use super::dialogs_crusty::{dialog_window, name_dialog, NameAnswer, NameState};
 use super::input_labels;
 use super::input_page::{BindingAt, InputPage, Named, CHANGED_OUTSIDE};
 use crate::engine::input::action::{GamepadAxisType, GamepadButton, MouseAxisType};
@@ -271,11 +271,17 @@ fn listen_dialog(ui: &mut Ui, page: &mut InputPage) {
     let answer = dialog_window("Listening for Input", 360.0).show(ui, |ui| {
         Label::new("Press a key, a mouse button or a gamepad input.").show(ui);
         ui.add_space(8.0);
-        let cancel = Button::new("Cancel").ghost().min_size(BUTTON_SIZE).show(ui);
-        if cancel.clicked {
+        // The row of the button: a press beside it there is no answer.
+        let bar = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, 26.0));
+        if ButtonBar::new()
+            .right(Button::new("Cancel"))
+            .show(ui)
+            .is_some()
+        {
             return Some(None);
         }
-        let source = heard.or_else(|| (!cancel.hovered).then(|| detect_mouse(ui))?);
+        let is_on_bar = ui.contains_pointer(bar);
+        let source = heard.or_else(|| (!is_on_bar).then(|| detect_mouse(ui))?);
         source.map(Some)
     });
     let Some(source) = answer.and_then(|answer| answer.inner).flatten() else {

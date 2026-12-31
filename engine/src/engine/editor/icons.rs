@@ -2,11 +2,13 @@
 //! stem. A new icon needs only a new file. The drawing rules, and which icons
 //! the editor tints, are in `docs/editor-ui-style.md`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Color, Pos2};
 use crusty_gui::paint::{PaintCmd, TextureId};
+use crusty_gui::widgets::WidgetIcons;
 
 /// The folder of the icon set, from the working directory.
 pub const ICONS_DIR: &str = "engine/icons";
@@ -27,6 +29,14 @@ pub fn row_colors(dimmed: bool, is_lit: bool) -> Color {
     match dimmed || is_lit {
         true => own_colors(dimmed),
         false => Color::WHITE.with_alpha(0.7),
+    }
+}
+
+/// The pictures that the widgets of crusty-gui have on buttons of their own.
+pub fn of_widgets(icons: &HashMap<String, TextureId>) -> WidgetIcons {
+    WidgetIcons {
+        search: icons.get("search").copied(),
+        reset: icons.get("undo").copied(),
     }
 }
 

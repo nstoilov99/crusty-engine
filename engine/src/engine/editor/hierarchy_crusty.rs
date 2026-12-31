@@ -172,7 +172,7 @@ fn render_tools(
     ui.set_cursor(Pos2::new(at.x + MARGIN, at.y));
     let width = (add.min.x - 4.0 - at.x - MARGIN).max(40.0);
     let hint = "Search entities";
-    search_field(ui, icons, "search", &mut panel.search_text, hint, width);
+    search_field(ui, "search", &mut panel.search_text, hint, width);
     panel.filter_active = !panel.search_text.is_empty();
     ui.name_next("add");
     let button = Button::new("")

@@ -201,7 +201,11 @@ impl Button {
         let min = self.min_size.unwrap_or(Vec2::ZERO);
         let size = self.exact_size.unwrap_or(Vec2::new(
             (content_w + style.spacing.button_padding.x * 2.0).max(min.x),
-            (text.y + style.spacing.button_padding.y * 2.0).max(min.y),
+            match self.size {
+                // As high as the fields beside it.
+                None => style.metrics.control_height.max(min.y),
+                Some(_) => (text.y + style.spacing.button_padding.y * 2.0).max(min.y),
+            },
         ));
         Measured {
             font_size,

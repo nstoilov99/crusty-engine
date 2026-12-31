@@ -328,12 +328,12 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
         BuildState::Building | BuildState::Packing
     );
 
-    form_row(ui, "Platform:", |ui, _| {
+    form_row(ui, "Platform", |ui, _| {
         form_row_value(ui, std::env::consts::OS);
     });
 
     let target = &mut build_dialog.settings.target;
-    form_row(ui, "Target:", |ui, w| {
+    form_row(ui, "Target", |ui, w| {
         if is_building {
             form_row_value(ui, target.label());
         } else {
@@ -356,7 +356,7 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
     // MP Server publishes the WASM module — no exe profile or output dir.
     if target != BuildTarget::MpServer {
         let profile = &mut build_dialog.settings.profile;
-        form_row(ui, "Profile:", |ui, w| {
+        form_row(ui, "Profile", |ui, w| {
             if is_building {
                 form_row_value(ui, profile.label());
             } else {
@@ -371,7 +371,7 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
         });
 
         let output_dir = &mut build_dialog.settings.output_dir;
-        form_row(ui, "Output:", |ui, w| {
+        form_row(ui, "Output", |ui, w| {
             if is_building {
                 form_row_value(ui, output_dir);
             } else {
@@ -382,7 +382,7 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
 
     if target != BuildTarget::Standalone {
         let server_uri = &mut build_dialog.settings.server_uri;
-        form_row(ui, "Server:", |ui, w| {
+        form_row(ui, "Server", |ui, w| {
             if is_building {
                 form_row_value(ui, server_uri);
             } else {
@@ -391,7 +391,7 @@ fn build_game_menu(ui: &mut Ui, build_dialog: &mut BuildDialog, theme: &EditorTh
         });
 
         let module = &mut build_dialog.settings.module;
-        form_row(ui, "Module:", |ui, w| {
+        form_row(ui, "Module", |ui, w| {
             if is_building {
                 form_row_value(ui, module);
             } else {

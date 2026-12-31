@@ -12,6 +12,7 @@ mod color_picker;
 mod combo_box;
 mod context_menu;
 mod drag_value;
+mod form;
 mod grid;
 mod image;
 mod label;
@@ -41,6 +42,10 @@ pub use color_picker::{ColorPicker, ColorPickerOutput, EyedropperState};
 pub use combo_box::{ComboBox, paint_field_chevron};
 pub use context_menu::{context_menu_at, context_menu_for, context_menu_opens};
 pub use drag_value::{DragValue, DragValueOutput, MIXED, format_number, unit_suffix};
+pub use form::{
+    ButtonBar, EmptyState, FormRow, FormRowOutput, KeyCaps, SearchField, SectionTitle, WidgetIcons,
+    label_width,
+};
 pub use grid::{Grid, GridUi};
 pub use image::{Image, ImageButton};
 pub use label::Label;
@@ -217,6 +222,18 @@ pub fn paint_chevron(
         width,
         color,
     });
+}
+
+/// A cross of two lines, `half` of it on each side of `center`: closes or clears.
+pub fn paint_cross(paint: &mut Vec<PaintCmd>, center: Pos2, half: f32, color: Color) {
+    for slope in [1.0, -1.0] {
+        paint.push(PaintCmd::Line {
+            from: Pos2::new(center.x - half, center.y - half * slope),
+            to: Pos2::new(center.x + half, center.y + half * slope),
+            width: 1.5,
+            color,
+        });
+    }
 }
 
 impl Ui<'_> {

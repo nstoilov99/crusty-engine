@@ -59,6 +59,8 @@ pub struct Ui<'a> {
     cursor: Pos2,
     direction: Direction,
     spacing: f32,
+    /// In a [`row`](Self::row): how high it is.
+    row_h: Option<f32>,
     /// Salt for child Ids — every widget gets `parent_id.with(index)`.
     next_index: u64,
     /// Tracks the bounding box of all child widgets so callers can know
@@ -106,6 +108,7 @@ impl<'a> Ui<'a> {
             cursor,
             direction,
             spacing: opts.spacing,
+            row_h: None,
             next_index: 0,
             used: Rect::from_min_size(cursor, Vec2::ZERO),
             root_id,
@@ -525,9 +528,11 @@ impl<'a> Ui<'a> {
     }
 
     /// Reserve a rect of the given `size` at the current cursor and
-    /// advance the cursor by that amount plus spacing.
+    /// advance the cursor by that amount plus spacing. In a [`row`](Self::row)
+    /// the rect is in the middle of its height.
     pub fn allocate(&mut self, size: Vec2) -> Rect {
-        let rect = Rect::from_min_size(self.cursor, size);
+        let down = self.row_h.map_or(0.0, |h| ((h - size.y) * 0.5).max(0.0));
+        let rect = Rect::from_min_size(self.cursor + Vec2::new(0.0, down.floor()), size);
         match self.direction {
             Direction::TopDown => {
                 self.cursor.y += size.y + self.spacing;
@@ -615,15 +620,28 @@ impl<'a> Ui<'a> {
     /// cursor. The cursor advances in the parent direction by the bounding
     /// box of whatever the children produced.
     pub fn horizontal<R>(&mut self, f: impl FnOnce(&mut Ui) -> R) -> R {
-        self.run_nested(Direction::LeftToRight, f)
+        self.run_nested(Direction::LeftToRight, None, f)
+    }
+
+    /// [`horizontal`](Self::horizontal) for things that are not equally high:
+    /// each one is in the middle of `height`. The row is that high, whatever
+    /// is in it.
+    pub fn row<R>(&mut self, height: f32, f: impl FnOnce(&mut Ui) -> R) -> R {
+        self.run_nested(Direction::LeftToRight, Some(height), f)
     }
 
     /// Run `f` in a nested top-down layout starting at the current cursor.
     pub fn vertical<R>(&mut self, f: impl FnOnce(&mut Ui) -> R) -> R {
-        self.run_nested(Direction::TopDown, f)
+        self.run_nested(Direction::TopDown, None, f)
     }
 
-    fn run_nested<R>(&mut self, new_dir: Direction, f: impl FnOnce(&mut Ui) -> R) -> R {
+    fn run_nested<R>(
+        &mut self,
+        new_dir: Direction,
+        row_h: Option<f32>,
+        f: impl FnOnce(&mut Ui) -> R,
+    ) -> R {
+        let saved_row = std::mem::replace(&mut self.row_h, row_h);
         let saved_cursor = self.cursor;
         let saved_direction = self.direction;
         let saved_used = self.used;
@@ -634,7 +652,12 @@ impl<'a> Ui<'a> {
 
         let result = f(self);
 
-        let child_used = self.used;
+        let mut child_used = self.used;
+        if let Some(height) = row_h {
+            let row = Rect::from_min_size(saved_cursor, Vec2::new(1.0, height));
+            child_used = child_used.union(row);
+        }
+        self.row_h = saved_row;
 
         // Restore parent layout state.
         self.cursor = saved_cursor;

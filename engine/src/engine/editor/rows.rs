@@ -879,7 +879,6 @@ impl<'a> Rows<'a> {
         let (clicked, ()) = self.row(ui, about, end, |rows, ui, cell| {
             in_cell(ui, cell, rows.id, |ui, width| {
                 let list = ComboBox::new("case")
-                    .field()
                     .mixed(is_mixed)
                     .selected_text(shown)
                     .width(width)

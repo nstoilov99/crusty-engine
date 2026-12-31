@@ -33,6 +33,7 @@ pub struct Window<'open> {
     anchor_center: bool,
     title_bar: bool,
     scrim: Option<f32>,
+    padding: Option<Vec2>,
 }
 
 /// What [`Window::show`] did this frame.
@@ -59,6 +60,7 @@ impl<'open> Window<'open> {
             anchor_center: false,
             title_bar: true,
             scrim: None,
+            padding: None,
         }
     }
 
@@ -133,6 +135,12 @@ impl<'open> Window<'open> {
         self
     }
 
+    /// Between the frame and what is in it, instead of the style's.
+    pub fn padding(mut self, padding: Vec2) -> Self {
+        self.padding = Some(padding);
+        self
+    }
+
     /// Without one the body fills the window, and draws its own title and
     /// close button. The title still names the window.
     pub fn title_bar(mut self, v: bool) -> Self {
@@ -159,7 +167,7 @@ impl<'open> Window<'open> {
             Order::Middle
         };
         let title_h = match self.title_bar {
-            true => style.fonts.body + 14.0,
+            true => style.metrics.control_height + 8.0,
             false => 0.0,
         };
         let collapsible = self.collapsible && self.title_bar;
@@ -394,15 +402,24 @@ impl<'open> Window<'open> {
             ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
                 title_rect,
                 bar_round,
-                style.palette.active,
+                style.palette.header,
             )));
+            // On the frame's own line at both ends.
+            let line = Rect::from_min_max(
+                Pos2::new(title_rect.min.x, title_rect.max.y - style.metrics.border),
+                title_rect.max,
+            );
+            ui.ctx_mut().paint.push(PaintCmd::Rect {
+                rect: line,
+                color: style.palette.stroke.with_alpha(openness),
+            });
         }
 
         // Chevron (collapse) + title + close.
         let title_text_x = if collapsible {
             chev_rect.max.x + 6.0
         } else {
-            title_rect.min.x + 10.0
+            title_rect.min.x + 12.0
         };
         if self.title_bar {
             let Ui { ctx, text, .. } = ui;
@@ -421,34 +438,30 @@ impl<'open> Window<'open> {
                     chev_color,
                 );
             }
-            let title_size = text.measure(&self.title, style.fonts.body, None);
-            text.add_text(
+            let medium = crate::text::FontFamily::Medium;
+            let title_size = text.measure_family(&self.title, style.fonts.body, None, medium);
+            text.add_text_family(
                 &mut ctx.paint,
                 &self.title,
                 style.fonts.body,
                 Pos2::new(title_text_x, title_rect.center().y - title_size.y * 0.5),
                 style.palette.text,
                 None,
+                medium,
             );
             if has_close {
-                let cross = "\u{2715}";
-                let cross_size = text.measure(cross, style.fonts.small, None);
-                let cross_color = if close_hovered {
-                    style.palette.accent_active
-                } else {
-                    style.palette.text_secondary
+                if close_hovered {
+                    ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
+                        close_rect,
+                        style.rounding.widget,
+                        style.palette.hover,
+                    )));
+                }
+                let color = match close_hovered {
+                    true => style.palette.text,
+                    false => style.palette.text_secondary,
                 };
-                text.add_text(
-                    &mut ctx.paint,
-                    cross,
-                    style.fonts.small,
-                    Pos2::new(
-                        close_rect.center().x - cross_size.x * 0.5,
-                        close_rect.center().y - cross_size.y * 0.5,
-                    ),
-                    cross_color,
-                    None,
-                );
+                super::paint_cross(&mut ctx.paint, close_rect.center(), 4.0, color);
             }
         }
 
@@ -495,7 +508,7 @@ impl<'open> Window<'open> {
         if body_h > 1.0 {
             ui.ctx_mut().paint.push(PaintCmd::PushClip(body_rect));
             let opts = UiOptions {
-                padding: Vec2::splat(style.spacing.padding),
+                padding: self.padding.unwrap_or(Vec2::splat(style.spacing.padding)),
                 spacing: style.spacing.item,
             };
             let Ui { ctx, text, .. } = ui;
@@ -516,7 +529,8 @@ impl<'open> Window<'open> {
 
         // Fit height to the measured content (applies next frame).
         if let (true, Some(bottom)) = (self.auto_size, content_bottom) {
-            let content_h = (bottom - body_rect.min.y) - style.spacing.item + style.spacing.padding;
+            let content_h = (bottom - body_rect.min.y) - style.spacing.item
+                + self.padding.map_or(style.spacing.padding, |p| p.y);
             size.y = (title_h + content_h.max(0.0))
                 .max(min_size.y)
                 .min(screen.height().max(min_size.y));

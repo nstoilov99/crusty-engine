@@ -402,7 +402,7 @@ impl<'a> DragValue<'a> {
         let id = ui.alloc_id("drag_value");
         let font = style.fonts.body;
         let width = self.width.unwrap_or(64.0);
-        let height = self.height.unwrap_or(font + 6.0);
+        let height = self.height.unwrap_or(style.metrics.control_height);
         let (min_dec, max_dec) = self.decimal_range();
 
         // ── Edit mode: hand the rect to an embedded TextEdit until the

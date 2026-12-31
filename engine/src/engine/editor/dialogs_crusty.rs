@@ -12,10 +12,9 @@ use crusty_gui::context::Ui;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Rounding, Vec2};
 use crusty_gui::widgets::{
-    Button, Checkbox, ComboBox, DragValue, Grid, Label, SelectableValue, TextEdit, Window,
+    Button, ButtonBar, Checkbox, ComboBox, DragValue, Grid, Label, SelectableValue, TextEdit,
+    Window,
 };
-
-pub(super) const BUTTON_SIZE: Vec2 = Vec2::new(80.0, 26.0);
 
 pub(super) fn dialog_window(title: &str, width: f32) -> Window<'static> {
     Window::new(title)
@@ -24,6 +23,7 @@ pub(super) fn dialog_window(title: &str, width: f32) -> Window<'static> {
         .collapsible(false)
         .anchor_center(true)
         .default_size(Vec2::new(width, 120.0))
+        .padding(Vec2::splat(16.0))
         .auto_size(true)
 }
 
@@ -59,50 +59,37 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
     dialog_window(&dialog.title, width).show(ui, |ui| {
         message_lines(ui, &dialog.message);
         ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            let button = |ui: &mut Ui, b: Button| {
-                let r = b.min_size(BUTTON_SIZE).show(ui).clicked;
-                ui.add_space(8.0);
-                r
-            };
-            match dialog.buttons {
-                DialogButtons::Ok => {
-                    if button(ui, Button::new("OK").primary()) {
-                        clicked(&dialog.actions.primary);
-                    }
-                }
-                DialogButtons::OkCancel => {
-                    if button(ui, Button::new("OK").primary()) {
-                        clicked(&dialog.actions.primary);
-                    }
-                    if button(ui, Button::new("Cancel").ghost()) {
-                        clicked(&dialog.actions.cancel);
-                    }
-                }
-                DialogButtons::SaveDiscardCancel => {
-                    if button(ui, Button::new("Save").primary()) {
-                        clicked(&dialog.actions.primary);
-                    }
-                    if button(ui, Button::new("Discard").danger()) {
-                        clicked(&dialog.actions.secondary);
-                    }
-                    if button(ui, Button::new("Cancel").ghost()) {
-                        clicked(&dialog.actions.cancel);
-                    }
-                }
-                DialogButtons::RestoreDeleteLater => {
-                    if button(ui, Button::new("Restore").primary()) {
-                        clicked(&dialog.actions.primary);
-                    }
-                    if button(ui, Button::new("Delete Copies").danger_outline()) {
-                        clicked(&dialog.actions.secondary);
-                    }
-                    if button(ui, Button::new("Later").ghost()) {
-                        clicked(&dialog.actions.cancel);
-                    }
-                }
-            }
-        });
+        let actions = &dialog.actions;
+        // In the order in which a bar counts them: first the one at the left.
+        let (bar, gives) = match dialog.buttons {
+            DialogButtons::Ok => (
+                ButtonBar::new().right(Button::new("OK").primary()),
+                vec![&actions.primary],
+            ),
+            DialogButtons::OkCancel => (
+                ButtonBar::new()
+                    .right(Button::new("Cancel"))
+                    .right(Button::new("OK").primary()),
+                vec![&actions.cancel, &actions.primary],
+            ),
+            DialogButtons::SaveDiscardCancel => (
+                ButtonBar::new()
+                    .left(Button::new("Discard").danger_outline())
+                    .right(Button::new("Cancel"))
+                    .right(Button::new("Save").primary()),
+                vec![&actions.secondary, &actions.cancel, &actions.primary],
+            ),
+            DialogButtons::RestoreDeleteLater => (
+                ButtonBar::new()
+                    .left(Button::new("Delete Copies").danger_outline())
+                    .right(Button::new("Later"))
+                    .right(Button::new("Restore").primary()),
+                vec![&actions.secondary, &actions.cancel, &actions.primary],
+            ),
+        };
+        if let Some(at) = bar.show(ui) {
+            clicked(gives[at]);
+        }
     });
 
     if close {
@@ -147,11 +134,12 @@ pub(super) fn name_dialog<D>(
 ) -> Option<NameAnswer> {
     let mut answer = None;
     dialog_window(title, 360.0).show(ui, |ui| {
-        Label::new(prompt).show(ui);
+        let dim = ui.style().palette.text_secondary;
+        Label::new(prompt).color(dim).show(ui);
         ui.name_next("name");
         let (name, just_opened) = field(dialog);
         let out = TextEdit::new(name)
-            .width(300.0)
+            .width(ui.available_size().x)
             .keep_focus_on_submit(true)
             .request_focus(std::mem::take(just_opened))
             .show_full(ui);
@@ -169,24 +157,20 @@ pub(super) fn name_dialog<D>(
             ui.add_space(4.0);
             Label::new(text).color(warning).show(ui);
         }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let (button, gives) = match state {
-                NameState::Taken(_) => (Button::new("Replace").danger(), NameAnswer::Replace),
-                _ => {
-                    let save = Button::new(does).primary().enabled(free);
-                    (save, NameAnswer::Save)
-                }
-            };
-            if button.min_size(BUTTON_SIZE).show(ui).clicked {
-                answer = Some(gives);
+        ui.add_space(12.0);
+        let (button, gives) = match state {
+            NameState::Taken(_) => (Button::new("Replace").danger(), NameAnswer::Replace),
+            _ => {
+                let save = Button::new(does).primary().enabled(free);
+                (save, NameAnswer::Save)
             }
-            ui.add_space(8.0);
-            let cancel = Button::new("Cancel").ghost().min_size(BUTTON_SIZE);
-            if cancel.show(ui).clicked {
-                answer = Some(NameAnswer::Cancel);
-            }
-        });
+        };
+        let bar = ButtonBar::new().right(Button::new("Cancel")).right(button);
+        match bar.show(ui) {
+            Some(0) => answer = Some(NameAnswer::Cancel),
+            Some(_) => answer = Some(gives),
+            None => {}
+        }
     });
     answer
 }
@@ -199,7 +183,7 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
         [
             "Save Scene As",
             "Save",
-            "Filename (saved to content/scenes/<name>.scene):",
+            "Name of the file in content/scenes",
         ],
         dlg,
         |dlg| (&mut dlg.filename, &mut dlg.just_opened),
@@ -411,31 +395,14 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
         });
         ui.add_space(12.0);
 
-        // ── Buttons (centered)
-        let button = Vec2::new(90.0, 28.0);
-        let spacing = 16.0;
-        let pad = ((ui.available_size().x - (button.x * 2.0 + spacing)) * 0.5).max(0.0);
-        ui.horizontal(|ui| {
-            ui.add_space(pad);
-            if Button::new("Cancel")
-                .ghost()
-                .min_size(button)
-                .show(ui)
-                .clicked
-            {
-                action = ImportDialogAction::Cancel;
-            }
-            ui.add_space(spacing);
-            if Button::new("Import")
-                .primary()
-                .min_size(button)
-                .show(ui)
-                .clicked
-            {
-                action = ImportDialogAction::Import;
-            }
-        });
-        ui.add_space(4.0);
+        let bar = ButtonBar::new()
+            .right(Button::new("Cancel"))
+            .right(Button::new("Import").primary());
+        match bar.show(ui) {
+            Some(0) => action = ImportDialogAction::Cancel,
+            Some(_) => action = ImportDialogAction::Import,
+            None => {}
+        }
     });
 
     action

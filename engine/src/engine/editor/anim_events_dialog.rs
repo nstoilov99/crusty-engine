@@ -5,12 +5,14 @@
 //! itself, and the host invalidates the clip caches so running machines pick
 //! the edit up.
 
+use super::dialogs_crusty::dialog_window;
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::import;
 use crate::engine::assets::model_loader::{AnimEventMarker, RawAnimationClip};
 use crusty_gui::context::Ui;
-use crusty_gui::math::Vec2;
-use crusty_gui::widgets::{Button, ComboBox, DragValue, Label, SelectableValue, TextEdit, Window};
+use crusty_gui::widgets::{
+    Button, ButtonBar, ComboBox, DragValue, Label, SelectableValue, TextEdit,
+};
 
 /// The open dialog: all clips of one asset, markers editable in place. Nothing
 /// touches the disk until Save.
@@ -123,102 +125,82 @@ pub fn anim_events_dialog_panel(ui: &mut Ui, dlg: &mut AnimEventsDialog) -> Anim
 
     // The title names the file; the window is `Anim Events` whichever it is.
     ui.name_next("Anim Events");
-    Window::new(format!("Anim Events: {}", dlg.relative))
-        .modal(true)
-        .resizable(false)
-        .collapsible(false)
-        .anchor_center(true)
-        .default_size(Vec2::new(420.0, 160.0))
-        .auto_size(true)
-        .show(ui, |ui| {
-            if dlg.clips.len() > 1 {
-                ui.horizontal(|ui| {
-                    Label::new("Clip:").show(ui);
-                    ui.name_next("clip");
-                    ComboBox::new("anim_events_clip")
-                        .selected_text(&dlg.clips[dlg.selected].name)
-                        .width(200.0)
-                        .show_ui(ui, |ui| {
-                            for i in 0..dlg.clips.len() {
-                                SelectableValue::new(&mut dlg.selected, i, &dlg.clips[i].name)
-                                    .show(ui);
-                            }
-                        });
-                });
-                ui.add_space(6.0);
-            }
-
-            let clip = &mut dlg.clips[dlg.selected];
-            let duration = clip.duration_seconds;
-            Label::new(format!(
-                "{} — {duration:.2}s, {} marker(s)",
-                clip.name,
-                clip.events.len()
-            ))
-            .color(dim)
-            .show(ui);
-            ui.add_space(6.0);
-
-            let mut remove: Option<usize> = None;
-            for (i, ev) in clip.events.iter_mut().enumerate() {
-                // `Anim Events/markers/1/time`, `…/name`, `…/Remove`.
-                ui.named_in(&["markers", &(i + 1).to_string()], |ui| {
-                    ui.horizontal(|ui| {
-                        ui.name_next("time");
-                        DragValue::new(&mut ev.time_seconds)
-                            .speed(0.01)
-                            .range(0.0..=duration)
-                            .decimals(2)
-                            .min_decimals(2)
-                            .width(70.0)
-                            .show(ui);
-                        ui.add_space(6.0);
-                        ui.name_next("name");
-                        TextEdit::new(&mut ev.name).width(200.0).show_full(ui);
-                        ui.add_space(6.0);
-                        if Button::new("Remove").ghost().show(ui).clicked {
-                            remove = Some(i);
-                        }
-                    })
-                });
-            }
-            if let Some(i) = remove {
-                clip.events.remove(i);
-            }
-            if clip.events.is_empty() {
-                Label::new("No markers on this clip.").color(dim).show(ui);
-            }
-
-            ui.add_space(6.0);
-            if Button::new("Add Marker").show(ui).clicked {
-                clip.events.push(AnimEventMarker {
-                    time_seconds: 0.0,
-                    name: "event".to_string(),
-                });
-            }
-
-            ui.add_space(12.0);
+    dialog_window(&format!("Anim Events: {}", dlg.relative), 440.0).show(ui, |ui| {
+        if dlg.clips.len() > 1 {
             ui.horizontal(|ui| {
-                let size = Vec2::new(80.0, 26.0);
-                if Button::new("Save")
-                    .primary()
-                    .min_size(size)
-                    .show(ui)
-                    .clicked
-                {
-                    action = AnimEventsAction::Save;
-                }
-                ui.add_space(8.0);
-                if Button::new("Cancel")
-                    .ghost()
-                    .min_size(size)
-                    .show(ui)
-                    .clicked
-                {
-                    action = AnimEventsAction::Cancel;
-                }
+                Label::new("Clip:").show(ui);
+                ui.name_next("clip");
+                ComboBox::new("anim_events_clip")
+                    .selected_text(&dlg.clips[dlg.selected].name)
+                    .width(200.0)
+                    .show_ui(ui, |ui| {
+                        for i in 0..dlg.clips.len() {
+                            SelectableValue::new(&mut dlg.selected, i, &dlg.clips[i].name).show(ui);
+                        }
+                    });
             });
-        });
+            ui.add_space(6.0);
+        }
+
+        let clip = &mut dlg.clips[dlg.selected];
+        let duration = clip.duration_seconds;
+        Label::new(format!(
+            "{} — {duration:.2}s, {} marker(s)",
+            clip.name,
+            clip.events.len()
+        ))
+        .color(dim)
+        .show(ui);
+        ui.add_space(6.0);
+
+        let mut remove: Option<usize> = None;
+        for (i, ev) in clip.events.iter_mut().enumerate() {
+            // `Anim Events/markers/1/time`, `…/name`, `…/Remove`.
+            ui.named_in(&["markers", &(i + 1).to_string()], |ui| {
+                ui.horizontal(|ui| {
+                    ui.name_next("time");
+                    DragValue::new(&mut ev.time_seconds)
+                        .speed(0.01)
+                        .range(0.0..=duration)
+                        .decimals(2)
+                        .min_decimals(2)
+                        .width(70.0)
+                        .show(ui);
+                    ui.add_space(6.0);
+                    ui.name_next("name");
+                    TextEdit::new(&mut ev.name).width(200.0).show_full(ui);
+                    ui.add_space(6.0);
+                    if Button::new("Remove").ghost().show(ui).clicked {
+                        remove = Some(i);
+                    }
+                })
+            });
+        }
+        if let Some(i) = remove {
+            clip.events.remove(i);
+        }
+        if clip.events.is_empty() {
+            Label::new("No markers on this clip.").color(dim).show(ui);
+        }
+
+        ui.add_space(6.0);
+        if Button::new("Add Marker").show(ui).clicked {
+            clip.events.push(AnimEventMarker {
+                time_seconds: 0.0,
+                name: "event".to_string(),
+            });
+        }
+
+        ui.add_space(12.0);
+        let bar = ButtonBar::new()
+            .right(Button::new("Cancel"))
+            .right(Button::new("Save").primary());
+        match bar.show(ui) {
+            Some(0) => action = AnimEventsAction::Cancel,
+            Some(_) => action = AnimEventsAction::Save,
+            None => {}
+        }
+    });
 
     action
 }

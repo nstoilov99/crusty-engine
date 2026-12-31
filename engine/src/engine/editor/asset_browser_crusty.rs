@@ -16,7 +16,7 @@ use crusty_gui::input::{Key, Modifiers, Shortcut};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{Button, ScrollArea, Splitter, TextEdit};
+use crusty_gui::widgets::{Button, ButtonBar, ScrollArea, Splitter, TextEdit};
 
 use super::asset_browser::{
     who_uses, AssetBrowserEvent, AssetBrowserPanel, AssetDragPayload, DeleteConfirmation,
@@ -1708,30 +1708,11 @@ fn render_delete_confirmation(ui: &mut Ui, panel: &mut AssetBrowserPanel) {
         message_lines(ui, &message);
         ui.add_space(12.0);
 
-        let mut cancel = false;
-        let mut delete = false;
-        let button_w = 80.0;
-        let pad = ((ui.available_size().x - (button_w * 2.0 + 16.0)) * 0.5).max(0.0);
-        ui.horizontal(|ui| {
-            ui.add_space(pad);
-            if Button::new("Cancel")
-                .ghost()
-                .min_size(Vec2::new(button_w, 28.0))
-                .show(ui)
-                .clicked
-            {
-                cancel = true;
-            }
-            ui.add_space(16.0);
-            if Button::new("Delete")
-                .danger()
-                .min_size(Vec2::new(button_w, 28.0))
-                .show(ui)
-                .clicked
-            {
-                delete = true;
-            }
-        });
+        let bar = ButtonBar::new()
+            .right(Button::new("Cancel"))
+            .right(Button::new("Delete").danger());
+        let clicked = bar.show(ui);
+        let (cancel, delete) = (clicked == Some(0), clicked == Some(1));
         (cancel, delete)
     });
 

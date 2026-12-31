@@ -278,7 +278,7 @@ fn play_options(
     // The popup's rows are under the button that opens it.
     ui.named("play settings", |ui| {
         Popup::new(popup, rect, 240.0).show(ui, |ui| {
-            form_row(ui, "Mode:", |ui, w| {
+            form_row(ui, "Mode", |ui, w| {
                 if locked {
                     form_row_value(ui, settings.mode.label());
                     return;
@@ -300,8 +300,8 @@ fn play_options(
                 return;
             }
             for (label, value) in [
-                ("Host:", &mut settings.host),
-                ("Module:", &mut settings.module),
+                ("Host", &mut settings.host),
+                ("Module", &mut settings.module),
             ] {
                 form_row(ui, label, |ui, w| {
                     if locked {
@@ -311,7 +311,7 @@ fn play_options(
                     }
                 });
             }
-            form_row(ui, "Players:", |ui, w| {
+            form_row(ui, "Players", |ui, w| {
                 let count = &mut settings.player_count;
                 if locked {
                     form_row_value(ui, &count.to_string());

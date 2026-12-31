@@ -415,6 +415,7 @@ impl CrustyFloatWindow {
         let mut close_tab = None;
         let mut caption = CaptionAction::default();
         let result = gui.layout(|ui| {
+            ui.ctx_mut().icons = super::icons::of_widgets(icons);
             let resp = DockArea::new(tree, state)
                 .titles(titles)
                 .lone_tearoff(true)

@@ -13,16 +13,14 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, Checkbox, Column, ComboBox, EyedropperState, Label, ScrollArea,
-    SelectableValue, SortDir, Splitter, Table, TextEdit,
+    show_tooltip_for, Button, ButtonBar, Checkbox, Column, ComboBox, EyedropperState, Label,
+    ScrollArea, SelectableValue, SortDir, Splitter, Table, TextEdit,
 };
 use game_shared::table::{inner_kind, Mistake};
 use schema::{Angle, Case, Field, Kind, Name, Value};
 
 use super::asset_browser::AssetBrowserPanel;
-use super::dialogs_crusty::{
-    dialog_window, message_lines, name_dialog, NameAnswer, NameState, BUTTON_SIZE,
-};
+use super::dialogs_crusty::{dialog_window, message_lines, name_dialog, NameAnswer, NameState};
 use super::pick_list::line_text;
 use super::row_layout::{center_checkbox, label_of, FIELD_H, MARGIN};
 use super::rows::{field_label, Back, Colors, Object, Objects, Request, Rows};
@@ -288,7 +286,7 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         let room = start.max.x - ui.cursor().x - text_w - only_w - 12.0 - MARGIN;
         let mut filter = std::mem::take(&mut state.view.filter);
         let width = room.clamp(80.0, 180.0);
-        search_field(ui, icons, "filter", &mut filter, "Filter rows", width);
+        search_field(ui, "filter", &mut filter, "Filter rows", width);
         state.view.filter = filter;
         ui.add_space(4.0);
         let text = of(state);
@@ -822,7 +820,6 @@ fn list_cell(
     let shown = now.map_or("Missing", |now| &options[now].0);
     let width = ui.available().width();
     let response = ComboBox::new("case")
-        .field()
         .open_now(opens)
         .selected_text(shown)
         .width(width)
@@ -1297,18 +1294,17 @@ fn import_dialog(ui: &mut Ui, dialog: TableDialog, state: &mut TableEditorState)
             line_list(ui, header, lines);
         }
         ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            let close = match found.is_ok() {
-                true => {
-                    let import = Button::new("Import").primary().min_size(BUTTON_SIZE);
-                    takes = import.show(ui).clicked;
-                    ui.add_space(8.0);
-                    Button::new("Cancel").ghost()
-                }
-                false => Button::new("Close").primary(),
-            };
-            closes |= close.min_size(BUTTON_SIZE).show(ui).clicked;
-        });
+        let bar = match found.is_ok() {
+            true => ButtonBar::new()
+                .right(Button::new("Cancel"))
+                .right(Button::new("Import").primary()),
+            false => ButtonBar::new().right(Button::new("Close").primary()),
+        };
+        match bar.show(ui) {
+            Some(0) => closes = true,
+            Some(_) => takes = true,
+            None => {}
+        }
     });
     if !takes && !closes {
         state.dialog = Some(TableDialog::Import { file, found });

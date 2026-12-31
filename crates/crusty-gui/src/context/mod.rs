@@ -44,6 +44,9 @@ pub struct Context {
     /// Active style; read by widgets every frame. Swap freely between
     /// frames to retheme the UI.
     pub style: Style,
+    /// The pictures on the buttons that widgets have of their own. The host
+    /// sets them once; without them those buttons are drawn with lines.
+    pub icons: crate::widgets::WidgetIcons,
     /// In-flight drag-and-drop payload (type-erased).
     pub dnd: DragDrop,
 
