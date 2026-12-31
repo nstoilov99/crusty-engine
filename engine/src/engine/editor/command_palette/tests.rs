@@ -121,7 +121,7 @@ fn a_command_has_its_keys_and_an_id_of_its_own() {
 
 #[test]
 fn a_letter_is_not_found_twice_and_a_whole_path_is_found() {
-    let mut all = commands(&Keymap::default(), false, |_| None);
+    let mut all = commands(&Keymap::default(), "Save Scene", |_| None);
     let path = "scenes/main.scene".to_string();
     all.push(Entry {
         rest_key: path.clone(),

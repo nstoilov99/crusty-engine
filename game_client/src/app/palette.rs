@@ -77,7 +77,7 @@ impl App {
         self.editor.ui.start_screen = None;
         let assets = self.palette_assets(None);
         let keymap = &self.editor.services.keymap;
-        let mut all = command_palette::commands(keymap, self.in_prefab(), |it| self.why_not(it));
+        let mut all = command_palette::commands(keymap, self.save_name(), |it| self.why_not(it));
         all.extend(self.palette_entities());
         all.extend(assets);
         self.show_palette(&ALL_WORDS, all);

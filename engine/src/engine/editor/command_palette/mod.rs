@@ -18,8 +18,9 @@ use crate::engine::ecs::hierarchy::Parent;
 use crate::engine::ecs::SceneView;
 use crate::engine::input::input_file::INPUT_FILE;
 
-/// Rows at most. Who does not see it there types one letter more.
-const MOST: usize = 100;
+/// Rows at most: more than a project of an ordinary size has, so that all of
+/// them can be scrolled through. Who does not see it there types one letter more.
+const MOST: usize = 1000;
 
 /// Choices that the user's preferences remember.
 const RECENT: usize = 8;
@@ -82,6 +83,11 @@ impl Entry {
         self.refused.is_none().then_some(does)
     }
 
+    /// A command, whose `detail` is its group: that has a column of its own.
+    pub(crate) fn is_command(&self) -> bool {
+        self.kind == Kind::Command
+    }
+
     pub(crate) fn is_recent(&self) -> bool {
         self.recent != usize::MAX
     }
@@ -103,13 +109,14 @@ impl Entry {
     }
 }
 
-/// Everything that the editor can do. `refused` says why one of them cannot be done now.
+/// Everything that the editor can do. `save` names what Ctrl+S saves now, and
+/// `refused` says why one of them cannot be done now.
 pub fn commands(
     keymap: &Keymap,
-    in_prefab: bool,
+    save: &str,
     refused: impl Fn(&EditorAction) -> Option<&'static str>,
 ) -> Vec<Entry> {
-    let all = commands::commands(in_prefab).into_iter().map(|command| {
+    let all = commands::commands(save).into_iter().map(|command| {
         let (id, group) = (format!("command:{}", command.id), command.group);
         let refused = refused(&command.action);
         let entry = Entry::new(
@@ -120,7 +127,6 @@ pub fn commands(
             command.action,
         );
         Entry {
-            icon: COMMAND_ICON,
             keys: command.keys.label(keymap),
             refused,
             rest_key: format!("{} {}", entry.rest_key, command.keywords),
@@ -129,9 +135,6 @@ pub fn commands(
     });
     all.collect()
 }
-
-/// Before each command, as an entity and an asset have the icon of their kind.
-const COMMAND_ICON: &str = "caret-right";
 
 /// The entities of the scene in front that have a name.
 pub fn entities(scene: SceneView<'_>) -> Vec<Entry> {
@@ -186,25 +189,26 @@ pub struct PaletteWords {
     /// Its widgets are under this name.
     pub name: &'static str,
     pub hint: &'static str,
+    /// Before what was typed, in quotes, when nothing has it.
     pub none: &'static str,
 }
 
 pub const ALL_WORDS: PaletteWords = PaletteWords {
     name: "command palette",
     hint: "Search commands, entities and assets\u{2026}",
-    none: "Nothing found",
+    none: "Nothing matches",
 };
 
 pub const SCENE_WORDS: PaletteWords = PaletteWords {
     name: "open scene",
     hint: "Open a scene\u{2026}",
-    none: "No matching scenes",
+    none: "No scene matches",
 };
 
 pub const ENTITY_WORDS: PaletteWords = PaletteWords {
     name: "find entity",
     hint: "Find an entity\u{2026}",
-    none: "No matching entities",
+    none: "No entity matches",
 };
 
 /// Closed as long as it has no words.
