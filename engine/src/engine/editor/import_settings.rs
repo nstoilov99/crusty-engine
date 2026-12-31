@@ -3,13 +3,13 @@
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::widgets::{
-    format_number, segmented_control_named, segmented_width, Checkbox, DragValue, FormRow, Note,
+    format_number, segmented_control_named, segmented_width, Checkbox, DragValue, FormRow,
     ReadSlot,
 };
 use glam::Vec3;
 
 use super::row_layout::{draw_label, LabelOf, END_W, LABEL_ABOVE_H};
-use super::settings_rows::{below, choice, GAP};
+use super::settings_rows::{choice, GAP};
 use crate::engine::assets::mesh_import::{MeshImportSettings, UpAxis};
 use crate::engine::math::axes::FROM_Z_UP_READ_AS_Y_UP;
 use crusty_gui::math::Vec2;
@@ -64,8 +64,8 @@ impl FileUnit {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Metres => "Metres",
-            Self::Centimetres => "Centimetres",
+            Self::Metres => "Meters",
+            Self::Centimetres => "Centimeters",
             Self::Custom => "Custom",
         }
     }
@@ -78,7 +78,7 @@ impl FileUnit {
         }
     }
 
-    /// So many metres is 1 of the file.
+    /// So many meters is 1 of the file.
     fn scale(self) -> Option<f32> {
         match self {
             Self::Metres => Some(1.0),
@@ -88,17 +88,17 @@ impl FileUnit {
     }
 }
 
-/// Why a model of this height, in metres, is in another unit than `scale` says, and in which
+/// Why a model of this height, in meters, is in another unit than `scale` says, and in which
 /// one, if that gives it a size that things have.
 fn strange_height(height: f32, scale: f32) -> Option<(&'static str, Option<FileUnit>)> {
     const HIGH: f32 = 50.0;
     const SMALL: f32 = 0.05;
     let (why, unit) = match () {
         _ if height >= HIGH => (
-            "Very high. Is the file in centimetres?",
+            "Very high.",
             FileUnit::Centimetres,
         ),
-        _ if height <= SMALL => ("Very small. Is the file in metres?", FileUnit::Metres),
+        _ if height <= SMALL => ("Very small.", FileUnit::Metres),
         _ => return None,
     };
     let other = unit.scale().map(|it| height / scale * it);
@@ -159,11 +159,22 @@ impl ImportRows<'_> {
             self.up_row(ui, settings);
         }
         if let Some(height) = self.height(settings) {
+            let strange = strange_height(height, settings.scale);
+            let unit = strange.and_then(|(_, unit)| unit);
+            let scale = unit.and_then(FileUnit::scale);
+            let fix = unit.zip(scale).map(|(unit, scale)| {
+                let corrected = format_number(height / settings.scale * scale, 1, 2);
+                format!("Use {} for {corrected} m", unit.label().to_lowercase())
+            });
             let height = format_number(height, 1, 2);
             let help = "How high the model is with these units";
-            self.row("Height in the game", help).show(ui, |ui| {
-                ReadSlot::number(&height, "m").show(ui);
-            });
+            let row = self.row("Height in the game", help)
+                .warning(strange.map(|(why,_)| why)).fix(fix.as_deref())
+                .show(ui, |ui| { ReadSlot::number(&height, "m").show(ui); });
+            if let Some(scale) = scale.filter(|_| row.fix) {
+                settings.scale = scale;
+                ui.ctx_mut().memory.data_remove::<f32>(self.id.with("own scale"));
+            }
         }
         // Clips alone have none of this.
         if !settings.animation_only {
@@ -179,7 +190,7 @@ impl ImportRows<'_> {
         }
     }
 
-    /// How high the model is in the game, in metres. A wrong unit or a wrong axis shows here.
+    /// How high the model is in the game, in meters. A wrong unit or a wrong axis shows here.
     fn height(&self, settings: &MeshImportSettings) -> Option<f32> {
         let size = self.size.filter(|size| *size != Vec3::ZERO)?;
         let is_turned = settings.up_axis == UpAxis::ZUp && !says_what_is_up(self.source);
@@ -249,11 +260,7 @@ impl ImportRows<'_> {
             FileUnit::Custom => format_number(was, 1, 4),
             unit => unit.label().into(),
         });
-        let height = self.height(settings);
-        let strange = height.and_then(|height| strange_height(height, settings.scale));
-        let other = strange.and_then(|(_, unit)| unit);
-        let does = other.map(|unit| format!("Use {}", unit.label()));
-        let help = "The units used by the source file. The game uses metres.";
+        let help = "The units used by the source file. The game uses meters.";
         let labels = FileUnit::ALL.map(FileUnit::label);
         let short = ["m", "cm", "Custom"];
         let full = segmented_width(ui, &labels);
@@ -284,17 +291,6 @@ impl ImportRows<'_> {
                 unit = FileUnit::ALL[i];
             }
         });
-        let fix = strange.is_some_and(|(why, _)| {
-            let left = if above { 0.0 } else { self.label_w };
-            ui.named("The file is in", |ui| {
-                below(ui, left, f32::MAX, |ui| {
-                    Note::new(why).button(does.as_deref()).show(ui)
-                })
-            })
-        });
-        if let Some(other) = other.filter(|_| fix) {
-            unit = other;
-        }
         if unit != before {
             settings.scale = unit.scale().unwrap_or(settings.scale);
         }
@@ -307,7 +303,7 @@ impl ImportRows<'_> {
             ui.ctx_mut().memory.data_remove::<f32>(own);
             return;
         }
-        let row = self.row("Metres per unit", "So many metres is 1 of the file");
+        let row = self.row("Meters per unit", "So many meters is 1 of the file");
         row.show(ui, |ui| {
             let width = ui.available_size().x;
             DragValue::new(&mut settings.scale)
@@ -390,7 +386,7 @@ mod tests {
         assert_eq!(unit(0.018, 0.01), Some(Some(FileUnit::Metres)));
         // Its own scale, and it is as high as before.
         assert_eq!(unit(180.92, 0.5), Some(Some(FileUnit::Centimetres)));
-        // A mountain in metres: neither unit is the answer.
+        // A mountain in meters: neither unit is the answer.
         assert_eq!(unit(90_000.0, 1.0), Some(None));
     }
 

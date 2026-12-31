@@ -2320,12 +2320,18 @@ fn used_by(
 ) {
     const USER_H: f32 = 24.0;
     const PAD: f32 = 8.0;
-    const MOST: f32 = 6.0;
+    let room = (ui.ctx().screen_rect().height() - 280.0) / USER_H;
+    let most = room.floor().clamp(1.0, 10.0);
     let count = group_digits(users.len() as u64);
-    let title = SectionTitle::new("Used by").note(&count);
-    title.show(ui);
+    let title = match (users.len(), pictures.is_empty()) {
+        (1, true) => "1 file uses this".to_owned(),
+        (_, true) => format!("{count} files use this"),
+        (1, false) => "1 reference will break".to_owned(),
+        _ => format!("{count} references will break"),
+    };
+    SectionTitle::new(&title).show(ui);
     let style = ui.style();
-    let height = USER_H * (users.len() as f32).min(MOST);
+    let height = USER_H * (users.len() as f32).min(most);
     let slot = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, height));
     ui.painter()
         .rect_filled(slot, style.rounding.widget, style.read_ground());

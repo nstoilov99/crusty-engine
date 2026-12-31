@@ -156,7 +156,6 @@ impl<'a> PathField<'a> {
         ui.horizontal(|ui| {
             ui.set_spacing(GAP);
             let field = TextEdit::new(self.path).width(width);
-            let field = if self.whole { field.mono() } else { field };
             let out = field
                 .keep_focus_on_submit(self.alone.is_some())
                 .request_focus(self.alone.unwrap_or(false))
@@ -187,14 +186,14 @@ fn say_whole(ui: &mut Ui, field: Rect, path: &str, whole: &str) {
     let style = ui.style();
     let palette = style.palette;
     let inside = field.shrink(style.metrics.border);
-    let font = style.fonts.mono;
-    let family = FontFamily::Mono;
+    let font = style.fonts.body;
+    let family = FontFamily::Ui;
     let mut painter = ui.painter();
     painter.rect_filled(inside, style.rounding.widget, palette.input);
     let room = inside.width() - 12.0;
     let shown = painter.elide_family(path, font, room, Elide::Middle, family);
     let line = painter.measure_text_family(&shown, font, None, family).y;
-    let at = Pos2::new(inside.min.x + 6.0, inside.center().y - line * 0.5);
+    let at = Pos2::new(field.min.x + 6.0, inside.center().y - line * 0.5);
     painter.text_family(at, &shown, font, palette.text, None, family);
     if shown != whole && ui.contains_pointer(field) {
         show_tooltip_for(ui, field, whole);

@@ -399,7 +399,7 @@ fn about_window(ui: &mut Ui, icons: &HashMap<String, TextureId>) {
         ui.horizontal(|ui| {
             if let Some(&logo) = icons.get("logo") {
                 let slot = ui.allocate(Vec2::splat(40.0));
-                let tint = ui.style().palette.text;
+                let tint = ui.style().palette.accent_active;
                 let rect = Rect::from_center_size(slot.center(), Vec2::splat(32.0));
                 ui.painter().image(rect, logo, tint);
                 ui.add_space(8.0);
@@ -414,7 +414,7 @@ fn about_window(ui: &mut Ui, icons: &HashMap<String, TextureId>) {
                     .show(ui);
             });
         });
-        SectionTitle::new("Licences").show(ui);
+        SectionTitle::new("Licenses").show(ui);
         for line in LICENCES {
             Label::new(line).wrap(true).show(ui);
         }
@@ -425,7 +425,7 @@ fn about_window(ui: &mut Ui, icons: &HashMap<String, TextureId>) {
             .find(|path| path.is_dir());
         let mut bar = ButtonBar::new();
         if folder.is_some() {
-            bar = bar.left(Button::new("Open Licences"));
+            bar = bar.left(Button::new("Open Licenses"));
         }
         match (bar.right(Button::new("Close")).show(ui), folder) {
             (Some(0), Some(path)) => crate::engine::utils::file_manager::reveal(path),

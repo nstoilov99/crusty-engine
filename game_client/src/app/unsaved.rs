@@ -49,18 +49,8 @@ fn dirty_keys<T>(
     keys.into_iter()
 }
 
-fn save_question(name: &str) -> String {
-    format!("Save changes to “{name}”?")
-}
-
 fn exit_message(unsaved: &[String]) -> String {
-    if let [one] = unsaved {
-        let name = one.split_once(": ").map_or(one.as_str(), |(_, name)| name);
-        return save_question(name);
-    }
-    let mut lines = vec!["Save changes to these items?".to_string(), String::new()];
-    lines.extend(listed(unsaved));
-    lines.join("\n")
+    listed(unsaved).collect::<Vec<_>>().join("\n")
 }
 
 /// The lines of a dialog that names `all`.
@@ -206,7 +196,7 @@ impl App {
         }
         self.editor.services.dialogs.save_discard_cancel(
             "close_editor",
-            "Save Changes?",
+            "Save changes?",
             exit_message(&unsaved),
             EditorAction::SaveAndClose(CloseTarget::App),
             EditorAction::DiscardAndClose(CloseTarget::App),
@@ -405,8 +395,8 @@ impl App {
         }
         self.editor.services.dialogs.save_discard_cancel(
             ("close_scene", id),
-            "Save Changes?",
-            save_question(&scene.name),
+            "Save changes?",
+            &scene.name,
             EditorAction::SaveAndClose(CloseTarget::Scene(id)),
             EditorAction::DiscardAndClose(CloseTarget::Scene(id)),
         );
@@ -492,8 +482,8 @@ impl App {
         }
         self.editor.services.dialogs.save_discard_cancel(
             ("close_document", tab),
-            "Save Changes?",
-            save_question(&key),
+            "Save changes?",
+            &key,
             EditorAction::SaveAndClose(target.clone()),
             EditorAction::DiscardAndClose(target),
         );
@@ -651,12 +641,12 @@ mod tests {
         let few = vec!["Scene: a".to_string(), "b.graph".to_string()];
         assert_eq!(
             exit_message(&few),
-            "Save changes to these items?\n\nScene: a\nb.graph"
+            "Scene: a\nb.graph"
         );
-        assert_eq!(exit_message(&few[..1]), "Save changes to “a”?");
+        assert_eq!(exit_message(&few[..1]), "Scene: a");
         assert_eq!(
             exit_message(&["Scene: Map: east".into()]),
-            save_question("Map: east")
+            "Scene: Map: east"
         );
         let many: Vec<String> = (0..LISTED + 3).map(|n| n.to_string()).collect();
         let message = exit_message(&many);

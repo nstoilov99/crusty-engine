@@ -7,7 +7,7 @@ use std::path::Path;
 
 use super::command_palette::EditorAction;
 use super::dialogs::{DialogButtons, DialogStack};
-use super::icons::paint_icon;
+use super::icons::{own_colors, paint_icon};
 use super::import_dialog::{ImportDialogAction, ImportDialogState};
 use super::import_name::NameRow;
 use super::import_settings::{ImportRows, ImportWhat};
@@ -71,6 +71,10 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
     let is_list = matches!(dialog.buttons, DialogButtons::RestoreDeleteLater);
     let width = if is_list { 460.0 } else { 360.0 };
     let mut open = true;
+    let multiple = dialog.message.lines().count() > 1;
+    if matches!(dialog.buttons, DialogButtons::SaveDiscardCancel) {
+        ui.name_next("Save Changes?");
+    }
     let window = dialog_window(&dialog.title, width).open(&mut open);
     window.show(ui, |ui| {
         message_lines(ui, &dialog.message);
@@ -91,14 +95,14 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
             DialogButtons::Resets(what) => (
                 ButtonBar::new()
                     .right(Button::new("Cancel"))
-                    .right(Button::new(what).danger()),
+                    .right(Button::new(what).danger_outline()),
                 vec![&actions.cancel, &actions.primary],
             ),
             DialogButtons::SaveDiscardCancel => (
                 ButtonBar::new()
-                    .left(Button::new("Discard").danger_outline())
+                    .left(Button::new(if multiple {"Discard All"} else {"Discard"}).name("Discard").danger_outline())
                     .right(Button::new("Cancel"))
-                    .right(Button::new("Save").primary()),
+                    .right(Button::new(if multiple {"Save All"} else {"Save"}).name("Save").primary()),
                 vec![&actions.secondary, &actions.cancel, &actions.primary],
             ),
             DialogButtons::RestoreDeleteLater => (
@@ -157,7 +161,7 @@ fn confirm(
         ui.horizontal(|ui| {
             if let Some(icon) = icon {
                 let place = ui.allocate(Vec2::splat(WARNING_SIZE));
-                let warning = super::theme::Palette::invariant_status().warning;
+                let warning = own_colors(false);
                 paint_icon(ui, icon, place.center(), WARNING_SIZE, warning);
                 ui.add_space(4.0);
             }
@@ -166,7 +170,9 @@ fn confirm(
         more(ui);
         ui.add_space(12.0);
         let bar = ButtonBar::new().right(Button::new("Cancel"));
-        let clicked = bar.right(Button::new(does).danger()).show(ui);
+        let button = Button::new(does);
+        let button = if icon.is_some() { button.danger() } else { button.danger_outline() };
+        let clicked = bar.right(button).show(ui);
         answer = clicked.map(|at| at == 1);
     });
     let answer = answer.or((!open).then_some(false));
