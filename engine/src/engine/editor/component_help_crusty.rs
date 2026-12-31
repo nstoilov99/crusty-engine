@@ -1222,6 +1222,40 @@ mod tests {
     }
 
     #[test]
+    fn back_leads_to_the_page_before_and_forward_to_it_again() {
+        let page = |help: &ComponentHelp| help.component.clone().unwrap_or_default();
+        let mut help = ComponentHelp::default();
+        // The first page has none before it.
+        help.show("camera".into(), &[]);
+        assert!(help.back.is_empty());
+        help.visit("collider".into(), &[Step::Field("shape".into())]);
+        // The same page again is no step.
+        help.visit("collider".into(), &[Step::Field("shape".into())]);
+        help.visit("rigid_body".into(), &[]);
+        assert_eq!(help.back.len(), 2);
+
+        help.step(true);
+        assert_eq!(page(&help), "collider");
+        assert_eq!(help.field, [Step::Field("shape".into())]);
+        assert!(help.goes_there, "to its field again");
+        help.step(true);
+        assert_eq!(page(&help), "camera");
+        assert!(!help.goes_there, "where it was scrolled to");
+        help.step(true);
+        assert_eq!(page(&help), "camera");
+
+        help.step(false);
+        assert_eq!(page(&help), "collider");
+        // What the search goes through is no step, and another choice ends the way forward.
+        help.go_to("sky".into(), &[]);
+        assert_eq!(help.forward.len(), 1);
+        help.visit("player".into(), &[]);
+        assert!(help.forward.is_empty());
+        help.step(true);
+        assert_eq!(page(&help), "sky");
+    }
+
+    #[test]
     fn the_search_finds_a_field_inside_a_case() {
         let ty = Type::new(
             "collider",

@@ -16121,6 +16121,26 @@ mod tests {
         }
     }
 
+    /// What keeps its name when the graph is far away: where something starts.
+    #[test]
+    fn an_event_starts_a_flow_and_nothing_leads_to_it() {
+        let m = GraphMetrics::new(&Style::steel());
+        // The two pins of the helper's node, as what the case needs.
+        let node = |pins: [(PinType, bool); 2]| {
+            let mut g = reroute_geom(&m, Pos2::ZERO, false);
+            g.reroute = false;
+            for (pin, (ty, output)) in g.pins.iter_mut().zip(pins) {
+                (pin.ty, pin.output) = (ty, output);
+            }
+            g
+        };
+        let (exec, float) = (|| PinType::Exec, || PinType::Float);
+        assert!(node([(exec(), true), (float(), true)]).is_event(), "Tick");
+        assert!(!node([(exec(), false), (exec(), true)]).is_event(), "Print");
+        assert!(!node([(float(), false), (float(), true)]).is_event(), "Add");
+        assert!(!reroute_geom(&m, Pos2::ZERO, false).is_event());
+    }
+
     /// Each hit is selected, and a selected node is painted last.
     #[test]
     fn a_search_steps_through_every_node_it_finds() {
