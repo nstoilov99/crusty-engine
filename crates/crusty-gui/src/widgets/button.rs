@@ -31,6 +31,7 @@ const CARET_HALF: f32 = 3.0;
 
 pub struct Button {
     text: String,
+    name: Option<&'static str>,
     icon: Option<TextureId>,
     icon_tint: Option<Color>,
     caret: bool,
@@ -53,6 +54,7 @@ impl Button {
     pub fn new(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
+            name: None,
             icon: None,
             icon_tint: None,
             caret: false,
@@ -70,6 +72,12 @@ impl Button {
             is_open: false,
             enabled: true,
         }
+    }
+
+    /// What scripts call it, for one whose text changes: `Keep 2 of 3`.
+    pub fn name(mut self, name: &'static str) -> Self {
+        self.name = Some(name);
+        self
     }
 
     pub fn size(mut self, font_size: f32) -> Self {
@@ -252,7 +260,7 @@ impl Button {
 
     pub fn show(self, ui: &mut Ui) -> Response {
         let style = ui.style();
-        let id = ui.alloc_id(&self.text);
+        let id = ui.alloc_id(self.name.unwrap_or(&self.text));
 
         let Measured {
             font_size,
@@ -477,6 +485,9 @@ impl Button {
             Some(tooltip) if self.text.is_empty() => tooltip,
             _ => &self.text,
         };
+        if let Some(name) = self.name {
+            ui.name_next(name);
+        }
         if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Button, label, rect) {
             node.enabled = self.enabled;
             node.checked = self.toggled.then_some(true);
