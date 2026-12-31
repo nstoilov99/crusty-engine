@@ -84,11 +84,11 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
             (Some(why), _) => (why.to_string(), st.palette.text),
             (None, true) => (
                 "Rendering preview\u{2026}".to_string(),
-                st.palette.text_disabled,
+                st.palette.text_secondary,
             ),
             (None, false) => (
                 "Loading preview\u{2026}".to_string(),
-                st.palette.text_disabled,
+                st.palette.text_secondary,
             ),
         };
         centred_text(ui, centre, &msg, st.fonts.body, color, msg_w);
@@ -197,13 +197,13 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
         FontFamily::Mono,
     );
     let hint = "Left-drag orbit \u{00B7} Middle-drag pan \u{00B7} Wheel zoom";
-    let hw = p.measure_text(hint, st.fonts.small, None).x;
+    let hw = p.measure_text(hint, st.fonts.body, None).x;
     if bar.width() > bar_used + hw + pad * 6.0 + 80.0 * s {
         p.text(
-            Pos2::new(bar.max.x - pad - hw, bar.center().y - st.fonts.small * 0.62),
+            Pos2::new(bar.max.x - pad - hw, bar.center().y - st.fonts.body * 0.62),
             hint,
-            st.fonts.small,
-            st.palette.text_disabled,
+            st.fonts.body,
+            st.palette.text_secondary,
             None,
         );
     }

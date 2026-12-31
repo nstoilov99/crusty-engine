@@ -256,7 +256,7 @@ fn summary_body(
     let found = ctx.problems(state);
     section(ui, "Problems", st);
     if found.is_empty() {
-        caption(ui, "None. This graph is ready to run.", st);
+        ready_row(ui, state, st);
     }
     for (i, mut p) in found.into_iter().enumerate() {
         if let Some(node) = p.node {
@@ -1132,7 +1132,7 @@ fn problem_row(
         ("error", status.error)
     };
     let inset = (ROW_ICON + 7.0) * s;
-    let (w, px) = (ui.available().width(), st.fonts.small);
+    let (w, px) = (ui.available().width(), st.fonts.body);
     let text_w = Some((w - inset).max(1.0));
     let h = ui.painter().measure_text(&problem.text, px, text_w).y;
     let pad = 4.0 * s;
@@ -1165,13 +1165,35 @@ fn paragraph(ui: &mut Ui, text: &str, color: Color, st: &Style) {
     ui.painter().text(row.min, text, px, color, Some(w));
 }
 
+/// In place of the problems when there are none: the tick says it before the words.
+fn ready_row(ui: &mut Ui, state: &GraphEditorState, st: &Style) {
+    let s = ui_scale(st);
+    let px = st.fonts.body;
+    let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.row_height));
+    let middle = row.center().y;
+    if let Some(icon) = state.library.icon("success") {
+        let at = Pos2::new(row.min.x + ROW_ICON * s * 0.5, middle);
+        paint_icon(
+            ui,
+            icon,
+            at,
+            ROW_ICON * s,
+            Palette::invariant_status().success,
+        );
+    }
+    let at = Pos2::new(row.min.x + (ROW_ICON + 7.0) * s, middle - px * TEXT_MID);
+    ui.painter()
+        .text(at, "Ready to run", px, st.palette.text, None);
+}
+
+/// A note in place of what is not there. It is read, so it is not dimmer than a label.
 fn caption(ui: &mut Ui, text: &str, st: &Style) {
     let row = ui.allocate(Vec2::new(ui.available().width(), st.metrics.row_height));
     ui.painter().text(
-        Pos2::new(row.min.x, row.center().y - st.fonts.small * TEXT_MID),
+        Pos2::new(row.min.x, row.center().y - st.fonts.body * TEXT_MID),
         text,
-        st.fonts.small,
-        st.palette.text_disabled,
+        st.fonts.body,
+        st.palette.text_secondary,
         Some(row.width()),
     );
 }
