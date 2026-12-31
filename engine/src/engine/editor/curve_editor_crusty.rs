@@ -348,6 +348,16 @@ fn snap_group(ui: &mut Ui, at: Pos2, state: &mut CurveEditorState, icons: &Icons
     }
 }
 
+/// Where the name of a track is in its row, which goes on below the value, and the value.
+/// Behind them are two keys that are `key` wide.
+fn track_cells(row: Rect, key: f32) -> (Rect, Rect) {
+    let end = Pos2::new(row.max.x - key * 2.0, row.max.y);
+    let name = Rect::from_min_max(row.min + Vec2::new(30.0, 0.0), end);
+    let width = (name.width() * 0.43).min(76.0);
+    let value = Rect::from_min_max(Pos2::new(end.x - width, row.min.y), end);
+    (name, value)
+}
+
 fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
     let st = ui.style();
     let h = st.metrics.control_height;
@@ -410,6 +420,17 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             .wrap(true)
             .show(ui);
     }
+    if !state.doc.tracks.is_empty() {
+        // Over the values: at which time they are.
+        let row = ui.allocate(Vec2::new(w, st.fonts.body * 1.5));
+        let (_, value) = track_cells(row, h);
+        let text = format!("At {:.3} s", state.playhead);
+        let id = ui.alloc_id("value time");
+        ui.name_next("value time");
+        ui.record(id, WidgetKind::Label, &text, value);
+        let (left, color) = (value.min.x + 6.0, st.palette.text_secondary);
+        super::pick_list::line_text(ui, left, value, value.width() - 6.0, &text, color);
+    }
     let (mut delete, mut rename) = (None, None);
     for i in 0..state.doc.tracks.len() {
         let t = &state.doc.tracks[i];
@@ -430,10 +451,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             continue;
         }
         let row = ui.allocate(Vec2::new(w, h));
-        let name = Rect::from_min_max(
-            row.min + Vec2::new(30.0, 0.0),
-            Pos2::new(row.max.x - h * 2.0, row.max.y),
-        );
+        let (name, value) = track_cells(row, h);
         let id = ui.alloc_id(("curve_track_row", i));
         let selected = i == state.selected_track;
         let label = t.label.clone();
@@ -512,22 +530,17 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
         if ui.contains_pointer(swatch) {
             ui.tooltip_for(swatch, "Track color in this view");
         }
-        let width = (name.width() * 0.43).min(76.0);
-        let value = Rect::from_min_size(
-            Pos2::new(name.max.x - width, name.min.y + 2.0),
-            Vec2::new(width, h - 4.0),
-        );
         super::pick_list::name_text(
             ui,
             name.min.x,
             name,
-            (name.width() - width - 6.0).max(0.0),
+            (value.min.x - name.min.x - 6.0).max(0.0),
             &label,
             st.palette.text,
         );
         ReadSlot::new(&live)
             .why("Value at the playhead")
-            .show_in(ui, value);
+            .show_in(ui, value.shrink2(Vec2::new(0.0, 2.0)));
         let (hidden, locked) = (state.is_hidden(i), state.is_locked(i));
         // The two keys of a row are there where they say something: under the pointer, in
         // the selected row, and for a track that is hidden or locked.
