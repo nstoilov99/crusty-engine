@@ -3872,9 +3872,9 @@ mod tests {
                 screen.mode = mode;
                 screen.at("filter");
                 let fields = screen.fields(&title);
-                // The menu of the bar only copies.
-                let menu = format!("{title}/menu");
-                for (field, kind) in fields.iter().filter(|(field, _)| *field != menu) {
+                // The two buttons of the bar only copy.
+                let bar = ["menu", "action"].map(|it| format!("{title}/{it}"));
+                for (field, kind) in fields.iter().filter(|(field, _)| !bar.contains(field)) {
                     assert_eq!(*kind, WidgetKind::Label, "{field}");
                 }
                 // The first field that always has a row.
@@ -3944,10 +3944,11 @@ mod tests {
                     .filter_map(|it| it.strip_prefix(row))
                     .any(|rest| rest.is_empty() || rest.starts_with('/'))
             };
-            only_one.extend(read.iter().filter(|row| !is_in(row, &edit)).cloned());
-            // The button of the bar is no row.
-            let menu = format!("{title}/menu");
-            for row in edit.iter().filter(|row| **row != menu) {
+            // The buttons of the bar are no rows.
+            let bar = ["menu", "action"].map(|it| format!("{title}/{it}"));
+            let of_read = read.iter().filter(|row| !bar.contains(row));
+            only_one.extend(of_read.filter(|row| !is_in(row, &edit)).cloned());
+            for row in edit.iter().filter(|row| !bar.contains(row)) {
                 // A button of the row, whose name is not one of a field.
                 let row = match row.rsplit_once('/') {
                     Some((above, button)) if buttons.contains(&button) => above,
@@ -3959,6 +3960,25 @@ mod tests {
             }
         }
         assert!(only_one.is_empty(), "in one of them only: {only_one:#?}");
+    }
+
+    #[test]
+    fn copy_values_on_the_bar_keeps_them_for_after_the_game() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show_text("RigidBody", "(gravity_scale: 0.5)");
+        assert!(!screen.has("Rigid Body/action"), "only while the game runs");
+        screen.mode = PlayMode::Playing;
+        screen.at("filter");
+        screen.click("Rigid Body/action");
+        screen.mode = PlayMode::Edit;
+        for entry in ["Reset to Defaults", "Paste Values"] {
+            screen.click("Rigid Body/menu");
+            screen.click(&format!("context/Rigid Body/{entry}"));
+        }
+        let value = screen.value("RigidBody").expect("there");
+        assert_eq!(value.field("gravity_scale"), Some(&Value::F32(0.5)));
     }
 
     #[test]
