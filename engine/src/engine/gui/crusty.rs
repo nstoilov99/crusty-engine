@@ -639,7 +639,9 @@ impl CrustyRenderer {
         memory_allocator: Arc<GpuAllocator>,
         command_buffer_allocator: Arc<StandardCommandBufferAllocator>,
     ) -> std::collections::HashMap<String, TextureId> {
-        use crate::engine::editor::icons::{icon_files, load_icon, ICONS_DIR};
+        use crate::engine::editor::icons::{
+            icon_files, load_icon, IconImage, ICONS_DIR, PLAIN_FOLDER,
+        };
 
         let files = icon_files(std::path::Path::new(ICONS_DIR)).unwrap_or_else(|e| {
             log::warn!("crusty: icon folder {ICONS_DIR} unreadable: {e}");
@@ -650,7 +652,7 @@ impl CrustyRenderer {
             let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
                 continue;
             };
-            let uploaded = load_icon(&path).and_then(|icon| {
+            let mut upload = |icon: IconImage| {
                 self.upload_mipped_texture(
                     queue.clone(),
                     memory_allocator.clone(),
@@ -660,13 +662,18 @@ impl CrustyRenderer {
                     icon.mip_levels,
                 )
                 .map_err(|e| e.to_string())
-            });
-            match uploaded {
+            };
+            let mut keep = |name: &str, uploaded: Result<TextureId, String>| match uploaded {
                 Ok(id) => {
-                    map.insert(stem.to_string(), id);
+                    map.insert(name.to_string(), id);
                 }
                 Err(e) => log::warn!("crusty: icon {} skipped: {e}", path.display()),
+            };
+            if stem == "folder-open" {
+                let plain = load_icon(&path).map(IconImage::in_gray);
+                keep(PLAIN_FOLDER, plain.and_then(&mut upload));
             }
+            keep(stem, load_icon(&path).and_then(&mut upload));
         }
         map
     }
