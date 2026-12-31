@@ -296,23 +296,23 @@ fn delete_empties_a_cell_and_never_takes_the_row() {
 #[test]
 fn rows_come_and_go_with_the_menu() {
     let mut s = screen!("ui_rows", &three());
-    s.click("more");
+    s.click("Row");
     s.click("Duplicate");
     assert!(s.has("Duplicate wolf"));
     s.click("Duplicate wolf/Add");
     assert_eq!(s.state.selected(), Some("wolf_2"));
     assert_eq!(s.value("wolf_2", "legs"), "4");
-    s.click("more");
+    s.click("Row");
     s.click("Delete");
     assert!(s.state.row("wolf_2").is_none());
     assert_eq!(s.state.selected(), Some("eel"));
     // The first one, and then the last one.
     s.click("rows/wolf/name");
-    s.click("more");
+    s.click("Row");
     s.click("Delete");
     assert_eq!(s.state.selected(), Some("eel"));
     s.click("rows/crab/name");
-    s.click("more");
+    s.click("Row");
     s.click("Delete");
     assert_eq!(s.state.selected(), Some("eel"));
 }
@@ -324,7 +324,7 @@ fn a_data_asset_has_no_grid_until_it_needs_one() {
         &one("\"climate\": (heat: 3.0, is_wet: false, clouds: 0.0)")
     );
     s.wait();
-    assert!(!s.has("rows/climate/heat") && !s.has("Add"));
+    assert!(!s.has("rows/climate/heat") && !s.has("Add Row") && !s.has("Row"));
     s.click("details/Heat");
     s.write("5");
     s.tap(Key::Enter);
@@ -431,11 +431,21 @@ fn the_selected_row_stays_in_sight_when_the_filter_goes() {
 }
 
 #[test]
+fn the_row_after_the_last_one_adds_a_row() {
+    let mut s = screen!("ui_add_last", &three());
+    s.click("rows/add row/Add Row");
+    assert!(s.state.dialog.is_some());
+    s.write("owl");
+    s.tap(Key::Enter);
+    assert_eq!(s.state.selected(), Some("owl"));
+}
+
+#[test]
 fn a_dialog_does_not_wait_for_a_text_that_is_no_value() {
     let mut s = screen!("ui_add_wrong", &three());
     s.click("rows/wolf/legs");
     s.write("many");
-    s.click("Add");
+    s.click("rows/add row/Add Row");
     assert_eq!(s.state.messages.len(), 1);
     s.write("owl");
     s.tap(Key::Enter);
@@ -559,7 +569,7 @@ fn the_only_row_of_a_data_asset_is_always_marked() {
     let two = "\"other\": (heat: 4.0, is_wet: false, clouds: 0.0), \"climate\": (heat: 3.0, is_wet: false, clouds: 0.0)";
     let mut s = screen!("ui_asset_first", &one(two));
     s.click("rows/other/heat");
-    s.click("more");
+    s.click("Row");
     s.click("Delete");
     assert_eq!(s.state.selected(), Some("climate"));
     assert!(s.has("details/Heat"));
