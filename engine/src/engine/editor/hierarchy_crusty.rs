@@ -26,23 +26,25 @@ use uuid::Uuid;
 use super::add_list_crusty::{self, add_list};
 use super::asset_browser::AssetRegistry;
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
+use super::component_looks::icon_of;
 use super::document::{is_between_parts, label, DropMode, DropTarget, Roots};
 use super::hierarchy_panel::{
     folder_name, row_id, shown_name, HierarchyPanel, HierarchyRequest, RowLook, VisibleRow,
     COL_PAD, FLAG_WIDTH, ICON_SIZE, ICON_X, INDENT, ROW_HEIGHT,
 };
-use super::icons::{own_colors, paint_icon, row_colors};
-use super::instance_look::{Mark, Role};
+use super::icons::{own_colors, paint_icon};
+use super::instance_look::{changes, Mark, Role};
 use super::keymap::{Action, Context, Keymap};
 use super::pick_list;
-use super::row_layout::{GAP, MARGIN};
+use super::row_layout::MARGIN;
 use super::search_field::{search_field, SEARCH_H};
 use super::Selection;
-use crate::engine::assets::asset_source::with_slashes;
-use crate::engine::ecs::hierarchy::{children_of, Parent};
+use crate::engine::assets::asset_source::{stem, with_slashes};
+use crate::engine::ecs::hierarchy::{children_of, parent_of, Parent};
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::SceneView;
 use crate::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
+use crate::engine::scene::instance::Instance;
 
 /// How wide the dot is that says that an instance is not as its prefab.
 pub(super) const CHANGED_DOT: f32 = 6.0;
@@ -176,7 +178,9 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
                 rows.max(0.0) * ROW_HEIGHT,
             );
             let found = panel.found.map(|(matches, _)| matches);
-            say_how_many(ui, tree, &counted(found, selection.count(), panel.entities));
+            let differs = differs_from(scene, selection);
+            let text = counted(found, selection.count(), panel.entities, differs);
+            say_how_many(ui, tree, &text);
             if !read_only {
                 below_the_rows(ui, panel, of, selection, tree);
             }
@@ -214,7 +218,7 @@ fn render_tools(
     );
     ui.set_cursor(Pos2::new(at.x + MARGIN, at.y));
     let width = (add.min.x - 4.0 - at.x - MARGIN).max(40.0);
-    let hint = "Search entities";
+    let hint = search_hint(width);
     search_field(ui, "search", &mut panel.search_text, hint, width);
     panel.filter_active = !panel.search_text.is_empty();
     ui.name_next("add");
@@ -237,6 +241,14 @@ fn render_tools(
         panel.requests.extend(request);
     }
     ui.set_cursor(after);
+}
+
+/// Words that the field has room for beside its glass.
+fn search_hint(width: f32) -> &'static str {
+    match width < 124.0 {
+        true => "Search",
+        false => "Search entities",
+    }
 }
 
 fn add_list_id() -> Id {
@@ -392,15 +404,43 @@ fn say_empty(ui: &mut Ui, tree: Tree<'_>) {
     }
 }
 
-/// What the last line says: how many the search found, how many are selected, or how many
-/// there are.
-fn counted(found: Option<usize>, selected: usize, entities: usize) -> String {
+/// What the last line says: how many the search found and how many are selected, or how many
+/// there are. `differs`: how the one that is selected is not as its prefab.
+pub(super) fn counted(
+    found: Option<usize>,
+    selected: usize,
+    entities: usize,
+    differs: Option<String>,
+) -> String {
     let all = group_digits(entities as u64);
-    match (found, selected) {
-        (Some(found), _) => format!("{} of {all} found", group_digits(found as u64)),
+    let some = |count: usize, what| format!("{} {what}", group_digits(count as u64));
+    let text = match (found, selected) {
+        (Some(found), 0) => format!("{} of {all} found", group_digits(found as u64)),
+        (Some(found), _) => format!("{}, {}", some(found, "found"), some(selected, "selected")),
         (None, 0) if entities == 1 => "1 entity".into(),
         (None, 0) => format!("{all} entities"),
-        (None, selected) => format!("{} of {all} selected", group_digits(selected as u64)),
+        (None, _) if differs.is_some() => some(selected, "selected"),
+        (None, _) => format!("{} of {all} selected", group_digits(selected as u64)),
+    };
+    match differs {
+        Some(differs) => format!("{text}, {differs}"),
+        None => text,
+    }
+}
+
+/// "2 changes from lamp", if one instance is selected and it is not as its prefab.
+fn differs_from(scene: SceneView<'_>, selection: &Selection) -> Option<String> {
+    let entity = selection.primary().filter(|_| selection.count() == 1)?;
+    let world = scene.world();
+    // As its row asks: the instance around it is the one above it.
+    let mut above = std::iter::successors(parent_of(world, entity), |it| parent_of(world, *it));
+    let around = above.find(|it| scene.has::<Instance>(*it));
+    let role = Role::of(world, entity, around);
+    match (role.mark()?, &role.prefab) {
+        (Mark::Changed, Some(prefab)) => {
+            Some(format!("{} from {}", changes(role.changes), stem(prefab)))
+        }
+        _ => None,
     }
 }
 
@@ -419,6 +459,9 @@ fn say_how_many(ui: &mut Ui, tree: Rect, text: &str) {
     let color = style.palette.text_secondary;
     let room = line.width() - 2.0 * MARGIN;
     pick_list::line_text(ui, line.min.x + MARGIN, line, room, text, color);
+    if ui.painter().measure_text(text, style.fonts.body, None).x > room {
+        Tooltip::new(text).show_for(ui, line);
+    }
     let id = ui.alloc_id("count");
     ui.name_next("count");
     ui.record(id, WidgetKind::Label, text, line);
@@ -564,6 +607,45 @@ fn render_world_row(
     }
 }
 
+/// Between a name and what stands after it.
+const MARK_GAP: f32 = 6.0;
+
+fn mark_width(mark: Mark) -> f32 {
+    match mark {
+        Mark::Trouble => ICON_SIZE,
+        Mark::Changed => CHANGED_DOT,
+        Mark::Added => 12.0,
+    }
+}
+
+/// What a row says of its prefab, right after its name.
+fn draw_mark(
+    ui: &mut Ui,
+    icons: &HashMap<String, TextureId>,
+    mark: Mark,
+    at: Pos2,
+    is_visible: bool,
+) {
+    let palette = ui.style().palette;
+    let icon = |stem| icons.get(stem).copied();
+    match mark {
+        Mark::Trouble => {
+            if let Some(tex) = icon("warning") {
+                paint_icon(ui, tex, at, ICON_SIZE, own_colors(!is_visible));
+            }
+        }
+        Mark::Changed => {
+            ui.painter()
+                .circle_filled(at, CHANGED_DOT * 0.5, palette.accent_active);
+        }
+        Mark::Added => {
+            if let Some(tex) = icon("add") {
+                paint_icon(ui, tex, at, 12.0, palette.text_secondary);
+            }
+        }
+    }
+}
+
 /// `path`: that of the row in the UI tree, while one is being recorded.
 fn render_row(
     ui: &mut Ui,
@@ -620,8 +702,13 @@ fn render_row(
     // row's guides, icons and text. Selected uses the preset-invariant
     // selection pair; hover stays neutral (never combined with selection).
     let style = ui.style();
-    let fill = fill_of(ui, row_rect, tree.to_edge);
+    let mut fill = fill_of(ui, row_rect, tree.to_edge);
     if is_selected {
+        // Two that are selected are two rows, not one block.
+        let next = panel.flat_rows.get(row_idx + 1).and_then(|it| it.entity);
+        if next.is_some_and(|it| selection.is_selected(it)) {
+            fill.max.y -= 1.0;
+        }
         ui.painter().selected_row(fill, 0.0, &style);
     } else if row_resp.hovered && !dragging && !is_renaming {
         ui.painter().hovered_row(fill, 0.0, &style);
@@ -711,7 +798,12 @@ fn render_row(
     }
 
     // Entity icon: SVG texture when uploaded, faint dot fallback otherwise.
-    let tint = row_colors(!is_visible, is_selected || row_resp.hovered);
+    // A plain mesh is what most rows are: paler, so that the few others stand out.
+    let is_plain = icon_stem == icon_of("MeshRenderer") && role.prefab.is_none();
+    let tint = match is_plain && is_visible && !is_selected && !row_resp.hovered {
+        true => own_colors(false).with_alpha(0.65),
+        false => own_colors(!is_visible),
+    };
     let icon_x = left + indent + ICON_X;
     let icon_rect = Rect::from_min_size(
         Pos2::new(icon_x, center_y - ICON_SIZE * 0.5),
@@ -731,37 +823,14 @@ fn render_row(
         // What a script made while the game runs is nothing that somebody added.
         None => role.mark().filter(|it| !(read_only && *it == Mark::Added)),
     };
-    // The field of a new name goes over it.
-    if let Some(mark) = mark.filter(|_| !is_renaming) {
-        // Left of the keys, whether they are there now or not: it is in one column.
-        let x = row_rect.max.x - 2.0 * FLAG_WIDTH - 0.5 * GAP - ICON_SIZE * 0.5;
-        let at = Pos2::new(x, center_y);
-        let icon = |stem| icons.get(stem).copied();
-        match mark {
-            Mark::Trouble => {
-                if let Some(tex) = icon("warning") {
-                    paint_icon(ui, tex, at, ICON_SIZE, own_colors(!is_visible));
-                }
-            }
-            Mark::Changed => {
-                let color = style.palette.accent_active;
-                ui.painter().circle_filled(at, CHANGED_DOT * 0.5, color);
-            }
-            Mark::Added => {
-                if let Some(tex) = icon("add") {
-                    paint_icon(ui, tex, at, 12.0, style.palette.text_secondary);
-                }
-            }
-        }
-    }
     let mark_says = mark.and_then(|_| lost.or_else(|| role.tip()));
     let locked = panel.flag_of(tree.editor(), Flag::Locked, row_idx);
     let keys = [(Flag::Locked, locked), (Flag::Hidden, hidden)];
     // One that is on is always there. The same open eye in each row says nothing: it is
-    // there to click, in the row that is selected or pointed at. Neither is there beside
-    // the field of a new name.
+    // there to click, in the row that is pointed at, and the name has the room in all
+    // others. Neither is there beside the field of a new name.
     let is_pointed_at = ui.contains_pointer(row_rect) && !dragging;
-    let has_keys = !read_only && (is_pointed_at || is_selected);
+    let has_keys = !read_only && is_pointed_at;
     let is_shown = |by: Option<usize>| !is_renaming && (by.is_some() || has_keys);
 
     // Label / rename editor. Label x layout: icon + 8px spacing + 4px.
@@ -817,13 +886,13 @@ fn render_row(
         };
         let size = style.fonts.body;
         // A name has the room of the keys that are not there.
-        let end = match mark {
-            Some(_) => 2.0 * FLAG_WIDTH + ICON_SIZE + 1.5 * GAP,
-            None if is_shown(locked) => 2.0 * FLAG_WIDTH,
-            None if is_shown(hidden) => FLAG_WIDTH,
-            None => MARGIN,
+        let keys = match () {
+            _ if is_shown(locked) => 2.0 * FLAG_WIDTH,
+            _ if is_shown(hidden) => FLAG_WIDTH,
+            _ => MARGIN,
         };
-        let room = row_rect.max.x - end - label_x;
+        let mark_w = mark.map_or(0.0, |it| mark_width(it) + MARK_GAP);
+        let room = row_rect.max.x - keys - mark_w - label_x;
         let mut painter = ui.painter();
         // Many names end in a number, which is what tells them apart.
         let shown = painter.elide_family(&name, size, room, Elide::Middle, family);
@@ -849,17 +918,20 @@ fn render_row(
         } else {
             ""
         };
+        let width = ui
+            .painter()
+            .measure_text_family(&shown, size, None, family)
+            .x;
         marked_text_family(ui, at, &shown, wanted, size, rest, family);
+        if let Some(mark) = mark {
+            let x = label_x + width + MARK_GAP + mark_width(mark) * 0.5;
+            draw_mark(ui, icons, mark, Pos2::new(x, center_y), is_visible);
+        }
     }
 
     for (flag, now) in keys.into_iter().filter(|_| !is_renaming) {
         let by = now.map(|by| (by == row_idx, panel.flat_rows[by]));
-        let look = match (is_shown(now), is_pointed_at) {
-            (false, _) => KeyLook::Away,
-            (true, false) => KeyLook::Quiet,
-            (true, true) => KeyLook::Ready,
-        };
-        if flag_button(ui, tree, row_id, row_rect, flag, by, look) {
+        if flag_button(ui, tree, row_id, row_rect, flag, by, is_shown(now)) {
             let is_on = tree.editor().has(flag, id);
             let request = set_flag(tree, selection, &row, flag, !is_on);
             panel.requests.push(request);
@@ -1071,7 +1143,7 @@ fn row_menu(
         ..
     } = tree;
     let key = |action| keymap.chord_label(action).unwrap_or_default();
-    let parent_of = |entity| scene.get::<&Parent>(entity).ok().map(|it| it.0);
+    let parent_of = |entity| parent_of(scene.world(), entity);
     let is_one = selection.all().len() == 1;
     let only_one = (!is_one).then_some("Select one entity for this");
     let can_go = panel.can_go(scene, selection.all());
@@ -1363,15 +1435,6 @@ fn draw_insertion_line(ui: &mut Ui, line_y: f32, rect: Rect) {
     );
 }
 
-/// How much of the lock and the eye of a row there is to see.
-#[derive(Clone, Copy, PartialEq)]
-enum KeyLook {
-    Away,
-    /// The pointer is elsewhere: the row is the one that the keys work on.
-    Quiet,
-    Ready,
-}
-
 /// The eye, or the lock left of it. `by`: the row that is marked, and whether it is this one or
 /// one that it is under. Returns whether it was clicked.
 fn flag_button(
@@ -1381,7 +1444,7 @@ fn flag_button(
     row_rect: Rect,
     flag: Flag,
     by: Option<(bool, VisibleRow)>,
-    look: KeyLook,
+    is_shown: bool,
 ) -> bool {
     let is_marked = by.is_some();
     let own = by.is_some_and(|(own, _)| own);
@@ -1423,7 +1486,7 @@ fn flag_button(
         node.enabled = is_live;
     }
 
-    if look == KeyLook::Away {
+    if !is_shown {
         return false;
     }
     let is_hovered = resp.as_ref().is_some_and(|resp| resp.hovered);
@@ -1432,7 +1495,6 @@ fn flag_button(
     let tint = match own || !is_marked && is_hovered {
         true => palette.text,
         false if is_marked => palette.text_secondary.with_alpha(0.6),
-        false if look == KeyLook::Quiet => palette.text_disabled,
         false => palette.text_secondary,
     };
     if let Some(&tex) = tree.icons.get(stems[usize::from(is_marked)]) {

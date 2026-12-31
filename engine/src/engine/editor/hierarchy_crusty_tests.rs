@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::asset_browser::AssetRegistry;
 use super::document::{DropMode, DropTarget, Roots};
-use super::hierarchy_crusty::{hierarchy_panel, rows_in_view, HierarchyPanelCtx};
+use super::hierarchy_crusty::{counted, hierarchy_panel, rows_in_view, HierarchyPanelCtx};
 use super::hierarchy_panel::{HierarchyPanel, HierarchyRequest, ROW_HEIGHT};
 use super::keymap::Keymap;
 use super::new_entity::NewEntity;
@@ -523,4 +523,18 @@ fn a_deleted_folder_leaves_what_was_in_it() {
     assert_eq!(editor.folders()[&lamps].parent, None);
     assert_eq!(editor.folders()[&new].parent, Some(lamps));
     assert_eq!([a, b].map(|it| editor.folder_of(id(it))), [Some(new), None]);
+}
+
+#[test]
+fn the_last_line_counts_what_is_found_and_what_is_selected() {
+    let says = |found, selected| counted(found, selected, 28, None);
+    assert_eq!(says(None, 0), "28 entities");
+    assert_eq!(says(None, 2), "2 of 28 selected");
+    assert_eq!(says(Some(3), 0), "3 of 28 found");
+    assert_eq!(says(Some(1), 1), "1 found, 1 selected");
+    let differs = Some("2 changes from lamp".to_string());
+    assert_eq!(
+        counted(None, 1, 28, differs),
+        "1 selected, 2 changes from lamp"
+    );
 }
