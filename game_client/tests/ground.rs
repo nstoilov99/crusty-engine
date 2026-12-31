@@ -36,10 +36,13 @@ fn heights(sector: i32) -> String {
     format!("terrain/hills/{sector}.heights")
 }
 
-/// A project with a flat world of two sectors, and in its folder of copies a hill on their edge,
-/// before the camera, and a scene with another name for the duck. The second is what the ground
-/// is with that.
-fn crashed(name: &str) -> (PathBuf, GroundEdits) {
+/// On the edge of the two sectors, before the camera, and inside of the second.
+const EDGE: DVec2 = DVec2::new(0.0, 2.0);
+const INSIDE: DVec2 = DVec2::new(100.0, 100.0);
+
+/// A project with a flat world of two sectors, and in its folder of copies a hill at this place
+/// and a scene with another name for the duck. The second is what the ground is with that.
+fn crashed(name: &str, hill: DVec2) -> (PathBuf, GroundEdits) {
     let dir = project(name, &[]);
     let scene = content(&dir, "scenes/demo.scene");
     let mut terrain = Terrain::default();
@@ -75,7 +78,7 @@ fn crashed(name: &str) -> (PathBuf, GroundEdits) {
         },
         strength: 1.0,
     });
-    ground.move_stroke(Some(DVec2::new(0.0, 2.0)));
+    ground.move_stroke(Some(hill));
     ground.end_stroke();
 
     let write = |file: &str, bytes: &[u8]| {
@@ -145,10 +148,17 @@ fn unsaved_ground_comes_back_and_is_saved_with_its_scene() {
     if vulkan_support().is_none() {
         return;
     }
-    let (dir, ground) = crashed("ground-save");
+    let (dir, ground) = crashed("ground-save", EDGE);
     let before = on_disk(&dir);
     let marked = || dir.join("content/terrain/hills/sculpted").exists();
     let restored = r#"Capture("restored")"#;
+
+    // As it was before, without the question about the copy.
+    let (copies, aside) = (dir.join(".autosave"), dir.join("aside"));
+    std::fs::rename(&copies, &aside).expect("movable");
+    run(&dir, &[r#"Capture("flat")"#]);
+    _ = std::fs::remove_dir_all(&copies);
+    std::fs::rename(&aside, &copies).expect("movable");
 
     // While the game runs, and behind another tab, and in front again.
     let play = "Tap(key: F5)";
@@ -156,7 +166,7 @@ fn unsaved_ground_comes_back_and_is_saved_with_its_scene() {
     let other = r#"Click(widget: "dock/new tab")"#;
     let back = r#"Click(widget: "dock/tabs/viewport:1")"#;
     for steps in [
-        &[r#"Capture("flat")"#, RESTORE, UNSAVED, restored][..],
+        &[RESTORE, UNSAVED, restored][..],
         &[RESTORE, play, playing, UNSAVED],
         &[RESTORE, play, playing, play, UNSAVED],
         // The server would have the ground of the files.
@@ -199,44 +209,79 @@ fn a_save_goes_with_what_another_program_did_to_the_ground() {
     if vulkan_support().is_none() {
         return;
     }
-    let (dir, ground) = crashed("ground-others");
+    let (dir, ground) = crashed("ground-others", INSIDE);
     let whole = content(&dir, WORLD);
     let file = |name: &str, bytes: &[u8]| std::fs::write(dir.join(name), bytes).expect("writable");
     file("higher", &flat(3.0).to_bytes());
     file("broken", b"(version:");
     file("whole", whole.as_bytes());
     let replace = |file: &str, with| format!(r#"Replace(file: "content/{file}", with: "{with}")"#);
+    let before = on_disk(&dir);
+    let kept = |what: &str| {
+        assert_eq!(on_disk(&dir), before, "{what}");
+        assert_eq!(copied(&dir), Some(ground.to_text()), "{what}");
+    };
 
-    // What the world is made of cannot be read: the objects alone are saved.
+    // What the world is made of cannot be read: no scene without its ground opens.
+    // Or that has no such sector.
+    let mut fewer: WorldManifest = ron::from_str(&whole).expect("a manifest");
+    fewer.sectors.retain(|it| it.coord == [-1, 0]);
+    for world in ["(version:".into(), ron::to_string(&fewer).expect("a text")] {
+        file(&format!("content/{WORLD}"), world.as_bytes());
+        run(
+            &dir,
+            &[
+                RESTORE,
+                r#"AssertWidget(widget: "dock/tabs/viewport:1", exists: false)"#,
+            ],
+        );
+        kept("restore");
+        assert_eq!(
+            std::fs::read_dir(dir.join(".autosave"))
+                .expect("copies")
+                .count(),
+            1
+        );
+    }
+    file(&format!("content/{WORLD}"), whole.as_bytes());
+
+    // Then the objects alone are saved, and nothing closes.
     let told = r#"Click(widget: "Could Not Save/OK")"#;
+    let steps = [RESTORE, &replace(WORLD, "broken"), SAVE, told, UNSAVED];
+    run(&dir, &steps);
+    kept("save");
+    assert!(content(&dir, SCENE).contains("Goose"));
+    file(&format!("content/{WORLD}"), whole.as_bytes());
     let steps = [
         RESTORE,
+        // The last tab does not close.
+        r#"Click(widget: "dock/new tab")"#,
+        r#"Click(widget: "dock/tabs/viewport:1")"#,
         &replace(WORLD, "broken"),
-        SAVE,
-        r#"Capture("without")"#,
+        r#"Click(widget: "dock/tabs/viewport:1/close")"#,
+        r#"Click(widget: "Unsaved Scene/Save")"#,
         told,
         UNSAVED,
     ];
-    let before = on_disk(&dir);
     run(&dir, &steps);
-    assert!(content(&dir, SCENE).contains("Goose"));
-    assert_eq!(on_disk(&dir), before);
-    assert_eq!(copied(&dir), Some(ground.to_text()));
+    kept("save and close");
     file(&format!("content/{WORLD}"), whole.as_bytes());
 
-    // It can again, and one sector is another now. The unsaved ground is written over that.
+    // The sector beside the hill is another now. It stays so, but for the edge.
     let steps = [
         RESTORE,
         &replace(WORLD, "broken"),
         SAVE,
         told,
         &replace(WORLD, "whole"),
-        &replace(&heights(0), "higher"),
+        &replace(&heights(-1), "higher"),
         SAVE,
-        r#"Capture("others")"#,
         SAVED,
     ];
     run(&dir, &steps);
     assert_eq!(copied(&dir), None);
-    assert_eq!(&on_disk(&dir), ground.heights());
+    let (now, own) = (on_disk(&dir), IVec2::ZERO);
+    assert_eq!(now.sector(own), ground.heights().sector(own));
+    assert_eq!(now.ground_at(glam::Vec2::new(-50.0, 50.0)), Some(3.0));
+    assert_eq!(now.check_edges(), Ok(()));
 }

@@ -113,9 +113,9 @@ impl Changed {
 }
 
 impl WorldStreamer {
-    /// The ground is to have these heights, in the same sectors. It has them some frames later,
-    /// and those that are set meanwhile after that. Before the first update of a world it has
-    /// them at once, and may have other sectors.
+    /// The ground is to have these heights in the sectors that it has. It has them some frames
+    /// later, and those that are set meanwhile after that. Before the first update of a world it
+    /// has them at once, and gets the other sectors too.
     pub fn set_heights(&mut self, heights: Terrain) {
         let now = self.heights();
         if now.is_none_or(|now| heights.is_same(now)) {
@@ -125,13 +125,10 @@ impl WorldStreamer {
             world.ground = Arc::new(world.ground.with(heights));
             return;
         }
-        debug_assert!(
-            self.world.as_ref().is_none_or(|world| {
-                let of = |heights: &Terrain| heights.sectors().map(|it| it.0).collect::<Vec<_>>();
-                of(world.ground.heights()) == of(&heights)
-            }),
-            "other sectors"
-        );
+        let Some(world) = &self.world else {
+            return;
+        };
+        let heights = world.ground.heights().with_heights_of(&heights);
         let change = &mut self.runtime.change;
         change.wanted = Some(heights);
         change.is_new = true;

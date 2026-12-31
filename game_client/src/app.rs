@@ -16,7 +16,7 @@ use crate::systems::player_input::missing_names;
 use crate::viewport_pick::Locked;
 use background::{BackgroundWork, Job};
 use game_shared::terrain::Terrain;
-use game_shared::world_manifest::{SectorEntry, WorldManifest};
+use game_shared::world_manifest::SectorEntry;
 use rust_engine::assets::asset_source::{self, AssetFiles};
 use rust_engine::assets::import::{self, delete_asset, ImportFile};
 use rust_engine::assets::AssetType;
@@ -7857,6 +7857,7 @@ impl App {
 
     /// Reads the world of the scene in front, which takes over its heights.
     fn load_streamed_world(&mut self, scene_relative: &str) -> WorldLoadReport {
+        self.end_stroke();
         let report = self.core.world_streamer.load_for_scene(scene_relative);
         self.warn_of_unread_world(scene_relative, &report);
         if let Some(world) = self.core.world_streamer.world() {
@@ -7879,7 +7880,7 @@ impl App {
         self.tell_of_ground(told);
     }
 
-    fn tell_of_ground(&mut self, told: Vec<&str>) {
+    fn tell_of_ground<'a>(&mut self, told: impl IntoIterator<Item = &'a str>) {
         let scene = &self.editor.scene.current_scene_relative;
         for what in told {
             let text = format!("The ground of {scene} {what}");
@@ -8253,18 +8254,31 @@ impl App {
         );
         self.editor.scene.pictures.saved(&relative);
         self.editor.scene.cooked_collision.invalidate();
-        // Files that are not in their places yet get there when the cook reads them.
-        let is_late = matches!(written, Written::Later);
-        if is_late || !self.editor.background.has_cooked(&relative) {
-            self.cook_scene_collision();
+        match &written {
+            // The cook puts the files in their places, and the scene may not be in its own yet.
+            Written::Later => self.start_job(Job::Cook {
+                scene: relative,
+                asked: true,
+            }),
+            _ if self.editor.background.has_cooked(&relative) => {}
+            _ => self.cook_scene_collision(),
         }
         match written {
-            Written::WithoutGround(why) => Err(format!(
-                "The objects are saved, but not the ground, as its world cannot be read: {why}"
-            )
-            .into()),
+            Written::WithoutGround(why) => {
+                Err(format!("The objects are saved, but not the ground: {why}").into())
+            }
             _ => Ok(()),
         }
+    }
+
+    /// The files of the ground that is not saved, laid over what is on disk now.
+    fn ground_to_save(&mut self, scene_relative: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let sectors = read_manifest(scene_relative)?.sectors;
+        let edits = self.editor.scene.roots.ground_mut();
+        let told = edits.read_again(&sectors, asset_source::read_bytes)?;
+        let files = edits.files_to_save(&sectors)?;
+        self.tell_of_ground(told);
+        Ok(files)
     }
 
     /// The scene, and with it the sectors of its world that are not as in their files.
@@ -8273,22 +8287,14 @@ impl App {
         relative: &str,
         name: &str,
     ) -> Result<Written, Box<dyn std::error::Error>> {
-        let content = asset_source::content_folder_on_disk();
         let (mut ground, mut without) = (Vec::new(), None);
         let mut saving = None;
         if self.editor.scene.roots.ground().is_unsaved() {
-            // From here on nobody else saves, and what somebody saved before is not lost unsaid.
-            saving = Some(Saving::start(&content)?);
-            match read_manifest(relative) {
-                Ok(WorldManifest { sectors, .. }) => {
-                    let read = |path: &str| {
-                        asset_source::read_bytes(path).map_err(|error| error.to_string())
-                    };
-                    let edits = self.editor.scene.roots.ground_mut();
-                    let told = edits.read_again(&sectors, read);
-                    ground = edits.files_to_save(&sectors)?;
-                    self.tell_of_ground(told);
-                }
+            let content = asset_source::content_root_path();
+            // From here on no other editor and no cook saves, and what one saved before is seen.
+            saving = Some(Saving::start(&content.ok_or("a package is not written")?)?);
+            match self.ground_to_save(relative) {
+                Ok(files) => ground = files,
                 Err(error) => without = Some(error),
             }
         }

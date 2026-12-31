@@ -61,6 +61,11 @@ impl Sector {
         &self.material
     }
 
+    pub fn with_material(mut self, material: &str) -> Self {
+        self.material = material.to_string();
+        self
+    }
+
     /// [`SECTOR_HEIGHTS`] rows of as many, X first.
     pub fn heights(&self) -> &[f32] {
         &self.heights
@@ -157,6 +162,10 @@ impl Terrain {
         self.sectors.insert((at.y, at.x), Arc::new(sector));
     }
 
+    pub fn remove(&mut self, at: IVec2) {
+        self.sectors.remove(&(at.y, at.x));
+    }
+
     pub fn sector(&self, at: IVec2) -> Option<&Sector> {
         self.sectors.get(&(at.y, at.x)).map(Arc::as_ref)
     }
@@ -169,7 +178,12 @@ impl Terrain {
 
     /// The height at a place on the grid, from whichever sector has it.
     pub fn height(&self, at: IVec2) -> Option<f32> {
-        holders(at, SECTOR_SQUARES).find_map(|(sector, place)| {
+        self.heights(at).next()
+    }
+
+    /// That of each sector that has the place.
+    fn heights(&self, at: IVec2) -> impl Iterator<Item = f32> + '_ {
+        holders(at, SECTOR_SQUARES).filter_map(|(sector, place)| {
             let found = self.sector(sector)?;
             Some(found.height(place))
         })
@@ -225,6 +239,19 @@ impl Terrain {
             if let Some(same) = other.sectors.get(at).filter(|it| *it == sector) {
                 *sector = same.clone();
             }
+        }
+    }
+
+    /// The same sectors with the heights that those have in `other`, as far as it has them.
+    pub fn with_heights_of(&self, other: &Self) -> Self {
+        let with = |at, own: &Arc<Sector>| match other.sectors.get(at) {
+            None => own.clone(),
+            Some(new) if new.material == own.material => new.clone(),
+            Some(new) => Arc::new(Sector::clone(new).with_material(&own.material)),
+        };
+        let sectors = self.sectors.iter().map(|(at, own)| (*at, with(at, own)));
+        Self {
+            sectors: sectors.collect(),
         }
     }
 
@@ -334,8 +361,10 @@ impl HeightChange {
     fn set(&self, terrain: &mut Terrain, wanted: impl Fn((f32, f32)) -> f32) -> bool {
         let mut is_all = true;
         for (at, both) in &self.0 {
-            let now = terrain.height(*at);
-            match now.is_some_and(|now| now == both.0 || now == both.1) {
+            // Another program can have changed one of the sectors that share a height.
+            let is_known = |height: f32| height == both.0 || height == both.1;
+            let is_there = terrain.height(*at).is_some();
+            match is_there && terrain.heights(*at).all(is_known) {
                 true => terrain.set(*at, wanted(*both)),
                 false => is_all = false,
             }
@@ -374,6 +403,37 @@ mod tests {
             terrain.insert(at, sector(at));
         }
         terrain
+    }
+
+    #[test]
+    fn an_undo_looks_at_each_sector_that_has_the_height() {
+        let before = terrain(&[(0, 0), (1, 0)]);
+        let mut after = before.clone();
+        let edge = IVec2::new(SECTOR_SQUARES, 5);
+        after.set(edge, 900.0);
+        let change = after.changes_since(&before);
+        let mut other = after.clone();
+        // Another program wrote one of the two.
+        let first = Sector::new("a.material", |_, _| 7.0);
+        other.insert(IVec2::ZERO, first.clone());
+        assert!(!change.revert(&mut other));
+        assert_eq!(other.sector(IVec2::ZERO), Some(&first));
+        assert!(change.revert(&mut after));
+        assert!(after.is_same(&before));
+    }
+
+    #[test]
+    fn heights_are_taken_for_the_same_sectors_with_their_materials() {
+        let own = terrain(&[(0, 0), (1, 0)]);
+        let mut other = Terrain::default();
+        for at in [IVec2::ZERO, IVec2::Y] {
+            other.insert(at, Sector::new("b.material", |_, _| 7.0));
+        }
+        let taken = own.with_heights_of(&other);
+        let first = Sector::new("a.material", |_, _| 7.0);
+        assert_eq!(taken.sector(IVec2::ZERO), Some(&first));
+        assert_eq!(taken.sector(IVec2::X), own.sector(IVec2::X));
+        assert_eq!(taken.sectors().count(), 2);
     }
 
     #[test]

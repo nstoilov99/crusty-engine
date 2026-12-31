@@ -2234,8 +2234,9 @@ and two seconds later it is tried again.
 **The scene has the ground, and the streamer shows it.** `GroundEdits` is a part of the document, beside the order of the objects (`Roots`). So it stays when the tab goes
 to the back and when the game stops. A stroke, an undo and a redo change only that; once a frame `App::update_world_streaming` gives the streamer what is new. When the
 files are read again, after a cook or with the tab, the sectors that are not saved are laid over them, and the user is told if somebody else has changed those. A save reads the
-sectors around them again first, then writes those that differ from their files, the mark `sculpted` and the scene, all or none. If what the world is made of cannot be read,
-the objects alone are saved, and the user is told. The copy for a crash has the sectors behind the text of the scene.
+sectors around them again first, then writes those that differ from their files, the mark `sculpted` and the scene, all or none. If one of those cannot be read, or the world
+has other sectors now, the objects alone are saved, and the user is told. Unsaved ground is never dropped: a sector that the world does not list any more stays in the
+document until the list has it again or an undo takes the edits back, and a copy that does not fit the world is not restored but kept. The copy for a crash has the sectors behind the text of the scene.
 
 Rapier knows neither the ground nor the cooked collision. While a scene plays, `PhysicsWorld::lay_ground` puts the triangles of the cells
 around each body that can fall under it, from the heights of now: so one walks on a hill that nobody has saved or cooked.

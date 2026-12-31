@@ -241,6 +241,7 @@ impl App {
             true => Vec::new(),
             false => read_manifest(path)?.sectors,
         };
+        ground.check(&sectors)?;
         let old = self.open_scene_on_file(path);
         self.open_in_new_tab(path, |registry, world| {
             load_scene_from_string(registry, world, text, path)
@@ -248,7 +249,7 @@ impl App {
         self.editor.scene.command_history.mark_unsaved();
         self.editor.scene.active_dirty = true;
         let edits = self.editor.scene.roots.ground_mut();
-        let told = edits.restore(ground, &sectors);
+        let told = edits.restore(ground);
         self.tell_of_ground(told);
         if let Some(old) = old {
             self.close_scene(old);
