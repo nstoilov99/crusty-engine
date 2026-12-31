@@ -649,7 +649,7 @@ fn the_mark_moves_over_what_is_shown() {
     open.sort("cooldown_secs", true);
     open.state.go_to("nova");
     open.state.move_mark(1, 2);
-    assert_eq!(open.state.marked, Some(("heal".into(), name("slot"))));
+    assert_eq!(open.state.marked, Some(("heal".into(), name("kind"))));
     open.state.move_mark(-9, -9);
     assert_eq!(open.state.marked, Some(("nova".into(), name("name"))));
     open.state.move_mark(99, 99);
@@ -690,4 +690,35 @@ fn rename_preserves_row_order_and_undo() {
     assert_eq!(tab.state.table().write(), before);
     tab.state.redo();
     assert_eq!(tab.keys()[0], "quick_hit");
+}
+
+#[test]
+fn tab_skips_unused_ability_fields_in_both_directions() {
+    let mut tab = open("ability_nav", ABILITIES);
+    let state = &mut tab.state;
+    assert_eq!(state.columns().len(), 5);
+    state.all_fields = true;
+    state.marked = Some(("strike".into(), name("slot")));
+    state.step_mark(1);
+    assert_eq!(state.marked, Some(("strike".into(), name("cooldown_secs"))));
+    state.marked = Some(("strike".into(), name("amount")));
+    state.step_mark(1);
+    assert_eq!(state.marked, Some(("firebolt".into(), name("name"))));
+    state.step_mark(-1);
+    assert_eq!(state.marked, Some(("strike".into(), name("amount"))));
+    state.go_to("heal");
+    state.step_mark(-1);
+    assert_eq!(state.marked, Some(("heal".into(), name("mana_cost"))));
+}
+
+#[test]
+fn reverting_one_row_leaves_another_edited_and_can_be_undone() {
+    let mut tab = open("revert_one", ABILITIES);
+    tab.set("strike", "amount", 5.0);
+    tab.set("heal", "amount", 1.0);
+    tab.state.revert_row("strike");
+    assert_eq!(tab.number("strike", "amount"), 15.0);
+    assert_eq!(tab.number("heal", "amount"), 1.0);
+    tab.state.undo();
+    assert_eq!(tab.number("strike", "amount"), 5.0);
 }

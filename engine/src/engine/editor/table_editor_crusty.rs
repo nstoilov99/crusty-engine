@@ -13,8 +13,9 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    group_digits, show_tooltip_for, Button, ButtonBar, Checkbox, Column, ComboBox, EmptyState,
-    EyedropperState, FormRow, Label, ScrollArea, SelectableValue, SortDir, Table, TextEdit,
+    group_digits, show_tooltip_for, Button, ButtonBar, Checkbox, Column, ComboBox, DragValue,
+    EmptyState, EyedropperState, FormRow, Label, Note, Popup, ScrollArea, SelectableValue, SortDir,
+    Table, TextEdit,
 };
 use game_shared::table::{inner_kind, Mistake};
 use schema::{Angle, Case, Field, Kind, Name, Value};
@@ -27,19 +28,21 @@ use super::document_frame::{section, DocumentFrame};
 use super::path_field::Browse;
 use super::pick_list::line_text;
 use super::row_layout::{center_checkbox, sentence, FIELD_H, MARGIN};
-use super::rows::{field_label, Back, Colors, Object, Objects, Request, Rows};
+use super::rows::{field_label, Colors, Object, Objects, Request, Rows};
 use super::search_field::{search_field, SEARCH_H};
 use super::table_csv::{self, text_of};
-use super::table_editor::{CellId, OpenCell, Preview, SortBy, TableDialog, TableEditorState};
+use super::table_editor::{
+    ability_kind, uses_field, CellId, OpenCell, Preview, SortBy, TableDialog, TableEditorState,
+};
 use super::theme::Palette;
 
 const TOOLBAR_H: f32 = 34.0;
 const STRIP_H: f32 = 30.0;
-const ROW_H: f32 = 28.0;
+const ROW_H: f32 = 40.0;
+const HEADER_H: f32 = 28.0;
 const KEY_W: f32 = 106.0;
 const CELL_PAD: f32 = 6.0;
-/// A narrower toolbar has only the pictures of its buttons.
-const NARROW_W: f32 = 780.0;
+
 /// The rows of the details are no wider: a number needs no slider across the screen.
 const DETAILS_W: f32 = 560.0;
 /// The rows of a list in a dialog that are to be seen at once.
@@ -118,7 +121,9 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
             } else {
                 "Table"
             },
-            icon: icons.get("list-view").copied(),
+            icon: icons
+                .get(crate::engine::assets::asset_type::AssetType::Table.icon())
+                .copied(),
             color: "scripting",
             hints: &[
                 ("F2", "Edit"),
@@ -135,7 +140,7 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                 ui,
                 room,
                 state,
-                |ui, _, state| grid(ui, state, has_keys, step),
+                |ui, _, state| grid(ui, state, has_keys, step, icons),
                 |ui, state| details(ui, id, icons, assets, state),
             )
         };
@@ -198,40 +203,39 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         padding: Vec2::new(MARGIN, (TOOLBAR_H - SEARCH_H) * 0.5),
         spacing: 4.0,
     };
-    let is_narrow = bar.width() < NARROW_W;
-    let button = |name: &str, icon: &str, tip: &str| {
-        // The tooltip says what the picture is.
-        Button::new(if is_narrow { "" } else { name })
+    let h = style.metrics.control_height;
+    let button = |icon: &str, tip: &str| {
+        Button::new("")
             .icon(icons.get(icon).copied())
-            .min_size(Vec2::new(0.0, SEARCH_H))
+            .ghost()
+            .exact_size(Vec2::splat(h))
             .tooltip(tip)
-            .takes_focus(false)
     };
-    let export = button("Export", "arrow-up", "Write all rows to a CSV file");
-    let import = button("Import", "import", "Replace all rows with a CSV file");
-    // The end first: it keeps its room in a narrow panel.
-    let widths = [&import, &export].map(|it| it.desired_size(ui).x + options.spacing);
-    let end_w = widths.iter().sum::<f32>() - options.spacing + MARGIN * 2.0;
-    let end = Rect::from_min_max(Pos2::new(bar.max.x - end_w, bar.min.y), bar.max);
+    let end = Rect::from_min_max(Pos2::new(bar.max.x - h - MARGIN * 2.0, bar.min.y), bar.max);
     let id = ui.alloc_id("end");
     ui.run_at(end, Direction::LeftToRight, id, options, |ui| {
-        let default = format!("exports/{}.csv", stem(&state.path));
-        let mut csv = |writes| {
-            state.leave_cell();
-            state.dialog = Some(TableDialog::Csv {
-                file: default.clone(),
-                writes,
-                just_opened: true,
-            });
-        };
-        ui.name_next("Export");
-        if export.show(ui).clicked {
-            csv(true);
+        ui.name_next("more");
+        let more = button("more", "Import or export CSV").show(ui);
+        let popup = id.with("csv");
+        if more.clicked {
+            Popup::toggle(ui, popup);
         }
-        ui.name_next("Import");
-        if import.show(ui).clicked {
-            csv(false);
-        }
+        Popup::new(popup, more.rect, 172.0).show(ui, |ui| {
+            for (name, label, writes) in [
+                ("Export", "Export CSV…", true),
+                ("Import", "Import CSV…", false),
+            ] {
+                ui.name_next(name);
+                if ui.menu_item(label) {
+                    state.leave_cell();
+                    state.dialog = Some(TableDialog::Csv {
+                        file: format!("exports/{}.csv", stem(&state.path)),
+                        writes,
+                        just_opened: true,
+                    });
+                }
+            }
+        });
     });
     if state.is_one_row() {
         return;
@@ -243,24 +247,26 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         let selected = state.selected().map(String::from);
         let is_some = selected.is_some();
         ui.name_next("Add");
-        let add = button("Add row", "add", "Add a row below the selected one");
+        let add = button("add", "Add row (Insert)");
         if add.show(ui).clicked {
             state.leave_cell();
             state.dialog = Some(TableDialog::new_row(state, None));
         }
         ui.name_next("Duplicate");
-        let copy = button(
-            "Duplicate row",
-            "duplicate",
-            "Add a row like the selected one",
-        );
-        if copy.enabled(is_some).show(ui).clicked {
+        let disabled = (!is_some).then_some("Select a row first");
+        let copy = button("duplicate", "Duplicate row (Ctrl+D)");
+        if copy.blocked(disabled).show(ui).clicked {
             state.leave_cell();
             state.dialog = Some(TableDialog::new_row(state, selected.clone()));
         }
         ui.name_next("Delete");
-        let delete = button("", "delete", "Delete the selected row").ghost();
-        if delete.enabled(is_some).show(ui).clicked {
+        let danger = ui.contains_pointer(Rect::from_min_size(ui.cursor(), Vec2::splat(h)));
+        let delete = button("delete", "Delete row (Ctrl+Delete)").icon_tint(if danger && is_some {
+            style.palette.danger
+        } else {
+            style.palette.text_secondary
+        });
+        if delete.blocked(disabled).show(ui).clicked {
             if let Some(row) = &selected {
                 state.remove_row(row);
             }
@@ -269,7 +275,9 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         let wrong = state.mistakes().len();
         let mistakes = count(wrong, "mistake");
         let tip = format!("{mistakes}: see only their rows");
-        let only = button(&mistakes, "warning", &tip);
+        let only = Button::new(&mistakes)
+            .icon(icons.get("warning").copied())
+            .tooltip(tip);
         let only = only.toggled(state.view.only_mistakes);
         let has_only = wrong > 0 || state.view.only_mistakes;
         let of = |state: &mut TableEditorState| {
@@ -288,16 +296,37 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
         } else {
             0.0
         };
-        let room = start.max.x - ui.cursor().x - text_w - only_w - 12.0 - MARGIN;
+        let show_columns = state.abilities() && start.width() >= 360.0;
+        let room = start.max.x
+            - ui.cursor().x
+            - text_w
+            - only_w
+            - 12.0
+            - MARGIN
+            - if show_columns { 100.0 } else { 0.0 };
         let mut filter = std::mem::take(&mut state.view.filter);
         let width = room.clamp(80.0, 180.0);
-        search_field(ui, "filter", &mut filter, "Filter rows", width);
+        search_field(ui, "filter", &mut filter, "Search rows", width);
         state.view.filter = filter;
         ui.add_space(4.0);
         let text = of(state);
         ui.name_next("count");
         let label = Label::new(text).color(style.palette.text_secondary);
         centered(ui, |ui| label.show(ui));
+        if show_columns {
+            ui.add_space(12.0);
+            let before = state.all_fields;
+            ui.name_next("all fields");
+            Checkbox::new(&mut state.all_fields, "All fields").show(ui);
+            if before != state.all_fields {
+                state.leave_cell();
+                state.view.sort = None;
+                if let Some((_, field)) = &mut state.marked {
+                    *field = "name".into();
+                }
+                ui.ctx_mut().clear_focus();
+            }
+        }
         if has_only {
             ui.name_next("mistakes");
             if only.show(ui).clicked {
@@ -462,15 +491,20 @@ fn grid(
     state: &mut TableEditorState,
     has_keys: bool,
     step: Option<isize>,
+    icons: &HashMap<String, TextureId>,
 ) -> Vec<Act> {
-    let shown = state.shown();
-    let mistakes = state.mistakes();
-    let fields = state.table().ty().row.fields();
+    let fields = state.columns();
+    let joined = fields.first().is_some_and(|field| field.key == "name");
+    let offset = usize::from(!joined);
+    let abilities = state.abilities();
     // A key is for the grid as it was when it was pressed.
     let is_new = state.open_cell().is_some_and(|open| open.is_new);
     if has_keys && !is_new {
-        grid_keys(ui, state, shown.len());
+        let count = state.shown().len();
+        grid_keys(ui, state, count);
     }
+    let shown = state.shown();
+    let mistakes = state.mistakes();
     let opens_list = std::mem::take(&mut state.opens_list);
     let mut open = state.take_open();
     let mut is_drawn = false;
@@ -502,7 +536,9 @@ fn grid(
     let sort = state.view.sort.as_ref().map(|(by, is_down)| {
         let column = match by {
             SortBy::Key => 0,
-            SortBy::Field(name) => fields.iter().position(|it| it.key == *name).unwrap_or(0) + 1,
+            SortBy::Field(name) => {
+                fields.iter().position(|it| it.key == *name).unwrap_or(0) + offset
+            }
         };
         let down = SortDir::Descending;
         (column, if *is_down { down } else { SortDir::Ascending })
@@ -511,18 +547,26 @@ fn grid(
     let mut table = Table::new("rows")
         .striped(false)
         .row_height(ROW_H)
-        .max_height(room.height() - ROW_H)
+        .max_height(room.height() - HEADER_H)
         .max_width(room.width())
         .sort(sort)
         .reveal_row(reveal_row)
-        .reveal_column(column.map(|at| at + 1))
-        .column(sortable("Key", KEY_W));
-    for field in fields {
+        .reveal_column(column.map(|at| at + offset));
+    if !joined {
+        table = table.column(sortable("Key", KEY_W).help("Unique identifier for the row"));
+    }
+    for field in &fields {
         let numeric = matches!(
             inner_kind(&field.kind),
             Kind::Int(_) | Kind::F32 | Kind::Angle(_)
         );
-        table = table.column(sortable(header(field), width_of(field)).numeric(numeric));
+        let mut col = sortable(header(field), width_of(field))
+            .help(column_help(field, abilities))
+            .numeric(numeric && field.key != "slot");
+        if joined && field.key == "name" {
+            col = col.min_width(116.0).fill();
+        }
+        table = table.column(col);
     }
 
     let mut acts = Vec::new();
@@ -538,32 +582,101 @@ fn grid(
                         if marked.as_ref().is_some_and(|(marked, _)| marked == key) {
                             ui.painter().selected_row(rect, 0.0, &style);
                         }
-                        ui.painter().line_segment(
-                            Pos2::new(rect.min.x, rect.max.y - 0.5),
-                            Pos2::new(rect.max.x, rect.max.y - 0.5),
-                            1.0,
-                            style.palette.stroke,
-                        );
+                        if !marked.as_ref().is_some_and(|(marked, _)| marked == key)
+                            && ui.contains_pointer(rect)
+                        {
+                            ui.painter().hovered_row(rect, 0.0, &style);
+                        }
                     });
-                    row.cell(|ui| key_cell(ui, &cells, key, fields.first(), &mut acts));
-                    for field in fields {
+                    if !joined {
                         row.cell(|ui| {
-                            let is_open =
-                                |it: &&mut OpenCell| it.cell.0 == *key && it.cell.1 == field.key;
-                            match open.as_mut().filter(is_open) {
-                                Some(open) => {
-                                    is_drawn = true;
-                                    leave = open_cell(ui, open, field);
-                                    if open.has_keys && marked.as_ref() != Some(&open.cell) {
-                                        // Somebody came back to a text that was wrong.
-                                        acts.push(Act::Mark(open.cell.clone()));
-                                    }
-                                }
-                                None => {
-                                    let at = (&**key, field);
-                                    cell(ui, &cells, at, value.field(&field.key), &mut acts);
-                                }
+                            key_cell(ui, &cells, key, fields.first().copied(), &mut acts)
+                        });
+                    }
+                    for field in &fields {
+                        row.cell(|ui| {
+                            if abilities && !uses_field(value, &field.key) {
+                                let r = ui.available();
+                                let dim = ui.style().palette.text_secondary;
+                                line_text(ui, r.max.x - 12.0, r, 12.0, "–", dim);
+                                return;
                             }
+                            let mut area = ui.available();
+                            let is_name = joined && field.key == "name";
+                            if is_name
+                                && !open
+                                    .as_ref()
+                                    .is_some_and(|it| it.cell.0 == *key && it.cell.1 == field.key)
+                            {
+                                let (icon, tint) = kind_icon(value);
+                                if let Some(icon) = icons.get(icon) {
+                                    super::icons::paint_icon(
+                                        ui,
+                                        *icon,
+                                        Pos2::new(area.min.x + 14.0, area.center().y),
+                                        22.0,
+                                        tint,
+                                    );
+                                    area.min.x += 34.0;
+                                }
+                                let key_area = Rect::from_min_max(
+                                    Pos2::new(area.min.x, area.center().y + 1.0),
+                                    area.max,
+                                );
+                                area.max.y = key_area.min.y;
+                                let id = ui.alloc_id("row key");
+                                ui.run_at(
+                                    key_area,
+                                    Direction::TopDown,
+                                    id,
+                                    UiOptions {
+                                        padding: Vec2::ZERO,
+                                        spacing: 0.0,
+                                    },
+                                    |ui| key_cell(ui, &cells, key, Some(field), &mut acts),
+                                );
+                            } else {
+                                area = Rect::from_center_size(
+                                    area.center(),
+                                    Vec2::new(area.width(), ui.style().metrics.control_height),
+                                );
+                            }
+                            let id = ui.alloc_id("value");
+                            ui.run_at(
+                                area,
+                                Direction::TopDown,
+                                id,
+                                UiOptions {
+                                    padding: Vec2::ZERO,
+                                    spacing: 0.0,
+                                },
+                                |ui| {
+                                    let is_open = |it: &&mut OpenCell| {
+                                        it.cell.0 == *key && it.cell.1 == field.key
+                                    };
+                                    match open.as_mut().filter(is_open) {
+                                        Some(open) => {
+                                            is_drawn = true;
+                                            leave = open_cell(ui, open, field);
+                                            if open.has_keys && marked.as_ref() != Some(&open.cell)
+                                            {
+                                                // Somebody came back to a text that was wrong.
+                                                acts.push(Act::Mark(open.cell.clone()));
+                                            }
+                                        }
+                                        None => {
+                                            let at = (&**key, *field);
+                                            cell(
+                                                ui,
+                                                &cells,
+                                                at,
+                                                value.field(&field.key),
+                                                &mut acts,
+                                            );
+                                        }
+                                    }
+                                },
+                            );
                         });
                     }
                 },
@@ -590,7 +703,7 @@ fn grid(
         }
     }
     let sorted = output.sort.map(|(column, dir)| {
-        let by = match column.checked_sub(1) {
+        let by = match column.checked_sub(offset) {
             None => SortBy::Key,
             Some(at) => SortBy::Field(fields[at].key.clone()),
         };
@@ -640,7 +753,10 @@ fn grid(
 }
 
 fn sortable(header: impl Into<String>, width: f32) -> Column {
-    Column::new(header, width).sortable(true).resizable(true)
+    Column::new(header, width)
+        .min_width(64.0)
+        .sortable(true)
+        .resizable(true)
 }
 
 fn header(field: &Field) -> String {
@@ -656,7 +772,51 @@ fn header(field: &Field) -> String {
     }
 }
 
+fn column_help(field: &Field, abilities: bool) -> &str {
+    if !abilities {
+        return &field.help;
+    }
+    match &*field.key {
+        "name" => "Name shown to the player. The key below identifies this ability in the game.",
+        "slot" => "Number key that casts the ability. Choose a unique slot from 1 to 4.",
+        "kind" => "Determines the effect and targeting rules. Must match the ability key.",
+        "amount" => "Health restored by Heal, or damage dealt to each target.",
+        "cooldown_secs" => {
+            "Seconds before using this ability again. Zero uses only the global cooldown."
+        }
+        "mana_cost" => "Mana spent on each cast.",
+        "cast_secs" => "Time to finish a projectile or healing cast, in seconds.",
+        "range_m" => "Target distance, or the radius around the caster for Nova.",
+        "projectile_speed_mps" => "Distance the projectile travels each second.",
+        _ => &field.help,
+    }
+}
+
+fn kind_icon(row: &Value) -> (&'static str, Color) {
+    kind_icon_for(ability_kind(row).unwrap_or_default())
+}
+
+fn kind_icon_for(name: &str) -> (&'static str, Color) {
+    let (icon, hue) = match name {
+        "Strike" => ("node-event", 0),
+        "Projectile" => ("particles", 1),
+        "NovaAoe" | "Nova aoe" | "Nova Aoe" => ("point-light", 8),
+        "Heal" => ("add", 5),
+        _ => ("list-view", 6),
+    };
+    (icon, super::theme::ramp()[hue].bright)
+}
+
 fn width_of(field: &Field) -> f32 {
+    if field.key == "kind" {
+        return 160.0;
+    }
+    if field.key == "amount" || field.key == "cooldown_secs" {
+        return 136.0;
+    }
+    if field.key == "name" {
+        return 156.0;
+    }
     let least = match inner_kind(&field.kind) {
         Kind::Text => 116.0,
         Kind::Bool => 80.0,
@@ -669,12 +829,11 @@ fn width_of(field: &Field) -> f32 {
 
 fn key_cell(ui: &mut Ui, cells: &Cells, key: &str, first: Option<&Field>, acts: &mut Vec<Act>) {
     let wrong = cells.mistakes.get(&(key, None)).copied();
-    let is_marked = cells.marked.is_some_and(|(row, _)| row == key);
+
     let style = ui.style();
     let color = match wrong {
         Some(_) => cells.error,
-        None if is_marked => style.palette.selection_text,
-        None => style.palette.text,
+        None => style.palette.text_secondary,
     };
     // A field can be called `key`.
     ui.name_next("row key");
@@ -683,6 +842,7 @@ fn key_cell(ui: &mut Ui, cells: &Cells, key: &str, first: Option<&Field>, acts: 
         show_tooltip_for(ui, room, wrong);
     }
     if response.clicked {
+        ui.ctx_mut().clear_focus();
         let column = cells.marked.map(|(_, column)| column.clone());
         let column = column.or(first.map(|field| field.key.clone()));
         acts.extend(column.map(|column| Act::Mark((key.into(), column))));
@@ -703,6 +863,11 @@ fn cell(
         .is_some_and(|(r, f)| r == row && *f == field.key);
     let wrong = cells.mistakes.get(&(row, Some(&*field.key))).copied();
     let room = ui.available();
+    let style = ui.style();
+    if is_marked || ui.contains_pointer(room) {
+        ui.painter()
+            .rect_filled(around(room), style.rounding.small, style.palette.input);
+    }
     if let Some(wrong) = wrong {
         // Also where there is no text that could be red.
         let ground = cells.error.with_alpha(0.16);
@@ -724,9 +889,7 @@ fn cell(
         if clicked || (ui.ctx().input.pointer_released && ui.contains_pointer(room)) {
             acts.push(Act::Mark(id()));
         }
-        if is_marked {
-            mark(ui, room);
-        }
+
         return;
     }
     if is_marked && !options(field).is_empty() {
@@ -735,7 +898,6 @@ fn cell(
         acts.extend(new.map(|value| Act::Set(id(), value)));
         return;
     }
-    let style = ui.style();
     let text = match value {
         Some(Value::Raw(text)) => text.to_string(),
         Some(Value::None) => "Not set".into(),
@@ -748,24 +910,134 @@ fn cell(
     };
     let held = value.and_then(|value| text_of(&field.kind, value));
     let held = held.unwrap_or_else(|| text.clone());
-    let family = match value {
-        Some(Value::Int(_) | Value::F32(_)) => FontFamily::Mono,
-        _ => FontFamily::Ui,
-    };
-    if is_marked {
-        ui.painter()
-            .rect_filled(around(room), style.rounding.small, style.palette.input);
-    }
-    let (response, _) = text_cell(ui, &text, &held, (color, family), wrong);
-    if is_marked {
-        mark(ui, room);
-        if response.hovered && wrong.is_none() {
-            ui.tooltip_for(room, "F2 to edit");
+    let draw = |ui: &mut Ui| {
+        let family = match value {
+            Some(Value::Int(_) | Value::F32(_)) => FontFamily::Mono,
+            _ if field.key == "name" => FontFamily::Medium,
+            _ => FontFamily::Ui,
+        };
+        let widget = ui.alloc_id("cell");
+        let target = room.expand(2.0);
+        let drag = match value {
+            Some(Value::F32(v)) if field.kind == Kind::F32 => {
+                let mut n = *v;
+                let range = field.range.min.unwrap_or(f32::MIN as f64) as f32
+                    ..=field.range.max.unwrap_or(f32::MAX as f64) as f32;
+                let result = DragValue::new(&mut n)
+                    .speed(0.1)
+                    .range(range)
+                    .scrub_in(ui, widget, target);
+                Some((result, Value::F32(n)))
+            }
+            Some(Value::Int(v)) => {
+                let mut n = *v;
+                let range = field.range.min.map_or(n.ty.min(), |m| m as i128)
+                    ..=field.range.max.map_or(n.ty.max(), |m| m as i128);
+                let result = DragValue::int(&mut n.value, range)
+                    .speed(0.1)
+                    .scrub_in(ui, widget, target);
+                Some((result, Value::Int(n)))
+            }
+            _ => None,
+        };
+        let response = if let Some((result, after)) = drag {
+            if result.changed {
+                acts.push(Act::Mark(id()));
+                acts.push(Act::Set(id(), after));
+            }
+            result.response
+        } else {
+            ui.interact(widget, target)
+        };
+        if let Some(node) = ui.record(widget, WidgetKind::Region, &text, room) {
+            node.value = Some(held);
+            node.enabled = wrong.is_none();
         }
-    } else if !options(field).is_empty() {
+        let font = style.fonts.body;
+        if field.key == "kind" || field.key == "slot" {
+            let tint = if field.key == "kind" {
+                kind_icon_for(&text).1
+            } else {
+                style.palette.text_secondary
+            };
+            let chip_text = ui.painter().elide(
+                &text,
+                font,
+                (room.width() - 28.0).max(0.0),
+                crusty_gui::text::Elide::End,
+            );
+            let size = ui
+                .painter()
+                .measure_text_family(&chip_text, font, None, family);
+            let chip = Rect::from_min_size(
+                Pos2::new(room.min.x, room.center().y - 10.0),
+                Vec2::new(size.x + 16.0, 20.0),
+            );
+            ui.painter()
+                .rect_filled(chip, style.rounding.widget, tint.with_alpha(0.17));
+            ui.painter().text_family(
+                chip.center() - size * 0.5,
+                &chip_text,
+                font,
+                tint.lerp(style.palette.text, 0.42),
+                None,
+                family,
+            );
+        } else if family == FontFamily::Mono {
+            let unit = &*field.unit;
+            let unit_size = ui.painter().measure_text(unit, font, None);
+            let x = room.max.x - unit_size.x;
+            if !unit.is_empty() {
+                ui.painter().text(
+                    Pos2::new(x, room.center().y - unit_size.y * 0.5),
+                    unit,
+                    font,
+                    style.palette.text_secondary,
+                    None,
+                );
+            }
+            let size = ui.painter().measure_text_family(&text, font, None, family);
+            ui.painter().text_family(
+                Pos2::new(
+                    x - size.x - if unit.is_empty() { 0.0 } else { 4.0 },
+                    room.center().y - size.y * 0.5,
+                ),
+                &text,
+                font,
+                color,
+                None,
+                family,
+            );
+        } else {
+            let shown =
+                ui.painter()
+                    .elide(&text, font, room.width(), crusty_gui::text::Elide::Middle);
+            let size = ui.painter().measure_text_family(&shown, font, None, family);
+            ui.painter().text_family(
+                Pos2::new(room.min.x, room.center().y - size.y * 0.5),
+                &shown,
+                font,
+                color,
+                None,
+                family,
+            );
+        }
+        response
+    };
+    let response = draw(ui);
+    if response.hovered && wrong.is_none() {
+        let tip = if matches!(value, Some(Value::F32(_) | Value::Int(_))) {
+            "Drag to adjust · F2 to edit"
+        } else {
+            "F2 to edit"
+        };
+        ui.tooltip_for(room, &format!("{text}\n{tip}"));
+    }
+    if !options(field).is_empty() {
         crusty_gui::widgets::paint_field_chevron(ui, room, false);
     }
     if response.clicked {
+        ui.ctx_mut().clear_focus();
         acts.push(Act::Mark(id()));
         if (is_marked || response.double_clicked(ui)) && options(field).is_empty() {
             acts.push(Act::OpenMarked);
@@ -812,17 +1084,9 @@ fn text_cell(
     (response, room)
 }
 
-fn mark(ui: &mut Ui, room: Rect) {
-    let style = ui.style();
-    let color = style.palette.accent_active;
-    let (rounding, width) = (style.rounding.small, style.metrics.border);
-    ui.painter()
-        .rect_stroke(around(room), rounding, width, color);
-}
-
 /// Nearly all of the cell, which has this room for its widget.
 fn around(room: Rect) -> Rect {
-    let edge = Vec2::new(CELL_PAD - 1.0, 2.0);
+    let edge = Vec2::new(CELL_PAD - 4.0, 1.0);
     Rect::from_min_max(room.min - edge, room.max + edge)
 }
 
@@ -914,6 +1178,24 @@ fn grid_keys(ui: &mut Ui, state: &mut TableEditorState, count: usize) {
     let page = ((ui.available().height() / ROW_H) as isize - 2).max(1);
     // A button or a box that has the keyboard takes these two itself.
     let is_free = ui.ctx().memory.focused_widget.is_none();
+    if is_free && !state.is_one_row() {
+        let input = &ui.ctx().input;
+        let ctrl = input.modifiers == Modifiers::CTRL;
+        if input.key_pressed(Key::Insert) && input.modifiers.is_empty() {
+            state.dialog = Some(TableDialog::new_row(state, None));
+            return;
+        }
+        if let Some(key) = state.selected().map(String::from) {
+            if ctrl && input.key_pressed(Key::Char('d')) {
+                state.dialog = Some(TableDialog::new_row(state, Some(key)));
+                return;
+            }
+            if ctrl && input.key_pressed(Key::Delete) {
+                state.remove_row(&key);
+                return;
+            }
+        }
+    }
     let typed = &ui.ctx().input.typed_text;
     let is_typed = is_ours(ui, state) && typed.chars().any(|c| !c.is_control());
     for press in ui.ctx().input.key_presses.clone() {
@@ -1002,7 +1284,7 @@ fn shortcuts(ui: &Ui, state: &mut TableEditorState) {
     if (ctrl && input.key_pressed(Key::Char('y'))) || (both && input.key_pressed(Key::Char('z'))) {
         state.redo();
     }
-    if input.key_pressed(Key::Delete) {
+    if input.modifiers.is_empty() && input.key_pressed(Key::Delete) {
         state.clear_marked();
     }
 }
@@ -1030,7 +1312,7 @@ fn details(
     };
     let is_one_row = state.is_one_row();
     let id = id.with(("details", row.as_str()));
-    let heading = Rect::from_min_size(ui.cursor(), ui.available_size());
+
     ui.name_next("details");
     section(ui, if is_one_row { "Fields" } else { "Row" }, |ui| {
         if !is_one_row {
@@ -1062,9 +1344,7 @@ fn details(
                     key = row.clone();
                 }
             } else if let Some(wrong) = wrong {
-                Label::new(wrong)
-                    .color(Palette::invariant_status().error)
-                    .show(ui);
+                Note::new(&wrong).warning().show(ui);
             }
             ui.ctx_mut().memory.data_insert(key_id, key);
         }
@@ -1078,8 +1358,7 @@ fn details(
                 }
                 None => mistake.message.clone(),
             };
-            let error = Palette::invariant_status().error;
-            Label::new(text).color(error).wrap(true).show(ui);
+            Note::new(&text).warning().show(ui);
         }
         let Some(value) = state.row(&row).cloned() else {
             return;
@@ -1094,7 +1373,7 @@ fn details(
             icon: None,
         };
         let mut rows = Rows::new(id, icons, assets, colors, &NoObjects);
-        rows.back = Back::Nowhere;
+
         let place = Rect::from_min_size(
             ui.cursor(),
             Vec2::new(
@@ -1103,7 +1382,71 @@ fn details(
             ),
         );
         let (_, used) = ui.run_at(place, Direction::TopDown, id.with("rows"), options, |ui| {
-            rows.value(ui, ty, &value);
+            let abilities = state.abilities();
+            if !abilities && state.saved(&row).is_none() && mistakes.is_empty() {
+                rows.value(ui, ty, &value);
+                return;
+            }
+            let kind = ability_kind(&value);
+            let mut timing = false;
+            for field in ty.fields().iter().filter(|f| !super::rows::is_hidden(f)) {
+                let wrong = mistakes.iter().any(|m| {
+                    m.row.as_deref() == Some(&row) && m.field.as_ref() == Some(&field.key)
+                });
+                if abilities && !uses_field(&value, &field.key) && !wrong {
+                    continue;
+                }
+                let mut field = field.clone();
+                let mut label = field_label(&field);
+                if abilities {
+                    field.help = column_help(&field, true).to_string().into();
+                    match &*field.key {
+                        "amount" => {
+                            label = if kind == Some("Heal") {
+                                "Healing"
+                            } else {
+                                "Damage"
+                            }
+                            .into()
+                        }
+                        "range_m" if kind == Some("NovaAoe") => label = "Radius".into(),
+                        "cast_secs" | "cooldown_secs" if !timing => {
+                            timing = true;
+                            crusty_gui::widgets::SectionTitle::new("Timing and cost").show(ui);
+                        }
+                        _ => {}
+                    }
+                    if field.key == "range_m" || field.key == "amount" && kind == Some("Heal") {
+                        crusty_gui::widgets::SectionTitle::new("Effect").show(ui);
+                    }
+                }
+                if let Some(saved) = state
+                    .saved(&row)
+                    .and_then(|v| v.field(&field.key))
+                    .filter(|v| field.kind.is_of(v))
+                {
+                    field.default = saved.clone();
+                }
+                let top = ui.cursor();
+                rows.field(ui, &label, &field, value.field(&field.key));
+                if wrong {
+                    let style = ui.style();
+                    let left = top.x + super::row_layout::label_width(ui.available_size().x);
+                    let rect = Rect::from_min_size(
+                        Pos2::new(left, top.y),
+                        Vec2::new(
+                            (ui.available().max.x - left - 24.0).max(0.0),
+                            style.metrics.control_height,
+                        ),
+                    );
+                    ui.painter().rect_stroke(
+                        rect,
+                        style.rounding.widget,
+                        style.metrics.border,
+                        style.palette.warning,
+                    );
+                }
+            }
         });
         ui.allocate(used.size());
         for request in rows.take() {
@@ -1117,25 +1460,23 @@ fn details(
         unknown_fields(ui, icons, state, &row);
         ui.add_space(6.0);
     });
-    if state
+    let changed = state
+        .saved(&row)
+        .is_some_and(|saved| Some(saved) != state.row(&row));
+    let defaults = state
         .row(&row)
-        .is_some_and(|value| value != &state.table().new_row())
-    {
-        let h = ui.style().metrics.control_height;
-        let reset = Button::new("Reset row")
-            .icon(icons.get("undo").copied())
-            .ghost()
-            .tooltip("Restore all fields in this row to their defaults")
-            .takes_focus(false);
-        let w = reset.desired_size(ui).x;
-        let pos = Pos2::new(heading.max.x - w, heading.min.y + 1.0);
-        if reset
-            .at(Rect::from_min_size(pos, Vec2::new(w, h)))
-            .show(ui)
-            .clicked
-        {
-            state.reset_row(&row);
-        }
+        .is_some_and(|value| value == &state.table().new_row());
+    let revert = Button::new("Revert Row")
+        .tooltip("Back to the last saved values")
+        .blocked((!changed).then_some("No saved changes to revert"));
+    let reset = Button::new("Restore Defaults")
+        .tooltip("Replace all fields with the defaults for a new row (Ctrl+Z to undo)")
+        .blocked(defaults.then_some("This row already has its defaults"));
+    let bar = ButtonBar::new().right(reset).right(revert);
+    match bar.show(ui) {
+        Some(0) => state.reset_row(&row),
+        Some(1) => state.revert_row(&row),
+        _ => {}
     }
 }
 

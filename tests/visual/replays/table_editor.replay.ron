@@ -9,7 +9,8 @@
     (frame: 35, do: Capture("open")),
 
     // By mana: the largest is the first after a second click.
-    (frame: 36, do: Click(widget: "dock/table:data|abilities.table/rows/Mana cost")),
+    (frame: 36, do: Click(widget: "dock/table:data|abilities.table/all fields")),
+    (frame: 38, do: Click(widget: "dock/table:data|abilities.table/rows/Mana cost")),
     (frame: 40, do: Click(widget: "dock/table:data|abilities.table/rows/Mana cost")),
     (frame: 44, do: DoubleClick(widget: "dock/table:data|abilities.table/rows/heal/mana_cost")),
     (frame: 52, do: AssertNamed),
@@ -20,7 +21,8 @@
     (frame: 61, do: Tap(key: Enter)),
     (frame: 65, do: AssertWidget(widget: "dock/table:data|abilities.table/rows/heal/mana_cost", value: "90.0")),
 
-    (frame: 66, do: Click(widget: "dock/table:data|abilities.table/Export")),
+    (frame: 66, do: Click(widget: "dock/table:data|abilities.table/more")),
+    (frame: 69, do: Click(widget: "dock/table:data|abilities.table/Export")),
     (frame: 71, do: AssertNamed),
     (frame: 71, do: Tap(key: Enter)),
 
@@ -39,7 +41,8 @@
     (frame: 106, do: Tap(key: Escape)),
 
     // The file from before the copy: that row goes.
-    (frame: 110, do: Click(widget: "dock/table:data|abilities.table/Import")),
+    (frame: 108, do: Click(widget: "dock/table:data|abilities.table/more")),
+    (frame: 111, do: Click(widget: "dock/table:data|abilities.table/Import")),
     (frame: 115, do: Tap(key: Enter)),
     (frame: 121, do: AssertNamed),
     (frame: 121, do: Capture("import")),
