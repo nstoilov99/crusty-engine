@@ -74,7 +74,7 @@ impl ProfilerPanel {
 
     pub fn set_runtime_counters(
         &mut self,
-        render_counters: RenderCounters,
+        render_counters: Option<RenderCounters>,
         resource_counters: ResourceCounters,
     ) {
         self.state

@@ -215,8 +215,8 @@ impl Default for ProfilerSettings {
             grid_spacing_ms: 1.0,
             fast_threshold_ms: 1.0,
             warning_threshold_ms: 5.0,
-            slow_threshold_ms: 16.67, // 60 FPS budget
-            sub_grid_divisions: 4,    // 4 sub-divisions by default
+            slow_threshold_ms: super::budget::FRAME_BUDGET.total_budget_ms as f32, // 60 FPS budget
+            sub_grid_divisions: 4, // 4 sub-divisions by default
             history_capacity: 300,
             max_display_bars: 300, // Show up to 300 bars at a time
             frame_bar_scale: FrameBarScale::default(),
@@ -359,9 +359,9 @@ pub struct ProfilerState {
     /// Show Tracy popup window
     pub show_tracy_popup: bool,
     /// Latest frame-level render counters supplied by the runtime.
-    pub latest_render_counters: RenderCounters,
+    pub latest_render_counters: Option<RenderCounters>,
     /// Latest scene-level resource counters supplied by the runtime.
-    pub latest_resource_counters: ResourceCounters,
+    pub latest_resource_counters: Option<ResourceCounters>,
 }
 
 impl Default for ProfilerState {
@@ -395,8 +395,8 @@ impl Default for ProfilerState {
             frame_history_mode: FrameHistoryMode::default(),
             tracy_state: TracyState::new(),
             show_tracy_popup: false,
-            latest_render_counters: RenderCounters::default(),
-            latest_resource_counters: ResourceCounters::default(),
+            latest_render_counters: None,
+            latest_resource_counters: None,
         }
     }
 }
@@ -445,17 +445,18 @@ impl ProfilerState {
     /// Trims oldest frames if new capacity is smaller than current history size
     pub fn resize_history(&mut self, new_capacity: usize) {
         self.settings.history_capacity = new_capacity;
-        // Trim if current history exceeds new capacity
+        let removed = self.frame_history.len().saturating_sub(new_capacity);
         while self.frame_history.len() > new_capacity {
             self.frame_history.pop_front();
         }
         // Invalidate stats cache since history changed
         self.cached_frame_stats = None;
-        // Adjust selected frame index if it's now out of bounds
-        if let Some(idx) = self.selected_frame_index {
-            if idx >= self.frame_history.len() {
-                self.selected_frame_index = self.frame_history.len().checked_sub(1);
+        if let Some(index) = self.selected_frame_index {
+            if index < removed {
+                self.reset_flamegraph_view();
             }
+            self.selected_frame_index =
+                (!self.frame_history.is_empty()).then_some(index.saturating_sub(removed));
         }
     }
 
@@ -479,6 +480,7 @@ impl ProfilerState {
     pub fn toggle_pause(&mut self) {
         self.is_paused = !self.is_paused;
         if !self.is_paused {
+            self.reset_flamegraph_view();
             self.frame_history_mode = FrameHistoryMode::Live;
             self.selected_frame_index = self.frame_history.len().checked_sub(1);
             self.frame_history_scroll = 0;
@@ -628,10 +630,10 @@ impl ProfilerState {
 
     pub fn set_runtime_counters(
         &mut self,
-        render_counters: RenderCounters,
+        render_counters: Option<RenderCounters>,
         resource_counters: ResourceCounters,
     ) {
         self.latest_render_counters = render_counters;
-        self.latest_resource_counters = resource_counters;
+        self.latest_resource_counters = Some(resource_counters);
     }
 }

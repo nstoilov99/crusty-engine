@@ -3300,7 +3300,7 @@ impl App {
             .resource::<PhysicsWorld>()
             .expect("PhysicsWorld resource missing");
         self.editor.ui.profiler_panel.set_runtime_counters(
-            Default::default(),
+            None,
             ResourceCounters::collect(
                 self.core.game_world.hecs(),
                 &self.core.asset_manager,

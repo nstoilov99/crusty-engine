@@ -62,26 +62,57 @@ pub(crate) const FRAME_BUDGET: FrameBudget = FrameBudget {
         },
     ],
 };
-pub(crate) fn scope_total_ms(frame: &ProfileFrame, names: &[&str]) -> f64 {
-    frame
-        .threads
-        .iter()
-        .flat_map(|thread| thread.scopes.iter())
-        .map(|scope| scope_total_ms_recursive(scope, names))
-        .sum()
+/// A missing scope means the category was not measured, even when other
+/// scopes in this frame ran. A recorded zero is still a measurement.
+pub(crate) fn scope_total_ms(frame: &ProfileFrame, names: &[&str]) -> Option<f64> {
+    fn visit(scopes: &[super::data::ProfileScope], names: &[&str], total: &mut Option<f64>) {
+        for scope in scopes {
+            if names.contains(&scope.name.as_ref()) {
+                *total.get_or_insert(0.0) += scope.duration_ms();
+            }
+            visit(&scope.children, names, total);
+        }
+    }
+    let mut total = None;
+    for thread in &frame.threads {
+        visit(&thread.scopes, names, &mut total);
+    }
+    total
 }
 
-fn scope_total_ms_recursive(scope: &super::data::ProfileScope, names: &[&str]) -> f64 {
-    let own_ms = if names.iter().any(|name| scope.name.as_ref() == *name) {
-        scope.duration_ms()
-    } else {
-        0.0
-    };
+#[cfg(test)]
+mod tests {
+    use super::super::{ProfileScope, ProfileThread};
+    use super::*;
 
-    own_ms
-        + scope
-            .children
-            .iter()
-            .map(|child| scope_total_ms_recursive(child, names))
-            .sum::<f64>()
+    #[test]
+    fn missing_and_zero_are_distinct() {
+        let scope = ProfileScope {
+            id: "grid".into(),
+            name: "grid_pass".into(),
+            location: "".into(),
+            start_ns: 0,
+            duration_ns: 0,
+            depth: 0,
+            children: vec![],
+        };
+        let mut frame = ProfileFrame {
+            frame_number: 1,
+            duration_ns: 1_000_000,
+            total_scopes: 1,
+            data_size_bytes: 0,
+            threads: vec![ProfileThread {
+                name: "main".into(),
+                scopes: vec![scope.clone()],
+                max_depth: 0,
+            }],
+        };
+        assert_eq!(scope_total_ms(&frame, &["physics_step"]), None);
+        assert_eq!(scope_total_ms(&frame, &["grid_pass"]), Some(0.0));
+        frame.threads[0].scopes[0].children.push(ProfileScope {
+            duration_ns: 250_000,
+            ..scope
+        });
+        assert_eq!(scope_total_ms(&frame, &["grid_pass"]), Some(0.25));
+    }
 }
