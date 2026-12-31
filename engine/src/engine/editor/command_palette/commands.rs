@@ -90,7 +90,7 @@ pub(super) fn commands(save: &str) -> Vec<Command> {
         command("view.density_spacious", "View", "Density: Spacious", "scale size", none, Do::SwitchDensity(Density::Spacious)),
         command("selection.select_all", "Selection", "Select All", "", map(Action::SELECT_ALL), Do::SelectAll),
         command("selection.deselect_all", "Selection", "Deselect All", "clear none", none, Do::DeselectAll),
-        command("selection.focus", "Selection", "Focus Selection", "frame camera", map(Action::FOCUS_SELECTION), Do::FocusSelection),
+        command("selection.focus", "Selection", "Frame Selection", "focus camera", map(Action::FOCUS_SELECTION), Do::FocusSelection),
         command("selection.find_entity", "Selection", "Find Entity\u{2026}", "search object", none, Do::FindEntity),
         command("play.toggle", "Play", "Play or Stop", "game run toggle", fixed("F5"), Do::TogglePlayMode),
         command("play.pause", "Play", "Pause or Resume", "game continue toggle", fixed("F6"), Do::TogglePause),

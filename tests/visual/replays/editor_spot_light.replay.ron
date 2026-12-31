@@ -14,7 +14,7 @@
     (frame: 31, do: Tap(key: Enter)),
     (frame: 36, do: Capture("turned")),
     (frame: 37, do: Tap(key: KeyP, with: [ControlLeft, ShiftLeft])),
-    (frame: 42, do: Type("Focus Selection")),
+    (frame: 42, do: Type("Frame Selection")),
     (frame: 46, do: Tap(key: Enter)),
     (frame: 46, do: Capture("jump")),
     (frame: 48, do: Capture("after")),
