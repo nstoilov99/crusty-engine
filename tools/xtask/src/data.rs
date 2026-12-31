@@ -1,37 +1,58 @@
 //! `cargo xtask publish-data`: gives a server the abilities of `content/data/abilities.table`
 //! while people play, and never the module. The server of `cargo xtask host` with the same
-//! arguments, or with `--server` one elsewhere, with your login.
+//! arguments, or with `--server` one elsewhere, with your login. `--content` is for the editor,
+//! whose project can be another folder.
 
+use std::path::PathBuf;
 use std::process::Command;
 
 use crate::host;
+use crate::project::root;
 use crate::spacetime::{address, rows_at};
 use crate::world::{Division, Filler, publish_data};
 
 const USAGE: &str = "usage: cargo xtask publish-data [--zones] [--module <name>] \
-                     [--port <port> | --server <address or name>]";
+                     [--port <port> | --server <address or name>] [--content <folder>]";
 
-/// The server elsewhere, and the rest of the arguments.
-fn parse(args: &[String]) -> Result<(Option<String>, host::Args), String> {
+#[derive(Debug, PartialEq)]
+struct Args {
+    /// The server, when it is not that of `host`.
+    elsewhere: Option<String>,
+    content: PathBuf,
+    host: host::Args,
+}
+
+fn parse(args: &[String]) -> Result<Args, String> {
     let mut rest = args.to_vec();
-    let mut elsewhere = None;
-    if let Some(at) = rest.iter().position(|arg| arg == "--server") {
-        let named = rest.drain(at..(at + 2).min(rest.len())).nth(1);
-        elsewhere = Some(named.ok_or(USAGE)?);
-    }
+    let mut take = |name: &str| match rest.iter().position(|arg| arg == name) {
+        Some(at) => {
+            let named = rest.drain(at..(at + 2).min(rest.len())).nth(1);
+            named.ok_or(USAGE).map(Some)
+        }
+        None => Ok(None),
+    };
+    let elsewhere = take("--server")?;
+    let content = take("--content")?;
     let wrong = |arg: &String| {
         matches!(arg.as_str(), "--wipe" | "--stop") || (arg == "--port" && elsewhere.is_some())
     };
     if rest.iter().any(wrong) {
         return Err(USAGE.into());
     }
-    let args = host::parse(&rest).map_err(|_| USAGE)?;
-    Ok((elsewhere, args))
+    Ok(Args {
+        elsewhere,
+        content: content.map_or_else(|| root().join("content"), PathBuf::from),
+        host: host::parse(&rest).map_err(|_| USAGE)?,
+    })
 }
 
 pub fn run(args: &[String]) -> Result<bool, String> {
-    let (elsewhere, args) = parse(args)?;
-    let world = || Filler::for_data(Division::by_flag(args.zones), &args.module);
+    let Args {
+        elsewhere,
+        content,
+        host: args,
+    } = parse(args)?;
+    let world = || Filler::for_data(Division::by_flag(args.zones), &args.module, &content);
     if let Some(server) = elsewhere {
         let url = address(&server)?;
         let ask = |database: &str, query: &str| rows_at(&url, database, query);
@@ -55,12 +76,21 @@ mod tests {
             let args: Vec<_> = line.split_whitespace().map(String::from).collect();
             parse(&args)
         };
-        let (elsewhere, local) = parse("").expect("the server of `host`");
-        assert_eq!((elsewhere, Ok(local)), (None, host::parse(&[])));
-        let (elsewhere, args) = parse("--zones --server maincloud --module w").expect("valid");
-        assert_eq!(elsewhere.as_deref(), Some("maincloud"));
-        assert!(args.zones && args.module == "w");
-        for wrong in ["--server", "--wipe", "--stop", "--server a --port 1", "x"] {
+        let local = parse("").expect("the server of `host`");
+        assert_eq!((local.elsewhere, Ok(local.host)), (None, host::parse(&[])));
+        assert_eq!(local.content, root().join("content"));
+        let args = parse("--zones --server maincloud --content c --module w").expect("valid");
+        assert_eq!(args.elsewhere.as_deref(), Some("maincloud"));
+        assert_eq!(args.content, PathBuf::from("c"));
+        assert!(args.host.zones && args.host.module == "w");
+        for wrong in [
+            "--server",
+            "--content",
+            "--wipe",
+            "--stop",
+            "--server a --port 1",
+            "x",
+        ] {
             assert!(parse(wrong).is_err(), "{wrong}");
         }
     }

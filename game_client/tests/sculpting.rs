@@ -5,7 +5,9 @@
 
 mod common;
 
-use common::hills::{hills, on_disk, run, view, SAVE, SAVED, SCENE, UNSAVED, WORLD};
+use common::hills::{
+    heights, hills, on_disk, run, view, SAVE, SAVED, SCENE, SECTORS, UNSAVED, WORLD,
+};
 use common::project::content;
 use common::vulkan_support;
 use game_shared::terrain::Terrain;
@@ -67,6 +69,26 @@ fn a_hill_is_made_undone_and_saved_with_the_mouse() {
     assert_eq!(after.others_than(&before).count(), 2, "over the edge");
     assert!(highest(&after) > 1.1, "{}", highest(&after));
     assert!(dir.join("content/terrain/hills/sculpted").exists());
+}
+
+/// Of ground that was not flat before: the files are those from before the stroke, byte for byte.
+#[test]
+fn an_undo_of_what_was_saved_brings_the_files_back() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = hills("sculpt-undo");
+    run(&dir, &[SCULPT, STROKE, SAVE, SAVED]);
+    let files = || {
+        let read = |x| std::fs::read(dir.join("content").join(heights(x))).expect("a file");
+        SECTORS.map(read)
+    };
+    let before = files();
+    let other = "Drag(from: At(480, 520), to: At(800, 520))";
+    // The files have the stroke when its undo makes the ground another one than theirs.
+    let steps = [SCULPT, other, SAVE, SAVED, UNDO, UNSAVED, SAVE, SAVED];
+    run(&dir, &steps);
+    assert!(files() == before, "the undo left something in the files");
 }
 
 #[test]

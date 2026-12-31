@@ -15,6 +15,7 @@ use super::asset_browser_crusty::type_color;
 use super::theme::{self, asset_color};
 use super::InspectorPanel;
 use crate::engine::assets::asset_type::AssetType;
+use crate::engine::audio::AudioEmitter;
 use crate::engine::ecs::sky;
 use crate::engine::ecs::{ParticleEffect, SceneView};
 use crate::engine::physics::{Collider, RigidBody};
@@ -23,8 +24,18 @@ use crate::engine::scripting::normalize_graph_path;
 /// The components of which an entity has one at most: it is a camera or one light.
 const ONE_OF: [&str; 4] = ["Camera", "DirectionalLight", "PointLight", "SpotLight"];
 
-/// Those that need a place to do something.
-const PLACED: [&str; 2] = ["PointLight", "SpotLight"];
+/// Those that do nothing without a place.
+const PLACED: [&str; 9] = [
+    "MeshRenderer",
+    "Camera",
+    "PointLight",
+    "SpotLight",
+    "RigidBody",
+    "Collider",
+    "CharacterMovement",
+    "AudioEmitter",
+    "AudioListener",
+];
 
 /// A line above the rows.
 #[derive(PartialEq)]
@@ -259,12 +270,19 @@ pub(super) fn conflict(
     (key == ONE_IN_SCENE && sky::has_own_sky(scene.world())).then_some("The scene has a Sky")
 }
 
-/// What an entity gets together with this component.
+/// What an entity gets together with this component, and what takes it along when it goes.
 pub(super) fn comes_with(key: &str) -> &'static [&'static str] {
     match PLACED.contains(&key) {
         true => &["Transform"],
         false => &[],
     }
+}
+
+/// Whether the component of `entity` works also without what [comes with](comes_with) it: a
+/// sound that is the same everywhere needs no place.
+pub(super) fn does_without(key: &str, scene: SceneView<'_>, entity: Entity) -> bool {
+    let emitter = scene.world().get::<&AudioEmitter>(entity);
+    key == "AudioEmitter" && emitter.is_ok_and(|it| !it.spatial)
 }
 
 /// Looks for a Particle Effect to begin with.
@@ -298,7 +316,7 @@ mod tests {
     #[test]
     fn every_name_here_is_one_of_the_engine() {
         let registry = ComponentRegistry::engine();
-        let fields: [(&str, &[&str]); 14] = [
+        let fields: [(&str, &[&str]); 17] = [
             ("Camera", &["fov", "projection", "near", "far"]),
             (
                 "DirectionalLight",
@@ -308,10 +326,13 @@ mod tests {
             ("SpotLight", &[]),
             ("RigidBody", &["body_type", "gravity_scale"]),
             ("Collider", &[]),
+            ("CharacterMovement", &[]),
             (
                 "AudioEmitter",
                 &["spatial", "max_distance", "hide_range_in_game"],
             ),
+            ("AudioListener", &[]),
+            ("MeshRenderer", &[]),
             ("GraphRunner", &["graph", "values"]),
             ("AnimGraphRunner", &["graph"]),
             ("ClawScript", &["script"]),

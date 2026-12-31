@@ -381,6 +381,21 @@
         writes: ["content/data/abilities.table"],
         size: (1280, 900),
     ),
+    // The demo of the editor's data model, with a game server: only with `--server`. A
+    // component, an override and a row change, and the row is given to the server, which
+    // keeps its module.
+    (
+        name: "data_demo",
+        scene: "scenes/lamps.scene",
+        features: ["editor"],
+        frames: 126,
+        replay: "tests/visual/replays/data_demo.replay.ron",
+        writes: ["content/data/abilities.table", "content/scenes/lamps.scene"],
+        server: {
+            "SELECT name, cooldown_secs FROM ability WHERE id = 3": "[[\"Nova\", 4.5]]",
+        },
+        size: (1280, 1100),
+    ),
     // Ten thousand rows in the table editor, and a data asset.
     (
         name: "table_samples",

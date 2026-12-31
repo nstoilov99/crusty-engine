@@ -1328,11 +1328,7 @@ impl App {
         if scene_loaded {
             app.open_collision(&startup_scene);
         }
-        if let Some(addr) = headless
-            .is_none()
-            .then(|| crate::net_config::connect_addr(&args))
-            .flatten()
-        {
+        if let Some(addr) = crate::net_config::connect_addr(&args) {
             let ps = &mut app.editor.ui.settings.prefs.play;
             ps.mode = NetPlayMode::Client;
             ps.host = addr.host;

@@ -7,6 +7,7 @@ use game_shared::table::TableRow;
 use rust_engine::engine::editor::local_server::publish_data_command;
 use rust_engine::engine::editor::table_samples;
 use std::sync::mpsc::TryRecvError;
+use std::time::Duration;
 
 impl App {
     /// Loads a `.table` for a tab that is there already.
@@ -108,6 +109,17 @@ impl App {
                 is_wanted = std::mem::take(&mut table.wants_publish);
             }
         }
+        // A script can run on any project, and its settings can name a server with people on it.
+        let is_named = || {
+            let args: Vec<String> = std::env::args().collect();
+            let named = crate::net_config::connect_addr(&args);
+            named.is_some_and(|it| it.host == play.host && it.module == play.module)
+        };
+        if is_wanted && self.core.output.is_headless() && !is_named() {
+            let text = "Publish Data failed: a headless run publishes only to its --connect";
+            self.editor.console.messages.push(LogMessage::error(text));
+            return;
+        }
         if let Some(port) = server.ok().filter(|_| is_wanted) {
             let command = publish_data_command(port, &play.module);
             self.data_rx = Some((crate::listen_server::run(command), abilities_file()));
@@ -121,7 +133,16 @@ impl App {
         let Some((rx, before)) = &self.data_rx else {
             return;
         };
-        let (printed, result) = match rx.try_recv() {
+        // A headless run waits for it, so that it is the same every time. One that hangs
+        // fails the run, and then finds no server to publish to.
+        const LONGEST: Duration = Duration::from_secs(600);
+        let ended = match self.core.output.is_headless() {
+            true => rx
+                .recv_timeout(LONGEST)
+                .map_err(|_| TryRecvError::Disconnected),
+            false => rx.try_recv(),
+        };
+        let (printed, result) = match ended {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => (String::new(), Err("it stopped".to_string())),
             Ok(ended) => (ended.printed, ended.result),

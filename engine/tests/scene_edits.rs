@@ -6,6 +6,7 @@
 use glam::Vec3;
 use hecs::{Entity, World};
 use rust_engine::engine::assets::asset_source::AssetFiles;
+use rust_engine::engine::audio::AudioEmitter;
 use rust_engine::engine::ecs::components::{
     EditorHidden, EditorLocked, EntityGuid, Name, Transform, TransformDirty,
 };
@@ -21,9 +22,6 @@ use rust_engine::engine::editor::{
     Selection, SpawnCommand, Targets,
 };
 use rust_engine::engine::physics::{rebuild_bodies_from_world, Collider, PhysicsWorld, RigidBody};
-use rust_engine::engine::plugins::{
-    EnginePlugin, PluginContext, PluginError, PluginManifest, PluginSet,
-};
 use rust_engine::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
 use rust_engine::engine::scene::scene_serializer::{save_scene, serialize_subtree, spawn_scene};
 use rust_engine::engine::scene::{
@@ -32,6 +30,10 @@ use rust_engine::engine::scene::{
 use rust_engine::engine::scripting::GraphRunner;
 use schema::{Data, Step, Value};
 use uuid::Uuid;
+
+#[path = "common/plugin.rs"]
+mod plugin;
+use plugin::{with_plugin, Follows};
 
 /// The whole component `key` of `id`.
 fn whole(id: Uuid, key: &'static str, value: Option<Value>) -> Change {
@@ -1057,9 +1059,7 @@ fn any_change_of_a_component_can_be_undone() {
                     ..whole(id, key, Some(value.clone()))
                 });
             }
-            if key != "Transform" {
-                changes.push(whole(id, key, None));
-            }
+            changes.push(whole(id, key, None));
             for change in changes {
                 scene.edit(ChangeCommand::new(vec![change], "Change"));
                 if !scene.finish().is_empty() {
@@ -1391,36 +1391,6 @@ fn a_move_that_is_undone_leaves_what_nobody_knows() {
     }
 }
 
-/// Of a plugin that is off.
-#[derive(Debug, Clone, Default, PartialEq, schema::Schema)]
-struct Follows {
-    whom: Option<Uuid>,
-    #[schema(range(0.0..))]
-    speed: f32,
-}
-
-struct Followers;
-
-impl EnginePlugin for Followers {
-    fn manifest(&self) -> PluginManifest {
-        PluginManifest::new("followers", "Followers")
-    }
-
-    fn components(&self, registry: &mut ComponentRegistry) {
-        registry.add::<Follows>();
-    }
-
-    fn build(&self, _: &mut PluginContext) -> Result<(), PluginError> {
-        panic!("it is off")
-    }
-}
-
-fn with_plugin() -> ComponentRegistry {
-    let mut set = PluginSet::new();
-    set.add(Followers);
-    set.component_registry()
-}
-
 #[test]
 fn a_reference_in_a_component_of_a_plugin_that_is_off_follows_a_copy() {
     let mut scene = Scene::new(50);
@@ -1712,13 +1682,6 @@ fn several_objects_are_edited_together() {
     let runner = scene.registry.get("GraphRunner").expect("known").ty;
     let graph = |text: &str| Some(Value::Text(text.into()));
     let path = || vec![Step::Field("graph".into())];
-    fn targets<'a>(scene: &'a Scene, entities: &'a [Entity]) -> Targets<'a> {
-        Targets {
-            scene: SceneView::new(&scene.world),
-            registry: &scene.registry,
-            entities,
-        }
-    }
     assert!(targets(&scene, &entities[..1]).add("Sky").is_ok());
     assert!(
         targets(&scene, &entities).add("Sky").is_err(),
@@ -1753,11 +1716,80 @@ fn several_objects_are_edited_together() {
     scene.undo();
     assert_eq!(scene.text(), before);
 
-    let place = targets(&scene, &entities).remove("Transform");
-    assert_eq!(place.err(), Some("Each object has a place"));
     let not_there = [entities[0], Entity::DANGLING];
     let remove = targets(&scene, &not_there).remove("GraphRunner");
     assert!(remove.is_err(), "all of them, or none");
+}
+
+fn targets<'a>(scene: &'a Scene, entities: &'a [Entity]) -> Targets<'a> {
+    Targets {
+        scene: SceneView::new(&scene.world),
+        registry: &scene.registry,
+        entities,
+    }
+}
+
+/// The lights of an object go with its place, and come back with it.
+#[test]
+fn a_component_goes_with_those_that_need_it() {
+    let mut scene = some_scene(20);
+    let entities = [scene.find("a"), scene.find("b")];
+    let run = |scene: &mut Scene, command: Result<ChangeCommand, _>| {
+        let command = command.expect("both can");
+        scene.run(command).expect("done").description
+    };
+    let light = targets(&scene, &entities[..1]).add("PointLight");
+    run(&mut scene, light);
+    let before = scene.text();
+    let places = before.matches("type: \"Transform\"").count();
+    let remove = targets(&scene, &entities).remove("Transform");
+    let what = run(&mut scene, remove);
+    assert_eq!(what, "Remove Transform and Point Light from 2 Entities");
+    let without = scene.text();
+    assert_eq!(without.matches("type: \"Transform\"").count(), places - 2);
+    assert!(!without.contains("PointLight"));
+    scene.undo();
+    assert_eq!(scene.text(), before);
+    scene.redo();
+    assert_eq!(scene.text(), without);
+
+    // A sound that is the same everywhere works without a place. A character does not.
+    scene.undo();
+    for key in ["AudioEmitter", "CharacterMovement", "RigidBody"] {
+        let add = targets(&scene, &entities).add(key);
+        run(&mut scene, add);
+    }
+    for (entity, spatial) in entities.into_iter().zip([true, false]) {
+        let mut emitter = scene.world.get::<&mut AudioEmitter>(entity).expect("added");
+        emitter.spatial = spatial;
+    }
+    let before = scene.text();
+    let remove = targets(&scene, &entities).remove("Transform");
+    assert_eq!(
+        run(&mut scene, remove),
+        "Remove Transform, Point Light, Rigid Body, Character Movement and Audio Emitter from 2 \
+         Entities"
+    );
+    let has_sound = entities.map(|it| scene.world.get::<&AudioEmitter>(it).is_ok());
+    assert_eq!(has_sound, [false, true]);
+    let text = scene.text();
+    assert!(!text.contains("CharacterMovement") && !text.contains("RigidBody"));
+    scene.undo();
+    assert_eq!(scene.text(), before);
+    for _ in 0..3 {
+        scene.undo();
+    }
+    let remove = targets(&scene, &entities).remove("Transform");
+    run(&mut scene, remove);
+    assert_eq!(scene.text(), without);
+
+    // And one brings the other.
+    let light = targets(&scene, &entities[1..]).add("SpotLight");
+    assert_eq!(run(&mut scene, light), "Add Spot Light to b");
+    let with = scene.text();
+    assert_eq!(with.matches("type: \"Transform\"").count(), places - 1);
+    scene.undo();
+    assert_eq!(scene.text(), without);
 }
 
 /// What the gizmo does with a selection: each step is of all of them, and the drag is one edit.

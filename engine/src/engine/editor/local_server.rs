@@ -15,12 +15,13 @@ pub fn host_command(port: u16, module: &str) -> Command {
 }
 
 /// `cargo xtask publish-data`: gives a server that runs on this machine the saved tables that
-/// it has too, and not the module. One line on its output for each database.
+/// it has too, and not the module. They are those of the project that is open, which is the
+/// folder that the editor runs in. One line on its output for each database.
 pub fn publish_data_command(port: u16, module: &str) -> Command {
     let mut command = Command::new("cargo");
     let port = port.to_string();
     command.args(["--quiet", "xtask", "publish-data", "--port", &port]);
-    command.args(["--module", module]);
+    command.args(["--module", module, "--content", "content"]);
     command
 }
 

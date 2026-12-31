@@ -1,0 +1,44 @@
+// The demo of the editor's data model: a component changes, one part of an instance gets
+// something of its own, and an ability cools down faster. All of it is saved, and the
+// abilities go to the game server while it runs.
+(steps: [
+    // A component.
+    (frame: 3, do: Click(widget: "dock/hierarchy/entities/Moon")),
+    (frame: 8, do: Click(widget: "dock/inspector/Directional Light/Intensity")),
+    (frame: 12, do: Tap(key: KeyA, with: [ControlLeft])),
+    (frame: 14, do: Type("1.5")),
+    (frame: 16, do: Tap(key: Enter)),
+    (frame: 18, do: MoveTo(At(500, 900))),
+    (frame: 24, do: Capture("component")),
+
+    // An override: the left lamp of this gate alone.
+    (frame: 25, do: Click(widget: "dock/hierarchy/entities/Gate/expand")),
+    (frame: 30, do: Click(widget: "dock/hierarchy/entities/Left/expand")),
+    (frame: 35, do: Click(widget: "dock/hierarchy/entities/Bulb")),
+    (frame: 40, do: Click(widget: "dock/inspector/Point Light/Intensity")),
+    (frame: 44, do: Tap(key: KeyA, with: [ControlLeft])),
+    (frame: 46, do: Type("12")),
+    (frame: 48, do: Tap(key: Enter)),
+    (frame: 50, do: MoveTo(At(500, 900))),
+    (frame: 56, do: Capture("override")),
+    (frame: 57, do: Tap(key: KeyS, with: [ControlLeft])),
+
+    // A row of a table.
+    (frame: 62, do: Click(widget: "dock/assets/search")),
+    (frame: 66, do: Type("abilities")),
+    (frame: 68, do: DoubleClick(widget: "dock/assets/items/data|abilities.table")),
+    (frame: 80, do: DoubleClick(widget: "dock/table:data|abilities.table/rows/nova/cooldown_secs")),
+    (frame: 88, do: Type("4.5")),
+    (frame: 90, do: Tap(key: Enter)),
+    (frame: 94, do: AssertWidget(widget: "dock/table:data|abilities.table/Publish Data", enabled: false)),
+    (frame: 95, do: Capture("row")),
+    (frame: 96, do: Tap(key: KeyS, with: [ControlLeft])),
+
+    // The server gets it.
+    (frame: 104, do: AssertWidget(widget: "dock/table:data|abilities.table/Publish Data", enabled: true)),
+    (frame: 105, do: Click(widget: "dock/table:data|abilities.table/Publish Data")),
+    (frame: 112, do: AssertWidget(widget: "toasts/1", text: "The server has the saved abilities")),
+    (frame: 112, do: MoveTo(At(500, 900))),
+    (frame: 118, do: AssertNamed),
+    (frame: 118, do: Capture("published")),
+])
