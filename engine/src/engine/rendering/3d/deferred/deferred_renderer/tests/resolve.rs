@@ -706,22 +706,94 @@ fn a_still_spark_leaves_the_edge_beside_it() {
                     scene.stage.emitters.push(spark);
                 }
                 scene.stage.draw(&camera, &[plate]);
-                let at = height / 2 * width + width / 2;
                 let light = scene.stage.hdr();
-                [at - 1, at, at + 1, at + 2].map(|at| light[at].x)
+                let at = |row: usize, aside: usize| {
+                    light[(height / 2 + row - 2) * width + width / 2 + aside - 1].x
+                };
+                // Of the plate one pixel from its edge, and at it.
+                [0, 1].map(|aside| [0, 1, 2, 3].map(|row| at(row, aside)))
             };
             (0..108).map(edge).collect::<Vec<_>>()
         };
         for has_spark in [false, true] {
             let edge = run(has_spark);
-            let spread = [0, 1, 2, 3].map(|at| {
-                let light = edge[72..].iter().map(|light| light[at]);
-                light.fold((f32::MAX, 0.0f32), |(a, b), l| (a.min(l), b.max(l)))
+            let by = [0, 1].map(|aside| {
+                let by = [0, 1, 2, 3].map(|row| {
+                    let light = edge[72..].iter().map(|light| light[aside][row]);
+                    let (least, most) =
+                        light.fold((f32::MAX, 0.0f32), |(a, b), l| (a.min(l), b.max(l)));
+                    most - least
+                });
+                by.into_iter().fold(0.0, f32::max)
             });
-            println!("beside it {has_spark}: {spread:?}");
-            let by = spread.map(|(least, most)| most - least);
-            let most = [[0.002, 0.002], [0.002, 0.04], [0.01, 0.16]][scale];
+            println!("beside it {has_spark}: {by:?}");
+            let most = [[0.002, 0.002], [0.002, 0.01], [0.01, 0.12]][scale];
             assert!(by[0] < most[0] && by[1] < most[1], "{by:?}");
         }
+    }
+}
+
+/// A wall with a pattern that slides by itself, and before it a wire that is taken away, or a
+/// cube that falls.
+#[test]
+fn a_pattern_that_moves_forgets_what_was_before_it() {
+    for (scale, mut scene) in scenes() {
+        let camera = front();
+        let pixel = 20.0 * (camera.fov / 2.0).tan() / scene.size[1] as f32;
+        let camera = camera.view();
+        // Turned by 45 degrees they are a closed wall in folds, one side light and one dark.
+        let folds: Vec<_> = (0..200)
+            .map(|at| at as f32 - 150.0)
+            .map(|at| (Vec3::new(at, at, 0.0), 0))
+            .collect();
+        let folds = scene.stage.cubes(&folds);
+        scene.stage.light.directional_light_dir = Vec3::new(0.7, 0.5, -0.2).normalize().into();
+        let mut run = |before_it: &dyn Fn(i32) -> Option<Mat4>, frames: i32| -> Vec<Vec3> {
+            scene.stage.shot.cut += 1;
+            for frame in 0..frames {
+                let wall = Thing {
+                    entity: scene.entities[0],
+                    mesh: &folds,
+                    model: Mat4::from_translation(
+                        PLACE + Vec3::new(3.0, frame as f32 * 2.0 * pixel, 0.0),
+                    ) * Mat4::from_scale(Vec3::new(5.5 * pixel, 5.5 * pixel, 30.0))
+                        * Mat4::from_rotation_z(std::f32::consts::FRAC_PI_4),
+                    palette: &[],
+                };
+                let mut things = vec![wall];
+                things.extend(before_it(frame).map(|model| Thing {
+                    entity: scene.entities[1],
+                    mesh: &scene.cube,
+                    model: Mat4::from_translation(PLACE) * model,
+                    palette: &[],
+                }));
+                scene.stage.draw(&camera, &things);
+            }
+            scene.stage.hdr()
+        };
+
+        let wire = Mat4::from_translation(Vec3::Y * 0.4 * pixel)
+            * Mat4::from_scale(Vec3::new(0.7 * pixel, 0.7 * pixel, 6.0));
+        let (with, without) = (
+            run(&|frame| (frame < 64).then_some(wire), 128),
+            run(&|_| None, 128),
+        );
+        let stays = farthest(&with, &without);
+        println!("stays {stays}");
+        assert!(stays < 0.04, "{stays}");
+
+        let fall = |frame: i32| Mat4::from_translation(Vec3::Z * (50 - 2 * frame) as f32 * pixel);
+        let (with, without) = (run(&|frame| Some(fall(frame)), 50), run(&|_| None, 50));
+        // It is 48 pixels below the middle, and nothing of it is above.
+        let above = scene
+            .size
+            .map(|side| side as usize)
+            .iter()
+            .product::<usize>()
+            / 2;
+        let trail = unlike(&with[..above], &without[..above]);
+        println!("stays {trail} pixels of a cube");
+        // With half of the texels a pattern takes longer to be there again.
+        assert!(trail < [10, 60, 700][scale], "{trail}");
     }
 }

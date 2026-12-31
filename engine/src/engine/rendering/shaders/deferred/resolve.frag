@@ -37,6 +37,8 @@ const vec2 MOST_SPREAD = vec2(1.0, 1.5);
 // A wire thinner than a pixel is missed by some frames, and then nothing around the pixel has
 // its colour. What stood out may stay in the mean, by so much less with each frame.
 const float HOLD = 0.7;
+// It is forgotten once it stands out by no more than this, in parts of the brightness.
+const float FAINT = 0.1;
 // It stands still if it moves by less than about this share of a pixel.
 const float STILL = 0.25;
 // An edge moves against what is behind it if more than this is between them, in pixels.
@@ -227,7 +229,7 @@ void main() {
             vec2 there = (gl_FragCoord.xy - by_camera) / pixels;
             vec4 surface = textureLod(last_surface, there, 0.0);
             float ahead = distance_of(uv, nearest);
-            stands = surface.b < -ROUNDING * mean.x
+            stands = surface.b < -max(FAINT * mean.x, 2e-4)
                 && min(surface.r, ahead) >= SAME * max(surface.r, ahead);
             moved = stands ? by_camera : moved;
         }
@@ -242,13 +244,16 @@ void main() {
     if (is_larger) {
         vec4 smoothed = smooth_sum / shares;
         now = smoothed.rgb;
-        particles = smoothed.a / max(now.x, 1e-4);
+        // Beside the black a little of them would be all that is there.
+        particles = smoothed.a / max(max(now.x, mean.x), 1e-4);
         worth = share_at((vec2(texel) + 0.5 - place) / size * pixels);
     }
     // A spark is thin too, but it does not stay. In a smaller scene the corner of something that
     // moves would show for too long: what is thin is kept for longer there.
     bool is_kept = !(is_larger && slides && is_own);
-    vec2 thin = is_kept ? vec2(out_by.x, max(out_by.y, out_by.z)) * (1.0 - particles) : vec2(0.0);
+    // And what only moves behind a thin thing is not it, or the thing would never be gone.
+    bool is_new = is_kept && (moves || !stands);
+    vec2 thin = is_new ? vec2(out_by.x, max(out_by.y, out_by.z)) * (1.0 - particles) : vec2(0.0);
     bool is_marked = moves;
     float frames = worth;
     vec3 result = now;
