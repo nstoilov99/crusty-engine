@@ -247,7 +247,8 @@ in text-secondary, control left-aligned) · footer bar (mono file path + save st
 ## Typography
 
 IBM Plex Sans (UI) 18 / 14 / 12 / 10.5 · JetBrains Mono 12 for values, paths, shortcuts, logs,
-counts. Mono everywhere a number can change width — it stops layout jitter.
+counts. Use `TextEdit::mono()` for commands, including their hint and caret placement.
+Mono everywhere a number can change width — it stops layout jitter.
 
 ## Iconography
 

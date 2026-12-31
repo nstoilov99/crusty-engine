@@ -581,3 +581,35 @@ fn a_toolbar_is_one_stop_for_tab() {
     assert_eq!(frame(&mut h, key(Key::Space)), [false, false, false, true]);
     frame(&mut h, key(Key::Escape));
 }
+
+#[test]
+fn mono_click_places_the_caret_at_the_displayed_character_boundary() {
+    use crusty_gui::text::FontFamily;
+    let mut h = harness_or_skip!([300, 200]);
+    let mut value = String::from("iiiiWWWW");
+    let mut point = Pos2::ZERO;
+    h.frame(Vec::new(), |ui| {
+        let family = ui
+            .text_mut()
+            .load_font(include_bytes!("../fonts/JetBrainsMono-Regular.ttf").to_vec())
+            .expect("bundled mono face");
+        ui.text_mut().set_mono_family(family);
+        let font = ui.style().fonts.body;
+        let width = ui
+            .painter()
+            .measure_text_family("iiii", font, None, FontFamily::Mono)
+            .x;
+        let rect = TextEdit::new(&mut value).mono().show(ui).rect;
+        point = Pos2::new(rect.min.x + 6.0 + width, rect.center().y);
+    });
+    for events in [
+        common::click(point),
+        common::release(point),
+        vec![Event::Text("!".into())],
+    ] {
+        h.frame(events, |ui| {
+            TextEdit::new(&mut value).mono().show(ui);
+        });
+    }
+    assert_eq!(value, "iiii!WWWW");
+}
