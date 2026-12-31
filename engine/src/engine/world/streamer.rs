@@ -422,7 +422,7 @@ impl WorldStreamer {
 pub(super) mod tests {
     use super::*;
     use game_shared::terrain::{sector_of, Sector};
-    use game_shared::world_manifest::{ControllerRef, WORLD_MANIFEST_VERSION};
+    use game_shared::world_manifest::{ControllerRef, SectorEntry, WORLD_MANIFEST_VERSION};
     use std::collections::HashSet;
 
     fn grid(min: i32, max: i32) -> HashSet<IVec2> {
@@ -562,8 +562,14 @@ pub(super) mod tests {
             .collect();
         let coords = cells.iter().map(|cell| IVec2::from(cell.coord));
         let mut terrain = Terrain::default();
+        let mut sectors = Vec::new();
         for sector in coords.clone().map(sector_of).collect::<HashSet<_>>() {
             terrain.insert(sector, Sector::new("", |_, _| 0.0));
+            sectors.push(SectorEntry {
+                coord: sector.into(),
+                heights: String::new(),
+                props: None,
+            });
         }
         LoadedWorld {
             name: "test".into(),
@@ -582,7 +588,7 @@ pub(super) mod tests {
                     step_height: 0.4,
                     jump_gap: 3.0,
                 },
-                sectors: Vec::new(),
+                sectors,
                 cells,
                 zones: Vec::new(),
                 spawn_points: Vec::new(),

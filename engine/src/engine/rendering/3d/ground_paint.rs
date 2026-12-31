@@ -16,8 +16,10 @@ use vulkano::command_buffer::CopyBufferInfoTyped;
 
 /// How many sectors can have their finest weights at a time.
 pub const NEAR_PAGES: u32 = 48;
-/// More of both kinds, for what replaces a page that a frame still has.
-pub const SPARE_PAGES: u32 = 24;
+/// More of them, for what replaces a page that a frame still has.
+const SPARE_NEAR_PAGES: u32 = 24;
+/// The same for the coarser weights, of which any number of sectors can change at once.
+pub const SPARE_FAR_PAGES: u32 = 128;
 /// The levels with 1 and with 2 m between two texels.
 const NEAR_TEXELS: usize = SIDE * SIDE + (SIDE / 2 + 1) * (SIDE / 2 + 1);
 
@@ -116,8 +118,8 @@ pub struct PaintArena {
 impl PaintArena {
     /// For a world with so many sectors, painted or not.
     pub fn new(store: Arc<GeometryStore>, sectors: usize) -> Result<Self, Box<dyn Error>> {
-        let near_count = NEAR_PAGES + SPARE_PAGES;
-        let far_count = u32::try_from(sectors)? + SPARE_PAGES + 1;
+        let near_count = NEAR_PAGES + SPARE_NEAR_PAGES;
+        let far_count = u32::try_from(sectors)? + SPARE_FAR_PAGES + 1;
         let near = Pages::new(0, NEAR_TEXELS, near_count);
         let first_far = near_count as usize * NEAR_TEXELS;
         let far = Pages::new(first_far, FAR_TEXELS, far_count);
@@ -142,7 +144,7 @@ impl PaintArena {
     }
 
     /// Gives weights a page. The next frame that is drawn copies them there, if somebody still
-    /// has the page then. `None` if all are taken.
+    /// has the page then. `None` if all are taken, or if they were made for another world.
     pub fn place(&self, staged: StagedPaint) -> Option<Arc<PaintPage>> {
         place(&self.shared, staged)
     }
@@ -165,6 +167,8 @@ impl PaintArena {
     /// Of a sector that has its coarse ones. Without its finest it is less sharp near the
     /// camera.
     pub fn set_near(&mut self, at: IVec2, near: Option<Arc<PaintPage>>) {
+        let is_own = |it: &Arc<PaintPage>| Arc::ptr_eq(&it.pages, &self.shared.near);
+        debug_assert!(near.iter().all(is_own));
         if let Some(sector) = Arc::make_mut(&mut self.sectors).get_mut(&at) {
             sector.near = near;
         }
@@ -194,6 +198,10 @@ impl PaintArena {
 
 fn place(shared: &Shared, staged: StagedPaint) -> Option<Arc<PaintPage>> {
     let StagedPaint { texels, pages } = staged;
+    let own = [&shared.near, &shared.far];
+    if !own.iter().any(|own| Arc::ptr_eq(own, &pages)) {
+        return None;
+    }
     let free = pages.free.lock();
     let index = free.unwrap_or_else(PoisonError::into_inner).pop()?;
     let first = (pages.first_texel + index as usize * pages.texels) as u64;
@@ -234,5 +242,39 @@ impl FramePaint {
     /// As [`FrameProps::world_id`](super::FrameProps::world_id).
     pub(super) fn world_id(&self) -> usize {
         Arc::as_ptr(self.buffer.buffer()) as usize
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::rendering::common::gpu_context::GpuContext;
+
+    #[test]
+    fn a_page_is_free_once_no_copy_can_write_it() {
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        let store = &gpu.geometry;
+        let arena = PaintArena::new(store.clone(), 1).expect("an arena");
+        store.upload_all();
+        let staged = || arena.stager().near(&Weights::default()).expect("staged");
+        let free = || arena.free_pages()[0];
+        let all = free();
+
+        // Its copy has not begun, and never will.
+        drop(arena.place(staged()));
+        assert_eq!(free(), all);
+        let page = arena.place(staged());
+        store.upload().expect("submitted");
+        drop(page);
+        assert_eq!(free(), all - 1, "the copy may still be running");
+        store.upload_all();
+        assert_eq!(free(), all);
+
+        // Two worlds have the same places in two buffers.
+        let other = PaintArena::new(store.clone(), 1).expect("an arena");
+        assert!(other.place(staged()).is_none());
+        store.upload_all();
     }
 }

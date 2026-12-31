@@ -111,7 +111,7 @@ impl Job {
             }
             Work::Props(job) => Made::Props(guarded(|| job.run())),
             Work::Paint(job) => Made::Paint(guarded(|| job.run())),
-            Work::Repaint(sectors) => Made::Repaint(guarded(|| repaint(sectors))),
+            Work::Repaint(sectors) => Made::Repaint(guarded(|| Ok(repaint(sectors)))),
         };
         Done {
             id,

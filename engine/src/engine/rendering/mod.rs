@@ -41,6 +41,7 @@ pub mod rendering_3d {
     };
     pub use ground_paint::{
         FramePaint, PaintArena, PaintPage, PaintStager, StagedPaint, NEAR_PAGES, NO_PAINT,
+        SPARE_FAR_PAGES,
     };
     pub use local_lights::{LocalLight, MAX_LOCAL_LIGHTS};
     pub use material::{Material, MaterialStore, MaterialTable};

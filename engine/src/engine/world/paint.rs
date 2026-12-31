@@ -6,22 +6,24 @@
 //! What a brush changes takes its place some frames later, all sectors of a stroke in one frame,
 //! so that no line shows between two of them. Until then all stays as it was.
 
+use super::changes::WAIT;
 use super::ground::in_parallel;
 use super::lifecycle::{Done, Made, StreamingCtx, Work};
 use super::near::{FARTHER, NEAR};
 use super::streamer::WorldStreamer;
 use crate::engine::assets::asset_source;
 use crate::engine::rendering::rendering_3d::{
-    FramePaint, GeometryStore, MaterialStore, PaintArena, PaintStager, StagedPaint,
+    FramePaint, GeometryStore, MaterialStore, PaintArena, PaintStager, StagedPaint, SPARE_FAR_PAGES,
 };
 use game_shared::paint::{Far, PaintList, PaintMaterial, PaintedSector, Weights, LAYERS};
 use glam::IVec2;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-/// How many sectors change in one frame at most. A brush touches nine; an undo can touch more,
-/// and there have to be pages for all of them.
-const AT_ONCE: usize = 16;
+/// How many sectors change in one frame at most: there are free pages for so many. Only a change
+/// that is larger shows its edges for some frames. The largest brush touches 16, and no more than
+/// 32 are ever near.
+const AT_ONCE: usize = SPARE_FAR_PAGES as usize;
 
 /// Where the weights of a sector are.
 #[derive(Clone)]
@@ -137,24 +139,27 @@ pub(super) struct PaintPages {
     near: HashMap<IVec2, Near>,
     /// What somebody painted, and no job has begun with.
     wanted: BTreeSet<(i32, i32)>,
-    /// The number of the job that has some of it.
-    job: Option<u64>,
+    /// The number of the job that has some of it, and which sectors.
+    job: Option<(u64, BTreeSet<(i32, i32)>)>,
     /// It is ready, and waits for its frame, or for pages.
     ready: Option<Done>,
+    /// Those that failed, which stay as they were, and the frame in which they are tried again.
+    failed: BTreeSet<(i32, i32)>,
+    again: u64,
 }
 
-/// All sectors of a change. `None` for one on which nothing is painted any more.
-pub(super) type Painted = Vec<(IVec2, Option<StagedSector>)>;
+/// All sectors of a change. `None` for one on which nothing is painted any more, and an error for
+/// one that stays as it is.
+pub(super) type Painted = Vec<(IVec2, Result<Option<StagedSector>, String>)>;
 
 /// The same for the workers.
 pub(super) type Repaint = Vec<(IVec2, Option<PaintJob>)>;
 
-pub(super) fn repaint(sectors: Repaint) -> Result<Painted, String> {
-    let staged = sectors.into_iter().map(|(at, job)| {
-        let staged = job.map(PaintJob::run).transpose()?;
-        Ok((at, staged))
-    });
-    staged.collect()
+pub(super) fn repaint(sectors: Repaint) -> Painted {
+    let staged = sectors.into_iter();
+    staged
+        .map(|(at, job)| (at, job.map(PaintJob::run).transpose()))
+        .collect()
 }
 
 impl PaintPages {
@@ -185,6 +190,8 @@ impl PaintPages {
             wanted: BTreeSet::new(),
             job: None,
             ready: None,
+            failed: BTreeSet::new(),
+            again: 0,
         })
     }
 
@@ -202,8 +209,17 @@ impl PaintPages {
         }
     }
 
+    /// Whether they are to be asked for. The change that a sector waits for brings them: alone
+    /// they would show what its other sectors do not yet.
     pub(super) fn is_absent(&self, at: IVec2) -> bool {
-        matches!(self.near.get(&at), Some(Near::Absent))
+        matches!(self.near.get(&at), Some(Near::Absent)) && !self.changes(at)
+    }
+
+    fn changes(&self, at: IVec2) -> bool {
+        let at = (at.y, at.x);
+        let is_in = |(_, sectors): &(u64, BTreeSet<_>)| sectors.contains(&at);
+        let waits = self.wanted.contains(&at) || self.failed.contains(&at);
+        waits || self.job.as_ref().is_some_and(is_in)
     }
 
     /// Whether they are still to come.
@@ -246,7 +262,7 @@ impl PaintPages {
     }
 
     pub(super) fn is_job(&self, id: u64) -> bool {
-        self.job == Some(id)
+        self.job.as_ref().is_some_and(|(job, _)| *job == id)
     }
 
     pub(super) fn is_ready(&mut self, done: Done) {
@@ -254,13 +270,16 @@ impl PaintPages {
     }
 
     pub(super) fn is_changing(&self) -> bool {
-        !self.wanted.is_empty() || self.job.is_some()
+        self.job.is_some() || !self.wanted.is_empty()
     }
 
-    /// Shows all sectors of a change, or gives it back if there are not pages for all.
-    fn show(&mut self, painted: Painted) -> Result<(), Painted> {
+    /// Shows all sectors of a change, or gives it back if there are not pages for all. Tells
+    /// which of them failed.
+    fn show(&mut self, painted: Painted) -> Result<Vec<(IVec2, String)>, Painted> {
         let count = |of: fn(&StagedSector) -> bool| {
-            let staged = painted.iter().filter_map(|(_, staged)| staged.as_ref());
+            let staged = painted
+                .iter()
+                .filter_map(|(_, it)| it.as_ref().ok()?.as_ref());
             staged.filter(|it| of(it)).count()
         };
         let needed = [count(|it| it.near.is_some()), count(|it| it.far.is_some())];
@@ -268,23 +287,30 @@ impl PaintPages {
         if near < needed[0] || far < needed[1] {
             return Err(painted);
         }
+        let mut failed = Vec::new();
         for (at, staged) in painted {
-            let Some(staged) = staged else {
-                self.arena.remove(at);
-                self.near.remove(&at);
-                continue;
+            let staged = match staged {
+                Ok(Some(staged)) => staged,
+                Ok(None) => {
+                    self.arena.remove(at);
+                    self.near.remove(&at);
+                    continue;
+                }
+                Err(e) => {
+                    failed.push((at, e));
+                    continue;
+                }
             };
             let far = staged.far.and_then(|it| self.arena.place(it));
             if let Some(far) = far {
                 self.arena.set_far(at, far);
             }
-            // One that came meanwhile is at least as new.
             if let Some(near) = staged.near.and_then(|it| self.arena.place(it)) {
                 self.arena.set_near(at, Some(near));
                 self.near.insert(at, Near::Loaded);
             }
         }
-        Ok(())
+        Ok(failed)
     }
 }
 
@@ -297,7 +323,8 @@ impl WorldStreamer {
             return;
         };
         let mut warnings = Vec::new();
-        let sectors = world.ground.heights().sectors().count();
+        // Also those whose heights are missing.
+        let sectors = world.manifest.sectors.len();
         match PaintPages::new(paint, sectors, ctx.geometry, &mut warnings) {
             Ok(pages) => self.runtime.paint = Some(pages),
             Err(e) => warnings.push(format!("the ground has no paint: {e}")),
@@ -311,11 +338,20 @@ impl WorldStreamer {
     /// one any more. It is some frames later, and what is set meanwhile comes after that. For a
     /// world with a list.
     pub fn set_paint(&mut self, sectors: impl IntoIterator<Item = (IVec2, Option<Arc<Weights>>)>) {
-        let paint = self.world.as_mut().and_then(|world| world.paint.as_mut());
-        let Some(paint) = paint else {
+        let Some(world) = &mut self.world else {
             return;
         };
-        for (at, weights) in sectors {
+        let Some(paint) = &mut world.paint else {
+            return;
+        };
+        let world_sectors = world
+            .manifest
+            .sectors
+            .iter()
+            .map(|it| IVec2::from(it.coord));
+        let world_sectors: HashSet<_> = world_sectors.collect();
+        let is_there = |at: IVec2| world_sectors.contains(&at);
+        for (at, weights) in sectors.into_iter().filter(|(at, _)| is_there(*at)) {
             match weights {
                 Some(weights) => drop(paint.sectors.insert(at, Source::Edited(weights))),
                 None => drop(paint.sectors.remove(&at)),
@@ -332,12 +368,17 @@ impl WorldStreamer {
         let (Some(pages), Some(paint)) = (&mut rt.paint, &world.paint) else {
             return;
         };
+        if pages.again <= rt.frame {
+            pages.wanted.append(&mut pages.failed);
+        }
         if pages.job.is_some() || pages.wanted.is_empty() {
             return;
         }
         let mut sectors = Repaint::new();
+        let mut coords = BTreeSet::new();
         while let Some((y, x)) = pages.wanted.pop_first() {
             let at = IVec2::new(x, y);
+            coords.insert((y, x));
             // The finest as well if they are there, or else it would lose them for some frames.
             let is_new = !pages.arena.has(at) && rt.sectors.is_near(at);
             let parts = match is_new || pages.near.contains_key(&at) {
@@ -351,7 +392,7 @@ impl WorldStreamer {
         }
         let job = rt.start(IVec2::ZERO, Work::Repaint(sectors));
         if let Some(pages) = &mut rt.paint {
-            pages.job = Some(job);
+            pages.job = Some((job, coords));
         }
     }
 
@@ -367,17 +408,32 @@ impl WorldStreamer {
         let Made::Repaint(painted) = done.made else {
             return;
         };
+        let mut warnings = Vec::new();
         match painted.map(|painted| pages.show(painted)) {
-            Ok(Ok(())) => pages.job = None,
             Ok(Err(painted)) => {
                 let made = Made::Repaint(Ok(painted));
                 pages.ready = Some(Done { made, ..done });
+                return;
             }
-            // The next stroke over them tries again.
+            Ok(Ok(failed)) => {
+                pages
+                    .failed
+                    .extend(failed.iter().map(|(at, _)| (at.y, at.x)));
+                let warning = |(at, e)| format!("sector {at} is not painted anew: {e}");
+                warnings.extend(failed.into_iter().map(warning));
+            }
             Err(e) => {
-                pages.job = None;
-                rt.warn(format!("the ground is not painted anew: {e}"));
+                let sectors = pages.job.take().map(|(_, sectors)| sectors);
+                pages.failed.extend(sectors.into_iter().flatten());
+                warnings.push(format!("the ground is not painted anew: {e}"));
             }
+        }
+        pages.job = None;
+        if !warnings.is_empty() {
+            pages.again = frame + WAIT;
+        }
+        for warning in warnings {
+            rt.warn(warning);
         }
     }
 
@@ -591,6 +647,100 @@ mod tests {
         assert!(!view.streamer.is_loading());
     }
 
+    /// The finest weights of a sector that comes near while it changes.
+    #[test]
+    fn a_change_shows_nowhere_before_all_of_it_is_there() {
+        let Some(mut view) = View::new() else {
+            return;
+        };
+        let both = [IVec2::X, IVec2::new(2, 0)];
+        view.streamer.set_paint(both.map(|at| (at, weights(9))));
+        view.tick(-900.0);
+        let before = both.map(|at| view.shown(at));
+        view.streamer.slow = 3;
+        view.streamer.set_paint(both.map(|at| (at, weights(80))));
+        view.tick(-900.0);
+        view.streamer.slow = 0;
+        for _ in 0..2 {
+            view.tick(500.0);
+            assert_eq!(both.map(|at| view.shown(at)), before);
+            assert!(view.streamer.is_loading());
+        }
+        view.tick(500.0);
+        view.tick(500.0);
+        for (at, before) in both.into_iter().zip(before) {
+            assert!(
+                view.shown(at)[0] != before[0] && view.has_finest(at),
+                "{at}"
+            );
+        }
+        assert!(!view.streamer.is_loading());
+    }
+
+    /// Frames that are on their way have the pages of before.
+    #[test]
+    fn a_change_waits_until_there_are_pages_for_all_of_it() {
+        let Some(mut view) = View::new() else {
+            return;
+        };
+        let both = [IVec2::ZERO, IVec2::X];
+        let mut frames = Vec::new();
+        let mut last = None;
+        for i in 0..100 {
+            let new = weights(i);
+            view.streamer.set_paint(both.map(|at| (at, new.clone())));
+            view.tick(200.0);
+            let now = both.map(|at| view.shown(at));
+            if last == Some(now) {
+                break;
+            }
+            last = Some(now);
+            frames.push(view.pages().arena.frame([0; LAYERS], [1.0; LAYERS]));
+        }
+        assert!(view.pages().arena.free_pages()[0] < 2, "it did not wait");
+        view.tick(200.0);
+        assert_eq!(last, Some(both.map(|at| view.shown(at))));
+        assert!(view.streamer.is_loading());
+
+        frames.clear();
+        view.tick(200.0);
+        assert!(!view.streamer.is_loading());
+        let now = both.map(|at| view.shown(at));
+        assert!(now[0] != last.expect("shown")[0] && now[1] != last.expect("shown")[1]);
+    }
+
+    #[test]
+    fn a_change_that_fails_is_tried_again() {
+        asset_source::init_filesystem_if_unset("content".into());
+        let Some(mut view) = View::new() else {
+            return;
+        };
+        view.tick(100.0);
+        let base = view.shown(IVec2::X);
+        let set = |view: &mut View, source| {
+            let world = view.streamer.world.as_mut().expect("a world");
+            let paint = world.paint.as_mut().expect("paint");
+            paint.sectors.insert(IVec2::X, source);
+        };
+        view.streamer.set_paint([(IVec2::ZERO, weights(9))]);
+        set(
+            &mut view,
+            Source::File(PaintedSector::new("none", [1, 0], 0)),
+        );
+        let pages = view.streamer.runtime.paint.as_mut().expect("paint");
+        pages.wanted.insert((0, 1));
+        view.tick(100.0);
+        assert!(view.has_finest(IVec2::ZERO), "the other one shows");
+        assert_eq!(view.shown(IVec2::X), base);
+        assert!(!view.streamer.is_loading(), "nobody waits for it");
+        // The file is there now.
+        set(&mut view, Source::Edited(weights(7).expect("weights")));
+        (0..WAIT - 1).for_each(|_| view.tick(100.0));
+        assert_eq!(view.shown(IVec2::X), base);
+        view.tick(100.0);
+        assert!(view.has_finest(IVec2::X));
+    }
+
     #[test]
     fn a_world_that_is_built_anew_keeps_what_was_painted() {
         let Some(mut view) = View::new() else {
@@ -600,17 +750,11 @@ mod tests {
         view.tick(0.0);
         view.streamer
             .set_paint(all.iter().map(|at| (*at, weights(9))));
-        // So many come one part after the other.
-        for ticks in 0.. {
-            assert!(ticks < 5, "some never come");
-            view.tick(0.0);
-            if !view.streamer.is_loading() {
-                break;
-            }
-        }
+        view.tick(0.0);
+        // All of them at once.
         let is_painted = |view: &View| {
             let base = view.pages().arena.free_pages()[1];
-            all.iter().all(|at| view.pages().arena.has(*at)) && base == 24
+            all.iter().all(|at| view.pages().arena.has(*at)) && base == AT_ONCE
         };
         assert!(is_painted(&view));
         let free = view.pages().arena.free_pages();

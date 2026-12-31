@@ -94,8 +94,11 @@ const float FINE_UNTIL = 240.0;
 vec4 weights(vec2 place, vec2 along_x, vec2 along_y) {
     float away = length(relative_position(gl_FragCoord.xy / frame.render_size, gl_FragCoord.z));
     float level = clamp(away / FINE_UNTIL - 1.0, 0.0, 1.0) * 2.0;
-    // As wide as a pixel is there. Seen flat it is far longer than wide.
-    level = max(level, 0.5 * log2(length(along_x) * length(along_y)));
+    // As wide as a pixel is there. Seen flat it is far longer than wide: between the two, but an
+    // eighth of the length at least, or a path across the view would flicker.
+    float one = length(along_x), other = length(along_y);
+    float wide = max(sqrt(one * other), max(one, other) / 8.0);
+    level = max(level, log2(max(wide, 1.0)));
     if ((frag_paint.y & 0xffff) == NO_NEAR) {
         level = max(level, 2.0);
     }
