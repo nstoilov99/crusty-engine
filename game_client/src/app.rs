@@ -2555,6 +2555,7 @@ impl App {
                 }
                 ReloadEvent::AudioChanged { path } => {
                     self.core.asset_manager.audio.evict(&path);
+                    self.asset_files_changed(&path);
                     // Push into AudioReloadQueue — AudioSystem drains it each frame
                     for world in self.open_worlds() {
                         if let Some(queue) = world.resource_mut::<AudioReloadQueue>() {
@@ -3435,27 +3436,6 @@ impl App {
                         };
                         if matches!(asset_type, AssetType::Scene | AssetType::Prefab) {
                             self.open_scene(&asset_source::with_slashes(&meta_path));
-                        } else if asset_type == AssetType::Audio {
-                            // Play audio preview on dedicated preview track
-                            let relative = meta_path.to_string_lossy().to_string();
-                            let load_result = self.core.asset_manager.audio.load(&relative);
-                            match load_result {
-                                Ok(handle) => {
-                                    let data = handle.get().clone();
-                                    if let Some(engine) = self
-                                        .core
-                                        .game_world
-                                        .resource_mut::<rust_engine::engine::audio::AudioEngine>(
-                                    ) {
-                                        if let Err(e) = engine.play_preview(data) {
-                                            log::warn!("Audio preview failed: {e}");
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    log::warn!("Failed to load audio for preview: {e}");
-                                }
-                            }
                         } else if opens_as_mesh {
                             // Open mesh editor tab
                             let relative =
@@ -5069,6 +5049,7 @@ impl App {
             self.save_document(SecondaryWindowKind::BlendSpace, &key);
         }
         self.after_table_panels(table_save_requests);
+        self.play_sounds();
 
         // Commit (or veto) a crusty dock tab-close request.
         if let Some(tab) = crusty_close_tab.take() {

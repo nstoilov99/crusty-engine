@@ -25,6 +25,8 @@ pub(super) type DocKey = (AssetDocKind, String);
 #[derive(Default)]
 pub(super) struct AssetDocs {
     pub(super) open: BTreeMap<DocKey, AssetDocument>,
+    /// The sound that the preview of the audio engine has.
+    heard: Option<DocKey>,
     /// Why a tab has nothing to show, by its id.
     broken: HashMap<String, String>,
     renderer: Option<MaterialPreviewRenderer>,
@@ -107,6 +109,7 @@ impl AssetDocs {
                 Some((target.texture.image_view(), true))
             }
             AssetDocument::Texture(doc) => Some((doc.uploaded.as_ref()?.1.clone(), false)),
+            AssetDocument::Sound(_) => None,
         }
     }
 
@@ -244,6 +247,12 @@ impl App {
                     }
                     continue;
                 }
+                AssetDocument::Sound(doc) => {
+                    if is_it(path) {
+                        doc.file_changed();
+                    }
+                    continue;
+                }
             };
             let knew = doc.changed_on_disk;
             doc.files_changed(is_it);
@@ -252,6 +261,34 @@ impl App {
                 messages.push(LogMessage::warning(format!(
                     "{path} changed on disk; keeping your unsaved changes"
                 )));
+            }
+        }
+    }
+
+    /// Does what the tabs of sounds want, and tells them what is heard now.
+    pub(super) fn play_sounds(&mut self) {
+        let docs = &mut self.editor.scene.asset_docs;
+        let mut engine = self.core.game_world.resource_mut::<AudioEngine>();
+        for (key, doc) in &mut docs.open {
+            let AssetDocument::Sound(doc) = doc else {
+                continue;
+            };
+            let is_heard = docs.heard.as_ref() == Some(key);
+            if doc.play_with(engine.as_deref_mut(), is_heard) {
+                docs.heard = Some(key.clone());
+            } else if is_heard {
+                docs.heard = None;
+            }
+        }
+        // Its tab was closed.
+        if docs
+            .heard
+            .as_ref()
+            .is_some_and(|key| !docs.open.contains_key(key))
+        {
+            docs.heard = None;
+            if let Some(engine) = engine {
+                engine.stop_preview();
             }
         }
     }

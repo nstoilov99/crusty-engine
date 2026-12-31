@@ -47,16 +47,18 @@ pub enum AssetDocKind {
     /// Of a `.material` or a `.matinst`.
     Material,
     Texture,
+    Sound,
 }
 
 impl AssetDocKind {
-    const ALL: [Self; 2] = [Self::Material, Self::Texture];
+    const ALL: [Self; 3] = [Self::Material, Self::Texture, Self::Sound];
 
     /// The viewer of assets of this type.
     pub fn of_asset(asset: AssetType) -> Option<Self> {
         match asset {
             AssetType::Material => Some(Self::Material),
             AssetType::Texture => Some(Self::Texture),
+            AssetType::Audio => Some(Self::Sound),
             _ => None,
         }
     }
@@ -65,6 +67,7 @@ impl AssetDocKind {
         match self {
             Self::Material => "Material",
             Self::Texture => "Texture",
+            Self::Sound => "Sound",
         }
     }
 
@@ -73,6 +76,7 @@ impl AssetDocKind {
         match self {
             Self::Material => "material",
             Self::Texture => "texture",
+            Self::Sound => "sound",
         }
     }
 

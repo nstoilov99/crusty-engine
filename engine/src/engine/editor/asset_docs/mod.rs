@@ -5,11 +5,15 @@
 mod material;
 mod material_crusty;
 mod material_preview;
+mod sound;
+mod sound_crusty;
 mod texture;
 mod texture_crusty;
+mod timeline;
 
 pub use material::{is_instance, MaterialDoc, TextureSlot};
 pub use material_preview::MaterialPreviewRenderer;
+pub use sound::SoundDoc;
 pub use texture::TextureDoc;
 
 use std::collections::HashMap;
@@ -34,6 +38,7 @@ const CANNOT_CHANGE: &str = "nothing in it can be changed here";
 pub enum AssetDocument {
     Material(Box<MaterialDoc>),
     Texture(Box<TextureDoc>),
+    Sound(Box<SoundDoc>),
 }
 
 impl AssetDocument {
@@ -44,6 +49,9 @@ impl AssetDocument {
             }
             AssetDocKind::Texture => {
                 TextureDoc::open(files, path).map(|doc| Self::Texture(Box::new(doc)))
+            }
+            AssetDocKind::Sound => {
+                SoundDoc::open(files, path).map(|doc| Self::Sound(Box::new(doc)))
             }
         }
     }
@@ -59,14 +67,14 @@ impl AssetDocument {
             AssetDocKind::Material => {
                 MaterialDoc::restore(files, path, text).map(|doc| Self::Material(Box::new(doc)))
             }
-            AssetDocKind::Texture => Err(CANNOT_CHANGE.into()),
+            AssetDocKind::Texture | AssetDocKind::Sound => Err(CANNOT_CHANGE.into()),
         }
     }
 
     pub fn is_dirty(&self) -> bool {
         match self {
             Self::Material(doc) => doc.is_dirty(),
-            Self::Texture(_) => false,
+            Self::Texture(_) | Self::Sound(_) => false,
         }
     }
 
@@ -74,14 +82,14 @@ impl AssetDocument {
     pub fn text(&self) -> Result<String, String> {
         match self {
             Self::Material(doc) => doc.text(),
-            Self::Texture(_) => Err(CANNOT_CHANGE.into()),
+            Self::Texture(_) | Self::Sound(_) => Err(CANNOT_CHANGE.into()),
         }
     }
 
     pub fn save(&mut self) -> Result<(), String> {
         match self {
             Self::Material(doc) => doc.save(),
-            Self::Texture(_) => Ok(()),
+            Self::Texture(_) | Self::Sound(_) => Ok(()),
         }
     }
 
@@ -97,14 +105,14 @@ impl AssetDocument {
     pub fn undo(&mut self) {
         match self {
             Self::Material(doc) => doc.undo(),
-            Self::Texture(_) => {}
+            Self::Texture(_) | Self::Sound(_) => {}
         }
     }
 
     pub fn redo(&mut self) {
         match self {
             Self::Material(doc) => doc.redo(),
-            Self::Texture(_) => {}
+            Self::Texture(_) | Self::Sound(_) => {}
         }
     }
 
@@ -115,7 +123,7 @@ impl AssetDocument {
                 let stack = doc.stack();
                 (stack.undo_description(), stack.redo_description())
             }
-            Self::Texture(_) => (None, None),
+            Self::Texture(_) | Self::Sound(_) => (None, None),
         }
     }
 }
@@ -150,6 +158,7 @@ pub fn asset_doc_panel(ui: &mut Ui, rect: Rect, ctx: AssetDocCtx) {
     match ctx.doc {
         AssetDocument::Material(doc) => material_crusty::show(ui, rect, doc, panel),
         AssetDocument::Texture(doc) => texture_crusty::show(ui, rect, doc, panel),
+        AssetDocument::Sound(doc) => sound_crusty::show(ui, rect, doc, panel),
     }
 }
 
