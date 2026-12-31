@@ -1,7 +1,6 @@
 //! The path that a large world is measured on: 8 km through the origin, along the diagonal.
 //! What it gives is the same on every system.
 
-use game_shared::collision::heights::ground_under;
 use game_shared::terrain::Terrain;
 use glam::{Vec2, Vec3};
 
@@ -28,7 +27,7 @@ pub fn camera(seconds: f32, terrain: &Terrain) -> (Vec3, Vec3) {
     let wave = (along / WAVE).fract();
     let up = smooth(1.0 - (wave * 2.0 - 1.0).abs());
     // The world has none beside it.
-    let ground = ground_under(place, |at| terrain.height(at)).unwrap_or(0.0);
+    let ground = terrain.ground_at(place).unwrap_or(0.0);
     let height = ground + LOWEST + (HIGHEST - LOWEST) * up;
     (place.extend(height), direction(along, forward).extend(0.0))
 }
