@@ -728,16 +728,7 @@ impl<'a> Note<'a> {
         let also = also.is_some_and(|also| {
             let size = Vec2::new(also_w - GAP, size.y);
             let rect = Rect::from_min_size(left, size);
-            let response = also.at(rect).show(ui);
-            if self.destructive {
-                ui.painter().rect_stroke(
-                    rect,
-                    style.rounding.widget,
-                    style.metrics.border,
-                    palette.danger,
-                );
-            }
-            response.clicked
+            also.at(rect).show(ui).clicked
         });
         let at = Pos2::new(left.x + also_w, left.y);
         [
