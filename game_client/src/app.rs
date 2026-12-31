@@ -7781,6 +7781,11 @@ impl App {
         );
         let output =
             self.with_streaming_ctx(|streamer, ctx| streamer.update_streaming(center, &views, ctx));
+        if self.play_mode() != PlayMode::Edit {
+            if let Some(physics) = self.core.game_world.resource_mut::<PhysicsWorld>() {
+                self.core.world_streamer.lay_ground(physics);
+            }
+        }
         if let Some(event) = output.zone_changed {
             self.editor.console.messages.push(LogMessage::info(format!(
                 "Zone changed: {:?} -> {:?}",
