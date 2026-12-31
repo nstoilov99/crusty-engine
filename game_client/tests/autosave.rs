@@ -117,7 +117,8 @@ fn work_of_each_kind_comes_back_after_a_crash() {
             ENTER,
         ],
         &[
-            r#"Click(widget: "dock/mesh:Defeated.fbx/[0] Beta_HighLimbsGeoSG3/clear material (none)")"#,
+            r#"Click(widget: "dock/mesh:Defeated.fbx/Materials/Beta_HighLimbsGeoSG3")"#,
+            r#"Click(widget: "dock/mesh:Defeated.fbx/Materials/Beta_HighLimbsGeoSG3/None")"#,
         ],
         &[
             r#"Click(widget: "dock/inspector/Transform/Position/x")"#,

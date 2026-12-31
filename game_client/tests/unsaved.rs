@@ -181,7 +181,8 @@ fn closing_an_unsaved_mesh_editor_asks_first() {
         &dir,
         &[
             r#"DoubleClick(widget: "dock/assets/items/Defeated.fbx")"#,
-            r#"Click(widget: "dock/mesh:Defeated.fbx/[0] Beta_HighLimbsGeoSG3/clear material (none)")"#,
+            r#"Click(widget: "dock/mesh:Defeated.fbx/Materials/Beta_HighLimbsGeoSG3")"#,
+            r#"Click(widget: "dock/mesh:Defeated.fbx/Materials/Beta_HighLimbsGeoSG3/None")"#,
             r#"Click(widget: "dock/tabs/mesh:Defeated.fbx/close")"#,
             r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.fbx")"#,
             r#"Click(widget: "Unsaved Mesh/Save")"#,

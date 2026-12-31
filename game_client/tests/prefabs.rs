@@ -267,7 +267,7 @@ fn the_inspector_shows_an_instance_as_a_whole() {
         says("changes", "1 change"),
         click("more"),
         click("more/Unlink Prefab"),
-        r#"Click(widget: "Unlink Prefab/OK")"#.into(),
+        r#"Click(widget: "Unlink Prefab/Unlink")"#.into(),
         format!(r#"AssertWidget(widget: "{strip}/changes", exists: false)"#),
         r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
         select.into(),
