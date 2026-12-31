@@ -1364,45 +1364,6 @@ struct SnapTool {
     width: f32,
 }
 
-/// The curve plot uses the same split toggle, presets and custom step.
-pub(super) fn curve_snap(
-    ui: &mut Ui,
-    icons: &HashMap<String, TextureId>,
-    time: bool,
-    on: &mut bool,
-    step: &mut f32,
-) {
-    let (name, tooltip, icon, unit) = if time {
-        (
-            "snap time",
-            "Snap time (hold Ctrl to invert)",
-            "snap-grid",
-            "s",
-        )
-    } else {
-        (
-            "snap value",
-            "Snap value (hold Ctrl to invert)",
-            "snap-scale",
-            "",
-        )
-    };
-    let tool = SnapTool {
-        name,
-        tooltip,
-        icon,
-        unit,
-        fallback: if time { "T" } else { "V" },
-        steps: &[0.01, 0.05, 0.1, 0.25, 0.5, 1.0],
-        range: 0.01..=100.0,
-        speed: 0.01,
-        width: 92.0,
-    };
-    let width = tool.width_for(ui, *step);
-    let rect = ui.allocate(Vec2::new(width, BUTTON_H));
-    tool.show(ui, rect.min, width, icons, on, step, None);
-}
-
 impl SnapTool {
     /// How wide it is: as its longest step needs, whatever `step` is now, so that choosing
     /// another moves nothing beside it. Only a longer one that somebody typed makes it wider.

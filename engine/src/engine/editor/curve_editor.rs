@@ -390,6 +390,21 @@ impl TangentMode {
     }
 }
 
+/// `cur` with `slope` on `side`. Linked handles turn together: only a broken key has two.
+fn with_slope(cur: Tangent, side: ArmSide, slope: f32) -> Tangent {
+    match (cur, side) {
+        (Tangent::Break { out_tan, .. }, ArmSide::In) => Tangent::Break {
+            in_tan: slope,
+            out_tan,
+        },
+        (Tangent::Break { in_tan, .. }, ArmSide::Out) => Tangent::Break {
+            in_tan,
+            out_tan: slope,
+        },
+        _ => Tangent::User { tangent: slope },
+    }
+}
+
 /// The tangent a key takes when `mode` is applied to it **now**.
 ///
 /// The explicit modes are seeded from the slope the key already has, which is
@@ -583,8 +598,6 @@ pub struct CurveEditorState {
     /// so a list of three rows is not outweighed by the way to make a fourth.
     pub new_track: String,
     pub adding_track: bool,
-    /// A delete that needs confirming because the track has keys.
-    pub confirm_delete: Option<usize>,
     pub dirty: bool,
     pub stack: CurveEditStack,
     /// When this editor last wrote the file — the hot-reload echo guard, same
@@ -657,7 +670,6 @@ impl CurveEditorState {
             rename: None,
             new_track: String::new(),
             adding_track: false,
-            confirm_delete: None,
             dirty: false,
             stack: CurveEditStack::new(),
             last_saved_at: None,
@@ -803,7 +815,6 @@ impl CurveEditorState {
         }
         self.marquee = None;
         self.rename = None;
-        self.confirm_delete = None;
     }
 
     pub fn toast(&mut self, msg: impl Into<String>) {
@@ -1439,20 +1450,48 @@ impl CurveEditorState {
         else {
             return;
         };
-        let next = match cur {
-            Tangent::Break { in_tan, out_tan } => match a.side {
-                ArmSide::In => Tangent::Break {
-                    in_tan: slope,
-                    out_tan,
-                },
-                ArmSide::Out => Tangent::Break {
-                    in_tan,
-                    out_tan: slope,
-                },
-            },
-            _ => Tangent::User { tangent: slope },
+        self.write_tangent(a.track, a.index, with_slope(cur, a.side, slope));
+    }
+
+    /// The slope of the one selected key, from its field. A drag over the field is one entry
+    /// in the history, as a drag of the handle is.
+    pub fn set_slope(&mut self, side: ArmSide, slope: f32) {
+        let track = self.selected_track;
+        let &[index] = self.selection.as_slice() else {
+            return;
         };
-        self.write_tangent(a.track, a.index, next);
+        if !self.editable(track) {
+            return;
+        }
+        let Some(from) = self.doc.tracks.get(track).and_then(|t| t.keys.get(index)) else {
+            return;
+        };
+        let from = from.tangent;
+        let to = with_slope(from, side, slope);
+        if to == from {
+            return;
+        }
+        self.write_tangent(track, index, to);
+        if self.scrubbing {
+            if let Some(CurveEdit::SetTangent {
+                track: t,
+                index: i,
+                to: last,
+                ..
+            }) = self.stack.last_unsaved()
+            {
+                if (*t, *i) == (track, index) {
+                    *last = to;
+                    return;
+                }
+            }
+        }
+        self.commit(CurveEdit::SetTangent {
+            track,
+            index,
+            from,
+            to,
+        });
     }
 
     /// Finish the arm gesture: one "Edit Tangent" entry, or nothing if the arm
@@ -2252,6 +2291,34 @@ mod tests {
             "the side you did not grab is untouched"
         );
         s.end_arm_drag();
+    }
+
+    #[test]
+    fn a_slope_from_its_field_is_one_entry_for_a_whole_drag() {
+        let mut s = cubic_state();
+        s.doc.tracks[0].keys[1].tangent = Tangent::Break {
+            in_tan: 1.0,
+            out_tan: 2.0,
+        };
+        s.select_only(1);
+        s.scrubbing = true;
+        s.set_slope(ArmSide::In, 3.0);
+        s.set_slope(ArmSide::In, 4.0);
+        s.scrubbing = false;
+        let broken = Tangent::Break {
+            in_tan: 4.0,
+            out_tan: 2.0,
+        };
+        assert_eq!(s.doc.tracks[0].keys[1].tangent, broken);
+        assert_eq!(s.stack.undo_len(), 1);
+        s.undo();
+        assert_eq!(
+            s.doc.tracks[0].keys[1].tangent,
+            Tangent::Break {
+                in_tan: 1.0,
+                out_tan: 2.0
+            }
+        );
     }
 
     /// An arm gesture abandoned with Esc leaves the document byte-identical —
