@@ -39,7 +39,7 @@ impl SceneTemplate {
     pub fn about(self) -> &'static str {
         match self {
             Self::Basic => "Lit floor and cube",
-            Self::Empty => "No objects",
+            Self::Empty => "No entities",
         }
     }
 
