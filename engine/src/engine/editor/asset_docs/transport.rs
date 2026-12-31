@@ -17,7 +17,7 @@ use crate::engine::editor::pick_list::line_text;
 pub(super) const TIME_W: f32 = 84.0;
 /// The bar has the buttons for a step if it is at least this wide.
 const STEPS_FROM: f32 = 420.0;
-/// How far an arrow key goes: a frame of most films and clips.
+/// How far an arrow key goes: one frame at the preview rate.
 pub(super) const STEP: f32 = 1.0 / 30.0;
 
 pub(crate) struct Transport {
@@ -45,7 +45,14 @@ pub(crate) enum Wish {
 impl Transport {
     /// At the left end of `bar`. Returns where the rest of the bar begins.
     pub(super) fn show(self, ui: &mut Ui, bar: Rect, panel: &Panel) -> (Option<Wish>, f32) {
-        self.controls(ui, bar, panel.icons, panel.has_keys, false)
+        self.controls_with_step(
+            ui,
+            bar,
+            panel.icons,
+            panel.has_keys,
+            false,
+            "1 frame (1/30 s)",
+        )
     }
 
     /// Curve authors can also place a key past the current end.
@@ -56,6 +63,19 @@ impl Transport {
         icons: &HashMap<String, TextureId>,
         has_keys: bool,
         extend: bool,
+    ) -> (Option<Wish>, f32) {
+        self.controls_with_step(ui, bar, icons, has_keys, extend, "1/30 s")
+    }
+
+    /// The clip editor moves one frame. Sounds and curves step in seconds.
+    fn controls_with_step(
+        self,
+        ui: &mut Ui,
+        bar: Rect,
+        icons: &HashMap<String, TextureId>,
+        has_keys: bool,
+        extend: bool,
+        step_by: &str,
     ) -> (Option<Wish>, f32) {
         let icon_for = |name: &str| icons.get(name).copied();
         let style = ui.style();
@@ -85,7 +105,7 @@ impl Transport {
         // The keys are left in a narrow tab.
         let steps = steps.iter().filter(|_| bar.width() >= STEPS_FROM);
         for (name, icon, tip, seconds) in steps {
-            let tip = format!("{tip}\nBy 1/30 s, a frame of most clips");
+            let tip = format!("{tip}\n{step_by}");
             let button = bar_button(ui, bar, left, name, icon_for(icon), &tip);
             if button.show(ui).clicked {
                 wish = Some(self.go(self.now + seconds));
