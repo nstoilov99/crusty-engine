@@ -7,11 +7,11 @@ use crusty_gui::input::Modifiers;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{quantity, show_tooltip_for, ChevronDirection};
+use crusty_gui::widgets::{show_tooltip_for, ChevronDirection, Tooltip};
 
 use crate::engine::editor::value_chip::{moment, ValueChip};
 
-pub(super) const RULER_H: f32 = 22.0;
+pub(super) const RULER_H: f32 = 24.0;
 /// Room at both sides, so that the first and the last moment can be taken by the pointer.
 const SIDE: f32 = 12.0;
 /// Between two numbers of the ruler.
@@ -150,8 +150,13 @@ impl Timeline {
             .unwrap_or(10.0 * ten)
     }
 
-    fn decimals(&self) -> usize {
-        (-self.step().log10().floor()).max(0.0) as usize
+    /// A small zoom at the start should not hide a stopped playhead just past the edge.
+    fn zoom_anchor(&self, x: f32, now: f32, factor: f32) -> f32 {
+        if now == 0.0 && self.seen.from == 0.0 && self.seen.zoom * factor <= 1.05 {
+            0.0
+        } else {
+            self.time_at(x)
+        }
     }
 
     fn side_of(&self, now: f32) -> Side {
@@ -170,7 +175,7 @@ impl Timeline {
         let side = self.side_of(now);
         let chip = match side.arrow() {
             None => ValueChip::new(moment(now)),
-            Some(to) => ValueChip::new(moment(now)).arrow(to, is_hovered),
+            Some(to) => ValueChip::new(format!("Show {}", moment(now))).arrow(to, is_hovered),
         };
         let width = chip.size(ui).x;
         let least = match side {
@@ -196,7 +201,7 @@ impl Timeline {
         if self.length <= 0.0 {
             return;
         }
-        let (step, decimals) = (self.step(), self.decimals());
+        let step = self.step();
         let font = style.fonts.small;
         let (tag, _) = self.tag(ui, now, false);
         let last = self.time_at(ruler.max.x);
@@ -207,7 +212,7 @@ impl Timeline {
             let line = style.palette.stroke;
             let (top, bottom) = (Pos2::new(x, ruler.max.y - 5.0), Pos2::new(x, below.max.y));
             ui.painter().line_segment(top, bottom, 1.0, line);
-            let text = format!("{time:.decimals$} s");
+            let text = moment(time);
             let color = style.palette.text_secondary;
             let mut painter = ui.painter();
             let size = painter.measure_text_family(&text, font, None, FontFamily::Mono);
@@ -257,13 +262,31 @@ impl Timeline {
             return;
         }
         ui.name_next("to playhead");
-        let response = ui.interact(id, tag);
-        ui.record(id, WidgetKind::Button, "to playhead", tag);
+        let (response, focused) = ui.interact_tab_stop(id, tag);
+        ui.record(id, WidgetKind::Button, "Show Playhead", tag);
         if response.hovered {
             ui.ctx_mut().set_cursor_icon(CursorIcon::Pointer);
         }
         self.tag(ui, now, response.hovered).1.paint(ui, tag);
-        show_tooltip_for(ui, tag, "Show Playhead");
+        let style = ui.style();
+        let x = if self.side_of(now) == Side::Before {
+            tag.min.x + 10.0
+        } else {
+            tag.max.x - 10.0
+        };
+        let y = tag.max.y;
+        ui.painter().triangle(
+            Pos2::new(x - 4.0, y),
+            Pos2::new(x + 4.0, y),
+            Pos2::new(x, y + 6.0),
+            style.palette.text,
+        );
+        if focused {
+            ui.painter().focus_ring(tag, style.rounding.small, &style);
+            Tooltip::new("Show Playhead").show_focused(ui, tag);
+        } else {
+            show_tooltip_for(ui, tag, "Show Playhead");
+        }
         if response.clicked {
             seen.center_on(now, self.length);
         }
@@ -290,7 +313,8 @@ impl Timeline {
                 seen.start_at(seen.from - self.seconds(aside), self.length);
             } else {
                 // As in the curve and graph canvases: a step of the wheel is a tenth or so.
-                seen.zoom_at(self.time_at(at.x), (wheel.y * 0.0025).exp(), self.length);
+                let factor = (wheel.y * 0.0025).exp();
+                seen.zoom_at(self.zoom_anchor(at.x, now, factor), factor, self.length);
             }
         }
         let at = pointer.filter(|_| response.pressed)?;
@@ -342,14 +366,8 @@ impl Timeline {
     }
 }
 
-/// `1.254 s`, or `2:05.254` from a minute on.
 pub(super) fn time_in_words(seconds: f32) -> String {
-    let thousandths = (f64::from(seconds.max(0.0)) * 1000.0).round() as u64;
-    let (minutes, rest) = (thousandths / 60_000, thousandths % 60_000);
-    match minutes {
-        0 => quantity(seconds.max(0.0), "s"),
-        _ => format!("{minutes}:{:06.3}", rest as f64 / 1000.0),
-    }
+    moment(seconds.max(0.0))
 }
 
 #[cfg(test)]
@@ -373,6 +391,15 @@ mod tests {
         assert_eq!(line.time_at(-1e4), 0.0);
         assert_eq!(line.time_at(1e4), 4.0);
         assert_eq!(of(0.0, 800.0).x_of(0.0), 62.0);
+    }
+
+    #[test]
+    fn a_small_zoom_keeps_the_start_but_a_large_one_follows_the_pointer() {
+        let line = of(4.0, 800.0);
+        let x = line.x_of(1.0);
+        assert_eq!(line.zoom_anchor(x, 0.0, 1.03), 0.0);
+        assert_eq!(line.zoom_anchor(x, 0.0, 1.2), 1.0);
+        assert_eq!(line.zoom_anchor(x, 1.0, 1.03), 1.0);
     }
 
     #[test]
@@ -438,9 +465,9 @@ mod tests {
     }
 
     #[test]
-    fn long_times_have_minutes() {
+    fn long_times_are_in_seconds_like_the_field() {
         assert_eq!(time_in_words(1.254), "1.254 s");
-        assert_eq!(time_in_words(125.5), "2:05.500");
-        assert_eq!(time_in_words(59.9999), "1:00.000");
+        assert_eq!(time_in_words(125.5), "125.500 s");
+        assert_eq!(time_in_words(59.9999), "60.000 s");
     }
 }

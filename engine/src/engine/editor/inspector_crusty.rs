@@ -16,8 +16,8 @@ use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     context_menu_at, format_number, group_digits, show_tooltip_for, Button, Checkbox,
-    CollapsingHeader, ComboBox, DragValue, EmptyState, HintStrip, Label, Popup, ScrollArea,
-    SectionTitle, SelectableValue, TextEdit,
+    CollapsingHeader, ComboBox, DragValue, EmptyState, Label, Popup, ScrollArea, SectionTitle,
+    SelectableValue, TextEdit,
 };
 use hecs::Entity;
 use schema::{Field, Kind, Schema, Step, Type, Value};
@@ -42,17 +42,20 @@ use super::object_values_crusty::{object_value_rows, read_object_values, SceneOb
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
 use super::prefab_apply::Applied;
-use super::property_panel::{header, rows_area, section, Bar, Header, Tile, BAR_H, BODY_X};
-use super::read_rows::{number_slot, read_out, slot, word, Pictures, Piece, ReadRows};
+use super::property_panel::{header, rows_area, section, Bar, Header, Tile, BODY_X};
+use super::read_rows::{
+    number_slot, path_text, read_out, slot, word, Pictures, Piece, ReadRows, SLOT_PAD,
+};
 use super::row_layout::{
-    center_checkbox, draw_label, label_of, label_width, End, LabelOf, END_W, FIELD_H, MARGIN,
+    center_checkbox, cut_path, draw_label, label_of, label_width, End, LabelOf, END_W, FIELD_H,
+    LABEL_ABOVE_H, MARGIN,
 };
 use super::rows::{
     field_label, is_hidden, is_pointed, unknown, Back, Colors, Edit, OfPrefab, Request, Rows,
 };
 use super::sculpt_mode::Landscape;
 use super::search_field::{search_field, SEARCH_H};
-use super::theme::{self, Palette};
+use super::theme;
 use super::{HierarchyPanel, Selection};
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
 use crate::engine::assets::asset_type::AssetType;
@@ -61,13 +64,17 @@ use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::{
     sky, ComponentRegistry, KeptData, MeshRenderer, Name, ParticleEffect, SceneView, Transform,
 };
+use crate::engine::input::enhanced_action::InputActionSet;
 use crate::engine::physics::Collider;
 use crate::engine::scene::instance::{part_of, without_case, Instance};
 use crate::engine::scene::is_prefab;
 use crate::engine::scene::links::{Override, Part, TRANSFORM};
 
-/// The section with what the game does right now.
+/// The section with what the game does right now, and what it is called while that stands still.
 const LIVE: &str = "Live";
+const PAUSED: &str = "Paused values";
+/// The gravity with its unit needs this much.
+const NUMBER_W: f32 = 90.0;
 /// Of what it says when the search finds nothing.
 const NOTHING_H: f32 = 150.0;
 /// What a search field needs beside its hint: the glass, the edges and the \u{d7}.
@@ -122,6 +129,8 @@ pub struct InspectorPanelCtx<'a> {
     /// the world the editor started with.
     pub claw_inactive: bool,
     pub settings: SceneSettings<'a>,
+    /// Of the project, as they are saved.
+    pub input: &'a InputActionSet,
     /// What was applied to a prefab that is not saved since.
     pub waiting: &'a [Applied],
 }
@@ -163,6 +172,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 scripting_inactive,
                 claw_inactive,
                 settings,
+                input,
                 waiting,
             } = ctx;
             panel.physics_inactive = *physics_inactive;
@@ -185,11 +195,8 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 return;
             }
 
-            if read_only {
-                live_strip(ui, *play_mode);
-            }
             let Some(entity) = selection.primary() else {
-                let request = render_scene_settings(ui, *scene, settings, icons, read_only);
+                let request = render_scene_settings(ui, *scene, settings, icons, *play_mode);
                 if request.is_some() {
                     panel.request = request;
                 }
@@ -210,6 +217,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                     .unwrap_or_default(),
                 search: panel.search_filter.clone(),
                 graph_editors,
+                input,
                 entity,
                 ids: &ids,
                 targets: Targets {
@@ -225,7 +233,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                     }
                 },
             };
-            render_header(ui, panel, &shown, read_only);
+            render_header(ui, panel, &shown, *play_mode);
             render_tools(ui, panel, &shown, read_only);
 
             rows_area(ui, None, |ui| {
@@ -268,7 +276,8 @@ fn say_nothing_found(ui: &mut Ui, panel: &mut InspectorPanel, top: f32) {
 }
 
 /// What is selected: its picture, its name and how much there is of it.
-fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, read_only: bool) {
+fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, mode: PlayMode) {
+    let read_only = mode != PlayMode::Edit;
     let style = ui.style();
     let icon = match shown.is_one() {
         true if shown.is_instance() => "prefab",
@@ -310,12 +319,21 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, rea
             end -= ui.painter().measure_text_family(&id, font, None, mono).x;
             let at = Pos2::new(end, y);
             ui.painter().text_family(at, &id, font, dim, None, mono);
+            if read_only {
+                let small = Rect::from_min_max(small.min, Pos2::new(end - 6.0, small.max.y));
+                say_read_only(ui, small, mode);
+                return;
+            }
             let registry = shown.targets.registry.iter();
             let count = registry.filter(|it| it.is_in(scene.world(), *entity));
             match count.count() {
                 1 => "1 component".to_string(),
                 count => format!("{count} components"),
             }
+        }
+        _ if read_only => {
+            say_read_only(ui, small, mode);
+            return;
         }
         // More than there is room for.
         all => {
@@ -378,8 +396,9 @@ fn render_scene_settings(
     scene: SceneView<'_>,
     settings: &SceneSettings,
     icons: &HashMap<String, TextureId>,
-    read_only: bool,
+    mode: PlayMode,
 ) -> Option<InspectorRequest> {
+    let read_only = mode != PlayMode::Edit;
     let mut request = None;
     let name = match settings.name {
         "" => "Untitled Scene",
@@ -390,10 +409,9 @@ fn render_scene_settings(
     let icon = |name: &str| icons.get(name).copied();
     let picture = icon(&kind.to_lowercase());
 
-    let about = match (in_prefab, read_only) {
-        (true, _) => "The light and the sky here are not saved",
-        (false, true) => "Select an entity to see its values",
-        (false, false) => "Select an entity to edit its components",
+    let about = match in_prefab {
+        true => "The light and the sky here are not saved",
+        false => "Select an entity to edit its components",
     };
     let tile = Tile {
         icon: picture,
@@ -402,7 +420,13 @@ fn render_scene_settings(
             false => AssetType::Scene,
         }),
     };
-    header(ui, tile).say(ui, name, about);
+    let header = header(ui, tile);
+    if read_only {
+        header.say(ui, name, "");
+        say_read_only(ui, header.small, mode);
+    } else {
+        header.say(ui, name, about);
+    }
     ui.add_space(4.0);
 
     // In the same frame as the components of an entity, so that the rows are where
@@ -426,23 +450,19 @@ fn scene_rows(
     let in_prefab = is_prefab(settings.file);
     let kind = if in_prefab { "Prefab" } else { "Scene" };
     let icon = |name: &str| icons.get(name).copied();
-    section(ui, Bar::new(icon(&kind.to_lowercase()), kind), |ui| {
-        property_row(ui, "File", |ui| {
+    section(ui, Bar::new(None, kind), |ui| {
+        let file = settings.file.rsplit('/').next().unwrap_or_default();
+        let font = ui.style().fonts.body;
+        let file_w = ui.painter().measure_text(file, font, None).x.ceil() + 2.0 * SLOT_PAD;
+        row_with_room(ui, "File", "", file_w, |ui| {
             let room = slot(ui, ui.available());
             match settings.file {
-                "" => read_out(ui, room, &[word("Not saved yet", dim)], ""),
-                file => {
-                    // Always the path below the content folder, with its ending. Of one
-                    // that does not fit, the end is what counts.
-                    let font = ui.style().fonts.body;
-                    let shown = ui.painter().elide(file, font, room.width(), Elide::Start);
-                    read_out(ui, room, &[word(&shown, text)], file);
-                    if shown != file && ui.contains_pointer(room) {
-                        show_tooltip_for(ui, room, file);
-                    }
-                    false
+                "" => {
+                    read_out(ui, room, &[word("Not saved yet", dim)], "");
                 }
-            };
+                // Always the path below the content folder, with its ending.
+                file => path_text(ui, room, file),
+            }
         });
         if in_prefab {
             return;
@@ -457,12 +477,6 @@ fn scene_rows(
                 return;
             };
             let name = scene.name_of(entity);
-            let left = room.min.x + 20.0;
-            if let Some(icon) = icon("camera") {
-                let at = Pos2::new(room.min.x + 8.0, room.center().y);
-                paint_icon(ui, icon, at, 16.0, own_colors(false));
-            }
-            let room = Rect::from_min_max(Pos2::new(left, room.min.y), room.max);
             read_out(ui, room, &[word(&name, text)], &name);
             let tip = format!("Select {name}\nThe game starts with this camera.");
             if row_action(ui, all, icon("locate"), "Select", &tip) {
@@ -471,15 +485,36 @@ fn scene_rows(
         });
 
         group_label(ui, "Physics");
-        property_row(ui, "Gravity", |ui| {
-            let all = ui.available();
+        let is_below = property_row(ui, "Gravity", |ui| {
+            let mut all = ui.available();
             let number = format_number(settings.gravity_z, 1, 2);
+            // It leads to where the number is set, behind the number: in words, as a gear
+            // alone says nothing of it.
+            let button = Button::new("Project\u{2026}").ghost().tooltip(
+                "Open Project Settings \u{25b8} Physics\nGravity is the same in every scene.",
+            );
+            let button = button.enabled(!read_only);
+            let width = button.desired_size(ui).x.ceil();
+            // Below it where both side by side have no room, as the button of the collision.
+            let is_below = all.width() - width - 4.0 < NUMBER_W;
+            let at = match is_below {
+                true => Pos2::new(all.min.x, all.max.y + 4.0),
+                false => Pos2::new(all.max.x - width, all.min.y),
+            };
+            if !is_below {
+                all.max.x = at.x - 4.0;
+            }
             number_slot(ui, all, &number, "m/s\u{b2}");
-            let tip = "Open Project Settings \u{25b8} Physics\nGravity is the same in every scene.";
-            if !read_only && row_action(ui, all, icon("settings"), "Change\u{2026}", tip) {
+            let at = Rect::from_min_size(at, Vec2::new(width, FIELD_H));
+            ui.name_next("Change\u{2026}");
+            if button.at(at).show(ui).clicked {
                 *request = Some(InspectorRequest::OpenPhysicsSettings);
             }
+            is_below
         });
+        if is_below {
+            ui.allocate(Vec2::new(0.0, FIELD_H));
+        }
 
         let needs_cook = settings.collision == CookedCollision::Missing && !read_only;
         let cooks = property_row(ui, "Collision", |ui| {
@@ -531,9 +566,9 @@ fn scene_rows(
     });
 }
 
-/// A state in a row that cannot be changed: its picture and its word, so that the colour
-/// is not all that says it. `None` is one that is neither good nor bad. `tip` says more
-/// about it to somebody who points at it.
+/// A state in a row that cannot be changed. Only a bad one, `Some(false)`, has a picture:
+/// it warns. `None` is one that is neither good nor bad. `tip` says more about it to
+/// somebody who points at it.
 fn state_text(
     ui: &mut Ui,
     room: Rect,
@@ -543,18 +578,17 @@ fn state_text(
     icons: &HashMap<String, TextureId>,
 ) {
     let palette = ui.style().palette;
-    let (icon, words) = match state {
-        Some(true) => ("success", palette.text),
-        Some(false) => ("warning", palette.text),
-        None => ("info", palette.text_secondary),
+    let words = match state {
+        Some(_) => palette.text,
+        None => palette.text_secondary,
     };
-    if let Some(&icon) = icons.get(icon) {
+    let words = [word(text, words)];
+    let (all, mut room) = (room, room);
+    if let Some(&icon) = icons.get("warning").filter(|_| state == Some(false)) {
         let at = Pos2::new(room.min.x + 8.0, room.center().y);
         paint_icon(ui, icon, at, 16.0, own_colors(false));
+        room.min.x += 20.0;
     }
-    let words = [word(text, words)];
-    let all = room;
-    let room = Rect::from_min_max(Pos2::new(room.min.x + 20.0, room.min.y), room.max);
     // What a narrow panel cuts is whole in the tooltip.
     let is_cut = read_out(ui, room, &words, text);
     let tip = match (is_cut, tip) {
@@ -569,10 +603,12 @@ fn state_text(
 }
 
 /// A button at the end of a row, where the arrow of a field is: it leads to where the
-/// value of the row is set.
+/// value of the row is set. Only the row under the pointer shows it.
 fn row_action(ui: &mut Ui, room: Rect, icon: Option<TextureId>, name: &str, tip: &str) -> bool {
     let at = Pos2::new(room.max.x + 4.0, room.min.y + 2.0);
     let rect = Rect::from_min_size(at, Vec2::splat(FIELD_H - 4.0));
+    let row = Rect::from_min_max(room.min, Pos2::new(rect.max.x, room.max.y));
+    let icon = icon.filter(|_| ui.contains_pointer(row));
     let button = Button::new("").icon(icon).ghost();
     ui.name_next(name);
     button.tooltip(tip).at(rect).show(ui).clicked
@@ -660,12 +696,17 @@ fn render_world_info(
         if let Some(landscape) = landscape {
             landscape_section(ui, landscape, assets, icons, keymap);
         }
-        section(ui, Bar::new(icon("info"), "Information"), |ui| {
+        section(ui, Bar::new(None, "Information"), |ui| {
             for (label, value, unit, help) in rows {
                 help_row(ui, label, help, |ui| match unit {
                     "" => {
                         let room = slot(ui, ui.available());
-                        read_out(ui, room, &[word(&value, text)], &value);
+                        // As all numbers.
+                        let family = match value.starts_with(|c: char| c.is_ascii_digit()) {
+                            true => FontFamily::Mono,
+                            false => FontFamily::Ui,
+                        };
+                        read_out(ui, room, &[Piece::new(&value, family, text)], &value);
                     }
                     unit => number_slot(ui, ui.available(), &value, unit),
                 });
@@ -683,15 +724,19 @@ struct ComponentMenu<'a> {
     help: Option<&'a str>,
     removable: bool,
     /// What it does with the values.
-    values: Option<Values>,
+    values: Option<ValuesMenu>,
 }
 
-/// Why the menu of a component cannot do something with its values: `None` if it can.
-#[derive(Clone, Copy, Default)]
-struct Values {
-    no_reset: Option<&'static str>,
-    no_copy: Option<&'static str>,
-    no_paste: Option<&'static str>,
+/// What the menu of a component does with its values, and why it cannot: `None` if it can.
+#[derive(Clone, Copy)]
+enum ValuesMenu {
+    Edit {
+        no_reset: Option<&'static str>,
+        no_copy: Option<&'static str>,
+        no_paste: Option<&'static str>,
+    },
+    /// While the game runs: they are pasted after it.
+    Live { no_copy: Option<&'static str> },
 }
 
 /// What was chosen in the menu of a bar, which its button and a right-click open.
@@ -728,20 +773,27 @@ fn component_section(
 /// take it away, and its help.
 fn section_menu(
     ui: &mut Ui,
-    values: Option<Values>,
+    values: Option<ValuesMenu>,
     removable: bool,
     help: Option<&str>,
 ) -> Option<Chosen> {
     let mut chosen = None;
-    if let Some(values) = values {
-        for (label, why, does) in [
-            ("Reset to Defaults", values.no_reset, Chosen::Reset),
-            ("Copy Values", values.no_copy, Chosen::Copy),
-            ("Paste Values", values.no_paste, Chosen::Paste),
-        ] {
-            if ui.menu_item_blocked(label, None, why) {
-                chosen = Some(does);
-            }
+    let items = match values {
+        Some(ValuesMenu::Edit {
+            no_reset,
+            no_copy,
+            no_paste,
+        }) => vec![
+            ("Reset to Defaults", no_reset, Chosen::Reset),
+            ("Copy Values", no_copy, Chosen::Copy),
+            ("Paste Values", no_paste, Chosen::Paste),
+        ],
+        Some(ValuesMenu::Live { no_copy }) => vec![("Copy Live Values", no_copy, Chosen::Copy)],
+        None => Vec::new(),
+    };
+    for (label, why, does) in items {
+        if ui.menu_item_blocked(label, None, why) {
+            chosen = Some(does);
         }
     }
     if let Some(key) = help {
@@ -769,16 +821,44 @@ pub(super) fn property_row<R>(ui: &mut Ui, label: &str, value: impl FnOnce(&mut 
 }
 
 /// The same, with what the row is for in the tooltip of its label.
-fn help_row<R>(ui: &mut Ui, label: &str, help: &str, value: impl FnOnce(&mut Ui) -> R) -> R {
+pub(super) fn help_row<R>(
+    ui: &mut Ui,
+    label: &str,
+    help: &str,
+    value: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    row_with_room(ui, label, help, 0.0, value)
+}
+
+/// The same for a value that needs a room as wide as `least`: if there is less beside the
+/// label, the value is below it.
+fn row_with_room<R>(
+    ui: &mut Ui,
+    label: &str,
+    help: &str,
+    least: f32,
+    value: impl FnOnce(&mut Ui) -> R,
+) -> R {
     let width = ui.available_size().x;
-    let line = ui.allocate(Vec2::new(width, FIELD_H));
-    let start = label_width(width);
+    let beside = label_width(width);
+    // As `rows::line` does it for numbers side by side.
+    let above = match width - beside - END_W < least {
+        true => LABEL_ABOVE_H,
+        false => 0.0,
+    };
+    let all = ui.allocate(Vec2::new(width, above + FIELD_H));
+    let line = Rect::from_min_max(Pos2::new(all.min.x, all.min.y + above), all.max);
+    let (start, label_w, name_y) = match above > 0.0 {
+        true => (0.0, width - END_W, all.min.y + above - FIELD_H + 2.0),
+        false => (beside, beside, all.min.y),
+    };
+    let name = Rect::from_min_size(Pos2::new(all.min.x, name_y), Vec2::new(width, FIELD_H));
     let text = LabelOf {
         text: label,
         help,
         ..Default::default()
     };
-    draw_label(ui, line, line, text, start);
+    draw_label(ui, name, all, text, label_w);
     let room = Rect::from_min_max(
         Pos2::new(line.min.x + start, line.min.y),
         Pos2::new((line.max.x - END_W).max(line.min.x + start), line.max.y),
@@ -809,11 +889,11 @@ fn row_text(ui: &mut Ui, text: &str, color: Option<Color>) {
     ui.set_cursor(Pos2::new(ui.cursor().x, at.y));
 }
 
-/// A path as a row's value. One that does not fit loses its start, not the
+/// A path as a row's value. One that does not fit loses its folders, not the
 /// file name, and shows whole in a tooltip.
 fn row_path(ui: &mut Ui, path: &str) {
     let (font, room) = (ui.style().fonts.body, ui.available_size().x);
-    let shown = ui.painter().elide(path, font, room, Elide::Start);
+    let shown = cut_path(ui, path, font, room);
     let at = ui.cursor();
     row_text(ui, &shown, None);
     let rect = Rect::from_min_max(at, Pos2::new(ui.cursor().x, at.y + FIELD_H));
@@ -833,6 +913,7 @@ struct Shown<'a> {
     /// What the panel is searched for.
     search: String,
     graph_editors: &'a HashMap<String, GraphEditorState>,
+    input: &'a InputActionSet,
     /// The first of them, whose values the rows show.
     entity: Entity,
     ids: &'a [Uuid],
@@ -1067,11 +1148,10 @@ fn render_components(
 }
 
 /// What the menu of the component `ty` can do with these values, one of each object.
-fn values_menu(panel: &InspectorPanel, ty: &Type, values: &[Value], back: &Back) -> Values {
+fn values_menu(panel: &InspectorPanel, ty: &Type, values: &[Value], back: &Back) -> ValuesMenu {
     let default = ty.default_value();
-    let first = values.first();
     let is_copied = |(key, _): &(schema::Name, Value)| *key == ty.key;
-    Values {
+    ValuesMenu::Edit {
         no_reset: match back {
             Back::ToDefault if values.iter().all(|it| *it == default) => {
                 Some("All of it is as in a new one")
@@ -1079,15 +1159,21 @@ fn values_menu(panel: &InspectorPanel, ty: &Type, values: &[Value], back: &Back)
             Back::ToDefault => None,
             _ => Some("It follows its prefab: the arrows of the rows lead back to that"),
         },
-        no_copy: match values.iter().all(|it| Some(it) == first) {
-            true => None,
-            false => Some("They do not have the same values. Select one entity"),
-        },
+        no_copy: cannot_copy(values),
         no_paste: match &panel.copied {
             Some(copied) if is_copied(copied) => None,
             Some(_) => Some("The values that were copied are of another component"),
             None => Some("Copy the values of such a component first"),
         },
+    }
+}
+
+/// Why the values of several objects are not one thing to copy.
+fn cannot_copy(values: &[Value]) -> Option<&'static str> {
+    let first = values.first();
+    match values.iter().all(|it| Some(it) == first) {
+        true => None,
+        false => Some("They do not have the same values. Select one entity"),
     }
 }
 
@@ -1157,10 +1243,13 @@ fn read_components(
         }
     }
     if !lives.is_empty() {
-        // One name for what the game does right now, whether it runs or stands still: its
-        // picture says which, and so does the line at the top of the panel.
-        let icon = if paused { "pause" } else { "play" };
-        section(ui, Bar::new(shown.icon(icon), LIVE), |ui| {
+        // The same section in both: it stays open or closed.
+        let bar = Bar {
+            name: LIVE,
+            id: Some(Id::new("inspector live")),
+            ..Bar::new(None, if paused { PAUSED } else { LIVE })
+        };
+        section(ui, bar, |ui| {
             for live in &lives {
                 live_rows(ui, panel, shown, &objects, live);
             }
@@ -1171,13 +1260,17 @@ fn read_components(
             return;
         };
         let key = &ty.key;
-        // Without the button of its menu: nothing of it can be changed now.
         let bar = Bar {
             mark: &shown.search,
+            more: Some(shown.icon("more")),
             ..Bar::new(shown.icon(icon_of(key)), &title)
         };
+        // Nothing of it can be changed now, but what is found while the game runs can be kept.
         let menu = ComponentMenu {
             help: Some(&shown.help_key),
+            values: Some(ValuesMenu::Live {
+                no_copy: cannot_copy(&values),
+            }),
             ..Default::default()
         };
         let top = ui.cursor();
@@ -1221,6 +1314,9 @@ fn read_components(
                 }
             }
         });
+        if chosen == Some(Chosen::Copy) {
+            panel.copied = Some((key.clone(), value.clone()));
+        }
         after_section(ui, panel, key, top, chosen);
     }
 }
@@ -1247,7 +1343,6 @@ fn live_rows(
     let switches: Vec<&Field> = live.fields.iter().filter(is_switch).copied().collect();
     ui.named(&live.title, |ui| {
         if !switches.is_empty() {
-            ui.add_space(2.0);
             rows.switches(ui, &switches, value);
         }
         for field in live.fields.iter().filter(|it| it.kind != Kind::Bool) {
@@ -1407,55 +1502,21 @@ fn shown_fields<'a>(
     (all || !fields.is_empty()).then_some(fields)
 }
 
-/// Says once for the whole panel why nothing in it can be changed, and the key that ends
-/// that: the same key at the same place, whether the game runs or stands still. A quiet
-/// line: the frame of the viewport, its chip and the status bar say the state as well.
-fn live_strip(ui: &mut Ui, mode: PlayMode) {
-    let status = Palette::invariant_status();
-    let (state, about, color) = match mode {
-        PlayMode::Paused => ("Paused", "Read-only until you stop", status.warning),
-        _ => ("Playing", "Read-only while the game runs", status.success),
+/// Says once for the whole panel why nothing in it can be changed: in the small line of the
+/// header, so that no row is lower than before. The keys and the state itself are in the
+/// picture.
+fn say_read_only(ui: &mut Ui, line: Rect, mode: PlayMode) {
+    let text = match mode {
+        PlayMode::Paused => "Read-only until you stop",
+        _ => "Read-only while the game runs",
     };
     let style = ui.style();
-    let font = style.fonts.body;
-    let width = ui.available_size().x;
-    let strip = ui.allocate(Vec2::new(width, BAR_H));
-    ui.painter().rect_filled(strip, 0.0, style.palette.header);
-    let (from, to) = (Pos2::new(strip.min.x, strip.max.y), strip.max);
-    ui.painter()
-        .line_segment(from, to, 1.0, style.palette.stroke);
-    // The dot of the chip in the viewport and of the status bar.
-    let dot = Pos2::new(strip.min.x + MARGIN + 4.0, strip.center().y);
-    ui.painter().circle_filled(dot, 4.0, color);
-    let left = dot.x + 4.0 + 8.0;
-    // The key is not in the key map: it is the same in every project.
-    let hint = HintStrip::new(&[("F5", "Stop")]);
-    let hint_w = hint.width(ui);
-    let mut end = strip.max.x - MARGIN;
-    let medium = FontFamily::Medium;
-    let state_w = ui
-        .painter()
-        .measure_text_family(state, font, None, medium)
-        .x;
-    // In a narrow panel the key goes first: the toolbar has it, too.
-    if end - left >= state_w + hint_w + MARGIN {
-        let at = Pos2::new(end - hint_w, strip.min.y);
-        hint.show_in(ui, Rect::from_min_max(at, Pos2::new(end, strip.max.y)));
-        end = at.x - MARGIN;
-    }
-    let about_w = ui.painter().measure_text(about, font, None).x;
-    let about = match end - left >= state_w + 8.0 + about_w {
-        true => about,
-        false => "Read-only",
-    };
-    let room = Rect::from_min_max(Pos2::new(left, strip.min.y), Pos2::new(end, strip.max.y));
-    let words = [
-        Piece::new(state, medium, style.palette.text),
-        word("  ", style.palette.text),
-        word(about, style.palette.text_secondary),
-    ];
-    ui.name_next("state");
-    read_out(ui, room, &words, state);
+    let (font, color) = (style.fonts.small, style.palette.text);
+    let shown = ui.painter().elide(text, font, line.width(), Elide::End);
+    ui.painter().text(line.min, &shown, font, color, None);
+    ui.name_next("read-only");
+    let id = Id::new("inspector read-only");
+    ui.record(id, WidgetKind::Label, text, line);
 }
 
 /// Above the rows of a component: why it does nothing, or where its values come from. What
@@ -1472,21 +1533,20 @@ fn note_strips(ui: &mut Ui, shown: &Shown<'_>, notes: &[Note]) -> Option<Entity>
         false => None,
     };
     let mut leads_to = None;
-    if !dim.is_empty() && note_strip(ui, shown, "info", &dim, sky.map(|_| "Select Sky")) {
+    if !dim.is_empty() && note_strip(ui, None, &dim, sky.map(|_| "Select Sky")) {
         leads_to = sky;
     }
     for note in notes.iter().filter(|note| !is_dim(note)) {
-        note_strip(ui, shown, "warning", &[text_of(note)], None);
+        note_strip(ui, shown.icon("warning"), &[text_of(note)], None);
     }
     leads_to
 }
 
-/// Some lines on one quiet ground, with the picture that says what kind they are, and
-/// below them a button if they name a place to go to. Returns whether it was clicked.
+/// Some lines on one quiet ground, with the sign of a warning if they are one, and below
+/// them a button if they name a place to go to. Returns whether it was clicked.
 fn note_strip(
     ui: &mut Ui,
-    shown: &Shown<'_>,
-    icon: &str,
+    warning: Option<TextureId>,
     lines: &[&str],
     button: Option<&str>,
 ) -> bool {
@@ -1494,12 +1554,12 @@ fn note_strip(
     const PAD: f32 = 6.0;
     let style = ui.style();
     let font = style.fonts.body;
-    let color = match icon {
-        "warning" => style.palette.text,
-        _ => style.palette.text_secondary,
+    let color = match warning {
+        Some(_) => style.palette.text,
+        None => style.palette.text_secondary,
     };
     let width = ui.available_size().x - END_W;
-    let left = PAD + ICON + PAD;
+    let left = PAD + warning.map_or(0.0, |_| ICON + PAD);
     let wrap = Some(width - left - PAD);
     let heights: Vec<f32> = lines
         .iter()
@@ -1511,7 +1571,7 @@ fn note_strip(
     let strip = ui.allocate(Vec2::new(width, text_h + button_h + 2.0 * PAD));
     ui.painter()
         .rect_filled(strip, style.rounding.widget, style.palette.header);
-    if let Some(icon) = shown.icon(icon) {
+    if let Some(icon) = warning {
         let at = Pos2::new(
             strip.min.x + PAD + ICON * 0.5,
             strip.min.y + PAD + ICON * 0.5,
@@ -1659,6 +1719,7 @@ fn component_rows(
     let id = id.with(shown.ids[0]).with(&**key);
     let mut rows = Rows::new(id, shown.icons, assets, colors, &objects);
     rows.eyedropper_at = waits;
+    rows.input = Some(shown.input);
     rows.help_key = &shown.help_key;
     rows.mark = &shown.search;
     rows.others = Cow::Borrowed(others);
@@ -1731,6 +1792,9 @@ fn component_rows(
                 panel.object_pick = Some(pick);
             }
             Request::StopEyedropper => panel.object_pick = None,
+            Request::OpenInputSettings => {
+                panel.request = Some(InspectorRequest::OpenInputSettings);
+            }
             Request::ToPrefab(path) => {
                 if let Back::ToPrefab(prefabs) = back {
                     let each = prefabs.iter().map(|it| it.value.at(&path).cloned());
@@ -2205,7 +2269,7 @@ fn add_component(
 type NewComponent = Pick<schema::Name>;
 
 /// The components that one of the objects does not have, by group. Those that cannot be
-/// added are the last.
+/// added are gray in their group, as in the other menus that add something.
 fn new_components(shown: &Shown<'_>) -> Vec<NewComponent> {
     let targets = &shown.targets;
     let mut groups: Vec<&str> = Vec::new();
@@ -2228,14 +2292,11 @@ fn new_components(shown: &Shown<'_>) -> Vec<NewComponent> {
             picture: Picture::Icon(shown.icon(icon_of(key))),
             widget: name.to_string(),
             words: format!("{key}\n{group}\n{}", other_names(key)),
-            group: match blocked {
-                Some(_) => "Not possible here".into(),
-                None => group.into(),
-            },
+            group: group.into(),
             blocked,
             name: name.to_string(),
         };
-        found.push(((blocked.is_some(), place), pick));
+        found.push((place, pick));
     }
     found.sort_by_key(|(place, _)| *place);
     found.into_iter().map(|(_, pick)| pick).collect()
@@ -2252,6 +2313,8 @@ mod tests {
     use crate::engine::editor::document::{Roots, SceneDocument};
     use crate::engine::editor::graph_editor::GraphDomain;
     use crate::engine::editor::{Change, CommandHistory};
+    use crate::engine::input::enhanced_action::InputActionDefinition;
+    use crate::engine::input::value::InputValueType;
     use crate::engine::node_graph::{PinType, VarDecl};
     use crate::engine::physics::{ColliderShape, RigidBody};
     use crate::engine::rendering::GpuContext;
@@ -2283,6 +2346,7 @@ mod tests {
         more: Vec<Entity>,
         /// Those that are open.
         graphs: HashMap<String, GraphEditorState>,
+        input: InputActionSet,
         history: CommandHistory,
         said: Vec<String>,
         mode: PlayMode,
@@ -2306,6 +2370,7 @@ mod tests {
                 entity: Entity::DANGLING,
                 more: Vec::new(),
                 graphs: HashMap::new(),
+                input: InputActionSet::new(),
                 history: CommandHistory::new(1000),
                 said: Vec::new(),
                 mode: PlayMode::Edit,
@@ -2382,6 +2447,7 @@ mod tests {
                     gravity_z: -9.81,
                     collision: CookedCollision::Missing,
                 },
+                input: &self.input,
                 waiting: &[],
             };
             self.ctx.run_root(&mut self.text, screen_rect, |ui| {
@@ -2954,14 +3020,15 @@ mod tests {
         }
 
         /// Changes the value of a widget, as somebody does it. False for a list of
-        /// assets or objects: there are none here.
+        /// assets, objects or input names: there are none here.
         fn change(&mut self, field: &str, kind: WidgetKind) -> bool {
             let before = self.text();
             match kind {
                 WidgetKind::Checkbox => self.click(field),
                 WidgetKind::ComboBox => {
                     self.click(field);
-                    let entries = self.fields(field.trim_end_matches("/object"));
+                    let list = (field.strip_suffix("/object")).or(field.strip_suffix("/name"));
+                    let entries = self.fields(list.unwrap_or(field));
                     if entries.iter().any(|it| it.1 == WidgetKind::TextEdit) {
                         self.key(Key::Escape);
                         return false;
@@ -3096,7 +3163,7 @@ mod tests {
             screen.frame(vec![]);
             let rows = screen.rows_of("add component");
             let expected: &[&str] = match text {
-                "sun" => &["add component/Sky", "add component/Directional Light"],
+                "sun" => &["add component/Directional Light", "add component/Sky"],
                 _ => &[],
             };
             assert_eq!(rows, expected, "{text}");
@@ -3186,8 +3253,8 @@ mod tests {
         screen.key(Key::Enter);
         screen.frame(vec![]);
         assert_eq!(places(&screen), [[10.0, 2.0, 3.0]; 2]);
-        // Metres, said once, in the last of them.
-        assert_eq!(axes(&mut screen, "Position"), ["10.0", "2.0", "3.0 m"]);
+        // The unit is beside the label, not in a field.
+        assert_eq!(axes(&mut screen, "Position"), ["10.0", "2.0", "3.0"]);
 
         assert_eq!(axes(&mut screen, "Rotation"), ["0.0", "Mixed", "Mixed"]);
         screen.type_in("Transform/Rotation/x", "20");
@@ -3752,7 +3819,9 @@ mod tests {
                 screen.mode = mode;
                 screen.at("filter");
                 let fields = screen.fields(&title);
-                for (field, kind) in &fields {
+                // The menu of the bar only copies.
+                let menu = format!("{title}/menu");
+                for (field, kind) in fields.iter().filter(|(field, _)| *field != menu) {
                     assert_eq!(*kind, WidgetKind::Label, "{field}");
                 }
                 // The first field that always has a row.
@@ -3792,6 +3861,8 @@ mod tests {
             "locate",
             "pick",
             "object",
+            "name",
+            "missing",
             "code",
             "x",
             "y",
@@ -3867,6 +3938,72 @@ mod tests {
     }
 
     #[test]
+    fn the_name_of_an_input_action_is_picked_from_a_list() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        for (name, ty) in [
+            ("jump", InputValueType::Digital),
+            ("move_around", InputValueType::Axis2D),
+        ] {
+            screen
+                .input
+                .add_action(name, InputActionDefinition::new(ty));
+        }
+        screen.show_text("PlayerInput", "(move_action: \"walk\")");
+        let action = |screen: &Screen| {
+            let value = screen.value("PlayerInput").expect("there");
+            value.field("move_action").cloned()
+        };
+        let text = |name: &str| Some(Value::Text(name.into()));
+        // The settings do not have it: it stays, and the field says so.
+        let (field, missing) = (
+            "Player Input/Move action/name",
+            "Player Input/Move action/missing",
+        );
+        assert_eq!(screen.says(field), "walk");
+        assert_eq!(
+            screen.says(missing),
+            "The input settings have no action \"walk\""
+        );
+        let before = screen.text();
+        screen.click(field);
+        screen.click("Player Input/Move action/move_around");
+        assert_eq!(action(&screen), text("move_around"));
+        assert_eq!(screen.says(field), "move_around");
+        assert!(!screen.has(missing));
+        screen.is_one_entry(&before, "picked");
+
+        screen.click(field);
+        screen.click("Player Input/Move action/Open Input Settings\u{2026}");
+        let asked = screen.panel.request.take();
+        assert_eq!(asked, Some(InspectorRequest::OpenInputSettings));
+        assert_eq!(action(&screen), text("move_around"));
+    }
+
+    /// What was found while the game ran is kept: copied then, and pasted once it is over.
+    #[test]
+    fn a_live_value_is_copied_and_pasted_after_the_game() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        let before = Transform::new(glam::Vec3::X);
+        screen.show(TRANSFORM, &before.to_value());
+        screen.mode = PlayMode::Playing;
+        let now = Transform::new(glam::Vec3::new(1.0, 2.0, 3.0));
+        let entity = screen.entity;
+        screen.world.insert_one(entity, now).expect("there");
+        screen.click("Transform/menu");
+        assert!(!screen.has("context/Transform/Paste Values"));
+        screen.click("context/Transform/Copy Live Values");
+        screen.world.insert_one(entity, before).expect("there");
+        screen.mode = PlayMode::Edit;
+        screen.click("Transform/menu");
+        screen.click("context/Transform/Paste Values");
+        assert_eq!(screen.value(TRANSFORM), Some(now.to_value()));
+    }
+
+    #[test]
     fn a_search_that_finds_nothing_says_so_and_leads_back() {
         let Some(mut screen) = Screen::new() else {
             return;
@@ -3907,15 +4044,16 @@ mod tests {
         assert!(!screen.has("Live/Character Movement/Speed"));
         screen.mode = PlayMode::Playing;
         (movement.grounded, movement.horizontal_speed) = (true, 1.6);
-        movement.velocity = [1.6, 0.0, -0.25];
+        movement.velocity = [1.6, 0.0, -1.26];
         let entity = screen.entity;
         screen.world.insert_one(entity, movement).expect("there");
         screen.at("filter");
         for (field, says) in [
-            ("state", "Playing"),
+            ("read-only", "Read-only while the game runs"),
             ("Live/Character Movement/Grounded", "Grounded"),
             ("Live/Character Movement/Speed", "1.6 m/s"),
-            ("Live/Character Movement/Velocity/z", "-0.25"),
+            // It has one decimal on the screen, and a script reads them all.
+            ("Live/Character Movement/Velocity/z", "-1.26"),
             ("Live/Character Movement/Climbing to", "Not now"),
             ("Character Movement/Walk speed", "1.6 m/s"),
             ("Character Movement/Turn rate", "720.0 °/s"),
@@ -3950,7 +4088,8 @@ mod tests {
 
         screen.click("filter");
         screen.frame(vec![Event::Text("grounded".into())]);
-        assert_eq!(screen.says("Live/Character Movement/Grounded"), "Grounded");
+        // Alone it is a row of its own, with its name as the label.
+        assert_eq!(screen.says("Live/Character Movement/Grounded"), "on");
         assert!(!screen.has("Character Movement"), "nothing of it is there");
         for _ in 0..8 {
             screen.key(Key::Backspace);

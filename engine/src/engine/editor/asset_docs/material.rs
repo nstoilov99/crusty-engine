@@ -420,6 +420,13 @@ impl MaterialDoc {
         own.filter(|what| self.is_own(*what)).count()
     }
 
+    /// In panel order. Glow color and strength form a single override.
+    pub fn first_change(&self) -> Option<MaterialField> {
+        MaterialField::FACTORS
+            .into_iter()
+            .find(|field| self.is_own(*field))
+    }
+
     fn own_texture(&self, slot: TextureSlot) -> Option<&str> {
         match &self.file {
             MaterialFile::Whole(it) => Some(slot.of(it)).filter(|path| !path.is_empty()),
@@ -727,8 +734,14 @@ mod tests {
         doc.reset(MaterialField::BaseColor);
         assert_eq!(doc.factors().base_color, [0.5, 0.5, 0.5, 1.0]);
         assert_eq!(doc.count_own(), 0);
+        assert_eq!(doc.first_change(), None);
         doc.undo();
         assert_eq!(doc.count_own(), 1);
+        assert_eq!(doc.first_change(), Some(MaterialField::BaseColor));
+        doc.set_glow([0.5; 3], 3.0);
+        assert_eq!(doc.count_own(), 2);
+        doc.reset(MaterialField::BaseColor);
+        assert_eq!(doc.first_change(), Some(MaterialField::Emissive));
     }
 
     #[test]

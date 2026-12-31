@@ -85,22 +85,34 @@ fn tools(
         (_, 0) => "Filter".to_string(),
         (_, n) => format!("Filter ({n})"),
     };
-    let filter = bar_button(icons.get("filter"), &title)
+    let icon = icons.get("filter").filter(|_| narrow);
+    let filter = bar_button(icon, &title)
         .ghost()
         .caret()
         .tooltip("Filter by asset type");
     // Keep an open menu anchored when the first check adds the count.
-    let widest = bar_button(
-        icons.get("filter"),
-        if narrow { "99" } else { "Filter (99)" },
-    )
-    .ghost()
-    .caret();
+    let widest = bar_button(icon, if narrow { "99" } else { "Filter (99)" })
+        .ghost()
+        .caret();
     let filter_w = widest.desired_size(ui).x;
-    let add = bar_button(icons.get("add"), if narrow { "" } else { "Add" })
-        .tooltip("Create or import an asset");
+    let add = Button::add(
+        ui,
+        if width + INSET * 2.0 < 240.0 {
+            ""
+        } else {
+            "Add"
+        },
+    )
+    .tooltip("Create or import an asset");
     let add_w = add.desired_size(ui).x;
-    let views_w = 3.0 * BUTTON + 2.0 * GAP;
+    let rescan = if width >= 980.0 {
+        bar_button(None, "Refresh").ghost()
+    } else {
+        icon_button(icons, "refresh", "Refresh")
+    }
+    .tooltip("Refresh (F5)\nLook for files added or changed outside the editor");
+    let rescan_w = rescan.desired_size(ui).x.max(BUTTON);
+    let views_w = 2.0 * BUTTON + rescan_w + 2.0 * GAP;
     let has_room = width + INSET * 2.0 >= FOLDERS_MIN_W;
     let around_search = add_w + filter_w + GAP * 2.0 + if has_room { BUTTON + GAP } else { 0.0 };
     let count_text = match count {
@@ -119,7 +131,7 @@ fn tools(
     let views_w = views_w + count_w;
     let one_row = width >= around_search + SEARCH_MIN_W + views_w + 165.0;
     let has_size = panel.view_mode == ViewMode::Grid && one_row && width >= 820.0;
-    let views_w = views_w + if has_size { SIZE_W + 18.0 } else { 0.0 };
+    let views_w = views_w + if has_size { SIZE_W + 28.0 } else { 0.0 };
     let path_w = if one_row {
         (width - around_search - views_w - SEARCH_MAX_W - GAP * 2.0).clamp(145.0, 240.0)
     } else {
@@ -144,11 +156,7 @@ fn tools(
     }
     let add_rect = next(add_w);
     let id = Id::new("ab_add");
-    let add = if Popup::is_open(ui, id) {
-        add.fill(style.palette.selection_fill)
-    } else {
-        add
-    };
+    let add = add.open(Popup::is_open(ui, id));
     if put(ui, add_rect, "add", add) {
         Popup::toggle(ui, id);
     }
@@ -235,7 +243,8 @@ fn tools(
         );
     }
     if has_size {
-        let mut rect = next(SIZE_W + 12.0);
+        let mut rect = next(SIZE_W + 22.0);
+        rect.min.x += 10.0;
         let x = rect.max.x - 3.0;
         ui.painter().line_segment(
             Pos2::new(x, rect.min.y + 3.0),
@@ -276,8 +285,7 @@ fn tools(
                 panel.view_mode = mode;
             }
         }
-        let rescan = icon_button(icons, "refresh", "Look for changed files (F5)");
-        if put(ui, next(BUTTON), "rescan", rescan) {
+        if put(ui, next(rescan_w), "rescan", rescan) {
             panel.request_rescan();
         }
     });
@@ -399,11 +407,7 @@ fn filter_menu(
 ) {
     let id = filter_menu_id();
     at(ui, rect, "filter", |ui| {
-        if Popup::is_open(ui, id) {
-            let style = ui.style();
-            ui.painter()
-                .rect_filled(rect, style.rounding.widget, style.palette.selection_fill);
-        }
+        let button = button.open(Popup::is_open(ui, id));
         ui.name_next("filter");
         if button.at(rect).show(ui).clicked {
             Popup::toggle(ui, id);
@@ -730,6 +734,10 @@ mod tests {
             PathBuf::new()
         );
         let folder = import_folder(&root, "textures").expect("textures");
+        assert_eq!(
+            import_folder(&root, "Content/textures").expect("subfolder"),
+            folder
+        );
         let target = import_destination(&root.join("textures/sprite.png"), &root.join(folder))
             .expect("destination");
         assert_eq!(target, root.join("textures/sprite (1).png"));

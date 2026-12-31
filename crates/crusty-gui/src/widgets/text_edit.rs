@@ -6,7 +6,7 @@ use crate::input::{Key, Modifiers};
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape, TextureId};
 use crate::response::Response;
-use crate::text::{Elide, TextRenderer};
+use crate::text::{Elide, FontFamily, TextRenderer};
 
 /// Cursor + selection state, persisted in the typed memory store. Both are
 /// byte offsets into the value string and always sit on a UTF-8 boundary.
@@ -50,6 +50,7 @@ pub struct TextEdit<'a> {
     id: Option<Id>,
     width: Option<f32>,
     height: Option<f32>,
+    family: FontFamily,
     tight: bool,
     hint: Option<String>,
     icon: Option<TextureId>,
@@ -80,6 +81,7 @@ impl<'a> TextEdit<'a> {
             id: None,
             width: None,
             height: None,
+            family: FontFamily::Ui,
             tight: false,
             hint: None,
             icon: None,
@@ -112,6 +114,12 @@ impl<'a> TextEdit<'a> {
 
     pub fn width(mut self, w: f32) -> Self {
         self.width = Some(w);
+        self
+    }
+
+    /// Use the same fixed-width face as the console log, including the hint.
+    pub fn mono(mut self) -> Self {
+        self.family = FontFamily::Mono;
         self
     }
 
@@ -206,7 +214,14 @@ impl<'a> TextEdit<'a> {
             .map_or(0.0, |s| s.scroll);
         let click_idx = if start_click || dragging {
             pointer_pos.map(|p| {
-                byte_index_at_x(ui.text_mut(), self.value, font, text_x - prev_scroll, p.x)
+                byte_index_at_x(
+                    ui.text_mut(),
+                    self.value,
+                    font,
+                    self.family,
+                    text_x - prev_scroll,
+                    p.x,
+                )
             })
         } else {
             None
@@ -350,16 +365,16 @@ impl<'a> TextEdit<'a> {
 
         // ── Measure the x positions we need to draw (caret + selection).
         let (sel_a, sel_b) = sel_range(&st);
-        let caret_off = measure_prefix(ui.text_mut(), self.value, font, st.cursor);
+        let caret_off = measure_prefix(ui.text_mut(), self.value, font, self.family, st.cursor);
         let sel_a_off = if sel_a == st.cursor {
             caret_off
         } else {
-            measure_prefix(ui.text_mut(), self.value, font, sel_a)
+            measure_prefix(ui.text_mut(), self.value, font, self.family, sel_a)
         };
         let sel_b_off = if sel_b == st.cursor {
             caret_off
         } else {
-            measure_prefix(ui.text_mut(), self.value, font, sel_b)
+            measure_prefix(ui.text_mut(), self.value, font, self.family, sel_b)
         };
 
         // ── Animation state.
@@ -414,7 +429,13 @@ impl<'a> TextEdit<'a> {
         //    to the field, so a long value can never paint over whatever the
         //    field sits on (a node body, a table cell, the row beside it).
         let inner_w = (width - text_pad * 2.0 - icon_w - self.inert_end).max(0.0);
-        let full_w = measure_prefix(ui.text_mut(), self.value, font, self.value.len());
+        let full_w = measure_prefix(
+            ui.text_mut(),
+            self.value,
+            font,
+            self.family,
+            self.value.len(),
+        );
         let scroll = if focused {
             (caret_off - inner_w).max(0.0)
         } else {
@@ -425,7 +446,8 @@ impl<'a> TextEdit<'a> {
         }
         let text_x = text_x - scroll;
         // The line box, which is taller than the font size, is in the middle.
-        let glyph_y = rect.center().y - ui.text_mut().measure("X", font, None).y * 0.5;
+        let glyph_y =
+            rect.center().y - ui.text_mut().measure_family("X", font, None, self.family).y * 0.5;
         let text_pos = Pos2::new(text_x, glyph_y);
         ui.ctx_mut()
             .paint
@@ -459,7 +481,8 @@ impl<'a> TextEdit<'a> {
             // At rest an over-long value ends in an ellipsis: a hard clip mid
             // glyph reads as a rendering fault, "…" reads as "there is more".
             (
-                ui.text_mut().elide(self.value, font, inner_w, Elide::End),
+                ui.text_mut()
+                    .elide_family(self.value, font, inner_w, Elide::End, self.family),
                 style.palette.text,
             )
         } else {
@@ -467,13 +490,14 @@ impl<'a> TextEdit<'a> {
         };
         if !display_text.is_empty() {
             let Ui { ctx, text, .. } = ui;
-            text.add_text(
+            text.add_text_family(
                 &mut ctx.paint,
                 &display_text,
                 font,
                 text_pos,
                 display_color,
                 None,
+                self.family,
             );
         }
 
@@ -625,11 +649,17 @@ fn clamp_boundary(s: &str, i: usize) -> usize {
 
 /// Pixel width of `value[..idx]` at `font` size (the x offset of a caret
 /// sitting before byte `idx`).
-fn measure_prefix(text: &mut TextRenderer, value: &str, font: f32, idx: usize) -> f32 {
+fn measure_prefix(
+    text: &mut TextRenderer,
+    value: &str,
+    font: f32,
+    family: FontFamily,
+    idx: usize,
+) -> f32 {
     if idx == 0 {
         0.0
     } else {
-        text.measure(&value[..idx], font, None).x
+        text.measure_family(&value[..idx], font, None, family).x
     }
 }
 
@@ -638,6 +668,7 @@ fn byte_index_at_x(
     text: &mut TextRenderer,
     value: &str,
     font: f32,
+    family: FontFamily,
     origin_x: f32,
     target_x: f32,
 ) -> usize {
@@ -646,7 +677,7 @@ fn byte_index_at_x(
     let mut best_dx = f32::MAX;
     let mut idx = 0;
     loop {
-        let w = measure_prefix(text, value, font, idx);
+        let w = measure_prefix(text, value, font, family, idx);
         let dx = (w - local).abs();
         if dx < best_dx {
             best_dx = dx;

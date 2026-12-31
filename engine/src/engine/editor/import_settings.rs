@@ -2,13 +2,16 @@
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
-use crusty_gui::widgets::{format_number, Checkbox, DragValue, FormRow, Note};
+use crusty_gui::widgets::{
+    format_number, segmented_control_named, segmented_width, Checkbox, DragValue, FormRow, Note,
+};
 use glam::Vec3;
 
-use super::row_layout::END_W;
+use super::row_layout::{draw_label, LabelOf, END_W, LABEL_ABOVE_H};
 use super::settings_rows::{below, choice, GAP};
 use crate::engine::assets::mesh_import::{MeshImportSettings, UpAxis};
 use crate::engine::math::axes::FROM_Z_UP_READ_AS_Y_UP;
+use crusty_gui::math::Vec2;
 
 /// What is taken from the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,7 +206,7 @@ impl ImportRows<'_> {
 
     fn unit_rows(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
         let own = self.id.with("own scale");
-        let is_own = ui.ctx().memory.data_get(own).copied().unwrap_or(false);
+        let is_own = ui.ctx().memory.data_get::<f32>(own) == Some(&settings.scale);
         let before = match is_own {
             true => FileUnit::Custom,
             false => FileUnit::of(settings.scale),
@@ -219,19 +222,54 @@ impl ImportRows<'_> {
         let strange = height.and_then(|height| strange_height(height, settings.scale));
         let other = strange.and_then(|(_, unit)| unit);
         let does = other.map(|unit| format!("Use {}", unit.label()));
-        let help = "The unit that it was made in. The game counts in metres";
-        let row = self.row("The file is in", help).reset(was_label);
+        let help = "The units used by the source file. The game uses metres.";
+        let labels = FileUnit::ALL.map(FileUnit::label);
+        let width = ui.available_size().x - if self.was.is_some() { END_W } else { 0.0 };
+        let full = segmented_width(ui, &labels);
+        let above = full > width - self.label_w;
+        let label = "Units in file";
+        if above {
+            let line = ui.allocate(Vec2::new(width, LABEL_ABOVE_H - GAP));
+            draw_label(
+                ui,
+                line,
+                line,
+                LabelOf {
+                    text: label,
+                    help,
+                    is_changed: was.is_some(),
+                    ..Default::default()
+                },
+                width,
+            );
+        }
+        let mut row = self
+            .row(label, help)
+            .name("The file is in")
+            .reset(was_label);
+        if above {
+            row = row.label_width(0.0);
+        }
         let row = row
             .warning(strange.map(|(why, _)| why))
             .fix(does.as_deref());
         let row = row.show(ui, |ui| {
-            choice(
-                ui,
-                "import unit",
-                &mut unit,
-                &FileUnit::ALL,
-                FileUnit::label,
-            );
+            let size = Vec2::new(ui.available_size().x, ui.style().metrics.control_height);
+            let rect = ui.allocate(size);
+            let words = if size.x < full {
+                ["m", "cm", "Custom"]
+            } else {
+                labels
+            };
+            let named = std::array::from_fn::<_, 3, _>(|i| (labels[i], words[i]));
+            let active = FileUnit::ALL
+                .iter()
+                .position(|it| *it == unit)
+                .unwrap_or_default();
+            if let Some(i) = segmented_control_named(ui, "import unit", rect, &named, active, true)
+            {
+                unit = FileUnit::ALL[i];
+            }
         });
         if let Some(other) = other.filter(|_| row.fix) {
             unit = other;
@@ -244,8 +282,8 @@ impl ImportRows<'_> {
             settings.scale = was;
             is_own = false;
         }
-        ui.ctx_mut().memory.data_insert(own, is_own);
-        if unit != FileUnit::Custom {
+        if !is_own {
+            ui.ctx_mut().memory.data_remove::<f32>(own);
             return;
         }
         let row = self.row("Metres per unit", "So many metres is 1 of the file");
@@ -260,6 +298,7 @@ impl ImportRows<'_> {
                 .width(width)
                 .show(ui);
         });
+        ui.ctx_mut().memory.data_insert(own, settings.scale);
     }
 
     fn up_row(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {

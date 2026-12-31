@@ -7,7 +7,8 @@ use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
 use crate::ui_tree::WidgetKind;
 use crate::widgets::{
-    DragValue, Label, TextEdit, segmented_control, segmented_width, show_tooltip_for,
+    Button, DragValue, Label, TextEdit, Tooltip, segmented_control, segmented_width,
+    show_tooltip_for,
 };
 
 /// HSV working state. Persisted so hue/saturation survive passes through
@@ -58,7 +59,7 @@ const MAX_SWATCHES: usize = 22;
 const GRIP_H: f32 = 16.0;
 const ROW_GAP: f32 = 6.0;
 /// The color from before and the one of now, side by side.
-const COMPARE_W: f32 = 48.0;
+const COMPARE_W: f32 = 52.0;
 /// The letter before a number.
 const LETTER_W: f32 = 12.0;
 /// Its height until it was drawn once.
@@ -246,8 +247,9 @@ impl<'a> ColorPicker<'a> {
             .get(id)
             .map(|m| m.bool_state)
             .unwrap_or(false);
+        let (focused, activated) = super::tab_stop_interact(ui, id);
         let mut is_open = was_open;
-        if pointer_pressed && hovered {
+        if (pointer_pressed && hovered) || activated {
             is_open = !is_open;
         }
 
@@ -264,6 +266,10 @@ impl<'a> ColorPicker<'a> {
         }
 
         swatch(ui, trigger_rect, color, hovered, is_open);
+        if focused && !is_open {
+            ui.painter()
+                .focus_ring(trigger_rect, style.rounding.widget, &style);
+        }
 
         // ── Popup.
         if is_open {
@@ -280,13 +286,17 @@ impl<'a> ColorPicker<'a> {
 
             // Default placement flips/clamps to stay on screen; a drag on
             // the grip overrides it until the popup is reopened.
-            let default_pos =
-                super::popup_pos(ui, popup_area_id, trigger_rect, popup_w, POPUP_H, 2.0);
+            let default_pos = match ui.panel_of_rows() {
+                Some(panel) if panel.min.x >= popup_w + 12.0 => {
+                    Pos2::new(panel.min.x - popup_w - 8.0, trigger_rect.min.y)
+                }
+                _ => super::popup_pos(ui, popup_area_id, trigger_rect, popup_w, POPUP_H, 2.0),
+            };
             let mut popup_pos = ui
-                .ctx()
+                .ctx_mut()
                 .memory
-                .data_get::<Pos2>(pos_id)
-                .copied()
+                .data_get_mut::<Pos2>(pos_id)
+                .map(|pos| *pos)
                 .unwrap_or(default_pos);
 
             // Grip drag (uses this frame's pre-layout position, so the
@@ -475,7 +485,7 @@ impl<'a> ColorPicker<'a> {
             rect: trigger_rect,
             hovered,
             pressed: false,
-            clicked: pointer_pressed && hovered,
+            clicked: (pointer_pressed && hovered) || activated,
             hover_anim: if hovered { 1.0 } else { 0.0 },
             press_anim: 0.0,
         }
@@ -619,12 +629,28 @@ impl<'a> ColorPicker<'a> {
         // ── Cached swatches (Unreal-style saved colors).
         if let Some(swatches) = self.swatches.as_deref_mut() {
             ui.separator();
-            Label::new("Saved colors")
-                .size(style.fonts.small)
-                .color(text_dim)
-                .show(ui);
+            let save = ui.row(height, |ui| {
+                Label::new("Saved colors")
+                    .size(style.fonts.small)
+                    .color(text_dim)
+                    .show(ui);
+                ui.name_next("save swatch");
+                Button::add(ui, "Add Color")
+                    .tooltip("Save this color")
+                    .show(ui)
+                    .clicked
+            });
+            if save {
+                let cur = *self.color;
+                swatches.retain(|s| s.to_srgb_u8() != cur.to_srgb_u8());
+                swatches.insert(0, cur);
+                swatches.truncate(MAX_SWATCHES);
+            }
+            if swatches.is_empty() {
+                return;
+            }
             let per_row = ((SV_W + CHIP_GAP) / (CHIP + CHIP_GAP)).floor() as usize;
-            let count = swatches.len() + 1; // plus the save chip
+            let count = swatches.len();
             let rows = count.div_ceil(per_row);
             let block = ui.allocate(Vec2::new(SV_W, rows as f32 * (CHIP + CHIP_GAP) - CHIP_GAP));
 
@@ -639,46 +665,11 @@ impl<'a> ColorPicker<'a> {
                 )
             };
 
-            // Save chip: "+" on a plain field.
-            let save = chip_rect(0);
-            ui.name_next("save swatch");
-            let save_resp = ui.interact(id.with("swatch_save"), save);
-            let fill = if save_resp.hovered {
-                style.palette.hover
-            } else {
-                style.palette.active
-            };
-            ui.ctx_mut().paint.push(PaintCmd::Rrect(
-                RectShape::fill(save, Rounding::same(3.0), fill)
-                    .with_stroke(1.0, style.palette.stroke),
-            ));
-            let c = save.center();
-            let half = 4.0;
-            ui.ctx_mut().paint.push(PaintCmd::Line {
-                from: Pos2::new(c.x - half, c.y),
-                to: Pos2::new(c.x + half, c.y),
-                width: 1.0,
-                color: text_dim,
-            });
-            ui.ctx_mut().paint.push(PaintCmd::Line {
-                from: Pos2::new(c.x, c.y - half),
-                to: Pos2::new(c.x, c.y + half),
-                width: 1.0,
-                color: text_dim,
-            });
-            show_tooltip_for(ui, save, "Save this color");
-            if save_resp.clicked {
-                let cur = *self.color;
-                swatches.retain(|s| s.to_srgb_u8() != cur.to_srgb_u8());
-                swatches.insert(0, cur);
-                swatches.truncate(MAX_SWATCHES);
-            }
-
             let right_pressed = ui.ctx().input.right_pressed;
             let mut remove: Option<usize> = None;
             let mut apply: Option<Color> = None;
             for (i, swatch) in swatches.iter().enumerate() {
-                let rect = chip_rect(i + 1);
+                let rect = chip_rect(i);
                 ui.name_next(&format!("swatch{i}"));
                 let resp = ui.interact(id.with(("swatch", i)), rect);
                 if swatch.a < 1.0 {
@@ -709,38 +700,59 @@ impl<'a> ColorPicker<'a> {
         }
     }
 
-    /// What it was when the picker opened, on the left, and what it is now. A click on the left
-    /// half goes back.
+    /// The original is a button. Leave a gap even when both colors match.
     fn compare(&mut self, ui: &mut Ui, id: Id, hsv: &mut PickerHsv) {
         let style = ui.style();
         let rect = ui.allocate(Vec2::new(COMPARE_W, style.metrics.control_height));
-        let before = ui.ctx_mut().memory.data_get_mut::<Before>(id);
-        let before = before.and_then(|it| it.0);
-        let has_alpha = |color: &Color| self.alpha && color.a < 1.0;
-        if has_alpha(self.color) || before.as_ref().is_some_and(has_alpha) {
-            push_checker(&mut ui.ctx_mut().paint, rect.shrink(1.0), 5.0);
-        }
-        let mut painter = ui.painter();
+        let before = ui
+            .ctx_mut()
+            .memory
+            .data_get_mut::<Before>(id)
+            .and_then(|it| it.0);
+        let swatch = |ui: &mut Ui, place: Rect, color: Color| {
+            if self.alpha && color.a < 1.0 {
+                push_checker(&mut ui.ctx_mut().paint, place.shrink(1.0), 5.0);
+            }
+            ui.painter().rect_filled(place, style.rounding.small, color);
+            ui.painter()
+                .rect_stroke(place, style.rounding.small, 1.0, style.palette.stroke);
+        };
         let Some(before) = before else {
-            painter.rect_filled(rect, Rounding::same(0.0), *self.color);
-            painter.rect_stroke(rect, Rounding::same(0.0), 1.0, style.palette.stroke);
+            swatch(ui, rect, *self.color);
             return;
         };
         let middle = rect.center().x;
-        let left = Rect::from_min_max(rect.min, Pos2::new(middle, rect.max.y));
-        let right = Rect::from_min_max(Pos2::new(middle, rect.min.y), rect.max);
-        painter.rect_filled(left, Rounding::same(0.0), before);
-        painter.rect_filled(right, Rounding::same(0.0), *self.color);
+        let left = Rect::from_min_max(rect.min, Pos2::new(middle - 2.0, rect.max.y));
+        let right = Rect::from_min_max(Pos2::new(middle + 2.0, rect.min.y), rect.max);
+        swatch(ui, left, before);
+        swatch(ui, right, *self.color);
         ui.name_next("before");
-        let back = ui.interact(id.with("before"), left);
-        let edge = match back.hovered {
-            true => style.palette.text_secondary,
-            false => style.palette.stroke,
-        };
-        ui.painter()
-            .rect_stroke(rect, Rounding::same(0.0), 1.0, edge);
-        show_tooltip_for(ui, left, "Before\nClick to go back to it");
-        show_tooltip_for(ui, right, "Now");
+        let (back, focused) = ui.interact_tab_stop(id.with("before"), left);
+        if let Some(icon) = ui.ctx().icons.reset {
+            let at = ui.ctx().snap_square(left.center(), 16.0);
+            let light = before.r * 0.213 + before.g * 0.715 + before.b * 0.072;
+            let tint = if light > 0.18 {
+                Color::BLACK
+            } else {
+                Color::WHITE
+            };
+            ui.painter().image(at, icon, tint);
+        }
+        let hex = format_hex(before.to_srgb_u8(), self.alpha);
+        let tip = Tooltip::new(format!("Before  {hex}\nRevert to this color"));
+        if focused {
+            ui.painter().focus_ring(left, style.rounding.small, &style);
+            tip.show_focused(ui, left);
+        } else {
+            tip.show_for(ui, left);
+        }
+        if back.hovered {
+            ui.ctx_mut()
+                .set_cursor_icon(crate::context::CursorIcon::Pointer);
+            ui.painter()
+                .rect_stroke(left, style.rounding.small, 1.0, style.palette.text);
+        }
+        show_tooltip_for(ui, right, "Current");
         if back.clicked {
             self.apply(before, hsv);
         }
@@ -1137,7 +1149,7 @@ fn push_ring(paint: &mut Vec<PaintCmd>, center: Pos2, radius: f32) {
 
 /// Vertical pick line on a horizontal bar at normalized position `t`.
 fn push_bar_cursor(paint: &mut Vec<PaintCmd>, bar: Rect, t: f32) {
-    let x = bar.min.x + t.clamp(0.0, 1.0) * bar.width();
+    let x = (bar.min.x + t * bar.width()).clamp(bar.min.x + 2.0, bar.max.x - 2.0);
     let rect = Rect::from_center_size(
         Pos2::new(x, bar.center().y),
         Vec2::new(4.0, bar.height() + 4.0),

@@ -133,6 +133,8 @@ mod input_errors;
 mod input_labels;
 #[cfg(feature = "editor")]
 mod input_modifiers;
+#[cfg(feature = "editor")]
+mod input_names;
 mod input_page;
 #[cfg(feature = "editor")]
 pub mod inspector_crusty;

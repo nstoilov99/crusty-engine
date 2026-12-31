@@ -3,28 +3,30 @@
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
-use crusty_gui::math::{Color, Rect, Vec2};
-use crusty_gui::widgets::{ColorField, DragValue, FormRow, Note};
+use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::widgets::{Button, ColorField, DragValue, FormRow, Note};
 use glam::{Quat, Vec3};
 use schema::Value;
 
 use super::material::{MaterialDoc, MaterialField, PreviewShape, TextureSlot};
-use super::{bar_button, note, read_again, split_bar, Panel};
+use super::{note, read_again, split_bar, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::anim_preview_crusty::centred_text;
 use crate::engine::editor::asset_browser::{AssetBrowserEvent, BrowserKind};
 use crate::engine::editor::asset_field_crusty::AssetField;
-use crate::engine::editor::document_frame::{section, section_that_is, DocumentFrame};
+use crate::engine::editor::document_frame::{section_that_is, DocumentFrame};
+use crate::engine::editor::inspector_crusty::ground;
 use crate::engine::editor::mesh_editor::MeshPreviewState;
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
-use crate::engine::editor::preview_stage::PREVIEW_BG;
-use crate::engine::editor::row_layout::{label_width, End};
+use crate::engine::editor::preview_stage::{frame_button, PREVIEW_BG};
+use crate::engine::editor::property_panel::{self, beside_bars, Bar};
+use crate::engine::editor::row_layout::{label_width, End, FIELD_H};
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
 use crate::engine::math::axes::right_of;
 
 const HINTS: &[(&str, &str)] = &[
     ORBIT_FRAME_HINTS[0],
-    ("Ctrl+Drag", "Turn light"),
+    ("Ctrl", "Drag to turn light"),
     ORBIT_FRAME_HINTS[1],
     ORBIT_FRAME_HINTS[2],
     ORBIT_FRAME_HINTS[3],
@@ -66,9 +68,15 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
     let pad = style.spacing.padding;
     let height = style.metrics.control_height;
     let left = bar.min + Vec2::new(pad, (bar.height() - height) * 0.5);
-    let button = bar.max.x - pad - height;
+    let frame = frame_button(ui, bar, "Frame");
+    let button = frame.rect.min.x;
     let labels = &PreviewShape::LABELS;
-    let width = segmented_width(ui, labels).min((button - pad - left.x).max(1.0));
+    let turned = doc
+        .preview
+        .as_ref()
+        .is_some_and(|(_, target)| target.light != Quat::IDENTITY);
+    let reserve = if turned { height + pad } else { 0.0 };
+    let width = segmented_width(ui, labels).min((button - pad - left.x - reserve).max(1.0));
     let shapes = Rect::from_min_size(left, Vec2::new(width, height));
     let now = PreviewShape::ALL.iter().position(|it| *it == doc.shape);
     let now = now.unwrap_or_default();
@@ -76,19 +84,41 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
     if let Some(shape) = clicked.and_then(|at| PreviewShape::ALL.get(at)) {
         doc.shape = *shape;
     }
-    let icon = panel.icon("focus");
-    let tip = "Frame (F)\nThe light goes back, too";
-    let frame = bar_button(ui, bar, button, "Frame", icon, tip).show(ui);
-    if frame.clicked || panel.has_key(ui, Key::Char('f')) {
-        // The next one is made with the camera of a new one.
-        doc.preview = None;
+    if let Some((_, target)) = &mut doc.preview {
+        target.size = ui.ctx().pixel_size(view);
+        if frame.clicked || panel.has_key(ui, Key::Char('f')) {
+            target.frame();
+        }
+        if turned {
+            let reset = Button::new("Reset Light");
+            let size = reset.desired_size(ui);
+            let reset = if button - pad - size.x < shapes.max.x {
+                Button::new("")
+                    .icon(panel.icon("undo"))
+                    .tooltip("Reset Light")
+                    .exact_size(Vec2::splat(height))
+            } else {
+                reset
+            };
+            let size = reset.desired_size(ui);
+            let at = Pos2::new(button - pad - size.x, left.y);
+            ui.name_next("Reset Light");
+            if reset
+                .takes_focus(false)
+                .tab_stop()
+                .at(Rect::from_min_size(at, size))
+                .show(ui)
+                .clicked
+            {
+                target.light = Quat::IDENTITY;
+            }
+        }
     }
 
     ui.painter().rect_filled(view, 0.0, PREVIEW_BG);
     let Some((_, target)) = &mut doc.preview else {
         return;
     };
-    target.size = ui.ctx().pixel_size(view);
     match panel.texture {
         Some(texture) => ui.painter().image(view, texture, Color::WHITE),
         None => {
@@ -109,7 +139,9 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
     if ui.ctx().input.modifiers.contains(Modifiers::CTRL) {
         let (yaw, pitch) = (target.orbit_yaw - before.0, target.orbit_pitch - before.1);
         (target.orbit_yaw, target.orbit_pitch) = before;
-        turn_light(target, yaw, pitch);
+        if yaw != 0.0 || pitch != 0.0 {
+            turn_light(target, yaw, pitch);
+        }
     }
 }
 
@@ -129,30 +161,59 @@ fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
             log::warn!("{}: {why}", doc.path);
         }
     }
+    let mut go = None;
     if doc.is_instance() {
-        section(ui, "Parent", |ui| parent(ui, doc, panel));
+        let (top, below) = (ui.cursor().y, ui.ctx().paint.len());
+        ui.add_space(6.0);
+        let clicked = ui.named("Parent", |ui| beside_bars(ui, |ui| parent(ui, doc, panel)));
+        ground(ui, top, below, ui.style().palette.header);
+        if clicked {
+            go = doc.first_change();
+        }
     }
-    section(ui, "Color", |ui| {
-        color_row(ui, doc, panel, MaterialField::BaseColor);
+    let key = Id::new(("material section", &doc.path));
+    let bar = |ui: &mut Ui, title: &'static str| {
+        let id = key.with(title);
+        if go.is_some_and(|field| group(field) == title) {
+            ui.ctx_mut().memory.get_or_default(id).bool_state = true;
+        }
+        Bar {
+            id: Some(id),
+            ..Bar::new(None, title)
+        }
+    };
+    let section = bar(ui, "Color");
+    property_panel::section(ui, section, |ui| {
+        visit(ui, go == Some(MaterialField::BaseColor), |ui| {
+            color_row(ui, doc, panel, MaterialField::BaseColor)
+        });
         if !doc.is_instance() {
             texture_row(ui, doc, panel, TextureSlot::BaseColor);
         }
     });
-    section(ui, "Surface", |ui| {
+    let section = bar(ui, "Surface");
+    property_panel::section(ui, section, |ui| {
         let help =
             "0 is not a metal, 1 is one. The blue of the metal-rough map is taken times this";
-        share_row(ui, doc, "Metallic", help, MaterialField::Metallic);
+        visit(ui, go == Some(MaterialField::Metallic), |ui| {
+            share_row(ui, doc, "Metallic", help, MaterialField::Metallic)
+        });
         let help = "0 is a mirror, 1 has no highlight. The green of the map is taken times this";
-        share_row(ui, doc, "Roughness", help, MaterialField::Roughness);
+        visit(ui, go == Some(MaterialField::Roughness), |ui| {
+            share_row(ui, doc, "Roughness", help, MaterialField::Roughness)
+        });
         if !doc.is_instance() {
-            texture_row(ui, doc, panel, TextureSlot::MetalRough);
-            texture_row(ui, doc, panel, TextureSlot::Normal);
-            texture_row(ui, doc, panel, TextureSlot::Occlusion);
+            for slot in TextureSlot::ALL.into_iter().skip(1) {
+                texture_row(ui, doc, panel, slot);
+            }
         }
     });
-    section(ui, "Emissive", |ui| {
-        color_row(ui, doc, panel, MaterialField::Emissive);
-        strength_row(ui, doc);
+    let section = bar(ui, "Emissive");
+    property_panel::section(ui, section, |ui| {
+        visit(ui, go == Some(MaterialField::Emissive), |ui| {
+            color_row(ui, doc, panel, MaterialField::Emissive);
+            strength_row(ui, doc);
+        });
     });
     if doc.is_instance() {
         // Nothing to change: last.
@@ -165,7 +226,27 @@ fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
     }
 }
 
-fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
+fn group(field: MaterialField) -> &'static str {
+    match field {
+        MaterialField::BaseColor => "Color",
+        MaterialField::Emissive => "Emissive",
+        _ => "Surface",
+    }
+}
+
+fn visit(ui: &mut Ui, wanted: bool, body: impl FnOnce(&mut Ui)) {
+    if !wanted {
+        return body(ui);
+    }
+    let top = ui.cursor();
+    ui.focus_first(body);
+    ui.scroll_to(Rect::from_min_max(
+        top,
+        Pos2::new(ui.available().max.x, ui.cursor().y),
+    ));
+}
+
+fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) -> bool {
     let path = doc.parent_path().unwrap_or_default().to_string();
     let field = AssetField {
         help: "Its textures are used, and its values wherever this one has none of its own",
@@ -177,6 +258,11 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
         )
     };
     let (_, chosen) = field.show(ui, &path, panel.assets, panel.icons);
+    let id = panel
+        .assets
+        .registry
+        .get_by_path(path.as_ref())
+        .map(|meta| meta.id);
     // Of this frame only: a click on one that cannot be is a short way.
     let refused = Id::new(("refused parent", &doc.path));
     if let Some(chosen) = chosen {
@@ -189,21 +275,36 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
     let why = ui.ctx().memory.data_get::<Option<String>>(refused).cloned();
     let why = why.flatten();
     let why = why.or(doc.parent_problem().map(String::from));
+    let count = doc.count_own();
+    let own = format!("{count} of {} values changed", MaterialField::FACTORS.len());
+    let changes = Button::new(own)
+        .tooltip("Show First Change")
+        .takes_focus(false)
+        .tab_stop()
+        .blocked((count == 0).then_some("No changes to show"));
+    let open = Button::new("Open Parent").blocked(id.is_none().then_some("The parent is missing"));
+    let width = changes.desired_size(ui).x + open.desired_size(ui).x + 8.0;
+    let actions = |ui: &mut Ui| {
+        ui.name_next("changes");
+        let go = changes.show(ui).clicked;
+        let clicked = open.show(ui).clicked;
+        if let Some(id) = id.filter(|_| clicked) {
+            panel
+                .assets
+                .events
+                .push(AssetBrowserEvent::AssetOpened { id });
+        }
+        go
+    };
+    let go = if ui.available_size().x >= width {
+        ui.row(FIELD_H, actions)
+    } else {
+        actions(ui)
+    };
     if let Some(why) = why {
         note(ui, Note::new(&why).warning());
-        return;
     }
-    let own = match doc.count_own() {
-        0 => "Changes nothing yet".to_string(),
-        own => format!("Changes {own} of {} values", MaterialField::FACTORS.len(),),
-    };
-    let registry = &panel.assets.registry;
-    let id = registry.get_by_path(path.as_ref()).map(|meta| meta.id);
-    let button = id.is_some().then_some("Open Parent");
-    if let (true, Some(id)) = (note(ui, Note::new(&own).button(button)), id) {
-        let opened = AssetBrowserEvent::AssetOpened { id };
-        panel.assets.events.push(opened);
-    }
+    go
 }
 
 /// A row that goes back to the parent, or to the default.
@@ -218,6 +319,7 @@ fn row<'a>(
     FormRow::new(label)
         .label_width(label_width(ui.available_size().x))
         .reset_to(match doc.is_instance() {
+            true if what == MaterialField::Emissive => "the parent glow color and strength",
             true => "the parent",
             false => "the default",
         })
@@ -311,8 +413,8 @@ fn share_row(ui: &mut Ui, doc: &mut MaterialDoc, label: &str, help: &str, what: 
 
 fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
     let (color, mut strength) = doc.glow();
-    // The arrow of the color has all of it. This one is for a color that is to stay.
-    let is_changed = doc.is_own(MaterialField::Emissive) && strength != 1.0;
+    // An instance overrides one emissive value. Its color arrow resets both parts.
+    let is_changed = !doc.is_instance() && doc.is_own(MaterialField::Emissive) && strength != 1.0;
     let row = FormRow::new("Glow strength")
         .reset(is_changed.then_some("1.0"))
         .help("How many times brighter than its color. Bloom shows from about 1 on")

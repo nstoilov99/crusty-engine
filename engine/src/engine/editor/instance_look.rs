@@ -1,6 +1,7 @@
 //! What the editor shows of the instances of prefabs, and what a click on one selects.
 
 use hecs::{Entity, World};
+use schema::{Field, Kind, Step, Type, Value};
 use uuid::Uuid;
 
 use super::row_layout::{in_words, label_of};
@@ -96,7 +97,7 @@ impl Role {
             },
             Mark::Changed => {
                 let changes = changes(self.changes);
-                format!("Not as in {}: {changes}", prefab(&self.prefab))
+                format!("{changes} from {}", prefab(&self.prefab))
             }
             Mark::Added => format!("Added in this scene, not in {}", prefab(&self.added_to)),
         })
@@ -146,17 +147,22 @@ pub fn clicked(world: &World, hit: Entity, selection: &Selection, toggle: bool) 
 }
 
 /// One thing that is different about an instance, in words.
-pub(super) struct Line {
-    /// `Bulb`, `Point Light`, `Intensity`.
-    pub words: Vec<String>,
+pub(super) struct Line<'a> {
+    /// `Bulb`, `Point Light`: what it is a part of. Empty for the instance itself.
+    pub part_of: Vec<String>,
+    /// `Intensity`.
+    pub name: String,
     pub value: String,
+    /// The value and its field, if it is one that a row can show.
+    pub field: Option<(&'a Field, &'a Value)>,
     /// The prefab has a place for it.
     pub is_used: bool,
 }
 
-impl Line {
+impl Line<'_> {
     pub fn place(&self) -> String {
-        self.words.join(" / ")
+        let words = self.part_of.iter().chain([&self.name]);
+        words.map(String::as_str).collect::<Vec<_>>().join(" / ")
     }
 
     pub fn text(&self) -> String {
@@ -179,25 +185,29 @@ pub fn lost_when_unlinked(
 }
 
 /// What `it` changes about `instance`, as seen from what is at `from` in it.
-pub(super) fn line_of(
+pub(super) fn line_of<'a>(
     registry: &ComponentRegistry,
     instance: &Instance,
     from: &[Uuid],
-    it: &Override,
+    it: &'a Override,
     is_used: bool,
-) -> Line {
+) -> Line<'a> {
     let base = instance.base.as_ref();
     let names = base.and_then(|base| base.names_to(from, &it.at));
     let names = names.unwrap_or_else(|| vec!["A part"]);
     let mut words: Vec<String> = names.into_iter().map(String::from).collect();
+    let mut field = None;
     match &it.part {
         Part::Entity => {}
         Part::Name => words.push("Name".into()),
         Part::Component(key) => {
             words.push(label_of(key));
             let known = registry.get(key);
-            let known = known.map(|known| words_of(known.ty, &it.path));
-            words.extend(known.filter(|path| !path.is_empty()));
+            let path = known.map(|known| words_of(known.ty, &it.path));
+            words.extend(path.filter(|path| !path.is_empty()));
+            if let (Some(known), Change::Set(value)) = (known, &it.change) {
+                field = field_at(known.ty, &it.path).map(|field| (field, value));
+            }
         }
     }
     let value = match &it.change {
@@ -205,9 +215,30 @@ pub(super) fn line_of(
         Change::Add(_) => "added".into(),
         Change::Remove => "removed".into(),
     };
+    let name = words.pop().unwrap_or_default();
     Line {
-        words,
+        part_of: words,
+        name,
         value,
+        field,
         is_used,
     }
+}
+
+/// The field that `path` leads to, if it is one with a value in one line.
+fn field_at<'a>(ty: &'a Type, path: &[Step]) -> Option<&'a Field> {
+    let (Step::Field(key), above) = path.split_last()? else {
+        return None;
+    };
+    let field = ty.fields_at(above).iter().find(|it| it.key == *key)?;
+    let kind = match &field.kind {
+        Kind::Optional(inner) => inner,
+        kind => kind,
+    };
+    let is_short = match kind {
+        Kind::Type(_) | Kind::List(_) | Kind::Map(_) => false,
+        Kind::Array(item, count) => **item == Kind::Bool && *count <= 4,
+        _ => true,
+    };
+    is_short.then_some(field)
 }

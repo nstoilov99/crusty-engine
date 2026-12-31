@@ -139,6 +139,8 @@ pub struct ScopeStats {
     pub name: Arc<str>,
     /// Source location (Arc<str> for cheap cloning from ProfileScope)
     pub location: Arc<str>,
+    /// Index in the frame, or None when multiple threads contributed.
+    pub thread: Option<usize>,
     /// Number of calls
     pub call_count: usize,
     /// Total time across all calls (ns)
@@ -186,16 +188,9 @@ pub enum FrameHistoryMode {
     Slowest, // Sorted by duration, slowest first
 }
 
-/// Frame bar scale mode for frame history chart
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum FrameBarScale {
-    Fixed, // Fixed 50ms scale (good for comparing across time)
-    #[default]
-    Auto, // Auto-scale to max visible frame (good for seeing detail)
-}
-
-/// Profiler settings
-#[derive(Clone, Debug)]
+/// Live preferences shared by the timeline and the frame history.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ProfilerSettings {
     /// Grid line spacing in milliseconds
     pub grid_spacing_ms: f32,
@@ -211,8 +206,6 @@ pub struct ProfilerSettings {
     pub history_capacity: usize,
     /// Maximum bars to show in frame history chart (0 = auto based on width)
     pub max_display_bars: usize,
-    /// Frame bar scale mode for frame history chart
-    pub frame_bar_scale: FrameBarScale,
 }
 
 impl Default for ProfilerSettings {
@@ -225,8 +218,20 @@ impl Default for ProfilerSettings {
             sub_grid_divisions: 4, // 4 sub-divisions by default
             history_capacity: 300,
             max_display_bars: 300, // Show up to 300 bars at a time
-            frame_bar_scale: FrameBarScale::default(),
         }
+    }
+}
+
+impl ProfilerSettings {
+    pub(in crate::engine::editor) fn valid(&self) -> bool {
+        (100..=10_000).contains(&self.history_capacity)
+            && (50..=500).contains(&self.max_display_bars)
+            && [0.1, 0.5, 1.0, 2.0, 5.0, 10.0].contains(&self.grid_spacing_ms)
+            && [0, 2, 4, 5, 10].contains(&self.sub_grid_divisions)
+            && self.fast_threshold_ms >= 0.1
+            && self.warning_threshold_ms >= self.fast_threshold_ms + 0.1
+            && self.slow_threshold_ms >= self.warning_threshold_ms + 0.1
+            && self.slow_threshold_ms <= 100.0
     }
 }
 
@@ -315,6 +320,9 @@ pub struct ProfilerState {
     pub is_paused: bool,
     /// Ring buffer of recent frames
     pub frame_history: VecDeque<Arc<ProfileFrame>>,
+    /// Undo is available until the new recording fills the buffer.
+    cleared: VecDeque<Arc<ProfileFrame>>,
+    cleared_selection: Option<usize>,
     /// Currently selected frame index (into frame_history)
     pub selected_frame_index: Option<usize>,
     /// Current view mode
@@ -377,6 +385,8 @@ impl Default for ProfilerState {
         Self {
             is_paused: false,
             frame_history: VecDeque::with_capacity(settings.history_capacity),
+            cleared: VecDeque::new(),
+            cleared_selection: None,
             selected_frame_index: None,
             current_view: ProfilerView::default(),
             filter_text: String::new(),
@@ -417,6 +427,10 @@ impl ProfilerState {
 
         self.frame_history.push_back(frame);
 
+        if self.frame_history.len() >= self.settings.history_capacity {
+            self.cleared.clear();
+        }
+
         // Trim to capacity
         while self.frame_history.len() > self.settings.history_capacity {
             self.frame_history.pop_front();
@@ -441,11 +455,31 @@ impl ProfilerState {
 
     /// Clear all frame history
     pub fn clear(&mut self) {
-        self.frame_history.clear();
+        self.cleared = std::mem::take(&mut self.frame_history);
+        self.cleared_selection = self.selected_frame_index;
         self.reset_flamegraph_view();
         self.invalidate_stats_cache();
         self.frame_history_scroll = 0;
         self.selected_frame_index = None;
+    }
+
+    pub fn cleared_count(&self) -> usize {
+        self.cleared.len()
+    }
+
+    pub fn undo_clear(&mut self) {
+        if self.cleared.is_empty() {
+            return;
+        }
+        let offset = self.cleared.len();
+        self.cleared.append(&mut self.frame_history);
+        self.frame_history = std::mem::take(&mut self.cleared);
+        self.selected_frame_index = self
+            .selected_frame_index
+            .map(|i| i + offset)
+            .or(self.cleared_selection);
+        self.resize_history(self.settings.history_capacity);
+        self.invalidate_stats_cache();
     }
 
     /// Resize the history capacity
@@ -538,12 +572,17 @@ impl ProfilerState {
         use std::collections::HashMap;
         let mut stats_map: HashMap<String, ScopeStats> = HashMap::new();
 
-        fn collect_stats(scope: &ProfileScope, stats_map: &mut HashMap<String, ScopeStats>) {
+        fn collect_stats(
+            scope: &ProfileScope,
+            thread: usize,
+            stats_map: &mut HashMap<String, ScopeStats>,
+        ) {
             let key = format!("{}:{}", scope.location, scope.name);
             let entry = stats_map.entry(key).or_insert_with(|| ScopeStats {
                 id: scope.id.clone(),
                 name: scope.name.clone(),
                 location: scope.location.clone(),
+                thread: Some(thread),
                 call_count: 0,
                 total_time_ns: 0,
                 self_time_ns: 0,
@@ -551,6 +590,9 @@ impl ProfilerState {
                 max_time_ns: 0,
             });
 
+            if entry.thread != Some(thread) {
+                entry.thread = None;
+            }
             entry.call_count += 1;
             entry.total_time_ns += scope.duration_ns;
             let children = scope.children.iter().map(|s| s.duration_ns).sum::<i64>();
@@ -558,13 +600,13 @@ impl ProfilerState {
             entry.max_time_ns = entry.max_time_ns.max(scope.duration_ns);
 
             for child in &scope.children {
-                collect_stats(child, stats_map);
+                collect_stats(child, thread, stats_map);
             }
         }
 
-        for thread in &frame.threads {
+        for (index, thread) in frame.threads.iter().enumerate() {
             for scope in &thread.scopes {
-                collect_stats(scope, &mut stats_map);
+                collect_stats(scope, index, &mut stats_map);
             }
         }
 

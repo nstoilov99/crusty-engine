@@ -5,13 +5,13 @@ use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{show_tooltip_for, DragValue, FormRow, Note};
+use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, FormRow, Note};
 
 use super::facts;
 use super::sound::{part_of, Playing, SoundDoc};
 use super::timeline::{Seen, Timeline};
 use super::transport::{Transport, Wish};
-use super::{bar_button, note, split_bar, top_note, Panel};
+use super::{note, split_bar, top_note, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::asset_browser::BrowserKind;
 use crate::engine::editor::document_frame::{section, DocumentFrame};
@@ -23,9 +23,9 @@ use crate::engine::editor::theme::tokens::asset_color;
 
 const HINTS: &[(&str, &str)] = &[
     ("Space", "Play or pause"),
-    ("Drag", "Move playhead"),
-    ("Wheel", "Zoom"),
-    ("Shift+Wheel", "Scroll"),
+    ("", "Drag to move playhead"),
+    ("", "Scroll to zoom"),
+    ("Shift", "Scroll to pan"),
     ("F", "Fit"),
 ];
 /// Without the key that would play it.
@@ -159,7 +159,7 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut SoundDoc, panel: &Panel) {
         length: doc.length,
         blocked: (!doc.has_device).then_some(NO_DEVICE),
     };
-    let (wish, left) = transport.show(ui, bar, panel);
+    let (wish, left) = transport.controls(ui, bar, panel.icons, panel.has_keys, false);
     match wish {
         Some(Wish::PlayOrPause) => doc.play_or_pause(),
         Some(Wish::ToStart) => doc.stop(),
@@ -168,9 +168,15 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut SoundDoc, panel: &Panel) {
         None => {}
     }
     let style = ui.style();
-    let (pad, height) = (style.spacing.padding, style.metrics.control_height);
-    let button = bar.max.x - pad - height;
-    let all = bar_button(ui, bar, button, "Fit", panel.icon("focus"), "Fit (F)").show(ui);
+    let pad = style.spacing.padding;
+    let fit = Button::new("Fit")
+        .tooltip("Fit (F)")
+        .takes_focus(false)
+        .tab_stop();
+    let size = fit.desired_size(ui);
+    let button = bar.max.x - pad - size.x;
+    let at = Pos2::new(button, bar.center().y - size.y * 0.5);
+    let all = fit.at(Rect::from_min_size(at, size)).show(ui);
     if all.clicked || panel.has_key(ui, Key::Char('f')) {
         doc.seen = Seen::default();
     }
@@ -236,8 +242,7 @@ fn details(ui: &mut Ui, doc: &mut SoundDoc, panel: &mut Panel) {
         if row.reset {
             doc.volume = 100.0;
         }
-        let text = "This is only for this tab. In a scene, the Audio Emitter has the volume, \
-                    the pitch and the loop.";
+        let text = "Preview only. Set volume, pitch and looping on the Audio Emitter in the scene.";
         note(ui, Note::new(text));
     });
     let nothing = "Nothing yet. Add an Audio Emitter to an object and choose this sound in it.";

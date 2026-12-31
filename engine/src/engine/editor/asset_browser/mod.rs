@@ -244,7 +244,7 @@ impl AssetBrowserPanel {
             selection: AssetSelection::new(),
             view_mode: ViewMode::Grid,
             current_folder: PathBuf::new(),
-            folder_expanded: HashSet::new(),
+            folder_expanded: HashSet::from([PathBuf::new()]),
             search_text: String::new(),
             type_filter: Vec::new(),
             grid_item_size: 96.0,

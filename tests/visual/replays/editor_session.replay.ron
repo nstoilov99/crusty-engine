@@ -6,14 +6,14 @@
     (frame: 3, do: Scroll(-20)),
     (frame: 5, do: Click(widget: "dock/hierarchy/entities/Player")),
     (frame: 10, do: AssertWidget(widget: "dock/hierarchy/entities/Player", checked: true)),
-    (frame: 10, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "0.95 m")),
+    (frame: 10, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "0.95")),
 
     // Edit: a click on a value field makes it a text field with its text
     // selected; typing replaces it and Enter commits.
     (frame: 11, do: Click(widget: "dock/inspector/Transform/Position/z")),
     (frame: 15, do: Type("3.5")),
     (frame: 17, do: Tap(key: Enter)),
-    (frame: 22, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "3.5 m")),
+    (frame: 22, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "3.5")),
     (frame: 22, do: Capture("edited")),
 
     // Delete, from the row's context menu.
@@ -28,6 +28,6 @@
     (frame: 39, do: Scroll(-20)),
     (frame: 40, do: AssertWidget(widget: "dock/hierarchy/entities/Player")),
     (frame: 41, do: Click(widget: "dock/hierarchy/entities/Player")),
-    (frame: 46, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "3.5 m")),
+    (frame: 46, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "3.5")),
     (frame: 46, do: Capture("undone")),
 ])
