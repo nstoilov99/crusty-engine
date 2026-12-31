@@ -289,6 +289,23 @@ impl Ui<'_> {
         clicked
     }
 
+    /// [`menu_radio`](Ui::menu_radio) that can be off: it shows which one is
+    /// picked, and cannot be clicked.
+    pub fn menu_radio_enabled<T: PartialEq>(
+        &mut self,
+        label: &str,
+        picked: &mut T,
+        option: T,
+        enabled: bool,
+    ) -> bool {
+        let mark = Mark::Radio(*picked == option);
+        let clicked = self.menu_row_marked(label, None, enabled, Some(mark));
+        if clicked {
+            *picked = option;
+        }
+        clicked
+    }
+
     /// One of a group of menu entries, `on` for the one that is chosen now. The
     /// menu closes. Returns whether it was clicked.
     pub fn menu_choice(&mut self, label: &str, on: bool) -> bool {
