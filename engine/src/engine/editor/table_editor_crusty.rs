@@ -317,7 +317,9 @@ fn toolbar(ui: &mut Ui, icons: &HashMap<String, TextureId>, state: &mut TableEdi
             ui.add_space(12.0);
             let before = state.all_fields;
             ui.name_next("all fields");
-            Checkbox::new(&mut state.all_fields, "All fields").show(ui);
+            centered(ui, |ui| {
+                Checkbox::new(&mut state.all_fields, "All fields").show(ui)
+            });
             if before != state.all_fields {
                 state.leave_cell();
                 state.view.sort = None;
@@ -363,6 +365,9 @@ fn strips(ui: &mut Ui, state: &mut TableEditorState) {
         let text = format!("The game reads content/{right}, and not this file.");
         strip(ui, "other place", &text, &[]);
     }
+    if let Some(wrong) = state.open_cell().and_then(|cell| cell.wrong.as_deref()) {
+        Note::new(wrong).warning().show(ui);
+    }
     let mistakes = state.mistakes();
     if let Some(mistake) = mistakes.iter().find(|it| it.row.is_none()) {
         strip(ui, "whole file", &mistake.to_string(), &[]);
@@ -404,8 +409,12 @@ fn strip<'a>(ui: &mut Ui, name: &str, text: &str, answers: &[&'a str]) -> Option
     let id = ui.alloc_id(name);
     let width = 86.0;
     let answers_w = answers.len() as f32 * (width + 4.0);
-    let x = bar.min.x + MARGIN;
-    let room = bar.max.x - answers_w - MARGIN * 2.0 - x;
+    let mut x = bar.min.x + MARGIN;
+    if let Some(icon) = ui.ctx().icons.warning {
+        super::icons::paint_icon(ui, icon, Pos2::new(x + 8.0, bar.center().y), 16.0, warning);
+        x += 22.0;
+    }
+    let room = (bar.max.x - answers_w - MARGIN * 2.0 - x).max(0.0);
     line_text(ui, x, bar, room, text, style.palette.text);
     let label = Rect::from_min_size(bar.min, Vec2::new(room, bar.height()));
     ui.name_next(name);
@@ -423,7 +432,7 @@ fn strip<'a>(ui: &mut Ui, name: &str, text: &str, answers: &[&'a str]) -> Option
     let (clicked, _) = ui.run_at(end, across, id.with("answers"), options, |ui| {
         let clicked = answers.iter().filter(|answer| {
             let button = Button::new(**answer).exact_size(Vec2::new(width, FIELD_H));
-            button.takes_focus(false).show(ui).clicked
+            button.show(ui).clicked
         });
         clicked.copied().last()
     });
@@ -865,13 +874,20 @@ fn cell(
     let room = ui.available();
     let style = ui.style();
     if is_marked || ui.contains_pointer(room) {
-        ui.painter()
-            .rect_filled(around(room), style.rounding.small, style.palette.input);
+        ui.painter().rect_filled_translucent(
+            around(room),
+            style.rounding.small,
+            style.palette.input.with_alpha(0.65),
+        );
     }
     if let Some(wrong) = wrong {
         // Also where there is no text that could be red.
-        let ground = cells.error.with_alpha(0.16);
-        ui.painter().rect_filled(around(room), 0.0, ground);
+        ui.painter().rect_stroke(
+            around(room),
+            style.rounding.small,
+            style.metrics.border,
+            style.palette.warning,
+        );
         if ui.contains_pointer(room) {
             show_tooltip_for(ui, room, wrong);
         }
@@ -1160,7 +1176,7 @@ fn open_cell(ui: &mut Ui, open: &mut OpenCell, field: &Field) -> Option<Leave> {
     open.has_keys = edit.focused || is_new;
     if let Some(wrong) = &open.wrong {
         let style = ui.style();
-        let error = Palette::invariant_status().error;
+        let error = style.palette.warning;
         let (rounding, width) = (style.rounding.small, style.metrics.border);
         ui.painter().rect_stroke(room, rounding, width, error);
         show_tooltip_for(ui, room, wrong);
@@ -1349,7 +1365,7 @@ fn details(
             ui.ctx_mut().memory.data_insert(key_id, key);
         }
         let of_row = mistakes.iter().filter(|it| it.row.as_deref() == Some(&row));
-        for mistake in of_row {
+        for (index, mistake) in of_row.enumerate() {
             let text = match &mistake.field {
                 Some(key) => {
                     let field = ty.fields().iter().find(|field| field.key == *key);
@@ -1358,7 +1374,9 @@ fn details(
                 }
                 None => mistake.message.clone(),
             };
-            Note::new(&text).warning().show(ui);
+            ui.named(&format!("mistake {index}"), |ui| {
+                Note::new(&text).warning().show(ui)
+            });
         }
         let Some(value) = state.row(&row).cloned() else {
             return;
@@ -1412,12 +1430,12 @@ fn details(
                         "range_m" if kind == Some("NovaAoe") => label = "Radius".into(),
                         "cast_secs" | "cooldown_secs" if !timing => {
                             timing = true;
-                            crusty_gui::widgets::SectionTitle::new("Timing and cost").show(ui);
+                            super::pick_list::group_row(ui, "Timing and cost");
                         }
                         _ => {}
                     }
                     if field.key == "range_m" || field.key == "amount" && kind == Some("Heal") {
-                        crusty_gui::widgets::SectionTitle::new("Effect").show(ui);
+                        super::pick_list::group_row(ui, "Effect");
                     }
                 }
                 if let Some(saved) = state
@@ -1505,7 +1523,7 @@ fn unknown_fields(
         ui.horizontal(|ui| {
             ui.name_next(&format!("remove {field}"));
             let button = Button::new("").icon(icons.get("delete").copied()).ghost();
-            let button = button.exact_size(Vec2::splat(FIELD_H)).takes_focus(false);
+            let button = button.exact_size(Vec2::splat(FIELD_H));
             if button.tooltip("Take it out of the row").show(ui).clicked {
                 state.remove_unknown(row, &field);
             }
@@ -1572,7 +1590,7 @@ fn new_row_dialog(ui: &mut Ui, dialog: &mut TableDialog, state: &mut TableEditor
     let texts = [
         &*title,
         "Add",
-        "Key of the new row. It cannot be changed later.",
+        "Choose a unique key using lowercase letters, digits and underscores.",
     ];
     let answer = name_dialog(
         ui,
