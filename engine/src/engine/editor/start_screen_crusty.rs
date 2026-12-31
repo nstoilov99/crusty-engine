@@ -28,6 +28,9 @@ const MARGIN: f32 = 24.0;
 /// The left side, with what to do.
 const RAIL_W: f32 = 256.0;
 const RAIL_PAD: f32 = 16.0;
+/// From the edge of its rows to a card of the rail: the rows are wider, for
+/// what lights up under the pointer.
+const RAIL_INSET: f32 = 8.0;
 const LOGO: f32 = 32.0;
 const HEAD_H: f32 = 72.0;
 const TEMPLATE_H: f32 = 76.0;
@@ -38,13 +41,14 @@ const FOOT_H: f32 = 48.0;
 
 /// The right side, with scenes to open.
 const PAD: f32 = 24.0;
-const TOP: f32 = 16.0;
+/// So that the first heading is on the line of the way back.
+const TOP: f32 = 11.0;
 const RECENT_COLUMNS: usize = 4;
 const SAMPLE_COLUMNS: usize = 3;
 const GAP: f32 = 12.0;
 /// Below a list, and its last row has the gap to the next row too.
 const LIST_GAP: f32 = 10.0;
-const CARD_TEXT_H: f32 = 50.0;
+const CARD_TEXT_H: f32 = 52.0;
 const MIN_CARD_W: f32 = 120.0;
 const TITLE_H: f32 = 28.0;
 
@@ -52,6 +56,8 @@ const HEADING: f32 = 16.0;
 /// "Create scene" and the lists beside it.
 const SECTION: f32 = 14.0;
 const NAME: f32 = 14.0;
+/// What a card says about its scene, under the name.
+const ABOUT: f32 = 13.0;
 /// The way back, at the top right: as high as a heading beside it.
 const BACK_H: f32 = 28.0;
 /// The side has to be this wide for the way back to say what it is.
@@ -86,7 +92,7 @@ static SAMPLES: [Sample; 3] = [
     },
     Sample {
         name: "Graph Demo",
-        about: "A visual script that runs",
+        about: "Open the scene and its script graph",
         scene: "scenes/main.scene",
         graph: Some("graphs/runner_demo.graph"),
     },
@@ -103,6 +109,9 @@ pub struct StartScreen {
     opens: bool,
     /// What Tab went to, for the side that it is in.
     reveal: [Option<(f32, f32)>; 2],
+    /// A key was used here: from then on what has the keyboard shows it.
+    /// Before, the ring on the first template looked like a choice made.
+    keys: bool,
 }
 
 impl StartScreen {
@@ -125,6 +134,7 @@ impl StartScreen {
             focused: None,
             opens: true,
             reveal: [None; 2],
+            keys: false,
         }
     }
 }
@@ -151,6 +161,10 @@ pub fn start_screen_panel(
     };
     let space = ui.ctx().screen_rect();
     let width = WIDTH.min(space.width() - 2.0 * MARGIN);
+    let moved = ui.ctx().memory.focused_widget != shown.focused;
+    if !shown.opens && (moved || !ui.ctx().input.key_presses.is_empty()) {
+        shown.keys = true;
+    }
     let (mut open, mut close) = (true, false);
     Window::new("Start")
         .open(&mut open)
@@ -212,7 +226,12 @@ fn scenes_height(screen: &StartScreen, width: f32) -> f32 {
         let card = card_size(width, columns, screen.square());
         TITLE_H + rows * (card.y + GAP) + LIST_GAP
     });
-    TOP + heights.sum::<f32>()
+    // Without recent scenes their heading stays, over a line that says so.
+    let no_recent = match screen.recent.is_empty() {
+        true => TITLE_H + FOOT_ROW,
+        false => 0.0,
+    };
+    TOP + heights.sum::<f32>() + no_recent
 }
 
 /// Fewer in a narrow window.
@@ -280,15 +299,22 @@ fn rail_side(
         for template in SceneTemplate::ALL {
             let picture = (ctx.picture)(template.picture());
             let first = screen.opens && template == SceneTemplate::ALL[0];
-            if template_row(ui, ctx.icons, template, picture, first).clicked {
+            if template_row(ui, ctx.icons, template, picture, (first, screen.keys)).clicked {
                 *action = MenuAction::NewScene(template);
             }
         }
         ui.add_space(8.0);
-        ui.separator();
+        // As wide as the cards over it.
+        let line = ui.allocate(Vec2::new(ui.available().width(), 1.0));
+        let (from, to) = (line.min.x + RAIL_INSET, line.max.x - RAIL_INSET);
+        let (y, stroke) = (line.center().y, ui.style().palette.stroke);
+        ui.painter()
+            .line_segment(Pos2::new(from, y), Pos2::new(to, y), 1.0, stroke);
         ui.add_space(8.0);
         let actions = [
-            ("folder-open", "Open Scene\u{2026}", MenuAction::OpenScene),
+            // The folder has the colours of a kind in a list: beside the gear a file
+            // in one colour is the sign of opening one.
+            ("file", "Open Scene\u{2026}", MenuAction::OpenScene),
             (
                 "settings",
                 "Project Settings\u{2026}",
@@ -296,13 +322,19 @@ fn rail_side(
             ),
         ];
         for (icon, label, does) in actions {
-            if action_row(ui, ctx.icons, icon, label).clicked {
+            if action_row(ui, ctx.icons, icon, label, screen.keys).clicked {
                 *action = does;
             }
         }
     });
     screen.reveal[0] = reveal;
 
+    // The check box is of the start screen, not one more thing to do.
+    let rule = rail.max.y - FOOT_H + 0.5;
+    let (from, to) = (rail.min.x + RAIL_PAD, rail.max.x - RAIL_PAD);
+    let (line, stroke) = (style.metrics.border, style.palette.stroke);
+    ui.painter()
+        .line_segment(Pos2::new(from, rule), Pos2::new(to, rule), line, stroke);
     let foot = Rect::from_min_max(
         Pos2::new(rail.min.x + RAIL_PAD, rail.max.y - FOOT_ROW),
         Pos2::new(rail.max.x, rail.max.y),
@@ -327,21 +359,10 @@ fn scenes_side(
     let gutter = if scrolls { ScrollArea::GUTTER } else { 0.0 };
     let width = rect.width() - gutter;
     let mut reveal = screen.reveal[1].take();
-    // Without recent scenes, a quiet line says where they will be: in the row
-    // of the check box, if the samples leave that free.
-    let used = scenes_height(screen, rect.width()) - LIST_GAP;
-    if screen.recent.is_empty() && used <= height - FOOT_ROW {
-        let style = ui.style();
-        let (font, dim) = (style.fonts.body, style.palette.text_secondary);
-        let text = "Scenes you open will be listed here";
-        let line = ui.painter().measure_text(text, font, None).y;
-        let middle = rect.min.y + height - FOOT_ROW + style.metrics.control_height * 0.5;
-        let at = Pos2::new(rect.min.x, middle - line * 0.5);
-        ui.painter().text(at, text, font, dim, None);
-    }
     scrolled(ui, "scenes", rect, screen.focused, &mut reveal, |ui| {
         ui.add_space(TOP);
-        // Without recent scenes the samples come first: no heading over nothing.
+        // Without recent scenes the samples come first, and the place of the list
+        // is kept below them.
         if !screen.recent.is_empty() {
             section(ui, "Recent scenes");
             let now = now();
@@ -351,6 +372,7 @@ fn scenes_side(
                 about: ago(now.saturating_sub(scene.used)),
                 tooltip: Some(&scene.path),
                 picture: &scene.path,
+                ring: screen.keys,
             });
             let picked = card_grid(ui, "recent", (width, RECENT_COLUMNS), false, cards, ctx);
             if let Some(scene) = picked.and_then(|i| screen.recent.get(i)) {
@@ -370,12 +392,25 @@ fn scenes_side(
                     (Some(_), true) => GRAPH_SQUARE,
                     (graph, _) => graph.unwrap_or(sample.scene),
                 },
+                ring: screen.keys,
             });
             let picked = card_grid(ui, "samples", (width, SAMPLE_COLUMNS), square, cards, ctx);
             if let Some(sample) = picked.and_then(|i| screen.samples.get(i)) {
                 *action = MenuAction::OpenSample(sample);
             }
             ui.add_space(LIST_GAP);
+        }
+        if screen.recent.is_empty() {
+            section(ui, "Recent scenes");
+            let style = ui.style();
+            let (font, dim) = (style.fonts.body, style.palette.text_secondary);
+            let row = ui.allocate(Vec2::new(ui.available().width(), FOOT_ROW));
+            let text = "Scenes you open will be listed here";
+            let line = ui.painter().measure_text(text, font, None).y;
+            // On the line of the check box, when the list ends where the rail does.
+            let middle = row.min.y + style.metrics.control_height * 0.5;
+            let at = Pos2::new(row.min.x, middle - line * 0.5);
+            ui.painter().text(at, text, font, dim, None);
         }
     });
     screen.reveal[1] = reveal;
@@ -389,6 +424,8 @@ struct Card<'a> {
     tooltip: Option<&'a str>,
     /// The key of its picture.
     picture: &'a str,
+    /// Whether the keyboard shows where it is.
+    ring: bool,
 }
 
 /// Returns the card that was chosen.
@@ -456,12 +493,15 @@ fn scene_card(
         }
         None => no_picture(ui, well, icons),
     }
-    let border = if focused { pal.focus_ring } else { border };
+    let border = match focused && card.ring {
+        true => pal.focus_ring,
+        false => border,
+    };
     let mut painter = ui.painter();
     painter.rect_stroke(rect, style.rounding.widget, edge, border);
 
-    let body = style.fonts.body;
-    let (x, y) = (rect.min.x + 10.0, well.max.y + 6.0);
+    let body = ABOUT;
+    let (x, y) = (rect.min.x + 10.0, well.max.y + 7.0);
     let room = rect.width() - 20.0;
     let name = painter.elide(card.name, NAME, room, Elide::End);
     let medium = FontFamily::Medium;
@@ -508,21 +548,26 @@ fn no_picture(ui: &mut Ui, well: Rect, icons: &HashMap<String, TextureId>) {
     }
 }
 
+/// `first`: it takes the keyboard. `ring`: the keyboard shows where it is.
 fn template_row(
     ui: &mut Ui,
     icons: &HashMap<String, TextureId>,
     template: SceneTemplate,
     picture: Option<TextureId>,
-    first: bool,
+    (first, ring): (bool, bool),
 ) -> Response {
     let style = ui.style();
     let pal = style.palette;
     let rect = ui.allocate(Vec2::new(ui.available().width(), TEMPLATE_H));
-    // A card as those of the scenes, with a gap to the next.
-    let rect = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, rect.max.y - TEMPLATE_GAP));
+    // A card as those of the scenes, with a gap to the next: from where the
+    // headings and the icons of the rail begin.
+    let rect = Rect::from_min_max(
+        Pos2::new(rect.min.x + RAIL_INSET, rect.min.y),
+        Pos2::new(rect.max.x - RAIL_INSET, rect.max.y - TEMPLATE_GAP),
+    );
     let (rounding, edge) = (style.rounding.widget, style.metrics.border);
     let (row, focused) = choice(ui, "new scene", template.name(), rect, first);
-    let (fill, border) = match (focused, row.hovered) {
+    let (fill, border) = match (focused && ring, row.hovered) {
         (true, hovered) if hovered => (pal.hover, pal.focus_ring),
         (true, _) => (pal.header, pal.focus_ring),
         (false, true) => (pal.hover, pal.stroke_strong),
@@ -547,7 +592,7 @@ fn template_row(
     let (x, y) = (well.max.x + 10.0, rect.center().y - 19.0);
     let (name, medium) = (template.name(), FontFamily::Medium);
     painter.text_family(Pos2::new(x, y), name, NAME, pal.text, None, medium);
-    let (body, dim) = (style.fonts.body, pal.text_secondary);
+    let (body, dim) = (ABOUT, pal.text_secondary);
     let room = rect.max.x - 8.0 - x;
     let about = painter.elide(template.about(), body, room, Elide::End);
     painter.text(Pos2::new(x, y + 20.0), &about, body, dim, None);
@@ -559,18 +604,15 @@ fn action_row(
     icons: &HashMap<String, TextureId>,
     icon: &str,
     label: &str,
+    ring: bool,
 ) -> Response {
     let style = ui.style();
     let rect = ui.allocate(Vec2::new(ui.available().width(), ACTION_H));
-    let row = rail_choice(ui, "actions", label, rect);
+    let row = rail_choice(ui, "actions", label, rect, ring);
+    // Both in one colour: beside a command a folder is a sign, not a thing.
     let color = match row.hovered {
         true => style.palette.text,
         false => style.palette.text_secondary,
-    };
-    // The folder keeps its own colours, as in the asset browser.
-    let color = match icon {
-        "settings" => color,
-        _ => own_colors(false),
     };
     if let Some(&texture) = icons.get(icon) {
         let center = Pos2::new(rect.min.x + 16.0, rect.center().y);
@@ -583,7 +625,7 @@ fn action_row(
 }
 
 /// A row of the rail, lit under the pointer.
-fn rail_choice(ui: &mut Ui, list: &str, name: &str, rect: Rect) -> Response {
+fn rail_choice(ui: &mut Ui, list: &str, name: &str, rect: Rect, ring: bool) -> Response {
     let style = ui.style();
     let (row, focused) = choice(ui, list, name, rect, false);
     let rounding = style.rounding.widget;
@@ -591,7 +633,7 @@ fn rail_choice(ui: &mut Ui, list: &str, name: &str, rect: Rect) -> Response {
     if row.hovered {
         painter.hovered_row(rect, rounding, &style);
     }
-    if focused {
+    if focused && ring {
         let width = style.metrics.border;
         painter.rect_stroke(rect, rounding, width, style.palette.focus_ring);
     }

@@ -5040,6 +5040,7 @@ impl App {
                         &mut inspector.help,
                         components,
                         icons,
+                        dock_rect,
                     );
                 }
                 {

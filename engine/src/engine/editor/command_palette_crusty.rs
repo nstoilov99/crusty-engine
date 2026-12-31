@@ -218,8 +218,10 @@ fn footer(ui: &mut Ui, palette: &CommandPalette) {
     ui.painter().text(at, &count, small, dim, None);
 
     let enter = palette.rows().nth(palette.selected).and_then(Entry::enter);
+    // With no row there is nowhere to move to.
+    let moves = (palette.rows().len() != 0).then_some("Move");
     let keys = [
-        ("\u{2191}\u{2193}", Some("Move")),
+        ("\u{2191}\u{2193}", moves),
         ("Enter", enter),
         ("Esc", Some("Close")),
     ];

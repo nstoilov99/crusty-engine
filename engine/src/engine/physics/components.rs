@@ -134,8 +134,8 @@ pub enum RigidBodyType {
     Static,
 }
 
-/// The shape that others run into, whatever the picture of the object looks like. It
-/// needs a Rigid Body, which says who moves it.
+/// The shape other objects collide with. It does not have to match the mesh. It needs a
+/// Rigid Body, which says who moves it.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Physics")]
 pub struct Collider {
@@ -144,8 +144,8 @@ pub struct Collider {
     /// How little it slides on others: 0 is ice, 1 is rubber.
     #[schema(range(0.0..=2.0))]
     pub friction: f32,
-    /// How much it jumps back: 0 stays down, 1 loses nothing. Of two that touch,
-    /// the average counts.
+    /// How much it jumps back: 0 stays down, 1 loses nothing. When two objects touch,
+    /// the average of the two is used.
     #[schema(range(0.0..=1.0))]
     pub restitution: f32,
     /// Notices what is in it and stops nothing: a trigger.
@@ -246,8 +246,8 @@ pub enum ColliderShape {
     /// A cylinder with round ends that stands upright, along Z: what most
     /// characters have.
     Capsule {
-        /// From the middle to where the round end begins. With the radius it is half of
-        /// the height.
+        /// From the middle to where the round end begins: the round ends are not in it.
+        /// The whole height is 2 × (half height + radius).
         #[schema(default = 0.5, range(0.001..=1000.0), unit = "m")]
         half_height: f32,
         /// How thick it is, from its axis.
