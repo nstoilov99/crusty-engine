@@ -29,15 +29,21 @@ float scene_depth_here(vec2 slope) {
     float nearest = max(max(texels.x, texels.y), max(texels.z, texels.w));
     float farthest = min(min(texels.x, texels.y), min(texels.z, texels.w));
     if (nearest - farthest > A_STEP * nearest) {
-        return own + dot(frame.jitter, slope);
+        // The sky has no slope, and nothing is behind it.
+        return own > 0.0 ? own + dot(frame.jitter, slope) : own;
     }
     vec2 rows = mix(texels.xz, texels.yw, part.x);
     return mix(rows.x, rows.y, part.y);
 }
 
+// By how much the depth of a slope may be rounded. At the horizon that is more than any
+// share of it.
+const float ROUNDING = 1e-7;
+
 // Whether nothing of the scene is in front of this pixel, or by this share of the depth at
 // most: what is on a surface is rounded in another way than the surface. Reversed: nearer is
 // larger.
 bool is_in_front(float share, vec2 slope) {
-    return gl_FragCoord.z >= scene_depth_here(slope) * (1.0 - share);
+    float rounded = min(ROUNDING, abs(slope.x) + abs(slope.y));
+    return gl_FragCoord.z >= scene_depth_here(slope) * (1.0 - share) - rounded;
 }
