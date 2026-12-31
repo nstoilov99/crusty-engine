@@ -1043,7 +1043,9 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
             ui.add_space(10.0);
             let room = ui.available_size().x - 10.0;
             let name = truncate_to_width(ui, &row.label, style.fonts.body, room);
-            let title = Label::new(name).color(style.palette.text_secondary).show(ui);
+            let title = Label::new(name)
+                .color(style.palette.text_secondary)
+                .show(ui);
             ui.tooltip_for(title.rect, &with_slashes(&row.path));
         });
         if let Some(choice) = create_submenu(ui) {
