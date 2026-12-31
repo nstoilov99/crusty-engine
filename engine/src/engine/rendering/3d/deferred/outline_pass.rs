@@ -33,29 +33,25 @@ use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
 mod mask_vs {
     vulkano_shaders::shader! {
-        ty: "vertex",
-        path: "src/engine/rendering/shaders/deferred/outline_mask.vert",
+        bytes: "src/engine/rendering/shaders/spirv/outline_mask.vert.spv",
     }
 }
 
 pub mod mask_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/deferred/outline_mask.frag",
+        bytes: "src/engine/rendering/shaders/spirv/outline_mask.frag.spv",
     }
 }
 
 mod outline_vs {
     vulkano_shaders::shader! {
-        ty: "vertex",
-        path: "src/engine/rendering/shaders/deferred/composite.vert",
+        bytes: "src/engine/rendering/shaders/spirv/composite.vert.spv",
     }
 }
 
 pub mod outline_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/deferred/outline.frag",
+        bytes: "src/engine/rendering/shaders/spirv/outline.frag.spv",
     }
 }
 

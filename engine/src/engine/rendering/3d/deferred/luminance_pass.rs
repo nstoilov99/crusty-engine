@@ -15,15 +15,13 @@ use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
 pub mod lum_fullscreen_vs {
     vulkano_shaders::shader! {
-        ty: "vertex",
-        path: "src/engine/rendering/shaders/deferred/composite.vert",
+        bytes: "src/engine/rendering/shaders/spirv/composite.vert.spv",
     }
 }
 
 pub mod lum_downsample_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/deferred/luminance.frag",
+        bytes: "src/engine/rendering/shaders/spirv/luminance.frag.spv",
     }
 }
 

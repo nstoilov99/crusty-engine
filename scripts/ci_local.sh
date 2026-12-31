@@ -8,9 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TERM_COLOR=always
-# CMake 4 refuses shaderc-sys' bundled glslang sources without this (see ci.yml).
-export CMAKE_POLICY_VERSION_MINIMUM="${CMAKE_POLICY_VERSION_MINIMUM:-3.5}"
-# As in CI: without a Vulkan device or the validation layer the headless tests fail, not skip.
+# As in CI: without a Vulkan device, the validation layer or glslc the tests that need them fail, not skip.
 export CRUSTY_REQUIRE_GPU_TESTS=1
 
 step() { local name=$1; shift; printf '\n==> %s\n' "$name"; "$@" || { printf 'FAILED: %s\n' "$name"; exit 1; }; }
@@ -32,6 +30,7 @@ step "test (editor)"    cargo test --workspace --lib --tests --features editor
 # What must not compile, too: a panel that writes into its scene.
 step "test (examples)"  cargo test -p rust_engine --features editor --doc
 
+step "compiled shaders" cargo xtask shaders --check
 step "graph crates standalone" cargo check -p node_graph_types -p node_graph_exec -p curve_asset
 step "wasm32 game_shared, schema"  cargo check -p game_shared -p schema --target wasm32-unknown-unknown
 step "wasm32 graph crates" cargo check -p node_graph_types -p node_graph_exec -p curve_asset --target wasm32-unknown-unknown

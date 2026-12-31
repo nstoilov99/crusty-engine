@@ -305,6 +305,27 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   those sets, as a binding; a fifth set works on the RTX 5080 and fails on a card
   that has only the guaranteed four.
 
+### Shaders Are Compiled Ahead of Time (M16.13)
+
+`cargo xtask shaders` compiles each `.vert`, `.frag` and `.comp` under
+`rendering/shaders` to `shaders/spirv/<file>.spv`, which is in Git. The build
+only reads those, through `vulkano_shaders::shader! { bytes: … }`, so it needs
+no shader compiler.
+
+- **Run it after every change to GLSL,** also to a file that others include.
+  The build does not notice that a compiled file is old: `cargo xtask shaders
+  --check`, a step of the Linux gate, does.
+- **The version of `glslc` is pinned** (`glslc::PINNED`, Ubuntu 24.04's
+  package), for another one writes other code. With another, as that of the
+  Vulkan SDK on Windows, the command works and says so: good to try a change
+  with, but what is committed comes from the pinned one.
+- **After a merge with a conflict in a `.spv`** take either side and run the
+  command: the file follows from the GLSL.
+- File names are the names of the compiled files, so two folders cannot have a
+  shader of the same name. A file that is only included ends in `.glsl`.
+- `crates/vulkano-shaders` is the crate from crates.io without its compiler
+  (its README says when it can go).
+
 ### Shader Reload Reaches the Render Thread's Pipelines (M14.4)
 
 The editor recompiles the G-buffer and the lighting shaders when their files
@@ -320,6 +341,9 @@ change; the other passes need a build.
   or other vertex or instance data, needs a build.
 - The files watched are those of the checkout the editor was **built** in
   (`pipeline_registry::shader_dir`), not those of the current directory.
+- It runs the `glslc` on the `PATH`, or else that of the Vulkan SDK
+  (`VULKAN_SDK`), of any version. Without one the Console says what to install.
+  A reload writes no `.spv`: `cargo xtask shaders` does.
 
 ## Editor Patterns
 
@@ -1736,10 +1760,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   the only device, the validation layer, and `vulkan-1.dll` in `System32`.
   Otherwise a run on another device could pass: `verify`'s counters match on
   any.
-- **Do not pass `VULKAN_SDK` to the build.** With it set, `shaderc-sys`
-  links the SDK's shader compiler instead of building its own. The script
-  exports nothing, and what the installer writes to the machine's
-  environment does not reach later steps.
+- **The script exports `VULKAN_SDK`,** for what the installer writes to the
+  machine's environment does not reach later steps, and the tests of the
+  shader reload need the SDK's `glslc`. The build itself does not read it.
 - **What a Windows pass proves.** The client starts and finishes headless
   and in a window on a real Vulkan loader, the validation layer stays
   quiet, every capture is drawn at its size, and the renderer's CPU-side
@@ -2451,6 +2474,7 @@ These crates are forked in `crates/` directory:
 
 | Crate | Reason | Issue |
 |-------|--------|-------|
+| `vulkano-shaders` | No GLSL compiler, so no `shaderc` and no CMake | CRU-101 |
 | `emath` | DragValue crash fix | egui #7747 |
 | `transform-gizmo` | Z-up coordinate system | Custom |
 | `transform-gizmo-egui` | Z-up coordinate system | Custom |

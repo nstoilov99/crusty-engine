@@ -45,14 +45,13 @@ impl ShaderSources {
         self
     }
 
-    fn check_fixed(&self) -> Result<(), super::shader_compiler::ShaderError> {
+    fn check_fixed(&self) -> Result<(), glslc::ShaderError> {
         for (path, built) in &self.fixed {
             let now = std::fs::read_to_string(path);
             if !now.is_ok_and(|now| now.lines().eq(built.lines())) {
-                return Err(super::shader_compiler::ShaderError {
+                return Err(glslc::ShaderError {
                     path: path.clone(),
                     line: None,
-                    column: None,
                     message: "a change here needs a rebuild of the editor".to_string(),
                 });
             }
@@ -102,7 +101,7 @@ pub enum PipelineId {
 #[derive(Debug)]
 pub enum PipelineError {
     #[cfg(feature = "editor")]
-    Shader(super::shader_compiler::ShaderError),
+    Shader(glslc::ShaderError),
     Vulkan(String),
 }
 
@@ -146,19 +145,10 @@ struct RegistryEntry {
 impl RegistryEntry {
     /// Compiles the sources and swaps the pipeline in. On failure the old
     /// pipeline stays in place.
-    fn rebuild(
-        &self,
-        compiler: &super::shader_compiler::ShaderCompiler,
-        device: &Arc<vulkano::device::Device>,
-    ) -> Result<(), PipelineError> {
-        use super::shader_compiler::ShaderKind;
+    fn rebuild(&self, device: &Arc<vulkano::device::Device>) -> Result<(), PipelineError> {
         self.sources.check_fixed().map_err(PipelineError::Shader)?;
-        let vs = compiler
-            .compile(&self.sources.vertex, ShaderKind::Vertex)
-            .map_err(PipelineError::Shader)?;
-        let fs = compiler
-            .compile(&self.sources.fragment, ShaderKind::Fragment)
-            .map_err(PipelineError::Shader)?;
+        let vs = glslc::compile(&self.sources.vertex).map_err(PipelineError::Shader)?;
+        let fs = glslc::compile(&self.sources.fragment).map_err(PipelineError::Shader)?;
         let pipeline = (self.build)(device, &vs, &fs)?;
         // Atomic swap: the old pipeline stays alive until all in-flight frames
         // that reference it have completed.
@@ -227,16 +217,12 @@ impl PipelineRegistry {
     /// Returns a result for each pipeline. On success, the `ArcSwap::store` atomically
     /// replaces the pipeline. On failure, the old pipeline remains in place.
     #[cfg(feature = "editor")]
-    pub fn rebuild_all(
-        &self,
-        compiler: &super::shader_compiler::ShaderCompiler,
-        device: &Arc<vulkano::device::Device>,
-    ) -> Vec<RebuildResult> {
+    pub fn rebuild_all(&self, device: &Arc<vulkano::device::Device>) -> Vec<RebuildResult> {
         self.entries
             .iter()
             .map(|(&id, entry)| RebuildResult {
                 id,
-                outcome: entry.rebuild(compiler, device),
+                outcome: entry.rebuild(device),
             })
             .collect()
     }
@@ -248,7 +234,6 @@ impl PipelineRegistry {
     pub fn rebuild_for_shaders<'a>(
         &self,
         paths: impl IntoIterator<Item = &'a Path>,
-        compiler: &super::shader_compiler::ShaderCompiler,
         device: &Arc<vulkano::device::Device>,
     ) -> Vec<RebuildResult> {
         let changed: Vec<PathBuf> = paths
@@ -261,7 +246,7 @@ impl PipelineRegistry {
             .filter(|(_, entry)| entry.sources.uses(&changed))
             .map(|(&id, entry)| RebuildResult {
                 id,
-                outcome: entry.rebuild(compiler, device),
+                outcome: entry.rebuild(device),
             })
             .collect()
     }

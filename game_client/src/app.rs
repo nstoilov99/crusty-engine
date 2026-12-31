@@ -98,7 +98,6 @@ use rust_engine::engine::rendering::rendering_3d::DebugView;
 use rust_engine::engine::rendering::rendering_3d::{
     DrawList, MaterialStore, Outline, SkinningBackend,
 };
-use rust_engine::engine::rendering::shader_compiler::ShaderCompiler;
 use rust_engine::engine::rendering::ResourceCounters;
 use rust_engine::engine::scene::prefab::save_prefab;
 use rust_engine::engine::scene::scene_serializer::{serialize_subtree, spawn_subtree};
@@ -2648,9 +2647,9 @@ impl App {
                 .push(LogMessage::info(format!("Material changed: {file}")));
         }
         if !changed_shaders.is_empty() {
-            self.rebuild_shaders(|pipelines, compiler, device| {
+            self.rebuild_shaders(|pipelines, device| {
                 let paths = changed_shaders.iter().map(|path| path.as_ref());
-                pipelines.rebuild_for_shaders(paths, compiler, device)
+                pipelines.rebuild_for_shaders(paths, device)
             });
         }
     }
@@ -8810,25 +8809,9 @@ impl App {
     /// thread draws its next frame with those that worked.
     fn rebuild_shaders(
         &mut self,
-        rebuild: impl FnOnce(
-            &PipelineRegistry,
-            &ShaderCompiler,
-            &Arc<vulkano::device::Device>,
-        ) -> Vec<RebuildResult>,
+        rebuild: impl FnOnce(&PipelineRegistry, &Arc<vulkano::device::Device>) -> Vec<RebuildResult>,
     ) {
-        let results = match ShaderCompiler::new() {
-            Ok(compiler) => rebuild(
-                &self.core.pipelines,
-                &compiler,
-                &self.core.renderer.gpu.device,
-            ),
-            Err(e) => {
-                self.editor.console.messages.push(LogMessage::error(format!(
-                    "Shader compiler init failed: {e}"
-                )));
-                return;
-            }
-        };
+        let results = rebuild(&self.core.pipelines, &self.core.renderer.gpu.device);
         for RebuildResult { id, outcome } in results {
             self.editor.console.messages.push(match outcome {
                 Ok(()) => LogMessage::info(format!("Rebuilt pipeline {id:?}")),

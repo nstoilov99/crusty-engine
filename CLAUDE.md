@@ -95,6 +95,7 @@ cargo run -p game_client --features editor   # editor (crusty-gui)
 cargo run -p game_client --features asset-disk   # standalone game, on the project's content/
 cargo run -p game_client --features asset-disk -- --scene scenes/locomotion_demo.scene   # standalone, offline scene
 cargo xtask import-anim <source.fbx> <folder in content> --scale 0.01   # a model file for its clips alone
+cargo xtask shaders [--check]   # GLSL to the SPIR-V in Git: after every change to a shader
 cargo xtask check-tables [--write]   # the numbers in content/data, checked and written in the one form
 ```
 
@@ -181,6 +182,7 @@ in `ROADMAP.md` ▸ Status board, finished tasks (with deferred ledgers) in
 
 These crates are forked/patched in `crates/`:
 - `transform-gizmo` - Modified for Z-up; goes away with our own gizmo (CRU-98)
+- `vulkano-shaders` - without its GLSL compiler, so the build needs no C++ project (`shaderc`)
 - `emath` - only remains as a dependency of the `transform-gizmo` fork (egui itself is gone)
 
 ## Code style

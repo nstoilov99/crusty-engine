@@ -26,8 +26,7 @@ use vulkano::sync::GpuFuture;
 
 mod probe_cs {
     vulkano_shaders::shader! {
-        ty: "compute",
-        path: "src/engine/rendering/shaders/deferred/shadow_probe.comp",
+        bytes: "src/engine/rendering/shaders/spirv/shadow_probe.comp.spv",
     }
 }
 
