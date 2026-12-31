@@ -11,6 +11,7 @@
 mod binary;
 pub mod collision;
 mod content;
+mod paint;
 pub mod tables;
 mod used;
 

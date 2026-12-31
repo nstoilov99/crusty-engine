@@ -4,6 +4,7 @@ use crate::Log;
 use content_format::Content;
 use curve_asset::parse_curve;
 use game_shared::collision::format::CollisionManifest;
+use game_shared::paint::PaintList;
 use game_shared::table;
 use game_shared::world_manifest::WorldManifest;
 use node_graph_types::parse_graph;
@@ -47,6 +48,7 @@ fn converter(path: &str) -> Option<Convert> {
         "blendspace" => |file| parsed(parse_blend_space(file)),
         "table" => |file| tables::to_binary(file, table::types()),
         "world" => as_binary::<WorldManifest>,
+        "paint" => as_binary::<PaintList>,
         "input" => as_binary::<InputActionSet>,
         // Of a mesh without a source. That of a source is binary already.
         "import" => as_binary::<ImportFile>,
@@ -101,7 +103,7 @@ pub fn check_links(files: &BTreeMap<String, Source>) -> Result<(), String> {
     Ok(())
 }
 
-fn bytes_of(path: &str, source: &Source) -> Result<Vec<u8>, String> {
+pub fn bytes_of(path: &str, source: &Source) -> Result<Vec<u8>, String> {
     match source {
         Source::File(file) => std::fs::read(file).map_err(|e| format!("content/{path}: {e}")),
         Source::Bytes(bytes) => Ok(bytes.clone()),
