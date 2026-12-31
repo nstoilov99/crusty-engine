@@ -1004,7 +1004,7 @@ impl DeferredRenderer {
             .cull
             .record(builder, slot, &instances, meshes, views, props)?;
 
-        let arena = props.map(|p| Arc::as_ptr(p.snapshot.buffer().buffer()) as usize);
+        let arena = props.map(FrameProps::world_id);
         if arena != self.mesh_sets.arena {
             self.mesh_sets.geometry = PassMeshSet::default();
             self.mesh_sets.shadow = Default::default();

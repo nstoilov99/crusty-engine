@@ -1,5 +1,6 @@
 use super::*;
 use crate::engine::camera::Camera3D;
+use crate::engine::rendering::rendering_3d::props::NEW_PAGE;
 use crate::engine::rendering::rendering_3d::{cascades_around, cull_views, PropArena};
 use game_shared::props::Prop;
 use glam::Vec2;
@@ -77,8 +78,8 @@ fn prop_pages_have_one_place_and_one_copy() {
     let mut view = along_x(None);
     gpu.upload().unwrap();
     let mut before = 0;
-    let first = arena.frame(&list, vec![0]).unwrap();
-    let again = arena.frame(&list, vec![1]).unwrap();
+    let first = arena.frame(None, vec![0]).unwrap();
+    let again = arena.frame(None, vec![1]).unwrap();
     assert!(Arc::ptr_eq(&first.snapshot, &again.snapshot));
     for frame in 0..=2000 {
         if frame % 2 == 1 {
@@ -86,7 +87,7 @@ fn prop_pages_have_one_place_and_one_copy() {
         } else if frame > 0 {
             arena.show(0).unwrap();
         }
-        let props = arena.frame(&list, vec![0]).unwrap();
+        let props = arena.frame(None, vec![0]).unwrap();
         if frame == 1 {
             assert_eq!(first.snapshot.count, 2);
             assert_eq!(props.snapshot.count, 1);
@@ -115,9 +116,9 @@ fn prop_pages_have_one_place_and_one_copy() {
             .collect();
         let mut expected = Vec::new();
         if frame % 2 == 0 {
-            expected.push((PROP | NEW, 12));
+            expected.push((PROP | NEW_PAGE, 12));
         }
-        let history = if frame == 0 { NEW } else { 0 };
+        let history = if frame == 0 { NEW_PAGE } else { 0 };
         expected.extend([(PROP | history | 64, 6), (0, 3)]);
         assert_eq!(levels, expected);
         if frame > 0 {
@@ -148,7 +149,7 @@ fn the_check_misses_a_page_that_is_not_drawn() {
     gpu.upload().unwrap();
     let views = [along_x(None)];
     for (id, is_seen) in [(1, true), (0, false)] {
-        let frame = arena.frame(&DrawList::default(), vec![0]).unwrap();
+        let frame = arena.frame(None, vec![0]).unwrap();
         let mut draws = scene.record_with(&views, Some(&frame));
         assert!(scene.check(&draws, &views).is_ok());
         draws.blocks.clear();
@@ -246,7 +247,7 @@ fn props_at_the_edges_of_all_five_views() {
         arena.add(stager.stage(id, page).unwrap()).unwrap();
         gpu.upload().unwrap();
         for level in [None, Some(0), Some(1), Some(2), Some(3)] {
-            let frame = arena.frame(&DrawList::forcing(level), vec![0, 0]).unwrap();
+            let frame = arena.frame(level, vec![0, 0]).unwrap();
             let draws = scene.record_with(&views, Some(&frame));
             let seen = scene.check(&draws, &views).unwrap();
             for view in seen {
@@ -311,7 +312,7 @@ fn time_prop_cull() {
             })
             .collect();
         let staged = arena.stager().stage(id, props).unwrap();
-        let _waiting = arena.frame(&DrawList::default(), vec![0; 16]).unwrap();
+        let _waiting = arena.frame(None, vec![0; 16]).unwrap();
         let start = Instant::now();
         arena.add(staged).unwrap();
         if id > 0 {
@@ -319,7 +320,7 @@ fn time_prop_cull() {
         }
     }
     gpu.upload().unwrap();
-    let frame = arena.frame(&DrawList::default(), vec![0; 16]).unwrap();
+    let frame = arena.frame(None, vec![0; 16]).unwrap();
     assert_eq!(frame.snapshot.count, 304128);
     // The fastest of ten: others may use the machine, too.
     let mut cull = Duration::MAX;
@@ -370,7 +371,7 @@ fn another_world_while_the_first_is_in_flight() {
             .add(world.stager().stage(0, vec![prop(x)]).unwrap())
             .unwrap();
         gpu.upload().unwrap();
-        let frame = world.frame(&DrawList::default(), vec![0]).unwrap();
+        let frame = world.frame(None, vec![0]).unwrap();
         let (commands, draws) = scene.encode(slot, &views, Some(&frame));
         let commands = commands.build().unwrap();
         let _guard = lock_queue_submit();
@@ -389,6 +390,6 @@ fn another_world_while_the_first_is_in_flight() {
         let read = draws.read_back(&gpu, 1).unwrap();
         let draw = read[0].last().unwrap();
         assert_eq!(draw.command.index_count, indices);
-        assert_eq!(draw.instances, [PROP | NEW]);
+        assert_eq!(draw.instances, [PROP | NEW_PAGE]);
     }
 }

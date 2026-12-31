@@ -982,7 +982,11 @@ fn props_have_the_same_picture_motion_and_shadow_as_entities() {
         if frame == 3 {
             arena.show(0).unwrap();
         }
-        stage.props = Some(arena.frame(&stage.list, vec![0, stage.material]).unwrap());
+        stage.props = Some(
+            arena
+                .frame(stage.list.forced_level, vec![0, stage.material])
+                .unwrap(),
+        );
         stage.draw(&camera(frame), &things[2..]);
         assert_eq!(stage.seen()[0].instances, if frame == 2 { 2 } else { 3 });
         let (rgb, motion, shade) = picture(&stage);

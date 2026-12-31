@@ -1779,7 +1779,7 @@ mod tests {
 
     #[test]
     fn a_dropped_packet_loses_no_prop_upload_and_another_world_has_its_own_arena() {
-        use crate::engine::rendering::rendering_3d::{create_cube, DrawList, GpuMesh, PropArena};
+        use crate::engine::rendering::rendering_3d::{create_cube, GpuMesh, PropArena};
         use game_shared::props::Prop;
         use glam::{Vec2, Vec3};
         let Some(gpu) = GpuContext::for_tests() else {
@@ -1816,7 +1816,7 @@ mod tests {
         };
         let packet = |arena: &PropArena, frame| {
             let mut packet = empty_packet(&store, frame);
-            packet.props = Some(arena.frame(&DrawList::default(), vec![0]).unwrap());
+            packet.props = Some(arena.frame(None, vec![0]).unwrap());
             packet.cull_check = Some(CullCheck {
                 instances: vec![],
                 hashes: vec![],

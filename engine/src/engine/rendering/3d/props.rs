@@ -1,7 +1,7 @@
 //! A world's props have fixed places, both in the arena and among those of each kind.
 //! Only the list of pages to draw changes as the camera moves.
 
-use super::{DrawList, DrawnMesh, GeometryStore, GpuMesh};
+use super::{DrawnMesh, GeometryStore, GpuMesh};
 use crate::engine::math::Aabb;
 use game_shared::props::Prop;
 use glam::Vec3;
@@ -10,8 +10,11 @@ use std::sync::{Arc, Weak};
 use vulkano::buffer::{BufferContents, Subbuffer};
 use vulkano::command_buffer::CopyBufferInfoTyped;
 
+/// These three are in props.glsl too, with the same names.
 pub(super) const PROP: u32 = 1 << 31;
-pub(super) const NEW: u32 = 1 << 30;
+/// A page that the last frame did not draw.
+pub(super) const NEW_PAGE: u32 = 1 << 30;
+pub(super) const PROP_INDEX: u32 = NEW_PAGE - 1;
 pub(super) const GROUP: u32 = 64;
 
 /// `PropData` in props.glsl.
@@ -149,6 +152,14 @@ pub struct FrameProps {
     pub(super) forced_level: Option<usize>,
 }
 
+impl FrameProps {
+    /// Which world it is of. No other one gets this id while a descriptor set has its buffer:
+    /// that of the buffer, since the rest of the world can go earlier.
+    pub(super) fn world_id(&self) -> usize {
+        Arc::as_ptr(self.snapshot.buffer().buffer()) as usize
+    }
+}
+
 impl PropArena {
     /// Mesh index and mesh in kind order, then each list's counts in that same order.
     /// The caller keeps the kinds' materials wanted in the material store.
@@ -180,7 +191,7 @@ impl PropArena {
             for (kind, &count) in kinds.iter_mut().zip(counts) {
                 end = end
                     .checked_add(count)
-                    .filter(|&n| n < NEW)
+                    .filter(|&n| n < NEW_PAGE)
                     .ok_or("too many props")?;
                 ranks.push(kind.instance_count);
                 kind.instance_count += count;
@@ -230,11 +241,12 @@ impl PropArena {
     }
 
     /// A page that has arrived once needs only [`Self::show`] when it comes back.
-    pub fn loaded(&self, id: usize) -> bool {
+    pub fn is_loaded(&self, id: usize) -> bool {
         self.loaded.get(id).is_some_and(Option::is_some)
     }
 
-    pub fn contains(&self, id: usize) -> bool {
+    /// Whether the next frame draws it.
+    pub fn is_shown(&self, id: usize) -> bool {
         self.snapshot.find(id).is_ok()
     }
 
@@ -269,7 +281,7 @@ impl PropArena {
     /// updating the store for this frame.
     pub fn frame(
         &self,
-        list: &DrawList,
+        forced_level: Option<usize>,
         materials: Vec<u32>,
     ) -> Result<FrameProps, Box<dyn Error>> {
         if materials.len() != self.snapshot.kinds().len() {
@@ -278,7 +290,7 @@ impl PropArena {
         Ok(FrameProps {
             snapshot: self.snapshot.clone(),
             materials,
-            forced_level: list.forced_level,
+            forced_level,
         })
     }
 }
@@ -298,7 +310,7 @@ impl LastPages {
         let mut at = 0;
         for page in &snapshot.pages {
             let known = same && self.ids.binary_search(&page.id).is_ok();
-            let flags = if known { PROP } else { PROP | NEW };
+            let flags = if known { PROP } else { PROP | NEW_PAGE };
             for (i, group) in page.props.chunks(GROUP as usize).enumerate() {
                 let first = page.first + GROUP * i as u32;
                 groups[at] = [flags | first, group.len() as u32];
