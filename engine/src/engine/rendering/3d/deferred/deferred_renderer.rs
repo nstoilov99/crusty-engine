@@ -830,13 +830,6 @@ impl DeferredRenderer {
     /// Rebind phase: every pass recreates the descriptor sets / framebuffers
     /// that reference shared resources or other passes' outputs.
     fn rebind_passes(&mut self) -> Result<(), RenderError> {
-        self.scene_depth_set = DescriptorSet::new(
-            self.descriptor_set_allocator.clone(),
-            self.scene_depth_set.layout().clone(),
-            [scene_depth(&self.gbuffer, &self.ssao_sampler)],
-            [],
-        )
-        .map_err(|e| RenderError::from(Box::<dyn std::error::Error>::from(e)))?;
         let inputs = self.pass_inputs();
         for pass in self.passes_mut() {
             let name = pass.name();
@@ -904,6 +897,13 @@ impl DeferredRenderer {
 
         // Shared resources every pass samples from: recreate first.
         self.gbuffer = GBuffer::new(self.device.clone(), self.allocator.clone(), width, height)?;
+        self.scene_depth_set = DescriptorSet::new(
+            self.descriptor_set_allocator.clone(),
+            self.scene_depth_set.layout().clone(),
+            [scene_depth(&self.gbuffer, &self.ssao_sampler)],
+            [],
+        )
+        .map_err(|e| RenderError::from(Box::<dyn std::error::Error>::from(e)))?;
         self.hdr_target = create_hdr_target(self.allocator.clone(), width, height)?;
 
         // Phase 1: each pass recreates its own size-dependent targets.
@@ -923,8 +923,7 @@ impl DeferredRenderer {
         // Phase 2: rebind cross-pass references against the new resources.
         self.rebind_passes()?;
 
-        // Composite/grid framebuffers are keyed to external target images
-        // and reference the old G-buffer depth — drop them.
+        // They are of target images of the old size.
         self.framebuffer_cache.clear();
 
         Ok(())
@@ -1109,7 +1108,7 @@ impl DeferredRenderer {
         self.last_frame.record(camera);
         let last_camera = self.last_frame.camera().copied();
         self.render_counters.has_last_frame = last_camera.is_some().into();
-        // The jitter goes into every pass, so that what they draw agrees with
+        // The jitter goes into every pass of the scene, so that what they draw agrees with
         // the depth (`FrameUniforms::new` puts it into the mesh passes' own).
         let camera_pos = camera.position;
         let clip_from_relative =

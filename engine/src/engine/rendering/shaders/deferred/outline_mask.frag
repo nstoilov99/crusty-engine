@@ -16,6 +16,7 @@ layout(push_constant) uniform OutlineMaskParams {
 layout(location = 0) out vec4 covered;
 
 void main() {
-    float seen = is_in_front() ? 1.0 : 0.0;
+    // The object is in the scene's depth too. At 100 m this is about 1 cm.
+    float seen = is_in_front(1e-4) ? 1.0 : 0.0;
     covered = params.is_first != 0 ? vec4(1.0, seen, 0.0, 0.0) : vec4(0.0, 0.0, 1.0, seen);
 }

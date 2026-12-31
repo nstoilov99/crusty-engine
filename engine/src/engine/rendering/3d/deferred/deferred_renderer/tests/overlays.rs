@@ -44,6 +44,10 @@ fn lit(picture: &[[u8; 4]]) -> usize {
     picture.iter().filter(|pixel| pixel[1] > 8).count()
 }
 
+fn is_black(picture: &[[u8; 4]]) -> bool {
+    picture.iter().all(|&[r, g, b, _]| [r, g, b] == [0; 3])
+}
+
 fn turned(entity: hecs::Entity, mesh: &GpuMesh) -> Thing<'_> {
     Thing {
         entity,
@@ -139,6 +143,24 @@ fn a_line_on_a_surface_does_not_flicker_and_one_behind_it_is_not_seen() {
     let still = stage.picture();
     eprintln!("{} of {whole} pixels are seen", lit(&still));
     assert!(whole > 50 && lit(&still) * 2 > whole);
+    // One that goes on past the cube, and where the cube is or is not, all around a pixel.
+    let past = [[
+        PLACE + Vec3::new(5.0, -9.0, -1.0),
+        PLACE + Vec3::new(5.0, 9.0, 1.0),
+    ]];
+    stage.lines = lines(&stage, &past, true);
+    stage.draw(&camera, &things);
+    let past_still = stage.picture();
+    let covered: Vec<_> = stage.depth().iter().map(|&depth| depth > 0.0).collect();
+    let [width, height] = SIZE.map(|side| side as usize);
+    let is_edge = |pixel: usize| {
+        let (x, y) = (pixel % width, pixel / width);
+        let rows = y.saturating_sub(1)..=(y + 1).min(height - 1);
+        let mut around =
+            rows.flat_map(|y| (x.max(1) - 1..=(x + 1).min(width - 1)).map(move |x| y * width + x));
+        around.any(|other| covered[other] != covered[pixel])
+    };
+    assert!(lit(&past_still) > 50, "{} pixels", lit(&past_still));
     for sample in 0..SAMPLES {
         stage.jitter = jitter(sample);
         stage.lines = lines(&stage, &near, true);
@@ -147,6 +169,12 @@ fn a_line_on_a_surface_does_not_flicker_and_one_behind_it_is_not_seen() {
         stage.lines = lines(&stage, &far, true);
         stage.draw(&camera, &things);
         assert_eq!(lit(&stage.picture()), 0, "behind it, sample {sample}");
+        stage.lines = lines(&stage, &past, true);
+        stage.draw(&camera, &things);
+        let picture = stage.picture();
+        let off = (0..picture.len()).filter(|&at| picture[at] != past_still[at]);
+        let off = off.filter(|&at| !is_edge(at)).count();
+        assert_eq!(off, 0, "past it, sample {sample}");
     }
 }
 
@@ -173,10 +201,53 @@ fn a_floor_on_the_ground_hides_the_grid() {
         stage.jitter = Vec2::ZERO;
         stage.draw(&camera, &[]);
         assert!(lit(&stage.picture()) > 1000, "there is a grid");
-        for sample in 0..SAMPLES {
-            stage.jitter = jitter(sample);
+        for jitter in [Vec2::ZERO].into_iter().chain((0..SAMPLES).map(jitter)) {
+            stage.jitter = jitter;
             stage.draw(&camera, &[floor]);
-            assert_eq!(lit(&stage.picture()), 0, "{direction}, sample {sample}");
+            assert!(is_black(&stage.picture()), "{direction}, {jitter}");
         }
+    }
+}
+
+/// Its surface reaches past the picture on all sides.
+#[test]
+fn a_line_across_the_picture_does_not_flicker_at_the_border() {
+    let Some(mut stage) = dark() else {
+        return;
+    };
+    let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+    let [entity] = some_entities();
+    let slope = Thing {
+        entity,
+        mesh: &cube,
+        model: Mat4::from_translation(PLACE)
+            * Mat4::from_rotation_z(0.6)
+            * Mat4::from_rotation_y(0.4)
+            * Mat4::from_scale(Vec3::new(1.0, 200.0, 200.0)),
+        palette: &[],
+    };
+    // A hair before the surface, so that only a wrong depth hides it.
+    let on_it = |y, z| slope.model.transform_point3(Vec3::new(-0.52, y, z));
+    let across = [
+        [on_it(-0.2, -0.1), on_it(0.2, 0.1)],
+        [on_it(0.004, -0.2), on_it(-0.004, 0.2)],
+    ];
+    let camera = front().view();
+    stage.lines = lines(&stage, &across, true);
+    stage.draw(&camera, &[slope]);
+    let still = stage.picture();
+    let [width, height] = SIZE.map(|side| side as usize);
+    let sides = (0..height).flat_map(|y| [y * width, (y + 1) * width - 1]);
+    let ends = (0..width).chain((height - 1) * width..height * width);
+    for (what, mut border) in [
+        ("a side", Box::new(sides) as Box<dyn Iterator<Item = usize>>),
+        ("the top or bottom", Box::new(ends)),
+    ] {
+        assert!(border.any(|at| still[at][1] > 8), "no line at {what}");
+    }
+    for sample in 0..SAMPLES {
+        stage.jitter = jitter(sample);
+        stage.draw(&camera, &[slope]);
+        assert!(stage.picture() == still, "sample {sample}");
     }
 }

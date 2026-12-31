@@ -1192,7 +1192,7 @@ What anti-aliasing over several frames needs (M16). Only its debug view reads it
   Selection, Play).
 - **Jitter** (`Drawing::jitter`, in render pixels, zero by default) moves the
   picture. It is not in the packet: the main thread does not know which frames were
-  drawn. The renderer puts it in the projection that every pass uses, so what
+  drawn. The renderer puts it in the projection of every pass that draws the scene, so what
   is rebuilt from depth fits. The last camera gets this frame's jitter as well:
   velocity then has none of it, and is exactly zero for a still scene.
 
