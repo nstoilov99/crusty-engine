@@ -1264,6 +1264,13 @@ pub fn tab_icons(
             EditorTab::CurveEditor(_) => "curve",
             EditorTab::BlendSpace(_) => "blend-space",
             EditorTab::Table(_) => "list-view",
+            EditorTab::Asset(AssetDocKind::Material, key) if key.ends_with(".matinst") => {
+                "material-instance"
+            }
+            EditorTab::Asset(AssetDocKind::Material, _) => "material",
+            EditorTab::Asset(AssetDocKind::Texture, _) => "texture",
+            EditorTab::Asset(AssetDocKind::Sound, _) => "audio",
+            EditorTab::Asset(AssetDocKind::Clip, _) => "animation",
             tab if is_document(&tab) => "file",
             _ => return None,
         };

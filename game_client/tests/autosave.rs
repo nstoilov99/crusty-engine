@@ -108,7 +108,9 @@ fn work_of_each_kind_comes_back_after_a_crash() {
     let edits: [&[&str]; 6] = [
         &[r#"Drag(from: Widget("dock/curve:curves|duck_hop.curve/keys/2"), to: At(640, 300))"#],
         &[r#"Drag(from: Widget("dock/graph:graphs|demo.graph/nodes/calc"), to: At(640, 300))"#],
-        &[r#"Click(widget: "dock/blendspace:blendspaces|locomotion.blendspace/samples/1/delete")"#],
+        &[
+            r#"Click(widget: "dock/blendspace:blendspaces|locomotion.blendspace/samples/1/clip/remove")"#,
+        ],
         &[
             r#"Click(widget: "dock/table:data|abilities.table/rows/heal/mana_cost")"#,
             r#"Type("90")"#,
@@ -226,7 +228,7 @@ fn animation_markers_come_back_in_their_tab() {
         r#"AssertWidget(widget: "dock/clip:Defeated.fbx/Markers/markers/1/time")"#,
         r#"Click(widget: "status/unsaved")"#,
         r#"Click(widget: "status/unsaved/Save All")"#,
-        r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#,
+        r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
     ];
     run(&dir, &steps);
     assert!(!content(&dir, "Defeated.fbx.import").contains("events: []"));

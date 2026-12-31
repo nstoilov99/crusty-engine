@@ -37,19 +37,6 @@ pub(super) fn asset_name(path: &str) -> &str {
     }
 }
 
-/// The colour of a picture that is all of one colour, from its RGBA bytes.
-fn flat_color(pixels: &[u8]) -> Option<Color> {
-    let first = pixels.first_chunk::<4>()?;
-    // Enough to tell a plain picture from one with something in it.
-    let step = (pixels.len() / 4 / 64).max(1);
-    let is_near = |pixel: &[u8; 4]| pixel.iter().zip(first).all(|(a, b)| a.abs_diff(*b) <= 3);
-    let mut samples = pixels.as_chunks::<4>().0.iter().step_by(step);
-    let [r, g, b, _] = *first;
-    samples
-        .all(is_near)
-        .then(|| Color::from_srgb_u8(r, g, b, 255))
-}
-
 /// Where the parts of the field are.
 #[derive(Clone, Copy, PartialEq)]
 enum Layout {
@@ -180,13 +167,6 @@ impl<'a> AssetSlot<'a> {
         // The picture of the file is the model, which does not show the clip.
         let thumb_tex = thumb_tex.filter(|_| clip.is_none());
         let icon = type_icon.filter(|_| !path.is_empty());
-        // The picture of a material without textures is one colour, which fills a frame
-        // like nothing at all: it is shown as a ball of that colour.
-        let ball = meta
-            .as_ref()
-            .filter(|_| clip.is_none())
-            .and_then(|m| asset_browser.thumbnails.crusty_rgba(m.id))
-            .and_then(|(pixels, ..)| flat_color(pixels));
 
         let buttons_w = 2.0 * control + GAP;
         let (thumb, name_rect, buttons) = match layout {
@@ -221,13 +201,7 @@ impl<'a> AssetSlot<'a> {
                 Pos2::new(thumb.min.x + 1.0, thumb.min.y + 1.0),
                 Pos2::new(thumb.max.x - 1.0, thumb.max.y - 1.0),
             );
-            if let Some(color) = ball {
-                let radius = (thumb.height() * 0.32).round();
-                ui.painter().circle_filled(thumb.center(), radius, color);
-                let edge = style.palette.stroke_strong;
-                ui.painter()
-                    .circle_stroke(thumb.center(), radius, 1.0, edge);
-            } else if let Some(tex) = thumb_tex {
+            if let Some(tex) = thumb_tex {
                 ui.ctx_mut().paint.push(PaintCmd::Image {
                     rect: inner,
                     uv_min: Pos2::new(0.0, 0.0),
@@ -648,18 +622,5 @@ mod tests {
         assert_eq!(asset_name("Cube"), "Cube");
         assert_eq!(asset_name(".hidden"), ".hidden");
         assert_eq!(asset_name(""), "");
-    }
-
-    #[test]
-    fn only_a_picture_of_one_colour_is_a_ball() {
-        let gray = [40, 44, 48, 255].repeat(64 * 64);
-        assert!(flat_color(&gray).is_some());
-        let mut checker = gray.clone();
-        checker[4 * 64 * 32..4 * 64 * 32 + 3].copy_from_slice(&[200, 30, 30]);
-        // One pixel in thousands is still a picture.
-        let step = (checker.len() / 4 / 64).max(1);
-        assert_eq!((64 * 32) % step, 0, "the changed pixel is a sample");
-        assert!(flat_color(&checker).is_none());
-        assert!(flat_color(&[]).is_none());
     }
 }

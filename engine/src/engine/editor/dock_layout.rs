@@ -70,14 +70,10 @@ impl EditorTab {
             | EditorTab::GraphEditor(key)
             | EditorTab::CurveEditor(key)
             | EditorTab::BlendSpace(key)
-            | EditorTab::Table(key) => {
+            | EditorTab::Table(key)
+            | EditorTab::Asset(_, key) => {
                 let stem = std::path::Path::new(key).file_stem();
                 stem.map_or(key.clone(), |name| name.to_string_lossy().to_string())
-            }
-            EditorTab::Asset(kind, key) => {
-                let stem = std::path::Path::new(key).file_stem();
-                let name = stem.map_or(key.into(), |name| name.to_string_lossy());
-                format!("{} \u{2014} {name}", kind.name())
             }
             EditorTab::GraphDetails => "Details".to_string(),
             EditorTab::GraphVariables => "Variables".to_string(),

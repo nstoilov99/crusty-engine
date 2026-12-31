@@ -502,7 +502,7 @@ fn a_material_is_saved_from_its_tab() {
     }
     let dir = project("unsaved-material", &["materials/floor.material"]);
     const METALLIC: &str = "dock/material:materials|floor.material/Surface/Metallic";
-    let saved = r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#;
+    let saved = r#"AssertWidget(widget: "status/unsaved", exists: false)"#;
     let steps = [
         r#"Click(widget: "dock/assets/search")"#,
         r#"Type("floor.material")"#,

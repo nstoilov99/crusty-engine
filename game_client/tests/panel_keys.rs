@@ -9,6 +9,8 @@ mod common;
 use common::project::{content, editor_on, project, run};
 use common::{scratch, stderr, vulkan_support};
 
+/// The asset is in it, and the browser shows one folder at a time.
+const OPEN_THE_FOLDER: &str = r#"Click(widget: "dock/assets/items/models")"#;
 const CLICK_THE_ASSET: &str = r#"Click(widget: "dock/assets/items/models|Duck.glb")"#;
 const CLICK_THE_DUCK: &str = r#"Click(widget: "dock/hierarchy/entities/Duck")"#;
 
@@ -21,6 +23,7 @@ fn delete_and_duplicate_act_on_the_panel_clicked_last() {
     run(
         &dir,
         &[
+            OPEN_THE_FOLDER,
             CLICK_THE_ASSET,
             CLICK_THE_DUCK,
             r#"Tap(key: KeyD, with: [ControlLeft])"#,
@@ -524,6 +527,7 @@ fn the_bottom_panel_is_found_where_it_was_moved() {
             r#"Drag(from: Widget("dock/tabs/console"), to: Widget("dock/tabs/inspector"))"#,
             r#"Drag(from: Widget("dock/tabs/profiler"), to: Widget("dock/tabs/hierarchy"))"#,
             r#"Drag(from: Widget("dock/tabs/assets"), to: Widget("dock/tabs/profiler"))"#,
+            OPEN_THE_FOLDER,
             CLICK_THE_ASSET,
             r#"AssertWidget(widget: "dock/tabs/assets", checked: true)"#,
             HIDE_THE_PANEL,
@@ -860,6 +864,7 @@ fn hiding_the_panel_does_not_interrupt_other_edits() {
             r#"AssertWidget(widget: "dock/hierarchy/entities/Duck/rename")"#,
             r#"Tap(key: Escape)"#,
             HIDE_THE_PANEL,
+            OPEN_THE_FOLDER,
             CLICK_THE_ASSET,
             r#"Tap(key: Delete)"#,
             r#"AssertWidget(widget: "dock/assets/Delete Asset/Cancel")"#,
