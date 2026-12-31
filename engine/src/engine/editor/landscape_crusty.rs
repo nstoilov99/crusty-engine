@@ -41,8 +41,8 @@ pub(super) fn landscape_section(
     icons: &HashMap<String, TextureId>,
     keymap: &Keymap,
 ) {
-    let icon = icons.get("terrain").copied();
-    section(ui, Bar::new(icon, "Landscape"), |ui| {
+    // The icon of the world is in the header above it.
+    section(ui, Bar::new(None, "Landscape"), |ui| {
         let mode = &mut *landscape.mode;
         let line = control_line(ui);
         let active = usize::from(mode.paints);

@@ -6,13 +6,10 @@
 //! by hairlines, how much is unsaved with Save beside it, and whether the game
 //! runs.
 
-use std::collections::HashMap;
-
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
-use crusty_gui::paint::TextureId;
 use crusty_gui::response::Response;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
@@ -43,7 +40,6 @@ pub struct StatusBarCtx<'a> {
     pub unsaved: &'a [UnsavedItem],
     pub save: SaveTarget<'a>,
     pub play: PlayView,
-    pub icons: &'a HashMap<String, TextureId>,
     /// The chord of `view.toggle_bottom_panel`, for the chips' tooltips.
     pub bottom_panel_key: Option<&'a str>,
 }
@@ -107,18 +103,12 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     // the same three names twice would only take room.
     let chips = !ctx.dock_state.is_bottom_panel_showing();
     for tab in BOTTOM_PANELS {
-        let Some((label, icon, own_colors)) = chip_look(&tab) else {
+        let Some(label) = chip_label(&tab) else {
             continue;
         };
         let is_console = tab == EditorTab::Console;
-        let chip = Chip {
-            tab,
-            label,
-            icon,
-            own_colors,
-        };
         if chips {
-            x = panel_chip(ui, &mut ctx, x, chip_y, chip);
+            x = panel_chip(ui, &mut ctx, x, chip_y, tab, label);
         }
         if is_console {
             x = message_counts(ui, &mut ctx, x, cy);
@@ -321,8 +311,7 @@ fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, Men
         (None, true) => format!("Save {}{key}", save.name),
         (None, false) => format!("Save {}{key}\nNothing to save.", save.name),
     };
-    let icon = if save.unsaved { "save-changes" } else { "save" };
-    let mut button = bar_button(ctx.icons.get(icon), "Save")
+    let mut button = bar_button(None, "Save")
         .ghost()
         .enabled(save.blocked.is_none())
         .tooltip(tooltip);
@@ -330,7 +319,7 @@ fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, Men
         // As something that cannot be used, since there is nothing to save. A click still
         // saves: a scene without a file gets its name that way.
         let quiet = ui.style().palette.text_disabled;
-        button = button.text_color(quiet).icon_tint(quiet);
+        button = button.text_color(quiet);
     } else if save.blocked.is_none() {
         button = button.text_color(ui.style().palette.text);
     }
@@ -344,42 +333,30 @@ fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, Men
     (rect.min.x, action)
 }
 
-/// Label and icon of a bottom panel's chip. The flag says whether the icon has
-/// colours of its own (`docs/editor-ui-style.md` ▸ Drawing an icon in a panel);
-/// the others take the text colour.
-fn chip_look(tab: &EditorTab) -> Option<(&'static str, &'static str, bool)> {
+/// The word on the chip of a bottom panel.
+fn chip_label(tab: &EditorTab) -> Option<&'static str> {
     match tab {
-        EditorTab::AssetBrowser => Some(("Assets", "grid-view", false)),
-        EditorTab::Console => Some(("Console", "list-view", false)),
-        EditorTab::Profiler => Some(("Profiler", "profiler", true)),
+        EditorTab::AssetBrowser => Some("Assets"),
+        EditorTab::Console => Some("Console"),
+        EditorTab::Profiler => Some("Profiler"),
         _ => None,
     }
 }
 
-/// What one panel toggle chip shows.
-struct Chip<'a> {
-    tab: EditorTab,
-    label: &'a str,
-    icon: &'a str,
-    /// The icon is drawn in colours of its own, not the text colour.
-    own_colors: bool,
-}
-
 /// One toggle chip; returns the next cursor x.
-fn panel_chip(ui: &mut Ui, ctx: &mut StatusBarCtx, x: f32, y: f32, spec: Chip) -> f32 {
-    let Chip {
-        tab,
-        label,
-        icon,
-        own_colors,
-    } = spec;
+fn panel_chip(
+    ui: &mut Ui,
+    ctx: &mut StatusBarCtx,
+    x: f32,
+    y: f32,
+    tab: EditorTab,
+    label: &str,
+) -> f32 {
     let style = ui.style();
     let font = style.fonts.body;
-    let icon_tex = ctx.icons.get(icon).copied();
-    let icon_w = if icon_tex.is_some() { 21.0 } else { 0.0 };
     let label_w = ui.text_mut().measure(label, font, None).x;
 
-    let chip = Rect::from_min_size(Pos2::new(x, y), Vec2::new(icon_w + label_w + 18.0, CHIP_H));
+    let chip = Rect::from_min_size(Pos2::new(x, y), Vec2::new(label_w + 18.0, CHIP_H));
     let id = ui.alloc_id(("status_chip", label));
     let resp = ui.interact(id, chip);
 
@@ -396,20 +373,8 @@ fn panel_chip(ui: &mut Ui, ctx: &mut StatusBarCtx, x: f32, y: f32, spec: Chip) -
     // As bright as Save beside them: a button, where the gray words of the bar
     // only say what goes on.
     let text_col = style.palette.text;
-    if let Some(tex) = icon_tex {
-        let center = Pos2::new(chip.min.x + 9.0 + 8.0, chip.center().y);
-        let tint = if own_colors {
-            super::icons::own_colors(false)
-        } else {
-            text_col
-        };
-        super::icons::paint_icon(ui, tex, center, 16.0, tint);
-    }
     ui.painter().text(
-        Pos2::new(
-            chip.min.x + 9.0 + icon_w,
-            chip.center().y - font * 1.25 * 0.5,
-        ),
+        Pos2::new(chip.min.x + 9.0, chip.center().y - font * 1.25 * 0.5),
         label,
         font,
         text_col,
@@ -527,7 +492,7 @@ mod tests {
     #[test]
     fn every_bottom_panel_has_a_chip() {
         for tab in BOTTOM_PANELS {
-            assert!(chip_look(&tab).is_some(), "{tab:?}");
+            assert!(chip_label(&tab).is_some(), "{tab:?}");
         }
     }
 }

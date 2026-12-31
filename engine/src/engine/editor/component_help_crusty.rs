@@ -822,11 +822,6 @@ fn page_title(
         x += WAY;
     }
     x += 8.0;
-    if let Some(&icon) = icons.get(icon_of(&ty.key)) {
-        let center = Pos2::new(x + 10.0, middle);
-        paint_icon(ui, icon, center, 20.0, own_colors(false));
-        x += 28.0;
-    }
     let (title, medium) = (label_of(&ty.key), FontFamily::Medium);
     let size = ui
         .painter()
