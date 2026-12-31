@@ -73,139 +73,283 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
         rect,
         data,
         |ui, rect, data| {
-            let h = ui.style().metrics.control_height;
-            let mut frame = fit;
-            ui.add_space(4.0);
-            ui.row(h, |ui| {
-                ui.add_space(6.0);
-                ui.name_next("frame");
-                frame |= Button::new("").icon(icons.get("focus").copied()).ghost().exact_size(Vec2::splat(h)).tooltip("Frame (F)").show(ui).clicked;
-                let label = match data.view {MeshView::Material=>"Material",MeshView::Clay=>"Clay",MeshView::Wireframe=>"Wireframe"};
-                ui.name_next("view menu");
-                let button=Button::new(label).caret().tooltip("View options").show(ui);
-                let menu=id.with("view menu");
-                if button.clicked {Popup::toggle(ui,menu);}
-                Popup::new(menu,button.rect,160.0).show(ui,|ui|{
-                    ui.menu_group_header("Shading");
-                    ui.menu_radio("Material",&mut data.view,MeshView::Material);
-                    ui.menu_radio("Clay",&mut data.view,MeshView::Clay);
-                    if data.preview.as_ref().is_some_and(|p|p.framebuffer.device().enabled_features().fill_mode_non_solid) {
-                        ui.menu_radio("Wireframe",&mut data.view,MeshView::Wireframe);
-                    }
-                    ui.menu_group_header("Show");
-                    ui.menu_check("Bounds",None,&mut data.show_bounds);
-                    if data.preview.as_ref().and_then(|p|p.bind.as_ref()).is_some_and(|b|!b.skeleton.is_empty()){
-                        ui.menu_check("Skeleton",None,&mut data.show_skeleton);
-                    }
-                });
-            });
+            let frame = view_toolbar(ui, data, icons, id, fit);
             let view = Rect::from_min_max(Pos2::new(rect.min.x, ui.cursor().y + 4.0), rect.max);
             preview(ui, view, id, data, texture, frame);
         },
         |ui, data| {
-            let mut changes = data.changes.clone();
-            data.highlight = None;
-            section(ui, "Materials", |ui| {
-                let slots = &mut changes.slots;
-                let mut remove = None;
-                if slots.is_empty() {
-                    Label::new("No materials assigned").show(ui);
-                }
-                for (i, slot) in slots.iter_mut().enumerate() {
-                    let original = data
-                        .original.slots
-                        .get(i)
-                        .filter(|s| s.name == slot.name)
-                        .map(|s| s.material_path.as_str())
-                        .unwrap_or_default();
-                    let removable = data
-                        .preview
-                        .as_ref()
-                        .is_some_and(|p| !p.mesh_indices.is_empty() && i >= p.mesh_indices.len());
-                    let pid = id.with(("slot",i));
-                    let changed = original != slot.material_path;
-                    let st=ui.style();
-                    let h=st.metrics.control_height;
-                    let label = ui.allocate(Vec2::new(ui.available_size().x,h));
-                    let text=if changed {st.palette.text} else {st.palette.text_secondary};
-                    super::pick_list::name_text(ui,label.min.x,label,label.width()-h,&slot.name,text);
-                    if ui.contains_pointer(label) {ui.tooltip_for(label,&slot.name);}
-                    if removable || changed {
-                        let (key,tip) = if removable {("delete","Remove slot".to_owned())}else{("undo",format!("Revert to {}",if original.is_empty(){"None"}else{asset_label(original)}))};
-                        let rect = Rect::from_min_size(Pos2::new(label.max.x-h,label.min.y),Vec2::splat(h));
-                        let tint=if removable && ui.contains_pointer(rect) {super::theme::Palette::invariant_status().error}else{st.palette.text_secondary};
-                        ui.name_next(&format!("{} {key}",slot.name));
-                        if Button::new("").icon(icons.get(key).copied()).icon_tint(tint).tooltip(tip).ghost().at(rect).show(ui).clicked {
-                            if removable {remove = Some(i);}else{slot.material_path = original.to_string();}
-                        }
-                    }
-                    let field = AssetSlot {
-                        window_thumbs: float_thumbs,
-                        ..AssetSlot::new(pid, &slot.name, &[AssetType::Material])
-                    };
-                    let area=Rect::from_min_size(ui.cursor(),Vec2::new(ui.available_size().x,field.height(ui,ui.available_size().x)));
-                    if let Some(path)=field.show(ui,&slot.material_path,asset_browser,icons) {
-                        slot.material_path=path;
-                    }
-                    if ui.ctx().memory.focused_widget==Some(pid.with("field")) || ui.contains_pointer(area) || Popup::is_open(ui,pid) {
-                        data.highlight=Some(i);
-                    }
-                }
-                if let Some(i) = remove {
-                    slots.remove(i);
-                }
-                ui.name_next("Add slot");
-                if Button::new("Add Slot")
-                    .icon(icons.get("add").copied())
+            details(ui, data, id, asset_browser, icons, float_thumbs);
+        },
+    );
+}
+
+fn view_toolbar(
+    ui: &mut Ui,
+    data: &mut MeshEditorData,
+    icons: &HashMap<String, TextureId>,
+    id: Id,
+    fit: bool,
+) -> bool {
+    let h = ui.style().metrics.control_height;
+    let mut frame = fit;
+    ui.add_space(4.0);
+    ui.row(h, |ui| {
+        ui.add_space(6.0);
+        ui.name_next("frame");
+        frame |= Button::new("")
+            .icon(icons.get("focus").copied())
+            .ghost()
+            .exact_size(Vec2::splat(h))
+            .tooltip("Frame (F)")
+            .show(ui)
+            .clicked;
+        let label = match data.view {
+            MeshView::Material => "Material",
+            MeshView::Clay => "Clay",
+            MeshView::Wireframe => "Wireframe",
+        };
+        ui.name_next("view menu");
+        let button = Button::new(label).caret().tooltip("View options").show(ui);
+        let menu = id.with("view menu");
+        if button.clicked {
+            Popup::toggle(ui, menu);
+        }
+        Popup::new(menu, button.rect, 160.0).show(ui, |ui| {
+            ui.menu_group_header("Shading");
+            ui.menu_radio("Material", &mut data.view, MeshView::Material);
+            ui.menu_radio("Clay", &mut data.view, MeshView::Clay);
+            if data.preview.as_ref().is_some_and(|p| {
+                p.framebuffer
+                    .device()
+                    .enabled_features()
+                    .fill_mode_non_solid
+            }) {
+                ui.menu_radio("Wireframe", &mut data.view, MeshView::Wireframe);
+            }
+            ui.menu_group_header("Show");
+            ui.menu_check("Bounds", None, &mut data.show_bounds);
+            if data
+                .preview
+                .as_ref()
+                .and_then(|p| p.bind.as_ref())
+                .is_some_and(|b| !b.skeleton.is_empty())
+            {
+                ui.menu_check("Skeleton", None, &mut data.show_skeleton);
+            }
+        });
+    });
+    frame
+}
+
+fn details(
+    ui: &mut Ui,
+    data: &mut MeshEditorData,
+    id: Id,
+    asset_browser: &mut AssetBrowserPanel,
+    icons: &HashMap<String, TextureId>,
+    float_thumbs: Option<&HashMap<AssetId, TextureId>>,
+) {
+    let path = data.mesh_path.clone();
+    let mut changes = data.changes.clone();
+    data.highlight = None;
+    section(ui, "Materials", |ui| {
+        let slots = &mut changes.slots;
+        let mut remove = None;
+        if slots.is_empty() {
+            Label::new("No materials assigned").show(ui);
+        }
+        for (i, slot) in slots.iter_mut().enumerate() {
+            let original = data
+                .original
+                .slots
+                .get(i)
+                .filter(|s| s.name == slot.name)
+                .map(|s| s.material_path.as_str())
+                .unwrap_or_default();
+            let removable = data
+                .preview
+                .as_ref()
+                .is_some_and(|p| !p.mesh_indices.is_empty() && i >= p.mesh_indices.len());
+            let pid = id.with(("slot", i));
+            let changed = original != slot.material_path;
+            let st = ui.style();
+            let h = st.metrics.control_height;
+            let label = ui.allocate(Vec2::new(ui.available_size().x, h));
+            let text = if changed {
+                st.palette.text
+            } else {
+                st.palette.text_secondary
+            };
+            super::pick_list::name_text(
+                ui,
+                label.min.x,
+                label,
+                label.width() - h,
+                &slot.name,
+                text,
+            );
+            if ui.contains_pointer(label) {
+                ui.tooltip_for(label, &slot.name);
+            }
+            if removable || changed {
+                let (key, tip) = if removable {
+                    ("delete", "Remove slot".to_owned())
+                } else {
+                    (
+                        "undo",
+                        format!(
+                            "Revert to {}",
+                            if original.is_empty() {
+                                "None"
+                            } else {
+                                asset_label(original)
+                            }
+                        ),
+                    )
+                };
+                let rect =
+                    Rect::from_min_size(Pos2::new(label.max.x - h, label.min.y), Vec2::splat(h));
+                let tint = if removable && ui.contains_pointer(rect) {
+                    super::theme::Palette::invariant_status().error
+                } else {
+                    st.palette.text_secondary
+                };
+                ui.name_next(&format!("{} {key}", slot.name));
+                if Button::new("")
+                    .icon(icons.get(key).copied())
+                    .icon_tint(tint)
+                    .tooltip(tip)
+                    .ghost()
+                    .at(rect)
                     .show(ui)
                     .clicked
                 {
-                    let mut n = slots.len() + 1;
-                    while slots.iter().any(|slot| slot.name == format!("Slot {n}")) {
-                        n += 1;
+                    if removable {
+                        remove = Some(i);
+                    } else {
+                        slot.material_path = original.to_string();
                     }
-                    ui.ctx_mut().memory.focused_widget=Some(id.with(("slot",slots.len())).with("field"));
-                    slots.push(MaterialSlot {
-                        name: format!("Slot {n}"),
-                        material_path: String::new(),
-                    });
                 }
+            }
+            let field = AssetSlot {
+                window_thumbs: float_thumbs,
+                ..AssetSlot::new(pid, &slot.name, &[AssetType::Material])
+            };
+            let area = Rect::from_min_size(
+                ui.cursor(),
+                Vec2::new(
+                    ui.available_size().x,
+                    field.height(ui, ui.available_size().x),
+                ),
+            );
+            if let Some(path) = field.show(ui, &slot.material_path, asset_browser, icons) {
+                slot.material_path = path;
+            }
+            if ui.ctx().memory.focused_widget == Some(pid.with("field"))
+                || ui.contains_pointer(area)
+                || Popup::is_open(ui, pid)
+            {
+                data.highlight = Some(i);
+            }
+        }
+        if let Some(i) = remove {
+            slots.remove(i);
+        }
+        ui.name_next("Add slot");
+        if Button::new("Add Slot")
+            .icon(icons.get("add").copied())
+            .show(ui)
+            .clicked
+        {
+            let mut n = slots.len() + 1;
+            while slots.iter().any(|slot| slot.name == format!("Slot {n}")) {
+                n += 1;
+            }
+            ui.ctx_mut().memory.focused_widget = Some(id.with(("slot", slots.len())).with("field"));
+            slots.push(MaterialSlot {
+                name: format!("Slot {n}"),
+                material_path: String::new(),
             });
-            let mut apply=false;
-            if is_source(&path) {
-                section(ui, "Import", |ui| {
-                    let h=ui.style().metrics.control_height;
-                    FormRow::new("Source").no_reset().show(ui,|ui|{
-                        let file=Rect::from_min_size(ui.cursor(),Vec2::new(ui.available_size().x-h-6.0,h));
-                        let file=ui.allocate(file.size());
-                        ReadSlot::new(asset_label(&path)).why(&path).show_in(ui,file);
-                        ui.name_next("reveal source");
-                        if Button::new("").icon(icons.get("folder-open").copied()).exact_size(Vec2::splat(h)).ghost().tooltip("Show source in file manager").show(ui).clicked{
-                            asset_browser.events.push(AssetBrowserEvent::RevealInExplorer {path:path.clone().into()});
-                        }
-                    });
-                    import_fields(ui,&mut changes.settings,&data.original.settings,&path,data.has_clips);
-                    let pending = changes.settings!=data.original.settings;
-                    if let Some(why)=&data.import_error {Note::new(why).warning().show(ui);}
-                    if pending {Note::new("Saving or reimporting rebuilds the mesh and clips. The source stays intact.").show(ui);}
-                    let revert=Button::new("Revert").blocked((!pending).then_some("Import settings match the source settings"));
-                    let reimport=Button::new("Reimport").icon(icons.get("refresh").copied()).tooltip("Save assignments and rebuild from the source");
-                    match ButtonBar::new().right(revert).right(if pending {reimport.primary()} else {reimport}).show(ui) {
-                        Some(0)=>changes.settings.clone_from(&data.original.settings),
-                        Some(1)=>apply=true,
-                        _=>{}
+        }
+    });
+    let mut apply = false;
+    if is_source(&path) {
+        section(ui, "Import", |ui| {
+            let h = ui.style().metrics.control_height;
+            FormRow::new("Source")
+                .label_width(102.0)
+                .no_reset()
+                .show(ui, |ui| {
+                    let file = Rect::from_min_size(
+                        ui.cursor(),
+                        Vec2::new(ui.available_size().x - h - 6.0, h),
+                    );
+                    let file = ui.allocate(file.size());
+                    ReadSlot::new(asset_label(&path))
+                        .why(&path)
+                        .show_in(ui, file);
+                    ui.name_next("reveal source");
+                    if Button::new("")
+                        .icon(icons.get("folder-open").copied())
+                        .exact_size(Vec2::splat(h))
+                        .ghost()
+                        .tooltip("Show source in file manager")
+                        .show(ui)
+                        .clicked
+                    {
+                        asset_browser
+                            .events
+                            .push(AssetBrowserEvent::RevealInExplorer {
+                                path: path.clone().into(),
+                            });
                     }
                 });
+            import_fields(
+                ui,
+                &mut changes.settings,
+                &data.original.settings,
+                &path,
+                data.has_clips,
+            );
+            let pending = changes.settings != data.original.settings;
+            if let Some(why) = &data.import_error {
+                Note::new(why).warning().show(ui);
             }
-            data.edit(changes);
-            if apply {
-                match data.save() {
-                    Ok(_) => asset_browser.events.push(AssetBrowserEvent::Reimport {path:path.clone().into()}),
-                    Err(error) => data.import_error=Some(error.to_string()),
-                }
+            if pending {
+                Note::new(
+                    "Saving or reimporting rebuilds the mesh and clips. The source stays intact.",
+                )
+                .show(ui);
             }
-        },
-    );
+            let revert = Button::new("Revert")
+                .blocked((!pending).then_some("Import settings match the source settings"));
+            let reimport = Button::new("Reimport")
+                .icon(icons.get("refresh").copied())
+                .tooltip("Save assignments and rebuild from the source");
+            match ButtonBar::new()
+                .right(revert)
+                .right(if pending {
+                    reimport.primary()
+                } else {
+                    reimport
+                })
+                .show(ui)
+            {
+                Some(0) => changes.settings.clone_from(&data.original.settings),
+                Some(1) => apply = true,
+                _ => {}
+            }
+        });
+    }
+    data.edit_settings(changes, ui.ctx().input.pointer_down);
+    if apply {
+        match data.save() {
+            Ok(_) => asset_browser.events.push(AssetBrowserEvent::Reimport {
+                path: path.clone().into(),
+            }),
+            Err(error) => data.import_error = Some(error.to_string()),
+        }
+    }
 }
 
 fn import_fields(
@@ -308,7 +452,9 @@ fn import_fields(
             original.import_animations,
         ),
     ] {
-        if label == "Animations" && !has_clips {
+        if label == "Animations"
+            && (!has_clips && old || path.to_ascii_lowercase().ends_with(".obj"))
+        {
             continue;
         }
         if row(label, help)

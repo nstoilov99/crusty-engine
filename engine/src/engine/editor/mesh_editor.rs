@@ -573,6 +573,7 @@ pub struct MeshEditorData {
     pub changes: MeshChanges,
     pub original: MeshChanges,
     pub stack: EditStack<MeshEdit>,
+    scrubbing: bool,
     pub view: MeshView,
     pub has_clips: bool,
     pub highlight: Option<usize>,
@@ -602,6 +603,7 @@ impl MeshEditorData {
             original: changes.clone(),
             changes,
             stack: EditStack::new(),
+            scrubbing: false,
             view: MeshView::Material,
             has_clips: !import.clips.is_empty(),
             highlight: None,
@@ -630,11 +632,27 @@ impl MeshEditorData {
     }
 
     pub fn edit(&mut self, after: MeshChanges) {
+        self.edit_settings(after, false);
+    }
+
+    /// Keep a continuous scale drag in one undo step.
+    pub fn edit_settings(&mut self, after: MeshChanges, held: bool) {
         if after == self.changes {
+            self.scrubbing &= held;
             return;
         }
+        let dragging = held && after.settings.scale != self.changes.settings.scale;
         let before = std::mem::replace(&mut self.changes, after.clone());
-        self.stack.record(MeshEdit { before, after });
+        if let Some(last) = self
+            .stack
+            .last_unsaved()
+            .filter(|_| dragging && self.scrubbing)
+        {
+            last.after = after;
+        } else {
+            self.stack.record(MeshEdit { before, after });
+        }
+        self.scrubbing = dragging;
         self.changed();
     }
 
@@ -723,6 +741,24 @@ mod tests {
             ..data.changes.clone()
         });
         assert!(!data.stack.can_redo());
+    }
+
+    #[test]
+    fn one_scale_drag_takes_one_undo() {
+        let mut data = MeshEditorData::new("test".into(), ImportFile::default());
+        let initial = data.changes.clone();
+        let mut edits = initial.clone();
+        for scale in [0.2, 0.4, 0.5] {
+            edits.settings.scale = scale;
+            data.edit_settings(edits.clone(), true);
+        }
+        data.edit_settings(edits.clone(), false);
+        edits.settings.scale = 0.75;
+        data.edit_settings(edits, true);
+        data.undo();
+        assert_eq!(data.changes.settings.scale, 0.5);
+        data.undo();
+        assert!(data.changes == initial && !data.dirty);
     }
 
     #[test]
