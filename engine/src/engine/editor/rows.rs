@@ -11,22 +11,23 @@ use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::widgets::{
-    decimals_of, show_tooltip_for, with_unit_of, Button, Checkbox, ColorField, ComboBox, DragValue,
-    EyedropperState, Popup, SelectableValue, TextEdit, MIXED,
+    decimals_of, format_number, show_tooltip_for, with_unit_of, Button, Checkbox, ColorField,
+    ComboBox, DragValue, EyedropperState, Popup, SelectableValue, TextEdit, MIXED,
 };
 use glam::Quat;
 use hecs::Entity;
 use schema::{Angle, Case, Choice, Field, Int, Kind, Shape, Step, Type, Value};
 
 use super::asset_browser::AssetBrowserPanel;
-use super::asset_field_crusty::AssetField;
+use super::asset_field_crusty::{asset_name, AssetField};
 use super::commands::Turn;
+use super::hierarchy_crusty::CHANGED_DOT;
 use super::input_names::{InputName, InputNameField, InputPick};
 use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
 use super::pick_list::{line_text, Pick, PickField, PickList, Picked};
 use super::row_layout::{
-    axis_colors, center_checkbox, draw_label, icon_button, label_width, sentence, End, LabelOf,
-    END_W, FIELD_H, GAP, ICON_BUTTON, LABEL_ABOVE_H,
+    axis_colors, center_checkbox, draw_label, icon_button, in_words, label_width, sentence, End,
+    LabelOf, END_W, FIELD_H, GAP, ICON_BUTTON, LABEL_ABOVE_H,
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
@@ -37,9 +38,9 @@ use crate::engine::scene::links::{is_of_the_place, Part, TRANSFORM};
 pub(super) const INDENT: f32 = 10.0;
 /// A field across which a drag goes through more than this is too coarse to hit anything.
 const RANGE_SPAN: f64 = 200.0;
-/// A field with less room than this shows too little of its number. Three of them have
-/// that much beside the label in a panel that is 340 wide.
-const NARROW: f32 = 50.0;
+/// A field with less room than this has its number close to the letter of its axis: three of them
+/// are below the label then.
+const NARROW: f32 = 64.0;
 /// The same for a checkbox with a letter.
 const NARROW_SWITCH: f32 = 34.0;
 
@@ -194,6 +195,8 @@ pub(super) struct Rows<'a> {
     /// says where one of them is not the same, and an edit is for all.
     pub others: Cow<'a, [Value]>,
     pub back: Back,
+    /// What was there before somebody changed it while the game runs: its row has a mark.
+    pub was: Vec<Was>,
     path: Vec<Step>,
     /// The field below the pointer.
     pub pointed: Option<Vec<Step>>,
@@ -202,6 +205,43 @@ pub(super) struct Rows<'a> {
     /// What the panel is searched for: the labels show where it is in them.
     pub mark: &'a str,
     requests: Vec<Request>,
+}
+
+/// A place in the value that somebody changed while the game runs.
+#[derive(Clone)]
+pub(super) struct Was {
+    pub path: Vec<Step>,
+    /// `None` if it was not the same in all of several objects.
+    pub old: Option<Option<Value>>,
+}
+
+impl Was {
+    /// Those of `all` that are about the place `at`, for a [`stand_in`](Rows::stand_in) with the
+    /// field `field`. `default`: what is there while nobody set it.
+    pub fn of_stand_in(all: &[Self], at: &[Step], field: &Field) -> Vec<Self> {
+        let here = [Step::Field(field.key.clone())];
+        let one = |it: &Self| {
+            if let Some(rest) = it.path.strip_prefix(at) {
+                let path = [&here[..], rest].concat();
+                let or_default = |old: Option<Value>| {
+                    let is_all = rest.is_empty();
+                    old.or_else(|| is_all.then(|| field.default.clone()))
+                };
+                let old = it.old.clone().map(or_default);
+                return Some(Self { path, old });
+            }
+            let rest = at.strip_prefix(&it.path[..])?;
+            let old = it.old.as_ref().map(|old| {
+                let old = old.as_ref().and_then(|old| old.at(rest));
+                Some(old.unwrap_or(&field.default).clone())
+            });
+            Some(Self {
+                path: here.to_vec(),
+                old,
+            })
+        };
+        all.iter().filter_map(one).collect()
+    }
 }
 
 /// What a row shows, beside the value.
@@ -227,6 +267,8 @@ pub(super) struct About<'a> {
     pub help_key: &'a str,
     /// See [`LabelOf::mark`].
     pub mark: &'a str,
+    /// Of a value that somebody changed while the game runs: `Was 4.0`.
+    pub was: &'a str,
     /// How many objects the row stands for: a new value is for all of them. 0 if it is only
     /// to read.
     pub count: usize,
@@ -249,6 +291,7 @@ impl<'a> About<'a> {
             is_changed: false,
             help_key: "",
             mark: "",
+            was: "",
             count: 0,
             is_mixed: false,
         }
@@ -268,6 +311,7 @@ impl<'a> About<'a> {
             is_changed: false,
             help_key: "",
             mark: "",
+            was: "",
             count: 0,
             is_mixed: false,
         }
@@ -354,7 +398,7 @@ fn more_of(about: &About<'_>) -> String {
         0 | 1 => String::new(),
         count => format!("A new value is for all {count} entities"),
     };
-    let parts = [of_all, limits, key];
+    let parts = [about.was.to_string(), of_all, limits, key];
     let parts: Vec<_> = parts.iter().filter(|it| !it.is_empty()).cloned().collect();
     parts.join("  \u{b7}  ")
 }
@@ -457,6 +501,30 @@ pub(super) fn cell_widths(width: f32, count: usize) -> (f32, f32) {
     }
 }
 
+/// How many decimals numbers side by side have, each in a field with the letter of its axis
+/// that is this wide: as many as the one that needs most, or as fit in all of them. `None` if
+/// each is better off alone.
+pub(super) fn common_decimals(ui: &mut Ui, numbers: &[f32], width: f32) -> Option<usize> {
+    const MOST: usize = 3;
+    if numbers.iter().any(|it| !it.is_finite()) {
+        return None;
+    }
+    let used = |number: &f32| {
+        let text = format_number(*number, 1, MOST);
+        text.split_once('.').map_or(0, |(_, digits)| digits.len())
+    };
+    let used = numbers.iter().map(used).max()?;
+    (1..=used).rev().find(|digits| {
+        numbers.iter().all(|number| {
+            let text = format_number(*number, *digits, *digits);
+            // Something small is not shown as nothing.
+            let is_none = !text.contains(|c| matches!(c, '1'..='9'));
+            let is_right = !is_none || format_number(*number, 1, MOST) == "0.0";
+            is_right && DragValue::axis_width(ui, &text) <= width
+        })
+    })
+}
+
 /// Whether the word for values that are not the same has room in the field of an axis that
 /// is this wide.
 pub(super) fn mixed_fits(ui: &mut Ui, width: f32) -> bool {
@@ -479,12 +547,17 @@ fn vector(
     let last = numbers.len().saturating_sub(1);
     // One row says it in one way: the dash in all, where the word has no room in one.
     let is_dash = !mixed_fits(ui, each);
+    let same: Vec<f32> = (numbers.iter().zip(mixed))
+        .filter_map(|(number, mixed)| (!mixed).then_some(*number))
+        .collect();
+    let digits = common_decimals(ui, &same, each);
     let numbers = numbers.iter_mut().enumerate();
     let is_new = numbers.map(|(place, number)| {
         let (before, mixed) = (*number, mixed[place]);
         let width = if place == last { most } else { each };
         let field = look(drag(ui, DragValue::new(number)).width(width)).mixed(mixed);
         let field = field.mixed_dash(is_dash).unit_elsewhere(unit);
+        let field = field.shown_decimals(digits);
         let out = match axes.get(place) {
             Some((name, color)) => {
                 ui.name_next(&name.to_lowercase());
@@ -531,6 +604,32 @@ pub(super) fn numbers(value: &Value) -> Option<Vec<f32>> {
     items.iter().map(number).collect()
 }
 
+/// Of several that were not the same.
+const WAS_SEVERAL: &str = "Changed while playing";
+
+/// The number as its field has it, or another value in words.
+fn in_unit(value: &Value, unit: &str) -> String {
+    match value {
+        Value::F32(number) => with_unit_of(&format_number(*number, 1, 3), unit),
+        value => in_words(value),
+    }
+}
+
+/// Whether the button at the end of a row is there only while the pointer is in the row. Most
+/// objects are made with other values than the defaults of their components: an arrow in each
+/// of these rows would say that somebody changed them, as the one to the prefab does.
+fn is_quiet(end: Option<End<'_>>) -> bool {
+    matches!(end, Some(End::Reset(_)))
+}
+
+/// At the left of a row whose value somebody changed while the game runs. `at`: where the row
+/// begins, in the middle of its height.
+pub(super) fn changed_mark(ui: &mut Ui, at: Pos2) {
+    let color = ui.style().palette.accent_active;
+    let at = Pos2::new(at.x - 8.0, at.y);
+    ui.painter().circle_filled(at, CHANGED_DOT * 0.5, color);
+}
+
 impl<'a> Rows<'a> {
     pub fn new(
         id: Id,
@@ -551,6 +650,7 @@ impl<'a> Rows<'a> {
             only_set: false,
             others: Cow::Borrowed(&[]),
             back: Back::ToDefault,
+            was: Vec::new(),
             path: Vec::new(),
             pointed: None,
             help_key: "",
@@ -599,6 +699,8 @@ impl<'a> Rows<'a> {
         let default = is_set.then_some(End::Reset(&field.default));
         let back = self.back.clone();
         let (is_own, end) = self.end_at(&back, &here, value, default);
+        let was = self.was_at(&here, field, shown);
+        let was = was.as_deref();
         let top = ui.cursor();
         self.below(Step::Field(field.key.clone()), |rows| {
             let earlier = rows.requests.len();
@@ -607,6 +709,7 @@ impl<'a> Rows<'a> {
                 is_changed: is_own || matches!(end, Some(End::Reset(_))),
                 help_key: rows.help_key,
                 mark: rows.mark,
+                was: was.unwrap_or_default(),
                 count: rows.others.len() + 1,
                 ..About::of(label, field)
             };
@@ -646,10 +749,96 @@ impl<'a> Rows<'a> {
                 rows.requests.push(request);
             }
         });
+        if was.is_some() {
+            let end = ui.cursor().y - GAP;
+            // Of a choice the first row, and the fields of its case are below that.
+            let is_one = !matches!(shown, Value::Choice(..));
+            let y = if is_one {
+                (top.y + end) * 0.5
+            } else {
+                top.y + FIELD_H * 0.5
+            };
+            changed_mark(ui, Pos2::new(top.x, y));
+        }
         // One in it was first.
         if self.pointed.is_none() && is_pointed(ui, top) {
             self.pointed = Some(here);
         }
+    }
+
+    /// `Was 4.0`, if somebody changed the value in the row of `field` while the game runs. What
+    /// has rows of its own in it is marked there.
+    fn was_at(&self, here: &[Step], field: &Field, now: &Value) -> Option<String> {
+        let mut kind = &field.kind;
+        while let Kind::Optional(inner) = kind {
+            kind = inner;
+        }
+        let above = self.was.iter().find(|it| here.starts_with(&it.path));
+        if let Some(was) = above {
+            let Some(old) = &was.old else {
+                return Some(WAS_SEVERAL.into());
+            };
+            let rest = &here[was.path.len()..];
+            let old = match rest {
+                [] => old.as_ref(),
+                rest => old.as_ref().and_then(|it| it.at(rest)),
+            };
+            let old = old.unwrap_or(&Value::None);
+            let is_same = match (old, now) {
+                (Value::Choice(old, _), Value::Choice(now, _)) => old == now,
+                (old, now) => old == now,
+            };
+            let has_rows = matches!(old, Value::Struct(_));
+            return (!is_same && !has_rows).then(|| self.was_text(kind, &field.unit, old));
+        }
+        if matches!(now, Value::Struct(_) | Value::Choice(..)) {
+            return None;
+        }
+        let parts: Vec<_> = (self.was.iter())
+            .filter(|it| it.path.starts_with(here))
+            .collect();
+        parts.first()?;
+        let mut whole = now.clone();
+        let mut axes = Vec::new();
+        for was in parts {
+            let Some(old) = &was.old else {
+                return Some(WAS_SEVERAL.into());
+            };
+            let rest = &was.path[here.len()..];
+            if let (Kind::Vector(_), [Step::Index(at)], Some(old)) = (kind, rest, old) {
+                let axis = ["X", "Y", "Z", "W"].get(*at).copied().unwrap_or_default();
+                axes.push(format!("{axis} {}", in_unit(old, &field.unit)));
+            }
+            whole.put(rest, old.clone());
+        }
+        // The game may have moved the other axes since.
+        Some(match axes.is_empty() {
+            true => self.was_text(kind, &field.unit, &whole),
+            false => format!("Was {}", axes.join(", ")),
+        })
+    }
+
+    fn was_text(&self, kind: &Kind, unit: &str, old: &Value) -> String {
+        const DEGREES: &str = "\u{b0}";
+        let degrees = |angle: f32| in_unit(&Value::F32(angle), DEGREES);
+        let text = match (kind, old) {
+            (_, Value::Text(text)) if text.is_empty() => "none".into(),
+            (Kind::Asset(_), Value::Text(path)) => asset_name(path).into(),
+            (Kind::Entity { .. }, Value::Text(id)) => match self.objects.find(id) {
+                Some(object) => object.name,
+                None => "another entity".into(),
+            },
+            (Kind::Angle(Angle::Radians), Value::F32(angle)) => degrees(angle.to_degrees()),
+            (Kind::Angle(_), Value::F32(angle)) => degrees(*angle),
+            (Kind::Rotation, old) if is_vector(old, 4) => {
+                let turn = Quat::from_slice(&numbers(old).unwrap_or_default());
+                let angles = quaternion_to_euler_degrees(&turn).map(degrees);
+                angles.join(", ")
+            }
+            (Kind::Color(_), _) => "another color".into(),
+            (_, old) => in_unit(old, unit),
+        };
+        format!("Was {text}")
     }
 
     /// Whether one of the values at `path` is its own and not that of its prefab, and the
@@ -1102,7 +1291,11 @@ impl<'a> Rows<'a> {
                 show_tooltip_for(ui, room, &format!("{MIXED}\n{}", more_of(about)));
             }
             let result = value(self, ui, room);
-            let show = |end: End<'_>| end.show(ui, self.id, line, self.icons);
+            let is_shown = !is_quiet(end) || ui.contains_pointer(line);
+            let show = |end: End<'_>| {
+                let tip = end.tip_for(about.label, about.count);
+                end.show_with(ui, self.id, line, self.icons, tip, is_shown)
+            };
             (end.is_some_and(show), result)
         })
     }
@@ -1125,6 +1318,8 @@ impl<'a> Rows<'a> {
             mixed,
             is_changed: about.is_changed,
             end,
+            count: about.count,
+            is_quiet_end: is_quiet(end),
             ..AssetField::new(self.id, about.label, types)
         };
         let (clicked, new) = field.show(ui, path, self.assets, self.icons);

@@ -17,13 +17,13 @@ use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetField;
 use super::edits::Targets;
 use super::icons::{own_colors, paint_icon};
-use super::inspector_crusty::{ground, help_row};
+use super::inspector_crusty::help_row;
 use super::instance_look::{changes, line_of, Line};
 use super::instances::Target;
 use super::object_values_crusty::SceneObjects;
 use super::pick_list::line_text;
 use super::prefab_apply::{part_there, Applied};
-use super::property_panel::{chevron, BODY_X, CHEVRON_X};
+use super::property_panel::{chevron, section, Bar};
 use super::read_rows::{read_out, slot, word, ReadRows};
 use super::row_layout::{icon_button, END_W, FIELD_H, GAP, TO_PREFAB};
 use super::theme::Palette;
@@ -35,6 +35,8 @@ use crate::engine::scene::links::Override;
 
 /// Of the line that says what a change is about.
 const PLACE_H: f32 = 20.0;
+/// Of the mark that opens the list, before the count.
+const FOLD_W: f32 = 14.0;
 /// Of the two buttons of a change, each in a line of its own.
 const ARROW: f32 = 20.0;
 /// What a change says that the prefab has no place for.
@@ -89,24 +91,15 @@ pub(super) fn instance_strip(
         icons,
         asked: None,
     };
-    let (top, below) = (ui.cursor().y, ui.ctx().paint.len());
-    ui.add_space(6.0);
-    ui.named("Instance", |ui| {
-        ui.horizontal(|ui| {
-            ui.add_space(BODY_X);
-            ui.vertical(|ui| {
-                match strip.at {
-                    [] => strip.prefab(ui, assets),
-                    _ => strip.prefab_inside(ui, around, assets),
-                }
-                strip.trouble(ui);
-                strip.changes(ui, is_open, assets);
-            });
-        });
+    section(ui, Bar::new(strip.icon("prefab"), "Instance"), |ui| {
+        match strip.at {
+            [] => strip.prefab(ui, assets),
+            _ => strip.prefab_inside(ui, around, assets),
+        }
+        strip.trouble(ui);
+        strip.changes(ui, is_open, assets);
     });
-    let asked = strip.asked;
-    ground(ui, top, below, ui.style().palette.header);
-    asked
+    strip.asked
 }
 
 struct Strip<'a> {
@@ -150,7 +143,7 @@ impl Strip<'_> {
             no_locate: true,
             ..AssetField::new(self.id("prefab of"), "Prefab", &[AssetType::Prefab])
         };
-        let line = field.line(ui.available_size().x);
+        let line = field.line(ui.available_size().x, self.prefab);
         let line = line.translate(ui.cursor().to_vec2());
         let (_, new) = field.show(ui, self.prefab, assets, self.icons);
         // Somebody can paste nothing.
@@ -194,7 +187,7 @@ impl Strip<'_> {
             no_locate: true,
             ..AssetField::new(self.id("prefab of"), "Prefab", &[AssetType::Prefab])
         };
-        let line = field.line(ui.available_size().x);
+        let line = field.line(ui.available_size().x, self.prefab);
         let line = line.translate(ui.cursor().to_vec2());
         field.show(ui, self.prefab, assets, self.icons);
         self.open(ui, line);
@@ -255,7 +248,7 @@ impl Strip<'_> {
         let apply = apply.enabled(self.changes.iter().any(can_apply));
         let apply_w = apply.desired_size(ui).x.ceil();
         let font = ui.style().fonts.body;
-        let text_w = ui.painter().measure_text(&text, font, None).x;
+        let text_w = FOLD_W + ui.painter().measure_text(&text, font, None).x;
         let width = ui.available_size().x;
         // In a narrow panel the two buttons are below the count: nothing of them is cut.
         let buttons_w = apply_w + GAP + revert_w;
@@ -271,8 +264,7 @@ impl Strip<'_> {
         let revert_at = Rect::from_min_size(revert_at, Vec2::new(revert_w, FIELD_H));
         let apply_at = Pos2::new(revert_at.min.x - GAP - apply_w, buttons_y);
         let apply_at = Rect::from_min_size(apply_at, Vec2::new(apply_w, FIELD_H));
-        // Left of the words, as in the title of a section.
-        let fold = Pos2::new(row.min.x - BODY_X, row.min.y);
+        let fold = row.min;
         let buttons_x = match count {
             0 => end,
             _ if is_below => end,
@@ -288,11 +280,13 @@ impl Strip<'_> {
             (count, true) if count > 0 => style.palette.text,
             _ => style.palette.text_secondary,
         };
+        let mut text_x = row.min.x;
         if count > 0 {
-            let at = Pos2::new(row.min.x - BODY_X + CHEVRON_X, fold.center().y);
+            let at = Pos2::new(row.min.x + 5.0, fold.center().y);
             chevron(ui, at, *is_open, resp.hovered);
+            text_x += FOLD_W;
         }
-        line_text(ui, row.min.x, fold, fold.max.x - row.min.x, &text, color);
+        line_text(ui, text_x, fold, fold.max.x - text_x, &text, color);
         if let Some(node) = ui.record(fold_id, WidgetKind::Header, &text, fold) {
             node.checked = Some(*is_open);
         }

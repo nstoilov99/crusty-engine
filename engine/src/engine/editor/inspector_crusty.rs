@@ -41,7 +41,7 @@ use super::object_values::ObjectPick;
 use super::object_values_crusty::{object_value_rows, read_object_values, SceneObjects};
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
-use super::play_edits::why_fixed;
+use super::play_edits::{why_fixed, PlayEdits, WasBefore};
 use super::prefab_apply::Applied;
 use super::property_panel::{header, rows_area, section, Bar, BarAction, Header, Tile, BODY_X};
 use super::read_rows::{
@@ -52,7 +52,7 @@ use super::row_layout::{
     LABEL_ABOVE_H, MARGIN,
 };
 use super::rows::{
-    field_label, is_hidden, is_pointed, unknown, Back, Colors, Edit, OfPrefab, Request, Rows,
+    field_label, is_hidden, is_pointed, unknown, Back, Colors, Edit, OfPrefab, Request, Rows, Was,
 };
 use super::sculpt_mode::Landscape;
 use super::search_field::{search_field, SEARCH_H};
@@ -145,6 +145,8 @@ pub struct InspectorPanelCtx<'a> {
     pub input: &'a InputActionSet,
     /// What was applied to a prefab that is not saved since.
     pub waiting: &'a [Applied],
+    /// What was changed while the game runs.
+    pub in_game: &'a PlayEdits,
 }
 
 /// Draw the inspector into the dock tab's content rect (physical pixels).
@@ -187,6 +189,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 settings,
                 input,
                 waiting,
+                in_game,
             } = ctx;
             panel.physics_inactive = *physics_inactive;
             panel.scripting_inactive = *scripting_inactive;
@@ -244,6 +247,10 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                     scene: *scene,
                     registry,
                     entities: selection.all(),
+                },
+                was: match read_only {
+                    true => in_game.was_before(*scene, registry, selection.all()),
+                    false => Vec::new(),
                 },
                 parts: match fixed.is_some() {
                     true => Vec::new(),
@@ -341,7 +348,7 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, mod
             ui.painter().text_family(at, &id, font, dim, None, mono);
             if read_only {
                 let small = Rect::from_min_max(small.min, Pos2::new(end - 6.0, small.max.y));
-                say_playing(ui, small, shown.fixed);
+                say_playing(ui, small, shown.fixed, shown.was.len());
                 return;
             }
             let registry = shown.targets.registry.iter();
@@ -352,7 +359,7 @@ fn render_header(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>, mod
             }
         }
         _ if read_only => {
-            say_playing(ui, small, shown.fixed);
+            say_playing(ui, small, shown.fixed, shown.was.len());
             return;
         }
         // More than there is room for.
@@ -443,7 +450,7 @@ fn render_scene_settings(
     let header = header(ui, tile);
     if read_only {
         header.say(ui, name, "");
-        say_playing(ui, header.small, Some(OF_PROJECT));
+        say_playing(ui, header.small, Some(OF_PROJECT), 0);
     } else {
         header.say(ui, name, about);
     }
@@ -936,6 +943,8 @@ struct Shown<'a> {
     targets: Targets<'a>,
     /// Which part of an instance each of them is.
     parts: Vec<Option<ShownPart>>,
+    /// What somebody changed of them while the game runs.
+    was: Vec<WasBefore>,
 }
 
 struct ShownPart {
@@ -987,6 +996,30 @@ impl Shown<'_> {
             some if some == self.parts.len() => Back::ToPrefab(prefabs.into()),
             _ => Back::Nowhere,
         }
+    }
+
+    /// What was in the component `key` before somebody changed it while the game runs.
+    fn was_of(&self, key: &str) -> Vec<Was> {
+        let mut all: Vec<(Was, usize)> = Vec::new();
+        for it in self.was.iter().filter(|it| *it.component == *key) {
+            match all.iter_mut().find(|(was, _)| was.path == it.path) {
+                Some((was, count)) => {
+                    was.old.take_if(|old| *old != it.old);
+                    *count += 1;
+                }
+                None => {
+                    let (path, old) = (it.path.clone(), Some(it.old.clone()));
+                    all.push((Was { path, old }, 1));
+                }
+            }
+        }
+        // Those that nobody changed have the value of now, which is another one.
+        let count_of_all = self.ids.len();
+        let all = all.into_iter().map(|(was, count)| Was {
+            old: was.old.filter(|_| count == count_of_all),
+            ..was
+        });
+        all.collect()
     }
 
     /// Whether something in the rows of this component is not as in the prefab.
@@ -1253,6 +1286,9 @@ fn running_components(
         let fields = shown_fields(panel, shown, component.ty, &title, &live, true);
         let fields = fields.unwrap_or_default();
         if !fields.is_empty() && !live.is_empty() {
+            // What it is doing, before how much.
+            let mut fields = fields;
+            fields.sort_by_key(|it| it.kind != Kind::Bool);
             lives.push(Live {
                 ty: component.ty,
                 title: title.clone(),
@@ -1272,9 +1308,7 @@ fn running_components(
             ..Bar::new(None, if paused { PAUSED } else { LIVE })
         };
         section(ui, bar, |ui| {
-            for live in &lives {
-                live_rows(ui, panel, shown, &objects, live, paused);
-            }
+            live_section(ui, panel, shown, &objects, &mut lives, paused)
         });
     }
     for (ty, title, mut fields, values) in all {
@@ -1283,8 +1317,11 @@ fn running_components(
         };
         let key = &ty.key;
         let fixed = shown.why_fixed(key);
+        let was_changed = shown.was.iter().any(|it| it.component == *key);
         let bar = Bar {
-            is_changed: shown.is_changed(ty),
+            is_changed: shown.is_changed(ty) || was_changed,
+            // The head says it if all of them are.
+            fixed: fixed.filter(|_| shown.fixed.is_none()),
             mark: &shown.search,
             more: Some(shown.icon("more")),
             action: cannot_copy(&values).is_none().then_some(COPY_LIVE),
@@ -1353,7 +1390,46 @@ fn running_components(
     }
 }
 
-/// The name of one component in the live block, then its states and its numbers.
+/// What the game does with the components, of which the first rows are enough for most.
+fn live_section(
+    ui: &mut Ui,
+    panel: &mut InspectorPanel,
+    shown: &Shown<'_>,
+    objects: &SceneObjects<'_>,
+    lives: &mut Vec<Live<'_>>,
+    paused: bool,
+) {
+    const FIRST: usize = 6;
+    let id = Id::new("inspector live rows");
+    let shows_all = ui.ctx().memory.data_get(id).copied().unwrap_or(false);
+    let count: usize = lives.iter().map(|live| live.fields.len()).sum();
+    // What somebody searched for is there.
+    let can_fold = count > FIRST && shown.search.is_empty();
+    if can_fold && !shows_all {
+        let mut room = FIRST;
+        for live in lives.iter_mut() {
+            live.fields.truncate(room);
+            room -= live.fields.len();
+        }
+        lives.retain(|live| !live.fields.is_empty());
+    }
+    for live in lives.iter() {
+        live_rows(ui, panel, shown, objects, live, paused);
+    }
+    if can_fold {
+        let label = match shows_all {
+            true => "Show Less".to_string(),
+            false => format!("Show {} More", count - FIRST),
+        };
+        // The game keeps the keys.
+        let button = Button::new(label).name("more").takes_focus(false);
+        if button.show(ui).clicked {
+            ui.ctx_mut().memory.data_insert(id, !shows_all);
+        }
+    }
+}
+
+/// The name of one component in the live block, then its values.
 fn live_rows(
     ui: &mut Ui,
     panel: &mut InspectorPanel,
@@ -1373,13 +1449,8 @@ fn live_rows(
     rows.is_live = true;
     // At rest its numbers have the decimals that their fields have.
     rows.is_moving = !paused;
-    let is_switch = |it: &&&Field| it.kind == Kind::Bool;
-    let switches: Vec<&Field> = live.fields.iter().filter(is_switch).copied().collect();
     ui.named(&live.title, |ui| {
-        if !switches.is_empty() {
-            rows.switches(ui, &switches, value);
-        }
-        for field in live.fields.iter().filter(|it| it.kind != Kind::Bool) {
+        for field in &live.fields {
             rows.field(ui, field, value.field(&field.key));
         }
     });
@@ -1536,23 +1607,34 @@ fn shown_fields<'a>(
     (all || !fields.is_empty()).then_some(fields)
 }
 
-/// Says once for the whole panel what becomes of an edit while the game runs, or `fixed`, why
-/// there can be none: in the small line of the header, so that no row is lower than before.
+/// Says once for the whole panel what becomes of the `changed` values while the game runs, or
+/// `fixed`, why there can be none: in the small line of the header, so that no row is lower than before.
 /// The keys and the state itself are in the picture.
-fn say_playing(ui: &mut Ui, line: Rect, fixed: Option<&str>) {
+fn say_playing(ui: &mut Ui, line: Rect, fixed: Option<&str>, changed: usize) {
     let style = ui.style();
     let (font, color) = (style.fonts.body, style.palette.text);
     let mut painter = ui.painter();
-    let (name, texts) = match fixed {
-        Some(_) => ("read-only", ["Read-only while the game runs", "Read-only"]),
-        None => (
-            "playing",
-            ["Playing. Values go back at Stop", "Values go back at Stop"],
+    let (name, texts) = match (fixed, changed) {
+        (Some(_), _) => (
+            "read-only",
+            ["Read only while playing".to_string(), "Read only".into()],
         ),
+        (None, 0) => (
+            "playing",
+            [
+                "Stop resets what you change".into(),
+                "Stop resets changes".into(),
+            ],
+        ),
+        (None, count) => {
+            let them = if count == 1 { "it" } else { "them" };
+            let long = format!("{count} changed, Stop resets {them} unless kept");
+            ("playing", [long, format!("{count} changed, reset at Stop")])
+        }
     };
     // The longest that has room.
-    let fits = |text: &&str| painter.measure_text(text, font, None).x <= line.width();
-    let text = texts.into_iter().find(fits).unwrap_or(texts[1]);
+    let fits = |text: &&String| painter.measure_text(text, font, None).x <= line.width();
+    let text = texts.iter().find(fits).unwrap_or(&texts[1]);
     let height = painter.measure_text(text, font, None).y;
     // Larger than the line below a name is: up from where that ends.
     let at = Pos2::new(line.min.x, line.max.y - height);
@@ -1564,10 +1646,7 @@ fn say_playing(ui: &mut Ui, line: Rect, fixed: Option<&str>) {
     if ui.contains_pointer(all) {
         let tip = match fixed {
             Some(why) => format!("{}\n{why}", texts[0]),
-            None => format!(
-                "{}\nChange what you like while the game runs. After Stop you can keep it.",
-                texts[0]
-            ),
+            None => format!("{}\nAfter Stop you choose which of them to keep.", texts[0]),
         };
         show_tooltip_for(ui, all, &tip);
     }
@@ -1778,6 +1857,7 @@ fn component_rows(
     rows.mark = &shown.search;
     rows.others = Cow::Borrowed(others);
     rows.back = back.clone();
+    rows.was = shown.was_of(key);
     let mut pointed = None;
     let mut requests = Vec::new();
     // Those of the fields that took what somebody typed.
@@ -2069,6 +2149,7 @@ fn material_rows(
         let mut each = all.iter().zip(&in_prefabs);
         each.all(|(it, prefab)| it.slot_as_in(place, prefab).is_some())
     };
+    let was = std::mem::take(&mut rows.was);
     let mut request = None;
     for place in 0..count {
         let shown = |it: &Materials<'_>| Value::Text(it.shown(place).into());
@@ -2090,6 +2171,7 @@ fn material_rows(
                 Back::ToPrefab(each.collect())
             }
         };
+        rows.was = was_in_slot(&was, &path, place, &slot, first);
         for asked in rows.stand_in(ui, &label, &slot, now.as_ref(), others_shown, back) {
             let mut new = match asked {
                 Request::Edit(edit) => {
@@ -2114,7 +2196,34 @@ fn material_rows(
             }));
         }
     }
+    rows.was = was;
     request
+}
+
+/// What one slot showed before somebody changed it while the game runs. `path`: of the list.
+fn was_in_slot(
+    was: &[Was],
+    path: &[Step],
+    place: usize,
+    slot: &Field,
+    now: &Materials<'_>,
+) -> Vec<Was> {
+    let slot_path = [path, &[Step::Index(place)]].concat();
+    let old = was.iter().find_map(|it| {
+        if it.path == slot_path {
+            return Some(it.old.clone());
+        }
+        (it.path == path).then(|| {
+            let old = it.old.as_ref()?;
+            let old = Materials {
+                list: old.as_ref(),
+                own: now.own.clone(),
+            };
+            Some(Some(Value::Text(old.shown(place).into())))
+        })
+    });
+    let path = vec![Step::Field(slot.key.clone())];
+    old.map(|old| Was { path, old }).into_iter().collect()
 }
 
 /// What the effect looks like to begin with.
@@ -2412,6 +2521,7 @@ mod tests {
         mode: PlayMode,
         is_online: bool,
         width: f32,
+        in_game: PlayEdits,
     }
 
     impl Screen {
@@ -2437,6 +2547,7 @@ mod tests {
                 mode: PlayMode::Edit,
                 is_online: false,
                 width: 400.0,
+                in_game: PlayEdits::default(),
             })
         }
 
@@ -2512,6 +2623,7 @@ mod tests {
                 },
                 input: &self.input,
                 waiting: &[],
+                in_game: &self.in_game,
             };
             self.ctx.run_root(&mut self.text, screen_rect, |ui| {
                 inspector_panel(ui, screen_rect, ctx);
@@ -3974,11 +4086,11 @@ mod tests {
         screen.world.remove_one::<RigidBody>(entity).expect("there");
         let light_and_place = kinds(&mut screen, PlayMode::Playing);
         assert_eq!(light_and_place, [true, false, true]);
-        assert_eq!(screen.says("playing"), "Playing. Values go back at Stop");
+        assert_eq!(screen.says("playing"), "Stop resets what you change");
 
         screen.is_online = true;
         assert_eq!(kinds(&mut screen, PlayMode::Playing), [false; 3]);
-        assert_eq!(screen.says("read-only"), "Read-only while the game runs");
+        assert_eq!(screen.says("read-only"), "Read only while playing");
         // One that the game made has no place in the scene.
         screen.is_online = false;
         screen
@@ -3986,6 +4098,50 @@ mod tests {
             .remove_one::<EntityGuid>(entity)
             .expect("there");
         assert_eq!(kinds(&mut screen, PlayMode::Playing), [false; 3]);
+    }
+
+    /// The head counts them, and a bar says that its values are only to read.
+    #[test]
+    fn what_was_changed_while_playing_is_counted() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show_text("RigidBody", "(gravity_scale: 0.5)");
+        let mut parts = screen.registry.build([]);
+        parts.add(PointLight::default()).add(Transform::default());
+        let entity = screen.entity;
+        screen.world.insert(entity, parts.build()).expect("there");
+        screen.mode = PlayMode::Playing;
+        assert_eq!(screen.says("playing"), "Stop resets what you change");
+        assert_eq!(screen.says("Rigid Body/fixed"), "Read only while playing");
+        assert!(!screen.has("Point Light/fixed"));
+        let set = |screen: &mut Screen, field: &str, value: Value| {
+            let change = Change {
+                id: screen.id(),
+                part: crate::engine::editor::Part::Component("PointLight".into()),
+                path: vec![Step::Field(field.to_string().into())],
+                value: Some(value),
+            };
+            let mut doc = SceneDocument {
+                world: &mut screen.world,
+                roots: &mut screen.roots,
+                registry: &screen.registry,
+                files: &crate::engine::assets::asset_source::AssetFiles::game(),
+                path: "",
+            };
+            let step = ChangeCommand::new(vec![change], "Set");
+            screen.in_game.edit(step, &mut doc).expect("set");
+            screen.in_game.finish();
+        };
+        set(&mut screen, "intensity", Value::F32(77.0));
+        let one = "1 changed, Stop resets it unless kept";
+        assert_eq!(screen.says("playing"), one);
+        set(&mut screen, "radius", Value::F32(3.0));
+        let two = "2 changed, Stop resets them unless kept";
+        assert_eq!(screen.says("playing"), two);
+        // In a narrow panel it is still one line.
+        screen.width = 280.0;
+        assert_eq!(screen.says("playing"), "2 changed, reset at Stop");
     }
 
     /// Two walks go through a value, one for fields and one for texts. A row of the one is
@@ -4215,9 +4371,11 @@ mod tests {
         let entity = screen.entity;
         screen.world.insert_one(entity, movement).expect("there");
         screen.at("filter");
+        assert!(!screen.has("Live/Character Movement/Climbing to"));
+        screen.click("Live/more");
         for (field, says) in [
-            ("playing", "Playing. Values go back at Stop"),
-            ("Live/Character Movement/Grounded", "Grounded"),
+            ("playing", "Stop resets what you change"),
+            ("Live/Character Movement/Grounded", "Yes"),
             ("Live/Character Movement/Speed", "1.6 m/s"),
             // It has one decimal on the screen, and a script reads them all.
             ("Live/Character Movement/Velocity/z", "-1.26"),
@@ -4246,15 +4404,14 @@ mod tests {
         let mut old = screen.world.get::<&mut CharacterMovement>(entity);
         *old.as_deref_mut().expect("there") = now;
         drop(old);
-        assert_eq!(screen.says("Live/Character Movement/Grounded"), "Grounded");
+        assert_eq!(screen.says("Live/Character Movement/Grounded"), "Yes");
         assert_eq!(screen.says("Live/Character Movement/Speed"), "1.6 m/s");
         assert_eq!(screen.says("Live/Character Movement/Velocity/x"), "0.0004");
         assert_eq!(screen.text(), text);
 
         screen.click("filter");
         screen.frame(vec![Event::Text("grounded".into())]);
-        // Alone it is a row of its own, with its name as the label.
-        assert_eq!(screen.says("Live/Character Movement/Grounded"), "on");
+        assert_eq!(screen.says("Live/Character Movement/Grounded"), "Yes");
         assert!(!screen.has("Character Movement"), "nothing of it is there");
         for _ in 0..8 {
             screen.key(Key::Backspace);
@@ -4269,10 +4426,7 @@ mod tests {
         assert_eq!(screen.says("Live/Character Movement/Speed"), "Mixed");
         assert_eq!(screen.says("Live/Character Movement/Velocity/y"), "0.0");
         assert_eq!(screen.says("Live/Character Movement/Velocity/x"), "Mixed");
-        assert_eq!(
-            screen.says("Live/Character Movement/Grounded"),
-            "Grounded: Mixed"
-        );
+        assert_eq!(screen.says("Live/Character Movement/Grounded"), "Mixed");
     }
 
     #[test]

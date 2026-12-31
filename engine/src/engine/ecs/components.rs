@@ -97,7 +97,7 @@ pub struct MeshRenderer {
     #[schema(flags("hidden"))]
     pub roughness_factor: f32,
     /// Per-instance emissive factor override (RGB).
-    #[schema(color, flags("hidden"))]
+    #[schema(color, label = "Glow color", flags("hidden"))]
     pub emissive_factor: [f32; 3],
 }
 

@@ -4713,6 +4713,7 @@ impl App {
                                             settings: scene_settings,
                                             input: settings.saved_input(),
                                             waiting: &waiting,
+                                            in_game: &self.editor.play.edits,
                                         },
                                     )
                                 }
@@ -7574,6 +7575,7 @@ impl App {
                                 settings: scene_settings,
                                 input: saved_input,
                                 waiting: &waiting,
+                                in_game: &editor.play.edits,
                             },
                         ),
                         Some(EditorTab::AssetBrowser) => asset_browser_panel(

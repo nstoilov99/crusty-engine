@@ -1160,3 +1160,43 @@ fn what_is_discarded_already_goes_in_its_time() {
     after.discard(start + Duration::from_secs(4));
     assert!(after.is_over(start + Duration::from_secs(5)));
 }
+
+/// For the marks in the Inspector. What the game changes itself has none.
+#[test]
+fn what_was_there_is_known_until_it_is_so_again() {
+    let mut scene = two_lights("was_before");
+    let entity = scene.find(id(1));
+    scene.play();
+    let was = |scene: &Scene| {
+        let (_, edits) = scene.game.as_ref().expect("a game");
+        let view = SceneView::new(&scene.world);
+        let was = edits.was_before(view, &scene.registry, &[entity]);
+        let was = was.into_iter().map(|it| {
+            assert_eq!(it.id, id(1));
+            (it.component.to_string(), it.path, it.old)
+        });
+        was.collect::<Vec<_>>()
+    };
+    scene.game_shines(id(1), 7.0);
+    assert_eq!(was(&scene), []);
+    scene.shine(id(2), 9.0);
+    assert_eq!(was(&scene), [], "it is another one");
+    // The first value, also after several edits of it.
+    scene.shine(id(1), 8.0);
+    scene.shine(id(1), 9.0);
+    let light = || "PointLight".to_string();
+    let intensity = (light(), field(INTENSITY), Some(7.0f32.to_value()));
+    assert_eq!(was(&scene), [intensity.clone()]);
+
+    // Of a vector the axes that are new.
+    let place = Vec3::new(1.0, 9.0, 3.0).to_value();
+    scene.change(id(1), "Transform", field("position"), place);
+    let y = [field("position"), vec![Step::Index(1)]].concat();
+    let y = ("Transform".to_string(), y, Some(2.0f32.to_value()));
+    assert_eq!(was(&scene), [intensity.clone(), y]);
+    scene.step_back(true);
+    assert_eq!(was(&scene), [intensity]);
+    // As it was: by hand, or with an undo.
+    scene.shine(id(1), 7.0);
+    assert_eq!(was(&scene), []);
+}

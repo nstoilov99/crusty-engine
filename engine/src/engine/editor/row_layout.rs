@@ -75,6 +75,20 @@ impl End<'_> {
         line: Rect,
         icons: &HashMap<String, TextureId>,
     ) -> bool {
+        self.show_with(ui, row, line, icons, self.tip(), true)
+    }
+
+    /// The same with another tooltip. One that is not `is_shown` has no picture, and is where
+    /// it is all the same.
+    pub fn show_with(
+        self,
+        ui: &mut Ui,
+        row: Id,
+        line: Rect,
+        icons: &HashMap<String, TextureId>,
+        tip: String,
+        is_shown: bool,
+    ) -> bool {
         // Where `FormRow` has it.
         let at = Pos2::new(line.max.x - END_W + 4.0, line.min.y + 2.0);
         let rect = Rect::from_min_size(at, Vec2::splat(FIELD_H - 4.0));
@@ -91,10 +105,10 @@ impl End<'_> {
             _ => palette.text_secondary,
         };
         let button = Button::new("")
-            .icon(icons.get(self.icon()).copied())
+            .icon(icons.get(self.icon()).copied().filter(|_| is_shown))
             .ghost()
             .icon_tint(tint)
-            .tooltip(self.tip())
+            .tooltip(tip)
             // It goes with the click, and Ctrl+Z must still undo.
             .takes_focus(false)
             .at(rect);
@@ -103,6 +117,15 @@ impl End<'_> {
             button.show(ui).clicked
         });
         clicked
+    }
+
+    /// The tip in the row `label`, whose values are those of so many objects.
+    pub fn tip_for(self, label: &str, count: usize) -> String {
+        let tip = self.tip();
+        match (self, count) {
+            (Self::Remove, _) | (_, 0 | 1) => tip,
+            _ => format!("Reset {} on {count} entities\n{tip}", in_a_sentence(label)),
+        }
     }
 
     pub fn tip(self) -> String {
@@ -169,6 +192,16 @@ pub(super) fn sentence(text: &str) -> String {
         }
     });
     words.collect::<Vec<_>>().join(" ")
+}
+
+/// A label in the middle of a sentence: `position`, but `FOV`.
+fn in_a_sentence(label: &str) -> String {
+    let first = label.split(' ').next().unwrap_or_default();
+    let mut letters = label.chars();
+    match letters.next().filter(|_| !SHORT_WORDS.contains(&first)) {
+        Some(letter) => letter.to_lowercase().chain(letters).collect(),
+        None => label.to_string(),
+    }
 }
 
 /// `fall_speed` as the name of a component: `Fall Speed`. The labels of fields are a
@@ -327,6 +360,16 @@ mod tests {
         for (key, label) in all {
             assert_eq!(sentence(key), label);
         }
+    }
+
+    #[test]
+    fn the_arrow_says_what_it_does_to_several() {
+        let zero = Value::F32(0.0);
+        let tip = |label, count| End::Reset(&zero).tip_for(label, count);
+        assert_eq!(tip("Position", 1), "Back to the default: 0");
+        assert!(tip("Position", 3).starts_with("Reset position on 3 entities\n"));
+        assert!(tip("FOV", 2).starts_with("Reset FOV on 2 entities\n"));
+        assert_eq!(End::Remove.tip_for("Position", 3), "Remove");
     }
 
     #[test]

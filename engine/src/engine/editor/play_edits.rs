@@ -20,7 +20,7 @@ use super::instance_look::field_at;
 use super::row_layout::label_of;
 use super::scene_tab::SceneId;
 use crate::engine::ecs::components::MeshRenderer;
-use crate::engine::ecs::{Name, SceneView};
+use crate::engine::ecs::{ComponentRegistry, Name, SceneView};
 use crate::engine::physics::RigidBody;
 use crate::engine::scene::links::TRANSFORM;
 
@@ -463,6 +463,47 @@ impl PlayEdits {
         Ok(None)
     }
 
+    /// What was there in these objects before somebody changed it, where that is not so now.
+    pub fn was_before(
+        &self,
+        scene: SceneView<'_>,
+        registry: &ComponentRegistry,
+        of: &[Entity],
+    ) -> Vec<WasBefore> {
+        let edits = self.done.iter().chain(&self.open);
+        let mut all: Vec<WasBefore> = Vec::new();
+        for (id, part, put) in edits.flat_map(|edit| edit.back.changes()) {
+            let Part::Component(key) = part else {
+                continue;
+            };
+            let is_known = |it: &WasBefore| {
+                it.id == *id && it.component == *key && put.path.starts_with(&it.path)
+            };
+            // The first edit of a place has what was there when the game began.
+            if all.iter().any(is_known) {
+                continue;
+            }
+            all.push(WasBefore {
+                id: *id,
+                component: key.clone(),
+                path: put.path.clone(),
+                old: match &put.new {
+                    New::Value { value, .. } => Some(value.clone()),
+                    _ => None,
+                },
+            });
+        }
+        let ids: Vec<_> = of.iter().map(|it| scene.id_of(*it)).collect();
+        let is_so = |it: &WasBefore| {
+            let at = ids.iter().position(|id| *id == Some(it.id))?;
+            let component = registry.get(&it.component)?;
+            let now = component.read(scene.world(), of[at])?;
+            Some(now.at(&it.path) == it.old.as_ref())
+        };
+        all.retain(|it| is_so(it) == Some(false));
+        all
+    }
+
     /// What is different with them from the scene `doc`, which is as it was before the game.
     pub fn changed(mut self, doc: &SceneDocument) -> PlayChanges {
         self.finish();
@@ -499,6 +540,15 @@ impl PlayEdits {
         changes.look_again(doc);
         changes
     }
+}
+
+/// A place that somebody changed while the game runs, and what was there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WasBefore {
+    pub id: Uuid,
+    pub component: schema::Name,
+    pub path: Vec<Step>,
+    pub old: Option<Value>,
 }
 
 /// A field that has another value since the game.
