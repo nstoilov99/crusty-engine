@@ -243,6 +243,12 @@ impl<M> MeshManager<M> {
             .and_then(|e| e.indices.first().copied())
     }
 
+    /// Whether its meshes stay until somebody evicts them. Those that only the world streamer
+    /// holds go with the world: who is to draw them for longer pins them too.
+    pub fn is_pinned(&self, path: &str) -> bool {
+        self.path_index.get(path).is_some_and(|it| it.is_pinned)
+    }
+
     /// Gets all GPU mesh slots for a content-relative path.
     pub fn indices_for_path(&self, path: &str) -> Option<&[usize]> {
         self.path_index.get(path).map(|e| e.indices.as_slice())

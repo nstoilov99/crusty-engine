@@ -727,6 +727,8 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
 
 - **A click in the editor goes through a prop** and selects what is behind it, for it is no entity.
 - **A mesh of a kind that changes on the disk shows once the scene is loaded again,** and so does a list of small ones with the same numbers of each kind.
+  A `.mesh` file that an entity or a preview of the editor has too shows once the editor starts again, as it does for them.
+- **Ask `MeshManager::is_pinned` before drawing a mesh for longer than the world is there,** and load it if it is not: one that only a prop has goes with the world, and another takes its slot.
 - **Props that are missing never hold back the ground.** Without a mesh of one kind the world has none at all, and a warning says which; without its list a sector has no small ones.
 - **The pictures of the ground are taken with `--no-props`.** Dense rocks differ more from their whole meshes than the level tolerance allows: 0.9 to 2.4% of the pixels of the
   small big world, for a level may be a pixel off and each rock has an edge. Half a pixel comes to 0.4 to 1.5% and nearly twice the camera's triangles.

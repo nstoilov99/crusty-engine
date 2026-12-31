@@ -16,6 +16,7 @@ use rust_engine::engine::assets::texture::Holds;
 use rust_engine::engine::ecs::components::{MeshRenderer, ModelMaterials};
 use rust_engine::engine::rendering::rendering_3d::material::{MaterialState, MISSING_COLOR};
 use rust_engine::engine::rendering::rendering_3d::{Material, MaterialInstanceDef, MaterialStore};
+use rust_engine::engine::world::StreamedGround;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use vulkano::image::view::ImageView;
@@ -27,8 +28,8 @@ fn needs_own(mr: &MeshRenderer) -> bool {
         && mr.own_materials().is_none()
 }
 
-/// The meshes that entities name and that are not loaded, or whose own materials have yet
-/// to be read. Leaves out `known`, and allocates nothing if there is no other. Those of
+/// The meshes that entities name and that are not loaded for them, or whose own materials have
+/// yet to be read. One that the streamer has for a prop goes with the world. Leaves out `known`, and allocates nothing if there is no other. Those of
 /// streamed ground are left out too: the streamer loads and evicts them.
 #[cfg(not(feature = "editor"))]
 pub fn unresolved_meshes<T>(
@@ -36,7 +37,6 @@ pub fn unresolved_meshes<T>(
     meshes: &rust_engine::engine::rendering::rendering_3d::MeshManager<T>,
     known: &std::collections::HashSet<String>,
 ) -> std::collections::HashSet<String> {
-    use rust_engine::engine::world::StreamedGround;
     let mut unresolved = std::collections::HashSet::new();
     let mut renderers = world.query::<&MeshRenderer>().without::<&StreamedGround>();
     for (_entity, mr) in renderers.iter() {
@@ -45,7 +45,7 @@ pub fn unresolved_meshes<T>(
             continue;
         }
         let own = mr.names_no_material() && needs_own(mr);
-        if own || meshes.first_index_for_path(path).is_none() {
+        if own || !meshes.is_pinned(path) {
             unresolved.insert(path.clone());
         }
     }
@@ -67,10 +67,12 @@ pub fn resolve_mesh_paths(
 ) -> Vec<String> {
     // Collect paths that need resolving
     let mut paths_to_load: Vec<String> = Vec::new();
-    for (_entity, mr) in world.query_mut::<&MeshRenderer>() {
+    let renderers = world.query_mut::<&MeshRenderer>();
+    // Those of streamed ground have no file.
+    for (_entity, mr) in renderers.without::<&StreamedGround>() {
         if !mr.mesh_path.is_empty() && !failed.contains_key(&mr.mesh_path) {
             let meshes = asset_manager.meshes.read();
-            if meshes.first_index_for_path(&mr.mesh_path).is_none() {
+            if !meshes.is_pinned(&mr.mesh_path) {
                 paths_to_load.push(mr.mesh_path.clone());
             }
         }
@@ -271,14 +273,17 @@ fn load_material(
 mod tests {
     use super::*;
     use rust_engine::engine::rendering::rendering_3d::MeshManager;
-    use rust_engine::engine::world::StreamedGround;
 
     #[test]
     fn a_mesh_that_is_spawned_later_is_missing_until_it_is_loaded() {
         let mut world = World::new();
         let mut meshes: MeshManager<u32> = MeshManager::new();
         let none = Default::default();
-        meshes.insert_streamed("__primitive__/cube", vec![1]);
+        let load = |meshes: &mut MeshManager<u32>, path: &str| {
+            let slot = meshes.insert_mesh(1);
+            meshes.register_path(path, vec![slot]);
+        };
+        load(&mut meshes, "__primitive__/cube");
         let renderer = |mesh: &str, materials: &[&str]| MeshRenderer {
             mesh_path: mesh.to_string(),
             material_paths: materials.iter().map(|m| m.to_string()).collect(),
@@ -294,8 +299,12 @@ mod tests {
         assert_eq!(missing, ["hero.mesh".to_string()].into());
         assert!(unresolved_meshes(&world, &meshes, &missing).is_empty());
 
-        // The streamer looks after its cells.
+        // A prop is the same, and nobody else holds its mesh.
         meshes.insert_streamed("hero.mesh", vec![2]);
+        assert_eq!(unresolved_meshes(&world, &meshes, &none), missing);
+        load(&mut meshes, "hero.mesh");
+
+        // The streamer looks after its cells.
         let piece = rust_engine::engine::world::ground::Piece::Cell(glam::IVec2::ZERO);
         let cell = renderer("cell.mesh", &["cell.material"]);
         world.spawn((cell, StreamedGround(piece)));

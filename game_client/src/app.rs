@@ -2779,7 +2779,7 @@ impl App {
                     .mesh_editors
                     .values()
                     .filter(|data| data.preview.is_none())
-                    .filter(|data| meshes.indices_for_path(&data.mesh_path).is_none())
+                    .filter(|data| !meshes.is_pinned(&data.mesh_path))
                     .filter(|data| !self.failed_meshes.1.contains_key(&data.mesh_path))
                     .map(|data| data.mesh_path.clone())
                     .collect()
@@ -2981,10 +2981,7 @@ impl App {
     ) {
         let to_load: Vec<&String> = {
             let meshes = assets.meshes.read();
-            wanted
-                .iter()
-                .filter(|p| meshes.indices_for_path(p).is_none())
-                .collect()
+            wanted.iter().filter(|p| !meshes.is_pinned(p)).collect()
         };
         for path in to_load {
             if let Err(e) = assets.load_model_gpu(path) {
