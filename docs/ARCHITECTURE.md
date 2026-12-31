@@ -2224,14 +2224,16 @@ A scene with a file `world/<scene name>.world.ron` streams its cells of 64 m. AD
 | Heights | `game_shared::terrain` | `Sector` is one `.heights` file, wherever the manifest says; `Terrain` is all of a world, and finds a height or the grid of a cell in it |
 | Lists of props | `game_shared::props` | A `PropKind` in the manifest is a mesh, a material and maybe a mesh to collide with. A `.props` file is a list of places, 28 bytes for each prop, which is no entity: one list for the large ones of the world, one for the small ones of each sector |
 | Sculpting | `game_shared::brush`, `game_shared::sculpt` | What the brush does to the heights: pure code, the same bits on every system. A `Stroke` keeps the ground of its start and gives a `HeightChange`, which knows the cells whose collision changes. |
-| Unsaved ground | `engine/src/engine/editor/ground_edits.rs` | The heights as the open scene has them, and as the files have them. `SculptCommand` is a stroke in the undo history |
-| Landscape mode | `engine/src/engine/editor/sculpt_mode.rs` | The settings of the brush, its circles, and what the mouse did with it in a frame (`BrushInput`). `App::sculpt` gives that to the stroke. On only while the world is selected and nothing plays |
+| Paint | `game_shared::paint`, `game_shared::painting` | Up to four materials for a world, and how much of each is at every metre: `PaintList` is `world/<scene>.paint.ron`, `Weights` and `Far` are the two files of a painted sector. `PaintStroke` is what the brush does to them, in whole numbers |
+| Unsaved ground | `engine/src/engine/editor/ground_edits.rs`, `paint_edits.rs` | The heights and the paint as the open scene has them, and as the files have them. `SculptCommand` and `PaintCommand` are a stroke in the undo history, `MaterialsCommand` a change in the list of materials |
+| Landscape mode | `engine/src/engine/editor/sculpt_mode.rs`, `landscape_crusty.rs` | The settings of the brush, its circles, and what the mouse did with it in a frame (`BrushInput`); its half of the Inspector. `App::sculpt` gives that to the stroke, of heights or of paint. On only while the world is selected and nothing plays |
 | Collision | `crates/cook/src/collision` | Copies each cell's heights into its `.ccol`, beside the triangles of what stands there, entities and props. Two sectors that disagree along their edge are an error |
 | Heights and meshes | `engine/src/engine/world/ground.rs` | `load_world` reads all heights of the world at the start, measures how far each level of each mesh is off them, and keeps both. `Ground::mesh` makes the mesh of a cell or a sector, with three coarser levels and skirts |
 | Sectors | `engine/src/engine/world/sectors.rs` | What draws the ground of each sector: its own mesh, or near the camera those of its 16 cells. They change places in one frame, once all 16 are loaded |
 | Who is near | `engine/src/engine/world/near.rs` | Within 512 m, or where the sector's own mesh would be off by more than the camera or a cascade allows. 64 m farther out it is far again |
 | Props | `engine/src/engine/world/props.rs` | Which pages of the `PropArena` show: the large ones of the world always, the small ones of a sector while it is near. A page that has come once stays on the GPU |
-| Workers | `engine/src/engine/world/lifecycle.rs` | One to four threads make the cells' meshes, fill their upload buffers, and read collision and lists of props. The main thread gives the meshes their places and spawns the entities within a budget |
+| Painted ground | `engine/src/engine/world/paint.rs`, `engine/src/engine/rendering/3d/ground_paint.rs` | Which weights are on the GPU, and their pages in one buffer. See below |
+| Workers | `engine/src/engine/world/lifecycle.rs` | One to four threads make the cells' meshes, fill their upload buffers, and read collision, lists of props and weights. The main thread gives the meshes their places and spawns the entities within a budget |
 
 `WorldStreamer::set_heights` gives a world other heights while it is drawn (`engine/src/engine/world/changes.rs`). A worker measures the sectors that
 are others and makes every mesh that reads one of the heights or hangs a deeper skirt; then all of them take their places in one frame, and the
@@ -2245,6 +2247,17 @@ files are read again, after a cook or with the tab, the sectors that are not sav
 sectors around them again first, then writes those that differ from their files, the mark `sculpted` and the scene, all or none. If one of those cannot be read, or the world
 has other sectors now, the objects alone are saved, and the user is told. Unsaved ground is never dropped: a sector that the world does not list any more stays in the
 document until the list has it again or an undo takes the edits back, and a copy that does not fit the world is not restored but kept. The copy for a crash has the sectors behind the text of the scene.
+
+**Paint is a file of its own, and only the picture needs it.** Neither the cook of collision nor the server reads it. A world without a list is drawn as before, each sector
+with the material of its heights. With one, every sector is drawn with the list, and a sector that is not in it has all of the first material. The weights of all sectors with 4 m
+and more between two texels are on the GPU as long as the world is there (23 KB each). Those with 1 and 2 m (331 KB) have one of 48 pages while the camera is within 512 m, by the
+distance alone: the mesh of a sector and those of its cells name the same pages, so nothing changes when they switch. From 240 m to 480 m the shader goes over to the coarse ones,
+so a page is not missed before it comes. The two free words of `InstanceData` say which pages a piece of ground has, or that it is not painted. A page is never written while a
+frame may read it: new weights get another page, and all sectors of a stroke change in one frame. `WorldStreamer::set_paint` gives a world other paint.
+
+`PaintEdits` reads the weights of a sector once the brush or an undo comes there. If that fails, the stroke does nothing and the user is told. Before a save it reads the list
+again: sectors that somebody else painted are theirs unless they are changed here too, and with other materials on disk nothing is saved over them. A save that only has paint
+writes neither the scene nor starts a cook. The copy for a crash has only the weights that differ from the files.
 
 Rapier knows neither the ground nor the cooked collision. While a scene plays, `PhysicsWorld::lay_ground` puts the triangles of the cells
 around each body that can fall under it, from the heights of now: so one walks on a hill that nobody has saved or cooked.

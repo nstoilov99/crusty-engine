@@ -239,6 +239,8 @@ pub struct Runtime {
     pub(super) props: Option<Props>,
     /// If the world has some.
     pub(super) paint: Option<PaintPages>,
+    /// It has a list since the last frame, and no pages yet.
+    pub(super) has_new_paint: bool,
     pub(super) change: Change,
 
     // Collision chunks
@@ -396,6 +398,9 @@ impl WorldStreamer {
             self.end_change();
             self.show_sectors(ctx);
             self.show_props(ctx);
+            self.runtime.has_new_paint = true;
+        }
+        if std::mem::take(&mut self.runtime.has_new_paint) {
             self.show_paint(ctx);
         }
         let Some(chunks) = self.wanted_chunks(center_cell) else {

@@ -91,10 +91,11 @@ const TILE: i32 = 32;
 type Known = (Texel, [u32; LAYERS]);
 
 /// A square of places.
+#[derive(Debug)]
 struct Tile(Vec<Option<Known>>);
 
 /// The places where the brush was.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Work {
     tiles: HashMap<IVec2, Tile>,
 }
@@ -215,6 +216,7 @@ fn towards(old: Fine, goal: Fine, part: i64) -> Fine {
 }
 
 /// From the press of the mouse button to its release.
+#[derive(Debug)]
 pub struct PaintStroke {
     painting: Painting,
     path: DabPath,

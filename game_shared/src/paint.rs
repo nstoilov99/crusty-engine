@@ -139,13 +139,18 @@ impl PaintList {
     }
 
     fn check_layers(&self, texels: &[Texel]) -> Result<(), String> {
-        let count = self.materials.len();
-        let mut others = texels.iter().flat_map(|texel| texel.iter().skip(count));
-        match others.any(|weight| *weight > 0) {
+        match has_layer_after(texels, self.materials.len()) {
             true => Err("it is painted with a material that the list does not have".into()),
             false => Ok(()),
         }
     }
+}
+
+fn has_layer_after<'a>(texels: impl IntoIterator<Item = &'a Texel>, count: usize) -> bool {
+    let others = texels
+        .into_iter()
+        .flat_map(|texel| &texel[count.min(LAYERS)..]);
+    others.into_iter().any(|weight| *weight > 0)
 }
 
 /// Of one sector: [`SIDE`] rows of as many texels, X first.
@@ -382,8 +387,34 @@ impl Paint {
             .collect()
     }
 
-    fn is_unread(&self, at: IVec2) -> bool {
+    /// Whether the sector has a file that nobody has read yet.
+    pub fn is_unread(&self, at: IVec2) -> bool {
         self.sectors.get(&(at.y, at.x)) == Some(&Slot::Unread)
+    }
+
+    /// What is known of a sector is what `other` knows of it. Both share its weights then.
+    pub fn take_from(&mut self, other: &Self, at: IVec2) {
+        if let Some(slot) = other.sectors.get(&(at.y, at.x)) {
+            self.put(at, slot.clone());
+        }
+    }
+
+    /// Sectors with the same weights as in `other` share them with it from here on.
+    pub fn share(&mut self, other: &Self) {
+        for (at, slot) in &mut self.sectors {
+            let (Slot::Read(own), Some(Slot::Read(same))) = (slot, other.sectors.get(at)) else {
+                continue;
+            };
+            if !Arc::ptr_eq(own, same) && own == same {
+                *own = same.clone();
+            }
+        }
+    }
+
+    /// Whether a sector that is read has some of a material after the first `count`.
+    pub fn uses_more_than(&self, count: usize) -> bool {
+        let texels = self.painted().flat_map(|(_, weights)| weights.texels());
+        has_layer_after(texels, count)
     }
 
     /// The weights of a sector that has some and is read.
@@ -530,6 +561,12 @@ impl PaintChange {
 
     pub fn places(&self) -> impl Iterator<Item = IVec2> + '_ {
         self.0.iter().map(|(at, _)| *at)
+    }
+
+    /// Whether it has some of a material after the first `count`, before or after.
+    pub fn uses_more_than(&self, count: usize) -> bool {
+        let both = self.0.iter().flat_map(|(_, (old, new))| [old, new]);
+        has_layer_after(both, count)
     }
 
     /// The sectors that have to be read before it can be done again or undone.
@@ -771,6 +808,32 @@ mod tests {
         assert!(change.apply(&mut paint));
         assert_eq!(paint.painted().count(), 2);
         assert!(!paint.insert(IVec2::X, weights(IVec2::X)), "no such sector");
+    }
+
+    #[test]
+    fn sectors_that_are_the_same_again_are_shared() {
+        let saved = painted();
+        let mut paint = saved.clone();
+        let place = IVec2::new(9, 9);
+        paint.set(&[(place, BASE)]);
+        let change = PaintChange::new([(place, texel_at(place))], &paint);
+        assert!(change.revert(&mut paint));
+        let is_shared = |paint: &Paint| {
+            let of = |paint: &Paint| paint.sector(IVec2::ZERO).cloned().expect("read");
+            Arc::ptr_eq(&of(paint), &of(&saved))
+        };
+        assert!(!is_shared(&paint));
+        paint.share(&saved);
+        assert!(is_shared(&paint));
+        assert_eq!(paint, saved);
+        let mut other = Paint::new(FOUR);
+        other.take_from(&saved, IVec2::ZERO);
+        assert!(is_shared(&other));
+        assert_eq!(other.painted().count(), 1);
+
+        assert!(saved.uses_more_than(3) && !saved.uses_more_than(4));
+        assert!(!change.uses_more_than(4) && change.uses_more_than(3));
+        assert!(!Paint::new(FOUR).uses_more_than(1));
     }
 
     #[test]

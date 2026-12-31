@@ -15,7 +15,10 @@ use crate::engine::assets::asset_source;
 use crate::engine::rendering::rendering_3d::{
     FramePaint, GeometryStore, MaterialStore, PaintArena, PaintStager, StagedPaint, SPARE_FAR_PAGES,
 };
-use game_shared::paint::{Far, PaintList, PaintMaterial, PaintedSector, Weights, LAYERS};
+use game_shared::paint::{
+    Far, PaintList, PaintMaterial, PaintedSector, Weights, LAYERS, PAINT_LIST_VERSION,
+};
+use game_shared::world_manifest::WorldManifest;
 use glam::IVec2;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -26,10 +29,21 @@ use std::sync::Arc;
 const AT_ONCE: usize = SPARE_FAR_PAGES as usize;
 
 /// Where the weights of a sector are.
-#[derive(Clone)]
-enum Source {
+#[derive(Clone, Debug)]
+pub enum PaintSource {
     File(PaintedSector),
     Edited(Arc<Weights>),
+}
+
+impl PaintSource {
+    /// Not whether two that were painted have the same by chance.
+    fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::File(own), Self::File(other)) => own == other,
+            (Self::Edited(own), Self::Edited(other)) => Arc::ptr_eq(own, other),
+            _ => false,
+        }
+    }
 }
 
 /// What the ground of a world is painted with, drawn or not.
@@ -37,21 +51,23 @@ pub struct GroundPaint {
     /// With the files of when it was read.
     list: Arc<PaintList>,
     /// Those that have something else than the first material.
-    sectors: HashMap<IVec2, Source>,
+    sectors: HashMap<IVec2, PaintSource>,
 }
 
 impl GroundPaint {
     pub fn new(list: PaintList) -> Self {
         let sectors = list.sectors.iter();
-        let sectors = sectors.map(|it| (it.coord.into(), Source::File(it.clone())));
+        let sectors = sectors.map(|it| (it.coord.into(), PaintSource::File(it.clone())));
         Self {
             sectors: sectors.collect(),
             list: Arc::new(list),
         }
     }
 
-    pub fn materials(&self) -> &[PaintMaterial] {
-        &self.list.materials
+    /// As it was read. Later its materials are those of the last
+    /// [`set_paint`](WorldStreamer::set_paint).
+    pub fn list(&self) -> &PaintList {
+        &self.list
     }
 
     /// For a sector that is painted.
@@ -75,7 +91,7 @@ enum Parts {
 
 /// What a worker needs for a sector.
 pub(super) struct PaintJob {
-    source: Source,
+    source: PaintSource,
     list: Arc<PaintList>,
     stager: PaintStager,
     parts: Parts,
@@ -99,8 +115,8 @@ impl PaintJob {
 
     fn near(&self) -> Result<StagedPaint, String> {
         let staged = match &self.source {
-            Source::Edited(weights) => self.stager.near(weights),
-            Source::File(it) => {
+            PaintSource::Edited(weights) => self.stager.near(weights),
+            PaintSource::File(it) => {
                 let weights = read(&it.weights, |bytes| self.list.weights(it, bytes))?;
                 self.stager.near(&weights)
             }
@@ -110,8 +126,8 @@ impl PaintJob {
 
     fn far(&self) -> Result<StagedPaint, String> {
         let far = match &self.source {
-            Source::Edited(weights) => Far::of(weights),
-            Source::File(it) => read(&it.far, |bytes| self.list.far(bytes))?,
+            PaintSource::Edited(weights) => Far::of(weights),
+            PaintSource::File(it) => read(&it.far, |bytes| self.list.far(bytes))?,
         };
         self.stager.far(&far).map_err(|e| e.to_string())
     }
@@ -334,32 +350,53 @@ impl WorldStreamer {
         }
     }
 
-    /// The ground is to be painted like this in these sectors. `None` if nothing is painted on
-    /// one any more. It is some frames later, and what is set meanwhile comes after that. For a
-    /// world with a list.
-    pub fn set_paint(&mut self, sectors: impl IntoIterator<Item = (IVec2, Option<Arc<Weights>>)>) {
+    /// The ground is to be painted with these materials, and like this in these sectors: the
+    /// others have the first material. New weights are seen some frames later, and what is set
+    /// meanwhile comes after that. The world needs no list for it.
+    pub fn set_paint(
+        &mut self,
+        materials: Vec<PaintMaterial>,
+        mut sectors: HashMap<IVec2, PaintSource>,
+    ) {
         let Some(world) = &mut self.world else {
             return;
         };
-        let Some(paint) = &mut world.paint else {
+        let known = world.manifest.sectors.iter();
+        let known: HashSet<_> = known.map(|it| IVec2::from(it.coord)).collect();
+        sectors.retain(|at, _| known.contains(at));
+        if world.paint.is_none() {
+            // Its pages come with the next frame.
+            self.runtime.has_new_paint = true;
+        }
+        let paint = world.paint.get_or_insert_with(|| {
+            GroundPaint::new(PaintList {
+                version: PAINT_LIST_VERSION,
+                materials: Vec::new(),
+                sectors: Vec::new(),
+            })
+        });
+        if paint.list.materials != materials {
+            Arc::make_mut(&mut paint.list).materials = materials;
+        }
+        let old = std::mem::replace(&mut paint.sectors, sectors);
+        let Some(pages) = &mut self.runtime.paint else {
             return;
         };
-        let world_sectors = world
-            .manifest
-            .sectors
-            .iter()
-            .map(|it| IVec2::from(it.coord));
-        let world_sectors: HashSet<_> = world_sectors.collect();
-        let is_there = |at: IVec2| world_sectors.contains(&at);
-        for (at, weights) in sectors.into_iter().filter(|(at, _)| is_there(*at)) {
-            match weights {
-                Some(weights) => drop(paint.sectors.insert(at, Source::Edited(weights))),
-                None => drop(paint.sectors.remove(&at)),
-            }
-            if let Some(pages) = &mut self.runtime.paint {
-                pages.wanted.insert((at.y, at.x));
-            }
-        }
+        let new = &paint.sectors;
+        let gone = old.keys().filter(|at| !new.contains_key(at));
+        let others = new.iter().filter(|(at, new)| {
+            let old = old.get(at);
+            !old.is_some_and(|old| old.is_same(new))
+        });
+        let others = gone.chain(others.map(|(at, _)| at));
+        pages.wanted.extend(others.map(|at| (at.y, at.x)));
+    }
+
+    /// Whether the ground is drawn with a list of materials.
+    pub fn has_paint(&self) -> bool {
+        self.world
+            .as_ref()
+            .is_some_and(|world| world.paint.is_some())
     }
 
     pub(super) fn start_painting(&mut self) {
@@ -440,7 +477,7 @@ impl WorldStreamer {
     /// Those of the ground, for whoever loads what a frame draws.
     pub fn paint_materials(&self) -> impl Iterator<Item = &str> {
         let paint = self.world.iter().filter_map(|world| world.paint.as_ref());
-        let materials = paint.flat_map(|it| it.materials());
+        let materials = paint.flat_map(|it| &it.list.materials);
         materials.map(|it| it.material.as_str())
     }
 
@@ -450,7 +487,7 @@ impl WorldStreamer {
     pub fn frame_paint(&self, materials: &MaterialStore) -> Option<FramePaint> {
         let paint = self.world.as_ref()?.paint.as_ref()?;
         let (mut indices, mut metres) = ([0; LAYERS], [0.0; LAYERS]);
-        for (i, it) in paint.materials().iter().enumerate().take(LAYERS) {
+        for (i, it) in paint.list.materials.iter().enumerate().take(LAYERS) {
             // What is wrong with one that is not there was said when it was loaded.
             indices[i] = materials.index(&it.material).unwrap_or(0);
             metres[i] = it.metres;
@@ -459,19 +496,24 @@ impl WorldStreamer {
     }
 }
 
-/// The list of a scene, if it has one that can be used.
-pub(super) fn read_list(
-    path: &str,
-    scene: &str,
-    world: &game_shared::world_manifest::WorldManifest,
-) -> Result<GroundPaint, String> {
-    let list: PaintList = asset_source::read_content(path).map_err(|e| e.to_string())?;
+/// The list of a scene that is called so, if it has one. An error is one that cannot be used.
+pub fn read_list(scene: &str, world: &WorldManifest) -> Result<Option<PaintList>, String> {
+    let path = format!("world/{scene}.paint.ron");
+    if !asset_source::exists(&path) {
+        return Ok(None);
+    }
+    let list = asset_source::read_content(&path).map_err(|e| e.to_string());
+    let checked = list.and_then(|list| check(list, scene, world));
+    checked.map(Some).map_err(|e| format!("{path}: {e}"))
+}
+
+fn check(list: PaintList, scene: &str, world: &WorldManifest) -> Result<PaintList, String> {
     list.check(scene)?;
     let mut lists = list.sectors.iter();
     if let Some(it) = lists.find(|it| world.sectors.iter().all(|own| own.coord != it.coord)) {
         return Err(format!("the world has no sector {:?}", it.coord));
     }
-    Ok(GroundPaint::new(list))
+    Ok(list)
 }
 
 #[cfg(test)]
@@ -482,7 +524,6 @@ mod tests {
     use crate::engine::collision::world::CollisionWorld;
     use crate::engine::rendering::common::gpu_context::GpuContext;
     use crate::engine::rendering::rendering_3d::{cull_views, MeshManager};
-    use game_shared::paint::PAINT_LIST_VERSION;
     use glam::Vec3;
 
     /// A world of six sectors by six, whose materials are of no matter here.
@@ -542,6 +583,24 @@ mod tests {
             self.gpu.geometry.upload_all();
         }
 
+        /// Something else on these sectors, or nothing.
+        fn paint(&mut self, others: impl IntoIterator<Item = (IVec2, Option<Arc<Weights>>)>) {
+            let paint = self
+                .streamer
+                .world
+                .as_ref()
+                .and_then(|it| it.paint.as_ref());
+            let paint = paint.expect("a list");
+            let (materials, mut sectors) = (paint.list.materials.clone(), paint.sectors.clone());
+            for (at, weights) in others {
+                match weights {
+                    Some(weights) => drop(sectors.insert(at, PaintSource::Edited(weights))),
+                    None => drop(sectors.remove(&at)),
+                }
+            }
+            self.streamer.set_paint(materials, sectors);
+        }
+
         fn pages(&self) -> &PaintPages {
             self.streamer.runtime.paint.as_ref().expect("paint")
         }
@@ -563,8 +622,7 @@ mod tests {
             return;
         };
         let (here, far) = (IVec2::ZERO, IVec2::new(2, 0));
-        view.streamer
-            .set_paint([(here, weights(9)), (far, weights(8))]);
+        view.paint([(here, weights(9)), (far, weights(8))]);
         view.tick(10.0);
         let free = view.pages().arena.free_pages();
         assert!(view.has_finest(here));
@@ -592,13 +650,13 @@ mod tests {
             return;
         };
         let both = [IVec2::ZERO, IVec2::X];
-        view.streamer.set_paint(both.map(|at| (at, weights(9))));
+        view.paint(both.map(|at| (at, weights(9))));
         view.tick(200.0);
         let before = both.map(|at| view.shown(at));
         let free = view.pages().arena.free_pages();
 
         view.streamer.slow = 3;
-        view.streamer.set_paint(both.map(|at| (at, weights(80))));
+        view.paint(both.map(|at| (at, weights(80))));
         for _ in 0..3 {
             view.tick(200.0);
             assert_eq!(both.map(|at| view.shown(at)), before);
@@ -613,8 +671,7 @@ mod tests {
         assert_eq!(view.pages().arena.free_pages(), free);
 
         view.streamer.slow = 0;
-        view.streamer
-            .set_paint([(IVec2::ZERO, None), (IVec2::X, weights(7))]);
+        view.paint([(IVec2::ZERO, None), (IVec2::X, weights(7))]);
         view.tick(200.0);
         assert_eq!(view.shown(IVec2::ZERO), view.shown(IVec2::NEG_X));
         assert!(view.has_finest(IVec2::X));
@@ -627,7 +684,7 @@ mod tests {
         let Some(mut view) = View::new() else {
             return;
         };
-        view.streamer.set_paint([(IVec2::X, weights(9))]);
+        view.paint([(IVec2::X, weights(9))]);
         view.tick(-900.0);
         view.tick(-900.0);
         assert!(!view.has_finest(IVec2::X));
@@ -636,7 +693,7 @@ mod tests {
         assert!(view.streamer.is_loading(), "they are asked for");
         // Those of the stroke are ready at once.
         view.streamer.slow = 0;
-        view.streamer.set_paint([(IVec2::X, weights(80))]);
+        view.paint([(IVec2::X, weights(80))]);
         view.tick(100.0);
         let new = view.shown(IVec2::X);
         assert!(view.has_finest(IVec2::X));
@@ -654,11 +711,11 @@ mod tests {
             return;
         };
         let both = [IVec2::X, IVec2::new(2, 0)];
-        view.streamer.set_paint(both.map(|at| (at, weights(9))));
+        view.paint(both.map(|at| (at, weights(9))));
         view.tick(-900.0);
         let before = both.map(|at| view.shown(at));
         view.streamer.slow = 3;
-        view.streamer.set_paint(both.map(|at| (at, weights(80))));
+        view.paint(both.map(|at| (at, weights(80))));
         view.tick(-900.0);
         view.streamer.slow = 0;
         for _ in 0..2 {
@@ -688,7 +745,7 @@ mod tests {
         let mut last = None;
         for i in 0..100 {
             let new = weights(i);
-            view.streamer.set_paint(both.map(|at| (at, new.clone())));
+            view.paint(both.map(|at| (at, new.clone())));
             view.tick(200.0);
             let now = both.map(|at| view.shown(at));
             if last == Some(now) {
@@ -722,10 +779,10 @@ mod tests {
             let paint = world.paint.as_mut().expect("paint");
             paint.sectors.insert(IVec2::X, source);
         };
-        view.streamer.set_paint([(IVec2::ZERO, weights(9))]);
+        view.paint([(IVec2::ZERO, weights(9))]);
         set(
             &mut view,
-            Source::File(PaintedSector::new("none", [1, 0], 0)),
+            PaintSource::File(PaintedSector::new("none", [1, 0], 0)),
         );
         let pages = view.streamer.runtime.paint.as_mut().expect("paint");
         pages.wanted.insert((0, 1));
@@ -734,7 +791,7 @@ mod tests {
         assert_eq!(view.shown(IVec2::X), base);
         assert!(!view.streamer.is_loading(), "nobody waits for it");
         // The file is there now.
-        set(&mut view, Source::Edited(weights(7).expect("weights")));
+        set(&mut view, PaintSource::Edited(weights(7).expect("weights")));
         (0..WAIT - 1).for_each(|_| view.tick(100.0));
         assert_eq!(view.shown(IVec2::X), base);
         view.tick(100.0);
@@ -748,8 +805,7 @@ mod tests {
         };
         let all: Vec<_> = (0..36).map(|i| IVec2::new(i % 6 - 3, i / 6 - 3)).collect();
         view.tick(0.0);
-        view.streamer
-            .set_paint(all.iter().map(|at| (*at, weights(9))));
+        view.paint(all.iter().map(|at| (*at, weights(9))));
         view.tick(0.0);
         // All of them at once.
         let is_painted = |view: &View| {

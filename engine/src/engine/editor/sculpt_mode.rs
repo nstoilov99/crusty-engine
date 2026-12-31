@@ -6,18 +6,18 @@ use crusty_gui::context::{CursorIcon, Ui};
 use crusty_gui::input::Modifiers;
 use crusty_gui::math::{Color, Pos2, Rect};
 use game_shared::brush::Brush;
+use game_shared::painting::{self, PaintTool, Painting};
 use game_shared::sculpt::{Sculpt, Tool, RADIUS};
 use game_shared::terrain::Terrain;
 use glam::{DVec2, Vec2};
 
 use super::ground_edits::GroundEdits;
 use super::keymap::Action;
+use super::paint_edits::PaintEdits;
 use super::viewport::EditorCamera;
+use crate::engine::assets::asset_source;
 use crate::engine::camera::world_to_screen;
 
-/// Of the brush, in metres.
-pub const RADIUS_RANGE: RangeInclusive<f32> =
-    *RADIUS.start() as f32 / 100.0..=*RADIUS.end() as f32 / 100.0;
 /// While the button is held still, the brush comes down again after this time, in seconds.
 pub const AGAIN_AFTER: f32 = 0.1;
 
@@ -36,13 +36,51 @@ pub const TOOLS: [(Tool, &str); 4] = [
     (Tool::Flatten, "Flatten"),
 ];
 
+pub const PAINT_TOOLS: [(PaintTool, &str); 3] = [
+    (PaintTool::Paint, "Paint"),
+    (PaintTool::Erase, "Erase"),
+    (PaintTool::Smooth, "Smooth"),
+];
+
+/// What the brush does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Work {
+    Sculpt(Sculpt),
+    Paint(Painting),
+}
+
+impl Work {
+    fn brush(&self) -> Brush {
+        match self {
+            Self::Sculpt(it) => it.brush,
+            Self::Paint(it) => it.brush,
+        }
+    }
+}
+
+/// What somebody wants of the materials that the ground is painted with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MaterialRequest {
+    /// This one in place of a layer, or as one more after the last.
+    Use { layer: usize, material: String },
+    /// One picture of it is to be so wide, in metres.
+    Resize { layer: usize, metres: f32 },
+}
+
 /// Its settings stay for as long as the editor runs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SculptMode {
     is_on: bool,
     /// Somebody turned it on, and the world is to be selected.
     is_new: bool,
+    /// The brush paints, and does not sculpt.
+    pub paints: bool,
     pub tool: Tool,
+    pub paint_tool: PaintTool,
+    /// Of the materials of the ground, the one that was selected last. An undo can take it away,
+    /// so ask [`Self::selected`].
+    pub layer: usize,
+    pub asked: Option<MaterialRequest>,
     /// In metres.
     pub radius: f32,
     /// In percent, as the two below: how much of the brush fades out.
@@ -55,7 +93,11 @@ impl Default for SculptMode {
         Self {
             is_on: false,
             is_new: false,
+            paints: false,
             tool: Tool::Raise,
+            paint_tool: PaintTool::Paint,
+            layer: 0,
+            asked: None,
             radius: 10.0,
             falloff: 50.0,
             strength: 30.0,
@@ -89,10 +131,27 @@ impl SculptMode {
         std::mem::take(&mut self.is_new)
     }
 
+    /// Of the brush, in metres.
+    pub fn radius_range(&self) -> RangeInclusive<f32> {
+        let range = match self.paints {
+            true => painting::RADIUS,
+            false => RADIUS,
+        };
+        *range.start() as f32 / 100.0..=*range.end() as f32 / 100.0
+    }
+
+    /// To sculpt or to paint.
+    pub fn set_paints(&mut self, paints: bool) {
+        self.paints = paints;
+        let range = self.radius_range();
+        self.radius = self.radius.clamp(*range.start(), *range.end());
+    }
+
     /// A key of the viewport.
     pub fn act(&mut self, action: Action) {
         let percent = |value: f32, step: f32| (value + step).clamp(0.0, 100.0);
-        let radius = |radius: f32| radius.clamp(*RADIUS_RANGE.start(), *RADIUS_RANGE.end());
+        let range = self.radius_range();
+        let radius = |radius: f32| radius.clamp(*range.start(), *range.end());
         match action {
             // To whole metres, but always to another one.
             Action::BRUSH_SMALLER => self.radius = radius((self.radius / LARGER).ceil() - 1.0),
@@ -114,45 +173,102 @@ impl SculptMode {
         }
     }
 
-    pub fn sculpt(&self, shift: bool) -> Sculpt {
-        Sculpt {
-            tool: self.tool_with(shift),
-            brush: Brush {
-                radius: (self.radius * 100.0).round() as u32,
-                falloff: self.falloff / 100.0,
-            },
-            strength: self.strength / 100.0,
+    pub fn paint_tool_with(&self, shift: bool) -> PaintTool {
+        match (self.paint_tool, shift) {
+            (PaintTool::Paint, true) => PaintTool::Erase,
+            (PaintTool::Erase, true) => PaintTool::Paint,
+            (tool, _) => tool,
+        }
+    }
+
+    /// What it paints with, of so many materials of the ground.
+    pub fn selected(&self, materials: usize) -> usize {
+        self.layer.min(materials.saturating_sub(1))
+    }
+
+    pub fn work(&self, shift: bool, paint: &PaintEdits) -> Work {
+        let brush = Brush {
+            radius: (self.radius * 100.0).round() as u32,
+            falloff: self.falloff / 100.0,
+        };
+        let strength = self.strength / 100.0;
+        match self.paints {
+            true => Work::Paint(Painting {
+                tool: self.paint_tool_with(shift),
+                layer: self.selected(paint.materials().len()),
+                brush,
+                strength,
+            }),
+            false => Work::Sculpt(Sculpt {
+                tool: self.tool_with(shift),
+                brush,
+                strength,
+            }),
         }
     }
 }
 
 /// For the corner of the picture.
-fn summary(sculpt: Sculpt) -> String {
-    let name = TOOLS.iter().find(|(it, _)| *it == sculpt.tool);
-    let name = name.map_or("", |(_, name)| *name);
-    let radius = sculpt.brush.radius as f32 / 100.0;
-    let [falloff, strength] = [sculpt.brush.falloff, sculpt.strength].map(|it| it * 100.0);
+fn summary(work: Work, paint: &PaintEdits) -> String {
+    let (name, strength) = match work {
+        Work::Sculpt(it) => {
+            let name = TOOLS.iter().find(|(tool, _)| *tool == it.tool);
+            (name.map_or("", |(_, name)| *name).to_string(), it.strength)
+        }
+        Work::Paint(it) => {
+            let name = PAINT_TOOLS.iter().find(|(tool, _)| *tool == it.tool);
+            let name = name.map_or("", |(_, name)| *name);
+            let material = paint.materials().get(it.layer);
+            let material = material.filter(|_| it.tool != PaintTool::Smooth);
+            let material = material.map(|it| format!(" {}", material_name(&it.material)));
+            (
+                name.to_string() + &material.unwrap_or_default(),
+                it.strength,
+            )
+        }
+    };
+    let radius = work.brush().radius as f32 / 100.0;
+    let [falloff, strength] = [work.brush().falloff, strength].map(|it| it * 100.0);
     format!(
         "{name} \u{b7} radius {radius:.0} m \u{b7} falloff {falloff:.0} % \u{b7} strength {strength:.0} %"
     )
 }
 
-/// What the viewport needs to sculpt a world. There is none in a scene without ground.
+/// The name of its file, without the ending.
+pub fn material_name(path: &str) -> &str {
+    let name = asset_source::file_name(path);
+    name.rsplit_once('.').map_or(name, |(name, _)| name)
+}
+
+/// What the inspector needs to choose and set the brush.
+pub struct Landscape<'a> {
+    pub mode: &'a mut SculptMode,
+    pub paint: &'a PaintEdits,
+}
+
+/// What the viewport needs to sculpt and to paint a world. There is none in a scene without ground.
 pub struct Ground<'a> {
     pub mode: &'a mut SculptMode,
     pub edits: &'a GroundEdits,
+    pub paint: &'a PaintEdits,
 }
 
 impl Ground<'_> {
     /// What the brush does: a stroke ends as it began, whatever is set meanwhile.
-    fn sculpt(&self, shift: bool) -> Sculpt {
-        let going_on = self.edits.sculpting();
-        going_on.unwrap_or_else(|| self.mode.sculpt(shift))
+    fn work(&self, shift: bool) -> Work {
+        let sculpts = self.edits.sculpting().map(Work::Sculpt);
+        let going_on = sculpts.or_else(|| self.paint.painting().map(Work::Paint));
+        going_on.unwrap_or_else(|| self.mode.work(shift, self.paint))
+    }
+
+    fn has_stroke(&self) -> bool {
+        self.edits.is_sculpting() || self.paint.painting().is_some()
     }
 
     /// For the corner of the picture. Nothing without the mode.
     pub fn summary(&self, shift: bool) -> Option<String> {
-        self.mode.is_on().then(|| summary(self.sculpt(shift)))
+        let text = || summary(self.work(shift), self.paint);
+        self.mode.is_on().then(text)
     }
 }
 
@@ -160,7 +276,7 @@ impl Ground<'_> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BrushInput {
     /// The button went down: a stroke of this begins.
-    pub begins: Option<Sculpt>,
+    pub begins: Option<Work>,
     /// Where the mouse went on the ground, in metres. `None` is off the ground.
     pub places: Vec<Option<DVec2>>,
     pub ends: bool,
@@ -192,7 +308,7 @@ pub fn brush(
         let hit = ground.edits.under_the_mouse().first_hit(ray.origin, to);
         hit.map(|hit| hit.truncate())
     };
-    let is_held = begins || ground.edits.is_sculpting();
+    let is_held = begins || ground.has_stroke();
     let is_over = is_free && (is_held || !other);
     let place = pointer.filter(|_| is_over).and_then(on_ground);
     let mut way = match begins {
@@ -211,11 +327,11 @@ pub fn brush(
     }
     if let Some(place) = place {
         ui.ctx_mut().set_cursor_icon(CursorIcon::Crosshair);
-        let (heights, brush) = (ground.edits.heights(), ground.sculpt(shift).brush);
+        let (heights, brush) = (ground.edits.heights(), ground.work(shift).brush());
         circles(ui, picture, camera, heights, place, brush);
     }
     is_held.then(|| BrushInput {
-        begins: begins.then(|| ground.mode.sculpt(shift)),
+        begins: begins.then(|| ground.mode.work(shift, ground.paint)),
         places,
         ends,
     })
@@ -298,13 +414,22 @@ mod tests {
         for _ in 0..40 {
             mode.act(Action::BRUSH_SMALLER);
         }
-        assert_eq!(mode.radius, *RADIUS_RANGE.start());
-        while mode.radius < *RADIUS_RANGE.end() {
+        assert_eq!(mode.radius, 2.0);
+        while mode.radius < 300.0 {
             sizes.push(mode.radius);
             mode.act(Action::BRUSH_LARGER);
             assert!(mode.radius > sizes[sizes.len() - 1], "{sizes:?}");
         }
-        assert_eq!(mode.sculpt(false).brush.radius, *RADIUS.end());
+        let work = mode.work(false, &PaintEdits::default());
+        assert_eq!(work.brush().radius, *RADIUS.end());
+        // The other one can be smaller.
+        mode.set_paints(true);
+        for _ in 0..40 {
+            mode.act(Action::BRUSH_SMALLER);
+        }
+        assert_eq!(mode.radius, 1.0);
+        mode.set_paints(false);
+        assert_eq!(mode.radius, 2.0);
         for _ in 0..30 {
             mode.act(Action::BRUSH_WEAKER);
             mode.act(Action::BRUSH_SOFTER);
@@ -318,18 +443,32 @@ mod tests {
     }
 
     #[test]
-    fn shift_turns_raise_and_lower_round() {
+    fn shift_turns_a_tool_round_that_has_another_way() {
         let mut mode = SculptMode::default();
+        let paint = PaintEdits::default();
+        let sculpt = |mode: &SculptMode, shift| match mode.work(shift, &paint) {
+            Work::Sculpt(sculpt) => sculpt.tool,
+            Work::Paint(it) => panic!("{it:?}"),
+        };
         let tools = [Tool::Lower, Tool::Raise, Tool::Smooth, Tool::Flatten];
         for ((tool, name), other) in TOOLS.into_iter().zip(tools) {
             mode.tool = tool;
-            assert_eq!(mode.sculpt(true).tool, other);
-            assert_eq!(mode.sculpt(false).tool, tool);
+            assert_eq!(sculpt(&mode, true), other);
+            assert_eq!(sculpt(&mode, false), tool);
             assert_eq!(
-                summary(mode.sculpt(false)),
+                summary(mode.work(false, &paint), &paint),
                 format!("{name} \u{b7} radius 10 m \u{b7} falloff 50 % \u{b7} strength 30 %")
             );
         }
+        mode.set_paints(true);
+        let tools = [PaintTool::Erase, PaintTool::Paint, PaintTool::Smooth];
+        for ((tool, _), other) in PAINT_TOOLS.into_iter().zip(tools) {
+            mode.paint_tool = tool;
+            assert_eq!(mode.paint_tool_with(true), other);
+            assert_eq!(mode.paint_tool_with(false), tool);
+            assert!(matches!(mode.work(true, &paint), Work::Paint(it) if it.tool == other));
+        }
+        assert_eq!(material_name("materials/a/Wet Grass.material"), "Wet Grass");
     }
 
     #[test]
