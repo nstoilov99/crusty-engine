@@ -8116,7 +8116,9 @@ impl App {
     /// The answer is kept in a [`CookStatusCache`] while the Inspector shows
     /// it; an edit or a selection drops it.
     fn cooked_collision(&mut self) -> CookedCollision {
-        let is_shown = self.editor.scene.selection.is_empty() && !self.in_prefab();
+        // On a large world the check takes 60 ms, after each undo that leads to what is saved.
+        let selection = &self.editor.scene.selection;
+        let is_shown = selection.is_empty() && !selection.world_selected() && !self.in_prefab();
         if !is_shown || !self.scene_is_as_saved() {
             self.editor.scene.cooked_collision.invalidate();
             return CookedCollision::Unsaved;
