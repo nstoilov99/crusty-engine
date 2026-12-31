@@ -26,6 +26,8 @@ enum Cell {
     Absent,
     /// With the number of its job.
     Asked(u64),
+    /// Asked for, and then its ground changed.
+    Outdated,
     /// Its mesh has its place on the GPU, and nothing draws it.
     Loaded,
     Shown(hecs::Entity),
@@ -125,7 +127,8 @@ impl Sectors {
         }
     }
 
-    /// What to ask for, the nearest sector first, and of each its cells before its props.
+    /// What to ask for, the nearest sector first, and of each its cells before its props. The
+    /// outdated cells come last: a brush that never stops would take the place of all others.
     pub(super) fn wanted(&self, camera: Vec3, lacks_props: impl Fn(IVec2) -> bool) -> Vec<Wanted> {
         let all = self.all.iter().map(|(at, sector)| (place(*at), sector));
         let mut sectors: Vec<_> = all
@@ -137,17 +140,19 @@ impl Sectors {
             })
             .collect();
         sectors.sort_by(|(a, ..), (b, ..)| a.total_cmp(b));
-        let of_sector = |(_, sector, wants_cells, props): (_, &Sector, bool, _)| {
-            let absent = |(at, cell): (_, &Cell)| {
-                let is_absent = wants_cells && matches!(cell, Cell::Absent);
-                is_absent.then_some(Wanted::Cell(place(at)))
-            };
-            let cells = sector.cells.iter().map(|(at, cell)| (*at, cell));
-            let mut wanted: Vec<_> = cells.filter_map(absent).collect();
+        let (mut wanted, mut outdated) = (Vec::new(), Vec::new());
+        for (_, sector, wants_cells, props) in sectors {
+            for (at, cell) in sector.cells.iter().filter(|_| wants_cells) {
+                match cell {
+                    Cell::Absent => wanted.push(Wanted::Cell(place(*at))),
+                    Cell::Outdated => outdated.push(Wanted::Cell(place(*at))),
+                    Cell::Asked(_) | Cell::Loaded | Cell::Shown(_) => {}
+                }
+            }
             wanted.extend(props);
-            wanted
-        };
-        sectors.into_iter().flat_map(of_sector).collect()
+        }
+        wanted.append(&mut outdated);
+        wanted
     }
 
     pub(super) fn is_near(&self, at: IVec2) -> bool {
@@ -233,7 +238,7 @@ impl Sectors {
     /// What its job makes is not wanted any more.
     pub(super) fn ask_again(&mut self, at: IVec2) {
         if let Some(cell @ Cell::Asked(_)) = self.cell(at) {
-            *cell = Cell::Absent;
+            *cell = Cell::Outdated;
         }
     }
 
@@ -396,7 +401,7 @@ impl WorldStreamer {
                 match cell {
                     Cell::Shown(entity) => remove(Some(entity), Piece::Cell(place(at))),
                     Cell::Loaded => remove(None, Piece::Cell(place(at))),
-                    Cell::Absent | Cell::Asked(_) => {}
+                    Cell::Absent | Cell::Asked(_) | Cell::Outdated => {}
                 }
             }
             if sector.has_mesh {
@@ -518,6 +523,13 @@ mod tests {
             sectors.wanted(camera, |_| true),
             [all(near), all(far)].concat()
         );
+        // A brush on its first cell holds up none of the others.
+        let first = cells_of(near).next().expect("one");
+        sectors.asked(first, 0);
+        sectors.ask_again(first);
+        let mut last = [all(near), all(far)].concat();
+        last.rotate_left(1);
+        assert_eq!(sectors.wanted(camera, |_| true), last);
         // Its cells have come, and its props have not.
         for cell in sectors
             .all

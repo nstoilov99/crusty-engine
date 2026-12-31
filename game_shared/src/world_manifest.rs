@@ -83,7 +83,7 @@ impl WorldManifest {
         for list in of_sectors.chain(&self.large_props) {
             is_file(&list.path, ".props")?;
             // All of it would be there twice.
-            if !paths.insert(list.path.to_lowercase()) {
+            if !paths.insert(list.path.to_uppercase()) {
                 return Err(format!("'{}' is there twice", list.path));
             }
             let (counts, kinds) = (list.counts.len(), self.prop_kinds.len());
@@ -261,6 +261,14 @@ mod tests {
         assert!(two([0, 0], "terrain/a/1_0.heights").is_some());
         assert!(two([1, 0], "terrain/A/0_0.heights").is_some());
         // There are two small ones of this letter.
+        let [one, other] = ["\u{3c3}", "\u{3c2}"].map(|it| format!("props/a{it}.props"));
+        assert!(!check(
+            mesh,
+            material,
+            None,
+            list(&one, &[3]),
+            list(&other, &[3])
+        ));
         let mut greek = manifest([0, 0], "terrain/a\u{3c3}/0.heights", [0, 0], ID);
         greek.sectors.push(SectorEntry {
             coord: [1, 0],

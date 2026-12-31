@@ -5617,7 +5617,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **Levels take time to make:** 0.13 s for 1,000 triangles, 1 s for 10,000, 8 s for 100,000, on one thread, once for each import. A `.mesh` file from before has none, and they are made each time it loads. After this update every model is imported once more; those that the first scene names, before it shows.
 
 ### M16.12 Props and foliage
-**Status:** ✅ **Complete** (2026-12-31), in [#PRA](https://github.com/nstoilov99/crusty-engine/pull/PRA) (the lists and their collision), [#PRB](https://github.com/nstoilov99/crusty-engine/pull/PRB) (the GPU) and [#PRC](https://github.com/nstoilov99/crusty-engine/pull/PRC) (streaming, pictures and the bench). Closes CRU-210.
+**Status:** ✅ **Complete** (2026-12-31), in [#191](https://github.com/nstoilov99/crusty-engine/pull/191) (the lists and their collision), [#192](https://github.com/nstoilov99/crusty-engine/pull/192) (the GPU) and [#193](https://github.com/nstoilov99/crusty-engine/pull/193) (streaming, pictures and the bench). Closes CRU-210.
 
 **Goal:** a cell can have thousands of things in it without an entity for each.
 
@@ -5640,7 +5640,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 |---|---|
 | The gate's limits in every frame of the path | ✅ below, without a window |
 | No missing cell in real time | **Not run:** it needs the owner's PC |
-| Made in at most 5 minutes, flown without a window in at most 10 | ✅ 12.8 s; ##TIME## |
+| Made in at most 5 minutes, flown without a window in at most 10 | ✅ 12.8 s; 9 min 51 s with a minute of building, while others built on the machine |
 | Recording and main thread as fast with the props as without, within 0.1 ms | **Not run:** it needs the owner's PC, `cargo xtask bench big_world big_world_ground` |
 | Loading and leaving 1,000 times leaves no prop and no gap, and uploads nothing again | ✅ `prop_pages_have_one_place_and_one_copy` |
 | `fly` names the cell when a list is late | ✅ `--late props:-22,-22:50` names the 16 cells of that sector and no other |
