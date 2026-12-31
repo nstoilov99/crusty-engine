@@ -157,7 +157,9 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
 fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuAction) -> Rect {
     let usable = ctx.play.mode == PlayMode::Edit;
     let list = ui.alloc_id("add_popup");
-    let button = bar_button(ctx.icons.get("add"), "Add")
+    let button = Button::add(ui, "Add")
+        .takes_focus(false)
+        .tab_stop()
         .enabled(usable)
         .open(usable && Popup::is_open(ui, list))
         .tooltip(match (usable, ctx.in_prefab) {

@@ -12,7 +12,8 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    decimals_of, format_number, unit_suffix, Button, EmptyState, ScrollArea, SearchField, Window,
+    decimals_of, format_number, marked_text_family, unit_suffix, Button, EmptyState, ScrollArea,
+    SearchField, Window,
 };
 use glam::Quat;
 use schema::{Angle, Case, Field, Kind, Name, Shape, Step, Type, Value};
@@ -20,7 +21,7 @@ use schema::{Angle, Case, Field, Kind, Name, Shape, Step, Type, Value};
 use super::component_looks::icon_of;
 use super::icons::{own_colors, paint_icon};
 use super::inspector_panel::quaternion_to_euler_degrees;
-use super::pick_list::{group_row, line_text, GROUP_H};
+use super::pick_list::{found_text, group_row, line_text, GROUP_H};
 use super::row_layout::{in_words, label_of, sentence};
 use super::rows::{field_label, numbers};
 use crate::engine::ecs::{ComponentRegistry, ComponentType};
@@ -479,7 +480,7 @@ fn component_list(
                 for (group, rows) in &groups {
                     group_row(ui, group);
                     for row in rows {
-                        if entry_row(ui, row, open == Some(place), icons) {
+                        if entry_row(ui, row, open == Some(place), &help.search, icons) {
                             chosen = Some((row.ty.key.clone(), row.path.clone(), true));
                             // The click took the keyboard from the search.
                             help.takes_keys = true;
@@ -499,6 +500,7 @@ fn entry_row(
     ui: &mut Ui,
     entry: &Entry,
     is_open: bool,
+    search: &str,
     icons: &HashMap<String, TextureId>,
 ) -> bool {
     let style = ui.style();
@@ -535,17 +537,18 @@ fn entry_row(
             let center = Pos2::new(row.min.x + 26.0, row.center().y);
             paint_icon(ui, icon, center, 16.0, own_colors(false));
         }
-        line_text(ui, x, row, room, &entry.label, color);
+        found_text(ui, x, row, room, &entry.label, search, color);
         return response.clicked;
     }
     if entry.within.is_empty() {
-        line_text(ui, x, row, room, &entry.label, color);
+        found_text(ui, x, row, room, &entry.label, search, color);
         return response.clicked;
     }
     let middle = row.center().y;
     let line =
         |top: f32| Rect::from_min_size(Pos2::new(row.min.x, top), Vec2::new(row.width(), 16.0));
-    line_text(ui, x, line(middle - 16.0), room, &entry.label, color);
+    let top = line(middle - 16.0);
+    found_text(ui, x, top, room, &entry.label, search, color);
     let dim = style.palette.text_secondary;
     line_text(ui, x, line(middle), room, &entry.within, dim);
     response.clicked
@@ -607,6 +610,7 @@ fn component_page(
             area.show(ui, |ui| {
                 let top = ui.cursor().y;
                 let mut page = Page {
+                    search: &help.search,
                     asked,
                     used: &help.field,
                     now,
@@ -886,6 +890,8 @@ fn page_title(
 
 /// One page while it is drawn.
 struct Page<'a> {
+    /// It is marked in the names of the fields, as in the list.
+    search: &'a str,
     /// The field that is marked.
     asked: &'a [Step],
     /// What the page was opened for: a case on the way there is the one in use.
@@ -978,7 +984,16 @@ impl Page<'_> {
         ui.add_space(12.0);
         let (top, below) = (ui.cursor().y, ui.ctx().paint.len());
         let medium = FontFamily::Medium;
-        let name = self.text(ui, &label, TEXT, palette.text, medium);
+        let name = self.place(ui, &label, TEXT, medium);
+        marked_text_family(
+            ui,
+            name.min,
+            &label,
+            self.search,
+            TEXT,
+            palette.text,
+            medium,
+        );
         let id = ui.alloc_id(&label);
         let is_asked = self.path == self.asked;
         let mut facts = facts_of(field);
@@ -1175,13 +1190,23 @@ impl Page<'_> {
         color: Color,
         family: FontFamily,
     ) -> Rect {
-        let wrap = Some((self.right - self.left).max(40.0));
-        let size = ui.painter().measure_text_family(text, font, wrap, family);
-        let line = ui.allocate(Vec2::new(ui.available_size().x, size.y));
-        let at = Rect::from_min_size(Pos2::new(self.left, line.min.y), size);
+        let at = self.place(ui, text, font, family);
+        let wrap = Some(self.room());
         ui.painter()
             .text_family(at.min, text, font, color, wrap, family);
         at
+    }
+
+    fn room(&self) -> f32 {
+        (self.right - self.left).max(40.0)
+    }
+
+    /// The next free place that a text fits in.
+    fn place(&self, ui: &mut Ui, text: &str, font: f32, family: FontFamily) -> Rect {
+        let wrap = Some(self.room());
+        let size = ui.painter().measure_text_family(text, font, wrap, family);
+        let line = ui.allocate(Vec2::new(ui.available_size().x, size.y));
+        Rect::from_min_size(Pos2::new(self.left, line.min.y), size)
     }
 }
 

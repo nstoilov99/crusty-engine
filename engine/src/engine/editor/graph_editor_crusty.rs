@@ -9667,8 +9667,6 @@ enum VarDropTarget {
 const VARS_MISMATCH_ROW: f32 = 30.0 / 22.0;
 /// The usage/locate gutter's width, base units.
 const VARS_GUTTER: f32 = 26.0;
-/// The button that adds a variable or a group.
-const VARS_ADD: f32 = 24.0;
 /// Array literal editor: rows visible before it scrolls.
 const VARS_ARRAY_ROWS: usize = 6;
 
@@ -9820,42 +9818,28 @@ pub(super) fn variables_panel(
     if !docked && strip_button(ui, root.with("graph_vars_collapse"), caret, "\u{2039}", 0) {
         collapse_strip = true;
     }
-    // The `+` is a menu: a variable is one thing to add, a group is the other,
+    // It is a menu: a variable is one thing to add, a group is the other,
     // and a group is only ever a label on a declaration — so it needs one.
-    let side = VARS_ADD * s;
-    let plus = Rect::from_min_size(
-        Pos2::new(
-            header.max.x - side - pad * 0.25,
-            match docked {
-                true => header.max.y + (head_h + pad - side) * 0.5,
-                false => header.center().y - side * 0.5,
-            },
-        ),
-        Vec2::splat(side),
-    );
-    let mut want_group = false;
     let add_id = root.with("graph_vars_add_menu");
+    let add = Button::add(ui, "Add")
+        .open(Popup::is_open(ui, add_id))
+        .tooltip("Add a variable or a group");
+    let (add_w, add_h) = (add.desired_size(ui).x, st.metrics.control_height);
+    let middle = match docked {
+        true => header.max.y + (head_h + pad) * 0.5,
+        false => header.center().y,
+    };
+    let corner = Pos2::new(header.max.x - pad * 0.5 - add_w, middle - add_h * 0.5);
+    let plus = Rect::from_min_size(corner, Vec2::new(add_w, add_h));
+    let mut want_group = false;
     ui.name_next("add");
-    let add = ui.interact(add_id, plus);
-    ui.record(add_id, WidgetKind::Button, "add", plus);
-    let is_adding = Popup::is_open(ui, add_id);
-    if is_adding || add.hovered {
-        let fill = match is_adding {
-            true => st.palette.active,
-            false => st.palette.hover,
-        };
-        ui.painter().rect_filled(plus, st.rounding.small, fill);
-    }
-    if let Some(icon) = state.library.icon("add") {
-        paint_icon(ui, icon, plus.center(), 16.0 * s, st.palette.text);
-    }
+    let add = add.at(plus).show(ui);
     if add.clicked {
         Popup::toggle(ui, add_id);
-    } else if add.hovered && !is_adding {
-        ui.tooltip_for(plus, "Add a variable or a group");
     }
     ui.named("add", |ui| {
-        Popup::new(add_id, plus, VARS_W * s * 0.75).show(ui, |ui| {
+        let list = Popup::new(add_id, plus, VARS_W * s * 0.75).opener(add.id);
+        list.show(ui, |ui| {
             if ui.menu_item("Add Variable") {
                 new_var = match new_var {
                     Some(_) => None,
@@ -9894,7 +9878,7 @@ pub(super) fn variables_panel(
     let field = Rect::from_min_size(
         Pos2::new(filter_row.min.x + pad * 0.5, filter_row.min.y + pad * 0.5),
         Vec2::new(
-            rect.width() - pad - if docked { side + pad * 0.25 } else { 0.0 },
+            rect.width() - pad - if docked { add_w + pad * 0.5 } else { 0.0 },
             head_h,
         ),
     );
