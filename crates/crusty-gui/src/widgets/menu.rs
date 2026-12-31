@@ -12,10 +12,12 @@ use super::checkbox::{BoxState, paint_box};
 use super::radio::paint_circle;
 use crate::context::{Direction, Ui, UiOptions};
 use crate::id::Id;
+use crate::input::Key;
 use crate::layer::Order;
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::widgets::ScrollArea;
+use std::time::Duration;
 
 const MENU_WIDTH: f32 = 200.0;
 /// The widest a menu gets for its rows: a longer label is cut.
@@ -29,6 +31,10 @@ const MENU_PAD: f32 = 4.0;
 /// Menu rows are a fixed 24px tall (Crusty Design System).
 const MENU_ROW_H: f32 = 24.0;
 const MENU_ROW_GAP: f32 = 2.0;
+/// How long the pointer rests on the row of a submenu before that opens.
+const SUBMENU_DELAY: f64 = 0.15;
+/// Above the heading of a group that is not the first of its menu.
+const GROUP_GAP: f32 = 6.0;
 /// What a [`Ui::menu_list`] keeps free under it, for the panel's edge.
 const MENU_LIST_MARGIN: f32 = 16.0;
 
@@ -91,6 +97,19 @@ impl Ui<'_> {
             // With a sibling menu open, hovering this button switches to it.
             is_open = true;
         }
+        // With the keyboard: Tab comes here, Enter or Down opens it and goes to
+        // its first row, Left and Right go to the menus beside it.
+        let (focused, activated) = super::tab_stop_interact(self, id);
+        let key = |ui: &Ui, key| focused && ui.ctx().input.key_pressed(key);
+        if !is_open && (activated || key(self, Key::ArrowDown)) {
+            is_open = true;
+            self.ctx_mut().memory.focus_scope_requested = Some(panel_area(id));
+        }
+        for (arrow, backward) in [(Key::ArrowLeft, true), (Key::ArrowRight, false)] {
+            if key(self, arrow) {
+                self.ctx_mut().memory.focus_move_requested = Some(backward);
+            }
+        }
 
         let fill = if is_open {
             style.palette.active
@@ -105,6 +124,9 @@ impl Ui<'_> {
                 style.rounding.small,
                 fill,
             )));
+        }
+        if focused {
+            self.focus_ring(rect);
         }
         let text_pos = Pos2::new(
             rect.min.x + pad.x,
@@ -124,7 +146,7 @@ impl Ui<'_> {
 
         if is_open {
             let anchor = Pos2::new(rect.min.x, rect.max.y);
-            if menu_panel(self, id.with("panel"), anchor, rect, width, body) {
+            if menu_panel(self, id, anchor, rect, width, false, body) {
                 is_open = false;
             }
         }
@@ -171,9 +193,35 @@ impl Ui<'_> {
 
         let hovered = self.contains_pointer(rect);
         let mut is_open = self.ctx().memory.get(id).is_some_and(|m| m.bool_state);
-        if self.ctx().input.pointer_pressed && hovered {
-            is_open = !is_open;
+        // It opens when the pointer rests on its row, and at once on a click.
+        // It closes when the pointer goes on to another row of this menu.
+        let rested = id.with("rested");
+        let now = self.ctx().time();
+        if hovered {
+            let memory = &mut self.ctx_mut().memory;
+            let since = *memory.data_get_or_insert_with(rested, || now);
+            let pressed = self.ctx().input.pointer_pressed;
+            is_open |= pressed || now - since >= SUBMENU_DELAY;
+            if !is_open {
+                let left = Duration::from_secs_f64(SUBMENU_DELAY - (now - since));
+                self.ctx_mut().request_repaint_after(left);
+            }
+        } else {
+            self.ctx_mut().memory.data_remove::<f64>(rested);
+            let column = Rect::from_min_max(
+                Pos2::new(rect.min.x, f32::MIN),
+                Pos2::new(rect.max.x, f32::MAX),
+            );
+            is_open &= !self.contains_pointer(column);
         }
+        // With the keyboard: Right or Enter opens it and goes to its first row.
+        let (focused, activated) = super::focus_interact(self, id, false);
+        let key = |ui: &Ui, key| focused && ui.ctx().input.key_pressed(key);
+        if activated || key(self, Key::ArrowRight) {
+            is_open = true;
+            self.ctx_mut().memory.focus_scope_requested = Some(panel_area(id));
+        }
+        self.row_keys(focused);
 
         let fill = if hovered || is_open {
             style.palette.active
@@ -186,6 +234,9 @@ impl Ui<'_> {
                 style.rounding.small,
                 fill,
             )));
+        }
+        if focused {
+            self.focus_ring(rect);
         }
         let text_pos = Pos2::new(
             rect.min.x + MENU_INSET + mark_w,
@@ -216,7 +267,7 @@ impl Ui<'_> {
 
         if is_open {
             let anchor = Pos2::new(rect.max.x + 2.0, rect.min.y - 4.0);
-            if menu_panel(self, id.with("panel"), anchor, rect, width, body) {
+            if menu_panel(self, id, anchor, rect, width, true, body) {
                 is_open = false;
             }
         }
@@ -319,6 +370,10 @@ impl Ui<'_> {
         let style = self.style();
         let font = style.fonts.small;
         let text_str = label.as_ref().to_uppercase();
+        // Not close under the last row of the group before it.
+        if self.used_rect().height() > GROUP_GAP {
+            self.add_space(GROUP_GAP);
+        }
         let rect = self.allocate(Vec2::new(self.available().width(), font * 1.25 + 8.0));
         let Ui { ctx, text, .. } = self;
         text.add_text_family(
@@ -393,6 +448,18 @@ impl Ui<'_> {
                 }
             }
 
+            // The keyboard is in a menu only when a key brought it there: a
+            // click on a row leaves it where it was.
+            let (focused, activated) = super::focus_interact(self, id, false);
+            if activated {
+                clicked = true;
+                if mark.is_none() {
+                    self.ctx_mut().memory.popup_close_requested = true;
+                    self.ctx_mut().memory.focused_widget = None;
+                }
+            }
+            self.row_keys(focused);
+
             let highlight = if is_active {
                 Some(style.palette.hover)
             } else if hovered {
@@ -406,6 +473,9 @@ impl Ui<'_> {
                     style.rounding.small,
                     fill,
                 )));
+            }
+            if focused {
+                self.focus_ring(rect);
             }
         }
 
@@ -454,6 +524,29 @@ impl Ui<'_> {
             );
         }
         clicked
+    }
+}
+
+/// The area of the panel that the menu or submenu `id` opens.
+fn panel_area(id: Id) -> Id {
+    id.with("panel").with("area")
+}
+
+impl Ui<'_> {
+    /// Up and Down go from the row that has the keyboard to the rows beside it.
+    fn row_keys(&mut self, focused: bool) {
+        for (arrow, backward) in [(Key::ArrowUp, true), (Key::ArrowDown, false)] {
+            if focused && self.ctx().input.key_pressed(arrow) {
+                self.ctx_mut().memory.focus_move_requested = Some(backward);
+            }
+        }
+    }
+
+    fn focus_ring(&mut self, rect: Rect) {
+        let style = self.style();
+        let shape = RectShape::fill_translucent(rect, style.rounding.small, Color::TRANSPARENT);
+        let ring = shape.with_stroke(style.metrics.border, style.palette.focus_ring);
+        self.ctx_mut().paint.push(PaintCmd::Rrect(ring));
     }
 }
 
@@ -567,21 +660,24 @@ impl Ui<'_> {
     }
 }
 
-/// Render a floating menu panel at `anchor` containing `body`, filed as a
-/// topmost area. `trigger` is the row/button that opened it, so a click on
-/// the trigger itself doesn't count as an outside-click. Returns `true` when
-/// the panel should close (selection made, Esc, or click outside both the
-/// panel and its trigger).
+/// Render the floating panel of the menu or submenu `owner` at `anchor`
+/// containing `body`, filed as a topmost area. `trigger` is the row/button
+/// that opened it, so a click on the trigger itself doesn't count as an
+/// outside-click. Returns `true` when the panel should close (selection made,
+/// Esc, Left in a submenu, or click outside both the panel and its trigger).
+/// The keyboard goes back to `owner` then, if it was in the panel.
 fn menu_panel(
     ui: &mut Ui,
-    id: Id,
+    owner: Id,
     anchor: Pos2,
     trigger: Rect,
     width: f32,
+    is_submenu: bool,
     body: impl FnOnce(&mut Ui),
 ) -> bool {
     let style = ui.style();
-    let area_id = id.with("area");
+    let id = owner.with("panel");
+    let area_id = panel_area(owner);
     let width = menu_width(ui, id, width);
     let scratch = Rect::from_min_size(anchor, Vec2::new(width, 2000.0));
 
@@ -644,10 +740,25 @@ fn menu_panel(
     // child from collapsing the chain (this replaces `topmost_area_contains`).
     ui.ctx_mut().modal_push_from(area_id, trigger, panel);
 
-    let closed =
-        ui.ctx().memory.popup_close_requested || ui.ctx().modal_dismissed(area_id).is_some();
+    let memory = &ui.ctx().memory;
+    let focused = memory.focused_widget;
+    let has_keys = focused.is_some_and(|it| memory.focusable_in(area_id).contains(&it));
+    // Left leaves a submenu, as Right opened it. In a menu of the bar it goes
+    // to the menu beside it, which that menu's button does.
+    let leaves = has_keys && is_submenu && ui.ctx().input.key_pressed(Key::ArrowLeft);
+    // A menu that the mouse opened: Down goes to its first row.
+    if focused.is_none() && !is_submenu && ui.ctx().input.key_pressed(Key::ArrowDown) {
+        ui.ctx_mut().memory.focus_scope_requested = Some(area_id);
+    }
+    let closed = leaves
+        || ui.ctx().memory.popup_close_requested
+        || ui.ctx().modal_dismissed(area_id).is_some();
     if closed {
         ui.ctx_mut().modal_dismiss(area_id);
+        // A row that is gone must not keep the keyboard.
+        if has_keys && ui.ctx().memory.focused_widget == focused {
+            ui.ctx_mut().memory.focused_widget = Some(owner);
+        }
     }
     closed
 }
