@@ -1,13 +1,7 @@
 //! The system's file manager: Explorer, Finder or what Linux has.
 
 /// What shows a file in the system's file manager.
-pub const REVEAL_LABEL: &str = if cfg!(windows) {
-    "Reveal in Explorer"
-} else if cfg!(target_os = "macos") {
-    "Reveal in Finder"
-} else {
-    "Reveal in File Manager"
-};
+pub const REVEAL_LABEL: &str = "Open Folder";
 
 /// Opens a file in the program that the system has for it.
 pub fn open(path: &std::path::Path) {
