@@ -106,29 +106,95 @@ pub struct SizeMismatch {
     pub golden: [u32; 2],
 }
 
+fn same_size(actual: [u32; 2], golden: [u32; 2]) -> Result<(), SizeMismatch> {
+    match actual == golden {
+        true => Ok(()),
+        false => Err(SizeMismatch { actual, golden }),
+    }
+}
+
+/// Some of the pixels of an image.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mask {
+    size: [u32; 2],
+    set: Vec<bool>,
+}
+
+impl Mask {
+    pub fn all(size: [u32; 2]) -> Self {
+        let set = vec![true; size[0] as usize * size[1] as usize];
+        Self { size, set }
+    }
+
+    pub fn none(size: [u32; 2]) -> Self {
+        let set = vec![false; size[0] as usize * size[1] as usize];
+        Self { size, set }
+    }
+
+    /// Adds the pixels of which a channel differs by more than `channel`.
+    pub fn add_differing(&mut self, a: &Image, b: &Image, channel: u8) -> Result<(), SizeMismatch> {
+        same_size(a.size, b.size)?;
+        same_size(a.size, self.size)?;
+        let pixels = a.rgba.as_chunks::<4>().0.iter();
+        for ((a, b), set) in pixels.zip(b.rgba.as_chunks::<4>().0).zip(&mut self.set) {
+            *set |= a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > channel);
+        }
+        Ok(())
+    }
+
+    /// With all pixels up to so many away, along x, y or both.
+    pub fn widened(&self, by: usize) -> Self {
+        let [width, height] = self.size.map(|side| side as usize);
+        let mut set = vec![false; self.set.len()];
+        for at in (0..self.set.len()).filter(|&at| self.set[at]) {
+            let (x, y) = (at % width, at / width);
+            for y in y.saturating_sub(by)..=(y + by).min(height - 1) {
+                set[y * width + x.saturating_sub(by)..=y * width + (x + by).min(width - 1)]
+                    .fill(true);
+            }
+        }
+        Self {
+            size: self.size,
+            set,
+        }
+    }
+
+    pub fn count(&self) -> usize {
+        self.set.iter().filter(|set| **set).count()
+    }
+}
+
 pub fn compare(
     actual: &Image,
     golden: &Image,
     tolerance: Tolerance,
 ) -> Result<Comparison, SizeMismatch> {
-    if actual.size != golden.size {
-        return Err(SizeMismatch {
-            actual: actual.size,
-            golden: golden.size,
-        });
-    }
-    let total = actual.rgba.len() / 4;
+    compare_in(actual, golden, tolerance, &Mask::all(golden.size))
+}
+
+/// Compares the pixels in `mask` alone. [`Tolerance::fraction`] is a share of them.
+pub fn compare_in(
+    actual: &Image,
+    golden: &Image,
+    tolerance: Tolerance,
+    mask: &Mask,
+) -> Result<Comparison, SizeMismatch> {
+    same_size(actual.size, golden.size)?;
+    same_size(mask.size, golden.size)?;
+    let total = mask.count();
     let mut differing = 0;
     let mut max_delta = 0;
-    let mut diff = Vec::with_capacity(total * 4);
-    for (a, g) in actual
+    let mut diff = Vec::with_capacity(golden.rgba.len());
+    for ((a, g), &counts) in actual
         .rgba
         .as_chunks::<4>()
         .0
         .iter()
         .zip(golden.rgba.as_chunks::<4>().0)
+        .zip(&mask.set)
     {
         let delta = (0..4).map(|c| a[c].abs_diff(g[c])).max().unwrap_or(0);
+        let delta = if counts { delta } else { 0 };
         max_delta = max_delta.max(delta);
         if delta > tolerance.channel {
             differing += 1;
@@ -156,8 +222,8 @@ const WINDOW: usize = 11;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoSimilarity {
     Sizes(SizeMismatch),
-    /// The images are smaller than the window of 11 x 11 pixels.
-    TooSmall([u32; 2]),
+    /// No window of 11 x 11 pixels fits into the images, around a pixel that counts.
+    NoWindow,
 }
 
 /// How alike two images look: the mean structural similarity of their
@@ -165,15 +231,16 @@ pub enum NoSimilarity {
 /// 11 x 11 pixels, sigma 1.5, only where it fits into the image). Alpha does
 /// not count.
 pub fn similarity(a: &Image, b: &Image) -> Result<f64, NoSimilarity> {
-    if a.size != b.size {
-        return Err(NoSimilarity::Sizes(SizeMismatch {
-            actual: a.size,
-            golden: b.size,
-        }));
-    }
+    similarity_in(a, b, &Mask::all(a.size))
+}
+
+/// The mean over the windows around the pixels in `mask` alone.
+pub fn similarity_in(a: &Image, b: &Image, mask: &Mask) -> Result<f64, NoSimilarity> {
+    same_size(a.size, b.size).map_err(NoSimilarity::Sizes)?;
+    same_size(mask.size, b.size).map_err(NoSimilarity::Sizes)?;
     let [width, height] = a.size.map(|side| side as usize);
     if width < WINDOW || height < WINDOW {
-        return Err(NoSimilarity::TooSmall(a.size));
+        return Err(NoSimilarity::NoWindow);
     }
     let (a, b) = (brightness(a), brightness(b));
     let mean = |value: &dyn Fn(f64, f64) -> f64| {
@@ -186,15 +253,25 @@ pub fn similarity(a: &Image, b: &Image) -> Result<f64, NoSimilarity> {
 
     // They keep the quotient steady where both images are dark or flat.
     let (c1, c2) = ((0.01_f64 * 255.0).powi(2), (0.03_f64 * 255.0).powi(2));
-    let sum: f64 = (0..mean_a.len())
-        .map(|i| {
+    let across = width - WINDOW + 1;
+    let around = |i: &usize| {
+        let (x, y) = (i % across + WINDOW / 2, i / across + WINDOW / 2);
+        mask.set[y * width + x]
+    };
+    let counted: Vec<usize> = (0..mean_a.len()).filter(around).collect();
+    if counted.is_empty() {
+        return Err(NoSimilarity::NoWindow);
+    }
+    let sum: f64 = counted
+        .iter()
+        .map(|&i| {
             let (a, b) = (mean_a[i], mean_b[i]);
             let variances = square_a[i] - a * a + square_b[i] - b * b;
             let covariance = product[i] - a * b;
             (2.0 * a * b + c1) * (2.0 * covariance + c2) / ((a * a + b * b + c1) * (variances + c2))
         })
         .sum();
-    Ok(sum / mean_a.len() as f64)
+    Ok(sum / counted.len() as f64)
 }
 
 /// The brightness of each pixel, 0 to 255 (Rec. 601).
@@ -426,10 +503,7 @@ mod tests {
     fn similarity_wants_one_size_and_a_whole_window() {
         let small = flat([0; 4]);
         let other = drawn(|_, _| [0; 3]);
-        assert_eq!(
-            similarity(&small, &small),
-            Err(NoSimilarity::TooSmall([20, 10]))
-        );
+        assert_eq!(similarity(&small, &small), Err(NoSimilarity::NoWindow));
         assert_eq!(
             similarity(&small, &other),
             Err(NoSimilarity::Sizes(SizeMismatch {
@@ -437,6 +511,74 @@ mod tests {
                 golden: [16, 13],
             }))
         );
+    }
+
+    #[test]
+    fn a_mask_has_the_pixels_that_differ_and_those_around_them() {
+        let golden = flat([10, 20, 30, 255]);
+        // The first pixel, and one in the fifth row, 20 to a row.
+        let actual = with_pixels(golden.clone(), &[0, 89], [10, 23, 30, 255]);
+        let mut mask = Mask::none([20, 10]);
+        assert_eq!(mask.add_differing(&actual, &golden, 3), Ok(()));
+        assert_eq!(mask.count(), 0);
+        assert_eq!(mask.add_differing(&actual, &golden, 2), Ok(()));
+        assert_eq!(mask.count(), 2);
+        // What an earlier picture has added stays.
+        assert_eq!(mask.add_differing(&golden, &golden, 2), Ok(()));
+        assert_eq!(mask.count(), 2);
+
+        let widened = mask.widened(1);
+        assert_eq!(widened.count(), 4 + 9);
+        let around = [0, 1, 20, 21, 68, 69, 70, 88, 89, 90, 108, 109, 110];
+        assert!(around.iter().all(|&pixel| widened.set[pixel]));
+        let small = Image::new([1, 1], vec![0; 4]).expect("1x1");
+        assert!(mask.add_differing(&small, &small, 0).is_err());
+    }
+
+    #[test]
+    fn only_the_pixels_in_the_mask_are_compared() {
+        let golden = flat([10, 20, 30, 255]);
+        let mut covered = Mask::none([20, 10]);
+        let passed_by: Vec<usize> = (40..60).collect();
+        let thing = with_pixels(golden.clone(), &passed_by, [200; 4]);
+        assert_eq!(covered.add_differing(&thing, &golden, 2), Ok(()));
+
+        // Elsewhere anything may be.
+        let elsewhere = with_pixels(golden.clone(), &[0, 100], [90; 4]);
+        let found = compare_in(&elsewhere, &golden, LOOSE, &covered).expect("same size");
+        assert_eq!((found.differing, found.total), (0, 20));
+        // A trail of three levels, in a pixel. Of the whole image that would be allowed.
+        let trail = with_pixels(golden.clone(), &[41], [13, 23, 33, 255]);
+        let found = compare_in(&trail, &golden, LOOSE, &covered).expect("same size");
+        assert!(!found.passed());
+        assert!(compare(&trail, &golden, LOOSE).expect("same size").passed());
+    }
+
+    #[test]
+    fn the_similarity_of_a_part_is_that_of_the_windows_around_its_pixels() {
+        let edge = |at: u8| {
+            drawn(move |x, _| {
+                if x >= at {
+                    [250, 200, 40]
+                } else {
+                    [10, 30, 60]
+                }
+            })
+        };
+        // A 16 x 13 image has windows around x 5 to 10 and y 5 to 7.
+        let mut whole = 0.0;
+        for x in 5..=10 {
+            let mut column = Mask::none([16, 13]);
+            (5..=7).for_each(|y| column.set[y * 16 + x] = true);
+            whole += similarity_in(&edge(8), &edge(9), &column).expect("windows") / 6.0;
+        }
+        let expected = similarity(&edge(8), &edge(9)).expect("comparable");
+        assert!((whole - expected).abs() < 1e-12);
+
+        let mut border = Mask::none([16, 13]);
+        border.set[0] = true;
+        let found = similarity_in(&edge(8), &edge(9), &border);
+        assert_eq!(found, Err(NoSimilarity::NoWindow));
     }
 
     #[test]
