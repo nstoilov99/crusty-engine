@@ -131,7 +131,8 @@ impl StartScreen {
     ) -> Self {
         recent.retain(|scene| exists(&scene.path));
         let mut shown = recent.clone();
-        let is_first_open = exists(open.0);
+        // A new scene has no file yet.
+        let is_first_open = !open.0.is_empty() && exists(open.0);
         if is_first_open {
             remember_scene(&mut shown, open.0, open.1);
         }

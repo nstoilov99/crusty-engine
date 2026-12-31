@@ -1310,25 +1310,26 @@ mod tests {
         };
         let mut fields = choice.cases.iter().flat_map(|it| &it.fields);
         let mut angle = fields.find(|it| it.key == "angle_rad").unwrap().clone();
-        assert_eq!(about_field(&angle), "Angle · in ° · default 28.6°");
+        assert_eq!(about_field(&angle), "Angle · in ° · default 28.648°");
         angle.range = Range {
             min: Some(0.0),
             max: Some(std::f64::consts::FRAC_PI_2),
         };
-        assert_eq!(about_field(&angle), "Angle · 0 to 90° · default 28.6°");
+        assert_eq!(about_field(&angle), "Angle · 0 to 90° · default 28.648°");
 
         let fields = Camera::describe().fields();
         let fov = fields.iter().find(|it| it.key == "fov").unwrap();
         assert_eq!(about_field(fov), "Angle · 30 to 120° · default 60.0°");
     }
 
-    /// What the selected entity has now is said as short as a field shows it.
+    /// What the selected entity has now is said as its field shows it.
     #[test]
     fn what_it_has_now_is_rounded_and_found_inside_the_case_in_use() {
         let fields = Camera::describe().fields();
         let fov = fields.iter().find(|it| it.key == "fov").unwrap();
         let now = |value: f32| words_of(fov, &Value::F32(value));
-        assert_eq!(now(74.96), Some("75.0°".into()));
+        assert_eq!(now(74.96), Some("74.96°".into()));
+        assert_eq!(now(75.0), Some("75.0°".into()));
         assert_eq!(now(45.5), Some("45.5°".into()));
 
         let Shape::Choice(choice) = &SpawnShape::describe().shape else {

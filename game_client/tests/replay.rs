@@ -1036,21 +1036,22 @@ mod editor {
             (frame: 46, do: Tap(key: KeyC, with: [ShiftLeft])),
             (frame: 50, do: Tap(key: F5)),
             (frame: 54, do: AssertWidget(widget: \"toolbar/stop\", enabled: false)),
-            // Basic has the keyboard: Empty, Open Scene, Project Settings, the
-            // check box, the first sample. It is open, so its tab comes to the front.
+            // Basic has the keyboard: Empty, Open Scene, Project Settings, Component Help,
+            // the check box, the scene that is open. Its tab comes to the front.
             (frame: 57, do: Tap(key: Tab)),
             (frame: 59, do: Tap(key: Tab)),
             (frame: 61, do: Tap(key: Tab)),
             (frame: 63, do: Tap(key: Tab)),
             (frame: 65, do: Tap(key: Tab)),
-            (frame: 67, do: Tap(key: Enter)),
-            (frame: 71, do: AssertWidget(widget: \"Start/new scene/Basic\", exists: false)),
-            (frame: 71, do: AssertWidget(widget: \"dock/tabs/viewport:0\", checked: true)),
-            (frame: 71, do: AssertWidget(widget: \"dock/tabs/viewport:1\", exists: false)),
+            (frame: 67, do: Tap(key: Tab)),
+            (frame: 69, do: Tap(key: Enter)),
+            (frame: 73, do: AssertWidget(widget: \"Start/new scene/Basic\", exists: false)),
+            (frame: 73, do: AssertWidget(widget: \"dock/tabs/viewport:0\", checked: true)),
+            (frame: 73, do: AssertWidget(widget: \"dock/tabs/viewport:1\", exists: false)),
         ])",
             open = open_asset(8, "graphs/runner_demo.graph"),
         );
-        dump("start-screen-keys", "74", Some(&steps));
+        dump("start-screen-keys", "76", Some(&steps));
     }
 
     /// Step Frame lets a paused game go on for one step of the physics, and it is paused again.
@@ -1302,9 +1303,11 @@ mod editor {
             (frame: 16, do: Tap(key: Tab)),
             (frame: 18, do: Tap(key: Tab)),
             (frame: 22, do: MoveTo(Widget("Start/actions/Project Settings…"))),
-            // The checkbox, and the samples in two rows.
+            // Component Help, the checkbox, the open scene, and the samples in two rows.
             (frame: 22, do: Tap(key: Tab)),
+            (frame: 23, do: Tap(key: Tab)),
             (frame: 24, do: Tap(key: Tab)),
+            (frame: 25, do: Tap(key: Tab)),
             (frame: 26, do: Tap(key: Tab)),
             (frame: 28, do: Tap(key: Tab)),
             (frame: 32, do: Click(widget: "Start/samples/Graph Demo")),
