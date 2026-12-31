@@ -405,7 +405,19 @@ impl<'a> ReadRows<'a> {
             }
             // What the game does is no switch, on or off.
             (_, Value::Bool(on)) if self.is_live => {
-                self.words(ui, about, if *on { "Yes" } else { "No" }, !on);
+                let palette = ui.style().palette;
+                let (text, color) = match on {
+                    true => ("Yes", palette.text),
+                    false => ("No", palette.text_secondary),
+                };
+                self.row(ui, about, |_, ui, room| {
+                    let room = slot(ui, room);
+                    super::pick_list::line_text(ui, room.min.x, room, room.width(), text, color);
+                    let id = ui.alloc_id("value");
+                    if let Some(node) = ui.record(id, WidgetKind::Label, "", room) {
+                        (node.text, node.checked) = (text.into(), Some(*on));
+                    }
+                });
             }
             (_, Value::Bool(on)) => {
                 let on = *on;

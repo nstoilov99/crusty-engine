@@ -99,10 +99,11 @@ fn tools(ui: &mut Ui, mode: &mut SculptMode) {
     const CLOSER: f32 = 10.0;
     let least = segmented_width(ui, &labels) - CLOSER * labels.len() as f32;
     let help = "What the brush does. A click on the one that is on turns it off";
-    let clicked = row_with_room(ui, "Brush", help, least, |ui| {
-        let line = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
-        segmented_control(ui, "sculpt tool", line, &labels, active, true)
+    let line = row_with_room(ui, "Brush", help, least, |ui| {
+        ui.allocate(Vec2::new(ui.available_size().x, FIELD_H))
     });
+    // Outside of the row: for scripts a tool is `Landscape/Lower`.
+    let clicked = segmented_control(ui, "sculpt tool", line, &labels, active, true);
     if let Some(clicked) = clicked {
         match clicked == active {
             true => mode.turn_off(),
