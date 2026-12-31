@@ -142,6 +142,14 @@ impl Mask {
         Ok(())
     }
 
+    /// Adds the pixels of another mask of the same size.
+    pub fn add(&mut self, other: &Mask) {
+        debug_assert_eq!(self.size, other.size);
+        for (set, other) in self.set.iter_mut().zip(&other.set) {
+            *set |= other;
+        }
+    }
+
     /// With all pixels up to so many away, along x, y or both.
     pub fn widened(&self, by: usize) -> Self {
         let [width, height] = self.size.map(|side| side as usize);

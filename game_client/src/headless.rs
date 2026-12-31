@@ -343,6 +343,9 @@ impl HeadlessOptions {
         if supersample && timings.is_some() {
             return Err("--timings: a supersampled frame is drawn many times".into());
         }
+        if supersample && debug_view != DebugView::None {
+            return Err("--supersample: only of the picture, and of no --debug-view".into());
+        }
         let bench_world = parsed(args, "--bench-world", 0)?;
         let bench_lights = parsed(args, "--bench-lights", 0)?;
         if bench_lights > 0 && bench_world == 0 {

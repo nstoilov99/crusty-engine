@@ -1,18 +1,6 @@
 use super::*;
 use crate::engine::rendering::rendering_3d::deferred::supersample::{jitter, SAMPLES};
 
-/// Draws one frame as the render thread does: `camera` with each sample's jitter.
-fn draw_all(stage: &mut Stage, camera: CameraView, things: &[Thing], of: fn(u32) -> Vec2) {
-    let frame = stage.frame;
-    for sample in 0..SAMPLES {
-        stage.sample = Some(sample);
-        stage.frame = frame;
-        let jitter = of(sample);
-        stage.draw(&CameraView { jitter, ..camera }, things);
-    }
-    stage.sample = None;
-}
-
 fn farthest(a: &[Vec3], b: &[Vec3]) -> f32 {
     let apart = a.iter().zip(b).map(|(a, b)| (*a - *b).abs().max_element());
     apart.fold(0.0, f32::max)
@@ -58,11 +46,13 @@ fn a_supersampled_frame_is_the_mean_of_its_samples() {
 
     // Twice, because the second one must not go on from the sum of the first.
     for _ in 0..2 {
-        draw_all(&mut stage, camera, &things, jitter);
+        stage.supersample = Some(jitter);
+        stage.draw(&camera, &things);
         let off = farthest(&stage.hdr(), &mean);
         assert!(off < 0.002 * brightest, "{off} of {brightest}");
     }
 
+    stage.supersample = None;
     stage.draw(&camera, &things);
     assert_eq!(stage.hdr(), one, "the next frame is a usual one");
 }
@@ -76,11 +66,10 @@ fn particles_move_once_in_a_supersampled_frame() {
         for _ in 0..20 {
             stage.draw(&camera, &[]);
         }
-        match supersampled {
-            true => draw_all(&mut stage, camera, &[], |_| Vec2::ZERO),
-            false => stage.draw(&camera, &[]),
-        }
+        stage.supersample = supersampled.then_some(|_| Vec2::ZERO);
+        stage.draw(&camera, &[]);
         let frame = stage.hdr();
+        stage.supersample = None;
         stage.draw(&camera, &[]);
         Some([frame, stage.hdr()])
     };
@@ -91,5 +80,40 @@ fn particles_move_once_in_a_supersampled_frame() {
     for (once, many) in once.iter().zip(&many) {
         let off = farthest(once, many);
         assert!(off < 0.002, "{off}");
+    }
+}
+
+/// The last sample has the velocity of the only drawing of a usual frame, and after a cut none.
+#[test]
+fn all_samples_follow_the_same_frame() {
+    let Some(mut stage) = Stage::new() else {
+        return;
+    };
+    let cube = stage.cubes(&[(Vec3::ZERO, 0)]);
+    let [entity] = some_entities();
+    let things = [Thing {
+        entity,
+        mesh: &cube,
+        model: Mat4::from_translation(PLACE),
+        palette: &[],
+    }];
+    let before = front().view();
+    let mut aside = front();
+    aside.look_at(PLACE + Vec3::new(-10.0, 0.5, 0.0), PLACE + Vec3::Y * 0.5);
+    let aside = aside.view();
+    let mut cut = aside;
+    cut.shot.cut += 1;
+    for (camera, follows) in [(aside, 1), (cut, 0)] {
+        let [usual, sampled] = [None, Some((|_| Vec2::ZERO) as fn(u32) -> Vec2)].map(|samples| {
+            stage.supersample = None;
+            stage.draw(&before, &things);
+            stage.supersample = samples;
+            stage.draw(&camera, &things);
+            let counters = stage.renderer.render_counters();
+            assert_eq!(counters.has_last_frame, follows);
+            stage.velocity()
+        });
+        assert_eq!(longest(&usual) > 1.0, follows == 1);
+        assert_eq!(usual, sampled);
     }
 }

@@ -14,7 +14,7 @@ use super::plankton::PlanktonSystem;
 use super::shadow_pass::{shadow_vs, ShadowPass};
 use super::sky_pass::SkyPass;
 use super::ssao_pass::{SsaoPass, SsaoPushConstants};
-use super::supersample::Supersample;
+use super::supersample::{Supersample, SAMPLES};
 use crate::engine::camera::CameraView;
 use crate::engine::debug_draw::{DebugDrawData, DebugDrawPass};
 use crate::engine::math::Frustum;
@@ -1103,6 +1103,7 @@ impl DeferredRenderer {
     /// With a `sample` this is one of the [`supersample::SAMPLES`] drawings of one frame, in
     /// order, each with its jitter in `camera`. The last one leaves the whole frame in `target`.
     /// The GPU must have finished one before the next is recorded: they share the frame's slot.
+    /// Only the picture is of use: the velocity of a new page of props is right in the first alone.
     #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
@@ -1134,9 +1135,12 @@ impl DeferredRenderer {
 
         let extent = self.gbuffer.framebuffer.extent();
         let render_size = Vec2::new(extent[0] as f32, extent[1] as f32);
-        let last_camera = self
-            .last_camera
-            .replace(*camera)
+        let last_camera = self.last_camera;
+        // All samples of a frame follow the same one.
+        if sample.is_none_or(|sample| sample + 1 == SAMPLES) {
+            self.last_camera = Some(*camera);
+        }
+        let last_camera = last_camera
             .filter(|last| last.shot == camera.shot && palette.is_some_and(|p| p.last.is_some()));
         self.render_counters.has_last_frame = last_camera.is_some().into();
         // The jitter goes into every pass, so that what they draw agrees with
@@ -2816,7 +2820,8 @@ mod tests {
         every_light: bool,
         emitters: Vec<PlanktonEmitterFrameData>,
         grid: bool,
-        sample: Option<u32>,
+        /// Draws a frame in samples, each with this jitter, as the render thread does.
+        supersample: Option<fn(u32) -> Vec2>,
         /// What everything is made of.
         material: u32,
         /// Those with a switch off (`MeshRenderer`).
@@ -2880,7 +2885,7 @@ mod tests {
                 every_light: false,
                 emitters: Vec::new(),
                 grid: false,
-                sample: None,
+                supersample: None,
                 material: 0,
                 not_casting: Vec::new(),
                 not_receiving: Vec::new(),
@@ -2943,11 +2948,15 @@ mod tests {
 
         /// Draws a frame and waits for it.
         fn draw(&mut self, camera: &CameraView, things: &[Thing]) {
-            use vulkano::sync::GpuFuture;
             self.record(camera, things);
             let (recorded, ..) = self.last.as_ref().expect("a frame");
-            vulkano::sync::now(self.gpu.device.clone())
-                .then_execute(self.gpu.queue.clone(), recorded.commands.clone())
+            Self::submit(&self.gpu, recorded);
+        }
+
+        fn submit(gpu: &GpuContext, recorded: &RecordedFrame) {
+            use vulkano::sync::GpuFuture;
+            vulkano::sync::now(gpu.device.clone())
+                .then_execute(gpu.queue.clone(), recorded.commands.clone())
                 .expect("submitted")
                 .then_signal_fence_and_flush()
                 .expect("flushed")
@@ -2995,9 +3004,8 @@ mod tests {
                 .expect("written");
             let palette = self.skinning.end_frame();
             self.slot = palette.slot;
-            let recorded = self
-                .renderer
-                .render(
+            let mut render = |camera: &CameraView, sample| {
+                let recorded = self.renderer.render(
                     &drawn.meshes,
                     self.props.as_ref(),
                     self.paint.as_ref(),
@@ -3019,10 +3027,24 @@ mod tests {
                     &self.outline,
                     &self.emitters,
                     Some(&palette),
-                    self.sample,
+                    sample,
                     None,
-                )
-                .expect("recorded");
+                );
+                recorded.expect("recorded")
+            };
+            let recorded = match self.supersample {
+                None => render(camera, None),
+                Some(of) => {
+                    let mut render = |sample| {
+                        let jitter = of(sample);
+                        render(&CameraView { jitter, ..*camera }, Some(sample))
+                    };
+                    for sample in 0..SAMPLES - 1 {
+                        Self::submit(&self.gpu, &render(sample));
+                    }
+                    render(SAMPLES - 1)
+                }
+            };
             let fence_slot = (self.frame % PALETTE_RING_SLOTS as u64) as usize;
             self.skinning.sync().mark_done(fence_slot, self.frame);
             self.frame += 1;

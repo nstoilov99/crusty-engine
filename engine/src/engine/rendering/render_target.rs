@@ -6,7 +6,6 @@
 use std::sync::Arc;
 use vulkano::image::Image;
 
-#[derive(Clone)]
 pub enum RenderTarget {
     /// Direct swapchain output (standalone game)
     Swapchain { image: Arc<Image> },

@@ -17,7 +17,8 @@ use crate::engine::rendering::gpu_timer::{FrameTimings, GpuTimer};
 use crate::engine::rendering::render_target::RenderTarget;
 use crate::engine::rendering::rendering_3d::deferred::supersample;
 use crate::engine::rendering::rendering_3d::{
-    CullCheck, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW, FIRST_CASCADE_VIEW,
+    CullCheck, DebugView, DeferredRenderer, PaletteRingSync, RecordedFrame, CAMERA_VIEW,
+    FIRST_CASCADE_VIEW,
 };
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -625,6 +626,18 @@ impl RenderThread {
                 continue;
             }
 
+            let supersample = matches!(
+                &output,
+                Target::Offscreen { supersample: true, capture_frames, .. }
+                    if capture_frames.contains(&packet.frame_number)
+            );
+            // A timer has marks for one drawing, and there is no mean of the others.
+            if supersample && (is_editor || timer.is_some() || packet.debug_view != DebugView::None)
+            {
+                ack.fail("only the untimed picture of a game frame can be supersampled".into());
+                continue;
+            }
+
             // Submitted first, so recorded first: it empties the timer.
             let timer_start = match timer.as_mut().map(|timer| timer.start(gpu)).transpose() {
                 Ok(start) => start,
@@ -819,16 +832,12 @@ impl RenderThread {
                 // then composite the HUD overlay (if any) on top.
                 let deferred = {
                     crate::profile_scope!("record_deferred");
-                    let render_target = if present_to.is_some() {
-                        RenderTarget::Swapchain {
-                            image: target_image.clone(),
-                        }
-                    } else {
-                        RenderTarget::Texture {
-                            image: target_image.clone(),
-                        }
-                    };
                     let mut draw = |camera: &CameraView, sample| {
+                        let image = target_image.clone();
+                        let render_target = match present_to {
+                            Some(_) => RenderTarget::Swapchain { image },
+                            None => RenderTarget::Texture { image },
+                        };
                         deferred_renderer.render(
                             &packet.meshes,
                             packet.props.as_ref(),
@@ -838,7 +847,7 @@ impl RenderThread {
                             packet.sky.as_ref(),
                             &packet.local_lights,
                             packet.every_light,
-                            render_target.clone(),
+                            render_target,
                             packet.is_wireframe(),
                             packet.grid_visible,
                             camera,
@@ -853,11 +862,6 @@ impl RenderThread {
                             timer.as_mut(),
                         )
                     };
-                    let supersample = matches!(
-                        &output,
-                        Target::Offscreen { supersample: true, capture_frames, .. }
-                            if capture_frames.contains(&packet.frame_number)
-                    );
                     let drawn = match supersample {
                         true => draw_supersampled(gpu, &packet.camera, draw),
                         false => draw(&packet.camera, None),
@@ -1576,6 +1580,39 @@ mod tests {
         let mut rt = RenderThread::spawn(test_config(gpu, Vec::new()));
         wait_ready(&rt);
         rt.shutdown();
+    }
+
+    #[test]
+    fn only_the_untimed_picture_can_be_supersampled() {
+        let Some(gpu) = GpuContext::for_tests() else {
+            return;
+        };
+        for (timed, debug_view, works) in [
+            (false, DebugView::None, true),
+            (true, DebugView::None, false),
+            (false, DebugView::Depth, false),
+        ] {
+            let mut config = test_config(gpu.clone(), vec![1]);
+            let RenderOutput::Offscreen(offscreen) = &mut config.output else {
+                unreachable!()
+            };
+            (offscreen.supersample, offscreen.timings) = (true, timed);
+            let mut rt = RenderThread::spawn(config);
+            let materials = materials(&gpu, &wait_ready(&rt));
+            // A frame that is not captured is drawn once, as ever.
+            for (frame_number, works) in [(0, true), (1, works)] {
+                let mut packet = empty_packet(&materials, frame_number);
+                packet.debug_view = debug_view;
+                assert!(rt.send(packet).is_ok());
+                let frame = rt.wait_frame_finished(frame_number);
+                assert_eq!(
+                    frame.is_ok(),
+                    works,
+                    "{timed} {debug_view:?} {frame_number}"
+                );
+            }
+            rt.shutdown();
+        }
     }
 
     /// The headless path end to end: every packet is answered, captured

@@ -97,8 +97,8 @@ pub struct Edges {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Trail {
-    /// The thing crosses the picture in the frames that this scenario captures: all of them,
-    /// without anti-aliasing.
+    /// The thing crosses the picture of the same scene in the frames that this scenario
+    /// captures, without anti-aliasing: all of them, from one before it to one after it.
     pub crossing: String,
     /// The same without the thing, in one frame.
     pub empty: String,
@@ -265,7 +265,22 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
                 ));
             }
         }
-        if !(0.0..1.0).contains(&scenario.tolerance.fraction) {
+        if let Some(trail) = trail {
+            let crossing = scenarios.iter().find(|s| s.name == trail.crossing);
+            let after = |crossing: &Scenario| {
+                let last = crossing.capture.iter().max();
+                crossing.scene == scenario.scene && scenario.capture.iter().min() > last
+            };
+            if !crossing.is_some_and(after) {
+                return Err(format!(
+                    "scenario {name} needs the scene of {} and frames after its last",
+                    trail.crossing
+                ));
+            }
+        }
+        let tolerances = [Some(scenario.tolerance), trail.map(|trail| trail.tolerance)];
+        let shares = |t: &Tolerance| (0.0..1.0).contains(&t.fraction);
+        if !tolerances.iter().flatten().all(shares) {
             return Err(format!(
                 "scenario {name}: a tolerance fraction is a share of the pixels, from 0 up to 1"
             ));
@@ -338,18 +353,35 @@ mod tests {
             r#"trail: (crossing: "crossing", empty: "empty", golden: "still",
                tolerance: (channel: 2, fraction: 0.0005)), size:"#,
         );
+        let text = text.replace("capture: [0, 29]", "capture: [9, 29]");
         let scenario = parse(&text).expect("parses").remove(0);
         let other = |name: &str, capture: &[u32]| {
             let mut other = parse(ONE).expect("parses").remove(0);
             (other.name, other.capture) = (name.into(), capture.to_vec());
             other
         };
-        let crossing = other("crossing", &[3, 4, 5]);
+        let crossing = other("crossing", &[0, 1, 2]);
         let empty = other("empty", &[7]);
         let all = |still| [crossing.clone(), empty.clone(), still, scenario.clone()];
-        assert_eq!(validate(&all(other("still", &[0, 29]))), Ok(()));
-        let refused = validate(&all(other("still", &[0]))).expect_err("a frame less");
+        assert_eq!(validate(&all(other("still", &[9, 29]))), Ok(()));
+        let refused = validate(&all(other("still", &[9]))).expect_err("a frame less");
         assert!(refused.contains("frames that it captures"), "{refused}");
+
+        let changed = |change: fn(&mut [Scenario; 4])| {
+            let mut all = all(other("still", &[9, 29]));
+            change(&mut all);
+            validate(&all).expect_err("refused")
+        };
+        let early = changed(|all| all[0].capture = vec![0, 1, 9]);
+        assert!(early.contains("frames after its last"), "{early}");
+        let elsewhere = changed(|all| all[0].scene = "scenes/main.scene".into());
+        assert!(elsewhere.contains("needs the scene of"), "{elsewhere}");
+        for fraction in [1.0, -0.1, f64::NAN, f64::INFINITY] {
+            let mut all = all(other("still", &[9, 29]));
+            all[3].trail.as_mut().expect("a trail").tolerance.fraction = fraction;
+            let refused = validate(&all).expect_err("refused");
+            assert!(refused.contains("share"), "{refused}");
+        }
     }
 
     #[test]

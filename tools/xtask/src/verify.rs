@@ -475,6 +475,11 @@ fn frame_images(dir: &Path) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+fn frame_number(image: &str) -> Option<u32> {
+    let digits = image.strip_prefix("frame_")?.strip_suffix(".png")?;
+    digits.parse().ok()
+}
+
 /// What can be said of a capture where there is no golden to compare it
 /// with: it has the size the scenario asked for, and something is in it.
 fn check_drawn(name: &str, scenario: &Scenario, dirs: &Dirs) -> Result<bool, String> {
@@ -630,11 +635,24 @@ fn check_trail(actual: &Path, goldens: &Path, trail: &Trail) -> Result<String, S
     let empty = read_golden(&empty.join(empty_frame))?;
     let mut covered = Mask::none(empty.size());
     let crossing = goldens.join(&trail.crossing);
-    for frame in frame_images(&crossing)? {
-        let frame = read_golden(&crossing.join(frame))?;
-        covered
+    let frames = frame_images(&crossing)?;
+    for (index, name) in frames.iter().enumerate() {
+        let mut there = Mask::none(empty.size());
+        let frame = read_golden(&crossing.join(name))?;
+        there
             .add_differing(&frame, &empty, SAME_LOOK)
             .map_err(|sizes| other_size(&trail.empty, sizes))?;
+        // A frame that is not there, or is an old one, would make the place too small or too large.
+        if index > 0 && frame_number(name) != frame_number(&frames[index - 1]).map(|n| n + 1) {
+            return Err(format!("{} lacks a frame before {name}", trail.crossing));
+        }
+        if (index == 0 || index + 1 == frames.len()) && there.count() > 0 {
+            return Err(format!(
+                "{name} of {} shows the thing: it must come and go",
+                trail.crossing
+            ));
+        }
+        covered.add(&there);
     }
     let covered = covered.widened(AROUND_A_THING);
     let [width, height] = empty.size().map(|side| side as usize);
@@ -1289,6 +1307,8 @@ mod tests {
         let mut goldens = vec![
             ("crossing", 3, thing(10)),
             ("crossing", 4, thing(12)),
+            ("crossing", 2, columns(|_| 50)),
+            ("crossing", 5, columns(|_| 50)),
             ("empty", 0, columns(|_| 50)),
             ("still", 9, columns(|_| 50)),
         ];
@@ -1308,6 +1328,16 @@ mod tests {
         assert!(!passes(&columns(|x| if x == 15 { 53 } else { 50 })));
         // Where it has not been, that is not a trail.
         assert!(passes(&columns(|x| if x == 30 { 53 } else { 50 })));
+
+        // One that stands still, or a frame that is missing, is not a crossing.
+        let first = dirs.all.join("crossing/frame_00002.png");
+        write_png(&first, &thing(10)).expect("written");
+        assert!(!passes(&columns(|_| 50)));
+        write_goldens(&dirs, &goldens);
+        assert!(passes(&columns(|_| 50)));
+        let middle = dirs.all.join("crossing/frame_00003.png");
+        fs::remove_file(&middle).expect("removed");
+        assert!(!passes(&columns(|_| 50)));
 
         // A thing that is never there cannot pass for one that leaves nothing.
         goldens[0].2 = columns(|_| 50);
