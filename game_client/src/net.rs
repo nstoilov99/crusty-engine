@@ -8,7 +8,7 @@ use crate::net_config;
 use crate::replication::Replication;
 use crate::systems::player_input::clamp_move;
 use game_client_net::prediction::Prediction;
-use game_client_net::{local_time_us, NetClock, SpacetimeNetClient};
+use game_client_net::{local_time_us, SpacetimeNetClient};
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::ChunkStore;
 use game_shared::combat::SLOTS;
@@ -17,7 +17,9 @@ use game_shared::net::protocol::{ActorRef, ClientInput, ModuleAddr, NetId};
 use game_shared::net::schema::WORLD_COLLISION;
 #[cfg(feature = "asset-disk")]
 use game_shared::net::schema::WORLD_SCENE;
-use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, NetEvent};
+use game_shared::net::traits::{
+    ConnectionState, DisconnectReason, NeighbourEvent, NetClient, NetEvent,
+};
 use glam::Vec3;
 use rust_engine::engine::ecs::components::{MeshRenderer, Name, Transform};
 use rust_engine::engine::ecs::game_world::GameWorld;
@@ -31,7 +33,6 @@ pub struct NetSession {
     client: SpacetimeNetClient,
     events: Vec<NetEvent>,
     replication: Replication,
-    clock: NetClock,
     prediction: Prediction,
     /// Derives animation parameters from gameplay state (ADR 0002): local
     /// player from prediction, proxies from replicated motion/combat.
@@ -51,10 +52,9 @@ pub struct NetSession {
     /// Scene the server announced (M9.6, `Config.world_scene`); `Some` once
     /// the handshake gates pass. Consumers poll `world_scene()`.
     world_scene: Option<String>,
-    /// Monotonic server-time estimate for HUD timers: the EWMA clock offset
-    /// can step backwards, which would make cooldown sweeps jitter.
+    /// The time in each zone for the HUD, which hardly ever goes back ([`forward`]).
     #[cfg(all(not(feature = "editor"), feature = "hud"))]
-    hud_server_now: u64,
+    hud_now: HashMap<u32, u64>,
 }
 
 /// Everything the standalone HUD draws in one frame (M7 D7).
@@ -74,7 +74,8 @@ pub struct HudTarget {
     pub hp: f32,
     pub hp_max: f32,
     pub alive: bool,
-    pub cast: Option<game_client_net::ActiveCastView>,
+    /// With the time in the target's zone.
+    pub cast: Option<(game_client_net::ActiveCastView, u64)>,
 }
 
 impl NetSession {
@@ -128,7 +129,6 @@ impl NetSession {
             client,
             events: Vec::new(),
             replication: Replication::default(),
-            clock: NetClock::default(),
             prediction: Prediction::new(Arc::new(collision)),
             anim: AnimBridge::default(),
             outgoing: Vec::new(),
@@ -139,7 +139,7 @@ impl NetSession {
             target: None,
             world_scene: None,
             #[cfg(all(not(feature = "editor"), feature = "hud"))]
-            hud_server_now: 0,
+            hud_now: HashMap::new(),
         })
     }
 
@@ -201,7 +201,15 @@ impl NetSession {
                         .on_ack(epoch, seq, pos, vel, yaw, grounded, alive);
                     self.last_ack = Some((epoch, seq));
                 }
-                NetEvent::ClockSample(s) => self.clock.add_sample(s.offset_us, s.rtt_us),
+                // The client keeps the clocks itself.
+                NetEvent::ClockSample(_) => {}
+                NetEvent::Neighbour { zone_id, what } => match what {
+                    NeighbourEvent::Opened(after) => {
+                        println!("net: sees zone {zone_id}, after {} ms", after.as_millis());
+                    }
+                    NeighbourEvent::Closed => println!("net: left zone {zone_id} behind"),
+                    NeighbourEvent::Lost(why) => println!("net: no sight of zone {zone_id}: {why}"),
+                },
                 NetEvent::BuildMismatch { server, client } => println!(
                     "net: WARNING: build mismatch (server {server}, client {client}) — \
                      same protocol, different builds; consider republishing/updating"
@@ -232,13 +240,14 @@ impl NetSession {
             }
         }
 
-        let server_now = self.clock.server_time_us(local_time_us());
-        self.replication.interpolate(world, server_now);
+        let client = &self.client;
+        let now_in = |zone| client.clock(zone)?.server_time_us(local_time_us());
+        self.replication.interpolate(world, now_in);
         // After interpolation, so remote derivation measures this frame's
         // rendered motion; the machines tick in the schedule's PreUpdate.
         self.anim
             .update(world, dt, &self.prediction, &self.replication);
-        self.update_projectiles(world, server_now);
+        self.update_projectiles(world);
         ended
     }
 
@@ -284,11 +293,13 @@ impl NetSession {
     /// M7 D4: small spheres extrapolated ballistically from the last server
     /// step — `pos + vel·dt − ½·g·dt²·ẑ` at estimated server time, dt capped
     /// so a stale row can't fly off before its delete arrives.
-    fn update_projectiles(&mut self, world: &mut hecs::World, server_now: Option<u64>) {
+    fn update_projectiles(&mut self, world: &mut hecs::World) {
         const MAX_EXTRAPOLATE_SECS: f32 = 0.25;
         let gravity = MotionConfig::default().gravity;
         let views = self.client.projectiles();
         for v in &views {
+            let clock = self.client.clock(v.row.zone_id);
+            let server_now = clock.and_then(|clock| clock.server_time_us(local_time_us()));
             // Unsynced clock: dt 0 renders at the last server step.
             let dt = (server_now.unwrap_or(0).saturating_sub(v.server_time_us) as f32
                 / 1_000_000.0)
@@ -335,27 +346,38 @@ impl NetSession {
             .map(|(p, _)| glam::Vec3::from(p))
     }
 
+    /// The time in a zone, or 0 before its clock is known.
+    #[cfg(all(not(feature = "editor"), feature = "hud"))]
+    fn hud_now(&mut self, zone_id: u32) -> u64 {
+        let clock = self.client.clock(zone_id);
+        let estimate = clock.and_then(|clock| clock.server_time_us(local_time_us()));
+        let now = self.hud_now.entry(zone_id).or_default();
+        *now = forward(*now, estimate.unwrap_or(0));
+        *now
+    }
+
     /// Per-frame HUD snapshot (M7 D7). `&mut` only for the monotonic clamp.
     #[cfg(all(not(feature = "editor"), feature = "hud"))]
     pub fn hud_state(&mut self) -> HudState {
-        let estimate = self.clock.server_time_us(local_time_us()).unwrap_or(0);
-        self.hud_server_now = self.hud_server_now.max(estimate);
+        let own_zone = self.client.zone_id();
+        let server_now_us = own_zone.map_or(0, |zone| self.hud_now(zone));
         let target = self.target.and_then(|target| {
             let row = self.replication.row(target)?;
+            let now = Some(self.hud_now(row.zone_id)).filter(|now| *now > 0);
             let combat = self.replication.combat_state(target)?;
             Some(HudTarget {
                 label: target.id.to_string(),
                 hp: combat.hp,
                 hp_max: combat.hp_max,
                 alive: combat.alive,
-                cast: self.client.active_cast_of(row),
+                cast: self.client.active_cast_of(row).zip(now),
             })
         });
         HudState {
             status: self.status_line(),
-            server_now_us: self.hud_server_now,
+            server_now_us,
             // Its times mean nothing before the clock of the server is known.
-            own: self.client.own_combat().filter(|_| self.hud_server_now > 0),
+            own: self.client.own_combat().filter(|_| server_now_us > 0),
             abilities: self.client.abilities(),
             target,
         }
@@ -388,14 +410,28 @@ impl NetSession {
             if let Some((epoch, seq)) = self.last_ack {
                 line += &format!(" ack e{epoch}#{seq}");
             }
-            if self.clock.synced() {
-                line += &format!(" rtt {}ms", self.clock.rtt_us() / 1000);
+            let clock = self
+                .client
+                .zone_id()
+                .and_then(|zone| self.client.clock(zone));
+            if let Some(clock) = clock.filter(|clock| clock.synced()) {
+                line += &format!(" rtt {}ms", clock.rtt_us() / 1000);
             }
             line
         } else {
             format!("Net: {state:?}")
         }
     }
+}
+
+/// The estimate of a server's time can go back a little, which would make cooldowns
+/// jitter. More than a second is another clock.
+#[cfg(all(not(feature = "editor"), feature = "hud"))]
+fn forward(shown_us: u64, estimate_us: u64) -> u64 {
+    if shown_us.saturating_sub(estimate_us) > 1_000_000 {
+        return estimate_us;
+    }
+    shown_us.max(estimate_us)
 }
 
 /// The actions that [`Wishes`] have a name for: on the ground, faster, up, and the next target.
@@ -476,6 +512,14 @@ mod tests {
     use rust_engine::engine::input::InputManager;
     use winit::event::ElementState::Pressed;
     use winit::keyboard::KeyCode::{self, *};
+
+    #[cfg(all(not(feature = "editor"), feature = "hud"))]
+    #[test]
+    fn the_time_of_the_hud_goes_back_only_for_another_clock() {
+        assert_eq!(forward(0, 5_000_000), 5_000_000);
+        assert_eq!(forward(5_000_000, 4_900_000), 5_000_000);
+        assert_eq!(forward(5_000_000, 3_000_000), 3_000_000);
+    }
 
     /// The keys of the project's file.
     #[test]

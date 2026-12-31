@@ -37,7 +37,7 @@ pub fn draw(ui: &mut Ui, state: Option<&HudState>) {
         }
     }
     if let Some(t) = &s.target {
-        target_frame(&mut p, t, s.abilities.as_deref(), s.server_now_us);
+        target_frame(&mut p, t, s.abilities.as_deref());
     }
 }
 
@@ -142,7 +142,7 @@ fn own_frame(p: &mut Painter, own: &OwnCombat) {
 }
 
 /// Beside the own frame: target hp, plus the target's cast if any.
-fn target_frame(p: &mut Painter, t: &HudTarget, abilities: Option<&Abilities>, now_us: u64) {
+fn target_frame(p: &mut Painter, t: &HudTarget, abilities: Option<&Abilities>) {
     let min = Pos2::new(MARGIN + FRAME_W + MARGIN, MARGIN);
     let name_col = if t.alive {
         Color::WHITE
@@ -162,7 +162,7 @@ fn target_frame(p: &mut Painter, t: &HudTarget, abilities: Option<&Abilities>, n
         HP_COL,
         &label,
     );
-    if let Some(cast) = &t.cast {
+    if let Some((cast, now_us)) = &t.cast {
         let dur = cast.finish_us.saturating_sub(cast.start_us);
         if dur > 0 {
             let frac = now_us.saturating_sub(cast.start_us) as f32 / dur as f32;

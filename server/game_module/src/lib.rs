@@ -1002,6 +1002,8 @@ pub fn report_to_neighbour(ctx: &ReducerContext, players: u32) -> Result<(), Str
 /// not knock the live session offline. The player row persists.
 #[reducer(client_disconnected)]
 pub fn client_disconnected(ctx: &ReducerContext) {
+    // Whoever only looks in leaves nothing behind (§ 8).
+    ctx.db.ping_result().identity().delete(ctx.sender());
     if let Some(mut p) = ctx.db.player().owner_identity().find(ctx.sender()) {
         if p.session.is_some() && p.session == ctx.connection_id() {
             p.session = None;
@@ -1285,8 +1287,8 @@ pub fn dev_teleport(ctx: &ReducerContext, x: f32, y: f32, z: f32) -> Result<(), 
     Ok(())
 }
 
-/// Plan D5: upsert the caller's ping row; the client completes the
-/// NTP-style sample from the row update's arrival time.
+/// Plan D5: the client completes the NTP-style sample with the time of this call. The row
+/// is for clients from before M17.3: two of one login would read each other's.
 #[reducer]
 pub fn ping(ctx: &ReducerContext, nonce: u64) -> Result<(), String> {
     let row = PingResult {

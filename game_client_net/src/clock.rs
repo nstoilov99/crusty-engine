@@ -18,6 +18,10 @@ pub struct NetClock {
 impl NetClock {
     pub fn add_sample(&mut self, offset_us: i64, rtt_us: u64) {
         let min = *self.min_rtt_us.get_or_insert(rtt_us);
+        // The answers before it waited for something, so they say little.
+        if rtt_us < min / 2 {
+            self.offset_us = None;
+        }
         if rtt_us < min {
             self.min_rtt_us = Some(rtt_us);
         } else if rtt_us > min.saturating_mul(2) {
@@ -74,6 +78,15 @@ mod tests {
         assert_eq!(c.server_time_us(0), Some(0));
         c.add_sample(10_000, 30_000); // within 2×: accepted
         assert_eq!(c.server_time_us(0), Some(1000));
+    }
+
+    /// The first answer of a new link may have waited behind other things.
+    #[test]
+    fn clock_starts_again_with_a_much_shorter_round_trip() {
+        let mut c = NetClock::default();
+        c.add_sample(500_000, 1_000_000);
+        c.add_sample(10_000, 20_000);
+        assert_eq!(c.server_time_us(0), Some(10_000));
     }
 
     #[test]

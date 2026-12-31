@@ -4,7 +4,7 @@
 //! callbacks upstream just mark dirty. Identity and lifecycle semantics are
 //! normative in `docs/roadmap/M5-WORLD-IDENTITY-CONTRACT.md` (§2–3).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use crate::anim_bridge::CharacterRig;
@@ -335,14 +335,18 @@ impl Replication {
     }
 
     /// Write interpolated transforms for every proxy, each evaluated at
-    /// estimated server time minus its kind's interpolation delay.
-    /// `None` (clock not yet synced) snaps to the newest sample instead.
-    pub fn interpolate(&mut self, world: &mut World, server_now_us: Option<u64>) {
+    /// the time in its zone minus its kind's interpolation delay. Where `now_in` knows
+    /// none (clock not yet synced) it snaps to the newest sample instead.
+    pub fn interpolate(&mut self, world: &mut World, now_in: impl Fn(u32) -> Option<u64>) {
+        let mut times = BTreeMap::new();
         for (actor, buf) in &mut self.buffers {
-            let Some(entity) = self.index.get(*actor) else {
+            let Some((entity, row)) = self.index.map.get(actor).copied() else {
                 continue;
             };
-            let evaluated = match server_now_us {
+            let evaluated = match *times
+                .entry(row.zone_id)
+                .or_insert_with(|| now_in(row.zone_id))
+            {
                 Some(t) => {
                     buf.sample(t.saturating_sub(crate::interp::interp_delay_us(actor.kind())))
                 }
@@ -767,6 +771,45 @@ mod tests {
             ..in_zone(2, 1, bob)
         });
         assert_eq!(r.combat_state(shown(bob, row(1, 1))).unwrap().hp, bobs);
+    }
+
+    /// The clocks of two zones can be far apart, and each says when somebody was there.
+    #[test]
+    fn everybody_moves_by_the_clock_of_their_zone() {
+        let mut r = Replication::default();
+        let mut world = World::new();
+        let npc = |zone_id| ActorId::Npc {
+            zone_id,
+            entity_id: 1,
+        };
+        let at = |zone_id: u32, x: f32, server_time_us| EntityState {
+            row: NetId {
+                zone_id,
+                ..row(1, 1)
+            },
+            actor: npc(zone_id),
+            pos: [x, 0.0, 0.0],
+            server_time_us,
+            ..state(1, 1)
+        };
+        const HOUR: u64 = 3_600_000_000;
+        let clocks = [HOUR, 5 * HOUR, 9 * HOUR];
+        let states = |x, after| {
+            (0..3)
+                .map(|n| at(n, x, clocks[n as usize] + after))
+                .collect()
+        };
+        r.apply_snapshot(&mut world, &snap(states(0.0, 0), None));
+        r.apply_snapshot(&mut world, &snap(states(10.0, 100_000), None));
+        // Half way, and the clock of the last one is not known yet.
+        let delay = crate::interp::interp_delay_us(EntityKind::Npc);
+        let known = |zone: u32| (zone < 2).then(|| clocks[zone as usize] + 50_000 + delay);
+        r.interpolate(&mut world, known);
+        let x = |zone| {
+            let entity = r.index.get(npc(zone)).expect("shown");
+            world.get::<&Transform>(entity).unwrap().position.x
+        };
+        assert_eq!([x(0), x(1), x(2)], [5.0, 5.0, 10.0]);
     }
 
     #[test]

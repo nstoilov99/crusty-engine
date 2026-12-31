@@ -151,6 +151,8 @@ pub struct ClientInput {
 /// `estimated_server_time_us = local_time_us() + offset_us`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClockSample {
+    /// Whose clock.
+    pub zone_id: u32,
     pub offset_us: i64,
     pub rtt_us: u64,
 }

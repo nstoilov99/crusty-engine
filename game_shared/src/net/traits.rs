@@ -1,6 +1,8 @@
 //! The `NetClient` seam (ADR-014): everything the game simulates or renders
 //! from the network arrives as `NetEvent`s from a `NetClient` implementation.
 
+use std::time::Duration;
+
 use super::protocol::{ClientInput, ClockSample, EntityState, ModuleAddr, NetId, WorldSnapshot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +95,12 @@ pub enum NetEvent {
         alive: bool,
     },
     ClockSample(ClockSample),
+    /// A zone next to the player's own, which it only looks into. Whatever happens to
+    /// it, the session goes on.
+    Neighbour {
+        zone_id: u32,
+        what: NeighbourEvent,
+    },
     /// Server/client build stamps differ (M9 D4). Advisory only — protocol
     /// version stays the hard gate; this catches stale deploys of the same
     /// protocol version.
@@ -103,6 +111,16 @@ pub enum NetEvent {
     /// The scene the server simulates (M9.6, `Config.world_scene`). Emitted
     /// once per connection, after the version/collision gates pass.
     WorldScene(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum NeighbourEvent {
+    /// Its players are there, that long after they were wanted.
+    Opened(Duration),
+    /// The client went away from it.
+    Closed,
+    /// It ended, or could not be opened, and is tried again.
+    Lost(String),
 }
 
 /// Backend-neutral client. The SpacetimeDB implementation lives in

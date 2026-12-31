@@ -112,10 +112,21 @@ pub fn check(args: &[String]) -> Result<bool, String> {
 
 /// Runs one test of `game_client_net/tests/<file>.rs` against the server of a check.
 pub fn live_test(run: &Throwaway, database: &str, file: &str, name: &str) -> Result<bool, String> {
+    live_tests(run, database, file, &[name])
+}
+
+/// And several of a file at once.
+pub fn live_tests(
+    run: &Throwaway,
+    database: &str,
+    file: &str,
+    names: &[&str],
+) -> Result<bool, String> {
     let output = cargo()
         .current_dir(root())
         .args(["test", "-p", "game_client_net", "--test", file])
-        .args(["--", "--ignored", "--exact", name])
+        .args(["--", "--ignored", "--exact"])
+        .args(names)
         .env("CHECK_SERVER", run.server.url())
         .env("CHECK_DATABASE", database)
         .env("CHECK_LOGIN", login(run.server.cli())?)
@@ -126,7 +137,8 @@ pub fn live_test(run: &Throwaway, database: &str, file: &str, name: &str) -> Res
     let text = String::from_utf8_lossy(&output.stdout);
     print!("{text}");
     // A name that no test has is a success to cargo.
-    Ok(output.status.success() && text.contains(" 1 passed;"))
+    let all = format!(" {} passed;", names.len());
+    Ok(output.status.success() && text.contains(&all))
 }
 
 #[cfg(test)]

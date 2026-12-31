@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use game_client_net::fill_world::Publisher;
 use game_client_net::SpacetimeNetClient;
 use game_shared::net::protocol::{ModuleAddr, WorldSnapshot};
-use game_shared::net::traits::{DisconnectReason, NetClient, NetEvent};
+use game_shared::net::traits::{DisconnectReason, NeighbourEvent, NetClient, NetEvent};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 /// A player's position is the middle of the body.
@@ -53,12 +53,18 @@ pub struct Player {
     pub pos: Option<[f32; 3]>,
     /// The newest snapshot.
     pub world: Option<WorldSnapshot>,
+    /// All that was told of the zones next to the player's own.
+    pub neighbours: Vec<(u32, NeighbourEvent)>,
 }
 
 impl Player {
-    pub fn connect(mut client: SpacetimeNetClient, database: &str) -> Self {
+    pub fn connect(client: SpacetimeNetClient, database: &str) -> Self {
+        Self::connect_to(client, env("CHECK_SERVER"), database)
+    }
+
+    pub fn connect_to(mut client: SpacetimeNetClient, host: String, database: &str) -> Self {
         client.connect(&ModuleAddr {
-            host: env("CHECK_SERVER"),
+            host,
             module: database.to_string(),
         });
         Self {
@@ -69,6 +75,7 @@ impl Player {
             grounded: false,
             pos: None,
             world: None,
+            neighbours: Vec::new(),
         }
     }
 
@@ -87,6 +94,8 @@ impl Player {
     pub fn pump(&mut self) {
         let mut events = Vec::new();
         self.client.poll(&mut events);
+        // As the HUD does, from the first moment on.
+        self.client.abilities();
         for event in events {
             match event {
                 NetEvent::Connected => self.in_world = true,
@@ -103,6 +112,7 @@ impl Player {
                     self.pos = world.own_state().map(|own| own.pos).or(self.pos);
                     self.world = Some(world);
                 }
+                NetEvent::Neighbour { zone_id, what } => self.neighbours.push((zone_id, what)),
                 _ => {}
             }
         }

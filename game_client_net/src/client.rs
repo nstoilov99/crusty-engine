@@ -6,48 +6,38 @@
 //! `Send + 'static`, so they only write `Flags`; all decisions happen in
 //! `poll()`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use game_shared::combat::{self, Abilities, Ability, AbilityId, NO_ABILITIES};
 use game_shared::net::local::local_port;
-use game_shared::net::packed_pose::PackedPose;
 use game_shared::net::protocol::{
-    ActorId, ClientInput, ClockSample, CoarseState, EntityState, ModuleAddr, NetId, WorldSnapshot,
+    ActorId, ClientInput, EntityState, ModuleAddr, NetId, WorldSnapshot,
 };
 use game_shared::net::schema::{version_compatible, PROTOCOL_VERSION};
 use game_shared::net::traits::{ConnectionState, DisconnectReason, NetClient, NetEvent};
-use game_shared::world_grid::{cell_key, chunk_coord, far_cells, near_cells, re_anchor};
+use game_shared::world_grid::{chunk_coord, re_anchor};
 use game_shared::zones::START_ZONE;
-use glam::{IVec2, Vec2, Vec3};
-use spacetimedb_sdk::{
-    credentials, Compression, DbContext, SubscriptionHandle as _, Table, TableWithPrimaryKey,
-};
+use glam::{IVec2, Vec2};
+use spacetimedb_sdk::{credentials, DbContext, Identity, Table};
 
+use crate::clock::NetClock;
+use crate::link::{player_row, take, Interest, Link, HANDSHAKE_TIMEOUT};
 use crate::module_bindings::{
     self as rows, cast_ability, despawn_npc, dev_damage, dev_new_character, dev_teleport,
-    enter_world, ping, run_parity_trace, submit_inputs, AbilityCooldownTableAccess,
-    AbilityTableAccess, ActiveCastTableAccess, Config, ConfigTableAccess, DbConnection,
-    EntityCoarseTableAccess, InputSample, Npc, NpcTableAccess, OwnPlayer, OwnPlayerTableAccess,
-    ParityResultTableAccess, PingResultTableAccess, Player, PlayerPos, PlayerPosTableAccess,
-    PlayerTableAccess, ProjectileTableAccess, RemoteTables, SubscriptionHandle, Tombstone,
-    TombstoneTableAccess, ZoneTableAccess,
+    enter_world, run_parity_trace, submit_inputs, AbilityCooldownTableAccess, AbilityTableAccess,
+    ActiveCastTableAccess, Config, DbConnection, InputSample, OwnPlayer, OwnPlayerTableAccess,
+    ParityResultTableAccess, Player, PlayerTableAccess, ProjectileTableAccess,
 };
+use crate::neighbours::{Neighbours, Opener};
 
 /// Spike binding requirement 3: hard client-side cap on reducer calls.
 const MAX_REDUCER_CALLS_PER_SEC: f32 = 30.0;
 
-/// Clock sync ping cadence (plan D5).
-const PING_INTERVAL_SECS: f32 = 2.0;
-
-/// M9.6: connect-to-InWorld budget. Generous vs the observed WAN handshake
-/// (~2 s to Maincloud) but finite, so a dead host surfaces as a disconnect.
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
-
 /// Monotonic local timeline in microseconds. The backend stamps ping
-/// round-trips on it and `ClockSample.offset_us` is relative to it, so
-/// [`crate::NetClock`] must use this same function.
+/// round-trips on it and `ClockSample.offset_us` is relative to it, so the
+/// clock of a [`Link`] must use this same function.
 pub fn local_time_us() -> u64 {
     static EPOCH: OnceLock<Instant> = OnceLock::new();
     EPOCH.get_or_init(Instant::now).elapsed().as_micros() as u64
@@ -68,6 +58,8 @@ pub struct ProjectileView {
 #[derive(Debug, Clone, Copy)]
 pub struct OnlinePlayer {
     pub row: NetId,
+    /// The same in every zone that has a row of them.
+    pub actor: ActorId,
     pub alive: bool,
     /// When the server last moved this player.
     pub server_time_us: u64,
@@ -122,78 +114,6 @@ fn ability(row: rows::Ability) -> Option<(String, Ability)> {
     Some((def.key.to_string(), ability))
 }
 
-/// The zone that this database is. A database without a world has no number yet, and
-/// lets nobody in.
-fn zone_id(db: &RemoteTables) -> Option<u32> {
-    db.config().id().find(&0)?.zone_id
-}
-
-#[derive(Default)]
-struct Flags {
-    connected: AtomicBool,
-    disconnected: AtomicBool,
-    base_applied: AtomicBool,
-    /// The in-flight cell subscription's `on_applied` fired (one at a time).
-    pending_repl_applied: AtomicBool,
-    /// Replicated rows changed since the last snapshot (plan D3: callbacks
-    /// only mark dirty; the cache-diff is the sole spawn/despawn authority).
-    cache_dirty: AtomicBool,
-    /// The `config` row changed.
-    config_changed: AtomicBool,
-    /// Why the server refused `enter_world`.
-    refused: Mutex<Option<String>>,
-    /// Tombstone evidence observed by row callbacks (contract §3.2).
-    tombstones: Mutex<Vec<NetId>>,
-    /// Interpolation samples queued by player/NPC row callbacks (plan D6);
-    /// drained after the snapshot so samples never precede proxy creation.
-    samples: Mutex<Vec<EntityState>>,
-    /// Completed ping rows: (nonce, server_time_us, recv_local_us).
-    pongs: Mutex<Vec<(u64, u64, u64)>>,
-    /// Last transport/subscription error message, if any.
-    error: Mutex<Option<String>>,
-}
-
-impl Flags {
-    fn set_error(&self, msg: String) {
-        if let Ok(mut e) = self.error.lock() {
-            *e = Some(msg);
-        }
-    }
-
-    fn take_error(&self) -> Option<String> {
-        self.error.lock().ok().and_then(|mut e| e.take())
-    }
-
-    fn mark_dirty(&self) {
-        self.cache_dirty.store(true, Ordering::Release);
-    }
-
-    fn push_tombstone(&self, db: &RemoteTables, row: &Tombstone) {
-        let Some(zone_id) = zone_id(db) else {
-            return;
-        };
-        if let Ok(mut ts) = self.tombstones.lock() {
-            ts.push(NetId {
-                zone_id,
-                entity_id: row.entity_id,
-                generation: row.generation,
-            });
-        }
-    }
-
-    fn push_sample(&self, state: EntityState) {
-        if let Ok(mut s) = self.samples.lock() {
-            s.push(state);
-        }
-    }
-
-    fn push_pong(&self, nonce: u64, server_time_us: u64) {
-        if let Ok(mut p) = self.pongs.lock() {
-            p.push((nonce, server_time_us, local_time_us()));
-        }
-    }
-}
-
 struct RateLimiter {
     tokens: f32,
     last: Instant,
@@ -227,23 +147,17 @@ type OwnState = (u32, u32, [f32; 3], [f32; 3], f32, bool, bool);
 
 pub struct SpacetimeNetClient {
     state: ConnectionState,
-    conn: Option<DbConnection>,
-    base_sub: Option<SubscriptionHandle>,
-    /// Active interest subscription and the anchor cell it is centered on
-    /// (M8 D2: 3×3 full-detail ring around the anchor).
-    repl_sub: Option<SubscriptionHandle>,
-    repl_anchor: Option<IVec2>,
-    /// In-flight anchor swap: the new set's subscription, promoted to
-    /// `repl_sub` (and the old one dropped) only once applied — plan D3 §6
-    /// apply-new-then-drop-old, so scoped rows never gap.
-    pending_repl: Option<(IVec2, SubscriptionHandle)>,
+    /// To the zone one plays in.
+    own: Option<Link>,
+    neighbours: Neighbours,
+    /// The host of all of them.
+    host: String,
     /// Latest predicted own XY from `set_interest_hint`; anchors lead the
     /// authoritative row so subscribe latency hides behind movement.
     interest_hint: Option<[f32; 2]>,
-    /// Completed anchor swaps (test observability: hysteresis must keep
-    /// border wiggle from thrashing this).
-    interest_swaps: u32,
-    flags: Arc<Flags>,
+    /// The cell in the middle of what every link asks for (M8 D2). It moves only once the
+    /// position is more than 8 m outside of it, so that a walk along a border changes nothing.
+    anchor: Option<IVec2>,
     pending: Vec<NetEvent>,
     limiter: RateLimiter,
     enter_world_sent: bool,
@@ -261,11 +175,6 @@ pub struct SpacetimeNetClient {
     /// Last own-row state emitted as `OwnStateAck` — `None` until the row
     /// is first seen, so the first sight always emits.
     last_own_state: Option<OwnState>,
-    last_ping: Option<Instant>,
-    ping_nonce: u64,
-    /// In-flight ping: (nonce, send_local_us). One at a time; a new ping
-    /// abandons an unanswered one (stale pongs are nonce-rejected).
-    pending_ping: Option<(u64, u64)>,
     /// Extra key suffix so multiple local instances get distinct identities.
     net_id: Option<String>,
     /// See [`Self::set_world`].
@@ -290,14 +199,11 @@ impl SpacetimeNetClient {
     pub fn new() -> Self {
         Self {
             state: ConnectionState::Offline,
-            conn: None,
-            base_sub: None,
-            repl_sub: None,
-            repl_anchor: None,
-            pending_repl: None,
+            own: None,
+            neighbours: Neighbours::default(),
+            host: String::new(),
             interest_hint: None,
-            interest_swaps: 0,
-            flags: Arc::new(Flags::default()),
+            anchor: None,
             pending: Vec::new(),
             limiter: RateLimiter::new(),
             enter_world_sent: false,
@@ -307,9 +213,6 @@ impl SpacetimeNetClient {
             abilities: (NO_ABILITIES, None),
             input_epoch: 0,
             last_own_state: None,
-            last_ping: None,
-            ping_nonce: 0,
-            pending_ping: None,
             net_id: None,
             world: None,
             new_character: false,
@@ -372,7 +275,7 @@ impl SpacetimeNetClient {
     /// teleports the caller's own player (acceptance tests cross cell
     /// borders deterministically with this).
     pub fn dev_teleport(&mut self, pos: [f32; 3]) {
-        if let Some(conn) = &self.conn {
+        if let Some(conn) = self.conn() {
             let _ = conn.reducers.dev_teleport(pos[0], pos[1], pos[2]);
         }
     }
@@ -380,7 +283,7 @@ impl SpacetimeNetClient {
     /// Dev/test hook for the unauthenticated `despawn_npc` reducer
     /// (destroyed-vs-out-of-scope acceptance scenario).
     pub fn dev_despawn_npc(&mut self, entity_id: u64) {
-        if let Some(conn) = &self.conn {
+        if let Some(conn) = self.conn() {
             let _ = conn.reducers.despawn_npc(entity_id);
         }
     }
@@ -388,7 +291,7 @@ impl SpacetimeNetClient {
     /// Dev/test hook for the unauthenticated `dev_damage` reducer
     /// (death/respawn acceptance scenarios).
     pub fn dev_damage(&mut self, entity_id: u64, amount: f32) {
-        if let Some(conn) = &self.conn {
+        if let Some(conn) = self.conn() {
             let _ = conn.reducers.dev_damage(entity_id, amount);
         }
     }
@@ -399,10 +302,10 @@ impl SpacetimeNetClient {
     /// A target in another zone is not sent: its number may be somebody else's in
     /// this one (contract §1.1).
     pub fn cast_ability(&mut self, ability_id: u16, target: Option<NetId>) {
-        let Some(conn) = &self.conn else {
+        let Some(conn) = self.conn() else {
             return;
         };
-        if target.is_none_or(|row| zone_id(&conn.db) == Some(row.zone_id)) {
+        if target.is_none_or(|row| self.zone_id() == Some(row.zone_id)) {
             let entity_id = target.map_or(0, |row| row.entity_id);
             let _ = conn.reducers.cast_ability(ability_id, entity_id);
         }
@@ -411,12 +314,16 @@ impl SpacetimeNetClient {
     /// The abilities that the server has now, all of one table. `None` until they are there;
     /// one without a row is taken away.
     pub fn abilities(&mut self) -> Option<Arc<Abilities>> {
-        let conn = self.conn.as_ref()?;
-        let hash = conn.db.config().id().find(&0)?.abilities_hash;
-        // Rows and hash come together, in one step of the server.
+        let own = self.own.as_ref()?;
+        // The first rows and the first hash are the answers to two subscriptions.
+        if !own.flags.own_applied.load(Ordering::Acquire) {
+            return None;
+        }
+        let hash = own.config()?.abilities_hash;
+        // From then on they come together, in one step of the server.
         if self.abilities.0 != hash {
             self.abilities.0 = hash;
-            let rows = conn.db.ability().iter().filter_map(ability).collect();
+            let rows = own.conn.db.ability().iter().filter_map(ability).collect();
             match Abilities::of(rows).ok().filter(|new| new.hash == hash) {
                 Some(new) => self.abilities.1 = Some(Arc::new(new)),
                 None => log::error!(
@@ -431,7 +338,7 @@ impl SpacetimeNetClient {
     /// Own combat state from the client cache (M7 D6), polled per frame.
     /// `None` until the own row is in the cache.
     pub fn own_combat(&self) -> Option<OwnCombat> {
-        let conn = self.conn.as_ref()?;
+        let conn = self.conn()?;
         let (p, own) = Self::own_rows(conn)?;
         let cooldowns = conn
             .db
@@ -470,11 +377,9 @@ impl SpacetimeNetClient {
 
     /// Active cast of any entity in scope (target frame cast bar).
     pub fn active_cast_of(&self, row: NetId) -> Option<ActiveCastView> {
-        let conn = self.conn.as_ref()?;
-        if zone_id(&conn.db)? != row.zone_id {
-            return None;
-        }
-        conn.db
+        self.link(row.zone_id)?
+            .conn
+            .db
             .active_cast()
             .entity_id()
             .find(&row.entity_id)
@@ -490,7 +395,7 @@ impl SpacetimeNetClient {
     /// caller-controlled epoch AND seq, bypassing the own-row epoch stamping —
     /// the exploit battery forges stale and foreign values through this.
     pub fn dev_submit_inputs_raw(&mut self, epoch: u32, seqs: &[u32], move_dir: [f32; 2]) {
-        if let Some(conn) = &self.conn {
+        if let Some(conn) = self.conn() {
             let sample = |&seq| InputSample {
                 seq,
                 move_x: move_dir[0],
@@ -508,60 +413,91 @@ impl SpacetimeNetClient {
     /// renderer extrapolates from the last server step (M7 D4) — polled per
     /// frame, no events.
     pub fn projectiles(&self) -> Vec<ProjectileView> {
-        let Some(conn) = &self.conn else {
-            return Vec::new();
+        let of = |link: &Link| -> Vec<_> {
+            let Some(zone_id) = link.zone_id() else {
+                return Vec::new();
+            };
+            let projectiles = link.conn.db.projectile();
+            projectiles
+                .iter()
+                .map(|p| ProjectileView {
+                    row: NetId {
+                        zone_id,
+                        entity_id: p.entity_id,
+                        generation: 1,
+                    },
+                    pos: [p.x, p.y, p.z],
+                    vel: [p.vx, p.vy, p.vz],
+                    server_time_us: p.last_update_micros.max(0) as u64,
+                })
+                .collect()
         };
-        let Some(zone_id) = zone_id(&conn.db) else {
-            return Vec::new();
-        };
-        conn.db
-            .projectile()
-            .iter()
-            .map(|p| ProjectileView {
-                row: NetId {
-                    zone_id,
-                    entity_id: p.entity_id,
-                    generation: 1,
-                },
-                pos: [p.x, p.y, p.z],
-                vel: [p.vx, p.vy, p.vz],
-                server_time_us: p.last_update_micros.max(0) as u64,
-            })
-            .collect()
+        self.links().flat_map(of).collect()
     }
 
     /// The other players in full detail who are logged in, the dead included,
     /// for the load harness.
     pub fn online_players(&self) -> Vec<OnlinePlayer> {
-        let Some(conn) = &self.conn else {
-            return Vec::new();
-        };
-        let Some(zone_id) = zone_id(&conn.db) else {
-            return Vec::new();
-        };
-        let own = conn.try_identity();
-        conn.db
-            .player()
-            .iter()
-            .filter(|p| p.session.is_some() && Some(p.owner_identity) != own)
-            .filter_map(|p| {
-                let pos = conn.db.player_pos().entity_id().find(&p.entity_id)?;
-                Some(OnlinePlayer {
-                    row: NetId {
-                        zone_id,
-                        entity_id: p.entity_id,
-                        generation: p.generation,
-                    },
-                    alive: p.alive,
-                    server_time_us: pos.at_micros.max(0) as u64,
+        let me = self.actor();
+        let of = |link: &Link| -> Vec<_> {
+            let Some(zone_id) = link.zone_id() else {
+                return Vec::new();
+            };
+            let online = link
+                .players()
+                .into_iter()
+                .filter(|(p, _)| p.session.is_some());
+            online
+                .map(|(p, pos)| {
+                    let row = player_row(zone_id, &p);
+                    OnlinePlayer {
+                        row,
+                        actor: ActorId::of_row(row, p.character_id),
+                        alive: p.alive,
+                        server_time_us: pos.at_micros.max(0) as u64,
+                    }
                 })
-            })
-            .collect()
+                .filter(|p| Some(p.actor) != me)
+                .collect()
+        };
+        self.links().flat_map(of).collect()
+    }
+
+    fn conn(&self) -> Option<&DbConnection> {
+        self.own.as_ref().map(|own| &own.conn)
+    }
+
+    /// The zone one plays in and those one looks into.
+    fn links(&self) -> impl Iterator<Item = &Link> {
+        self.own.iter().chain(self.neighbours.used())
+    }
+
+    fn link(&self, zone_id: u32) -> Option<&Link> {
+        self.links().find(|link| link.zone_id() == Some(zone_id))
+    }
+
+    /// The zone one plays in.
+    pub fn zone_id(&self) -> Option<u32> {
+        self.own.as_ref()?.zone_id()
+    }
+
+    /// The clock of a zone whose rows are here. Everything that a row says about time is
+    /// by the clock of its zone.
+    pub fn clock(&self, zone_id: u32) -> Option<&NetClock> {
+        self.link(zone_id).map(|link| &link.clock)
+    }
+
+    /// Who one is, once in the world.
+    fn actor(&self) -> Option<ActorId> {
+        let own = self.own.as_ref()?;
+        let (p, _) = Self::own_rows(&own.conn)?;
+        let row = player_row(own.zone_id()?, &p);
+        Some(ActorId::of_row(row, p.character_id))
     }
 
     /// Pings sent so far; a returned one arrives as `NetEvent::ClockSample`.
     pub fn pings_sent(&self) -> u64 {
-        self.ping_nonce
+        self.own.as_ref().map_or(0, Link::pings_sent)
     }
 
     /// Inputs handed to the connection so far, without those a new epoch
@@ -573,7 +509,7 @@ impl SpacetimeNetClient {
     /// Dev/test hook: replay the embedded parity trace inside the WASM
     /// module (M6 D5); the result upserts into `parity_result`.
     pub fn dev_run_parity_trace(&mut self, trace_id: &str) {
-        if let Some(conn) = &self.conn {
+        if let Some(conn) = self.conn() {
             let _ = conn.reducers.run_parity_trace(trace_id.to_string());
         }
     }
@@ -581,7 +517,7 @@ impl SpacetimeNetClient {
     /// Dev/test reader for the WASM-side replay result:
     /// `(steps, end_pos, state_hash)`.
     pub fn dev_parity_result(&self, trace_id: &str) -> Option<(u32, [f32; 3], u64)> {
-        let conn = self.conn.as_ref()?;
+        let conn = self.conn()?;
         conn.db
             .parity_result()
             .trace_id()
@@ -590,8 +526,7 @@ impl SpacetimeNetClient {
     }
 
     pub fn identity_hex(&self) -> Option<String> {
-        self.conn
-            .as_ref()
+        self.conn()
             .and_then(|c| c.try_identity())
             .map(|id| id.to_hex().to_string())
     }
@@ -633,55 +568,29 @@ impl SpacetimeNetClient {
     /// then, and somebody new connects, unless another client has stored a newer
     /// one meanwhile.
     fn connect_as(&mut self, addr: &ModuleAddr, key: String, token: Option<String>) {
-        self.flags = Arc::new(Flags::default());
         self.pending.clear();
+        self.host = addr.host.clone();
         let (file, stored, refused) = (key.clone(), token.clone(), token.clone());
-
-        let on_connect = self.flags.clone();
-        let on_conn_err = self.flags.clone();
-        let on_disc = self.flags.clone();
-        let result = DbConnection::builder()
-            .with_uri(addr.host.clone())
-            .with_database_name(addr.module.clone())
-            .with_token(token)
-            // The defaults compress every message for every client and hold it
-            // back until the transaction is on the server's disk. Both cost a
-            // moving crowd far more time than they are worth (KNOWLEDGE.md ▸
-            // Replication Cost Gotchas).
-            .with_compression(Compression::None)
-            .with_confirmed_reads(false)
-            .on_connect(move |_conn, _identity, tok| {
-                // Not again when it is the same: another client that reads the
-                // file just then would find it empty and be somebody new.
-                if stored.as_deref() != Some(tok) {
-                    if let Err(e) = credentials::File::new(file).save(tok) {
-                        log::warn!("failed to persist credentials: {e}");
-                    }
+        let on_login = move |login: &str| {
+            // Not again when it is the same: another client that reads the
+            // file just then would find it empty and be somebody new.
+            if stored.as_deref() != Some(login) {
+                if let Err(e) = credentials::File::new(file).save(login) {
+                    log::warn!("failed to persist credentials: {e}");
                 }
-                on_connect.connected.store(true, Ordering::Release);
-            })
-            .on_connect_error(move |_ctx, err, _next| {
-                on_conn_err.set_error(format!("connect failed: {err}"));
-                on_conn_err.disconnected.store(true, Ordering::Release);
-            })
-            .on_disconnect(move |_ctx, err, _next| {
-                if let Some(err) = err {
-                    on_disc.set_error(err.to_string());
-                }
-                on_disc.disconnected.store(true, Ordering::Release);
-            })
-            .build();
+            }
+        };
+        let result = Link::open(&addr.host, &addr.module, token, self.world_events, on_login);
 
         match result {
-            Ok(conn) => {
-                Self::register_row_callbacks(&conn, &self.flags, self.world_events);
-                self.conn = Some(conn);
+            Ok(own) => {
+                self.own = Some(own);
                 self.state = ConnectionState::Connecting;
                 self.handshake_deadline = Some(Instant::now() + HANDSHAKE_TIMEOUT);
             }
             // Contract §4.1. An attempt without a token is the last one, even when
             // the file cannot be deleted.
-            Err(e) if refused.is_some() && e.to_string().contains("401 Unauthorized") => {
+            Err(e) if refused.is_some() && e.contains("401 Unauthorized") => {
                 log::warn!("stored login refused; connecting with a new one");
                 let stored = credentials::File::new(key.clone()).load().ok().flatten();
                 let newer = stored.filter(|stored| Some(stored) != refused.as_ref());
@@ -702,20 +611,16 @@ impl SpacetimeNetClient {
 
     fn teardown(&mut self) {
         self.handshake_deadline = None;
-        self.base_sub = None;
-        self.repl_sub = None;
-        self.repl_anchor = None;
-        self.pending_repl = None;
+        self.neighbours = Neighbours::default();
+        self.anchor = None;
+        // Where one was is not where one comes back.
+        self.interest_hint = None;
         self.enter_world_sent = false;
         self.abilities = (NO_ABILITIES, None);
         self.pending_inputs.clear();
         self.input_epoch = 0;
         self.last_own_state = None;
-        self.last_ping = None;
-        self.pending_ping = None;
-        if let Some(conn) = self.conn.take() {
-            conn.disconnect().ok();
-        }
+        self.own = None;
         self.state = ConnectionState::Disconnected;
     }
 
@@ -724,232 +629,72 @@ impl SpacetimeNetClient {
         self.teardown();
     }
 
-    fn subscribe_base(&mut self) {
-        let conn = self
-            .conn
-            .as_ref()
-            .expect("subscribe_base requires a connection");
-        let hex = conn
-            .try_identity()
-            .expect("subscribe_base requires an identity")
-            .to_hex()
-            .to_string();
-        // Permanent subscription set (plan D3): config + tombstones + own rows.
-        let queries = vec![
-            "SELECT * FROM config".to_string(),
-            "SELECT * FROM ability".to_string(),
-            // Its database has the world's name.
-            format!("SELECT * FROM zone WHERE zone_id = {START_ZONE}"),
-            "SELECT * FROM tombstone".to_string(),
-            format!("SELECT * FROM account WHERE identity = 0x{hex}"),
-            format!("SELECT * FROM player WHERE owner_identity = 0x{hex}"),
-            format!("SELECT * FROM own_player WHERE owner_identity = 0x{hex}"),
-            format!("SELECT * FROM ping_result WHERE identity = 0x{hex}"),
-            // Dev/test only (≤10 tiny rows): WASM parity replay results.
-            "SELECT * FROM parity_result".to_string(),
-        ];
-        let applied = self.flags.clone();
-        let errored = self.flags.clone();
-        let handle = conn
-            .subscription_builder()
-            .on_applied(move |_ctx| applied.base_applied.store(true, Ordering::Release))
-            .on_error(move |_ctx, err| {
-                errored.set_error(format!("base subscription failed: {err}"));
-                errored.disconnected.store(true, Ordering::Release);
-            })
-            .subscribe(queries);
-        self.base_sub = Some(handle);
+    /// M8 D2 interest pump: every link asks for the cells around one anchor. That follows
+    /// the *predicted* position when a hint is set, the authoritative own row otherwise.
+    fn pump_interest(&mut self, entity_id: u64, own_pos: [f32; 2]) {
+        let pos = Vec2::from(self.interest_hint.unwrap_or(own_pos));
+        let moved = |anchor| re_anchor(anchor, pos).unwrap_or(anchor);
+        let first = || chunk_coord(pos.extend(0.0));
+        let anchor = self.anchor.map_or_else(first, moved);
+        self.anchor = Some(anchor);
+        if let Some(own) = &mut self.own {
+            let interest = Interest {
+                anchor,
+                world: 0,
+                cooldowns_of: Some(entity_id),
+            };
+            own.ask_for(interest, |_| true);
+        }
     }
 
-    /// M8 D2 interest pump: subscriptions follow a hysteresis-stabilized
-    /// anchor cell (`re_anchor`: the anchor only moves once the position is more
-    /// than 8 m outside its AABB, so border wiggle never thrashes). The anchor
-    /// tracks the *predicted* position when a hint is set, the authoritative
-    /// own row otherwise.
-    ///
-    /// Promotes an applied pending swap first; the SDK ref-counts rows under
-    /// overlapping queries, so shared rows never leave the cache during the
-    /// overlap and out-of-ring rows are dropped (out-of-scope, no tombstone)
-    /// only after the new set is fully applied.
-    fn pump_interest(&mut self, own_pos: [f32; 2]) {
-        if self.pending_repl.is_some() {
-            if self.flags.pending_repl_applied.load(Ordering::Acquire) {
-                let (anchor, handle) = self.pending_repl.take().expect("checked above");
-                if let Some(old) = self.repl_sub.take() {
-                    let _ = old.unsubscribe();
-                }
-                self.repl_sub = Some(handle);
-                self.repl_anchor = Some(anchor);
-                self.interest_swaps += 1;
-                self.flags.mark_dirty();
-            }
-            return; // one swap in flight; re-checked next poll
+    fn pump_neighbours(&mut self, out: &mut Vec<NetEvent>) {
+        let (Some(own), Some(anchor)) = (&self.own, self.anchor) else {
+            return;
+        };
+        let login = own.flags.login.lock().ok().and_then(|l| l.clone());
+        if let (Some(playing), Some(login)) = (own.zone_id(), login) {
+            let opener = Opener {
+                host: &self.host,
+                login: &login,
+                world_events: self.world_events,
+            };
+            self.neighbours.pump(playing, anchor, &opener, out);
         }
-        let pos = Vec2::from(self.interest_hint.unwrap_or(own_pos));
-        match self.repl_anchor {
-            None => {
-                let anchor = chunk_coord(Vec3::new(pos.x, pos.y, 0.0));
-                self.start_interest_sub(anchor);
+    }
+
+    /// Who is there, of all links in one, if that has changed. The snapshot comes before
+    /// the samples, so that a sample can never reach the game before the proxy it belongs
+    /// to exists (plan D6).
+    fn tell_rows(&mut self, out: &mut Vec<NetEvent>) {
+        let Some(own) = &self.own else {
+            return;
+        };
+        let dirty = self.neighbours.take_dirty() | own.flags.take_dirty();
+        if !self.world_events {
+            return;
+        }
+        if let Some(zone_id) = own.zone_id().filter(|_| dirty) {
+            let row = Self::own_rows(&own.conn).map(|(p, own)| own_state(zone_id, &p, &own));
+            let me = row.as_ref().map(|row| row.actor);
+            let mut world = WorldSnapshot {
+                entities: row.into_iter().collect(),
+                coarse: Vec::new(),
+                own: me,
+            };
+            for link in self.links() {
+                link.add_rows(me, &mut world);
             }
-            Some(anchor) => {
-                if let Some(new_anchor) = re_anchor(anchor, pos) {
-                    self.start_interest_sub(new_anchor);
-                }
-            }
+            out.push(NetEvent::Snapshot(world));
+        }
+        for link in self.links() {
+            let samples = take(&link.flags.samples);
+            out.extend(samples.into_iter().map(NetEvent::StateUpdate));
         }
     }
 
     /// Completed interest swaps (acceptance-test observability).
     pub fn interest_swap_count(&self) -> u32 {
-        self.interest_swaps
-    }
-
-    fn start_interest_sub(&mut self, anchor: IVec2) {
-        let conn = self
-            .conn
-            .as_ref()
-            .expect("start_interest_sub requires a connection");
-        let mut queries = Vec::with_capacity(9 * 5 + 40 + 1);
-        for cell in near_cells(anchor) {
-            let key = cell_key(cell);
-            queries.push(format!("SELECT * FROM player WHERE cell_id = {key}"));
-            queries.push(format!("SELECT * FROM player_pos WHERE cell_id = {key}"));
-            queries.push(format!("SELECT * FROM npc WHERE cell_id = {key}"));
-            queries.push(format!("SELECT * FROM projectile WHERE cell_id = {key}"));
-            // M7 D6: in-scope cast bars (rows carry the caster's cell).
-            queries.push(format!("SELECT * FROM active_cast WHERE cell_id = {key}"));
-        }
-        // M8 D3: far ring gets coarse position rows only. The query-set size
-        // (~86) is the acknowledged risk the package-5 harness measures.
-        for cell in far_cells(anchor) {
-            let key = cell_key(cell);
-            queries.push(format!("SELECT * FROM entity_coarse WHERE cell_id = {key}"));
-        }
-        // Own cooldown rows (HUD sweeps). The own row is always in the cache
-        // by the time the first interest sub starts (it carries the pos).
-        if let Some(p) = conn
-            .try_identity()
-            .and_then(|id| conn.db.player().owner_identity().find(&id))
-        {
-            queries.push(format!(
-                "SELECT * FROM ability_cooldown WHERE entity_id = {}",
-                p.entity_id
-            ));
-        }
-        self.flags
-            .pending_repl_applied
-            .store(false, Ordering::Release);
-        let applied = self.flags.clone();
-        let errored = self.flags.clone();
-        let handle = conn
-            .subscription_builder()
-            .on_applied(move |_ctx| {
-                applied.pending_repl_applied.store(true, Ordering::Release);
-                applied.mark_dirty();
-            })
-            .on_error(move |_ctx, err| {
-                errored.set_error(format!("interest subscription failed: {err}"));
-                errored.disconnected.store(true, Ordering::Release);
-            })
-            .subscribe(queries);
-        self.pending_repl = Some((anchor, handle));
-    }
-
-    /// Row callbacks mark dirty / record tombstone evidence / queue
-    /// interpolation samples; all spawn/despawn decisions still belong to
-    /// the cache-diff (plan D3).
-    ///
-    /// Two rows make a player's sample. They are joined here, where the cache
-    /// is as the row's own transaction left it: one poll may hold a player's
-    /// last step, death and respawn, and later the old position would get the
-    /// new generation.
-    fn register_row_callbacks(conn: &DbConnection, flags: &Arc<Flags>, world_events: bool) {
-        macro_rules! sample_on {
-            ($table:expr, $to_state:expr) => {{
-                let f = flags.clone();
-                $table.on_insert(move |ctx, row| {
-                    if let Some(state) = $to_state(&ctx.db, row) {
-                        f.push_sample(state);
-                    }
-                    f.mark_dirty();
-                });
-                let f = flags.clone();
-                $table.on_update(move |ctx, _, row| {
-                    if let Some(state) = $to_state(&ctx.db, row) {
-                        f.push_sample(state);
-                    }
-                    f.mark_dirty();
-                });
-                let f = flags.clone();
-                $table.on_delete(move |_, _| f.mark_dirty());
-            }};
-        }
-        if world_events {
-            sample_on!(conn.db.player(), |db: &RemoteTables, p: &Player| {
-                let pos = db.player_pos().entity_id().find(&p.entity_id)?;
-                Some(Self::player_state(zone_id(db)?, p, &pos))
-            });
-            sample_on!(
-                conn.db.player_pos(),
-                |db: &RemoteTables, pos: &PlayerPos| {
-                    let p = db.player().entity_id().find(&pos.entity_id)?;
-                    Some(Self::player_state(zone_id(db)?, &p, pos))
-                }
-            );
-            sample_on!(conn.db.npc(), |db: &RemoteTables, n: &Npc| {
-                Some(Self::npc_state(zone_id(db)?, n))
-            });
-            let f = flags.clone();
-            conn.db.own_player().on_insert(move |_, _| f.mark_dirty());
-            let f = flags.clone();
-            conn.db
-                .own_player()
-                .on_update(move |_, _, _| f.mark_dirty());
-            // Coarse rows only dirty the snapshot — no interp samples (M8 D3).
-            let f = flags.clone();
-            conn.db
-                .entity_coarse()
-                .on_insert(move |_, _| f.mark_dirty());
-            let f = flags.clone();
-            conn.db
-                .entity_coarse()
-                .on_update(move |_, _, _| f.mark_dirty());
-            let f = flags.clone();
-            conn.db
-                .entity_coarse()
-                .on_delete(move |_, _| f.mark_dirty());
-        }
-        let f = flags.clone();
-        conn.db
-            .config()
-            .on_update(move |_, _, _| f.config_changed.store(true, Ordering::Release));
-        let f = flags.clone();
-        conn.db
-            .tombstone()
-            .on_insert(move |ctx, row| f.push_tombstone(&ctx.db, row));
-        let f = flags.clone();
-        conn.db
-            .tombstone()
-            .on_update(move |ctx, _, row| f.push_tombstone(&ctx.db, row));
-        let f = flags.clone();
-        conn.db.ping_result().on_insert(move |_, row| {
-            f.push_pong(row.nonce, row.server_time_micros.max(0) as u64);
-        });
-        let f = flags.clone();
-        conn.db.ping_result().on_update(move |_, _, row| {
-            f.push_pong(row.nonce, row.server_time_micros.max(0) as u64);
-        });
-    }
-
-    /// M6 D1: refuse to simulate against different geometry. A server without
-    /// any (0) lets nobody in and says so itself.
-    fn other_collision(&self, config: &Config) -> Option<DisconnectReason> {
-        let (server, client) = (
-            config.collision_manifest_hash,
-            self.expected_collision_hash?,
-        );
-        (server != 0 && server != client)
-            .then_some(DisconnectReason::CollisionMismatch { server, client })
+        self.own.as_ref().map_or(0, Link::interest_swaps)
     }
 
     /// This client's player, once the server has let it in.
@@ -958,112 +703,6 @@ impl SpacetimeNetClient {
         let p = conn.db.player().owner_identity().find(&identity)?;
         let own = conn.db.own_player().owner_identity().find(&identity)?;
         Some((p, own))
-    }
-
-    fn player_state(zone_id: u32, p: &Player, pos: &PlayerPos) -> EntityState {
-        let pose = PackedPose {
-            cell_id: pos.cell_id,
-            x: pos.x,
-            y: pos.y,
-            z: pos.z,
-            yaw: pos.yaw,
-        };
-        let (at, yaw) = pose.unpack();
-        let row = NetId {
-            zone_id,
-            entity_id: p.entity_id,
-            generation: p.generation,
-        };
-        EntityState {
-            row,
-            actor: ActorId::of_row(row, p.character_id),
-            pos: at.to_array(),
-            yaw,
-            cell_id: pos.cell_id,
-            hp: p.hp,
-            hp_max: p.hp_max,
-            alive: p.alive,
-            server_time_us: pos.at_micros.max(0) as u64,
-        }
-    }
-
-    /// Exact, and there even while the area around the player is not.
-    fn own_state(zone_id: u32, p: &Player, own: &OwnPlayer) -> EntityState {
-        let row = NetId {
-            zone_id,
-            entity_id: p.entity_id,
-            generation: p.generation,
-        };
-        EntityState {
-            row,
-            actor: ActorId::of_row(row, p.character_id),
-            pos: [own.x, own.y, own.z],
-            yaw: own.yaw,
-            cell_id: p.cell_id,
-            hp: p.hp,
-            hp_max: p.hp_max,
-            alive: p.alive,
-            server_time_us: 0, // the own player is predicted, not interpolated
-        }
-    }
-
-    fn npc_state(zone_id: u32, n: &Npc) -> EntityState {
-        let row = NetId {
-            zone_id,
-            entity_id: n.entity_id,
-            generation: n.generation,
-        };
-        EntityState {
-            row,
-            actor: ActorId::of_row(row, 0),
-            pos: [n.x, n.y, n.z],
-            yaw: n.yaw,
-            cell_id: n.cell_id,
-            hp: n.hp,
-            hp_max: n.hp_max,
-            alive: n.alive,
-            server_time_us: n.last_update_micros.max(0) as u64,
-        }
-    }
-
-    fn build_snapshot(zone_id: u32, conn: &DbConnection) -> WorldSnapshot {
-        let own = Self::own_rows(conn);
-        let own_entity_id = own.as_ref().map(|(p, _)| p.entity_id);
-        let mut entities = Vec::new();
-        entities.extend(own.map(|(p, own)| Self::own_state(zone_id, &p, &own)));
-        let own = entities.first().map(|own| own.actor);
-        for pos in conn.db.player_pos().iter() {
-            if Some(pos.entity_id) != own_entity_id {
-                let p = conn.db.player().entity_id().find(&pos.entity_id);
-                entities.extend(p.map(|p| Self::player_state(zone_id, &p, &pos)));
-            }
-        }
-        for n in conn.db.npc().iter() {
-            entities.push(Self::npc_state(zone_id, &n));
-        }
-        let coarse = conn
-            .db
-            .entity_coarse()
-            .iter()
-            .map(|c| {
-                let row = NetId {
-                    zone_id,
-                    entity_id: c.entity_id,
-                    generation: c.generation,
-                };
-                CoarseState {
-                    row,
-                    actor: ActorId::of_row(row, c.character_id),
-                    pos: [c.x, c.y, c.z],
-                    server_time_us: c.updated_micros.max(0) as u64,
-                }
-            })
-            .collect();
-        WorldSnapshot {
-            entities,
-            coarse,
-            own,
-        }
     }
 }
 
@@ -1075,7 +714,7 @@ impl Default for SpacetimeNetClient {
 
 impl NetClient for SpacetimeNetClient {
     fn connect(&mut self, addr: &ModuleAddr) {
-        if self.conn.is_some() {
+        if self.own.is_some() {
             return;
         }
         let key = self.credentials_key(addr);
@@ -1090,7 +729,7 @@ impl NetClient for SpacetimeNetClient {
     }
 
     fn disconnect(&mut self) {
-        if self.conn.is_none() {
+        if self.own.is_none() {
             return;
         }
         self.teardown();
@@ -1119,22 +758,12 @@ impl NetClient for SpacetimeNetClient {
     fn poll(&mut self, out: &mut Vec<NetEvent>) {
         out.append(&mut self.pending);
 
-        let Some(conn) = self.conn.as_ref() else {
+        let Some(own) = self.own.as_mut() else {
             return;
         };
 
-        if let Err(e) = conn.frame_tick() {
-            let msg = self.flags.take_error().unwrap_or_else(|| e.to_string());
-            self.fail(out, DisconnectReason::ConnectionLost(msg));
-            return;
-        }
-
-        if self.flags.disconnected.load(Ordering::Acquire) {
-            let msg = self
-                .flags
-                .take_error()
-                .unwrap_or_else(|| "connection closed".to_string());
-            self.fail(out, DisconnectReason::ConnectionLost(msg));
+        if let Err(why) = own.tick() {
+            self.fail(out, DisconnectReason::ConnectionLost(why));
             return;
         }
 
@@ -1154,41 +783,47 @@ impl NetClient for SpacetimeNetClient {
 
         // Tombstone evidence is drained in every state (contract §3.2):
         // destruction + GC arriving in one pump must still reach the client.
-        if let Ok(mut ts) = self.flags.tombstones.lock() {
-            out.extend(ts.drain(..).map(NetEvent::TombstoneSeen));
-        }
+        let evidence = take(&own.flags.tombstones);
+        out.extend(evidence.into_iter().map(NetEvent::TombstoneSeen));
 
         // The server may switch to other collision at any time after the check.
         let checked = matches!(
             self.state,
             ConnectionState::EnteringWorld | ConnectionState::InWorld
         );
-        if checked && self.flags.config_changed.swap(false, Ordering::AcqRel) {
-            let config = conn.db.config().id().find(&0);
-            if let Some(reason) = config.and_then(|c| self.other_collision(&c)) {
+        if checked && own.flags.take_world_changed() {
+            self.neighbours.set_world(own);
+            let config = own.config();
+            if let Some(reason) =
+                config.and_then(|c| other_collision(self.expected_collision_hash, &c))
+            {
                 self.fail(out, reason);
                 return;
             }
         }
+        let Some(own) = self.own.as_mut() else {
+            return;
+        };
+        if own.base_applied() {
+            let limiter = &mut self.limiter;
+            own.ping(|| limiter.allow());
+        }
+        out.extend(own.clock_samples().into_iter().map(NetEvent::ClockSample));
         match self.state {
             ConnectionState::Connecting => {
-                let identity_ready = self.flags.connected.load(Ordering::Acquire)
-                    && self
-                        .conn
-                        .as_ref()
-                        .is_some_and(|c| c.try_identity().is_some());
-                if identity_ready {
-                    self.subscribe_base();
+                if let Some(identity) = own.conn.try_identity().filter(|_| own.connected()) {
+                    own.subscribe_base();
+                    subscribe_own(own, identity);
                     self.state = ConnectionState::AwaitBaseSub;
                 }
             }
             ConnectionState::AwaitBaseSub => {
-                if self.flags.base_applied.load(Ordering::Acquire) {
+                if own.base_applied() && own.flags.own_applied.load(Ordering::Acquire) {
                     self.state = ConnectionState::VersionCheck;
                 }
             }
             ConnectionState::VersionCheck => {
-                let Some(config) = conn.db.config().id().find(&0) else {
+                let Some(config) = own.config() else {
                     self.fail(
                         out,
                         DisconnectReason::ConnectionLost(
@@ -1207,13 +842,13 @@ impl NetClient for SpacetimeNetClient {
                     );
                     return;
                 }
-                if let Some(reason) = self.other_collision(&config) {
+                if let Some(reason) = other_collision(self.expected_collision_hash, &config) {
                     self.fail(out, reason);
                     return;
                 }
                 // Before the server is asked for a character: it would be one of a
                 // login that nobody uses there.
-                let start = conn.db.zone().zone_id().find(&START_ZONE);
+                let start = own.zones().into_iter().find(|z| z.zone_id == START_ZONE);
                 if let (Some(start), Some(world)) = (start, &self.world) {
                     if start.database_name != *world {
                         let reason = DisconnectReason::WorldMismatch {
@@ -1249,10 +884,10 @@ impl NetClient for SpacetimeNetClient {
                     if self.new_character {
                         // The start zone refuses this and needs none; elsewhere
                         // `enter_world` says what is wrong.
-                        let _ = conn.reducers.dev_new_character();
+                        let _ = own.conn.reducers.dev_new_character();
                     }
-                    let flags = self.flags.clone();
-                    let sent = conn.reducers.enter_world_then(move |_, result| {
+                    let flags = own.flags.clone();
+                    let sent = own.conn.reducers.enter_world_then(move |_, result| {
                         let why = match result {
                             Ok(Ok(())) => return,
                             Ok(Err(why)) => why,
@@ -1271,8 +906,7 @@ impl NetClient for SpacetimeNetClient {
                     }
                     self.enter_world_sent = true;
                 }
-                let refused = self.flags.refused.lock().ok().and_then(|mut r| r.take());
-                if let Some(why) = refused {
+                if let Some(why) = take(&own.flags.refused) {
                     self.fail(out, DisconnectReason::EntryRefused(why));
                     return;
                 }
@@ -1280,52 +914,46 @@ impl NetClient for SpacetimeNetClient {
                 // stale row from a previous connection would otherwise trip
                 // the InWorld session-replaced check before our own
                 // `enter_world` round-trips.
-                let own = Self::own_rows(conn)
+                let conn = &own.conn;
+                let row = Self::own_rows(conn)
                     .filter(|(p, _)| p.session.is_some() && p.session == conn.try_connection_id());
-                if let Some((_, own)) = own {
+                if let Some((p, row)) = row {
                     // The own row carries the authoritative position, so the
                     // first interest subscription can only start here.
-                    self.pump_interest([own.x, own.y]);
-                    if self.repl_anchor.is_some() {
-                        self.state = ConnectionState::InWorld;
-                        self.handshake_deadline = None;
-                        self.flags.mark_dirty();
-                        out.push(NetEvent::Connected);
-                    }
+                    self.pump_interest(p.entity_id, [row.x, row.y]);
+                    let Some(own) = self.own.as_ref().filter(|own| own.sees()) else {
+                        return;
+                    };
+                    self.state = ConnectionState::InWorld;
+                    self.handshake_deadline = None;
+                    self.neighbours.set_world(own);
+                    own.flags.mark_dirty();
+                    out.push(NetEvent::Connected);
                 }
             }
             ConnectionState::InWorld => {
+                let row = Self::own_rows(&own.conn);
                 // Session revocation (contract §4.3): our own row's session
                 // no longer names this connection → another connection of
                 // the same identity took over.
-                let own = Self::own_rows(conn);
-                if let (Some((p, _)), Some(my_conn)) = (&own, conn.try_connection_id()) {
+                if let (Some((p, _)), Some(my_conn)) = (&row, own.conn.try_connection_id()) {
                     if p.session != Some(my_conn) {
                         self.fail(out, DisconnectReason::SessionReplaced);
                         return;
                     }
                 }
+                self.pump_neighbours(out);
+                self.tell_rows(out);
 
-                // Snapshot before samples so a sample can never reach the
-                // game before the proxy it belongs to exists (plan D6).
-                if self.flags.cache_dirty.swap(false, Ordering::AcqRel) && self.world_events {
-                    if let Some(zone_id) = zone_id(&conn.db) {
-                        out.push(NetEvent::Snapshot(Self::build_snapshot(zone_id, conn)));
-                    }
-                }
-                if let Ok(mut samples) = self.flags.samples.lock() {
-                    for state in samples.drain(..) {
-                        out.push(NetEvent::StateUpdate(state));
-                    }
-                }
-
-                if let Some((p, own)) = &own {
+                if let Some((p, own)) = &row {
                     // Row epoch change (rejoin) restarts the sequence space
                     // (contract §5). Drop queued inputs — their seqs belong
                     // to the old epoch.
                     if p.epoch != self.input_epoch {
                         self.input_epoch = p.epoch;
                         self.pending_inputs.clear();
+                        // It may have come back to life far from there.
+                        self.interest_hint = None;
                     }
                     // Replication of the own rows IS the ack (M6 D4): emit
                     // whenever their simulated state or counters change,
@@ -1366,54 +994,60 @@ impl NetClient for SpacetimeNetClient {
                         };
                         let inputs: Vec<_> = self.pending_inputs.drain(..).map(sample).collect();
                         let count = inputs.len() as u64;
-                        let sent = conn.reducers.submit_inputs(self.input_epoch, inputs);
-                        if sent.is_ok() {
+                        let conn = self.own.as_ref().map(|own| &own.conn);
+                        let sent = conn.map(|conn| conn.reducers.submit_inputs(p.epoch, inputs));
+                        if matches!(sent, Some(Ok(()))) {
                             self.inputs_sent += count;
                         }
                     }
                 }
 
-                // Clock sync ping (plan D5): one in flight; a new ping
-                // abandons an unanswered one.
-                let ping_due = self
-                    .last_ping
-                    .is_none_or(|t| t.elapsed().as_secs_f32() >= PING_INTERVAL_SECS);
-                if ping_due && self.limiter.allow() {
-                    self.ping_nonce += 1;
-                    if conn.reducers.ping(self.ping_nonce).is_ok() {
-                        self.pending_ping = Some((self.ping_nonce, local_time_us()));
-                    }
-                    self.last_ping = Some(Instant::now());
-                }
-                let pongs: Vec<(u64, u64, u64)> = self
-                    .flags
-                    .pongs
-                    .lock()
-                    .map(|mut p| p.drain(..).collect())
-                    .unwrap_or_default();
-                for (nonce, server_us, recv_us) in pongs {
-                    let Some((sent_nonce, send_us)) = self.pending_ping else {
-                        continue;
-                    };
-                    if nonce != sent_nonce || recv_us < send_us {
-                        continue; // stale/foreign pong
-                    }
-                    self.pending_ping = None;
-                    out.push(NetEvent::ClockSample(ClockSample {
-                        offset_us: server_us as i64 - ((send_us + recv_us) / 2) as i64,
-                        rtt_us: recv_us - send_us,
-                    }));
-                }
-
-                // Interest anchored on the predicted position (hint) with
-                // the authoritative own row as fallback.
-                if let Some(pos) = own.map(|(_, own)| [own.x, own.y]) {
-                    self.pump_interest(pos);
+                if let Some((p, own)) = row {
+                    self.pump_interest(p.entity_id, [own.x, own.y]);
                 }
             }
             _ => {}
         }
     }
+}
+
+/// Exact, and there even while the area around the player is not.
+fn own_state(zone_id: u32, p: &Player, own: &OwnPlayer) -> EntityState {
+    let row = player_row(zone_id, p);
+    EntityState {
+        row,
+        actor: ActorId::of_row(row, p.character_id),
+        pos: [own.x, own.y, own.z],
+        yaw: own.yaw,
+        cell_id: p.cell_id,
+        hp: p.hp,
+        hp_max: p.hp_max,
+        alive: p.alive,
+        server_time_us: 0, // the own player is predicted, not interpolated
+    }
+}
+
+/// M6 D1: refuse to simulate against different geometry. A server without
+/// any (0) lets nobody in and says so itself.
+fn other_collision(client: Option<u64>, config: &Config) -> Option<DisconnectReason> {
+    let (server, client) = (config.collision_manifest_hash, client?);
+    (server != 0 && server != client)
+        .then_some(DisconnectReason::CollisionMismatch { server, client })
+}
+
+fn subscribe_own(own: &Link, identity: Identity) {
+    let hex = identity.to_hex();
+    let queries = vec![
+        "SELECT * FROM ability".to_string(),
+        format!("SELECT * FROM account WHERE identity = 0x{hex}"),
+        format!("SELECT * FROM player WHERE owner_identity = 0x{hex}"),
+        format!("SELECT * FROM own_player WHERE owner_identity = 0x{hex}"),
+        // Dev/test only (≤10 tiny rows): WASM parity replay results.
+        "SELECT * FROM parity_result".to_string(),
+    ];
+    own.subscribe("own", queries, |flags| {
+        flags.own_applied.store(true, Ordering::Release);
+    });
 }
 
 /// The address of a server elsewhere as a part of a file name, always with its

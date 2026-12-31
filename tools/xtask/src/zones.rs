@@ -7,7 +7,7 @@ use std::fs;
 use std::time::Duration;
 
 use crate::at;
-use crate::fill_world::live_test;
+use crate::fill_world::{live_test, live_tests};
 use crate::project::root;
 use crate::spacetime::{Server, Throwaway, check_cli};
 use crate::world::{Division, Filler, find, publish, publish_data};
@@ -133,6 +133,18 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         return Err(format!("players {:?} are now {survived:?}", before.0));
     }
     if !test("after_a_kill")? {
+        return Ok(false);
+    }
+    let seams = [
+        "two_over_a_border",
+        "four_at_the_corner",
+        "the_same_number_in_two_zones",
+        "somebody_outside_their_zone",
+        "a_walk_along_a_border_opens_nothing",
+        "a_neighbour_goes_away_and_comes_back",
+        "leaving_while_a_neighbour_opens",
+    ];
+    if !live_tests(&run, WORLD, "seams", &seams)? {
         return Ok(false);
     }
 

@@ -12,6 +12,8 @@ pub mod module_bindings;
 mod client;
 mod clock;
 pub mod fill_world;
+mod link;
+mod neighbours;
 pub mod prediction;
 
 pub use client::{
