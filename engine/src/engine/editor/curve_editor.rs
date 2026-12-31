@@ -991,6 +991,39 @@ impl CurveEditorState {
         Some(index)
     }
 
+    /// The track that "Add Key" of the bar writes to: the selected one, which is the only
+    /// one where there is one, or the first.
+    pub fn key_track(&self) -> Option<usize> {
+        let count = self.doc.tracks.len();
+        (count > 0).then_some(match self.selected_track < count {
+            true => self.selected_track,
+            false => 0,
+        })
+    }
+
+    /// "Add Key" of the bar: a key on `track` at the playhead, with the value that the curve
+    /// has there. Where the track has a key already that one is selected, so that the
+    /// button always does something; with `second` another is put on it, and the curve
+    /// steps. Returns whether a key was added.
+    pub fn add_key_at_playhead(&mut self, track: usize, second: bool) -> bool {
+        let Some(tr) = self.doc.tracks.get(track) else {
+            return false;
+        };
+        let at = self.playhead;
+        let taken = tr.keys.iter().position(|key| key.t == at);
+        let value = tr.sample(at);
+        self.playing = false;
+        match taken.filter(|_| !second) {
+            Some(index) if self.editable(track) => {
+                self.selected_track = track;
+                self.select_only(index);
+                false
+            }
+            Some(_) => false,
+            None => self.add_key(track, at, value).is_some(),
+        }
+    }
+
     /// Delete every selected key — one undo entry, whatever the count.
     ///
     /// Removals are built **high index first** so each one is valid as it is
@@ -1824,6 +1857,29 @@ mod tests {
         ];
         d.tracks = vec![t];
         CurveEditorState::from_doc(d, "curves/cubic.curve")
+    }
+
+    #[test]
+    fn add_key_of_the_bar_selects_a_key_that_is_there_and_adds_one_elsewhere() {
+        let mut s = state();
+        assert_eq!(s.key_track(), Some(0), "the only track");
+        s.playhead = 1.0;
+        assert!(!s.add_key_at_playhead(0, false));
+        assert_eq!(s.selected_key(), Some((0, 1)));
+        assert_eq!(s.doc.tracks[0].keys.len(), 3, "nothing was added");
+        assert!(!s.dirty);
+        // With Shift a second key is put on the first: the curve steps there.
+        assert!(s.add_key_at_playhead(0, true));
+        assert_eq!(s.doc.tracks[0].keys.len(), 4);
+        // Between two keys the new one has the value of the curve.
+        s.playhead = 0.5;
+        assert!(s.add_key_at_playhead(0, false));
+        let key = s.doc.tracks[0].keys[1];
+        assert_eq!((key.t, key.value), (0.5, 5.0));
+        // No track: nothing to write to.
+        s.doc.tracks.clear();
+        assert_eq!(s.key_track(), None);
+        assert!(!s.add_key_at_playhead(0, false));
     }
 
     #[test]

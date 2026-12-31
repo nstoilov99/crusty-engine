@@ -29,6 +29,15 @@ pub struct FileMenu {
     /// `None` for a file that the asset browser does not know.
     asset: Option<AssetId>,
     chosen: Cell<Option<FileAction>>,
+    own: Vec<Own>,
+    chosen_own: Cell<Option<usize>>,
+}
+
+/// An entry of the document itself, above those of its file: what it says, and why it is
+/// off now.
+pub struct Own {
+    pub label: &'static str,
+    pub why_not: Option<&'static str>,
 }
 
 impl FileMenu {
@@ -38,7 +47,22 @@ impl FileMenu {
             path: path.into(),
             asset: asset.map(|it| it.id),
             chosen: Cell::new(None),
+            own: Vec::new(),
+            chosen_own: Cell::new(None),
         }
+    }
+
+    /// Entries for what the details are about, such as the row of a table. They come first,
+    /// with a line after them. [`take_own`](Self::take_own) says which one was chosen.
+    pub fn with(mut self, own: Vec<Own>) -> Self {
+        self.own = own;
+        self
+    }
+
+    /// The place in the list of [`with`](Self::with) of the entry that was chosen in this
+    /// frame.
+    pub fn take_own(&self) -> Option<usize> {
+        self.chosen_own.take()
     }
 
     /// The button at `rect`, and its menu.
@@ -57,10 +81,20 @@ impl FileMenu {
         let missing = self.asset.is_none();
         let missing = missing.then_some("The asset browser does not know the file");
         let chosen = &self.chosen;
-        Popup::new(menu, button.rect, 168.0)
+        // The longest of the own ones: "Reset Row to Defaults".
+        let width = if self.own.is_empty() { 168.0 } else { 196.0 };
+        Popup::new(menu, button.rect, width)
             .opener(button.id)
             .show(ui, |ui| {
                 use FileAction::*;
+                for (at, own) in self.own.iter().enumerate() {
+                    if ui.menu_item_blocked(own.label, None, own.why_not) {
+                        self.chosen_own.set(Some(at));
+                    }
+                }
+                if !self.own.is_empty() {
+                    ui.separator();
+                }
                 for (label, action) in [
                     ("Show in Assets", Show),
                     ("Open Folder", OpenFolder),

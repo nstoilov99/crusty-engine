@@ -57,6 +57,10 @@ const AXIS_STRIP_H: f32 = 22.0;
 const VALUES_W: f32 = 38.0;
 /// Keys nearer than this lie on one another: one mark is seen, with their number beside it.
 const PILE_PX: f32 = 9.0;
+/// The number of a pile: how far its middle is from the key, to the right and up, and the
+/// size of what the pointer hits.
+const PILE_OFF: f32 = 18.0;
+const PILE_HIT: f32 = 24.0;
 /// Key glyph radius in screen pixels: constant against the *view* (a keyframe
 /// is a handle, not content, so it must not shrink as you zoom out) but not
 /// against UI scale.
@@ -159,19 +163,27 @@ pub fn curve_editor_panel(
 
     let path = state.path.clone();
     let file = FileMenu::new(&path, assets);
+    let mut hints = vec![
+        ("", "Double-click to add a key"),
+        ("", "Right-click a key for its shape"),
+        ("Shift", "Select more"),
+        ("Space", "Play or pause"),
+        ("F", "Fit"),
+    ];
+    // Why no key can be added is said where it is read without the pointer.
+    if state
+        .key_track()
+        .is_some_and(|track| state.is_locked(track))
+    {
+        hints[0] = ("", "Unlock the track to add keys");
+    }
     let frame = DocumentFrame {
         path: &path,
         file: &file,
         kind: BrowserKind::of_type(AssetType::Curve),
         icons,
         part: None,
-        hints: &[
-            ("", "Double-click to add a key"),
-            ("", "Right-click a key for its shape"),
-            ("Shift", "Select more"),
-            ("Space", "Play or pause"),
-            ("F", "Fit"),
-        ],
+        hints: &hints,
     };
     frame.show(
         ui,
@@ -224,31 +236,33 @@ pub fn curve_editor_panel(
             }
             let top = tools.center().y - h * 0.5;
             let fit_w = fit_button(ui, Pos2::new(tools.max.x - 8.0, top), state);
-            if let Some(track) = state.doc.tracks.get(state.selected_track) {
+            // On for the track that it writes to. Where that has a key at the playhead
+            // already, the key is selected: the button never asks for a track or a time.
+            if let Some(target) = state.key_track() {
+                let track = &state.doc.tracks[target];
                 let at = format!("{:.3} s", state.playhead);
                 let is_taken = track.keys.iter().any(|key| key.t == state.playhead);
                 let second = ui.ctx().input.modifiers.contains(Modifiers::SHIFT);
-                let why_not = if state.is_locked(state.selected_track) {
-                    Some("Unlock this track to add a key".to_string())
-                } else if is_taken && !second {
-                    Some(format!(
-                        "There is a key at {at}\nHold Shift to add a second one there: the curve steps"
-                    ))
-                } else {
-                    None
-                };
-                let tip = match is_taken {
-                    true => format!("Add a second key at {at}\n{}", track.label),
-                    false => format!("Add Key at {at}\n{}", track.label),
+                let why_not = state
+                    .is_locked(target)
+                    .then_some("Unlock this track to add a key");
+                let name = &track.label;
+                let tip = match (is_taken, second) {
+                    (false, _) => format!("Add Key at {at}\n{name}"),
+                    (true, true) => {
+                        format!("Add a second key at {at}\n{name}\nThe curve steps there")
+                    }
+                    (true, false) => format!(
+                        "Select the key at {at}\n{name}\nWith Shift: add a second one there, \
+                         so that the curve steps"
+                    ),
                 };
                 ui.name_next("Add key");
                 let add = Button::add(ui, "Add Key").tooltip(tip).blocked(why_not);
                 let width = add.desired_size(ui).x;
                 let place = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, h));
                 if add.at(place).show(ui).clicked {
-                    state.playing = false;
-                    let value = track.sample(state.playhead);
-                    state.add_key(state.selected_track, state.playhead, value);
+                    state.add_key_at_playhead(target, second);
                 }
                 left += width + 12.0;
             }
@@ -423,15 +437,18 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             .show(ui);
     }
     if !state.doc.tracks.is_empty() {
-        // Over the values: at which time they are.
+        // Over the values: that they are those at the playhead, and not those of a key.
         let row = ui.allocate(Vec2::new(w, st.fonts.body * 1.5));
         let (_, value) = track_cells(row, h);
-        let text = format!("At {:.3} s", state.playhead);
+        let text = format!("Playhead {:.3} s", state.playhead);
         let id = ui.alloc_id("value time");
         ui.name_next("value time");
         ui.record(id, WidgetKind::Label, &text, value);
-        let (left, color) = (value.min.x + 6.0, st.palette.text_secondary);
-        super::pick_list::line_text(ui, left, value, value.width() - 6.0, &text, color);
+        // It ends where the values end, and begins with them where it has the room.
+        let width = ui.painter().measure_text(&text, st.fonts.body, None).x;
+        let left = (value.min.x + 6.0).min(value.max.x - width).max(row.min.x);
+        let color = st.palette.text_secondary;
+        super::pick_list::line_text(ui, left, row, value.max.x - left, &text, color);
     }
     let (mut delete, mut rename) = (None, None);
     for i in 0..state.doc.tracks.len() {
@@ -638,7 +655,7 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
         let hint = if state.is_locked(track) {
             "Unlock this track to edit its keys."
         } else {
-            "Click a key to edit it, or drag a box to select several."
+            "Select a key to edit it."
         };
         Label::new(hint)
             .color(st.palette.text_secondary)
@@ -750,7 +767,7 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
             });
         for (is_time, label, value, original, unit) in [
             (true, "Time", f.t, saved.map(|k| k.t), "s"),
-            (false, "Value", f.value, saved.map(|k| k.value), ""),
+            (false, "Key value", f.value, saved.map(|k| k.value), ""),
         ] {
             let mut v = value.unwrap_or_default();
             let default = original
@@ -1455,10 +1472,11 @@ fn piles(keys: &[PlotKey], s: f32) -> Vec<(Pos2, Vec<(usize, usize)>)> {
     piles
 }
 
-/// Where the number of a pile is: at the upper right of its mark.
-fn pile_badge(at: Pos2, s: f32) -> Rect {
-    let center = at + Vec2::new(KEY_R + 6.0, -(KEY_R + 6.0)) * s;
-    Rect::from_center_size(center, Vec2::splat(14.0 * s))
+/// Where the number of a pile is: at the upper right of its mark, clear of the room in
+/// which the key is dragged. `size` is 14 for what is drawn, [`PILE_HIT`] for the pointer.
+fn pile_badge(at: Pos2, size: f32, s: f32) -> Rect {
+    let center = at + Vec2::new(PILE_OFF, -PILE_OFF) * s;
+    Rect::from_center_size(center, Vec2::splat(size * s))
 }
 
 fn draw_tracks(
@@ -1579,7 +1597,7 @@ fn draw_tracks(
     // How many keys there are where only one can be seen.
     let font = st.fonts.small;
     for (at, pile) in piles(&keys, s) {
-        let badge = pile_badge(at, s);
+        let badge = pile_badge(at, 14.0, s);
         let text = pile.len().to_string();
         let size = p.measure_text_family(&text, font, None, FontFamily::Mono);
         p.rect_filled(badge, st.rounding.small, st.palette.elevated);
@@ -1890,7 +1908,7 @@ fn interact(
     // The number beside keys that lie on one another: a press takes the first of them,
     // and the list of all is in Details then.
     for (n, (at, pile)) in piles.iter().enumerate() {
-        let badge = pile_badge(*at, s);
+        let badge = pile_badge(*at, PILE_HIT, s);
         // Not numbered among the keys: how many piles there are changes as keys move.
         let id = Id::new(("curve_pile", state.path.as_str(), n));
         let response = ui.named("piles", |ui| {
@@ -1906,8 +1924,16 @@ fn interact(
                     names.push(label);
                 }
             }
+            let times = pile
+                .iter()
+                .map(|(track, key)| state.doc.tracks[*track].keys[*key].t);
+            let times: Vec<f32> = times.collect();
+            let place = match times.iter().all(|t| *t == times[0]) {
+                true => format!("at {:.3} s", times[0]),
+                false => "here".to_string(),
+            };
             let text = format!(
-                "{} keys here: {}\nClick for the list in Details. Tab goes through them",
+                "{} keys {place}\n{}\nClick for the list in Details. Tab goes through them",
                 pile.len(),
                 names.join(", ")
             );

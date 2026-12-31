@@ -6,14 +6,13 @@ use super::asset_browser_crusty::type_color;
 use super::file_menu::{self, FileMenu};
 use super::hints::leave_hints;
 use super::property_panel::{self, header, rows_area, Bar, Tile};
-use super::row_layout::{END_W, MARGIN};
 use crate::engine::assets::asset_source::{folder_shown, with_slashes};
 use crate::engine::assets::import::asset_label;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::widgets::{show_tooltip_for, ScrollArea, Splitter};
+use crusty_gui::widgets::{show_tooltip_for, Splitter};
 
 pub struct DocumentFrame<'a> {
     pub path: &'a str,
@@ -53,7 +52,7 @@ impl DocumentFrame<'_> {
         })
     }
 
-    /// The unscrolled column is also useful for sheets with pinned actions.
+    /// For details that are not only [`details`](Self::details).
     pub fn split<T, R>(
         &self,
         ui: &mut Ui,
@@ -106,39 +105,6 @@ impl DocumentFrame<'_> {
                 .0
         })
         .0
-    }
-
-    /// [`details`](Self::details) with a button bar below them, which ends where the fields do.
-    pub fn pinned<T>(
-        &self,
-        ui: &mut Ui,
-        state: &mut T,
-        body: impl FnOnce(&mut Ui, &mut T),
-        actions: impl FnOnce(&mut Ui, &mut T),
-    ) {
-        let st = ui.style();
-        let rect = Rect::from_min_size(ui.cursor(), ui.available_size());
-        let height = st.metrics.control_height + 12.0;
-        let y = (rect.max.y - height).max(rect.min.y);
-        let sheet = Rect::from_min_max(rect.min, Pos2::new(rect.max.x, y));
-        self.details(ui, sheet, |ui| body(ui, state));
-        let foot = Rect::from_min_max(Pos2::new(rect.min.x, y), rect.max);
-        ui.painter().rect_filled(foot, 0.0, st.palette.header);
-        let bar = Rect::from_min_max(
-            foot.min + Vec2::new(MARGIN, 5.0),
-            Pos2::new(rect.max.x - ScrollArea::GUTTER - END_W, rect.max.y),
-        );
-        let opts = UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        };
-        ui.run_at(
-            bar,
-            Direction::TopDown,
-            details_id(self.path).with("footer"),
-            opts,
-            |ui| actions(ui, state),
-        );
     }
 
     /// The header and the sections. Used alone for a document that is nothing else.

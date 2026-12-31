@@ -82,6 +82,7 @@ pub struct DragValue<'a> {
     height: Option<f32>,
     fill: Option<Color>,
     axis: Option<(String, Color)>,
+    name: Option<String>,
     inert_end: f32,
     range_line: bool,
     whole: bool,
@@ -152,6 +153,7 @@ impl<'a> DragValue<'a> {
             height: None,
             fill: None,
             axis: None,
+            name: None,
             inert_end: 0.0,
             range_line: false,
             whole: false,
@@ -175,6 +177,13 @@ impl<'a> DragValue<'a> {
     /// field — never on its border or fill.
     pub fn axis(mut self, label: impl Into<String>, color: Color) -> Self {
         self.axis = Some((label.into(), color));
+        self
+    }
+
+    /// A word inside the field before its number, for a field that has no label beside it:
+    /// `Min 0.00`. In a field that is too narrow for both the word is cut, then left out.
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
         self
     }
 
@@ -769,6 +778,27 @@ impl<'a> DragValue<'a> {
             ui.painter().text_family(at, name, size, light, None, mono);
             left = at.x + width_of(ui, name, size) + 3.0 * k;
             end += 3.0 * k;
+        }
+        if let Some(name) = self.name.as_deref().filter(|_| !self.mixed) {
+            // The number comes first: the word has what that leaves.
+            let gap = 6.0 * k;
+            let unit_w = match &*self.unit {
+                "" => 0.0,
+                _ if self.is_unit_elsewhere => 0.0,
+                TIMES => width_of(ui, TIMES, font) + 2.0 * k,
+                unit => width_of(ui, unit, style.fonts.small) + 3.0 * k,
+            };
+            let room = end - left - width_of(ui, number, font) - unit_w - gap;
+            if room >= 16.0 * k {
+                let (cut, face) = (crate::text::Elide::End, FontFamily::Ui);
+                let mut painter = ui.painter();
+                let shown = painter.elide_family(name, font, room, cut, face);
+                let size = painter.measure_text_family(&shown, font, None, face);
+                let at = Pos2::new(left, rect.center().y - size.y * 0.5);
+                let color = palette.text_secondary;
+                painter.text_family(at, &shown, font, color, None, face);
+                left += size.x + gap;
+            }
         }
         let unit = match self.is_unit_elsewhere {
             true => "",
