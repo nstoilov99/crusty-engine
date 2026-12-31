@@ -75,7 +75,7 @@ impl ConsoleCommandSystem {
         // Look up command
         let Some(command) = self.registry.get(&parsed.command) else {
             return vec![LogMessage::error(format!(
-                "Unknown command: '{}'. Type 'help' for available commands.",
+                "Unknown command “{}”. Type “help” for the commands.",
                 parsed.command
             ))];
         };
@@ -110,10 +110,7 @@ impl ConsoleCommandSystem {
                         output.push(LogMessage::info(""));
                         output.push(LogMessage::info(meta.help));
                     } else {
-                        output.push(LogMessage::error(format!(
-                            "Unknown command: '{}'",
-                            cmd_name
-                        )));
+                        output.push(LogMessage::error(format!("Unknown command “{}”", cmd_name)));
                     }
                 } else if !msg.is_empty() {
                     output.push(LogMessage::info(msg));
