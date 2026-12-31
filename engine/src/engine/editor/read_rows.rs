@@ -542,25 +542,7 @@ impl<'a> ReadRows<'a> {
                     Pos2::new(left, room.min.y),
                     Vec2::new(width, room.height()),
                 );
-                // As the field of an axis: its strip and its letter, then the number.
-                let style = ui.style();
-                ui.painter()
-                    .rect_filled(cell, style.rounding.widget, style.read_ground());
-                let strip = Rect::from_min_size(
-                    Pos2::new(cell.min.x + 1.0, cell.min.y + 1.0),
-                    Vec2::new(3.0, cell.height() - 2.0),
-                );
-                ui.painter().rect_filled(strip, 0.0, color);
-                // As in its field: a small letter needs more light than a strip.
-                let light = color.lerp(Color::WHITE, 0.12);
-                let letter = Piece::new(name, FontFamily::Mono, light);
-                // Where the field has them: nothing moves when the game starts.
-                let at = Pos2::new(strip.max.x + 3.0, cell.min.y);
-                let end = paint_piece_at(ui, Rect::from_min_max(at, cell.max), &letter, 10.0);
-                let inner = Rect::from_min_max(
-                    Pos2::new(end + 3.0, cell.min.y),
-                    Pos2::new(cell.max.x - 3.0, cell.max.y),
-                );
+                let inner = axis_slot(ui, cell, name, color);
                 let same = |other: &Option<Vec<f32>>| {
                     let other = other.as_ref().and_then(|other| other.get(place));
                     other.is_some_and(|other| match is_angle {
@@ -583,6 +565,29 @@ impl<'a> ReadRows<'a> {
             }
         });
     }
+}
+
+/// The same read-only axis in the Inspector and in a mesh's dimensions.
+pub(super) fn axis_slot(ui: &mut Ui, cell: Rect, name: &str, color: Color) -> Rect {
+    // As the field of an axis: its strip and its letter, then the number.
+    let style = ui.style();
+    ui.painter()
+        .rect_filled(cell, style.rounding.widget, style.read_ground());
+    let strip = Rect::from_min_size(
+        Pos2::new(cell.min.x + 1.0, cell.min.y + 1.0),
+        Vec2::new(3.0, cell.height() - 2.0),
+    );
+    ui.painter().rect_filled(strip, 0.0, color);
+    // As in its field: a small letter needs more light than a strip.
+    let light = color.lerp(Color::WHITE, 0.12);
+    let letter = Piece::new(name, FontFamily::Mono, light);
+    // Where the field has them: nothing moves when the game starts.
+    let at = Pos2::new(strip.max.x + 3.0, cell.min.y);
+    let end = paint_piece_at(ui, Rect::from_min_max(at, cell.max), &letter, 10.0);
+    Rect::from_min_max(
+        Pos2::new(end + 3.0, cell.min.y),
+        Pos2::new(cell.max.x - 3.0, cell.max.y),
+    )
 }
 
 /// The number as the game has it, for one that is `shown` with fewer digits.

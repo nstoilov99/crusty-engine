@@ -2,7 +2,7 @@
 
 use crusty_gui::context::{CursorIcon, Ui};
 use crusty_gui::id::Id;
-use crusty_gui::input::Key;
+use crusty_gui::input::{GestureEnd, Key, DRAG_THRESHOLD};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::PaintCmd;
 use crusty_gui::text::FontFamily;
@@ -20,10 +20,18 @@ use crate::engine::editor::preview_stage::PREVIEW_BG;
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
 
 const HINTS: &[(&str, &str)] = &[
-    ("Drag", "Move"),
-    ("Wheel", "Zoom"),
+    ("", "Drag to move"),
+    ("", "Scroll to zoom"),
     ("F", "Fit"),
     ("1", "Actual size"),
+    ("Enter", "Pin pixel"),
+];
+const PINNED_HINTS: &[(&str, &str)] = &[
+    ("Esc", "Unpin pixel"),
+    HINTS[0],
+    HINTS[1],
+    HINTS[2],
+    HINTS[3],
 ];
 const LOOKS: [&str; 2] = ["Fit", "1:1"];
 /// Room for `6400 %`.
@@ -40,7 +48,11 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut TextureDoc, mut panel: Pan
         kind: BrowserKind::of_type(AssetType::Texture),
         icons: panel.icons,
         part: None,
-        hints: HINTS,
+        hints: if doc.pinned.is_some() {
+            PINNED_HINTS
+        } else {
+            HINTS
+        },
     };
     let mut both = (doc, &mut panel);
     frame.show(
@@ -54,11 +66,24 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut TextureDoc, mut panel: Pan
 
 fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
     let (bar, view) = split_bar(ui, room);
-    tools(ui, bar, view, doc, panel);
     if view.width() < 1.0 || view.height() < 1.0 {
         return;
     }
-    move_and_zoom(ui, view, doc);
+    let click = move_and_zoom(ui, view, doc);
+    let point = ui
+        .ctx()
+        .input
+        .pointer_pos
+        .filter(|_| ui.contains_pointer(view));
+    let pin = click.or_else(|| {
+        point.filter(|_| panel.has_key(ui, Key::Enter) && ui.ctx().memory.focused_widget.is_none())
+    });
+    if panel.has_key(ui, Key::Escape) {
+        doc.pinned = None;
+    } else if let Some(at) = pin {
+        doc.pinned = doc.texel_at(view, at).map(|(x, y, _)| (x, y));
+    }
+    tools(ui, bar, view, doc, panel);
     let palette = ui.style().palette;
     let (around, checks) = match doc.ground {
         Ground::Dark => (PREVIEW_BG, Some([palette.hover, palette.active])),
@@ -91,6 +116,12 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
     // Else nobody sees where a dark one ends.
     let edge = ui.style().palette.stroke_strong;
     ui.painter().rect_stroke(place, 0.0, 1.0, edge);
+    if let Some((x, y, _)) = doc.sample(view, point).filter(|_| doc.zoom_in(view) >= 4.0) {
+        let cell = doc.pixel_rect(view, x, y);
+        let mut painter = ui.painter();
+        painter.rect_stroke(cell.expand(1.0), 0.0, 1.0, Color::BLACK);
+        painter.rect_stroke(cell, 0.0, 1.0, Color::WHITE);
+    }
     ui.ctx_mut().paint.push(PaintCmd::PopClip);
 }
 
@@ -132,8 +163,8 @@ fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel
     }
 
     let pointer = ui.ctx().input.pointer_pos;
-    let pointer = pointer.filter(|at| view.contains(*at));
-    let texel = pointer.and_then(|at| doc.texel_at(view, at));
+    let pointer = pointer.filter(|_| ui.contains_pointer(view));
+    let texel = doc.sample(view, pointer);
     let end = readout(ui, bar, left, doc, texel);
     let meaning = meaning_of(doc.channels, doc.flat).unwrap_or_default();
     let words = [Some(zoom), texel.map(texel_in_words), Some(meaning.clone())];
@@ -255,11 +286,11 @@ fn meaning_of(channels: Channels, flat: [Option<u8>; 4]) -> Option<String> {
         Some(255) if is_alpha => "Alpha is 255 everywhere: nothing is transparent".into(),
         Some(value) => format!("{name} is {value} everywhere"),
         None if is_alpha => "White is opaque".into(),
-        None => format!("White is a lot of {}", name.to_lowercase()),
+        None => format!("White = full {}", name.to_lowercase()),
     })
 }
 
-fn move_and_zoom(ui: &mut Ui, view: Rect, doc: &mut TextureDoc) {
+fn move_and_zoom(ui: &mut Ui, view: Rect, doc: &mut TextureDoc) -> Option<Pos2> {
     let id = Id::new(("picture", &doc.path));
     ui.name_next("view");
     let response = ui.interact(id, view);
@@ -267,16 +298,22 @@ fn move_and_zoom(ui: &mut Ui, view: Rect, doc: &mut TextureDoc) {
     let input = &ui.ctx().input;
     let (pointer, wheel) = (input.pointer_pos, input.scroll_delta.y);
     let is_moved = response.pressed || (input.middle_down && response.hovered);
-    let from = doc.dragged_from.take();
-    if is_moved {
-        if let (Some(from), Some(at)) = (from, pointer) {
-            if from != at {
-                let zoom = doc.zoom_in(view);
-                doc.look.zoom = Some(zoom);
-                doc.look.offset += at - from;
-            }
+    let mut click = None;
+    if let Some(at) = pointer.filter(|_| is_moved) {
+        if !doc.drag.is_active() {
+            doc.drag.press(at);
         }
-        doc.dragged_from = pointer;
+        let last = doc.drag.last();
+        let started = doc.drag.update(at, DRAG_THRESHOLD);
+        if doc.drag.is_dragging() {
+            let from = if started { doc.drag.origin() } else { last };
+            doc.look.zoom = Some(doc.zoom_in(view));
+            doc.look.offset += at - from;
+        }
+    } else if let Some(GestureEnd::Click(at)) = doc.drag.release() {
+        if response.clicked {
+            click = Some(at);
+        }
     }
     if response.hovered {
         ui.ctx_mut().set_cursor_icon(match is_moved {
@@ -288,6 +325,7 @@ fn move_and_zoom(ui: &mut Ui, view: Rect, doc: &mut TextureDoc) {
             doc.zoom_at(view, at, (wheel * 0.0025).exp());
         }
     }
+    click
 }
 
 /// The pattern that says that something can be seen through, in the part of `place` that is in
@@ -321,8 +359,8 @@ fn details(ui: &mut Ui, doc: &mut TextureDoc, panel: &mut Panel) {
         top_note(ui, Note::new(why).warning());
     }
     facts::file(ui, &doc.path, &doc.facts, panel);
-    let text = "The game gets a compressed copy of it. The slot of the material decides whether \
-                it holds color, bumps or data.";
+    let text =
+        "Compressed on import. The material slot sets color or data. No import settings yet.";
     top_note(ui, Note::new(text));
     let nothing = "Nothing yet. Open a material and choose this texture as one of its maps.";
     facts::used_by(ui, &doc.path, nothing, panel);
@@ -342,7 +380,7 @@ mod tests {
         assert!(text(Channels::Alpha, opaque).ends_with("nothing is transparent"));
         let flat = [Some(7), None, None, None];
         assert_eq!(text(Channels::Red, flat), "Red is 7 everywhere");
-        assert_eq!(text(Channels::Green, flat), "White is a lot of green");
+        assert_eq!(text(Channels::Green, flat), "White = full green");
         let words = texel_in_words((3, 4, [10, 20, 30, 51]));
         assert_eq!(words, "3, 4 \u{B7} R 10  G 20  B 30  A 51");
     }

@@ -4,10 +4,10 @@
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
-use crusty_gui::paint::{PaintCmd, TextureId};
+use crusty_gui::paint::PaintCmd;
+use crusty_gui::response::Response;
 use crusty_gui::widgets::{Button, Popup};
 use glam::{Mat4, Vec3};
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::mesh_editor::MeshPreviewState;
@@ -22,22 +22,29 @@ const REACH: i32 = 6;
 static HAS_FLOOR: AtomicBool = AtomicBool::new(true);
 
 /// Of [`view_menu`].
-pub(super) const VIEW_W: f32 = 78.0;
+pub(super) const VIEW_W: f32 = 56.0;
+
+/// One key at the right of each 3D preview, with the same shortcut.
+pub(super) fn frame_button(ui: &mut Ui, bar: Rect, name: &str) -> Response {
+    let frame = Button::new("Frame")
+        .tooltip("Frame (F)")
+        .takes_focus(false)
+        .tab_stop();
+    let size = frame.desired_size(ui);
+    let at = Pos2::new(
+        bar.max.x - ui.style().spacing.padding - size.x,
+        bar.center().y - size.y * 0.5,
+    );
+    ui.name_next(name);
+    frame.at(Rect::from_min_size(at, size)).show(ui)
+}
 
 /// The View button in the bar of a preview, from `at` on. Its menu has what `body` adds and
 /// at the end the switch of the floor.
-pub(super) fn view_menu(
-    ui: &mut Ui,
-    id: Id,
-    at: Pos2,
-    tip: &str,
-    icons: &HashMap<String, TextureId>,
-    body: impl FnOnce(&mut Ui),
-) {
+pub(super) fn view_menu(ui: &mut Ui, id: Id, at: Pos2, tip: &str, body: impl FnOnce(&mut Ui)) {
     let size = Vec2::new(VIEW_W, ui.style().metrics.control_height);
     ui.name_next("view menu");
     let button = Button::new("View")
-        .icon(icons.get("visible").copied())
         .caret()
         .open(Popup::is_open(ui, id))
         .tooltip(tip)
@@ -55,9 +62,13 @@ pub(super) fn view_menu(
         });
 }
 
+pub(super) fn has_floor() -> bool {
+    HAS_FLOOR.load(Ordering::Relaxed)
+}
+
 /// The line for the menu of a preview that has one of its own.
 pub(super) fn floor_switch(ui: &mut Ui) {
-    let mut is_on = HAS_FLOOR.load(Ordering::Relaxed);
+    let mut is_on = has_floor();
     if ui.menu_check("Floor", None, &mut is_on) {
         HAS_FLOOR.store(is_on, Ordering::Relaxed);
     }
@@ -84,9 +95,7 @@ fn square(size: f32) -> f32 {
 /// feet.
 pub(super) fn stage(ui: &mut Ui, view: Rect, preview: Option<&MeshPreviewState>, joints: &[Mat4]) {
     ui.painter().rect_filled(view, 0.0, PREVIEW_BG);
-    let Some(preview) =
-        preview.filter(|_| HAS_FLOOR.load(Ordering::Relaxed) && view.height() > 0.0)
-    else {
+    let Some(preview) = preview.filter(|_| has_floor() && view.height() > 0.0) else {
         return;
     };
     let (height, square) = floor_of(preview);
