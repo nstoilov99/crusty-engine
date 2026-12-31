@@ -1,6 +1,6 @@
 //! The ground of a cell: a grid of heights, and the triangles that follow from it.
 
-use glam::IVec2;
+use glam::{IVec2, Vec2};
 use parry3d::bounding_volume::{Aabb, BoundingVolume};
 use parry3d::math::Point;
 use parry3d::shape::{Shape, Triangle};
@@ -29,6 +29,24 @@ pub fn corners(triangle: usize) -> [(usize, usize); 3] {
         0 => [(x + 1, y), (x, y + 1), (x + 1, y + 1)],
         _ => [(x, y + 1), (x + 1, y), (x, y)],
     }
+}
+
+/// How high the ground is under a place in metres, if `height` knows those of the triangle
+/// there. A height is at a whole number of [`SPACING`] each way.
+pub fn ground_under(place: Vec2, height: impl Fn(IVec2) -> Option<f32>) -> Option<f32> {
+    let (square, within) = (
+        (place / SPACING).floor(),
+        place / SPACING - (place / SPACING).floor(),
+    );
+    let half = usize::from(within.x + within.y < 1.0);
+    let at = |(x, y): (usize, usize)| height(square.as_ivec2() + IVec2::new(x as i32, y as i32));
+    // The right angle is at `c`. From there `b` lies along x in the one half and `a` in the other.
+    let [a, b, c] = corners(half).map(at);
+    let (a, b, c) = (a?, b?, c?);
+    Some(match half {
+        1 => c + (b - c) * within.x + (a - c) * within.y,
+        _ => c + (b - c) * (1.0 - within.x) + (a - c) * (1.0 - within.y),
+    })
 }
 
 /// The id of a triangle of the ground: the cell, the square in it, and 1 for the half at
@@ -115,5 +133,27 @@ impl Heights {
 
     pub fn heap_bytes(&self) -> usize {
         std::mem::size_of_val(&*self.heights)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ground_under_a_place_is_that_of_its_triangle() {
+        let heights = [[0.0, 1.0], [4.0, 9.0]];
+        let height = |at: IVec2| {
+            let row = heights.get(usize::try_from(at.y).ok()?)?;
+            row.get(usize::try_from(at.x).ok()?).copied()
+        };
+        let under = |x: f32, y: f32| ground_under(Vec2::new(x, y) * SPACING, height);
+        assert_eq!((under(0.0, 0.0), under(0.5, 0.0)), (Some(0.0), Some(0.5)));
+        assert_eq!(under(0.0, 0.5), Some(2.0));
+        // On the edge between the two triangles, and in the middle of each.
+        assert_eq!(under(0.5, 0.5), Some(2.5));
+        assert_eq!(under(0.25, 0.25), Some(1.25));
+        assert_eq!(under(0.75, 0.75), Some(5.75));
+        assert_eq!((under(-0.5, 0.5), under(1.5, 0.5)), (None, None));
     }
 }

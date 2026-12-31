@@ -151,4 +151,15 @@
         replay: "tests/visual/replays/editor_debug_view.replay.ron",
         size: (1280, 720),
     ),
+    // Three places on the fixed path, over the small one of the big worlds. In the third the
+    // camera is turning around.
+    (
+        name: "big_world",
+        scene: "scenes/big_world.scene",
+        big_world: true,
+        frames: 3,
+        capture: [0, 1, 2],
+        args: ["--flight", "48", "--dt", "16"],
+        size: (960, 540),
+    ),
 ]

@@ -39,6 +39,26 @@ cargo run -p game_client --features asset-disk -- --smoke --validate # one run b
 `--net-id <name>`
 - With `--connect`: plays as somebody else, with a login of this name. Together with `--world` it may begin in any zone, for tests
 
+## The flight over the big world
+
+```bash
+cargo xtask big-world        # 8 x 8 km from a seed, into <target>/big-world, with its pak
+cargo xtask fly              # along the fixed path in a window, 133 s: nothing may be missing near the camera
+cargo xtask fly --headless   # every frame of the path held to the limits of M16's gate
+cargo xtask fly --headless --late textures:-41,-41:4   # ... and it says so when a part of a cell comes 4 frames late
+```
+
+They start the standalone client in the folder of that pak, with these flags:
+
+`--fly <file>`
+- In a window of 1920 x 1080 pixels without a border, by the clock. It has to stay open and that large. The camera waits until the 5 x 5 cells around the start are whole, then for nothing. At the end it writes what each frame lacked and how long the main thread streamed, and exits. Reads and writes no user file
+
+`--flight <second>`
+- Needs `--headless`. The camera is where the path has it that many seconds from its start, and `--dt` farther in each frame. The culling of every frame is checked
+
+`--late <ground | textures | collision>:<x>,<y>:<frames | never>`
+- Needs `--headless`. That part of the cell is not there for so many frames after it is first asked for, or never
+
 ## Benchmark against the baseline
 
 ```bash

@@ -430,6 +430,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8d521509f38a9ab0fce76656a0416161ee5d42c1eab6672b958391e2ac7a0e31"
 
 [[package]]
+name = "big_world"
+version = "0.1.0"
+dependencies = [
+ "content_format",
+ "cook",
+ "game_shared",
+ "glam 0.29.3",
+ "image",
+ "parry3d",
+ "ron",
+ "rust_engine",
+ "serde",
+ "uuid",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1774,6 +1790,7 @@ dependencies = [
  "tracy-client",
  "uuid",
  "vulkano",
+ "windows-sys 0.52.0",
  "winit",
 ]
 

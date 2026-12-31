@@ -190,6 +190,9 @@ pub struct CrustyTextureUpload {
 /// What one finished headless frame produced (see `RenderOutput::Offscreen`).
 pub struct FrameOutput {
     pub counters: crate::engine::rendering::counters::RenderCounters,
+    /// The triangles that the GPU drew for each view, the camera first, if the frame's
+    /// culling was checked. Not among the counters: another GPU may round otherwise.
+    pub drawn_triangles: Vec<u64>,
     /// What the frame cost, in a run that asked for it.
     pub timings: Option<crate::engine::rendering::gpu_timer::FrameTimings>,
     /// The frame's pixels, when it was one of the frames to capture.

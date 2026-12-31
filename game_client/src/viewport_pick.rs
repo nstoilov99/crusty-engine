@@ -13,6 +13,7 @@ use rust_engine::engine::ecs::hierarchy::{children_of, is_editor_visible, Transf
 use rust_engine::engine::editor::viewport::{pick, PickGeometry, PickSource};
 use rust_engine::engine::math::{Aabb, WorldRay};
 use rust_engine::engine::rendering::rendering_3d::mesh::create_primitive;
+use rust_engine::engine::world::LoadedWorld;
 
 /// Models that are not kept anywhere else, for as long as the pointer looks for
 /// an object: it asks for the same ones every frame.
@@ -30,6 +31,8 @@ struct Drawn<'a> {
     assets: &'a AssetManager,
     transforms: &'a TransformCache,
     read: &'a ReadModels,
+    /// The streamed one, whose ground has no file to read.
+    ground: Option<&'a LoadedWorld>,
 }
 
 /// The entity that is drawn where the ray goes, and how far along it.
@@ -39,12 +42,14 @@ pub fn entity_on(
     assets: &AssetManager,
     transforms: &TransformCache,
     read: &ReadModels,
+    ground: Option<&LoadedWorld>,
 ) -> Option<(Entity, f32)> {
     let drawn = Drawn {
         world,
         assets,
         transforms,
         read,
+        ground,
     };
     pick(world, ray, &drawn)
 }
@@ -137,7 +142,11 @@ impl PickSource for Drawn<'_> {
         if let Some(model) = self.read.0.borrow().get(mesh_path) {
             return Some(PickGeometry::Model(model.clone()));
         }
-        let model = self.assets.models.peek_or_read(mesh_path).ok()?;
+        let ground = self.ground.and_then(|it| it.ground(mesh_path));
+        let model = match ground {
+            Some(model) => Arc::new(model),
+            None => self.assets.models.peek_or_read(mesh_path).ok()?,
+        };
         let path = mesh_path.to_string();
         self.read.0.borrow_mut().insert(path, model.clone());
         Some(PickGeometry::Model(model))

@@ -12,7 +12,7 @@ use crate::world_manifest::SectorEntry;
 /// The cells along one side of a sector.
 pub const SECTOR_CELLS: i32 = 4;
 /// The squares along one side of a sector.
-const SECTOR_SQUARES: i32 = SECTOR_CELLS * SQUARES as i32;
+pub const SECTOR_SQUARES: i32 = SECTOR_CELLS * SQUARES as i32;
 /// The heights along one side of a sector, those of both edges included: sectors that lie
 /// side by side repeat the ones of the edge between them.
 pub const SECTOR_HEIGHTS: usize = SECTOR_SQUARES as usize + 1;

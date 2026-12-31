@@ -387,6 +387,26 @@ struct SlotBuffers {
     counts: Subbuffer<[u32]>,
 }
 
+/// A command that the GPU wrote, as it is drawn.
+struct Drawn {
+    command: DrawIndexedIndirectCommand,
+    /// The number of the geometry block that is bound for it.
+    block: u32,
+    instances: Vec<u32>,
+}
+
+impl Drawn {
+    /// Whether it draws what `view` should see of this mesh. The place in the block alone
+    /// does not say so: two meshes can have the same one in two blocks.
+    fn is_of(&self, mesh: &DrawnMesh, view: &CullView) -> bool {
+        let (range, indices) = (mesh.geometry.range(), mesh.indices(view));
+        self.block == range.block_number
+            && self.command.index_count == indices.end - indices.start
+            && self.command.first_index == indices.start
+            && self.command.vertex_offset == range.first_vertex
+    }
+}
+
 /// The draws of one frame, once the passes have run.
 pub struct IndirectDraws {
     size: Size,
@@ -459,13 +479,8 @@ impl IndirectDraws {
     }
 
     /// Reads back, once the GPU is done, the commands of each view in the order
-    /// they are drawn, and the instances of each.
-    #[allow(clippy::type_complexity)]
-    fn read_back(
-        &self,
-        gpu: &GpuContext,
-        views: usize,
-    ) -> Result<Vec<Vec<(DrawIndexedIndirectCommand, Vec<u32>)>>, Box<dyn Error>> {
+    /// they are drawn.
+    fn read_back(&self, gpu: &GpuContext, views: usize) -> Result<Vec<Vec<Drawn>>, Box<dyn Error>> {
         let mut copies = readback::commands(gpu)?;
         let visible = copy_to_host(gpu, &mut copies, &self.visible)?;
         let commands = copy_to_host(gpu, &mut copies, &self.commands)?;
@@ -489,7 +504,11 @@ impl IndirectDraws {
                     let instances = visible
                         .get(first..first + command.instance_count as usize)
                         .ok_or_else(|| format!("view {view}: {command:?} is out of bounds"))?;
-                    draws.push((*command, instances.to_vec()));
+                    draws.push(Drawn {
+                        command: *command,
+                        block: block.geometry.range().block_number,
+                        instances: instances.to_vec(),
+                    });
                 }
             }
             result.push(draws);
@@ -511,22 +530,20 @@ impl IndirectDraws {
         let mut result = Vec::new();
         for (view, draws) in views.iter().zip(draws) {
             let mut drawn = vec![false; check.instances.len()];
-            for (command, instances) in draws {
-                for i in instances {
+            let mut seen = SeenByView::default();
+            for draw in draws {
+                let triangles = u64::from(draw.command.index_count / 3);
+                seen.drawn_triangles += triangles * u64::from(draw.command.instance_count);
+                for &i in &draw.instances {
                     let instance = check.instances.get(i as usize);
                     let instance = instance.ok_or_else(|| format!("no instance {i}"))?;
-                    let mesh = &meshes[instance.mesh as usize];
-                    let indices = mesh.indices(view);
-                    let right = command.index_count == indices.end - indices.start
-                        && command.first_index == indices.start
-                        && command.vertex_offset == mesh.geometry.range().first_vertex;
+                    let right = draw.is_of(&meshes[instance.mesh as usize], view);
                     if !right || std::mem::replace(&mut drawn[i as usize], true) {
                         let what = if right { "twice" } else { "with a wrong mesh" };
                         return Err(format!("the GPU draws instance {i} {what}").into());
                     }
                 }
             }
-            let mut seen = SeenByView::default();
             for (i, instance) in check.instances.iter().enumerate() {
                 let mesh = &meshes[instance.mesh as usize];
                 let margin = view.margin(instance, mesh);
@@ -573,6 +590,9 @@ pub struct SeenByView {
     pub fingerprint: u64,
     /// Instances that the GPU decided otherwise.
     pub differ: u32,
+    /// The sum over the commands that the GPU wrote, which can be other than `triangles`
+    /// where the two decided otherwise.
+    pub drawn_triangles: u64,
 }
 
 impl GpuCull {
@@ -953,7 +973,7 @@ mod tests {
             })
         }
 
-        fn run(&mut self, views: &[CullView]) -> Vec<Draws> {
+        fn record(&mut self, views: &[CullView]) -> IndirectDraws {
             let gpu = &self.gpu;
             // One more than are drawn: a buffer cannot be empty.
             let spare = InstanceData {
@@ -984,18 +1004,34 @@ mod tests {
                 .record(&mut builder, 0, &instances, &self.meshes, views)
                 .expect("recorded");
             readback::submit_and_wait(gpu, builder).expect("done");
+            draws
+        }
+
+        fn check(
+            &self,
+            draws: &IndirectDraws,
+            views: &[CullView],
+        ) -> Result<Vec<SeenByView>, Box<dyn Error>> {
             let check = CullCheck {
                 instances: self.instances.clone(),
                 hashes: vec![1; self.instances.len()],
             };
-            let seen = draws
-                .check(gpu, &self.meshes, views, &check)
-                .expect("right");
+            draws.check(&self.gpu, &self.meshes, views, &check)
+        }
+
+        /// The draws of each view, which are also those that the CPU's test wants.
+        fn run(&mut self, views: &[CullView]) -> Vec<Draws> {
+            let draws = self.record(views);
+            let gpu = &self.gpu;
+            let seen = self.check(&draws, views).expect("right");
             let draws = draws.read_back(gpu, views.len()).expect("read");
             for (seen, draws) in seen.iter().zip(&draws) {
-                let drawn: usize = draws.iter().map(|(_, instances)| instances.len()).sum();
+                let drawn: usize = draws.iter().map(|draw| draw.instances.len()).sum();
                 assert!(drawn.abs_diff(seen.instances as usize) <= seen.differ as usize);
                 assert_eq!(seen.fingerprint, u64::from(seen.instances));
+                if seen.differ == 0 {
+                    assert_eq!(seen.drawn_triangles, u64::from(seen.triangles));
+                }
             }
             let key = |command: DrawIndexedIndirectCommand| {
                 [
@@ -1006,7 +1042,12 @@ mod tests {
             };
             draws
                 .into_iter()
-                .map(|draws| draws.into_iter().map(|(c, seen)| (key(c), seen)).collect())
+                .map(|draws| {
+                    draws
+                        .into_iter()
+                        .map(|draw| (key(draw.command), draw.instances))
+                        .collect()
+                })
                 .collect()
         }
 
@@ -1084,6 +1125,21 @@ mod tests {
             }
             assert_eq!(draws, scene.run(&views), "again, in used buffers");
         }
+    }
+
+    #[test]
+    fn two_blocks_that_are_bound_the_wrong_way_around_are_noticed() {
+        let Some(mut scene) = Scene::with(3000, 300, 5) else {
+            return;
+        };
+        let views = [view(50.0, None)];
+        let mut draws = scene.record(&views);
+        let [first, second, ..] = &mut draws.blocks[..] else {
+            panic!("the meshes are in one block");
+        };
+        std::mem::swap(&mut first.geometry, &mut second.geometry);
+        let error = scene.check(&draws, &views).expect_err("wrong");
+        assert!(error.to_string().contains("with a wrong mesh"), "{error}");
     }
 
     #[test]

@@ -1,0 +1,14 @@
+// The ground of a streamed world has no file, and a click finds it all the same: it selects
+// the world.
+(steps: [
+    (frame: 1, do: Tap(key: Space, with: [ControlLeft])),
+    // To a slope that stands on it.
+    (frame: 7, do: Click(widget: "dock/hierarchy/entities/gym_slope_30")),
+    (frame: 11, do: MoveTo(At(850, 450))),
+    (frame: 12, do: Tap(key: KeyF)),
+    (frame: 28, do: AssertWidget(widget: "dock/hierarchy/world", checked: false)),
+    // Beside the slope.
+    (frame: 29, do: MouseDown(Left)),
+    (frame: 30, do: MouseUp(Left)),
+    (frame: 34, do: AssertWidget(widget: "dock/hierarchy/world", checked: true)),
+])
