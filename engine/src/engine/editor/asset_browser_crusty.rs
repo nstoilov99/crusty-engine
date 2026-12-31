@@ -17,7 +17,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{paint_chevron, ChevronDirection, EmptyState, Tooltip};
+use crusty_gui::widgets::{paint_chevron, ChevronDirection, EmptyState, Label, Tooltip};
 use crusty_gui::widgets::{Button, ButtonBar, ScrollArea, Splitter, TextEdit};
 
 use super::asset_browser::{
@@ -892,7 +892,7 @@ fn render_folder_node(
         ui.context_menu_for(("ab_folder_ctx", hash_key(&node.path)), body_rect, |ui| {
             create = create_submenu(ui);
             if !is_root {
-                if ui.menu_item("Rename") {
+                if ui.menu_item_shortcut("Rename", "F2", true) {
                     rename = true;
                 }
                 ui.separator();
@@ -904,7 +904,7 @@ fn render_folder_node(
             }
             if !is_root {
                 ui.separator();
-                if ui.menu_item("Delete") {
+                if ui.menu_item_shortcut("Delete", "Del", true) {
                     delete = true;
                 }
             }
@@ -961,7 +961,7 @@ fn handle_asset_click(ui: &Ui, panel: &mut AssetBrowserPanel, id: AssetId, visib
     panel.events.push(AssetBrowserEvent::AssetSelected { id });
 }
 
-/// The `Create ▸` entries: label and the asset type (`None` is a folder).
+/// The `New ▸` entries: label and the asset type (`None` is a folder).
 pub(super) const CREATE_ENTRIES: [(&str, Option<AssetType>); 8] = [
     ("Folder", None),
     ("Scene", Some(AssetType::Scene)),
@@ -973,7 +973,7 @@ pub(super) const CREATE_ENTRIES: [(&str, Option<AssetType>); 8] = [
     ("Ability Table", Some(AssetType::Table)),
 ];
 
-/// `Create ▸` submenu shared by the folder-tree and grid-background menus.
+/// `New ▸` submenu shared by the folder-tree and grid-background menus.
 /// Returns the picked entry (`Some(None)` = folder) on the click frame.
 fn create_submenu(ui: &mut Ui) -> Option<Option<AssetType>> {
     let mut picked = None;
@@ -1037,6 +1037,15 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
     let is_source = row.asset_type == AssetType::Model;
     let has_clips = panel.registry.has_clips(&row.path);
     ui.context_menu_for(("ab_asset_ctx", hash_key(&row.id)), rect, |ui| {
+        // A menu opening upward can cover the card's caption.
+        let style = ui.style();
+        ui.row(style.metrics.control_height, |ui| {
+            ui.add_space(10.0);
+            let room = ui.available_size().x - 10.0;
+            let name = truncate_to_width(ui, &row.label, style.fonts.body, room);
+            let title = Label::new(name).color(style.palette.text_secondary).show(ui);
+            ui.tooltip_for(title.rect, &with_slashes(&row.path));
+        });
         if let Some(choice) = create_submenu(ui) {
             push_create_event(panel, choice, panel.current_folder.clone());
         }
