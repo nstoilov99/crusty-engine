@@ -13,7 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::project_config::PROJECT_FILE;
-use super::secondary_kind::SecondaryWindowKind;
+use super::secondary_kind::{AssetDocKind, SecondaryWindowKind};
 use crate::engine::assets::import::{is_source, ImportFile};
 use crate::engine::assets::AssetType;
 use crate::engine::input::input_file::INPUT_FILE;
@@ -78,6 +78,7 @@ impl CopyOf {
             AssetType::Curve => Kind::Curve,
             AssetType::BlendSpace => Kind::BlendSpace,
             AssetType::Table => Kind::Table,
+            AssetType::Material => Kind::Asset(AssetDocKind::Material),
             _ => return None,
         };
         Some(Self::Document(kind, path.into()))

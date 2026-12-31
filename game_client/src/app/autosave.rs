@@ -225,6 +225,7 @@ impl App {
                         scene.table_editors.insert(key.clone(), table);
                         self.open_table_document(key);
                     }
+                    Kind::Asset(kind) => self.restore_asset(*kind, key, &text()?)?,
                     Kind::Plugin => return Err("no copy is made of it".into()),
                 }
                 Ok(())
@@ -363,6 +364,10 @@ impl App {
                 SecondaryWindowKind::Table => {
                     let table = scene.table_editors.get(key).ok_or_else(gone)?;
                     Ok(table.text())
+                }
+                SecondaryWindowKind::Asset(kind) => {
+                    let doc = scene.asset_docs.open.get(&(*kind, key.clone()));
+                    doc.ok_or_else(gone)?.text()
                 }
                 SecondaryWindowKind::Plugin => Err(gone()),
             },

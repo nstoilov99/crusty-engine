@@ -3,6 +3,7 @@
 //! Split into CoreApp (engine core) and EditorApp (editor UI).
 //! The App struct composes both, with EditorApp only present in editor builds.
 
+mod asset_docs;
 mod autosave;
 mod background;
 mod palette;
@@ -63,7 +64,7 @@ use rust_engine::engine::editor::table_editor_crusty::{table_editor_panel, Table
 use rust_engine::engine::editor::viewport::CameraPose;
 use rust_engine::engine::editor::viewport_crusty::{PictureBox, PictureClick, ViewportAction};
 use rust_engine::engine::editor::{
-    AssetBrowserEvent, AssetBrowserPanel, BuildDialog, ChangeCommand, CommandHistory,
+    AssetBrowserEvent, AssetBrowserPanel, AssetDocKind, BuildDialog, ChangeCommand, CommandHistory,
     ConsoleCommandSystem, ConsoleLog, DeleteCommand, Done, DormantScene, EditorAction,
     EditorCamera, EditorServices, EditorTab, Edits, GizmoHandler, GpuThumbnailContext,
     HierarchyPanel, HierarchyRequest, ImportDialogAction, ImportDialogState, ImportPreview,
@@ -296,6 +297,8 @@ pub struct SceneEditorState {
     >,
     /// Open `.table` editors keyed by content-relative path.
     pub table_editors: std::collections::HashMap<String, TableEditorState>,
+    /// Open viewers of single assets, such as materials.
+    asset_docs: asset_docs::AssetDocs,
     /// What the project has for a graph node to name.
     pub graph_lists: rust_engine::engine::editor::graph_pickers::GraphLists,
     /// The Anim Preview panel's machines, keyed by `.animgraph` path
@@ -1141,6 +1144,7 @@ impl App {
                 curve_editors: std::collections::HashMap::new(),
                 blend_space_editors: std::collections::HashMap::new(),
                 table_editors: std::collections::HashMap::new(),
+                asset_docs: Default::default(),
                 graph_lists: Default::default(),
                 anim_previews: std::collections::HashMap::new(),
                 node_registry,
@@ -1640,6 +1644,9 @@ impl App {
                     table.save(&std::path::Path::new("content").join(key))?;
                 }
             }
+            SecondaryWindowKind::Asset(kind) => {
+                self.save_asset_document(&(kind, key.to_string()))?;
+            }
             _ if self.editor.services.dirty.is_asset_dirty(key) => {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::Unsupported,
@@ -1694,6 +1701,10 @@ impl App {
             }
             if let Some(key) = self.active_table_key() {
                 self.table_edit(&key, action);
+                return;
+            }
+            if let Some(doc) = self.active_asset_document() {
+                doc.edit(action);
                 return;
             }
             // Nor is the scene behind another document what the user means.
@@ -2506,6 +2517,7 @@ impl App {
             match &texture.result {
                 Ok(_) => {
                     self.core.materials.file_changed(&texture.path);
+                    self.asset_files_changed(&texture.path);
                 }
                 Err(error) => {
                     let error = format!("Failed to cook '{}': {error}", texture.path);
@@ -2556,6 +2568,7 @@ impl App {
                 ReloadEvent::TextureChanged { path } | ReloadEvent::MaterialChanged { path } => {
                     let file = asset_source::content_key(&path);
                     self.core.asset_manager.textures.picture_changed(&file);
+                    self.asset_files_changed(&file);
                     if self.core.materials.file_changed(&file) {
                         changed_materials.insert(file);
                     }
@@ -3056,6 +3069,8 @@ impl App {
                                 if let Some(entry) = self.crusty_blend_textures.get_mut(k) {
                                     entry.id = Some(tid);
                                 }
+                            } else if key.starts_with(asset_docs::PICTURE) {
+                                self.editor.scene.asset_docs.picture_has_id(&key, tid);
                             } else if key == ANIM_PREVIEW_TAB {
                                 if let Some(entry) = self.crusty_anim_texture.as_mut() {
                                     entry.id = Some(tid);
@@ -3494,6 +3509,9 @@ impl App {
                             self.open_blend_space_document(relative);
                             #[cfg(not(feature = "editor"))]
                             let _ = relative;
+                        } else if asset_type == AssetType::Material {
+                            let path = asset_source::with_slashes(&meta_path);
+                            self.open_asset_document(AssetDocKind::Material, path);
                         } else if asset_type == AssetType::Table {
                             #[cfg(feature = "editor")]
                             self.open_table_document(asset_source::with_slashes(&meta_path));
@@ -4159,6 +4177,7 @@ impl App {
             let curve_editors = &mut self.editor.scene.curve_editors;
             let blend_space_editors = &mut self.editor.scene.blend_space_editors;
             let table_editors = &mut self.editor.scene.table_editors;
+            let asset_docs = &mut self.editor.scene.asset_docs;
             let anim_panel = &mut self.editor.scene.anim_previews;
             let graph_registry = &self.editor.scene.node_registry;
             let anim_graph_registry = &self.editor.scene.anim_node_registry;
@@ -4704,6 +4723,18 @@ impl App {
                                         dock_crusty::missing_document_panel(ui, "Table", &key, None)
                                     }
                                 },
+                                Some(EditorTab::Asset(kind, key)) => {
+                                    let about = asset_docs::AssetTab {
+                                        tab,
+                                        key: (kind, key),
+                                        assets: &mut *asset_browser,
+                                        inspector: &mut *inspector,
+                                        icons,
+                                        focused: graph_focused_tab.as_deref() == Some(tab),
+                                        float: None,
+                                    };
+                                    asset_docs.show(ui, rect, about);
+                                }
                                 Some(EditorTab::Plugin(id)) => match plugin_set.panel_mut(&id) {
                                     Some(entry) => entry.draw(
                                         ui,
@@ -5220,6 +5251,8 @@ impl App {
                     }
                 }
             }
+            let previews = &self.crusty_docked_previews;
+            self.editor.scene.asset_docs.register(&mut packet, previews);
             // The Anim Preview panel (ticket 03): one registration for the
             // focused graph's target; re-pointed when that target changes
             // (another graph took the focus, the mesh changed), dropped when
@@ -5948,7 +5981,7 @@ impl App {
                 has_deletable: it.can_clear(),
                 ..menu!(it.stack())
             }),
-            _ => None,
+            _ => scene.asset_docs.edit_state(document),
         };
         // One without a history: that of the scene is not for it.
         menu.unwrap_or_default()
@@ -6174,6 +6207,13 @@ impl App {
                         continue;
                     }
                     Some(("Table", key.clone(), self.hydrate_table(key)))
+                }
+                EditorTab::Asset(kind, key) => {
+                    let doc = (*kind, key.clone());
+                    if self.editor.scene.asset_docs.open.contains_key(&doc) {
+                        continue;
+                    }
+                    Some((kind.name(), key.clone(), self.hydrate_asset(&doc)))
                 }
                 EditorTab::MeshEditor(key) => {
                     if self.editor.scene.mesh_editors.contains_key(key) {
@@ -6919,6 +6959,7 @@ impl App {
         let curve_editors = &mut editor.scene.curve_editors;
         let blend_space_editors = &mut editor.scene.blend_space_editors;
         let table_editors = &mut editor.scene.table_editors;
+        let asset_docs = &mut editor.scene.asset_docs;
         let anim_panel = &mut editor.scene.anim_previews;
         let anim_assets = asset_browser.registry.clip_names();
         let mesh_assets = asset_browser.registry.mesh_names();
@@ -7047,6 +7088,11 @@ impl App {
                         {
                             mesh_tex.insert(tab.clone(), id);
                         }
+                    }
+                } else if let Some(view) = asset_docs.picture(tab) {
+                    let has_preview = preview_keys.contains(tab);
+                    if let Some(id) = fw.ensure_mesh_texture(tab, view, has_preview) {
+                        mesh_tex.insert(tab.clone(), id);
                     }
                 } else if tab == ANIM_PREVIEW_TAB {
                     // The Anim Preview panel floated here (ticket 03): the
@@ -7301,6 +7347,18 @@ impl App {
                             }
                             None => dock_crusty::missing_document_panel(ui, "Table", &key, None),
                         },
+                        Some(EditorTab::Asset(kind, key)) => {
+                            let about = asset_docs::AssetTab {
+                                tab,
+                                key: (kind, key),
+                                assets: &mut *asset_browser,
+                                inspector: &mut *inspector,
+                                icons,
+                                focused: !carries_tab,
+                                float: Some(&mesh_tex),
+                            };
+                            asset_docs.show(ui, rect, about);
+                        }
                         Some(EditorTab::Plugin(id)) => match plugin_set.panel_mut(&id) {
                             Some(entry) => entry.draw(
                                 ui,

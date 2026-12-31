@@ -107,7 +107,7 @@ pub struct MaterialSlot {
 ///
 /// Texture fields are relative paths (sibling files next to the `.material`).
 /// Empty string means no texture.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MaterialDefinition {
     pub name: String,
     pub base_color_factor: [f32; 4],

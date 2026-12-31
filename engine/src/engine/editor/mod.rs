@@ -31,6 +31,9 @@ pub mod anim_preview_crusty;
 pub mod asset_browser;
 #[cfg(feature = "editor")]
 pub mod asset_browser_crusty;
+/// The tabs of assets that need no other panel: materials.
+#[cfg(feature = "editor")]
+pub mod asset_docs;
 #[cfg(feature = "editor")]
 mod asset_field_crusty;
 mod asset_toolbar_crusty;
@@ -229,7 +232,7 @@ pub use profiler::ProfilerPanel;
 pub use scene_tab::{
     DormantScene, SaveAsCommit, SaveAsConflict, SaveAsDialog, SceneId, SceneRegistry,
 };
-pub use secondary_kind::SecondaryWindowKind;
+pub use secondary_kind::{AssetDocKind, SecondaryWindowKind};
 pub use selection::*;
 pub use services::EditorServices;
 pub use toasts::{Toast, ToastKind, ToastStack};

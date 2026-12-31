@@ -15,6 +15,8 @@ pub enum SecondaryWindowKind {
     BlendSpace,
     /// A `.table` document editor.
     Table,
+    /// A file with a viewer of its own that needs no other panel.
+    Asset(AssetDocKind),
     /// A plugin-contributed panel (Task 39.8 D6), keyed by panel id.
     Plugin,
 }
@@ -29,7 +31,38 @@ impl SecondaryWindowKind {
             Self::Curve => Some("Curve"),
             Self::BlendSpace => Some("Blend Space"),
             Self::Table => Some("Table"),
+            Self::Asset(kind) => Some(kind.name()),
             Self::Plugin => None,
         }
+    }
+}
+
+/// What the tab of an asset shows.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum AssetDocKind {
+    /// Of a `.material` or a `.matinst`.
+    Material,
+}
+
+impl AssetDocKind {
+    const ALL: [Self; 1] = [Self::Material];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Material => "Material",
+        }
+    }
+
+    /// Before the path in the id of its tab.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Self::Material => "material",
+        }
+    }
+
+    pub fn of_prefix(prefix: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.prefix() == prefix)
     }
 }

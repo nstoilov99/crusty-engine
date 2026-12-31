@@ -108,6 +108,7 @@ impl App {
             .chain(dirty_keys(K::Table, &scene.table_editors, |d| {
                 d.is_dirty() || d.is_editing()
             }))
+            .chain(scene.asset_docs.dirty())
             .collect()
     }
 
@@ -545,6 +546,7 @@ impl App {
             SecondaryWindowKind::Table => {
                 scene.table_editors.remove(key);
             }
+            SecondaryWindowKind::Asset(kind) => scene.asset_docs.close(&(kind, key.into())),
             // `prune_closed_editors` drops it after the frame.
             SecondaryWindowKind::Mesh => {
                 if let Some(data) = scene.mesh_editors.get_mut(key) {

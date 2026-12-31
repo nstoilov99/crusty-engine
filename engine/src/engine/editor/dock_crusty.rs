@@ -23,6 +23,7 @@ use super::dock_layout::EditorTab;
 use super::graph_editor::GraphDomain;
 use super::play_settings::PlaySettings;
 use super::scene_tab::{DormantScene, SceneId};
+use super::secondary_kind::AssetDocKind;
 use crusty_gui::context::Ui;
 use crusty_gui::dock::{tab_scope, DockNode, DockState, Leaf, DOCK_SCOPE};
 use crusty_gui::id::Id;
@@ -52,6 +53,7 @@ pub fn tab_id(tab: &EditorTab) -> String {
         EditorTab::CurveEditor(key) => format!("curve:{key}"),
         EditorTab::BlendSpace(key) => format!("blendspace:{key}"),
         EditorTab::Table(key) => format!("table:{key}"),
+        EditorTab::Asset(kind, key) => format!("{}:{key}", kind.prefix()),
         EditorTab::GraphDetails => "graph_details".to_string(),
         EditorTab::GraphVariables => "graph_variables".to_string(),
         EditorTab::AnimPreview => "anim_preview".to_string(),
@@ -88,7 +90,7 @@ pub fn parse_tab(id: &str) -> Option<EditorTab> {
             // session: the tab must keep its place in the tree and degrade
             // visibly, not vanish and quietly reshape the user's layout.
             "plugin" => Some(EditorTab::Plugin(key.to_string())),
-            _ => None,
+            kind => AssetDocKind::of_prefix(kind).map(|kind| EditorTab::Asset(kind, key.into())),
         };
     }
     match id {
@@ -221,6 +223,8 @@ pub fn profile_of(tab: &EditorTab, graph_domain: Option<GraphDomain>) -> Option<
         EditorTab::CurveEditor(_) => LayoutProfile::Curve,
         EditorTab::BlendSpace(_) => LayoutProfile::BlendSpace,
         EditorTab::Table(_) => LayoutProfile::Table,
+        // As that of a mesh: the document and nothing beside it.
+        EditorTab::Asset(..) => LayoutProfile::Mesh,
         EditorTab::GraphEditor(_) => match graph_domain {
             Some(d) if d.is_animation_family() => LayoutProfile::AnimGraph,
             _ => LayoutProfile::ScriptGraph,
@@ -2489,6 +2493,7 @@ mod tests {
             EditorTab::CurveEditor("curves/a.curve".into()),
             EditorTab::BlendSpace("blendspaces/locomotion.blendspace".into()),
             EditorTab::GraphEditor("graphs/x.animgraph".into()),
+            EditorTab::Asset(AssetDocKind::Material, "materials/a.material".into()),
         ] {
             assert_eq!(parse_tab(&tab_id(&tab)), Some(tab));
         }
