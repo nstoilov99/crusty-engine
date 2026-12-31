@@ -1,13 +1,13 @@
 #version 460
 
 // Unreal-style infinite grid using a camera-centered ground plane quad
-// Hardware depth testing handles occlusion (no manual depth sampling needed)
 
-layout(push_constant) uniform PushConstants {
-    mat4 clip_from_relative;
-    vec4 camera_pos;     // xyz = camera position, w = grid_extent
-    vec4 grid_params;    // x = grid_size1, y = grid_size2, z = fade_start, w = fade_end
-} pc;
+#define FRAME_SET 0
+#define FRAME_BINDING 0
+#include "frame_uniforms.glsl"
+
+// How far the plane goes, in metres.
+const float EXTENT = 500.0;
 
 layout(location = 0) out vec3 relative;  // to the camera, along the world's axes
 
@@ -21,10 +21,8 @@ const vec2 verts[4] = vec2[](
 
 void main() {
     vec2 v = verts[gl_VertexIndex];
-    float grid_extent = pc.camera_pos.w;
-
     // Large ground plane centered on camera, at Z = 0
-    relative = vec3(v * grid_extent, -pc.camera_pos.z);
+    relative = vec3(v * EXTENT, -frame.camera_position.z);
 
-    gl_Position = pc.clip_from_relative * vec4(relative, 1.0);
+    gl_Position = frame.still_clip_from_relative * vec4(relative, 1.0);
 }

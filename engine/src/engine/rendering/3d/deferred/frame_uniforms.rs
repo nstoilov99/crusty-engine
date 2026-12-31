@@ -25,15 +25,17 @@ use super::sky_pass::{DrawnSky, SkyTables, SkyUniforms, SkyView};
 impl FrameUniforms {
     /// `cascades` are those of the sun's shadow, `None` when the light casts none.
     /// `last` is the last frame's camera, `None` when nothing is known of it. Both
-    /// cameras get this frame's jitter (`camera.jitter`) in their projection.
+    /// cameras get this frame's `jitter`, so the velocity has none of it.
     pub fn new(
         camera: &CameraView,
+        jitter: Vec2,
         cascades: Option<&[Cascade; CASCADES]>,
         last: Option<&CameraView>,
         render_size: Vec2,
     ) -> Self {
+        let still_clip_from_relative = camera.clip_from_relative().to_cols_array_2d();
         let clip_from_relative = |view: &CameraView| {
-            view.jittered_projection(camera.jitter, render_size) * view.camera_from_relative
+            view.jittered_projection(jitter, render_size) * view.camera_from_relative
         };
         let has_last = last.is_some();
         let last = last.unwrap_or(camera);
@@ -42,6 +44,7 @@ impl FrameUniforms {
         Self {
             clip_from_relative: clip_from_relative.to_cols_array_2d(),
             relative_from_clip: clip_from_relative.inverse().to_cols_array_2d(),
+            still_clip_from_relative,
             shadow_from_relative: cascades.map_or([[[0.0; 4]; 4]; CASCADES], |cascades| {
                 cascades.map(|cascade| cascade.clip_from_relative.to_cols_array_2d())
             }),
@@ -54,6 +57,7 @@ impl FrameUniforms {
             has_last: has_last.into(),
             last_camera_position: last.position.to_array().into(),
             render_size: render_size.into(),
+            jitter: jitter.into(),
             paint_materials: [0; 4],
             paint_metres: [0.0; 4],
         }

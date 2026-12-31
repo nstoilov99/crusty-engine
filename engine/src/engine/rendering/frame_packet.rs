@@ -5,7 +5,7 @@
 //! recording, GPU submission). All fields are owned/cloned — no
 //! shared mutable state crosses the boundary.
 
-use crate::engine::camera::CameraView;
+use crate::engine::camera::{CameraView, Shot};
 use crate::engine::debug_draw::DebugDrawData;
 #[cfg(feature = "editor")]
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
@@ -110,6 +110,7 @@ pub struct FramePacket {
     /// what the clusters are compared with.
     pub every_light: bool,
     pub camera: CameraView,
+    pub shot: Shot,
     wireframe: bool,
     pub grid_visible: bool,
     pub debug_draw: DebugDrawData,
@@ -291,6 +292,7 @@ impl FramePacket {
             local_lights: Vec::new(),
             every_light: false,
             camera,
+            shot: Shot::default(),
             wireframe: false,
             grid_visible,
             debug_draw,
@@ -348,6 +350,7 @@ impl FramePacket {
             local_lights: Vec::new(),
             every_light: false,
             camera,
+            shot: Shot::default(),
             wireframe: false,
             grid_visible,
             debug_draw,

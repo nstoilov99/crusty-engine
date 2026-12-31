@@ -9,7 +9,7 @@
 use glam::{DVec3, Mat4, Quat, Vec2, Vec3};
 use winit::event::MouseButton;
 
-use crate::engine::camera::{right_of, scene_projection, view_matrix, CameraView, Shot};
+use crate::engine::camera::{right_of, scene_projection, view_matrix, CameraView};
 use crate::engine::input::action::KeyCode;
 use crate::engine::input::InputManager;
 use crate::engine::math::WorldRay;
@@ -184,8 +184,6 @@ impl EditorCamera {
             projection: self.projection_matrix(),
             near: self.near,
             far: self.far,
-            jitter: Vec2::ZERO,
-            shot: Shot::default(),
         }
     }
 
