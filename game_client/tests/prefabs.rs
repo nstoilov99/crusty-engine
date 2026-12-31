@@ -225,6 +225,16 @@ fn the_inspector_shows_an_instance_as_a_whole() {
         run(dir, &steps.iter().map(String::as_str).collect::<Vec<_>>());
     };
 
+    // It is somewhere, so the menu of its place says why that stays.
+    let menu = "dock/inspector/context/Transform";
+    let steps = [
+        r#"RightClick(widget: "dock/inspector/Transform")"#.into(),
+        "AssertNamed".into(),
+        format!(r#"AssertWidget(widget: "{menu}/Remove Component", enabled: false)"#),
+        format!(r#"AssertWidget(widget: "{menu}/Component Help", enabled: true)"#),
+    ];
+    run_in(&project("prefab-strip", &[CUBE]), with(&steps));
+
     // One change back by its line, all of them, and none of them once it is unlinked.
     for (ends, links) in [
         (vec![click("changes"), click("Transform | Scale/reset")], 1),

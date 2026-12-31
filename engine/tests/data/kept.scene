@@ -1,7 +1,7 @@
 (
     version: 1,
     name: "kept",
-    weather: "rain",
+    weather: "rain", // kept
     entities: [
         (
             name: "Odd \"one\"\n\u{e9}",
@@ -11,7 +11,7 @@
         (
             name: "Odd",
             guid: Some("44444444-4444-4444-8444-444444444444"),
-            layer: 7,
+            layer: (7, /* a comment */ "sky"), // kept
             components: [
                 (type: "Wings", span: 3.5, /* a comment */ way: Up(2)), // kept
                 (type: "Plugin::Seed", seed: 18446744073709551615), // kept
@@ -54,5 +54,27 @@
                 ),
             ],
         ),
+        (
+            name: "Below",
+            guid: Some("55555555-5555-4555-8555-555555555555"),
+            components: [
+                (
+                    type: "Parent",
+                    parent_name: "Odd",
+                    parent_guid: Some("44444444-4444-4444-8444-444444444444"),
+                    bone: Left("hand"), // kept
+                ),
+            ],
+        ),
     ],
+    editor: (
+        folders: [
+            (
+                id: "66666666-6666-4666-8666-666666666666",
+                name: "Trees",
+                tint: (0.1, 0.5, 1e-2), // kept
+            ),
+        ],
+        zoom: 9007199254740993, // kept
+    ),
 )

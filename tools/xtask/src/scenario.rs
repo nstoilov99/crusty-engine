@@ -73,6 +73,11 @@ pub struct Scenario {
     /// writes is only looked for in the project of the game.
     #[serde(default)]
     pub project: Option<String>,
+    /// The run has a game server of its own, that of the editor's Play settings, and
+    /// afterwards its database gives these answers, in JSON, to these questions in SQL. Only
+    /// with `verify --server`.
+    #[serde(default)]
+    pub server: BTreeMap<String, String>,
 }
 
 /// How much a scenario must look like another one.
@@ -150,6 +155,7 @@ impl Scenario {
             && self.writes.is_empty()
             && self.big_world.is_none()
             && self.project.is_none()
+            && self.server.is_empty()
             && !of_the_harness
     }
 
@@ -256,6 +262,12 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
                 ));
             }
         }
+        // It gives the files of its project to the server.
+        if !scenario.server.is_empty() && scenario.writes.is_empty() {
+            return Err(format!(
+                "scenario {name} has a server, and writes nothing for it"
+            ));
+        }
         if scenario.size.is_some() == scenario.preset.is_some() {
             return Err(format!(
                 "scenario {name} needs a size or a preset, and not both"
@@ -267,6 +279,12 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
         let own = |arg: &&String| OWN_FLAGS.contains(&arg.split('=').next().unwrap_or_default());
         if let Some(arg) = scenario.args.iter().find(own) {
             return Err(format!("scenario {name}: {arg} has a field of its own"));
+        }
+        let connects = |arg: &String| arg.split('=').next() == Some("--connect");
+        if !scenario.server.is_empty() && scenario.args.iter().any(connects) {
+            return Err(format!(
+                "scenario {name}: --connect names another server than its own"
+            ));
         }
         let similar = scenario.similar_to.as_ref();
         let edges = similar.and_then(|similar| similar.edges.as_ref());
@@ -595,6 +613,14 @@ mod tests {
             let refused = validate(&[changed]).expect_err("refused");
             assert!(refused.contains("field of its own"), "{refused}");
         }
+        let mut changed = scenario.clone();
+        changed.replay = Some("demo.replay.ron".into());
+        changed.writes = vec!["project.ron".into()];
+        changed.server = [("SELECT 1".into(), "[]".into())].into();
+        assert_eq!(validate(&[changed.clone()]), Ok(()));
+        changed.args = vec!["--connect".into(), "http://127.0.0.1:3100".into()];
+        let refused = validate(&[changed]).expect_err("refused");
+        assert!(refused.contains("another server"), "{refused}");
         // One that is compared with itself has no golden either.
         assert!(
             with(|s| (s.name, s.golden_of) = ("b".into(), Some("b".into()))).contains("needs b")

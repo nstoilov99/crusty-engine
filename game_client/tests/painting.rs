@@ -97,6 +97,43 @@ fn paint_is_saved_and_the_objects_stay_as_somebody_else_made_them() {
     assert!(view(&dir, "again") == red, "the files have something else");
 }
 
+/// Of ground that had paint before: the files are those from before the stroke, byte for byte.
+#[test]
+fn an_undo_of_what_was_saved_brings_the_files_back() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = grey_hills("paint-undo");
+    run(
+        &dir,
+        &[&PAINT[..], &add_red(), &[STROKE, SAVE, SAVED]].concat(),
+    );
+    let files = || {
+        let ends =
+            ["weights", "far"].map(|end| SECTORS.map(|x| format!("paint/hills/{x}_0.{end}")));
+        let files = ends.concat().into_iter().chain([LIST.to_string()]);
+        let read = |file: String| std::fs::read(dir.join("content").join(&file)).expect(&file);
+        files.map(read).collect::<Vec<_>>()
+    };
+    let before = files();
+    let steps = [
+        &PAINT[..],
+        &[
+            r#"Click(widget: "dock/inspector/Landscape/Layer 2")"#,
+            "Drag(from: At(480, 520), to: At(800, 520))",
+            SAVE,
+            SAVED,
+            UNDO,
+            // So the files have the stroke.
+            UNSAVED,
+            SAVE,
+            SAVED,
+        ],
+    ];
+    run(&dir, &steps.concat());
+    assert!(files() == before, "the undo left something in the files");
+}
+
 #[test]
 fn paint_comes_back_after_a_crash_without_the_objects_of_then() {
     if vulkan_support().is_none() {

@@ -20,7 +20,7 @@ const TICKS: u64 = 20;
 /// `cargo xtask publish-data` for a world of which one database is not there yet, and then
 /// again.
 fn abilities_reach_every_zone(server: &Server, zones: &[&str]) -> Result<(), String> {
-    let world = Filler::for_data(Division::Many, zones[0])?;
+    let world = Filler::for_data(Division::Many, zones[0], &root().join("content"))?;
     let module = root().join("server/game_module");
     let ask = |database: &str, query: &str| server.rows(database, query);
     let publish_data = || publish_data(&ask, server.cli(), &server.url(), &world);
