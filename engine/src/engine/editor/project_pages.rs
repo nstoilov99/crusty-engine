@@ -403,6 +403,7 @@ fn networking(
         let slot = AssetSlot {
             is_compact: true,
             is_read_only: true,
+            in_window: true,
             ..AssetSlot::new(Id::new("server world"), words[0], &[AssetType::Scene])
         };
         slot.show(ui, SERVER_WORLD_SCENE, ctx.assets, ctx.icons);
