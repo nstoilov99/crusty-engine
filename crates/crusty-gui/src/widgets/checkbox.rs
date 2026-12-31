@@ -156,10 +156,17 @@ pub(crate) struct BoxState {
 }
 
 pub(crate) fn paint_box(ui: &mut Ui, rect: Rect, state: BoxState) {
-    paint_box_tinted(ui, rect, state, ui.style().palette.accent_active, ui.style().palette.accent_text);
+    let p = ui.style().palette;
+    paint_box_tinted(ui, rect, state, p.accent_active, p.accent_text);
 }
 
-pub(crate) fn paint_box_tinted(ui: &mut Ui, rect: Rect, state: BoxState, active: Color, mark: Color) {
+pub(crate) fn paint_box_tinted(
+    ui: &mut Ui,
+    rect: Rect,
+    state: BoxState,
+    active: Color,
+    mark: Color,
+) {
     let style = ui.style();
     let p = &style.palette;
     let size = rect.width();
@@ -179,11 +186,7 @@ pub(crate) fn paint_box_tinted(ui: &mut Ui, rect: Rect, state: BoxState, active:
         } else {
             off_outline.lerp(active, accent)
         };
-        let mark = if state.mixed {
-            p.text_secondary
-        } else {
-            mark
-        };
+        let mark = if state.mixed { p.text_secondary } else { mark };
         (p.input.lerp(active, accent), outline, mark)
     };
     let rounding = style.rounding.small;

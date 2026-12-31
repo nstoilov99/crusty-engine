@@ -454,7 +454,10 @@ fn command(ui: &mut Ui, ctx: ConsolePanelCtx) {
                 }
                 if !fits {
                     if i == 0 && out.focused {
-                        Tooltip::new(name).outside(out.response.rect).meta("Tab to complete").show_now(ui);
+                        Tooltip::new(name)
+                            .outside(out.response.rect)
+                            .meta("Tab to complete")
+                            .show_now(ui);
                     }
                     break;
                 }
