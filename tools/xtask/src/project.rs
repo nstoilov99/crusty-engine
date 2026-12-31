@@ -82,14 +82,17 @@ pub fn cook(what: &str, args: &[String]) -> Result<bool, String> {
     Ok(status.success())
 }
 
-/// Builds a program of the workspace and returns it.
+/// Builds a program of the workspace and returns it. In the dev profile with the features of the
+/// whole workspace, as [`build`] does: with those of its package alone the engine would be
+/// compiled once more.
 pub fn build_tool(package: &str, bin: &str, release: bool) -> Result<PathBuf, String> {
     let mut command = cargo();
     command.current_dir(root());
-    command.args(["build", "-p", package, "--bin", bin]);
-    if release {
-        command.arg("--release");
-    }
+    match release {
+        true => command.args(["build", "-p", package, "--release"]),
+        false => command.args(["build", "--workspace"]),
+    };
+    command.args(["--bin", bin]);
     command.arg("--message-format=json-render-diagnostics");
     command.stderr(Stdio::inherit());
     let output = command.output().map_err(|e| format!("cargo: {e}"))?;
