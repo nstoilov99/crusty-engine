@@ -148,6 +148,8 @@ The deferred renderer uses a **render graph** (`engine/src/engine/rendering/grap
    ├── Declare virtual resources (gbuffer textures, target)
    ├── Register passes with dependencies:
    │   ├── geometry: writes gbuffer (normal, albedo, material, emissive, velocity, reversed depth)
+   │   ├── still_depth (anti-aliased, with grid, outline or debug lines): the meshes' depth
+   │   │   once more without the jitter, which those three read
    │   ├── light_clusters (with point or spot lights): writes which lights reach what
    │   ├── sky (with a `Sky`): writes the sky's colour by direction
    │   ├── lighting: reads gbuffer, light clusters and sky, writes the HDR picture
@@ -1201,7 +1203,7 @@ element 0 of every palette region).
 
 ### Velocity and jitter
 
-What anti-aliasing over several frames needs (M16). Only its debug view reads it yet.
+What anti-aliasing over several frames needs.
 
 - **The velocity target** of the G-buffer says how far what a pixel shows has
   moved on screen since the last frame, in render pixels. The vertex shader
@@ -1213,15 +1215,53 @@ What anti-aliasing over several frames needs (M16). Only its debug view reads it
   instance, `last` is `NO_LAST`. For the whole frame, `has_last` in the frame's
   uniforms (and the counter `has_last_frame`) is 0: the first one, after a resize,
   after a packet that was not drawn, and in another **shot**.
-- **A shot** (`CameraView::shot`) is the cut it began with and the camera
+- **One type decides whether a frame goes on from the last one:** `LastFrame`
+  (`deferred/last_frame.rs`), in the renderer, when the packet arrives
+  (`DeferredRenderer::begin_frame`). It does if that was the frame before, the GPU got its
+  commands (`frame_submitted`), it is of the same shot, and the ring still has the places
+  of its instances, which only the ring knows. What the renderer keeps from one frame to
+  the next asks it, and does not look by itself.
+- **A shot** (`FramePacket::shot`) is the cut it began with and the camera
   entity that shows it. `GameWorld::camera_cut_id` changes with every `GameWorld::camera_cut()`,
   which `after_world_populated` calls, because entities of new contents can
   have the ids of old ones. Whatever makes the camera jump calls it too (Focus
   Selection, Play).
-- **Jitter** (`CameraView::jitter`, in render pixels, zero by default) moves the
-  picture. The renderer puts it in the projection that every pass uses, so what
+- **Jitter** (in render pixels) moves the
+  picture. `Resolve` gives it, or `Drawing::jitter` where there is no anti-aliasing. It is not in the packet: the main thread does not know which frames were
+  drawn. The renderer puts it in the projection of every pass that draws the scene, so what
   is rebuilt from depth fits. The last camera gets this frame's jitter as well:
   velocity then has none of it, and is exactly zero for a still scene.
+
+### Anti-aliasing
+
+`Resolve` (`deferred/resolve_pass.rs`, `resolve.frag`) runs after the particles and before
+bloom, exposure and tone mapping. Each frame is drawn at another of 8 places in the pixel and
+joins the mean of the last ones, which then takes the place of the picture in `hdr_target`:
+the passes after it know nothing of it.
+
+- **It keeps two images from one frame to the next**, each twice, read and written in turn:
+  the mean, and how far the scene was with the number of frames in the mean. They are there
+  only while frames are resolved. A frame that does not go on from the last one (`LastFrame`)
+  begins a new mean, and one that was recorded and not submitted takes the images with it.
+- **The mean is read where the surface was:** by the velocity of the nearest of the 3 x 3
+  pixels, so that an edge moves with what is in front. The sky has no velocity in the target;
+  its place comes from the turn of the camera.
+- **It is dropped** where all that was there was nearer than the surface can have been (what
+  moved away uncovers it), and where the last frame had the edge of something that moves
+  against what is behind it, and this one does not: a wire is too thin for the first.
+- **Everywhere else it is held to the colours of the 3 x 3 pixels.** A wire thinner than a
+  pixel is missed by some frames, and those pixels do not have its colour then: how much
+  something stood out is remembered for a few frames, and may stay in the mean for so long.
+- **Particles** have no velocity. They add how bright they are to the picture's alpha, and
+  the mean counts less by the share that they have, in this frame or the last one.
+- **What is drawn over the picture** (grid, debug lines, outline) has no jitter and is not
+  resolved. What the scene hides of it is asked of a depth without the jitter, which
+  `still_depth_pass.rs` draws only for a resolved frame that has one of these. A debug view
+  shows values, and the lines of the wireframe have no velocity, so a frame with one of these
+  is not resolved either.
+- The setting is `PostProcessingSettings::anti_aliasing`, in the quality presets. Headless,
+  `--no-anti-aliasing` turns it off; `verify` does so for each scenario without
+  `anti_aliasing: true`.
 
 ### Debug views
 

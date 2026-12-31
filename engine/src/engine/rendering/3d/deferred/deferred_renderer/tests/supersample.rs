@@ -32,12 +32,13 @@ fn a_supersampled_frame_is_the_mean_of_its_samples() {
     let camera = front().view();
     let mut mean = vec![Vec3::ZERO; (SIZE[0] * SIZE[1]) as usize];
     for sample in 0..SAMPLES {
-        let jitter = jitter(sample);
-        stage.draw(&CameraView { jitter, ..camera }, &things);
+        stage.jitter = jitter(sample);
+        stage.draw(&camera, &things);
         for (mean, light) in mean.iter_mut().zip(stage.hdr()) {
             *mean += light / SAMPLES as f32;
         }
     }
+    stage.jitter = Vec2::ZERO;
     stage.draw(&camera, &things);
     let one = stage.hdr();
     let brightest = one.iter().map(|light| light.max_element());
@@ -101,14 +102,13 @@ fn all_samples_follow_the_same_frame() {
     let mut aside = front();
     aside.look_at(PLACE + Vec3::new(-10.0, 0.5, 0.0), PLACE + Vec3::Y * 0.5);
     let aside = aside.view();
-    let mut cut = aside;
-    cut.shot.cut += 1;
-    for (camera, follows) in [(aside, 1), (cut, 0)] {
+    for (cuts, follows) in [(0, 1), (1, 0)] {
         let [usual, sampled] = [None, Some((|_| Vec2::ZERO) as fn(u32) -> Vec2)].map(|samples| {
             stage.supersample = None;
             stage.draw(&before, &things);
             stage.supersample = samples;
-            stage.draw(&camera, &things);
+            stage.shot.cut += cuts;
+            stage.draw(&aside, &things);
             let counters = stage.renderer.render_counters();
             assert_eq!(counters.has_last_frame, follows);
             stage.velocity()

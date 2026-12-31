@@ -42,11 +42,11 @@ use super::object_values::ObjectPick;
 use super::object_values_crusty::{object_value_rows, read_object_values, SceneObjects};
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::picture::{PictureChange, Playback};
-use super::play_edits::{why_fixed, PlayEdits, WasBefore};
+use super::play_edits::{PlayEdits, WasBefore};
 use super::prefab_apply::Applied;
 use super::property_panel::{header, rows_area, section, Bar, Header, Tile, BODY_X};
 use super::read_rows::{
-    number_slot, path_text, read_out, slot, word, Pictures, Piece, ReadRows, SLOT_PAD,
+    number_slot, path_text, read_out, slot, summary, word, Pictures, Piece, ReadRows, SLOT_PAD,
 };
 use super::row_layout::{
     center_checkbox, cut_path, draw_label, label_of, label_width, End, LabelOf, END_W, FIELD_H,
@@ -79,6 +79,8 @@ const PAUSED: &str = "Paused values";
 const OF_SERVER: &str = "The server has the values while you are joined to it";
 const OF_GAME: &str = "The game made this, so there is nothing to change in the scene";
 const OF_PROJECT: &str = "Stop the game to change the scene and its settings";
+const GRAPH_RUNNER: &str = "GraphRunner";
+const STARTS_AGAIN: &str = "A change here starts the graph again";
 /// Of what it says when the search finds nothing.
 const NOTHING_H: f32 = 150.0;
 /// What a search field needs beside its hint: the glass, the edges and the \u{d7}.
@@ -1052,13 +1054,6 @@ impl Shown<'_> {
         Some((self.scene.id_of(part.root)?, change, Value::Text(name)))
     }
 
-    /// Why the component `key` of one of them cannot be changed while the game runs.
-    fn why_fixed(&self, key: &str) -> Option<&'static str> {
-        let mut each = self.targets.entities.iter();
-        let of_one = || each.find_map(|it| why_fixed(self.scene, *it, key));
-        self.fixed.or_else(of_one)
-    }
-
     fn is_one(&self) -> bool {
         self.targets.entities.len() == 1
     }
@@ -1257,7 +1252,7 @@ struct Live<'a> {
 
 /// The components while the game runs: what the game does with them first, under one
 /// title, then what they are set to, in the rows and the places that they have while the
-/// game does not run. Values can be changed until Stop, but for those that `why_fixed` names.
+/// game does not run. Values can be changed until Stop, but not if they are `Shown::fixed`.
 fn running_components(
     ui: &mut Ui,
     panel: &mut InspectorPanel,
@@ -1315,13 +1310,13 @@ fn running_components(
             return;
         };
         let key = &ty.key;
-        let fixed = shown.why_fixed(key);
+        in_groups(&mut fields);
+        let say = || summary(&objects, &fields, &values);
         let was_changed = shown.was.iter().any(|it| it.component == *key);
         let bar = Bar {
             is_changed: shown.is_changed(ty),
             is_unsaved: was_changed,
-            // The head says it if all of them are.
-            fixed: fixed.filter(|_| shown.fixed.is_none()),
+            summary: Some(&say),
             mark: &shown.search,
             more: Some(shown.icon("more")),
             ..Bar::new(shown.icon(icon_of(key)), &title)
@@ -1340,15 +1335,15 @@ fn running_components(
             if let Some(entity) = note_strips(ui, shown, &notes_of_all(key, panel, shown)) {
                 panel.request = Some(InspectorRequest::Select(entity));
             }
-            in_groups(&mut fields);
-            let Some(why) = fixed else {
+            if shown.fixed.is_none() {
+                if key == GRAPH_RUNNER {
+                    note_strips(ui, shown, &[Note::Dim(STARTS_AGAIN)]);
+                }
                 let back = shown.back_of(key);
                 component_rows(ui, panel, shown, assets, key, &fields, &values, &back);
                 return;
-            };
+            }
             let mut rows = ReadRows::new(&objects, others);
-            // The head says why there is nothing to change at all.
-            rows.why = if shown.fixed.is_none() { why } else { "" };
             rows.help_key = &shown.help_key;
             rows.mark = &shown.search;
             rows.is_moving = key == TRANSFORM && !paused;
@@ -1357,7 +1352,7 @@ fn running_components(
                 icons: shown.icons,
             });
             let mut group = "";
-            for field in fields {
+            for &field in &fields {
                 if field.group != group {
                     group = &field.group;
                     group_label(ui, group);
@@ -2650,7 +2645,7 @@ mod tests {
                 self.history.finish();
             }
             let (registry, world) = (&self.registry, &self.world);
-            self.panel.check_shown(registry, world, &selection, true);
+            self.panel.check_shown(registry, world, &selection);
             self.said.extend(self.history.take_ended());
         }
 
@@ -4060,7 +4055,7 @@ mod tests {
         }
     }
 
-    /// Nothing but what physics makes a body of, and what the game itself writes.
+    /// Also of what physics makes a body of.
     #[test]
     fn the_values_of_a_running_game_are_fields() {
         let Some(mut screen) = Screen::new() else {
@@ -4082,12 +4077,8 @@ mod tests {
         };
         assert_eq!(kinds(&mut screen, PlayMode::Edit), [true; 3]);
         for mode in [PlayMode::Playing, PlayMode::Paused] {
-            // A body moves the object, so its place is only to read.
-            assert_eq!(kinds(&mut screen, mode), [true, false, false], "{mode:?}");
+            assert_eq!(kinds(&mut screen, mode), [true; 3], "{mode:?}");
         }
-        screen.world.remove_one::<RigidBody>(entity).expect("there");
-        let light_and_place = kinds(&mut screen, PlayMode::Playing);
-        assert_eq!(light_and_place, [true, false, true]);
         assert_eq!(screen.says("playing"), "Stop asks what to keep");
 
         screen.is_online = true;
@@ -4102,7 +4093,90 @@ mod tests {
         assert_eq!(kinds(&mut screen, PlayMode::Playing), [false; 3]);
     }
 
-    /// The head counts them, and a bar says that its values are only to read.
+    impl Screen {
+        /// The object is one that the game made: no edit can name it.
+        fn is_of_game(&mut self, of_game: bool) {
+            let _ = self.world.remove_one::<EntityGuid>(self.entity);
+            if !of_game {
+                let id = EntityGuid::new();
+                self.world.insert_one(self.entity, id).expect("there");
+            }
+        }
+    }
+
+    /// A closed component says the most important of it in its bar, but only while the game
+    /// runs.
+    #[test]
+    fn a_closed_component_of_a_running_game_says_what_it_is() {
+        let Some(mut screen) = Screen::new() else {
+            return;
+        };
+        screen.show("Transform", &transform(1.0, 2.0, 0.5).to_value());
+        let body = crate::engine::physics::RigidBody::dynamic().to_value();
+        let of_game = screen.registry.get("RigidBody").expect("known");
+        assert!(of_game.insert(&mut screen.world, screen.entity, &body));
+        screen.click("Transform");
+        screen.click("Rigid Body");
+        assert!(!screen.has("Transform/state"));
+        screen.mode = PlayMode::Playing;
+        for of_game in [false, true] {
+            screen.is_of_game(of_game);
+            assert_eq!(screen.says("Transform/state"), "Position 1.0, 2.0, 0.5");
+            let body = screen.says("Rigid Body/state");
+            assert_eq!(body, "Dynamic");
+        }
+        screen.is_of_game(false);
+        let other = transform(1.0, 2.0, 3.0).to_value();
+        screen.show_with("other", &[("Transform", other), ("RigidBody", body)]);
+        assert_eq!(screen.says("Transform/state"), "Position Mixed");
+        screen.click("Transform");
+        assert!(!screen.has("Transform/state"));
+        assert!(screen.has("Transform/Position/x"));
+    }
+
+    /// What a panel may do to a running game: another value, and nothing else.
+    #[test]
+    fn only_values_are_changed_in_a_running_game() {
+        use crate::engine::editor::commands::Part;
+        let of = |part: &Part, path: &[Step]| Change {
+            id: Uuid::from_u128(1),
+            part: part.clone(),
+            path: path.to_vec(),
+            value: Some(Value::Bool(true)),
+        };
+        let is_ok = |changes| ChangeCommand::new(changes, "Edit").is_of_values();
+        let body = Part::Component("RigidBody".into());
+        let field = [Step::Field("can_sleep".into())];
+        assert!(is_ok(vec![of(&body, &field)]));
+        assert!(!is_ok(vec![of(&body, &[])]), "adds or removes it");
+        assert!(!is_ok(vec![of(&Part::Kept, &field)]));
+        assert!(!is_ok(vec![of(&Part::Name, &[])]));
+        assert!(!ChangeCommand::rename(Uuid::from_u128(1), "Door").is_of_values());
+        assert!(!is_ok(vec![of(&body, &field), of(&body, &[])]));
+    }
+
+    /// Each component has something to say.
+    #[test]
+    fn a_summary_is_of_what_tells_most() {
+        let registry = ComponentRegistry::engine();
+        let (scene, icons) = (World::new(), HashMap::new());
+        let objects = SceneObjects::new(SceneView::new(&scene), &registry, &icons);
+        let say = |key: &str, texts: &[&str]| {
+            let ty = registry.get(key).expect("known").ty;
+            let read = |text: &&str| ty.read(&Node::parse(text).expect("a text"), "type");
+            let values: Vec<Value> = texts.iter().map(read).collect();
+            let fields = ty.fields().iter().filter(|it| !it.transient);
+            summary(&objects, &fields.collect::<Vec<_>>(), &values)
+        };
+        assert_eq!(say("PlayerInput", &["()"]), "Mapping Context gameplay");
+        assert_eq!(say("AudioListener", &["(active: true)"]), "Active on");
+        let (none, duck) = ("(mesh_path: \"\")", "(mesh_path: \"a/Duck.glb\")");
+        assert_eq!(say("MeshRenderer", &[duck]), "Duck.glb");
+        assert_eq!(say("MeshRenderer", &[none, duck]), "Mixed");
+        assert_eq!(say("MeshRenderer", &[duck, none]), "Mixed");
+    }
+
+    /// The head counts them.
     #[test]
     fn what_was_changed_while_playing_is_counted() {
         let Some(mut screen) = Screen::new() else {
@@ -4115,8 +4189,6 @@ mod tests {
         screen.world.insert(entity, parts.build()).expect("there");
         screen.mode = PlayMode::Playing;
         assert_eq!(screen.says("playing"), "Stop asks what to keep");
-        assert_eq!(screen.says("Rigid Body/fixed"), "Read only");
-        assert!(!screen.has("Point Light/fixed"));
         let set = |screen: &mut Screen, field: &str, value: Value| {
             let change = Change {
                 id: screen.id(),

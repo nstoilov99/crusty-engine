@@ -25,7 +25,7 @@ use super::icons::{own_colors, paint_icon};
 use super::input_labels::pretty_name;
 use super::inspector_panel::quaternion_to_euler_degrees;
 use super::pick_list::Picture;
-use super::row_layout::{axis_colors, cut_path, sentence, FIELD_H, GAP};
+use super::row_layout::{axis_colors, cut_path, label_of, sentence, FIELD_H, GAP};
 use super::rows::{
     alone, cell_widths, common_decimals, field_label, is_hidden, is_pointed, is_vector, line,
     mixed_fits, note_of, numbers, screen_color, unknown, About, Line, Objects, INDENT,
@@ -613,6 +613,79 @@ fn all_digits(ui: &mut Ui, room: Rect, shown: &str, number: f32, unit: &str, why
         let text = format!("{whole}{}\n{why}", unit_suffix(unit));
         show_tooltip_for(ui, room, text.trim_end());
     }
+}
+
+/// What a component is set to, in a few words: what says alone what it is, such as its mesh,
+/// or else its first numbers, or else its first text or switch. `values`: one of each object
+/// that is shown.
+pub(super) fn summary(objects: &dyn Objects, fields: &[&Field], values: &[Value]) -> String {
+    /// More would only be cut.
+    const MOST: usize = 2;
+    let words = |field: &Field, say: &dyn Fn(&Value) -> Option<String>| {
+        let mut all = values.iter().map(|value| value.field(&field.key));
+        // One of them can have nothing to say.
+        let text = all.clone().flatten().find_map(say)?;
+        let first = all.next()?;
+        let is_same = all.all(|other| other == first);
+        Some(if is_same { text } else { MIXED.into() })
+    };
+    let labelled = |field: &Field, text: String| format!("{} {text}", field_label(field));
+    let names = fields.iter();
+    let names = names.filter_map(|it| words(it, &|value| name_in(objects, &it.kind, value)));
+    let names: Vec<_> = names.take(MOST).collect();
+    if !names.is_empty() {
+        return names.join(", ");
+    }
+    let mut numbers = Vec::new();
+    for field in fields {
+        if let Some(text) = words(field, &|value| number_in(field, value)) {
+            numbers.push(labelled(field, text));
+            // Several numbers are as long as two fields.
+            if numbers.len() == MOST || matches!(field.kind, Kind::Vector(_)) {
+                break;
+            }
+        }
+    }
+    if !numbers.is_empty() {
+        return numbers.join(", ");
+    }
+    let other = |value: &Value| match value {
+        Value::Text(text) if !text.is_empty() => Some(text.clone()),
+        Value::Bool(on) => Some(if *on { "on" } else { "off" }.to_string()),
+        _ => None,
+    };
+    let mut others = fields.iter();
+    let other = others.find_map(|it| Some(labelled(it, words(it, &other)?)));
+    other.unwrap_or_default()
+}
+
+/// A choice, a file or an object: it needs no label.
+fn name_in(objects: &dyn Objects, kind: &Kind, value: &Value) -> Option<String> {
+    match (kind, value) {
+        (Kind::Optional(inner), value) => name_in(objects, inner, value),
+        (Kind::Type(_), Value::Choice(key, _)) => Some(label_of(key)),
+        (Kind::Asset(_), Value::Text(path)) => {
+            let file = std::path::Path::new(path).file_name()?;
+            Some(file.to_string_lossy().into_owned())
+        }
+        (Kind::Entity { .. }, Value::Text(id)) => Some(objects.find(id)?.name),
+        _ => None,
+    }
+}
+
+fn number_in(field: &Field, value: &Value) -> Option<String> {
+    let (number, unit) = match (&field.kind, value) {
+        (Kind::Vector(count), value) if is_vector(value, *count) => {
+            let numbers = numbers(value)?.into_iter().map(short);
+            (numbers.collect::<Vec<_>>().join(", "), "")
+        }
+        (Kind::Angle(Angle::Radians), Value::F32(angle)) => (exact(angle.to_degrees()), "\u{b0}"),
+        (Kind::Angle(_), Value::F32(angle)) => (exact(*angle), "\u{b0}"),
+        (_, Value::F32(number)) => (exact(*number), &*field.unit),
+        (_, Value::Int(int)) => (int.value.to_string(), &*field.unit),
+        _ => return None,
+    };
+    Some(number + &unit_suffix(unit))
 }
 
 fn count_of(items: usize) -> String {

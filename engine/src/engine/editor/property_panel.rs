@@ -7,7 +7,7 @@ use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{context_menu_opens, group_digits, show_tooltip_for, Button, ScrollArea};
+use crusty_gui::widgets::{context_menu_opens, group_digits, Button, ScrollArea};
 
 use super::hierarchy_crusty::CHANGED_DOT;
 use super::icons::{own_colors, paint_icon};
@@ -152,9 +152,8 @@ pub(super) struct Bar<'a> {
     pub state: Option<&'a str>,
     /// There while it is closed: how much is in it.
     pub count: Option<usize>,
-    /// Why its values cannot be changed while the game runs: it says at the right that this is
-    /// so, and the tooltip says why.
-    pub fixed: Option<&'a str>,
+    /// What it says behind the title while it is closed.
+    pub summary: Option<&'a dyn Fn() -> String>,
     /// A button for its menu, with this picture. See [`Section::opens_menu`].
     pub more: Option<Option<TextureId>>,
 }
@@ -186,7 +185,7 @@ impl<'a> Bar<'a> {
             mark: "",
             state: None,
             count: None,
-            fixed: None,
+            summary: None,
             more: None,
         }
     }
@@ -209,10 +208,6 @@ impl<'a> Bar<'a> {
             Some(_) => menu.min.x - 2.0,
             None => right - MARGIN,
         };
-        let fixed = self.fixed.map(|why| {
-            let font = style.fonts.body;
-            (why, ui.painter().measure_text(FIXED, font, None).x.ceil())
-        });
         let fold = Rect::from_min_max(row.min, Pos2::new(end, row.max.y));
         // Before `interact`, which itself creates the memory entry.
         let is_new = ui.ctx().memory.get(id).is_none();
@@ -253,15 +248,13 @@ impl<'a> Bar<'a> {
         }
         let has_dot = self.is_changed || self.is_unsaved;
         let dot = if has_dot { CHANGED_DOT + 8.0 } else { 0.0 };
-        let end = match &fixed {
-            Some((_, width)) => end - width - 8.0,
-            None => end,
-        };
         let room = end - dot - x;
         found_text(ui, x, row, room, self.title, self.mark, palette.text);
         let count = self.count.filter(|count| *count > 0 && !is_open);
         let count = count.map(|count| group_digits(count as u64));
-        if let Some(state) = self.state.or(count.as_deref()) {
+        let summary = self.summary.filter(|_| !is_open).map(|say| say());
+        let summary = summary.or(count).filter(|it| !it.is_empty());
+        if let Some(state) = self.state.or(summary.as_deref()) {
             let font = style.fonts.body;
             let x = x + ui.painter().measure_text(self.title, font, None).x + 8.0;
             line_text(ui, x, row, end - x, state, palette.text_secondary);
@@ -279,19 +272,6 @@ impl<'a> Bar<'a> {
                 false => palette.text_secondary,
             };
             ui.painter().circle_filled(at, CHANGED_DOT * 0.5, color);
-        }
-        if let Some((why, width)) = fixed {
-            let at = Pos2::new(end + 8.0, row.min.y);
-            let room = Rect::from_min_size(at, Vec2::new(width, BAR_H));
-            line_text(ui, at.x, row, width, FIXED, palette.text_secondary);
-            let id = ui.alloc_id(("fixed", self.title));
-            ui.named(self.name, |ui| {
-                ui.name_next("fixed");
-                ui.record(id, WidgetKind::Label, FIXED, room);
-            });
-            if ui.contains_pointer(room) {
-                show_tooltip_for(ui, room, &format!("{FIXED}\n{why}"));
-            }
         }
         let clicked = self.more.is_some_and(|icon| {
             let button = Button::new("").icon(icon).ghost();
@@ -311,9 +291,6 @@ impl<'a> Bar<'a> {
         }
     }
 }
-
-/// What a bar says of values that cannot be changed while the game runs.
-const FIXED: &str = "Read only";
 
 /// Whether the [`quiet_button`] with this id has the keyboard, by the last frame.
 pub(super) fn has_keys(ui: &Ui, id: Id) -> bool {

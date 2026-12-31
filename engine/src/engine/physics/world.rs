@@ -93,6 +93,13 @@ impl Recipe {
             lock_z.into(),
         ])
     }
+
+    /// Whether it differs in nothing but the place.
+    fn is_like(mut self, other: &Self) -> bool {
+        const PLACE: std::ops::Range<usize> = 10..17;
+        self.0[PLACE].copy_from_slice(&other.0[PLACE]);
+        self == *other
+    }
 }
 
 /// Manages Rapier physics simulation
@@ -203,6 +210,76 @@ impl PhysicsWorld {
         for handle in left {
             self.remove_body(handle);
         }
+    }
+
+    /// Another body in place of the one of `entity`, from its components as they are now.
+    /// `before`: where it was drawn before the edit. A dynamic one goes on from where the
+    /// simulation has it, which is further, and as fast as it was: only what the edit moved is
+    /// moved. Returns whether it made one: not if nothing is different, or a body at
+    /// rest would wake up.
+    pub(super) fn make_again(
+        &mut self,
+        scene: &World,
+        entity: Entity,
+        before: &WorldPlace,
+    ) -> bool {
+        let parts = scene.query_one::<(&mut EcsRigidBody, &mut EcsCollider)>(entity);
+        let Ok(mut parts) = parts else {
+            return false;
+        };
+        let Some((body, collider)) = parts.get() else {
+            return false;
+        };
+        let Some(old) = body.handle else {
+            return false;
+        };
+        let now = WorldPlace::of(scene, entity);
+        let is_there = (now.position(), now.rotation()) == (before.position(), before.rotation());
+        let recipe = Recipe::of(&now, body, collider);
+        if is_there && self.made.get(&old).is_some_and(|it| it.is_like(&recipe)) {
+            return false;
+        }
+        let was = self.rigid_body_set.get(old).filter(|it| it.is_dynamic());
+        let was = was.map(|it| (*it.position(), *it.linvel(), *it.angvel()));
+        let previous = self.prev_poses.get(&old).copied();
+        self.remove_body(old);
+        (body.handle, collider.handle) = (None, None);
+        self.register_entity(&now, body, collider);
+        let Some(handle) = body.handle else {
+            return false;
+        };
+        let new = self.rigid_body_set.get_mut(handle);
+        if let (Some(new), Some((pose, linear, angular))) = (new, was) {
+            if new.is_dynamic() {
+                let way = to_na(now.position() - before.position());
+                let turn = (now.rotation() != before.rotation()).then(|| {
+                    rotation_to_na(now.rotation()) * rotation_to_na(before.rotation()).inverse()
+                });
+                let moved = |pose: Isometry3<f32>| {
+                    let rotation = turn.map_or(pose.rotation, |turn| turn * pose.rotation);
+                    Isometry3::from_parts((pose.translation.vector + way).into(), rotation)
+                };
+                new.set_position(moved(pose), true);
+                new.set_linvel(linear, true);
+                new.set_angvel(angular, true);
+                let previous = moved(previous.unwrap_or(pose));
+                self.prev_poses.insert(handle, previous);
+            }
+        }
+        true
+    }
+
+    /// Whether physics has the place of this entity, and not its transform.
+    pub(super) fn is_dynamic(&self, scene: &World, entity: Entity) -> bool {
+        let body = scene.get::<&EcsRigidBody>(entity);
+        body.is_ok_and(|body| dynamic_handle(&body).is_some())
+    }
+
+    /// Rays hit the bodies as they are now, and not as they were in the last step.
+    pub(super) fn refresh_queries(&mut self) {
+        let bodies = &self.rigid_body_set;
+        bodies.propagate_modified_body_positions_to_colliders(&mut self.collider_set);
+        self.query_pipeline.update(&self.collider_set);
     }
 
     /// Takes a body out, with its colliders.
@@ -396,9 +473,19 @@ impl PhysicsWorld {
     /// it: a parent that moved since then has not taken it along. Returns those that it
     /// had to put back.
     pub fn hold_children(&self, ecs_world: &World) -> Vec<Entity> {
+        self.hold_children_but(ecs_world, |_| false)
+    }
+
+    /// The same without those for which `is_free`.
+    pub(super) fn hold_children_but(
+        &self,
+        ecs_world: &World,
+        is_free: impl Fn(Entity) -> bool,
+    ) -> Vec<Entity> {
         let mut moved = Vec::new();
         let mut children = ecs_world.query::<&EcsRigidBody>().with::<&Parent>();
-        let children = children.iter().filter_map(|(entity, body)| {
+        let children = children.iter().filter(|(entity, _)| !is_free(*entity));
+        let children = children.filter_map(|(entity, body)| {
             let handle = dynamic_handle(body)?;
             Some((entity, self.shown(handle)?))
         });
@@ -744,6 +831,7 @@ mod tests {
     use crate::engine::ecs::components::Transform;
     use crate::engine::ecs::hierarchy::set_parent;
     use crate::engine::math::exact_rot;
+    use crate::engine::physics::{rebuild_bodies_from_world, BeforeEdit};
     use glam::{Quat, Vec3};
     use hecs::World;
 
@@ -916,6 +1004,269 @@ mod tests {
         );
         assert!((inner_now.x - start[1].x - 1.0).abs() < 0.05);
         assert!(physics.hold_children(&world).is_empty(), "they are there");
+    }
+
+    /// Somebody edits `entity` while the simulation runs.
+    fn edit_body(
+        world: &mut World,
+        physics: &mut PhysicsWorld,
+        entity: Entity,
+        edit: impl FnOnce(&mut Transform, &mut EcsRigidBody, &mut EcsCollider),
+    ) {
+        let before = BeforeEdit::of(world, vec![entity]);
+        let mut parts =
+            world.query_one::<(&mut Transform, &mut EcsRigidBody, &mut EcsCollider)>(entity);
+        let (transform, body, collider) = parts.as_mut().unwrap().get().unwrap();
+        edit(transform, body, collider);
+        drop(parts);
+        before.make_bodies(physics, world);
+    }
+
+    fn handle_of(world: &World, entity: Entity) -> RigidBodyHandle {
+        world.get::<&EcsRigidBody>(entity).unwrap().handle.unwrap()
+    }
+
+    /// An edit of something else than its place does not stop a body: each step of a drag in
+    /// a panel is one, and it must go on as one that nobody edits.
+    #[test]
+    fn a_body_that_is_edited_in_each_frame_falls_as_another() {
+        let (mut world, mut physics) = (World::new(), PhysicsWorld::new());
+        let [edited, other] = [0.0, 50.0].map(|x| {
+            let place = Vec3::new(x, 0.0, 50.0);
+            let (body, ball) = (EcsRigidBody::dynamic(), EcsCollider::ball(0.5));
+            let entity = spawn_and_register(&mut world, &mut physics, place, body, ball);
+            let turning = physics.rigid_body_set.get_mut(handle_of(&world, entity));
+            turning
+                .unwrap()
+                .set_angvel(Vector3::new(1.0, 2.0, 3.0), true);
+            entity
+        });
+        let dt = physics.fixed_dt();
+        for frame in 0..60 {
+            // Also with a part of a step left over.
+            physics.step(if frame % 3 == 0 { dt * 1.4 } else { dt }, &world);
+            edit_body(&mut world, &mut physics, edited, |_, _, collider| {
+                collider.friction = frame as f32 / 60.0;
+            });
+        }
+        assert_eq!(physics.rigid_body_count(), 2);
+        let [a, b] = [edited, other].map(|it| *world.get::<&Transform>(it).unwrap());
+        assert!(b.position.z < 47.0);
+        assert!((a.position.z - b.position.z).abs() < 1e-3, "{a:?} {b:?}");
+        assert!(a.rotation.angle_between(b.rotation) < 1e-2, "{a:?} {b:?}");
+
+        // Its place goes there, and it is as fast as before.
+        let speed = physics.linear_velocity(handle_of(&world, edited)).unwrap();
+        edit_body(&mut world, &mut physics, edited, |place, body, _| {
+            place.position = Vec3::new(3.0, 0.0, 80.0);
+            body.gravity_scale = 0.0;
+        });
+        let now = handle_of(&world, edited);
+        assert_eq!(physics.linear_velocity(now), Some(speed));
+        // It is drawn there before the next step, too.
+        physics.step(0.0, &world);
+        let place = world.get::<&Transform>(edited).unwrap().position;
+        assert!(
+            (place - Vec3::new(3.0, 0.0, 80.0)).length() < 1e-3,
+            "{place}"
+        );
+        physics.step(dt, &world);
+        let place = world.get::<&Transform>(edited).unwrap().position;
+        assert!(
+            (place.x - 3.0).abs() < 1e-3 && (place.z - 80.0).abs() < 0.3,
+            "{place}"
+        );
+        let after = physics.linear_velocity(now).unwrap();
+        assert!((after.z - speed.z).abs() < 0.05, "no gravity any more");
+    }
+
+    /// Only the picture has a scale.
+    #[test]
+    fn a_body_that_is_scaled_sleeps_on() {
+        let (mut world, mut physics) = (World::new(), PhysicsWorld::new());
+        let (body, ball) = (EcsRigidBody::dynamic(), EcsCollider::ball(0.5));
+        let ball = spawn_and_register(&mut world, &mut physics, Vec3::ZERO, body, ball);
+        let handle = handle_of(&world, ball);
+        physics.rigid_body_set.get_mut(handle).unwrap().sleep();
+        edit_body(&mut world, &mut physics, ball, |it, _, _| {
+            it.scale = Vec3::splat(2.0)
+        });
+        assert_eq!(handle_of(&world, ball), handle);
+        assert!(physics.rigid_body_set[handle].is_sleeping());
+    }
+
+    /// Before the next step, and so also while the game is paused.
+    #[test]
+    fn a_ray_hits_a_body_right_after_an_edit() {
+        let (mut world, mut physics) = (World::new(), PhysicsWorld::new());
+        let (body, cube) = (EcsRigidBody::fixed(), EcsCollider::cuboid(5.0, 5.0, 0.5));
+        let floor = spawn_and_register(&mut world, &mut physics, Vec3::ZERO, body, cube);
+        physics.step(physics.fixed_dt(), &world);
+        let height = |physics: &PhysicsWorld| {
+            let hit = physics.raycast(Vec3::Z * 10.0, -Vec3::Z, 50.0);
+            hit.map(|(_, _, at)| at.z)
+        };
+        assert_eq!(height(&physics), Some(0.5));
+        edit_body(&mut world, &mut physics, floor, |_, _, it| {
+            it.friction = 0.1
+        });
+        assert_eq!(height(&physics), Some(0.5));
+        edit_body(&mut world, &mut physics, floor, |it, _, _| {
+            it.position.z = -3.0
+        });
+        assert_eq!(height(&physics), Some(-2.5));
+    }
+
+    /// Whether each of these is drawn at this y, and a ray finds its body there.
+    fn assert_at(world: &World, physics: &PhysicsWorld, places: [(Entity, f32); 4]) {
+        for (entity, y) in places {
+            let drawn = WorldPlace::of(world, entity).position();
+            assert!((drawn.y - y).abs() < 1e-3, "{drawn} is not at {y}");
+            let hit = physics.raycast(drawn + Vec3::Z * 5.0, -Vec3::Z, 10.0);
+            let body = handle_of(world, entity);
+            assert_eq!(hit.map(|(it, _, _)| it), Some(body), "{drawn}");
+        }
+    }
+
+    /// What is below one that is moved: a static body goes along, but not one below a dynamic
+    /// body, which does not go along itself. All of it at once, so also while the game is
+    /// paused.
+    #[test]
+    fn an_edited_parent_takes_its_static_bodies_along() {
+        for selects_both in [false, true] {
+            let (mut world, mut physics) = (World::new(), PhysicsWorld::new());
+            let mut spawn = |body, x: f32| {
+                let ball = EcsCollider::ball(0.5);
+                spawn_and_register(&mut world, &mut physics, Vec3::X * x, body, ball)
+            };
+            let parent = spawn(EcsRigidBody::fixed(), 0.0);
+            let wall = spawn(EcsRigidBody::fixed(), 5.0);
+            let mut floating = EcsRigidBody::dynamic();
+            floating.gravity_scale = 0.0;
+            let floating = spawn(floating, 20.0);
+            let on_it = spawn(EcsRigidBody::fixed(), 5.0);
+            set_parent(&mut world, wall, parent);
+            set_parent(&mut world, floating, parent);
+            set_parent(&mut world, on_it, floating);
+            rebuild_bodies_from_world(&mut physics, &mut world);
+            physics.step(physics.fixed_dt(), &world);
+
+            let mut edited = vec![parent];
+            edited.extend(selects_both.then_some(on_it));
+            let before = BeforeEdit::of(&world, edited.clone());
+            for &entity in &edited {
+                let mut transform = world.get::<&mut Transform>(entity).unwrap();
+                transform.position.y = 10.0;
+                transform.rotation = Quat::from_rotation_z(1.0);
+            }
+            before.make_bodies(&mut physics, &mut world);
+            let below = if selects_both { 10.0 } else { 0.0 };
+            let turned = 10.0 + 5.0 * 1.0_f32.sin();
+            let places = [
+                (parent, 10.0),
+                (wall, turned),
+                (floating, 0.0),
+                (on_it, below),
+            ];
+            assert_at(&world, &physics, places);
+            // Still paused.
+            edit_body(&mut world, &mut physics, on_it, |_, _, it| {
+                it.friction = 0.1
+            });
+            assert_at(&world, &physics, places);
+            for _ in 0..3 {
+                physics.step(physics.fixed_dt(), &world);
+            }
+            assert_at(&world, &physics, places);
+        }
+    }
+
+    /// A dynamic body stays where it is when something above it gets another scale, but what is
+    /// below that body does not.
+    #[test]
+    fn a_scale_goes_through_a_dynamic_body() {
+        let (mut world, mut physics) = (World::new(), PhysicsWorld::new());
+        let root = world.spawn((Transform::default(),));
+        let mut spawn = |body, x: f32, z: f32| {
+            let plate = EcsCollider::cuboid(0.4, 0.4, 0.4);
+            let place = Vec3::new(x, 0.0, z);
+            spawn_and_register(&mut world, &mut physics, place, body, plate)
+        };
+        let mut floating = EcsRigidBody::dynamic();
+        floating.gravity_scale = 0.0;
+        let floating = spawn(floating, 0.0, 0.0);
+        let wall = spawn(EcsRigidBody::fixed(), 5.0, 0.0);
+        let lift = spawn(EcsRigidBody::kinematic(), 0.0, 3.0);
+        let rider = spawn(EcsRigidBody::dynamic(), 0.0, 3.8);
+        set_parent(&mut world, floating, root);
+        set_parent(&mut world, wall, floating);
+        set_parent(&mut world, lift, floating);
+        rebuild_bodies_from_world(&mut physics, &mut world);
+        for _ in 0..30 {
+            physics.step(physics.fixed_dt(), &world);
+        }
+        // Above the 0.4 of the lift, and below the rider.
+        let lift_at = |physics: &PhysicsWorld| {
+            let hit = physics.raycast(Vec3::new(5.0, 0.0, 3.0), -Vec3::X, 4.9);
+            hit.map(|(it, _, _)| it)
+        };
+        assert_eq!(lift_at(&physics), Some(handle_of(&world, lift)));
+
+        let before = BeforeEdit::of(&world, vec![root]);
+        world.get::<&mut Transform>(root).unwrap().scale = Vec3::new(2.0, 1.0, 1.1);
+        before.make_bodies(&mut physics, &mut world);
+        let mut highest = 0.0f32;
+        for steps in 0..60 {
+            for (entity, x, z) in [(floating, 0.0, 0.0), (wall, 10.0, 0.0), (lift, 0.0, 3.3)] {
+                let place = Vec3::new(x, 0.0, z);
+                let drawn = WorldPlace::of(&world, entity).position();
+                let body = physics.body_position(handle_of(&world, entity)).unwrap();
+                assert!((drawn - place).length() < 1e-3, "{steps}: {drawn} {place}");
+                assert!((body - place).length() < 1e-3, "{steps}: {body} {place}");
+            }
+            physics.step(physics.fixed_dt(), &world);
+            highest = highest.max(world.get::<&Transform>(rider).unwrap().position.z);
+        }
+        // 4.1 is on the lift. Thrown at 18 m/s it comes to 20.
+        assert!((4.05..5.5).contains(&highest), "{highest}");
+    }
+
+    /// A lift below something that is moved is there at once, and does not hit what stands on
+    /// it. What says that it is dynamic but has no collider is held by nobody.
+    #[test]
+    fn a_lift_below_an_edited_parent_is_there_at_once() {
+        let (mut world, mut physics) = (World::new(), PhysicsWorld::new());
+        let parent = world.spawn((Transform::default(),));
+        let between = world.spawn((Transform::default(), EcsRigidBody::dynamic()));
+        let plate = || EcsCollider::cuboid(2.0, 2.0, 0.5);
+        let lift = EcsRigidBody::kinematic();
+        let lift = spawn_and_register(&mut world, &mut physics, Vec3::ZERO, lift, plate());
+        let wall = EcsRigidBody::fixed();
+        let wall = spawn_and_register(&mut world, &mut physics, Vec3::X * 50.0, wall, plate());
+        set_parent(&mut world, lift, parent);
+        set_parent(&mut world, between, parent);
+        set_parent(&mut world, wall, between);
+        let (body, ball) = (EcsRigidBody::dynamic(), EcsCollider::ball(0.5));
+        let rider = spawn_and_register(&mut world, &mut physics, Vec3::Z, body, ball);
+        for _ in 0..30 {
+            physics.step(physics.fixed_dt(), &world);
+        }
+
+        let before = BeforeEdit::of(&world, vec![parent]);
+        world.get::<&mut Transform>(parent).unwrap().position.z = 0.3;
+        before.make_bodies(&mut physics, &mut world);
+        for x in [1.5, 50.0] {
+            let hit = physics.raycast(Vec3::new(x, 0.0, 10.0), -Vec3::Z, 50.0);
+            let height = hit.map(|(_, _, at)| at.z);
+            assert!(height.is_some_and(|z| (z - 0.8).abs() < 1e-3), "{height:?}");
+        }
+        let mut highest = 0.0f32;
+        for _ in 0..60 {
+            physics.step(physics.fixed_dt(), &world);
+            highest = highest.max(world.get::<&Transform>(rider).unwrap().position.z);
+        }
+        // 1.3 is on the lift. Thrown at 18 m/s it comes to 17.
+        assert!((1.25..2.5).contains(&highest), "{highest}");
     }
 
     /// Else the body stays as it was when somebody edits such a field.

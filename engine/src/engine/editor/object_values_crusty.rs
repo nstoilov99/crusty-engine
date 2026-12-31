@@ -75,7 +75,8 @@ impl Objects for SceneObjects<'_> {
         let component = with.and_then(|with| self.registry.get(with));
         let fits =
             |entity| component.is_none_or(|it| it.read(self.scene.world(), entity).is_some());
-        let mut query = self.scene.query::<&Name>().without::<&NotInScene>();
+        let query = self.scene.query::<&Name>().with::<&EntityGuid>();
+        let mut query = query.without::<&NotInScene>();
         let entities = query.iter().map(|(entity, _)| entity);
         let mut objects: Vec<_> = entities
             .filter(|&entity| fits(entity))

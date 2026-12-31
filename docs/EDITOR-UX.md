@@ -15,7 +15,7 @@ Read this before designing or changing an editor surface. Visual style
 | Surface | Reference | Pattern to copy |
 |---|---|---|
 | Docking and layout | Unreal | A saved layout per asset-editor type; ready-made layouts and the user's own in one menu |
-| Details panel (Inspector) | Unreal | Search box, collapsible categories, a reset-to-default arrow that also marks overridden values. While the game runs: live state first, and values as plain text instead of greyed-out fields |
+| Details panel (Inspector) | Unreal | Search box, collapsible categories, a reset-to-default arrow that also marks overridden values. While the game runs: live state first, then the same fields, whose changes last until it stops. A component that is closed says in its bar what it is. What the game itself made has plain text instead of greyed-out fields |
 | Content browser | Unreal | Sources tree on the left, tiles with an asset-type colour strip, type-filter chips |
 | Outliner (Hierarchy) | Unreal | Filterable tree with folders, visibility and lock columns, prefab-instance badges |
 | Viewport and gizmos | Unreal | W / E / R modes, world/local toggle, a snapping bar inside the viewport, right-mouse fly; the tools float on the picture instead of taking a strip above it; the compass is clicked as in Unity |

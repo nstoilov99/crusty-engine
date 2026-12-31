@@ -2,7 +2,7 @@
 //! which ends at Stop: the scene comes back as it was, and with it its history. What was
 //! changed can then go into the scene as one edit, see [`PlayChanges::keep`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use glam::Quat;
@@ -21,23 +21,6 @@ use super::row_layout::label_of;
 use super::scene_tab::SceneId;
 use crate::engine::ecs::components::MeshRenderer;
 use crate::engine::ecs::{ComponentRegistry, Name, SceneView};
-use crate::engine::physics::RigidBody;
-use crate::engine::scene::links::TRANSFORM;
-
-/// Why the component `key` of `entity` cannot be changed while the game runs. Physics makes a
-/// body anew when something that it is made of changes, and that is also its place: all that
-/// has moved would jump.
-pub fn why_fixed(scene: SceneView<'_>, entity: Entity, key: &str) -> Option<&'static str> {
-    match key {
-        "RigidBody" | "Collider" => {
-            Some("Physics uses this while the game runs. Stop the game to change it")
-        }
-        TRANSFORM if scene.has::<RigidBody>(entity) => {
-            Some("Physics moves this entity while the game runs. Stop the game to change it")
-        }
-        _ => None,
-    }
-}
 
 /// What somebody gave for a place. Of a vector or a list only the parts that they changed: the
 /// game may have moved the others.
@@ -353,6 +336,19 @@ impl Edit {
     }
 }
 
+/// Of the last of the `edits` with an object that is still there: the others are skipped.
+fn bodies_of_next<'a>(
+    edits: impl DoubleEndedIterator<Item = &'a Edit>,
+    doc: &SceneDocument,
+) -> HashSet<Uuid> {
+    let is_there = |edit: &&Edit| {
+        let ids = edit.back.changes().iter().map(|(id, ..)| *id);
+        !doc.find_all(&ids.collect()).is_empty()
+    };
+    let next = edits.rev().find(is_there);
+    next.map(|edit| edit.back.bodies()).unwrap_or_default()
+}
+
 /// The edits of one game, with an undo that lasts as long. An undo takes back what somebody
 /// gave, and nothing that the game did since; what the game took away is skipped.
 #[derive(Default)]
@@ -368,20 +364,8 @@ impl PlayEdits {
     /// Does `step`, for values alone: nothing comes, goes or gets a name. The steps at one
     /// place are one edit until [`finish`](Self::finish).
     pub fn edit(&mut self, mut step: ChangeCommand, doc: &mut SceneDocument) -> Result<(), String> {
-        let changes = step.changes();
-        let found = doc.find_all(&changes.iter().map(|(id, ..)| *id).collect());
-        for (id, part, put) in changes {
-            let Part::Component(key) = part else {
-                return Err("only values can change while the game runs".into());
-            };
-            if put.path.is_empty() {
-                return Err("components stay as they are while the game runs".into());
-            }
-            let entity = found.get(id);
-            let why = entity.and_then(|it| why_fixed(SceneView::new(doc.world), *it, key));
-            if let Some(why) = why {
-                return Err(why.into());
-            }
+        if !step.is_of_values() {
+            return Err("only values can change while the game runs".into());
         }
         if !(self.open.as_ref()).is_some_and(|open| open.back.goes_on_with(&step)) {
             self.finish();
@@ -423,6 +407,15 @@ impl PlayEdits {
 
     pub fn redo_description(&self) -> Option<&str> {
         self.undone.last().map(|edit| edit.back.description())
+    }
+
+    /// The objects whose bodies the next undo changes.
+    pub fn undo_bodies(&self, doc: &SceneDocument) -> HashSet<Uuid> {
+        bodies_of_next(self.done.iter().chain(&self.open), doc)
+    }
+
+    pub fn redo_bodies(&self, doc: &SceneDocument) -> HashSet<Uuid> {
+        bodies_of_next(self.undone.iter(), doc)
     }
 
     /// Nothing when there is nothing to undo.

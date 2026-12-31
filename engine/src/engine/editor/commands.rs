@@ -13,6 +13,7 @@ use super::document::{label, Place, SceneDocument};
 use super::instances::{find_roots, swap_lists, without_parts, ListEdit, PartEdits};
 use crate::engine::ecs::hierarchy::{children_of, id_of, mark_transform_dirty};
 use crate::engine::ecs::{KeptData, Name, SceneView, Transform};
+use crate::engine::physics::{Collider, RigidBody};
 use crate::engine::scene::editor_data::OutlinerEdit;
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::Resolved;
@@ -588,6 +589,28 @@ impl ChangeCommand {
     /// Whether another step can go on with it.
     pub fn is_step(&self) -> bool {
         self.place.is_some()
+    }
+
+    /// Whether it only gives fields of components another value: nothing comes, goes or gets
+    /// another name.
+    pub fn is_of_values(&self) -> bool {
+        let mut changes = self.changes.iter();
+        changes.all(|(_, part, put)| matches!(part, Part::Component(_)) && !put.path.is_empty())
+    }
+
+    /// The objects whose place or body it changes.
+    pub fn bodies(&self) -> HashSet<Uuid> {
+        let types = [
+            Transform::describe(),
+            RigidBody::describe(),
+            Collider::describe(),
+        ];
+        let is_of_body = |part: &Part| match part {
+            Part::Component(key) => types.iter().any(|ty| ty.key == *key),
+            _ => false,
+        };
+        let changes = self.changes.iter().filter(|it| is_of_body(&it.1));
+        changes.map(|it| it.0).collect()
     }
 
     pub fn rename(id: Uuid, name: impl Into<String>) -> Self {

@@ -199,8 +199,8 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
 ### The Scene's Depth Is Reversed (M14.2)
 
 - **1 is the near plane, 0 the far one,** and the buffer is cleared to 0. A pass
-  that tests against it takes `SCENE_DEPTH_NEARER` or
-  `SCENE_DEPTH_NEARER_OR_EQUAL` (`rendering/common`), never `CompareOp::Less`;
+  that tests against it takes `SCENE_DEPTH_NEARER` (`rendering/common`), never
+  `CompareOp::Less`;
   `DepthState::simple()` is `Less`. A depth bias that pushes away is negative.
 - **Every camera that draws the scene uses `camera::scene_projection`.** With
   the default planes (0.1 and 1,000 m), a step of the old depth was 15 cm at 500 m, and
@@ -442,7 +442,8 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   Paste and Duplicate hand it the result of `copy_of`, and Add that of `new_instance`. Both look at the ids of the scene:
   a run with a seed draws the ids of the last run again.
 - **What the Inspector changes while playing has a history of its own** (`play_edits.rs`), which ends at Stop.
-  `PlayEdits::edit` takes values alone, and none that physics makes a body of: a new body begins at rest. What Keep
+  `PlayEdits::edit` takes values alone (`is_of_values`). Physics makes a body only once, so an edit, an undo and a redo
+  of a Transform, Rigid Body or Collider go through `physics::BeforeEdit` (`App::with_bodies`). What Keep
   writes is what the user asked for, made once more on the scene from before Play, and not what the world had at Stop:
   the game writes to the same components.
   A test of it has the game change the same component between the edits, and the scene change it between Stop and Keep.
@@ -542,9 +543,14 @@ press for the game.
 - **An Inspector row edits only when the user does.** A row that normalizes, clamps or
   fills in a default while it is drawn marks the scene unsaved as soon as its entity is selected.
   `a_look_at_an_object_is_no_edit` draws every component with odd values.
-- **While the game runs the Inspector's widgets are texts:** a script reads them with
-  `AssertWidget(…, text: …)` and not `value`. Runtime state is under `Live`:
+- **Stop calls `interrupt_edit` before it brings the scene back,** or a number that is half typed would go into the scene
+  after it: the objects have the same ids.
+- **What the game made without an id cannot be edited,** as no command can name it, and its widgets are texts: a script reads them with
+  `AssertWidget(…, text: …)` and not `value`. So is runtime state, which is under `Live`:
   `dock/inspector/Live/Character Movement/Speed`.
+  What a graph spawns from a prefab has one.
+- **The game has no keys while a text field of the editor has them,** nor one that is still held after that.
+  Whatever gives it the mouse ends that (`give_mouse_to_game`).
 
 ### Layout profiles (per-document layouts)
 
@@ -1474,7 +1480,13 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   too small for the vertices. Nor does its shader cache tell the widths
   apart, so a run with 128 must not use the cache of runs with 256. `verify`
   still asks for 256, or every golden would be another: it happens about once
-  in some hundred runs, and more in a large world. `fly` compares no picture
+  in some hundred runs, and more in a large world. So `verify` starts a
+  scenario again, three starts at most, if a run looks like exactly this: on
+  Linux, SIGABRT, one of the lines of `BROKEN_HEAP` as the last one, and
+  nothing captured yet. One that saves files or has a server starts once. The
+  log says `started again` with the line. A heap that our own code breaks that
+  early can look the same: if that is in each run, or on one branch only, look
+  into it. `fly` compares no picture
   and uses AVX, which is 256 wide without the variable. Do the same for a run
   by hand.
 - **The goldens belong to one Mesa package.** `reference.json` records it.
@@ -2048,6 +2060,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   before the draw lets the shader see nothing new. A pass that samples such
   images states the dependency itself, as `crusty-gui`'s `ui_render_pass` does:
   WGSL has no other form. In GLSL, use `sampler2D`.
+- **Nor does it see a `texelFetch`.** An image that a shader reads in that way
+  alone gets no barrier for the read. Take one sample of it at least: with a
+  nearest sampler, `textureLod` at the middle of a texel gives the same value.
 - **vulkano 0.35 presents without a semaphore** behind anything but the bare
   acquire. `gpu_context::Presents` gives it one, and keeps it until the same
   image is presented again.
@@ -2093,8 +2108,33 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **A particle takes the fog, and the sun's colour if it is `lit`.** The fog only takes its
   light: particles are added to the picture, which has the fog's own colour already. Fire
   shines by itself, so `lit` is off unless somebody sets it. No shadow falls on a particle.
-- **Particles, the grid and debug lines write no velocity.** Grid and debug lines
-  are drawn over the finished picture, with the jitter in it.
+- **Particles, the grid and debug lines write no velocity.**
+- **The grid, debug lines and outline have no jitter, and the scene's depth has.** They are
+  drawn over the finished picture, without a depth attachment, with
+  `frame.still_clip_from_relative`. What the scene hides of them they ask `scene_depth.glsl`.
+  While there is a jitter it is bound to a depth of its own, drawn without
+  (`still_depth_pass.rs`): the meshes once more, only for frames that draw something over
+  them. No depth that is made up from the jittered texels will do, as at the edge of a
+  surface the texel is of one side in one frame and of the other in the next. A new pass over
+  the picture reads the same set.
+
+## Anti-aliasing Gotchas (M16.14)
+
+- **Every rule that keeps ghosts away also takes something thin away.** A wire of half a pixel
+  is missed by half of the frames, and the 3 x 3 pixels of those have nothing of it. When the
+  mean was held to them alone, the wire kept a tenth of its light, and the similarity of the
+  whole picture was still 0.99. So after a change to `resolve.frag` look at `wires_smooth`
+  beside `wires_supersampled`, and run the tests in `deferred_renderer/tests/resolve.rs`: they
+  measure a wire's light, what a wire and a cube leave behind, and how much a still picture
+  flickers.
+- **What a new pass draws needs a velocity, or a word in the picture's alpha.** Without either
+  the mean takes it for something that stands still: a line a pixel wide that moves is nearly
+  gone. Particles write how bright they are into the alpha, and the mean counts less there.
+- **What reads the scene's depth or velocity after the scene gets them with the jitter.** The
+  resolved picture has none.
+- **Captures without `anti_aliasing: true` run with `--no-anti-aliasing`,** so that a golden of
+  another pass does not change with the resolve. With it a picture depends on the frames
+  before it: give the scenario at least 32.
 
 ## Local Server Gotchas (M12.5)
 

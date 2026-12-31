@@ -186,7 +186,7 @@ impl AssetType {
             AssetType::AnimGraph => "anim-graph",
             AssetType::Curve => "curve",
             AssetType::BlendSpace => "blend-space",
-            AssetType::Table => "list-view",
+            AssetType::Table => "table",
             AssetType::Unknown => "file",
         }
     }

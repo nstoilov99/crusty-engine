@@ -1297,7 +1297,7 @@ pub fn tab_icons(
             EditorTab::GraphEditor(_) => "graph",
             EditorTab::CurveEditor(_) => "curve",
             EditorTab::BlendSpace(_) => "blend-space",
-            EditorTab::Table(_) => "list-view",
+            EditorTab::Table(_) => "table",
             EditorTab::Asset(AssetDocKind::Material, key) if key.ends_with(".matinst") => {
                 "material-instance"
             }

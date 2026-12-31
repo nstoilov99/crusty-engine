@@ -95,7 +95,7 @@ use rust_engine::engine::input::input_file::{self, INPUT_FILE, INPUT_FILE_SHOWN}
 use rust_engine::engine::input::key_convert::from_winit_keycode;
 use rust_engine::engine::input::subsystem::InputSubsystem;
 use rust_engine::engine::input::{gamepad::GamepadState, with_input_hidden};
-use rust_engine::engine::physics::PhysicsWorld;
+use rust_engine::engine::physics::{BeforeEdit, PhysicsWorld};
 use rust_engine::engine::plugins::PluginFailure;
 #[cfg(feature = "editor")]
 use rust_engine::engine::rendering::frame_packet::PreviewPass;
@@ -507,6 +507,8 @@ pub struct PlayModeState {
     /// The game runs, but the camera, the mouse and the keys are the
     /// editor's (F8).
     pub ejected: bool,
+    /// The keys were for the editor in the last frame, such as for a text field.
+    pub had_keys: bool,
     /// The paused game is to go on for one frame.
     pub steps: bool,
     /// Taken out of the game for that frame.
@@ -1226,6 +1228,7 @@ impl App {
                 settings: settings_state,
             },
             play: PlayModeState {
+                had_keys: false,
                 snapshot: None,
                 pre_play_camera: None,
                 build_dialog: {
@@ -2251,6 +2254,26 @@ impl App {
         }
     }
 
+    /// Whether what is typed is for a part of the editor, such as a text field.
+    fn editor_has_keys(&self) -> bool {
+        self.editor.ui.settings.is_listening()
+            || self.crusty_gui.context().text_focused()
+            || self.editor.services.palette.is_open()
+    }
+
+    /// A key that is still held when they are the game's again was for the editor, and is none
+    /// of the game. Once the editor is laid out, which can end that: what is pressed from then
+    /// on is for the game.
+    fn release_typed_keys(&mut self) {
+        let has_keys = self.editor_has_keys();
+        let had_keys = std::mem::replace(&mut self.editor.play.had_keys, has_keys);
+        if had_keys && !has_keys && !self.camera_is_the_editors() {
+            if let Some(input) = self.core.game_world.resource_mut::<InputManager>() {
+                input.release_all();
+            }
+        }
+    }
+
     pub fn update(&mut self) {
         rust_engine::profile_function!();
 
@@ -2261,10 +2284,8 @@ impl App {
         // game must not move with it. Nor by what the Input page listens to.
         let steps = std::mem::take(&mut self.editor.play.steps);
         let steps = steps && self.play_mode() == PlayMode::Paused;
-        let hide_input = steps
-            || self.editor.play.ejected
-            || self.editor.ui.settings.is_listening()
-            || self.editor.services.palette.is_open();
+        let has_keys = self.editor_has_keys();
+        let hide_input = steps || self.editor.play.ejected || has_keys;
         let mut delta_time = self.core.game_loop.tick();
         if steps {
             // As long as a step of the physics, which moves nothing in less.
@@ -5295,6 +5316,7 @@ impl App {
         if let Some(answer) = changes_answer {
             self.answer_changes(answer);
         }
+        self.release_typed_keys();
         if layout_saved {
             self.write_layout();
         }
@@ -5616,11 +5638,11 @@ impl App {
         // The interface can cut too (Frame Selection, Play, Stop). Then the
         // camera is from after the cut and the meshes are from before it, so
         // the next frame starts again as well.
-        packet.camera.shot = Shot {
+        packet.shot = Shot {
             cut: self.core.game_world.camera_cut_id(),
             ..shot
         };
-        if packet.camera.shot != shot {
+        if packet.shot != shot {
             self.core.game_world.camera_cut();
         }
         // The interface can bring another scene to the front too. Then the
@@ -5736,12 +5758,11 @@ impl App {
         use rust_engine::engine::ecs::components::name_of;
         use rust_engine::engine::world::StreamedGround;
 
-        let can_edit = self.can_change_values();
         let scene = &mut self.editor.scene;
         let row = scene.hierarchy_panel.take_picked();
         let world = self.core.game_world.hecs();
         let inspector = &mut scene.inspector_panel;
-        inspector.check_shown(&scene.components, world, &scene.selection, can_edit);
+        inspector.check_shown(&scene.components, world, &scene.selection);
         if inspector.object_pick.is_none() {
             if let Some(click) = click {
                 self.select_at(click);
@@ -6165,10 +6186,31 @@ impl App {
     /// As [`edit`](Self::edit), in the game that runs.
     fn edit_game(&mut self, step: ChangeCommand) {
         let what = step.description().to_string();
-        let (mut doc, edits) = self.game_parts();
-        if let Err(error) = edits.edit(step, &mut doc) {
+        let bodies = step.bodies();
+        if let Err(error) = self.with_bodies(bodies, |doc, edits| edits.edit(step, doc)) {
             self.after_edit(&what, Err(error));
         }
+    }
+
+    /// Changes the game that runs. Physics makes the bodies of these objects, and what is
+    /// below them, again.
+    fn with_bodies<T>(
+        &mut self,
+        bodies: std::collections::HashSet<uuid::Uuid>,
+        change: impl FnOnce(&mut SceneDocument, &mut PlayEdits) -> T,
+    ) -> T {
+        let (mut doc, edits) = self.game_parts();
+        let moved = match bodies.is_empty() {
+            true => Default::default(),
+            false => doc.find_all(&bodies),
+        };
+        let before = BeforeEdit::of(doc.world, moved.into_values().collect());
+        let result = change(&mut doc, edits);
+        let (world, resources) = self.core.game_world.world_and_resources_mut();
+        if let Some(physics) = resources.get_mut::<PhysicsWorld>() {
+            before.make_bodies(physics, world);
+        }
+        result
     }
 
     /// What becomes of the values that were changed while the game ran.
@@ -9556,6 +9598,9 @@ impl App {
             }
         };
 
+        // What is half typed was for the game, and the same objects are there after it.
+        self.interrupt_edit();
+
         let missing = scene.missing.iter();
         let missing = missing.map(|why| LogMessage::warning(why.clone()));
         self.editor.console.messages.extend(missing);
@@ -9790,6 +9835,8 @@ impl App {
         // Or the end of the drag would take the mouse from the game again.
         self.end_camera_drag();
         if to_game {
+            // Or the game would not hear the keys, which go into the field.
+            self.crusty_gui.context_mut().leave_text_first();
             self.core.capture_cursor();
         } else {
             self.core.release_cursor();
@@ -9909,8 +9956,12 @@ impl App {
             let (mut doc, history, _) = self.document_parts();
             step(history, &mut doc)
         } else {
-            let (mut doc, edits) = self.game_parts();
-            in_game(edits, &mut doc)
+            let (doc, edits) = self.game_parts();
+            let bodies = match verb {
+                "Redo" => edits.redo_bodies(&doc),
+                _ => edits.undo_bodies(&doc),
+            };
+            self.with_bodies(bodies, |doc, edits| in_game(edits, doc))
         };
         match done {
             Ok(None) => {}

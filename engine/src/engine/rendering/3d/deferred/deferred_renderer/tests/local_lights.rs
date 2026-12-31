@@ -1,7 +1,7 @@
 //! Point and spot lights on a floor, held against the formula.
 
 use super::{front, some_entities, DebugView, Stage, Thing, PLACE, SIZE};
-use crate::engine::camera::{Camera3D, CameraView};
+use crate::engine::camera::Camera3D;
 use crate::engine::ecs::components::{LightFalloff, PointLight, SpotLight};
 use crate::engine::rendering::rendering_3d::material::Material;
 use crate::engine::rendering::rendering_3d::{LocalLight, MAX_LOCAL_LIGHTS};
@@ -267,10 +267,6 @@ fn clusters_give_the_picture_of_every_light() {
             })
             .collect()
     };
-    let jittered = CameraView {
-        jitter: Vec2::new(0.4, -0.3),
-        ..camera
-    };
     let at_the_camera = camera.position - PLACE;
     let ahead = PLACE + Vec3::X * 4.0 - eye.position;
     for (what, lights, camera, size) in [
@@ -294,11 +290,15 @@ fn clusters_give_the_picture_of_every_light() {
             camera,
             SIZE,
         ),
-        ("a jitter", mixed(300), jittered, SIZE),
+        ("a jitter", mixed(300), camera, SIZE),
         ("another size", mixed(300), camera, [311, 173]),
     ] {
         stage.renderer.resize(size[0], size[1]).expect("resized");
         stage.target = Stage::target(&stage.gpu, size);
+        stage.jitter = match what {
+            "a jitter" => Vec2::new(0.4, -0.3),
+            _ => Vec2::ZERO,
+        };
         stage.local_lights = lights;
         stage.every_light = false;
         stage.draw(&camera, &boxes);

@@ -6,6 +6,7 @@ layout(set = 1, binding = 0) uniform sampler2D gbuffer_depth;
 #define FRAME_SET 2
 #define FRAME_BINDING 0
 #include "../deferred/frame_uniforms.glsl"
+#include "../deferred/luma.glsl"
 
 layout(push_constant) uniform RenderParams {
     vec4 camera_right;          // .xyz = camera right vector, .w unused
@@ -47,5 +48,6 @@ void main() {
         discard;
     }
 
-    out_color = color;
+    // How much of the picture is particles, for the resolve.
+    out_color = vec4(color.rgb, luma(color.rgb));
 }

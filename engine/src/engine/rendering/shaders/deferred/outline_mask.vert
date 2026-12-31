@@ -39,6 +39,6 @@ void main() {
         joint_weights.z * palette.bones[palette_base + joint_indices.z] +
         joint_weights.w * palette.bones[palette_base + joint_indices.w];
     vec4 skinned_pos = skin_matrix * vec4(position, 1.0);
-    gl_Position = frame.clip_from_relative *
+    gl_Position = frame.still_clip_from_relative *
         relative_from_model(model, skinned_pos, frame.camera_position);
 }
