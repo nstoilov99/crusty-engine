@@ -55,7 +55,14 @@ pub const EMBEDDED_TRACES: &[(&str, &str)] = &[
     ("chunk_seam", include_str!("traces/chunk_seam.ron")),
     ("sector_edge", include_str!("traces/sector_edge.ron")),
     ("long_run", include_str!("traces/long_run.ron")),
+    (PROPS, include_str!("traces/props.ron")),
 ];
+
+/// Runs in a cell of its own, with a rock and a tree that are props. The others run in
+/// Greybox.
+const PROPS: &str = "props";
+/// Made by `cargo test -p cook write_the_cell -- --ignored`.
+const PROPS_CELL: &[u8] = include_bytes!("traces/props.ccol");
 
 fn fnv1a_extend(mut hash: u64, pos: &Vec3) -> u64 {
     for f in [pos.x, pos.y, pos.z] {
@@ -73,6 +80,23 @@ pub fn load_embedded(trace_id: &str) -> Result<MotionTrace, String> {
         .find(|(id, _)| *id == trace_id)
         .ok_or_else(|| format!("unknown parity trace {trace_id:?}"))?;
     ron::from_str(text).map_err(|e| format!("trace {trace_id:?} failed to parse: {e}"))
+}
+
+/// Replays a trace of the battery, each where it was recorded.
+pub fn replay_embedded(trace_id: &str, greybox: &ChunkStore) -> Result<TraceReport, String> {
+    let trace = load_embedded(trace_id)?;
+    if trace_id == PROPS {
+        return trace.replay(&props_store()?);
+    }
+    trace.replay(greybox)
+}
+
+/// The world of the trace with props.
+pub fn props_store() -> Result<ChunkStore, String> {
+    let mut store = ChunkStore::new();
+    let cell = store.insert_chunk(PROPS_CELL);
+    cell.map_err(|e| format!("the cell with props: {e}"))?;
+    Ok(store)
 }
 
 impl MotionTrace {

@@ -27,6 +27,11 @@ pub fn mesh_path(kind: usize) -> String {
     format!("models/{sort}_{number}.mesh")
 }
 
+/// What stops who walks into a large one.
+pub fn collision_path(kind: usize) -> String {
+    format!("models/large_{kind}_collision.mesh")
+}
+
 /// Those of a cell: 16 large ones of 2 to 12 m, and 64 small ones of 0.3 to 1 m. The kinds
 /// below [`KINDS`] are large. The longest side of each mesh is 1 m.
 /// They stand on the ground that `height` gives.
@@ -88,10 +93,16 @@ fn power(times: f32, part: u32) -> f32 {
 
 /// All sixteen, by their numbers.
 pub fn meshes() -> Vec<Model> {
-    (0..KINDS * 2).map(mesh).collect()
+    (0..KINDS * 2).map(|kind| mesh(kind).0).collect()
 }
 
-fn mesh(kind: usize) -> Model {
+/// Those of the large ones.
+pub fn collision_meshes() -> Vec<Model> {
+    (0..KINDS).map(|kind| mesh(kind).1).collect()
+}
+
+/// The one that is drawn, and one of 20 triangles to collide with.
+fn mesh(kind: usize) -> (Model, Model) {
     let part = |what: i32| (random(kind as i32, what, 7) >> 8) as f32 / (1 << 24) as f32;
     // The squares along the sides of a box, which come to 1,000 to 1,200 triangles or 100 to 300.
     const LARGE: [[usize; 3]; 4] = [[10, 10, 10], [9, 9, 10], [8, 10, 11], [7, 10, 12]];
@@ -176,23 +187,64 @@ fn mesh(kind: usize) -> Model {
         vertex.tangent = along.extend(tangent.w).to_array();
     }
 
-    let bounds = |vertices: &[Vertex3D]| {
-        let places = vertices.iter().map(|v| Vec3::from(v.position));
-        places.fold((Vec3::MAX, Vec3::MIN), |(low, high), at| {
-            (low.min(at), high.max(at))
-        })
-    };
     // The longest side becomes 1 m, and it stands a little in the ground.
     let (low, high) = bounds(&vertices);
     let (middle, size) = ((low + high) * 0.5, (high - low).max_element());
     let foot = middle.truncate().extend(low.z + (high.z - low.z) * 0.15);
+    let fit = |at: Vec3| ((at - foot) / size).to_array();
     for vertex in &mut vertices {
-        vertex.position = ((Vec3::from(vertex.position) - foot) / size).to_array();
+        vertex.position = fit(vertex.position.into());
     }
+
+    let (corners, triangles) = icosahedron();
+    let corners = corners.map(|corner| Vertex3D {
+        // A flat side between corners on the rock would lie inside it.
+        position: fit(surface(corner) * 1.25),
+        normal: corner.normalize().to_array(),
+        ..Default::default()
+    });
+    let collision = model(collision_path(kind), corners.into(), triangles);
+    (model(mesh_path(kind), vertices, indices), collision)
+}
+
+/// Its 12 corners around the origin, and its 20 triangles.
+fn icosahedron() -> ([Vec3; 12], Vec<u32>) {
+    let far = (1.0 + 5f32.sqrt()) / 2.0;
+    let corners = std::array::from_fn(|i| {
+        let mut corner = Vec3::ZERO;
+        corner[(i / 4 + 1) % 3] = [-1.0, 1.0][i % 2];
+        corner[(i / 4 + 2) % 3] = [-far, far][i / 2 % 2];
+        corner
+    });
+    let mut triangles = Vec::new();
+    for a in 0..12 {
+        for b in a + 1..12 {
+            for c in b + 1..12 {
+                let [p, q, r] = [a, b, c].map(|i: usize| corners[i]);
+                let is_edge = |a: Vec3, b: Vec3| a.distance(b) < 2.1;
+                if is_edge(p, q) && is_edge(q, r) && is_edge(r, p) {
+                    let looks_out = (q - p).cross(r - p).dot(p) < 0.0;
+                    let [b, c] = if looks_out { [b, c] } else { [c, b] };
+                    triangles.extend([a, b, c].map(|i| i as u32));
+                }
+            }
+        }
+    }
+    (corners, triangles)
+}
+
+fn bounds(vertices: &[Vertex3D]) -> (Vec3, Vec3) {
+    let places = vertices.iter().map(|v| Vec3::from(v.position));
+    places.fold((Vec3::MAX, Vec3::MIN), |(low, high), at| {
+        (low.min(at), high.max(at))
+    })
+}
+
+fn model(path: String, vertices: Vec<Vertex3D>, indices: Vec<u32>) -> Model {
     let (aabb_min, aabb_max) = bounds(&vertices);
     let center = (aabb_min + aabb_max) * 0.5;
     let from_center = |v: &Vertex3D| Vec3::from(v.position).distance(center);
-    let mut model = Model::new(mesh_path(kind));
+    let mut model = Model::new(path);
     model.materials.push(ImportedMaterial {
         name: "rock".into(),
         ..Default::default()
@@ -267,6 +319,44 @@ mod tests {
                 let tangent = Vec4::from(vertex.tangent).truncate();
                 assert!(tangent.is_normalized() && tangent.dot(normal).abs() < 1e-5);
             }
+        }
+    }
+
+    /// The two surfaces along many directions from the middle of each rock.
+    #[test]
+    fn the_collision_of_a_large_one_is_close_to_what_is_drawn() {
+        let far = |model: &Model, from: Vec3, along: Vec3| {
+            let mesh = &model.meshes[0];
+            let mut hits = mesh
+                .indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter_map(|corners| {
+                    let [a, b, c] = corners.map(|i| Vec3::from(mesh.vertices[i as usize].position));
+                    let normal = (b - a).cross(c - a);
+                    let far = normal.dot(a - from) / normal.dot(along);
+                    let at = from + along * far;
+                    let sides = [(a, b), (b, c), (c, a)];
+                    let is_in = |(p, q): (Vec3, Vec3)| (q - p).cross(at - p).dot(normal) >= -1e-9;
+                    (far > 0.0 && sides.into_iter().all(is_in)).then_some(far)
+                });
+            hits.next().expect("it is closed")
+        };
+        for (drawn, collision) in meshes().iter().zip(collision_meshes()) {
+            assert_eq!(collision.meshes[0].indices.len(), 20 * 3);
+            let middle = drawn.meshes[0].center;
+            let (mut least, mut most) = (0f32, 0f32);
+            for i in 0..1000 {
+                let part = |what: i32| (random(i, what, 3) >> 8) as f32 / (1 << 23) as f32 - 1.0;
+                let along = Vec3::new(part(0), part(1), part(2) + 1e-3).normalize();
+                let off = far(&collision, middle, along) - far(drawn, middle, along);
+                (least, most) = (least.min(off), most.max(off));
+            }
+            assert!(
+                least > -0.12 && most < 0.12,
+                "{least} to {most} of its size"
+            );
         }
     }
 

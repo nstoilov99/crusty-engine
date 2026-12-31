@@ -7,6 +7,7 @@
 //!   Built-in `__primitive__/` mesh paths resolve through the same accessor
 //!   (no model load).
 //! - The ground of the cells that a scene streams (M16.8): its heights, as they are.
+//! - The props of its lists (M16.12) whose kind has a mesh for it.
 //! - Primitive entities: fixed `RigidBody` + non-sensor `Collider`,
 //!   tessellated to triangles. They stand where [`WorldPlace`] says, without the
 //!   scale: `PhysicsWorld` makes the bodies of the running game in the same way.
@@ -24,16 +25,17 @@ use glam::{IVec2, Mat4, Vec3, Vec4};
 use hecs::World;
 use rust_engine::engine::math::exact_rot;
 
-use game_shared::collision::entity_id;
 use game_shared::collision::format::{
     write_chunk, ChunkData, CollisionManifest, HeightSection, ManifestChunk, TriMeshSection,
     HEIGHTS_VERSION, TRIANGLES_VERSION,
 };
+use game_shared::collision::{entity_id, prop_id};
 use game_shared::hash::fnv1a_64;
+use game_shared::props::Prop;
 use game_shared::terrain::CellHeights;
 use game_shared::world_grid::{self, CHUNK_SIZE};
 
-use super::mesh::{model_collision_geometry, primitive_collision_geometry};
+use super::mesh::{model_collision_geometry, primitive_collision_geometry, CollisionMeshGeometry};
 use rust_engine::engine::assets::model_loader::Model;
 use rust_engine::engine::ecs::components::{EntityGuid, MeshRenderer, Transform};
 use rust_engine::engine::ecs::hierarchy::{self, WorldPlace};
@@ -56,6 +58,16 @@ const SPHERE_RINGS: usize = 8;
 /// The heights of cells, each once.
 pub type Ground = HashMap<IVec2, CellHeights>;
 
+/// What a world has beside its entities.
+#[derive(Default)]
+pub struct Streamed {
+    pub ground: Ground,
+    /// The meshes that the kinds of prop collide with.
+    pub shapes: Vec<Option<CollisionMeshGeometry>>,
+    /// The lists that have some of those kinds, each with its path.
+    pub props: Vec<(String, Vec<Prop>)>,
+}
+
 pub struct CookedScene {
     /// `.ccol` file bytes per non-empty chunk, sorted by coord (y, then x).
     pub chunks: Vec<(IVec2, Vec<u8>)>,
@@ -71,15 +83,13 @@ struct SourceTri {
 
 /// Cook the static collision of an already-loaded scene world.
 ///
-/// `ground` has the heights of the cells that it streams.
-///
 /// `load_model` resolves a `MeshRenderer::mesh_path` to a loaded model. No file I/O
 /// happens here — callers write the returned bytes. `progress` is told how much
 /// is done, from 0 to 1.
 pub fn cook_scene(
     world: &World,
     scene_name: &str,
-    ground: Ground,
+    streamed: Streamed,
     load_model: &mut dyn FnMut(&str) -> Option<Model>,
     progress: &dyn Fn(f32),
 ) -> Result<CookedScene, String> {
@@ -89,11 +99,11 @@ pub fn cook_scene(
 
     let tris = subdivide_oversized(drop_degenerate(tris, &mut warnings), &mut warnings);
     let (positions, tris) = weld(tris);
-    let format_version = match ground.is_empty() {
+    let format_version = match streamed.ground.is_empty() {
         true => TRIANGLES_VERSION,
         false => HEIGHTS_VERSION,
     };
-    let chunks = assign_and_emit(&positions, &tris, ground)?;
+    let chunks = assign_and_emit(&positions, &tris, streamed)?;
 
     let manifest = CollisionManifest {
         scene: scene_name.to_string(),
@@ -261,15 +271,14 @@ fn stable_id(guid: &uuid::Uuid, tri_index: u32) -> u64 {
 
 // -------------------------------------------------------------- filtering
 
+fn is_degenerate(v: &[Vec3; 3]) -> bool {
+    let has_area = (v[1] - v[0]).cross(v[2] - v[0]).length_squared() > 1e-12;
+    !has_area || !v.iter().all(|p| p.is_finite())
+}
+
 fn drop_degenerate(tris: Vec<SourceTri>, warnings: &mut Vec<String>) -> Vec<SourceTri> {
     let before = tris.len();
-    let out: Vec<SourceTri> = tris
-        .into_iter()
-        .filter(|t| {
-            t.v.iter().all(|p| p.is_finite())
-                && (t.v[1] - t.v[0]).cross(t.v[2] - t.v[0]).length_squared() > 1e-12
-        })
-        .collect();
+    let out: Vec<SourceTri> = tris.into_iter().filter(|t| !is_degenerate(&t.v)).collect();
     let dropped = before - out.len();
     if dropped > 0 {
         warnings.push(format!(
@@ -399,11 +408,11 @@ impl ChunkBuild {
 fn assign_and_emit(
     positions: &[Vec3],
     tris: &[WeldedTri],
-    ground: Ground,
+    streamed: Streamed,
 ) -> Result<Vec<(IVec2, Vec<u8>)>, String> {
     // By row and column, as they are written.
     let mut chunks: BTreeMap<(i32, i32), ChunkBuild> = BTreeMap::new();
-    for (cell, heights) in ground {
+    for (cell, heights) in streamed.ground {
         chunks.entry((cell.y, cell.x)).or_default().ground = Some(heights);
     }
     for tri in tris {
@@ -433,6 +442,14 @@ fn assign_and_emit(
         }
     }
 
+    for (list, props) in &streamed.props {
+        for (i, prop) in props.iter().enumerate() {
+            if let Some(shape) = &streamed.shapes[prop.kind as usize] {
+                add_prop(&mut chunks, shape, prop, &format!("{list}#{i}"));
+            }
+        }
+    }
+
     let chunks = chunks.into_iter().map(|((y, x), build)| {
         let coord = IVec2::new(x, y);
         let data = ChunkData {
@@ -447,6 +464,42 @@ fn assign_and_emit(
         Ok((coord, bytes.map_err(|e| format!("cell {coord}: {e}"))?))
     });
     chunks.collect()
+}
+
+/// Its triangles, each in the chunks that it overlaps. Its corners are already shared, so it
+/// needs no welding. `name` is another one for each prop.
+fn add_prop(
+    chunks: &mut BTreeMap<(i32, i32), ChunkBuild>,
+    shape: &CollisionMeshGeometry,
+    prop: &Prop,
+    name: &str,
+) {
+    let matrix = prop.matrix();
+    let place = |at: &Vec3| matrix.transform_point3(*at);
+    let positions: Vec<Vec3> = shape.positions.iter().map(place).collect();
+    // The number of each corner in the chunks that have it.
+    let mut remap: HashMap<(IVec2, u32), u32> = HashMap::new();
+    for (number, tri) in shape.indices.as_chunks::<3>().0.iter().enumerate() {
+        let p = tri.map(|i| positions[i as usize]);
+        if is_degenerate(&p) {
+            continue;
+        }
+        let id = prop_id(fnv1a_64(format!("{name}#{number}").as_bytes()));
+        let (min, max) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
+        for coord in world_grid::chunks_overlapping(min, max) {
+            let trimesh = &mut chunks.entry((coord.y, coord.x)).or_default().trimesh;
+            let local = tri.map(|i| {
+                *remap.entry((coord, i)).or_insert_with(|| {
+                    let at = world_grid::world_to_local(coord, positions[i as usize]);
+                    trimesh.vertices.push(at.to_array());
+                    trimesh.vertices.len() as u32 - 1
+                })
+            });
+            trimesh.indices.push(local);
+            trimesh.triangle_ids.push(id);
+            trimesh.triangle_flags.push(0);
+        }
+    }
 }
 
 // ------------------------------------------------------------ tessellation
@@ -564,7 +617,8 @@ mod tests {
     fn cooks_fixed_cuboid_into_chunk() {
         let mut world = World::new();
         fixed_cuboid(&mut world, Vec3::new(10.0, 10.0, 0.0), 1.0);
-        let cooked = cook_scene(&world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap();
+        let cooked =
+            cook_scene(&world, "test", Streamed::default(), &mut no_models, &|_| {}).unwrap();
         assert_eq!(cooked.chunks.len(), 1);
         assert_eq!(cooked.chunks[0].0, IVec2::new(0, 0));
         let data = read_chunk(&cooked.chunks[0].1).unwrap();
@@ -585,7 +639,8 @@ mod tests {
             },
             StaticCollision,
         ));
-        let cooked = cook_scene(&world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap();
+        let cooked =
+            cook_scene(&world, "test", Streamed::default(), &mut no_models, &|_| {}).unwrap();
         assert!(cooked.warnings.is_empty(), "{:?}", cooked.warnings);
         assert_eq!(cooked.chunks.len(), 1);
         let data = read_chunk(&cooked.chunks[0].1).unwrap();
@@ -599,7 +654,10 @@ mod tests {
         fixed_cuboid(&mut world, Vec3::new(70.0, 10.0, 0.0), 1.0);
         let heights = |z| -> CellHeights { Box::new([z; 33 * 33]) };
         let ground = [(IVec2::ZERO, heights(3.0)), (IVec2::X, heights(4.0))];
-        let ground = Ground::from(ground);
+        let ground = Streamed {
+            ground: ground.into(),
+            ..Default::default()
+        };
         let cooked = cook_scene(&world, "test", ground, &mut no_models, &|_| {}).unwrap();
         assert_eq!(cooked.manifest.format_version, HEIGHTS_VERSION);
         let [(west, first), (east, second)] = &cooked.chunks[..] else {
@@ -616,12 +674,76 @@ mod tests {
         assert!(ids.len() == 12 && ids.iter().all(|id| id >> 62 == 2));
     }
 
+    /// Each corner once in a chunk, and one id for a triangle in all chunks that have it.
+    #[test]
+    fn a_prop_is_in_the_cells_that_it_reaches() {
+        let corners = [
+            (0.0, 0.0, 1.0),
+            (1.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0),
+            (-1.0, -1.0, 0.0),
+        ];
+        let pyramid = CollisionMeshGeometry {
+            positions: corners.map(Vec3::from).to_vec(),
+            // The last one has no area.
+            indices: vec![0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 1, 2],
+        };
+        let prop = |kind, x| Prop {
+            kind,
+            place: Vec3::new(x, 10.0, 5.0),
+            size: 2.0,
+            heading: glam::Vec2::Y,
+        };
+        let streamed = || Streamed {
+            ground: Ground::new(),
+            shapes: vec![None, Some(pyramid.clone())],
+            props: vec![
+                (
+                    "a".into(),
+                    vec![prop(0, 200.0), prop(1, 20.0), prop(1, 64.0)],
+                ),
+                ("b".into(), vec![prop(1, 20.0)]),
+            ],
+        };
+        let cook = || {
+            let no_models = &mut no_models;
+            cook_scene(&World::new(), "test", streamed(), no_models, &|_| {}).unwrap()
+        };
+        let cooked = cook();
+        assert_eq!(cooked.chunks, cook().chunks);
+        let cells: Vec<IVec2> = cooked.chunks.iter().map(|(cell, _)| *cell).collect();
+        assert_eq!(
+            cells,
+            [IVec2::ZERO, IVec2::X],
+            "none for a prop without a shape"
+        );
+        let [west, east] = [0, 1].map(|i| {
+            let chunk = read_chunk(&cooked.chunks[i].1).unwrap();
+            chunk.trimesh.unwrap()
+        });
+        // One triangle of the prop on the border only touches it, and that counts for the east.
+        assert_eq!(
+            (west.vertices.len(), west.indices.len()),
+            (3 * 4, 3 * 3 - 1)
+        );
+        assert_eq!((east.vertices.len(), east.indices.len()), (4, 3));
+        assert!(east.triangle_ids.iter().all(|id| id >> 62 == 1));
+        let ids: std::collections::BTreeSet<_> = west.triangle_ids.iter().collect();
+        assert_eq!(ids.len(), 8);
+        let shared = east.triangle_ids.iter().filter(|id| ids.contains(id));
+        assert_eq!(shared.count(), 2);
+        // Turned to the left: its X axis points along Y.
+        let of_first = &west.vertices[..4];
+        assert!(of_first.contains(&[20.0, 12.0, 5.0]) && of_first.contains(&[20.0, 10.0, 7.0]));
+    }
+
     #[test]
     fn border_cuboid_duplicates_into_both_chunks() {
         let mut world = World::new();
         // Straddles the x = 64 chunk border.
         fixed_cuboid(&mut world, Vec3::new(CHUNK_SIZE, 10.0, 0.0), 1.0);
-        let cooked = cook_scene(&world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap();
+        let cooked =
+            cook_scene(&world, "test", Streamed::default(), &mut no_models, &|_| {}).unwrap();
         let coords: Vec<IVec2> = cooked.chunks.iter().map(|(c, _)| *c).collect();
         assert_eq!(coords, vec![IVec2::new(0, 0), IVec2::new(1, 0)]);
         // The -X face (x = 63) lies wholly in chunk (0,0), the +X face (x = 65)
@@ -647,7 +769,8 @@ mod tests {
             RigidBody::fixed(),
             Collider::cuboid(1.0, 1.0, 1.0).as_sensor(),
         ));
-        let cooked = cook_scene(&world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap();
+        let cooked =
+            cook_scene(&world, "test", Streamed::default(), &mut no_models, &|_| {}).unwrap();
         assert!(cooked.chunks.is_empty());
     }
 
@@ -661,8 +784,8 @@ mod tests {
             RigidBody::fixed(),
             Collider::capsule(1.0, 0.5),
         ));
-        let a = cook_scene(&world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap();
-        let b = cook_scene(&world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap();
+        let a = cook_scene(&world, "test", Streamed::default(), &mut no_models, &|_| {}).unwrap();
+        let b = cook_scene(&world, "test", Streamed::default(), &mut no_models, &|_| {}).unwrap();
         assert_eq!(a.chunks, b.chunks);
         assert_eq!(a.manifest, b.manifest);
     }
@@ -692,7 +815,7 @@ mod tests {
         let mut physics = rust_engine::engine::physics::PhysicsWorld::new();
         physics.follow(&nested);
         let cook = |world: &World| {
-            cook_scene(world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap()
+            cook_scene(world, "test", Streamed::default(), &mut no_models, &|_| {}).unwrap()
         };
         let (nested, flat) = (cook(&nested), cook(&flat));
         // Drawn, it is bigger than its body, as with a scale.
@@ -718,7 +841,8 @@ mod tests {
         // single chunk holding a triangle bigger than the span limit.
         let mut world = World::new();
         fixed_cuboid(&mut world, Vec3::ZERO, 200.0);
-        let cooked = cook_scene(&world, "test", Ground::new(), &mut no_models, &|_| {}).unwrap();
+        let cooked =
+            cook_scene(&world, "test", Streamed::default(), &mut no_models, &|_| {}).unwrap();
         assert!(cooked.warnings.iter().any(|w| w.contains("subdivided")));
         for (coord, bytes) in &cooked.chunks {
             let data = read_chunk(bytes).unwrap();

@@ -650,7 +650,7 @@ cargo xtask cook [scenes/<name>.scene…]   # without a name: every scene
 - Nobody has to run it for a game: the editor and the game that runs from the project cook a scene when
   they open it, the editor also when it is saved, and `cargo xtask package` cooks the scenes that it packs.
 - It is a rule of `crates/cook` (`collision`), so it runs only if the scene, its world manifest, the heights of a sector or an imported
-  mesh with collision is another. It then writes only the cells that came out as others. The results are in `.cache/cook/`, outside Git; the engine reads them through
+  mesh with collision, or a list of props that collide is another. It then writes only the cells that came out as others. The results are in `.cache/cook/`, outside Git; the engine reads them through
   `asset_source` as `collision/<scene name>/manifest.ron` + `<x>_<y>.ccol`. The scene name is the path below
   `scenes/`, so `scenes/sub/demo.scene` has `collision/sub/demo`. A scene elsewhere has no collision.
 - **Only the servers' world (`greybox`) has its collision in Git,** in `content/collision/greybox`: servers are filled
@@ -700,6 +700,14 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
   further, so the picture of the next cell can change where its collision does not.
 - **The two highest bits of a triangle's id say what it is of:** 0 the ground, 1 a prop, 2 an entity. The lowest id wins a tie, so the ground does.
 - `greybox_gen` writes the heights of the servers' world. Cook its collision after that: `cargo xtask cook scenes/greybox.scene`.
+
+### Collision of props (M16.12)
+
+- **A kind of prop collides only with a mesh of its own for that,** `collision` in the world manifest's `prop_kinds`; what is drawn never counts. Keep it to
+  some 20 triangles: every prop of the kind has its own copy in the collision of its cell, and in each cell that it reaches into.
+- **A triangle's id is made of the path of the list, the prop's place in it and the triangle's number.** So another order in a list is another collision.
+- **The parity trace `props` runs in a cell of its own,** `game_shared/src/motion/traces/props.ccol`, and not in the servers' world. After a change of the format:
+  `cargo test -p cook write_the_cell -- --ignored`, then `cargo test -p game_shared record_props -- --ignored`.
 
 ### Levels of a mesh (M16.11)
 

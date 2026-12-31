@@ -4,6 +4,7 @@ use glam::Vec3;
 
 use rust_engine::engine::assets::model_loader::{LoadedMesh, Model};
 
+#[derive(Clone, Default)]
 pub struct CollisionMeshGeometry {
     /// In the model's own space.
     pub positions: Vec<Vec3>,
@@ -53,6 +54,17 @@ pub fn model_collision_geometry(model: &Model) -> (Vec<CollisionMeshGeometry>, u
         }
     }
     (out, skipped)
+}
+
+/// All of them as one.
+pub fn joined(parts: Vec<CollisionMeshGeometry>) -> CollisionMeshGeometry {
+    let mut all = CollisionMeshGeometry::default();
+    for part in parts {
+        let first = all.positions.len() as u32;
+        all.positions.extend(part.positions);
+        all.indices.extend(part.indices.iter().map(|i| i + first));
+    }
+    all
 }
 
 #[cfg(test)]

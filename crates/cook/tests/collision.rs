@@ -3,9 +3,14 @@
 
 use cook::collision::{cook, cook_with_cache, kept, Cooked};
 use game_shared::collision::cooked::CookedWorld;
+use game_shared::props::{self, Prop};
 use game_shared::terrain::Sector;
+use glam::{Vec2, Vec3};
 use rust_engine::engine::assets::asset_source::AssetFiles;
+use rust_engine::engine::assets::mesh_import::mesh_binary_bytes;
+use rust_engine::engine::assets::model_loader::{LoadedMesh, Model};
 use rust_engine::engine::assets::MeshImportSettings;
+use rust_engine::engine::rendering::rendering_3d::Vertex3D;
 use std::path::{Path, PathBuf};
 
 /// The cells of each scene and their hash. A change of a scene, of a mesh in it or of the
@@ -137,6 +142,146 @@ fn a_changed_height_cooks_only_the_cells_that_have_it() {
     assert!(error.contains("[128, 40]"), "{error}");
     write(Some((129, 40)), &[1]);
     assert_eq!(written().0, "4_1");
+}
+
+/// Four or eight sides around the Z axis, between a lower and an upper radius, on the ground.
+fn pillar(sides: usize, [low, high]: [f32; 2], height: f32) -> Model {
+    // Without a sine, which systems round differently.
+    const D: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    const AROUND: [(f32, f32); 8] = [
+        (D, D),
+        (0.0, 1.0),
+        (-D, D),
+        (-1.0, 0.0),
+        (-D, -D),
+        (0.0, -1.0),
+        (D, -D),
+        (1.0, 0.0),
+    ];
+    let mut places = Vec::new();
+    for (radius, z) in [(low, 0.0), (high, height)] {
+        let corners = AROUND.iter().step_by(8 / sides);
+        places.extend(corners.map(|(x, y)| [x * radius, y * radius, z]));
+    }
+    places.push([0.0, 0.0, height]);
+    let n = sides as u32;
+    let around = |i: u32| {
+        let next = (i + 1) % n;
+        [
+            i,
+            next,
+            i + n,
+            next,
+            next + n,
+            i + n,
+            i + n,
+            next + n,
+            2 * n,
+        ]
+    };
+    let vertex = |position| Vertex3D {
+        position,
+        ..Default::default()
+    };
+    let mut model = Model::new(String::new());
+    model.meshes.push(LoadedMesh {
+        vertices: places.into_iter().map(vertex).collect(),
+        indices: (0..n).flat_map(around).collect(),
+        material_index: None,
+        center: Vec3::ZERO,
+        radius: 1.0,
+        aabb_min: Vec3::ZERO,
+        aabb_max: Vec3::ONE,
+        skinning: None,
+        levels: None,
+    });
+    model
+}
+
+/// Flat ground with a rock and a tree on it, which are props.
+fn cook_props(project: &Folder) -> Cooked {
+    const SCENE: &str = "scenes/a.scene";
+    let write = |path: &str, bytes: &[u8]| project.write(&format!("content/{path}"), bytes);
+    write(SCENE, br#"(name: "a", entities: [])"#);
+    write("terrain/0_0.heights", &flat(0.0).to_bytes());
+    write(
+        "rock.mesh",
+        &mesh_binary_bytes(&pillar(8, [1.0, 0.5], 0.45)),
+    );
+    write(
+        "tree.mesh",
+        &mesh_binary_bytes(&pillar(4, [0.5f32.sqrt(); 2], 8.0)),
+    );
+    let prop = |kind, x, size, heading| Prop {
+        kind,
+        place: Vec3::new(x, 10.0, 0.0),
+        size,
+        heading,
+    };
+    let list = [
+        prop(0, 10.0, 2.0, Vec2::new(0.6, 0.8)),
+        prop(1, 16.0, 0.5, Vec2::Y),
+        // Nobody bumps into a flower.
+        prop(2, 14.0, 1.0, Vec2::X),
+    ];
+    write("props/a.props", &props::to_bytes(&list));
+    let kind = |collision| {
+        format!(r#"(mesh: "no.mesh", material: "no.material", collision: {collision}),"#)
+    };
+    let kinds = [r#"Some("rock.mesh")"#, r#"Some("tree.mesh")"#, "None"].map(kind);
+    let manifest = world(SCENE, &[(0, 0)]);
+    let manifest = format!(
+        r#"{}, prop_kinds: [{}], large_props: Some((path: "props/a.props", counts: [1, 1, 1])))"#,
+        manifest.strip_suffix(')').expect("a bracket"),
+        kinds.concat()
+    );
+    write("world/a.world.ron", manifest.as_bytes());
+    let files = AssetFiles::in_folder(project.0.join("content"));
+    cook(&files, SCENE, &|_| {}).expect("cooked")
+}
+
+/// That of the trace in `game_shared::motion`, which has these numbers of its own.
+const PROPS_CELL: &str = "../../game_shared/src/motion/traces/props.ccol";
+
+#[test]
+fn props_are_cooked_into_the_cell_of_the_trace_and_again_when_a_list_or_a_mesh_changes() {
+    let project = Folder::new("props");
+    let cooked = cook_props(&project);
+    assert_eq!((cooked.missing.len(), cooked.warnings.len()), (0, 0));
+    let kept = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(PROPS_CELL));
+    assert!(
+        cooked.files()["0_0.ccol"] == kept.expect(PROPS_CELL),
+        "run write_the_cell_of_the_trace"
+    );
+    // Nothing of what is drawn: the meshes are not there.
+    let inputs: Vec<_> = cooked.inputs().collect();
+    for (input, is_read) in [
+        ("props/a.props", true),
+        ("rock.mesh", true),
+        ("no.mesh", false),
+    ] {
+        assert_eq!(inputs.contains(&input), is_read, "{input}: {inputs:?}");
+    }
+    assert!(cooked.is_current());
+
+    project.write("content/props/a.props", b"no list");
+    let files = AssetFiles::in_folder(project.0.join("content"));
+    let broken = cook(&files, "scenes/a.scene", &|_| {}).expect("cooked without them");
+    assert!(
+        broken.missing[0].contains("props/a.props"),
+        "{:?}",
+        broken.missing
+    );
+    assert!(broken.written.contains("0_0.ccol"), "{:?}", broken.written);
+}
+
+/// Run after a change of the format, and then `record_props_trace` in `game_shared`.
+#[test]
+#[ignore = "writes the cell with props of the trace"]
+fn write_the_cell_of_the_trace() {
+    let cooked = cook_props(&Folder::new("props_written"));
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(PROPS_CELL);
+    std::fs::write(path, &cooked.files()["0_0.ccol"]).expect("written");
 }
 
 #[test]

@@ -112,6 +112,10 @@ pub fn files(cells: i32, change: Change) -> Result<impl Iterator<Item = File>, S
         files.push(content((ImportFile::path(&path), text(&import)?)));
         files.push(content((path, mesh_binary_bytes(mesh))));
     }
+    for (kind, mesh) in props::collision_meshes().iter().enumerate() {
+        let path = props::collision_path(kind);
+        files.push(content((path, mesh_binary_bytes(mesh))));
+    }
     let files = files
         .into_iter()
         .chain(small_files.into_iter().map(content));
@@ -306,6 +310,7 @@ fn manifest(cells: i32, small: Vec<PropList>, large: PropList) -> WorldManifest 
     let kind = |kind: usize| PropKind {
         mesh: props::mesh_path(kind),
         material: material_path(textures::EACH + kind % textures::EACH),
+        collision: (kind < props::KINDS).then(|| props::collision_path(kind)),
     };
     let ground = height::height(IVec2::ZERO);
     WorldManifest {
@@ -366,7 +371,7 @@ mod tests {
             hashes.extend(fnv1a_64(path.as_bytes()).to_le_bytes());
             hashes.extend(fnv1a_64(&bytes).to_le_bytes());
         }
-        assert_eq!(hashes.len(), (6 + 8 * 3 + 16 * 2 + 1024 * 2) * 16);
+        assert_eq!(hashes.len(), (6 + 8 * 3 + 16 * 2 + 8 + 1024 * 2) * 16);
         for cell in square(height::CELLS) {
             let props = props::in_cell(cell, height::height);
             assert!(
@@ -374,7 +379,7 @@ mod tests {
                 "{cell}"
             );
         }
-        assert_eq!(format!("{:016x}", fnv1a_64(&hashes)), "51e8b0b3416d9047");
+        assert_eq!(format!("{:016x}", fnv1a_64(&hashes)), "8776933c9c6a4534");
     }
 
     #[test]
@@ -406,7 +411,10 @@ mod tests {
             assert!(props.iter().all(is_there), "{:?}", sector.coord);
         }
         for kind in &manifest.prop_kinds {
-            for path in [&kind.mesh, &kind.material] {
+            for path in [&kind.mesh, &kind.material]
+                .into_iter()
+                .chain(&kind.collision)
+            {
                 assert!(small.contains_key(&format!("content/{path}")), "{path}");
             }
         }
