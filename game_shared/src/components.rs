@@ -171,8 +171,8 @@ pub struct OrbitCamera {
     /// How far to the right of the target it looks.
     #[schema(range(-10.0..=10.0), unit = "m", group = "Framing")]
     pub shoulder: f32,
-    /// How far it turns per mouse step.
-    #[schema(range(0.0..=0.1), unit = "rad", group = "Look")]
+    /// How far it turns, in radians, for each pixel that the mouse moves.
+    #[schema(range(0.0..=0.1), unit = "rad/px", group = "Look")]
     pub sensitivity: f32,
     /// The lowest angle it can look.
     #[schema(degrees, range(-89.0..=89.0), at_most = "pitch_max_deg", group = "Look")]

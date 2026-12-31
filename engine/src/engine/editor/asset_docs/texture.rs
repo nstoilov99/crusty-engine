@@ -129,6 +129,11 @@ pub struct TextureDoc {
 }
 
 impl TextureDoc {
+    /// Whether one can see through some of it.
+    pub fn has_holes(&self) -> bool {
+        self.has_alpha && self.flat[3] != Some(255)
+    }
+
     pub fn open(files: AssetFiles, path: &str) -> Result<Self, String> {
         let (picture, facts, has_alpha) = read(&files, path)?;
         Ok(Self {

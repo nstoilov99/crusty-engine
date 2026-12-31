@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use super::asset_docs::facts::Users;
 use crate::engine::camera::look_at;
 use crate::engine::rendering::common::GpuAllocator;
 use glam::{Mat4, Quat, Vec3};
@@ -337,6 +338,8 @@ pub struct MeshPreviewState {
     pub mesh_center: Vec3,
     pub mesh_radius: f32,
     pub bind: Option<BindPose>,
+    /// How high the floor is under one without a [`bind`](Self::bind) pose.
+    pub floor: f32,
 }
 
 impl MeshPreviewState {
@@ -418,6 +421,7 @@ impl MeshPreviewState {
             mesh_center: center,
             mesh_radius: radius,
             bind: None,
+            floor: 0.0,
         })
     }
 
@@ -586,6 +590,7 @@ pub struct MeshEditorData {
     pub show_skeleton: bool,
     pub import_error: Option<String>,
     pub show_bounds: bool,
+    pub used_by: Users,
     /// Unsaved changes flag.
     pub dirty: bool,
     /// Save was clicked. The host saves, and shows what went wrong.
@@ -621,6 +626,7 @@ impl MeshEditorData {
             save_requested: false,
             open: true,
             show_bounds: false,
+            used_by: Users::default(),
         }
     }
 

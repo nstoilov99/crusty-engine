@@ -13,7 +13,8 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    decimals_of, format_number, hex_of, show_tooltip_for, unit_suffix, with_unit_of, ColorField, MIXED,
+    decimals_of, format_number, hex_of, show_tooltip_for, unit_suffix, with_unit_of, ColorField,
+    MIXED,
 };
 use glam::Quat;
 use schema::{Angle, Field, Kind, Step, Value};
@@ -26,8 +27,8 @@ use super::inspector_panel::quaternion_to_euler_degrees;
 use super::pick_list::Picture;
 use super::row_layout::{axis_colors, cut_path, sentence, FIELD_H, GAP};
 use super::rows::{
-    alone, cell_widths, common_decimals, field_label, is_hidden, is_pointed, is_vector, line, mixed_fits, numbers,
-    screen_color, unknown, About, Line, Objects, INDENT,
+    alone, cell_widths, common_decimals, field_label, is_hidden, is_pointed, is_vector, line,
+    mixed_fits, numbers, screen_color, unknown, About, Line, Objects, INDENT,
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
@@ -830,21 +831,29 @@ pub(super) fn path_text(ui: &mut Ui, room: Rect, text: &str) {
     }
 }
 
-/// What [`swatch`] says of a colour: its digits. Of a light that is brighter than white also how
-/// many times that is, as the material editor has it.
-fn color_text(numbers: &[f32], srgb: bool) -> String {
+/// What [`swatch`] shows of a colour: itself and its digits. Of a light that is brighter than
+/// white that is the colour of it, and how many times it is so bright, as in the material editor.
+fn color_shown(numbers: &[f32], srgb: bool) -> Option<(Color, String)> {
     let has_alpha = numbers.len() > 3;
-    let most = numbers.iter().take(3).fold(1.0_f32, |most, it| most.max(*it));
-    let of_most: Vec<_> = numbers.iter().map(|it| it / most).collect();
+    let most = numbers
+        .iter()
+        .take(3)
+        .fold(1.0_f32, |most, it| most.max(*it));
     let is_color = numbers.iter().all(|it| it.is_finite() && *it >= 0.0);
-    match screen_color(&of_most, srgb).filter(|_| is_color) {
-        Some(color) if most > 1.0 && !has_alpha => {
-            let times = with_unit_of(&format_number(most, 1, 2), "\u{d7}");
-            format!("{} {times}", hex_of(color, false))
-        }
-        Some(color) if most <= 1.0 => hex_of(color, has_alpha),
-        _ => parts_of(numbers),
+    if !is_color || most > 1.0 && has_alpha {
+        return Some((screen_color(numbers, srgb)?, parts_of(numbers)));
     }
+    let of_most: Vec<_> = numbers.iter().map(|it| it / most).collect();
+    let color = screen_color(&of_most, srgb)?;
+    let digits = hex_of(color, has_alpha);
+    let text = match most > 1.0 {
+        true => format!(
+            "{digits} {}",
+            with_unit_of(&format_number(most, 1, 2), "\u{d7}")
+        ),
+        false => digits,
+    };
+    Some((color, text))
 }
 
 fn parts_of(numbers: &[f32]) -> String {
@@ -854,9 +863,11 @@ fn parts_of(numbers: &[f32]) -> String {
 
 /// The room that all of a [`swatch`] needs.
 fn swatch_width(ui: &mut Ui, numbers: &[f32], srgb: bool) -> f32 {
+    let Some((_, text)) = color_shown(numbers, srgb) else {
+        return 0.0;
+    };
     let (width, gap) = ColorField::SWATCH;
     let font = ui.style().fonts.body;
-    let text = color_text(numbers, srgb);
     let text = ui
         .painter()
         .measure_text_family(&text, font, None, FontFamily::Mono);
@@ -864,7 +875,7 @@ fn swatch_width(ui: &mut Ui, numbers: &[f32], srgb: bool) -> f32 {
 }
 
 fn swatch(ui: &mut Ui, room: Rect, numbers: &[f32], srgb: bool) {
-    let Some(color) = screen_color(numbers, srgb) else {
+    let Some((color, text)) = color_shown(numbers, srgb) else {
         return;
     };
     let style = ui.style();
@@ -875,12 +886,29 @@ fn swatch(ui: &mut Ui, room: Rect, numbers: &[f32], srgb: bool) {
     ui.painter().rect_filled(chip, round, color);
     let (border, line) = (style.metrics.border, style.palette.stroke);
     ui.painter().rect_stroke(chip, round, border, line);
-    let (parts, text) = (parts_of(numbers), color_text(numbers, srgb));
+    let parts = parts_of(numbers);
     let left = Rect::from_min_max(Pos2::new(chip.max.x + gap, room.min.y), room.max);
     let left = slot(ui, left);
     let mono = Piece::new(&text, FontFamily::Mono, style.palette.text);
     read_out(ui, left, &[mono], &text);
     if text != parts && ui.contains_pointer(room) {
         show_tooltip_for(ui, room, &format!("{text}\n{parts}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_light_brighter_than_white_has_its_color_and_how_many_times() {
+        let text = |numbers: &[f32]| color_shown(numbers, false).map(|(_, text)| text);
+        let red = hex_of(Color::rgb(1.0, 0.0, 0.0), false);
+        assert_eq!(text(&[1.0, 0.0, 0.0]).as_ref(), Some(&red));
+        assert_eq!(text(&[3.0, 0.0, 0.0]), Some(format!("{red} \u{d7}3.0")));
+        let [bright, plain] = [[3.0, 1.5, 0.0], [1.0, 0.5, 0.0]].map(|it| color_shown(&it, false));
+        assert_eq!(bright.map(|it| it.0), plain.map(|it| it.0));
+        // What is no light has its numbers.
+        assert_eq!(text(&[-1.0, 0.0, 0.0]), Some(parts_of(&[-1.0, 0.0, 0.0])));
     }
 }

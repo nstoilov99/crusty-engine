@@ -10,8 +10,9 @@ use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{tab_stop_interact, FormRow, Note, ReadSlot, Tooltip};
 
 use super::{note, Panel};
+use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::asset_type::AssetType;
-use crate::engine::editor::asset_browser::{AssetBrowserEvent, AssetBrowserPanel};
+use crate::engine::editor::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, AssetUses};
 use crate::engine::editor::asset_field_crusty::asset_name;
 use crate::engine::editor::document_frame::section;
 use crate::engine::editor::icons::{own_colors, paint_icon};
@@ -27,22 +28,28 @@ const MOST: usize = 12;
 pub(super) fn about(ui: &mut Ui, facts: &[(&str, String)], more: Option<&str>) {
     section(ui, "About this file", |ui| {
         for (label, text) in facts {
-            let (number, unit) = match text.split_once(' ') {
-                Some((number, unit)) if is_number(number) => (number, unit),
-                _ => (text.as_str(), ""),
-            };
-            let slot = match is_number(number) {
-                true => ReadSlot::number(number, unit),
-                false => ReadSlot::new(text),
-            };
-            FormRow::new(label)
-                .label_width(label_width(ui.available_size().x))
-                .show(ui, |ui| slot.width(ui.available_size().x).show(ui));
+            fact(ui, label, text);
         }
         if let Some(more) = more {
             note(ui, Note::new(more));
         }
     });
+}
+
+/// One that nobody can change.
+pub(crate) fn fact(ui: &mut Ui, label: &str, text: &str) {
+    let (number, unit) = match text.split_once(' ') {
+        // `52 of 65` is no number with a unit.
+        Some((number, unit)) if is_number(number) && !unit.contains(' ') => (number, unit),
+        _ => (text, ""),
+    };
+    let slot = match is_number(number) {
+        true => ReadSlot::number(number, unit),
+        false => ReadSlot::new(text),
+    };
+    FormRow::new(label)
+        .label_width(label_width(ui.available_size().x))
+        .show(ui, |ui| slot.width(ui.available_size().x).show(ui));
 }
 
 /// `1.5`, `0:01.300` or `64×64`.
@@ -55,6 +62,28 @@ pub(super) fn used_by(ui: &mut Ui, path: &str, nothing: &str, panel: &mut Panel)
     section(ui, "Used by", |ui| {
         users(ui, path, nothing, panel.used_by, panel.icons, panel.assets);
     });
+}
+
+/// Who has a file in it, as its tab found it, and the last frame that drew that.
+#[derive(Debug, Default)]
+pub struct Users(Option<(u64, Vec<String>)>);
+
+impl Users {
+    /// Looked for again when the tab comes back: meanwhile another file may have been saved.
+    pub(crate) fn of(&mut self, ui: &Ui, path: &str, assets: &AssetBrowserPanel) -> &[String] {
+        let frame = ui.ctx().frame_index();
+        let is_known = |(drawn, _): &(u64, Vec<String>)| frame.wrapping_sub(*drawn) <= 1;
+        if !self.0.as_ref().is_some_and(is_known) {
+            self.0 = None;
+        }
+        let (drawn, files) = self.0.get_or_insert_with(|| {
+            let mut uses = AssetUses::default();
+            uses.saved(path, &AssetFiles::game(), &assets.registry);
+            (frame, uses.files())
+        });
+        *drawn = frame.max(*drawn);
+        files
+    }
 }
 
 /// The rows of "Used by", also for a tab that is no document of this module. `files` is

@@ -412,6 +412,8 @@ impl Section<'_> {
         // Folding one section must not change the ids of all that comes after it.
         let id = ui.alloc_id(("section", self.name));
         if !self.is_open {
+            // The next bar begins where this one ends: one line, and not two with a gap.
+            ui.set_cursor(Pos2::new(ui.cursor().x, self.row.max.y));
             return;
         }
         let room = ui.available_size();

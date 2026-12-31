@@ -1186,7 +1186,7 @@ fn what_was_there_is_known_until_it_is_so_again() {
     scene.shine(id(1), 9.0);
     let light = || "PointLight".to_string();
     let intensity = (light(), field(INTENSITY), Some(7.0f32.to_value()));
-    assert_eq!(was(&scene), [intensity.clone()]);
+    assert_eq!(was(&scene), std::slice::from_ref(&intensity));
 
     // Of a vector the axes that are new.
     let place = Vec3::new(1.0, 9.0, 3.0).to_value();

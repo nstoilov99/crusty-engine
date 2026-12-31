@@ -3,7 +3,7 @@
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::input::Key;
-use crusty_gui::math::{Color, Pos2, Rect, Vec2};
+use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, FormRow, Note};
 
@@ -24,13 +24,14 @@ use crate::engine::editor::theme::tokens::asset_color;
 
 const HINTS: &[(&str, &str)] = &[
     ("Space", "Play or pause"),
+    ("\u{2190}/\u{2192}", "Step 10 ms"),
     ("", "Drag to move playhead"),
     ("", "Scroll to zoom"),
     ("Shift", "Scroll to pan"),
     ("F", "Fit"),
 ];
 /// Without the key that would play it.
-const MUTE_HINTS: &[(&str, &str)] = &[HINTS[1], HINTS[2], HINTS[3], HINTS[4]];
+const MUTE_HINTS: &[(&str, &str)] = &[HINTS[1], HINTS[2], HINTS[3], HINTS[4], HINTS[5]];
 const NO_DEVICE: &str = "No audio device was found, so nothing can be heard";
 /// A sound has no frames: short enough to find where a beat begins.
 const STEP: Step = Step {
@@ -112,6 +113,9 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut SoundDoc, panel: &Panel) {
     line.paint_bounds(ui);
     line.playhead(ui, id.with("playhead"), doc.now, &mut doc.seen);
     line.bar(ui, id.with("bar"), &mut doc.seen);
+    if !doc.has_device {
+        cannot_hear(ui, below, panel);
+    }
 }
 
 /// Which ear it is for. Beside the playhead at the start, not under it.
@@ -168,7 +172,7 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut SoundDoc, panel: &Panel) {
         length: doc.length,
         blocked: (!doc.has_device).then_some(NO_DEVICE),
     };
-    let (wish, left) = transport.with_step(ui, bar, panel, STEP);
+    let (wish, _) = transport.with_step(ui, bar, panel, STEP);
     match wish {
         Some(Wish::PlayOrPause) => doc.play_or_pause(),
         Some(Wish::ToStart) => doc.stop(),
@@ -189,39 +193,32 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut SoundDoc, panel: &Panel) {
     if all.clicked || panel.has_key(ui, Key::Char('f')) {
         doc.seen = Seen::default();
     }
-    if !doc.has_device {
-        let room = Rect::from_min_max(
-            Pos2::new(left, bar.min.y),
-            Pos2::new(button - pad, bar.max.y),
-        );
-        cannot_hear(ui, room, panel);
-    }
 }
 
-fn cannot_hear(ui: &mut Ui, room: Rect, panel: &Panel) {
+/// Over the wave, at the top.
+fn cannot_hear(ui: &mut Ui, wave: Rect, panel: &Panel) {
     const SIGN: f32 = 16.0;
+    const HEIGHT: f32 = 28.0;
+    let style = ui.style();
+    let pad = style.spacing.padding;
+    let text = "No audio device: nothing can be heard";
+    let words = ui.painter().measure_text(text, style.fonts.body, None).x;
+    let width = (words + SIGN + 6.0 + 2.0 * pad).min(wave.width());
+    let at = Pos2::new(wave.center().x - width * 0.5, wave.min.y + pad);
+    let room = Rect::from_min_size(at, Vec2::new(width, HEIGHT));
+    let mut painter = ui.painter();
+    painter.rect_filled(room, style.rounding.widget, style.palette.elevated);
+    painter.rect_stroke(room, style.rounding.widget, 1.0, style.palette.stroke);
     if let Some(icon) = panel.icon("warning") {
-        let at = Pos2::new(room.min.x + SIGN * 0.5, room.center().y);
+        let at = Pos2::new(room.min.x + pad + SIGN * 0.5, room.center().y);
         paint_icon(ui, icon, at, SIGN, own_colors(false));
     }
-    let left = room.min.x + SIGN + 6.0;
-    let color: Color = ui.style().palette.text;
+    let left = room.min.x + pad + SIGN + 6.0;
     let width = (room.max.x - left).max(1.0);
-    line_text(
-        ui,
-        left,
-        room,
-        width,
-        "No audio device: nothing can be heard",
-        color,
-    );
+    line_text(ui, left, room, width, text, style.palette.text);
     ui.name_next("no device");
-    ui.record_named(
-        Id::new("no audio device"),
-        WidgetKind::Label,
-        NO_DEVICE,
-        room,
-    );
+    let id = Id::new("no audio device");
+    ui.record_named(id, WidgetKind::Label, NO_DEVICE, room);
     if ui.contains_pointer(room) {
         show_tooltip_for(ui, room, NO_DEVICE);
     }

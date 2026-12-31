@@ -63,7 +63,7 @@ pub(super) fn view_menu(ui: &mut Ui, id: Id, at: Pos2, tip: &str, body: impl FnO
         });
 }
 
-pub(super) fn has_floor() -> bool {
+fn has_floor() -> bool {
     HAS_FLOOR.load(Ordering::Relaxed)
 }
 
@@ -81,8 +81,8 @@ fn floor_of(preview: &MeshPreviewState) -> (f32, f32) {
     let (size, height) = match &preview.bind {
         // Its origin can be anywhere, and it stands on its lowest point.
         Some(bind) => (bind.size, preview.mesh_center.z - bind.size.z * 0.5),
-        // A character that moves, over its own ground.
-        None => (Vec3::splat(2.0 * preview.mesh_radius), 0.0),
+        // A character that moves, over its own ground, or a shape with a material.
+        None => (Vec3::splat(2.0 * preview.mesh_radius), preview.floor),
     };
     (height, square(size.max_element()))
 }

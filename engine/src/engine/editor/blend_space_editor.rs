@@ -9,6 +9,7 @@
 //! Every edit is one undo entry with a verb-object label; a field that
 //! commits the value it already had records nothing.
 
+use super::asset_docs::facts::Users;
 use crate::engine::assets::asset_source::{content_key, AssetFiles};
 use crate::engine::assets::mesh_import::read_anim;
 use std::collections::{BTreeSet, HashMap};
@@ -252,7 +253,7 @@ pub struct BlendSpaceEditorState {
     pub reveal: Option<usize>,
     /// The files that have the blend space in them, and the frame in which they were
     /// last listed.
-    pub used_by: Option<(u64, Vec<String>)>,
+    pub used_by: Users,
     /// Right-click menu pending/open: screen anchor, doc coords, the sample
     /// under the click if any.
     pub menu: Option<CanvasMenu>,
@@ -316,7 +317,7 @@ impl BlendSpaceEditorState {
             has_table: false,
             table_height: None,
             reveal: None,
-            used_by: None,
+            used_by: Users::default(),
             menu: None,
             shown: false,
             preview_bound: None,
