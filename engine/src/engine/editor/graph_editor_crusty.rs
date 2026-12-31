@@ -28,8 +28,8 @@ use crusty_gui::style::Style;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    Button, Canvas, CanvasScope, CanvasView, Checkbox, ComboBox, DragValue, FormRow, Popup,
-    ScrollArea, SearchField, SelectableValue, TextEdit,
+    Button, Canvas, CanvasScope, CanvasView, Checkbox, ComboBox, DragValue, FormRow, HintStrip,
+    Popup, ScrollArea, SearchField, SelectableValue, TextEdit, Tooltip,
 };
 
 use super::anim_graph_preview::PANEL_INSTANCE_NAME;
@@ -272,11 +272,12 @@ const WIRE_HOVER_PX: f32 = 9.0;
 pub enum ZoomLod {
     /// < 15% — 4px type bars and 1px wires, nothing else.
     L4,
-    /// 15–35% — header block + type edge only; no glyphs.
+    /// 15–35% — the node's outline with its title as a block of its color;
+    /// no glyphs. The outline is whole, so every wire still ends on its node.
     L3,
-    /// 35–55% — pin labels and values drop; the node title survives.
+    /// 35–45% — pin labels and values drop; the node title survives.
     L2,
-    /// 55–60% — inline widgets fall back to plain values.
+    /// 45–60% — inline widgets fall back to plain values.
     L1,
     /// 60–220% — everything, widgets live.
     L0,
@@ -288,9 +289,11 @@ impl ZoomLod {
         // wherever a field can be read (user report 2026-08-14: an
         // uneditable-looking field at 83% zoom reads as a broken editor,
         // not as a zoom level).
+        // The values stay down to 45 %: a graph that fills a third of the
+        // canvas with empty boxes says nothing about what it does.
         if zoom >= 0.60 {
             Self::L0
-        } else if zoom >= 0.55 {
+        } else if zoom >= 0.45 {
             Self::L1
         } else if zoom >= 0.35 {
             Self::L2
@@ -1629,6 +1632,14 @@ struct NodeGeom {
 impl NodeGeom {
     /// Move every piece of this geometry by `d` — the derived-position pass
     /// (a transition riding its edge midpoint) after sizes are known.
+    /// Something starts here and nothing leads to it: Begin Play, an input.
+    fn is_event(&self) -> bool {
+        let exec = |p: &&PinGeom| p.ty == PinType::Exec;
+        !self.reroute
+            && self.pins.iter().filter(exec).any(|p| p.output)
+            && !self.pins.iter().filter(exec).any(|p| !p.output)
+    }
+
     fn translate(&mut self, d: Vec2) {
         let mv = |r: &mut Rect| *r = Rect::from_min_max(r.min + d, r.max + d);
         mv(&mut self.rect);
@@ -1682,8 +1693,9 @@ impl NodeGeom {
     }
 
     /// The box actually drawn (and hit-tested) at this detail level: from L2
-    /// down a node ends where its band would start, and below L2 it is its
-    /// header alone, so rows never render as mush.
+    /// down a node ends where its band would start, and at L4 it is its
+    /// header alone. At L3 the rows are not drawn but their box is: a header
+    /// alone left every wire ending in the air below it.
     fn body_rect(&self, lod: ZoomLod, m: &GraphMetrics) -> Rect {
         // A reroute has no header to collapse to; it is drawn as the same disc
         // at every zoom. Falling through to the header-height branch gave it a
@@ -1691,7 +1703,7 @@ impl NodeGeom {
         // already smaller than a header, so it keeps its own box the same way.
         if self.reroute || self.chip.is_some() || self.anim.is_some() || lod.config_band() {
             self.rect
-        } else if lod.rows() {
+        } else if !lod.bar_only() {
             let bottom = match (self.preview, self.band_top(m)) {
                 (None, Some(top)) => top + m.body_pad,
                 _ => self.rect.max.y,
@@ -2965,6 +2977,9 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     } else {
         0.0
     };
+    // Under it, what the mouse does on the canvas: the one line every editor
+    // with a canvas ends in.
+    let foot_h = preview_h + HintStrip::HEIGHT;
 
     // The variables strip takes its column out of the available space the same
     // way the toolbar takes its row: the cursor moves right by the strip's
@@ -2983,7 +2998,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
             VARS_RAIL_W * s
         };
         let c = ui.cursor();
-        let r = Rect::from_min_max(c, Pos2::new(c.x + w, ui.available().max.y - preview_h));
+        let r = Rect::from_min_max(c, Pos2::new(c.x + w, ui.available().max.y - foot_h));
         ui.set_cursor(Pos2::new(c.x + w, c.y));
         r
     };
@@ -3006,14 +3021,14 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     // Rule 2's threshold is a crusty constant, scaled by the editor's UI scale
     // so it stays 4 logical points at any scale factor. One source, so the
     // canvas's right-drag decision and the graph's own hit tests agree.
-    let mut canvas = Canvas::new().zoom_range(zoom_min, zoom_max).drag_threshold(
-        crusty_gui::input::drag_threshold((ui.style().metrics.row_height / BASE_ROW_H).max(0.1)),
-    );
-    if preview_h > 0.0 {
-        // The canvas fills what remains *above* the preview band.
-        let a = ui.available_size();
-        canvas = canvas.size(Vec2::new(a.x.max(1.0), (a.y - preview_h).max(1.0)));
-    }
+    // The canvas fills what remains *above* the preview band and the hints.
+    let room = ui.available_size();
+    let canvas = Canvas::new()
+        .zoom_range(zoom_min, zoom_max)
+        .drag_threshold(crusty_gui::input::drag_threshold(
+            (ui.style().metrics.row_height / BASE_ROW_H).max(0.1),
+        ))
+        .size(Vec2::new(room.x.max(1.0), (room.y - foot_h).max(1.0)));
     let out = canvas.show(ui, &mut view, |ui, scope| {
         draw_and_interact(
             ui,
@@ -3116,6 +3131,17 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
             state.view = centered_view(mn, mx, out.rect.size(), state.view.zoom);
         }
     }
+    let right = ui.available().max.x;
+    let hints_top = strip.max.y + preview_h;
+    canvas_hints(
+        ui,
+        Rect::from_min_max(
+            Pos2::new(strip.min.x, hints_top),
+            Pos2::new(right, hints_top + HintStrip::HEIGHT),
+        ),
+        state,
+        keymap,
+    );
     // The preview strip (ticket 06) paints its band under the canvas, then
     // its entity picker floats with the other transient surfaces.
     let mut anim_chip_rect: Option<(Rect, bool)> = None;
@@ -3128,7 +3154,6 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
             ui,
             band,
             state,
-            registry,
             anim,
             anim_instances,
         ));
@@ -3799,11 +3824,16 @@ fn draw_and_interact(
             true => keymap.dispatch(&ui.ctx().input, Context::Canvas),
             false => Default::default(),
         };
-        if asked == Some(FrameAsk::ActualSize) {
+        if let Some(FrameAsk::ActualSize | FrameAsk::Fields) = asked {
             let size = scope.rect().size();
             let middle = state.view.pan + size * (0.5 / state.view.zoom);
+            let selected = match asked {
+                Some(FrameAsk::Fields) => selection_bbox(state, &geoms),
+                _ => None,
+            };
+            let (min, max) = selected.unwrap_or((middle, middle));
             let zoom = 1.0f32.clamp(zoom_min, zoom_max);
-            *frame_request = Some(centered_view(middle, middle, size, zoom));
+            *frame_request = Some(centered_view(min, max, size, zoom));
         }
         let frame_all = framing.contains(&Action::FIT_GRAPH) || asked == Some(FrameAsk::All);
         let frame_sel =
@@ -7150,11 +7180,8 @@ fn node_menu(
         // The label counts the links; the name does not.
         ui.name_next("Break all links");
         let why = (links == 0).then_some("It has no links");
-        if ui.menu_item_blocked(format!("Break all links ({links})"), None, why) {
+        if ui.menu_item_blocked(format!("Break All Links ({links})"), None, why) {
             brk = true;
-        }
-        if menu_row_for(ui, keymap, Action::DELETE_SELECTION, "Delete", None) {
-            del = true;
         }
         // Selection operations: the node menu is where they belong, since
         // both act on what is selected rather than on where you clicked.
@@ -7175,6 +7202,11 @@ fn node_menu(
                     align = Some(mode);
                 }
             }
+        }
+        // What cannot be taken back by a look goes last, on its own.
+        ui.separator();
+        if menu_row_for(ui, keymap, Action::DELETE_SELECTION, "Delete", None) {
+            del = true;
         }
     });
     if let Some(mode) = align {
@@ -7214,10 +7246,10 @@ fn wire_menu(
     let mut brk = false;
     crusty_gui::widgets::context_menu_at(ui, "graph_wire_menu", open_at, |ui| {
         ui.menu_group_header("Wire");
-        if ui.menu_item("Add reroute") {
+        if ui.menu_item("Add Reroute") {
             add = true;
         }
-        if ui.menu_item("Break link") {
+        if ui.menu_item("Break Link") {
             brk = true;
         }
     });
@@ -7282,13 +7314,14 @@ fn annotation_menu(
                     anchor_to = Some(None);
                 }
             } else if ui.menu_item_blocked(
-                "Anchor to selected node",
+                "Anchor to Selected Node",
                 None,
                 (!one_node).then_some("Select one node for this"),
             ) {
                 anchor_to = Some(None); // resolved below from the selection
             }
         }
+        ui.separator();
         if menu_row_for(ui, keymap, Action::DELETE_SELECTION, "Delete", None) {
             delete = true;
         }
@@ -7974,21 +8007,30 @@ enum FrameAsk {
     Selection,
     /// The nodes at their own size, around what is in the middle now.
     ActualSize,
+    /// The nodes at their own size, around what is selected: where their
+    /// fields can be read again.
+    Fields,
 }
 
 fn frame_ask_id(state: &GraphEditorState) -> Id {
     Id::new("graph_frame_ask").with(&state.path)
 }
 
-/// A command as an icon, with its name and key in the tooltip. Returns
-/// whether it was clicked.
-/// The zoom of the canvas as a quiet button of the toolbar.
-fn zoom_button(ui: &mut Ui, rect: Rect, zoom: &str) -> bool {
+/// A command of the toolbar as quiet text: the zoom in the font of numbers,
+/// a command in that of words. `tip` is its name, and below it what it does.
+fn toolbar_text(
+    ui: &mut Ui,
+    rect: Rect,
+    name: &str,
+    text: &str,
+    family: FontFamily,
+    tip: (&str, &str),
+) -> bool {
     let st = ui.style();
-    let id = ui.alloc_id("graph_toolbar_zoom");
-    ui.name_next("zoom");
+    let id = ui.alloc_id(("graph_toolbar_text", name));
+    ui.name_next(name);
     let resp = ui.interact(id, rect);
-    ui.record(id, WidgetKind::Button, zoom, rect);
+    ui.record(id, WidgetKind::Button, text, rect);
     let color = match resp.hovered {
         true => st.palette.text,
         false => st.palette.text_secondary,
@@ -7996,22 +8038,28 @@ fn zoom_button(ui: &mut Ui, rect: Rect, zoom: &str) -> bool {
     if resp.hovered {
         ui.painter()
             .rect_filled(rect, st.rounding.small, st.palette.hover);
-        ui.tooltip_for(rect, "Zoom. Click for 100 %");
+        Tooltip::new(tip.0).meta(tip.1).show_for(ui, rect);
     }
-    let (px, mono) = (st.fonts.small, FontFamily::Mono);
-    let size = ui.painter().measure_text_family(zoom, px, None, mono);
+    let px = match family {
+        FontFamily::Mono => st.fonts.small,
+        _ => st.fonts.body,
+    };
+    let size = ui.painter().measure_text_family(text, px, None, family);
     let at = Pos2::new(rect.center().x - size.x * 0.5, rect.center().y - px * 0.62);
-    ui.painter().text_family(at, zoom, px, color, None, mono);
+    ui.painter().text_family(at, text, px, color, None, family);
     resp.clicked
 }
 
+/// A command as an icon, with its name and key in the first line of the
+/// tooltip and what it does below. `name` is what a script calls it. Returns
+/// whether it was clicked.
 fn toolbar_icon(
     ui: &mut Ui,
     state: &GraphEditorState,
     rect: Rect,
     icon: &str,
     name: &str,
-    key: Option<&str>,
+    tip: (&str, &str),
 ) -> bool {
     let st = ui.style();
     let id = ui.alloc_id(("graph_toolbar_icon", name));
@@ -8025,25 +8073,53 @@ fn toolbar_icon(
     if resp.hovered {
         ui.painter()
             .rect_filled(rect, st.rounding.small, st.palette.hover);
-        let tip = match key {
-            Some(key) => format!("{name} ({key})"),
-            None => name.to_string(),
-        };
-        ui.tooltip_for(rect, &tip);
+        Tooltip::new(tip.0).meta(tip.1).show_for(ui, rect);
     }
     if let Some(texture) = state.library.icon(icon) {
         paint_icon(ui, texture, rect.center(), rect.width() * 2.0 / 3.0, color);
     }
     resp.clicked
 }
+/// What the mouse and the keys do on the canvas, in the line under it. With a
+/// node selected that holds a graph of its own, how to get into it comes
+/// first: it is the one of them that cannot be found by trying.
+fn canvas_hints(ui: &mut Ui, rect: Rect, state: &GraphEditorState, keymap: &Keymap) {
+    let st = ui.style();
+    ui.painter()
+        .rect_filled(rect, Rounding::ZERO, st.palette.header);
+    let opens = state
+        .primary
+        .is_some_and(|id| state.file_descend_target(id).is_some() || state.is_inline_machine(id));
+    let fit = keymap.chord_label(Action::FRAME_SELECTION);
+    let mut hints = Vec::new();
+    if opens {
+        hints.push(("Double-click", "Open"));
+    }
+    hints.extend([
+        ("Right-click", "Add a node"),
+        ("Drag", "Select"),
+        ("Middle-drag", "Pan"),
+        ("Wheel", "Zoom"),
+    ]);
+    if let Some(key) = &fit {
+        hints.push((key, "Fit"));
+    }
+    let pad = st.spacing.padding;
+    let inside = Rect::from_min_max(
+        Pos2::new(rect.min.x + pad, rect.min.y),
+        Pos2::new(rect.max.x - pad, rect.max.y),
+    );
+    HintStrip::new(&hints).show_in(ui, inside);
+}
+
 /// Height of the PAUSED banner's row (GS-4), base units — the mockup's 32px
 /// bar plus the half-pad of breathing room that keeps it off the toolbar rule.
 const BANNER_H: f32 = 40.0;
 /// Breakpoint octagon radius, as a multiple of the pin radius (GS-4).
 const BREAK_BADGE_R: f32 = 1.15;
 
-/// The graph tab's toolbar: the commands for the view on the left (Fit all,
-/// Frame selection, the zoom) and where the document runs on the right.
+/// The graph tab's toolbar: the commands for the view on the left (Fit All,
+/// Fit Selection, the zoom) and where the document runs on the right.
 ///
 /// **No setting goes here.** A control from the Preferences ▸ Graph sections
 /// would become a competing settings surface — the panels doc's explicit
@@ -8077,22 +8153,37 @@ fn graph_toolbar(
     // The two commands for the view, which had their keys alone.
     let side = TOOLBAR_ICON * s;
     let mut x = rect.min.x + pad;
+    // What a script calls them stays; what a person reads is "Fit", as on
+    // the key.
     let views = [
-        (FrameAsk::All, "fullscreen", "Fit all", Action::FIT_GRAPH),
+        (
+            FrameAsk::All,
+            "fullscreen",
+            "Fit all",
+            ("Fit All", "Shows the whole graph."),
+            Action::FIT_GRAPH,
+        ),
         (
             FrameAsk::Selection,
             "focus",
             "Frame selection",
+            (
+                "Fit Selection",
+                "Shows what is selected, or the whole graph when nothing is.",
+            ),
             Action::FRAME_SELECTION,
         ),
     ];
-    for (ask, icon, name, action) in views {
+    for (ask, icon, name, (shown, does), action) in views {
         let button = Rect::from_min_size(
             Pos2::new(x, rect.center().y - side * 0.5),
             Vec2::splat(side),
         );
-        let key = keymap.chord_label(action);
-        if toolbar_icon(ui, state, button, icon, name, key.as_deref()) {
+        let title = match keymap.chord_label(action) {
+            Some(key) => format!("{shown} ({key})"),
+            None => shown.to_string(),
+        };
+        if toolbar_icon(ui, state, button, icon, name, (&title, does)) {
             let id = frame_ask_id(state);
             ui.ctx_mut().memory.data_insert(id, ask);
         }
@@ -8108,9 +8199,28 @@ fn graph_toolbar(
         Pos2::new(x + 2.0 * s, rect.center().y - side * 0.5),
         Vec2::new(zoom_w + 12.0 * s, side),
     );
-    if zoom_button(ui, button, &zoom) {
+    let tip = ("Zoom", "Click for 100 %.");
+    if toolbar_text(ui, button, "zoom", &zoom, FontFamily::Mono, tip) {
         let id = frame_ask_id(state);
         ui.ctx_mut().memory.data_insert(id, FrameAsk::ActualSize);
+    }
+    // Zoomed out so far that the nodes show no values: said here, with the
+    // way back, or the empty boxes look like a fault.
+    if !ZoomLod::from_zoom(state.view.zoom).values() {
+        let text = "Show Fields";
+        let text_w = ui.painter().measure_text(text, st.fonts.body, None).x;
+        let button = Rect::from_min_size(
+            Pos2::new(button.max.x + 4.0 * s, button.min.y),
+            Vec2::new(text_w + 16.0 * s, side),
+        );
+        let tip = (
+            text,
+            "The values of the nodes are hidden at this size. Goes to 100 %, on what is selected.",
+        );
+        if toolbar_text(ui, button, "show fields", text, FontFamily::Ui, tip) {
+            let id = frame_ask_id(state);
+            ui.ctx_mut().memory.data_insert(id, FrameAsk::Fields);
+        }
     }
 
     // Realm chip. A *node's* Shared realm prints nothing; the graph's realm
@@ -8752,7 +8862,6 @@ fn anim_preview_strip(
     ui: &mut Ui,
     band: Rect,
     state: &mut GraphEditorState,
-    registry: &NodeRegistry,
     anim: Option<&AnimPreview>,
     instances: &[ExecInstance],
 ) -> (Rect, bool) {
@@ -8880,7 +8989,7 @@ fn anim_preview_strip(
     // Controls, only for a live binding: sliders against a refused runtime
     // (or nothing) would be dead weight pretending to work.
     if let Some(a) = anim.filter(|a| a.disabled.is_none()) {
-        anim_param_controls(ui, band, chip.max.x + pad * 2.0, state, registry, a);
+        anim_param_controls(ui, band, chip.max.x + pad * 2.0, state, a);
     }
     (chip, just_opened)
 }
@@ -8893,10 +9002,9 @@ fn anim_param_controls(
     band: Rect,
     x0: f32,
     state: &mut GraphEditorState,
-    registry: &NodeRegistry,
     a: &AnimPreview,
 ) {
-    use crate::engine::animation::graph::{trigger_pin_type, ParamValue};
+    use crate::engine::animation::graph::ParamValue;
     let st = ui.style();
     let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
     let pad = BASE_PAD_X * s;
@@ -8905,7 +9013,6 @@ fn anim_param_controls(
     let seg_h = st.metrics.control_height.min(band.height() - 6.0 * s);
     let field_w = PREVIEW_FIELD_W * s;
     let fire_label = "Trigger";
-    let trigger_col = pin_color(Some(registry), &trigger_pin_type());
     let mut x = x0;
 
     for (i, p) in a.params.iter().enumerate() {
@@ -9028,45 +9135,16 @@ fn anim_param_controls(
                     None,
                 );
                 x += label_w + pad * 0.75;
-                // FIRE holds the trigger's ember while the shot is buffered
-                // — lit until a transition consumes it, read, not
-                // remembered.
                 let b = Rect::from_min_size(
                     Pos2::new(x, cy - seg_h * 0.5),
                     Vec2::new(fire_w + pad * 1.6, seg_h),
                 );
-                let id = ui.alloc_id(("anim_preview_fire", p.slug.as_str()));
+                // The button every other panel has: lit while the shot waits.
                 let resp = ui.named("params", |ui| {
                     ui.name_next(&p.slug);
-                    let resp = ui.interact(id, b);
-                    if let Some(node) = ui.record(id, WidgetKind::Button, fire_label, b) {
-                        node.checked = Some(lit);
-                    }
-                    resp
+                    let fire = Button::new(fire_label).toggled(lit).takes_focus(false);
+                    fire.at(b).show(ui)
                 });
-                let (fill, stroke, text_col) = if lit {
-                    (trigger_col.with_alpha(0.18), trigger_col, trigger_col)
-                } else if resp.hovered {
-                    (st.palette.hover, st.palette.stroke_strong, st.palette.text)
-                } else {
-                    (
-                        Color::TRANSPARENT,
-                        st.palette.stroke,
-                        st.palette.text_secondary,
-                    )
-                };
-                {
-                    let mut painter = ui.painter();
-                    painter.rect_filled(b, st.rounding.small, fill);
-                    painter.rect_stroke(b, st.rounding.small, st.metrics.border, stroke);
-                    painter.text(
-                        Pos2::new(b.min.x + pad * 0.8, b.center().y - px * 0.62),
-                        fire_label,
-                        px,
-                        text_col,
-                        None,
-                    );
-                }
                 if resp.hovered {
                     let tip = match lit {
                         true => format!("Trigger {label}: set until a transition uses it"),
@@ -10006,9 +10084,9 @@ pub(super) fn variables_panel(
                                 }
                                 if resp.hovered && over_gutter && !dragged {
                                     let tip = match uses[i] {
-                                        0 => "Not used".to_string(),
-                                        1 => "Used once. Click to show where.".to_string(),
-                                        n => format!("Used {n} times. Click to go through them."),
+                                        0 => "Not used in this graph".to_string(),
+                                        1 => "Used once. Click to go there.".to_string(),
+                                        n => format!("Used {n} times. Click to go to the next."),
                                     };
                                     ui.tooltip_for(gutter, &tip);
                                 }
@@ -10384,14 +10462,16 @@ fn var_row(
     // Type dot: the pin's own colour, so a row and the pin it drops as are
     // recognisably the same thing.
     let c = VARS_CHIP * s * 0.8;
-    p.rect_filled(
-        Rect::from_center_size(
-            Pos2::new(rect.min.x + pad * 0.75 + c * 0.5, top.center().y),
-            Vec2::splat(c),
-        ),
-        Rounding::same(c * 0.5),
-        pin_color(Some(registry), &decl.ty),
-    );
+    let dot = Pos2::new(rect.min.x + pad * 0.75 + c * 0.5, top.center().y);
+    let dot_col = pin_color(Some(registry), &decl.ty);
+    // A Trigger has the color of a Bool, which it is while it waits: a ring
+    // tells the two apart.
+    if decl.ty == crate::engine::animation::graph::trigger_pin_type() {
+        let line = st.metrics.border * 1.5;
+        p.circle_stroke(dot, (c - line) * 0.5, line, dot_col);
+    } else {
+        p.circle_filled(dot, c * 0.5, dot_col);
+    }
     // Usage gutter — hover swaps the count for the locate mark.
     let gutter_w = VARS_GUTTER * s;
     let count = format!("{}\u{d7}", uses);
@@ -10495,16 +10575,6 @@ fn var_row(
             status.warning,
             None,
         );
-    }
-    // What the number at the end counts, and what a click there does.
-    if over_gutter {
-        let gutter = Rect::from_min_max(Pos2::new(rect.max.x - gutter_w, rect.min.y), rect.max);
-        let tip = match uses {
-            0 => "Not used in this graph".to_string(),
-            1 => "Used 1 time. Click to go there.".to_string(),
-            n => format!("Used {n} times. Click to go to the next."),
-        };
-        ui.tooltip_for(gutter, &tip);
     }
 }
 
@@ -13213,6 +13283,7 @@ fn draw_nodes(
                 Vec2::new(srect.width(), (L4_BAR_H * m.scale * zoom).max(1.0)),
             );
             p.rect_filled(bar, Rounding::ZERO, tone.line);
+            far_name(&mut p, g, srect, m, fade(st.palette.text_secondary, dim, canvas_color(st)));
             continue;
         }
 
@@ -13524,6 +13595,9 @@ fn draw_nodes(
             }
         }
 
+        if !lod.glyphs() {
+            far_name(&mut p, g, srect, m, fade(st.palette.text_secondary, dim, bg));
+        }
         if !lod.rows() {
             continue;
         }
@@ -15092,9 +15166,8 @@ fn start_node(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<((Vec2, Ve
         return Some((end, OpensAt::Right));
     }
     let is_start = |g: &NodeGeom| {
-        let exec = |p: &&PinGeom| p.ty == PinType::Exec;
-        g.pins.iter().filter(exec).any(|p| p.output && p.connected)
-            && !g.pins.iter().filter(exec).any(|p| !p.output)
+        let runs = |p: &PinGeom| p.ty == PinType::Exec && p.output && p.connected;
+        g.is_event() && g.pins.iter().any(runs)
     };
     let left = |a: &&NodeGeom, b: &&NodeGeom| {
         (a.rect.min.x.total_cmp(&b.rect.min.x)).then(a.rect.min.y.total_cmp(&b.rect.min.y))
@@ -15106,6 +15179,21 @@ fn start_node(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<((Vec2, Ve
         .or_else(|| nodes().filter(|g| is_start(g)).min_by(left))
         .or_else(|| nodes().min_by(left));
     Some((geoms_bbox(start.into_iter())?, OpensAt::Left))
+}
+
+/// Size of the name an event keeps when its node is too small to read, base
+/// units: it does not shrink with the zoom.
+const FAR_NAME_PX: f32 = 11.0;
+
+/// The name of an event above its node, when the node is only a block of
+/// color: where a script starts is what a reader looks for first.
+fn far_name(p: &mut Painter, g: &NodeGeom, srect: Rect, m: &GraphMetrics, color: Color) {
+    if !g.is_event() {
+        return;
+    }
+    let px = FAR_NAME_PX * m.scale;
+    let at = Pos2::new(srect.min.x, srect.min.y - px * 1.5);
+    p.text(at, &g.title, px, color, None);
 }
 
 /// Bbox of whatever is currently selected — nodes, or the selected comment /
@@ -15819,8 +15907,8 @@ mod tests {
         assert_eq!(ZoomLod::from_zoom(0.83), ZoomLod::L0); // user-report zoom: editable
         assert_eq!(ZoomLod::from_zoom(0.599), ZoomLod::L1);
         assert_eq!(ZoomLod::from_zoom(0.60), ZoomLod::L0);
-        assert_eq!(ZoomLod::from_zoom(0.55), ZoomLod::L1);
-        assert_eq!(ZoomLod::from_zoom(0.549), ZoomLod::L2);
+        assert_eq!(ZoomLod::from_zoom(0.45), ZoomLod::L1);
+        assert_eq!(ZoomLod::from_zoom(0.449), ZoomLod::L2);
         assert_eq!(ZoomLod::from_zoom(0.35), ZoomLod::L2);
         assert_eq!(ZoomLod::from_zoom(0.349), ZoomLod::L3);
         assert_eq!(ZoomLod::from_zoom(0.15), ZoomLod::L3);
@@ -16306,7 +16394,8 @@ mod tests {
         };
         assert_eq!(g.body_rect(ZoomLod::L2, &m).height(), 120.0);
         assert_eq!(g.body_rect(ZoomLod::L0, &m).height(), 120.0);
-        assert!((g.body_rect(ZoomLod::L3, &m).height() - m.header_h).abs() < 1e-6);
+        // The outline stays while a wire can be followed to it.
+        assert_eq!(g.body_rect(ZoomLod::L3, &m).height(), 120.0);
         assert!((g.body_rect(ZoomLod::L4, &m).height() - m.header_h).abs() < 1e-6);
     }
 

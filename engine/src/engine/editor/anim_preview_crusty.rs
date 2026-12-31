@@ -150,7 +150,6 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
         .rect_filled(bar, 0.0, st.palette.panel.with_alpha(0.85));
     let bh = (bar.height() - 6.0 * s).min(st.metrics.control_height);
     let mut clock_x = bar.min.x + pad;
-    let mut bar_used = 0.0;
     if let Some(playing) = playing {
         let brect = Rect::from_min_size(
             Pos2::new(bar.min.x + pad, bar.center().y - bh * 0.5),
@@ -186,23 +185,20 @@ pub fn skinned_preview_pane(ui: &mut Ui, rect: Rect, s: f32, id: Id, ctx: Previe
             *playing = !*playing;
         }
         clock_x = brect.max.x + pad;
-        bar_used = brect.width();
     }
     let clock = format!("{time:.2} s");
-    let mut p = ui.painter();
-    p.text_family(
-        Pos2::new(clock_x, bar.center().y - st.fonts.small * 0.62),
-        &clock,
-        st.fonts.small,
-        st.palette.text_secondary,
-        None,
-        FontFamily::Mono,
-    );
-    let hints = HintStrip::new(ORBIT_HINTS);
-    let hints_w = hints.width(ui);
-    if camera_hints && bar.width() > bar_used + hints_w + pad * 6.0 + 80.0 * s {
-        let left = Pos2::new(bar.max.x - pad - hints_w, bar.min.y);
-        hints.show_in(ui, Rect::from_min_max(left, bar.max));
+    let (small, mono) = (st.fonts.small, FontFamily::Mono);
+    let at = Pos2::new(clock_x, bar.center().y - small * 0.62);
+    let color = st.palette.text_secondary;
+    ui.painter().text_family(at, &clock, small, color, None, mono);
+    // The room of a long clock, so that the hints stand still while it runs.
+    let clock_w = ui.painter().measure_text_family("000.00 s", small, None, mono);
+    // As many of the hints as the bar has room for, the most useful first: a
+    // narrow pane said nothing of how to turn the camera.
+    if camera_hints {
+        let left = Pos2::new(clock_x + clock_w.x + pad * 2.0, bar.min.y);
+        let room = Rect::from_min_max(left, Pos2::new(bar.max.x - pad, bar.max.y));
+        HintStrip::new(ORBIT_HINTS).show_in(ui, room);
     }
 }
 

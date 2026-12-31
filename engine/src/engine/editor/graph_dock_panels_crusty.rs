@@ -23,8 +23,8 @@ use crusty_gui::widgets::{ComboBox, ScrollArea, SelectableValue, TextEdit};
 use super::anim_preview::AnimPreview;
 use super::graph_bone_figure::{moved_bones, paint_figure};
 use super::graph_editor::{
-    alias_name, pin_type_label, prop_display, variable_use_nodes, DetailsRename, GraphDomain,
-    GraphEditorState,
+    alias_name, pin_type_label, prop_display, variable_use_nodes, CanvasScope, DetailsRename,
+    GraphDomain, GraphEditorState,
 };
 use super::graph_editor_crusty::{
     anim_state_name, config_rows, inline_widget, is_changed, is_input_changed, node_doc, pick_of,
@@ -245,9 +245,17 @@ fn summary_body(
         1 => format!("1 {one}"),
         n => format!("{n} {one}s"),
     };
+    // The nodes of this canvas first: a count of all of them names more than
+    // can be seen, without a word on where the others are.
+    let (here, elsewhere) = state.nodes_here_and_elsewhere();
+    let elsewhere = match (elsewhere, state.scope) {
+        (0, _) => String::new(),
+        (n, CanvasScope::Pipeline) => format!(" \u{b7} {n} inside State Machine"),
+        (n, CanvasScope::Machine) => format!(" \u{b7} {n} outside State Machine"),
+    };
     let size = format!(
-        "{} \u{b7} {}",
-        count(state.doc.nodes.len(), "node"),
+        "{}{elsewhere} \u{b7} {}",
+        count(here, "node"),
         count(state.doc.variables.len(), "variable"),
     );
     paragraph(ui, &size, st.palette.text_secondary, st);

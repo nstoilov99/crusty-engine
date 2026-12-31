@@ -26,7 +26,7 @@ impl NetPlayMode {
 
 /// Persisted inside the editor layout file (`#[serde(default)]`, so old
 /// layouts still parse). Defaults mirror `net_config.ron` defaults, so
-/// "Join a server" against `cargo xtask host` works with zero config.
+/// "Join a Server" against `cargo xtask host` works with zero config.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaySettings {

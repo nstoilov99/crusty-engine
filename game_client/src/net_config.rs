@@ -44,7 +44,7 @@ fn resolve_addr(positionals: &[String], cfg: &NetConfig) -> ModuleAddr {
 
 /// The address of `--connect [host [module]]`; what is missing there comes
 /// from `net_config.ron` beside the exe, then from the compiled defaults
-/// (M9 D1). The editor pre-fills its "Join a server" settings with it (M9.6).
+/// (M9 D1). The editor pre-fills its "Join a Server" settings with it (M9.6).
 pub fn connect_addr(args: &[String]) -> Option<ModuleAddr> {
     let idx = args.iter().position(|a| a == "--connect")?;
     // Positionals stop at the first `--flag` so e.g. `--connect --net-id b`

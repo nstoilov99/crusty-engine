@@ -2715,6 +2715,19 @@ impl GraphEditorState {
         self.set_scope(scope, registry)
     }
 
+    /// How many nodes the canvas shows, and how many are on the other one:
+    /// inside the State Machine, or around it. The count of the document is
+    /// their sum, of which a reader sees only the first.
+    pub fn nodes_here_and_elsewhere(&self) -> (usize, usize) {
+        let all = self.doc.nodes.len();
+        if !self.domain.is_animation() {
+            return (all, 0);
+        }
+        let here = |n: &&NodeInst| CanvasScope::of_type(&n.type_id) == self.scope;
+        let here = self.doc.nodes.iter().filter(here).count();
+        (here, all - here)
+    }
+
     /// The pipeline canvas's pan/zoom, whichever scope shows — what the
     /// per-user sidecar remembers as the *file's* view.
     pub fn pipeline_view(&self) -> CanvasView {
