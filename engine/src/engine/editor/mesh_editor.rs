@@ -435,6 +435,10 @@ impl MeshPreviewState {
         let view = look_at(self.camera_position(), self.orbit_target, Vec3::Z);
         if let Some(bind) = &self.bind {
             self.orbit_distance = fit_distance(bind.size, view, aspect);
+        } else {
+            // Animated previews know only their bounding sphere.
+            let slope = 22.5_f32.to_radians().tan() * aspect.clamp(0.01, 1.0);
+            self.orbit_distance = self.mesh_radius * 1.1 / slope.atan().sin();
         }
     }
 

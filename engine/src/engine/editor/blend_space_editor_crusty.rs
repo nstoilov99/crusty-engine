@@ -5,7 +5,7 @@ use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetSlot;
 use super::document_frame::{section, DocumentFrame};
 use super::graph_editor::GraphEditorState;
-use super::mesh_editor_crusty::ORBIT_HINTS;
+use super::mesh_editor_crusty::ORBIT_FRAME_HINTS;
 use crate::engine::assets::{asset_type::AssetType, AssetId};
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -109,9 +109,10 @@ pub fn blend_space_editor_panel(
             ("Diamond", "Drag to preview"),
             ("Shift", "Move freely"),
             ("Esc", "Clear preview"),
-            ORBIT_HINTS[0],
-            ORBIT_HINTS[1],
-            ORBIT_HINTS[2],
+            ORBIT_FRAME_HINTS[0],
+            ORBIT_FRAME_HINTS[1],
+            ORBIT_FRAME_HINTS[2],
+            ORBIT_FRAME_HINTS[3],
         ],
     };
     let mut fields = AssetFields {
@@ -703,8 +704,7 @@ fn splitter(ui: &mut Ui, bar: Rect, column: Rect, s: f32, state: &mut BlendSpace
     );
 }
 
-/// The 3D preview (ticket 08): the shared skinned pane over the tab's own
-/// machine — the chip names the mesh and the axis readout.
+/// The shared 3D preview, with editable axes in the playback bar.
 fn preview_pane(
     ui: &mut Ui,
     rect: Rect,
@@ -736,8 +736,23 @@ fn preview_pane(
     );
     let h = ui.style().metrics.control_height;
     let bar_y = rect.max.y - PREVIEW_BAR_H * s * 0.5;
+    let frame =
+        Rect::from_center_size(Pos2::new(rect.max.x - h * 0.5 - 8.0, bar_y), Vec2::splat(h));
+    if let Some(gpu) = pv.gpu.as_mut().filter(|_| pv.status.is_none()) {
+        ui.name_next("frame");
+        if Button::new("")
+            .at(frame)
+            .icon(icons.get("focus").copied())
+            .ghost()
+            .tooltip("Frame (F)")
+            .show(ui)
+            .clicked
+        {
+            gpu.frame();
+        }
+    }
     let axes = state.doc.active_axes();
-    let available = (rect.width() - 110.0).max(0.0) / axes.len() as f32;
+    let available = (frame.min.x - rect.min.x - 110.0).max(0.0) / axes.len() as f32;
     let width = available.min(172.0);
     let mut edited = false;
     for (i, axis) in axes.iter().enumerate() {
@@ -1573,7 +1588,15 @@ fn handle_panel_keys(
     out: &mut BlendSpaceEditorOutput,
 ) {
     let input = &ui.ctx().input;
-    if ui.ctx().text_focused() || ui.ctx().modal_any_open() || !handle_shortcuts {
+    if ui.ctx().text_focused() || ui.ctx().modal_any_open() {
+        return;
+    }
+    if input.modifiers.is_empty() && input.key_pressed(UiKey::Char('f')) {
+        if let Some(gpu) = &mut state.preview.gpu {
+            gpu.frame();
+        }
+    }
+    if !handle_shortcuts {
         return;
     }
     let ctrl = input.modifiers == Modifiers::CTRL;
