@@ -909,3 +909,84 @@ fn a_coarse_figure_has_the_shadow_of_the_whole_one() {
         }
     }
 }
+
+#[test]
+fn props_have_the_same_picture_motion_and_shadow_as_entities() {
+    use crate::engine::rendering::rendering_3d::PropArena;
+    use game_shared::props::Prop;
+
+    let Some((mut stage, probe, cube)) = sunny() else {
+        return;
+    };
+    let origin = Vec3::new(2000.0, -3000.0, 40.0);
+    let at = |y| Prop {
+        place: origin + Vec3::new(6.0, y, 1.7),
+        size: 1.25,
+        heading: Vec2::new(0.6, 0.8),
+        kind: 0,
+    };
+    let props = [at(-2.0), at(2.0), at(0.0)];
+    let [a, b, c] = some_entities();
+    let things = [a, b, c]
+        .into_iter()
+        .zip(props)
+        .map(|(entity, prop)| thing(entity, &cube, prop.matrix()))
+        .collect::<Vec<_>>();
+    let mut material = stage.materials.fallback().clone();
+    material.base_color_factor = [0.2, 0.6, 0.8, 1.0];
+    stage.materials.insert("stone", Some(material), Vec::new());
+    stage.materials.update().unwrap();
+    stage.material = stage.materials.index("stone").unwrap();
+    let points: Vec<_> = (-32..32)
+        .map(|i| Point {
+            position: props[0].place + LIGHT * 2.0 + Vec3::Y * (i as f32 * 0.05),
+            normal: -LIGHT,
+        })
+        .collect();
+    let picture = |stage: &Stage| {
+        let shade: Vec<_> = probe.shades(stage, &points).iter().map(|p| p.sun).collect();
+        (stage.picture(), stage.velocity(), shade)
+    };
+    let camera = |frame: usize| walker(origin + Vec3::Y * (0.1 * frame as f32));
+    let mut reference = Vec::new();
+    for frame in 0..4 {
+        let first = usize::from(frame == 2);
+        stage.draw(&camera(frame), &things[first..]);
+        reference.push(picture(&stage));
+    }
+    assert!(reference[0].2.iter().any(|&s| s < 0.1));
+    assert!(reference[0].2.iter().any(|&s| s > 0.9));
+    assert!(super::longest(&reference[1].1) > 1.0);
+
+    stage.renderer.forget_last_frame();
+    let world = || {
+        PropArena::new(
+            stage.gpu.geometry.clone(),
+            &[(0, &cube)],
+            [&[1][..]; 2],
+            Vec3::ZERO,
+        )
+        .unwrap()
+    };
+    let mut arena = world();
+    for (id, &prop) in props[..2].iter().enumerate() {
+        arena
+            .add(arena.stager().stage(id, vec![prop]).unwrap())
+            .unwrap();
+    }
+    for (frame, (color, velocity, shadow)) in reference.into_iter().enumerate() {
+        if frame == 2 {
+            arena.hide(0).unwrap();
+        }
+        if frame == 3 {
+            arena.show(0).unwrap();
+        }
+        stage.props = Some(arena.frame(&stage.list, vec![stage.material]).unwrap());
+        stage.draw(&camera(frame), &things[2..]);
+        assert_eq!(stage.seen()[0].instances, if frame == 2 { 2 } else { 3 });
+        let (rgb, motion, shade) = picture(&stage);
+        assert!(rgb == color, "color in frame {frame}");
+        assert!(motion == velocity, "velocity in frame {frame}");
+        assert_eq!(shade, shadow, "shadow in frame {frame}");
+    }
+}

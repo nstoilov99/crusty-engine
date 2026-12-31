@@ -36,7 +36,7 @@ use crate::engine::rendering::rendering_3d::shadow::{
 use crate::engine::rendering::rendering_3d::skinning::{
     FrameRegions, InstanceData, SkinnedPaletteFrame, CASTS_SHADOWS, NO_LAST, RECEIVES_SHADOWS,
 };
-use crate::engine::rendering::rendering_3d::{DrawnSky, LocalLight, MaterialTable};
+use crate::engine::rendering::rendering_3d::{DrawnSky, FrameProps, LocalLight, MaterialTable};
 use glam::{Mat4, Vec2, Vec3};
 use smallvec::smallvec;
 use std::collections::HashMap;
@@ -127,6 +127,8 @@ struct MeshBindings<'a> {
     /// of the last frame. `None` for the shadow pass, which has no such
     /// bindings.
     last: Option<&'a FrameRegions>,
+    props: &'a Subbuffer<[u8]>,
+    prop_materials: Option<&'a Subbuffer<[u8]>>,
 }
 
 impl MeshBindings<'_> {
@@ -138,10 +140,12 @@ impl MeshBindings<'_> {
         [self.palette, self.uniforms, self.instances, self.visible]
             .into_iter()
             .chain(last.into_iter().flatten())
+            .chain([self.props])
+            .chain(self.prop_materials)
     }
 
-    fn key(&self) -> [BoundBuffer; 6] {
-        let mut key = [(0, 0); 6];
+    fn key(&self) -> [BoundBuffer; 8] {
+        let mut key = [(0, 0); 8];
         for (slot, buffer) in key.iter_mut().zip(self.buffers()) {
             *slot = (Arc::as_ptr(buffer.buffer()) as usize, buffer.offset());
         }
@@ -155,7 +159,7 @@ impl MeshBindings<'_> {
 #[derive(Default)]
 struct PassMeshSet {
     /// The buffers in the set, by binding.
-    sets: [Option<([BoundBuffer; 6], Arc<DescriptorSet>)>; FRAME_SLOTS],
+    sets: [Option<([BoundBuffer; 8], Arc<DescriptorSet>)>; FRAME_SLOTS],
 }
 
 impl PassMeshSet {
@@ -187,6 +191,8 @@ impl PassMeshSet {
 }
 
 struct MeshSetCache {
+    /// A cascade can be off for the rest of the run. Its sets must let go of an old world too.
+    arena: Option<usize>,
     geometry: PassMeshSet,
     /// One for each cascade.
     shadow: [PassMeshSet; CASCADES],
@@ -240,6 +246,7 @@ impl MeshSetCache {
             }],
         )?;
         Ok(Self {
+            arena: None,
             geometry: PassMeshSet::default(),
             shadow: Default::default(),
             identity_region,
@@ -950,6 +957,7 @@ impl DeferredRenderer {
         local_lights: &[LocalLight],
         has_clusters: bool,
         meshes: &[DrawnMesh],
+        props: Option<&FrameProps>,
         views: &[CullView],
     ) -> Result<PreparedFrame, Box<dyn std::error::Error>> {
         let (region, instances, slot, last) = match palette {
@@ -992,8 +1000,16 @@ impl DeferredRenderer {
             self.frame_set
                 .write_local_lights(slot, camera_position, local_lights, has_clusters)?
                 as u32;
-        let draws = self.cull.record(builder, slot, &instances, meshes, views)?;
+        let draws = self
+            .cull
+            .record(builder, slot, &instances, meshes, views, props)?;
 
+        let arena = props.map(|p| Arc::as_ptr(p.snapshot.buffer().buffer()) as usize);
+        if arena != self.mesh_sets.arena {
+            self.mesh_sets.geometry = PassMeshSet::default();
+            self.mesh_sets.shadow = Default::default();
+            self.mesh_sets.arena = arena;
+        }
         let camera_visible = draws
             .visible(CAMERA_VIEW)
             .ok_or("the camera's view was not culled")?;
@@ -1008,6 +1024,8 @@ impl DeferredRenderer {
                 uniforms,
                 instances,
                 visible: camera_visible.as_bytes(),
+                props: &draws.props,
+                prop_materials: Some(&draws.prop_materials),
                 last: Some(&last),
             },
         )?;
@@ -1025,6 +1043,8 @@ impl DeferredRenderer {
                     uniforms,
                     instances,
                     visible: visible.as_bytes(),
+                    props: &draws.props,
+                    prop_materials: None,
                     last: None,
                 },
             )?);
@@ -1041,6 +1061,7 @@ impl DeferredRenderer {
     /// not shown, or one between them was not rendered.
     pub fn forget_last_frame(&mut self) {
         self.last_camera = None;
+        self.cull.forget_last_frame();
         self.outline_pass.forget_mask();
     }
 
@@ -1052,6 +1073,7 @@ impl DeferredRenderer {
     pub fn render(
         &mut self,
         meshes: &[DrawnMesh],
+        props: Option<&FrameProps>,
         materials: &MaterialTable,
         light: &SceneLight,
         sky: Option<&DrawnSky>,
@@ -1153,6 +1175,7 @@ impl DeferredRenderer {
                 local_lights,
                 has_clusters,
                 meshes,
+                props,
                 &views,
             )?
         };
@@ -2712,6 +2735,7 @@ mod tests {
         target: Arc<Image>,
         skinning: SkinningBackend,
         list: DrawList,
+        props: Option<FrameProps>,
         settings: PostProcessingSettings,
         shadows: ShadowSettings,
         debug_view: DebugView,
@@ -2765,6 +2789,7 @@ mod tests {
                 target: Self::target(&gpu, SIZE),
                 skinning: SkinningBackend::new(gpu.memory_allocator.clone()).expect("rings"),
                 list: DrawList::default(),
+                props: None,
                 settings: PostProcessingSettings::default(),
                 shadows: ShadowSettings::default(),
                 debug_view: DebugView::None,
@@ -2898,6 +2923,7 @@ mod tests {
                 .renderer
                 .render(
                     &drawn.meshes,
+                    self.props.as_ref(),
                     self.materials.table(),
                     &self.light,
                     self.sky.as_ref(),

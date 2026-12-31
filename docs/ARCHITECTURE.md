@@ -1072,7 +1072,7 @@ the very packet it is building. Both indices derive from the one packet counter
   has finished the frame: once for a saved scene. A worker of the thumbnail cache writes
   them to `.thumbnails/` (`scene_pictures.rs`).
 - **Uploads cross outside the packet** (`GeometryStore`, `TextureUploads`): the
-  main thread adds a mesh or a texture, the render thread copies it in a
+  main thread adds a mesh, a page of props or a texture, the render thread copies it in a
   submission of its own before the next frame it submits. In the store and not in
   a packet, so a dropped packet loses no upload. Both are in `GpuContext`, beside
   the queue they depend on. The `GeometryStore` is the one part of `rendering/3d`
@@ -1108,6 +1108,11 @@ element 0 of every palette region).
   The packet carries one `DrawnMesh` for each mesh in it: its place in the
   shared blocks, its local bounds, its number of instances. An instance names
   its mesh and its rank among that mesh's instances.
+- **Props stay in one buffer per world** (`3d/props.rs`). A worker stages a list, the main thread
+  adds it to the `PropArena` once. The packet shares a snapshot of the pages to draw and carries
+  the material index of each kind. The manifest gives each page its range and each kind its
+  ranks before any list arrives. Kinds come first in the mesh table. Test and list each run
+  a second time over groups of 64 on the pages present. Both dispatches feed the same draws.
 - **The GPU culls** (`3d/gpu_cull.rs`, `shaders/cull/`) for a list of views, now
   the camera and the four cascades of the sun's shadow. Five compute passes: test each instance's box,
   choose its level and set a bit at (mesh, level, rank); count the bits, in two steps; write each seen
@@ -1122,7 +1127,7 @@ element 0 of every palette region).
   An import and the cook make them and write them into the `.mesh`; the engine's own shapes get theirs when they
   are uploaded. Where two materials of a model meet, all corners stay (`Model::levels`).
 - **One call for each block and view:** `draw_indexed_indirect_count`. The
-  vertex shaders read `instances[visible[gl_InstanceIndex]]`; the geometry pass
+  vertex shaders look up the instance or prop in `visible[gl_InstanceIndex]`; the geometry pass
   and each cascade have a set of their own, with their view's part of `visible`.
 - **Skinned meshes** keep the bounds of their bind pose for the camera, and are
   always drawn into every cascade. The camera draws them whole. Their levels for the cascades come from
@@ -1136,9 +1141,9 @@ element 0 of every palette region).
   (`deferred/frame_uniforms.rs`), and a cascade's pass gets its number. There is one
   buffer per ring slot, which the renderer writes from `packet.camera`, `packet.light_data`
   and `packet.shadows`. Geometry, shadow, SSAO, lighting and the debug views all read them. Set 0 is `{palette region, frame
-  uniforms, instance region, visible instances}`, and in the geometry pass the
-  last frame's palette and instance regions too, bound once per pass; descriptor sets are cached
-  per slot and rebuilt only on ring growth. The
+  uniforms, instance region, visible instances, prop arena}`. The geometry pass also binds
+  the last frame's palette and instance regions and the prop material indices. Each slot
+  keeps its sets until a buffer changes. The
   editor thumbnail/preview paths (`thumbnail_vs.glsl`) keep their own
   push-constant shader with fresh one-off buffers — single-mesh draws,
   nothing to batch, no ring discipline needed.

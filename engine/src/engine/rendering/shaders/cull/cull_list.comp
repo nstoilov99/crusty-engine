@@ -5,9 +5,9 @@
 layout(local_size_x = 64) in;
 
 void main() {
-    uint index = invocation_index();
-    if (index >= push.instance_count) return;
-    InstanceData instance = instances[index];
+    uint index;
+    InstanceData instance;
+    if (!item(index, instance)) return;
     uint level_count = meshes[instance.mesh].level_count;
     for (uint view = 0; view < push.view_count; view++) {
         for (uint level = 0; level < level_count; level++) {

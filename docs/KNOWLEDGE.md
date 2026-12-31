@@ -1958,7 +1958,12 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   driver's. The buffers have room for every instance in every view, and each
   frame in flight has its own (`SlotBuffers`).
 - **`gl_InstanceIndex` is a place in `visible`,** not an instance. A new
-  shader that draws the scene reads `instances[visible[gl_InstanceIndex]]`.
+  shader that draws the scene checks bit 31 of that entry. Clear means a ring instance.
+  Set means a prop in the low 30 bits. Bit 30 says its page has no history.
+- **A page comes back with `PropArena::show`,** without another read or upload. Only the
+  render thread knows which pages the last frame drew. Reloading even the same world needs
+  another arena. Keep each kind's material wanted and get its index after `MaterialStore::update`:
+  an index stored with the page could name another material next frame.
 - **An object that vanishes at the edge of the screen has wrong bounds.** The
   GPU tests `GpuMesh::aabb_min` and `aabb_max`, turned into the world by the
   instance's matrix.

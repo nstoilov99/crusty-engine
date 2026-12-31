@@ -43,9 +43,9 @@ float largest_scale(mat3 axes) {
 }
 
 void main() {
-    uint index = invocation_index();
-    if (index >= push.instance_count) return;
-    InstanceData instance = instances[index];
+    uint index;
+    InstanceData instance;
+    if (!item(index, instance)) return;
     Mesh mesh = meshes[instance.mesh];
     mat3 axes = mat3(instance.model);
     vec3 center = axes * mesh.center;
