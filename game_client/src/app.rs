@@ -7902,9 +7902,12 @@ impl App {
                 .push(LogMessage::warning(format!("Streaming: {warning}")));
         }
         if let Some(reason) = &report.disabled {
-            self.editor.console.messages.push(LogMessage::info(format!(
-                "Streaming inactive ({reason}) — monolithic collision load"
-            )));
+            let message = if reason.starts_with("no world manifest") {
+                "No streamed world for this scene. Loading all collision at once.".into()
+            } else {
+                format!("Streaming disabled ({reason}). Loading all collision at once.")
+            };
+            self.editor.console.messages.push(LogMessage::info(message));
             self.reload_collision_world(scene_relative);
             return;
         }
@@ -7951,9 +7954,18 @@ impl App {
                 .messages
                 .push(LogMessage::warning(format!("Collision: {reason}")));
         } else {
+            let unit = if report.loaded == 1 {
+                "chunk"
+            } else {
+                "chunks"
+            };
+            let skipped = match report.skipped {
+                0 => String::new(),
+                n => format!(", {n} skipped"),
+            };
             self.editor.console.messages.push(LogMessage::info(format!(
-                "Collision: {} chunk(s) loaded, {} skipped in {:.1} ms",
-                report.loaded, report.skipped, report.elapsed_ms
+                "Loaded {} collision {unit}{skipped} ({:.1} ms)",
+                report.loaded, report.elapsed_ms
             )));
         }
         for warning in &report.warnings {

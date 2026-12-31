@@ -35,12 +35,21 @@ impl LogLevel {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Origin {
+    #[default]
+    Log,
+    Command,
+    Answer,
+}
+
 /// A console log message with level and text
 #[derive(Debug, Clone)]
 pub struct LogMessage {
     pub level: LogLevel,
     pub text: String,
     pub(crate) seconds: u64,
+    pub(crate) origin: Origin,
 }
 
 impl LogMessage {
@@ -65,6 +74,7 @@ impl LogMessage {
         Self {
             level,
             text: text.into(),
+            origin: Origin::Log,
             seconds: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
@@ -131,6 +141,23 @@ impl ConsoleLog {
     pub fn extend(&mut self, msgs: impl IntoIterator<Item = LogMessage>) {
         for msg in msgs {
             self.push(msg);
+        }
+    }
+
+    pub(crate) fn take_messages(&mut self) -> VecDeque<LogMessage> {
+        let saved = std::mem::take(&mut self.messages);
+        self.clear();
+        saved
+    }
+
+    /// Keep messages received while the log was empty. Their IDs do not change.
+    pub(crate) fn restore_messages(&mut self, mut saved: VecDeque<LogMessage>) {
+        while self.messages.len() < self.max_messages {
+            let Some(msg) = saved.pop_back() else {
+                break;
+            };
+            self.increment(&msg);
+            self.messages.push_front(msg);
         }
     }
 
@@ -265,6 +292,7 @@ impl LogIndex {
                 if let Some(prev) = self.runs.back_mut() {
                     let before = log.message(prev.last);
                     if prev.last + 1 == id
+                        && before.origin == message.origin
                         && before.level == message.level
                         && before.text == message.text
                     {
@@ -286,6 +314,33 @@ impl LogIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn equal_command_and_output_do_not_collapse_together() {
+        let mut log = ConsoleLog::new();
+        for origin in [Origin::Command, Origin::Answer, Origin::Answer, Origin::Log] {
+            let mut msg = LogMessage::info("hello");
+            msg.origin = origin;
+            log.push(msg);
+        }
+        let mut index = LogIndex::default();
+        index.update(&log, &LogFilter::default(), "");
+        assert_eq!(index.runs.len(), 3);
+        assert_eq!(index.runs[1].last, 2);
+    }
+
+    #[test]
+    fn undo_preserves_new_messages_and_counts() {
+        let mut log = ConsoleLog::new();
+        log.set_max_messages(10);
+        log.extend((0..10).map(|i| LogMessage::info(i.to_string())));
+        let old = log.take_messages();
+        log.push(LogMessage::error("new"));
+        log.restore_messages(old);
+        assert_eq!(log.counts(), (9, 0, 1));
+        assert_eq!(log.message(1).text, "1");
+        assert_eq!(log.message(10).text, "new");
+    }
+
     #[test]
     fn runs_survive_eviction_search_and_clear() {
         let mut log = ConsoleLog::new();
