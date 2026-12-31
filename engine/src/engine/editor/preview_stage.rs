@@ -24,10 +24,11 @@ static HAS_FLOOR: AtomicBool = AtomicBool::new(true);
 /// Of [`view_menu`].
 pub(super) const VIEW_W: f32 = 56.0;
 
-/// One key at the right of each 3D preview, with the same shortcut.
-pub(super) fn frame_button(ui: &mut Ui, bar: Rect, name: &str) -> Response {
+/// One key at the right of each 3D preview, with the same shortcut. `blocked`: why it cannot now.
+pub(super) fn frame_button(ui: &mut Ui, bar: Rect, name: &str, blocked: Option<&str>) -> Response {
     let frame = Button::new("Frame")
         .tooltip("Frame (F)")
+        .blocked(blocked)
         .takes_focus(false)
         .tab_stop();
     let size = frame.desired_size(ui);

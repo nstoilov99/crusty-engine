@@ -117,7 +117,7 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut ClipDoc, panel: &Panel) {
 
     let style = ui.style();
     let (pad, height) = (style.spacing.padding, style.metrics.control_height);
-    let frame = frame_button(ui, bar, "Frame");
+    let frame = frame_button(ui, bar, "Frame", None);
     let min = Pos2::new(left, bar.center().y - height * 0.5);
     let add = Button::add(ui, "Add Marker");
     let add = add.tooltip(ADD_TIP);

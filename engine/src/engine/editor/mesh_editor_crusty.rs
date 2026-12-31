@@ -98,7 +98,7 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
 
 fn view_toolbar(ui: &mut Ui, bar: Rect, data: &mut MeshEditorData, id: Id, fit: bool) -> bool {
     let h = ui.style().metrics.control_height;
-    let button = frame_button(ui, bar, "frame");
+    let button = frame_button(ui, bar, "frame", None);
     let (frame, clicked) = (button.rect, button.clicked);
     let menu = id.with("view menu");
     let at = Pos2::new(bar.min.x + 8.0, frame.min.y);

@@ -11,7 +11,7 @@ use super::document_frame::{section, section_named, DocumentFrame};
 use super::graph_editor::GraphEditorState;
 use super::mesh_editor_crusty::ORBIT_FRAME_HINTS;
 use super::pick_list::{line_text, name_text};
-use super::preview_stage::floor_switch;
+use super::preview_stage::{floor_switch, frame_button};
 use super::row_layout::{icon_button, END_W, ICON_BUTTON};
 use super::value_chip::ValueChip;
 use crate::engine::assets::asset_source::with_slashes;
@@ -1046,23 +1046,12 @@ fn top_bar(
         Some(Wish::GoTo(t)) => pv.seek(t, input),
         None => {}
     }
-    let frame = Rect::from_center_size(
-        Pos2::new(bar.max.x - h * 0.5 - 8.0, bar.center().y),
-        Vec2::splat(h),
-    );
-    ui.name_next("frame");
-    let frames = Button::new("")
-        .at(frame)
-        .icon(icons.get("focus").copied())
-        .ghost()
-        .tooltip("Frame (F)\nBring the whole figure into the picture")
-        .blocked(pv.status.as_deref())
-        .show(ui)
-        .clicked;
+    let frame = frame_button(ui, bar, "frame", pv.status.as_deref());
+    let frames = frame.clicked;
     const MENU_W: f32 = 84.0;
     let settings = panel_id.with("settings");
     let menu_at = Rect::from_min_size(
-        Pos2::new(frame.min.x - 4.0 - MENU_W, bar.center().y - h * 0.5),
+        Pos2::new(frame.rect.min.x - 4.0 - MENU_W, bar.center().y - h * 0.5),
         Vec2::new(MENU_W, h),
     );
     ui.name_next("Preview");

@@ -68,7 +68,7 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
     let pad = style.spacing.padding;
     let height = style.metrics.control_height;
     let left = bar.min + Vec2::new(pad, (bar.height() - height) * 0.5);
-    let frame = frame_button(ui, bar, "Frame");
+    let frame = frame_button(ui, bar, "Frame", None);
     let button = frame.rect.min.x;
     let labels = &PreviewShape::LABELS;
     let turned = doc
