@@ -4416,6 +4416,8 @@ impl App {
                         play_settings: &mut settings.prefs.play,
                         gameplay_disabled,
                         assets: &asset_browser.registry,
+                        scene_in_front,
+                        scene_name: &current_scene_name,
                     },
                 );
                 if toolbar_action != MenuAction::None {
@@ -4564,9 +4566,9 @@ impl App {
                                             full_size,
                                             full_size_key: full_size_key.as_deref(),
                                             focus_key: focus_key.as_deref(),
+                                            picks: inspector.object_pick.as_ref(),
                                             show_stat_fps: *show_stat_fps,
                                             fps,
-                                            picks: inspector.object_pick.as_ref(),
                                             delta_ms,
                                             streaming: streaming_overlay,
                                             net_status: net_status.clone(),
@@ -5023,9 +5025,9 @@ impl App {
         if viewport_action.frame_selection {
             self.handle_editor_action(EditorAction::FocusSelection);
         }
+        self.move_entities(&viewport_action.moved);
         if let Some((prefab, at)) = viewport_action.dropped.take() {
             let at = self.place_at(at);
-        self.move_entities(&viewport_action.moved);
             self.add_entity(&NewEntity::Prefab(prefab), at);
         }
         self.take_panel_edits();
@@ -9323,8 +9325,6 @@ impl App {
             let menu = self.crusty_gui.context().modal_any_open();
             // These act on a selection, and the asset browser has its own.
             let assets = self.key_owner() == KeyOwner::Assets;
-            let edit = match action {
-                // The user may have given it a key that is also a letter.
             let file = match action {
                 Action::NEW_SCENE => Some(MenuAction::NewScene(SceneTemplate::Basic)),
                 Action::OPEN_SCENE => Some(MenuAction::OpenScene),
@@ -9339,6 +9339,8 @@ impl App {
                 }
                 continue;
             }
+            let edit = match action {
+                // The user may have given it a key that is also a letter.
                 Action::SAVE if typing && letter => continue,
                 Action::SAVE => {
                     self.save_by_key();
@@ -9355,11 +9357,11 @@ impl App {
                 Action::FOCUS_SELECTION if self.key_owner() == KeyOwner::Scene => {
                     EditorAction::FocusSelection
                 }
-                _ => continue,
-            };
                 Action::SELECT_ALL if self.key_owner() == KeyOwner::Scene => {
                     EditorAction::SelectAll
                 }
+                _ => continue,
+            };
             // Ctrl+C in a field is about its text.
             if !typing && !dialog && !menu && self.play_mode() == PlayMode::Edit {
                 self.handle_editor_action(edit);

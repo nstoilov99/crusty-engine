@@ -63,6 +63,8 @@ pub struct SaveTarget<'a> {
 
 const CHIP_H: f32 = 22.0;
 const MONO_SIZE: f32 = 11.0;
+/// Words, where a number beside them is in `MONO_SIZE`.
+const WORD_SIZE: f32 = 12.0;
 /// Unsaved items in the list before it only counts the rest.
 const LISTED: usize = 12;
 const UNSAVED_MENU_W: f32 = 280.0;
@@ -121,10 +123,10 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     let state_col = play_color(ctx.play.mode);
     // At the right edge, with its dot before it. The room is that of the
     // widest, so that Save does not move.
-    let widths = STATE_LABELS.map(|label| mono_width(ui, label));
-    let at = Pos2::new(rx - mono_width(ui, state), cy - MONO_SIZE * 1.25 * 0.5);
-    mono_text(ui, at, state, state_col);
-    let state_rect = Rect::from_min_max(at, Pos2::new(rect.max.x, cy + MONO_SIZE));
+    let widths = STATE_LABELS.map(|label| word_width(ui, label));
+    let at = Pos2::new(rx - word_width(ui, state), cy - WORD_SIZE * 1.25 * 0.5);
+    ui.painter().text(at, state, WORD_SIZE, state_col, None);
+    let state_rect = Rect::from_min_max(at, Pos2::new(rect.max.x, cy + WORD_SIZE));
     ui.name_next("state");
     ui.record(
         Id::new("status_state"),
@@ -187,9 +189,11 @@ fn unsaved_button(
         return right;
     }
     let text = format!("{count} unsaved");
-    // A dot before it: the colour alone must not say it.
-    let dot = 6.0;
-    let width = dot + 6.0 + mono_width(ui, &text) + 12.0;
+    // The number in the font of numbers, the word in that of words. No dot:
+    // the one beside it is for whether the game runs.
+    let (number, word) = (count.to_string(), "unsaved");
+    let number_w = mono_width(ui, &number);
+    let width = 6.0 + number_w + 5.0 + word_width(ui, word) + 6.0;
     let rect = Rect::from_min_size(Pos2::new(right - width, y), Vec2::new(width, CHIP_H));
     let resp = ui.interact(id, rect);
     ui.name_next("unsaved");
@@ -203,13 +207,11 @@ fn unsaved_button(
             .rect_filled(rect, style.rounding.small, style.palette.hover);
     }
     let color = ctx.theme.palette.status.warning;
-    let center = Pos2::new(rect.min.x + 6.0 + dot * 0.5, rect.center().y);
-    ui.painter().circle_filled(center, dot * 0.5, color);
-    let at = Pos2::new(
-        rect.min.x + 6.0 + dot + 6.0,
-        rect.center().y - MONO_SIZE * 1.25 * 0.5,
-    );
-    mono_text(ui, at, &text, style.palette.text);
+    let mid = rect.center().y;
+    let at = Pos2::new(rect.min.x + 6.0, mid - MONO_SIZE * 1.25 * 0.5);
+    mono_text(ui, at, &number, color);
+    let at = Pos2::new(at.x + number_w + 5.0, mid - WORD_SIZE * 1.25 * 0.5);
+    ui.painter().text(at, word, WORD_SIZE, color, None);
     if resp.hovered && !is_open {
         show_tooltip_for(ui, rect, "Show what is unsaved");
     }
@@ -345,14 +347,11 @@ fn panel_chip(ui: &mut Ui, ctx: &mut StatusBarCtx, x: f32, y: f32, spec: Chip) -
     if let Some(node) = ui.record(id, WidgetKind::Button, label, chip) {
         node.checked = Some(is_showing);
     }
-    // No accent: the panel's own tab, just above, has the line.
-    let fill = match (is_showing, resp.hovered) {
-        (true, _) => Some(style.palette.selection_fill),
-        (false, true) => Some(style.palette.hover),
-        (false, false) => None,
-    };
-    if let Some(fill) = fill {
-        ui.painter().rect_filled(chip, style.rounding.small, fill);
+    // Never filled as something selected: the panel's own tab has the line,
+    // and here the brighter text says that it shows.
+    if resp.hovered {
+        ui.painter()
+            .rect_filled(chip, style.rounding.small, style.palette.hover);
     }
     let text_col = if is_showing {
         style.palette.text
@@ -450,6 +449,10 @@ fn mono_text(ui: &mut Ui, pos: Pos2, s: &str, color: Color) {
         .text_family(pos, s, MONO_SIZE, color, None, FontFamily::Mono);
 }
 
+fn word_width(ui: &mut Ui, s: &str) -> f32 {
+    ui.painter().measure_text(s, WORD_SIZE, None).x
+}
+
 fn mono_width(ui: &mut Ui, s: &str) -> f32 {
     ui.painter()
         .measure_text_family(s, MONO_SIZE, None, FontFamily::Mono)
@@ -460,7 +463,7 @@ fn mono_width(ui: &mut Ui, s: &str) -> f32 {
 const STATE_LABELS: [&str; 5] = [
     "Ready",
     "Playing",
-    "Ejected",
+    "Playing \u{b7} Ejected",
     "Paused",
     "Paused \u{b7} Ejected",
 ];

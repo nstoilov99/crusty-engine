@@ -12,7 +12,9 @@ use crate::engine::ecs::components::{
     Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, Sky, SpotLight, Transform,
 };
 use crate::engine::ecs::{sky, ComponentRegistry};
-use crate::engine::rendering::rendering_3d::mesh::{PRIMITIVE_CUBE, PRIMITIVE_SPHERE};
+use crate::engine::rendering::rendering_3d::mesh::{
+    PRIMITIVE_CUBE, PRIMITIVE_PLANE, PRIMITIVE_SPHERE,
+};
 use crate::engine::scene::prefab::new_instance;
 use crate::engine::scene::scene_serializer::serialize_subtree;
 use crate::engine::scene::EntityData;
@@ -30,6 +32,7 @@ pub enum NewEntity {
     Empty,
     Cube,
     Sphere,
+    Plane,
     PointLight,
     SpotLight,
     DirectionalLight,
@@ -63,10 +66,11 @@ impl Placement {
 
 impl NewEntity {
     /// The entries that need no asset, in menu order.
-    pub const BUILT_IN: [Self; 8] = [
+    pub const BUILT_IN: [Self; 9] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
+        Self::Plane,
         Self::PointLight,
         Self::SpotLight,
         Self::DirectionalLight,
@@ -82,6 +86,7 @@ impl NewEntity {
             Self::Empty => "Empty",
             Self::Cube => "Cube",
             Self::Sphere => "Sphere",
+            Self::Plane => "Plane",
             Self::PointLight => "Point Light",
             Self::SpotLight => "Spot Light",
             Self::DirectionalLight => "Directional Light",
@@ -131,6 +136,7 @@ impl NewEntity {
             Self::Empty => scratch.spawn((at(0.0),)),
             Self::Cube => scratch.spawn((at(0.5), primitive(PRIMITIVE_CUBE))),
             Self::Sphere => scratch.spawn((at(0.5), primitive(PRIMITIVE_SPHERE))),
+            Self::Plane => scratch.spawn((at(0.0), primitive(PRIMITIVE_PLANE))),
             Self::PointLight => scratch.spawn((at(2.0), PointLight::default())),
             Self::SpotLight => {
                 // Straight down.

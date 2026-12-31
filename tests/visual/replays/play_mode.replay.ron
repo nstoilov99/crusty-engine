@@ -9,7 +9,7 @@
 
     (frame: 11, do: Tap(key: F8)),
     (frame: 14, do: AssertWidget(widget: "toolbar/eject", checked: true)),
-    (frame: 14, do: AssertWidget(widget: "status/state", text: "Ejected")),
+    (frame: 14, do: AssertWidget(widget: "status/state", text: "Playing \u{b7} Ejected")),
     (frame: 14, do: MoveTo(Widget("dock/viewport:0/view"))),
     (frame: 15, do: MouseDown(Right)),
     (frame: 16, do: KeyDown(KeyS)),
