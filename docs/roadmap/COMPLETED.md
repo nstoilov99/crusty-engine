@@ -5680,6 +5680,54 @@ collision and at times the ground. That is not the gate's number, which counts o
   pushes nobody out further than that, as before.
 - **A new world needs every player's build first.** Clients with the old one are refused, as before.
 
+### M17.2 Many zones
+**Status:** ✅ **Complete** (2026-12-30), in [#131](https://github.com/nstoilov99/crusty-engine/pull/131) (the identity contract), [#135](https://github.com/nstoilov99/crusty-engine/pull/135) (module and tools) and [#176](https://github.com/nstoilov99/crusty-engine/pull/176) (the game client). Closes CRU-178.
+
+**Goal:** the same module runs as one zone or as four, and a client can play in any of them.
+
+**What changed**
+
+- **A zone is a database.** The table `zone` lists all zones of the world and is the same in each. A database finds its own by its
+  identity, and holds only the collision of its cells and of those around them.
+- **`cargo xtask host --zones`** publishes one for each zone of the world manifest: `<world>`, `<world>-1` and so on. A world may
+  only grow, and a wipe is one of the whole world.
+- **A real player begins in zone 0.** Connecting makes no account. Until M17.4 a login for tests can get a
+  character in any other zone.
+- **Each zone has a spawn point** in the manifest: players start and respawn there, and its NPCs walk around it.
+- **One login for each server and world.** Before, each database name had its own.
+- **The client knows people and not numbers.** `ActorId` is who a player or an NPC is, `ActorRef` one life of them, `NetId` one
+  life of a row of one zone. Proxies, targets, interpolation and tombstones go by them, and `REALM_ID` is gone.
+- **Protocol 9.** Databases from before need another name or `--wipe`.
+
+**Decisions**
+
+- **A zone gets the whole world's list of cells** and works out its own part, so that all zones have one hash for the world and one
+  client build fits them all.
+- **What a world may become is checked twice:** by `host` before it publishes anything, and by the module.
+- **The number of a zone comes from the manifest** and never changes. The greybox's were given out anew once, so that zone 0 has the
+  world's spawn point.
+- **`cast_ability` still takes an `entity_id`.** The client looks up the row of its target. M17.6 changes the call.
+
+| Acceptance | |
+|---|---|
+| A player in each of four zones, with the same identity rules as in one; looking into a zone makes no account; a call meant for neighbours is refused | ✅ Live, `cargo xtask zones-check` |
+| A login from before is still used | ✅ Live, the same |
+| A zone of four holds exactly its cells and their margin | ✅ Live, the same: the private table against the cooked files |
+| After `kill -9` and `host --zones` all four zones tick without a client | ✅ Live, the same |
+| With one zone the live tests and uniform-250 are unchanged | ✅ 23 of 23. One run of a minute: `move_tick` p95 5.65 ms and at most 6.2 ms, round trip p95 10.3 ms, nobody disconnected |
+| The game client in another zone | ✅ Live on the agent machine, on a virtual screen: with `--world` and `--net-id` it joins zone 0 and zone 2, and sees that zone's NPCs. A player's own login is refused in zone 2, with the reason. Nobody has played there by hand |
+| Two rows with one `entity_id` in two zones are two people | ✅ `a_proxy_is_of_a_person_and_not_of_a_number`. Live from M17.3 on, which is the first with two connections |
+
+**Deferred ledger**
+
+- **`dev_new_character`** goes away with M17.4, which starts with wiped databases.
+- **Beyond its margin a zone has no ground,** and whoever walks there falls, until M17.4 builds the wall.
+- **Two clients that start for the first time with one login at the same moment** each become a player, and one login is stored, as before.
+- **A zone's database that somebody deletes and publishes by hand** has its old identity and looks as if it had never been filled. `host`
+  does not do that.
+- **`net_bots` and `server-gate` know one zone,** until M17.3. Offline players outside it are refused.
+- **`OnlinePlayer` and `active_cast_of`** in `game_client_net` name somebody by the bare `entity_id`. That is enough for one connection; M17.3, which has several, gives them the `NetId`.
+
 ---
 
 ## M18: Editor data model

@@ -1,159 +1,16 @@
-//! Makes published databases a world and gives them its collision, with the
-//! program `fill_collision` of `game_client_net`. Until it has some, the server lets
-//! nobody in. `cargo xtask host`, `server-gate` and `collision-check` do it for
-//! their own servers, `cargo xtask fill-collision` (`server/publish.ps1`) for a
-//! server elsewhere.
+//! `cargo xtask fill-collision`, which makes published databases a world and gives them
+//! its collision, for a server elsewhere (`server/publish.ps1`). `cargo xtask
+//! collision-check`, which tries that on a server of its own.
 
-use std::io::Write;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::host::{Found, find_world};
-use crate::process::{stop, wait};
-use crate::project::{build_tool, cargo, root};
+use crate::project::{cargo, root};
 use crate::spacetime::{Throwaway, check_cli, rows};
+use crate::world::{Division, Filler, Found, find_world, login};
 
 const USAGE: &str = "usage: cargo xtask fill-collision [--zones] --server <address or name> --module <name>\n       \
                      cargo xtask fill-collision [--zones] --check --server <address or name> --module <name>  (before a publish)";
-
-/// 5 MB over a home connection; the program gives up on a silent server by
-/// itself.
-const TIMEOUT: Duration = Duration::from_secs(10 * 60);
-
-/// How many databases a world has: one, or one for each zone in its manifest.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Division {
-    One,
-    Many,
-}
-
-impl Division {
-    pub fn by_flag(zones: bool) -> Self {
-        match zones {
-            true => Self::Many,
-            false => Self::One,
-        }
-    }
-}
-
-/// A database of a world: the number of its zone, and the ids of the zone's cells.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Database {
-    pub id: u64,
-    pub name: String,
-    pub cells: Vec<u64>,
-}
-
-/// The built program and the world it makes. Build it before the publish: a mistake in it,
-/// in the world manifest or in the cooked files must not leave a server without
-/// collision.
-pub struct Filler {
-    program: PathBuf,
-    division: Division,
-    world: String,
-    databases: Vec<Database>,
-    /// The same as the program wrote it, which compares it before it fills them.
-    listed: String,
-}
-
-impl Filler {
-    pub fn build(release: bool, division: Division, world: &str) -> Result<Self, String> {
-        let filler = Self {
-            program: build_tool("game_client_net", "fill_collision", release)?,
-            division,
-            world: world.to_string(),
-            databases: Vec::new(),
-            listed: String::new(),
-        };
-        let mut command = filler.command();
-        command.args(["--databases", world]);
-        command.arg(root().join("content")).stderr(Stdio::inherit());
-        let output = command.output().map_err(|e| filler.failed(e))?;
-        if !output.status.success() {
-            return Err("the project's world cannot be published, see above".into());
-        }
-        let listed = String::from_utf8_lossy(&output.stdout).into_owned();
-        let line = |line: &str| {
-            let mut words = line.split_whitespace();
-            Some(Database {
-                id: words.next()?.parse().ok()?,
-                name: words.next()?.to_string(),
-                cells: words.map(|cell| cell.parse().ok()).collect::<Option<_>>()?,
-            })
-        };
-        let databases: Option<_> = listed.lines().map(line).collect();
-        let databases = databases.ok_or_else(|| filler.failed(format!("printed '{listed}'")))?;
-        Ok(Self {
-            databases,
-            listed,
-            ..filler
-        })
-    }
-
-    fn command(&self) -> Command {
-        let mut command = Command::new(&self.program);
-        command.args((self.division == Division::Many).then_some("--zones"));
-        command
-    }
-
-    fn failed(&self, e: impl std::fmt::Display) -> String {
-        format!("{}: {e}", self.program.display())
-    }
-
-    pub fn world(&self) -> &str {
-        &self.world
-    }
-
-    /// Those of the world, that of the start zone first. All have to be published
-    /// before [`Self::fill`].
-    pub fn databases(&self) -> &[Database] {
-        &self.databases
-    }
-
-    /// `spacetime` knows the login that owns the databases.
-    pub fn fill(&self, spacetime: Command, url: &str) -> Result<(), String> {
-        let login = login(spacetime)?;
-        let mut command = self.command();
-        command.args([url, &self.world]).arg(root().join("content"));
-        command.stdin(Stdio::piped());
-        let mut child = command.spawn().map_err(|e| self.failed(e))?;
-        // Closed at the end of the statement. If the program has ended
-        // already, its status says more than this error.
-        let _ = child
-            .stdin
-            .take()
-            .map(|mut to| write!(to, "{login}\n{}", self.listed));
-        match wait(&mut child, TIMEOUT)? {
-            Some(status) if status.success() => Ok(()),
-            Some(_) => Err(format!(
-                "'{}' is not filled, see above. A database lets nobody in before it has been \
-                 filled once",
-                self.world
-            )),
-            None => {
-                stop(&mut child);
-                Err(self.failed(format!("stopped after {} s", TIMEOUT.as_secs())))
-            }
-        }
-    }
-}
-
-/// The login of a `spacetime` command. In memory only, and in no error text.
-fn login(mut spacetime: Command) -> Result<String, String> {
-    spacetime.args(["login", "show", "--token"]);
-    let output = spacetime.output().map_err(|e| format!("spacetime: {e}"))?;
-    // Without a login the command succeeds too.
-    token(&String::from_utf8_lossy(&output.stdout))
-        .ok_or_else(|| "`spacetime login show --token` shows no login: log in first".into())
-}
-
-fn token(shown: &str) -> Option<String> {
-    let line = shown.lines().find(|line| line.contains("auth token"))?;
-    let token = line.split_whitespace().last()?;
-    // Three parts in base64: a changed sentence must not pass for a login.
-    (token.split('.').count() == 3).then(|| token.to_string())
-}
 
 /// The address behind what `spacetime --server` takes: an address, a name from
 /// `spacetime server list`, or a host in it.
@@ -275,16 +132,6 @@ pub fn live_test(run: &Throwaway, database: &str, file: &str, name: &str) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_login_is_found_and_nothing_else_is_one() {
-        let shown = "You are logged in as c200ab\n\
-                     Your auth token (don't share this!) is aa.bb-b.c_c\n";
-        assert_eq!(token(shown).as_deref(), Some("aa.bb-b.c_c"));
-        let none = "You are not logged in. Run `spacetime login` to log in.";
-        assert_eq!(token(none), None);
-        assert_eq!(token("Your auth token is hidden"), None);
-    }
 
     #[test]
     fn a_server_by_address_name_or_host() {

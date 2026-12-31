@@ -38,7 +38,7 @@ struct Sector {
     /// Without its own mesh, which the GPU had no room for, it shows its cells wherever it is.
     has_mesh: bool,
     is_near: bool,
-    /// One of its cells did, since it is near.
+    /// One of its cells did, since the camera came near or went away.
     has_failed: bool,
     /// Draws its own mesh, while that shows.
     own: Option<hecs::Entity>,
@@ -49,7 +49,7 @@ struct Sector {
 
 impl Sector {
     fn wants_cells(&self) -> bool {
-        self.is_near && !self.has_failed
+        (self.is_near || !self.has_mesh) && !self.has_failed
     }
 
     fn shows_cells(&self) -> bool {
@@ -102,10 +102,9 @@ impl Sectors {
     /// Finds out which of them are near, and forgets what was asked for the others.
     pub(super) fn look_around(&mut self, views: &[CullView], all_are_near: bool) {
         for (at, sector) in &mut self.all {
-            sector.is_near = all_are_near
-                || !sector.has_mesh
-                || is_near(&sector.bounds, sector.error, sector.is_near, views);
-            sector.has_failed &= sector.is_near;
+            let was_near = sector.is_near;
+            sector.is_near = all_are_near || is_near(&sector.bounds, sector.error, was_near, views);
+            sector.has_failed &= sector.is_near == was_near;
             if !sector.wants_cells() {
                 sector
                     .cells
@@ -444,8 +443,16 @@ mod tests {
     fn a_sector_without_its_own_mesh_shows_its_cells_wherever_it_is() {
         let mut sectors = one();
         sectors.all.get_mut(&(0, 0)).expect("one").has_mesh = false;
-        look_from(&mut sectors, 50_000.0);
-        assert_eq!(sectors.wanted(Vec3::ZERO).len(), CELLS);
+        for x in [50_000.0, 0.0, 50_000.0] {
+            look_from(&mut sectors, x);
+            let cells = sectors.wanted(Vec3::ZERO);
+            assert_eq!(cells.len(), CELLS);
+            // One that fails is not asked for in every frame, but again once the camera comes
+            // near or goes away.
+            sectors.failed(cells[0]);
+            look_from(&mut sectors, x);
+            assert!(sectors.wanted(Vec3::ZERO).is_empty());
+        }
     }
 
     #[test]

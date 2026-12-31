@@ -100,9 +100,7 @@ impl AnimBridge {
                     continue;
                 };
                 // Coarse (far-tier) proxies carry no combat row: alive.
-                let alive = replication
-                    .combat_state(proxy.entity_id, proxy.generation)
-                    .is_none_or(|c| c.alive);
+                let alive = replication.combat_state(proxy.0).is_none_or(|c| c.alive);
                 rigs.push((
                     child,
                     Source::Remote {
