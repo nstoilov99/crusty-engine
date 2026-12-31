@@ -963,7 +963,7 @@ fn ui_scale(st: &Style) -> f32 {
 
 /// What the panel is about: its icon on a tile in the colors of its kind, its
 /// name, and under it what kind of thing it is.
-fn header(
+pub(super) fn header(
     ui: &mut Ui,
     icon: Option<TextureId>,
     tone: &NodeTone,
