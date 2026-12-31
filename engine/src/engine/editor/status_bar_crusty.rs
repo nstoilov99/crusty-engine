@@ -1,8 +1,10 @@
 //! Status bar rendered with crusty-gui (Crusty Design System).
 //!
-//! 28px strip: panel toggle chips on the left, the errors and warnings behind
-//! the Console's, then what runs in the background; on the right, separated by
-//! hairlines, the unsaved count with Save beside it, and whether the game runs.
+//! 28px strip: on the left a chip for each bottom panel while that panel is
+//! hidden (its own tabs do the same while it shows), the errors and warnings
+//! of the Console, then what runs in the background; on the right, separated
+//! by hairlines, how much is unsaved with Save beside it, and whether the game
+//! runs.
 
 use std::collections::HashMap;
 
@@ -89,7 +91,9 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     let cy = rect.center().y;
     let mut x = rect.min.x + 8.0;
 
-    // ── panel toggle chips (icon + label, per the mockup)
+    // ── a chip for each bottom panel, while the panel's own tabs are hidden:
+    // the same three names twice would only take room.
+    let chips = !ctx.dock_state.is_bottom_panel_showing();
     for tab in BOTTOM_PANELS {
         let Some((label, icon, own_colors)) = chip_look(&tab) else {
             continue;
@@ -101,7 +105,9 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
             icon,
             own_colors,
         };
-        x = panel_chip(ui, &mut ctx, x, chip_y, chip);
+        if chips {
+            x = panel_chip(ui, &mut ctx, x, chip_y, chip);
+        }
         if is_console {
             x = message_counts(ui, &mut ctx, x, cy);
         }
@@ -113,10 +119,10 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
 
     let state = state_label(ctx.play);
     let state_col = play_color(ctx.play.mode);
-    // As wide as the widest, so that Save does not move.
+    // At the right edge, with its dot before it. The room is that of the
+    // widest, so that Save does not move.
     let widths = STATE_LABELS.map(|label| mono_width(ui, label));
-    rx -= widths.into_iter().fold(0.0, f32::max);
-    let at = Pos2::new(rx, cy - MONO_SIZE * 1.25 * 0.5);
+    let at = Pos2::new(rx - mono_width(ui, state), cy - MONO_SIZE * 1.25 * 0.5);
     mono_text(ui, at, state, state_col);
     let state_rect = Rect::from_min_max(at, Pos2::new(rect.max.x, cy + MONO_SIZE));
     ui.name_next("state");
@@ -127,12 +133,12 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
         state_rect,
     );
     let dot_r = 3.0;
-    rx -= 6.0 + dot_r * 2.0;
     ui.painter().rect_filled(
-        Rect::from_center_size(Pos2::new(rx + dot_r, cy), Vec2::splat(dot_r * 2.0)),
+        Rect::from_center_size(Pos2::new(at.x - 6.0 - dot_r, cy), Vec2::splat(dot_r * 2.0)),
         dot_r,
         state_col,
     );
+    rx -= widths.into_iter().fold(0.0, f32::max) + 6.0 + dot_r * 2.0;
 
     // No FPS/frame-time cluster — perf lives in the Profiler panel (mockup).
     rx = hairline(ui, rx, cy);
@@ -173,34 +179,38 @@ fn unsaved_button(
 ) -> f32 {
     let style = ui.style();
     let count = ctx.unsaved.len();
-    let text = format!("{count} unsaved");
-    let width = mono_width(ui, &text) + 12.0;
-    let rect = Rect::from_min_size(Pos2::new(right - width, y), Vec2::new(width, CHIP_H));
     let id = ui.alloc_id("unsaved");
     let popup = id.with("popup");
+    if count == 0 {
+        // Nothing to say. Saved another way while the list was open.
+        Popup::close(ui, popup);
+        return right;
+    }
+    let text = format!("{count} unsaved");
+    // A dot before it: the colour alone must not say it.
+    let dot = 6.0;
+    let width = dot + 6.0 + mono_width(ui, &text) + 12.0;
+    let rect = Rect::from_min_size(Pos2::new(right - width, y), Vec2::new(width, CHIP_H));
     let resp = ui.interact(id, rect);
     ui.name_next("unsaved");
-    if let Some(node) = ui.record(id, WidgetKind::Button, &text, rect) {
-        node.enabled = count > 0;
-    }
-    if count == 0 {
-        // Saved another way while the list was open.
-        Popup::close(ui, popup);
-    } else if resp.clicked {
+    ui.record(id, WidgetKind::Button, &text, rect);
+    if resp.clicked {
         Popup::toggle(ui, popup);
     }
     let is_open = Popup::is_open(ui, popup);
-    if count > 0 && (resp.hovered || is_open) {
+    if resp.hovered || is_open {
         ui.painter()
             .rect_filled(rect, style.rounding.small, style.palette.hover);
     }
-    let color = match count {
-        0 => style.palette.text_secondary,
-        _ => ctx.theme.palette.status.warning,
-    };
-    let at = Pos2::new(rect.min.x + 6.0, rect.center().y - MONO_SIZE * 1.25 * 0.5);
-    mono_text(ui, at, &text, color);
-    if count > 0 && resp.hovered && !is_open {
+    let color = ctx.theme.palette.status.warning;
+    let center = Pos2::new(rect.min.x + 6.0 + dot * 0.5, rect.center().y);
+    ui.painter().circle_filled(center, dot * 0.5, color);
+    let at = Pos2::new(
+        rect.min.x + 6.0 + dot + 6.0,
+        rect.center().y - MONO_SIZE * 1.25 * 0.5,
+    );
+    mono_text(ui, at, &text, style.palette.text);
+    if resp.hovered && !is_open {
         show_tooltip_for(ui, rect, "Show what is unsaved");
     }
     ui.named("unsaved", |ui| {
@@ -262,18 +272,23 @@ fn message_counts(ui: &mut Ui, ctx: &mut StatusBarCtx, mut x: f32, cy: f32) -> f
 /// click asks for.
 fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, MenuAction) {
     let save = &ctx.save;
-    let tooltip = match save.blocked {
-        Some(reason) => format!("Save {}: {reason}", save.name),
-        None => match save.key {
-            Some(key) => format!("Save {} ({key})", save.name),
-            None => format!("Save {}", save.name),
-        },
+    let key = save.key.map(|key| format!(" ({key})")).unwrap_or_default();
+    let tooltip = match (save.blocked, save.unsaved) {
+        (Some(reason), _) => format!("Save {}: {reason}", save.name),
+        (None, true) => format!("Save {}{key}", save.name),
+        (None, false) => format!("Save {}{key}: no changes", save.name),
     };
     let icon = if save.unsaved { "save-changes" } else { "save" };
-    let button = bar_button(ctx.icons.get(icon), "Save")
+    let mut button = bar_button(ctx.icons.get(icon), "Save")
         .ghost()
         .enabled(save.blocked.is_none())
         .tooltip(tooltip);
+    if !save.unsaved {
+        // Faded, since there is nothing to save. A click still saves: a scene
+        // without a file gets its name that way.
+        let faded = ui.style().palette.text_disabled;
+        button = button.text_color(faded).icon_tint(faded);
+    }
     let width = button.desired_size(ui).x;
     let rect = Rect::from_min_size(Pos2::new(right - width, y), Vec2::new(width, CHIP_H));
     ui.name_next("save");
@@ -440,15 +455,22 @@ fn mono_width(ui: &mut Ui, s: &str) -> f32 {
 }
 
 /// Everything `state_label` can say, to leave room for the widest.
-const STATE_LABELS: [&str; 4] = ["Ready", "Playing", "Ejected", "Paused"];
+const STATE_LABELS: [&str; 5] = [
+    "Ready",
+    "Playing",
+    "Ejected",
+    "Paused",
+    "Paused \u{b7} Ejected",
+];
 
-fn state_label(play: PlayView) -> &'static str {
-    let [ready, playing, ejected, paused] = STATE_LABELS;
+pub(super) fn state_label(play: PlayView) -> &'static str {
+    let [ready, playing, ejected, paused, paused_ejected] = STATE_LABELS;
     match (play.mode, play.ejected) {
         (PlayMode::Edit, _) => ready,
         (PlayMode::Playing, false) => playing,
         (PlayMode::Playing, true) => ejected,
-        (PlayMode::Paused, _) => paused,
+        (PlayMode::Paused, false) => paused,
+        (PlayMode::Paused, true) => paused_ejected,
     }
 }
 
