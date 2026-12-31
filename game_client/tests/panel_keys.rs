@@ -931,8 +931,8 @@ fn a_cook_leaves_the_content_folder_alone() {
     std::fs::create_dir_all(&other).expect("writable");
     std::fs::write(other.join("manifest.ron"), "()").expect("writable");
     let cook = [
-        r#"Click(widget: "menu/File")"#,
-        r#"Click(widget: "menu/File/Build Collision")"#,
+        r#"Click(widget: "menu/Debug")"#,
+        r#"Click(widget: "menu/Debug/Build Collision")"#,
     ];
     let steps = [&cook[..], &[r#"Click(widget: "dock/new tab")"#], &cook].concat();
     run(&dir, &steps);

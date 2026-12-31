@@ -1027,8 +1027,8 @@ fn a_cook_shows_in_the_status_bar_until_it_is_done() {
     let replay = dir.join("cook.replay.ron");
     // A headless run waits for the cook in the frame after it starts.
     let steps = r#"(steps: [
-        (frame: 4, do: Click(widget: "menu/File")),
-        (frame: 9, do: Click(widget: "menu/File/Build Collision")),
+        (frame: 4, do: Click(widget: "menu/Debug")),
+        (frame: 9, do: Click(widget: "menu/Debug/Build Collision")),
         (frame: 12, do: AssertWidget(widget: "status/task", text: "Cooking collision 0%")),
         (frame: 14, do: AssertWidget(widget: "status/task", exists: false)),
     ])"#;

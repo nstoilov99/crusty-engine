@@ -2107,7 +2107,7 @@ impl App {
                 "Reset All Layouts?",
                 "Restore the default panel positions for all document types? Named layouts will be kept."
                     .to_string(),
-                DialogButtons::Resets("Reset All Layouts"),
+                DialogButtons::Does("Reset All Layouts"),
                 DialogActions::confirm(EditorAction::ResetAllLayouts),
             ),
             MenuAction::ChooseLayout(layout) => {
@@ -4593,6 +4593,11 @@ impl App {
                         focused_document: focused_document.as_deref(),
                         graph_in_front,
                         save_name: save_row,
+                        any_unsaved: !unsaved.is_empty(),
+                        save_blocked: match save_unsaved {
+                            true => save_blocked.as_deref(),
+                            false => Some("Nothing to save"),
+                        },
                     },
                 );
                 crusty_menu_action = menu_action;

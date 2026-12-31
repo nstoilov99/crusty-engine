@@ -88,12 +88,6 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
                     .right(Button::new(what).primary()),
                 vec![&actions.cancel, &actions.primary],
             ),
-            DialogButtons::Resets(what) => (
-                ButtonBar::new()
-                    .right(Button::new("Cancel"))
-                    .right(Button::new(what).danger()),
-                vec![&actions.cancel, &actions.primary],
-            ),
             DialogButtons::SaveDiscardCancel => (
                 ButtonBar::new()
                     .left(Button::new("Discard").danger_outline())

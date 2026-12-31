@@ -6,9 +6,9 @@
     (frame: 4, do: Click(widget: "dock/hierarchy/entities/Floor")),
     (frame: 9, do: Tap(key: KeyD, with: [ControlLeft])),
     // It refuses: the scene has to be saved first.
-    (frame: 14, do: Click(widget: "menu/File")),
-    (frame: 19, do: Click(widget: "menu/File/Build Collision")),
-    (frame: 24, do: AssertWidget(widget: "status/warning", text: "1")),
+    (frame: 14, do: Click(widget: "menu/Debug")),
+    (frame: 19, do: Click(widget: "menu/Debug/Build Collision")),
+    (frame: 24, do: AssertWidget(widget: "status/warning", text: "1 warning")),
     (frame: 25, do: Click(widget: "menu/Edit")),
     (frame: 30, do: Click(widget: "menu/Edit/Project Settings…")),
     (frame: 35, do: Click(widget: "Project Settings/categories/Networking")),
