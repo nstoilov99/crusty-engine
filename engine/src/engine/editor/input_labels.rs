@@ -3,6 +3,7 @@
 use crate::engine::input::action::{
     GamepadAxisType, GamepadButton, InputSource, KeyCode, MouseAxisType, MouseButton,
 };
+use crate::engine::input::enhanced_action::EnhancedBinding;
 use crate::engine::input::modifier::{CurveType, InputModifier, SwizzleOrder};
 use crate::engine::input::trigger::InputTrigger;
 use crate::engine::input::value::InputValueType;
@@ -191,26 +192,24 @@ pub(crate) fn pretty_name(name: &str) -> String {
 
 pub(crate) fn modifier_label(m: &InputModifier) -> &'static str {
     match m {
-        InputModifier::Negate { .. } => "Negate",
+        InputModifier::Negate { .. } => "Reverse",
         InputModifier::Swizzle { .. } => "Swap axes",
         InputModifier::DeadZone { .. } => "Dead zone",
         InputModifier::Scale { .. } => "Scale",
         InputModifier::Smooth { .. } => "Smooth",
-        InputModifier::ResponseCurve { .. } => "Curve",
-        InputModifier::Clamp { .. } => "Clamp",
+        InputModifier::ResponseCurve { .. } => "Response curve",
+        InputModifier::Clamp { .. } => "Limit",
     }
 }
 
 pub(crate) fn modifier_help(m: &InputModifier) -> &'static str {
     match m {
-        InputModifier::Negate { .. } => "Up is down, and left is right",
+        InputModifier::Negate { .. } => "Up becomes down, and left becomes right",
         InputModifier::Swizzle { .. } => "The value of one axis goes to another",
-        InputModifier::DeadZone { .. } => {
-            "Less than the first number is nothing, more than the second is all"
-        }
+        InputModifier::DeadZone { .. } => "Ignores small pushes of a stick that nobody touches",
         InputModifier::Scale { .. } => "The value is multiplied by these numbers",
-        InputModifier::Smooth { .. } => "The value follows slowly. A larger number is quicker",
-        InputModifier::ResponseCurve { .. } => "A small push does less than a straight line",
+        InputModifier::Smooth { .. } => "The value follows slowly. A higher speed is quicker",
+        InputModifier::ResponseCurve { .. } => "Small pushes do less, for finer control",
         InputModifier::Clamp { .. } => "The value stays between these numbers",
     }
 }
@@ -226,24 +225,24 @@ pub(crate) fn curve_label(c: &CurveType) -> &'static str {
 
 pub(crate) fn trigger_label(t: &InputTrigger) -> &'static str {
     match t {
-        InputTrigger::Down => "Down",
+        InputTrigger::Down => "While held",
         InputTrigger::Pressed => "Pressed",
         InputTrigger::Released => "Released",
-        InputTrigger::Held { .. } => "Held",
+        InputTrigger::Held { .. } => "Held for a time",
         InputTrigger::Tap { .. } => "Tap",
-        InputTrigger::Pulse { .. } => "Pulse",
+        InputTrigger::Pulse { .. } => "Repeat while held",
         InputTrigger::ChordAction { .. } => "With another action",
     }
 }
 
 pub(crate) fn trigger_help(t: &InputTrigger) -> &'static str {
     match t {
-        InputTrigger::Down => "In every frame while it is held",
-        InputTrigger::Pressed => "Once, when it goes down",
-        InputTrigger::Released => "Once, when it comes up",
-        InputTrigger::Held { .. } => "Once, after it is held for so long",
-        InputTrigger::Tap { .. } => "When it comes up again before this time",
-        InputTrigger::Pulse { .. } => "Every so often while it is held. 0 times is without an end",
+        InputTrigger::Down => "In every frame while the key is held",
+        InputTrigger::Pressed => "Once, when the key goes down",
+        InputTrigger::Released => "Once, when the key comes up",
+        InputTrigger::Held { .. } => "Once, after the key is held for this long",
+        InputTrigger::Tap { .. } => "Once, if the key comes up again before this time",
+        InputTrigger::Pulse { .. } => "Again and again while the key is held. 0 times has no end",
         InputTrigger::ChordAction { .. } => "Only while the other action happens, too",
     }
 }
@@ -255,6 +254,116 @@ pub(crate) fn value_type_label(value_type: InputValueType) -> &'static str {
         InputValueType::Axis2D => "2 axes",
         InputValueType::Axis3D => "3 axes",
     }
+}
+
+/// What the game gets from it, with an example.
+pub(crate) fn value_type_help(value_type: InputValueType) -> &'static str {
+    match value_type {
+        InputValueType::Digital => "Happens or does not happen, such as a jump.",
+        InputValueType::Axis1D => "One number, such as how far a throttle is open.",
+        InputValueType::Axis2D => "Two numbers, such as walking or looking around.",
+        InputValueType::Axis3D => "Three numbers, such as flying.",
+    }
+}
+
+pub(crate) fn swizzle_label(order: SwizzleOrder) -> &'static str {
+    match order {
+        SwizzleOrder::YXZ => "X and Y",
+        SwizzleOrder::ZYX => "X and Z",
+        SwizzleOrder::XZY => "Y and Z",
+        SwizzleOrder::YZX => "X from Y, Y from Z, Z from X",
+        SwizzleOrder::ZXY => "X from Z, Y from X, Z from Y",
+    }
+}
+
+/// Where an input pushes the value of its action.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Way {
+    pub name: &'static str,
+    /// The axis with its sign, as the code sees it.
+    pub note: &'static str,
+    pub amount: (f32, f32),
+}
+
+const fn way(name: &'static str, note: &'static str, x: f32, y: f32) -> Way {
+    Way {
+        name,
+        note,
+        amount: (x, y),
+    }
+}
+
+const FOUR_WAYS: &[Way] = &[
+    way("Up or forward", "Y +1", 0.0, 1.0),
+    way("Down or back", "Y \u{2212}1", 0.0, -1.0),
+    way("Left", "X \u{2212}1", -1.0, 0.0),
+    way("Right", "X +1", 1.0, 0.0),
+];
+
+/// Of an input that goes both ways by itself.
+const WHOLE_AXES: &[Way] = &[
+    way("Left and right", "X", 1.0, 0.0),
+    way("Up and down", "Y", 0.0, 1.0),
+    way("Right and left", "X reversed", -1.0, 0.0),
+    way("Down and up", "Y reversed", 0.0, -1.0),
+];
+
+const MORE_OR_LESS: &[Way] = &[
+    way("More", "+1", 1.0, 0.0),
+    way("Less", "\u{2212}1", -1.0, 0.0),
+];
+
+/// The ways that make sense for an input. None if its action has no use for one: the engine
+/// takes the value of the input as it is.
+pub(crate) fn ways(source: &InputSource, value_type: InputValueType) -> &'static [Way] {
+    let is_axis = matches!(
+        source,
+        InputSource::MouseAxis(_) | InputSource::GamepadAxis(_)
+    );
+    match value_type {
+        InputValueType::Axis2D if goes_both_ways(source) => WHOLE_AXES,
+        InputValueType::Axis2D => FOUR_WAYS,
+        InputValueType::Axis1D if !is_axis => MORE_OR_LESS,
+        InputValueType::Digital | InputValueType::Axis1D | InputValueType::Axis3D => &[],
+    }
+}
+
+fn goes_both_ways(source: &InputSource) -> bool {
+    match source {
+        InputSource::MouseAxis(_) => true,
+        InputSource::GamepadAxis(axis) => !matches!(
+            axis,
+            GamepadAxisType::LeftTrigger | GamepadAxisType::RightTrigger
+        ),
+        InputSource::Key(_) | InputSource::MouseButton(_) | InputSource::GamepadButton(_) => false,
+    }
+}
+
+/// The way of a new input: that of the stick or the mouse, or else the first one that no
+/// other key of the same device has, so that W, S, A and D need no more clicks.
+pub(crate) fn first_way(
+    source: &InputSource,
+    value_type: InputValueType,
+    others: &[EnhancedBinding],
+) -> (f32, f32) {
+    let ways = ways(source, value_type);
+    let is_upright = matches!(
+        source,
+        InputSource::MouseAxis(MouseAxisType::MoveY | MouseAxisType::ScrollY)
+            | InputSource::GamepadAxis(GamepadAxisType::LeftStickY | GamepadAxisType::RightStickY)
+    );
+    if goes_both_ways(source) && is_upright && ways.len() > 1 {
+        return ways[1].amount;
+    }
+    let is_taken = |way: &&Way| {
+        let mut others = others.iter();
+        others.any(|it| {
+            device_label(&it.source) == device_label(source) && it.axis_contribution == way.amount
+        })
+    };
+    let free = ways.iter().find(|way| !is_taken(way));
+    // Without a number a key would not move anything.
+    free.or(ways.first()).map_or((1.0, 0.0), |way| way.amount)
 }
 
 /// What the input is a part of.
@@ -389,6 +498,22 @@ mod tests {
         ] {
             assert_eq!(source_label(&source), label);
         }
+    }
+
+    #[test]
+    fn four_new_keys_go_four_ways() {
+        let [w, s, a, d] = [KeyCode::KeyW, KeyCode::KeyS, KeyCode::KeyA, KeyCode::KeyD];
+        let mut bindings = Vec::new();
+        for key in [w, s, a, d] {
+            let source = InputSource::Key(key);
+            let (x, y) = first_way(&source, InputValueType::Axis2D, &bindings);
+            bindings.push(EnhancedBinding::axis_2d(source, x, y));
+        }
+        let ways: Vec<_> = bindings.iter().map(|it| it.axis_contribution).collect();
+        assert_eq!(ways, [(0.0, 1.0), (0.0, -1.0), (-1.0, 0.0), (1.0, 0.0)]);
+        let stick = InputSource::GamepadAxis(GamepadAxisType::LeftStickY);
+        assert_eq!(first_way(&stick, InputValueType::Axis2D, &[]), (0.0, 1.0));
+        assert_eq!(first_way(&stick, InputValueType::Axis1D, &[]), (1.0, 0.0));
     }
 
     #[test]

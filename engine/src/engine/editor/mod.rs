@@ -120,8 +120,12 @@ mod hierarchy_crusty_tests;
 mod hierarchy_panel;
 pub mod import_dialog;
 #[cfg(feature = "editor")]
+mod input_binding;
+#[cfg(feature = "editor")]
 mod input_editors_crusty;
 mod input_labels;
+#[cfg(feature = "editor")]
+mod input_modifiers;
 mod input_page;
 #[cfg(feature = "editor")]
 pub mod inspector_crusty;

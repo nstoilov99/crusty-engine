@@ -7,6 +7,8 @@ use crate::engine::input::enhanced_action::{
 use crate::engine::input::input_file::{self, INPUT_FILE_SHOWN};
 use crate::engine::input::value::InputValueType;
 
+use super::input_labels::first_way;
+
 pub(super) const CHANGED_OUTSIDE: &str = "Another program changed the file.";
 
 /// The project's input actions and mapping contexts. Like the rest of Project
@@ -24,6 +26,8 @@ pub struct InputPage {
     pub(super) search: String,
     pub(super) naming: Option<Naming>,
     pub(super) listening: Option<Listening>,
+    /// A new binding whose key is picked from the list.
+    pub(super) picking: Option<BindingAt>,
     /// Held since a binding took it.
     heard_key: Option<KeyCode>,
 }
@@ -79,6 +83,7 @@ impl InputPage {
             search: String::new(),
             naming: None,
             listening: None,
+            picking: None,
             heard_key: None,
         };
         page.file_changed(file);
@@ -110,6 +115,7 @@ impl InputPage {
     fn stop_asking(&mut self) {
         self.naming = None;
         self.listening = None;
+        self.picking = None;
     }
 
     pub fn dirty(&self) -> bool {
@@ -259,10 +265,16 @@ impl InputPage {
         };
         let at = listening.binding.clone();
         self.listening = None;
+        self.bind(&at, source);
+        true
+    }
+
+    /// The binding gets this input, and is there from now on if it is a new one.
+    pub(super) fn bind(&mut self, at: &BindingAt, source: InputSource) {
         let action = self.edited.actions.get(&at.action);
-        let has_axis = action.is_some_and(|it| it.value_type != InputValueType::Digital);
+        let value_type = action.map_or(InputValueType::Digital, |it| it.value_type);
         let Some(context) = self.edited.contexts.get_mut(at.context) else {
-            return true;
+            return;
         };
         let entries = &mut context.entries;
         let entry = entries.iter().position(|it| it.action_name == at.action);
@@ -273,11 +285,14 @@ impl InputPage {
         let bindings = &mut entries[entry].bindings;
         match bindings.get_mut(at.binding) {
             Some(binding) => binding.source = source,
-            // Without a number a key would not move anything.
-            None if has_axis => bindings.push(EnhancedBinding::axis_1d(source, 1.0)),
-            None => bindings.push(EnhancedBinding::digital(source)),
+            None if value_type == InputValueType::Digital => {
+                bindings.push(EnhancedBinding::digital(source));
+            }
+            None => {
+                let (x, y) = first_way(&source, value_type, bindings);
+                bindings.push(EnhancedBinding::axis_2d(source, x, y));
+            }
         }
-        true
     }
 
     /// The other actions that the same input does in this context.
