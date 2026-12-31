@@ -338,7 +338,7 @@
         name: "component_help",
         scene: "scenes/locomotion_demo.scene",
         features: ["editor"],
-        frames: 68,
+        frames: 72,
         replay: "tests/visual/replays/component_help.replay.ron",
         size: (1280, 1100)
     ),

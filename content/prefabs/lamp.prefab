@@ -1,29 +1,17 @@
 (
     version: 2,
-    name: "Lamp",
-    description: "A street lamp",
+    name: "GraphCube",
+    description: "Spawned by graphs/runner_demo.graph (Task 45-A)",
     entities: [
         (
-            name: "Lamp",
-            guid: Some("7a1e0c51-52b4-4f0e-8d11-000000000001"),
+            name: "GraphCube",
+            guid: Some("6d1c7d0e-3f0b-4a55-9d2c-8f2f6f0a7c11"),
             components: [
                 (
                     type: "Transform",
                     position: (0.0, 0.0, 0.0),
                     rotation: (0.0, 0.0, 0.0, 1.0),
-                    scale: (1.0, 1.0, 1.0),
-                ),
-            ],
-        ),
-        (
-            name: "Pole",
-            guid: Some("7a1e0c51-52b4-4f0e-8d11-000000000002"),
-            components: [
-                (
-                    type: "Transform",
-                    position: (0.0, 0.0, 1.5),
-                    rotation: (0.0, 0.0, 0.0, 1.0),
-                    scale: (0.16, 0.16, 3.0),
+                    scale: (0.4, 0.4, 0.4),
                 ),
                 (
                     type: "MeshRenderer",
@@ -34,106 +22,10 @@
                     visible: true,
                     cast_shadows: true,
                     receive_shadows: true,
-                    base_color_factor: (0.12, 0.13, 0.15, 1.0),
+                    base_color_factor: (0.9, 0.5, 0.2, 1.0),
                     metallic_factor: 0.0,
-                    roughness_factor: 0.5,
+                    roughness_factor: 0.6,
                     emissive_factor: (0.0, 0.0, 0.0),
-                ),
-                (
-                    type: "RigidBody",
-                    body_type: "Static",
-                    mass: 1.0,
-                    linear_damping: 0.0,
-                    angular_damping: 0.0,
-                    can_sleep: true,
-                    gravity_scale: 1.0,
-                    lock_rotation: (false, false, false),
-                    continuous_collision: false,
-                ),
-                (
-                    type: "Collider",
-                    shape: {
-                        "type": "Cuboid",
-                        "half_extents": (0.1, 0.1, 1.5),
-                    },
-                    friction: 0.5,
-                    restitution: 0.3,
-                    is_sensor: false,
-                ),
-                (
-                    type: "Parent",
-                    parent_name: "Lamp",
-                    parent_guid: Some("7a1e0c51-52b4-4f0e-8d11-000000000001"),
-                ),
-            ],
-        ),
-        (
-            name: "Arm",
-            guid: Some("7a1e0c51-52b4-4f0e-8d11-000000000003"),
-            components: [
-                (
-                    type: "Transform",
-                    position: (0.5, 0.0, 2.95),
-                    rotation: (0.0, 0.0, 0.0, 1.0),
-                    scale: (1.1, 0.1, 0.1),
-                ),
-                (
-                    type: "MeshRenderer",
-                    mesh_path: "__primitive__/Cube",
-                    material_paths: [
-                        "",
-                    ],
-                    visible: true,
-                    cast_shadows: true,
-                    receive_shadows: true,
-                    base_color_factor: (0.12, 0.13, 0.15, 1.0),
-                    metallic_factor: 0.0,
-                    roughness_factor: 0.5,
-                    emissive_factor: (0.0, 0.0, 0.0),
-                ),
-                (
-                    type: "Parent",
-                    parent_name: "Lamp",
-                    parent_guid: Some("7a1e0c51-52b4-4f0e-8d11-000000000001"),
-                ),
-            ],
-        ),
-        (
-            name: "Bulb",
-            guid: Some("7a1e0c51-52b4-4f0e-8d11-000000000004"),
-            components: [
-                (
-                    type: "Transform",
-                    position: (1.0, 0.0, 2.75),
-                    rotation: (0.0, 0.0, 0.0, 1.0),
-                    scale: (0.3, 0.3, 0.3),
-                ),
-                (
-                    type: "MeshRenderer",
-                    mesh_path: "__primitive__/Sphere",
-                    material_paths: [
-                        "",
-                    ],
-                    visible: true,
-                    cast_shadows: true,
-                    receive_shadows: true,
-                    base_color_factor: (1.0, 0.9, 0.7, 1.0),
-                    metallic_factor: 0.0,
-                    roughness_factor: 0.4,
-                    emissive_factor: (3.0, 2.4, 1.4),
-                ),
-                (
-                    type: "PointLight",
-                    color: (1.0, 0.65, 0.3),
-                    intensity: 2.0,
-                    radius: 9.0,
-                    shadow_enabled: false,
-                    falloff: "Quadratic",
-                ),
-                (
-                    type: "Parent",
-                    parent_name: "Lamp",
-                    parent_guid: Some("7a1e0c51-52b4-4f0e-8d11-000000000001"),
                 ),
             ],
         ),
