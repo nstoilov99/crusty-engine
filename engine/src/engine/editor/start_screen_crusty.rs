@@ -56,6 +56,8 @@ const NAME: f32 = 14.0;
 const BACK_H: f32 = 28.0;
 /// The side has to be this wide for the way back to say what it is.
 const BACK_WORDS_FROM: f32 = 320.0;
+/// The row at the bottom, where the check box of the rail is.
+const FOOT_ROW: f32 = 32.0;
 /// Shown where a scene has no picture yet.
 const NO_PICTURE: &str = "No picture yet";
 
@@ -302,7 +304,7 @@ fn rail_side(
     screen.reveal[0] = reveal;
 
     let foot = Rect::from_min_max(
-        Pos2::new(rail.min.x + RAIL_PAD, rail.max.y - 32.0),
+        Pos2::new(rail.min.x + RAIL_PAD, rail.max.y - FOOT_ROW),
         Pos2::new(rail.max.x, rail.max.y),
     );
     column(ui, "foot", foot, |ui| {
@@ -325,6 +327,18 @@ fn scenes_side(
     let gutter = if scrolls { ScrollArea::GUTTER } else { 0.0 };
     let width = rect.width() - gutter;
     let mut reveal = screen.reveal[1].take();
+    // Without recent scenes, a quiet line says where they will be: in the row
+    // of the check box, if the samples leave that free.
+    let used = scenes_height(screen, rect.width()) - LIST_GAP;
+    if screen.recent.is_empty() && used <= height - FOOT_ROW {
+        let style = ui.style();
+        let (font, dim) = (style.fonts.body, style.palette.text_secondary);
+        let text = "Scenes you open will be listed here";
+        let line = ui.painter().measure_text(text, font, None).y;
+        let middle = rect.min.y + height - FOOT_ROW + style.metrics.control_height * 0.5;
+        let at = Pos2::new(rect.min.x, middle - line * 0.5);
+        ui.painter().text(at, text, font, dim, None);
+    }
     scrolled(ui, "scenes", rect, screen.focused, &mut reveal, |ui| {
         ui.add_space(TOP);
         // Without recent scenes the samples come first: no heading over nothing.
@@ -575,7 +589,7 @@ fn rail_choice(ui: &mut Ui, list: &str, name: &str, rect: Rect) -> Response {
     let rounding = style.rounding.widget;
     let mut painter = ui.painter();
     if row.hovered {
-        painter.rect_filled(rect, rounding, style.palette.hover);
+        painter.hovered_row(rect, rounding, &style);
     }
     if focused {
         let width = style.metrics.border;
