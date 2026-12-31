@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use super::{Button, TextEdit, paint_cross, show_tooltip_for};
+use super::{paint_cross, show_tooltip_for, Button, TextEdit};
 use crate::context::{Direction, Ui, UiOptions};
 use crate::id::Id;
 use crate::math::{Color, Pos2, Rect, Vec2};
@@ -73,6 +73,7 @@ pub struct FormRow<'a> {
     warning: Option<&'a str>,
     fix: Option<&'a str>,
     also_fix: Option<&'a str>,
+    destructive: bool,
     mark: &'a str,
 }
 
@@ -85,6 +86,8 @@ pub struct FormRowOutput<R> {
     pub fix: bool,
     /// The second one was.
     pub also_fix: bool,
+    /// A number is still being typed outside its limits.
+    pub invalid_entry: bool,
     pub rect: Rect,
 }
 
@@ -106,6 +109,7 @@ impl<'a> FormRow<'a> {
             warning: None,
             fix: None,
             also_fix: None,
+            destructive: false,
             mark: "",
         }
     }
@@ -200,6 +204,12 @@ impl<'a> FormRow<'a> {
     /// for when there are two answers to it.
     pub fn also_fix(mut self, label: Option<&'a str>) -> Self {
         self.also_fix = label;
+        self
+    }
+
+    /// The second repair would replace or delete data.
+    pub fn destructive_alternative(mut self) -> Self {
+        self.destructive = true;
         self
     }
 
@@ -306,7 +316,8 @@ impl<'a> FormRow<'a> {
             let wrong = ui.ctx_mut().memory.field_of_row.take().unwrap_or(place);
             ui.painter().warning_edge(wrong, &style);
             let note = Note::new(text).warning().button(answer);
-            let note = note.also(self.also_fix.filter(|_| !is_typed));
+            let mut note = note.also(self.also_fix.filter(|_| !is_typed));
+            note.destructive = self.destructive;
             // As wide as the field, so that the button is near. A narrow one has no room for text.
             const ENOUGH: f32 = 240.0;
             let room = match place.width() >= ENOUGH {
@@ -329,6 +340,7 @@ impl<'a> FormRow<'a> {
             reset,
             fix: fix[0],
             also_fix: fix[1],
+            invalid_entry: is_typed,
             rect: row,
         }
     }
@@ -591,6 +603,7 @@ pub struct Note<'a> {
     is_warning: bool,
     button: Option<&'a str>,
     also: Option<&'a str>,
+    destructive: bool,
     mark: &'a str,
 }
 
@@ -601,6 +614,7 @@ impl<'a> Note<'a> {
             is_warning: false,
             button: None,
             also: None,
+            destructive: false,
             mark: "",
         }
     }
@@ -645,7 +659,13 @@ impl<'a> Note<'a> {
         let control = style.metrics.control_height;
         let button = self.button.map(Button::new);
         let button_size = button.as_ref().map(|button| button.desired_size(ui));
-        let also = self.also.map(Button::new);
+        let also = self.also.map(Button::new).map(|button| {
+            if self.destructive {
+                button.danger_outline()
+            } else {
+                button
+            }
+        });
         let also_w = also.as_ref().map_or(0.0, |it| it.desired_size(ui).x + GAP);
         let icon = ui.ctx().icons.warning.filter(|_| self.is_warning);
         let icon_w = icon.map_or(0.0, |_| ICON + GAP);

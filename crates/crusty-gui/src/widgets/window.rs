@@ -381,18 +381,20 @@ impl<'open> Window<'open> {
             });
         }
 
-        let stroke_color = if is_front {
+        let stroke_color = if self.modal {
+            style.palette.stroke_strong.lerp(style.palette.text, 0.16)
+        } else if is_front {
             style.palette.stroke_strong
         } else {
             style.palette.stroke
         };
-        // E4: opaque elevated surface, no shadow — depth reads from the
-        // scrim (modals) or the strong front stroke (floating windows).
-        ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
-            rect,
-            style.rounding.panel,
-            style.palette.elevated,
-        )));
+        let surface = RectShape::fill(rect, style.rounding.panel, style.palette.elevated);
+        let surface = if self.modal {
+            surface.with_shadow(16.0, Color::BLACK.with_alpha(0.4))
+        } else {
+            surface
+        };
+        ui.ctx_mut().paint.push(PaintCmd::Rrect(surface));
 
         // Title bar: round only the top corners (bottom ones too while
         // collapsed, so the bar doesn't poke out of the rounded frame).
