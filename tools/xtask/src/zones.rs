@@ -7,7 +7,7 @@ use std::fs;
 use std::time::Duration;
 
 use crate::at;
-use crate::collision::live_test;
+use crate::fill_world::live_test;
 use crate::project::root;
 use crate::spacetime::{Server, Throwaway, check_cli};
 use crate::world::{Division, Filler, find, publish, publish_data};

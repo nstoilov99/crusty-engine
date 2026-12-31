@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use common::{env, login, own_home, publisher, Player};
-use game_client_net::collision::{world_cells, Publisher};
+use game_client_net::fill_world::{world_cells, Publisher};
 use game_client_net::module_bindings::{WorldCell, Zone};
 use game_client_net::SpacetimeNetClient;
 use game_shared::collision::cooked::{CookedCell, CookedWorld};

@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use game_client_net::collision::Publisher;
+use game_client_net::fill_world::Publisher;
 use game_client_net::SpacetimeNetClient;
 use game_shared::net::protocol::{ModuleAddr, WorldSnapshot};
 use game_shared::net::traits::{DisconnectReason, NetClient, NetEvent};

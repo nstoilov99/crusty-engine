@@ -26,9 +26,12 @@ pub enum ActorId {
 
 impl ActorId {
     /// Who a row of a zone is. The `character_id` of an NPC is 0.
-    pub fn of_row(zone_id: u32, entity_id: u64, character_id: u64) -> Self {
+    pub fn of_row(row: NetId, character_id: u64) -> Self {
         match character_id {
-            0 => Self::Npc { zone_id, entity_id },
+            0 => Self::Npc {
+                zone_id: row.zone_id,
+                entity_id: row.entity_id,
+            },
             _ => Self::Player(character_id),
         }
     }

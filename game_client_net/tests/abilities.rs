@@ -11,7 +11,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use common::{env, login, own_home, publisher, Player};
-use game_client_net::collision::{AbilityFile, Publisher};
+use game_client_net::fill_world::{AbilityFile, Publisher};
 use game_client_net::module_bindings::{
     AbilityCooldownTableAccess, AbilityTableAccess, ActiveCastTableAccess, ConfigTableAccess,
     DbConnection, ProjectileTableAccess,

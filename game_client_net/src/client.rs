@@ -969,13 +969,14 @@ impl SpacetimeNetClient {
             yaw: pos.yaw,
         };
         let (at, yaw) = pose.unpack();
+        let row = NetId {
+            zone_id,
+            entity_id: p.entity_id,
+            generation: p.generation,
+        };
         EntityState {
-            row: NetId {
-                zone_id,
-                entity_id: p.entity_id,
-                generation: p.generation,
-            },
-            actor: ActorId::of_row(zone_id, p.entity_id, p.character_id),
+            row,
+            actor: ActorId::of_row(row, p.character_id),
             pos: at.to_array(),
             yaw,
             cell_id: pos.cell_id,
@@ -988,13 +989,14 @@ impl SpacetimeNetClient {
 
     /// Exact, and there even while the area around the player is not.
     fn own_state(zone_id: u32, p: &Player, own: &OwnPlayer) -> EntityState {
+        let row = NetId {
+            zone_id,
+            entity_id: p.entity_id,
+            generation: p.generation,
+        };
         EntityState {
-            row: NetId {
-                zone_id,
-                entity_id: p.entity_id,
-                generation: p.generation,
-            },
-            actor: ActorId::of_row(zone_id, p.entity_id, p.character_id),
+            row,
+            actor: ActorId::of_row(row, p.character_id),
             pos: [own.x, own.y, own.z],
             yaw: own.yaw,
             cell_id: p.cell_id,
@@ -1006,13 +1008,14 @@ impl SpacetimeNetClient {
     }
 
     fn npc_state(zone_id: u32, n: &Npc) -> EntityState {
+        let row = NetId {
+            zone_id,
+            entity_id: n.entity_id,
+            generation: n.generation,
+        };
         EntityState {
-            row: NetId {
-                zone_id,
-                entity_id: n.entity_id,
-                generation: n.generation,
-            },
-            actor: ActorId::of_row(zone_id, n.entity_id, 0),
+            row,
+            actor: ActorId::of_row(row, 0),
             pos: [n.x, n.y, n.z],
             yaw: n.yaw,
             cell_id: n.cell_id,
@@ -1042,15 +1045,18 @@ impl SpacetimeNetClient {
             .db
             .entity_coarse()
             .iter()
-            .map(|c| CoarseState {
-                row: NetId {
+            .map(|c| {
+                let row = NetId {
                     zone_id,
                     entity_id: c.entity_id,
                     generation: c.generation,
-                },
-                actor: ActorId::of_row(zone_id, c.entity_id, c.character_id),
-                pos: [c.x, c.y, c.z],
-                server_time_us: c.updated_micros.max(0) as u64,
+                };
+                CoarseState {
+                    row,
+                    actor: ActorId::of_row(row, c.character_id),
+                    pos: [c.x, c.y, c.z],
+                    server_time_us: c.updated_micros.max(0) as u64,
+                }
             })
             .collect();
         WorldSnapshot {

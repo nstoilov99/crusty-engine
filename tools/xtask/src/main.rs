@@ -3,8 +3,8 @@
 
 mod bench;
 mod big_world;
-mod collision;
 mod data;
+mod fill_world;
 mod fly;
 mod game_server;
 mod host;
@@ -47,8 +47,8 @@ fn main() -> ExitCode {
         Some((command, rest)) if command == "big-world" => big_world::run(rest),
         Some((command, rest)) if command == "fly" => fly::run(rest),
         Some((command, rest)) if command == "host" => host::run(rest),
-        Some((command, rest)) if command == "collision-check" => collision::check(rest),
-        Some((command, rest)) if command == "fill-world" => collision::run(rest),
+        Some((command, rest)) if command == "collision-check" => fill_world::check(rest),
+        Some((command, rest)) if command == "fill-world" => fill_world::run(rest),
         Some((command, rest)) if command == "publish-data" => data::run(rest),
         Some((command, rest)) if command == "server-gate" => server_gate::run(rest),
         Some((command, rest)) if command == "zones-check" => zones::run(rest),

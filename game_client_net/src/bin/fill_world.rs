@@ -21,7 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use game_client_net::collision::{zone_rows, AbilityFile, Publisher};
+use game_client_net::fill_world::{zone_rows, AbilityFile, Publisher};
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::combat::Ability;
 use game_shared::net::schema::{WORLD_COLLISION, WORLD_MANIFEST, WORLD_SCENE};
