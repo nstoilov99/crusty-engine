@@ -149,6 +149,83 @@ pub fn compare(
     })
 }
 
+/// Side of the window that [`similarity`] looks through, in pixels.
+const WINDOW: usize = 11;
+
+/// [`similarity`] has nothing to compare.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoSimilarity {
+    Sizes(SizeMismatch),
+    /// The images are smaller than the window of 11 x 11 pixels.
+    TooSmall([u32; 2]),
+}
+
+/// How alike two images look: the mean structural similarity of their
+/// brightness, 1 for the same picture (Wang et al. 2004: a Gaussian window of
+/// 11 x 11 pixels, sigma 1.5, only where it fits into the image). Alpha does
+/// not count.
+pub fn similarity(a: &Image, b: &Image) -> Result<f64, NoSimilarity> {
+    if a.size != b.size {
+        return Err(NoSimilarity::Sizes(SizeMismatch {
+            actual: a.size,
+            golden: b.size,
+        }));
+    }
+    let [width, height] = a.size.map(|side| side as usize);
+    if width < WINDOW || height < WINDOW {
+        return Err(NoSimilarity::TooSmall(a.size));
+    }
+    let (a, b) = (brightness(a), brightness(b));
+    let mean = |value: &dyn Fn(f64, f64) -> f64| {
+        let values: Vec<f64> = a.iter().zip(&b).map(|(&a, &b)| value(a, b)).collect();
+        window_means(&values, width)
+    };
+    let (mean_a, mean_b) = (mean(&|a, _| a), mean(&|_, b| b));
+    let (square_a, square_b) = (mean(&|a, _| a * a), mean(&|_, b| b * b));
+    let product = mean(&|a, b| a * b);
+
+    // They keep the quotient steady where both images are dark or flat.
+    let (c1, c2) = ((0.01_f64 * 255.0).powi(2), (0.03_f64 * 255.0).powi(2));
+    let sum: f64 = (0..mean_a.len())
+        .map(|i| {
+            let (a, b) = (mean_a[i], mean_b[i]);
+            let variances = square_a[i] - a * a + square_b[i] - b * b;
+            let covariance = product[i] - a * b;
+            (2.0 * a * b + c1) * (2.0 * covariance + c2) / ((a * a + b * b + c1) * (variances + c2))
+        })
+        .sum();
+    Ok(sum / mean_a.len() as f64)
+}
+
+/// The brightness of each pixel, 0 to 255 (Rec. 601).
+fn brightness(image: &Image) -> Vec<f64> {
+    let pixels = image.rgba.as_chunks::<4>().0.iter();
+    pixels
+        .map(|&[r, g, b, _]| 0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b))
+        .collect()
+}
+
+/// The weighted mean of each window that fits into the image, by rows.
+fn window_means(values: &[f64], width: usize) -> Vec<f64> {
+    let bell: [f64; WINDOW] = std::array::from_fn(|i| {
+        let distance = i as f64 - (WINDOW / 2) as f64;
+        (-distance * distance / (2.0 * 1.5 * 1.5)).exp()
+    });
+    let total: f64 = bell.iter().sum();
+    let bell = bell.map(|weight| weight / total);
+
+    // A Gaussian is the product of one along x and one along y.
+    let along_x: Vec<f64> = values
+        .chunks_exact(width)
+        .flat_map(|row| row.windows(WINDOW))
+        .map(|window| window.iter().zip(&bell).map(|(v, w)| v * w).sum())
+        .collect();
+    let width = width - WINDOW + 1;
+    (0..along_x.len() - (WINDOW - 1) * width)
+        .map(|i| (0..WINDOW).map(|y| along_x[i + y * width] * bell[y]).sum())
+        .collect()
+}
+
 pub fn write_png(path: &Path, image: &Image) -> io::Result<()> {
     let mut file = BufWriter::new(File::create(path)?);
     let mut encoder = png::Encoder::new(&mut file, image.size[0], image.size[1]);
@@ -276,6 +353,89 @@ mod tests {
                 actual: [10, 10],
                 golden: [20, 10],
             })
+        );
+    }
+
+    /// A 16 x 13 image whose size differs in x and y, and is more than one
+    /// window in both.
+    fn drawn(colour: impl Fn(u8, u8) -> [u8; 3]) -> Image {
+        let pixels = (0..13).flat_map(|y| (0..16).map(move |x| (x, y)));
+        let rgba = pixels.flat_map(|(x, y)| {
+            let [r, g, b] = colour(x, y);
+            [r, g, b, 255]
+        });
+        Image::new([16, 13], rgba.collect()).expect("16x13")
+    }
+
+    /// The expected values come from a script that is not this code: it goes
+    /// through every window pixel by pixel with the formula of the paper.
+    #[test]
+    fn similarity_has_the_values_of_the_paper() {
+        let ramp = drawn(|x, y| [x * 16, y * 19, 128]);
+        let check = |light: u8, dark: u8| {
+            drawn(move |x, y| {
+                [if (x / 2 + y / 2) % 2 == 1 {
+                    light
+                } else {
+                    dark
+                }; 3]
+            })
+        };
+        let edge = |at: u8| {
+            drawn(move |x, _| {
+                if x >= at {
+                    [250, 200, 40]
+                } else {
+                    [10, 30, 60]
+                }
+            })
+        };
+        for (name, a, b, expected) in [
+            ("ramp and check", ramp, check(230, 20), 0.004950515234267276),
+            ("an edge one pixel on", edge(8), edge(9), 0.4544265803618602),
+            (
+                "a check and its inverse",
+                check(230, 20),
+                check(25, 235),
+                -0.9939208701110819,
+            ),
+        ] {
+            for (a, b) in [(&a, &b), (&b, &a)] {
+                let found = similarity(a, b).expect("comparable");
+                assert!((found - expected).abs() < 1e-9, "{name}: {found}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_same_picture_has_a_similarity_of_one() {
+        let ramp = drawn(|x, y| [x * 16, y * 19, 128]);
+        let found = similarity(&ramp, &ramp).expect("comparable");
+        assert!((found - 1.0).abs() < 1e-12, "{found}");
+    }
+
+    #[test]
+    fn flat_pictures_differ_by_their_brightness_alone() {
+        let found = similarity(&drawn(|_, _| [100; 3]), &drawn(|_, _| [150; 3]));
+        let c1 = 2.55_f64 * 2.55;
+        let expected = (2.0 * 100.0 * 150.0 + c1) / (100.0 * 100.0 + 150.0 * 150.0 + c1);
+        assert!((found.expect("comparable") - expected).abs() < 1e-9);
+    }
+
+    #[test]
+    fn similarity_wants_one_size_and_a_whole_window() {
+        let small = flat([0; 4]);
+        let other = drawn(|_, _| [0; 3]);
+        assert_eq!(
+            similarity(&small, &small),
+            Err(NoSimilarity::TooSmall([20, 10]))
+        );
+        assert_eq!(
+            similarity(&small, &other),
+            Err(NoSimilarity::Sizes(SizeMismatch {
+                actual: [20, 10],
+                golden: [16, 13],
+            }))
         );
     }
 
