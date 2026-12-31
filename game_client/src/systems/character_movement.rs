@@ -414,7 +414,67 @@ fn wrap_angle(a: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use game_shared::terrain::{Sector, Terrain, SECTOR_SQUARES};
+    use glam::IVec2;
     use std::f32::consts::FRAC_PI_2;
+
+    /// Over the edges of cells and of sectors, up and down.
+    #[test]
+    fn a_character_runs_over_the_hills_of_a_streamed_world() {
+        let mut terrain = Terrain::default();
+        for at in [IVec2::NEG_X, IVec2::ZERO] {
+            // 32 m from one top to the next, and as steep as a third.
+            let height = |x: i32, _| {
+                let along = (at.x * SECTOR_SQUARES + x).rem_euclid(16);
+                (along - 8).abs() as f32 * 2.0 / 3.0
+            };
+            terrain.insert(at, Sector::new("", height));
+        }
+        let mut world = hecs::World::new();
+        let start = Vec2::new(-90.0, 100.0);
+        let ground = |place: Vec3| terrain.ground_at(place.truncate()).expect("ground");
+        let runner = world.spawn((
+            Transform::new(start.extend(ground(start.extend(0.0)) + 1.0)),
+            RigidBody::dynamic().with_locked_rotation(true, true, true),
+            Collider::capsule(0.5, 0.4).with_friction(0.0),
+            CharacterMovement {
+                desired_dir: [1.0, 0.0],
+                run_speed: 10.0,
+                run: true,
+                ..Default::default()
+            },
+        ));
+        let mut physics = PhysicsWorld::new();
+        physics.follow(&world);
+        let mut resources = Resources::new();
+        resources.insert(physics);
+        resources.insert(Time {
+            delta: 1.0 / 60.0,
+            ..Default::default()
+        });
+        let mut commands = CommandBuffer::new();
+        let mut in_the_air = 0;
+        for frame in 0..1_200 {
+            let physics = resources.get_mut::<PhysicsWorld>().expect("physics");
+            physics.lay_ground(&terrain, Vec2::ZERO);
+            CharacterMovementSystem.run(&world, &mut resources, &mut commands);
+            let physics = resources.get_mut::<PhysicsWorld>().expect("physics");
+            physics.step(1.0 / 60.0, &world);
+            let place = world.get::<&Transform>(runner).expect("it").position;
+            let movement = world.get::<&CharacterMovement>(runner).expect("it");
+            in_the_air += usize::from(!movement.grounded);
+            // 0.9 m on flat ground, and a little more where it is steep.
+            let above = place.z - ground(place);
+            assert!(
+                frame < 60 || (0.7..1.3).contains(&above),
+                "{above} at {place}"
+            );
+        }
+        let place = world.get::<&Transform>(runner).expect("it").position;
+        assert!(place.x > 90.0, "it got to {place}");
+        // The first frame, for no step has been yet.
+        assert!(in_the_air < 5, "{in_the_air} frames without ground");
+    }
 
     #[test]
     fn accelerates_toward_desired_and_snaps_when_close() {

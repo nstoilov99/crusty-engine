@@ -2230,6 +2230,9 @@ picks and the streaming use the new ground from there on. Heights that are set m
 that was made from the old ground and touches the new one is made again. If the GPU has no room, all stays as it was,
 and two seconds later it is tried again.
 
+Rapier knows neither the ground nor the cooked collision. While a scene plays, `PhysicsWorld::lay_ground` puts the triangles of the cells
+around each body that can fall under it, from the heights of now: so one walks on a hill that nobody has saved or cooked.
+
 A piece of ground's entity stands at its corner, and its mesh begins there. The mesh has no file: its name in the
 `MeshManager` starts with `__terrain__/`. Who needs its triangles on the CPU, as a click in the editor does, asks `LoadedWorld::ground_model`.
 

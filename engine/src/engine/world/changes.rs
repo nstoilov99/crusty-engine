@@ -6,6 +6,7 @@ use super::ground::{in_parallel, Difference, Ground, Piece};
 use super::lifecycle::{Done, Made, StreamingCtx, Work};
 use super::streamer::WorldStreamer;
 use crate::engine::math::Aabb;
+use crate::engine::physics::PhysicsWorld;
 use crate::engine::rendering::rendering_3d::{GeometryStore, StagedGpuMesh};
 use game_shared::terrain::Terrain;
 use glam::IVec2;
@@ -132,6 +133,14 @@ impl WorldStreamer {
         let world = self.world.as_ref()?;
         let wanted = self.runtime.change.wanted.as_ref();
         Some(wanted.unwrap_or(world.ground.heights()))
+    }
+
+    /// Puts [`Self::heights`] under the bodies that can fall, drawn or not. To be called before
+    /// each step of the game.
+    pub fn lay_ground(&self, physics: &mut PhysicsWorld) {
+        if let Some(heights) = self.heights() {
+            physics.lay_ground(heights, self.offset);
+        }
     }
 
     pub(super) fn start_change(&mut self, geometry: &Arc<GeometryStore>) {
