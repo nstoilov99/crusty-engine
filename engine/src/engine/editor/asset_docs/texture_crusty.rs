@@ -359,8 +359,7 @@ fn details(ui: &mut Ui, doc: &mut TextureDoc, panel: &mut Panel) {
         top_note(ui, Note::new(why).warning());
     }
     facts::file(ui, &doc.path, &doc.facts, panel);
-    let text =
-        "Compressed on import. The material slot sets color or data. No import settings yet.";
+    let text = "Compressed on import. The material decides whether it is color or data.";
     top_note(ui, Note::new(text));
     let nothing = "Nothing yet. Open a material and choose this texture as one of its maps.";
     facts::used_by(ui, &doc.path, nothing, panel);

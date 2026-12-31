@@ -9,7 +9,8 @@ use crusty_gui::paint::PaintCmd;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, ComboBox, FormRow, Note, SelectableValue, TextEdit,
+    context_menu_at, context_menu_opens, show_tooltip_for, Button, ComboBox, FormRow, Note,
+    SelectableValue, TextEdit,
 };
 
 use super::clip::{ClipDoc, Grab};
@@ -207,10 +208,17 @@ fn timeline(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc) {
     line.bar(ui, id.with("bar"), &mut doc.seen);
     ui.ctx_mut().paint.push(PaintCmd::PopClip);
     ui.set_clip(before);
+    let opens = context_menu_opens(ui, rect);
+    if let Some(at) = opens {
+        doc.menu_at = line.time_at(at.x);
+    }
     ui.named("timeline", |ui| {
-        ui.context_menu_for(id, rect, |ui| {
-            if ui.menu_item_shortcut("Add Marker", "M", true) {
-                doc.add_marker(doc.now);
+        context_menu_at(ui, id, opens, |ui| {
+            // Where the menu was opened. The key M adds one at the playhead.
+            let label = format!("Add Marker at {}", time_in_words(doc.menu_at));
+            ui.name_next("Add Marker");
+            if ui.menu_item(label) {
+                doc.add_marker(doc.menu_at);
             }
             if ui.menu_item_shortcut("Fit", "F", true) {
                 doc.seen = Seen::default();
