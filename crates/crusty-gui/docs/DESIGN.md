@@ -269,8 +269,9 @@ One settings-window shell, two documents, told apart only by the title-bar scope
 Anatomy: 36px title bar (title + scope chip + search ⌘F) · 158px flat sidebar (categories,
 current = `selection.fill`) · content = `SectionTitle`s + 28px rows (170px label column
 in text-secondary, control left-aligned) · footer bar (mono file path + save state).
-The chip is words alone, without an icon: `Window::scope("This computer")`, `"Project"`. The file
-is at the left of the footer when nothing else is there: an error or what is unsaved comes first.
+The chip is words alone, without an icon: `Window::scope("This computer")`, and only
+where the title does not say it: `Project Settings` has none. The file is at the left of the
+footer when nothing else is there: an error or what is unsaved comes first.
 
 - Widths: a number is 160px wide with its unit inside, a list 240px, a path or an address has all
   the room. A choice of a few is as wide as its words need (240, 360 or 460).

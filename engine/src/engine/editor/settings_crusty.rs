@@ -621,16 +621,9 @@ fn is_changing(ui: &Ui) -> bool {
     ui.ctx().memory.active_widget.is_some() || ui.ctx().text_focused()
 }
 
-/// `scope` says whose settings the window has: those of this computer, or of the project.
-fn window(
-    [title, scope]: [&str; 2],
-    size: Vec2,
-    open: &mut bool,
-    ui: &mut Ui,
-    body: impl FnOnce(&mut Ui),
-) {
-    Window::new(title)
-        .scope(scope)
+/// Of both windows with settings.
+fn window(window: Window, size: Vec2, open: &mut bool, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    window
         .modal(true)
         .resizable(false)
         .collapsible(false)
@@ -667,8 +660,8 @@ pub fn editor_prefs_window(
 
     let mut open = true;
     let mut opens_project = false;
-    let title = ["Editor Preferences", "This computer"];
-    window(title, SIZE, &mut open, ui, |ui| {
+    let shown = Window::new("Editor Preferences").scope("This computer");
+    window(shown, SIZE, &mut open, ui, |ui| {
         let shell = shell(ui);
         search_field(ui, shell.pages, &mut state.prefs_search);
         let search = state.prefs_search.clone();
@@ -810,7 +803,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
 
     let mut open = true;
     let mut opens_prefs = false;
-    window(["Project Settings", "Project"], SIZE, &mut open, ui, |ui| {
+    window(Window::new("Project Settings"), SIZE, &mut open, ui, |ui| {
         let shell = shell(ui);
         search_field(ui, shell.pages, &mut state.project_search);
         let titles: Vec<String> = ctx.plugin_pages.iter().map(|it| it.title.clone()).collect();

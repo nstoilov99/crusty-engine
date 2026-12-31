@@ -64,7 +64,8 @@ impl<'open> Window<'open> {
         }
     }
 
-    /// Whose settings it shows, on a quiet chip after the title: `This computer`, `Project`.
+    /// Whose settings it shows, on a quiet chip after a title that does
+    /// not tell it: `This computer`.
     pub fn scope(mut self, scope: impl Into<String>) -> Self {
         self.scope = Some(scope.into());
         self
