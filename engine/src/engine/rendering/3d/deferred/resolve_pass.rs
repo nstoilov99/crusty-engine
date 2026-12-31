@@ -69,8 +69,8 @@ struct Turn {
     picture: Arc<Image>,
 }
 
-/// Made for one size, when a frame needs it. It is of no use after a frame that did not get
-/// to the GPU: the images are not what is known of them here.
+/// Made for one size, when a frame needs it, and anew after a frame that was recorded and not
+/// submitted, for the reason that `OutlinePass::forget_mask` gives.
 pub struct Resolve {
     pipeline: Arc<GraphicsPipeline>,
     turns: [Turn; 2],

@@ -107,6 +107,8 @@ fn a_cut_and_a_lost_frame_begin_anew() {
     let mut aside = front();
     aside.look_at(PLACE + Vec3::new(-10.0, 2.0, 1.0), PLACE);
     let (front, aside) = (front().view(), aside.view());
+    // The very first one is recorded, and never submitted.
+    scene.stage.record(&front, &[]);
     let first = scene.draw(&front, Some(0.0));
     let second = scene.draw(&front, Some(0.0));
     assert_ne!(first, second, "another place in the pixel");

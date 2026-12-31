@@ -21,7 +21,7 @@ layout(push_constant) uniform ResolveParams {
 
 layout(location = 0) out vec4 out_picture;
 // r: the farthest that the scene is around the pixel, g: how many frames are in the mean,
-// below zero if something there moved by itself,
+// below zero if it was the edge of something that moves against what is behind it,
 // ba: how much a thin thing stood out here, in brightness and in tint.
 layout(location = 1) out vec4 out_surface;
 
@@ -35,8 +35,8 @@ const vec2 MOST_SPREAD = vec2(1.0, 1.5);
 const float HOLD = 0.7;
 // It stands still if it moves by less than about this share of a pixel.
 const float STILL = 0.25;
-// What moves by more than this, in pixels, beside what the camera does to it moves by itself.
-const float BY_ITSELF = 0.1;
+// An edge moves against what is behind it if more than this is between them, in pixels.
+const float APART = 0.1;
 // Something else was there if all of it was so much nearer than what is there now.
 const float NEARER = 0.9;
 // The largest number that a half float has, and the sky's distance.
@@ -116,6 +116,7 @@ void main() {
     float nearest = 0.0;
     ivec2 nearest_at = pixel;
     float farthest = 1.0;
+    ivec2 farthest_at = pixel;
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
             ivec2 at = clamp(pixel + ivec2(x, y), ivec2(0), last);
@@ -128,35 +129,39 @@ void main() {
                 nearest = depth;
                 nearest_at = at;
             }
-            farthest = min(farthest, depth);
+            if (depth < farthest) {
+                farthest = depth;
+                farthest_at = at;
+            }
         }
     }
     mean /= 9.0;
     vec3 spread = sqrt(max(squares / 9.0 - mean * mean, vec3(0.0)));
 
+    // A line stands out in two directions at least, and the corner of a step in one.
+    vec3 most = vec3(0.0);
     vec3 out_by = vec3(0.0);
     for (int i = 0; i < 4; i++) {
-        out_by = max(out_by, above_both(now, around[i], around[8 - i]));
+        vec3 above = above_both(now, around[i], around[8 - i]);
+        out_by = max(out_by, min(most, above));
+        most = max(most, above);
     }
 
     // What the nearest surface did, so that an edge moves with it and not with what is behind.
-    vec2 moved = texelFetch(velocity, nearest_at, 0).rg;
+    // The sky has no velocity and no place: only the turn of the camera moves it.
+    vec4 sky = frame.last_clip_from_relative * vec4(relative_position(uv, 1.0), 0.0);
+    vec2 sky_moved = gl_FragCoord.xy - (sky.xy / sky.w * 0.5 + 0.5) * size;
+    vec2 moved = nearest > 0.0 ? texelFetch(velocity, nearest_at, 0).rg : sky_moved;
+    vec2 behind = farthest > 0.0 ? texelFetch(velocity, farthest_at, 0).rg : sky_moved;
+    // The velocity's own steps are a thousandth of it.
+    bool moves = farthest < NEARER * nearest
+        && distance(moved, behind) > APART + 0.002 * length(moved);
     float was_ahead = SKY;
-    bool is_known = params.has_last != 0;
-    bool moves = false;
+    bool is_known = params.has_last != 0 && (nearest > 0.0 || sky.w > 0.0);
     if (nearest > 0.0) {
         vec3 place = relative_position(uv, nearest);
         vec3 from_last = place + (frame.camera_position - frame.last_camera_position);
-        vec4 before = frame.last_clip_from_relative * vec4(from_last, 1.0);
-        was_ahead = before.w;
-        vec2 by_camera = gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * size;
-        // The velocity's own steps are a thousandth of it.
-        moves = distance(moved, by_camera) > BY_ITSELF + 0.002 * length(moved);
-    } else {
-        // The sky has no velocity and no place: only the turn of the camera moves it.
-        vec4 before = frame.last_clip_from_relative * vec4(relative_position(uv, 1.0), 0.0);
-        is_known = is_known && before.w > 0.0;
-        moved = gl_FragCoord.xy - (before.xy / before.w * 0.5 + 0.5) * size;
+        was_ahead = (frame.last_clip_from_relative * vec4(from_last, 1.0)).w;
     }
     vec2 last_uv = uv - moved / size;
     is_known = is_known && all(greaterThanEqual(last_uv, vec2(0.0)))
@@ -170,7 +175,7 @@ void main() {
     if (is_known) {
         ivec2 last_pixel = clamp(ivec2(last_uv * size), ivec2(0), last);
         vec4 surface = texelFetch(last_surface, last_pixel, 0);
-        // What moved by itself and is not here any more has left its colours in the mean.
+        // What moved and is not here any more has left its colours in the mean.
         bool is_gone = surface.g < 0.0 && !moves;
         if (surface.r >= NEARER * min(was_ahead, SKY) && !is_gone) {
             vec3 before = to_ycocg(weighted(sharp(last_picture, last_uv, size)));
@@ -178,13 +183,14 @@ void main() {
             vec3 off = before - mean;
             float still = max(1.0 - length(moved) / STILL, 0.0);
             float most_spread = mix(MOST_SPREAD.x, MOST_SPREAD.y, still);
-            thin = max(thin, HOLD * surface.ba);
+            thin = moves ? vec2(0.0) : max(thin, HOLD * surface.ba);
             vec3 over = abs(off) / max(most_spread * spread + thin.xyy, vec3(1e-5));
             before = mean + off / max(max(over.x, max(over.y, over.z)), 1.0);
             frames = min(abs(surface.g) + 1.0, mix(MOST_FRAMES.x, MOST_FRAMES.y, still));
             // Particles have no velocity, so where they are or were the mean is of little use.
             float shine = max(particles, textureLod(last_picture, last_uv, 0.0).a);
-            result = mix(before, now, max(1.0 / frames, shine));
+            frames = min(frames, 1.0 / max(shine, 1e-4));
+            result = mix(before, now, 1.0 / frames);
         }
     }
     out_picture = light(vec4(unweighted(from_ycocg(result)), particles));
