@@ -3,6 +3,7 @@
 
 use super::ground::{cells_of, Piece};
 use game_shared::collision::ChunkStore;
+use game_shared::terrain::sector_of;
 use game_shared::world_grid;
 use game_shared::world_manifest::SectorEntry;
 use glam::{IVec2, Vec3};
@@ -27,12 +28,19 @@ pub struct Missing {
     pub ground: bool,
     pub textures: bool,
     pub collision: bool,
+    /// Those of its sector.
+    pub props: bool,
 }
 
 /// The cells within [`DETAIL_RADIUS`] that lack something, row by row. All of them count:
 /// those behind the camera, and those that the world does not have, for the path that this is
-/// for ([`flight`](super::flight)) stays away from its edges.
-pub fn missing(camera: Vec3, drawn: &[DrawnGround], collision: &ChunkStore) -> Vec<Missing> {
+/// for ([`flight`](super::flight)) stays away from its edges. `without_props` has sectors.
+pub fn missing(
+    camera: Vec3,
+    drawn: &[DrawnGround],
+    collision: &ChunkStore,
+    without_props: &[IVec2],
+) -> Vec<Missing> {
     let middle = world_grid::chunk_coord(camera);
     let row = -DETAIL_RADIUS..=DETAIL_RADIUS;
     let around = row
@@ -45,10 +53,11 @@ pub fn missing(camera: Vec3, drawn: &[DrawnGround], collision: &ChunkStore) -> V
             ground: drawn.is_none(),
             textures: !drawn.is_some_and(|drawn| drawn.has_textures),
             collision: !collision.contains(cell),
+            props: without_props.contains(&sector_of(cell)),
         }
     });
     states
-        .filter(|state| state.ground || state.textures || state.collision)
+        .filter(|it| it.ground || it.textures || it.collision || it.props)
         .collect()
 }
 
@@ -108,13 +117,14 @@ mod tests {
             })
             .collect();
         let collision = with_collision(cells());
-        assert_eq!(missing(camera, &drawn, &collision), []);
+        assert_eq!(missing(camera, &drawn, &collision, &[]), []);
 
         let lacks = |cell, [ground, textures, collision]: [bool; 3]| Missing {
             cell,
             ground,
             textures,
             collision,
+            props: false,
         };
         drawn[7].has_textures = false;
         let gone = drawn.pop().expect("the last").piece;
@@ -125,12 +135,23 @@ mod tests {
             lacks([0, -1], [false, true, false]),
             lacks([2, 2], [true, true, false]),
         ];
-        assert_eq!(missing(camera, &drawn, &some), expected);
+        assert_eq!(missing(camera, &drawn, &some, &[]), expected);
 
         // One row farther on, five new ones come in.
         let next = camera + Vec3::X * 64.0;
-        assert_eq!(missing(next, &drawn, &collision).len(), 5 + 2);
-        assert_eq!(missing(camera, &[], &ChunkStore::new()).len(), 25);
+        assert_eq!(missing(next, &drawn, &collision, &[]).len(), 5 + 2);
+        assert_eq!(missing(camera, &[], &ChunkStore::new(), &[]).len(), 25);
+
+        // Three by three cells of the first are near, and none of the other.
+        let sectors = [IVec2::ZERO, IVec2::new(5, 0)];
+        let lack = missing(camera, &drawn, &collision, &sectors);
+        let lack: Vec<_> = lack
+            .iter()
+            .filter(|it| it.props)
+            .map(|it| it.cell)
+            .collect();
+        let near = (0..3).flat_map(|y| (0..3).map(move |x| [x, y]));
+        assert!(near.eq(lack));
     }
 
     #[test]

@@ -318,8 +318,8 @@ impl HeadlessOptions {
         }
         let late = match arg_value(args, "--late") {
             Some(v) => Some(fault(&v).ok_or(format!(
-                "--late: expected ground, textures or collision, a cell and for how many frames, \
-                 like ground:3,-4:12 or ground:3,-4:never, got '{v}'"
+                "--late: expected ground, textures, collision or props, a cell and for how many \
+                 frames, like ground:3,-4:12 or ground:3,-4:never, got '{v}'"
             ))?),
             None => None,
         };
@@ -368,6 +368,7 @@ fn fault(text: &str) -> Option<Fault> {
         "ground" => Part::Ground,
         "textures" => Part::Textures,
         "collision" => Part::Collision,
+        "props" => Part::Props,
         _ => return None,
     };
     let (x, y) = words.next()?.split_once(',')?;
@@ -664,7 +665,8 @@ pub struct Seen {
     pub missing: Vec<Missing>,
     /// The sectors that were not drawn once.
     pub uncovered: Vec<[i32; 2]>,
-    /// How many sectors were near and still had the coarse ground of those far away.
+    /// How many sectors were near and still had the coarse ground of those far away, or lacked
+    /// their props.
     pub waiting: usize,
 }
 
@@ -1107,7 +1109,7 @@ mod tests {
                 vec!["--flight", "0", "--camera-path", "fly.ron"],
                 "--flight",
             ),
-            (vec!["--late", "sound:3,-4:12"], "--late"),
+            (vec!["--late", "prop:3,-4:12"], "--late"),
             (vec!["--late", "ground:3:12"], "--late"),
             (vec!["--late", "ground:3,-4"], "--late"),
             (vec!["--late", "ground:3,-4:12:1"], "--late"),

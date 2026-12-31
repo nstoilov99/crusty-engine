@@ -206,6 +206,7 @@ mod tests {
         ground: true,
         textures: true,
         collision: false,
+        props: false,
     };
 
     #[test]

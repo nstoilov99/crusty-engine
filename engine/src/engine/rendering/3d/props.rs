@@ -148,6 +148,13 @@ pub struct FrameProps {
     pub(super) forced_level: Option<usize>,
 }
 
+impl FrameProps {
+    /// Whether it draws this page.
+    pub fn contains(&self, id: usize) -> bool {
+        self.snapshot.find(id).is_ok()
+    }
+}
+
 impl PropArena {
     /// Mesh index and mesh in kind order, then each list's counts in that same order.
     /// The caller keeps the kinds' materials wanted in the material store.
@@ -235,6 +242,11 @@ impl PropArena {
 
     pub fn contains(&self, id: usize) -> bool {
         self.snapshot.find(id).is_ok()
+    }
+
+    /// How many props are on the pages that show.
+    pub fn count(&self) -> u32 {
+        self.snapshot.count
     }
 
     pub fn show(&mut self, id: usize) -> Result<(), Box<dyn Error>> {

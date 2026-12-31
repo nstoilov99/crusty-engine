@@ -10,20 +10,25 @@ use std::sync::{Arc, Once, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
 use game_shared::collision::LoadedChunk;
+use game_shared::props::{self, Prop, PropKind, PropList};
 use game_shared::terrain::Sector;
 use game_shared::world_grid::{self, CHUNK_SIZE};
+use game_shared::world_manifest::WorldManifest;
 use glam::{IVec2, Mat4, Vec2, Vec3};
 use rust_engine::engine::assets::asset_source;
+use rust_engine::engine::assets::mesh_import::mesh_binary_bytes;
+use rust_engine::engine::assets::model_loader::{LoadedMesh, Model};
 use rust_engine::engine::camera::Camera3D;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::EntityGuid;
 use rust_engine::engine::ecs::hierarchy::TransformCache;
 use rust_engine::engine::rendering::common::gpu_context::skip_device_test;
 use rust_engine::engine::rendering::common::Renderer;
+use rust_engine::engine::rendering::rendering_3d::mesh::create_sphere;
 use rust_engine::engine::rendering::rendering_3d::{cull_views, GeometryStore, MeshManager};
 use rust_engine::engine::world::ground::{cells_of, Ground, Piece};
 use rust_engine::engine::world::{
-    load_world, LoadedWorld, StreamedGround, StreamingCtx, WorldStreamer,
+    load_world, Fault, LoadedWorld, Part, StreamedGround, StreamingCtx, WorldStreamer,
 };
 
 /// Two sectors each way around the origin, of 4 × 4 cells and 256 m each.
@@ -74,11 +79,15 @@ struct Harness {
 
 impl Harness {
     fn new(geometry: Arc<GeometryStore>) -> Self {
+        Self::of(SCENE, geometry)
+    }
+
+    fn of(scene: &str, geometry: Arc<GeometryStore>) -> Self {
         let mut streamer = WorldStreamer::default();
-        let report = streamer.load_for_scene(SCENE);
+        let report = streamer.load_for_scene(scene);
         assert!(report.disabled.is_none(), "{:?}", report.disabled);
         let mut collision = CollisionWorld::new();
-        collision.begin_streaming(SCENE);
+        collision.begin_streaming(scene);
         Self {
             streamer,
             world: hecs::World::new(),
@@ -401,6 +410,155 @@ fn a_world_loads_until_its_last_cell_is_there() {
         h.tick(HOME);
     }
     assert_eq!(h.cell_count(), CELLS);
+    h.flush();
+}
+
+// ---------------------------------------------------------------- props
+
+/// Greybox once more, with 3 large props, and 100, 101, 102 and 103 small ones in its sectors.
+/// Gives its scene. `broken` is the sector whose list no file has.
+fn with_props(name: &str, broken: Option<usize>) -> String {
+    let mut manifest: WorldManifest =
+        asset_source::read_content("world/greybox.world.ron").expect("greybox");
+    let scene = format!("scenes/{name}.scene");
+    manifest.scene = scene.clone();
+    manifest.prop_kinds = vec![PropKind {
+        mesh: format!("{name}/ball.mesh"),
+        material: "none.material".into(),
+        collision: None,
+    }];
+    let mut files = std::collections::BTreeMap::new();
+    let mut list = |file: String, count: u32| {
+        let prop = |i: u32| Prop {
+            kind: 0,
+            place: Vec3::new(i as f32, 0.0, 0.0),
+            size: 1.0,
+            heading: Vec2::X,
+        };
+        let props: Vec<Prop> = (0..count).map(prop).collect();
+        let path = format!("{name}/{file}");
+        files.insert(file, props::to_bytes(&props));
+        let counts = vec![count];
+        Some(PropList { path, counts })
+    };
+    manifest.large_props = list("large.props".into(), 3);
+    for (i, sector) in manifest.sectors.iter_mut().enumerate() {
+        sector.props = list(format!("{i}.props"), 100 + i as u32);
+    }
+    if let Some(broken) = broken {
+        files.remove(&format!("{broken}.props"));
+    }
+    let (vertices, indices) = create_sphere(8, 4);
+    let mut model = Model::new("ball".into());
+    model.meshes.push(LoadedMesh {
+        vertices,
+        indices,
+        center: Vec3::ZERO,
+        radius: 1.0,
+        aabb_min: Vec3::NEG_ONE,
+        aabb_max: Vec3::ONE,
+        material_index: None,
+        skinning: None,
+        levels: None,
+    });
+    files.insert("ball.mesh".into(), mesh_binary_bytes(&model));
+    asset_source::use_made(name, Arc::new(files));
+    let text = ron::to_string(&manifest).expect("a manifest");
+    // Nobody else has a folder in memory for the worlds.
+    static WORLDS: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let mut worlds = WORLDS.lock().unwrap_or_else(PoisonError::into_inner);
+    worlds.insert(format!("{name}.world.ron"), text.into_bytes());
+    asset_source::use_made("world", Arc::new(worlds.clone()));
+    scene
+}
+
+#[test]
+fn small_props_come_and_go_with_their_sector_and_large_ones_stay() {
+    let _beside = beside_others();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let mut h = Harness::of(&with_props("props_near", None), geometry);
+    h.streamer.synchronous = true;
+    let coords = |h: &Harness| -> Vec<IVec2> {
+        let sectors = &h.streamer.world().expect("a world").manifest.sectors;
+        sectors.iter().map(|it| it.coord.into()).collect()
+    };
+    let of = |h: &Harness, x: i32| -> u32 {
+        let all = coords(h).into_iter().zip(100..);
+        all.filter(|(at, _)| at.x == x)
+            .map(|(_, count)| count)
+            .sum()
+    };
+    let (west, east) = (of(&h, -1), of(&h, 0));
+    assert_eq!(west + east, 100 + 101 + 102 + 103);
+    for (place, small) in [
+        (FAR, 0),
+        (EAST, east),
+        (WEST, west),
+        (HOME, west + east),
+        (FAR, 0),
+        (HOME, west + east),
+    ] {
+        h.tick(place);
+        assert_eq!(h.streamer.shown_props(), 3 + small, "at {place}");
+        assert!(!h.streamer.is_loading());
+    }
+    assert_eq!(h.meshes.mesh_count(), 4 + CELLS + 1);
+    // Play and Stop do this, and so does another tab.
+    h.flush();
+    assert_eq!((h.meshes.mesh_count(), h.streamer.shown_props()), (0, 0));
+    h.tick(EAST);
+    assert_eq!(h.streamer.shown_props(), 3 + east);
+    h.flush();
+}
+
+#[test]
+fn a_sector_whose_props_are_gone_shows_its_ground() {
+    let _beside = beside_others();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let mut h = Harness::of(&with_props("props_gone", Some(1)), geometry);
+    h.converge(HOME, CELLS);
+    assert_eq!(h.streamer.shown_props(), 3 + 100 + 102 + 103);
+    let warnings: Vec<&str> = h.streamer.recent_warnings().collect();
+    assert!(matches!(warnings[..], [one] if one.contains("props_gone/1.props")));
+    // It is tried again once the camera was away, and not before.
+    h.tick(HOME);
+    assert_eq!(h.streamer.recent_warnings().count(), 1);
+    h.converge(FAR, 0);
+    h.converge(HOME, CELLS);
+    assert_eq!(h.streamer.recent_warnings().count(), 2);
+    h.flush();
+}
+
+/// `--slow` and `--late`.
+#[test]
+fn props_can_be_late() {
+    let _beside = beside_others();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let mut h = Harness::of(&with_props("props_late", None), geometry);
+    h.streamer.synchronous = true;
+    h.streamer.slow = 1;
+    h.streamer.fault = Some(Fault {
+        part: Part::Props,
+        cell: IVec2::new(-3, 2),
+        frames: Some(2),
+    });
+    let sectors = &h.streamer.world().expect("a world").manifest.sectors;
+    let late = sectors.iter().position(|it| it.coord == [-1, 0]);
+    let late = 100 + late.expect("one") as u32;
+    let all = 3 + 100 + 101 + 102 + 103;
+    let counts = [(); 5].map(|()| {
+        h.tick(HOME);
+        (h.streamer.shown_props(), h.streamer.waiting_sectors())
+    });
+    let some = (all - late, 1);
+    assert_eq!(counts, [(3, 4), some, some, (all, 0), (all, 0)]);
     h.flush();
 }
 

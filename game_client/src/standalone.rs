@@ -564,6 +564,7 @@ impl StandaloneApp {
     fn resolve_materials(&mut self) {
         let errors = crate::asset_resolve::resolve_materials(
             self.game_world.hecs(),
+            self.world_streamer.prop_materials(),
             &self.asset_manager,
             &mut self.materials,
         );
@@ -976,6 +977,7 @@ impl StandaloneApp {
         packet.sky = sky;
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
+        packet.props = (self.world_streamer).frame_props(&self.draw_list, &self.materials)?;
         let (lights, warning) = self.local_lights.gather(
             self.game_world.hecs(),
             self.game_world
@@ -1004,7 +1006,12 @@ impl StandaloneApp {
         let seen = match self.world_streamer.world() {
             Some(world) if flies => Some(crate::headless::Seen {
                 camera: camera.into(),
-                missing: detail::missing(camera, &prepared.ground, self.collision.store()),
+                missing: detail::missing(
+                    camera,
+                    &prepared.ground,
+                    self.collision.store(),
+                    &self.world_streamer.without_props(packet.props.as_ref()),
+                ),
                 uncovered: detail::uncovered(&prepared.ground, &world.manifest.sectors),
                 waiting: self.world_streamer.waiting_sectors(),
             }),

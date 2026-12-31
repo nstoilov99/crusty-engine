@@ -2498,6 +2498,7 @@ impl App {
         }
         let errors = crate::asset_resolve::resolve_materials(
             self.core.game_world.hecs(),
+            self.core.world_streamer.prop_materials(),
             &self.core.asset_manager,
             &mut self.core.materials,
         );
@@ -3242,6 +3243,8 @@ impl App {
         let drawn_scene = self.scene_as_saved();
         packet.palette = Some(prepared.palette);
         packet.cull_check = prepared.cull_check;
+        let streamer = &self.core.world_streamer;
+        packet.props = streamer.frame_props(&self.core.draw_list, &self.core.materials)?;
         packet.local_lights = local_lights;
         if self.editor.viewport.settings.shading == Shading::Wireframe {
             packet.show_wireframe();

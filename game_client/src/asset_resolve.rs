@@ -144,22 +144,26 @@ pub fn import_file_changed(world: &mut World, file: &str) {
 
 /// Loads the `.material` / `.matinst` files that entities name into `store`:
 /// new ones, and those whose files have changed. Those that nobody names any more leave
-/// it after a while, so this has to run in every frame. Returns what went wrong.
-pub fn resolve_materials(
+/// it after a while, so this has to run in every frame. `others` are named by something that
+/// is no entity. Returns what went wrong.
+pub fn resolve_materials<'a>(
     world: &World,
+    others: impl Iterator<Item = &'a str>,
     asset_manager: &AssetManager,
     store: &mut MaterialStore,
 ) -> Vec<String> {
     let mut errors = Vec::new();
     let mut paths = BTreeSet::new();
+    let mut want = |path: &str| {
+        if store.want(path) == MaterialState::NeedsInsert && !paths.contains(path) {
+            paths.insert(path.to_string());
+        }
+    };
     for (_entity, mr) in world.query::<&MeshRenderer>().iter() {
         let materials = mr.materials().iter();
-        for path in materials.filter(|p| !p.is_empty()) {
-            if store.want(path) == MaterialState::NeedsInsert && !paths.contains(path) {
-                paths.insert(path.clone());
-            }
-        }
+        materials.filter(|p| !p.is_empty()).for_each(|it| want(it));
     }
+    others.for_each(want);
     let fallback = store.fallback().clone();
     for path in &paths {
         let mut files = Vec::new();

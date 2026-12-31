@@ -7,12 +7,14 @@
 //! M2 collision loading: warn + degrade, never crash.
 
 use super::ground::{Ground, Piece};
+use super::props;
 use crate::engine::assets::asset_source;
 use crate::engine::assets::Model;
 use crate::engine::collision::{collision_dir_rel, scene_name, world_manifest_rel};
 use crate::engine::ecs::events::Event;
 use game_shared::collision::format::CollisionManifest;
-use game_shared::terrain::Terrain;
+use game_shared::props::Prop;
+use game_shared::terrain::{sector_of, Terrain};
 use game_shared::world_manifest::{CellEntry, WorldManifest};
 use glam::{IVec2, Vec2};
 use std::collections::HashMap;
@@ -70,6 +72,8 @@ pub struct LoadedWorld {
     pub cooked_chunks: HashMap<IVec2, u64>,
     /// The ground of the whole world, which its cells are made of when they load.
     pub ground: Arc<Ground>,
+    /// Those that are drawn wherever the camera is. `None` if there are none, or no file.
+    pub large_props: Option<Vec<Prop>>,
 }
 
 impl LoadedWorld {
@@ -195,6 +199,12 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
     });
     warnings.extend(missing.iter().map(|e| format!("{e} — no ground there")));
 
+    let large_props = manifest.large_props.as_ref().map(props::read).transpose();
+    let large_props = large_props.unwrap_or_else(|e| {
+        warnings.push(format!("{e} — none of its props there"));
+        None
+    });
+
     (
         Some(LoadedWorld {
             name,
@@ -203,6 +213,7 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
             cell_by_coord,
             cooked_chunks,
             ground: Arc::new(Ground::new(terrain)),
+            large_props,
         }),
         WorldLoadReport {
             warnings,
@@ -259,6 +270,8 @@ pub enum Part {
     Ground,
     Textures,
     Collision,
+    /// The small ones of the sector that the cell is in.
+    Props,
 }
 
 /// Makes a part of a cell late, to see that a flight over the world tells.
@@ -271,9 +284,14 @@ pub struct Fault {
 }
 
 impl Fault {
-    /// Whether this part cannot be had yet. To be asked once in each frame that wants it.
-    pub fn holds_back(&mut self, part: Part, cell: IVec2) -> bool {
-        if (self.part, self.cell) != (part, cell) {
+    /// Whether this part cannot be had yet, of a cell, or of a sector if it is the props. To be
+    /// asked once in each frame that wants it.
+    pub fn holds_back(&mut self, part: Part, at: IVec2) -> bool {
+        let place = match self.part {
+            Part::Props => sector_of(self.cell),
+            _ => self.cell,
+        };
+        if (self.part, place) != (part, at) {
             return false;
         }
         match &mut self.frames {
@@ -522,6 +540,7 @@ mod tests {
             cell_by_coord: coords.clone().zip(0..).collect(),
             cooked_chunks: coords.map(|at| (at, 0)).collect(),
             ground: Arc::new(Ground::new(terrain)),
+            large_props: None,
             manifest: WorldManifest {
                 version: WORLD_MANIFEST_VERSION,
                 scene: "scenes/test.scene".into(),

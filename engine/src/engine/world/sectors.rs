@@ -48,6 +48,10 @@ struct Sector {
 }
 
 impl Sector {
+    fn squared_distance(&self, from: Vec3) -> f32 {
+        from.distance_squared(from.clamp(self.bounds.min, self.bounds.max))
+    }
+
     fn wants_cells(&self) -> bool {
         (self.is_near || !self.has_mesh) && !self.has_failed
     }
@@ -122,15 +126,25 @@ impl Sectors {
         let sectors = self.all.values().filter(|sector| sector.wants_cells());
         let mut sectors: Vec<_> = sectors
             .filter(|sector| !sector.shows_cells())
-            .map(|sector| {
-                let nearest = camera.clamp(sector.bounds.min, sector.bounds.max);
-                (camera.distance_squared(nearest), sector)
-            })
+            .map(|sector| (sector.squared_distance(camera), sector))
             .collect();
         sectors.sort_by(|(a, _), (b, _)| a.total_cmp(b));
         let cells = sectors.iter().flat_map(|(_, sector)| &sector.cells);
         let absent = cells.filter(|(_, cell)| matches!(cell, Cell::Absent));
         absent.map(|(at, _)| place(*at)).collect()
+    }
+
+    pub(super) fn is_near(&self, at: IVec2) -> bool {
+        self.all.get(&key(at)).is_some_and(|it| it.is_near)
+    }
+
+    /// The near ones for which it is so, the nearest first.
+    pub(super) fn near(&self, camera: Vec3, is_so: impl Fn(IVec2) -> bool) -> Vec<IVec2> {
+        let near = self.all.iter().filter(|(_, it)| it.is_near);
+        let near = near.map(|(at, it)| (it.squared_distance(camera), place(*at)));
+        let mut near: Vec<_> = near.filter(|(_, at)| is_so(*at)).collect();
+        near.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+        near.into_iter().map(|(_, at)| at).collect()
     }
 
     pub(super) fn asked(&mut self, at: IVec2, id: u64) {
@@ -146,10 +160,13 @@ impl Sectors {
         matches!(cell, Some(Cell::Asked(asked)) if *asked == id)
     }
 
-    /// How many are near and do not show their cells yet, without those that cannot.
-    pub(super) fn waiting(&self) -> usize {
-        let wait = |it: &&Sector| it.wants_cells() && !it.shows_cells();
-        self.all.values().filter(wait).count()
+    /// How many are near and do not show their cells yet, without those that cannot, or lack
+    /// what else belongs to them.
+    pub(super) fn waiting(&self, lacks: impl Fn(IVec2) -> bool) -> usize {
+        let waits = self.all.iter().filter(|(at, it)| {
+            it.wants_cells() && !it.shows_cells() || it.is_near && lacks(place(**at))
+        });
+        waits.count()
     }
 
     pub(super) fn to_switch(&self) -> impl Iterator<Item = IVec2> + '_ {
@@ -400,7 +417,7 @@ mod tests {
         let mut sectors = one();
         look_from(&mut sectors, 0.0);
         let cells = sectors.wanted(Vec3::ZERO);
-        assert_eq!((cells.len(), sectors.waiting()), (16, 1));
+        assert_eq!((cells.len(), sectors.waiting(|_| false)), (16, 1));
         for (id, at) in (0..).zip(&cells) {
             sectors.asked(*at, id);
         }
@@ -413,7 +430,7 @@ mod tests {
         for _ in 0..3 {
             look_from(&mut sectors, 0.0);
             assert!(sectors.wanted(Vec3::ZERO).is_empty());
-            assert_eq!(sectors.waiting(), 0, "nothing more comes");
+            assert_eq!(sectors.waiting(|_| false), 0, "nothing more comes");
             assert!(!sectors.is_asked(cells[2], 2));
             assert!(sectors.to_unload().eq([cells[0]]));
             assert_eq!(sectors.to_switch().count(), 0);

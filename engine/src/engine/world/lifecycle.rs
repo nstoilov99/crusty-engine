@@ -12,7 +12,9 @@
 use crate::engine::assets::asset_source;
 use crate::engine::collision::world::CollisionWorld;
 use crate::engine::rendering::rendering_3d::gpu_cull::CullView;
-use crate::engine::rendering::rendering_3d::{GeometryStore, MeshManager, StagedGpuMesh};
+use crate::engine::rendering::rendering_3d::{
+    GeometryStore, MeshManager, StagedGpuMesh, StagedProps,
+};
 use game_shared::collision::LoadedChunk;
 use game_shared::hash::fnv1a_64;
 use game_shared::terrain::sector_of;
@@ -23,12 +25,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::ground::{Ground, Piece};
+use super::props::{PropJob, Props};
 use super::sectors::Sectors;
 use super::streamer::{diff_ops, Fault, LoadedWorld, Part, StreamOps, WorldStreamer, ZoneChanged};
 
 // ---------------------------------------------------------------- workers
 
-/// What a worker makes of one cell. The main thread is left with giving it its place.
+/// What a worker makes of one cell, or of one sector if it is the props. The main thread is left with giving it its place.
 enum Work {
     /// The mesh of the ground.
     CellMesh {
@@ -39,6 +42,8 @@ enum Work {
     },
     /// The cooked collision, with the trees that its queries need.
     Chunk { path: String, hash: Option<u64> },
+    /// The small ones of a sector.
+    Props(PropJob),
 }
 
 struct Job {
@@ -50,6 +55,7 @@ struct Job {
 enum Made {
     CellMesh(Result<StagedGpuMesh, String>),
     Chunk(Result<Box<LoadedChunk>, String>),
+    Props(Result<StagedProps, String>),
 }
 
 struct Done {
@@ -76,6 +82,7 @@ impl Job {
             Work::Chunk { path, hash } => {
                 Made::Chunk(guarded(|| read_chunk(&path, hash).map(Box::new)))
             }
+            Work::Props(job) => Made::Props(guarded(|| job.run())),
         };
         Done {
             id,
@@ -165,10 +172,10 @@ impl Workers {
 /// Of what may be used by this frame, the collision before what is only seen, however long that
 /// has waited.
 fn in_order(ready: &mut VecDeque<Done>, frame: u64) {
-    let is_mesh = |done: &Done| matches!(done.made, Made::CellMesh(_));
+    let is_seen = |done: &Done| !matches!(done.made, Made::Chunk(_));
     ready
         .make_contiguous()
-        .sort_by_key(|done| (done.due > frame, is_mesh(done), done.due));
+        .sort_by_key(|done| (done.due > frame, is_seen(done), done.due));
 }
 
 // ---------------------------------------------------------------- runtime
@@ -197,6 +204,8 @@ pub struct Runtime {
     next_request_id: u64,
 
     pub(super) sectors: Sectors,
+    /// If the world has some, and they could be loaded.
+    pub(super) props: Option<Props>,
 
     // Collision chunks
     resident_chunks: HashSet<IVec2>,
@@ -244,7 +253,24 @@ impl Runtime {
         match done.made {
             Made::CellMesh(_) => self.sectors.is_asked(done.coord, done.id),
             Made::Chunk(_) => self.chunks_in_flight.get(&done.coord) == Some(&done.id),
+            Made::Props(_) => {
+                let props = self.props.as_ref();
+                props.is_some_and(|it| it.is_asked(done.coord, done.id))
+            }
         }
+    }
+
+    /// The sectors to ask for theirs, the nearest first.
+    fn wanted_props(&self, camera: Vec3) -> Vec<IVec2> {
+        let Some(props) = &self.props else {
+            return Vec::new();
+        };
+        self.sectors.near(camera, |at| props.is_absent(at))
+    }
+
+    fn waiting(&self) -> usize {
+        let of_props = |at| self.props.as_ref().is_some_and(|it| it.is_waiting(at));
+        self.sectors.waiting(of_props)
     }
 
     /// The number that its result comes with.
@@ -279,15 +305,15 @@ impl WorldStreamer {
         self.runtime.ready.len()
     }
 
-    /// Whether a sector near the camera does not show its cells yet, or collision around the
+    /// Whether a sector near the camera does not show its cells or its props yet, or collision around the
     /// player is not there. What failed to load does not count.
     pub fn is_loading(&self) -> bool {
         self.runtime.loading
     }
 
-    /// How many sectors near the camera wait for their cells.
+    /// How many sectors near the camera wait for their cells or their props.
     pub fn waiting_sectors(&self) -> usize {
-        self.runtime.sectors.waiting()
+        self.runtime.waiting()
     }
 
     /// Worst main-thread streaming time over the last 300 frames, in ms.
@@ -321,24 +347,30 @@ impl WorldStreamer {
         let zone_changed = self.update_zone(center_cell);
         if self.runtime.sectors.is_empty() {
             self.show_sectors(ctx);
+            self.show_props(ctx);
         }
         let Some(chunks) = self.wanted_chunks(center_cell) else {
             return StreamingFrameOutput::default();
         };
 
         self.runtime.frame += 1;
-        self.runtime.sectors.look_around(views, self.whole_ground);
+        let rt = &mut self.runtime;
+        rt.sectors.look_around(views, self.whole_ground);
+        if let Some(props) = &mut rt.props {
+            props.look_around(|at| rt.sectors.is_near(at));
+        }
         self.forget_undesired(&chunks.loads);
         let camera = views.first().map_or(center, |view| view.camera_position);
         let cells = self.runtime.sectors.wanted(camera);
-        self.dispatch(&cells, &chunks.loads, ctx.geometry);
+        let props = self.runtime.wanted_props(camera);
+        self.dispatch(&cells, &props, &chunks.loads, ctx.geometry);
         self.collect_results();
         self.apply_effects(start, &chunks.unloads, ctx);
 
         let rt = &mut self.runtime;
         let is_missing =
             |it: &IVec2| !rt.resident_chunks.contains(it) && !rt.failed_chunks.contains(it);
-        rt.loading = rt.sectors.waiting() > 0 || chunks.loads.iter().any(is_missing);
+        rt.loading = rt.waiting() > 0 || chunks.loads.iter().any(is_missing);
         rt.record_frame(start.elapsed().as_secs_f32() * 1000.0);
         StreamingFrameOutput { zone_changed }
     }
@@ -375,7 +407,10 @@ impl WorldStreamer {
     /// then it has to be loaded anew.
     pub fn replace_chunks(&mut self, new: LoadedWorld, ctx: &mut StreamingCtx<'_>) -> bool {
         let is_same = |old: &&LoadedWorld| {
-            old.name == new.name && old.manifest == new.manifest && old.ground == new.ground
+            old.name == new.name
+                && old.manifest == new.manifest
+                && old.ground == new.ground
+                && old.large_props == new.large_props
         };
         let Some(old) = self.world.as_ref().filter(is_same) else {
             return false;
@@ -401,6 +436,7 @@ impl WorldStreamer {
     fn dispatch(
         &mut self,
         cell_loads: &[IVec2],
+        prop_loads: &[IVec2],
         chunk_loads: &[IVec2],
         geometry: &Arc<GeometryStore>,
     ) {
@@ -448,6 +484,22 @@ impl WorldStreamer {
             rt.sectors.asked(coord, id);
             room -= 1;
         }
+        // Last, since one sees them last: the camera is still far away from them.
+        for &sector in prop_loads {
+            if room == 0 {
+                return;
+            }
+            if is_held_back(&mut self.fault, Part::Props, sector) {
+                continue;
+            }
+            let job = rt.props.as_ref().and_then(|it| it.job(sector, world));
+            let Some(job) = job else { continue };
+            let id = rt.start(sector, Work::Props(job));
+            if let Some(props) = &mut rt.props {
+                props.asked(sector, id);
+            }
+            room -= 1;
+        }
     }
 
     /// Takes what the workers are done with, without what was cancelled meanwhile.
@@ -481,12 +533,14 @@ impl WorldStreamer {
             if let Some(sector) = switches.pop_front() {
                 self.switch(sector, ctx);
             } else if let Some(done) = is_due.then(|| rt.ready.pop_front()).flatten() {
-                let sector = sector_of(done.coord);
+                let sector = match done.made {
+                    Made::CellMesh(_) => Some(sector_of(done.coord)),
+                    Made::Chunk(_) | Made::Props(_) => None,
+                };
                 self.apply_load(done, ctx);
                 // Its last cell has come.
-                if self.runtime.sectors.is_to_switch(sector) {
-                    switches.push_back(sector);
-                }
+                let sectors = &self.runtime.sectors;
+                switches.extend(sector.filter(|it| sectors.is_to_switch(*it)));
             } else if let Some(cell) = cells.pop_front() {
                 self.unload_cell(cell, ctx);
             } else if let Some(chunk) = chunks.next() {
@@ -506,6 +560,12 @@ impl WorldStreamer {
                 if let Err(e) = mesh.and_then(|mesh| self.load_cell(coord, mesh, ctx)) {
                     self.runtime.sectors.failed(coord);
                     self.runtime.warn(format!("cell {coord}: {e}"));
+                }
+            }
+            Made::Props(staged) => {
+                let came = rt.props.as_mut().map(|it| it.came(coord, staged));
+                if let Some(Err(e)) = came {
+                    rt.warn(format!("props of sector {coord}: {e}"));
                 }
             }
             Made::Chunk(chunk) => {
@@ -537,6 +597,7 @@ impl WorldStreamer {
     /// before scene swaps, tab parking, and asset hot-reload rebuilds.
     pub fn flush(&mut self, ctx: &mut StreamingCtx<'_>) {
         self.remove_sectors(ctx);
+        self.remove_props(ctx);
         let mut chunks: Vec<IVec2> = self.runtime.resident_chunks.iter().copied().collect();
         chunks.sort_by_key(|c| (c.y, c.x));
         for coord in chunks {
