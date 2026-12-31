@@ -1,6 +1,6 @@
 // A warning counted in the status bar, and the list of what is unsaved.
 (steps: [
-    (frame: 3, do: AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)),
+    (frame: 3, do: AssertWidget(widget: "status/unsaved", exists: false)),
     (frame: 3, do: AssertWidget(widget: "status/warning", exists: false)),
     (frame: 3, do: AssertWidget(widget: "status/error", exists: false)),
     (frame: 4, do: Click(widget: "dock/hierarchy/entities/Floor")),

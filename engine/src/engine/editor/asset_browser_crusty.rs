@@ -1055,7 +1055,7 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
         if ui.menu_item_shortcut("Open", "Enter", true) {
             open = true;
         }
-        if has_clips && ui.menu_item("Animation Events") {
+        if has_clips && ui.menu_item("Open Animation") {
             events = true;
         }
         if row.asset_type == AssetType::Prefab && ui.menu_item("Create Prefab Variant") {

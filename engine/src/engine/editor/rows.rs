@@ -876,6 +876,7 @@ impl<'a> Rows<'a> {
             None => UNKNOWN.to_string(),
         };
         let mut now = known;
+        let top = ui.cursor();
         let (clicked, ()) = self.row(ui, about, end, |rows, ui, cell| {
             in_cell(ui, cell, rows.id, |ui, width| {
                 let list = ComboBox::new("case")
@@ -910,7 +911,12 @@ impl<'a> Rows<'a> {
             });
         } else if let Some(known) = known {
             let known = &choice.cases[known];
+            // Help that is asked for on the line of the choice is told which case it has.
+            let is_asked = is_pointed(ui, top);
             self.below(Step::Case(known.key.clone()), |rows| {
+                if is_asked && rows.pointed.is_none() {
+                    rows.pointed = Some(rows.path.clone());
+                }
                 ui.named(about.label, |ui| rows.fields(ui, &known.fields, value));
             });
         }

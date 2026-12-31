@@ -20,6 +20,9 @@ const MAX_LIST_H: f32 = ROW_H * 12.0;
 const ICON: f32 = 16.0;
 const PAD: f32 = 8.0;
 
+/// Whether a dialog was open already when the palette opened.
+struct OverDialog(bool);
+
 /// Its popup.
 pub fn area_id() -> Id {
     Id::new("command palette")
@@ -46,7 +49,17 @@ pub fn command_palette_panel(
 
     let palette_id = ui.alloc_id(words.name);
     let area_id = area_id();
-    if ui.ctx().modal_dismissed(area_id).is_some() {
+    // A dialog that opened after it is in front: the list must not lie over it.
+    // One that was there before stays below: a command can be run from above it.
+    let has_dialog = ui.ctx().modal_window_open();
+    if opens {
+        ui.ctx_mut()
+            .memory
+            .data_insert(area_id, OverDialog(has_dialog));
+    }
+    let over_dialog = ui.ctx_mut().memory.data_get_mut::<OverDialog>(area_id);
+    let is_behind = has_dialog && over_dialog.is_some_and(|over| !over.0);
+    if is_behind || ui.ctx().modal_dismissed(area_id).is_some() {
         palette.close();
         return None;
     }
@@ -179,7 +192,7 @@ fn footer(ui: &mut Ui, palette: &CommandPalette) {
     let count = match (palette.more, count) {
         (0, 1) => "1 result".to_string(),
         (0, count) => format!("{count} results"),
-        (more, count) => format!("{} results, the first {count} shown", count + more),
+        (more, count) => format!("{count} of {} results", count + more),
     };
     let mut painter = ui.painter();
     let mono = FontFamily::Mono;

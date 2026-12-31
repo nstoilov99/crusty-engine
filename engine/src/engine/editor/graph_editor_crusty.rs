@@ -28,8 +28,8 @@ use crusty_gui::style::Style;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    Button, Canvas, CanvasScope, CanvasView, Checkbox, ComboBox, DragValue, ScrollArea,
-    SelectableValue, Slider, TextEdit,
+    Button, Canvas, CanvasScope, CanvasView, Checkbox, ComboBox, DragValue, FormRow, Popup,
+    ScrollArea, SearchField, SelectableValue, Slider, TextEdit,
 };
 
 use super::anim_graph_preview::PANEL_INSTANCE_NAME;
@@ -2901,6 +2901,7 @@ pub fn graph_editor_panel(ui: &mut Ui, ctx: GraphEditorPanelCtx) {
     graph_toolbar(
         ui,
         state,
+        keymap,
         wire_prefs.style,
         wire_style_request,
         exec,
@@ -3570,14 +3571,11 @@ fn draw_and_interact(
             } else {
                 READABLE_ZOOM
             };
-            *frame_request = Some(opening_view(
-                (mn, mx),
-                start,
-                size,
-                readable,
-                zoom_min,
-                zoom_max,
-            ));
+            let view = opening_view((mn, mx), start, size, readable, zoom_min, zoom_max);
+            let nodes = geoms.iter().filter(|g| !g.reroute);
+            let nodes: Vec<Rect> = nodes.map(|g| g.rect).collect();
+            let floor = (readable - OPENING_ROOM).max(zoom_min);
+            *frame_request = Some(whole_nodes_view(view, &nodes, size, floor));
         }
     }
     let node_rects: Vec<Rect> = geoms.iter().map(|g| g.body_rect(lod, &m)).collect();
@@ -3786,10 +3784,24 @@ fn draw_and_interact(
     // matches modifiers exactly, which replaces the old blanket
     // `mods.is_empty()` guard — that existed only to stop Ctrl+A and Ctrl+F
     // over the canvas also framing the view.
-    if pointer_world.is_some() && !overlay_has_focus_excl(ui, state, own_modal) {
-        let framing = keymap.dispatch(&ui.ctx().input, Context::Canvas);
-        let frame_all = framing.contains(&Action::FIT_GRAPH);
-        let frame_sel = framing.contains(&Action::FRAME_SELECTION);
+    // The toolbar's two buttons ask for the same, wherever the pointer is. A
+    // canvas inside a dialog is not the one they are above.
+    let asked = match own_modal {
+        None => {
+            let id = frame_ask_id(state);
+            ui.ctx_mut().memory.data_remove::<FrameAsk>(id)
+        }
+        Some(_) => None,
+    };
+    let over_canvas = pointer_world.is_some() && !overlay_has_focus_excl(ui, state, own_modal);
+    if over_canvas || asked.is_some() {
+        let framing = match over_canvas {
+            true => keymap.dispatch(&ui.ctx().input, Context::Canvas),
+            false => Default::default(),
+        };
+        let frame_all = framing.contains(&Action::FIT_GRAPH) || asked == Some(FrameAsk::All);
+        let frame_sel =
+            framing.contains(&Action::FRAME_SELECTION) || asked == Some(FrameAsk::Selection);
         if frame_all || frame_sel {
             // A frames everything. F frames the selection — nodes *or* the
             // selected comment/group (ruling: F applies to all canvas
@@ -7915,6 +7927,54 @@ fn place_palette_pick(
 const TOOLBAR_H: f32 = 30.0;
 /// Width of the 3-way wire-style segmented control, base units.
 const TOOLBAR_SEG_W: f32 = 168.0;
+/// A command of the toolbar that is an icon.
+const TOOLBAR_ICON: f32 = 24.0;
+
+/// What a button of the toolbar asks of the canvas, which alone knows where
+/// the nodes are: it reads this when it is drawn, in the same frame.
+#[derive(Clone, Copy, PartialEq)]
+enum FrameAsk {
+    All,
+    Selection,
+}
+
+fn frame_ask_id(state: &GraphEditorState) -> Id {
+    Id::new("graph_frame_ask").with(&state.path)
+}
+
+/// A command as an icon, with its name and key in the tooltip. Returns
+/// whether it was clicked.
+fn toolbar_icon(
+    ui: &mut Ui,
+    state: &GraphEditorState,
+    rect: Rect,
+    icon: &str,
+    name: &str,
+    key: Option<&str>,
+) -> bool {
+    let st = ui.style();
+    let id = ui.alloc_id(("graph_toolbar_icon", name));
+    ui.name_next(name);
+    let resp = ui.interact(id, rect);
+    ui.record(id, WidgetKind::Button, name, rect);
+    let color = match resp.hovered {
+        true => st.palette.text,
+        false => st.palette.text_secondary,
+    };
+    if resp.hovered {
+        ui.painter()
+            .rect_filled(rect, st.rounding.small, st.palette.hover);
+        let tip = match key {
+            Some(key) => format!("{name} ({key})"),
+            None => name.to_string(),
+        };
+        ui.tooltip_for(rect, &tip);
+    }
+    if let Some(texture) = state.library.icon(icon) {
+        paint_icon(ui, texture, rect.center(), rect.width() * 2.0 / 3.0, color);
+    }
+    resp.clicked
+}
 /// Height of the PAUSED banner's row (GS-4), base units — the mockup's 32px
 /// bar plus the half-pad of breathing room that keeps it off the toolbar rule.
 const BANNER_H: f32 = 40.0;
@@ -7924,13 +7984,15 @@ const BREAK_BADGE_R: f32 = 1.15;
 /// The graph tab's toolbar: a 3-way wire-style quick switch on the left and
 /// the document's realm as a read-only mono chip on the right.
 ///
-/// **Nothing else goes here.** A second control from the Preferences ▸ Graph
-/// sections would become a competing settings surface — the panels doc's
-/// explicit rule.
+/// **No other setting goes here.** A second control from the Preferences ▸
+/// Graph sections would become a competing settings surface — the panels doc's
+/// explicit rule. The two icons after it are commands for the view, not
+/// settings: Fit all and Frame selection.
 #[allow(clippy::too_many_arguments)]
 fn graph_toolbar(
     ui: &mut Ui,
     state: &mut GraphEditorState,
+    keymap: &Keymap,
     style_now: WireStyle,
     request: &mut Option<WireStyle>,
     exec: Option<&GraphExecViz>,
@@ -7978,15 +8040,42 @@ fn graph_toolbar(
         }
     }
 
+    // The two commands for the view, which had their keys alone.
+    let side = TOOLBAR_ICON * s;
+    let mut x = match state.at_machine_level() {
+        true => rect.min.x + pad,
+        false => seg.max.x + pad,
+    };
+    let views = [
+        (FrameAsk::All, "fullscreen", "Fit all", Action::FIT_GRAPH),
+        (
+            FrameAsk::Selection,
+            "focus",
+            "Frame selection",
+            Action::FRAME_SELECTION,
+        ),
+    ];
+    for (ask, icon, name, action) in views {
+        let button = Rect::from_min_size(
+            Pos2::new(x, rect.center().y - side * 0.5),
+            Vec2::splat(side),
+        );
+        let key = keymap.chord_label(action);
+        if toolbar_icon(ui, state, button, icon, name, key.as_deref()) {
+            let id = frame_ask_id(state);
+            ui.ctx_mut().memory.data_insert(id, ask);
+        }
+        x += side + 2.0 * s;
+    }
+
     // Realm chip. A *node's* Shared realm prints nothing; the graph's realm
     // always shows — it is the document's authority statement, not a
     // per-node annotation.
     let label = state.doc.realm.label();
-    let px = st.fonts.small;
-    let tw = ui
-        .painter()
-        .measure_text_family(label, px, None, FontFamily::Mono)
-        .x;
+    let px = st.fonts.body;
+    // Said in full: the bare word was a riddle.
+    let shown = format!("Runs on: {label}");
+    let tw = ui.painter().measure_text(&shown, px, None).x;
     let chip = Rect::from_min_size(
         Pos2::new(
             rect.max.x - pad - tw - pad * 2.0,
@@ -8002,13 +8091,12 @@ fn graph_toolbar(
         st.metrics.border,
         st.palette.stroke,
     );
-    ui.painter().text_family(
+    ui.painter().text(
         Pos2::new(chip.min.x + pad, chip.center().y - px * 0.62),
-        label,
+        &shown,
         px,
         st.palette.text_secondary,
         None,
-        FontFamily::Mono,
     );
 
     let chip_id = ui.alloc_id("graph_realm_chip");
@@ -8562,6 +8650,8 @@ fn instance_picker_modal_id() -> crusty_gui::id::Id {
 const PREVIEW_H: f32 = 34.0;
 /// A Float parameter's slider width at ui_scale 1.0.
 const PREVIEW_SLIDER_W: f32 = 110.0;
+/// The list of the parameters that the strip has no room for.
+const MORE_PARAMS_W: f32 = 260.0;
 
 /// What the PREVIEW chip says. The LIVE chip's ladder in preview vocabulary,
 /// pure so the states are checkable without a canvas: bound (driving),
@@ -8606,7 +8696,7 @@ fn anim_preview_strip(
     let st = ui.style();
     let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
     let pad = BASE_PAD_X * s;
-    let px = st.fonts.small;
+    let px = st.fonts.body;
     let status = Palette::invariant_status();
     {
         let mut p = ui.painter();
@@ -8625,26 +8715,27 @@ fn anim_preview_strip(
     let chip_state = preview_chip_state(anim.is_some(), refused, instances.len());
     let (word, word_col, chip_fill, chip_stroke) = match chip_state {
         PreviewChipState::Refused => (
-            "PREVIEW STOPPED".to_string(),
+            "Preview stopped".to_string(),
             status.error,
             status.error.with_alpha(0.10),
             status.error,
         ),
+        // The quiet look of what is on: the dot alone has the accent.
         PreviewChipState::Bound => (
-            "PREVIEW".to_string(),
-            st.palette.accent_active,
-            st.palette.accent_soft,
-            st.palette.accent_active,
+            "Previewing".to_string(),
+            st.palette.selection_text,
+            st.palette.selection_fill,
+            st.palette.stroke_strong,
         ),
         PreviewChipState::Unbound(n) => (
-            format!("{n} RUNNING"),
+            format!("{n} running"),
             st.palette.text_secondary,
             st.palette.panel,
             st.palette.stroke,
         ),
         PreviewChipState::Empty => (
-            "PREVIEW".to_string(),
-            st.palette.text_disabled,
+            "Preview".to_string(),
+            st.palette.text_secondary,
             st.palette.panel,
             st.palette.stroke,
         ),
@@ -8663,9 +8754,8 @@ fn anim_preview_strip(
     let (state_w, who_w) = {
         let mut p = ui.painter();
         (
-            p.measure_text_family(&word, px, None, FontFamily::Mono).x,
-            p.measure_text_family(&format!("{sep}{who}"), px, None, FontFamily::Mono)
-                .x,
+            p.measure_text(&word, px, None).x,
+            p.measure_text(&format!("{sep}{who}"), px, None).x,
         )
     };
     let dot_r = px * 0.28;
@@ -8678,37 +8768,28 @@ fn anim_preview_strip(
         let mut p = ui.painter();
         p.rect_filled(chip, st.rounding.small, chip_fill);
         p.rect_stroke(chip, st.rounding.small, st.metrics.border, chip_stroke);
+        if chip_state == PreviewChipState::Bound {
+            p.selected_segment(chip, st.rounding.small, &st);
+        }
         p.circle_filled(
             Pos2::new(chip.min.x + pad + dot_r, chip.center().y),
             dot_r,
             match chip_state {
                 PreviewChipState::Unbound(_) => status.success,
                 PreviewChipState::Empty => st.palette.text_disabled,
-                _ => word_col,
+                PreviewChipState::Bound => st.palette.accent_active,
+                PreviewChipState::Refused => word_col,
             },
         );
         let text_x = chip.min.x + pad + dot_r * 2.0 + pad * 0.5;
         let text_y = chip.center().y - px * 0.62;
-        p.text_family(
-            Pos2::new(text_x, text_y),
-            &word,
-            px,
-            word_col,
-            None,
-            FontFamily::Mono,
-        );
-        p.text_family(
-            Pos2::new(text_x + state_w, text_y),
-            &format!("{sep}{who}"),
-            px,
-            if chip_state == PreviewChipState::Empty {
-                st.palette.text_disabled
-            } else {
-                st.palette.text
-            },
-            None,
-            FontFamily::Mono,
-        );
+        p.text(Pos2::new(text_x, text_y), &word, px, word_col, None);
+        let who_col = match chip_state {
+            PreviewChipState::Empty => st.palette.text_secondary,
+            _ => st.palette.text,
+        };
+        let at = Pos2::new(text_x + state_w, text_y);
+        p.text(at, &format!("{sep}{who}"), px, who_col, None);
     }
     let mut just_opened = false;
     if chip_state == PreviewChipState::Empty {
@@ -8756,25 +8837,16 @@ fn anim_param_controls(
     let st = ui.style();
     let s = (st.metrics.row_height / BASE_ROW_H).max(0.1);
     let pad = BASE_PAD_X * s;
-    let px = st.fonts.small;
+    let px = st.fonts.body;
     let cy = band.center().y;
     let seg_h = st.metrics.control_height.min(band.height() - 6.0 * s);
     let slider_w = PREVIEW_SLIDER_W * s;
-    let fire_label = "FIRE";
+    let fire_label = "Fire";
     let trigger_col = pin_color(Some(registry), &trigger_pin_type());
     let mut x = x0;
 
     for (i, p) in a.params.iter().enumerate() {
-        // The declaration's label, by slug — the strip lists the *runtime's*
-        // parameters (what edits can actually drive), the document supplies
-        // the author-facing name while the two agree.
-        let label = state
-            .doc
-            .variables
-            .iter()
-            .find(|v| v.slug == p.slug)
-            .map(|v| v.label.clone())
-            .unwrap_or_else(|| p.slug.clone());
+        let label = param_label(state, &p.slug);
         let (label_w, value_w, fire_w) = {
             let mut painter = ui.painter();
             (
@@ -8782,9 +8854,7 @@ fn anim_param_controls(
                 painter
                     .measure_text_family("00.00", px, None, FontFamily::Mono)
                     .x,
-                painter
-                    .measure_text_family(fire_label, px, None, FontFamily::Mono)
-                    .x,
+                painter.measure_text(fire_label, px, None).x,
             )
         };
         let w = match p.value {
@@ -8792,17 +8862,21 @@ fn anim_param_controls(
             ParamValue::Bool(_) => label_w + pad * 0.75 + st.sizes.checkbox,
             ParamValue::Trigger(_) => label_w + pad * 0.75 + fire_w + pad * 1.6,
         };
-        // Out of room: say how many the band is not showing, and stop.
-        if x + w > band.max.x - pad {
-            let n = a.params.len() - i;
-            ui.painter().text_family(
-                Pos2::new(x, cy - px * 0.62),
-                &format!("+{n}"),
-                px,
-                st.palette.text_disabled,
-                None,
-                FontFamily::Mono,
+        // Out of room: the rest are in a list behind a button, which needs
+        // its own room after every control but the last.
+        let rest = a.params.len() - i;
+        let more = format!("+{rest} more");
+        let more_w = ui.painter().measure_text(&more, px, None).x + pad * 1.6;
+        let needed = match rest {
+            1 => w,
+            _ => w + pad * 1.6 + more_w,
+        };
+        if x + needed > band.max.x - pad {
+            let button = Rect::from_min_size(
+                Pos2::new(x.min(band.max.x - pad - more_w), cy - seg_h * 0.5),
+                Vec2::new(more_w, seg_h),
             );
+            more_params(ui, button, &more, state, a, i);
             break;
         }
 
@@ -8914,7 +8988,7 @@ fn anim_param_controls(
                 let resp = ui.named("params", |ui| {
                     ui.name_next(&p.slug);
                     let resp = ui.interact(id, b);
-                    if let Some(node) = ui.record(id, WidgetKind::Button, "FIRE", b) {
+                    if let Some(node) = ui.record(id, WidgetKind::Button, fire_label, b) {
                         node.checked = Some(lit);
                     }
                     resp
@@ -8934,24 +9008,20 @@ fn anim_param_controls(
                     let mut painter = ui.painter();
                     painter.rect_filled(b, st.rounding.small, fill);
                     painter.rect_stroke(b, st.rounding.small, st.metrics.border, stroke);
-                    painter.text_family(
+                    painter.text(
                         Pos2::new(b.min.x + pad * 0.8, b.center().y - px * 0.62),
                         fire_label,
                         px,
                         text_col,
                         None,
-                        FontFamily::Mono,
                     );
                 }
                 if resp.hovered {
-                    ui.tooltip_for(
-                        b,
-                        if lit {
-                            "Buffered — stays set until a transition consumes it"
-                        } else {
-                            "Fire the trigger (buffered until consumed)"
-                        },
-                    );
+                    let tip = match lit {
+                        true => format!("Trigger {label}: set until a transition uses it"),
+                        false => format!("Trigger {label}: fire it"),
+                    };
+                    ui.tooltip_for(b, &tip);
                 }
                 if resp.clicked {
                     state
@@ -8963,6 +9033,105 @@ fn anim_param_controls(
         }
         x += pad * 1.6;
     }
+}
+
+/// What the author calls the parameter `slug`. The strip lists the runtime's
+/// parameters (what edits can drive); the document has their names while the
+/// two agree.
+fn param_label(state: &GraphEditorState, slug: &str) -> String {
+    let named = state.doc.variables.iter().find(|v| v.slug == slug);
+    named.map_or_else(|| slug.to_string(), |v| v.label.clone())
+}
+
+/// The button for the parameters that the band has no room for, and its list
+/// of them: `a.params[from..]`.
+fn more_params(
+    ui: &mut Ui,
+    button: Rect,
+    label: &str,
+    state: &mut GraphEditorState,
+    a: &AnimPreview,
+    from: usize,
+) {
+    use crate::engine::animation::graph::ParamValue;
+    let st = ui.style();
+    let px = st.fonts.body;
+    let id = Id::new("anim_preview_more");
+    ui.name_next("more params");
+    let resp = ui.interact(id, button);
+    let is_open = Popup::is_open(ui, id);
+    if let Some(node) = ui.record(id, WidgetKind::Button, label, button) {
+        node.checked = Some(is_open);
+    }
+    let (fill, stroke) = match (is_open, resp.hovered) {
+        (true, _) => (st.palette.active, st.palette.stroke_strong),
+        (_, true) => (st.palette.hover, st.palette.stroke_strong),
+        _ => (st.palette.header, st.palette.stroke),
+    };
+    {
+        let mut painter = ui.painter();
+        painter.rect_filled(button, st.rounding.small, fill);
+        painter.rect_stroke(button, st.rounding.small, st.metrics.border, stroke);
+        let size = painter.measure_text(label, px, None);
+        let at = button.center() - size * 0.5;
+        painter.text(Pos2::new(at.x, at.y), label, px, st.palette.text, None);
+    }
+    if resp.clicked {
+        Popup::toggle(ui, id);
+    } else if resp.hovered && !is_open {
+        let rest = a.params.len() - from;
+        let tip = match rest {
+            1 => "1 more preview variable".to_string(),
+            _ => format!("{rest} more preview variables"),
+        };
+        ui.tooltip_for(button, &tip);
+    }
+    Popup::new(id, button, MORE_PARAMS_W).show(ui, |ui| {
+        ui.named("params", |ui| {
+            for p in &a.params[from..] {
+                let label = param_label(state, &p.slug);
+                let row = FormRow::new(&label).no_reset();
+                match p.value {
+                    ParamValue::Float(v) => {
+                        let mut val = v;
+                        row.show(ui, |ui| {
+                            ui.name_next(&p.slug);
+                            let width = ui.available_size().x;
+                            Slider::new(&mut val, p.range.0..=p.range.1)
+                                .width(width)
+                                .show(ui);
+                        });
+                        if val != v {
+                            let edit = AnimParamEdit::SetFloat(p.slug.clone(), val);
+                            state.anim_edits.push(edit);
+                        }
+                    }
+                    ParamValue::Bool(v) => {
+                        let mut val = v;
+                        row.show(ui, |ui| {
+                            ui.name_next(&p.slug);
+                            Checkbox::new(&mut val, "").show(ui);
+                        });
+                        if val != v {
+                            let edit = AnimParamEdit::SetBool(p.slug.clone(), val);
+                            state.anim_edits.push(edit);
+                        }
+                    }
+                    ParamValue::Trigger(lit) => {
+                        let fired = row.show(ui, |ui| {
+                            ui.name_next(&p.slug);
+                            let fire = Button::new("Fire").toggled(lit).takes_focus(false);
+                            fire.show(ui).clicked
+                        });
+                        if fired.inner {
+                            let edit = AnimParamEdit::FireTrigger(p.slug.clone());
+                            state.anim_edits.push(edit);
+                        }
+                    }
+                }
+            }
+        });
+    });
 }
 
 fn anim_picker_modal_id() -> crusty_gui::id::Id {
@@ -9404,6 +9573,8 @@ enum VarDropTarget {
 const VARS_MISMATCH_ROW: f32 = 30.0 / 22.0;
 /// The usage/locate gutter's width, base units.
 const VARS_GUTTER: f32 = 26.0;
+/// The button that adds a variable or a group.
+const VARS_ADD: f32 = 24.0;
 /// Array literal editor: rows visible before it scrolls.
 const VARS_ARRAY_ROWS: usize = 6;
 
@@ -9557,44 +9728,56 @@ pub(super) fn variables_panel(
     }
     // The `+` is a menu: a variable is one thing to add, a group is the other,
     // and a group is only ever a label on a declaration — so it needs one.
+    let side = VARS_ADD * s;
     let plus = Rect::from_min_size(
         Pos2::new(
-            header.max.x - head_h - pad * 0.25,
-            header.min.y + if docked { pad * 0.5 } else { 0.0 },
+            header.max.x - side - pad * 0.25,
+            match docked {
+                true => header.max.y + (head_h + pad - side) * 0.5,
+                false => header.center().y - side * 0.5,
+            },
         ),
-        Vec2::splat(head_h),
+        Vec2::splat(side),
     );
     let mut want_group = false;
-    ui.run_at(
-        plus,
-        Direction::TopDown,
-        root.with("graph_vars_add_menu"),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        },
-        |ui| {
-            // The width is the *dropdown's*, not the button's — a menu as
-            // narrow as the + glyph would be unreadable.
-            ui.name_next("add");
-            ui.menu_button_width("+", VARS_W * s * 0.75, |ui| {
-                if ui.menu_item("Add Variable") {
-                    new_var = match new_var {
-                        Some(_) => None,
-                        None => Some(NewVarDraft {
-                            first_frame: true,
-                            ..Default::default()
-                        }),
-                    };
-                }
-                // A group with no members cannot exist — it is metadata on a
-                // declaration — so creating one needs a row to put in it.
-                if ui.menu_item_enabled("New Group\u{2026}", selected.is_some()) {
-                    want_group = true;
-                }
-            });
-        },
-    );
+    let add_id = root.with("graph_vars_add_menu");
+    ui.name_next("add");
+    let add = ui.interact(add_id, plus);
+    ui.record(add_id, WidgetKind::Button, "add", plus);
+    let is_adding = Popup::is_open(ui, add_id);
+    if is_adding || add.hovered {
+        let fill = match is_adding {
+            true => st.palette.active,
+            false => st.palette.hover,
+        };
+        ui.painter().rect_filled(plus, st.rounding.small, fill);
+    }
+    if let Some(icon) = state.library.icon("add") {
+        paint_icon(ui, icon, plus.center(), 16.0 * s, st.palette.text);
+    }
+    if add.clicked {
+        Popup::toggle(ui, add_id);
+    } else if add.hovered && !is_adding {
+        ui.tooltip_for(plus, "Add a variable or a group");
+    }
+    ui.named("add", |ui| {
+        Popup::new(add_id, plus, VARS_W * s * 0.75).show(ui, |ui| {
+            if ui.menu_item("Add Variable") {
+                new_var = match new_var {
+                    Some(_) => None,
+                    None => Some(NewVarDraft {
+                        first_frame: true,
+                        ..Default::default()
+                    }),
+                };
+            }
+            // A group with no members cannot exist — it is metadata on a
+            // declaration — so creating one needs a row to put in it.
+            if ui.menu_item_enabled("New Group\u{2026}", selected.is_some()) {
+                want_group = true;
+            }
+        });
+    });
     if want_group {
         new_group = Some(String::new());
     }
@@ -9616,7 +9799,7 @@ pub(super) fn variables_panel(
     let field = Rect::from_min_size(
         Pos2::new(filter_row.min.x + pad * 0.5, filter_row.min.y + pad * 0.5),
         Vec2::new(
-            rect.width() - pad - if docked { head_h } else { 0.0 },
+            rect.width() - pad - if docked { side + pad * 0.25 } else { 0.0 },
             head_h,
         ),
     );
@@ -9630,11 +9813,10 @@ pub(super) fn variables_panel(
             spacing: 0.0,
         },
         |ui| {
-            ui.name_next("filter");
-            let out = TextEdit::new(&mut filter)
-                .hint("Filter variables")
+            let out = SearchField::new(&mut filter, "Search variables")
+                .name("filter")
                 .width(field.width())
-                .show_full(ui);
+                .show(ui);
             filter_cleared = out.cancelled;
         },
     );
@@ -9646,10 +9828,11 @@ pub(super) fn variables_panel(
             .measure_text_family(&text, small, None, FontFamily::Mono)
             .x;
         p.text_family(
-            Pos2::new(field.max.x - w - pad * 0.5, field.center().y - small * 0.62),
+            // Left of the cross that clears the field.
+            Pos2::new(field.max.x - w - 24.0 * s, field.center().y - small * 0.62),
             &text,
             small,
-            st.palette.text_disabled,
+            st.palette.text_secondary,
             None,
             FontFamily::Mono,
         );
@@ -9770,6 +9953,14 @@ pub(super) fn variables_panel(
                                     *locate = state.next_locate(&v.slug);
                                 } else if resp.clicked {
                                     select = Some(if is_sel { None } else { Some(v.slug.clone()) });
+                                }
+                                if resp.hovered && over_gutter && !dragged {
+                                    let tip = match uses[i] {
+                                        0 => "Not used".to_string(),
+                                        1 => "Used once. Click to show where.".to_string(),
+                                        n => format!("Used {n} times. Click to go through them."),
+                                    };
+                                    ui.tooltip_for(gutter, &tip);
                                 }
                                 var_row(
                                     ui,
@@ -14829,6 +15020,44 @@ fn geoms_bbox<'a>(gs: impl Iterator<Item = &'a NodeGeom>) -> Option<(Vec2, Vec2)
     any.then_some((Vec2::new(minx, miny), Vec2::new(maxx, maxy)))
 }
 
+/// How far below the readable zoom a first view may go to end between nodes.
+const OPENING_ROOM: f32 = 0.2;
+/// A node this close to the right or lower edge of the first view counts as
+/// cut, in screen pixels.
+const OPENING_MARGIN: f32 = 12.0;
+
+/// `view` zoomed out from its top left corner, down to `floor` at most, to
+/// where its right and lower edge cut through the fewest of `nodes`. A graph
+/// too large to show whole opens at its start, and should not open on halves
+/// of nodes. Of two zooms that cut as few, the larger wins.
+fn whole_nodes_view(view: CanvasView, nodes: &[Rect], viewport: Vec2, floor: f32) -> CanvasView {
+    const STEP: f32 = 0.05;
+    let cut = |zoom: f32| {
+        let end = Vec2::new(
+            view.pan.x + (viewport.x - OPENING_MARGIN) / zoom,
+            view.pan.y + (viewport.y - OPENING_MARGIN) / zoom,
+        );
+        let is_cut = |node: &&Rect| {
+            let is_seen = node.min.x < end.x && node.min.y < end.y;
+            is_seen && (node.max.x > end.x || node.max.y > end.y)
+        };
+        nodes.iter().filter(is_cut).count()
+    };
+    let mut best = (cut(view.zoom), view.zoom);
+    let mut zoom = view.zoom - STEP;
+    while zoom >= floor - 1e-3 && best.0 > 0 {
+        let count = cut(zoom);
+        if count < best.0 {
+            best = (count, zoom);
+        }
+        zoom -= STEP;
+    }
+    CanvasView {
+        pan: view.pan,
+        zoom: best.1,
+    }
+}
+
 /// Bbox of whatever is currently selected — nodes, or the selected comment /
 /// group frame. `None` when the canvas has no selection at all.
 fn selection_bbox(state: &GraphEditorState, geoms: &[NodeGeom]) -> Option<(Vec2, Vec2)> {
@@ -15389,6 +15618,30 @@ fn cycle_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_view_ends_between_nodes() {
+        let node = |x: f32, y: f32| Rect::from_min_size(Pos2::new(x, y), Vec2::new(200.0, 100.0));
+        let viewport = Vec2::new(1000.0, 600.0);
+        let at_start = CanvasView {
+            pan: Vec2::ZERO,
+            zoom: 1.0,
+        };
+        // The second column ends at 1100: whole from 85% down.
+        let nodes = [node(50.0, 50.0), node(900.0, 50.0), node(3000.0, 50.0)];
+        let view = whole_nodes_view(at_start, &nodes, viewport, 0.6);
+        assert!((view.zoom - 0.85).abs() < 1e-3, "{}", view.zoom);
+        assert_eq!(view.pan, at_start.pan);
+        // Nothing is cut: it stays as it is.
+        let view = whole_nodes_view(at_start, &nodes[..1], viewport, 0.6);
+        assert_eq!(view.zoom, 1.0);
+        // It cannot be helped above the floor: the larger zoom wins.
+        let wide = [Rect::from_min_size(
+            Pos2::new(50.0, 50.0),
+            Vec2::new(5000.0, 100.0),
+        )];
+        assert_eq!(whole_nodes_view(at_start, &wide, viewport, 0.6).zoom, 1.0);
+    }
 
     /// A bare node instance, for the geometry/config tests.
     fn test_node(id: u64, type_id: &str) -> NodeInst {

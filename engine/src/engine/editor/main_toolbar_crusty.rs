@@ -10,17 +10,18 @@ use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{Button, ComboBox, Popup, SelectableValue, TextEdit};
+use crusty_gui::widgets::{Button, Label, Popup, TextEdit};
 
 use super::asset_browser::{AssetFilter, AssetRegistry};
 use super::form_row_crusty::{form_row, form_row_value};
 use super::icons::{own_colors, paint_icon};
 use super::menu_bar::MenuAction;
 use super::new_entity::NewEntity;
+use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use super::play_mode::PlayView;
 use super::play_settings::{NetPlayMode, PlaySettings};
 use super::theme::EditorTheme;
-use super::widgets::{bar_button, play_color};
+use super::widgets::{bar_button, segmented_control};
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::resources::PlayMode;
 
@@ -35,6 +36,9 @@ const MARGIN: f32 = 8.0;
 const SEARCH_W: f32 = 260.0;
 /// A play control: an icon alone, so wider than high to be easy to hit.
 const PLAY_W: f32 = 32.0;
+const PLAY_SETTINGS_W: f32 = 260.0;
+/// The four numbers of Players, beside each other.
+const PLAYERS_W: f32 = 120.0;
 
 pub struct MainToolbarCtx<'a> {
     pub play: PlayView,
@@ -130,11 +134,12 @@ fn toolbar_body(ui: &mut Ui, bar: Rect, ctx: MainToolbarCtx, action: &mut MenuAc
 /// Returns the rect its button took.
 fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuAction) -> Rect {
     let editing = ctx.play.mode == PlayMode::Edit;
-    let popup = ui.alloc_id("add_popup");
+    let list = ui.alloc_id("add_popup");
     let button = bar_button(ctx.icons.get("add"), "Add")
         .ghost()
         .caret()
         .enabled(editing)
+        .toggled(Popup::is_open(ui, list))
         .tooltip(match (editing, ctx.in_prefab) {
             (true, false) => "Add an entity to the scene",
             (true, true) => "Add an entity to the prefab",
@@ -143,54 +148,115 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
     let rect = fit(ui, &button, min);
     ui.name_next("add");
     if button.at(rect).show(ui).clicked {
-        Popup::toggle(ui, popup);
+        pick_list::toggle(ui, list);
     }
-    ui.named("add", |ui| {
-        Popup::new(popup, rect, 200.0).show(ui, |ui| {
-            for entity in NewEntity::BUILT_IN {
-                if ui.menu_item_enabled(entity.label(), editing) {
-                    *action = MenuAction::AddEntity(entity);
-                }
-            }
-            ui.separator();
-            ui.submenu("Prefab", |ui| {
-                let filter = AssetFilter {
-                    asset_types: Some(vec![AssetType::Prefab]),
-                    sort_ascending: true,
-                    ..Default::default()
-                };
-                let prefabs = ctx.assets.query(&filter);
-                if prefabs.is_empty() {
-                    let _ = ui.menu_item_enabled("No prefabs in this project", false);
-                }
-                ui.menu_list(&prefabs, |ui, prefab| {
-                    let path = with_slashes(&prefab.path);
-                    // Two folders may each have a prefab of one name.
-                    ui.name_next(&path);
-                    if ui.menu_item_enabled(&prefab.display_name, editing) {
-                        *action = MenuAction::AddEntity(NewEntity::Prefab(path));
-                    }
-                });
-            });
-        });
-    });
+    if !editing {
+        Popup::close(ui, list);
+    }
+    if !Popup::is_open(ui, list) {
+        return rect;
+    }
+    // The same list as Add Component: pictures, groups and a search.
+    let picks = new_entities(ctx);
+    let room = ui.ctx().screen_rect().max.y - rect.max.y - 60.0;
+    let list = PickList {
+        id: list,
+        anchor: rect,
+        nothing: None,
+        empty: "Nothing of that name",
+        chip: None,
+        mixed: false,
+        rows: (room / pick_list::ROW_H).clamp(8.0, 24.0) as usize,
+    };
+    let picked = ui.named("add", |ui| list.show(ui, &picks, None, |_, _| {}));
+    if let Some(Picked::This(entity)) = picked {
+        *action = MenuAction::AddEntity(entity);
+    }
     rect
 }
 
+/// The group of a built-in entity in the Add list, and the name of its icon.
+fn entity_look(entity: &NewEntity) -> (&'static str, &'static str) {
+    match entity {
+        NewEntity::Empty => ("Basic", "empty"),
+        NewEntity::Cube | NewEntity::Sphere => ("Shapes", "mesh"),
+        NewEntity::PointLight => ("Lights", "point-light"),
+        NewEntity::SpotLight => ("Lights", "light"),
+        NewEntity::DirectionalLight => ("Lights", "directional-light"),
+        NewEntity::Sky => ("Environment", "directional-light"),
+        NewEntity::Camera => ("Cameras", "camera"),
+        NewEntity::Prefab(_) => ("Prefabs", "prefab"),
+    }
+}
+
+/// What Add offers: the built-in entities by group, then the project's prefabs.
+fn new_entities(ctx: &MainToolbarCtx) -> Vec<Pick<NewEntity>> {
+    let pick = |entity: NewEntity, name: &str, widget: String, words: String| {
+        let (group, icon) = entity_look(&entity);
+        Pick {
+            key: entity,
+            name: name.to_string(),
+            note: None,
+            picture: Picture::Icon(ctx.icons.get(icon).copied()),
+            widget,
+            words,
+            group: group.to_string(),
+            blocked: None,
+        }
+    };
+    // In the order of their groups: those of one group are one after the other.
+    let mut built_in = NewEntity::BUILT_IN.to_vec();
+    let group_at = |entity: &NewEntity| {
+        let group = entity_look(entity).0;
+        let first = |other: &NewEntity| entity_look(other).0 == group;
+        NewEntity::BUILT_IN.iter().position(first)
+    };
+    built_in.sort_by_key(group_at);
+    let mut picks: Vec<_> = built_in
+        .into_iter()
+        .map(|entity| {
+            let name = entity.label().to_string();
+            pick(entity, &name, name.clone(), String::new())
+        })
+        .collect();
+    let filter = AssetFilter {
+        asset_types: Some(vec![AssetType::Prefab]),
+        sort_ascending: true,
+        ..Default::default()
+    };
+    for prefab in ctx.assets.query(&filter) {
+        let path = with_slashes(&prefab.path);
+        // Two folders may each have a prefab of one name: a script names it
+        // by its path, and the search finds it by that too.
+        let entity = NewEntity::Prefab(path.clone());
+        picks.push(pick(entity, &prefab.display_name, path.clone(), path));
+    }
+    picks
+}
+
 /// The one box the play controls are in, a line between each two of `slots`.
-/// The first of them, Play, has a colour while the game runs.
+/// The control that says what happens now is lit: Play while the game runs,
+/// Pause while it is paused.
 fn play_group(ui: &mut Ui, slots: &[Rect], state: PlayView) {
-    let [play, others @ ..] = slots else { return };
+    let [play, pause, others @ ..] = slots else {
+        return;
+    };
     let rect = slots.iter().fold(*play, |all, slot| all.union(*slot));
     let style = ui.style();
     let (palette, edge) = (style.palette, style.metrics.border);
     let round = style.rounding.widget;
     ui.painter().rect_filled(rect, round, palette.header);
-    if state.mode != PlayMode::Edit {
-        let fill = palette.header.lerp(play_color(state.mode), 0.15);
-        ui.painter().rect_filled(*play, round, fill);
+    let lit = match state.mode {
+        PlayMode::Edit => None,
+        PlayMode::Playing => Some(play),
+        PlayMode::Paused => Some(pause),
+    };
+    if let Some(lit) = lit {
+        // Inside the border of the group, which is drawn last.
+        let inside = lit.shrink(edge);
+        ui.painter().selected_segment(inside, round, &style);
     }
-    for slot in others {
+    for slot in [pause].into_iter().chain(others) {
         let (top, bottom) = (slot.min, Pos2::new(slot.min.x, slot.max.y));
         ui.painter().line_segment(top, bottom, edge, palette.stroke);
     }
@@ -213,7 +279,7 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
         PlayMode::Playing => ("Playing: F5 stops", MenuAction::None),
         PlayMode::Paused => ("Resume (F6)", MenuAction::Resume),
     };
-    // Not faded while the game runs: with the colour behind it, it says so.
+    // Not faded while the game runs: it is lit then, and says so.
     let button = icon_button(ctx.icons, "play", "P")
         .at(play)
         .icon_tint(own_colors(ctx.in_prefab))
@@ -221,16 +287,18 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
     let can_play = mode != PlayMode::Playing && !ctx.in_prefab;
     show(ui, "play", button, can_play, does);
 
-    let enabled = mode == PlayMode::Playing;
+    // Lit while paused, and a click on it goes on with the game.
+    let (tooltip, does) = match mode {
+        PlayMode::Edit => ("Pause (F6): not playing", MenuAction::None),
+        PlayMode::Playing => ("Pause (F6)", MenuAction::Pause),
+        PlayMode::Paused => ("Paused: F6 resumes", MenuAction::Resume),
+    };
+    let enabled = mode != PlayMode::Edit;
     let button = icon_button(ctx.icons, "pause", "II")
         .at(pause)
         .icon_tint(own_colors(!enabled))
-        .tooltip(match mode {
-            PlayMode::Edit => "Pause (F6): not playing",
-            PlayMode::Playing => "Pause (F6)",
-            PlayMode::Paused => "Paused: F6 resumes",
-        });
-    show(ui, "pause", button, enabled, MenuAction::Pause);
+        .tooltip(tooltip);
+    show(ui, "pause", button, enabled, does);
 
     let running = mode != PlayMode::Edit;
     let button = icon_button(ctx.icons, "stop", "S")
@@ -248,8 +316,8 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
         .toggled(ejected)
         .tooltip(match (running, ejected) {
             (false, _) => "Eject (F8): not playing",
-            (true, false) => "Eject (F8): fly around while the game runs",
-            (true, true) => "Back to the game (F8)",
+            (true, false) => "Eject (F8): take the mouse and the camera from the game",
+            (true, true) => "Ejected: F8 goes back to the game",
         });
     show(ui, "eject", button, running, MenuAction::ToggleEject);
 }
@@ -269,7 +337,8 @@ fn play_options(
     let button = icon_button(icons, "caret-down", "v")
         .at(rect)
         .ghost()
-        .tooltip("Play settings");
+        .toggled(Popup::is_open(ui, popup))
+        .tooltip("Play settings: how the game starts");
     if button.show(ui).clicked {
         Popup::toggle(ui, popup);
     }
@@ -277,57 +346,62 @@ fn play_options(
     let locked = play_mode != PlayMode::Edit;
     // The popup's rows are under the button that opens it.
     ui.named("play settings", |ui| {
-        Popup::new(popup, rect, 240.0).show(ui, |ui| {
-            form_row(ui, "Mode", |ui, w| {
-                if locked {
-                    form_row_value(ui, settings.mode.label());
-                    return;
-                }
-                ComboBox::new("play_mode_combo")
-                    .selected_text(settings.mode.label())
-                    .width(w)
-                    .show_ui(ui, |ui| {
-                        for m in [
-                            NetPlayMode::Standalone,
-                            NetPlayMode::Client,
-                            NetPlayMode::ListenServer,
-                        ] {
-                            SelectableValue::new(&mut settings.mode, m, m.label()).show(ui);
-                        }
-                    });
-            });
-            if settings.mode == NetPlayMode::Standalone {
-                return;
-            }
-            for (label, value) in [
-                ("Host", &mut settings.host),
-                ("Module", &mut settings.module),
-            ] {
-                form_row(ui, label, |ui, w| {
-                    if locked {
-                        form_row_value(ui, value);
-                    } else {
-                        TextEdit::new(value).width(w).show(ui);
-                    }
-                });
-            }
-            form_row(ui, "Players", |ui, w| {
-                let count = &mut settings.player_count;
-                if locked {
-                    form_row_value(ui, &count.to_string());
-                    return;
-                }
-                ComboBox::new("play_players_combo")
-                    .selected_text(count.to_string())
-                    .width(w)
-                    .show_ui(ui, |ui| {
-                        for n in 1..=4u8 {
-                            SelectableValue::new(count, n, n.to_string()).show(ui);
-                        }
-                    });
-            });
+        Popup::new(popup, rect, PLAY_SETTINGS_W).show(ui, |ui| {
+            play_settings_rows(ui, settings, locked);
         });
     });
+}
+
+/// How the game starts: the modes as rows, and below them what the chosen one
+/// needs.
+fn play_settings_rows(ui: &mut Ui, settings: &mut PlaySettings, locked: bool) {
+    ui.menu_group_header("Play as");
+    ui.named("Mode", |ui| {
+        let modes = [
+            NetPlayMode::Standalone,
+            NetPlayMode::Client,
+            NetPlayMode::ListenServer,
+        ];
+        for mode in modes {
+            ui.menu_radio_enabled(mode.label(), &mut settings.mode, mode, !locked);
+        }
+    });
+    if settings.mode != NetPlayMode::Standalone {
+        ui.separator();
+        ui.menu_group_header("Server");
+        for (label, value) in [
+            ("Host", &mut settings.host),
+            ("Module", &mut settings.module),
+        ] {
+            form_row(ui, label, |ui, w| {
+                if locked {
+                    form_row_value(ui, value);
+                } else {
+                    TextEdit::new(value).width(w).show(ui);
+                }
+            });
+        }
+        form_row(ui, "Players", |ui, w| {
+            let count = &mut settings.player_count;
+            let height = ui.style().metrics.control_height;
+            let rect = ui.allocate(Vec2::new(w.min(PLAYERS_W), height));
+            let active = usize::from(count.saturating_sub(1));
+            let labels = ["1", "2", "3", "4"];
+            if let Some(i) = segmented_control(ui, "play_players", rect, &labels, active, !locked) {
+                *count = i as u8 + 1;
+            }
+        });
+    }
+    if locked {
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            let dim = ui.style().palette.text_secondary;
+            Label::new("Stop the game to change these")
+                .color(dim)
+                .show(ui);
+        });
+    }
 }
 
 /// Looks like a text field and opens the command palette, which has the real

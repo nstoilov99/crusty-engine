@@ -5,6 +5,9 @@
     (frame: 10, do: Tap(key: F1)),
     (frame: 18, do: AssertWidget(widget: "Component Help/components/Collider", checked: true)),
     (frame: 18, do: AssertWidget(widget: "Component Help/page/Shape", checked: true)),
+    // The case that the Player has is marked, the others are not.
+    (frame: 18, do: AssertWidget(widget: "Component Help/page/Shape/Capsule", checked: true)),
+    (frame: 18, do: AssertWidget(widget: "Component Help/page/Shape/Ball", checked: false)),
     (frame: 18, do: AssertNamed),
     (frame: 18, do: Capture("field")),
 
@@ -28,4 +31,14 @@
     (frame: 46, do: AssertWidget(widget: "Component Help/components/Rigid Body", exists: false)),
     (frame: 47, do: Tap(key: F1)),
     (frame: 50, do: AssertWidget(widget: "Component Help/components/Rigid Body", checked: true)),
+
+    // The search finds fields too, and the arrow keys go through what it found.
+    (frame: 51, do: Click(widget: "Component Help/search")),
+    (frame: 53, do: Type("radius")),
+    (frame: 57, do: AssertWidget(widget: "Component Help/components/Camera", exists: false)),
+    (frame: 57, do: AssertWidget(widget: "Component Help/components/Point Light \u{203a} Radius", checked: false)),
+    (frame: 58, do: Tap(key: Enter)),
+    (frame: 60, do: Tap(key: ArrowDown)),
+    (frame: 64, do: AssertWidget(widget: "Component Help/components/Point Light \u{203a} Radius", checked: true)),
+    (frame: 64, do: AssertWidget(widget: "Component Help/page/Radius", checked: true)),
 ])

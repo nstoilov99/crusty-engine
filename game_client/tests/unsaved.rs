@@ -536,7 +536,7 @@ fn exit_asks_about_unsaved_animation_markers() {
     let dir = project("unsaved-markers", &["Defeated.fbx", "Defeated.fbx.import"]);
     let steps = [
         r#"RightClick(widget: "dock/assets/items/Defeated.fbx")"#,
-        r#"Click(widget: "dock/assets/items/Defeated.fbx/context/Animation Events")"#,
+        r#"Click(widget: "dock/assets/items/Defeated.fbx/context/Open Animation")"#,
         r#"Click(widget: "dock/clip:Defeated.fbx/Markers/Add marker")"#,
         OPEN_THE_PALETTE,
         r#"Type("quit")"#,
@@ -970,7 +970,7 @@ fn save_all_saves_everything_and_keeps_it_open() {
             r#"Tap(key: KeyA, with: [ControlLeft])"#,
             r#"Type("new")"#,
             r#"Tap(key: Enter)"#,
-            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#,
+            r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
             r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
             r#"AssertWidget(widget: "dock/tabs/viewport:0")"#,
             r#"AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve")"#,
@@ -1056,9 +1056,11 @@ fn a_scene_behind_another_tab_gets_its_new_collision() {
     let text = still.to_string() + &rest.replace("\"Static\"", "\"Kinematic\"");
     std::fs::write(dir.join("content").join(scene), text).expect("writable");
     // The grid has lines only where there is cooked collision.
+    // The menu stays open after a tick, for the next one.
     let grid = [
         r#"Click(widget: "menu/Debug")"#,
         r#"Click(widget: "menu/Debug/Collision Chunk Grid")"#,
+        r#"Tap(key: Escape)"#,
         r#"MoveTo(At(640, 300))"#,
     ];
     let steps = [
@@ -1077,7 +1079,7 @@ fn a_scene_behind_another_tab_gets_its_new_collision() {
             r#"Tap(key: KeyA, with: [ControlLeft])"#,
             r#"Type("new")"#,
             r#"Tap(key: Enter)"#,
-            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#,
+            r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
             r#"Click(widget: "dock/tabs/viewport:0")"#,
             r#"MoveTo(At(640, 300))"#,
         ],

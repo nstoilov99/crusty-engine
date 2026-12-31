@@ -3,6 +3,9 @@ use crate::layer::Order;
 use crate::math::{Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 
+/// The least width of a context menu: its rows make it wider.
+const MIN_WIDTH: f32 = 180.0;
+
 /// Right-click `rect` to open a floating menu at the pointer position;
 /// the menu body is provided by the closure. Click outside or Esc closes
 /// it. Selecting a `SelectableValue` inside the menu auto-closes via
@@ -71,8 +74,9 @@ pub fn context_menu_at(
     if is_open {
         let menu_root_id = id.with("menu");
         let anchor_rect = Rect::from_min_size(Pos2::new(anchor.x, anchor.y), Vec2::ZERO);
-        let menu_pos = super::popup_pos(ui, menu_area_id, anchor_rect, 180.0, 20.0, 0.0);
-        let scratch_rect = Rect::from_min_size(menu_pos, Vec2::new(180.0, 600.0));
+        let width = super::menu::menu_width(ui, id, MIN_WIDTH);
+        let menu_pos = super::popup_pos(ui, menu_area_id, anchor_rect, width, 20.0, 0.0);
+        let scratch_rect = Rect::from_min_size(menu_pos, Vec2::new(width, 600.0));
 
         let body_start = ui.ctx().paint.len();
         let used_h = {
@@ -92,13 +96,15 @@ pub fn context_menu_at(
             inner.set_area(Some(menu_area_id));
             // The items of a context menu are under `context`, so that one
             // cannot share a path with a widget of the panel it opens over.
+            let outer = super::menu::menu_rows_begin(&mut inner, id);
             inner.named("context", body);
+            super::menu::menu_rows_end(&mut inner, id, outer);
             inner.used_rect().height()
         };
 
         let drained: Vec<PaintCmd> = ui.ctx_mut().paint.drain(body_start..).collect();
 
-        menu_rect = Rect::from_min_size(menu_pos, Vec2::new(180.0, (used_h + 8.0).max(20.0)));
+        menu_rect = Rect::from_min_size(menu_pos, Vec2::new(width, (used_h + 8.0).max(20.0)));
 
         ui.ctx_mut().overlay_paint.push(PaintCmd::Rrect(
             RectShape::fill(

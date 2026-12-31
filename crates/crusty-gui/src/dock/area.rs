@@ -13,7 +13,10 @@ const MIN_LEAF_WIDTH: f32 = 48.0;
 const SPLITTER_HIT_PADDING: f32 = 2.0;
 const DRAG_ACTIVATION_PX: f32 = 4.0;
 /// Extra tab width reserved for the × close button when enabled.
-const CLOSE_BUTTON_W: f32 = 14.0;
+/// What a click on the cross of a tab has to hit, which is more than is drawn.
+const CLOSE_BUTTON_W: f32 = 22.0;
+/// Before the name of a tab, and after it when it has no cross.
+const TAB_PAD: f32 = 10.0;
 const TAB_ICON: f32 = 16.0;
 const TAB_ICON_GAP: f32 = 6.0;
 
@@ -266,7 +269,13 @@ fn tab_width(text: &mut TextRenderer, tab: &str, font: f32, opts: &LayoutOpts) -
         0.0
     };
     let title_w = text.measure(opts.title(tab), font, None).x;
-    (icon_w + title_w + 18.0 + close_w).max(opts.min_tab_width)
+    // The cross has its own room at the end, a little away from the name.
+    let end = if opts.close_buttons {
+        4.0 + close_w + 3.0
+    } else {
+        TAB_PAD
+    };
+    (TAB_PAD + icon_w + title_w + end).max(opts.min_tab_width)
 }
 
 pub struct DockArea<'a> {
@@ -1205,7 +1214,7 @@ fn draw_tabs(
             )));
         }
 
-        let mut left = tab_rect.min.x + 9.0;
+        let mut left = tab_rect.min.x + TAB_PAD;
         if let Some(texture) = opts.icon(tab) {
             let center = Pos2::new(left + TAB_ICON * 0.5, tab_rect.center().y);
             let rect = ctx.snap_square(center, TAB_ICON);
@@ -1240,9 +1249,9 @@ fn draw_tabs(
         // close request (host commits) and never start a tab drag.
         let mut over_close = false;
         if opts.close_buttons {
-            let s = 12.0;
+            let s = CLOSE_BUTTON_W;
             let close_rect = Rect::from_center_size(
-                Pos2::new(tab_rect.max.x - 4.0 - s * 0.5, tab_rect.center().y),
+                Pos2::new(tab_rect.max.x - 3.0 - s * 0.5, tab_rect.center().y),
                 Vec2::splat(s),
             );
             if ctx.recording() {
@@ -1259,7 +1268,7 @@ fn draw_tabs(
             over_close = ctx.pointer_over(None, close_rect.intersect(tab_bar_rect));
             if over_close {
                 ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
-                    close_rect,
+                    close_rect.shrink(2.0),
                     style.rounding.small,
                     style.palette.hover,
                 )));
@@ -1277,7 +1286,7 @@ fn draw_tabs(
             }
             let show_glyph = (is_active || hovered) && !(dirty && !hovered);
             if show_glyph {
-                let g = close_rect.shrink(3.5);
+                let g = Rect::from_center_size(close_rect.center(), Vec2::splat(8.0));
                 let col = if over_close {
                     style.palette.text
                 } else {

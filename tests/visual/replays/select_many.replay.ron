@@ -50,7 +50,7 @@
 
     // One undo for the whole drag, and the scene is as it was saved.
     (frame: 65, do: Tap(key: KeyZ, with: [ControlLeft])),
-    (frame: 69, do: AssertWidget(widget: "status/unsaved", text: "0 unsaved")),
+    (frame: 69, do: AssertWidget(widget: "status/unsaved", exists: false)),
     (frame: 69, do: AssertWidget(widget: "dock/hierarchy/entities/Character Rig", checked: true)),
     (frame: 70, do: Capture("undone")),
 ])

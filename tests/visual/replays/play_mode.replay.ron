@@ -18,7 +18,7 @@
 
     // It stays ejected through a pause, and has the pointer.
     (frame: 43, do: Click(widget: "toolbar/pause")),
-    (frame: 48, do: AssertWidget(widget: "status/state", text: "Paused")),
+    (frame: 48, do: AssertWidget(widget: "status/state", text: "Paused \u{b7} Ejected")),
     (frame: 48, do: AssertWidget(widget: "toolbar/eject", checked: true)),
     (frame: 48, do: Click(widget: "toolbar/play")),
     (frame: 53, do: Click(widget: "toolbar/eject")),

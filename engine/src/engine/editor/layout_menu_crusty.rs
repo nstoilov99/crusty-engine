@@ -18,13 +18,14 @@ const NAME_W: f32 = 160.0;
 
 /// `bar` is the menu bar and `menus_end` where its menus end: without the room
 /// beside them there is no button. The View menu can still reset the layout.
+/// Returns where the button begins, or the end of the bar without one.
 pub fn layout_menu(
     ui: &mut Ui,
     bar: Rect,
     menus_end: f32,
     dock: &CrustyDockLayout,
     action: &mut MenuAction,
-) {
+) -> f32 {
     let current = dock.current_layout();
     let size = ui.style().fonts.body;
     let name = ui
@@ -40,7 +41,7 @@ pub fn layout_menu(
     let popup = ui.alloc_id("layout_popup");
     if min.x < menus_end + MARGIN {
         Popup::close(ui, popup);
-        return;
+        return bar.max.x;
     }
     let rect = Rect::from_min_size(min, size);
     ui.name_next("layout");
@@ -50,6 +51,7 @@ pub fn layout_menu(
     ui.named("layout", |ui| {
         Popup::new(popup, rect, MENU_W).show(ui, |ui| layout_rows(ui, dock, &current, action));
     });
+    rect.min.x
 }
 
 fn layout_rows(
@@ -67,14 +69,14 @@ fn layout_rows(
         row(ui, &LayoutName::Ready(ready), action);
     }
     ui.separator();
-    if ui.menu_item("Save layout as...") {
+    if ui.menu_item("Save Layout As\u{2026}") {
         *action = MenuAction::SaveLayoutAs;
     }
-    if ui.menu_item("Reset this layout") {
+    if ui.menu_item("Reset This Layout") {
         *action = MenuAction::ResetLayout;
     }
     if let LayoutName::Own(name) = current {
-        if ui.menu_item("Delete this layout") {
+        if ui.menu_item("Delete This Layout") {
             *action = MenuAction::DeleteLayout(name.clone());
         }
     }
@@ -85,14 +87,14 @@ fn layout_rows(
     // Last, since they scroll when there are many.
     ui.separator();
     ui.menu_list(own, |ui, name| {
-        // Under a name of its own: a layout may be called "Reset this layout".
+        // Under a name of its own: a layout may be called "Reset This Layout".
         ui.named("own", |ui| {
             row(ui, &LayoutName::Own(name.to_string()), action);
         });
     });
 }
 
-/// "Save layout as...": the name being typed.
+/// "Save Layout As…": the name being typed.
 pub struct SaveLayoutDialog {
     pub name: String,
     just_opened: bool,
@@ -125,7 +127,7 @@ pub fn save_layout_panel(
 ) -> Option<SaveLayoutAnswer> {
     let answer = name_dialog(
         ui,
-        ["Save Layout As", "Save", "Name:"],
+        ["Save Layout As", "Save", "Name"],
         dialog,
         |dialog| (&mut dialog.name, &mut dialog.just_opened),
         |dialog| match dock.name_clash(&dialog.name) {

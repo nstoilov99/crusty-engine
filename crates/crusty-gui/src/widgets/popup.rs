@@ -52,17 +52,19 @@ impl Popup {
         }
         if is_open {
             let style = ui.style();
+            // Menu rows in it make it as wide as they need.
+            let width = super::menu::menu_width(ui, self.id, self.width);
             let pos = super::popup_pos(
                 ui,
                 popup_area_id,
                 self.anchor,
-                self.width,
+                width,
                 self.anchor.height(),
                 2.0,
             );
             // As high as the screen: rows below it could not be clicked.
             let height = ui.ctx().screen_rect().height().max(600.0);
-            let scratch = Rect::from_min_size(pos, Vec2::new(self.width, height));
+            let scratch = Rect::from_min_size(pos, Vec2::new(width, height));
 
             // Body commands go to the main list first, then move to the
             // overlay above a background fill (same trick as ComboBox).
@@ -86,14 +88,16 @@ impl Popup {
                     self.id.with("popup"),
                 );
                 inner.set_area(Some(popup_area_id));
+                let outer = super::menu::menu_rows_begin(&mut inner, self.id);
                 body(&mut inner);
+                super::menu::menu_rows_end(&mut inner, self.id, outer);
                 inner.used_rect().height()
             };
             let drained: Vec<PaintCmd> = ui.ctx_mut().paint.drain(body_start..).collect();
             let overlay_drained: Vec<PaintCmd> =
                 ui.ctx_mut().overlay_paint.drain(overlay_start..).collect();
 
-            let popup_rect = Rect::from_min_size(pos, Vec2::new(self.width, used_h + 8.0));
+            let popup_rect = Rect::from_min_size(pos, Vec2::new(width, used_h + 8.0));
             ui.ctx_mut().overlay_paint.push(PaintCmd::Rrect(
                 RectShape::fill(
                     popup_rect,

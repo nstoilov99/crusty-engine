@@ -64,38 +64,15 @@ impl EditorTab {
             EditorTab::AssetBrowser => "Assets".to_string(),
             EditorTab::Console => "Console".to_string(),
             EditorTab::Profiler => "Profiler".to_string(),
-            EditorTab::MeshEditor(key) => {
-                let name = std::path::Path::new(key)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| key.clone());
-                format!("Mesh \u{2014} {}", name)
-            }
-            EditorTab::GraphEditor(key) => {
-                let name = std::path::Path::new(key)
-                    .file_stem()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| key.clone());
-                format!("Graph \u{2014} {}", name)
-            }
-            EditorTab::CurveEditor(key) => {
-                let name = std::path::Path::new(key)
-                    .file_stem()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| key.clone());
-                format!("Curve \u{2014} {}", name)
-            }
-            EditorTab::BlendSpace(key) => {
-                let name = std::path::Path::new(key)
-                    .file_stem()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| key.clone());
-                format!("Blend Space \u{2014} {}", name)
-            }
-            EditorTab::Table(key) => {
+            // A document is called by its file, without the ending: the
+            // icon of its tab says what kind it is.
+            EditorTab::MeshEditor(key)
+            | EditorTab::GraphEditor(key)
+            | EditorTab::CurveEditor(key)
+            | EditorTab::BlendSpace(key)
+            | EditorTab::Table(key) => {
                 let stem = std::path::Path::new(key).file_stem();
-                let name = stem.map_or(key.into(), |name| name.to_string_lossy());
-                format!("Table \u{2014} {name}")
+                stem.map_or(key.clone(), |name| name.to_string_lossy().to_string())
             }
             EditorTab::Asset(kind, key) => {
                 let stem = std::path::Path::new(key).file_stem();

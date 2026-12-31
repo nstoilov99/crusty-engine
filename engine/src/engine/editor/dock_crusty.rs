@@ -28,6 +28,8 @@ use crusty_gui::context::Ui;
 use crusty_gui::dock::{tab_scope, DockNode, DockState, Leaf, DOCK_SCOPE};
 use crusty_gui::id::Id;
 pub use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::paint::TextureId;
+use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{paint_chevron, ChevronDirection, Label};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -149,6 +151,9 @@ pub fn is_document_id(id: &str) -> bool {
 
 /// The height of a tab bar, the document strip's row included.
 pub const TAB_BAR_H: f32 = 30.0;
+/// A tab is as wide as its name, and never narrower than this: something to
+/// take hold of.
+pub const MIN_TAB_W: f32 = 56.0;
 
 /// Documents share a tab bar with documents and side panels with side panels
 /// ([`DockArea::can_join`]). Either can be docked beside the other. A leaf
@@ -1214,7 +1219,8 @@ pub fn tab_titles(
                     if dirty {
                         dirty_set.insert(id.clone());
                     }
-                    name.to_string()
+                    // The icon of the tab says that it is a prefab.
+                    name.strip_suffix(".prefab").unwrap_or(name).to_string()
                 }
                 Some(EditorTab::Plugin(_)) => plugin_titles
                     .get(&id)
@@ -1234,6 +1240,38 @@ pub fn tab_titles(
         })
         .collect();
     (titles, dirty_set)
+}
+
+/// The icon of each document tab, by the kind of its document: the name beside
+/// it is the bare name of the file. `prefabs` are the scene tabs that show a
+/// prefab. `extra` is a tab that is carried. Side panels have none.
+pub fn tab_icons(
+    tree: &DockNode,
+    extra: Option<&str>,
+    prefabs: &[String],
+    icons: &HashMap<String, TextureId>,
+) -> HashMap<String, TextureId> {
+    let mut ids = Vec::new();
+    tree.collect_tabs(&mut ids);
+    ids.extend(extra.map(str::to_string));
+    let icon_of = |id: &String| {
+        let stem = match parse_tab(id)? {
+            EditorTab::Viewport(_) if prefabs.contains(id) => "prefab",
+            EditorTab::Viewport(_) => "scene",
+            EditorTab::MeshEditor(_) => "mesh",
+            EditorTab::GraphEditor(key) if key.ends_with(".animgraph") => "anim-graph",
+            EditorTab::GraphEditor(_) => "graph",
+            EditorTab::CurveEditor(_) => "curve",
+            EditorTab::BlendSpace(_) => "blend-space",
+            EditorTab::Table(_) => "list-view",
+            tab if is_document(&tab) => "file",
+            _ => return None,
+        };
+        icons.get(stem).copied()
+    };
+    let with_icon = |id: String| Some((icon_of(&id)?, id));
+    let found = ids.into_iter().filter_map(with_icon);
+    found.map(|(icon, id)| (id, icon)).collect()
 }
 
 /// This frame's [`ExternalDrag`] for an in-window ghost re-drag (a tab that
@@ -1338,18 +1376,13 @@ pub fn hide_tabs_button(ui: &mut Ui, slot: &TabBarSlot) -> bool {
     resp.clicked
 }
 
-/// "Hide" and its key at the right end of the bottom panel's tab bar, where
-/// another leaf has [`hide_tabs_button`]. Returns true on click.
+/// The button at the right end of the bottom panel's tab bar that hides the
+/// panel, where another leaf has [`hide_tabs_button`]: an arrow down, the way
+/// the panel goes. Returns true on click.
 pub fn hide_panel_button(ui: &mut Ui, slot: &TabBarSlot, chord: Option<&str>) -> bool {
-    const LABEL: &str = "Hide";
-    let chord = chord.unwrap_or_default();
     let style = ui.style();
-    let font = style.fonts.small;
-    let label_w = ui.painter().measure_text(LABEL, font, None).x;
-    let chord_w = ui.painter().measure_text(chord, font, None).x;
-    let gap = if chord.is_empty() { 0.0 } else { 8.0 };
     let bar = slot.bar_rect;
-    let size = Vec2::new(8.0 + label_w + gap + chord_w + 8.0, 24.0);
+    let size = Vec2::new(26.0, 24.0);
     let rect = Rect::from_min_size(
         Pos2::new(bar.max.x - 4.0 - size.x, bar.center().y - size.y * 0.5),
         size,
@@ -1358,22 +1391,32 @@ pub fn hide_panel_button(ui: &mut Ui, slot: &TabBarSlot, chord: Option<&str>) ->
     if rect.min.x < slot.end_x + 4.0 {
         return false;
     }
+    let id = Id::ROOT.with("dock_hide_bottom_panel");
     let resp = ui.named(DOCK_SCOPE, |ui| {
         ui.name_next("hide bottom panel");
-        ui.interact(Id::ROOT.with("dock_hide_bottom_panel"), rect)
+        let resp = ui.interact(id, rect);
+        ui.record(id, WidgetKind::Button, "Hide panel", rect);
+        resp
     });
     if resp.hovered {
         ui.painter()
             .rect_filled(rect, style.rounding.small, style.palette.hover);
-        let tip = "Hide this panel. Its buttons in the status bar bring it back.";
-        crusty_gui::widgets::show_tooltip_for(ui, rect, tip);
+        let key = chord.map(|key| format!(" ({key})")).unwrap_or_default();
+        let tip = format!("Hide this panel{key}. The status bar brings it back.");
+        crusty_gui::widgets::show_tooltip_for(ui, rect, &tip);
     }
-    let y = rect.center().y - font * 1.25 * 0.5;
-    let at = Pos2::new(rect.min.x + 8.0, y);
-    ui.painter().text(at, LABEL, font, style.palette.text, None);
-    let at = Pos2::new(at.x + label_w + gap, y);
-    let dim = style.palette.text_secondary;
-    ui.painter().text(at, chord, font, dim, None);
+    let tint = match resp.hovered {
+        true => style.palette.text,
+        false => style.palette.text_secondary,
+    };
+    paint_chevron(
+        ui.painter().paint_mut(),
+        rect.center(),
+        4.0,
+        1.5,
+        ChevronDirection::Down,
+        tint,
+    );
     resp.clicked
 }
 
