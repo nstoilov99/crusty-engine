@@ -335,10 +335,7 @@ mod tests {
         let none = [None; 4];
         let text = |channels, flat| meaning_of(channels, flat).unwrap_or_default();
         assert_eq!(meaning_of(Channels::All, none), None);
-        assert_eq!(
-            text(Channels::Alpha, none),
-            "White is opaque"
-        );
+        assert_eq!(text(Channels::Alpha, none), "White is opaque");
         let opaque = [None, None, None, Some(255)];
         assert!(text(Channels::Alpha, opaque).ends_with("nothing is transparent"));
         let flat = [Some(7), None, None, None];
