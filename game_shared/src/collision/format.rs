@@ -69,8 +69,7 @@ pub struct TriMeshSection {
     /// Chunk-local positions (Z-up).
     pub vertices: Vec<[f32; 3]>,
     pub indices: Vec<[u32; 3]>,
-    /// Stable per-triangle id: hash of source-entity GUID + source triangle
-    /// index. Same length as `indices`.
+    /// `TriangleId`s. Same length as `indices`.
     pub triangle_ids: Vec<u64>,
     /// Material id in low 16 bits; rest reserved. Same length as `indices`.
     pub triangle_flags: Vec<u32>,

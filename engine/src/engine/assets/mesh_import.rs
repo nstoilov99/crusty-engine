@@ -561,6 +561,13 @@ pub fn load_mesh_binary_from_bytes(
         for ii in 0..desc.index_count as usize {
             indices.push(read_u32(data, i_start + ii * 4));
         }
+        if let Some(index) = indices.iter().find(|&&index| index >= desc.vertex_count) {
+            return Err(format!(
+                "Mesh file has index {index} of {} vertices",
+                desc.vertex_count
+            )
+            .into());
+        }
 
         let mut end = i_start + i_bytes;
         // Read per-mesh skinning (v2)

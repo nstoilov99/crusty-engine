@@ -49,6 +49,10 @@ layout(set = 0, binding = 5) readonly buffer LastInstances {
     InstanceData data[];
 } last_instances;
 
+#define PROP_BINDING 6
+#include "../props.glsl"
+layout(set = 0, binding = 7) readonly buffer PropMaterials { uint prop_materials[]; };
+
 // Output to fragment shader
 layout(location = 0) out vec3 frag_world_normal;
 layout(location = 1) out vec2 frag_uv;
@@ -66,6 +70,25 @@ vec3 on_screen(vec4 clip) {
 
 void main() {
     uint instance = visible[gl_InstanceIndex];
+    if ((instance & PROP) != 0) {
+        PropData prop = props[instance & PROP_INDEX];
+        mat4 model = prop_model(prop);
+        mat3 rotation = turn(prop.heading);
+        frag_world_normal = normalize(rotation * normal);
+        frag_world_tangent = vec4(normalize(rotation * tangent.xyz), tangent.w);
+        frag_uv = uv;
+        frag_material = prop_materials[prop.kind];
+        frag_receives_shadows = 1.0;
+        vec4 point = vec4(position, 1.0);
+        gl_Position = frame.clip_from_relative * relative_from_model(model, point, frame.camera_position);
+        frag_on_screen = on_screen(gl_Position);
+        frag_last_on_screen = vec3(0.0);
+        if (frame.has_last != 0 && (instance & NEW_PAGE) == 0) {
+            frag_last_on_screen = on_screen(frame.last_clip_from_relative *
+                relative_from_model(model, point, frame.last_camera_position));
+        }
+        return;
+    }
     mat4 model = instances.data[instance].model;
     uint palette_base = instances.data[instance].palette_base;
 

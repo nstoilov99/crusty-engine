@@ -24,6 +24,7 @@ pub mod rendering_3d {
     pub mod material_instance;
     pub mod mesh;
     pub mod mesh_manager;
+    mod props;
     pub mod shadow;
     mod shadow_mesh;
     pub mod skinning;
@@ -42,6 +43,7 @@ pub mod rendering_3d {
     pub use material_instance::MaterialInstanceDef;
     pub use mesh::{create_cube, create_plane};
     pub use mesh_manager::{GpuMesh, MeshManager, StagedGpuMesh};
+    pub use props::{FrameProps, PropArena, PropStager, StagedProps};
     pub use shadow::*;
     pub use skinning::{
         FrameRegions, InstanceData, PaletteRingSync, SkinnedPaletteFrame, SkinningBackend, NO_LAST,

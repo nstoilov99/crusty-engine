@@ -7,7 +7,7 @@ use std::array::from_fn;
 use std::convert::Infallible;
 
 use game_shared::terrain::{Sector, Terrain, SECTOR_CELLS};
-use glam::{IVec2, Mat4, Vec3};
+use glam::{IVec2, Mat4};
 use rust_engine::engine::assets::model_loader::Model;
 use rust_engine::engine::camera::Camera3D;
 use rust_engine::engine::ecs::components::Sky;
@@ -145,15 +145,12 @@ impl World {
         let meshes = props::meshes();
         let rocks: Vec<_> = meshes.iter().map(rock).collect();
         let cell = |at: IVec2| {
-            let props = props::in_cell(at).into_iter().map(|prop| {
-                let turn = Mat4::from_rotation_z(prop.turn * std::f32::consts::TAU);
-                let model = Mat4::from_translation(prop.place)
-                    * turn
-                    * Mat4::from_scale(Vec3::splat(prop.size));
+            let props = props::in_cell(at, height::height).into_iter().map(|prop| {
+                let (model, kind) = (prop.matrix(), prop.kind as usize);
                 Prop {
-                    bounds: rocks[prop.kind].0.transformed(&model),
+                    bounds: rocks[kind].0.transformed(&model),
                     model,
-                    kind: prop.kind,
+                    kind,
                 }
             });
             let props: Vec<Prop> = props.collect();

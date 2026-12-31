@@ -6,6 +6,7 @@ pub mod components;
 pub mod hash;
 pub mod motion;
 pub mod net;
+pub mod props;
 pub mod sculpt;
 pub mod table;
 pub mod terrain;

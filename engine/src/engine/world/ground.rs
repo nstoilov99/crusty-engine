@@ -324,7 +324,8 @@ impl Ground {
     }
 }
 
-/// What `make` gives for each item, in their order, on all cores.
+/// What `make` gives for each item, in their order, on all cores. In threads of its own: a
+/// worker calls it while frames are drawn, and the animation would wait behind it in rayon's.
 pub(super) fn in_parallel<T: Sync, R: Send>(items: &[T], make: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
     let part = items.len().div_ceil(threads).max(1);

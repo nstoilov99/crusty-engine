@@ -53,7 +53,7 @@ struct Seen {
     missing: Vec<Missing>,
     /// The sectors that were not drawn, or twice.
     uncovered: Vec<[i32; 2]>,
-    /// How many sectors were near and still showed their coarse ground.
+    /// How many sectors were near and still showed their coarse ground, or lacked props.
     waiting: usize,
 }
 
@@ -76,6 +76,7 @@ struct Missing {
     ground: bool,
     textures: bool,
     collision: bool,
+    props: bool,
 }
 
 pub fn run(args: &[String]) -> Result<bool, String> {
@@ -92,12 +93,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         },
         _ => return Err(crate::USAGE.into()),
     };
-    let from = world()?;
+    let from = world_for("floor")?;
     let game = build(root(), &[], Profile::Dev)?;
-    // The client reads a preset where it is started.
-    let (preset, presets) = (root().join("presets/floor.ron"), from.join("presets"));
-    std::fs::create_dir_all(&presets).map_err(at(&presets))?;
-    std::fs::copy(&preset, presets.join("floor.ron")).map_err(at(&preset))?;
 
     let file = target_dir(root())?.join("big-world/flight.json");
     let mut client = Command::new(&game);
@@ -124,6 +121,16 @@ fn world() -> Result<PathBuf, String> {
         return Err("making the big world failed".into());
     }
     Ok(target_dir(root())?.join("big-world/128/game"))
+}
+
+/// The same, for a client with this preset: it reads one where it is started.
+pub fn world_for(preset: &str) -> Result<PathBuf, String> {
+    let from = world()?;
+    let name = format!("{preset}.ron");
+    let (preset, presets) = (root().join("presets").join(&name), from.join("presets"));
+    std::fs::create_dir_all(&presets).map_err(at(&presets))?;
+    std::fs::copy(&preset, presets.join(name)).map_err(at(&preset))?;
+    Ok(from)
 }
 
 /// The flight, and why the client was not content with it: a file that it could not read, for
@@ -239,7 +246,7 @@ impl Flight {
         let late = seen.iter().skip(slow).filter(|seen| seen.waiting > 0);
         match (slow, late.count()) {
             (0, frames @ 1..) => problems.push(format!(
-                "sectors near the camera show no cells in {frames} frames"
+                "sectors near the camera lack cells or props in {frames} frames"
             )),
             (1.., 0) => problems.push("nothing came late".into()),
             _ => {}
@@ -251,7 +258,7 @@ impl Flight {
 fn waiting<'a>(seen: impl Iterator<Item = &'a Seen>) -> String {
     let waiting: Vec<usize> = seen.map(|seen| seen.waiting).filter(|it| *it > 0).collect();
     let (most, frames) = (waiting.iter().max().unwrap_or(&0), waiting.len());
-    format!("sectors that wait for their cells: at most {most}, in {frames} frames\n")
+    format!("sectors that wait for cells or props: at most {most}, in {frames} frames\n")
 }
 
 /// One line for each sector and for each time that it was not drawn once.
@@ -281,10 +288,11 @@ fn late(frames: &[&Seen], from: usize) -> Vec<String> {
             ground,
             textures,
             collision,
+            props,
             ..
         } = *missing;
         // Without the ground its textures are not drawn either.
-        [ground, textures && !ground, collision]
+        [ground, textures && !ground, collision, props]
     };
     let is_missing = |frame: usize, cell: [i32; 2], part: usize| {
         let mut cells = frames.get(frame).into_iter().flat_map(|seen| &seen.missing);
@@ -294,7 +302,8 @@ fn late(frames: &[&Seen], from: usize) -> Vec<String> {
     for (i, frame) in frames.iter().enumerate().skip(from) {
         for missing in &frame.missing {
             let cell @ [x, y] = missing.cell;
-            for (part, name) in ["ground", "textures", "collision"].iter().enumerate() {
+            let names = ["ground", "textures", "collision", "props"];
+            for (part, name) in names.iter().enumerate() {
                 let was_before = i > from && is_missing(i - 1, cell, part);
                 if !parts(missing)[part] || was_before {
                     continue;
@@ -487,24 +496,26 @@ mod tests {
 
     #[test]
     fn what_is_late_is_named_with_its_cell_and_its_frames() {
-        let missing = |cell, [ground, textures, collision]: [bool; 3]| Missing {
+        let missing = |cell, [ground, textures, collision, props]: [bool; 4]| Missing {
             cell,
             ground,
             textures,
             collision,
+            props,
         };
         let late = problem(|it| {
             for frame in [5, 6, 7, 9] {
-                it.frames[frame].seen.missing = vec![missing([-3, 4], [true, true, false])];
+                it.frames[frame].seen.missing = vec![missing([-3, 4], [true, true, false, false])];
             }
             it.frames[7].seen.missing[0].ground = false;
-            it.frames[534].seen.missing = vec![missing([1, 1], [false, false, true])];
+            it.frames[534].seen.missing = vec![missing([1, 1], [false, false, true, true])];
         });
         let expected = [
             "cell -3, 4: ground missing in frames 5 to 6",
             "cell -3, 4: textures missing in frames 7 to 7",
             "cell -3, 4: ground missing in frames 9 to 9",
             "cell 1, 1: collision missing in frames 534 to 534",
+            "cell 1, 1: props missing in frames 534 to 534",
         ];
         assert_eq!(late, expected.join("; "));
     }
@@ -522,7 +533,10 @@ mod tests {
         ];
         assert_eq!(holes, expected.join("; "));
         let coarse = problem(|it| it.frames[7].seen.waiting = 3);
-        assert_eq!(coarse, "sectors near the camera show no cells in 1 frames");
+        assert_eq!(
+            coarse,
+            "sectors near the camera lack cells or props in 1 frames"
+        );
     }
 
     #[test]
@@ -534,6 +548,7 @@ mod tests {
             ground: true,
             textures: true,
             collision: true,
+            props: true,
         };
         for frame in &mut flight.frames[..2] {
             frame.seen.missing = vec![missing.clone()];
@@ -578,6 +593,7 @@ mod tests {
             ground: false,
             textures: false,
             collision: true,
+            props: false,
         }];
         let expected = ["cell 1, 1: collision missing in frames 20 to 20"];
         assert_eq!(flight.problems(), expected);

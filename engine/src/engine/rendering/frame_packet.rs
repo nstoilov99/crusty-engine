@@ -11,7 +11,7 @@ use crate::engine::debug_draw::DebugDrawData;
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 use crate::engine::rendering::rendering_3d::shadow::ShadowSettings;
 use crate::engine::rendering::rendering_3d::{
-    CullCheck, DebugView, DrawnMesh, DrawnSky, LocalLight, MaterialTable, Outline,
+    CullCheck, DebugView, DrawnMesh, DrawnSky, FrameProps, LocalLight, MaterialTable, Outline,
     PostProcessingSettings, SceneLight, SkinnedPaletteFrame,
 };
 use std::sync::Arc;
@@ -90,6 +90,8 @@ pub struct FramePacket {
     /// The meshes of the frame's instances, which are in `palette`, neither
     /// culled nor sorted: the GPU picks what each view draws.
     pub meshes: Vec<DrawnMesh>,
+    /// Pages of the streamed world, outside the instance ring.
+    pub props: Option<FrameProps>,
     /// Asks a headless frame to hold the GPU's culling against the CPU's, and
     /// to count what the views see. The light clusters are checked with it.
     pub cull_check: Option<CullCheck>,
@@ -278,6 +280,7 @@ impl FramePacket {
     ) -> Self {
         Self {
             meshes,
+            props: None,
             cull_check: None,
             materials,
             light_data,
@@ -333,6 +336,7 @@ impl FramePacket {
     ) -> Self {
         Self {
             meshes,
+            props: None,
             cull_check: None,
             materials,
             light_data,

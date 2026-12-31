@@ -385,6 +385,7 @@ mod tests {
         let entry = |at: IVec2| SectorEntry {
             coord: at.into(),
             heights: format!("terrain/a/{}.heights", at.x),
+            props: None,
         };
         BESIDE.map(entry).into()
     }
@@ -627,6 +628,7 @@ mod tests {
             list.extend(more.map(|at| SectorEntry {
                 coord: at.into(),
                 heights: "terrain/a/1.heights".into(),
+                props: None,
             }));
             list
         };

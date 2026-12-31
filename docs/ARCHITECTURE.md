@@ -1089,7 +1089,7 @@ the very packet it is building. Both indices derive from the one packet counter
   has finished the frame: once for a saved scene. A worker of the thumbnail cache writes
   them to `.thumbnails/` (`scene_pictures.rs`).
 - **Uploads cross outside the packet** (`GeometryStore`, `TextureUploads`): the
-  main thread adds a mesh or a texture, the render thread copies it in a
+  main thread adds a mesh, a page of props or a texture, the render thread copies it in a
   submission of its own before the next frame it submits. In the store and not in
   a packet, so a dropped packet loses no upload. Both are in `GpuContext`, beside
   the queue they depend on. The `GeometryStore` is the one part of `rendering/3d`
@@ -1125,6 +1125,11 @@ element 0 of every palette region).
   The packet carries one `DrawnMesh` for each mesh in it: its place in the
   shared blocks, its local bounds, its number of instances. An instance names
   its mesh and its rank among that mesh's instances.
+- **Props stay in one buffer per world** (`3d/props.rs`). A worker stages a list, the main thread
+  adds it to the `PropArena` once. The packet shares a snapshot of the pages to draw and carries
+  the material index of each kind. The manifest gives each page its range and each kind its
+  ranks before any list arrives. Kinds come first in the mesh table. Test and list each run
+  a second time over groups of 64 on the pages present. Both dispatches feed the same draws.
 - **The GPU culls** (`3d/gpu_cull.rs`, `shaders/cull/`) for a list of views, now
   the camera and the four cascades of the sun's shadow. Five compute passes: test each instance's box,
   choose its level and set a bit at (mesh, level, rank); count the bits, in two steps; write each seen
@@ -1139,7 +1144,7 @@ element 0 of every palette region).
   An import and the cook make them and write them into the `.mesh`; the engine's own shapes get theirs when they
   are uploaded. Where two materials of a model meet, all corners stay (`Model::levels`).
 - **One call for each block and view:** `draw_indexed_indirect_count`. The
-  vertex shaders read `instances[visible[gl_InstanceIndex]]`; the geometry pass
+  vertex shaders look up the instance or prop in `visible[gl_InstanceIndex]`; the geometry pass
   and each cascade have a set of their own, with their view's part of `visible`.
 - **Skinned meshes** keep the bounds of their bind pose for the camera, and are
   always drawn into every cascade. The camera draws them whole. Their levels for the cascades come from
@@ -1153,9 +1158,9 @@ element 0 of every palette region).
   (`deferred/frame_uniforms.rs`), and a cascade's pass gets its number. There is one
   buffer per ring slot, which the renderer writes from `packet.camera`, `packet.light_data`
   and `packet.shadows`. Geometry, shadow, SSAO, lighting and the debug views all read them. Set 0 is `{palette region, frame
-  uniforms, instance region, visible instances}`, and in the geometry pass the
-  last frame's palette and instance regions too, bound once per pass; descriptor sets are cached
-  per slot and rebuilt only on ring growth. The
+  uniforms, instance region, visible instances, prop arena}`. The geometry pass also binds
+  the last frame's palette and instance regions and the prop material indices. Each slot
+  keeps its sets until a buffer changes. The
   editor thumbnail/preview paths (`thumbnail_vs.glsl`) keep their own
   push-constant shader with fresh one-off buffers — single-mesh draws,
   nothing to batch, no ring discipline needed.
@@ -2215,16 +2220,18 @@ A scene with a file `world/<scene name>.world.ron` streams its cells of 64 m. AD
 
 | Part | Where | What it does |
 |---|---|---|
-| World manifest | `game_shared::world_manifest` | Lists the sectors with their files, the cells with zone and id, zones and spawn points |
+| World manifest | `game_shared::world_manifest` | Lists the sectors with their files, the cells with zone and id, zones, spawn points, the kinds of prop and where their lists are |
 | Heights | `game_shared::terrain` | `Sector` is one `.heights` file, wherever the manifest says; `Terrain` is all of a world, and finds a height or the grid of a cell in it |
+| Lists of props | `game_shared::props` | A `PropKind` in the manifest is a mesh, a material and maybe a mesh to collide with. A `.props` file is a list of places, 28 bytes for each prop, which is no entity: one list for the large ones of the world, one for the small ones of each sector |
 | Sculpting | `game_shared::brush`, `game_shared::sculpt` | What the brush does to the heights: pure code, the same bits on every system. A `Stroke` keeps the ground of its start and gives a `HeightChange`, which knows the cells whose collision changes. |
 | Unsaved ground | `engine/src/engine/editor/ground_edits.rs` | The heights as the open scene has them, and as the files have them. `SculptCommand` is a stroke in the undo history |
 | Landscape mode | `engine/src/engine/editor/sculpt_mode.rs` | The settings of the brush, its circles, and what the mouse did with it in a frame (`BrushInput`). `App::sculpt` gives that to the stroke. On only while the world is selected and nothing plays |
-| Collision | `crates/cook/src/collision` | Copies each cell's heights into its `.ccol`, beside the triangles of what stands there. Two sectors that disagree along their edge are an error |
+| Collision | `crates/cook/src/collision` | Copies each cell's heights into its `.ccol`, beside the triangles of what stands there, entities and props. Two sectors that disagree along their edge are an error |
 | Heights and meshes | `engine/src/engine/world/ground.rs` | `load_world` reads all heights of the world at the start, measures how far each level of each mesh is off them, and keeps both. `Ground::mesh` makes the mesh of a cell or a sector, with three coarser levels and skirts |
 | Sectors | `engine/src/engine/world/sectors.rs` | What draws the ground of each sector: its own mesh, or near the camera those of its 16 cells. They change places in one frame, once all 16 are loaded |
 | Who is near | `engine/src/engine/world/near.rs` | Within 512 m, or where the sector's own mesh would be off by more than the camera or a cascade allows. 64 m farther out it is far again |
-| Workers | `engine/src/engine/world/lifecycle.rs` | One to four threads make the cells' meshes, fill their upload buffers and read collision. The main thread gives the meshes their places and spawns the entities within a budget |
+| Props | `engine/src/engine/world/props.rs` | Which pages of the `PropArena` show: the large ones of the world always, the small ones of a sector while it is near. A page that has come once stays on the GPU |
+| Workers | `engine/src/engine/world/lifecycle.rs` | One to four threads make the cells' meshes, fill their upload buffers, and read collision and lists of props. The main thread gives the meshes their places and spawns the entities within a budget |
 
 `WorldStreamer::set_heights` gives a world other heights while it is drawn (`engine/src/engine/world/changes.rs`). A worker measures the sectors that
 are others and makes every mesh that reads one of the heights or hangs a deeper skirt; then all of them take their places in one frame, and the
@@ -2247,7 +2254,9 @@ A piece of ground's entity stands at its corner, and its mesh begins there. The 
 
 All sectors' meshes are made in the first update of a world and stay, so the ground reaches to the horizon from the first frame on, and a
 cell that is late or fails is coarse, never a hole. What to load is decided from the frame's **views**: `render_loop::streaming_views` gives the
-camera and the cascades as the renderer will have them. Collision has its own ring around the player and goes first.
+camera and the cascades as the renderer will have them. Collision has its own ring around the player and goes first. Then come the sectors, the nearest first, and of each its
+cells and then its small props: the ground of a sector does not wait for its props, and the props of the nearest do not wait for all ground. The meshes and the arena of the props are made in the first update, too. Their materials have no entity that names them, so whoever draws the world hands
+`WorldStreamer::prop_materials` to `resolve_materials` in every frame, and puts `WorldStreamer::frame_props` into the packet.
 
 The cull chooses a level of the ground for each piece and view as for any mesh, but the camera's is off by at most half a pixel (`Detail::of_ground`).
 
@@ -2259,7 +2268,7 @@ M16's gate is measured in a world of 128 × 128 cells that nobody commits: `carg
 |---|---|---|
 | Generator | `tools/big_world` | Heights, materials, prop meshes and the places of the props from a seed, as a project of its own in `<target>/big-world`; then the cook and the pak |
 | The path | `engine/src/engine/world/flight.rs` | The camera at a second of the path, from the heights of the world |
-| What is missing | `engine/src/engine/world/detail.rs` | Which parts of the 5 × 5 cells around the camera a frame does not have: its ground from the list of what is drawn, its textures from the material table, its collision from the store. The streamer is not asked. `uncovered` finds the ground that nothing draws, or that is drawn twice, in the whole world |
+| What is missing | `engine/src/engine/world/detail.rs` | Which parts of the 5 × 5 cells around the camera a frame does not have: its ground from the list of what is drawn, its textures from the material table, its collision from the store, its sector's props from the packet and their textures from the material table. The streamer is not asked. `uncovered` finds the ground that nothing draws, or that is drawn twice, in the whole world |
 | `cargo xtask fly --headless` | `--flight`, `game_client/src/headless.rs` | 535 frames that wait for everything, or with `--slow` get it later. `tools/xtask/src/fly.rs` holds each to the gate: calls, triangles, memory, missing cells, holes |
 | `cargo xtask fly` | `--fly`, `game_client/src/fly.rs` | The path in a window by the clock, with a release build. It waits for the start and then for nothing |
 | The count | `tools/big_world/src/count.rs`, a test | Triangles, calls and geometry blocks along the path by the rules of M16.10 to M16.12, before they are built |

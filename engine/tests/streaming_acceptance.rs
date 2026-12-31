@@ -10,20 +10,25 @@ use std::sync::{Arc, Once, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant};
 
 use game_shared::collision::LoadedChunk;
+use game_shared::props::{self, Prop, PropKind, PropList};
 use game_shared::terrain::Sector;
 use game_shared::world_grid::{self, CHUNK_SIZE};
+use game_shared::world_manifest::WorldManifest;
 use glam::{IVec2, Mat4, Vec2, Vec3};
 use rust_engine::engine::assets::asset_source;
+use rust_engine::engine::assets::mesh_import::mesh_binary_bytes;
+use rust_engine::engine::assets::model_loader::{LoadedMesh, Model};
 use rust_engine::engine::camera::Camera3D;
 use rust_engine::engine::collision::CollisionWorld;
 use rust_engine::engine::ecs::components::EntityGuid;
 use rust_engine::engine::ecs::hierarchy::TransformCache;
 use rust_engine::engine::rendering::common::gpu_context::skip_device_test;
 use rust_engine::engine::rendering::common::Renderer;
+use rust_engine::engine::rendering::rendering_3d::mesh::create_sphere;
 use rust_engine::engine::rendering::rendering_3d::{cull_views, GeometryStore, MeshManager};
 use rust_engine::engine::world::ground::{cells_of, Ground, Piece};
 use rust_engine::engine::world::{
-    load_world, LoadedWorld, StreamedGround, StreamingCtx, WorldStreamer,
+    load_world, Fault, LoadedWorld, Part, StreamedGround, StreamingCtx, WorldStreamer,
 };
 
 /// Two sectors each way around the origin, of 4 × 4 cells and 256 m each.
@@ -74,11 +79,15 @@ struct Harness {
 
 impl Harness {
     fn new(geometry: Arc<GeometryStore>) -> Self {
+        Self::of(SCENE, geometry)
+    }
+
+    fn of(scene: &str, geometry: Arc<GeometryStore>) -> Self {
         let mut streamer = WorldStreamer::default();
-        let report = streamer.load_for_scene(SCENE);
+        let report = streamer.load_for_scene(scene);
         assert!(report.disabled.is_none(), "{:?}", report.disabled);
         let mut collision = CollisionWorld::new();
-        collision.begin_streaming(SCENE);
+        collision.begin_streaming(scene);
         Self {
             streamer,
             world: hecs::World::new(),
@@ -408,6 +417,269 @@ fn a_world_loads_until_its_last_cell_is_there() {
         h.tick(HOME);
     }
     assert_eq!(h.cell_count(), CELLS);
+    h.flush();
+}
+
+// ---------------------------------------------------------------- props
+
+type Files = std::collections::BTreeMap<String, Vec<u8>>;
+
+/// Greybox once more, with 3 large props, and 100, 101, 102 and 103 small ones in its sectors.
+/// Gives its scene. `change` can take away what it needs.
+fn with_props(name: &str, change: impl FnOnce(&mut WorldManifest, &mut Files)) -> String {
+    let mut manifest: WorldManifest =
+        asset_source::read_content("world/greybox.world.ron").expect("greybox");
+    let scene = format!("scenes/{name}.scene");
+    manifest.scene = scene.clone();
+    manifest.prop_kinds = vec![PropKind {
+        mesh: format!("{name}/ball.mesh"),
+        material: "none.material".into(),
+        collision: None,
+    }];
+    let mut files = Files::new();
+    let mut list = |file: String, count: u32| {
+        let prop = |i: u32| Prop {
+            kind: 0,
+            place: Vec3::new(i as f32, 0.0, 0.0),
+            size: 1.0,
+            heading: Vec2::X,
+        };
+        let props: Vec<Prop> = (0..count).map(prop).collect();
+        let path = format!("{name}/{file}");
+        files.insert(file, props::to_bytes(&props));
+        let counts = vec![count];
+        Some(PropList { path, counts })
+    };
+    manifest.large_props = list("large.props".into(), 3);
+    for (i, sector) in manifest.sectors.iter_mut().enumerate() {
+        sector.props = list(format!("{i}.props"), 100 + i as u32);
+    }
+    let (vertices, indices) = create_sphere(8, 4);
+    let mut model = Model::new("ball".into());
+    model.meshes.push(LoadedMesh {
+        vertices,
+        indices,
+        center: Vec3::ZERO,
+        radius: 1.0,
+        aabb_min: Vec3::NEG_ONE,
+        aabb_max: Vec3::ONE,
+        material_index: None,
+        skinning: None,
+        levels: None,
+    });
+    files.insert("ball.mesh".into(), mesh_binary_bytes(&model));
+    change(&mut manifest, &mut files);
+    asset_source::use_made(name, Arc::new(files));
+    let text = ron::to_string(&manifest).expect("a manifest");
+    // Nobody else has a folder in memory for the worlds.
+    static WORLDS: std::sync::Mutex<Files> = std::sync::Mutex::new(Files::new());
+    let mut worlds = WORLDS.lock().unwrap_or_else(PoisonError::into_inner);
+    worlds.insert(format!("{name}.world.ron"), text.into_bytes());
+    asset_source::use_made("world", Arc::new(worlds.clone()));
+    scene
+}
+
+#[test]
+fn small_props_come_and_go_with_their_sector_and_large_ones_stay() {
+    let _beside = beside_others();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let mut h = Harness::of(&with_props("props_near", |_, _| ()), geometry);
+    h.streamer.synchronous = true;
+    let coords = |h: &Harness| -> Vec<IVec2> {
+        let sectors = &h.streamer.world().expect("a world").manifest.sectors;
+        sectors.iter().map(|it| it.coord.into()).collect()
+    };
+    let of = |h: &Harness, x: i32| -> u32 {
+        let all = coords(h).into_iter().zip(100..);
+        all.filter(|(at, _)| at.x == x)
+            .map(|(_, count)| count)
+            .sum()
+    };
+    let (west, east) = (of(&h, -1), of(&h, 0));
+    assert_eq!(west + east, 100 + 101 + 102 + 103);
+    for (place, small) in [
+        (FAR, 0),
+        (EAST, east),
+        (WEST, west),
+        (HOME, west + east),
+        (FAR, 0),
+        (HOME, west + east),
+    ] {
+        h.tick(place);
+        assert_eq!(h.streamer.shown_props(), 3 + small, "at {place}");
+        assert!(!h.streamer.is_loading());
+    }
+    assert_eq!(h.meshes.mesh_count(), 4 + CELLS + 1);
+    // Play and Stop do this, and so does another tab.
+    h.flush();
+    assert_eq!((h.meshes.mesh_count(), h.streamer.shown_props()), (0, 0));
+    h.tick(EAST);
+    assert_eq!(h.streamer.shown_props(), 3 + east);
+    h.flush();
+}
+
+#[test]
+fn a_sector_whose_props_are_gone_shows_its_ground() {
+    let _beside = beside_others();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let scene = with_props("props_gone", |_, files| drop(files.remove("1.props")));
+    let mut h = Harness::of(&scene, geometry);
+    h.converge(HOME, CELLS);
+    assert_eq!(h.streamer.shown_props(), 3 + 100 + 102 + 103);
+    let warnings: Vec<&str> = h.streamer.recent_warnings().collect();
+    assert!(matches!(warnings[..], [one] if one.contains("props_gone/1.props")));
+    // It is tried again once the camera was away, and not before.
+    h.tick(HOME);
+    assert_eq!(h.streamer.recent_warnings().count(), 1);
+    h.converge(FAR, 0);
+    h.converge(HOME, CELLS);
+    assert_eq!(h.streamer.recent_warnings().count(), 2);
+    h.flush();
+}
+
+/// What stays as long as the world is loaded once, even if there is no ground.
+#[test]
+fn a_world_without_its_heights_loads_its_props_once() {
+    let _beside = beside_others();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let scene = with_props("props_bare", |manifest, _| {
+        for (i, sector) in manifest.sectors.iter_mut().enumerate() {
+            sector.heights = format!("props_bare/none_{i}.heights");
+        }
+    });
+    let mut h = Harness::of(&scene, geometry);
+    h.streamer.synchronous = true;
+    for _ in 0..2 {
+        for _ in 0..3 {
+            h.tick(HOME);
+            assert_eq!((h.streamer.shown_props(), h.meshes.mesh_count()), (3, 1));
+        }
+        h.flush();
+        assert_eq!(h.meshes.mesh_count(), 0);
+        assert_eq!(h.meshes.paths().count(), 0);
+    }
+}
+
+/// The camera goes to and fro, and never stays for the ground of the sectors that it leaves
+/// again. The one that is always near has its props all the same.
+#[test]
+fn ground_that_never_ends_does_not_keep_props_from_coming() {
+    let _beside = beside_others();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let mut h = Harness::of(&with_props("props_wait", |_, _| ()), geometry);
+    h.streamer.config.max_in_flight = 1;
+    let sectors = &h.streamer.world().expect("a world").manifest.sectors;
+    let always = sectors.iter().position(|it| it.coord == [0, 0]);
+    let always = 100 + always.expect("one") as u32;
+    let north = Vec3::new(EAST.y, EAST.x, EAST.z);
+    for round in 0.. {
+        assert!(round < 2000, "its props never came");
+        h.tick(if round % 2 == 0 { EAST } else { north });
+        if h.streamer.shown_props() == 3 + always {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    h.flush();
+}
+
+/// What `--late` and the flight tell of, by what a frame draws.
+#[test]
+fn a_frame_lacks_the_props_that_it_does_not_draw_with_all_their_textures() {
+    use rust_engine::engine::rendering::rendering_3d::{DeferredRenderer, MaterialStore};
+    let _beside = beside_others();
+    let Some(renderer) = headless_renderer() else {
+        return;
+    };
+    let gpu = &renderer.gpu;
+    let deferred = DeferredRenderer::new(
+        gpu.device.clone(),
+        gpu.queue.clone(),
+        gpu.memory_allocator.clone(),
+        gpu.command_buffer_allocator.clone(),
+        gpu.descriptor_set_allocator.clone(),
+        64,
+        48,
+    )
+    .expect("a renderer");
+    let mut materials =
+        MaterialStore::new(gpu.clone(), deferred.material_layout()).expect("the materials");
+    let scene = with_props("props_drawn", |manifest, _| {
+        // Nobody has a prop of the other kind, whose material cannot be read.
+        let mut other = manifest.prop_kinds[0].clone();
+        other.material = "unread.material".into();
+        manifest.prop_kinds.push(other);
+        let lists = manifest
+            .sectors
+            .iter_mut()
+            .filter_map(|it| it.props.as_mut());
+        for list in lists.chain(&mut manifest.large_props) {
+            list.counts.push(0);
+        }
+    });
+    let mut h = Harness::of(&scene, gpu.geometry.clone());
+    h.streamer.synchronous = true;
+    let lacks = |h: &Harness, materials: &MaterialStore| {
+        let frame = h.streamer.frame_props(None, materials);
+        let frame = frame.expect("a frame");
+        let lacks = h.streamer.without_props(frame.as_ref(), materials);
+        lacks.into_iter().collect::<HashSet<_>>()
+    };
+    let all: HashSet<IVec2> = [(-1, -1), (0, -1), (-1, 0), (0, 0)].map(IVec2::from).into();
+    let west: HashSet<IVec2> = [(-1, -1), (-1, 0)].map(IVec2::from).into();
+    let good = Some(materials.fallback().clone());
+    materials.insert("unread.material", None, Vec::new());
+    materials.insert("none.material", None, Vec::new());
+    materials.update().expect("a table");
+    h.tick(HOME);
+    assert_eq!(lacks(&h, &materials), all, "their material cannot be read");
+    materials.insert("none.material", good, Vec::new());
+    materials.update().expect("a table");
+    assert_eq!(lacks(&h, &materials), HashSet::new());
+    h.tick(EAST);
+    assert_eq!(lacks(&h, &materials), west);
+    materials.lacks_texture("none.material");
+    materials.update().expect("a table");
+    assert_eq!(lacks(&h, &materials), all);
+    h.streamer.no_props = true;
+    let lacks = h.streamer.without_props(None, &materials);
+    assert!(lacks.is_empty(), "none are to be there: {lacks:?}");
+    h.flush();
+}
+
+/// `--slow` and `--late`.
+#[test]
+fn props_can_be_late() {
+    let _beside = beside_others();
+    let Some(geometry) = headless_geometry() else {
+        return;
+    };
+    let mut h = Harness::of(&with_props("props_late", |_, _| ()), geometry);
+    h.streamer.synchronous = true;
+    h.streamer.slow = 1;
+    h.streamer.fault = Some(Fault {
+        part: Part::Props,
+        cell: IVec2::new(-3, 2),
+        frames: Some(2),
+    });
+    let sectors = &h.streamer.world().expect("a world").manifest.sectors;
+    let late = sectors.iter().position(|it| it.coord == [-1, 0]);
+    let late = 100 + late.expect("one") as u32;
+    let all = 3 + 100 + 101 + 102 + 103;
+    let counts = [(); 5].map(|()| {
+        h.tick(HOME);
+        (h.streamer.shown_props(), h.streamer.waiting_sectors())
+    });
+    let some = (all - late, 1);
+    assert_eq!(counts, [(3, 4), some, some, (all, 0), (all, 0)]);
     h.flush();
 }
 

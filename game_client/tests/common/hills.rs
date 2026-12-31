@@ -48,11 +48,14 @@ pub fn hills(name: &str) -> PathBuf {
             .map(|x| SectorEntry {
                 coord: [x, 0],
                 heights: heights(x),
+                props: None,
             })
             .into(),
         cells: Vec::new(),
         zones: Vec::new(),
         spawn_points: Vec::new(),
+        prop_kinds: Vec::new(),
+        large_props: None,
     };
     let write = |file: &str, bytes: &[u8]| {
         let file = dir.join(file);
