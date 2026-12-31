@@ -2010,7 +2010,7 @@ fn render_delete_confirmation(
         DeleteTarget::Folder { .. } => (format!("Delete the folder {name}?"), "Delete Folder"),
     };
 
-    let mut message = match &confirmation.target {
+    let warning = match &confirmation.target {
         DeleteTarget::Asset { .. } => {
             "This deletes the file from disk. You can’t undo it.".to_string()
         }
@@ -2019,6 +2019,7 @@ fn render_delete_confirmation(
             item_count(confirmation.file_count)
         ),
     };
+    let mut message = format!("Content/{path}\n\n{warning}");
     if !users.is_empty() {
         message.push_str("\n\nUsed by");
         for user in users.iter().take(5) {
@@ -2026,17 +2027,20 @@ fn render_delete_confirmation(
             message.push_str(user);
         }
         if users.len() > 5 {
-            message.push_str(&format!("\nand {} more", users.len() - 5));
+            message.push_str(&format!(
+                "\nand {} more",
+                group_digits((users.len() - 5) as u64)
+            ));
         }
     }
     if confirmation.unreadable > 0 {
         message.push_str(&format!(
             "\n\nCouldn’t check {} files for references.",
-            confirmation.unreadable
+            group_digits(confirmation.unreadable as u64)
         ));
     }
     ui.name_next(called);
-    match confirm_dialog(ui, [&title, &message, "Delete"], icons) {
+    match confirm_dialog(ui, [&title, &message, "Delete Permanently"], icons) {
         Some(true) => confirm_delete(panel),
         Some(false) => panel.delete_confirmation = None,
         None => {
