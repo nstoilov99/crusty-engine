@@ -8,15 +8,11 @@ void main() {
     uint index;
     InstanceData instance;
     if (!item(index, instance)) return;
-    uint level_count = meshes[instance.mesh].level_count;
-    for (uint view = 0; view < push.view_count; view++) {
-        for (uint level = 0; level < level_count; level++) {
-            uint slot = slot_of(instance, level);
-            uint word = seen[view * push.words + slot / 32];
-            if ((word & (1u << (slot % 32))) != 0) {
-                visible[view * push.visible_stride + seen_before(view, slot)] = index;
-                break;
-            }
-        }
+    uint levels = chosen[chosen_at()];
+    for (uint view = 0; levels != 0; view++, levels >>= 3) {
+        uint level = levels & 7;
+        if (level == 0) continue;
+        uint slot = slot_of(instance, level - 1);
+        visible[view * push.visible_stride + seen_before(view, slot)] = index;
     }
 }

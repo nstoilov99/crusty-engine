@@ -63,6 +63,10 @@ layout(set = 0, binding = 7) writeonly buffer Commands { Command commands[]; };
 layout(set = 0, binding = 8) buffer Counts { uint counts[]; };
 
 layout(set = 0, binding = 10) readonly buffer Groups { uvec2 groups[]; };
+// For each invocation of the test, those over the ring first: three bits for each view, which
+// are the level that it draws and one, or 0. Most are seen by no view, and the list is done with
+// them after one look.
+layout(set = 0, binding = 11) buffer Chosen { uint chosen[]; };
 
 layout(push_constant) uniform Push {
     uint view_count;
@@ -104,6 +108,10 @@ bool item(out uint index, out InstanceData instance) {
         instance = InstanceData(prop_model(prop), 0, 0, prop.kind, prop.rank, 0, CASTS_SHADOWS);
     }
     return true;
+}
+
+uint chosen_at() {
+    return invocation_index() + (push.prop_groups == 0 ? 0 : push.instance_count);
 }
 
 // A mesh has a slot for each of its instances at each of its levels.

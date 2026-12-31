@@ -6,7 +6,8 @@
 //! side by side. The passes, each in `shaders/cull/`:
 //!
 //! 1. `cull_test`: if the view sees an instance, sets the bit of its slot at the level that
-//!    the view draws, by how large the instance is there.
+//!    the view draws, by how large the instance is there. It also keeps the levels of all views
+//!    together for `cull_list`.
 //! 2. `cull_count`, `cull_sum`: count the bits before each word.
 //! 3. `cull_list`: writes a seen instance where the count of its slot says.
 //! 4. `cull_commands`: a draw for each level of each mesh, over its part of that list.
@@ -55,6 +56,8 @@ use shaders::Push;
 
 /// The bits of a chunk of 256 words.
 const SLOTS_PER_CHUNK: u32 = 256 * 32;
+/// Three bits each in `chosen`.
+const MOST_VIEWS: usize = 10;
 
 /// A mesh with instances in this frame. The instances name it by its place in
 /// the list.
@@ -467,13 +470,14 @@ impl Size {
     }
 }
 
-/// Every buffer holds the views one after another.
+/// Every buffer holds the views one after another, but for `chosen`.
 struct SlotBuffers {
     size: Size,
     props: Option<PropTables>,
     meshes: Subbuffer<[MeshInfo]>,
     views: Subbuffer<[ViewInfo]>,
     seen: Subbuffer<[u32]>,
+    chosen: Subbuffer<[u32]>,
     before: Subbuffer<[u32]>,
     chunk_before: Subbuffer<[u32]>,
     visible: Subbuffer<[u32]>,
@@ -885,6 +889,9 @@ impl GpuCull {
         if u64::from(instance_count) > instances.len() {
             return Err("more instances are drawn than were written".into());
         }
+        if views.len() > MOST_VIEWS {
+            return Err(format!("{} views, and {MOST_VIEWS} is the most", views.len()).into());
+        }
         let need = Size {
             views: views.len() as u32,
             instances: instance_count + props.map_or(0, |p| p.snapshot.count),
@@ -946,6 +953,7 @@ impl GpuCull {
                 WriteDescriptorSet::buffer(8, buffers.counts.clone()),
                 WriteDescriptorSet::buffer(9, arena.clone()),
                 WriteDescriptorSet::buffer(10, groups.clone()),
+                WriteDescriptorSet::buffer(11, buffers.chosen.clone()),
             ],
             [],
         )?;
@@ -1109,6 +1117,12 @@ impl SlotBuffers {
                 BufferUsage::TRANSFER_DST,
                 on_gpu,
                 size.views * size.words(),
+            )?,
+            chosen: buffer(
+                allocator,
+                none,
+                on_gpu,
+                size.instances + size.groups * GROUP,
             )?,
             before: buffer(allocator, none, on_gpu, size.views * size.words())?,
             chunk_before: buffer(allocator, none, on_gpu, size.views * size.chunks())?,

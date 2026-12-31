@@ -51,6 +51,7 @@ void main() {
     vec3 center = axes * mesh.center;
     vec3 half_size = mat3(abs(axes[0]), abs(axes[1]), abs(axes[2])) * mesh.half_size;
     float scale = largest_scale(axes);
+    uint levels = 0;
 
     for (uint view = 0; view < push.view_count; view++) {
         bool is_cascade = views[view].texel > 0.0;
@@ -63,5 +64,7 @@ void main() {
         if (level == NONE) continue;
         uint slot = slot_of(instance, level);
         atomicOr(seen[view * push.words + slot / 32], 1u << (slot % 32));
+        levels |= (level + 1) << (3 * view);
     }
+    chosen[chosen_at()] = levels;
 }

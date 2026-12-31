@@ -291,8 +291,9 @@ fn time_prop_cull() {
     gpu.upload().unwrap();
     let frame = arena.frame(&DrawList::default(), vec![0; 16]).unwrap();
     assert_eq!(frame.snapshot.count, 304128);
-    let mut cull = Duration::ZERO;
-    let mut check = Duration::ZERO;
+    // The fastest of ten: others may use the machine, too.
+    let mut cull = Duration::MAX;
+    let mut check = Duration::MAX;
     for i in 0..11 {
         let start = Instant::now();
         let draws = scene.record_with(&views, Some(&frame));
@@ -304,14 +305,14 @@ fn time_prop_cull() {
                 seen.iter().map(|s| s.instances).collect::<Vec<_>>()
             );
         } else {
-            cull += culled - start;
-            check += culled.elapsed();
+            cull = cull.min(culled - start);
+            check = check.min(culled.elapsed());
         }
     }
     eprintln!(
         "304128 props, five views: cull {:?}, check {:?}, add a page {:?}",
-        cull / 10,
-        check / 10,
+        cull,
+        check,
         apply / 41
     );
 }
