@@ -152,6 +152,38 @@ pub struct KeptData {
     /// Whole components: those that nobody knows, and those that are known but whose
     /// type refused the value.
     whole: Vec<(Name, Value)>,
+    fields: UnknownFields,
+}
+
+/// What the file of an entity says beside its components that this build does not know, as
+/// source text.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UnknownFields {
+    pub entity: Fields,
+    /// Of what it says about its parent.
+    pub parent: Fields,
+}
+
+impl UnknownFields {
+    pub fn is_empty(&self) -> bool {
+        self.entity.is_empty() && self.parent.is_empty()
+    }
+
+    /// Those of `entity`.
+    pub fn of(world: &World, entity: Entity) -> Self {
+        let kept = world.get::<&KeptData>(entity);
+        kept.map_or_else(|_| Self::default(), |kept| kept.fields.clone())
+    }
+
+    /// Gives them to `entity`, in place of its own.
+    pub fn insert(self, world: &mut World, entity: Entity) {
+        let kept = world.remove_one::<KeptData>(entity);
+        let mut kept = kept.unwrap_or_default();
+        kept.fields = self;
+        if !kept.is_empty() {
+            let _ = world.insert_one(entity, kept);
+        }
+    }
 }
 
 impl KeptData {
@@ -185,15 +217,13 @@ impl KeptData {
         let kept = world.remove_one::<Self>(entity);
         let mut kept = kept.unwrap_or_default();
         kept.whole = whole;
-        if !kept.parts.is_empty() || !kept.whole.is_empty() {
+        if !kept.is_empty() {
             let _ = world.insert_one(entity, kept);
         }
     }
 
-    fn add_to(self, builder: &mut EntityBuilder) {
-        if !self.parts.is_empty() || !self.whole.is_empty() {
-            builder.add(self);
-        }
+    fn is_empty(&self) -> bool {
+        self.parts.is_empty() && self.whole.is_empty() && self.fields.is_empty()
     }
 }
 
@@ -326,7 +356,9 @@ impl ComponentRegistry {
                 data.whole.push((key.clone(), value.clone()));
             }
         }
-        data.add_to(&mut builder);
+        if !data.is_empty() {
+            builder.add(data);
+        }
         builder
     }
 }

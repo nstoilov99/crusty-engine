@@ -12,7 +12,7 @@ use schema::Data;
 
 use super::asset_browser::AssetBrowserPanel;
 use super::table_csv::text_of;
-use super::table_editor::TableEditorState;
+use super::table_editor::{SortBy, TableDialog, TableEditorState};
 use super::table_editor_crusty::{table_editor_panel, TableEditorPanelCtx};
 use super::table_editor_tests::beasts;
 use super::table_samples::{self, Beast, Climate};
@@ -696,6 +696,123 @@ fn ten_thousand_rows_are_no_work_to_draw() {
     time("save", &mut |s| s.state.save(&s.file.clone()).unwrap());
     assert_eq!(s.state.shown().len(), 100);
     assert!(s.has("rows/beast_9900/weight") && !s.has("rows/beast_0099/weight"));
+}
+
+/// By their keys: those that cross the body of the grid, and no other one.
+#[test]
+fn only_the_rows_in_view_are_laid_out() {
+    const ROWS: usize = 10_000;
+    const ROW: f32 = 26.0;
+    /// What one line of the wheel scrolls.
+    const LINE: f32 = 30.0;
+    let mut s = screen!("ui_in_view", &table_samples::beasts(ROWS));
+    // The rows that there are, with one cell of each.
+    let laid_out = |s: &mut Screen| -> Vec<(String, Rect)> {
+        s.wait();
+        let tree = s.ctx.ui_tree().unwrap();
+        let cells = tree.widgets.iter().filter_map(|it| {
+            let (row, field) = it.path.strip_prefix("rows/")?.split_once('/')?;
+            (field == "legs").then_some((row.to_string(), it.rect))
+        });
+        cells.collect()
+    };
+    let scroll = |s: &mut Screen, by: f32| {
+        s.frame(
+            Modifiers::empty(),
+            vec![Event::PointerMoved(Pos2::new(300.0, 300.0))],
+        );
+        let lines = Event::Scroll(Vec2::new(0.0, -by / LINE));
+        s.frame(Modifiers::empty(), vec![lines]);
+    };
+    // Its two ends say where the body is: the first row begins it, and the last one ends it.
+    let first = laid_out(&mut s)[0].1;
+    let margin = (ROW - first.height()) / 2.0;
+    let top = first.min.y - margin;
+    scroll(&mut s, 1e7);
+    let bottom = laid_out(&mut s).last().unwrap().1.max.y + margin;
+    let height = bottom - top;
+    assert!((300.0..SIZE.y).contains(&height), "{height}");
+    let end = ROWS as f32 * ROW - height;
+
+    let check = |s: &mut Screen, offset: f32| {
+        let found = laid_out(s);
+        let is_seen = |at: &usize| {
+            let top = *at as f32 * ROW - offset;
+            top < height && top + ROW > 0.0
+        };
+        let all = s.rows();
+        let expected = (0..ROWS).filter(is_seen);
+        let expected: Vec<_> = expected
+            .map(|at| (&all[at], at as f32 * ROW - offset + top))
+            .collect();
+        assert_eq!(found.len(), expected.len(), "at {offset}: {found:?}");
+        for ((key, cell), (wanted, at)) in found.iter().zip(expected) {
+            // Nothing of a cell is above the body.
+            let y = (at + margin).max(top);
+            let is_there = (cell.min.y - y).abs() < 0.1;
+            assert!(
+                key == wanted && is_there,
+                "at {offset}: {key} {cell:?}, {y}"
+            );
+        }
+        found.len()
+    };
+    let last = check(&mut s, end);
+    scroll(&mut s, -1e7);
+    check(&mut s, 0.0);
+    // Half a row, and a place in the middle where both ends cut one.
+    scroll(&mut s, ROW / 2.0);
+    check(&mut s, ROW / 2.0);
+    scroll(&mut s, 4_321.0 * ROW);
+    let half = check(&mut s, 4_321.5 * ROW);
+    assert!(half <= last + 1 && half < 40, "{half} and {last}");
+    // By another order, those that are there now: it goes to the marked row, now the last.
+    s.state.view.sort = Some((SortBy::Key, true));
+    check(&mut s, end);
+    scroll(&mut s, -1e7);
+    check(&mut s, 0.0);
+    assert_eq!(s.rows()[0], "beast_9999");
+}
+
+/// A CSV file cannot have it, so there is none, and none is read.
+#[test]
+fn a_table_with_an_unknown_field_says_why_it_has_no_csv() {
+    let mut s = screen!("ui_no_csv", &three());
+    let file = s.file.with_extension("csv");
+    let good = super::table_csv::write(s.state.table()).unwrap();
+    let text = std::fs::read_to_string(&s.file).unwrap();
+    let text = text.replacen("legs: 8", "legs: 8, wings: 2", 1);
+    assert!(text.contains("wings"));
+    std::fs::write(&s.file, &text).unwrap();
+    let types = [TableType::of::<Beast>()];
+    s.state = TableEditorState::open(&s.file, s.state.table().ty().path, &types).unwrap();
+    let why = "no CSV file can have a field that this version does not know";
+    let _ = std::fs::remove_file(&file);
+    for writes in [true, false] {
+        s.click(if writes { "Export" } else { "Import" });
+        s.key(Key::Char('a'), Modifiers::CTRL);
+        s.write(&file.display().to_string());
+        s.tap(Key::Enter);
+        let said = match (&s.state.dialog, s.state.messages.last()) {
+            (Some(TableDialog::Import { found, .. }), _) => found.as_ref().err().unwrap().join(" "),
+            (_, Some(Err(said))) => said.clone(),
+            other => panic!("{:?}", other.1),
+        };
+        assert!(
+            said.contains(why) && said.contains("wings") && said.contains("crab"),
+            "{said}"
+        );
+        assert!(writes != file.exists(), "it is not written");
+        std::fs::write(&file, &good).unwrap();
+    }
+    assert!(!s.state.is_dirty());
+    s.tap(Key::Escape);
+    s.state.save(&s.file.clone()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&s.file).unwrap(),
+        s.state.table().write()
+    );
+    assert!(s.state.table().write().contains("wings: 2"));
 }
 
 /// Only what is saved and right goes to a server.

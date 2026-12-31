@@ -35,7 +35,7 @@ M18 wants an editor that is driven by data it can describe. Today every componen
 4. **The engine has a registry of components:** for each the key, the description, and functions to read, write, insert and
    remove it, and to do what else a change needs (physics bodies, transforms). `game_shared` and plugins hand in theirs. A plugin describes its
    components also when it is off, so their data survives. An entity has at most one component of a key.
-5. **What the program does not know, it keeps, in such a leaf:** an unknown component, and an unknown field of a known one. It is shown as
+5. **What the program does not know, it keeps, in such a leaf:** an unknown component, and an unknown field of a known one or of the file around it. It is shown as
    unknown and written back unchanged, as is a value that this build cannot hold, such as a choice that it does not know. The package leaves it out and says so.
    Reading corrects nothing: what is saved, compared and undone is what the file says, and a limit applies where the value is used. A file of a newer version is refused, not half read.
 6. **The scene file keeps its form:** the same names and tags. Only what is new gets new words. What a file leaves out

@@ -52,6 +52,8 @@ pub struct Database {
 pub struct Filler {
     program: PathBuf,
     division: Division,
+    /// With the world and the abilities.
+    content: PathBuf,
     world: String,
     databases: Vec<Database>,
     /// The same as the program wrote it, which compares it before it fills them.
@@ -60,32 +62,33 @@ pub struct Filler {
 
 impl Filler {
     pub fn build(release: bool, division: Division, world: &str) -> Result<Self, String> {
-        Self::built(release, division, world, false)
+        Self::built(release, division, world, None)
     }
 
     /// Only for [`publish_data`], which needs no collision, and does not look whether it is
     /// right.
-    pub fn for_data(division: Division, world: &str) -> Result<Self, String> {
-        Self::built(false, division, world, true)
+    pub fn for_data(division: Division, world: &str, content: &Path) -> Result<Self, String> {
+        Self::built(false, division, world, Some(content))
     }
 
     fn built(
         release: bool,
         division: Division,
         world: &str,
-        only_data: bool,
+        only_data_of: Option<&Path>,
     ) -> Result<Self, String> {
         let filler = Self {
             program: build_tool("game_client_net", "fill_collision", release)?,
             division,
+            content: only_data_of.map_or_else(|| root().join("content"), Path::to_path_buf),
             world: world.to_string(),
             databases: Vec::new(),
             listed: String::new(),
         };
         let mut command = filler.command();
         command.args(["--databases", world]);
-        command.args(only_data.then_some("--data"));
-        command.arg(root().join("content")).stderr(Stdio::inherit());
+        command.args(only_data_of.map(|_| "--data"));
+        command.arg(&filler.content).stderr(Stdio::inherit());
         let output = command.output().map_err(|e| filler.failed(e))?;
         if !output.status.success() {
             return Err("nothing was published, see above".into());
@@ -157,7 +160,7 @@ impl Filler {
     /// Runs the program with the login and `input`, and returns whether it succeeded.
     fn send(&self, mut command: Command, spacetime: Command, input: &str) -> Result<bool, String> {
         let login = login(spacetime)?;
-        command.arg(root().join("content")).stdin(Stdio::piped());
+        command.arg(&self.content).stdin(Stdio::piped());
         let mut child = command.spawn().map_err(|e| self.failed(e))?;
         // Closed at the end of the statement. If the program has ended
         // already, its status says more than this error.
@@ -390,7 +393,7 @@ fn ready_for_data(
     Ok((ready, errors))
 }
 
-/// Gives the abilities of this checkout to each database of the filler's world, and nothing
+/// Gives the abilities of the filler's folder to each database of the filler's world, and nothing
 /// else. Goes on after one that fails.
 pub fn publish_data(
     ask: Ask,
