@@ -51,6 +51,11 @@ better layout instead.
   they are at rest.
 - On a canvas (viewport, graph, curve) what is selected is yellow. Nothing else is yellow, but
   warnings.
+- Selected text in a field: `Style::text_selection()`, gray too. The text keeps its colour, the
+  caret and the edge of the field have the accent.
+- The current value of an open list has the fill and the mark, no tick. The list opens on it:
+  scrolled to it, and with the keyboard at it. One of several in a *menu* has a circle.
+- A button whose menu or list is open: only the gray fill, no line, `Button::open(is_open)`.
 - Keyboard focus on a selected row: 1px `focus_ring` inset border, fill unchanged.
 - Drag-and-drop target: 2px `accent_active` line between rows (insertion) or 1px accent border
   (drop-into). Never repaint the row fill during drag.
@@ -62,10 +67,11 @@ better layout instead.
 | default  | base fill + `stroke` border                                    |
 | hover    | fill one step lighter + `stroke_strong` border                 |
 | pressed  | fill one step darker                                           |
-| focused  | border → `focus_ring`; nothing else changes                    |
+| focused  | a field: border → `focus_ring`. A button, a box, a segment: `Painter::focus_ring`, 1.5px around the outside of its fill, so that it shows on a selected and on an orange one; nothing else changes |
 | disabled | fill `header`, border `stroke` @ ~50%, text `text.disabled`; icons tint chrome-disabled |
 
-One step = adjacent surface in the stack (panel → hover → active).
+One step = adjacent surface in the stack (panel → hover → active). `text.disabled` has at least
+3.6:1 on every surface up to `hover`.
 
 ## Elevation
 
@@ -94,8 +100,14 @@ disableable via `popover_alpha`.
 ## Status vs danger
 
 - `status.error` colors *information*: log tags, count chips, failed progress, toast bars.
-- `status.danger` colors *actions*: Remove/Delete buttons. Filled danger buttons live in confirm
-  dialogs; inline destructive buttons (e.g. Remove Component) use the quiet danger-outline style.
+- `status.danger` colors *actions*. The main button of a dialog that destroys something (Delete,
+  Replace File) is white on red: `Button::danger()`. A second button that does (Discard) is neutral
+  with the words in the light `danger_text` (4.5:1 or more): `Button::danger_outline()`. In a menu it
+  is the last row, after a divider, with the same words: `ui.menu_item_danger(label, keys, why)`.
+- An *error* cannot be saved: it breaks something (`FieldError` of the engine). The field has the
+  warning edge and the reason below it, its page has the icon, Save and Ctrl+S are off, and the
+  footer has a link to the field ("Fix World ▸ Unload radius"): `error_link`. A *warning* is advice,
+  looks the same at the field, and never stops anybody.
 - Count chips are filters: active = status tint fill (13%) + status border + dot; muted =
   neutral outline + gray dot. Counts stay visible either way.
 
@@ -107,8 +119,13 @@ Every control is `metrics.control_height` (24) high, on `input`, with a 1px `str
   the right end. No steppers and no caps. `.range_line(true)` only for a real closed range (0 to 1,
   0 to 180°): gray at rest, accent under the pointer and while it is dragged, nothing at the lowest
   value. Large numbers that are only read have thin spaces: `group_digits(12_345)`.
+- **The same quantity looks the same everywhere** — the unit decides the digits, `decimals_of(unit)`:
+  metres and degrees one (more if they are there), seconds three, milliseconds two. A field takes
+  them by itself; for any other text there is `quantity(1.5, "s")`: `1.500 s`.
 - **X Y Z** — `.axis("X", colour)`: a 3px edge and the letter in the colour of the axis. Never on
-  the border, never as a fill. The unit stands once, in the last field.
+  the border, never as a fill. The unit stands once, in the last field. In a narrow field the unit
+  goes first, then digits after the point (the tooltip has them), then the text is 1px smaller. The
+  letter never goes, and "Mixed" is behind it, or a dash where the word does not fit.
 - **One of a few** — `segmented_control(ui, id, rect, &labels, active, enabled)`. One Tab stop,
   Left and Right choose. If `segmented_width(ui, &labels)` is more than the room: a `ComboBox`.
 - **Colour** — `ColorField::new(id, &mut colour).alpha(false)`: a swatch that opens the picker, and
@@ -123,12 +140,18 @@ Every control is `metrics.control_height` (24) high, on `input`, with a 1px `str
 `FormRow::new("Linear damping")` has the label in `text_secondary`, the field in a column that all
 rows share, and 24px at the end for the way back.
 
+- All that is in a panel ends there: also rows that have no way back, buttons under a form and
+  tiles of facts. `.no_reset()` is only for dialogs and popups, none of whose rows has one.
+- Two fields in one row: `field_pair(ui, |ui| .., |ui| ..)`, equally wide, 4px apart.
+- A dialog with two fields or more has the labels at the left, too. One field alone has its label
+  above it.
 - Labels are sentences: "Linear damping", "UI scale". The engine makes them with `sentence(key)`.
   Names of components, panels, assets, menus and buttons are in Title Case.
 - A value that is not the default has its label in `text` and the arrow back, always in sight:
   `.reset(Some("0.5"))`. No dot and no outline: dots are for tabs and pages.
 - Something is wrong: `.warning(Some("This name is taken")).fix(Some("Use the other"))` gives the
-  field a 1px `warning` border, and the icon, the words and the button below it. Alone:
+  field a `warning` border (also while it is typed in: `Painter::warning_edge`), and the icon, the
+  words and the button below it. Alone:
   `Note::new(text).warning().button(Some("Fix")).show(ui)`.
 
 ## Nothing there, and what cannot be done
@@ -138,10 +161,18 @@ rows share, and 24px at the end for the way back.
 - Off for a reason: `Button::blocked(Some("Select one object to rename it"))` and
   `ui.menu_item_blocked(label, keys, why)`. The tooltip has the reason; `None` is on.
 
+## Tooltips
+
+At most 320px wide. The first line of the text is the name and the key, and what comes after a line
+break is quieter below it. It is under the thing (`show_tooltip_for`, `Tooltip::show_for`), beside
+the menu or the list if the thing is a row of one, and beside the panel for the row of a form
+(`Tooltip::of_row`): never over what one goes to next.
+
 ## Previews and canvases
 
 One line at the bottom says what the mouse and the keys do: `HintStrip::new(ORBIT_HINTS)`, keys as
-caps, what is most useful first. `DocumentFrame { hints }` has it for all asset editors.
+caps, what is most useful first. What is no key has only words: `("", "Drag a diamond to move it")`.
+`DocumentFrame { hints }` has it for all asset editors.
 
 A splitter is a quiet line. When the pointer rests on it, the line is one step lighter; it has the
 accent only while it is dragged: `splitter_color`.
@@ -163,7 +194,9 @@ Two sizes for every asset-typed property (mesh, material slot, animation clip, s
   buttons: the eyedropper takes the asset that is selected in the browser, the other one shows it
   there.
 - **One line** — as high as every control, for lists and wherever there is less than 170px. The
-  picture is inside the field. When the name has no room beside the buttons, they are in the list.
+  picture is inside the field, and the two buttons are behind it.
+- The buttons are always there, at the right end, whatever is chosen. In a column of less than
+  150px the label goes above the field, which gets the whole width.
 - The name has no folder and no ending, and is cut in the middle; the tooltip has the path. "None"
   in secondary; a missing one in `status.error`; "inherited" behind the name of one that comes from
   a parent. A field that can only be read has the ground of a `ReadSlot`.

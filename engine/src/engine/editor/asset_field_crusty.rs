@@ -15,8 +15,8 @@ use crusty_gui::widgets::{show_tooltip_for, Button, Note, Popup, ReadSlot, Toolt
 use super::asset_browser::{AssetBrowserPanel, AssetFilter};
 use super::asset_browser_crusty::{type_color, DragAsset};
 use super::icons::{own_colors, paint_icon};
-use super::pick_list::{self, Pick, PickField, PickList, Picked, Picture, ROW_H};
-use super::row_layout::{draw_label, label_width, End, LabelOf, END_W, GAP};
+use super::pick_list::{self, Pick, PickField, PickList, Picked, Picture, ROW_H, ROW_PAD};
+use super::row_layout::{draw_label, label_width, End, LabelOf, END_W, GAP, LABEL_ABOVE_H};
 use crate::engine::assets::asset_source::{file_name, with_slashes};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::import::{asset_label, split_clip};
@@ -27,11 +27,9 @@ use crate::engine::rendering::rendering_3d::mesh::PRIMITIVE_PATHS;
 const NARROW: f32 = 170.0;
 /// Of the big picture, without its frame.
 const PICTURE: f32 = 44.0;
-/// A name with less room than this says nothing. Then the buttons behind it are not there:
-/// the list has them, too.
-const LEAST_NAME: f32 = 90.0;
-/// Of the buttons beside the big picture, which have no frame.
-const SMALL_BUTTON: f32 = 22.0;
+/// With less room than this for the field, the label of the row is above it, and the field
+/// has all of the row.
+const LABEL_ABOVE: f32 = 150.0;
 
 /// The name of an asset as a field and a list show it: without the folders and the
 /// ending, which the picture and the tooltip tell.
@@ -70,7 +68,7 @@ fn in_order(a: &str, b: &str) -> std::cmp::Ordering {
 /// Where the parts of the field are.
 #[derive(Clone, Copy, PartialEq)]
 enum Layout {
-    /// A big picture, beside it the name and below that the buttons.
+    /// A big picture, beside it the name and below that the buttons, at the right end.
     Big,
     /// One line: the picture is in the field of the name, the buttons are behind it.
     Line,
@@ -113,6 +111,8 @@ pub(super) struct AssetSlot<'a> {
     /// The pictures of the assets in a window of its own, whose ids are not those of
     /// the main window.
     pub window_thumbs: Option<&'a HashMap<AssetId, TextureId>>,
+    /// It ends where the fields of the rows around it do, which have a reset arrow behind them.
+    pub ends_like_rows: bool,
 }
 
 impl<'a> AssetSlot<'a> {
@@ -128,6 +128,7 @@ impl<'a> AssetSlot<'a> {
             is_read_only: false,
             parent: None,
             window_thumbs: None,
+            ends_like_rows: false,
         }
     }
 
@@ -142,7 +143,7 @@ impl<'a> AssetSlot<'a> {
     pub fn height(&self, ui: &Ui, width: f32) -> f32 {
         match self.layout(width) {
             Layout::Line => ui.style().metrics.control_height,
-            Layout::Big => PICTURE + 2.0,
+            Layout::Big => PICTURE + 4.0 + 2.0,
         }
     }
 
@@ -155,7 +156,8 @@ impl<'a> AssetSlot<'a> {
         asset_browser: &mut AssetBrowserPanel,
         icons: &HashMap<String, TextureId>,
     ) -> Option<String> {
-        let width = ui.available_size().x;
+        let end = if self.ends_like_rows { END_W } else { 0.0 };
+        let width = (ui.available_size().x - end).max(0.0);
         let rect = ui.allocate(Vec2::new(width, self.height(ui, width)));
         self.draw(ui, rect, path, asset_browser, icons)
     }
@@ -202,32 +204,22 @@ impl<'a> AssetSlot<'a> {
         let thumb_tex = thumb_tex.filter(|_| clip.is_none());
         let icon = type_icon.filter(|_| !path.is_empty());
 
-        let button_w = match layout {
-            Layout::Big => SMALL_BUTTON,
-            Layout::Line => control,
-        };
+        // At the right end in both, so that they are below each other in a panel.
         let buttons_w = match self.in_window {
-            true => button_w,
-            false => 2.0 * button_w + GAP,
+            true => control,
+            false => 2.0 * control + GAP,
         };
-        let has_buttons = layout == Layout::Big || rect.width() - buttons_w - GAP >= LEAST_NAME;
-        let (thumb, name_rect, buttons) = match layout {
+        let buttons = Pos2::new(rect.max.x - buttons_w, rect.max.y - control);
+        let (thumb, name_rect) = match layout {
             Layout::Big => {
                 let thumb = Rect::from_min_size(rect.min, Vec2::splat(rect.height()));
-                let x = thumb.max.x + 6.0;
-                let name = Rect::from_min_max(
-                    Pos2::new(x, rect.min.y),
-                    Pos2::new(rect.max.x, rect.min.y + control),
-                );
-                (Some(thumb), name, Pos2::new(x, rect.max.y - button_w))
+                let start = Pos2::new(thumb.max.x + 6.0, rect.min.y);
+                let end = Pos2::new(rect.max.x, rect.min.y + control);
+                (Some(thumb), Rect::from_min_max(start, end))
             }
             Layout::Line => {
-                let end = match has_buttons {
-                    true => rect.max.x - buttons_w - GAP,
-                    false => rect.max.x,
-                };
-                let name = Rect::from_min_max(rect.min, Pos2::new(end, rect.max.y));
-                (None, name, Pos2::new(end + GAP, rect.min.y))
+                let end = Pos2::new(buttons.x - GAP, rect.max.y);
+                (None, Rect::from_min_max(rect.min, end))
             }
         };
 
@@ -334,6 +326,7 @@ impl<'a> AssetSlot<'a> {
             waits: false,
         };
         field.show(ui);
+        ui.is_the_field(name_rect);
         if !path.is_empty() && !Popup::is_open(ui, pid) {
             // The name has no folders and no ending: here is all of it.
             let title = match missing {
@@ -370,8 +363,8 @@ impl<'a> AssetSlot<'a> {
         };
         let mut place = buttons;
         let mut button = |ui: &mut Ui, key: &str, tip: &str, icon: &str, enabled: bool| {
-            let at = Rect::from_min_size(place, Vec2::splat(button_w));
-            place.x += button_w + GAP;
+            let at = Rect::from_min_size(place, Vec2::splat(control));
+            place.x += control + GAP;
             let button = match layout {
                 Layout::Big => Button::new("").ghost(),
                 Layout::Line => Button::new(""),
@@ -392,33 +385,27 @@ impl<'a> AssetSlot<'a> {
             });
             clicked
         };
-        if has_buttons {
-            let tip = match &browser_pick {
-                Some(pick) => format!("Use {} from the asset browser", asset_name(pick)),
-                None => format!("Select {} in the asset browser to use it", a(primary_type)),
-            };
-            let can_use = browser_pick.is_some();
-            if !self.in_window && button(ui, "use selection", &tip, "eyedropper", can_use) {
-                chosen = browser_pick.clone();
-            }
-            let tip = match meta.is_some() {
-                true => "Show it in the asset browser",
-                false => "There is no file of it to show",
-            };
-            if button(ui, "locate", tip, "locate", meta.is_some()) {
-                if let Some(m) = &meta {
-                    asset_browser.show_asset(m.id);
-                }
+        let tip = match &browser_pick {
+            Some(pick) => format!("Use {} from the asset browser", asset_name(pick)),
+            None => format!("Select {} in the asset browser to use it", a(primary_type)),
+        };
+        let can_use = browser_pick.is_some();
+        if !self.in_window && button(ui, "use selection", &tip, "eyedropper", can_use) {
+            chosen = browser_pick.clone();
+        }
+        let tip = match meta.is_some() {
+            true => "Show it in the asset browser",
+            false => "There is no file of it to show",
+        };
+        if button(ui, "locate", tip, "locate", meta.is_some()) {
+            if let Some(m) = &meta {
+                asset_browser.show_asset(m.id);
             }
         }
 
         // Picker popover (E3): search + type chip, list, actions, mono footer.
         if Popup::is_open(ui, pid) {
             let current = (!self.mixed).then_some(path);
-            let of_browser = (!has_buttons).then_some(OfBrowser {
-                pick: browser_pick,
-                shown: meta.as_ref().map(|m| m.id),
-            });
             let picked = ui.named(self.name, |ui| {
                 asset_picker(
                     ui,
@@ -431,7 +418,6 @@ impl<'a> AssetSlot<'a> {
                     // Below all of the slot: the list covers no part of its picture.
                     Rect::from_min_max(Pos2::new(name_rect.min.x, rect.min.y), rect.max),
                     self.window_thumbs,
-                    of_browser,
                 )
             });
             chosen = picked.or(chosen);
@@ -509,12 +495,17 @@ impl<'a> AssetField<'a> {
             ..AssetSlot::new(self.id, self.label, self.types)
         };
         let width = ui.available_size().x;
-        let label_w = label_width(width);
+        let column = label_width(width);
+        let is_above = width - column - END_W < LABEL_ABOVE;
+        // Where the field starts, the room of the label, and how far below it the field is.
+        let (label_w, label_room, above) = match is_above {
+            true => (self.indent, width - self.indent - END_W, LABEL_ABOVE_H),
+            false => (column, column - self.indent, 0.0),
+        };
         let room = (width - label_w - END_W).max(0.0);
-        let row = ui.allocate(Vec2::new(width, slot.height(ui, room)));
+        let row = ui.allocate(Vec2::new(width, above + slot.height(ui, room)));
         let name = Pos2::new(row.min.x + self.indent, row.min.y);
         let name = Rect::from_min_max(name, row.max);
-        let label_room = label_w - self.indent;
         let about = LabelOf {
             text: self.label,
             help: self.help,
@@ -523,11 +514,13 @@ impl<'a> AssetField<'a> {
         };
         draw_label(ui, name, row, about, label_room);
         let (label, pid) = (self.label, self.id);
-        let show = |end: End<'_>| ui.named(label, |ui| end.show(ui, pid, row, icons));
+        // In line with the field, as in all rows.
+        let line = Rect::from_min_max(Pos2::new(row.min.x, row.min.y + above), row.max);
+        let show = |end: End<'_>| ui.named(label, |ui| end.show(ui, pid, line, icons));
         let clicked = self.end.is_some_and(show);
         let at = Rect::from_min_size(
-            Pos2::new(row.min.x + label_w, row.min.y),
-            Vec2::new(room, row.height()),
+            Pos2::new(row.min.x + label_w, row.min.y + above),
+            Vec2::new(room, row.height() - above),
         );
         let no_room = UiOptions {
             padding: Vec2::ZERO,
@@ -538,8 +531,8 @@ impl<'a> AssetField<'a> {
             slot.show(ui, path, asset_browser, icons)
         });
         if let Some(why) = self.warning {
-            let edge = ui.style().palette.warning;
-            ui.painter().rect_stroke(at, 3.0, 1.0, edge);
+            let style = ui.style();
+            ui.painter().warning_edge(at, &style);
             let below = Rect::from_min_size(
                 Pos2::new(at.min.x, row.max.y + GAP),
                 Vec2::new(row.max.x - at.min.x, 0.0),
@@ -555,14 +548,6 @@ impl<'a> AssetField<'a> {
         }
         (clicked, chosen)
     }
-}
-
-/// What the buttons behind a field do, for a list whose field has no room for them.
-struct OfBrowser {
-    /// The asset that is selected there, if it fits.
-    pick: Option<String>,
-    /// The one of the field.
-    shown: Option<AssetId>,
 }
 
 /// `a sound`, `an animation`.
@@ -588,7 +573,6 @@ fn asset_picker(
     icons: &HashMap<String, TextureId>,
     anchor: Rect,
     window_thumbs: Option<&HashMap<AssetId, TextureId>>,
-    of_browser: Option<OfBrowser>,
 ) -> Option<String> {
     let ty = allowed_types[0];
     let color = type_color(ty);
@@ -635,7 +619,6 @@ fn asset_picker(
     }
 
     let mut chosen = None;
-    let mut shows = None;
     let list = PickList {
         id,
         anchor,
@@ -649,19 +632,6 @@ fn asset_picker(
     let picked = list.show(ui, &picks, path.map(String::from).as_ref(), |ui, found| {
         ui.separator();
         let unless = |is_there: bool, why: &'static str| (!is_there).then_some(why);
-        if let Some(OfBrowser { pick, shown }) = of_browser {
-            let label = "Use the Selected Asset";
-            let why = format!("Select {} in the asset browser first", a(ty));
-            let why = pick.is_none().then_some(&*why);
-            if action_row(ui, id.with("use selection"), label, why) {
-                chosen = pick;
-            }
-            let label = "Show in the Asset Browser";
-            let why = unless(shown.is_some(), "There is no file of it to show");
-            if action_row(ui, id.with("locate"), label, why) {
-                shows = shown;
-            }
-        }
         let paste = asset_browser.copied_reference.clone();
         let nothing = "Nothing is set here";
         let why = unless(path.is_some(), nothing);
@@ -687,10 +657,7 @@ fn asset_picker(
         Picked::Nothing => String::new(),
     });
     let chosen = picked.or(chosen);
-    if let Some(asset) = shows {
-        asset_browser.show_asset(asset);
-    }
-    if chosen.is_some() || shows.is_some() {
+    if chosen.is_some() {
         Popup::close(ui, id);
     }
     chosen
@@ -717,7 +684,14 @@ fn action_row(ui: &mut Ui, id: Id, label: &str, blocked: Option<&str>) -> bool {
         true => style.palette.text,
         false => style.palette.text_disabled,
     };
-    pick_list::line_text(ui, rect.min.x + 8.0, rect, width - 16.0, label, color);
+    pick_list::line_text(
+        ui,
+        rect.min.x + ROW_PAD,
+        rect,
+        width - 2.0 * ROW_PAD,
+        label,
+        color,
+    );
     resp.clicked && enabled
 }
 
@@ -734,9 +708,9 @@ fn footer(ui: &mut Ui, count: &str) {
     let esc = "Esc closes";
     let size = ui.painter().measure_text_family(esc, font, None, mono);
     let y = rect.center().y - size.y * 0.5;
-    let at = Pos2::new(rect.min.x + 8.0, y);
+    let at = Pos2::new(rect.min.x + ROW_PAD, y);
     ui.painter().text_family(at, count, font, color, None, mono);
-    let at = Pos2::new(rect.max.x - 8.0 - size.x, y);
+    let at = Pos2::new(rect.max.x - ROW_PAD - size.x, y);
     ui.painter().text_family(at, esc, font, color, None, mono);
 }
 

@@ -44,10 +44,13 @@ pub use color_field::ColorField;
 pub use color_picker::{ColorPicker, ColorPickerOutput, EyedropperState};
 pub use combo_box::{ComboBox, paint_field_chevron};
 pub use context_menu::{context_menu_at, context_menu_for, context_menu_opens};
-pub use drag_value::{DragValue, DragValueOutput, MIXED, format_number, group_digits, unit_suffix};
+pub use drag_value::{
+    DragValue, DragValueOutput, MIXED, decimals_of, format_number, group_digits, quantity,
+    unit_suffix,
+};
 pub use form::{
     ButtonBar, EmptyState, FormRow, FormRowOutput, HintStrip, KeyCaps, Note, ReadSlot, SearchField,
-    SectionTitle, WidgetIcons, label_width,
+    SectionTitle, WidgetIcons, field_pair, label_width,
 };
 pub use grid::{Grid, GridUi};
 pub use image::{Image, ImageButton};

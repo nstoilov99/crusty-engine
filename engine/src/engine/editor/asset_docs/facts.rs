@@ -17,6 +17,7 @@ use crate::engine::editor::asset_field_crusty::asset_name;
 use crate::engine::editor::document_frame::section;
 use crate::engine::editor::icons::{own_colors, paint_icon};
 use crate::engine::editor::pick_list::{line_text, name_text};
+use crate::engine::editor::row_layout::END_W;
 use crate::engine::utils::file_manager::REVEAL_LABEL;
 
 const TILE_H: f32 = 42.0;
@@ -46,7 +47,7 @@ fn place_of(ui: &mut Ui, path: &str, panel: &mut Panel) {
         .is_none()
         .then_some("The asset browser does not know the file");
     ui.row(height, |ui| {
-        let room = ui.available_size().x - 3.0 * (height + ui.style().spacing.item);
+        let room = ui.available_size().x - END_W - 3.0 * (height + ui.style().spacing.item);
         ui.name_next("path");
         ReadSlot::new(path).width(room.max(1.0)).show(ui);
         let mut button = |name: &str, icon: &str, tip: &str| {
@@ -73,9 +74,10 @@ fn place_of(ui: &mut Ui, path: &str, panel: &mut Panel) {
     });
 }
 
-/// As many beside each other as there is room for, all equally wide.
+/// As many beside each other as there is room for, all equally wide. They end where the
+/// fields of the rows do.
 pub(super) fn tiles(ui: &mut Ui, facts: &[(&str, String)]) {
-    let width = ui.available_size().x;
+    let width = (ui.available_size().x - END_W).max(1.0);
     let columns = columns_in(width, facts.len());
     let rows = facts.len().div_ceil(columns);
     let height = rows as f32 * (TILE_H + GAP) - GAP;

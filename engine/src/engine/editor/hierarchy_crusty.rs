@@ -1031,15 +1031,6 @@ fn row_menu(
     if ui.menu_item_blocked("Rename", Some(&key(Action::RENAME_OBJECT)), only_one) {
         panel.start_rename(id, shown_name(scene, entity));
     }
-    // It says what goes: a menu may be open far from its row.
-    let what = match selection.all() {
-        [one] => shown_name(scene, *one),
-        all => format!("{} Entities", all.len()),
-    };
-    ui.name_next("Delete");
-    if ui.menu_item_blocked(format!("Delete {what}"), Some(&key(Action::DELETE)), stays) {
-        ask = Some(HierarchyRequest::Delete);
-    }
     ui.separator();
     if ui.menu_item_blocked("Add Empty Child", None, only_one) {
         ask = Some(HierarchyRequest::AddChild(entity));
@@ -1126,6 +1117,17 @@ fn row_menu(
         if let Some(open) = expand_items(ui, "Children", true) {
             panel.expand_all(scene, selection.all(), open);
         }
+    }
+    ui.separator();
+    // It says what goes: a menu may be open far from its row.
+    let what = match selection.all() {
+        [one] => shown_name(scene, *one),
+        all => format!("{} Entities", all.len()),
+    };
+    ui.name_next("Delete");
+    let keys = key(Action::DELETE);
+    if ui.menu_item_danger(format!("Delete {what}"), Some(&keys), stays) {
+        ask = Some(HierarchyRequest::Delete);
     }
     panel.requests.extend(ask);
 }

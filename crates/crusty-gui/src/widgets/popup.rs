@@ -116,6 +116,7 @@ impl Popup {
                 let outer = super::menu::menu_rows_begin(&mut inner, self.id);
                 body(&mut inner);
                 super::menu::menu_rows_end(&mut inner, self.id, outer);
+                inner.ctx_mut().memory.scroll_to = None;
                 inner.used_rect().height()
             };
             let drained: Vec<PaintCmd> = ui.ctx_mut().paint.drain(body_start..).collect();

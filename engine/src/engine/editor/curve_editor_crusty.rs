@@ -240,14 +240,11 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
     let mut time = state.playhead;
     FormRow::new("Playhead")
         .label_width(90.0)
-        .no_reset()
         .help("Time to sample and insert a key")
         .show(ui, |ui| {
             DragValue::new(&mut time)
                 .speed(0.01)
                 .unit("s")
-                .decimals(3)
-                .min_decimals(2)
                 .width(ui.available_size().x)
                 .show(ui);
         });
@@ -264,8 +261,6 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             .show(ui, |ui| {
                 DragValue::new(&mut duration)
                     .speed(0.01)
-                    .decimals(3)
-                    .min_decimals(2)
                     .unit("s")
                     .width(ui.available_size().x)
                     .show_full(ui)
@@ -619,7 +614,6 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
         let mut shape = state.shape();
         FormRow::new("Shape")
             .label_width(90.0)
-            .no_reset()
             .help("How the curve leaves the key. Free lets you drag the handles.")
             .show(ui, |ui| {
                 ui.name_next("shape");

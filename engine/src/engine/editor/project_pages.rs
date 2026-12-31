@@ -10,6 +10,7 @@ use crusty_gui::widgets::Button;
 
 use super::asset_field_crusty::AssetSlot;
 use super::build_dialog::BuildTarget;
+use super::field_errors::FieldError;
 use super::input_editors_crusty::draw_input_page;
 use super::input_labels::pretty_name;
 use super::input_page::InputPage;
@@ -113,6 +114,72 @@ fn all_rows(
     }
 }
 
+const NAME: &str = "Name";
+const VERSION: &str = "Version";
+const FIRST_SCENE: &str = "Game starts with";
+const UNLOAD_RADIUS: &str = "Collision unload radius";
+const ADDRESS: &str = "Server address";
+const MODULE: &str = "Module name";
+
+/// What breaks the game or its server, in the order of the pages. A field is named by the
+/// label of its row.
+pub(super) fn errors(c: &ProjectConfig) -> Vec<FieldError> {
+    // The rows of Project are on the first page.
+    let project = 0;
+    let (world, networking) = (
+        ProjectPage::World as usize,
+        ProjectPage::Networking as usize,
+    );
+    let error = FieldError::when;
+    // With the same number, a player who walks along an edge loads a cell again and again.
+    let radius = format!(
+        "Has to be more than the load radius ({}), or cells load and unload again and again.",
+        c.stream_r_load
+    );
+    let host = address_problem(&c.net_host);
+    let module = module_problem(&c.net_module);
+    let no_scene = "This scene is not there, and the game cannot start. Choose another one.";
+    let all = [
+        error(
+            c.name.trim().is_empty(),
+            project,
+            NAME,
+            "The game needs a name.",
+        ),
+        error(
+            c.version.trim().is_empty(),
+            project,
+            VERSION,
+            "The game needs a version, as 1.0.2.",
+        ),
+        error(
+            !asset_source::exists(&c.default_scene),
+            project,
+            FIRST_SCENE,
+            no_scene,
+        ),
+        error(
+            c.stream_r_unload <= c.stream_r_load,
+            world,
+            UNLOAD_RADIUS,
+            &radius,
+        ),
+        error(
+            host.is_some(),
+            networking,
+            ADDRESS,
+            host.unwrap_or_default(),
+        ),
+        error(
+            module.is_some(),
+            networking,
+            MODULE,
+            module.unwrap_or_default(),
+        ),
+    ];
+    all.into_iter().flatten().collect()
+}
+
 fn project(
     ui: &mut Ui,
     rows: &mut Rows,
@@ -121,32 +188,22 @@ fn project(
     ctx: &mut ProjectCtx,
 ) {
     rows.section("Project");
-    let words = ["Name", "What the game is called"];
-    let is_empty = c.name.trim().is_empty();
-    rows.problem(is_empty.then_some("The game needs a name."), None);
+    let words = [NAME, "What the game is called"];
     rows.text(ui, words, &mut c.name, &saved.name);
     let words = [
-        "Version",
+        VERSION,
         "Which state of the game this is. Raise it for each one that you give away",
     ];
-    let is_empty = c.version.trim().is_empty();
     let usual = "0.1.0";
-    let fix = Some(format!("Use {usual}"));
-    rows.problem(
-        is_empty.then_some("The game needs a version, as 1.0.2."),
-        fix,
-    );
+    rows.solved_by(format!("Use {usual}"));
     rows.text(ui, words, &mut c.version, &saved.version);
     if rows.is_fixed() {
         c.version = usual.into();
     }
 
     rows.section("Scenes");
-    let words = ["Game starts with", "The scene that a player sees first"];
+    let words = [FIRST_SCENE, "The scene that a player sees first"];
     let scene = &mut c.default_scene;
-    let is_there = asset_source::exists(scene);
-    let why = "This scene is not there, and the game cannot start. Choose another one.";
-    rows.problem((!is_there).then_some(why), None);
     scene_row(ui, rows, words, scene, &saved.default_scene, false, ctx);
     let words = [
         "Editor opens with",
@@ -278,17 +335,11 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
         "The collision of a large world is cut into cells. These are the ones around the player.",
     );
     let words = [
-        "Collision unload radius",
+        UNLOAD_RADIUS,
         "The cells farther away than this are taken out of memory",
     ];
-    // With the same number, a player who walks along an edge loads a cell again and again.
     let least = c.stream_r_load + 1;
-    let is_wrong = c.stream_r_unload < least;
-    let why = format!(
-        "Has to be more than the load radius ({}), or cells load and unload again and again.",
-        c.stream_r_load
-    );
-    rows.problem(is_wrong.then_some(why), Some(format!("Use {least}")));
+    rows.solved_by(format!("Use {least}"));
     let radius = &mut c.stream_r_unload;
     rows.count(ui, words, radius, saved.stream_r_unload, 0..=10, "cells");
     if rows.is_fixed() {
@@ -332,17 +383,12 @@ fn networking(
     ctx: &mut ProjectCtx,
 ) {
     rows.section("Networking");
-    let words = [
-        "Server address",
-        "Where the game that players get finds the server",
-    ];
-    rows.problem(address_problem(&c.net_host), None);
+    let words = [ADDRESS, "Where the game that players get finds the server"];
     rows.text(ui, words, &mut c.net_host, &saved.net_host);
     let words = [
-        "Module name",
+        MODULE,
         "What the program of the server is called. One server can run several games",
     ];
-    rows.problem(module_problem(&c.net_module), None);
     rows.text(ui, words, &mut c.net_module, &saved.net_module);
     rows.note(ui, "The name that the game has on that server.");
     let words = [

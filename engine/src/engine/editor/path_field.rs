@@ -134,6 +134,7 @@ impl<'a> PathField<'a> {
                 .keep_focus_on_submit(self.alone.is_some())
                 .request_focus(self.alone.unwrap_or(false))
                 .show_full(ui);
+            ui.is_the_field(out.response.rect);
             ui.name_next("browse");
             if button.show(ui).clicked {
                 let base = self.base.unwrap_or(Path::new(""));

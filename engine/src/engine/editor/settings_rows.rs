@@ -9,12 +9,14 @@ use std::ops::RangeInclusive;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::math::{Rect, Vec2};
 use crusty_gui::widgets::{
-    format_number, segmented_width, show_tooltip_for, unit_suffix, Button, Checkbox, ComboBox,
-    DragValue, FormRow, Note, ReadSlot, SectionTitle, SelectableValue, TextEdit,
+    decimals_of, format_number, quantity, segmented_width, show_tooltip_for, unit_suffix, Button,
+    Checkbox, ComboBox, DragValue, FormRow, Note, ReadSlot, SectionTitle, SelectableValue,
+    TextEdit,
 };
 use game_shared::net::local::{LOCAL_HOST, LOCAL_MODULE};
 use game_shared::net::protocol::ModuleAddr;
 
+use super::field_errors::FieldError;
 use super::widgets::segmented_control;
 
 pub(super) const LABEL_W: f32 = 190.0;
@@ -32,7 +34,7 @@ pub(super) type Words<'a> = [&'a str; 2];
 pub(super) struct Span {
     pub range: RangeInclusive<f32>,
     pub unit: &'static str,
-    /// So many digits after the point at most.
+    /// So many digits after the point at most, if the unit does not say it: `decimals_of`.
     pub decimals: usize,
 }
 
@@ -63,6 +65,10 @@ pub(super) struct Rows<'a> {
     was_shown: bool,
     /// What is wrong with the value of the next row, and what the button says that solves it.
     problem: Option<(String, Option<String>)>,
+    /// What cannot be saved, on all pages.
+    errors: Vec<FieldError>,
+    /// The field that a link leads to: it comes into view and takes the keyboard.
+    goes_to: Option<&'static str>,
     /// That button was clicked.
     is_fixed: bool,
     reset_to: &'static str,
@@ -92,6 +98,8 @@ impl<'a> Rows<'a> {
             idle: None,
             was_shown: false,
             problem: None,
+            errors: Vec::new(),
+            goes_to: None,
             is_fixed: false,
             reset_to,
             found: vec![0; pages.len()],
@@ -100,6 +108,19 @@ impl<'a> Rows<'a> {
             opens_other: false,
             opened: None,
         }
+    }
+
+    /// The rows show which of them cannot be saved, and the way goes to the field `goes_to`.
+    pub fn errors(mut self, errors: Vec<FieldError>, goes_to: Option<&'static str>) -> Self {
+        (self.errors, self.goes_to) = (errors, goes_to);
+        self
+    }
+
+    /// Why page `at` has the icon of a warning in the list: first what cannot be saved.
+    pub fn problem_of(&self, at: usize) -> Option<&str> {
+        let error = self.errors.iter().find(|error| error.page == at);
+        let error = error.map(|error| &*error.why);
+        error.or(self.problems[at].as_deref())
     }
 
     /// Name all rows once in each of these.
@@ -215,7 +236,13 @@ impl<'a> Rows<'a> {
         };
     }
 
-    /// The next row has a wrong value, and why. `fix` is what a button says that solves it:
+    /// What a button says that solves the [`error`](Self::errors) of the next row, if it has
+    /// one: then [`is_fixed`](Self::is_fixed) says whether it was clicked.
+    pub fn solved_by(&mut self, fix: String) {
+        self.problem = Some((String::new(), Some(fix)));
+    }
+
+    /// The next row has a value that looks wrong and can still be saved, and why. `fix` is what a button says that solves it:
     /// then [`is_fixed`](Self::is_fixed) says whether it was clicked.
     pub fn problem(&mut self, why: Option<impl Into<String>>, fix: Option<String>) {
         self.problem = why.map(|why| (why.into(), fix));
@@ -238,16 +265,21 @@ impl<'a> Rows<'a> {
     ) -> bool {
         self.changed[self.at] += usize::from(is_changed);
         self.is_fixed = false;
-        let problem = self.problem.take().filter(|_| self.idle.is_none());
+        let [label, help] = words;
+        let is_here = |error: &&FieldError| error.page == self.at && error.field == label;
+        let error = self.errors.iter().find(is_here).map(|it| it.why.clone());
+        let (advice, fix) = self.problem.take().unwrap_or_default();
+        let why = error.unwrap_or(advice);
+        let problem = (!why.is_empty() && self.idle.is_none()).then_some((why, fix));
         if let Some((why, _)) = &problem {
             self.problems[self.at] = Some(why.clone());
         }
-        let [label, help] = words;
         if !self.shows(ui, label, &[help]) {
             return false;
         }
         let idle = self.idle;
         let (why, fix) = problem.unzip();
+        let goes_here = self.goes_to.take_if(|to| *to == label).is_some();
         let row = FormRow::new(label)
             .help(help)
             .mark(&self.query)
@@ -258,12 +290,17 @@ impl<'a> Rows<'a> {
             .reset_to(self.reset_to)
             .reset((is_changed && idle.is_none()).then(default))
             .show(ui, |ui| match idle {
+                None if goes_here => ui.focus_first(field),
                 None => field(ui),
                 Some(why) => {
                     let dim = ui.style().palette.text_secondary;
                     ReadSlot::new(why).color(dim).show(ui);
                 }
             });
+        if goes_here {
+            // With the line that says what is wrong.
+            ui.scroll_to(row.rect.expand(row.rect.height()));
+        }
         ui.add_space(GAP);
         self.is_fixed = row.fix;
         // The label does not have what the search is for: here is where it is.
@@ -401,8 +438,10 @@ impl<'a> Rows<'a> {
 impl Span {
     /// The number as its field shows it.
     pub fn words(&self, number: f32) -> String {
-        let number = format_number(number, 0, self.decimals);
-        format!("{number}{}", unit_suffix(self.unit))
+        match decimals_of(self.unit) {
+            Some(_) => quantity(number, self.unit),
+            None => format_number(number, 0, self.decimals) + &unit_suffix(self.unit),
+        }
     }
 }
 
@@ -411,11 +450,17 @@ impl Span {
 pub(super) fn number(ui: &mut Ui, value: &mut f32, span: &Span) {
     let width = ui.available_size().x;
     let (from, to) = (*span.range.start(), *span.range.end());
-    let field = DragValue::new(value)
+    let field = DragValue::new(value);
+    let field = match decimals_of(span.unit) {
+        Some(_) => field,
+        None => {
+            let least = span.decimals.min(1);
+            field.decimals(span.decimals).min_decimals(least)
+        }
+    };
+    let field = field
         .speed(f64::from(to - from) / f64::from(width))
         .range(span.range.clone())
-        .decimals(span.decimals)
-        .min_decimals(span.decimals.min(1))
         .unit(span.unit)
         // Of a long range it says next to nothing, and with a sign the least is not the left.
         .range_line(from >= 0.0 && to - from <= RANGE_LINE_MOST)

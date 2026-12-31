@@ -3,6 +3,7 @@
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
+use crusty_gui::input::Key;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::{Elide, FontFamily};
@@ -16,6 +17,8 @@ use super::icons::{own_colors, paint_icon};
 pub(super) const ROW_H: f32 = 24.0;
 /// The name above those of one group.
 pub(super) const GROUP_H: f32 = 20.0;
+/// From the edge of a row to what is in it, also of the rows below the list.
+pub(super) const ROW_PAD: f32 = 8.0;
 const ICON: f32 = 16.0;
 /// Of what a list says that has no rows.
 const NOTHING_H: f32 = 72.0;
@@ -103,11 +106,13 @@ impl PickField<'_> {
             node.value = Some(self.script_value.to_string());
         }
         let style = ui.style();
-        let border = match focused || open || self.waits {
+        // Open is gray, as it is for every button with a list. Orange is the keyboard.
+        let border = match (focused && !open) || self.waits {
             true => style.palette.focus_ring,
             false => style.palette.stroke,
         };
         let fill = match resp.hovered {
+            _ if open => style.palette.selection_fill,
             true => style.palette.hover,
             false => style.palette.input,
         };
@@ -144,6 +149,11 @@ impl PickField<'_> {
     }
 }
 
+/// The row of an open list that the arrow keys are at, among those that the search finds,
+/// and what was searched then.
+#[derive(Clone, PartialEq)]
+struct Pointed(Option<usize>, String);
+
 /// Opens or closes the list `id`. One that opens has an empty search that takes the
 /// keyboard.
 pub(super) fn toggle(ui: &mut Ui, id: Id) {
@@ -152,6 +162,7 @@ pub(super) fn toggle(ui: &mut Ui, id: Id) {
     let memory = &mut ui.ctx_mut().memory;
     memory.data_insert(id.with("search"), String::new());
     memory.data_insert(id.with("focus"), opens);
+    memory.data_remove::<Pointed>(id.with("pointed"));
 }
 
 impl PickList<'_> {
@@ -166,9 +177,12 @@ impl PickList<'_> {
     ) -> Option<Picked<K>> {
         let id = self.id;
         let (search_id, focus_id) = (id.with("search"), id.with("focus"));
+        let pointed_id = id.with("pointed");
         let memory = &ui.ctx().memory;
         let mut search: String = memory.data_get(search_id).cloned().unwrap_or_default();
         let focus = memory.data_get(focus_id).copied().unwrap_or(false);
+        let last = memory.data_get::<Pointed>(pointed_id).cloned();
+        let mut pointed = None;
 
         let mut chosen = None;
         let mut field = None;
@@ -188,11 +202,6 @@ impl PickList<'_> {
             let found: Vec<_> = found
                 .filter(|(_, pick)| has(&pick.name) || has(&pick.words) || has(&pick.group))
                 .collect();
-            // Enter takes the first that the search finds.
-            let mut free = found.iter().filter(|(_, pick)| pick.blocked.is_none());
-            if let Some((_, first)) = free.next().filter(|_| is_submitted) {
-                chosen = (!wanted.is_empty()).then(|| Picked::This(first.key.clone()));
-            }
             // The one way back to nothing, out of the way of the search.
             let nothing = self.nothing.filter(|_| wanted.is_empty());
             let is_first = |at: usize| {
@@ -200,6 +209,40 @@ impl PickList<'_> {
                 !group(at).is_empty() && (at == 0 || group(at) != group(at - 1))
             };
             let groups = (0..found.len()).filter(|at| is_first(*at)).count();
+            // The list opens on the current one, and a search starts at the first it finds. Up
+            // and Down go on from there, and Enter takes it.
+            let head = usize::from(nothing.is_some());
+            let count = head + found.len();
+            let is_free = |at: usize| at < head || found[at - head].1.blocked.is_none();
+            let here = last.as_ref().filter(|last| last.1 == search);
+            let mut at = match here {
+                Some(last) => last.0.filter(|at| *at < count),
+                None if !wanted.is_empty() => (0..count).find(|at| is_free(*at)),
+                None if self.mixed => None,
+                None => match current {
+                    Some(key) => {
+                        (found.iter().position(|(_, it)| it.key == *key)).map(|at| at + head)
+                    }
+                    None => nothing.map(|_| 0),
+                },
+            };
+            let mut moved = here.is_none();
+            let pressed = |key| ui.ctx().input.key_pressed(key);
+            let next = match (pressed(Key::ArrowDown), pressed(Key::ArrowUp)) {
+                (true, _) => (at.map_or(0, |at| at + 1)..count).find(|at| is_free(*at)),
+                (_, true) => (0..at.unwrap_or(0)).rev().find(|at| is_free(*at)),
+                _ => None,
+            };
+            if next.is_some() {
+                (at, moved) = (next, true);
+            }
+            if let Some(at) = at.filter(|at| is_submitted && is_free(*at)) {
+                chosen = Some(match at.checked_sub(head) {
+                    Some(at) => Picked::This(found[at].1.key.clone()),
+                    None => Picked::Nothing,
+                });
+            }
+            pointed = Some(Pointed(at, search.clone()));
             let height = (found.len() + usize::from(nothing.is_some())) as f32 * ROW_H;
             let height = height + groups as f32 * GROUP_H;
             if found.is_empty() {
@@ -214,19 +257,27 @@ impl PickList<'_> {
                 }
             }
             let height = height.min(self.rows as f32 * ROW_H);
-            ScrollArea::new(height).spacing(0.0).show(ui, |ui| {
+            let mut area = ScrollArea::new(height).inset(0.0).spacing(0.0);
+            if let Some(at) = at.filter(|_| moved) {
+                let above = (0..found.len()).filter(|it| it + head <= at && is_first(*it));
+                let top = at as f32 * ROW_H + above.count() as f32 * GROUP_H;
+                // With what is beside it.
+                area = area.reveal(top - ROW_H, top + 2.0 * ROW_H);
+            }
+            area.show(ui, |ui| {
                 if let Some(name) = nothing {
                     let is_current = current.is_none() && !self.mixed;
-                    if nothing_row(ui, id.with("nothing"), name, is_current) {
+                    let marks = (is_current, at == Some(0));
+                    if nothing_row(ui, id.with("nothing"), name, marks) {
                         chosen = Some(Picked::Nothing);
                     }
                 }
-                for (at, &(place, pick)) in found.iter().enumerate() {
-                    if is_first(at) {
+                for (row, &(place, pick)) in found.iter().enumerate() {
+                    if is_first(row) {
                         group_row(ui, &pick.group);
                     }
-                    let is_current = current == Some(&pick.key);
-                    if pick_row(ui, id.with(("pick", place)), pick, is_current) {
+                    let marks = (current == Some(&pick.key), at == Some(row + head));
+                    if pick_row(ui, id.with(("pick", place)), pick, marks) {
                         chosen = Some(Picked::This(pick.key.clone()));
                     }
                 }
@@ -236,6 +287,9 @@ impl PickList<'_> {
         let memory = &mut ui.ctx_mut().memory;
         memory.data_insert(search_id, search);
         memory.data_insert(focus_id, clears);
+        if let Some(pointed) = pointed {
+            memory.data_insert(pointed_id, pointed);
+        }
         if chosen.is_some() {
             Popup::close(ui, id);
         }
@@ -260,7 +314,7 @@ fn row(
     id: Id,
     widget: &str,
     name: &str,
-    is_current: bool,
+    (is_current, has_keys): (bool, bool),
     is_free: bool,
 ) -> Option<(Rect, bool)> {
     let width = ui.available().width();
@@ -278,23 +332,23 @@ fn row(
     let style = ui.style();
     if is_current {
         ui.painter().selected_row(rect, 3.0, &style);
-    } else if resp.hovered && is_free {
+    } else if (resp.hovered || has_keys) && is_free {
         ui.painter().hovered_row(rect, 3.0, &style);
     }
     Some((rect, resp.clicked && is_free))
 }
 
-fn nothing_row(ui: &mut Ui, id: Id, name: &str, is_current: bool) -> bool {
-    let Some((rect, clicked)) = row(ui, id, name, name, is_current, true) else {
+fn nothing_row(ui: &mut Ui, id: Id, name: &str, marks: (bool, bool)) -> bool {
+    let Some((rect, clicked)) = row(ui, id, name, name, marks, true) else {
         return false;
     };
     let palette = ui.style().palette;
-    let color = match is_current {
+    let color = match marks.0 {
         true => palette.selection_text,
         false => palette.text_secondary,
     };
-    let x = rect.min.x + 8.0;
-    line_text(ui, x, rect, rect.max.x - 8.0 - x, name, color);
+    let x = rect.min.x + ROW_PAD;
+    line_text(ui, x, rect, rect.max.x - ROW_PAD - x, name, color);
     clicked
 }
 
@@ -306,20 +360,20 @@ pub(super) fn group_row(ui: &mut Ui, name: &str) {
     let (font, dim) = (style.fonts.small, style.palette.text_secondary);
     let (name, mono) = (name.to_uppercase(), FontFamily::Mono);
     let size = ui.painter().measure_text_family(&name, font, None, mono);
-    let at = Pos2::new(rect.min.x + 8.0, rect.max.y - 3.0 - size.y);
+    let at = Pos2::new(rect.min.x + ROW_PAD, rect.max.y - 3.0 - size.y);
     ui.painter().text_family(at, &name, font, dim, None, mono);
 }
 
-fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, is_current: bool) -> bool {
+fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, marks: (bool, bool)) -> bool {
     let is_free = pick.blocked.is_none();
-    let Some((rect, clicked)) = row(ui, id, &pick.widget, &pick.name, is_current, is_free) else {
+    let Some((rect, clicked)) = row(ui, id, &pick.widget, &pick.name, marks, is_free) else {
         return false;
     };
     if let Some(why) = pick.blocked.filter(|_| ui.contains_pointer(rect)) {
         show_tooltip_for(ui, rect, why);
     }
     let style = ui.style();
-    let mut x = rect.min.x + 8.0;
+    let mut x = rect.min.x + ROW_PAD;
     let center = Pos2::new(x + ICON * 0.5, rect.center().y);
     match pick.picture {
         Picture::Icon(Some(icon)) => paint_icon(ui, icon, center, ICON, own_colors(false)),
@@ -327,7 +381,7 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, is_current: bool) -> bool {
         Picture::Framed { image, icon, color } => framed(ui, center, image, icon, color),
     }
     x += ICON + 8.0;
-    let mut end = rect.max.x - 8.0;
+    let mut end = rect.max.x - ROW_PAD;
     // Why it cannot be picked is on the row: nobody has to point at each to learn it.
     let note = pick.note.as_deref().or(pick.blocked);
     if let Some(note) = note {
@@ -348,7 +402,7 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, is_current: bool) -> bool {
         ui.painter().text(at, &shown, font, dim, None);
         end = at.x - 8.0;
     }
-    let color = match is_current {
+    let color = match marks.0 {
         true => style.palette.selection_text,
         false if !is_free => style.palette.text_disabled,
         false => style.palette.text,

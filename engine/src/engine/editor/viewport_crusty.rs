@@ -1179,8 +1179,7 @@ fn pill_button(
 /// The line around the tool that has the keyboard.
 fn focus_ring(ui: &mut Ui, rect: Rect, rounding: Rounding) {
     let style = ui.style();
-    let (width, color) = (style.metrics.border, style.palette.focus_ring);
-    ui.painter().rect_stroke(rect, rounding, width, color);
+    ui.painter().focus_ring(rect, rounding, &style);
 }
 
 /// The name of a tool under it, for the pointer and for the keyboard.

@@ -152,7 +152,7 @@ fn add_menu(ui: &mut Ui, min: Pos2, ctx: &MainToolbarCtx, action: &mut MenuActio
         .ghost()
         .caret()
         .enabled(editing)
-        .toggled(Popup::is_open(ui, list))
+        .open(Popup::is_open(ui, list))
         .tooltip(match (editing, ctx.in_prefab) {
             (true, false) => "Add an entity to the scene",
             (true, true) => "Add an entity to the prefab",
@@ -375,7 +375,7 @@ fn play_options(
     let button = icon_button(icons, "caret-down", "v")
         .at(rect)
         .ghost()
-        .toggled(Popup::is_open(ui, popup))
+        .open(Popup::is_open(ui, popup))
         .tooltip("Play settings: how the game starts");
     if button.show(ui).clicked {
         Popup::toggle(ui, popup);

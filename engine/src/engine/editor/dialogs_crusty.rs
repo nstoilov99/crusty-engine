@@ -29,6 +29,7 @@ const ROW_GAP: f32 = 4.0;
 const WARNING_SIZE: f32 = 24.0;
 /// Of the labels of the import dialog.
 const IMPORT_LABEL_W: f32 = 130.0;
+const SAVE_LABEL_W: f32 = 70.0;
 
 /// It can be closed with its cross, too, if it has [`Window::open`].
 pub(super) fn dialog_window<'a>(title: &str, width: f32) -> Window<'a> {
@@ -202,38 +203,54 @@ pub(super) fn file_dialog<D>(
     field: impl FnOnce(&mut D) -> (&mut String, &mut bool),
     state: impl FnOnce(&D) -> NameState,
 ) -> Option<NameAnswer> {
-    question_with_name(ui, texts, browse, dialog, |_, _| {}, field, state)
+    question_with_name(ui, texts, browse, dialog, None, field, state)
 }
 
-/// `above` draws over the field of the name.
+/// Draws the rows above the name.
+type Above<'a, D> = &'a mut dyn FnMut(&mut Ui, &mut D);
+
+/// With rows `above` the name, all labels are at the left of their fields. A field that is
+/// alone has its label above it.
 fn question_with_name<D>(
     ui: &mut Ui,
     [title, does, prompt]: [&str; 3],
     browse: Option<Browse<'_>>,
     dialog: &mut D,
-    above: impl FnOnce(&mut Ui, &mut D),
+    above: Option<Above<'_, D>>,
     field: impl FnOnce(&mut D) -> (&mut String, &mut bool),
     state: impl FnOnce(&D) -> NameState,
 ) -> Option<NameAnswer> {
     let mut answer = None;
     let mut open = true;
-    dialog_window(title, 360.0).open(&mut open).show(ui, |ui| {
+    let (width, label_w) = match above {
+        Some(_) => (400.0, SAVE_LABEL_W),
+        None => (360.0, 0.0),
+    };
+    dialog_window(title, width).open(&mut open).show(ui, |ui| {
         let dim = ui.style().palette.text_secondary;
-        above(ui, dialog);
-        Label::new(prompt).color(dim).show(ui);
-        ui.name_next("name");
+        let is_alone = above.is_none();
+        if let Some(above) = above {
+            above(ui, dialog);
+        }
         let (name, just_opened) = field(dialog);
         let just_opened = std::mem::take(just_opened);
-        let out = match browse {
-            Some(browse) => PathField::new(title, name, browse)
+        let mut edit = |ui: &mut Ui| match browse {
+            Some(browse) => PathField::new(title, &mut *name, browse)
                 .relative_to(Path::new("."))
                 .alone(just_opened)
                 .show(ui),
-            None => TextEdit::new(name)
+            None => TextEdit::new(&mut *name)
                 .width(ui.available_size().x)
                 .keep_focus_on_submit(true)
                 .request_focus(just_opened)
                 .show_full(ui),
+        };
+        let out = if is_alone {
+            Label::new(prompt).color(dim).show(ui);
+            ui.name_next("name");
+            edit(ui)
+        } else {
+            save_row(prompt).name("name").show(ui, &mut edit).inner
         };
         // Also when the name does not have the focus.
         if out.cancelled || ui.ctx().input.key_pressed(Key::Escape) {
@@ -244,15 +261,21 @@ fn question_with_name<D>(
         if out.submitted && free {
             answer = Some(NameAnswer::Save);
         }
-        if let NameState::Blocked(text) | NameState::Taken(text) = &state {
-            ui.add_space(4.0);
-            Note::new(text).warning().show(ui);
+        if let NameState::Blocked(_) | NameState::Taken(_) = &state {
+            let style = ui.style();
+            ui.painter().warning_edge(out.response.rect, &style);
         }
-        if let NameState::Goes(path) = &state {
-            ui.add_space(4.0);
-            Label::new(path).color(dim).show(ui);
-        }
-        ui.add_space(12.0);
+        ui.add_space(4.0);
+        below(ui, label_w, f32::MAX, |ui| match &state {
+            NameState::Blocked(text) | NameState::Taken(text) => {
+                Note::new(text).warning().show(ui);
+            }
+            NameState::Goes(path) => {
+                Label::new(path).color(dim).show(ui);
+            }
+            NameState::Free | NameState::Incomplete => {}
+        });
+        ui.add_space(4.0);
         let (button, gives) = match state {
             NameState::Taken(_) => (Button::new("Replace").danger(), NameAnswer::Replace),
             _ => {
@@ -270,6 +293,11 @@ fn question_with_name<D>(
     answer.or((!open).then_some(NameAnswer::Cancel))
 }
 
+/// A row of a dialog that saves something.
+fn save_row(label: &str) -> FormRow<'_> {
+    FormRow::new(label).label_width(SAVE_LABEL_W).no_reset()
+}
+
 /// The field for a folder below the content folder.
 fn content_folder(ui: &mut Ui, id: &str, folder: &mut String) {
     PathField::new(id, folder, Browse::Folder)
@@ -280,24 +308,20 @@ fn content_folder(ui: &mut Ui, id: &str, folder: &mut String) {
 /// Save Scene As: folder and filename entry. Sets `dlg.commit` on Save, Replace or Enter;
 /// returns true when the dialog should close without saving (Cancel/Escape).
 pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
-    let above = |ui: &mut Ui, dlg: &mut SaveAsDialog| {
-        let dim = ui.style().palette.text_secondary;
-        Label::new("Folder").color(dim).show(ui);
-        ui.named_field("folder", |ui| {
+    let mut above = |ui: &mut Ui, dlg: &mut SaveAsDialog| {
+        let why = dlg.folder_problem();
+        let row = save_row("Folder").name("folder").warning(why);
+        row.show(ui, |ui| {
             content_folder(ui, "folder of a scene", &mut dlg.folder);
         });
-        if let Some(why) = dlg.folder_problem() {
-            ui.add_space(4.0);
-            ui.named("folder", |ui| Note::new(why).warning().show(ui));
-        }
-        ui.add_space(8.0);
+        ui.add_space(ROW_GAP);
     };
     let answer = question_with_name(
         ui,
         ["Save Scene As", "Save", "Name"],
         None,
         dlg,
-        above,
+        Some(&mut above),
         |dlg| (&mut dlg.filename, &mut dlg.just_opened),
         |dlg| match (dlg.relative_path(), dlg.conflict()) {
             (None, _) => NameState::Incomplete,
@@ -402,8 +426,6 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
                     .speed(0.01)
                     .range(0.001..=1000.0)
                     .range_line(false)
-                    .decimals(3)
-                    .min_decimals(0)
                     .unit("m")
                     .width(width)
                     .show(ui);
@@ -461,32 +483,34 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
             }
         }
 
-        row("Folder", "Below the content folder").show(ui, |ui| {
+        let why = "It has to be a folder in the content folder.";
+        let folder = row("Folder", "Below the content folder").name("folder");
+        let folder = folder.warning(state.target().is_none().then_some(why));
+        folder.show(ui, |ui| {
             content_folder(ui, "folder of an import", &mut state.target_folder);
         });
         ui.add_space(ROW_GAP);
         let target = state.target();
         let is_there = target.as_deref().is_some_and(asset_source::exists);
-        below(ui, IMPORT_LABEL_W, f32::MAX, |ui| match &target {
-            Some(path) => {
+        if let Some(path) = &target {
+            below(ui, IMPORT_LABEL_W, f32::MAX, |ui| {
                 Note::new(&format!("content/{path}")).show(ui);
                 if is_there {
                     ui.add_space(ROW_GAP);
                     let text = "A file with this name exists. Importing replaces it.";
                     ui.named("folder", |ui| Note::new(text).warning().show(ui));
                 }
-            }
-            None => {
-                let text = "It has to be a folder in the content folder.";
-                ui.named("folder", |ui| Note::new(text).warning().show(ui));
-            }
-        });
+            });
+        }
         ui.add_space(4.0);
-        let does = if is_there { "Replace File" } else { "Import" };
         let why = target
             .is_none()
             .then_some("Choose a folder in the content folder");
-        let imports = Button::new(does).primary().blocked(why);
+        let imports = match is_there {
+            true => Button::new("Replace File").danger(),
+            false => Button::new("Import").primary(),
+        };
+        let imports = imports.blocked(why);
         let bar = ButtonBar::new().right(Button::new("Cancel")).right(imports);
         match bar.show(ui) {
             Some(0) => action = ImportDialogAction::Cancel,

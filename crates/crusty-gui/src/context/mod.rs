@@ -309,16 +309,20 @@ impl Context {
         // Tab / Shift-Tab moves keyboard focus among widgets that registered
         // as focusable this frame. Handled here, after the whole UI has been
         // built, so the focus order is complete; the change lands next frame.
+        let mut focus_moved = false;
         if let Some(tab) = self.input.key_presses.iter().find(|k| k.key == Key::Tab) {
             let backward = tab.modifiers.contains(Modifiers::SHIFT);
             self.memory.focus_next(backward, self.hovered_area);
+            focus_moved = true;
         }
         // Widget-requested focus moves (arrow-key list navigation, combo
         // "enter the dropdown"); same deferred handling as Tab.
         if let Some(scope) = self.memory.focus_scope_requested.take() {
             self.memory.focus_first_in_scope(scope);
+            focus_moved = true;
         } else if let Some(backward) = self.memory.focus_move_requested.take() {
             self.memory.focus_next(backward, self.hovered_area);
+            focus_moved = true;
         }
         // The engine seam: does the UI claim this frame's pointer/keyboard,
         // or may the host route them to the scene underneath?
@@ -332,6 +336,7 @@ impl Context {
             tree.end_frame();
         }
         self.memory.end_frame(8);
+        self.memory.focus_moved = focus_moved;
         self.inside_frame = false;
         self.frame_index = self.frame_index.wrapping_add(1);
         debug_assert!(

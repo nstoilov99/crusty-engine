@@ -7,6 +7,7 @@ use crusty_gui::input::Modifiers;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
+use crusty_gui::widgets::quantity;
 
 pub(super) const RULER_H: f32 = 22.0;
 /// Room at both sides, so that the first and the last moment can be taken by the pointer.
@@ -134,7 +135,7 @@ impl Timeline {
         if x < ruler.min.x || x > ruler.max.x {
             return None;
         }
-        let text = format!("{now:.*} s", self.decimals().max(2));
+        let text = quantity(now, "s");
         let font = ui.style().fonts.small;
         let mono = FontFamily::Mono;
         let width = ui.painter().measure_text_family(&text, font, None, mono).x + 10.0;

@@ -19,6 +19,8 @@ pub(super) const FIELD_H: f32 = 24.0;
 /// Of the column at the end, for the arrow back or the button that takes something out.
 pub(super) const END_W: f32 = 24.0;
 pub(super) const GAP: f32 = 4.0;
+/// Of the line that a label has above its field, where the column is too narrow for that.
+pub(super) const LABEL_ABOVE_H: f32 = 20.0;
 /// Between the edges of a panel and what is in it.
 pub(super) const MARGIN: f32 = 8.0;
 

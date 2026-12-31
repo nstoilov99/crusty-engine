@@ -2,9 +2,24 @@ use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
 use crate::context::Ui;
+use crate::layer::Order;
 use crate::math::{Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
-use crate::text::FontFamily;
+use crate::text::{Elide, FontFamily};
+
+/// The widest it gets. A longer text goes on in the next line.
+const MOST_W: f32 = 320.0;
+const PAD: Vec2 = Vec2::new(10.0, 8.0);
+/// Between two parts of it.
+const LINE_GAP: f32 = 3.0;
+/// The least room between it and the edge of the screen.
+const MARGIN: f32 = 4.0;
+/// Under something as narrow as this it is in the middle, and else at the pointer.
+const NARROW: f32 = 160.0;
+/// Something higher than this is no control but a view: it is at the pointer there.
+const TALL: f32 = 160.0;
+/// A panel with less width than this has its rows on top of each other, and room beside it.
+const PANEL: f32 = 480.0;
 
 /// Hover delay before a tooltip appears.
 const DELAY: f64 = 0.4;
@@ -14,10 +29,12 @@ const UNDER_GAP: f32 = 6.0;
 const BESIDE_GAP: f32 = 8.0;
 
 /// Structured tooltip: title, optional secondary meta line ("Mesh · 75.2 KB")
-/// and optional mono path line. Single instance app-wide — when several
+/// and optional mono path line. The first line of the title is the name of the thing and its
+/// key, and what comes after it is quieter. Single instance app-wide — when several
 /// hovered widgets request one in the same frame, the last request (the
 /// topmost widget) wins; it appears after the pointer rests 400 ms on the
-/// same anchor, cursor-anchored and clamped to the screen.
+/// same anchor. It is under the thing, not at the pointer, and beside the menu or the list
+/// if the thing is a row of one: the rows below are what one goes to next.
 pub struct Tooltip {
     title: String,
     meta: Option<String>,
@@ -67,6 +84,16 @@ impl Tooltip {
     pub fn left_of(mut self, edge: f32) -> Self {
         self.left_of = Some(edge);
         self
+    }
+
+    /// About a row of a form or of a list: in a narrow panel it is at the left of that, and
+    /// else under the row.
+    pub fn of_row(self, ui: &Ui) -> Self {
+        let panel = ui.clip_rect();
+        match panel.width() <= PANEL {
+            true => self.left_of(panel.min.x),
+            false => self,
+        }
     }
 
     /// Request this tooltip while the pointer hovers `rect`.
@@ -121,103 +148,100 @@ impl Tooltip {
     /// `about`: what the pointer rests on.
     fn paint(self, ui: &mut Ui, pointer: Pos2, about: Option<Rect>) {
         let style = ui.style();
-        let title_font = style.fonts.body;
-        let sub_font = style.fonts.small;
-        let line_gap = 3.0;
-        let pad = Vec2::new(10.0, 8.0);
-
-        let title_size = ui.text_mut().measure(&self.title, title_font, None);
-        let meta_size = self
-            .meta
-            .as_ref()
-            .map(|m| ui.text_mut().measure(m, sub_font, None));
-        let path_size = self.path.as_ref().map(|p| {
-            ui.text_mut()
-                .measure_family(p, sub_font, None, FontFamily::Mono)
+        let palette = style.palette;
+        let (body, small) = (style.fonts.body, style.fonts.small);
+        let most = MOST_W - PAD.x * 2.0;
+        let (first, rest) = match self.title.split_once('\n') {
+            Some((first, rest)) => (first, Some(rest)),
+            None => (&*self.title, None),
+        };
+        let (plain, mono) = (FontFamily::Ui, FontFamily::Mono);
+        // A path has no spaces to break it at, and its end says the most.
+        let path = self.path.as_ref().map(|path| {
+            let mut painter = ui.painter();
+            painter.elide_family(path, small, most, Elide::Start, mono)
         });
-
-        let mut content = title_size;
-        for extra in [meta_size, path_size].into_iter().flatten() {
-            content.x = content.x.max(extra.x);
-            content.y += line_gap + extra.y;
+        let parts = [
+            Some((first, body, plain, palette.text)),
+            rest.map(|rest| (rest, body, plain, palette.text_secondary)),
+            (self.meta.as_deref()).map(|meta| (meta, small, plain, palette.text_secondary)),
+            (path.as_deref()).map(|path| (path, small, mono, palette.text_mono)),
+        ];
+        let mut parts: Vec<_> = parts.into_iter().flatten().map(|it| (it, 0.0)).collect();
+        let mut content = Vec2::new(0.0, -LINE_GAP);
+        for ((text, font, family, _), height) in &mut parts {
+            let mut painter = ui.painter();
+            let size = painter.measure_text_family(text, *font, Some(most), *family);
+            *height = size.y;
+            content.x = content.x.max(size.x.ceil());
+            content.y += LINE_GAP + size.y;
         }
-        let tip_size = content + pad * 2.0;
+        let at = self.place(ui, content + PAD * 2.0, pointer, about);
+        let tip = Rect::from_min_size(at, content + PAD * 2.0);
 
-        // Cursor-anchored; slide left at the right edge, flip above the
-        // pointer at the bottom edge.
-        let screen = ui.ctx().screen_rect();
-        let margin = 4.0;
-        let x = self
-            .under
-            .map_or(pointer.x + 12.0, |r| r.center().x - tip_size.x * 0.5)
-            .round()
-            .min(screen.max.x - tip_size.x - margin)
-            .max(screen.min.x + margin);
-        let below = self.under.map(|r| r.max.y + UNDER_GAP);
-        let below = below.or(self.outside.map(|r| r.max.y + margin));
-        let mut y = below.unwrap_or(pointer.y + 18.0);
-        if y + tip_size.y > screen.max.y - margin {
-            let above = self.under.map(|r| r.min.y - UNDER_GAP);
-            let above = above.or(self.outside.map(|r| r.min.y - margin));
-            y = above.unwrap_or(pointer.y - 8.0) - tip_size.y;
+        let ground = palette.elevated.with_alpha(palette.popover_alpha);
+        let shape = RectShape::fill(tip, style.rounding.small, ground)
+            .with_stroke(style.metrics.border, palette.stroke_strong);
+        ui.ctx_mut().overlay_paint.push(PaintCmd::Rrect(shape));
+        let mut cursor = tip.min + PAD;
+        let mut painter = ui.overlay_painter();
+        for ((text, font, family, color), height) in parts {
+            painter.text_family(cursor, text, font, color, Some(most), family);
+            cursor.y += height + LINE_GAP;
         }
-        let y = y.max(screen.min.y + margin);
-        let beside = self.left_of.zip(about).and_then(|(edge, about)| {
-            let x = edge - BESIDE_GAP - tip_size.x;
-            let y = about.min.y.min(screen.max.y - tip_size.y - margin);
-            (x >= screen.min.x + margin).then(|| Pos2::new(x, y.max(screen.min.y + margin)))
-        });
-        let tip_rect = Rect::from_min_size(beside.unwrap_or(Pos2::new(x, y)), tip_size);
+    }
 
-        ui.ctx_mut().overlay_paint.push(PaintCmd::Rrect(
-            RectShape::fill(
-                tip_rect,
-                style.rounding.small,
-                style
-                    .palette
-                    .elevated
-                    .with_alpha(style.palette.popover_alpha),
-            )
-            .with_stroke(style.metrics.border, style.palette.stroke_strong),
-        ));
-
-        let mut cursor = tip_rect.min + pad;
-        let Ui { ctx, text, .. } = ui;
-        text.add_text(
-            &mut ctx.overlay_paint,
-            &self.title,
-            title_font,
-            cursor,
-            style.palette.text,
-            None,
-        );
-        cursor.y += title_size.y + line_gap;
-        if let Some(meta) = &self.meta {
-            text.add_text(
-                &mut ctx.overlay_paint,
-                meta,
-                sub_font,
-                cursor,
-                style.palette.text_secondary,
-                None,
-            );
-            cursor.y += meta_size.expect("measured above").y + line_gap;
+    /// Where it is, `size` large.
+    fn place(&self, ui: &Ui, size: Vec2, pointer: Pos2, about: Option<Rect>) -> Pos2 {
+        let screen = ui.ctx().screen_rect().shrink(MARGIN);
+        let across = |x: f32| x.round().min(screen.max.x - size.x).max(screen.min.x);
+        let down = |y: f32| y.min(screen.max.y - size.y).max(screen.min.y);
+        // The menu or the list that the thing is in, and the panel that it is a row of.
+        let of_menu = ui.area().and_then(|id| ui.ctx().memory.area(id));
+        let of_menu = of_menu.filter(|area| area.order == Order::Tooltip);
+        let of_menu = of_menu.map(|area| Rect::from_min_size(area.pos, area.size));
+        if let Some((beside, about)) = of_menu.zip(about) {
+            let right = beside.max.x + BESIDE_GAP;
+            let left = beside.min.x - BESIDE_GAP - size.x;
+            let x = match right + size.x <= screen.max.x {
+                true => Some(right),
+                false => (left >= screen.min.x).then_some(left),
+            };
+            if let Some(x) = x {
+                return Pos2::new(x, down(about.min.y));
+            }
         }
-        if let Some(path) = &self.path {
-            text.add_text_family(
-                &mut ctx.overlay_paint,
-                path,
-                sub_font,
-                cursor,
-                style.palette.text_mono,
-                None,
-                FontFamily::Mono,
-            );
+        if let Some((edge, about)) = self.left_of.zip(about) {
+            let x = edge - BESIDE_GAP - size.x;
+            if x >= screen.min.x {
+                return Pos2::new(x, down(about.min.y));
+            }
         }
+        let item = self.under.or(self.outside);
+        let item = item.or(about.filter(|about| about.height() <= TALL));
+        let Some(item) = item else {
+            let below = pointer.y + 18.0;
+            let y = match below + size.y <= screen.max.y {
+                true => below,
+                false => pointer.y - 8.0 - size.y,
+            };
+            return Pos2::new(across(pointer.x + 12.0), y.max(screen.min.y));
+        };
+        let x = match self.under.is_some() || item.width() <= NARROW {
+            true => item.center().x - size.x * 0.5,
+            false => (pointer.x - 12.0).min(item.max.x - size.x).max(item.min.x),
+        };
+        let below = item.max.y + UNDER_GAP;
+        let y = match below + size.y <= screen.max.y {
+            true => below,
+            false => item.min.y - UNDER_GAP - size.y,
+        };
+        Pos2::new(across(x), y.max(screen.min.y))
     }
 }
 
-/// Plain single-line tooltip while the pointer hovers `rect`.
+/// Plain tooltip while the pointer hovers `rect`. After its first line, the name and the key,
+/// it is quieter.
 pub fn show_tooltip_for(ui: &mut Ui, rect: Rect, text: &str) {
     Tooltip::new(text).show_for(ui, rect);
 }

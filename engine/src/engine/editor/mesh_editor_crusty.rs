@@ -233,6 +233,7 @@ fn details(
             }
             let field = AssetSlot {
                 window_thumbs: float_thumbs,
+                ends_like_rows: true,
                 ..AssetSlot::new(pid, &slot.name, &[AssetType::Material])
             };
             let area = Rect::from_min_size(
@@ -276,34 +277,29 @@ fn details(
     if is_source(&path) {
         section(ui, "Import", |ui| {
             let h = ui.style().metrics.control_height;
-            FormRow::new("Source")
-                .label_width(102.0)
-                .no_reset()
-                .show(ui, |ui| {
-                    let file = Rect::from_min_size(
-                        ui.cursor(),
-                        Vec2::new(ui.available_size().x - h - 6.0, h),
-                    );
-                    let file = ui.allocate(file.size());
-                    ReadSlot::new(asset_label(&path))
-                        .why(&path)
-                        .show_in(ui, file);
-                    ui.name_next("reveal source");
-                    if Button::new("")
-                        .icon(icons.get("folder-open").copied())
-                        .exact_size(Vec2::splat(h))
-                        .ghost()
-                        .tooltip("Show source in file manager")
-                        .show(ui)
-                        .clicked
-                    {
-                        asset_browser
-                            .events
-                            .push(AssetBrowserEvent::RevealInExplorer {
-                                path: path.clone().into(),
-                            });
-                    }
-                });
+            FormRow::new("Source").label_width(102.0).show(ui, |ui| {
+                let file =
+                    Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x - h - 6.0, h));
+                let file = ui.allocate(file.size());
+                ReadSlot::new(asset_label(&path))
+                    .why(&path)
+                    .show_in(ui, file);
+                ui.name_next("reveal source");
+                if Button::new("")
+                    .icon(icons.get("folder-open").copied())
+                    .exact_size(Vec2::splat(h))
+                    .ghost()
+                    .tooltip("Show source in file manager")
+                    .show(ui)
+                    .clicked
+                {
+                    asset_browser
+                        .events
+                        .push(AssetBrowserEvent::RevealInExplorer {
+                            path: path.clone().into(),
+                        });
+                }
+            });
             import_fields(
                 ui,
                 &mut changes.settings,
@@ -377,8 +373,6 @@ fn import_fields(
             .speed(0.01)
             .range(0.001..=1000.0)
             .range_line(false)
-            .decimals(3)
-            .min_decimals(0)
             .unit("×")
             .width(if presets { room - 76.0 } else { room })
             .show(ui);

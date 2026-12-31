@@ -18,6 +18,7 @@ use crusty_gui::widgets::{show_tooltip_for, Button, EmptyState, ScrollArea, Sear
 use super::asset_browser::AssetBrowserPanel;
 use super::dialogs_crusty::confirm_dialog;
 use super::editor_prefs::{EditorPrefs, PREFS_FILE};
+use super::field_errors::{error_link, FieldError};
 use super::input_editors_crusty::input_page_dialogs;
 use super::input_labels::active_on;
 use super::input_page::InputPage;
@@ -88,6 +89,8 @@ pub struct SettingsState {
     /// The Input page, saved with the others but in its own file.
     input: InputPage,
     project_history: SettingsHistory<Project>,
+    /// The field that the link of the footer leads to.
+    goes_to: Option<&'static str>,
     /// Why the last save of the project did not work.
     save_error: Option<String>,
     to_apply: bool,
@@ -136,6 +139,7 @@ impl SettingsState {
     ) -> Self {
         Self {
             input: InputPage::new(input),
+            goes_to: None,
             save_error: None,
             to_apply: false,
             prefs_applied: prefs.clone(),
@@ -298,11 +302,20 @@ impl SettingsState {
     }
 
     /// Save the pages of Project Settings that changed: `project.ron` (+
-    /// exported net_config passthrough) and the input actions; Ctrl+S path.
+    /// exported net_config passthrough) and the input actions; Ctrl+S path. Nothing is saved
+    /// while a value in it breaks something: the footer of the window has a link to that one.
     pub fn save_project(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(error) = self.project_errors().first() {
+            return Err(format!("{} first", error.link(&project_pages::PAGES)).into());
+        }
         let result = self.write_project();
         self.save_error = result.as_ref().err().map(ToString::to_string);
         result
+    }
+
+    /// What cannot be saved, on all pages.
+    fn project_errors(&self) -> Vec<FieldError> {
+        project_pages::errors(&self.project)
     }
 
     fn write_project(&mut self) -> Result<(), Box<dyn std::error::Error>> {
@@ -420,7 +433,7 @@ fn page_list(ui: &mut Ui, area: Rect, rows: &Rows, changed: &str) -> Option<usiz
             let found = found.to_string();
             let width = ui.painter().measure_text(&found, line, None).x;
             text(ui, row.max.x - 8.0 - width, &found, color);
-        } else if let Some(why) = &rows.problems[at] {
+        } else if let Some(why) = rows.problem_of(at) {
             let center = Pos2::new(row.max.x - 14.0, row.center().y);
             let around = Rect::from_center_size(center, Vec2::splat(PAGE_H));
             if let Some(icon) = ui.ctx().icons.warning {
@@ -748,7 +761,8 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
         // The plugin of the page can be off now.
         let selected = state.project_page.min(pages.len() - 1);
         let search = state.project_search.clone();
-        let mut rows = Rows::new(&search, &pages, selected, "the saved value");
+        let mut rows = Rows::new(&search, &pages, selected, "the saved value")
+            .errors(state.project_errors(), state.goes_to.take());
         project_pages::show(ui, shell.content, &mut rows, state_parts(state), &mut ctx);
         if rows.found_nothing() {
             nothing_found(ui, shell.content, &mut state.project_search);
@@ -808,13 +822,18 @@ fn project_footer(
         state.project_history.can_redo(),
     ];
     let step = buttons.undo_redo(ui, ctx.icons, ctx.keymap, can);
+    let errors = state.project_errors();
     let nothing = (!dirty).then_some("All changes are saved");
+    let wrong = errors
+        .first()
+        .map(|error| error.link(&project_pages::PAGES));
+    let wrong = wrong.map(|link| format!("{link} first"));
     let keys = ctx.keymap.chord_label(Action::SAVE);
     let keys = keys.map_or(String::new(), |keys| format!(" ({keys})"));
     let save = Button::new("Save").primary();
     let save = save
         .tooltip(format!("Save all pages{keys}"))
-        .blocked(nothing);
+        .blocked(wrong.as_deref().or(nothing));
     if buttons.show(ui, save, "Save", 84.0) {
         let _ = state.save_project();
     }
@@ -825,6 +844,18 @@ fn project_footer(
         state.input.revert();
     }
 
+    if !errors.is_empty() {
+        let room = Rect::from_min_max(
+            Pos2::new(buttons.left, footer.min.y),
+            Pos2::new(buttons.right, footer.max.y),
+        );
+        if let Some(error) = error_link(ui, room, &errors, &project_pages::PAGES) {
+            state.project_page = error.page;
+            state.project_search.clear();
+            state.goes_to = Some(error.field);
+        }
+        return step;
+    }
     let status = super::theme::Palette::invariant_status();
     let files = [
         state.is_project_file_dirty().then_some(PROJECT_FILE),

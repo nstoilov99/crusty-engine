@@ -52,6 +52,19 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
             // Ask any enclosing popup to close itself.
             ui.ctx_mut().memory.popup_close_requested = true;
         }
+        let is_selected = *self.value == self.option;
+        // The list opens on what is chosen now.
+        let opens = &mut ui.ctx_mut().memory.list_opens;
+        if let Some(takes_keys) = opens.take_if(|_| is_selected) {
+            // With the rows beside it.
+            ui.scroll_to(rect.expand(rect.height()));
+            if takes_keys {
+                ui.ctx_mut().memory.focused_widget = Some(id);
+            }
+        }
+        if focused && ui.ctx().memory.focus_moved {
+            ui.scroll_to(rect);
+        }
         if focused {
             if ui.ctx().input.key_pressed(crate::input::Key::ArrowDown) {
                 ui.ctx_mut().memory.focus_move_requested = Some(false);
@@ -61,7 +74,6 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
             }
         }
 
-        let is_selected = *self.value == self.option;
         let rounding = style.rounding.small;
         let mut painter = ui.painter();
         if is_selected {
@@ -87,15 +99,6 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
             rect.min.x + 8.0,
             rect.min.y + (rect.height() - label_size.y) * 0.5,
         );
-        // ✓ marks the current value (right-aligned) — the fill alone can
-        // read as "hovered" in a long list.
-        let check = is_selected.then(|| {
-            let size = ui.text_mut().measure("\u{2713}", style.fonts.body, None);
-            Pos2::new(
-                rect.max.x - 8.0 - size.x,
-                rect.min.y + (rect.height() - size.y) * 0.5,
-            )
-        });
         let Ui { ctx, text, .. } = ui;
         text.add_text(
             &mut ctx.paint,
@@ -105,16 +108,6 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
             text_color,
             None,
         );
-        if let Some(check_pos) = check {
-            text.add_text(
-                &mut ctx.paint,
-                "\u{2713}",
-                style.fonts.body,
-                check_pos,
-                text_color,
-                None,
-            );
-        }
 
         if let Some(node) = ui.record(
             id,

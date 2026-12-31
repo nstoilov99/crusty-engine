@@ -372,7 +372,7 @@ fn clip_row(ui: &mut Ui, doc: &mut ClipDoc) {
     let row = FormRow::new("Clip")
         .help("This file has several")
         .label_width(label_width(ui.available_size().x));
-    row.no_reset().show(ui, |ui| {
+    row.show(ui, |ui| {
         ComboBox::new("clip of the file")
             .selected_text(&names[shown])
             .width(ui.available_size().x)

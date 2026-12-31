@@ -15,6 +15,8 @@ use crate::paint::{PaintCmd, RectShape, TextureId};
 use crate::style::Style;
 use crate::text::{Elide, TextRenderer};
 
+/// How wide the ring of the keyboard is.
+const FOCUS_W: f32 = 1.5;
 /// How far the line under a selected segment stops short of its sides.
 const SEGMENT_LINE_INSET: f32 = 6.0;
 
@@ -170,6 +172,18 @@ impl<'a> Painter<'a> {
         });
     }
 
+    /// Around the control that has the keyboard, outside of it: also on a selected one its fill
+    /// and its border stay as they are. A field has the colour in its own border instead, and a
+    /// row of a list, which others touch, has it inside.
+    pub fn focus_ring(&mut self, rect: Rect, rounding: impl Into<Rounding>, style: &Style) {
+        let mut round = rounding.into();
+        for corner in [&mut round.nw, &mut round.ne, &mut round.se, &mut round.sw] {
+            *corner += FOCUS_W;
+        }
+        let around = rect.expand(FOCUS_W);
+        self.rect_stroke(around, round, FOCUS_W, style.palette.focus_ring);
+    }
+
     // ── selection ────────────────────────────────────────────────────────
 
     /// Behind a selected row: the neutral selection surface, and an accent
@@ -179,6 +193,13 @@ impl<'a> Painter<'a> {
         let mut line = rect;
         line.max.x = line.min.x + style.metrics.edge_accent;
         self.rect_filled(line, 0.0, style.palette.accent_active);
+    }
+
+    /// Around a field with a wrong value. As thick as the edge of one that is typed in, which
+    /// it covers: what is wrong matters more.
+    pub fn warning_edge(&mut self, field: Rect, style: &Style) {
+        let width = style.metrics.border * 1.5;
+        self.rect_stroke(field, style.rounding.widget, width, style.palette.warning);
     }
 
     /// Behind a row that the pointer is on and that is not selected: weaker than the selection,

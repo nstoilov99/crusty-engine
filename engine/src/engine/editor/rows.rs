@@ -12,7 +12,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
-    show_tooltip_for, unit_suffix, Button, Checkbox, ColorField, ComboBox, DragValue,
+    decimals_of, show_tooltip_for, unit_suffix, Button, Checkbox, ColorField, ComboBox, DragValue,
     EyedropperState, Popup, SelectableValue, TextEdit, MIXED,
 };
 use glam::Quat;
@@ -25,7 +25,7 @@ use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_de
 use super::pick_list::{line_text, Pick, PickField, PickList, Picked};
 use super::row_layout::{
     axis_colors, center_checkbox, draw_label, label_width, sentence, End, LabelOf, END_W, FIELD_H,
-    GAP,
+    GAP, LABEL_ABOVE_H,
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
@@ -38,8 +38,6 @@ const RANGE_SPAN: f64 = 200.0;
 /// A field with less room than this shows too little of its number. Three of them have
 /// that much beside the label in a panel that is 340 wide.
 const NARROW: f32 = 50.0;
-/// Of the line that a label has above its numbers.
-const LABEL_ABOVE_H: f32 = 20.0;
 /// The same for a checkbox with a letter.
 const NARROW_SWITCH: f32 = 34.0;
 
@@ -447,7 +445,10 @@ fn vector(
         let (before, mixed) = (*number, mixed[place]);
         let width = if place == last { most } else { each };
         let field = look(drag(ui, DragValue::new(number)).width(width)).mixed(mixed);
-        let field = field.unit(if place == last { unit } else { "" });
+        let field = match place == last {
+            true => field.unit(unit),
+            false => field.unit_elsewhere(unit),
+        };
         let out = match axes.get(place) {
             Some((name, color)) => {
                 ui.name_next(&name.to_lowercase());
@@ -1488,10 +1489,14 @@ fn number(
     let (min, max) = limits(range);
     let span = span_of(range);
     let speed = speed_of(value.into(), range, least_speed);
-    let out = drag(ui, DragValue::new(&mut value))
+    let field = drag(ui, DragValue::new(&mut value));
+    let field = match decimals_of(unit) {
+        Some(_) => field,
+        None => field.min_decimals(1),
+    };
+    let out = field
         .speed(span.map_or(speed, |span| span / f64::from(width)))
         .range_line(span.is_some())
-        .min_decimals(if unit == "\u{b0}" { 0 } else { 1 })
         .range(min..=max)
         .unit(unit)
         .width(width)
@@ -2097,14 +2102,17 @@ mod tests {
         // As a rotation, it is 180, 60 and 180 degrees.
         screen.fill("Turn/y", "120");
         (0..30).for_each(|_| screen.frame(vec![]));
-        assert_eq!((&*shown(&screen, "x"), &*shown(&screen, "y")), ("0", "120"));
+        assert_eq!(
+            (&*shown(&screen, "x"), &*shown(&screen, "y")),
+            ("0.0", "120.0")
+        );
 
         // A small one is not mistaken for none.
         screen.click("Turn/reset");
         screen.fill("Turn/x", "0.5");
         screen.click("Turn/reset");
         screen.fill("Turn/y", "10");
-        assert_eq!(shown(&screen, "x"), "0");
+        assert_eq!(shown(&screen, "x"), "0.0");
     }
 
     #[test]
