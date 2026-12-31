@@ -22,7 +22,7 @@
             guid: Some("c8f6d8b7-6625-5403-95bc-ffadcb4f6968"),
             components: [
                 (type: "Transform", position: (3.4, 2.5, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.3, 0.3, 20.0)),
-                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/dark.material"]),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/dark.material"]),
             ],
         ),
         (
@@ -30,7 +30,7 @@
             guid: Some("420992b1-4cc2-560d-bb5f-a182621b3fd9"),
             components: [
                 (type: "Transform", position: (0.0, 0.0, 24.0), rotation: (0.18084, 0.16534, 0.0672, 0.96718), scale: (1.2, 1.2, 1.2)),
-                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["scenes/bench/red.material"]),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/red.material"]),
                 (type: "RigidBody", body_type: "Dynamic", mass: 1.0),
                 (type: "Collider", shape: {"type": "Cuboid", "half_extents": (0.6, 0.6, 0.6)}),
             ],

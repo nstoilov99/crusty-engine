@@ -66,3 +66,5 @@ editor_graph_state.ron
 
 # What imports make, made again when it is missing
 /.cache/
+/tests/visual/project/.cache/
+/tests/visual/project/.saving/

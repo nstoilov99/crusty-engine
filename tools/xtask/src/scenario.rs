@@ -68,6 +68,10 @@ pub struct Scenario {
     /// The scene is that of `cargo xtask big-world`, in its small size.
     #[serde(default)]
     pub big_world: Option<Small>,
+    /// The scene is of another project, in this folder: one that is made for a test
+    /// would show in the game's content and in the editor.
+    #[serde(default)]
+    pub project: Option<String>,
 }
 
 /// How much a scenario must look like another one.
@@ -130,6 +134,7 @@ impl Scenario {
             && self.replay.is_none()
             && self.writes.is_empty()
             && self.big_world.is_none()
+            && self.project.is_none()
             && !of_the_harness
     }
 
@@ -210,6 +215,14 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
                 "scenario {name} writes, and has no replay to do so"
             ));
         }
+        let places = [
+            scenario.project.is_some(),
+            scenario.big_world.is_some(),
+            !scenario.writes.is_empty(),
+        ];
+        if places.iter().filter(|&&place| place).count() > 1 {
+            return Err(format!("scenario {name} can run in one project only"));
+        }
         if scenario.size.is_some() == scenario.preset.is_some() {
             return Err(format!(
                 "scenario {name} needs a size or a preset, and not both"
@@ -269,7 +282,8 @@ fn validate(scenarios: &[Scenario]) -> Result<(), String> {
             let crossing = scenarios.iter().find(|s| s.name == trail.crossing);
             let after = |crossing: &Scenario| {
                 let last = crossing.capture.iter().max();
-                crossing.scene == scenario.scene && scenario.capture.iter().min() > last
+                (&crossing.scene, &crossing.project) == (&scenario.scene, &scenario.project)
+                    && scenario.capture.iter().min() > last
             };
             if !crossing.is_some_and(after) {
                 return Err(format!(
@@ -458,6 +472,11 @@ mod tests {
         );
         assert!(with(|s| s.name = "Demo 2".into()).contains("lowercase"));
         assert!(with(|s| (s.name, s.capture) = ("b".into(), vec![])).contains("captures no frame"));
+        assert!(
+            with(|s| (s.name, s.project, s.big_world) =
+                ("b".into(), Some("p".into()), Some(Small::Smooth)))
+            .contains("one project only")
+        );
         assert!(with(|s| (s.name, s.capture) = ("b".into(), vec![30])).contains("only 30 frames"));
         assert!(with(|s| (s.name, s.tolerance.fraction) = ("b".into(), 1.0)).contains("share"));
         assert!(with(|s| (s.name, s.size) = ("b".into(), None)).contains("a size or a preset"));

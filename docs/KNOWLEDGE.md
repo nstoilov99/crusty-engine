@@ -1412,7 +1412,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   failed run.
 - **Add a scenario** to your track's file in `tests/visual/`, run
   `cargo xtask verify --bless <name>`, look at the capture, and commit the
-  new folder under `tests/visual/golden/`.
+  new folder under `tests/visual/golden/`. A scene that only a test needs goes
+  into `tests/visual/project/`, with `project` in the scenario: in `content/`
+  the editor would list it, in the goldens too.
 - **`--bless` does not get past everything.** A counter above its scenario's
   `limits`, an image that differs from the scenario in `golden_of` and one that
   looks too little like the scenario in `similar_to` still fail, and so does

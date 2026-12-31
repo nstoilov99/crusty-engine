@@ -225,7 +225,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 }
             }
             let world = scenario.big_world.map(big_world::small).transpose()?;
-            let from = copy.as_ref().or(world.as_ref()).unwrap_or(&from);
+            let project = scenario.project.as_ref().map(|folder| root.join(folder));
+            let own = copy.as_ref().or(world.as_ref()).or(project.as_ref());
+            let from = own.unwrap_or(&from);
             let captured = capture(from, &client, &args, &dirs.out);
             let captured = match (&copy, &before_in_copy) {
                 (Some(copy), Some(before)) => captured.and_then(|capture| {
@@ -878,6 +880,7 @@ mod tests {
             trail: None,
             writes: vec![],
             big_world: None,
+            project: None,
         }
     }
 
