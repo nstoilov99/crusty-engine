@@ -107,11 +107,11 @@ pub fn jump_velocity(height: f32, gravity: f32) -> f32 {
 // PlayerInput
 // ---------------------------------------------------------------------------
 
-/// Lets the player control the object with the keys from Project Settings.
+/// Lets the player control the entity with the keys from Project Settings.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Gameplay")]
 pub struct PlayerInput {
-    /// The input context to turn on with this object. It stays on until the game stops. All
+    /// The input context to turn on with this entity. It stays on until the game stops. All
     /// names here come from the Input page of Project Settings.
     #[schema(flags("input_context"))]
     pub mapping_context: String,
@@ -149,12 +149,12 @@ impl Default for PlayerInput {
 // OrbitCamera
 // ---------------------------------------------------------------------------
 
-/// Follows an object from behind and orbits around it. Put it on the object with the
-/// Camera, which must not be a child of the object it follows.
+/// Follows an entity from behind and orbits around it. Put it on the entity with the
+/// Camera, which must not be a child of the entity it follows.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Cameras")]
 pub struct OrbitCamera {
-    /// The object to follow. Empty: the first with a Character Movement.
+    /// The entity to follow. Empty: the first with a Character Movement.
     pub target: Option<uuid::Uuid>,
     /// Distance behind the target. The mouse wheel changes it between the two limits.
     #[schema(range(0.0..=100.0), unit = "m", group = "Boom")]
