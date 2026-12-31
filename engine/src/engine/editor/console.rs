@@ -185,9 +185,6 @@ impl ConsoleLog {
     }
 
     fn increment(&mut self, msg: &LogMessage) {
-        if msg.origin == Origin::Command {
-            return;
-        }
         match msg.level {
             LogLevel::Info => self.info_count += 1,
             LogLevel::Warning => self.warn_count += 1,
@@ -196,9 +193,6 @@ impl ConsoleLog {
     }
 
     fn decrement(&mut self, msg: &LogMessage) {
-        if msg.origin == Origin::Command {
-            return;
-        }
         match msg.level {
             LogLevel::Info => self.info_count = self.info_count.saturating_sub(1),
             LogLevel::Warning => self.warn_count = self.warn_count.saturating_sub(1),
@@ -348,7 +342,11 @@ mod tests {
         index.update(&log, &LogFilter::default(), "");
         assert_eq!(index.runs.len(), 3);
         assert_eq!(index.runs[1].last, 2);
-        assert_eq!(log.counts(), (3, 0, 0));
+        assert_eq!(log.counts(), (4, 0, 0));
+        let saved = log.take_messages();
+        assert_eq!(saved.len(), 4);
+        log.restore_messages(saved);
+        assert_eq!(log.counts(), (4, 0, 0));
     }
 
     #[test]

@@ -1158,9 +1158,8 @@ impl App {
             console: ConsoleState {
                 messages: {
                     let mut log = ConsoleLog::new();
-                    log.push(
-                        LogMessage::info("Engine initialized successfully").with_source("Engine"),
-                    );
+                    let started = LogMessage::info("Engine initialized successfully");
+                    log.push(started.with_source(format!("{}:{}", file!(), line!())));
                     log.push(LogMessage::info("Scene loaded").with_source(&startup_scene));
                     for message in plugin_diagnostics {
                         log.push(message);
