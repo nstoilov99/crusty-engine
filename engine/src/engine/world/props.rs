@@ -94,17 +94,14 @@ impl Props {
     /// others.
     pub(super) fn look_around(&mut self, is_near: impl Fn(IVec2) -> bool) {
         for (at, page) in &mut self.pages {
-            let is_shown = self.arena.is_shown(page.id);
-            let changed = match (is_near(*at), &page.state) {
-                (true, State::Loaded) if !is_shown => self.arena.show(page.id),
-                (false, State::Loaded) if is_shown => self.arena.hide(page.id),
-                (false, State::Asked(_) | State::Failed) => {
-                    page.state = State::Absent;
-                    Ok(())
-                }
-                _ => Ok(()),
-            };
-            debug_assert!(changed.is_ok(), "it is loaded, and not yet as it is to be");
+            if is_near(*at) {
+                self.arena.show(page.id);
+                continue;
+            }
+            self.arena.hide(page.id);
+            if !matches!(page.state, State::Loaded) {
+                page.state = State::Absent;
+            }
         }
     }
 
@@ -264,7 +261,7 @@ impl WorldStreamer {
         drawn: Option<&FrameProps>,
         materials: &MaterialStore,
     ) -> Vec<IVec2> {
-        let Some(world) = &self.world else {
+        let Some(world) = self.world.as_ref().filter(|_| !self.no_props) else {
             return Vec::new();
         };
         let is_drawn = |id| drawn.is_some_and(|it| it.is_whole(id, materials));
