@@ -6868,7 +6868,7 @@ fn purge_confirm(ui: &mut Ui, state: &mut GraphEditorState, registry: &NodeRegis
         verb: "Purge",
         danger: true,
     };
-    let Some(purge) = ask(ui, state, &question) else {
+    let Some(purge) = ask(ui, &question) else {
         return;
     };
     state.purge_confirm = None;
@@ -6892,7 +6892,7 @@ struct Question<'a> {
 
 /// Ask a question in a dialog of the editor. `Some(true)` to go on; `Some(false)` when it
 /// was called off.
-fn ask(ui: &mut Ui, state: &GraphEditorState, question: &Question) -> Option<bool> {
+fn ask(ui: &mut Ui, question: &Question) -> Option<bool> {
     let Question {
         title,
         detail,
@@ -6900,7 +6900,7 @@ fn ask(ui: &mut Ui, state: &GraphEditorState, question: &Question) -> Option<boo
         danger,
     } = *question;
     if danger {
-        return confirm_dialog(ui, [title, detail, verb], &state.library.icons);
+        return confirm_dialog(ui, [title, detail, verb]);
     }
     question_dialog(ui, [title, detail, verb])
 }
@@ -10580,7 +10580,7 @@ fn var_confirm_dialog(ui: &mut Ui, state: &mut GraphEditorState, registry: &Node
         verb,
         danger,
     };
-    let Some(go) = ask(ui, state, &question) else {
+    let Some(go) = ask(ui, &question) else {
         return;
     };
     state.vars.confirm = None;
@@ -10647,7 +10647,7 @@ fn payload_confirm_dialog(ui: &mut Ui, state: &mut GraphEditorState, registry: &
         verb,
         danger,
     };
-    let Some(go) = ask(ui, state, &question) else {
+    let Some(go) = ask(ui, &question) else {
         return;
     };
     state.payload.confirm = None;
