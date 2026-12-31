@@ -4527,7 +4527,7 @@ impl App {
                                         has_keys: !keys_taken && key_owner == KeyOwner::Assets,
                                     },
                                 ),
-                                Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler),
+                                Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler, icons),
                                 Some(EditorTab::Viewport(id)) if id == active_scene_id => {
                                     viewport_tab = Some(tab.to_string());
                                     viewport_action = viewport_panel(
@@ -7174,7 +7174,7 @@ impl App {
                                 has_keys: !carries_tab,
                             },
                         ),
-                        Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler),
+                        Some(EditorTab::Profiler) => profiler_panel(ui, rect, profiler, icons),
                         Some(EditorTab::MeshEditor(key)) => match mesh_editors.get_mut(&key) {
                             Some(data) => mesh_editor_panel(
                                 ui,

@@ -183,8 +183,8 @@ pub enum FrameHistoryMode {
 /// Frame bar scale mode for frame history chart
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FrameBarScale {
-    #[default]
     Fixed, // Fixed 50ms scale (good for comparing across time)
+    #[default]
     Auto, // Auto-scale to max visible frame (good for seeing detail)
 }
 
@@ -435,6 +435,9 @@ impl ProfilerState {
     /// Clear all frame history
     pub fn clear(&mut self) {
         self.frame_history.clear();
+        self.reset_flamegraph_view();
+        self.invalidate_stats_cache();
+        self.frame_history_scroll = 0;
         self.selected_frame_index = None;
     }
 
@@ -475,6 +478,11 @@ impl ProfilerState {
     /// Toggle pause state
     pub fn toggle_pause(&mut self) {
         self.is_paused = !self.is_paused;
+        if !self.is_paused {
+            self.frame_history_mode = FrameHistoryMode::Live;
+            self.selected_frame_index = self.frame_history.len().checked_sub(1);
+            self.frame_history_scroll = 0;
+        }
     }
 
     /// Reset flamegraph view to fit all content

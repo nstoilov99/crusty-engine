@@ -4,28 +4,27 @@
 //! and Budget views are redesigned (user-approved deviation). Settings /
 //! Info / Tracy popups are real floating windows.
 
+use super::widgets::{bar_button, segmented_control};
 use crusty_gui::context::{Align, Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
+use crusty_gui::paint::TextureId;
 use crusty_gui::paint::{PaintCmd, Painter, RectShape};
+use crusty_gui::text::Elide;
 use crusty_gui::widgets::{
-    show_tooltip_for, Button, ComboBox, DragValue, Label, ScrollArea, SelectableValue, TextEdit,
-    Window,
+    paint_chevron, show_tooltip_for, Button, ChevronDirection, ComboBox, DragValue, EmptyState,
+    Label, Popup, ScrollArea, SearchField, SelectableValue, Window,
 };
+use std::collections::HashMap;
 
 use super::profiler::data::{
-    FrameBarScale, FrameHistoryMode, ProfileScope, ProfilerSettings, ProfilerState, ProfilerView,
-    SortColumn, SortDirection,
+    FrameBarScale, FrameHistoryMode, FrameStatistics, ProfileFrame, ProfileScope, ProfilerSettings,
+    ProfilerState, ProfilerView, SortColumn, SortDirection,
 };
-use super::profiler::scope_colors::{darken, dim_color, frame_bar_color_fps, lighten, scope_color};
+use super::profiler::scope_colors::{darken, dim_color, lighten, scope_color};
 use super::profiler::{budget, ProfilerPanel};
 use super::theme::Palette;
-
-/// Solid frame color by FPS thresholds (green >60, yellow 30–60, red <30).
-fn fps_color(duration_ms: f64) -> Color {
-    frame_bar_color_fps(duration_ms)
-}
 
 /// Threshold color for table time cells (settings-driven).
 fn time_color(ms: f64, settings: &ProfilerSettings) -> Color {
@@ -76,24 +75,22 @@ fn fmt_thousands(n: u64) -> String {
 
 // ── entry point ─────────────────────────────────────────────────────────────
 
-struct ToolbarAnchors {
-    info: Pos2,
-    settings: Pos2,
-    tracy: Pos2,
-}
-
 /// Draw the profiler into the dock tab's content rect (physical pixels).
-pub fn profiler_panel(ui: &mut Ui, tab_rect: Rect, panel: &mut ProfilerPanel) {
+pub fn profiler_panel(
+    ui: &mut Ui,
+    tab_rect: Rect,
+    panel: &mut ProfilerPanel,
+    icons: &HashMap<String, TextureId>,
+) {
     panel.update();
     // Historical scale factor; kept at 1.0 for the pure-crusty path where
     // `pixels_per_point == 1.0`. Internal code still multiplies by `s` so its
     // pixel constants line up with the historical points-based reference.
     let s = 1.0_f32;
     let rect = tab_rect;
-    let style = ui.style();
     let opts = UiOptions {
-        padding: Vec2::new(4.0 * s, 2.0 * s),
-        spacing: style.spacing.item,
+        padding: Vec2::new(4.0 * s, 0.0),
+        spacing: 0.0,
     };
     ui.run_at(
         rect,
@@ -107,20 +104,27 @@ pub fn profiler_panel(ui: &mut Ui, tab_rect: Rect, panel: &mut ProfilerPanel) {
             }
             let state = &mut panel.state;
 
-            let anchors = toolbar(ui, s, state);
-            ui.separator();
+            let anchor = toolbar(ui, state, icons);
             frame_history(ui, s, state);
-            ui.separator();
-            view_row(ui, s, state);
-            ui.separator();
-            match state.current_view {
-                ProfilerView::Flamegraph => flamegraph(ui, s, state),
-                ProfilerView::Table => table_view(ui, s, state),
-                ProfilerView::Budget => budget_view(ui, s, state),
+            if state.frame_history.is_empty() {
+                let rect = Rect::from_min_max(ui.cursor(), ui.available().max);
+                let mut empty = EmptyState::new("No frames captured");
+                if state.is_paused {
+                    empty = empty.button(Button::new("Resume capture"));
+                }
+                if empty.show(ui, rect) {
+                    state.toggle_pause();
+                }
+            } else {
+                match state.current_view {
+                    ProfilerView::Flamegraph => flamegraph(ui, s, state),
+                    ProfilerView::Table => table_view(ui, s, state),
+                    ProfilerView::Budget => budget_view(ui, s, state),
+                }
             }
-            settings_popup(ui, s, state, anchors.settings);
-            info_popup(ui, s, state, anchors.info);
-            tracy_popup(ui, s, state, anchors.tracy);
+            settings_popup(ui, s, state, anchor);
+            info_popup(ui, s, state, anchor);
+            tracy_popup(ui, s, state, anchor);
         },
     );
 }
@@ -147,225 +151,206 @@ fn disabled_screen(ui: &mut Ui, s: f32) {
 
 // ── toolbar ─────────────────────────────────────────────────────────────────
 
-fn toolbar(ui: &mut Ui, s: f32, state: &mut ProfilerState) -> ToolbarAnchors {
+fn toolbar(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId>) -> Pos2 {
     let style = ui.style();
-    let row_top = ui.cursor();
-    let right_edge = ui.available().max.x;
-    let font = style.fonts.body;
-    let pad = style.spacing.button_padding;
-    let spacing = style.spacing.item;
-    let btn_h = font + pad.y * 2.0;
-    let info_w = ui.text_mut().measure("Info", font, None).x + pad.x * 2.0;
-    let settings_w = ui.text_mut().measure("Settings", font, None).x + pad.x * 2.0;
-
-    let mut tracy_anchor = Pos2::new(row_top.x, row_top.y + btn_h + 4.0 * s);
-
-    // Left cluster: capture controls + selected-frame stats.
-    let status = Palette::invariant_status();
-    ui.horizontal(|ui| {
-        let label = if state.is_paused { "Resume" } else { "Pause" };
-        // One name for both states of the button.
+    let size = style.metrics.control_height;
+    let width = ui.available_size().x;
+    let narrow = width < 440.0;
+    let has_zoom = width >= 600.0 && state.current_view == ProfilerView::Flamegraph;
+    let stats = state.frame_statistics();
+    let icon = |stem: &str, tip: &str| {
+        bar_button(icons.get(stem), "")
+            .exact_size(Vec2::splat(size))
+            .ghost()
+            .tooltip(tip)
+    };
+    ui.row(size + 4.0, |ui| {
+        ui.set_spacing(4.0);
         ui.name_next("pause");
-        let r = Button::new(label).toggled(state.is_paused).show(ui);
-        if r.clicked {
+        let pause = if state.is_paused {
+            icon("play", "Resume capture (Space)")
+        } else {
+            icon("pause", "Pause capture (Space)")
+        };
+        if pause.toggled(state.is_paused).show(ui).clicked {
             state.toggle_pause();
         }
-        if r.hovered {
-            show_tooltip_for(ui, r.rect, "Toggle capture (Space)");
-        }
-
-        let r = Button::new("Clear").show(ui);
-        if r.clicked {
+        ui.name_next("Clear");
+        if icon("delete", "Clear captured frames").show(ui).clicked {
             state.clear();
         }
-        if r.hovered {
-            show_tooltip_for(ui, r.rect, "Clear captured frame history");
-        }
-
-        ui.add_space(4.0 * s);
-        ui.separator();
-        ui.add_space(4.0 * s);
-
-        ui.name_next("tracy");
-        let r = if state.tracy_state.is_connected() {
-            Button::new("Tracy \u{25CF}").toggled(true).show(ui)
-        } else if state.tracy_state.is_enabled() {
-            Button::new("Tracy \u{25CB}")
-                .text_color(status.warning)
-                .show(ui)
+        let views = [
+            ProfilerView::Flamegraph,
+            ProfilerView::Table,
+            ProfilerView::Budget,
+        ];
+        let labels = ["Flamegraph", "Table", "Budget"];
+        let current = state.current_view as usize;
+        if narrow {
+            ui.name_next("view");
+            ComboBox::new("profiler_view")
+                .width(97.0)
+                .selected_text(labels[current])
+                .show_ui(ui, |ui| {
+                    for (name, view) in labels.into_iter().zip(views) {
+                        SelectableValue::new(&mut state.current_view, view, name).show(ui);
+                    }
+                });
         } else {
-            Button::new("Tracy")
-                .text_color(style.palette.text_disabled)
-                .show(ui)
+            let rect = ui.allocate(Vec2::new(246.0, size));
+            if let Some(i) = segmented_control(ui, "profiler_mode", rect, &labels, current, true) {
+                state.current_view = views[i];
+            }
+        }
+        let reserve = if has_zoom { 142.0 } else { 0.0 };
+        let room = ui.available_size().x - size - 4.0 - reserve;
+        let hint = if room < 124.0 {
+            "Find"
+        } else if state.current_view == ProfilerView::Budget {
+            "Search budgets"
+        } else {
+            "Search scopes"
         };
-        if r.clicked {
-            state.show_tracy_popup = !state.show_tracy_popup;
+        SearchField::new(&mut state.filter_text, hint)
+            .name("filter")
+            .width(room.clamp(40.0, 200.0))
+            .show(ui);
+        if has_zoom {
+            if bar_button(icons.get("focus"), "Fit")
+                .ghost()
+                .tooltip("Fit frame (R)")
+                .show(ui)
+                .clicked
+            {
+                state.reset_flamegraph_view();
+            }
+            for (name, factor, hint) in [("½×", 0.5, "Zoom out (-)"), ("2×", 2.0, "Zoom in (+)")]
+            {
+                if Button::new(name)
+                    .exact_size(Vec2::new(32.0, size))
+                    .ghost()
+                    .tooltip(hint)
+                    .show(ui)
+                    .clicked
+                {
+                    zoom_center(state, width, factor);
+                }
+            }
         }
-        tracy_anchor = Pos2::new(r.rect.min.x, r.rect.max.y + 4.0 * s);
-
-        if state.is_paused {
-            ui.add_space(4.0 * s);
-            row_label(ui, "PAUSED", font, status.warning);
-            ui.add_space(8.0 * s);
-        }
-
-        ui.separator();
-        ui.add_space(4.0 * s);
-
+        let room = (ui.available_size().x - size - 4.0).max(0.0);
         if let Some(frame) = state.selected_frame() {
             let dur = frame.duration_ms();
-            let color = fps_color(dur);
-            row_label(
-                ui,
-                &format!("Frame #{}", frame.frame_number),
-                font,
-                style.palette.text,
+            let text = format!(
+                "{dur:.2} ms  ·  {:.0} FPS  ·  Avg {:.2} ms",
+                1000.0 / dur,
+                stats.avg_duration_ms
             );
-            ui.separator();
-            row_label(ui, &format!("{dur:.2} ms"), font, color);
-            ui.separator();
-            row_label(ui, &format!("{:.0} FPS", 1000.0 / dur), font, color);
-            ui.separator();
-            row_label(
-                ui,
-                &format!("{} threads", frame.thread_count()),
-                font,
-                style.palette.text_secondary,
-            );
-            ui.separator();
-            row_label(
-                ui,
-                &format!("{} scopes", frame.total_scopes),
-                font,
-                style.palette.text_secondary,
-            );
-            ui.separator();
-            row_label(
-                ui,
-                &format!("{:.1} KB", frame.data_size_bytes as f64 / 1024.0),
-                font,
-                style.palette.text_secondary,
-            );
-        } else {
-            row_label(ui, "No frame selected", font, style.palette.text_secondary);
-        }
-    });
-
-    // Right cluster: Info + Settings, right-anchored deterministically
-    // (always visible at any width).
-    let total = info_w + settings_w + spacing;
-    let rrect = Rect::from_min_size(
-        Pos2::new(right_edge - total, row_top.y),
-        Vec2::new(total, btn_h),
-    );
-    let ropts = UiOptions {
-        padding: Vec2::ZERO,
-        spacing,
-    };
-    let ((info_anchor, settings_anchor), _) = ui.run_at(
-        rrect,
-        Direction::LeftToRight,
-        Id::new("profiler_toolbar_right"),
-        ropts,
-        |ui| {
-            let ri = Button::new("Info").show(ui);
-            if ri.clicked {
-                state.show_info = !state.show_info;
-            }
-            let rs = Button::new("Settings").show(ui);
-            if rs.clicked {
-                state.show_settings = !state.show_settings;
-            }
-            (
-                Pos2::new(ri.rect.min.x, ri.rect.max.y + 4.0 * s),
-                Pos2::new(rs.rect.max.x, rs.rect.max.y + 4.0 * s),
-            )
-        },
-    );
-
-    // Second row: aggregate statistics over the whole history.
-    let stats = state.frame_statistics();
-    if stats.frame_count > 0 {
-        let status2 = Palette::invariant_status();
-        ui.horizontal(|ui| {
-            let style = ui.style();
-            ui.add_space(8.0 * s);
-            let avg_color = if stats.avg_fps >= 60.0 {
-                status2.success
-            } else if stats.avg_fps >= 30.0 {
-                status2.warning
+            let font = style.fonts.body;
+            let sz = ui.painter().measure_text(&text, font, None);
+            if room > sz.x + 8.0 {
+                ui.add_space(room - sz.x - 8.0);
+                let rect = ui.allocate(Vec2::new(sz.x + 8.0, size));
+                ui.painter().text(
+                    Pos2::new(rect.min.x, rect.center().y - sz.y * 0.5),
+                    &text,
+                    font,
+                    style.palette.text,
+                    None,
+                );
+                if ui.contains_pointer(rect) {
+                    ui.tooltip_for(rect, &frame_info(frame, &stats));
+                }
             } else {
-                status2.error
-            };
-            Label::new("Avg:")
-                .color(style.palette.text_disabled)
-                .show(ui);
-            Label::new(format!("{:.2} ms", stats.avg_duration_ms))
-                .color(avg_color)
-                .show(ui);
-            Label::new(format!("({:.0} FPS)", stats.avg_fps))
-                .color(avg_color)
-                .show(ui);
+                ui.add_space(room + 4.0);
+            }
+        } else {
+            ui.add_space(room + 4.0);
+        }
+        ui.name_next("options");
+        let button = icon("settings", "Profiler options and help").show(ui);
+        let id = Id::new("profiler_options");
+        if button.clicked {
+            Popup::toggle(ui, id);
+        }
+        Popup::new(id, button.rect, 220.0).show(ui, |ui| {
+            ui.menu_group_header("Frame history");
+            for (name, mode) in [
+                ("Live", FrameHistoryMode::Live),
+                ("Slowest", FrameHistoryMode::Slowest),
+            ] {
+                if ui.menu_choice(name, state.frame_history_mode == mode) {
+                    state.frame_history_mode = mode;
+                    state.is_paused = mode == FrameHistoryMode::Slowest;
+                    state.frame_history_scroll = 0;
+                    if !state.is_paused {
+                        state.selected_frame_index = state.frame_history.len().checked_sub(1);
+                    }
+                }
+            }
             ui.separator();
-            Label::new("Min:")
-                .color(style.palette.text_disabled)
-                .show(ui);
-            Label::new(format!("{:.2} ms", stats.min_duration_ms))
-                .color(style.palette.text_secondary)
-                .show(ui);
-            ui.separator();
-            Label::new("Max:")
-                .color(style.palette.text_disabled)
-                .show(ui);
-            Label::new(format!("{:.2} ms", stats.max_duration_ms))
-                .color(style.palette.text_secondary)
-                .show(ui);
-            ui.separator();
-            Label::new(format!("({} frames)", stats.frame_count))
-                .color(style.palette.text_disabled)
-                .show(ui);
+            if !has_zoom && state.current_view == ProfilerView::Flamegraph {
+                if ui.menu_item_shortcut("Fit frame", "R", true) {
+                    state.reset_flamegraph_view();
+                }
+                if ui.menu_item_shortcut("Zoom in", "+", true) {
+                    zoom_center(state, width, 2.0);
+                }
+                if ui.menu_item_shortcut("Zoom out", "-", true) {
+                    zoom_center(state, width, 0.5);
+                }
+                ui.separator();
+            }
+            if ui.menu_item("Settings…") {
+                state.show_settings = true;
+            }
+            if ui.menu_item("Keys and help") {
+                state.show_info = true;
+            }
+            if ui.menu_item("Connect Tracy…") {
+                state.show_tracy_popup = true;
+            }
         });
-    }
-
-    ToolbarAnchors {
-        info: info_anchor,
-        settings: settings_anchor,
-        tracy: tracy_anchor,
-    }
+        Pos2::new(button.rect.max.x, button.rect.max.y + 4.0)
+    })
 }
 
-// ── frame history ───────────────────────────────────────────────────────────
+fn frame_info(frame: &ProfileFrame, stats: &FrameStatistics) -> String {
+    let dur = frame.duration_ms();
+    format!("Frame #{}  ·  {dur:.2} ms ({:.0} FPS)\n{} threads, {} scopes  ·  {:.1} KB captured\n{} frames  ·  Avg {:.2} ms ({:.0} FPS)\nMin {:.2} ms  ·  Max {:.2} ms",
+        frame.frame_number,1000.0/dur,frame.thread_count(),frame.total_scopes,frame.data_size_bytes as f64/1024.0,
+        stats.frame_count,stats.avg_duration_ms,stats.avg_fps,stats.min_duration_ms,stats.max_duration_ms)
+}
+
+// A startup outlier should not flatten the rest of the capture. Mark clipped bars.
+fn history_scale(display: &[(usize, f64)], scale: FrameBarScale) -> f64 {
+    if scale == FrameBarScale::Fixed {
+        return 50.0;
+    }
+    let mut durations: Vec<_> = display.iter().map(|(_, ms)| *ms).collect();
+    let index = durations.len().saturating_mul(95) / 100;
+    if durations.is_empty() {
+        return 36.0;
+    }
+    let (_, high, _) = durations.select_nth_unstable_by(index, f64::total_cmp);
+    (*high * 1.12).max(36.0)
+}
 
 fn frame_history(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let style = ui.style();
-    let chart_h = 60.0 * s;
-    let avail_w = ui.available_size().x;
-    let chart = ui.allocate(Vec2::new(avail_w, chart_h));
-
     if state.frame_history.is_empty() {
-        let mut p = ui.painter();
-        p.rect_filled(chart, 0.0, style.palette.window);
-        let text = "No frames captured";
-        let size = p.measure_text(text, style.fonts.body, None);
-        p.text(
-            Pos2::new(
-                chart.center().x - size.x * 0.5,
-                chart.center().y - size.y * 0.5,
-            ),
-            text,
-            style.fonts.body,
-            style.palette.text_disabled,
-            None,
-        );
         return;
     }
-
+    let chart_h = 32.0 * s;
+    let area = ui.allocate(Vec2::new(ui.available_size().x, chart_h));
+    let chart = Rect::from_min_max(
+        area.min,
+        Pos2::new((area.max.x - 56.0).max(area.min.x + 3.0), area.max.y),
+    );
     let total = state.frame_history.len();
-    let max_bars = if state.settings.max_display_bars == 0 {
-        ((chart.width() / (3.0 * s)) as usize).max(1)
-    } else {
-        state.settings.max_display_bars
-    };
+    let mut max_bars = ((chart.width() / 3.0) as usize).max(1);
+    if state.settings.max_display_bars != 0 {
+        max_bars = max_bars.min(state.settings.max_display_bars);
+    }
     let n = max_bars.min(total).max(1);
     let overflow = total.saturating_sub(n);
 
@@ -395,290 +380,134 @@ fn frame_history(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         }
     };
 
-    let max_ms = match state.settings.frame_bar_scale {
-        FrameBarScale::Fixed => 50.0,
-        FrameBarScale::Auto => display.iter().map(|(_, d)| *d).fold(1.0f64, f64::max),
-    };
-
+    let stats = state.frame_statistics();
+    let max_ms = history_scale(&display, state.settings.frame_bar_scale);
     ui.name_next("frame history");
     let resp = ui.interact(Id::new("profiler_frame_history"), chart);
     let pointer = ui.ctx().input.pointer_pos;
-
-    let bar_pad = 1.0 * s;
-    let bar_w = ((chart.width() - bar_pad * n as f32) / n as f32).max(2.0 * s);
-    let mut hovered_bar: Option<(usize, Rect)> = None; // display idx + bar rect
-
-    let fh_status = Palette::invariant_status();
-    let fh_text = style.palette.text;
-    {
-        let mut p = ui.painter();
-        p.rect_filled(chart, 0.0, style.palette.window);
-
-        // FPS threshold guide lines (60 / 30 FPS).
-        for (ms, line, label) in [
-            (16.67f64, fh_status.success.with_alpha(0.4), "60"),
-            (33.33, fh_status.warning.with_alpha(0.4), "30"),
-        ] {
-            if ms < max_ms {
-                let y = chart.max.y - (ms / max_ms) as f32 * chart_h;
-                p.line_segment(
-                    Pos2::new(chart.min.x, y),
-                    Pos2::new(chart.max.x - 20.0 * s, y),
-                    1.0,
-                    line,
-                );
-                let sz = p.measure_text(label, 10.0 * s, None);
-                let lc = line.to_srgb_u8();
-                p.text(
-                    Pos2::new(chart.max.x - 18.0 * s, y - sz.y * 0.5),
-                    label,
-                    10.0 * s,
-                    Color::from_srgb_u8(lc[0], lc[1], lc[2], 255),
-                    None,
-                );
-            }
+    let stride = chart.width() / n as f32;
+    let mut hovered_bar = None;
+    let status = Palette::invariant_status();
+    let palette = style.palette;
+    let mut p = ui.painter();
+    p.rect_filled(area, 0.0, palette.window);
+    let base = super::theme::ramp()[7].deep;
+    for (i, &(orig, dur)) in display.iter().enumerate() {
+        let x = chart.min.x + i as f32 * stride;
+        let height = ((dur / max_ms) as f32 * chart_h).clamp(2.0, chart_h);
+        let bar = Rect::from_min_max(
+            Pos2::new(x, chart.max.y - height),
+            Pos2::new(x + stride - 1.0, chart.max.y),
+        );
+        let hit = Rect::from_min_size(Pos2::new(x, chart.min.y), Vec2::new(stride, chart_h));
+        let hover = resp.hovered && pointer.is_some_and(|pt| hit.contains(pt));
+        if hover {
+            hovered_bar = Some((i, hit));
         }
-
-        for (i, (orig, dur)) in display.iter().enumerate() {
-            let x = chart.min.x + i as f32 * (bar_w + bar_pad);
-            let h = ((dur / max_ms) as f32 * chart_h).clamp(2.0 * s, chart_h);
-            let bar = Rect::from_min_max(
-                Pos2::new(x, chart.max.y - h),
-                Pos2::new(x + bar_w, chart.max.y),
-            );
-            let hover = resp.hovered
-                && pointer.is_some_and(|pt| {
-                    pt.x >= x && pt.x < x + bar_w + bar_pad && chart.contains(pt)
-                });
-            if hover {
-                hovered_bar = Some((i, bar));
-            }
-            let base = frame_bar_color_fps(*dur);
-            let selected = state.selected_frame_index == Some(*orig);
-            let color = if selected {
-                lighten(base, 0.3)
-            } else if hover {
-                lighten(base, 0.15)
+        let selected = state.selected_frame_index == Some(orig);
+        let color = if selected {
+            palette.stroke_strong
+        } else if hover {
+            base.lerp(palette.text, 0.18)
+        } else {
+            base
+        };
+        p.rect_filled(bar, style.rounding.small, color);
+        if dur > state.settings.slow_threshold_ms as f64 {
+            let cap = if dur > max_ms {
+                4.0
             } else {
-                base
+                style.metrics.edge_accent
             };
-            p.rect_filled(bar, Rounding::same(1.0 * s), color);
-            if selected {
-                p.rect_stroke(bar.expand(1.0 * s), Rounding::same(1.0 * s), 2.0, fh_text);
-            }
+            let cap = Rect::from_min_size(bar.min, Vec2::new(bar.width(), cap.min(height)));
+            p.rect_filled(cap, 0.0, status.error);
+        }
+        if selected {
+            p.selection_line(bar, &style);
         }
     }
-
-    // Bar selection + hover tooltip.
-    if let Some((i, bar)) = hovered_bar {
-        let (orig, dur) = display[i];
-        let frame = &state.frame_history[orig];
-        let text = format!(
-            "Frame #{}\n{:.2} ms ({:.0} FPS)\n{} threads, {} scopes\nClick to select and pause",
-            frame.frame_number,
-            dur,
-            1000.0 / dur,
-            frame.thread_count(),
-            frame.total_scopes,
+    for (ms, label, offset) in [(16.67, "16.6 ms", 0.75), (33.33, "33.3 ms", 0.25)] {
+        let y = chart.max.y - (ms / max_ms) as f32 * chart_h;
+        let label_y = chart.min.y + chart_h * offset;
+        let line = palette.text_secondary.with_alpha(0.65);
+        p.line_segment(
+            Pos2::new(chart.min.x, y),
+            Pos2::new(chart.max.x, y),
+            1.0,
+            line,
         );
-        show_tooltip_for(ui, bar, &text);
+        p.line_segment(
+            Pos2::new(chart.max.x, y),
+            Pos2::new(chart.max.x + 9.0, label_y),
+            1.0,
+            line,
+        );
+        let sz = p.measure_text(label, style.fonts.small, None);
+        p.text(
+            Pos2::new(chart.max.x + 12.0, label_y - sz.y * 0.5),
+            label,
+            style.fonts.small,
+            palette.text_secondary,
+            None,
+        );
+    }
+    if let Some((i, hit)) = hovered_bar {
+        let (orig, _) = display[i];
+        let frame = &state.frame_history[orig];
+        let range = match state.frame_history_mode {
+            FrameHistoryMode::Live => format!(
+                "Frames {}–{} of {total}",
+                overflow - state.frame_history_scroll + 1,
+                total - state.frame_history_scroll
+            ),
+            FrameHistoryMode::Slowest => format!("Slowest {n} of {total} frames"),
+        };
+        let text = format!(
+            "{}\n{range}\nClick to select and pause · Scroll for older frames",
+            frame_info(frame, &stats)
+        );
+        show_tooltip_for(ui, hit, &text);
         if resp.clicked {
             state.selected_frame_index = Some(orig);
             state.is_paused = true;
+            state.reset_flamegraph_view();
         }
     }
-
-    // Wheel over the chart scrolls back through history (Live + overflow).
     if resp.hovered && state.frame_history_mode == FrameHistoryMode::Live && overflow > 0 {
-        let d = ui.ctx().input.scroll_delta.y;
-        if d != 0.0 {
-            let step = (d / 20.0 * n as f32 / 10.0).round() as i64;
-            if step != 0 {
-                let cur = state.frame_history_scroll as i64;
-                state.frame_history_scroll = (cur + step).clamp(0, overflow as i64) as usize;
-                state.is_paused = true;
-            }
-        }
-    }
-
-    // Control bar: mode toggle + range info / inline scrollbar.
-    ui.horizontal(|ui| {
-        toggle_chip(
-            ui,
-            &mut state.frame_history_mode,
-            FrameHistoryMode::Live,
-            "Live",
-        );
-        if toggle_chip(
-            ui,
-            &mut state.frame_history_mode,
-            FrameHistoryMode::Slowest,
-            "Slowest",
-        ) {
+        let delta = ui.ctx().input.scroll_delta.y;
+        if delta != 0.0 {
+            let step = (delta * n as f32 / 12.0).round() as i64;
+            state.frame_history_scroll =
+                (state.frame_history_scroll as i64 + step).clamp(0, overflow as i64) as usize;
             state.is_paused = true;
         }
-        ui.separator();
-
-        let fh_style = ui.style();
-        match state.frame_history_mode {
-            FrameHistoryMode::Slowest => {
-                row_label(
-                    ui,
-                    &format!("Showing {n} slowest of {total} frames"),
-                    fh_style.fonts.small,
-                    fh_style.palette.text_secondary,
-                );
-            }
-            FrameHistoryMode::Live if overflow > 0 => {
-                // Inline scrollbar: thumb at the right = newest frames.
-                let label = {
-                    let start = overflow - state.frame_history_scroll;
-                    format!("{}-{} of {}", start + 1, start + n, total)
-                };
-                let label_w = ui.text_mut().measure(&label, fh_style.fonts.small, None).x;
-                let track_w = (ui.available_size().x - label_w - 16.0 * s).max(60.0 * s);
-                let row_h = fh_style.fonts.body + fh_style.spacing.button_padding.y * 2.0;
-                let slot = ui.allocate(Vec2::new(track_w, row_h));
-                let track = Rect::from_min_max(
-                    Pos2::new(slot.min.x, slot.center().y - 3.0 * s),
-                    Pos2::new(slot.max.x, slot.center().y + 3.0 * s),
-                );
-                ui.name_next("frame history scrollbar");
-                let sr = ui.interact(Id::new("profiler_fh_scrollbar"), slot);
-                let ratio = n as f32 / total as f32;
-                let thumb_w = (track.width() * ratio).max(20.0 * s);
-                let (track_col, thumb_pressed, thumb_hover, thumb_rest) = (
-                    fh_style.palette.header,
-                    fh_style.palette.text_secondary,
-                    fh_style.palette.text_disabled,
-                    fh_style.palette.stroke,
-                );
-                if sr.pressed {
-                    if let Some(pt) = ui.ctx().input.pointer_pos {
-                        let f = ((pt.x - track.min.x - thumb_w * 0.5)
-                            / (track.width() - thumb_w).max(1.0))
-                        .clamp(0.0, 1.0);
-                        state.frame_history_scroll = ((1.0 - f) * overflow as f32).round() as usize;
-                        state.is_paused = true;
-                    }
-                }
-                let frac = 1.0 - state.frame_history_scroll as f32 / overflow as f32;
-                let thumb_x = track.min.x + (track.width() - thumb_w) * frac;
-                let thumb = Rect::from_min_max(
-                    Pos2::new(thumb_x, track.min.y),
-                    Pos2::new(thumb_x + thumb_w, track.max.y),
-                );
-                let thumb_color = if sr.pressed {
-                    thumb_pressed
-                } else if sr.hovered {
-                    thumb_hover
-                } else {
-                    thumb_rest
-                };
-                let mut p = ui.painter();
-                p.rect_filled(track, Rounding::same(3.0 * s), track_col);
-                p.rect_filled(thumb, Rounding::same(3.0 * s), thumb_color);
-                let fh_style2 = ui.style();
-                row_label(
-                    ui,
-                    &label,
-                    fh_style2.fonts.small,
-                    fh_style2.palette.text_secondary,
-                );
-            }
-            _ => {
-                let fh_style2 = ui.style();
-                row_label(
-                    ui,
-                    &format!("{total} frames"),
-                    fh_style2.fonts.small,
-                    fh_style2.palette.text_secondary,
-                );
-            }
-        }
-    });
+    }
 }
 
-// ── view row ────────────────────────────────────────────────────────────────
-
-/// A button that is on while its option is the chosen one. Returns true on
-/// click.
-fn toggle_chip<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, option: T, label: &str) -> bool {
-    let on = *value == option;
-    let clicked = Button::new(label).toggled(on).show(ui).clicked;
-    if clicked {
-        *value = option;
-    }
-    clicked
+fn frame_range(frame: &ProfileFrame) -> (i64, f64) {
+    let (begin, end) = frame
+        .threads
+        .iter()
+        .filter_map(|t| t.time_range_ns())
+        .fold((i64::MAX, i64::MIN), |(lo, hi), (a, b)| {
+            (lo.min(a), hi.max(b))
+        });
+    (begin, end.saturating_sub(begin).max(1) as f64 / 1e6)
 }
 
-/// Frameless text chip (selectable-value analogue). Crusty's
-/// `SelectableValue` fills the row width (it is a popup-list row) and
-/// `Button` always draws a border, so this paints directly.
-fn select_chip<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, option: T, label: &str) -> bool {
-    let style = ui.style();
-    let font = style.fonts.body;
-    let pad = style.spacing.button_padding;
-    let text_size = ui.text_mut().measure(label, font, None);
-    let id = ui.alloc_id(label);
-    let rect = ui.allocate(Vec2::new(
-        text_size.x + pad.x * 2.0,
-        text_size.y + pad.y * 2.0,
-    ));
-    let resp = ui.interact(id, rect);
-    let selected = *value == option;
-    if let Some(node) = ui.record(id, crusty_gui::ui_tree::WidgetKind::Selectable, label, rect) {
-        node.checked = Some(selected);
-    }
-    let rounding = style.rounding.widget;
-    if selected {
-        ui.painter().selected_segment(rect, rounding, &style);
-    } else if resp.hovered {
-        ui.painter()
-            .rect_filled(rect, rounding, style.palette.hover);
-    }
-    let text_color = style.palette.text;
-    ui.painter().text(
-        Pos2::new(rect.min.x + pad.x, rect.min.y + pad.y),
-        label,
-        font,
-        text_color,
-        None,
-    );
-    if resp.clicked {
-        *value = option;
-    }
-    resp.clicked
-}
-
-fn view_row(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
-    ui.horizontal(|ui| {
-        let (font, text) = {
-            let st = ui.style();
-            (st.fonts.body, st.palette.text)
-        };
-        row_label(ui, "View:", font, text);
-        select_chip(
-            ui,
-            &mut state.current_view,
-            ProfilerView::Flamegraph,
-            "Flamegraph",
+fn zoom_center(state: &mut ProfilerState, width: f32, factor: f64) {
+    if let Some(frame) = state.selected_frame() {
+        let (_, range) = frame_range(frame);
+        let width = (width - 8.0).max(1.0);
+        let (zoom, start) = effective_view(state, width, range);
+        zoom_about(
+            state,
+            factor,
+            start + width as f64 / zoom * 0.5,
+            width,
+            range,
         );
-        select_chip(ui, &mut state.current_view, ProfilerView::Table, "Table");
-        select_chip(ui, &mut state.current_view, ProfilerView::Budget, "Budget");
-        ui.separator();
-        row_label(ui, "Filter:", font, text);
-        let vr_style = ui.style();
-        ui.name_next("filter");
-        TextEdit::new(&mut state.filter_text)
-            .width(150.0 * s)
-            .fill(vr_style.palette.input)
-            .show_full(ui);
-        ui.name_next("clear filter");
-        if Button::new("x").show(ui).clicked {
-            state.filter_text.clear();
-        }
-    });
+    }
 }
 
 // ── flamegraph ──────────────────────────────────────────────────────────────
@@ -721,7 +550,7 @@ fn effective_view(state: &ProfilerState, width: f32, time_range: f64) -> (f64, f
 fn zoom_about(state: &mut ProfilerState, factor: f64, center_ms: f64, width: f32, time_range: f64) {
     let (zoom, start) = effective_view(state, width, time_range);
     let auto = width as f64 / time_range;
-    let new_zoom = (zoom * factor).clamp(auto * 0.1, 10_000_000.0);
+    let new_zoom = (zoom * factor).clamp((auto * 0.1).min(10_000_000.0), 10_000_000.0);
     let px = (center_ms - start) * zoom;
     state.flamegraph_pan_ms = center_ms - px / new_zoom;
     state.flamegraph_zoom = new_zoom;
@@ -747,21 +576,21 @@ fn nice_spacing(zoom: f64) -> f64 {
 
 fn fmt_axis(ms: f64, spacing: f64) -> String {
     if ms.abs() < 1e-9 {
-        "0ms".into()
+        "0 ms".into()
     } else if ms >= 1000.0 {
-        format!("{:.1}s", ms / 1000.0)
+        format!("{:.1} s", ms / 1000.0)
     } else if spacing >= 1.0 {
-        format!("{ms:.0}ms")
+        format!("{ms:.0} ms")
     } else if spacing >= 0.1 {
-        format!("{ms:.1}ms")
+        format!("{ms:.1} ms")
     } else {
-        format!("{ms:.2}ms")
+        format!("{ms:.2} ms")
     }
 }
 
 fn centered_message(ui: &mut Ui, text: &str) {
     let style = ui.style();
-    let text_col = style.palette.text_disabled;
+    let text_col = style.palette.text_secondary;
     let font = style.fonts.body;
     let avail = Rect::from_min_max(ui.cursor(), ui.available().max);
     ui.allocate(avail.size());
@@ -795,7 +624,7 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
 
     // Breadcrumb bar.
     if !state.breadcrumb_path.is_empty() {
-        let bc_h = 22.0 * s;
+        let bc_h = 26.0 * s;
         let avail_w = ui.available_size().x;
         let bc_rect = ui.allocate(Vec2::new(avail_w, bc_h));
         let bc_style = ui.style();
@@ -823,30 +652,28 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                     reset = true;
                 }
                 for (i, item) in state.breadcrumb_path.iter().enumerate() {
-                    // Painted by hand: a Label top-aligns in the row while the
-                    // buttons around it are taller, so ">" would sit high.
                     let font = ui.style().fonts.body;
-                    let sep_w = ui.text_mut().measure(">", font, None).x;
-                    let sep = ui.allocate(Vec2::new(sep_w, bc_h - 2.0 * s));
-                    ui.painter().text(
-                        Pos2::new(sep.min.x, text_y(sep, font)),
-                        ">",
-                        font,
+                    if ui.available_size().x < 72.0 {
+                        break;
+                    }
+                    let sep = ui.allocate(Vec2::new(12.0, bc_h - 2.0));
+                    paint_chevron(
+                        ui.painter().paint_mut(),
+                        sep.center(),
+                        3.5,
+                        1.5,
+                        ChevronDirection::Right,
                         bc_text_dim,
-                        None,
                     );
-                    let name = if item.name.chars().count() > 20 {
-                        let cut: String = item.name.chars().take(17).collect();
-                        format!("{cut}...")
-                    } else {
-                        item.name.clone()
-                    };
+                    let room = (ui.available_size().x - 20.0).min(160.0);
+                    let name = ui.painter().elide(&item.name, font, room, Elide::End);
+                    ui.name_next(&format!("scope {i}"));
                     let r = Button::new(name).text_color(bc_text).show(ui);
                     if r.hovered {
                         show_tooltip_for(
                             ui,
                             r.rect,
-                            &format!("{} ({:.2}ms)", item.name, item.duration_ms),
+                            &format!("{} ({:.2} ms)", item.name, item.duration_ms),
                         );
                     }
                     if r.clicked {
@@ -866,7 +693,7 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     // From the cursor down — `available()` alone spans the whole panel and
     // would paint over the toolbar rows above.
     let remaining = Rect::from_min_max(ui.cursor(), ui.available().max);
-    let axis_h = 24.0 * s;
+    let axis_h = 18.0 * s;
     let axis_rect = Rect::from_min_size(remaining.min, Vec2::new(remaining.width(), axis_h));
     let content = Rect::from_min_max(Pos2::new(remaining.min.x, axis_rect.max.y), remaining.max);
     if content.height() < row_h {
@@ -890,14 +717,7 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let width = (content.width() - left_margin).max(1.0);
     // Scope timestamps are absolute; normalize to the earliest scope start
     // across threads and auto-fit to the actual span.
-    let (t0_ns, t1_ns) = frame
-        .threads
-        .iter()
-        .filter_map(|t| t.time_range_ns())
-        .fold((i64::MAX, i64::MIN), |(lo, hi), (s, e)| {
-            (lo.min(s), hi.max(e))
-        });
-    let time_range = ((t1_ns - t0_ns).max(1)) as f64 / 1e6;
+    let (t0_ns, time_range) = frame_range(&frame);
     let (zoom, start_ms) = effective_view(state, width, time_range);
 
     ui.name_next("flame graph");
@@ -926,6 +746,7 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let fg_grid_minor = ui.style().palette.header;
     let fg_thread_header = ui.style().palette.panel;
     let fg_thread_text = ui.style().palette.text_secondary;
+    let font = ui.style().fonts.body;
 
     // ── content pass
     ui.ctx_mut().paint.push(PaintCmd::PushClip(content));
@@ -977,15 +798,34 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             let collapsed = state.collapsed_threads.contains(&thread.name);
             if header.max.y >= content.min.y && header.min.y <= content.max.y {
                 p.rect_filled(header, 0.0, fg_thread_header);
-                let arrow = if collapsed { ">" } else { "v" };
-                let label = format!("{arrow} {} ({} scopes)", thread.name, thread.scope_count());
+                paint_chevron(
+                    p.paint_mut(),
+                    Pos2::new(header.min.x + 10.0, header.center().y),
+                    4.0,
+                    1.5,
+                    ChevronDirection::disclosure(!collapsed),
+                    fg_thread_text,
+                );
+                let label = format!("{} · {} scopes", thread.name, thread.scope_count());
+                let label = p.elide(&label, font, header.width() - 28.0, Elide::End);
                 p.text(
-                    Pos2::new(header.min.x + 8.0 * s, text_y(header, 12.0 * s)),
+                    Pos2::new(header.min.x + 23.0, text_y(header, font)),
                     &label,
-                    12.0 * s,
+                    font,
                     fg_thread_text,
                     None,
                 );
+                if header.width() > 610.0 && y == content.min.y {
+                    let hint = "Ctrl+wheel zooms, drag moves · Shift+arrows step through scopes";
+                    let size = p.measure_text(hint, font, None);
+                    p.text(
+                        Pos2::new(header.max.x - size.x - 6.0, text_y(header, font)),
+                        hint,
+                        font,
+                        fg_thread_text,
+                        None,
+                    );
+                }
             }
             headers.push((header, thread.name.clone()));
             y += header_h;
@@ -1032,8 +872,10 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                     ax_tick,
                 );
                 let label = fmt_axis(t, spacing);
+                let label_x =
+                    (x + 3.0).min(axis_rect.max.x - p.measure_text(&label, 11.0 * s, None).x - 4.0);
                 p.text(
-                    Pos2::new(x + 3.0 * s, text_y(axis_rect, 11.0 * s)),
+                    Pos2::new(label_x, text_y(axis_rect, 11.0 * s)),
                     &label,
                     11.0 * s,
                     ax_label,
@@ -1067,7 +909,7 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                     line_color,
                 );
                 let t_ms = start_ms + (line_x - fg.origin_x) as f64 / zoom;
-                let label = format!("{t_ms:.3}ms");
+                let label = format!("{t_ms:.3} ms");
                 let sz = p.measure_text(&label, 11.0 * s, None);
                 let lx =
                     (line_x - sz.x * 0.5).clamp(axis_rect.min.x, axis_rect.max.x - sz.x - 4.0 * s);
@@ -1259,7 +1101,7 @@ fn draw_scope(
 
         if w > 40.0 * fg.s {
             let label = if w > 150.0 * fg.s {
-                format!("{} ({:.2}ms)", scope.name, scope.duration_ms())
+                format!("{} ({:.2} ms)", scope.name, scope.duration_ms())
             } else if w > 80.0 * fg.s {
                 scope.name.to_string()
             } else {
@@ -1315,10 +1157,10 @@ fn draw_scope(
 fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let style = ui.style();
     let tv_header_sorted_col = style.palette.accent_active;
-    let tv_header_unsorted_col = style.palette.text_disabled;
+    let tv_header_unsorted_col = style.palette.text_secondary;
     let tv_hover_overlay = style.palette.text.with_alpha(0.04);
     let tv_stripe_overlay = style.palette.text.with_alpha(0.02);
-    let tv_loc_col = style.palette.text_disabled;
+    let tv_loc_col = style.palette.text_secondary;
     let tv_count_col = style.palette.text_secondary;
     let frame_ms = state
         .selected_frame()
@@ -1365,15 +1207,7 @@ fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
                 state.invalidate_stats_cache();
             }
             let sorted = state.sort_column == key;
-            let text = if sorted {
-                let arrow = match state.sort_direction {
-                    SortDirection::Descending => "v",
-                    SortDirection::Ascending => "^",
-                };
-                format!("{label} {arrow}")
-            } else {
-                label.to_string()
-            };
+            let text = label.to_string();
             let mut p = ui.painter();
             if hover {
                 p.rect_filled(cell, Rounding::same(2.0 * s), tv_hover_overlay);
@@ -1383,6 +1217,26 @@ fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             } else {
                 tv_header_unsorted_col
             };
+            if sorted {
+                let dir = if state.sort_direction == SortDirection::Descending {
+                    ChevronDirection::Down
+                } else {
+                    ChevronDirection::Up
+                };
+                let ax = if right {
+                    cell.min.x + 8.0
+                } else {
+                    cell.max.x - 8.0
+                };
+                paint_chevron(
+                    p.paint_mut(),
+                    Pos2::new(ax, cell.center().y),
+                    3.5,
+                    1.5,
+                    dir,
+                    color,
+                );
+            }
             let tw = p.measure_text(&text, style.fonts.small, None).x;
             let tx = if right {
                 cell.max.x - tw - 6.0 * s
@@ -1533,7 +1387,7 @@ fn budget_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let bv_track_bg = style.palette.header;
     let bv_marker = style.palette.text_secondary;
     let bv_label_col = style.palette.text_secondary;
-    let bv_card_label_col = style.palette.text_disabled;
+    let bv_card_label_col = style.palette.text_secondary;
     let Some(frame) = state.selected_frame().cloned() else {
         centered_message(ui, "Select a captured frame to inspect budgets");
         return;
@@ -1599,9 +1453,13 @@ fn budget_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         .show(ui);
     ui.add_space(4.0 * s);
 
-    let label_w = 110.0 * s;
-    let value_w = 118.0 * s;
+    let label_w = 96.0 * s;
+    let value_w = 107.0 * s;
+    let filter = state.filter_text.to_lowercase();
     for category in fb.categories {
+        if !category.name.to_lowercase().contains(&filter) {
+            continue;
+        }
         let actual = budget::scope_total_ms(&frame, category.scopes);
         let color = if actual <= category.budget_ms {
             bv_status.success
@@ -1665,10 +1523,15 @@ fn budget_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         ("Textures", xc.texture_count as u64),
         ("Rigid Bodies", xc.rigid_body_count as u64),
     ];
+    let counters: Vec<_> = counters
+        .into_iter()
+        .filter(|(label, _)| label.to_lowercase().contains(&filter))
+        .collect();
     let gap = 6.0 * s;
-    let card_w = (avail_w - gap * 3.0) / 4.0;
+    let columns = ((avail_w / 128.0) as usize).clamp(1, 4);
+    let card_w = (avail_w + gap) / columns as f32 - gap;
     let card_h = 36.0 * s;
-    for chunk in counters.chunks(4) {
+    for chunk in counters.chunks(columns) {
         let row = ui.allocate(Vec2::new(avail_w, card_h));
         let mut p = ui.painter();
         for (i, (label, value)) in chunk.iter().enumerate() {
@@ -1798,7 +1661,7 @@ fn settings_popup(ui: &mut Ui, s: f32, state: &mut ProfilerState, anchor: Pos2) 
             popup_heading(ui, s, "Performance Thresholds");
             Label::new("Affects bar colors + flamegraph")
                 .size(style.fonts.small)
-                .color(style.palette.text_disabled)
+                .color(style.palette.text_secondary)
                 .show(ui);
             ui.add_space(2.0 * s);
             section(ui, s, "thresholds", |ui| {
@@ -1976,7 +1839,7 @@ fn info_popup(ui: &mut Ui, s: f32, state: &mut ProfilerState, anchor: Pos2) {
     let style = ui.style();
     let mut close = false;
     let width = 300.0 * s;
-    let pos = Pos2::new(anchor.x - width * 0.5, anchor.y);
+    let pos = Pos2::new(anchor.x - width, anchor.y);
     let dim = style.palette.text_secondary;
     let show = &mut state.show_info;
     Window::new("Profiler Help")
@@ -2042,10 +1905,10 @@ fn tracy_popup(ui: &mut Ui, s: f32, state: &mut ProfilerState, anchor: Pos2) {
     let tp_status = Palette::invariant_status();
     let mut close = false;
     let width = 330.0 * s;
-    let pos = Pos2::new(anchor.x, anchor.y);
+    let pos = Pos2::new(anchor.x - width, anchor.y);
     let connected = state.tracy_state.is_connected();
     let dim = style.palette.text_secondary;
-    let dim2 = style.palette.text_disabled;
+    let dim2 = style.palette.text_secondary;
     let label_col = style.palette.text_secondary;
     let show = &mut state.show_tracy_popup;
     Window::new("Tracy Profiler")
@@ -2060,16 +1923,14 @@ fn tracy_popup(ui: &mut Ui, s: f32, state: &mut ProfilerState, anchor: Pos2) {
             let style2 = ui.style();
             section(ui, s, "status", |ui| {
                 if connected {
-                    Label::new("\u{25CF} Tracy Active")
-                        .color(tp_status.success)
-                        .show(ui);
+                    Label::new("Tracy active").color(tp_status.success).show(ui);
                 } else {
-                    Label::new("Tracy not compiled in")
-                        .color(style2.palette.text_disabled)
+                    Label::new("Tracy is unavailable in this build")
+                        .color(style2.palette.text_secondary)
                         .show(ui);
-                    Label::new("Build with: cargo build --features tracy")
+                    Label::new("Build with the tracy feature to connect")
                         .size(style2.fonts.small)
-                        .color(style2.palette.text_disabled)
+                        .color(style2.palette.text_secondary)
                         .show(ui);
                 }
             });
@@ -2085,12 +1946,12 @@ fn tracy_popup(ui: &mut Ui, s: f32, state: &mut ProfilerState, anchor: Pos2) {
                 Label::new("- GPU profiling support").color(dim).show(ui);
                 Label::new("- Lock contention analysis").color(dim).show(ui);
                 ui.add_space(4.0 * s);
-                Label::new("Puffin:").color(label_col).show(ui);
+                Label::new("Puffin").color(label_col).show(ui);
                 Label::new("Quick in-app overview")
                     .size(style2.fonts.small)
                     .color(dim2)
                     .show(ui);
-                Label::new("Tracy:").color(label_col).show(ui);
+                Label::new("Tracy").color(label_col).show(ui);
                 Label::new("Deep investigation tool")
                     .size(style2.fonts.small)
                     .color(dim2)
@@ -2103,5 +1964,19 @@ fn tracy_popup(ui: &mut Ui, s: f32, state: &mut ProfilerState, anchor: Pos2) {
         });
     if close {
         state.show_tracy_popup = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn history_preserves_detail_with_a_single_slow_frame() {
+        let mut frames = vec![(0, 100.0); 40];
+        frames[0].1 = 800.0;
+        let scale = history_scale(&frames, FrameBarScale::Auto);
+        assert!(scale > 100.0 && scale < 120.0);
+        assert_eq!(history_scale(&frames, FrameBarScale::Fixed), 50.0);
+        assert!(history_scale(&[(0, 1.0)], FrameBarScale::Auto) > 33.3);
     }
 }
