@@ -6,6 +6,7 @@
 //! comes back as an [`EditorAction`].
 
 use super::*;
+use rust_engine::engine::editor::scene_tab::is_same_file;
 use rust_engine::engine::editor::status_bar_crusty::UnsavedItem;
 use rust_engine::engine::editor::{dock_crusty, SaveAsConflict};
 use std::collections::HashMap;
@@ -59,13 +60,6 @@ pub(super) fn listed(all: &[String]) -> impl Iterator<Item = String> + '_ {
     let more = all.len().saturating_sub(LISTED);
     let more = (more > 0).then(|| format!("and {more} more"));
     all.iter().take(LISTED).cloned().chain(more)
-}
-
-/// Whether two content-relative paths name one existing file, however they
-/// are spelled (`./a`, or another case on Windows).
-fn is_same_file(a: &str, b: &str) -> bool {
-    let file = |path: &str| asset_source::resolve(path).canonicalize().ok();
-    !a.is_empty() && (a == b || file(a).is_some_and(|a| file(b) == Some(a)))
 }
 
 pub(super) fn is_asset_document(tab: &str) -> bool {

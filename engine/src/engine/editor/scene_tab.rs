@@ -12,7 +12,7 @@
 use super::document::Roots;
 use super::viewport::CameraPose;
 use super::{CommandHistory, Selection};
-use crate::engine::assets::asset_source::{filename_of, folder_in_content, name_in_folder};
+use crate::engine::assets::asset_source::{self, filename_of, folder_in_content, name_in_folder};
 use crate::engine::collision::collision_dir_rel;
 use crate::engine::ecs::game_world::GameWorld;
 use serde::{Deserialize, Serialize};
@@ -60,6 +60,15 @@ pub struct SaveAsDialog {
     conflict: Option<(SaveAsConflict, Option<String>)>,
     /// The file that the scene has now: saving to it replaces nothing of somebody else.
     own: String,
+    /// The files of the scenes behind other tabs, which no save may take.
+    elsewhere: Vec<String>,
+}
+
+/// Whether two content-relative paths name one existing file, however they
+/// are spelled (`./a`, or another case on Windows).
+pub fn is_same_file(a: &str, b: &str) -> bool {
+    let file = |path: &str| asset_source::resolve(path).canonicalize().ok();
+    !a.is_empty() && (a == b || file(a).is_some_and(|a| file(b) == Some(a)))
 }
 
 impl SaveAsDialog {
@@ -76,7 +85,20 @@ impl SaveAsDialog {
             just_opened: true,
             conflict: None,
             own: beside.to_string(),
+            elsewhere: Vec::new(),
         }
+    }
+
+    /// `open` are the files of the scenes behind other tabs: the dialog refuses them while
+    /// the name is typed, and does not offer to replace them first.
+    pub fn with_open_elsewhere(mut self, open: Vec<String>) -> Self {
+        self.elsewhere = open;
+        self
+    }
+
+    /// Whether `path` is the file of a scene behind another tab.
+    pub fn is_open_elsewhere(&self, path: &str) -> bool {
+        self.elsewhere.iter().any(|open| is_same_file(open, path))
     }
 
     /// Whether a save to `path` takes the place of another scene, which `is_there` knows.
@@ -237,6 +259,14 @@ mod tests {
         assert!(!dialog.replaces("scenes/main.scene", is_there));
         assert!(dialog.replaces("scenes/castle.scene", is_there));
         assert!(!dialog.replaces("scenes/new.scene", is_there));
+    }
+
+    #[test]
+    fn a_scene_behind_another_tab_is_known_before_the_click() {
+        let open = vec!["scenes/demo.scene".to_string()];
+        let dialog = SaveAsDialog::new("main", "scenes/main.scene").with_open_elsewhere(open);
+        assert!(dialog.is_open_elsewhere("scenes/demo.scene"));
+        assert!(!dialog.is_open_elsewhere("scenes/main.scene"));
     }
 
     #[test]

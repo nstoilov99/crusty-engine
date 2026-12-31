@@ -8509,9 +8509,11 @@ impl App {
             && self.editor.scene.save_as_dialog.is_none()
         {
             let scene = &mut self.editor.scene;
+            let dormant = scene.registry.dormant.iter();
+            let open = dormant.map(|it| it.relative_path.clone()).collect();
             let dialog =
                 SaveAsDialog::new(&scene.current_scene_name, &scene.current_scene_relative);
-            scene.save_as_dialog = Some(dialog);
+            scene.save_as_dialog = Some(dialog.with_open_elsewhere(open));
         }
     }
 

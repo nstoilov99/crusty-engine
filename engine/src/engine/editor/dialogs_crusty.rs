@@ -326,18 +326,21 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
         dlg,
         Some(&mut above),
         |dlg| (&mut dlg.filename, &mut dlg.just_opened),
-        |dlg| match (dlg.relative_path(), dlg.conflict()) {
-            (None, _) => NameState::Incomplete,
-            (Some(path), None) if !dlg.replaces(&path, asset_source::exists) => {
+        |dlg| {
+            let Some(path) = dlg.relative_path() else {
+                return NameState::Incomplete;
+            };
+            let conflict = dlg.conflict();
+            let is_open = conflict == Some(SaveAsConflict::OpenInAnotherTab);
+            if is_open || dlg.is_open_elsewhere(&path) {
+                let why = "is open in another tab. Choose another name.";
+                NameState::Blocked(format!("Content/{path} {why}"))
+            } else if conflict.is_some() || dlg.replaces(&path, asset_source::exists) {
+                // Said before the click: the button is then the consent.
+                NameState::Taken(format!("Replaces Content/{path}, which is there already."))
+            } else {
                 NameState::Goes(format!("Content/{path}"))
             }
-            // Said before the click: the button is then the consent.
-            (Some(path), None | Some(SaveAsConflict::Exists)) => {
-                NameState::Taken(format!("Replaces Content/{path}, which is there already."))
-            }
-            (Some(path), Some(SaveAsConflict::OpenInAnotherTab)) => NameState::Blocked(format!(
-                "Content/{path} is open in another tab. Choose another name."
-            )),
         },
     );
     match answer {
