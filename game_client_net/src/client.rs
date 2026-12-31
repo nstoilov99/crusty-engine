@@ -488,7 +488,7 @@ impl SpacetimeNetClient {
     }
 
     /// Who one is, once in the world.
-    fn actor(&self) -> Option<ActorId> {
+    pub fn actor(&self) -> Option<ActorId> {
         let own = self.own.as_ref()?;
         let (p, _) = Self::own_rows(&own.conn)?;
         let row = player_row(own.zone_id()?, &p);

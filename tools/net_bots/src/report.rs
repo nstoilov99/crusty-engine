@@ -1,7 +1,8 @@
 //! What a process of bots counts. `tools/xtask/src/server_gate.rs` reads it
 //! and adds the processes of a run up.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::Hash;
 use std::time::{Duration, Instant};
 
 use game_client_net::prediction::AckCheck;
@@ -20,6 +21,10 @@ pub struct Report {
     pub recovery: Option<Window>,
     /// In the whole run, the warm-up included.
     pub unexpected_disconnects: u64,
+    /// And of zones that a bot looked into.
+    pub neighbours_lost: u64,
+    /// `seam`: the players that this process has ever heard of.
+    pub known: u64,
 }
 
 /// How often each value was seen.
@@ -47,11 +52,28 @@ pub struct Window {
     /// Those of all `acks` that answered no open input: the server moved the
     /// player on without one, or lags by more than the 2 s the client keeps.
     pub acks_off_record: u64,
+    /// The round trips to each zone, by those who play in it.
+    pub zone_trips: BTreeMap<u32, Counts>,
+    /// As `staleness`, of players in other zones than the client's own.
+    pub beyond: Counts,
+    /// `seam`: for how long somebody was not there at most, in milliseconds.
+    pub longest_gap: u64,
+    /// How often somebody was there twice.
+    pub twice: u64,
+    /// How long it took from when a bot wanted to look into a zone until it did, in
+    /// milliseconds.
+    pub opened: Counts,
+    pub closed: u64,
 }
 
 impl Window {
-    pub fn round_trip(&mut self, micros: u64) {
-        *self.round_trips.entry(micros / 100).or_default() += 1;
+    pub fn round_trip(&mut self, zone_id: u32, micros: u64) {
+        for trips in [
+            &mut self.round_trips,
+            self.zone_trips.entry(zone_id).or_default(),
+        ] {
+            *trips.entry(micros / 100).or_default() += 1;
+        }
     }
 
     /// An input that was due, sent this late. `Duration::MAX`: never.
@@ -74,6 +96,57 @@ impl Window {
         for age in ages_micros {
             *self.staleness.entry(age / 1000).or_default() += 1;
         }
+    }
+}
+
+/// Whom a client should see all the time, and when it last did.
+pub struct Presence<Who>(HashMap<Who, Instant>);
+
+impl<Who> Default for Presence<Who> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+/// What one look at them says.
+#[derive(Debug, Default, PartialEq)]
+pub struct Look<Who> {
+    /// The longest time that somebody was not seen for, up to now.
+    pub longest: Duration,
+    /// Who is there more than once.
+    pub twice: u64,
+    /// Who is not there, and for how long.
+    pub missing: Vec<(Who, Duration)>,
+}
+
+impl<Who: Copy + Eq + Hash> Presence<Who> {
+    /// `known` are all who should be there. `from` is when it began to count.
+    pub fn look(
+        &mut self,
+        known: impl IntoIterator<Item = Who>,
+        there: &[Who],
+        from: Instant,
+        now: Instant,
+    ) -> Look<Who> {
+        let mut look = Look {
+            longest: Duration::ZERO,
+            twice: 0,
+            missing: Vec::new(),
+        };
+        let now_there: HashSet<Who> = there.iter().copied().collect();
+        look.twice = (there.len() - now_there.len()) as u64;
+        for who in known {
+            let last = self.0.entry(who).or_insert(from);
+            // Somebody who was gone between two looks is not noticed, and somebody who
+            // is back counts until this look: at most one interval too long.
+            let gap = now.saturating_duration_since((*last).max(from));
+            look.longest = look.longest.max(gap);
+            match now_there.contains(&who) {
+                true => *last = now,
+                false => look.missing.push((who, gap)),
+            }
+        }
+        look
     }
 }
 
@@ -129,11 +202,42 @@ mod tests {
     }
 
     #[test]
+    fn a_gap_lasts_from_the_last_look_to_the_next() {
+        let from = Instant::now();
+        let after = |ms| from + Duration::from_millis(ms);
+        let ms = Duration::from_millis;
+        let mut presence = Presence::default();
+        let mut look = |there: &[u8], at| presence.look([1, 2], there, from, after(at));
+        assert_eq!(look(&[1, 2], 0).longest, ms(0));
+        assert_eq!(look(&[1, 2], 200).longest, ms(200));
+        // Gone right after a look, and back right before the last one.
+        let gone = look(&[1], 400);
+        assert_eq!((gone.longest, gone.missing), (ms(200), vec![(2, ms(200))]));
+        assert_eq!(look(&[1], 1_200).missing, [(2, ms(1_000))]);
+        assert_eq!(look(&[1, 2], 1_400).longest, ms(1_200));
+        assert_eq!(look(&[1, 2], 1_600).longest, ms(200));
+        // Never there: since it began to count.
+        let mut presence = Presence::default();
+        assert_eq!(
+            presence.look([1], &[], from, after(1_100)).longest,
+            ms(1_100)
+        );
+    }
+
+    #[test]
+    fn somebody_who_is_there_twice_counts() {
+        let now = Instant::now();
+        let look = Presence::default().look([1, 2], &[1, 2, 1], now, now);
+        assert_eq!((look.twice, look.missing.len()), (1, 0));
+    }
+
+    #[test]
     fn values_are_counted_by_step() {
         let mut window = Window::default();
-        window.round_trip(8_449);
-        window.round_trip(8_400);
+        window.round_trip(0, 8_449);
+        window.round_trip(1, 8_400);
         assert_eq!(window.round_trips, Counts::from([(84, 2)]));
+        assert_eq!(window.zone_trips[&1], Counts::from([(84, 1)]));
         window.players(2, [50_900, 51_000].into_iter());
         assert_eq!(window.players, Counts::from([(2, 1)]));
         assert_eq!(window.staleness, Counts::from([(50, 1), (51, 1)]));
