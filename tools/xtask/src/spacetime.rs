@@ -405,11 +405,11 @@ fn free_port() -> Result<u16, String> {
 impl Drop for Throwaway {
     fn drop(&mut self) {
         // Nobody else has this folder, so its process is ours, also if it no longer answers.
-        if self.server.pid().is_ok() {
-            if let Err(e) = self.server.end_by_pid_file(true) {
-                eprintln!("{e}: its folder {} stays", self.dir.display());
-                return;
-            }
+        if self.server.pid().is_ok()
+            && let Err(e) = self.server.end_by_pid_file(true)
+        {
+            eprintln!("{e}: its folder {} stays", self.dir.display());
+            return;
         }
         let _ = fs::remove_dir_all(&self.dir);
     }

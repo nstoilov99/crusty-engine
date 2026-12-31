@@ -54,7 +54,7 @@ use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance}
 use crate::engine::assets::model_loader::BoneData;
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::{
-    ComponentRegistry, KeptData, MeshRenderer, Name, ParticleEffect, SceneView, Transform,
+    ComponentRegistry, KeptData, MeshRenderer, Name, ParticleEffect, SceneView,
 };
 use crate::engine::physics::Collider;
 use crate::engine::scene::instance::{part_of, without_case, Instance};
@@ -556,6 +556,8 @@ pub(super) struct Bar<'a> {
     /// The key of its help, for one that has any.
     help: Option<&'a str>,
     removable: bool,
+    /// Why it cannot be removed now, although it is `removable`.
+    why_kept: Option<&'static str>,
 }
 
 /// What was chosen in the menu that a right-click on a bar opens.
@@ -573,6 +575,7 @@ impl<'a> Bar<'a> {
             is_changed: false,
             help: None,
             removable: false,
+            why_kept: None,
         }
     }
 }
@@ -589,6 +592,7 @@ pub(super) fn component_section(
         is_changed,
         help,
         removable,
+        why_kept,
     } = bar;
     let style = ui.style();
     let panel_rect = ui.available();
@@ -666,8 +670,11 @@ pub(super) fn component_section(
     if removable || help.is_some() {
         ui.context_menu_for(("inspector_section_ctx", title), header_rect, |ui| {
             ui.named(title, |ui| {
-                if removable && ui.menu_item("Remove Component") {
+                if removable && ui.menu_item_enabled("Remove Component", why_kept.is_none()) {
                     chosen = Some(Chosen::Remove);
+                }
+                if let Some(why) = why_kept {
+                    ui.menu_group_header(why);
                 }
                 if let Some(key) = help {
                     if removable {
@@ -898,12 +905,11 @@ fn render_components(
             continue;
         };
         in_groups(&mut fields);
-        // An instance of a prefab always has a place.
-        let removable = !component.is::<Transform>() || shown.targets.remove(key).is_ok();
         let bar = Bar {
             is_changed: shown.is_changed(ty),
             help: Some(&shown.help_key),
-            removable,
+            removable: true,
+            why_kept: shown.targets.why_kept(key),
             ..Bar::new(shown.icon(icon_of(key)), &title)
         };
         let top = ui.cursor();
@@ -1998,7 +2004,8 @@ fn new_components(shown: &Shown<'_>) -> Vec<NewComponent> {
 mod tests {
     use super::*;
     use crate::engine::ecs::{
-        Camera, EntityGuid, ModelMaterials, Player, SpotLight, TransformDirty, UpdateModule,
+        Camera, EntityGuid, ModelMaterials, Player, SpotLight, Transform, TransformDirty,
+        UpdateModule,
     };
     use crate::engine::ecs::{Children, PointLight};
     use crate::engine::editor::document::{Roots, SceneDocument};

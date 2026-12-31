@@ -886,9 +886,10 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   stand-in. `ComponentRegistry::read` gives both together; never save or copy the Rust component alone.
 - **Change a component of the scene through its value** (`ComponentType::read`, then `insert`), as a
   `ChangeCommand` does. Rust does not see what nobody knows, such as an item between two others of a list.
-- **So is a field outside the components:** of an entity or its `Parent` entry in `KeptData` (`UnknownFields`), of a change of
+- **A field outside the components that nobody knows is kept too:** of an entity or its `Parent` entry in `KeptData` (`UnknownFields`), of a change of
   an instance in its `Override`, and of the whole file or its `editor` part in `EditorData`. What reads a new part of these
-  files calls `read_unknown`, and what writes it `write_unknown`. A damaged value of a known part, such as text where
+  files calls `read_unknown`, and what writes it `write_unknown`. Refused is what a save could not write back: a field whose key
+  is no name, and in an instance what only an object has, `components` or a `type` in the parent. A damaged value of a known part, such as text where
   `editor` has a list, is left out, and the load says so.
 - **What a file means that leaves a field out is not always the default of a new component:** a
   body without `linear_damping` has 0, a new one 0.05. That is `missing`.

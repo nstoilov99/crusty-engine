@@ -1744,7 +1744,7 @@ fn a_component_goes_with_those_that_need_it() {
     let places = before.matches("type: \"Transform\"").count();
     let remove = targets(&scene, &entities).remove("Transform");
     let what = run(&mut scene, remove);
-    assert_eq!(what, "Remove Transform and what needs it from 2 Entities");
+    assert_eq!(what, "Remove Transform and Point Light from 2 Entities");
     let without = scene.text();
     assert_eq!(without.matches("type: \"Transform\"").count(), places - 2);
     assert!(!without.contains("PointLight"));
@@ -1765,7 +1765,11 @@ fn a_component_goes_with_those_that_need_it() {
     }
     let before = scene.text();
     let remove = targets(&scene, &entities).remove("Transform");
-    run(&mut scene, remove);
+    assert_eq!(
+        run(&mut scene, remove),
+        "Remove Transform, Point Light, Rigid Body, Character Movement and Audio Emitter from 2 \
+         Entities"
+    );
     let has_sound = entities.map(|it| scene.world.get::<&AudioEmitter>(it).is_ok());
     assert_eq!(has_sound, [false, true]);
     let text = scene.text();

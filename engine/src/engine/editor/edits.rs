@@ -244,18 +244,20 @@ impl Targets<'_> {
         Ok(ChangeCommand::new(changes, what))
     }
 
+    /// Why nobody can remove the component `key` of all of them.
+    pub(super) fn why_kept(&self, key: &str) -> Option<&'static str> {
+        let known = self.registry.get(key);
+        let is_place = known.is_some_and(|it| it.is::<Transform>());
+        let mut entities = self.entities.iter();
+        let has_to = is_place && entities.any(|it| self.scene.has::<Instance>(*it));
+        has_to.then_some("An instance of a prefab always has a place")
+    }
+
     /// Without the component `key`, also one that this build does not know, and without those
     /// that need it.
     pub fn remove(&self, key: &str) -> Result<ChangeCommand, &'static str> {
-        let is_place = self.registry.get(key);
-        let is_place = is_place.is_some_and(|it| it.is::<Transform>());
-        if is_place
-            && self
-                .entities
-                .iter()
-                .any(|it| self.scene.has::<Instance>(*it))
-        {
-            return Err("An instance of a prefab always has a place");
+        if let Some(why) = self.why_kept(key) {
+            return Err(why);
         }
         let change = |entity: Entity, key: &str| -> Result<Change, &'static str> {
             let id = self.scene.id_of(entity).ok_or(NOT_IN_SCENE)?;
@@ -277,6 +279,7 @@ impl Targets<'_> {
             })
         };
         let mut changes = Vec::new();
+        let mut gone = vec![label_of(key)];
         for &entity in self.entities {
             changes.push(change(entity, key)?);
             let all = self.registry.iter().map(|it| &*it.ty.key);
@@ -284,16 +287,20 @@ impl Targets<'_> {
             let with = with.filter(|it| !does_without(it, self.scene, entity));
             for with in with {
                 changes.push(change(entity, with)?);
+                if !gone.contains(&label_of(with)) {
+                    gone.push(label_of(with));
+                }
             }
         }
         if changes.is_empty() {
             return Err(NO_OBJECT);
         }
-        let more = match changes.len() > self.entities.len() {
-            true => " and what needs it",
-            false => "",
+        let last = gone.pop().unwrap_or_default();
+        let gone = match gone.is_empty() {
+            true => last,
+            false => format!("{} and {last}", gone.join(", ")),
         };
-        let what = format!("Remove {}{more} from {}", label_of(key), self.names());
+        let what = format!("Remove {gone} from {}", self.names());
         Ok(ChangeCommand::new(changes, what))
     }
 
