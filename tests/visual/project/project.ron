@@ -1,0 +1,4 @@
+(
+    name: "Test scenes",
+    default_scene: "scenes/wires.scene",
+)

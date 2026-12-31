@@ -17,7 +17,10 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use golden_image::{Image, Tolerance, compare, read_png, write_png};
+use golden_image::{
+    Image, Mask, NoSimilarity, SizeMismatch, Tolerance, compare, compare_in, read_png,
+    similarity_in, write_png,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::game_server::GameServer;
@@ -26,7 +29,7 @@ use crate::project::{
     Profile, build, changed_files, copy_project, cpu_model, project_files, read_json, root,
     target_dir, write_json,
 };
-use crate::scenario::{self, Scenario};
+use crate::scenario::{self, Scenario, Similar, Trail};
 use crate::{at, big_world};
 
 /// Whether this system's images can be compared with the goldens.
@@ -63,6 +66,8 @@ struct Dirs {
     /// Its own, or those of the scenario in `golden_of`, which are
     /// never written.
     golden: PathBuf,
+    /// The folder of all goldens.
+    all: PathBuf,
 }
 
 /// The images a capture is compared with.
@@ -221,6 +226,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             let dirs = Dirs {
                 out: out_root.join(&scenario.name),
                 golden: golden_root.join(scenario.golden_of.as_ref().unwrap_or(&scenario.name)),
+                all: golden_root.clone(),
             };
             // A replay can reach a Save: it must leave the project alone.
             let before = match &scenario.replay {
@@ -243,7 +249,9 @@ pub fn run(args: &[String]) -> Result<bool, String> {
                 }
             }
             let world = scenario.big_world.map(big_world::small).transpose()?;
-            let from = copy.as_ref().or(world.as_ref()).unwrap_or(&from);
+            let project = scenario.project.as_ref().map(|folder| root.join(folder));
+            let own = copy.as_ref().or(world.as_ref()).or(project.as_ref());
+            let from = own.unwrap_or(&from);
             let server = match scenario.server.is_empty() {
                 true => None,
                 false => Some(GameServer::start()?),
@@ -381,9 +389,21 @@ fn check(
     };
     for frame in actual {
         passed &= check_frame(&frame.image, &dirs.out, &golden)?;
+        let actual = &dirs.out.join(&frame.image);
+        if let Some(similar) = &scenario.similar_to {
+            passed &= report(actual, check_similar(actual, &dirs.all, similar));
+        }
+        if let Some(trail) = &scenario.trail {
+            passed &= report(actual, check_trail(actual, &dirs.all, trail));
+        }
     }
     if bless {
         remove_stale_frames(actual, &dirs.golden)?;
+    } else if own_golden {
+        for name in stale_frames(actual, &dirs.golden)? {
+            println!("  {name}  FAILED  the golden has it, and it is not captured");
+            passed = false;
+        }
     }
     Ok(passed)
 }
@@ -499,6 +519,11 @@ fn frame_images(dir: &Path) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+fn frame_number(image: &str) -> Option<u32> {
+    let digits = image.strip_prefix("frame_")?.strip_suffix(".png")?;
+    digits.parse().ok()
+}
+
 /// What can be said of a capture where there is no golden to compare it
 /// with: it has the size the scenario asked for, and something is in it.
 fn check_drawn(name: &str, scenario: &Scenario, dirs: &Dirs) -> Result<bool, String> {
@@ -578,14 +603,147 @@ fn check_frame(name: &str, out: &Path, golden: &Images) -> Result<bool, String> 
     Ok(passed)
 }
 
-/// Golden frames the scenario no longer captures would never be compared again.
-fn remove_stale_frames(captured: &[FrameCounters], golden: &Path) -> Result<(), String> {
-    for name in frame_images(golden)? {
-        if !captured.iter().any(|f| f.image == name) {
-            let path = golden.join(&name);
-            fs::remove_file(&path).map_err(at(&path))?;
-            println!("  {name}  removed, no longer captured");
+/// Prints what was found of a capture, good or bad.
+fn report(actual: &Path, verdict: Result<String, String>) -> bool {
+    let name = actual.file_name().unwrap_or_default().to_string_lossy();
+    match &verdict {
+        Ok(found) => println!("  {name}  {found}"),
+        Err(why) => println!("  {name}  FAILED  {why}\n    see {}", actual.display()),
+    }
+    verdict.is_ok()
+}
+
+/// How far from a pixel that anti-aliasing changes the similarity is still that of the
+/// edge: as far as its window reaches.
+const AROUND_EDGES: usize = 5;
+
+/// Holds a captured frame to the look of another scenario's golden of it.
+fn check_similar(actual: &Path, goldens: &Path, similar: &Similar) -> Result<String, String> {
+    let name = actual.file_name().unwrap_or_default();
+    let golden = |scenario: &str| read_golden(&goldens.join(scenario).join(name));
+    let Similar {
+        scenario,
+        at_least,
+        edges,
+    } = similar;
+    let image = read_png(actual).map_err(at(actual))?;
+    let reference = golden(scenario)?;
+    let mut parts = vec![("", Mask::all(reference.size()), *at_least)];
+    if let Some(edges) = edges {
+        let mut mask = Mask::none(reference.size());
+        let without = golden(&edges.without)?;
+        mask.add_differing(&without, &reference, SAME_LOOK)
+            .map_err(|sizes| other_size(scenario, sizes))?;
+        let mask = mask.widened(AROUND_EDGES);
+        if let Ok(value) = similarity_in(&without, &reference, &mask)
+            && value >= edges.at_least
+        {
+            return Err(format!(
+                "{} has {value:.4} at the edges too, so at least {} says nothing",
+                edges.without, edges.at_least
+            ));
         }
+        parts.push((" at the edges", mask, edges.at_least));
+    }
+    let (mut found, mut passed) = (Vec::new(), true);
+    for (part, mask, at_least) in parts {
+        match similarity_in(&image, &reference, &mask) {
+            Ok(value) => {
+                passed &= value >= at_least;
+                found.push(format!("{value:.4}{part}, at least {at_least}"));
+            }
+            Err(NoSimilarity::Sizes(sizes)) => return Err(other_size(scenario, sizes)),
+            Err(NoSimilarity::NoWindow) => {
+                passed = false;
+                found.push(format!("nothing to compare{part}"));
+            }
+        }
+    }
+    let found = format!("similarity with {scenario}: {}", found.join("; "));
+    if passed { Ok(found) } else { Err(found) }
+}
+
+/// What a channel may be off in two pictures that show the same.
+const SAME_LOOK: u8 = 2;
+/// The resolve reads the pixels around the one that it writes.
+const AROUND_A_THING: usize = 2;
+/// A thing that covers less than this share of the picture is not in it as it should be.
+const LEAST_COVERED: f64 = 0.01;
+
+/// Whether anything is left where a thing has been.
+fn check_trail(actual: &Path, goldens: &Path, trail: &Trail) -> Result<String, String> {
+    let empty = goldens.join(&trail.empty);
+    let [empty_frame] = &frame_images(&empty)?[..] else {
+        return Err(format!("{} must have one frame", trail.empty));
+    };
+    let empty = read_golden(&empty.join(empty_frame))?;
+    let mut covered = Mask::none(empty.size());
+    let crossing = goldens.join(&trail.crossing);
+    let frames = frame_images(&crossing)?;
+    for (index, name) in frames.iter().enumerate() {
+        let mut there = Mask::none(empty.size());
+        let frame = read_golden(&crossing.join(name))?;
+        there
+            .add_differing(&frame, &empty, SAME_LOOK)
+            .map_err(|sizes| other_size(&trail.empty, sizes))?;
+        // A frame that is not there, or is an old one, would make the place too small or too large.
+        if index > 0 && frame_number(name) != frame_number(&frames[index - 1]).map(|n| n + 1) {
+            return Err(format!("{} lacks a frame before {name}", trail.crossing));
+        }
+        if (index == 0 || index + 1 == frames.len()) && there.count() > 0 {
+            return Err(format!(
+                "{name} of {} shows the thing: it must come and go",
+                trail.crossing
+            ));
+        }
+        covered.add(&there);
+    }
+    let covered = covered.widened(AROUND_A_THING);
+    let [width, height] = empty.size().map(|side| side as usize);
+    if (covered.count() as f64) < LEAST_COVERED * (width * height) as f64 {
+        return Err(format!("nothing crosses {}", trail.crossing));
+    }
+
+    let image = read_png(actual).map_err(at(actual))?;
+    let golden = goldens
+        .join(&trail.golden)
+        .join(actual.file_name().unwrap_or_default());
+    let result = compare_in(&image, &read_golden(&golden)?, trail.tolerance, &covered)
+        .map_err(|sizes| other_size(&trail.golden, sizes))?;
+    let found = format!(
+        "{} of the {} pixels where the thing was differ, largest difference {}",
+        result.differing, result.total, result.max_delta
+    );
+    if result.passed() {
+        return Ok(found);
+    }
+    let diff = actual.with_extension("trail.png");
+    write_png(&diff, &result.diff).map_err(at(&diff))?;
+    Err(found)
+}
+
+/// A golden of another scenario, which that one has blessed before.
+fn read_golden(path: &Path) -> Result<Image, String> {
+    read_png(path).map_err(at(path))
+}
+
+fn other_size(scenario: &str, SizeMismatch { actual, golden }: SizeMismatch) -> String {
+    format!("is {actual:?}, {scenario} is {golden:?}")
+}
+
+/// Golden frames that the scenario no longer captures: they would never be compared
+/// again, and [`check_trail`] would still go by them.
+fn stale_frames(captured: &[FrameCounters], golden: &Path) -> Result<Vec<String>, String> {
+    let mut names = frame_images(golden)?;
+    names.retain(|name| !captured.iter().any(|f| f.image == *name));
+    Ok(names)
+}
+
+fn remove_stale_frames(captured: &[FrameCounters], golden: &Path) -> Result<(), String> {
+    for name in stale_frames(captured, golden)? {
+        let path = golden.join(&name);
+        fs::remove_file(&path).map_err(at(&path))?;
+        println!("  {name}  removed, no longer captured");
     }
     Ok(())
 }
@@ -774,8 +932,11 @@ mod tests {
             tolerance: Default::default(),
             limits: Default::default(),
             golden_of: None,
+            similar_to: None,
+            trail: None,
             writes: vec![],
             big_world: None,
+            project: None,
             server: Default::default(),
         }
     }
@@ -826,6 +987,7 @@ mod tests {
         let dirs = Dirs {
             out: base.join("out"),
             golden: base.join("golden"),
+            all: base.join("all"),
         };
         fs::create_dir_all(&dirs.out).expect("out");
         fs::create_dir_all(&dirs.golden).expect("golden");
@@ -1115,6 +1277,9 @@ mod tests {
             Some(grey(50))
         );
         assert_eq!(check(&scenario, &counters, &dirs, VERIFY), Ok(true));
+        // One that is left by hand would still tell another scenario where a thing was.
+        write_png(&dirs.golden.join("frame_00000.png"), &grey(10)).expect("stale golden");
+        assert_eq!(check(&scenario, &counters, &dirs, VERIFY), Ok(false));
         let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
     }
 
@@ -1142,6 +1307,132 @@ mod tests {
         // A counter that got another name must not lose its limit.
         assert_eq!(run(&[frame(0, &[("memory", 1)])], bless), Ok(false));
         assert_eq!(run(&[], bless), Ok(false));
+        let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
+    }
+
+    /// Goldens of other scenarios: a picture of 40 x 30 for each name and frame.
+    fn write_goldens(dirs: &Dirs, goldens: &[(&str, u32, Image)]) {
+        for (name, frame, image) in goldens {
+            let folder = dirs.all.join(name);
+            fs::create_dir_all(&folder).expect("folder");
+            write_png(&folder.join(format!("frame_{frame:05}.png")), image).expect("golden");
+        }
+    }
+
+    /// 40 x 30, one grey level for each column.
+    fn columns(level: impl Fn(u32) -> u8) -> Image {
+        let pixels = (0..30).flat_map(|_| 0..40).map(level);
+        let rgba = pixels.flat_map(|level| [level, level, level, 255]);
+        Image::new([40, 30], rgba.collect()).expect("40x30")
+    }
+
+    #[test]
+    fn a_frame_must_look_like_another_scenarios_and_bless_does_not_lift_it() {
+        let dirs = dirs("similar");
+        let mut scenario = scenario("near", &[], &[7]);
+        let similar = Similar {
+            scenario: "reference".into(),
+            at_least: 0.9,
+            edges: None,
+        };
+        scenario.similar_to = Some(similar.clone());
+        let frame = [frame(7, &[])];
+        let edge = |at: u32| columns(move |x| if x < at { 40 } else { 200 });
+        let smooth = columns(|x| [40, 120, 200][(x as usize).clamp(19, 21) - 19]);
+        let mut passes = |image: &Image, similar: &Similar| {
+            write_png(&dirs.out.join(&frame[0].image), image).expect("written");
+            scenario.similar_to = Some(similar.clone());
+            let [blessed, verified] = [true, false].map(|bless| {
+                let images = true;
+                check(&scenario, &frame, &dirs, Mode { bless, images }).expect("checked")
+            });
+            assert_eq!(blessed, verified);
+            verified
+        };
+        assert!(!passes(&smooth, &similar), "there is no reference");
+        let goldens = [
+            ("reference", 7, smooth.clone()),
+            ("aliased", 7, edge(20)),
+            ("nothing_smooth", 7, smooth.clone()),
+        ];
+        write_goldens(&dirs, &goldens);
+        assert!(passes(&smooth, &similar));
+        assert!(!passes(&columns(|_| 40), &similar));
+
+        // The jagged one passes as a whole, for most of it is flat. Its edges tell.
+        assert!(passes(&edge(20), &similar));
+        let with_edges = |without: &str| Similar {
+            edges: Some(scenario::Edges {
+                without: without.into(),
+                at_least: 0.95,
+            }),
+            ..similar.clone()
+        };
+        assert!(!passes(&edge(20), &with_edges("aliased")));
+        assert!(passes(&smooth, &with_edges("aliased")));
+        let mut low = with_edges("aliased");
+        low.edges.as_mut().expect("edges").at_least = 0.1;
+        assert!(!passes(&smooth, &low), "the jagged one would pass");
+        assert!(!passes(&smooth, &with_edges("nothing_smooth")), "no edges");
+        let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
+    }
+
+    #[test]
+    fn what_a_thing_leaves_behind_fails_where_it_has_been() {
+        let dirs = dirs("trail");
+        let mut scenario = scenario("after", &[], &[9]);
+        scenario.trail = Some(Trail {
+            crossing: "crossing".into(),
+            empty: "empty".into(),
+            golden: "still".into(),
+            tolerance: Tolerance {
+                channel: 2,
+                fraction: 0.0005,
+            },
+        });
+        let frame = [frame(9, &[])];
+        // Two columns wide, in columns 10 to 13 in the end.
+        let thing = |at: u32| columns(move |x| if x / 2 == at / 2 { 200 } else { 50 });
+        let mut goldens = vec![
+            ("crossing", 3, thing(10)),
+            ("crossing", 4, thing(12)),
+            ("crossing", 2, columns(|_| 50)),
+            ("crossing", 5, columns(|_| 50)),
+            ("empty", 0, columns(|_| 50)),
+            ("still", 9, columns(|_| 50)),
+        ];
+        write_goldens(&dirs, &goldens);
+        let passes = |image: &Image| {
+            write_png(&dirs.out.join(&frame[0].image), image).expect("written");
+            let bless = Mode {
+                bless: true,
+                images: true,
+            };
+            check(&scenario, &frame, &dirs, bless).expect("checked")
+        };
+        assert!(passes(&columns(|_| 50)));
+        // Three levels, in one column: too faint to see, and enough.
+        assert!(!passes(&columns(|x| if x == 13 { 53 } else { 50 })));
+        assert!(dirs.out.join("frame_00009.trail.png").exists());
+        assert!(!passes(&columns(|x| if x == 15 { 53 } else { 50 })));
+        // Where it has not been, that is not a trail.
+        assert!(passes(&columns(|x| if x == 30 { 53 } else { 50 })));
+
+        // One that stands still, or a frame that is missing, is not a crossing.
+        let first = dirs.all.join("crossing/frame_00002.png");
+        write_png(&first, &thing(10)).expect("written");
+        assert!(!passes(&columns(|_| 50)));
+        write_goldens(&dirs, &goldens);
+        assert!(passes(&columns(|_| 50)));
+        let middle = dirs.all.join("crossing/frame_00003.png");
+        fs::remove_file(&middle).expect("removed");
+        assert!(!passes(&columns(|_| 50)));
+
+        // A thing that is never there cannot pass for one that leaves nothing.
+        goldens[0].2 = columns(|_| 50);
+        goldens[1].2 = columns(|_| 50);
+        write_goldens(&dirs, &goldens);
+        assert!(!passes(&columns(|_| 50)));
         let _ = fs::remove_dir_all(dirs.out.parent().expect("base"));
     }
 
