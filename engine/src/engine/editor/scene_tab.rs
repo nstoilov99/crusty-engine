@@ -58,6 +58,8 @@ pub struct SaveAsDialog {
     pub just_opened: bool,
     /// The conflict the last commit ran into, and the path it was for.
     conflict: Option<(SaveAsConflict, Option<String>)>,
+    /// The file that the scene has now: saving to it replaces nothing of somebody else.
+    own: String,
 }
 
 impl SaveAsDialog {
@@ -73,7 +75,14 @@ impl SaveAsDialog {
             commit: None,
             just_opened: true,
             conflict: None,
+            own: beside.to_string(),
         }
+    }
+
+    /// Whether a save to `path` takes the place of another scene, which `is_there` knows.
+    /// The dialog says so before the click, and not only after it.
+    pub fn replaces(&self, path: &str, is_there: impl Fn(&str) -> bool) -> bool {
+        path != self.own && is_there(path)
     }
 
     /// Why there can be no scene in the folder.
@@ -219,6 +228,15 @@ mod tests {
         assert!(!dialog.try_commit(SaveAsCommit::Save, open));
         assert!(!dialog.try_commit(SaveAsCommit::Replace, open));
         assert!(dialog.try_commit(SaveAsCommit::Save, None));
+    }
+
+    #[test]
+    fn a_save_over_its_own_file_replaces_nothing() {
+        let dialog = SaveAsDialog::new("main", "scenes/main.scene");
+        let is_there = |path: &str| path != "scenes/new.scene";
+        assert!(!dialog.replaces("scenes/main.scene", is_there));
+        assert!(dialog.replaces("scenes/castle.scene", is_there));
+        assert!(!dialog.replaces("scenes/new.scene", is_there));
     }
 
     #[test]
