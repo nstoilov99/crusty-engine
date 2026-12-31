@@ -288,7 +288,7 @@ fn what_is_close_behind_a_far_wall_is_hidden() {
         let (seen, hidden) = (greenest(&[behind]), greenest(&[behind, wall]));
         assert_eq!(seen, Some(255));
         assert!(
-            hidden < Some(200),
+            (Some(150)..Some(200)).contains(&hidden),
             "an outline is pale, {turn}, {jitter}: {hidden:?}"
         );
         stage.outline = Outline::default();
