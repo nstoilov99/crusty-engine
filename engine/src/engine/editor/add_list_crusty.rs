@@ -49,7 +49,7 @@ pub(super) fn add_list(
             }
         })
         .collect();
-    let room = ui.ctx().screen_rect().max.y - anchor.max.y - 60.0;
+    let room = ui.ctx().screen_rect().max.y - anchor.max.y - 40.0 - pick_list::FOOTER_H;
     let list = PickList {
         id,
         anchor,

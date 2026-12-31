@@ -23,6 +23,9 @@ use crate::engine::input::input_file::INPUT_FILE;
 /// them can be scrolled through. Who does not see it there types one letter more.
 const MOST: usize = 1000;
 
+/// The command that saves the document in front.
+const SAVE_ID: &str = "command:file.save";
+
 /// Choices that the user's preferences remember.
 const RECENT: usize = 8;
 
@@ -84,7 +87,7 @@ impl Entry {
         self.refused.is_none().then_some(does)
     }
 
-    /// A command, whose `detail` is its group: that has a column of its own.
+    /// The other rows have an icon each.
     pub(crate) fn is_command(&self) -> bool {
         self.kind == Kind::Command
     }
@@ -314,7 +317,10 @@ impl CommandPalette {
             let length = if is_empty { 0 } else { entry.name_key.len() };
             let is_refused = entry.refused.is_some();
             let matched = matched(entry)?;
-            Some((matched, entry.recent, is_refused, entry.kind, length, at))
+            // Of all that saves, the document in front is what one mostly means.
+            let is_save = !is_empty && !is_refused && entry.id == SAVE_ID;
+            let (recent, kind) = (entry.recent, entry.kind);
+            Some((matched, !is_save, recent, is_refused, kind, length, at))
         };
         let mut found: Vec<_> = self.entries.iter().enumerate().filter_map(rank).collect();
         self.more = found.len().saturating_sub(MOST);

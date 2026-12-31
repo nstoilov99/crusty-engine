@@ -41,6 +41,14 @@ fn both_graph_panel_names_find_the_outline() {
 }
 
 #[test]
+fn a_search_for_save_finds_the_document_in_front_first() {
+    let mut palette = CommandPalette::default();
+    let all = commands(&Keymap::default(), "Save Graph", |_| None);
+    palette.open(&ALL_WORDS, all, &["command:file.save_all".to_string()]);
+    assert_eq!(search(&mut palette, "save")[0], "Save Graph");
+}
+
+#[test]
 fn the_best_name_comes_first() {
     use Kind::*;
     let names = [

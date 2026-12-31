@@ -8,7 +8,6 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Note, Popup, ReadSlot, Tooltip, MIXED};
 
@@ -701,11 +700,11 @@ pub(super) fn asset_picker(
     let path = current.filter(|path| !path.is_empty());
     let paste = asset_browser.copied_reference.clone();
     let clipboard = path.is_some() || paste.is_some();
-    let mut popup = Popup::new(id, anchor, anchor.width().max(220.0));
+    let mut popup = Popup::new(id, anchor, anchor.width().max(pick_list::LIST_W));
     let rows = 10;
     if ty == AssetType::Material {
         let count = (picks.len() + usize::from(can_be_none)).min(rows);
-        let tools = if clipboard { 124.0 } else { 72.0 };
+        let tools = if clipboard { 130.0 } else { 78.0 };
         popup = popup.beside_if_tall(tools + count as f32 * ROW_H);
     }
     let list = PickList {
@@ -722,7 +721,7 @@ pub(super) fn asset_picker(
         popup,
         &picks,
         path.map(String::from).as_ref(),
-        |ui, found| {
+        |ui, _| {
             if clipboard {
                 ui.separator();
                 let why = path.is_none().then_some("Nothing is set here");
@@ -734,8 +733,6 @@ pub(super) fn asset_picker(
                     chosen = paste;
                 }
             }
-            ui.separator();
-            footer(ui, &format!("{found} of {} {}", picks.len(), ty.plural()));
         },
     );
     let picked = picked.map(|picked| match picked {
@@ -749,17 +746,14 @@ pub(super) fn asset_picker(
     chosen
 }
 
-/// A row below the list that does something. `blocked`: why it cannot now, which its
-/// tooltip says.
+/// A row below the list that does something. `blocked`: why it cannot now, which it says at its
+/// right end under the pointer.
 pub(super) fn action_row(ui: &mut Ui, id: Id, label: &str, blocked: Option<&str>) -> bool {
     let enabled = blocked.is_none();
     let width = ui.available().width();
     let rect = ui.allocate(Vec2::new(width, ROW_H));
     ui.name_next(label);
     let resp = ui.interact(id, rect);
-    if let Some(why) = blocked.filter(|_| resp.hovered) {
-        show_tooltip_for(ui, rect, why);
-    }
     if let Some(node) = ui.record(id, WidgetKind::MenuItem, label, rect) {
         node.enabled = enabled;
     }
@@ -779,26 +773,17 @@ pub(super) fn action_row(ui: &mut Ui, id: Id, label: &str, blocked: Option<&str>
         label,
         color,
     );
+    if let Some(why) = blocked.filter(|_| resp.hovered) {
+        let font = style.fonts.small;
+        let size = ui.painter().measure_text(why, font, None);
+        let at = Pos2::new(
+            rect.max.x - ROW_PAD - size.x,
+            rect.center().y - size.y * 0.5,
+        );
+        let dim = style.palette.text_secondary;
+        ui.painter().text(at, why, font, dim, None);
+    }
     resp.clicked && enabled
-}
-
-/// How many there are, and the key that closes the list.
-fn footer(ui: &mut Ui, count: &str) {
-    let width = ui.available().width();
-    let rect = ui.allocate(Vec2::new(width, 20.0));
-    let style = ui.style();
-    let (color, font, mono) = (
-        style.palette.text_secondary,
-        style.fonts.small,
-        FontFamily::Mono,
-    );
-    let esc = "Esc closes";
-    let size = ui.painter().measure_text_family(esc, font, None, mono);
-    let y = rect.center().y - size.y * 0.5;
-    let at = Pos2::new(rect.min.x + ROW_PAD, y);
-    ui.painter().text_family(at, count, font, color, None, mono);
-    let at = Pos2::new(rect.max.x - ROW_PAD - size.x, y);
-    ui.painter().text_family(at, esc, font, color, None, mono);
 }
 
 #[cfg(test)]
