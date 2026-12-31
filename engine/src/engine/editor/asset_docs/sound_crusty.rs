@@ -12,19 +12,19 @@ use super::material_preview::BACKDROP;
 use super::sound::{part_of, Playing, SoundDoc};
 use super::timeline::{Seen, Timeline};
 use super::transport::{Transport, Wish};
-use super::{bar_button, split_bar, Panel};
+use super::{bar_button, note, split_bar, Panel};
 use crate::engine::editor::document_frame::{section, DocumentFrame};
 use crate::engine::editor::icons::{own_colors, paint_icon};
 use crate::engine::editor::pick_list::line_text;
 use crate::engine::editor::row_layout::label_width;
-use crate::engine::editor::theme::tokens::category_tag_color;
+use crate::engine::editor::theme::tokens::asset_color;
 
 const HINTS: &[(&str, &str)] = &[
     ("Space", "Play or pause"),
-    ("Drag", "Go there"),
+    ("Drag", "Move playhead"),
     ("Wheel", "Zoom"),
     ("Shift+Wheel", "Scroll"),
-    ("F", "See all"),
+    ("F", "Fit"),
 ];
 /// Without the key that would play it.
 const MUTE_HINTS: &[(&str, &str)] = &[HINTS[1], HINTS[2], HINTS[3], HINTS[4]];
@@ -95,10 +95,11 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut SoundDoc, panel: &Panel) {
         below,
     );
     let id = Id::new(("sound time", &doc.path));
-    if let Some(at) = line.scrub(ui, id, view, &mut doc.seen) {
+    if let Some(at) = line.scrub(ui, id, view, doc.now, &mut doc.seen) {
         doc.seek(at);
     }
-    line.paint_now(ui, doc.now);
+    line.paint_bounds(ui);
+    line.playhead(ui, id.with("playhead"), doc.now, &mut doc.seen);
     line.bar(ui, id.with("bar"), &mut doc.seen);
 }
 
@@ -123,8 +124,8 @@ fn lane_name(ui: &mut Ui, lane: Rect, name: &str) {
 
 /// What was heard is brighter.
 fn paint_wave(ui: &mut Ui, line: &Timeline, place: Rect, wave: &[(f32, f32)], now: f32) {
-    // That of the sounds in graphs, close to their icon. The green of the tile says that a game runs.
-    let color = category_tag_color("Audio");
+    // That of the tile above and of its card in the asset browser.
+    let color = asset_color("audio");
     let (middle, half) = (place.center().y, place.height() * 0.5 * FULL);
     let from = line.x_of(0.0).max(place.min.x);
     let to = line.x_of(line.length).min(place.max.x);
@@ -167,8 +168,7 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut SoundDoc, panel: &Panel) {
     let style = ui.style();
     let (pad, height) = (style.spacing.padding, style.metrics.control_height);
     let button = bar.max.x - pad - height;
-    let tip = "See all of it (F)";
-    let all = bar_button(ui, bar, button, "See all", panel.icon("focus"), tip).show(ui);
+    let all = bar_button(ui, bar, button, "Fit", panel.icon("focus"), "Fit (F)").show(ui);
     if all.clicked || panel.has_key(ui, Key::Char('f')) {
         doc.seen = Seen::default();
     }
@@ -212,13 +212,13 @@ fn cannot_hear(ui: &mut Ui, room: Rect, panel: &Panel) {
 
 fn details(ui: &mut Ui, doc: &mut SoundDoc, panel: &mut Panel) {
     if let Some(why) = &doc.problem {
-        Note::new(why).warning().show(ui);
+        note(ui, Note::new(why).warning());
     }
     facts::file(ui, &doc.path, &doc.facts, panel);
     section(ui, "Listen", |ui| {
         let is_full = doc.volume == 100.0;
         let row = FormRow::new("Volume")
-            .help("Only of what you hear in this tab")
+            .help("How loud you hear it in this tab")
             .label_width(label_width(ui.available_size().x))
             .reset((!is_full).then_some("100 %"));
         let row = row.show(ui, |ui| {
@@ -236,7 +236,7 @@ fn details(ui: &mut Ui, doc: &mut SoundDoc, panel: &mut Panel) {
         }
         let text = "This is only for this tab. In a scene, the Audio Emitter has the volume, \
                     the pitch and the loop.";
-        Note::new(text).show(ui);
+        note(ui, Note::new(text));
     });
     let nothing = "Nothing yet. Add an Audio Emitter to an object and choose this sound in it.";
     facts::used_by(ui, &doc.path, nothing, panel);

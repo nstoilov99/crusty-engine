@@ -692,7 +692,7 @@ impl<'a> ColorPicker<'a> {
                 ui.ctx_mut().paint.push(PaintCmd::Rrect(
                     RectShape::fill(rect, Rounding::same(3.0), *swatch).with_stroke(1.0, stroke),
                 ));
-                show_tooltip_for(ui, rect, "Click to use, right-click to remove");
+                show_tooltip_for(ui, rect, "Use this color\nRight-click removes it");
                 if resp.clicked {
                     apply = Some(*swatch);
                 }
@@ -739,7 +739,7 @@ impl<'a> ColorPicker<'a> {
         };
         ui.painter()
             .rect_stroke(rect, Rounding::same(0.0), 1.0, edge);
-        show_tooltip_for(ui, left, "Before. Click to go back to it");
+        show_tooltip_for(ui, left, "Before\nClick to go back to it");
         show_tooltip_for(ui, right, "Now");
         if back.clicked {
             self.apply(before, hsv);
@@ -786,13 +786,14 @@ impl<'a> ColorPicker<'a> {
         }
 
         let srgb = self.color.to_srgb_u8().map(f32::from);
-        let (letters, mut values, most) = match is_hsv {
+        let (letters, units, mut values, most) = match is_hsv {
             true => (
                 ["H", "S", "V", "A"],
+                ["\u{B0}", "%", "%", ""],
                 [hsv.h, hsv.s * 100.0, hsv.v * 100.0, srgb[3]],
                 [360.0, 100.0, 100.0, 255.0],
             ),
-            false => (["R", "G", "B", "A"], srgb, [255.0; 4]),
+            false => (["R", "G", "B", "A"], [""; 4], srgb, [255.0; 4]),
         };
         let mut mixed = self.mixed;
         if is_hsv {
@@ -810,7 +811,8 @@ impl<'a> ColorPicker<'a> {
                 // They are `r`, `g`, `b` and `a`, or `h`, `s` and `v`, under the swatch.
                 ui.name_next(&letters[i].to_lowercase());
                 let field = DragValue::new(&mut values[i]).range(0.0..=most[i]);
-                let field = field.speed(1.0).decimals(0).width(width).mixed(mixed[i]);
+                let field = field.unit(units[i]).speed(1.0).decimals(0);
+                let field = field.width(width).mixed(mixed[i]);
                 changed[i] = field.show_full(ui).changed;
             }
         });

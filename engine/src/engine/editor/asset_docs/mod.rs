@@ -35,6 +35,7 @@ use crusty_gui::widgets::{Button, Note};
 use super::asset_browser::AssetBrowserPanel;
 use super::command_palette::EditorAction;
 use super::inspector_panel::InspectorPanel;
+use super::row_layout::END_W;
 use super::secondary_kind::AssetDocKind;
 use crate::engine::assets::asset_source::AssetFiles;
 
@@ -275,10 +276,21 @@ fn read_again(ui: &mut Ui, what: &str) -> bool {
         "Another program changed {what}. A save writes what you see here; to read the file \
          again drops your changes."
     );
-    Note::new(&text)
-        .warning()
-        .button(Some("Read again"))
-        .show(ui)
+    note(ui, Note::new(&text).warning().button(Some("Read Again")))
+}
+
+/// Ends where the fields of the rows do. Returns whether its button was clicked.
+fn note(ui: &mut Ui, note: Note) -> bool {
+    let size = Vec2::new((ui.available_size().x - END_W).max(1.0), 0.0);
+    let place = Rect::from_min_size(ui.cursor(), size);
+    let id = ui.alloc_id("note in a form");
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
+    let (is_clicked, used) = ui.run_at(place, Direction::TopDown, id, options, |ui| note.show(ui));
+    ui.allocate(Vec2::new(size.x, used.height()));
+    is_clicked
 }
 
 /// Draws a widget at a place of its own.

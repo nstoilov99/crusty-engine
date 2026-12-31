@@ -2,22 +2,36 @@
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
-use crusty_gui::input::Key;
+use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Rect, Vec2};
 use crusty_gui::widgets::{ColorField, DragValue, FormRow, Note};
+use glam::{Quat, Vec3};
 use schema::Value;
 
 use super::material::{MaterialDoc, MaterialField, PreviewShape, TextureSlot};
 use super::material_preview::BACKDROP;
-use super::{bar_button, read_again, split_bar, Panel};
+use super::{bar_button, note, read_again, split_bar, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::anim_preview_crusty::centred_text;
 use crate::engine::editor::asset_browser::AssetBrowserEvent;
-use crate::engine::editor::asset_field_crusty::{asset_name, AssetField};
-use crate::engine::editor::document_frame::{section, DocumentFrame};
+use crate::engine::editor::asset_field_crusty::AssetField;
+use crate::engine::editor::document_frame::{section, section_that_is, DocumentFrame};
+use crate::engine::editor::mesh_editor::MeshPreviewState;
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
 use crate::engine::editor::row_layout::{label_width, End};
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
+use crate::engine::math::axes::right_of;
+
+const HINTS: &[(&str, &str)] = &[
+    ORBIT_FRAME_HINTS[0],
+    ("Ctrl+Drag", "Turn light"),
+    ORBIT_FRAME_HINTS[1],
+    ORBIT_FRAME_HINTS[2],
+    ORBIT_FRAME_HINTS[3],
+];
+/// With less room than this the maps of the parent are folded at first: below them would be
+/// what can be changed.
+const HIGH: f32 = 520.0;
 
 /// Brighter than any screen, and still not so much that the drag gets coarse.
 const MOST_GLOW: f32 = 100.0;
@@ -38,7 +52,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut MaterialDoc, mut panel: Pa
         kind,
         icon: panel.icon(icon),
         color: "materials",
-        hints: ORBIT_FRAME_HINTS,
+        hints: HINTS,
     };
     let mut both = (doc, &mut panel);
     frame.show(
@@ -67,7 +81,8 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
         doc.shape = *shape;
     }
     let icon = panel.icon("focus");
-    let frame = bar_button(ui, bar, button, "Frame", icon, "Frame (F)").show(ui);
+    let tip = "Frame (F)\nThe light goes back, too";
+    let frame = bar_button(ui, bar, button, "Frame", icon, tip).show(ui);
     if frame.clicked || panel.has_key(ui, Key::Char('f')) {
         // The next one is made with the camera of a new one.
         doc.preview = None;
@@ -93,7 +108,23 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
             );
         }
     }
+    let before = (target.orbit_yaw, target.orbit_pitch);
     orbit_controls(ui, view, Id::new(("material view", &doc.path)), target);
+    if ui.ctx().input.modifiers.contains(Modifiers::CTRL) {
+        let (yaw, pitch) = (target.orbit_yaw - before.0, target.orbit_pitch - before.1);
+        (target.orbit_yaw, target.orbit_pitch) = before;
+        turn_light(target, yaw, pitch);
+    }
+}
+
+/// The lights go with the pointer, and the camera stays: a metal shows only by its highlights.
+fn turn_light(target: &mut MeshPreviewState, yaw: f32, pitch: f32) {
+    /// How much faster than the camera.
+    const TIMES: f32 = 2.0;
+    let forward = (target.orbit_target - target.camera_position()).normalize();
+    let turn = Quat::from_axis_angle(right_of(forward, Vec3::Z), pitch * TIMES)
+        * Quat::from_rotation_z(-yaw * TIMES);
+    target.light = (turn * target.light).normalize();
 }
 
 fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
@@ -107,7 +138,9 @@ fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
     }
     section(ui, "Color", |ui| {
         color_row(ui, doc, panel, MaterialField::BaseColor);
-        texture_row(ui, doc, panel, TextureSlot::BaseColor);
+        if !doc.is_instance() {
+            texture_row(ui, doc, panel, TextureSlot::BaseColor);
+        }
     });
     section(ui, "Surface", |ui| {
         let help =
@@ -115,14 +148,25 @@ fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
         share_row(ui, doc, "Metallic", help, MaterialField::Metallic);
         let help = "0 is a mirror, 1 has no highlight. The green of the map is taken times this";
         share_row(ui, doc, "Roughness", help, MaterialField::Roughness);
-        texture_row(ui, doc, panel, TextureSlot::MetalRough);
-        texture_row(ui, doc, panel, TextureSlot::Normal);
-        texture_row(ui, doc, panel, TextureSlot::Occlusion);
+        if !doc.is_instance() {
+            texture_row(ui, doc, panel, TextureSlot::MetalRough);
+            texture_row(ui, doc, panel, TextureSlot::Normal);
+            texture_row(ui, doc, panel, TextureSlot::Occlusion);
+        }
     });
     section(ui, "Emissive", |ui| {
         color_row(ui, doc, panel, MaterialField::Emissive);
         strength_row(ui, doc);
     });
+    if doc.is_instance() {
+        // Nothing to change: last.
+        let is_open = ui.clip_rect().height() >= HIGH;
+        section_that_is(ui, "Maps of the Parent", is_open, |ui| {
+            for slot in TextureSlot::ALL {
+                texture_row(ui, doc, panel, slot);
+            }
+        });
+    }
 }
 
 fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
@@ -150,21 +194,17 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
     let why = why.flatten();
     let why = why.or(doc.parent_problem().map(String::from));
     if let Some(why) = why {
-        Note::new(&why).warning().show(ui);
+        note(ui, Note::new(&why).warning());
         return;
     }
     let own = match doc.count_own() {
-        0 => "All values and maps are those of the parent.".to_string(),
-        own => format!(
-            "{own} of {} values {} its own. The maps are those of the parent.",
-            MaterialField::FACTORS.len(),
-            if own == 1 { "is" } else { "are" },
-        ),
+        0 => "Changes nothing yet".to_string(),
+        own => format!("Changes {own} of {} values", MaterialField::FACTORS.len(),),
     };
     let registry = &panel.assets.registry;
     let id = registry.get_by_path(path.as_ref()).map(|meta| meta.id);
-    let button = id.is_some().then_some("Open parent");
-    if let (true, Some(id)) = (Note::new(&own).button(button).show(ui), id) {
+    let button = id.is_some().then_some("Open Parent");
+    if let (true, Some(id)) = (note(ui, Note::new(&own).button(button)), id) {
         let opened = AssetBrowserEvent::AssetOpened { id };
         panel.assets.events.push(opened);
     }
@@ -275,7 +315,10 @@ fn share_row(ui: &mut Ui, doc: &mut MaterialDoc, label: &str, help: &str, what: 
 
 fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
     let (color, mut strength) = doc.glow();
+    // The arrow of the color has all of it. This one is for a color that is to stay.
+    let is_changed = doc.is_own(MaterialField::Emissive) && strength != 1.0;
     let row = FormRow::new("Glow strength")
+        .reset(is_changed.then_some("1.0"))
         .help("How many times brighter than its color. Bloom shows from about 1 on")
         .label_width(label_width(ui.available_size().x));
     let changed = row.show(ui, |ui| {
@@ -287,7 +330,10 @@ fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
             .show_full(ui)
             .changed
     });
-    if changed.inner {
+    if changed.reset {
+        doc.set_glow(color, 1.0);
+        doc.end_drag();
+    } else if changed.inner {
         doc.set_glow(color, strength);
     }
 }
@@ -300,9 +346,9 @@ fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: Text
     let id = Id::new(("material texture", &doc.path, slot.label()));
     if doc.is_instance() {
         // It is that of the parent, and no field of this file.
-        let parent = asset_name(doc.parent_path().unwrap_or_default()).to_string();
+        let parent = doc.parent_path().unwrap_or_default().to_string();
         let field = AssetField {
-            help: "An instance has the maps of its parent. Open the parent to change them",
+            help: "It comes from the parent. Open that to change it",
             is_read_only: true,
             is_compact: path.is_empty(),
             parent: Some(&parent),

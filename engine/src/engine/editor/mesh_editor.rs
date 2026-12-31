@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::engine::camera::look_at;
 use crate::engine::rendering::common::GpuAllocator;
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::command_buffer::{
     AutoCommandBufferBuilder, CommandBufferUsage, RenderPassBeginInfo, SubpassBeginInfo,
@@ -332,6 +332,8 @@ pub struct MeshPreviewState {
     pub orbit_pitch: f32,
     pub orbit_distance: f32,
     pub orbit_target: Vec3,
+    /// How the lights of a material preview are turned.
+    pub light: Quat,
     // Mesh references
     pub mesh_indices: Vec<usize>,
     pub mesh_center: Vec3,
@@ -413,6 +415,7 @@ impl MeshPreviewState {
             orbit_pitch: 30.0_f32.to_radians(),
             orbit_distance: distance,
             orbit_target: center,
+            light: Quat::IDENTITY,
             mesh_indices: indices,
             mesh_center: center,
             mesh_radius: radius,

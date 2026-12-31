@@ -10,6 +10,7 @@ layout(push_constant) uniform PushConstants {
     vec4 base_color_metallic;
     vec4 emissive_roughness;
     vec4 eye;
+    vec4 light; // the rotation of the lights, a quaternion
 } pc;
 
 layout(location = 0) out vec3 frag_position;

@@ -538,7 +538,7 @@ fn exit_asks_about_unsaved_animation_markers() {
     let steps = [
         r#"RightClick(widget: "dock/assets/items/Defeated.fbx")"#,
         r#"Click(widget: "dock/assets/items/Defeated.fbx/context/Open Animation")"#,
-        r#"Click(widget: "dock/clip:Defeated.fbx/Markers/Add marker")"#,
+        r#"Click(widget: "dock/clip:Defeated.fbx/Markers/Add Marker")"#,
         OPEN_THE_PALETTE,
         r#"Type("quit")"#,
         r#"Tap(key: Enter)"#,

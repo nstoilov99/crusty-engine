@@ -79,6 +79,8 @@ pub struct Shown {
 
 /// The side of the largest picture that is made larger.
 const MOST_TEXELS: u32 = 4096;
+/// Free at each side of a picture that fits, so that its edges are seen.
+const AROUND: f32 = 16.0;
 const LEAST_ZOOM: f32 = 1.0 / 64.0;
 const MOST_ZOOM: f32 = 64.0;
 
@@ -166,7 +168,8 @@ impl TextureDoc {
     /// Pixels of the screen for one texel.
     pub fn zoom_in(&self, view: Rect) -> f32 {
         let size = self.size();
-        let fit = (view.width() / size.x).min(view.height() / size.y);
+        let room = |side: f32| (side - 2.0 * AROUND).max(1.0);
+        let fit = (room(view.width()) / size.x).min(room(view.height()) / size.y);
         // A small one is not blown up until nobody knows it any more.
         self.look.zoom.unwrap_or(fit.clamp(LEAST_ZOOM, 16.0))
     }
@@ -264,17 +267,22 @@ fn read(files: &AssetFiles, path: &str) -> Result<Read, String> {
     }
     let has_alpha = picture.color().has_alpha();
     let side = picture.width().max(picture.height());
+    let size = format!("{} \u{D7} {} px", picture.width(), picture.height());
+    let mut channels = channels_of(&picture);
+    let picture = picture.into_rgba8();
+    // Else a pattern that is painted in the picture looks like one behind it.
+    if has_alpha && picture.pixels().all(|texel| texel.0[3] == 255) {
+        channels += " \u{B7} Opaque";
+    }
+    // The longest one is in the last line, where there are fewer.
     let facts = vec![
-        (
-            "Size",
-            format!("{} \u{D7} {} px", picture.width(), picture.height()),
-        ),
-        ("Channels", channels_of(&picture)),
+        ("Size", size),
         ("Format", format_of(path, &bytes)),
         ("File size", size_in_words(bytes.len() as u64)),
+        ("Channels", channels),
         ("Mip levels", (side.ilog2() + 1).to_string()),
     ];
-    Ok((picture.into_rgba8(), facts, has_alpha))
+    Ok((picture, facts, has_alpha))
 }
 
 fn channels_of(picture: &DynamicImage) -> String {
@@ -286,7 +294,7 @@ fn channels_of(picture: &DynamicImage) -> String {
         _ => "RGBA",
     };
     let bits = color.bits_per_pixel() / u16::from(color.channel_count());
-    format!("{names} \u{B7} {bits} bit")
+    format!("{names} {bits}-bit")
 }
 
 /// By what is in it: some files have the ending of another format.
@@ -325,17 +333,17 @@ mod tests {
         let doc = doc(8, 4);
         assert!(doc.has_alpha);
         assert_eq!(doc.facts[0].1, "8 \u{D7} 4 px");
-        assert_eq!(doc.facts[1].1, "RGBA \u{B7} 8 bit");
-        assert_eq!(doc.facts[2].1, "PNG");
+        assert_eq!(doc.facts[1].1, "PNG");
+        assert_eq!(doc.facts[3].1, "RGBA 8-bit");
     }
 
     #[test]
     fn all_of_it_fits_in_the_middle() {
-        let doc = doc(100, 100);
+        let doc = doc(100, 84);
         assert_eq!(doc.zoom_in(view()), 2.0);
         let place = doc.place(view());
         assert_eq!(place.center(), view().center());
-        assert_eq!(place.height(), 200.0);
+        assert_eq!(place.min.y, view().min.y + AROUND);
     }
 
     #[test]
