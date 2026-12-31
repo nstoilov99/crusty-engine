@@ -84,17 +84,15 @@ fn tools(
         (_, 0) => "Filter".to_string(),
         (_, n) => format!("Filter ({n})"),
     };
-    let filter = bar_button(icons.get("filter"), &title)
+    let icon = icons.get("filter").filter(|_| narrow);
+    let filter = bar_button(icon, &title)
         .ghost()
         .caret()
         .tooltip("Filter by asset type");
     // Keep an open menu anchored when the first check adds the count.
-    let widest = bar_button(
-        icons.get("filter"),
-        if narrow { "99" } else { "Filter (99)" },
-    )
-    .ghost()
-    .caret();
+    let widest = bar_button(icon, if narrow { "99" } else { "Filter (99)" })
+        .ghost()
+        .caret();
     let filter_w = widest.desired_size(ui).x;
     let add = Button::add(
         ui,
@@ -107,7 +105,7 @@ fn tools(
     .tooltip("Create or import an asset");
     let add_w = add.desired_size(ui).x;
     let rescan = if width >= 980.0 {
-        bar_button(icons.get("refresh"), "Refresh").ghost()
+        bar_button(None, "Refresh").ghost()
     } else {
         icon_button(icons, "refresh", "Refresh")
     }
