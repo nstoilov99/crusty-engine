@@ -5727,7 +5727,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **The ground has 80 to 90% of the contrast of the reference.** A mip chosen a little finer would help; M16.15 has to choose it anyway.
 
 ### M16.15 Upsampling
-**Status:** ✅ **Complete** (2026-12-31), in [#@@N@@](https://github.com/nstoilov99/crusty-engine/pull/@@N@@). Closes CRU-213.
+**Status:** ✅ **Complete** (2026-12-31), in [#209](https://github.com/nstoilov99/crusty-engine/pull/209). Closes CRU-213.
 
 **Goal:** a slower card draws fewer pixels and shows nearly the same picture.
 
@@ -5750,7 +5750,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 | At 100% the picture of M16.14, byte for byte | ✅ `verify`: no picture changed |
 | A changed scale or window size, odd ones included, without a validation error | ✅ `smoke` goes through 67, 50 and 100% twice, and to a window of 1119 x 629 |
 | No trail of a moving object and a turning sky at an odd size and 67% | ✅ tests of `resolve.rs` at 321 x 181 |
-| At most 0.4 ms at 1920 x 1080 on the RTX 5080, with `floor_67` | Measured on the owner's PC before the merge: the numbers are in [#@@N@@](https://github.com/nstoilov99/crusty-engine/pull/@@N@@) |
+| At most 0.4 ms at 1920 x 1080 on the RTX 5080, with `floor_67` | Measured on the owner's PC before the merge: the numbers are in [#209](https://github.com/nstoilov99/crusty-engine/pull/209) |
 
 **Deferred ledger**
 
