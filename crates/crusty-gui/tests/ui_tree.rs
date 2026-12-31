@@ -793,9 +793,12 @@ fn a_color_field_is_its_swatch() {
     let mut h = harness_or_skip!([600, 500]);
     h.ctx.record_ui_tree(true);
     let mut color = Color::rgb(1.0, 0.0, 0.0);
+    let mut saved = Vec::new();
     let mut build = |ui: &mut Ui| {
         ui.named_field("Tint", |ui| {
-            ColorPicker::new("tint", &mut color).show(ui);
+            ColorPicker::new("tint", &mut color)
+                .swatches(&mut saved)
+                .show(ui);
         });
     };
     h.run_frames(2, &mut build);
@@ -848,5 +851,7 @@ fn a_color_field_is_its_swatch() {
     // Another color, and back to the one that it had when the picker opened.
     let other = click(&mut h, "Tint/saturation");
     assert_ne!(other, swatch.value);
+    click(&mut h, "Tint/save swatch");
     assert_eq!(click(&mut h, "Tint/before"), swatch.value);
+    assert_eq!(click(&mut h, "Tint/swatch0"), other);
 }
