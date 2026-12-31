@@ -89,7 +89,7 @@ fn control_line(ui: &mut Ui) -> Rect {
 
 /// What the mouse does with the brush that is on, as the keys of every other view are said.
 fn brush_hints(ui: &mut Ui, mode: &SculptMode) {
-    let back = ("Esc", "Take back");
+    let back = ("Esc", "Cancel the stroke, then exit");
     let hints: &[(&str, &str)] = match (mode.paints, mode.tool, mode.paint_tool) {
         (false, Tool::Raise, _) => &[("Drag", "Raise"), ("Shift", "Lower"), back],
         (false, Tool::Lower, _) => &[("Drag", "Lower"), ("Shift", "Raise"), back],
@@ -100,8 +100,7 @@ fn brush_hints(ui: &mut Ui, mode: &SculptMode) {
         (true, _, PaintTool::Smooth) => &[("Drag", "Blend the materials"), back],
     };
     let width = ui.available_size().x - END_W;
-    let line = ui.allocate(Vec2::new(width, HintStrip::HEIGHT));
-    HintStrip::new(hints).show_in(ui, line);
+    HintStrip::new(hints).show_wrapped(ui, width);
 }
 
 /// A click on the one that is on turns the brush off.
@@ -181,8 +180,8 @@ fn sliders(ui: &mut Ui, mode: &mut SculptMode, keymap: &Keymap) {
                 Tooltip::new(tip).of_row(ui).show_for(ui, field.rect);
             }
         });
-        ui.add_space(4.0);
     }
+    ui.add_space(4.0);
 }
 
 /// The materials of the ground, of which one is selected, and what can be changed of that.
@@ -360,7 +359,8 @@ fn add_button(
         );
     }
     let id = Id::new("add ground material");
-    let button = Button::new("Add Material").show(ui);
+    let button = Button::new("Add Material").icon(icons.get("add").copied());
+    let button = button.show(ui);
     if button.clicked {
         pick_list::toggle(ui, id);
     }
