@@ -582,6 +582,8 @@ pub struct CurveEditorState {
     /// Fit the *selected track* rather than the whole document.
     pub frame_track_only: bool,
     pub snap: SnapSettings,
+    pub time_step: f32,
+    pub value_step: f32,
     /// Footer field buffers. The panel refreshes them from the selection on
     /// every frame the field is *not* being typed into — which is what
     /// `field_focus` (last frame's answer) is for.
@@ -646,6 +648,8 @@ impl CurveEditorState {
             frame_pending: true,
             frame_track_only: false,
             snap: SnapSettings::default(),
+            time_step: SNAP_TIME,
+            value_step: SNAP_VALUE,
             field_t: String::new(),
             field_v: String::new(),
             field_focus: None,
@@ -1169,10 +1173,10 @@ impl CurveEditorState {
         let mut want_t = anchor_from.t + (t - d.grab.0);
         let mut want_v = anchor_from.value + (value - d.grab.1);
         if snap.time {
-            want_t = snap_to(want_t, SNAP_TIME);
+            want_t = snap_to(want_t, self.time_step);
         }
         if snap.value {
-            want_v = snap_to(want_v, SNAP_VALUE);
+            want_v = snap_to(want_v, self.value_step);
         }
         let dv = want_v - anchor_from.value;
         let mut dt = want_t - anchor_from.t;
@@ -1405,7 +1409,11 @@ impl CurveEditorState {
     /// Move the preview cursor. Never negative, and snapping applies — the
     /// playhead is read against the same grid as the keys.
     pub fn set_playhead(&mut self, t: f32, snap: SnapSettings) {
-        let t = if snap.time { snap_to(t, SNAP_TIME) } else { t };
+        let t = if snap.time {
+            snap_to(t, self.time_step)
+        } else {
+            t
+        };
         self.playhead = t.max(0.0);
     }
 
