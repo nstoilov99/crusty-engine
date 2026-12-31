@@ -604,9 +604,9 @@ pub fn console_panel(ui: &mut Ui, tab_rect: Rect, mut ctx: ConsolePanelCtx) {
                     }
                     // Whole messages only: half a line of text cannot be read.
                     let is_whole = row.min.y >= clip.min.y - 0.5 && row.max.y <= clip.max.y + 0.5;
-                    let is_seen = row.max.y > clip.min.y && row.min.y < clip.max.y;
-                    let is_too_high = is_seen && row.height() > clip.height();
-                    if is_whole || is_too_high {
+                    // One that is higher than the log is there while it fills all of it.
+                    let fills = row.min.y <= clip.min.y && row.max.y >= clip.max.y;
+                    if is_whole || fills {
                         message_row(ui, row, &mut ctx, &mut view, run);
                         newest = Some(row);
                     }

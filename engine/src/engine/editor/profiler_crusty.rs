@@ -1276,7 +1276,14 @@ fn show_call(
     state.scroll_offset_y = (y - (graph.height - 40.0).max(0.0) * 0.5).max(0.0);
 }
 
-fn call_list(ui: &mut Ui, state: &mut ProfilerState, frame: &ProfileFrame, graph: Graph) -> bool {
+/// `has_heading`: not below a button that says the same.
+fn call_list(
+    ui: &mut Ui,
+    state: &mut ProfilerState,
+    frame: &ProfileFrame,
+    graph: Graph,
+    has_heading: bool,
+) -> bool {
     let mut calls = frame_calls(frame, state, graph.compact);
     calls.sort_by_key(|c| std::cmp::Reverse(c.scope.duration_ns));
     let mut zoomed = false;
@@ -1285,17 +1292,19 @@ fn call_list(ui: &mut Ui, state: &mut ProfilerState, frame: &ProfileFrame, graph
     let p = style.palette;
     let (begin, _) = frame_range(frame);
     let ms = frame.duration_ms().max(1e-6);
-    let header = ui.allocate(Vec2::new(ui.available_size().x, 22.0));
-    ui.painter().rect_filled(header, 0.0, p.header);
-    let heading = format!("{} CALLS", group_digits(calls.len() as u64));
-    ui.painter().text_family(
-        header.min + Vec2::new(8.0, 4.0),
-        &heading,
-        style.fonts.small,
-        p.text_secondary,
-        None,
-        FontFamily::Mono,
-    );
+    if has_heading {
+        let header = ui.allocate(Vec2::new(ui.available_size().x, 22.0));
+        ui.painter().rect_filled(header, 0.0, p.header);
+        let heading = format!("{} CALLS", group_digits(calls.len() as u64));
+        ui.painter().text_family(
+            header.min + Vec2::new(8.0, 4.0),
+            &heading,
+            style.fonts.small,
+            p.text_secondary,
+            None,
+            FontFamily::Mono,
+        );
+    }
     let room = ui.available_size().y.max(0.0);
     ScrollArea::new((room / 24.0).floor() * 24.0)
         .rows(24.0)
@@ -1455,7 +1464,7 @@ fn flame_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             compact: false,
         };
         ui.run_at(right, Direction::TopDown, Id::new("calls"), opts, |ui| {
-            call_list(ui, state, &frame, beside);
+            call_list(ui, state, &frame, beside, true);
         });
     } else if width < NARROW {
         // At the side of the window the rows above have no room for these two.
@@ -1534,7 +1543,7 @@ fn calls_button(ui: &mut Ui, state: &mut ProfilerState, graph: Graph, reserve: O
         };
         zoomed = ui
             .run_at(rect, Direction::TopDown, Id::new("calls"), opts, |ui| {
-                call_list(ui, state, &frame, graph)
+                call_list(ui, state, &frame, graph, false)
             })
             .0;
         ui.allocate(rect.size());
