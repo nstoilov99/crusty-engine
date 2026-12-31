@@ -17,7 +17,8 @@ use crusty_gui::text::Elide;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{
-    context_menu_at, context_menu_opens, Button, EmptyState, ScrollArea, TextEdit,
+    context_menu_at, context_menu_opens, group_digits, Button, EmptyState, ScrollArea, TextEdit,
+    Tooltip,
 };
 use hecs::Entity;
 use uuid::Uuid;
@@ -31,6 +32,7 @@ use super::hierarchy_panel::{
 use super::icons::{own_colors, paint_icon, row_colors};
 use super::instance_look::{Mark, Role};
 use super::keymap::{Action, Context, Keymap};
+use super::pick_list;
 use super::row_layout::{GAP, MARGIN};
 use super::search_field::{search_field, SEARCH_H};
 use super::Selection;
@@ -42,8 +44,8 @@ use crate::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
 
 /// How wide the dot is that says that an instance is not as its prefab.
 pub(super) const CHANGED_DOT: f32 = 6.0;
-/// The line below the rows that says how many the search found.
-const FOUND_H: f32 = 22.0;
+/// The line below the rows that says how many there are.
+const FOOTER_H: f32 = 22.0;
 /// The room of what the panel says when it has no rows.
 const EMPTY_H: f32 = 150.0;
 
@@ -62,8 +64,6 @@ struct Tree<'a> {
     icons: &'a HashMap<String, TextureId>,
     keymap: &'a Keymap,
     read_only: bool,
-    /// The right edge of the panel: the ground of a row goes as far.
-    right: f32,
 }
 
 impl<'a> Tree<'a> {
@@ -142,30 +142,33 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             panel.follow_selection(scene, roots.editor(), selection);
             panel.build_visible_rows(scene, roots);
             panel.follow_rename(scene, roots);
+            // The last line always says how many there are.
             let mut tree = ui.available();
-            // While something is searched for, the last line says how much of it there is.
-            let found = panel.found.filter(|_| !panel.flat_rows.is_empty());
-            if found.is_some() {
-                tree.max.y -= FOUND_H;
-            }
+            tree.max.y -= FOOTER_H;
             let of = Tree {
                 scene,
                 roots,
                 icons,
                 keymap,
                 read_only,
-                right: rect.max.x,
             };
-            let height = tree.max.y - ui.cursor().y;
-            render_tree(ui, panel, of, selection, world_object, height.max(0.0));
-            if let Some((matches, entities)) = found {
-                say_how_many(ui, tree, matches, entities);
-            }
+            // Whole rows: the line below them cuts none.
+            let rows = ((tree.max.y - ui.cursor().y) / ROW_HEIGHT).floor();
+            render_tree(
+                ui,
+                panel,
+                of,
+                selection,
+                world_object,
+                rows.max(0.0) * ROW_HEIGHT,
+            );
+            let found = panel.found.map(|(matches, _)| matches);
+            say_how_many(ui, tree, &counted(found, selection.count(), panel.entities));
             if !read_only {
                 below_the_rows(ui, panel, of, selection, tree);
             }
             if has_keys && !read_only {
-                handle_keyboard_shortcuts(ui, panel, scene, selection, keymap);
+                handle_keyboard_shortcuts(ui, panel, of, selection);
             }
         },
     );
@@ -223,6 +226,7 @@ fn render_tree(
     }
     area.auto_shrink(false)
         .keep_gutter()
+        .rows(ROW_HEIGHT)
         .inset(0.0)
         // Rows are contiguous so consecutive tree-guide segments meet with
         // no visible gap (item_spacing.y = 0 for the same reason).
@@ -349,11 +353,23 @@ fn say_empty(ui: &mut Ui, panel: &mut HierarchyPanel, tree: Tree<'_>) {
     }
 }
 
-/// Below the rows while something is searched for: how many have it in their names.
-fn say_how_many(ui: &mut Ui, tree: Rect, matches: usize, entities: usize) {
+/// What the last line says: how many the search found, how many are selected, or how many
+/// there are.
+fn counted(found: Option<usize>, selected: usize, entities: usize) -> String {
+    let all = group_digits(entities as u64);
+    match (found, selected) {
+        (Some(found), _) => format!("{} of {all} found", group_digits(found as u64)),
+        (None, 0) if entities == 1 => "1 entity".into(),
+        (None, 0) => format!("{all} entities"),
+        (None, selected) => format!("{} of {all} selected", group_digits(selected as u64)),
+    }
+}
+
+/// Below the rows, always: how many there are.
+fn say_how_many(ui: &mut Ui, tree: Rect, text: &str) {
     let style = ui.style();
     let line = Rect::from_min_max(Pos2::new(tree.min.x, tree.max.y), {
-        Pos2::new(tree.max.x, tree.max.y + FOUND_H)
+        Pos2::new(tree.max.x, tree.max.y + FOOTER_H)
     });
     ui.set_cursor(line.min);
     ui.allocate(line.size());
@@ -361,15 +377,12 @@ fn say_how_many(ui: &mut Ui, tree: Rect, matches: usize, entities: usize) {
     let (from, to) = (line.min, Pos2::new(line.max.x, line.min.y));
     ui.painter()
         .line_segment(from, to, 1.0, style.palette.stroke);
-    let text = format!("{matches} of {entities}");
-    let font = style.fonts.small;
-    let size = ui.painter().measure_text(&text, font, None);
-    let at = Pos2::new(line.min.x + MARGIN, line.center().y - size.y * 0.5);
     let color = style.palette.text_secondary;
-    ui.painter().text(at, &text, font, color, None);
-    let id = ui.alloc_id("found");
-    ui.name_next("found");
-    ui.record(id, WidgetKind::Label, &text, line);
+    let room = line.width() - 2.0 * MARGIN;
+    pick_list::line_text(ui, line.min.x + MARGIN, line, room, text, color);
+    let id = ui.alloc_id("count");
+    ui.name_next("count");
+    ui.record(id, WidgetKind::Label, text, line);
 }
 
 /// The rest of `area`, where no row is.
@@ -558,12 +571,11 @@ fn render_row(
     // row's guides, icons and text. Selected uses the preset-invariant
     // selection pair; hover stays neutral (never combined with selection).
     let style = ui.style();
-    // To the edge of the panel, below the scroll bar: a row that ends before it looks cut.
-    let ground = Rect::from_min_max(row_rect.min, Pos2::new(tree.right, row_rect.max.y));
+    // It ends where the scroll bar begins: under it, it would look as if it went on.
     if is_selected {
-        ui.painter().selected_row(ground, 0.0, &style);
+        ui.painter().selected_row(row_rect, 0.0, &style);
     } else if row_resp.hovered && !dragging && !is_renaming {
-        ui.painter().hovered_row(ground, 0.0, &style);
+        ui.painter().hovered_row(row_rect, 0.0, &style);
     }
 
     // Whole-row drag source, same id as the row interact so a completed
@@ -681,9 +693,9 @@ fn render_row(
                 }
             }
             Mark::Changed => {
-                // At the corner of the icon that it is about, with a rim so that it is
+                // Past the corner of the icon that it is about, with a rim so that it is
                 // not a part of the picture.
-                let at = Pos2::new(icon_rect.max.x - 1.0, icon_rect.min.y + 2.0);
+                let at = Pos2::new(icon_rect.max.x + 2.0, icon_rect.min.y + 1.0);
                 let rim = match is_selected {
                     true => style.palette.selection_fill,
                     false => style.palette.panel,
@@ -941,21 +953,34 @@ fn set_flag(
     on: bool,
 ) -> HierarchyRequest {
     let is_selected = row.entity.is_some_and(|it| selection.is_selected(it));
-    let ids: Vec<Uuid> = match is_selected {
-        true => (selection
-            .all()
-            .iter()
-            .filter_map(|it| tree.scene.id_of(*it)))
-        .collect(),
-        false => vec![row.id],
-    };
+    let name = row.name(tree.scene, tree.editor());
+    match is_selected {
+        true => flag_selected(tree, selection, flag, on, name),
+        false => flag_these(vec![row.id], flag, on, name),
+    }
+}
+
+/// Marks all that is selected. `name`: of the one that it was asked of.
+fn flag_selected(
+    tree: Tree<'_>,
+    selection: &Selection,
+    flag: Flag,
+    on: bool,
+    name: String,
+) -> HierarchyRequest {
+    let ids = selection.all().iter();
+    let ids = ids.filter_map(|it| tree.scene.id_of(*it));
+    flag_these(ids.collect(), flag, on, name)
+}
+
+fn flag_these(ids: Vec<Uuid>, flag: Flag, on: bool, name: String) -> HierarchyRequest {
     let verb = match (flag, on) {
         (Flag::Hidden, true) => "Hide",
         (Flag::Hidden, false) => "Show",
         (Flag::Locked, true) => "Lock",
         (Flag::Locked, false) => "Unlock",
     };
-    let what = label(verb, ids.len(), Some(row.name(tree.scene, tree.editor())));
+    let what = label(verb, ids.len(), Some(name));
     let changes = ids.into_iter().map(|id| OutlinerEdit::Flag(flag, id, on));
     HierarchyRequest::Outliner(changes.collect(), what)
 }
@@ -1053,12 +1078,17 @@ fn row_menu(
         ask = Some(HierarchyRequest::Focus);
     }
     // What the eye and the lock of the row do, for somebody who has not found them.
-    for (flag, off, on) in [
-        (Flag::Hidden, "Hide in Editor", "Show in Editor"),
-        (Flag::Locked, "Lock", "Unlock"),
+    for (flag, off, on, key) in [
+        (
+            Flag::Hidden,
+            "Hide in Editor",
+            "Show in Editor",
+            key(Action::TOGGLE_HIDDEN),
+        ),
+        (Flag::Locked, "Lock", "Unlock", String::new()),
     ] {
         let is_on = roots.editor().has(flag, id);
-        if ui.menu_item(if is_on { on } else { off }) {
+        if ui.menu_item_shortcut(if is_on { on } else { off }, key, true) {
             ask = Some(set_flag(tree, selection, row, flag, !is_on));
         }
     }
@@ -1329,7 +1359,7 @@ fn flag_button(
             "locked",
             1.5,
             ["unlock", "lock"],
-            "Lock: a click in the viewport does not select it",
+            "Lock",
             "Unlock",
             "Locked",
         ),
@@ -1337,16 +1367,22 @@ fn flag_button(
     let at = Pos2::new(row_rect.max.x - FLAG_WIDTH * column, row_rect.center().y);
     let rect = Rect::from_center_size(at, Vec2::new(FLAG_WIDTH, ROW_HEIGHT));
     let id = row_id.with(name);
+    // What a click does, or why it does nothing.
+    let says = match by {
+        Some((true, _)) => on.to_string(),
+        Some((_, by)) => format!("{marked} by {}", by.name(tree.scene, tree.editor())),
+        None => off.to_string(),
+    };
     ui.name_next(name);
     // While nothing can be edited, a click there is one on the row.
     let resp = (!tree.read_only).then(|| ui.interact(id, rect));
-    if let Some(node) = ui.record(id, WidgetKind::Toggle, "", rect) {
+    if let Some(node) = ui.record(id, WidgetKind::Toggle, &says, rect) {
         node.checked = Some(is_marked == (flag == Flag::Locked));
         node.enabled = is_live;
     }
 
-    // The same eye in each row says nothing: it is there to click, in the row that is
-    // selected or pointed at, and where it is shut.
+    // One that is on is always there. The same open eye in each row says nothing: it is
+    // there to click, in the row that is selected or pointed at.
     let is_pointed_at = ui.contains_pointer(row_rect) && !ui.ctx().dnd.is_dragging();
     if !is_marked && (tree.read_only || !(is_pointed_at || is_selected)) {
         return false;
@@ -1363,12 +1399,19 @@ fn flag_button(
         paint_icon(ui, tex, at, ICON_SIZE, tint);
     }
     if is_hovered {
-        let tip = match by {
-            Some((true, _)) => on.to_string(),
-            Some((_, by)) => format!("{marked} by {}", by.name(tree.scene, tree.editor())),
-            None => off.to_string(),
+        // Below its name: the key, or what it is for.
+        let more = match (flag, by) {
+            (_, Some((false, _))) => None,
+            (Flag::Hidden, _) => tree.keymap.chord_label(Action::TOGGLE_HIDDEN),
+            (Flag::Locked, None) => Some("A click in the viewport does not select it".into()),
+            (Flag::Locked, Some(_)) => None,
         };
-        ui.tooltip_for(rect, &tip);
+        let tip = Tooltip::new(says);
+        let tip = match more {
+            Some(more) => tip.meta(more),
+            None => tip,
+        };
+        tip.show_for(ui, rect);
     }
     is_live && resp.is_some_and(|resp| resp.clicked)
 }
@@ -1450,19 +1493,29 @@ fn draw_tree_guides(
 fn handle_keyboard_shortcuts(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
-    scene: SceneView<'_>,
+    tree: Tree<'_>,
     selection: &Selection,
-    keymap: &Keymap,
 ) {
     // Don't fire while any text field (search / rename / console) has focus.
     if ui.ctx().memory.focused_widget.is_some() {
         return;
     }
+    let scene = tree.scene;
     // The other ones are the host's, which reads the same presses after this pass.
-    let pressed = keymap.pressed(&ui.ctx().input, Context::Global);
-    if (pressed.iter()).any(|(_, action)| *action == Action::RENAME_OBJECT) {
-        if let Some(entity) = selection.primary() {
-            panel.start_rename(row_id(scene, entity), shown_name(scene, entity));
-        }
+    let pressed = tree.keymap.pressed(&ui.ctx().input, Context::Global);
+    let is_pressed = |wanted: Action| pressed.iter().any(|(_, action)| *action == wanted);
+    let Some(entity) = selection.primary() else {
+        return;
+    };
+    if is_pressed(Action::RENAME_OBJECT) {
+        panel.start_rename(row_id(scene, entity), shown_name(scene, entity));
+    }
+    if is_pressed(Action::TOGGLE_HIDDEN) {
+        // As the eye of its row: all that is selected goes the way of the first.
+        let id = row_id(scene, entity);
+        let is_on = tree.editor().has(Flag::Hidden, id);
+        let name = shown_name(scene, entity);
+        let request = flag_selected(tree, selection, Flag::Hidden, !is_on, name);
+        panel.requests.push(request);
     }
 }

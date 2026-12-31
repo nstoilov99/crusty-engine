@@ -94,7 +94,10 @@ impl Role {
                 }
                 it => it.to_string(),
             },
-            Mark::Changed => format!("{} from {}", changes(self.changes), prefab(&self.prefab)),
+            Mark::Changed => {
+                let changes = changes(self.changes);
+                format!("Not as in {}: {changes}", prefab(&self.prefab))
+            }
             Mark::Added => format!("Added in this scene, not in {}", prefab(&self.added_to)),
         })
     }

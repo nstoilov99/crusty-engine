@@ -155,6 +155,8 @@ pub struct HierarchyPanel {
     pub(crate) filter_active: bool,
     /// How many entities the search found, and how many there are.
     pub(crate) found: Option<(usize, usize)>,
+    /// How many there are, also in rows that are closed.
+    pub(crate) entities: usize,
     /// The open rows, by [`row_id`].
     pub(crate) expanded: HashSet<Uuid>,
     /// The row being hovered during drag (for auto-expand)
@@ -200,6 +202,7 @@ impl HierarchyPanel {
             rename_buffer: String::new(),
             filter_active: false,
             found: None,
+            entities: 0,
             expanded: HashSet::new(),
             drag_hover: None,
             drag_hover_start: None,
@@ -394,6 +397,13 @@ impl HierarchyPanel {
             found
         });
         self.found = found.as_ref().map(|found| (found.matches, found.entities));
+        self.entities = match &found {
+            Some(found) => found.entities,
+            None => {
+                let roots = roots.order().iter();
+                roots.map(|root| count_below(scene, *root)).sum()
+            }
+        };
         self.collect_folder(scene, found.as_ref(), &inside, None, None);
     }
 
@@ -671,6 +681,13 @@ impl HierarchyPanel {
 struct Inside {
     folders: Vec<Uuid>,
     roots: Vec<Entity>,
+}
+
+/// `entity` and all below it.
+fn count_below(scene: SceneView<'_>, entity: Entity) -> usize {
+    let children = scene.get::<&Children>(entity);
+    let below = |all: hecs::Ref<'_, Children>| all.0.iter().map(|it| count_below(scene, *it)).sum();
+    1 + children.map_or(0, below)
 }
 
 /// What a search finds.

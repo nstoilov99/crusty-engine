@@ -291,6 +291,9 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
         undo,
         undo,
         &none,
+        // The list went down to the copy, and its last line takes the room of a row.
+        r#"MoveTo(Widget("dock/hierarchy/entities/Sky"))"#,
+        "Scroll(100)",
         r#"Click(widget: "dock/hierarchy/entities/Stair 8")"#,
         // Neither a tool's key nor Escape loses it, and no other object gets it.
         r#"MoveTo(At(650, 198))"#,
