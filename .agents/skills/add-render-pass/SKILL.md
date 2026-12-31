@@ -32,9 +32,11 @@ A pass touches three sites (pass file, constructor + `passes_mut()`, one
    The scene's depth is reversed: opaque meshes take `SCENE_DEPTH_WRITE`,
    others compare with `SCENE_DEPTH_NEARER` (`rendering/common`), never
    `DepthState::simple()`.
-3. **Shaders** as GLSL under `shaders/deferred/`, compiled at build time with
-   `vulkano_shaders::shader!` modules (the `ShaderCompiler` shaderc path is
-   editor-only hot reload, not how passes ship).
+3. **Shaders** as GLSL under `shaders/deferred/`. `cargo xtask shaders` compiles
+   them into `shaders/spirv/`, which is committed, and a
+   `vulkano_shaders::shader! { bytes: "…/spirv/<file>.spv" }` module reads that.
+   Run it after every change to GLSL: the build does not notice a stale file,
+   only a test of `xtask` and the Linux gate do.
 4. **Construct and register:** field on `DeferredRenderer`, built in
    `DeferredRenderer::new`; add to the `passes_mut()` array so `resize`
    recreates shared targets → resizes every pass → snapshots inputs →

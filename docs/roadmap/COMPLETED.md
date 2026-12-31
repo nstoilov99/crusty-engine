@@ -5661,6 +5661,36 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **A prop does not follow the ground:** its height is in its list, so whoever changes the heights under it writes the list again.
 - **The pak of the big world is twice as large,** 347.8 MB, for each cell holds the triangles of its rocks. 263 cells lie beyond the world's edge, for rocks that reach over it.
 
+### M16.13 Shaders ahead of time
+**Status:** ✅ **Complete** (2026-12-31), in [#199](https://github.com/nstoilov99/crusty-engine/pull/199). Closes CRU-211 and CRU-101.
+
+**Goal:** no C++ compiler project in the build.
+
+**What changed**
+
+- **`cargo xtask shaders` compiles all 38 shaders** with `glslc`, and the SPIR-V is in Git, 296 KB. The build only reads it. The gate on Linux compiles again and compares.
+- **`crates/vulkano-shaders` is that crate without its compiler,** and makes the Rust types from the SPIR-V as before. No release of Vulkano without `shaderc` is out.
+- **The editor's hot reload calls `glslc`** and keeps its three pipelines. Without `glslc` it says in the Console what to install.
+- `deferred/shaders.rs`, which no module included, is gone, and so are CMake and Ninja from CI.
+
+**Decisions**
+
+- **A copy of the crate instead of a build script:** the types stay as they were to the last name, and nothing that uses the macro has to change when Vulkano drops `shaderc` itself.
+- **The compiled files have no debug information,** or they would hold the whole source. Names stay, for the types need them.
+- **`spirv/sources.txt` has a fingerprint of each source.** A test compares them on every system, also without `glslc`, so a forgotten `cargo xtask shaders` shows before the gate on Linux.
+- **Another version of `glslc` is allowed, with a message,** to try a change on Windows with that of the Vulkan SDK. What is committed has to come from the pinned one.
+
+| Acceptance | |
+|---|---|
+| `shaderc`, `shaderc-sys` and `cmake` gone from `Cargo.lock`, `CMAKE_POLICY_VERSION_MINIMUM` from every script | ✅ |
+| No image changes | ✅ `verify`: 78 of 78, and each of the 181 pictures that the run before the change has too differs from its golden by exactly as many pixels as there |
+| A build from nothing is not slower | ✅ 5 min 1 s against 5 min 16 s, and 27% less processor time (1,611 s against 2,217 s): the client with the editor, both at once with 7 jobs each, while others built on the machine |
+| A checkout without the Vulkan SDK builds and runs | ✅ built on Linux without the SDK, `glslc`, CMake and Ninja |
+
+**Deferred ledger**
+
+- **Whoever changes a shader on Windows** needs Ubuntu 24.04 (WSL, or the build server) for the files to commit.
+
 ---
 
 ## M17: Server scale II
@@ -6172,6 +6202,39 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 - **Two open scenes on the same ground:** only one can have unsaved ground. The other refuses the brush, and Undo of a stroke, until that is saved.
 - **Objects stay where they are** when the ground under them moves.
 - **lavapipe stopped once with a broken heap** before the first frame, and never again in 143 runs (CRU-255).
+
+### M18.10 Painting the ground
+**Status:** ✅ **Complete** (2026-12-31), in [#194](https://github.com/nstoilov99/crusty-engine/pull/194) (files and brush), [#196](https://github.com/nstoilov99/crusty-engine/pull/196) (drawing and loading) and [#198](https://github.com/nstoilov99/crusty-engine/pull/198) (the paint mode). Closes CRU-219.
+
+**Goal:** grass, rock and path blend on one ground.
+
+**What changed**
+
+- **Paint, beside Sculpt in the Landscape mode:** up to four materials in a list, and the tools Paint, Erase and Smooth with the same radius, falloff and strength.
+- **The materials blend near and far.** Their weights are files of their own beside the heights, one for each metre, so painting cooks no collision and a world without paint costs nothing.
+- **A stroke is one undo step,** and so is a material that is added, replaced or given another size. Unsaved paint stays with the scene, as unsaved ground does.
+- **`big-world --painted`** paints every sector of the big world, and `fly --headless --painted` compares it with the plain one.
+
+**Decisions**
+
+- **The first material is where nothing is painted.** A world without a list has that of its heights, and gets its list with the first save.
+- **The weights near the camera go by distance alone,** apart from the cells: no mesh waits for them.
+- **All sectors of a change show in one frame,** or a line would run between two of them.
+- **What somebody else saved meanwhile is taken over** before a save, sector by sector. Other materials on disk stop the save, for the weights would mean something else.
+
+| Acceptance | |
+|---|---|
+| A scripted stroke over a corner of four sectors gives its golden weights, and undo the bytes back | ✅ `game_shared/src/painting.rs`; `a_stroke_is_one_step_that_is_undone_and_saved_with_the_scene` |
+| No collision is cooked | ✅ `a_stroke_cooks_exactly_the_cells_that_it_names`: with the files of a painted sector saved, the cook has nothing to write |
+| Goldens: a painted ground near and far, without a line at sectors or where the far mesh starts | ✅ scenarios `painted_world`, `painted_world_near`; the paint mode in `ground_paint` |
+| No indirect call more, and at most 100 MiB of GPU memory, in every frame of the headless flight | ✅ `fly --headless --painted`: 535 frames, no call more, at most 80 MB |
+| On the RTX 5080 within the limits of `fly` | **Not run:** needs the owner's PC, with M18.13 |
+
+**Deferred ledger**
+
+- **A material cannot be taken out of the list** or moved in it, other than by undo.
+- **A brush of 300 m takes 30 to 46 ms** each time that it comes down, on the busy build machine. At 50 m it is about 1 ms.
+- **A sector whose finest weights are not there yet is less sharp than its neighbour.** It shows for a moment after a jump of the camera, and stays only where a file is broken.
 
 ### M18.11 Selecting and sorting
 **Status:** ✅ **Complete** (2026-12-30), in [#165](https://github.com/nstoilov99/crusty-engine/pull/165) (the rows in view), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) (box and gizmo) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (folders, hide and lock). Closes CRU-124, CRU-49, CRU-78, CRU-80 and CRU-195.

@@ -21,15 +21,13 @@ use crate::engine::rendering::common::SCENE_DEPTH_NEARER;
 // Grid shaders
 pub mod grid_vs {
     vulkano_shaders::shader! {
-        ty: "vertex",
-        path: "src/engine/rendering/shaders/deferred/grid.vert",
+        bytes: "src/engine/rendering/shaders/spirv/grid.vert.spv",
     }
 }
 
 pub mod grid_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/deferred/grid.frag",
+        bytes: "src/engine/rendering/shaders/spirv/grid.frag.spv",
     }
 }
 

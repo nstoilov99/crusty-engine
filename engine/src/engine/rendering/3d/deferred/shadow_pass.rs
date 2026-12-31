@@ -20,15 +20,13 @@ use crate::engine::rendering::rendering_3d::Vertex3D;
 
 pub mod shadow_vs {
     vulkano_shaders::shader! {
-        ty: "vertex",
-        path: "src/engine/rendering/shaders/3d/shadow_vs.glsl",
+        bytes: "src/engine/rendering/shaders/spirv/shadow.vert.spv",
     }
 }
 
 pub mod shadow_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/3d/shadow_fs.glsl",
+        bytes: "src/engine/rendering/shaders/spirv/shadow.frag.spv",
     }
 }
 

@@ -4,6 +4,7 @@ use crate::Log;
 use content_format::Content;
 use curve_asset::parse_curve;
 use game_shared::collision::format::CollisionManifest;
+use game_shared::paint::PaintList;
 use game_shared::table;
 use game_shared::world_manifest::WorldManifest;
 use node_graph_types::parse_graph;
@@ -47,6 +48,7 @@ fn converter(path: &str) -> Option<Convert> {
         "blendspace" => |file| parsed(parse_blend_space(file)),
         "table" => |file| tables::to_binary(file, table::types()),
         "world" => as_binary::<WorldManifest>,
+        "paint" => as_binary::<PaintList>,
         "input" => as_binary::<InputActionSet>,
         // Of a mesh without a source. That of a source is binary already.
         "import" => as_binary::<ImportFile>,
@@ -55,7 +57,7 @@ fn converter(path: &str) -> Option<Convert> {
 }
 
 /// The extension that says what is in the file.
-fn kind_of(path: &str) -> Option<String> {
+pub fn kind_of(path: &str) -> Option<String> {
     let path = path.to_lowercase();
     // The files of before each kind had an extension of its own.
     let name = path.strip_suffix(".ron").unwrap_or(&path);
@@ -101,7 +103,7 @@ pub fn check_links(files: &BTreeMap<String, Source>) -> Result<(), String> {
     Ok(())
 }
 
-fn bytes_of(path: &str, source: &Source) -> Result<Vec<u8>, String> {
+pub fn bytes_of(path: &str, source: &Source) -> Result<Vec<u8>, String> {
     match source {
         Source::File(file) => std::fs::read(file).map_err(|e| format!("content/{path}: {e}")),
         Source::Bytes(bytes) => Ok(bytes.clone()),
@@ -172,7 +174,7 @@ mod tests {
                 }
                 continue;
             }
-            match path.rsplit_once('.').expect(path).1 {
+            match kind_of(path).unwrap_or_default().as_str() {
                 "scene" => same_when_read(path, &file, |file| {
                     // The prefabs in it are binary too, as they are in the pak.
                     let mut prefab = |path: &str| {
@@ -210,6 +212,7 @@ mod tests {
                     format!("{:016x}\n{}", table.hash(), table.write_known())
                 }),
                 "input" => is_same::<InputActionSet>(path, &file),
+                "paint" => is_same::<PaintList>(path, &file),
                 _ if path.starts_with("collision/") => is_same::<CollisionManifest>(path, &file),
                 _ => is_same::<WorldManifest>(path, &file),
             }

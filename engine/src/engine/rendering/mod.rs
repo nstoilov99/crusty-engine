@@ -9,8 +9,6 @@ pub mod pipeline_registry;
 pub mod quality;
 pub mod render_target;
 pub mod render_thread;
-#[cfg(feature = "editor")]
-pub mod shader_compiler;
 
 #[path = "3d"]
 pub mod rendering_3d {
@@ -19,6 +17,7 @@ pub mod rendering_3d {
     mod geometry_pool;
     mod geometry_store;
     pub mod gpu_cull;
+    mod ground_paint;
     mod local_lights;
     pub mod material;
     pub mod material_instance;
@@ -37,6 +36,10 @@ pub mod rendering_3d {
     pub use geometry_store::{Detail, GeometryStore, MeshGeometry};
     pub use gpu_cull::{
         CullCheck, DrawInstance, DrawList, DrawnInstance, DrawnMesh, FrameDraws, Owner,
+    };
+    pub use ground_paint::{
+        FramePaint, PaintArena, PaintPage, PaintStager, StagedPaint, NEAR_PAGES, NO_PAINT,
+        SPARE_FAR_PAGES,
     };
     pub use local_lights::{LocalLight, MAX_LOCAL_LIGHTS};
     pub use material::{Material, MaterialStore, MaterialTable};

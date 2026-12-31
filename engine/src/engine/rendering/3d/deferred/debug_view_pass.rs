@@ -11,15 +11,13 @@ use vulkano::render_pass::RenderPass;
 
 pub mod debug_view_vs {
     vulkano_shaders::shader! {
-        ty: "vertex",
-        path: "src/engine/rendering/shaders/deferred/composite.vert",
+        bytes: "src/engine/rendering/shaders/spirv/composite.vert.spv",
     }
 }
 
 pub mod debug_view_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/deferred/debug_view.frag",
+        bytes: "src/engine/rendering/shaders/spirv/debug_view.frag.spv",
     }
 }
 

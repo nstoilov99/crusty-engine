@@ -19,8 +19,7 @@ use vulkano::pipeline::{
 
 mod shader {
     vulkano_shaders::shader! {
-        ty: "compute",
-        path: "src/engine/rendering/shaders/plankton/plankton_simulate.comp",
+        bytes: "src/engine/rendering/shaders/spirv/plankton_simulate.comp.spv",
     }
 }
 

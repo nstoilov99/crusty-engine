@@ -177,8 +177,8 @@ impl App {
             if let Some(parked) = parked.find(|it| it.id == id) {
                 let (mut doc, history, _) = parts_of(parked, &scene.components, &scene.files);
                 end(&mut doc, history);
-                let ground = parked.roots.ground();
-                parked.dirty = parked.command_history.is_dirty() || ground.is_unsaved();
+                let has_ground = parked.roots.has_unsaved_ground();
+                parked.dirty = parked.command_history.is_dirty() || has_ground;
                 name.clone_from(&parked.display_name);
             }
         }

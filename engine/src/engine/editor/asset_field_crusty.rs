@@ -266,7 +266,7 @@ impl AssetField<'_> {
 /// The list of the assets, what can be done with the reference, and how many
 /// assets there are. `current` is `None` for several that are not the same. Returns the
 /// path that the user chose.
-fn asset_picker(
+pub(super) fn asset_picker(
     ui: &mut Ui,
     id: Id,
     current: Option<&str>,

@@ -23,22 +23,19 @@ use vulkano::sync::GpuFuture;
 
 pub mod ssao_fullscreen_vs {
     vulkano_shaders::shader! {
-        ty: "vertex",
-        path: "src/engine/rendering/shaders/deferred/composite.vert",
+        bytes: "src/engine/rendering/shaders/spirv/composite.vert.spv",
     }
 }
 
 pub mod ssao_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/deferred/ssao.frag",
+        bytes: "src/engine/rendering/shaders/spirv/ssao.frag.spv",
     }
 }
 
 pub mod ssao_blur_fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/deferred/ssao_blur.frag",
+        bytes: "src/engine/rendering/shaders/spirv/ssao_blur.frag.spv",
     }
 }
 

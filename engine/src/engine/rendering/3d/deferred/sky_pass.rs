@@ -19,8 +19,7 @@ use vulkano::pipeline::{
 
 pub mod sky_view_cs {
     vulkano_shaders::shader! {
-        ty: "compute",
-        path: "src/engine/rendering/shaders/deferred/sky_view.comp",
+        bytes: "src/engine/rendering/shaders/spirv/sky_view.comp.spv",
     }
 }
 pub use sky_view_cs::{Sky as SkyUniforms, SkyTables, SkyView};

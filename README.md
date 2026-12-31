@@ -10,9 +10,10 @@ turned into these axes when they load. Details and gotchas: `docs/KNOWLEDGE.md` 
 
 ## Build and run
 
-Prerequisites: stable Rust, the Vulkan SDK (validation layers optional), a
-Vulkan 1.2 GPU. Linux additionally needs the packages listed in
-`.github/workflows/ci.yml` ▸ Linux job.
+Prerequisites: stable Rust and a Vulkan 1.2 GPU with its driver. Linux
+additionally needs the packages listed in `.github/workflows/ci.yml` ▸ Linux
+job. The Vulkan SDK is only for the validation layer and for changing shaders
+(`glslc`).
 
 ```bash
 cargo run -p game_client --features editor                           # editor
@@ -21,6 +22,7 @@ cargo run -p game_client --features asset-disk -- --scene scenes/locomotion_demo
 cargo xtask import-anim <source.fbx> <folder in content> --scale 0.01   # a file for its clips alone
 cargo xtask package scenes/main.scene                                # the game as a player gets it, in build/export
 cargo xtask cook --explain                                           # what is in its pak, and why
+cargo xtask shaders                                                  # compiles the shaders, after a change to one
 cargo xtask bench                                                    # frame times against the baseline (docs/FLAGS.md)
 ```
 

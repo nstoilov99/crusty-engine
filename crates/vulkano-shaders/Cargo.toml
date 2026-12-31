@@ -1,0 +1,21 @@
+# `vulkano-shaders` 0.35.0 without its GLSL compiler, and so without `shaderc`: README.md.
+[package]
+name = "vulkano-shaders"
+version = "0.35.0"
+authors = ["Pierre Krieger <pierre.krieger1708@gmail.com>", "The vulkano contributors"]
+description = "Macro for generating Rust code from shaders"
+repository = "https://github.com/vulkano-rs/vulkano/tree/master/vulkano-shaders"
+license = "MIT OR Apache-2.0"
+edition = "2021"
+publish = false
+
+[lib]
+proc-macro = true
+
+[dependencies]
+foldhash = "0.1"
+heck = "0.4"
+proc-macro2 = "1.0"
+quote = "1.0"
+syn = { version = "2.0", features = ["full", "extra-traits"] }
+vulkano = { version = "0.35", default-features = false }

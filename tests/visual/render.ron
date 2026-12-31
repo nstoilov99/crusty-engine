@@ -248,6 +248,39 @@
         golden_of: "rough_world_evening",
         tolerance: (channel: 8, fraction: 0.005),
     ),
+    // The path over the small world with four materials on its ground: the three places from above.
+    (
+        name: "painted_world",
+        scene: "scenes/big_world.scene",
+        big_world: Painted,
+        frames: 3,
+        capture: [0, 1, 2],
+        args: ["--no-props", "--flight", "48", "--dt", "16"],
+        size: (960, 540),
+    ),
+    // All sectors as one mesh each, with the levels of the cells: they show the same paint.
+    (
+        name: "painted_world_whole",
+        scene: "scenes/big_world.scene",
+        big_world: Painted,
+        frames: 3,
+        capture: [0, 1, 2],
+        args: ["--no-props", "--flight", "48", "--dt", "16", "--whole-ground", "--level", "0"],
+        size: (960, 540),
+        golden_of: "painted_world",
+        tolerance: (channel: 8, fraction: 0.005),
+    ),
+    // From 2 m over the ground, twice, 60 cm apart: a path that is as wide goes away from the
+    // camera, and must not flicker.
+    (
+        name: "painted_world_near",
+        scene: "scenes/big_world.scene",
+        big_world: Painted,
+        frames: 2,
+        capture: [0, 1],
+        args: ["--no-props", "--flight", "66.6667", "--dt", "0.01"],
+        size: (1920, 1080),
+    ),
     // The frame before four sectors show their cells instead of their one mesh, and the two after it.
     (
         name: "big_world_switch",

@@ -79,6 +79,14 @@ impl Piece {
         Aabb::new(bounds.min + from, bounds.max + from)
     }
 
+    /// Its sector, and the cell of it that it is, or begins with.
+    pub fn in_sector(self) -> (IVec2, IVec2) {
+        match self {
+            Self::Cell(at) => (sector_of(at), at.rem_euclid(IVec2::splat(SECTOR_CELLS))),
+            Self::Sector(at) => (at, IVec2::ZERO),
+        }
+    }
+
     fn sector(self) -> IVec2 {
         match self {
             Self::Cell(at) => sector_of(at),

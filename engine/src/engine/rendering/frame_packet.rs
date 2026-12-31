@@ -11,8 +11,8 @@ use crate::engine::debug_draw::DebugDrawData;
 use crate::engine::rendering::pipeline_registry::PipelineRegistry;
 use crate::engine::rendering::rendering_3d::shadow::ShadowSettings;
 use crate::engine::rendering::rendering_3d::{
-    CullCheck, DebugView, DrawnMesh, DrawnSky, FrameProps, LocalLight, MaterialTable, Outline,
-    PostProcessingSettings, SceneLight, SkinnedPaletteFrame,
+    CullCheck, DebugView, DrawnMesh, DrawnSky, FramePaint, FrameProps, LocalLight, MaterialTable,
+    Outline, PostProcessingSettings, SceneLight, SkinnedPaletteFrame,
 };
 use std::sync::Arc;
 use vulkano::descriptor_set::layout::DescriptorSetLayout;
@@ -92,6 +92,8 @@ pub struct FramePacket {
     pub meshes: Vec<DrawnMesh>,
     /// Pages of the streamed world, outside the instance ring.
     pub props: Option<FrameProps>,
+    /// What the ground of that world is painted with.
+    pub paint: Option<FramePaint>,
     /// Asks a headless frame to hold the GPU's culling against the CPU's, and
     /// to count what the views see. The light clusters are checked with it.
     pub cull_check: Option<CullCheck>,
@@ -281,6 +283,7 @@ impl FramePacket {
         Self {
             meshes,
             props: None,
+            paint: None,
             cull_check: None,
             materials,
             light_data,
@@ -337,6 +340,7 @@ impl FramePacket {
         Self {
             meshes,
             props: None,
+            paint: None,
             cull_check: None,
             materials,
             light_data,

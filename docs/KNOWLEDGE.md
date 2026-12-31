@@ -305,6 +305,28 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   those sets, as a binding; a fifth set works on the RTX 5080 and fails on a card
   that has only the guaranteed four.
 
+### Shaders Are Compiled Ahead of Time (M16.13)
+
+`cargo xtask shaders` compiles each `.vert`, `.frag` and `.comp` under
+`rendering/shaders` to `shaders/spirv/<file>.spv`, which is in Git. The build
+only reads those, through `vulkano_shaders::shader! { bytes: … }`, so it needs
+no shader compiler.
+
+- **Run it after every change to GLSL,** also to a file that others include.
+  The build does not notice that a compiled file is old. A test of `xtask` does
+  on every system, by the fingerprints in `spirv/sources.txt`, and `cargo xtask
+  shaders --check`, a step of the Linux gate, compiles again and compares.
+- **The version of `glslc` is pinned** (`glslc::PINNED`, Ubuntu 24.04's
+  package), for another one writes other code. With another, as that of the
+  Vulkan SDK on Windows, the command works and says so: good to try a change
+  with, but what is committed comes from the pinned one.
+- **After a merge with a conflict in `spirv/`** take either side and run the
+  command: the file follows from the GLSL.
+- File names are the names of the compiled files, so two folders cannot have a
+  shader of the same name. A file that is only included ends in `.glsl`.
+- `crates/vulkano-shaders` is the crate from crates.io without its compiler
+  (its README says when it can go).
+
 ### Shader Reload Reaches the Render Thread's Pipelines (M14.4)
 
 The editor recompiles the G-buffer and the lighting shaders when their files
@@ -320,6 +342,12 @@ change; the other passes need a build.
   or other vertex or instance data, needs a build.
 - The files watched are those of the checkout the editor was **built** in
   (`pipeline_registry::shader_dir`), not those of the current directory.
+- It runs the `glslc` on the `PATH`, or else that of the Vulkan SDK
+  (`VULKAN_SDK`), of any version. Without one the Console says what to install.
+  A reload writes no `.spv`: `cargo xtask shaders` does.
+- **A change to a file that passes share** (`frame_uniforms.glsl`,
+  `local_lights.glsl`, `sky.glsl`, `props.glsl`) is refused with a message: the
+  passes that are not reloaded would read the old layout.
 
 ## Editor Patterns
 
@@ -709,6 +737,10 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
   `App::load_streamed_world`, or `ground_was_read` after it, or work that is not saved is gone from the picture.
 - **The step of a stroke has the heights themselves, before and after it.** Its undo leaves out the places that have neither, because somebody else has changed them since.
 - **The mouse is on the ground of before the stroke** (`GroundEdits::under_the_mouse`), or a hill that grows under the pointer would pull the brush towards the camera.
+- **A place on an edge has the same weights in all its sectors,** as with heights, at each level. `Paint::set` leaves a place alone if one of them is not read: it would make a line.
+- **The weights of a place add up to 255.** A file where they do not is refused. The brush keeps finer ones while a stroke goes on, or a weak one would do nothing.
+- **Painted files belong to one scene:** `paint/<scene>/`. Another scene on the same heights has its own list, or none.
+- **To paint a world, all its sectors need one material,** which becomes the first of the list. The Inspector says so where they do not.
 - **A client or a listen server does not start while the ground is unsaved:** the server has that of the files, and players would hang above it.
 
 ### Collision of props (M16.12)
@@ -1401,6 +1433,17 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   same bytes. A capture made by hand without that variable will not match
   the goldens. `verify` prints the CPU model so that a machine that
   disagrees can be named.
+- **lavapipe can corrupt its own heap with `LP_NATIVE_VECTOR_WIDTH`** (Mesa
+  25.2, seen as "double free or corruption" or "invalid size (unsorted)"
+  before the first frame; CRU-255). For each shader that it compiles it sets
+  the width to that of the CPU (128 with SSE4.1), reads the variable, and
+  sets it to 256. A draw in another thread in between takes a buffer that is
+  too small for the vertices. Nor does its shader cache tell the widths
+  apart, so a run with 128 must not use the cache of runs with 256. `verify`
+  still asks for 256, or every golden would be another: it happens about once
+  in some hundred runs, and more in a large world. `fly` compares no picture
+  and uses AVX, which is 256 wide without the variable. Do the same for a run
+  by hand.
 - **The goldens belong to one Mesa package.** `reference.json` records it.
   When Ubuntu publishes a new `mesa-vulkan-drivers`, `verify` stops with
   "this machine renders with …" on whichever machine upgraded first. Upgrade
@@ -1736,10 +1779,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   the only device, the validation layer, and `vulkan-1.dll` in `System32`.
   Otherwise a run on another device could pass: `verify`'s counters match on
   any.
-- **Do not pass `VULKAN_SDK` to the build.** With it set, `shaderc-sys`
-  links the SDK's shader compiler instead of building its own. The script
-  exports nothing, and what the installer writes to the machine's
-  environment does not reach later steps.
+- **The script exports `VULKAN_SDK`,** for what the installer writes to the
+  machine's environment does not reach later steps, and the tests of the
+  shader reload need the SDK's `glslc`. The build itself does not read it.
 - **What a Windows pass proves.** The client starts and finishes headless
   and in a window on a real Vulkan loader, the validation layer stays
   quiet, every capture is drawn at its size, and the renderer's CPU-side
@@ -2451,6 +2493,7 @@ These crates are forked in `crates/` directory:
 
 | Crate | Reason | Issue |
 |-------|--------|-------|
+| `vulkano-shaders` | No GLSL compiler, so no `shaderc` and no CMake | CRU-101 |
 | `emath` | DragValue crash fix | egui #7747 |
 | `transform-gizmo` | Z-up coordinate system | Custom |
 | `transform-gizmo-egui` | Z-up coordinate system | Custom |

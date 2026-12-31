@@ -586,7 +586,7 @@ fn render_folder_pane(
     );
     ui.add_space(24.0);
 
-    let tree = panel.registry.get_folder_tree();
+    let tree = panel.registry.folder_tree();
     let avail_h = ui.available_size().y;
     ui.named("folders", |ui| {
         ScrollArea::new(avail_h)

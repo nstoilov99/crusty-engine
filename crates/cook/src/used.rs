@@ -6,7 +6,7 @@ use game_shared::terrain::Sector;
 use rust_engine::engine::assets::asset_source::clean;
 use rust_engine::engine::assets::import::{split_clip, ImportFile};
 use rust_engine::engine::assets::pak::Source;
-use rust_engine::engine::collision::world_manifest_rel;
+use rust_engine::engine::collision::{paint_list_rel, world_manifest_rel};
 use std::collections::{BTreeMap, VecDeque};
 
 /// For each file that is needed, why it is. `roots` are needed whatever names them, each
@@ -39,12 +39,15 @@ pub fn used(
         used.insert(path.clone(), why);
         let mut names = names_in(&path, source).map_err(|e| format!("content/{path}: {e}"))?;
         names.push(ImportFile::path(&path));
-        if let Some(manifest) = world_manifest_rel(&path) {
+        for made_for in [world_manifest_rel(&path), paint_list_rel(&path)] {
+            let Some(name) = made_for else {
+                continue;
+            };
             // The game would find it in the pak, but the cook has not: ground without collision.
-            if let Some(other) = find(&manifest).filter(|found| **found != manifest) {
-                return Err(format!("content/{other} has to be named {manifest}"));
+            if let Some(other) = find(&name).filter(|found| **found != name) {
+                return Err(format!("content/{other} has to be named {name}"));
             }
-            names.push(manifest);
+            names.push(name);
         }
         for name in names {
             // A material names its textures from its own folder.
@@ -115,6 +118,12 @@ mod tests {
                 "world/a.world.ron",
                 r#"(sectors: [(heights: "terrain/a/0_0.heights")])"#,
             ),
+            (
+                "world/a.paint.ron",
+                r#"(materials: [(material: "walls/moss.material")], sectors: [(far: "paint/a/0_0.far")])"#,
+            ),
+            ("walls/moss.material", "()"),
+            ("paint/a/0_0.far", "no text"),
             ("terrain/a/0_0.HEIGHTS", "walls/ground.material"),
             ("walls/ground.material", "()"),
             ("models/hero.fbx", "a model"),
@@ -150,6 +159,7 @@ mod tests {
         assert_eq!(used["scenes/a.scene"], "asked for");
         assert_eq!(used["terrain/a/0_0.HEIGHTS"], "in world/a.world.ron");
         assert_eq!(used["walls/ground.material"], "in terrain/a/0_0.HEIGHTS");
+        assert_eq!(used["walls/moss.material"], "in world/a.paint.ron");
         assert_eq!(used["g/door.claw"], "in g/a.graph");
     }
 
