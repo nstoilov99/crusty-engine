@@ -212,6 +212,13 @@ impl<'a> Ui<'a> {
         crate::paint::Painter::new(&mut self.ctx.overlay_paint, &mut *self.text, clip)
     }
 
+    /// Brings `rect`, which is drawn now, into view: the [`ScrollArea`]
+    /// (crate::widgets::ScrollArea) around it scrolls as little as needed. For the frame in
+    /// which a key or a link leads there.
+    pub fn scroll_to(&mut self, rect: Rect) {
+        self.ctx.memory.scroll_to = Some(rect);
+    }
+
     /// Raw-rect interaction for custom-drawn widgets (tree rows, plot
     /// regions): hover / press / click against `rect` with the standard
     /// active-widget protocol, without allocating layout space or painting

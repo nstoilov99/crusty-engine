@@ -190,7 +190,11 @@ impl ScrollArea {
             }
         }
 
-        if let Some((top, bottom)) = self.reveal {
+        // One that shows all of it leaves this to the one around it.
+        let asked = &mut ui.ctx_mut().memory.scroll_to;
+        let asked = asked.take_if(|_| max_offset > 0.0);
+        let asked = asked.map(|it| (it.min.y - inner_top, it.max.y - inner_top));
+        if let Some((top, bottom)) = self.reveal.or(asked) {
             new_offset = new_offset
                 .max(bottom - outer_rect.height())
                 .min(top)

@@ -184,6 +184,16 @@ pub struct Memory {
     /// (e.g. ComboBox ArrowDown enters its dropdown list).
     #[cfg_attr(feature = "serde", serde(skip))]
     pub focus_scope_requested: Option<Id>,
+    /// What [`Ui::scroll_to`](crate::context::Ui::scroll_to) asked for in this frame.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) scroll_to: Option<Rect>,
+    /// While a list opens: its current row comes into view, and with `true` it takes the
+    /// keyboard. The row that did takes this away.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) list_opens: Option<bool>,
+    /// A key moved the keyboard to another widget at the end of the last frame.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) focus_moved: bool,
 }
 
 /// A run of [`Memory::focusable`] that Tab stops at once: the widgets of `scope`
@@ -567,6 +577,8 @@ impl Memory {
         self.text_fields.clear();
         self.focus_move_requested = None;
         self.focus_scope_requested = None;
+        self.scroll_to = None;
+        self.list_opens = None;
         self.tab_start = None;
         self.tab_groups.clear();
         self.tab_group_open = None;

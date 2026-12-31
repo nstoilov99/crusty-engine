@@ -238,21 +238,28 @@ impl ComboBox {
             is_open = true;
             ui.ctx_mut().memory.focused_widget = Some(id);
         }
-        // ArrowDown moves keyboard focus into the open dropdown's rows.
-        if is_open && focused && ui.ctx().input.key_pressed(Key::ArrowDown) {
-            ui.ctx_mut().memory.focus_scope_requested = Some(id.with("popup_area"));
+        // The keyboard goes on to the row of what is chosen now: at once when a key opened the
+        // list, and with ArrowDown when the pointer did.
+        let down = focused && ui.ctx().input.key_pressed(Key::ArrowDown);
+        let to_rows = is_open && (activated || down);
+        let keys_id = id.with("opened_by_key");
+        if to_rows {
+            ui.ctx_mut().memory.data_insert(keys_id, ());
         }
 
         // ── Trigger render
         if style.slot_fields {
             let hover = if hovered { 1.0 } else { 0.0 };
-            super::paint_slot(ui, trigger_rect, None, hover, is_open || focused);
+            // Open is gray, as it is for every button with a list. Orange is the keyboard.
+            let fill = is_open.then_some(style.palette.selection_fill);
+            super::paint_slot(ui, trigger_rect, fill, hover, focused && !is_open);
         } else {
             let fill = match hovered {
+                _ if is_open => style.palette.selection_fill,
                 true => style.palette.hover,
                 false => style.palette.input,
             };
-            let stroke = if is_open || focused {
+            let stroke = if focused && !is_open {
                 style.palette.focus_ring
             } else if hovered {
                 style.palette.stroke_strong
@@ -324,6 +331,21 @@ impl ComboBox {
             // popup renders raw once, then scrolls from the next frame on.
             let prev_content_h = ui.ctx().memory.get(id).map(|m| m.aux_anim).unwrap_or(0.0);
             let needs_scroll = prev_content_h > self.max_popup_height + 0.5;
+            // As long as it is open.
+            ui.ctx_mut().memory.data_get_mut::<()>(keys_id);
+            // It opens on its current row. Whether it scrolls is only known in the frame after.
+            let opened_id = id.with("opened_in");
+            let frame = ui.ctx().frame_index();
+            let memory = &mut ui.ctx_mut().memory;
+            if !was_open {
+                memory.data_insert(opened_id, frame);
+            }
+            let opened = memory.data_get::<u64>(opened_id).copied();
+            let opens = opened.is_some_and(|at| frame.wrapping_sub(at) <= 1);
+            memory.list_opens = (opens || to_rows).then_some(to_rows);
+            if opens {
+                ui.ctx_mut().request_repaint();
+            }
             let used_h = {
                 let max_h = self.max_popup_height;
                 let Ui { ctx, text, .. } = ui;
@@ -355,6 +377,12 @@ impl ComboBox {
                 inner.used_rect().height()
             };
 
+            let memory = &mut ui.ctx_mut().memory;
+            memory.scroll_to = None;
+            // None of the rows is the current one.
+            if memory.list_opens.take().unwrap_or(false) {
+                memory.focus_scope_requested = Some(popup_area_id);
+            }
             // Remembered for the frame in which the list is gone.
             let memory = &mut ui.ctx_mut().memory;
             let before = memory.data_remove::<Vec<Id>>(focus_id).unwrap_or_default();
@@ -412,10 +440,13 @@ impl ComboBox {
         if !is_open {
             ui.ctx_mut().modal_dismiss(popup_area_id);
             // What had the keyboard in the list is not drawn again: it must
-            // not keep the keys from the host.
+            // not keep the keys from the host. Who opened it by key is at the box again.
             let memory = &mut ui.ctx_mut().memory;
-            if let Some(gone) = memory.data_remove::<Vec<Id>>(focus_id) {
-                memory.focused_widget = memory.focused_widget.filter(|id| !gone.contains(id));
+            let back = memory.data_remove::<()>(keys_id).map(|()| id);
+            if let Some(gone) = memory.data_remove::<Vec<Id>>(focus_id)
+                && memory.focused_widget.is_some_and(|id| gone.contains(&id))
+            {
+                memory.focused_widget = back;
             }
         }
 

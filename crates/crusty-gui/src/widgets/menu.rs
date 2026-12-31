@@ -323,6 +323,12 @@ impl Ui<'_> {
         clicked
     }
 
+    /// Menu entry that destroys something, in red: the last one of its menu, after a divider.
+    pub fn menu_item_danger(&mut self, label: impl AsRef<str>, shortcut: Option<&str>) -> bool {
+        let red = self.style().palette.danger_text;
+        self.menu_row_marked(label.as_ref(), shortcut, true, None, Some(red))
+    }
+
     /// One menu item for each of `items`, drawn by `row`, as the last part of
     /// a menu: when they do not fit above the bottom of the screen, they
     /// scroll.
@@ -347,7 +353,7 @@ impl Ui<'_> {
     /// A menu entry that switches `value` on and off. The menu stays open.
     /// Returns whether it was clicked.
     pub fn menu_check(&mut self, label: &str, shortcut: Option<&str>, value: &mut bool) -> bool {
-        let clicked = self.menu_row_marked(label, shortcut, true, Some(Mark::Check(*value)));
+        let clicked = self.menu_row_marked(label, shortcut, true, Some(Mark::Check(*value)), None);
         *value ^= clicked;
         clicked
     }
@@ -356,7 +362,7 @@ impl Ui<'_> {
     /// open. Returns whether it was clicked.
     pub fn menu_radio<T: PartialEq>(&mut self, label: &str, picked: &mut T, option: T) -> bool {
         let mark = Mark::Radio(*picked == option);
-        let clicked = self.menu_row_marked(label, None, true, Some(mark));
+        let clicked = self.menu_row_marked(label, None, true, Some(mark), None);
         if clicked {
             *picked = option;
         }
@@ -373,7 +379,7 @@ impl Ui<'_> {
         enabled: bool,
     ) -> bool {
         let mark = Mark::Radio(*picked == option);
-        let clicked = self.menu_row_marked(label, None, enabled, Some(mark));
+        let clicked = self.menu_row_marked(label, None, enabled, Some(mark), None);
         if clicked {
             *picked = option;
         }
@@ -383,7 +389,7 @@ impl Ui<'_> {
     /// One of a group of menu entries, `on` for the one that is chosen now. The
     /// menu closes. Returns whether it was clicked.
     pub fn menu_choice(&mut self, label: &str, on: bool) -> bool {
-        let clicked = self.menu_row_marked(label, None, true, Some(Mark::Radio(on)));
+        let clicked = self.menu_row_marked(label, None, true, Some(Mark::Radio(on)), None);
         self.ctx_mut().memory.popup_close_requested |= clicked;
         clicked
     }
@@ -411,7 +417,7 @@ impl Ui<'_> {
     }
 
     fn menu_row(&mut self, label: &str, shortcut: Option<&str>, enabled: bool) -> bool {
-        self.menu_row_marked(label, shortcut, enabled, None)
+        self.menu_row_marked(label, shortcut, enabled, None, None)
     }
 
     fn menu_row_marked(
@@ -420,6 +426,7 @@ impl Ui<'_> {
         shortcut: Option<&str>,
         enabled: bool,
         mark: Option<Mark>,
+        color: Option<Color>,
     ) -> bool {
         let style = self.style();
         let id = self.alloc_id(("menu_item", label));
@@ -508,7 +515,7 @@ impl Ui<'_> {
         }
 
         let label_color = if enabled {
-            style.palette.text
+            color.unwrap_or(style.palette.text)
         } else {
             style.palette.text_disabled
         };
