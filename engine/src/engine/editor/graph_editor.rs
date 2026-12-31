@@ -6441,7 +6441,7 @@ pub fn shown_view(
     let fit = (room.x / size.x.max(1.0)).min(room.y / size.y.max(1.0));
     if fit < view.zoom {
         if fit >= OPENING_LEAST_ZOOM {
-            view.pan = view.pan + viewport * (0.5 / view.zoom - 0.5 / fit);
+            view.pan += viewport * (0.5 / view.zoom - 0.5 / fit);
             view.zoom = fit;
         } else {
             around = own;
@@ -6461,7 +6461,7 @@ pub fn shown_view(
         shift(min.x, max.x, viewport.x),
         shift(min.y, max.y, viewport.y),
     );
-    view.pan = view.pan - by * (1.0 / view.zoom);
+    view.pan -= by * (1.0 / view.zoom);
     for cover in covers {
         let (min, max) = on_screen(&view, own);
         let beside = max.x + FREE <= cover.min.x || min.x >= cover.max.x + FREE;
@@ -6473,7 +6473,7 @@ pub fn shown_view(
             true => Vec2::new(0.0, down),
             false => Vec2::new(-left, 0.0),
         };
-        view.pan = view.pan - by * (1.0 / view.zoom);
+        view.pan -= by * (1.0 / view.zoom);
     }
     view
 }
