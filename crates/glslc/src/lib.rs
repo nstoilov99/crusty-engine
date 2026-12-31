@@ -59,7 +59,8 @@ pub fn compile(path: &Path) -> Result<Vec<u32>, ShaderError> {
     Ok(words.iter().map(|word| u32::from_le_bytes(*word)).collect())
 }
 
-/// What the file includes, with the line of each. Empty if it cannot be read:
+/// What the file includes, with the line of each. It knows an `#include` that
+/// stands at the beginning of its line, as all in the shaders do. Empty if it cannot be read:
 /// the compiler reports that.
 pub fn includes(path: &Path) -> Vec<(u32, PathBuf)> {
     let source = std::fs::read_to_string(path).unwrap_or_default();

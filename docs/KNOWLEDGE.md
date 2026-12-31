@@ -345,6 +345,9 @@ change; the other passes need a build.
 - It runs the `glslc` on the `PATH`, or else that of the Vulkan SDK
   (`VULKAN_SDK`), of any version. Without one the Console says what to install.
   A reload writes no `.spv`: `cargo xtask shaders` does.
+- **A change to a file that passes share** (`frame_uniforms.glsl`,
+  `local_lights.glsl`, `sky.glsl`, `props.glsl`) is refused with a message: the
+  passes that are not reloaded would read the old layout.
 
 ## Editor Patterns
 

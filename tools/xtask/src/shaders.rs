@@ -34,9 +34,11 @@ pub fn run(args: &[String]) -> Result<bool, String> {
 
     let shaders = root().join(SHADERS);
     let folder = shaders.join("spirv");
+    // Before they are compiled: one that is saved meanwhile then counts as changed.
+    let sources = sources(&shaders)?;
     let mut compiled = compile_all(&shaders)?;
     let count = compiled.len();
-    compiled.insert(SOURCES.to_string(), sources(&shaders)?.into_bytes());
+    compiled.insert(SOURCES.to_string(), sources.into_bytes());
     let mut changed = 0;
     for (name, spirv) in &compiled {
         let path = folder.join(name);

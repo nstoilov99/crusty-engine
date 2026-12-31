@@ -5668,7 +5668,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 
 **What changed**
 
-- **`cargo xtask shaders` compiles all 38 shaders** with `glslc`, and the SPIR-V is in Git, 364 KB. The build only reads it. The gate on Linux compiles again and compares.
+- **`cargo xtask shaders` compiles all 38 shaders** with `glslc`, and the SPIR-V is in Git, 296 KB. The build only reads it. The gate on Linux compiles again and compares.
 - **`crates/vulkano-shaders` is that crate without its compiler,** and makes the Rust types from the SPIR-V as before. No release of Vulkano without `shaderc` is out.
 - **The editor's hot reload calls `glslc`** and keeps its three pipelines. Without `glslc` it says in the Console what to install.
 - `deferred/shaders.rs`, which no module included, is gone, and so are CMake and Ninja from CI.
