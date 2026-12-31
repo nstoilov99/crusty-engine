@@ -4,7 +4,7 @@
     "counters": {
       "draw_calls": 5,
       "geometry_indirect_draws": 1,
-      "gpu_memory_bytes": 129550347,
+      "gpu_memory_bytes": 133807371,
       "has_last_frame": 1,
       "lights": 0,
       "lights_in_view": 0,
@@ -19,18 +19,18 @@
       "shadow_instances": [
         4,
         6,
-        113,
-        113
+        131,
+        152
       ],
       "shadow_triangles": [
-        8192,
-        12288,
-        52256,
-        52256
+        9216,
+        10496,
+        32160,
+        13152
       ],
-      "triangles": 23584,
-      "visible_entities": 99,
-      "visible_fingerprint": 7475427824166952281
+      "triangles": 26464,
+      "visible_entities": 116,
+      "visible_fingerprint": 6295293310115617225
     }
   }
 ]

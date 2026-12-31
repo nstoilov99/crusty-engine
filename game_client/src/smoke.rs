@@ -16,7 +16,7 @@
 //!   it, and frames were presented to that swapchain;
 //! - when the game shows a streamed world, cells of it were unloaded and
 //!   others loaded after that, and the streamer had nothing to warn of. The
-//!   run moves the point the world is streamed around, not the camera. With
+//!   run moves the places the world is streamed for, not the camera. With
 //!   `--smoke-stream` it has to show one.
 //!
 //! With `--validate`, a validation error fails the run as any other run
@@ -43,9 +43,10 @@ const RESIZE_AT: u64 = 60;
 /// larger: a window may not grow past the screen it is on.
 const SHRINK: [u32; 2] = [160, 90];
 
-/// How far a run through a streamed world gets before it turns back: far
-/// enough for the cells it started in to be unloaded, and loaded again.
-const TRAVEL: f32 = 5.0 * game_shared::world_grid::CHUNK_SIZE;
+/// How far a run through a streamed world gets before it turns back, in metres:
+/// the sectors behind it show the coarse ground of far away then, and their cells
+/// are loaded again on the way back.
+const TRAVEL: f32 = 1_000.0;
 
 pub fn requested(args: &[String]) -> bool {
     args.iter().any(|arg| arg == "--smoke")
@@ -174,7 +175,7 @@ impl Smoke {
         Vec3::X * TRAVEL * out
     }
 
-    /// The cells of a streamed world that are loaded now.
+    /// The cells of a streamed world that show their ground now.
     #[cfg_attr(feature = "editor", allow(dead_code))] // only the game streams its smoke run
     pub fn streamed(&mut self, resident: HashSet<IVec2>) {
         let cells = self.world.get_or_insert_with(Cells::default);

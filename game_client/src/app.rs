@@ -1034,9 +1034,6 @@ impl App {
                 s.config.r_unload = project_config.stream_r_unload;
                 s.config.budget_ms = project_config.stream_budget_ms;
                 s.config.max_in_flight = project_config.stream_max_in_flight;
-                // Editor default: keep the whole world resident. The Debug
-                // menu toggles ring streaming for testing.
-                s.full_world = true;
                 s.synchronous = headless.is_some();
                 s.offset = offset;
                 s
@@ -2023,21 +2020,6 @@ impl App {
             MenuAction::ToggleCollisionGridDraw => {
                 let shown = &mut self.editor.viewport.settings.collision_grid_visible;
                 *shown = !*shown;
-            }
-            MenuAction::ToggleStreamAroundCamera => {
-                // full→rings: far cells unload next update; rings→full: the
-                // rest of the world loads back in. No flush needed.
-                let streamer = &mut self.core.world_streamer;
-                streamer.full_world = !streamer.full_world;
-                let mode = if streamer.full_world {
-                    "full world"
-                } else {
-                    "around camera"
-                };
-                self.editor
-                    .console
-                    .messages
-                    .push(LogMessage::info(format!("World streaming: {mode}")));
             }
         }
     }
@@ -3202,7 +3184,7 @@ impl App {
         // Cooked collision: chunk wireframe / grid overlay.
         if let Some(collision) = self.core.game_world.resource::<CollisionWorld>() {
             // Collision wireframes are static and huge (millions of lines for
-            // a full world) — cache the uploaded GPU buffer and rebuild only
+            // a large world) — cache the uploaded GPU buffer and rebuild only
             // when the chunk contents or toggles change.
             let key = (
                 self.editor.scene.registry.active_id,
@@ -4103,7 +4085,7 @@ impl App {
                 let st = &self.core.world_streamer;
                 Some(
                     rust_engine::engine::editor::viewport_crusty::StreamingOverlay {
-                        cells: st.resident_cell_count(),
+                        cells: st.shown_cells().count(),
                         chunks: st.resident_chunk_count(),
                         in_flight: st.in_flight_count(),
                         ready: st.ready_queue_depth(),
@@ -5340,7 +5322,7 @@ impl App {
     /// everything, nothing.
     #[cfg(feature = "editor")]
     fn select_at(&mut self, click: PictureClick) {
-        use rust_engine::engine::world::StreamedCell;
+        use rust_engine::engine::world::StreamedGround;
 
         let hit = self
             .entity_at(click.at, Locked::Skip)
@@ -5349,7 +5331,9 @@ impl App {
         let selection = &mut self.editor.scene.selection;
         match hit {
             // Part of the streamed world, which is one thing in the editor.
-            Some(entity) if world.get::<&StreamedCell>(entity).is_ok() => selection.select_world(),
+            Some(entity) if world.get::<&StreamedGround>(entity).is_ok() => {
+                selection.select_world()
+            }
             Some(entity) => {
                 let entity = clicked(world, entity, selection, click.toggle);
                 match click.toggle {
@@ -5410,7 +5394,7 @@ impl App {
     /// `at` is where the pointer is then.
     fn click_on_scene(&mut self, click: Option<PictureClick>, at: Option<glam::Vec2>) {
         use rust_engine::engine::ecs::components::name_of;
-        use rust_engine::engine::world::StreamedCell;
+        use rust_engine::engine::world::StreamedGround;
 
         let can_edit = self.play_mode() == PlayMode::Edit;
         let scene = &mut self.editor.scene;
@@ -5436,7 +5420,7 @@ impl App {
         let world = self.core.game_world.hecs();
         let object = at
             .and_then(|at| Some(self.entity_at(at, Locked::Hit)?.0))
-            .filter(|e| world.get::<&StreamedCell>(*e).is_err());
+            .filter(|e| world.get::<&StreamedGround>(*e).is_err());
         let name = object.map(|e| name_of(world, e));
         if let Some(pick) = &mut self.editor.scene.inspector_panel.object_pick {
             pick.under_pointer = name;
@@ -5518,7 +5502,7 @@ impl App {
         self.editor.scene.new_prefab = None;
         // Streamed content is runtime state, not scene content: tear it down
         // before the world is swapped out so nothing leaks into the parked
-        // world (mesh refcounts, StreamedCell entities).
+        // world (mesh refcounts, StreamedGround entities).
         self.flush_streaming();
         self.core.world_streamer.clear();
         let id = self.editor.scene.registry.active_id;
@@ -7775,14 +7759,20 @@ impl App {
         if !self.core.world_streamer.is_active() {
             return;
         }
-        // Ejected, the ground stays under the player, wherever the editor flies.
+        // Ejected, the collision stays under the player, wherever the editor flies.
         let game = self.editor.play.ejected.then(|| self.game_camera());
         let center = match game.flatten() {
             Some((_, place)) => place.w_axis.truncate(),
             None => self.editor.viewport.camera.position(),
         };
+        let views = crate::render_loop::streaming_views(
+            self.core.game_world.hecs(),
+            &self.editor.viewport.camera.view(),
+            self.editor.viewport.size.1 as f32,
+            &Default::default(),
+        );
         let output =
-            self.with_streaming_ctx(|streamer, ctx| streamer.update_streaming(center, ctx));
+            self.with_streaming_ctx(|streamer, ctx| streamer.update_streaming(center, &views, ctx));
         if let Some(event) = output.zone_changed {
             self.editor.console.messages.push(LogMessage::info(format!(
                 "Zone changed: {:?} -> {:?}",
@@ -7845,15 +7835,10 @@ impl App {
         }
         let world = self.core.world_streamer.world().expect("just loaded");
         self.editor.console.messages.push(LogMessage::info(format!(
-            "Streaming '{}': {} cell(s), {} collision chunk(s) available ({})",
+            "Streaming '{}': {} cell(s), {} collision chunk(s) available",
             world.name,
             world.manifest.cells.len(),
-            world.cooked_chunks.len(),
-            if self.core.world_streamer.full_world {
-                "full world"
-            } else {
-                "around camera"
-            }
+            world.cooked_chunks.len()
         )));
     }
 

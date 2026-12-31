@@ -27,10 +27,10 @@ use vulkano::sync::future::{FenceSignalFuture, NowFuture};
 use vulkano::sync::GpuFuture;
 use vulkano::DeviceSize;
 
-/// Vertices and indices of a block: 20 and 4 MiB.
+/// Vertices and indices of a block: 20 and 8 MiB, as many of each as ground with its levels has.
 const BLOCK_SIZE: BlockSize = BlockSize {
     vertices: 1 << 18,
-    indices: 1 << 20,
+    indices: 1 << 21,
 };
 
 pub(super) struct GpuBlocks(Arc<GpuAllocator>);
@@ -90,6 +90,9 @@ pub struct MeshGeometry {
     /// Where each level ends among them. The first is the whole mesh; one that ends
     /// where it begins does not exist.
     level_ends: [u32; LEVELS],
+    /// How far each level is off the whole mesh, in its own metres, if that is what it is
+    /// chosen by. The levels of a skinned mesh are chosen by their cells (`shadow_mesh`).
+    level_errors: Option<[f32; LEVELS]>,
     uploaded: AtomicBool,
 }
 
@@ -105,6 +108,10 @@ impl MeshGeometry {
 
     pub(super) fn level_ends(&self) -> [u32; LEVELS] {
         self.level_ends
+    }
+
+    pub(super) fn level_errors(&self) -> Option<[f32; LEVELS]> {
+        self.level_errors
     }
 
     /// The GPU has the mesh. A frame uploads what it draws, so only a pass
@@ -161,6 +168,16 @@ impl MeshGeometry {
     }
 }
 
+/// A mesh whose bytes the GPU can already copy, and that has no place in the blocks yet.
+/// What takes long is done, so it can be made on any thread, while places are given in an
+/// order that does not depend on the threads ([`GeometryStore::place`]).
+pub struct StagedMesh {
+    vertices: Subbuffer<[Vertex3D]>,
+    indices: Subbuffer<[u32]>,
+    level_ends: [u32; LEVELS],
+    level_errors: Option<[f32; LEVELS]>,
+}
+
 /// A mesh that waits to be copied. `mesh` is weak: one that is gone by then is
 /// not copied, so it cannot overwrite the mesh that got its place.
 struct Waiting {
@@ -191,6 +208,9 @@ pub struct GeometryStore {
     commands: Arc<StandardCommandBufferAllocator>,
     pool: Arc<GeometryPool<GpuBlocks>>,
     uploads: Mutex<Uploads>,
+    /// Held by whoever copies, so that another who does finds nothing left that is not on its
+    /// way. `uploads` is free meanwhile, or a mesh could get no place for so long.
+    copying: Mutex<()>,
 }
 
 impl GeometryStore {
@@ -205,26 +225,29 @@ impl GeometryStore {
             queue,
             commands,
             uploads: Mutex::default(),
+            copying: Mutex::default(),
         }
     }
 
-    /// Gives a mesh its place. The next frame that is drawn copies it there.
+    /// [`stage`](Self::stage) and [`place`](Self::place) in one, for a mesh without levels.
     pub fn add(
         &self,
         vertices: &[Vertex3D],
         indices: &[u32],
     ) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
-        self.add_with_levels(vertices, indices, &Default::default())
+        self.place(self.stage(vertices, indices, &Default::default(), None)?)
     }
 
-    /// With the triangles of its coarse levels, over the same vertices. One without
-    /// any does not exist.
-    pub(super) fn add_with_levels(
+    /// Readies a mesh, with the triangles of its coarse levels over the same vertices. One
+    /// without any does not exist. A view chooses among them by `level_errors`, if there are
+    /// any: how far each level is off the whole mesh.
+    pub fn stage(
         &self,
         vertices: &[Vertex3D],
         indices: &[u32],
         coarse: &[Vec<u32>; LEVELS - 1],
-    ) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
+        level_errors: Option<[f32; LEVELS]>,
+    ) -> Result<StagedMesh, Box<dyn Error>> {
         if vertices.is_empty() || indices.is_empty() {
             return Err("a mesh without triangles".into());
         }
@@ -240,23 +263,38 @@ impl GeometryStore {
         if coarse.iter().any(|level| !level.is_empty()) {
             indices.to_mut().extend(coarse.iter().flatten());
         }
+        Ok(StagedMesh {
+            vertices: self.buffer(vertices)?,
+            indices: self.buffer(&indices)?,
+            level_ends,
+            level_errors,
+        })
+    }
+
+    /// Gives a mesh its place. The next frame that is drawn copies it there.
+    pub fn place(&self, staged: StagedMesh) -> Result<Arc<MeshGeometry>, Box<dyn Error>> {
+        let StagedMesh {
+            vertices,
+            indices,
+            level_ends,
+            level_errors,
+        } = staged;
         let vertex_count = u32::try_from(vertices.len())?;
-        let staged_vertices = self.stage(vertices)?;
-        let staged_indices = self.stage(&indices)?;
         let mesh = Arc::new(MeshGeometry {
             range: self.pool.allocate(vertex_count, level_ends[LEVELS - 1])?,
             level_ends,
+            level_errors,
             uploaded: AtomicBool::new(false),
         });
         self.lock().waiting.push(Waiting {
             mesh: Arc::downgrade(&mesh),
-            vertices: staged_vertices,
-            indices: staged_indices,
+            vertices,
+            indices,
         });
         Ok(mesh)
     }
 
-    fn stage<T: BufferContents + Copy>(
+    fn buffer<T: BufferContents + Copy>(
         &self,
         data: &[T],
     ) -> Result<Subbuffer<[T]>, Box<dyn Error>> {
@@ -279,9 +317,10 @@ impl GeometryStore {
     /// submits a frame, which may then draw every mesh its packet holds. After
     /// an error they still wait.
     pub fn upload(&self) -> Result<(), Box<dyn Error>> {
+        let _copying = self.copying.lock().unwrap_or_else(PoisonError::into_inner);
         self.finish_uploads();
-        let mut uploads = self.lock();
-        let copies: Vec<(Arc<MeshGeometry>, Waiting)> = std::mem::take(&mut uploads.waiting)
+        let waiting = std::mem::take(&mut self.lock().waiting);
+        let copies: Vec<(Arc<MeshGeometry>, Waiting)> = waiting
             .into_iter()
             .filter_map(|waiting| Some((waiting.mesh.upgrade()?, waiting)))
             .collect();
@@ -290,11 +329,11 @@ impl GeometryStore {
         }
         match submit(&copies, &self.queue, self.commands.clone()) {
             Ok(done) => {
-                uploads.running.push(Running { done, copies });
+                self.lock().running.push(Running { done, copies });
                 Ok(())
             }
             Err(e) => {
-                uploads
+                self.lock()
                     .waiting
                     .extend(copies.into_iter().map(|(_, waiting)| waiting));
                 Err(e)

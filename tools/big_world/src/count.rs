@@ -6,7 +6,6 @@
 use std::array::from_fn;
 use std::convert::Infallible;
 
-use game_shared::collision::heights::{ground_under, SPACING};
 use game_shared::terrain::{Sector, Terrain, SECTOR_CELLS};
 use glam::{IVec2, Mat4, Vec3};
 use parry3d::math::Point;
@@ -18,11 +17,13 @@ use rust_engine::engine::camera::Camera3D;
 use rust_engine::engine::ecs::components::Sky;
 use rust_engine::engine::ecs::sky::sun_path;
 use rust_engine::engine::math::Aabb;
-use rust_engine::engine::rendering::rendering_3d::gpu_cull::CullView;
+use rust_engine::engine::rendering::rendering_3d::gpu_cull::{CullView, GROUND_PIXELS};
 use rust_engine::engine::rendering::rendering_3d::{
     cascades_around, cull_views, BlockSize, BlockSource, GeometryPool, PoolRange, ShadowSettings,
 };
 use rust_engine::engine::world::flight;
+use rust_engine::engine::world::ground::{Ground, Piece};
+use rust_engine::engine::world::near::is_near;
 
 use crate::{height, props};
 
@@ -30,10 +31,6 @@ const FRAMES: usize = 535;
 /// Pixels from top to bottom, and the angle that they cover.
 const PIXELS: f32 = 1080.0;
 const FOV: f32 = 60.0;
-/// A sector shows its cells up to here at the least, and until it is this much farther out
-/// than what made it show them.
-const NEAR: f32 = 512.0;
-const FARTHER: f32 = 64.0;
 /// The camera does not draw what is smaller, and a cascade not what is smaller than so many
 /// of its texels.
 const LEAST_PIXELS: f32 = 2.0;
@@ -43,8 +40,6 @@ const BLOCK: BlockSize = BlockSize {
     vertices: 1 << 18,
     indices: 1 << 21,
 };
-/// Squares along the side of a cell's mesh, and of a sector's.
-const SQUARES: i32 = 32;
 const SECTORS: i32 = height::CELLS / SECTOR_CELLS;
 
 /// One of the lists of triangles that a mesh has, and how far it is from the full one, in
@@ -65,37 +60,25 @@ fn triangles(levels: &Levels, size: f32, allowed: f32) -> u64 {
 }
 
 /// A piece of the ground.
-struct Ground {
+struct Drawing {
+    /// With its skirt.
     bounds: Aabb,
     levels: Levels,
+    vertices: u32,
 }
 
-/// `SQUARES` × `SQUARES` squares, `step` heights long, from the height at `from` on.
-fn ground(terrain: &Terrain, from: IVec2, step: i32) -> Ground {
-    let side = SQUARES * step + 1;
-    let high = |at: IVec2| terrain.height(from + at);
-    let places = (0..side * side).map(|i| IVec2::new(i % side, i / side));
-    let known = places.map(|at| (at, high(at).expect("in the world")));
-    let heights: Vec<(IVec2, f32)> = known.collect();
-    let corner = |at: IVec2, z: f32| ((from + at).as_vec2() * SPACING).extend(z);
-    let bounds = Aabb::from_points(heights.iter().map(|&(at, z)| corner(at, z)));
-    let levels = from_fn(|level| {
-        let step = step << level;
-        let off = heights.iter().map(|&(at, z)| {
-            let place = at.as_vec2() * SPACING / step as f32;
-            // The triangle beyond an edge counts nothing at the edge itself.
-            let last = IVec2::splat(side - 1);
-            let coarse = ground_under(place, |square| high((square * step).min(last)));
-            (coarse.expect("in the world") - z).abs()
-        });
-        let squares = SQUARES as u32 >> level;
-        Level {
-            // With a skirt along each side.
-            triangles: squares * squares * 2 + squares * 2 * 4,
-            error: off.fold(0.0, f32::max),
-        }
-    });
-    Ground { bounds, levels }
+/// Of the mesh that the engine makes.
+fn drawing(ground: &Ground, piece: Piece) -> Drawing {
+    let mesh = ground.mesh(piece).expect("in the world");
+    let origin = piece.origin().extend(0.0);
+    Drawing {
+        bounds: Aabb::new(mesh.bounds.min + origin, mesh.bounds.max + origin),
+        levels: from_fn(|level| Level {
+            triangles: mesh.levels[level].len() as u32 / 3,
+            error: mesh.errors[level],
+        }),
+        vertices: mesh.vertices.len() as u32,
+    }
 }
 
 /// Each coarser level of a prop has at most one in so many of its triangles.
@@ -156,55 +139,20 @@ struct Prop {
 }
 
 struct Cell {
-    ground: Ground,
+    ground: Drawing,
     /// Around all of its props.
     bounds: Aabb,
     props: Vec<Prop>,
 }
 
 struct World {
-    terrain: Terrain,
+    ground: Ground,
     /// Row by row.
-    sectors: Vec<Ground>,
+    sectors: Vec<Drawing>,
     cells: Vec<Cell>,
     rocks: Vec<(Aabb, Levels)>,
     /// How many vertices each rock has.
     vertices: Vec<u32>,
-}
-
-/// The places of a square of `side`, row by row, and what is one around each of its parts of
-/// `part` × `part`, with it.
-fn around(i: usize, side: i32, part: i32) -> impl Iterator<Item = IVec2> {
-    let from = IVec2::new(i as i32 % side, i as i32 / side) * part - 1;
-    let across = part + 2;
-    let all = (0..across * across).map(move |i| from + IVec2::new(i % across, i / across));
-    all.filter(move |at| at.min_element() >= 0 && at.max_element() < side * part)
-}
-
-/// How much deeper the skirts make the boxes of the sectors and of the cells: each skirt is as
-/// deep as its own error and the largest that can be beside it. Beside a sector that is
-/// another, or the cells of one; and beside a cell, too.
-fn skirts(sectors: &[f32], cells: &[f32]) -> (Vec<f32>, Vec<f32>) {
-    let of = |errors: &[f32], side: i32, at: IVec2| errors[(at.y * side + at.x) as usize];
-    let sector = |at| of(sectors, SECTORS, at);
-    let cell = |at| of(cells, height::CELLS, at);
-    let of_sector = |(i, own): (usize, &f32)| {
-        let beside = around(i, SECTORS, 1).map(sector);
-        let beside = beside.chain(around(i, SECTORS, SECTOR_CELLS).map(cell));
-        own + beside.fold(0.0, f32::max)
-    };
-    let of_cell = |(i, own): (usize, &f32)| {
-        let at = IVec2::new(i as i32 % height::CELLS, i as i32 / height::CELLS) / SECTOR_CELLS;
-        let beside = around(i, height::CELLS, 1).map(|it| match it / SECTOR_CELLS {
-            its if its == at => cell(it),
-            its => cell(it).max(sector(its)),
-        });
-        own + beside.fold(0.0, f32::max)
-    };
-    (
-        sectors.iter().enumerate().map(of_sector).collect(),
-        cells.iter().enumerate().map(of_cell).collect(),
-    )
 }
 
 /// What `make` gives for each place of a square around the origin, row by row.
@@ -236,9 +184,12 @@ fn in_parallel<T: Send>(count: usize, make: impl Fn(usize) -> T + Sync) -> Vec<T
 impl World {
     fn new() -> Self {
         let mut terrain = Terrain::default();
-        let made = square(SECTORS, |at| (at, Sector::new("", height::in_sector(at))));
+        let made = square(SECTORS, |at| {
+            (at, Sector::new("", height::in_sector(height::height, at)))
+        });
         made.into_iter()
             .for_each(|(at, sector)| terrain.insert(at, sector));
+        let ground = Ground::new(terrain);
         let meshes = props::meshes();
         let rocks: Vec<_> = meshes.iter().map(|it| rock(&it.meshes[0])).collect();
         let cell = |at: IVec2| {
@@ -255,27 +206,15 @@ impl World {
             });
             let props: Vec<Prop> = props.collect();
             Cell {
-                ground: ground(&terrain, at * SQUARES, 1),
+                ground: drawing(&ground, Piece::Cell(at)),
                 bounds: Aabb::from_points(
                     props.iter().flat_map(|it| [it.bounds.min, it.bounds.max]),
                 ),
                 props,
             }
         };
-        let mut sectors = square(SECTORS, |at| {
-            ground(&terrain, at * height::SECTOR, SECTOR_CELLS)
-        });
-        let mut cells = square(height::CELLS, cell);
-        let error = |ground: &Ground| ground.levels[3].error;
-        let of_cells: Vec<f32> = cells.iter().map(|it: &Cell| error(&it.ground)).collect();
-        let of_sectors: Vec<f32> = sectors.iter().map(error).collect();
-        let (of_sectors, of_cells) = skirts(&of_sectors, &of_cells);
-        let grounds = sectors
-            .iter_mut()
-            .chain(cells.iter_mut().map(|cell| &mut cell.ground));
-        for (ground, skirt) in grounds.zip(of_sectors.into_iter().chain(of_cells)) {
-            ground.bounds.min.z -= skirt;
-        }
+        let sectors = square(SECTORS, |at| drawing(&ground, Piece::Sector(at)));
+        let cells = square(height::CELLS, cell);
         Self {
             sectors,
             cells,
@@ -284,7 +223,7 @@ impl World {
                 .map(|it| it.meshes[0].vertices.len() as u32)
                 .collect(),
             rocks,
-            terrain,
+            ground,
         }
     }
 
@@ -297,53 +236,23 @@ impl World {
     }
 }
 
-/// One of the five of a frame.
-struct View {
-    cull: CullView,
-    looks: Vec3,
+fn sees(view: &CullView, bounds: &Aabb) -> bool {
+    let from = view.camera_position;
+    let (min, max) = (bounds.min - from, bounds.max - from);
+    view.frustum.contains_aabb(min, max)
 }
 
-impl View {
-    fn sees(&self, bounds: &Aabb) -> bool {
-        self.margin(bounds) >= 0.0
-    }
-
-    /// How far a box is inside of it, or outside if negative.
-    fn margin(&self, bounds: &Aabb) -> f32 {
-        let from = self.cull.camera_position;
-        let (min, max) = (bounds.min - from, bounds.max - from);
-        self.cull.frustum.aabb_margin(min, max)
-    }
-
-    fn is_camera(&self) -> bool {
-        self.cull.cascade_texel.is_none()
-    }
-
-    /// How large a pixel is at the nearest depth of a box, in metres, or a texel.
-    fn allowed(&self, bounds: &Aabb) -> f32 {
-        self.allowed_from(bounds, 0.0)
-    }
-
-    /// As if the camera were `nearer` to it.
-    fn allowed_from(&self, bounds: &Aabb, nearer: f32) -> f32 {
-        self.cull.cascade_texel.unwrap_or_else(|| {
-            let middle = (bounds.center() - self.cull.camera_position).dot(self.looks);
-            let depth = middle - bounds.half_extents().dot(self.looks.abs()) - nearer;
-            depth.max(0.0) * 2.0 * (FOV.to_radians() / 2.0).tan() / PIXELS
-        })
-    }
-
-    fn least(&self) -> f32 {
-        match self.is_camera() {
-            true => LEAST_PIXELS,
-            false => LEAST_TEXELS,
-        }
+/// How many pixels or texels a prop needs to be drawn.
+fn least(view: &CullView) -> f32 {
+    match view.cascade_texel {
+        None => LEAST_PIXELS,
+        Some(_) => LEAST_TEXELS,
     }
 }
 
 /// The five views of a frame, the camera first.
-fn views(world: &World, frame: usize) -> Vec<View> {
-    let (position, looks) = flight::camera(frame as f32 * 0.25, &world.terrain);
+fn views(world: &World, frame: usize) -> Vec<CullView> {
+    let (position, looks) = flight::camera(frame as f32 * 0.25, world.ground.heights());
     let camera = Camera3D {
         position,
         direction: looks,
@@ -358,31 +267,19 @@ fn views(world: &World, frame: usize) -> Vec<View> {
         ..Default::default()
     });
     let cascades = cascades_around(-sun.to_sun, sun.axis, position, &ShadowSettings::default());
-    let views = cull_views(
+    cull_views(
         camera.view().clip_from_relative(),
+        PIXELS,
         position,
         Some(&cascades),
-    );
-    views.into_iter().map(|cull| View { cull, looks }).collect()
+    )
 }
 
 /// Whether each sector shows its cells, in a frame after one in which `before` did.
-fn near(world: &World, views: &[View], before: &[bool]) -> Vec<bool> {
+fn near(world: &World, views: &[CullView], before: &[bool]) -> Vec<bool> {
     let sectors = world.sectors.iter().zip(before);
-    sectors.map(|(it, &was)| is_near(it, was, views)).collect()
-}
-
-fn is_near(sector: &Ground, was_near: bool, views: &[View]) -> bool {
-    let farther = if was_near { FARTHER } else { 0.0 };
-    let bounds = &sector.bounds;
-    // One that a view is only just past keeps its cells, too.
-    let is_off = |view: &View| {
-        view.margin(bounds) >= -farther
-            && sector.levels[0].error > view.allowed_from(bounds, farther)
-    };
-    let camera = views[0].cull.camera_position;
-    let distance = camera.distance(camera.clamp(bounds.min, bounds.max));
-    distance < NEAR + farther || views.iter().any(is_off)
+    let near = sectors.map(|(it, &was)| is_near(&it.bounds, it.levels[0].error, was, views));
+    near.collect()
 }
 
 /// Of one view.
@@ -396,11 +293,15 @@ struct Drawn {
     count: u64,
 }
 
-fn drawn(world: &World, near: &[bool], view: &View) -> Drawn {
+fn drawn(world: &World, near: &[bool], view: &CullView) -> Drawn {
     let mut drawn = Drawn::default();
-    let mut add = |ground: &Ground| {
-        if view.sees(&ground.bounds) {
-            drawn.ground += triangles(&ground.levels, 1.0, view.allowed(&ground.bounds));
+    let mut add = |ground: &Drawing| {
+        if sees(view, &ground.bounds) {
+            drawn.ground += triangles(
+                &ground.levels,
+                1.0,
+                view.allowed(&ground.bounds, GROUND_PIXELS),
+            );
         }
     };
     for (i, sector) in world.sectors.iter().enumerate() {
@@ -410,18 +311,18 @@ fn drawn(world: &World, near: &[bool], view: &View) -> Drawn {
         }
     }
     for (i, _) in world.sectors.iter().enumerate() {
-        for cell in world.cells_of(i).filter(|cell| view.sees(&cell.bounds)) {
+        for cell in world.cells_of(i).filter(|cell| sees(view, &cell.bounds)) {
             for prop in cell
                 .props
                 .iter()
                 .filter(|prop| near[i] || prop.kind < props::KINDS)
             {
-                if !view.sees(&prop.bounds) {
+                if !sees(view, &prop.bounds) {
                     continue;
                 }
                 drawn.large += u64::from(prop.kind < props::KINDS);
-                let allowed = view.allowed(&prop.bounds);
-                if prop.size >= view.least() * allowed {
+                let allowed = view.allowed(&prop.bounds, 1.0);
+                if prop.size >= least(view) * allowed {
                     drawn.count += 1;
                     drawn.props += triangles(&world.rocks[prop.kind].1, prop.size, allowed);
                 }
@@ -451,9 +352,7 @@ fn blocks(world: &World, near: &[Vec<bool>]) -> Vec<usize> {
         let Ok(room) = pool.allocate(vertices, triangles * 3);
         room
     };
-    // Each level's skirt hangs from vertices of its own.
-    let skirts: u32 = (0..4).map(|level| (SQUARES as u32 >> level) * 4).sum();
-    let of_ground = |ground: &Ground| room((SQUARES as u32 + 1).pow(2) + skirts, &ground.levels);
+    let of_ground = |ground: &Drawing| room(ground.vertices, &ground.levels);
     let _sectors: Vec<_> = world.sectors.iter().map(of_ground).collect();
     let rocks = world.rocks.iter().zip(&world.vertices);
     let _rocks: Vec<_> = rocks
@@ -484,7 +383,7 @@ fn the_path_over_the_big_world_can_hold_the_gate() {
         .rocks
         .iter()
         .all(|(_, levels)| levels[3].triangles <= 16));
-    let worst = |grounds: &mut dyn Iterator<Item = &Ground>| {
+    let worst = |grounds: &mut dyn Iterator<Item = &Drawing>| {
         grounds.fold([0.0f32; 4], |worst, ground| {
             from_fn(|i| worst[i].max(ground.levels[i].error))
         })
@@ -547,73 +446,4 @@ fn the_path_over_the_big_world_can_hold_the_gate() {
     assert!(shadows <= 1_300_000);
     // A call for each block in each of the five views.
     assert!(blocks * 5 <= 45);
-}
-
-#[test]
-fn a_skirt_reaches_as_deep_as_what_can_be_beside_it() {
-    let mut cells = vec![0.0; height::CELLS.pow(2) as usize];
-    let mut sectors = vec![0.0; SECTORS.pow(2) as usize];
-    // A coarse sector with one cell that is worse still, in its corner.
-    let at = |side: i32, x: i32, y: i32| (y * side + x) as usize;
-    sectors[at(SECTORS, 1, 1)] = 6.0;
-    cells[at(height::CELLS, 7, 7)] = 8.0;
-    cells[at(height::CELLS, 3, 5)] = 0.5;
-    let (of_sectors, of_cells) = skirts(&sectors, &cells);
-    assert_eq!(of_sectors[at(SECTORS, 1, 1)], 6.0 + 8.0);
-    assert_eq!(of_sectors[at(SECTORS, 2, 2)], 8.0);
-    assert_eq!(of_sectors[at(SECTORS, 0, 1)], 6.0);
-    assert_eq!(of_sectors[at(SECTORS, 3, 1)], 0.0);
-    // Beside the sector, inside of it, and one farther away.
-    assert_eq!(of_cells[at(height::CELLS, 3, 5)], 0.5 + 6.0);
-    assert_eq!(of_cells[at(height::CELLS, 5, 5)], 0.0);
-    assert_eq!(of_cells[at(height::CELLS, 2, 5)], 0.5);
-    assert_eq!(of_cells[at(height::CELLS, 8, 8)], 8.0);
-}
-
-#[test]
-fn a_sector_keeps_its_cells_for_64_metres_more() {
-    let sector = |error: f32| Ground {
-        bounds: Aabb::new(Vec3::ZERO, Vec3::splat(256.0)),
-        levels: [Level {
-            triangles: 1,
-            error,
-        }; 4],
-    };
-    let look = |position: Vec3, direction: Vec3| {
-        let camera = Camera3D {
-            position,
-            direction,
-            fov: FOV.to_radians(),
-            far: 12_000.0,
-            ..Camera3D::new(1920.0, PIXELS)
-        };
-        let views = cull_views(camera.view().clip_from_relative(), position, None);
-        let views = views.into_iter().map(|cull| View {
-            cull,
-            looks: direction,
-        });
-        views.collect::<Vec<_>>()
-    };
-    // Whether it shows them, and whether it goes on to.
-    let is = |error: f32, position: Vec3, looks: Vec3| {
-        [false, true].map(|was| is_near(&sector(error), was, &look(position, looks)))
-    };
-    let beyond = |x: f32, y: f32| Vec3::new(256.0 + x, 128.0 + y, 128.0);
-    assert_eq!(is(0.0, beyond(500.0, 0.0), Vec3::X), [true, true]);
-    assert_eq!(is(0.0, beyond(570.0, 0.0), Vec3::X), [false, true]);
-    assert_eq!(is(0.0, beyond(580.0, 0.0), Vec3::X), [false, false]);
-    // Past a corner the distance counts, and not that along each side.
-    assert_eq!(
-        is(0.0, beyond(400.0, 128.0 + 400.0), Vec3::X),
-        [false, true]
-    );
-    assert_eq!(
-        is(0.0, beyond(420.0, 128.0 + 420.0), Vec3::X),
-        [false, false]
-    );
-    // A metre is a pixel from 935 m on.
-    assert_eq!(is(1.0, beyond(930.0, 0.0), Vec3::NEG_X), [true, true]);
-    assert_eq!(is(1.0, beyond(990.0, 0.0), Vec3::NEG_X), [false, true]);
-    assert_eq!(is(1.0, beyond(1_005.0, 0.0), Vec3::NEG_X), [false, false]);
-    assert_eq!(is(1.0, beyond(930.0, 0.0), Vec3::X), [false, false]);
 }

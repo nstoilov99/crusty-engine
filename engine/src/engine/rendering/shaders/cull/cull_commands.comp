@@ -6,7 +6,13 @@
 layout(local_size_x = 64) in;
 
 // As `DrawnMesh::indices`: where the indices begin and end that a view draws.
-uvec2 indices_for(Mesh mesh, float widest_cell) {
+uvec2 indices_for(Mesh mesh, uint view) {
+    if (mesh.levels != 0) {
+        uint level = (mesh.levels >> (2 * view)) & 3;
+        uint start = level == 0 ? 0 : mesh.level_ends[level - 1];
+        return mesh.first_index + uvec2(start, mesh.level_ends[level]);
+    }
+    float widest_cell = views[view].widest_cell;
     for (uint level = 3; level > 0; level--) {
         uvec2 indices = uvec2(mesh.level_ends[level - 1], mesh.level_ends[level]);
         if (mesh.cells[level] <= widest_cell && indices.x < indices.y) {
@@ -23,7 +29,7 @@ void main() {
     for (uint view = 0; view < push.view_count; view++) {
         uint first = seen_before(view, mesh.first_slot);
         uint count = seen_before(view, mesh.first_slot + mesh.instance_count) - first;
-        uvec2 indices = indices_for(mesh, views[view].widest_cell);
+        uvec2 indices = indices_for(mesh, view);
         commands[view * push.command_stride + mesh.command] =
             Command(indices.y - indices.x, count, indices.x, mesh.vertex_offset, first);
         if (count > 0) {

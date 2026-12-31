@@ -8,6 +8,7 @@ use golden_image::Tolerance;
 use serde::Deserialize;
 
 use crate::at;
+use crate::big_world::Small;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -58,7 +59,7 @@ pub struct Scenario {
     pub writes: Vec<String>,
     /// The scene is that of `cargo xtask big-world`, in its small size.
     #[serde(default)]
-    pub big_world: bool,
+    pub big_world: Option<Small>,
 }
 
 /// The flags that [`Scenario::client_args`] sets.
@@ -83,7 +84,7 @@ impl Scenario {
             && self.preset.is_none()
             && self.replay.is_none()
             && self.writes.is_empty()
-            && !self.big_world
+            && self.big_world.is_none()
             && !of_the_harness
     }
 

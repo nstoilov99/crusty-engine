@@ -5,9 +5,12 @@ pub mod detail;
 pub mod flight;
 pub mod ground;
 pub mod lifecycle;
+pub mod near;
+pub mod sectors;
 pub mod streamer;
 
-pub use lifecycle::{StreamedCell, StreamingCtx, StreamingFrameOutput};
+pub use lifecycle::{StreamingCtx, StreamingFrameOutput};
+pub use sectors::StreamedGround;
 pub use streamer::{
     diff_ops, load_world, Fault, LoadedWorld, Part, StreamOps, StreamingConfig, WorldLoadReport,
     WorldStreamer, ZoneChanged,

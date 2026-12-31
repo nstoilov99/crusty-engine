@@ -25,13 +25,13 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
    and the coarse mesh of a sector when the game starts. Neither is baked or in the package. This replaces the second half of ADR 0003's decision 6 ("and baked to cell meshes"), approved by the owner on 2026-12-29,
    and saves about 1.6 GB of package and 16,384 cooked files. Only coarser levels differ from the heights, by a known error.
 4. **Far away, a sector is one mesh.** 1,024 of them, with heights 8 m apart, are always loaded: 140 MB of data on the GPU with
-   levels and skirts. Nearer, a sector draws its 16 cells instead: where its error would be more than a pixel, or a texel of a cascade that reaches it, and within 512 m at the least.
+   levels and skirts. Nearer, a sector draws its 16 cells instead: where its error would be more than half a pixel, or a texel of a cascade that reaches it, and within 512 m at the least.
    It switches in one frame, when all of them are loaded, so there is no hole and never both. Skirts close the edges, as deep
    as the errors on both sides together.
 5. **A client loads the heights of its whole world when it starts,** about 68 MiB for 8 × 8 km. In M16 a networked client loads all collision when it connects, as
    before. Once a world has too many props for that, their triangles stream, and the prediction does not
    step until those around the player are there.
-6. **A level of detail is an error in metres,** and a view says how much error it allows at a distance: one pixel for the camera, one texel
+6. **A level of detail is an error in metres,** and a view says how much error it allows at a distance: one pixel for the camera (half a pixel for the ground, since M16.10), one texel
    for a cascade. The error is the measured distance between two surfaces. The GPU takes the coarsest level that fits, for each instance and view.
    Levels are lists of indices over the mesh's own vertices. Skinned meshes keep M15's third of a texel.
 7. **What stands in a cell and never moves is not an entity.** A placed prop is a mesh, a material, a place, a turn and a size. The small
@@ -57,7 +57,7 @@ for collision. The streamer loads 5 × 5 cells around the camera, and nothing st
 - `.ccol` goes to version 2 with a section for heights. A reader of version 1 would skip that section and have no ground, so it must refuse
   the file. Client and server change together.
 - A script finds no tree and cannot remove one. A harvestable tree is an entity that takes the place of a prop, which is a later decision.
-- The limits hold on ground where a sector is at most about 0.5 m off its heights. Rougher ground shows its cells farther out and costs more calls and triangles.
+- The limits hold on ground where a sector is at most about 0.27 m off its heights (0.5 m before M16.10, which allows the ground half a pixel). Rougher ground shows its cells farther out and costs more calls and triangles.
 - A world larger than about 16 × 16 km needs a third step beyond the sector, and collision that streams on the client.
 - Sculpting (M18.9) changes the heights of a sector, and of up to four at a corner. Meshes follow at once, and only collision is cooked again. Painting (M18.10) changes the file of weights and cooks no collision.
 - A sector's files carry its ground and its small props, a world's file the large ones, and a cell's collision the triangles of its props.

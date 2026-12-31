@@ -23,9 +23,9 @@ struct Mesh {
     uint command;
     uint block;
     uint block_first_command;
+    uint levels;        // if not 0: two bits for the level that each view draws
     uint _pad0;
     uint _pad1;
-    uint _pad2;
 };
 struct View {
     vec4 planes[6];     // a point, relative to the camera, is inside if dot(xyz, p) + w >= 0

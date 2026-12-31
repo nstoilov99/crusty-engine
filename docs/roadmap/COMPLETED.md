@@ -5529,6 +5529,55 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **Not run: `cargo xtask fly` on the owner's PC.** Its streaming times are M16.10's to hold.
 - **The heights of the whole world are read when it starts,** 68 MiB. That stays, for all sectors are drawn from M16.10 on.
 
+### M16.10 Sectors to the horizon
+**Status:** ✅ **Complete** (2026-12-30), in [#177](https://github.com/nstoilov99/crusty-engine/pull/177) (levels and skirts), [#178](https://github.com/nstoilov99/crusty-engine/pull/178) (several threads), [#179](https://github.com/nstoilov99/crusty-engine/pull/179) (sectors) and [#180](https://github.com/nstoilov99/crusty-engine/pull/180) (the editor). Closes CRU-208.
+
+**Goal:** flying over 8 km costs the same per frame as standing in 512 m.
+
+**What changed**
+
+- **The ground reaches to the end of the world.** Each sector of 4 × 4 cells has a mesh with heights 8 m apart, made when the world loads. Near the camera its cells take
+  its place in one frame, once all 16 are there. So a cell that is late or fails is coarse, and never a hole.
+- **Cells and sectors have three coarser levels,** each with its measured distance from the real heights. The coarsest that is off by at most half a pixel is drawn, or one texel in a shadow cascade.
+- **Skirts close the edges** between levels, and between a sector and the cells beside it.
+- **One to four threads make the cells and read collision.** Before, one thread had two requests at a time. Collision goes first, also when it is ready.
+- **Both flights look for holes in every frame,** in the whole world, and for ground that is drawn twice. `--slow` lets everything come late.
+- **The editor has no mode for the whole world any more,** since the ground is always all there. Cells and collision load around its camera, as in the game.
+
+**Decisions**
+
+- **Half a pixel for the ground,** where the plan had one: with one, a picture of the big world was over the level tolerance. So the world's definition
+  is tighter, too: sectors at most 0.27 m off, which the big world holds.
+- **In the corners of the picture it is up to 0.8 of a pixel** where a sector shows its own mesh. Near is a matter of distance alone, so that a camera that turns asks for nothing.
+- **The streamer despawns one kind of ground and spawns the other,** instead of hiding it: nothing else has to know that there are two.
+- **A skirt leans outwards.** One that hangs straight down has no width when seen from right above, and the test on a device showed the background there.
+- **Play does not wait for the collision around its start,** against the plan: nothing in the game stands on the streamed collision but the debug drawing. Prediction has its own.
+- **An object that is dropped on ground far away stands on the full heights,** which are not the ones that are drawn there, or it would float when the camera comes near.
+- **A flight in a window fails now for its streaming times,** 2 ms in the worst frame and 1 ms at p99. Before, it only said them.
+
+| Acceptance | |
+|---|---|
+| The headless flight holds the limits for memory, and at most 45 calls | ✅ The table below |
+| The flight in real time has no missing cell and holds the streaming times | **Not run on the owner's PC.** On the agent machine's software renderer, at 2 frames each second: no hole; collision missing in 2 of 290 frames, where one frame had taken more than a second; streaming 0.57 ms at p99, with one frame of 2.81 |
+| No background along edges and corners, with levels forced | ✅ `no_background_shows_between_two_levels`: 1,000 seeded cameras on a device, with random levels, cells and sectors. That each sector is covered once while they load and leave: `streaming_acceptance.rs`, after every update |
+| The picture stays within the level tolerance, also under a low sun | ✅ Four scenarios against ground with every height, on smooth and rough ground, at noon and in the evening: at most 1,042 of 518,400 pixels differ, 2,592 may |
+| Everything 200 ms late, and no hole | ✅ `cargo xtask fly --headless --slow 1`, 250 ms: at most 20 sectors waited for their cells, in 84 of 535 frames, and none had a hole |
+| 100 flights in and out leave memory and entities as after the first | ✅ `a_world_that_unloads_gives_its_gpu_memory_back`, to the byte |
+
+| The flight without a window | Most in any frame | Limit |
+|---|---|---|
+| Calls | 35 | 45 |
+| Triangles | 459,392 | 3 million |
+| GPU memory | 587 MB | 3 GB |
+| Process memory | 945 MB | 6 GB |
+
+**Deferred ledger**
+
+- **Not run: `cargo xtask fly` on the owner's PC.**
+- **What a level does to the light is not measured,** only how far it is off. M16.11 has the same question for the props.
+- **All sectors are made in one frame,** the first of a world, on all cores. A loading screen is M19's.
+- **A cook of the big world is still checked cell by cell,** and the editor reads the whole world again after it (M16.8's ledger).
+
 ---
 
 ## M17: Server scale II

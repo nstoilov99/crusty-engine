@@ -22,16 +22,24 @@ pub const SCENE: &str = "scenes/big_world.scene";
 /// A path in the project's folder and what is in that file.
 pub type File = (String, Vec<u8>);
 
-/// All files of the middle of the world, `cells` along each side. A height that is `raised`
-/// is 10 cm above where it belongs.
-pub fn files(cells: i32, raised: Option<IVec2>) -> Result<impl Iterator<Item = File>, String> {
+/// Its ground, if that is not the one of the gate.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Change {
+    /// This height is 10 cm above where it belongs.
+    pub raised: Option<IVec2>,
+    /// [`height::rough`].
+    pub rough: bool,
+}
+
+/// All files of the middle of the world, `cells` along each side.
+pub fn files(cells: i32, change: Change) -> Result<impl Iterator<Item = File>, String> {
     if !(SECTOR_CELLS * 2..=height::CELLS).contains(&cells) || cells % (SECTOR_CELLS * 2) != 0 {
         let (step, most) = (SECTOR_CELLS * 2, height::CELLS);
         return Err(format!(
             "{cells} cells along each side: it has to be a multiple of {step}, up to {most}"
         ));
     }
-    if let Some(at) = raised {
+    if let Some(at) = change.raised {
         let edge = cells / 2 * SQUARES as i32;
         let is_there = |at: i32| (-edge..=edge).contains(&at);
         if !is_there(at.x) || !is_there(at.y) {
@@ -42,7 +50,7 @@ pub fn files(cells: i32, raised: Option<IVec2>) -> Result<impl Iterator<Item = F
         }
     }
     let content = |(path, bytes): File| (format!("content/{path}"), bytes);
-    let sectors = square(cells / SECTOR_CELLS).map(move |at| (sector_path(at), sector(at, raised)));
+    let sectors = square(cells / SECTOR_CELLS).map(move |at| (sector_path(at), sector(at, change)));
     let mut files = vec![
         (
             "project.ron".to_string(),
@@ -88,9 +96,10 @@ fn sector_path(at: IVec2) -> String {
     format!("terrain/big_world/{}_{}.heights", at.x, at.y)
 }
 
-fn sector(at: IVec2, raised: Option<IVec2>) -> Vec<u8> {
+fn sector(at: IVec2, Change { raised, rough }: Change) -> Vec<u8> {
     let material = material_path(random(at.x, at.y, 50) as usize % textures::EACH);
-    let height = height::in_sector(at);
+    let height = if rough { height::rough } else { height::height };
+    let height = height::in_sector(height, at);
     let raised = raised.map(|raised| raised - at * height::SECTOR);
     let sector = Sector::new(&material, |x, y| match raised == Some(IVec2::new(x, y)) {
         true => height(x, y) + 0.1,
@@ -216,11 +225,18 @@ mod tests {
     use game_shared::world_grid::chunk_coord;
     use std::collections::{BTreeMap, BTreeSet};
 
+    fn raise(at: IVec2) -> Change {
+        Change {
+            raised: Some(at),
+            ..Default::default()
+        }
+    }
+
     /// One hash for both systems. After a change that was meant, put the new one here.
     #[test]
     fn the_world_is_the_one_that_was_measured() {
         let mut hashes = Vec::new();
-        for (path, bytes) in files(height::CELLS, None).expect("all made") {
+        for (path, bytes) in files(height::CELLS, Change::default()).expect("all made") {
             if path.ends_with(".input") {
                 continue; // It is that of the repository.
             }
@@ -253,7 +269,7 @@ mod tests {
 
     #[test]
     fn a_small_world_is_the_middle_of_the_large_one() {
-        let small: BTreeMap<_, _> = files(16, None).expect("all made").collect();
+        let small: BTreeMap<_, _> = files(16, Change::default()).expect("all made").collect();
         let manifest = &small["content/world/big_world.world.ron"];
         let manifest: WorldManifest = content_format::read(manifest).expect("a manifest");
         assert_eq!(manifest.check(SCENE), Ok(()));
@@ -264,17 +280,17 @@ mod tests {
         for cell in &manifest.cells {
             assert!(terrain.cell(cell.coord.into()).is_some(), "{cell:?}");
         }
-        for (path, bytes) in files(height::CELLS, None).expect("all made") {
+        for (path, bytes) in files(height::CELLS, Change::default()).expect("all made") {
             if let Some(same) = small.get(&path).filter(|_| !path.contains("/world/")) {
                 assert!(*same == bytes, "{path}");
             }
         }
         // One height at a corner is in four sectors, and in no other file.
-        let raised = files(16, Some(IVec2::splat(-128))).expect("all made");
+        let raised = files(16, raise(IVec2::splat(-128))).expect("all made");
         let changed = raised.filter(|(path, bytes)| small[path] != *bytes);
         assert_eq!(changed.count(), 4);
         for wrong in [0, 4, 20, 136] {
-            assert!(files(wrong, None).is_err(), "{wrong}");
+            assert!(files(wrong, Change::default()).is_err(), "{wrong}");
         }
         for (at, is_there) in [
             (256, true),
@@ -283,14 +299,16 @@ mod tests {
             (i32::MIN, false),
         ] {
             for raised in [IVec2::new(at, 0), IVec2::new(0, -at.max(-i32::MAX))] {
-                assert_eq!(files(16, Some(raised)).is_ok(), is_there, "{raised}");
+                assert_eq!(files(16, raise(raised)).is_ok(), is_there, "{raised}");
             }
         }
     }
 
     #[test]
     fn the_large_world_has_as_many_cells_and_materials_as_the_gate_says() {
-        let all: BTreeMap<_, _> = files(height::CELLS, None).expect("all made").collect();
+        let all: BTreeMap<_, _> = files(height::CELLS, Change::default())
+            .expect("all made")
+            .collect();
         let manifest = &all["content/world/big_world.world.ron"];
         let manifest: WorldManifest = content_format::read(manifest).expect("a manifest");
         let cells: BTreeSet<_> = manifest.cells.iter().map(|cell| cell.coord).collect();
