@@ -29,7 +29,6 @@
     (frame: 55, do: MoveTo(Widget("dock/drop/hierarchy/south"))),
     (frame: 56, do: MouseUp(Left)),
     (frame: 58, do: Tap(key: Space, with: [ControlLeft])),
-    (frame: 64, do: AssertWidget(widget: "dock/assets/rescan")),
     (frame: 64, do: AssertWidget(widget: "dock/assets/list view")),
     (frame: 64, do: Capture("narrow")),
 ])

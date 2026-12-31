@@ -57,7 +57,7 @@ struct DragFolder {
 /// List-view sort state, kept in crusty memory.
 #[derive(Clone, Copy)]
 struct ListSortState {
-    col: u8, // 0 = Name, 1 = Type, 2 = Size, 3 = Modified
+    col: u8, // The place of the column in LIST_COLUMNS
     asc: bool,
 }
 
@@ -209,6 +209,19 @@ fn name_lines<'a>(
     name.split_at(split)
 }
 
+/// What the panel shows, files and folders: "3 files, 16 folders".
+fn shown_count((files, folders): (usize, usize)) -> String {
+    let some = |count: usize, one: &str| {
+        let more = if count == 1 { "" } else { "s" };
+        format!("{} {one}{more}", group_digits(count as u64))
+    };
+    match (files, folders) {
+        (_, 0) => some(files, "file"),
+        (0, _) => some(folders, "folder"),
+        _ => format!("{}, {}", some(files, "file"), some(folders, "folder")),
+    }
+}
+
 fn item_count(count: usize) -> String {
     match count {
         0 => "Empty".into(),
@@ -341,7 +354,12 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                     );
                 }
             }
-            let asset_count = rows.len();
+            let counts = (visible_ids.len(), rows.len() - visible_ids.len());
+            // The tree has the folders. Beside files they would only take the room of these.
+            let shows_folders = panel.show_folders && rect.width() >= FOLDERS_MIN_W;
+            if shows_folders && counts.0 > 0 {
+                rows.drain(..counts.1);
+            }
             panel.forget_hidden(&visible_ids);
 
             let can_open_import = panel.import_path.is_none();
@@ -350,10 +368,9 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             }
 
             // ── chrome ──────────────────────────────────────────────────
-            asset_toolbar(ui, panel, icons, asset_count);
+            asset_toolbar(ui, panel, icons, &shown_count(counts));
             duplicate_notice(ui, panel);
 
-            let shows_folders = panel.show_folders && rect.width() >= FOLDERS_MIN_W;
             // Its field is in the tree. Without that, nobody could end it, and it would
             // hold back every key of the panel.
             if !shows_folders && matches!(panel.renaming, Some(RenameTarget::Folder { .. })) {
@@ -388,18 +405,11 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                             render_folder_pane(ui, &mut cell.borrow_mut(), icons, &tree);
                         },
                         |ui| {
-                            render_content(
-                                ui,
-                                &mut cell.borrow_mut(),
-                                icons,
-                                &rows,
-                                &visible_ids,
-                                shows_folders,
-                            );
+                            render_content(ui, &mut cell.borrow_mut(), icons, &rows, &visible_ids);
                         },
                     );
             } else {
-                render_content(ui, panel, icons, &rows, &visible_ids, shows_folders);
+                render_content(ui, panel, icons, &rows, &visible_ids);
             }
 
             render_delete_confirmation(ui, panel, icons);
@@ -413,8 +423,9 @@ fn sort_rows(rows: &mut [AssetRow], sort: ListSortState) {
     rows.sort_by(|a, b| {
         let ord = match sort.col {
             1 => a.kind().cmp(b.kind()),
-            2 => a.size.cmp(&b.size),
-            3 => a.modified.cmp(&b.modified),
+            2 => a.path.parent().cmp(&b.path.parent()),
+            3 => a.size.cmp(&b.size),
+            4 => a.modified.cmp(&b.modified),
             _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
         };
         if sort.asc {
@@ -690,18 +701,28 @@ fn render_folder_pane(
     tree: &FolderNode,
 ) {
     ui.add_space(4.0);
-    let avail_h = ui.available_size().y;
+    // Whole rows, and some air below the last one.
+    let rows = ((ui.available_size().y - BOTTOM) / FOLDER_ROW_H).floor();
+    // Another folder is open: its row comes into view, once.
+    let opened = Id::new("ab_tree_folder");
+    let last = ui.ctx().memory.data_get::<PathBuf>(opened);
+    let is_new = last.is_some_and(|it| *it != panel.current_folder);
+    let folder = panel.current_folder.clone();
+    ui.ctx_mut().memory.data_insert(opened, folder);
     ui.named("folders", |ui| {
-        ScrollArea::new(avail_h)
+        ScrollArea::new(rows.max(1.0) * FOLDER_ROW_H)
+            .rows(FOLDER_ROW_H)
             .auto_shrink(false)
             .inset(0.0)
             .spacing(0.0)
             .show(ui, |ui| {
-                render_folder_node(ui, panel, icons, tree, 0);
+                render_folder_node(ui, panel, icons, tree, 0, is_new);
             });
     });
 }
 
+/// Below the last row of the folders and of the files.
+const BOTTOM: f32 = 4.0;
 const FOLDER_ROW_H: f32 = 22.0;
 const FOLDER_INDENT: f32 = 16.0;
 
@@ -711,6 +732,7 @@ fn render_folder_node(
     icons: &HashMap<String, TextureId>,
     node: &FolderNode,
     depth: usize,
+    reveals: bool,
 ) {
     let is_root = node.path.as_os_str().is_empty();
     let has_children = !node.children.is_empty();
@@ -723,6 +745,9 @@ fn render_folder_node(
 
     let width = ui.available().width();
     let row_rect = ui.allocate(Vec2::new(width, FOLDER_ROW_H));
+    if reveals && is_selected {
+        ui.scroll_to(row_rect);
+    }
     let clip = ui.clip_rect();
     let visible = row_rect.max.y >= clip.min.y && row_rect.min.y <= clip.max.y;
 
@@ -948,6 +973,7 @@ fn render_folder_node(
         let mut create = None;
         let mut rename = false;
         let mut reveal = false;
+        let mut refresh = false;
         let mut delete = false;
         ui.context_menu_for(("ab_folder_ctx", hash_key(&node.path)), body_rect, |ui| {
             create = create_submenu(ui, icons);
@@ -962,6 +988,7 @@ fn render_folder_node(
             if ui.menu_item(REVEAL_LABEL) {
                 reveal = true;
             }
+            refresh = ui.menu_item_shortcut("Refresh", "F5", true);
             if !is_root {
                 ui.separator();
                 if ui.menu_item_danger("Delete", Some("Del"), None) {
@@ -985,6 +1012,9 @@ fn render_folder_node(
                     path: ctx_path.clone(),
                 });
         }
+        if refresh {
+            panel.request_rescan();
+        }
         if delete {
             let full_path = panel.registry.root_path().join(&ctx_path);
             let file_count = std::fs::read_dir(&full_path)
@@ -1002,7 +1032,7 @@ fn render_folder_node(
 
     if is_expanded {
         for child in &node.children {
-            render_folder_node(ui, panel, icons, child, depth + 1);
+            render_folder_node(ui, panel, icons, child, depth + 1, reveals);
         }
     }
 }
@@ -1108,13 +1138,18 @@ fn background_context_menu(
 ) {
     let mut create = None;
     let mut reveal = false;
+    let mut refresh = false;
     ui.context_menu_for("ab_bg_ctx", rect, |ui| {
         create = create_submenu(ui, icons);
         ui.separator();
         if ui.menu_item(REVEAL_LABEL) {
             reveal = true;
         }
+        refresh = ui.menu_item_shortcut("Refresh", "F5", true);
     });
+    if refresh {
+        panel.request_rescan();
+    }
     let folder = panel.current_folder.clone();
     if let Some(choice) = create {
         push_create_event(panel, choice, folder.clone());
@@ -1281,6 +1316,11 @@ impl AssetRow {
         self.kind.map_or("Folder", |kind| kind.name)
     }
 
+    /// Where it is, as the path above the files says it.
+    fn folder(&self) -> String {
+        path_name(self.path.parent().unwrap_or(Path::new("")))
+    }
+
     fn icon(&self) -> &'static str {
         self.kind.map_or("folder", |kind| kind.icon)
     }
@@ -1356,7 +1396,6 @@ fn render_content(
     icons: &HashMap<String, TextureId>,
     rows: &[AssetRow],
     visible_ids: &[AssetId],
-    tree_open: bool,
 ) {
     // Below the toolbar, which is in the same `Ui` while there are no folders.
     let mut content_rect = ui.available();
@@ -1384,7 +1423,7 @@ fn render_content(
     }
 
     let over_row = ui.named("items", |ui| match panel.view_mode {
-        ViewMode::Grid => render_grid(ui, panel, icons, rows, visible_ids, tree_open),
+        ViewMode::Grid => render_grid(ui, panel, icons, rows, visible_ids),
         ViewMode::List => render_list(ui, panel, icons, rows, visible_ids),
     });
     let bg = if over_row { Rect::ZERO } else { content_rect };
@@ -1428,52 +1467,127 @@ pub(super) fn tile_width(size: f32) -> f32 {
 }
 
 const GRID_FOLDER_H: f32 = 26.0;
+/// A low tile is at most this wide, for a long name.
+const LOW_TILE_MOST: f32 = 320.0;
+/// A low tile with two lines for the name.
+const TWO_LINES_H: f32 = 58.0;
+/// Under and beside the picture of a high tile.
+const TILE_FOOT: f32 = 56.0;
 
-/// Folder cards and file tiles each fill complete rows. Keep their geometry
+/// Folders are low rows, and files fill the same columns below them. Their geometry is
 /// together so keyboard reveal uses the same offsets as painting.
 struct Grid {
     columns: usize,
     size: Vec2,
     thumb: f32,
-    row_pitch: f32,
+    gap: f32,
+    inset: f32,
 }
 
 impl Grid {
-    fn new(width: f32, gap: f32, wanted: f32, compact_thumb: Option<f32>) -> Self {
-        let columns = (((width + gap) / (wanted + gap)).floor() as usize).max(1);
-        let w = (width + gap) / columns as f32 - gap;
-        let (thumb, h) = match compact_thumb {
-            Some(side) => (side, (side + 4.0).max(42.0)),
-            None => (w - 2.0, w + 56.0),
+    /// Tiles with the picture above the name.
+    fn high(width: f32, columns: usize) -> Self {
+        let (gap, inset) = (8.0, 8.0);
+        let w = (width - 2.0 * inset + gap) / columns as f32 - gap;
+        Self {
+            columns,
+            size: Vec2::new(w, w + TILE_FOOT),
+            thumb: w - 4.0,
+            gap,
+            inset,
+        }
+    }
+
+    /// Tiles with the picture beside the name, which is `longest` wide at most.
+    fn low(view: Vec2, wanted: f32, longest: f32) -> Self {
+        let (gap, inset) = (4.0, 3.0);
+        let side = compact_thumbnail(wanted).min((view.y - 10.0).max(32.0));
+        let room = (view.x - 2.0 * inset).max(1.0);
+        let beside = side + 15.0;
+        let wanted = (beside + longest).clamp(side + 150.0, LOW_TILE_MOST);
+        let columns = (((room + gap) / (wanted + gap)).floor() as usize).max(1);
+        let w = (room + gap) / columns as f32 - gap;
+        // Not where only one row of files would be in view for it.
+        let has_room = view.y >= 2.0 * (TWO_LINES_H + gap);
+        let h = match beside + longest > w && has_room {
+            true => TWO_LINES_H,
+            false => 42.0,
         };
         Self {
             columns,
-            size: Vec2::new(w, h),
-            thumb,
-            row_pitch: h + gap,
+            size: Vec2::new(w, h.max(side + 4.0)),
+            thumb: side,
+            gap,
+            inset,
         }
     }
 
-    fn folders(width: f32, gap: f32, compact: bool, tree_open: bool) -> Self {
-        let mut grid = Self::new(width, gap, if compact { 130.0 } else { 164.0 }, Some(36.0));
-        if tree_open {
-            grid.size.y = GRID_FOLDER_H;
-            grid.row_pitch = grid.size.y;
-            grid.thumb = 16.0;
+    /// The form in which a whole tile has room in `view`. `wanted`: the size that the user
+    /// chose.
+    fn files(view: Vec2, wanted: f32, longest: f32) -> Self {
+        let low = || Self::low(view, wanted, longest);
+        if view.x < 270.0 || wanted < 80.0 {
+            return low();
         }
-        grid
+        let columns = |w: f32| (view.x - 8.0) / (w + 8.0);
+        let high = Self::high(
+            view.x,
+            (columns(tile_width(wanted)).floor() as usize).max(1),
+        );
+        let most = view.y - 2.0 * high.inset - TILE_FOOT;
+        if high.size.x <= most {
+            return high;
+        }
+        let smaller = Self::high(view.x, (columns(most.max(1.0)).ceil() as usize).max(1));
+        match smaller.size.x >= 124.0 {
+            true => smaller,
+            false => low(),
+        }
     }
 
-    fn offset(&self, index: usize, gap: f32) -> Vec2 {
+    fn folders(&self) -> Self {
+        Self {
+            size: Vec2::new(self.size.x, GRID_FOLDER_H),
+            thumb: 16.0,
+            ..*self
+        }
+    }
+
+    fn is_low(&self) -> bool {
+        self.size.y < self.thumb + 40.0
+    }
+
+    fn row_pitch(&self) -> f32 {
+        match self.size.y == GRID_FOLDER_H {
+            true => GRID_FOLDER_H,
+            false => self.size.y + self.gap,
+        }
+    }
+
+    fn offset(&self, index: usize) -> Vec2 {
         Vec2::new(
-            (index % self.columns) as f32 * (self.size.x + gap),
-            (index / self.columns) as f32 * self.row_pitch,
+            (index % self.columns) as f32 * (self.size.x + self.gap),
+            (index / self.columns) as f32 * self.row_pitch(),
         )
     }
 
     fn pitch(&self, count: usize) -> f32 {
-        count.div_ceil(self.columns) as f32 * self.row_pitch
+        count.div_ceil(self.columns) as f32 * self.row_pitch()
     }
+}
+
+/// How wide the longest name of `rows` is. Of names as long as the longest or nearly, a few
+/// are enough to know.
+fn longest_name(ui: &mut Ui, rows: &[AssetRow], query: &str) -> f32 {
+    let font = ui.style().fonts.body;
+    let names = rows
+        .iter()
+        .map(|it| display_name(&it.name, &it.label, query));
+    let most = names.clone().map(str::len).max().unwrap_or(0);
+    let long = names.filter(|it| it.len() + 3 >= most).take(24);
+    long.map(|it| ui.painter().measure_text(it, font, None).x)
+        .fold(0.0, f32::max)
+        .ceil()
 }
 
 fn render_grid(
@@ -1482,42 +1596,48 @@ fn render_grid(
     icons: &HashMap<String, TextureId>,
     rows: &[AssetRow],
     visible_ids: &[AssetId],
-    tree_open: bool,
 ) -> bool {
-    let avail_h = ui.available_size().y;
-    let width = ui.available().width();
-    let compact = avail_h < 196.0 || width < 270.0 || panel.grid_item_size < 80.0;
-    let gap = if compact { 4.0 } else { 8.0 };
-    let inset = if compact { 3.0 } else { 8.0 };
-    let thumb = compact.then(|| compact_thumbnail(panel.grid_item_size));
-    let wanted = thumb.map_or_else(|| tile_width(panel.grid_item_size), |side| side + 150.0);
+    let view = ui.available_size() - Vec2::new(0.0, BOTTOM);
     let count = rows.len() - visible_ids.len();
+    let longest = longest_name(ui, &rows[count..], &panel.search_text);
+    let wanted = panel.grid_item_size;
     let layout = |width: f32| {
-        let room = (width - 2.0 * inset).max(1.0);
-        let folders = Grid::folders(room, gap, compact, tree_open);
-        let files = Grid::new(room, gap, wanted, thumb);
-        let split = folders.pitch(count);
-        let trailing = if tree_open && visible_ids.is_empty() {
-            0.0
+        let files = Grid::files(Vec2::new(width, view.y), wanted, longest);
+        let folders = files.folders();
+        let between = if count > 0 && count < rows.len() {
+            4.0
         } else {
-            gap
+            0.0
         };
-        let height = split + files.pitch(visible_ids.len()) + 2.0 * inset - trailing;
+        let split = folders.pitch(count) + between;
+        let height = split + files.pitch(visible_ids.len()) + 2.0 * files.inset;
         (folders, files, split, height)
     };
-    let mut grid = layout(width);
-    let has_gutter = grid.3 > avail_h;
+    let mut grid = layout(view.x);
+    let has_gutter = grid.3 > view.y;
     if has_gutter {
-        grid = layout(width - ScrollArea::GUTTER);
+        grid = layout(view.x - ScrollArea::GUTTER);
     }
     let (folders, files, split, height) = grid;
-    let mut area = ScrollArea::new(avail_h)
+    // Rows of one height are never cut in half.
+    let row = match () {
+        _ if visible_ids.is_empty() => Some(folders.row_pitch()),
+        _ if count == 0 && files.is_low() => Some(files.row_pitch()),
+        _ => None,
+    };
+    let row = row.filter(|row| has_gutter && view.y >= row + files.inset);
+    let shown = row.map_or(view.y, |row| (view.y / row).floor() * row);
+    let mut area = ScrollArea::new(shown)
         .auto_shrink(false)
         .inset(0.0)
         .spacing(0.0)
         .gutter(has_gutter);
+    if let Some(row) = row {
+        area = area.rows(row);
+    }
+    let inset = files.inset;
     if let Some(place) = place_to_show(panel, visible_ids) {
-        let top = inset + split + files.offset(place, gap).y;
+        let top = inset + split + files.offset(place).y;
         area = area.reveal(top - inset, top + files.size.y + inset);
     }
     let mut over_card = false;
@@ -1530,7 +1650,7 @@ fn render_grid(
             (&rows[count..], files, split),
         ] {
             for (i, row) in group.iter().enumerate() {
-                let min = origin + Vec2::new(0.0, y) + grid.offset(i, gap);
+                let min = origin + Vec2::new(0.0, y) + grid.offset(i);
                 let card = Rect::from_min_size(min, grid.size);
                 if card.max.y <= clip.min.y || card.min.y >= clip.max.y {
                     record_scrolled_away(ui, row, card_id(row));
@@ -1584,11 +1704,7 @@ fn thumbnail(ui: &mut Ui, icons: &HashMap<String, TextureId>, row: &AssetRow, th
             ui,
             tex,
             thumb.center(),
-            if row.folder_count.is_some() {
-                thumb.height().min(22.0)
-            } else {
-                (thumb.height() * 0.72).clamp(16.0, 40.0)
-            },
+            (thumb.height() * 0.72).clamp(16.0, 40.0),
             own_colors(false),
         );
     }
@@ -1620,7 +1736,7 @@ fn render_grid_card(
         n.checked = Some(is_selected)
     });
 
-    if let Some(count) = row.folder_count.filter(|_| card.height() == GRID_FOLDER_H) {
+    if let Some(count) = row.folder_count {
         let style = ui.style();
         if resp.hovered {
             ui.painter().hovered_row(card, style.rounding.small, &style);
@@ -1632,26 +1748,17 @@ fn render_grid_card(
             row,
             Rect::from_center_size(center, Vec2::splat(thumb_h)),
         );
-        let count = count.to_string();
-        let size = ui.painter().measure_text(&count, style.fonts.body, None);
-        let at = Pos2::new(card.max.x - 6.0 - size.x, center.y - size.y * 0.5);
-        ui.painter().text(
-            at,
-            &count,
-            style.fonts.body,
-            style.palette.text_secondary,
-            None,
-        );
+        // The count stands with its name: beside the next folder it would seem to be of that.
+        let count = group_digits(count as u64);
+        let font = style.fonts.body;
+        let count_w = ui.painter().measure_text(&count, font, None).x;
         let x = center.x + 14.0;
-        super::pick_list::found_text(
-            ui,
-            x,
-            card,
-            at.x - x - 6.0,
-            &row.label,
-            &panel.search_text,
-            style.palette.text,
-        );
+        let room = (card.max.x - 6.0 - count_w - 6.0 - x).max(0.0);
+        let name = truncate_to_width(ui, &row.label, font, room);
+        let name_w = ui.painter().measure_text(&name, font, None).x;
+        line_text(ui, x, card, room, &name, style.palette.text);
+        let color = style.palette.text_secondary;
+        line_text(ui, x + name_w + 6.0, card, count_w + 1.0, &count, color);
         folder_tile(ui, icons, panel, row, &resp);
         ui.end_scope();
         return;
@@ -1660,7 +1767,6 @@ fn render_grid_card(
     if is_selected {
         ui.painter()
             .rect_filled(card, style.rounding.small, style.palette.selection_fill);
-        ui.painter().selection_line(card, &style);
     } else {
         ui.painter()
             .rect_filled(card, style.rounding.small, style.palette.header);
@@ -1679,9 +1785,15 @@ fn render_grid_card(
     } else {
         card.min.y + 1.0
     };
-    let thumb = Rect::from_min_size(Pos2::new(card.min.x + 1.0, y), Vec2::splat(thumb_h));
-    thumbnail(ui, icons, row, thumb);
     let thickness = style.metrics.edge_accent;
+    let thumb = Rect::from_min_size(Pos2::new(card.min.x + thickness, y), Vec2::splat(thumb_h));
+    thumbnail(ui, icons, row, thumb);
+    if is_selected {
+        // At the left, as in every list. The line of the kind is under the picture.
+        let mark = Rect::from_min_size(card.min, Vec2::new(thickness, card.height()));
+        ui.painter()
+            .rect_filled(mark, 0.0, style.palette.accent_active);
+    }
     let edge = Rect::from_min_size(
         Pos2::new(thumb.min.x, thumb.max.y),
         Vec2::new(thumb.width(), thickness),
@@ -1714,7 +1826,7 @@ fn render_grid_card(
         let max = label_rect.max.x - x;
         let query = &panel.search_text;
         let name = display_name(&row.name, &row.label, query);
-        let (first, rest) = if compact {
+        let (first, rest) = if compact && card.height() < TWO_LINES_H {
             ("", name)
         } else {
             name_lines(name, query, |s| {
@@ -1722,8 +1834,14 @@ fn render_grid_card(
             })
         };
         let two_lines = !first.is_empty() && !rest.is_empty();
-        let kind_y = (label_rect.center().y + if two_lines { 8.0 } else { 0.0 }).floor();
-        let mut y = kind_y - if two_lines { 32.0 } else { 16.0 };
+        let names_h = if two_lines { 32.0 } else { 16.0 };
+        // Under a picture all names start on one line, beside one they stand in its middle.
+        let mut y = if compact {
+            (label_rect.center().y - (names_h + 16.0) * 0.5).floor()
+        } else {
+            label_rect.min.y + 4.0
+        };
+        let kind_y = y + names_h;
         if !first.is_empty() {
             crusty_gui::widgets::marked_text(ui, Pos2::new(x, y), first, query, body, name_color);
             y += 16.0;
@@ -1732,14 +1850,10 @@ fn render_grid_card(
             let text = truncate_to_width(ui, rest, body, max);
             crusty_gui::widgets::marked_text(ui, Pos2::new(x, y), &text, query, body, name_color);
         }
-        let kind = row
-            .folder_count
-            .map(item_count)
-            .unwrap_or_else(|| row.kind().to_owned());
         let size = style.fonts.small.max(11.0);
         ui.painter().text(
             Pos2::new(x, kind_y),
-            &kind,
+            row.kind(),
             size,
             style.palette.text_secondary.lerp(style.palette.text, 0.18),
             None,
@@ -1747,13 +1861,14 @@ fn render_grid_card(
     }
 
     // Interactions.
-    if row.folder_count.is_some() {
-        folder_tile(ui, icons, panel, row, &resp);
-    } else if !is_renaming {
+    if !is_renaming {
+        let was_selected = panel.selection.is_selected(row.id);
         if resp.clicked {
             handle_asset_click(ui, panel, row.id, visible_ids);
         }
-        if resp.double_clicked(ui) {
+        // The first click selected it. Of a double click on a folder, the second one lands on
+        // what stands there now, which nobody meant to open.
+        if resp.double_clicked(ui) && was_selected {
             panel
                 .events
                 .push(AssetBrowserEvent::AssetOpened { id: row.id });
@@ -1774,17 +1889,32 @@ fn render_grid_card(
 // ─── list view ──────────────────────────────────────────────────────────
 
 const LIST_ROW_H: f32 = 24.0;
-/// Drop less important columns before they squeeze out the name.
-fn list_columns(width: f32, desired: f32) -> [f32; 4] {
+const LIST_COLUMNS: [&str; 5] = ["Name", "Type", "Folder", "Size", "Modified"];
+const NAME_W: std::ops::RangeInclusive<f32> = 136.0..=420.0;
+const TYPE_W: f32 = 124.0;
+const FOLDER_W: f32 = 120.0;
+
+/// The least important columns go before they squeeze out the name. A name needs no more
+/// than 420 px: what is left then says where the file is.
+fn list_columns(width: f32, desired: f32) -> [f32; 5] {
+    if width < 260.0 {
+        return [width, 0.0, 0.0, 0.0, 0.0];
+    }
     let modified = if width >= 564.0 { 140.0 } else { 0.0 };
     let size = if width >= 370.0 { 90.0 } else { 0.0 };
-    if width < 260.0 {
-        return [width, 0.0, 0.0, 0.0];
-    }
-    // A drag trades room with Type. Size and Modified stay at the right edge.
+    // A drag trades room with Folder, or with Type. Size and Modified stay at the right edge.
     let room = width - size - modified;
-    let name = desired.clamp(136.0, room - 124.0);
-    [name, room - name, size, modified]
+    let has_folder = room >= 240.0 + TYPE_W + FOLDER_W;
+    let most = room - TYPE_W - if has_folder { FOLDER_W } else { 0.0 };
+    let name = match desired.is_finite() {
+        true => desired.clamp(*NAME_W.start(), most.max(*NAME_W.start())),
+        false if has_folder => most.min(*NAME_W.end()),
+        false => most,
+    };
+    match has_folder {
+        true => [name, TYPE_W, room - TYPE_W - name, size, modified],
+        false => [name, room - name, 0.0, size, modified],
+    }
 }
 
 fn render_list(
@@ -1817,7 +1947,7 @@ fn render_list(
         .unwrap_or(f32::INFINITY);
     let available = header.width() - 8.0 - ScrollArea::GUTTER;
     let widths = list_columns(available, desired);
-    for (i, label) in ["Name", "Type", "Size", "Modified"].into_iter().enumerate() {
+    for (i, label) in LIST_COLUMNS.into_iter().enumerate() {
         let col = i as u8;
         let w = widths[i];
         if w <= 0.0 {
@@ -1840,7 +1970,7 @@ fn render_list(
         let color = if is_sorted { text_color } else { dim };
         let font = FontFamily::Medium;
         let sz = ui.painter().measure_text_family(label, body, None, font);
-        let tx = if col >= 2 {
+        let tx = if col >= 3 {
             cell.max.x - 8.0 - sz.x
         } else {
             x + 2.0
@@ -1859,7 +1989,7 @@ fn render_list(
             } else {
                 ChevronDirection::Down
             };
-            let ax = if col >= 2 { tx - 8.0 } else { tx + sz.x + 8.0 };
+            let ax = if col >= 3 { tx - 8.0 } else { tx + sz.x + 8.0 };
             paint_chevron(
                 ui.painter().paint_mut(),
                 Pos2::new(ax, cell.center().y),
@@ -1886,7 +2016,7 @@ fn render_list(
         x += w;
     }
     if widths[1] > 0.0 {
-        let center = Pos2::new(header.min.x + widths[0], header.center().y);
+        let center = Pos2::new(header.min.x + 8.0 + widths[0] - 4.0, header.center().y);
         let handle = Rect::from_center_size(center, Vec2::splat(22.0));
         ui.name_next("resize name");
         let hit = ui.interact(resize, handle);
@@ -1906,16 +2036,15 @@ fn render_list(
             ui.ctx_mut().memory.data_remove::<f32>(resize);
         } else if hit.pressed {
             if let Some(pointer) = ui.ctx().input.pointer_pos {
-                let max = available - 124.0 - widths[2] - widths[3];
-                ui.ctx_mut()
-                    .memory
-                    .data_insert(resize, (pointer.x - header.min.x).clamp(136.0, max));
+                let wanted = pointer.x - header.min.x - 8.0;
+                let name = list_columns(available, wanted.max(0.0))[0];
+                ui.ctx_mut().memory.data_insert(resize, name);
             }
         }
     }
     ui.separator();
 
-    let avail_h = ui.available_size().y;
+    let avail_h = ui.available_size().y - BOTTOM;
     let mut over_row = false;
     let height = if avail_h >= LIST_ROW_H {
         (avail_h / LIST_ROW_H).floor() * LIST_ROW_H
@@ -1933,8 +2062,10 @@ fn render_list(
         area = area.reveal(top, top + LIST_ROW_H);
     }
     area.show(ui, |ui| {
-        for row in rows {
-            over_row |= render_list_row(ui, panel, icons, row, visible_ids, widths);
+        for (i, row) in rows.iter().enumerate() {
+            let next = rows.get(i + 1);
+            let joins = next.is_some_and(|it| panel.selection.is_selected(it.id));
+            over_row |= render_list_row(ui, panel, icons, row, visible_ids, widths, joins);
         }
     });
     over_row
@@ -1946,13 +2077,15 @@ fn place_to_show(panel: &mut AssetBrowserPanel, visible_ids: &[AssetId]) -> Opti
     visible_ids.iter().position(|id| *id == asset)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_list_row(
     ui: &mut Ui,
     panel: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
     row: &AssetRow,
     visible_ids: &[AssetId],
-    widths: [f32; 4],
+    widths: [f32; 5],
+    next_is_selected: bool,
 ) -> bool {
     let width = ui.available().width();
     let row_rect = ui.allocate(Vec2::new(width, LIST_ROW_H));
@@ -1979,7 +2112,10 @@ fn render_list_row(
 
     let style = ui.style();
     if is_selected {
-        ui.painter().selected_row(row_rect, 0.0, &style);
+        // Two that are selected are two rows, not one block.
+        let mut fill = row_rect;
+        fill.max.y -= if next_is_selected { 1.0 } else { 0.0 };
+        ui.painter().selected_row(fill, 0.0, &style);
     } else if resp.hovered && !is_renaming {
         ui.painter().hovered_row(row_rect, 0.0, &style);
     }
@@ -1992,12 +2128,6 @@ fn render_list_row(
             style.palette.focus_ring,
         );
     }
-    ui.painter().line_segment(
-        Pos2::new(row_rect.min.x, row_rect.max.y - 1.0),
-        Pos2::new(row_rect.max.x, row_rect.max.y - 1.0),
-        1.0,
-        style.palette.stroke.with_alpha(0.4),
-    );
     let center_y = row_rect.center().y;
     let left = row_rect.min.x + 8.0;
 
@@ -2044,9 +2174,10 @@ fn render_list_row(
         );
     }
 
-    // Type / Size / Modified columns.
+    // The other columns.
+    let folder = row.folder();
     let mut cx = left + widths[0];
-    for (i, label) in [row.kind(), &row.size_str, &row.modified_str]
+    for (i, label) in [row.kind(), &folder, &row.size_str, &row.modified_str]
         .into_iter()
         .enumerate()
     {
@@ -2054,14 +2185,15 @@ fn render_list_row(
         if w <= 0.0 {
             continue;
         }
-        let family = if i == 0 {
+        let is_text = i < 2;
+        let family = if is_text {
             FontFamily::Ui
         } else {
             FontFamily::Mono
         };
         let text = truncate_to_width_family(ui, label, body, w - 8.0, family);
         let sz = ui.painter().measure_text_family(&text, body, None, family);
-        let x = if i == 0 {
+        let x = if is_text {
             cx + 2.0
         } else {
             cx + w - sz.x - 8.0
@@ -2081,10 +2213,13 @@ fn render_list_row(
     if row.folder_count.is_some() {
         folder_tile(ui, icons, panel, row, &resp);
     } else if !is_renaming {
+        let was_selected = panel.selection.is_selected(row.id);
         if resp.clicked {
             handle_asset_click(ui, panel, row.id, visible_ids);
         }
-        if resp.double_clicked(ui) {
+        // The first click selected it. Of a double click on a folder, the second one lands on
+        // what stands there now, which nobody meant to open.
+        if resp.double_clicked(ui) && was_selected {
             panel
                 .events
                 .push(AssetBrowserEvent::AssetOpened { id: row.id });
@@ -2285,26 +2420,24 @@ mod tests {
     }
 
     #[test]
-    fn open_tree_leaves_the_first_files_in_view_at_720p() {
-        let folders = Grid::folders(1100.0, 4.0, true, true);
-        assert_eq!(folders.pitch(16), 52.0);
-        assert_eq!(
-            folders.offset(15, 4.0).y + folders.size.y,
-            folders.pitch(16)
-        );
-        assert_eq!(Grid::folders(1100.0, 4.0, true, false).pitch(16), 92.0);
+    fn the_count_names_files_and_folders() {
+        assert_eq!(shown_count((3, 16)), "3 files, 16 folders");
+        assert_eq!(shown_count((1, 0)), "1 file");
+        assert_eq!(shown_count((0, 1)), "1 folder");
+        assert_eq!(shown_count((0, 0)), "0 files");
     }
 
     #[test]
-    fn tile_sizes_and_kinds_stay_readable() {
-        for width in [245.0, 474.0, 1096.0, 1410.0] {
-            let folders = Grid::new(width, 4.0, 130.0, Some(36.0));
-            let files = Grid::new(width, 4.0, 120.0, None);
-            assert_eq!(folders.size.y, 42.0);
-            assert_eq!(files.thumb + 2.0, files.size.x);
-            for grid in [folders, files] {
-                assert!((grid.offset(grid.columns - 1, 4.0).x + grid.size.x - width).abs() < 0.01);
-                assert_eq!(grid.offset(grid.columns, 4.0).y, grid.pitch(1));
+    fn a_whole_tile_always_has_room() {
+        for width in [200.0, 480.0, 1110.0, 1440.0] {
+            for height in [60.0, 102.0, 210.0, 260.0, 700.0] {
+                for wanted in [48.0, 96.0, 192.0] {
+                    let grid = Grid::files(Vec2::new(width, height), wanted, 210.0);
+                    assert!(grid.size.y + 2.0 * grid.inset <= height.max(TWO_LINES_H + 6.0));
+                    let end = grid.offset(grid.columns - 1).x + grid.size.x;
+                    assert!((end + 2.0 * grid.inset - width).abs() < 0.01);
+                    assert_eq!(grid.offset(grid.columns).y, grid.pitch(1));
+                }
             }
         }
         assert_eq!(compact_thumbnail(48.0), 32.0);
@@ -2312,15 +2445,31 @@ mod tests {
     }
 
     #[test]
-    fn name_fills_the_list_and_resizes_without_detaching_metadata() {
-        for width in [190.0, 260.0, 386.0, 492.0, 1440.0] {
+    fn low_tiles_get_wider_and_then_higher_for_a_long_name() {
+        let short = Grid::low(Vec2::new(1110.0, 102.0), 96.0, 60.0);
+        let long = Grid::low(Vec2::new(1110.0, 102.0), 96.0, 210.0);
+        assert!(long.columns < short.columns && long.size.y == short.size.y);
+        assert!(long.size.x >= 40.0 + 15.0 + 210.0);
+        // A panel at the side has one column: there the name gets a second line.
+        let side = Grid::low(Vec2::new(200.0, 300.0), 96.0, 210.0);
+        assert_eq!((side.columns, side.size.y), (1, TWO_LINES_H));
+        // Folders are in the columns of the files.
+        let folders = long.folders();
+        assert_eq!(folders.offset(1).x, long.offset(1).x);
+        assert_eq!(folders.pitch(1), GRID_FOLDER_H);
+    }
+
+    #[test]
+    fn a_name_leaves_room_for_its_folder_and_resizes_without_the_dates() {
+        for width in [190.0, 260.0, 386.0, 492.0, 780.0, 1440.0] {
             let auto = list_columns(width, f32::INFINITY);
             assert_eq!(auto.iter().sum::<f32>(), width);
-            assert!(auto[1] == 0.0 || auto[1] == 124.0);
-            let resized = list_columns(width, 420.0);
+            let resized = list_columns(width, 200.0);
             assert_eq!(resized.iter().sum::<f32>(), width);
-            assert_eq!(resized[2..], auto[2..]);
-            assert_eq!(resized[0], auto[0].min(420.0));
+            assert_eq!(resized[3..], auto[3..]);
         }
+        assert_eq!(list_columns(1440.0, f32::INFINITY)[..2], [420.0, TYPE_W]);
+        assert_eq!(list_columns(1440.0, 600.0)[0], 600.0);
+        assert_eq!(list_columns(492.0, f32::INFINITY)[2], 0.0);
     }
 }

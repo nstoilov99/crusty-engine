@@ -25,7 +25,7 @@ use crate::engine::assets::{
     asset_source::{folder_shown, CONTENT_NAME},
     AssetType,
 };
-use crusty_gui::widgets::{group_digits, ButtonBar, FormRow};
+use crusty_gui::widgets::{ButtonBar, FormRow};
 
 /// Left and right of the rows.
 const INSET: f32 = 8.0;
@@ -46,12 +46,12 @@ const MENU_TOP_H: f32 = 56.0;
 /// two letters. The path above the assets is still there.
 pub(super) const FOLDERS_MIN_W: f32 = 320.0;
 
-/// Draws all of it from the top of `ui` on, `count` being how many assets are shown below.
+/// Draws all of it from the top of `ui` on, `count` saying what is shown below.
 pub(super) fn asset_toolbar(
     ui: &mut Ui,
     panel: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
-    count: usize,
+    count: &str,
 ) {
     let area = ui.available();
     let row = Rect::from_min_max(
@@ -74,7 +74,7 @@ fn tools(
     row: Rect,
     panel: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
-    count: usize,
+    count_text: &str,
 ) -> (f32, bool) {
     let width = row.width();
     let title = match panel.type_filter.len() {
@@ -97,20 +97,13 @@ fn tools(
     )
     .tooltip("Create or import an asset");
     let add_w = add.desired_size(ui).x;
-    let rescan = bar_button(None, "Refresh")
-        .tooltip("Refresh (F5)\nLook for files added or changed outside the editor");
-    let rescan_w = rescan.desired_size(ui).x.max(BUTTON);
-    let views_w = 2.0 * BUTTON + rescan_w + 2.0 * GAP;
+    let views_w = 2.0 * BUTTON + GAP;
     let has_room = width + INSET * 2.0 >= FOLDERS_MIN_W;
     let around_search = add_w + filter_w + GAP * 2.0 + if has_room { BUTTON + GAP } else { 0.0 };
-    let count_text = match count {
-        1 => "1 item".into(),
-        _ => format!("{} items", group_digits(count as u64)),
-    };
     let style = ui.style();
     let count_size =
         ui.painter()
-            .measure_text_family(&count_text, style.fonts.small, None, FontFamily::Mono);
+            .measure_text_family(count_text, style.fonts.small, None, FontFamily::Mono);
     let count_w = if width >= views_w + 160.0 {
         count_size.x.max(64.0) + GAP
     } else {
@@ -223,7 +216,7 @@ fn tools(
         );
         ui.painter().text_family(
             point,
-            &count_text,
+            count_text,
             style.fonts.small,
             style.palette.text_secondary,
             None,
@@ -248,12 +241,7 @@ fn tools(
                 .width(SIZE_W)
                 .quiet()
                 .show(ui);
-            let size = if row.height() < 226.0 || panel.grid_item_size < 80.0 {
-                super::asset_browser_crusty::compact_thumbnail(panel.grid_item_size)
-            } else {
-                super::asset_browser_crusty::tile_width(panel.grid_item_size)
-            };
-            ui.tooltip_for(slider.rect, &format!("Tile size · {size:.0} px"));
+            ui.tooltip_for(slider.rect, "Tile size");
         });
     }
     ui.tab_group("asset views", |ui| {
@@ -272,9 +260,6 @@ fn tools(
             if put(ui, next(BUTTON), &tooltip.to_lowercase(), button) {
                 panel.view_mode = mode;
             }
-        }
-        if put(ui, next(rescan_w), "rescan", rescan) {
-            panel.request_rescan();
         }
     });
     (top + BUTTON, inline)
