@@ -31,7 +31,9 @@ use rust_engine::engine::collision::{
 use rust_engine::engine::ecs::components::{Camera, Transform};
 use rust_engine::engine::ecs::events::PlayModeChanged;
 use rust_engine::engine::ecs::game_world::GameWorld;
-use rust_engine::engine::ecs::hierarchy::{id_of, TransformCache, TransformPropagationSystem};
+use rust_engine::engine::ecs::hierarchy::{
+    id_of, TransformCache, TransformPropagationSystem, WorldPlace,
+};
 use rust_engine::engine::ecs::resources::Time;
 use rust_engine::engine::ecs::resources::{EditorState, PlayMode};
 use rust_engine::engine::ecs::schedule::Schedule;
@@ -92,7 +94,7 @@ use rust_engine::engine::input::input_file::{self, INPUT_FILE, INPUT_FILE_SHOWN}
 use rust_engine::engine::input::key_convert::from_winit_keycode;
 use rust_engine::engine::input::subsystem::InputSubsystem;
 use rust_engine::engine::input::{gamepad::GamepadState, with_input_hidden};
-use rust_engine::engine::physics::{body_edited, PhysicsWorld};
+use rust_engine::engine::physics::{bodies_edited, PhysicsWorld};
 use rust_engine::engine::plugins::PluginFailure;
 #[cfg(feature = "editor")]
 use rust_engine::engine::rendering::frame_packet::PreviewPass;
@@ -506,6 +508,8 @@ pub struct PlayModeState {
     /// The game runs, but the camera, the mouse and the keys are the
     /// editor's (F8).
     pub ejected: bool,
+    /// The keys were for the editor in the last frame, such as for a text field.
+    pub had_keys: bool,
     /// The paused game is to go on for one frame.
     pub steps: bool,
     /// Taken out of the game for that frame.
@@ -1218,6 +1222,7 @@ impl App {
                 settings: settings_state,
             },
             play: PlayModeState {
+                had_keys: false,
                 snapshot: None,
                 pre_play_camera: None,
                 build_dialog: {
@@ -2206,11 +2211,17 @@ impl App {
         // game must not move with it. Nor by what the Input page listens to.
         let steps = std::mem::take(&mut self.editor.play.steps);
         let steps = steps && self.play_mode() == PlayMode::Paused;
-        let hide_input = steps
-            || self.editor.play.ejected
-            || self.editor.ui.settings.is_listening()
+        let has_keys = self.editor.ui.settings.is_listening()
             || self.crusty_gui.context().text_focused()
             || self.editor.services.palette.is_open();
+        let had_keys = std::mem::replace(&mut self.editor.play.had_keys, has_keys);
+        if had_keys && !has_keys && !self.camera_is_the_editors() {
+            // One that is still held was for the editor, and is none of the game.
+            if let Some(input) = self.core.game_world.resource_mut::<InputManager>() {
+                input.release_all();
+            }
+        }
+        let hide_input = steps || self.editor.play.ejected || has_keys;
         let mut delta_time = self.core.game_loop.tick();
         if steps {
             // As long as a step of the physics, which moves nothing in less.
@@ -5905,18 +5916,18 @@ impl App {
     /// enter the history.
     #[cfg(feature = "editor")]
     fn edit_in_game(&mut self, step: ChangeCommand) {
-        let of_body = ["Transform", "RigidBody", "Collider"].map(|key| step.ids_of(key));
-        let moved: std::collections::HashSet<_> = of_body.into_iter().flatten().collect();
+        let moved = step.bodies();
+        let moved = match moved.is_empty() {
+            true => Default::default(),
+            false => self.document().find_all(&moved),
+        };
+        let world = self.core.game_world.hecs();
+        let moved = moved.into_values();
+        let moved: Vec<_> = moved.map(|it| (it, WorldPlace::of(world, it))).collect();
         self.edit(step);
-        if moved.is_empty() {
-            return;
-        }
-        let moved = self.document().find_all(&moved);
         let (world, resources) = self.core.game_world.world_and_resources_mut();
         if let Some(physics) = resources.get_mut::<PhysicsWorld>() {
-            for entity in moved.into_values() {
-                body_edited(physics, world, entity);
-            }
+            bodies_edited(physics, world, &moved);
         }
     }
 

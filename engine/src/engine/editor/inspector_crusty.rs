@@ -60,6 +60,7 @@ use crate::engine::physics::Collider;
 use crate::engine::scene::instance::{part_of, without_case, Instance};
 use crate::engine::scene::is_prefab;
 use crate::engine::scene::links::{Override, Part, TRANSFORM};
+use crate::engine::scripting::GraphRunner;
 
 const HEADER_H: f32 = 40.0;
 /// How far right the rows of a section begin, below its picture.
@@ -186,7 +187,8 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
             if is_playing {
                 let why = match (selection.primary(), has_ids) {
                     (None, _) => Some("Read-only while the game runs"),
-                    (_, false) => Some("Read-only: the game made it"),
+                    (_, false) if selection.count() == 1 => Some("Read-only: the game made it"),
+                    (_, false) => Some("Read-only: the game made some of them"),
                     _ => None,
                 };
                 live_strip(ui, *play_mode, icons, why);
@@ -236,7 +238,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 .keep_gutter()
                 .inset(0.0)
                 // Without fields the rows can be closer.
-                .spacing(if has_ids { 4.0 } else { 0.0 })
+                .spacing(0.0)
                 .show(ui, |ui| {
                     if is_playing {
                         read_live(ui, panel, &shown);
@@ -245,6 +247,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                         read_components(ui, panel, &shown);
                         return;
                     }
+                    ui.set_spacing(4.0);
                     if !is_playing && panel.matches_filter("Prefab") {
                         let is_open = &mut panel.shows_changes;
                         let edit = instance_strip(
@@ -569,7 +572,7 @@ pub(super) struct Bar<'a> {
     /// Why it cannot be removed now, although it is `removable`.
     why_kept: Option<&'static str>,
     /// What it says at its end while it is closed.
-    summary: String,
+    summary: Option<&'a dyn Fn() -> String>,
 }
 
 /// What was chosen in the menu that a right-click on a bar opens.
@@ -588,7 +591,7 @@ impl<'a> Bar<'a> {
             help: None,
             removable: false,
             why_kept: None,
-            summary: String::new(),
+            summary: None,
         }
     }
 }
@@ -673,7 +676,8 @@ pub(super) fn component_section(
     }
     let (room, color) = (right - x - MARGIN, style.palette.text);
     pick_list::line_text(ui, x, header_rect, room, title, color);
-    if !open && !summary.is_empty() {
+    let summary = summary.filter(|_| !open).map(|say| say());
+    if let Some(summary) = summary.filter(|it| !it.is_empty()) {
         let font = style.fonts.body;
         let title_w = ui.painter().measure_text(title, font, None).x;
         let width = ui.painter().measure_text(&summary, font, None).x + 1.0;
@@ -918,6 +922,7 @@ fn render_components(
     assets: &mut AssetBrowserPanel,
 ) {
     let scene = shown.scene;
+    let objects = SceneObjects::new(shown.scene, shown.targets.registry, shown.icons);
     // Those that only some of them have.
     let mut left_out = Vec::new();
     for component in shown.targets.registry.iter() {
@@ -939,12 +944,15 @@ fn render_components(
             continue;
         };
         in_groups(&mut fields);
+        // Only while the game runs, when somebody looks at all of an object and not for a
+        // field to edit.
+        let say = || summary(&objects, &fields, &values);
         let bar = Bar {
             is_changed: shown.is_changed(ty),
             help: Some(&shown.help_key),
             removable: !shown.is_playing,
             why_kept: shown.targets.why_kept(key),
-            summary: summary_of(shown, &fields, &values),
+            summary: shown.is_playing.then_some(&say),
             ..Bar::new(shown.icon(icon_of(key)), &title)
         };
         let top = ui.cursor();
@@ -955,6 +963,11 @@ fn render_components(
                     Note::Warning(text) => (text, Palette::invariant_status().warning),
                 };
                 Label::new(text).color(color).show(ui);
+            }
+            if shown.is_playing && component.is::<GraphRunner>() {
+                let dim = ui.style().palette.text_secondary;
+                let text = "A change here starts the graph again";
+                Label::new(text).color(dim).show(ui);
             }
             if component.is::<ParticleEffect>() && all {
                 preset_row(ui, panel, shown);
@@ -1042,16 +1055,6 @@ fn after_section(
     }
 }
 
-/// What the bar of a component says about it while it is closed: only while the game runs, when
-/// somebody looks at all of an object and not for a field to edit.
-fn summary_of(shown: &Shown<'_>, fields: &[&Field], values: &[Value]) -> String {
-    let objects = SceneObjects::new(shown.scene, shown.targets.registry, shown.icons);
-    match shown.is_playing {
-        true => summary(&objects, fields, values),
-        false => String::new(),
-    }
-}
-
 /// Of each object that is shown, or `None` if one has none.
 fn of_each(shown: &Shown<'_>, read: impl Fn(Entity) -> Option<Value>) -> Option<Vec<Value>> {
     shown.targets.entities.iter().map(|it| read(*it)).collect()
@@ -1113,17 +1116,18 @@ fn read_components(ui: &mut Ui, panel: &mut InspectorPanel, shown: &Shown<'_>) {
         let (Some(mut fields), Some((value, others))) = (fields, values.split_first()) else {
             continue;
         };
+        in_groups(&mut fields);
+        let say = || summary(&objects, &fields, &values);
         let bar = Bar {
             help: Some(&shown.help_key),
-            summary: summary(&objects, &fields, &values),
+            summary: Some(&say),
             ..Bar::new(shown.icon(icon_of(key)), &title)
         };
         let top = ui.cursor();
         let chosen = component_section(ui, bar, |ui| {
             let mut rows = ReadRows::new(&objects, others);
-            in_groups(&mut fields);
             let mut group = "";
-            for field in fields {
+            for &field in &fields {
                 if field.group != group {
                     group = &field.group;
                     group_label(ui, group);
@@ -3605,6 +3609,12 @@ mod tests {
         };
         for mode in [PlayMode::Playing, PlayMode::Paused] {
             screen.show("Transform", &Transform::default().to_value());
+            screen.mode = PlayMode::Edit;
+            screen.type_in("Transform/Position/y", "3");
+            screen.key(Key::Enter);
+            screen.frame(vec![]);
+            assert_eq!(screen.said().len(), 1);
+            screen.history.mark_saved();
             screen.mode = mode;
             screen.history.set_recording(false);
             screen.type_in("Transform/Position/x", "5");
@@ -3616,6 +3626,13 @@ mod tests {
             for gone in ["add component", "Name/Name", "Transform/Position/reset"] {
                 assert!(!screen.has(gone), "{gone}");
             }
+            // After Stop the history is what it was.
+            screen.history.set_recording(true);
+            assert!(!screen.history.is_dirty() && !screen.history.can_redo());
+            screen.step(true);
+            assert!(!screen.history.can_undo());
+            let place = screen.world.get::<&Transform>(screen.entity);
+            assert_eq!(place.expect("there").position.y, 0.0);
         }
     }
 
@@ -3647,6 +3664,48 @@ mod tests {
         screen.click("Transform");
         assert!(!screen.has("Transform/summary"));
         assert!(screen.has("Transform/Position/x"));
+    }
+
+    /// What a panel may do to a running game: another value, and nothing else.
+    #[test]
+    fn only_values_are_changed_in_a_running_game() {
+        use crate::engine::editor::commands::Part;
+        let of = |part: &Part, path: &[Step]| Change {
+            id: Uuid::from_u128(1),
+            part: part.clone(),
+            path: path.to_vec(),
+            value: Some(Value::Bool(true)),
+        };
+        let is_ok = |changes| ChangeCommand::new(changes, "Edit").is_of_values();
+        let body = Part::Component("RigidBody".into());
+        let field = [Step::Field("can_sleep".into())];
+        assert!(is_ok(vec![of(&body, &field)]));
+        assert!(!is_ok(vec![of(&body, &[])]), "adds or removes it");
+        assert!(!is_ok(vec![of(&Part::Kept, &field)]));
+        assert!(!is_ok(vec![of(&Part::Name, &[])]));
+        assert!(!ChangeCommand::rename(Uuid::from_u128(1), "Door").is_of_values());
+        assert!(!is_ok(vec![of(&body, &field), of(&body, &[])]));
+    }
+
+    /// Each component has something to say.
+    #[test]
+    fn a_summary_is_of_what_tells_most() {
+        let registry = ComponentRegistry::engine();
+        let (scene, icons) = (World::new(), HashMap::new());
+        let objects = SceneObjects::new(SceneView::new(&scene), &registry, &icons);
+        let say = |key: &str, texts: &[&str]| {
+            let ty = registry.get(key).expect("known").ty;
+            let read = |text: &&str| ty.read(&Node::parse(text).expect("a text"), "type");
+            let values: Vec<Value> = texts.iter().map(read).collect();
+            let fields = ty.fields().iter().filter(|it| !it.transient);
+            summary(&objects, &fields.collect::<Vec<_>>(), &values)
+        };
+        assert_eq!(say("PlayerInput", &["()"]), "Mapping Context gameplay");
+        assert_eq!(say("AudioListener", &["(active: true)"]), "Active on");
+        let (none, duck) = ("(mesh_path: \"\")", "(mesh_path: \"a/Duck.glb\")");
+        assert_eq!(say("MeshRenderer", &[duck]), "Duck.glb");
+        assert_eq!(say("MeshRenderer", &[none, duck]), "Mixed");
+        assert_eq!(say("MeshRenderer", &[duck, none]), "Mixed");
     }
 
     /// What the game made has a text for each field, and the panel can change nothing of it.

@@ -301,7 +301,7 @@ pub fn get_world_transform(world: &World, entity: Entity) -> Mat4 {
 /// Where an entity stands in the world and how it is turned, for what has no scale: a body.
 /// For a root these are the numbers of its [`Transform`], bit by bit. The rotation of a
 /// child is of unit length, whatever those above it have.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WorldPlace {
     position: Vec3,
     rotation: Quat,

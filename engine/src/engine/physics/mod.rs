@@ -38,6 +38,8 @@ pub use settings::PhysicsSettings;
 pub use system::{PhysicsFollowSystem, PhysicsHoldSystem, PhysicsStepSystem};
 pub use world::{PhysicsWorld, RayHit};
 
+use crate::engine::ecs::hierarchy::{children_of, WorldPlace};
+
 /// Clear every Rapier body/collider and re-register the ECS world's physics
 /// entities from scratch.
 ///
@@ -86,7 +88,6 @@ pub fn register_entity(
     entity: hecs::Entity,
 ) -> bool {
     use crate::engine::ecs::components::Transform;
-    use crate::engine::ecs::hierarchy::WorldPlace;
 
     let mut query = world.query_one::<(&mut RigidBody, &mut Collider)>(entity);
     let Some((rigidbody, collider)) = query.as_mut().ok().and_then(|query| query.get()) else {
@@ -134,23 +135,38 @@ pub fn deregister_entity(
     true
 }
 
-/// Makes the body of `entity` what its components say after somebody edited them while the
-/// simulation runs: at its new place, and as fast as it was. The static bodies below it go
-/// along; the others are moved by physics or in the next step.
+/// Makes the bodies of entities what their components say after somebody edited those while
+/// the simulation runs. Each comes with where it was drawn before that. The static bodies
+/// below one that moved go along. A dynamic one below it stays where physics has it, with all
+/// that is below that.
 ///
-/// Does nothing for one that has no body, so also while physics does not run.
-pub fn body_edited(physics_world: &mut PhysicsWorld, world: &hecs::World, entity: hecs::Entity) {
-    use crate::engine::ecs::hierarchy::children_of;
-
-    physics_world.make_again(world, entity);
-    let mut below = children_of(world, entity);
-    while let Some(child) = below.pop() {
-        let body = world.get::<&RigidBody>(child);
-        let is_static = body.is_ok_and(|it| it.body_type == RigidBodyType::Static);
-        if is_static {
-            physics_world.make_again(world, child);
+/// Does nothing for what has no body, so also while physics does not run.
+pub fn bodies_edited(
+    physics_world: &mut PhysicsWorld,
+    world: &hecs::World,
+    edited: &[(hecs::Entity, WorldPlace)],
+) {
+    let body_type = |entity| world.get::<&RigidBody>(entity).map(|it| it.body_type);
+    let mut is_new = false;
+    for (entity, before) in edited {
+        is_new |= physics_world.make_again(world, *entity, before);
+        if WorldPlace::of(world, *entity) == *before {
+            continue;
         }
-        below.extend(children_of(world, child));
+        let mut below = children_of(world, *entity);
+        while let Some(child) = below.pop() {
+            match body_type(child) {
+                Ok(RigidBodyType::Dynamic) => continue,
+                Ok(RigidBodyType::Static) => {
+                    is_new |= physics_world.make_again(world, child, before);
+                }
+                _ => {}
+            }
+            below.extend(children_of(world, child));
+        }
+    }
+    if is_new {
+        physics_world.refresh_queries();
     }
 }
 

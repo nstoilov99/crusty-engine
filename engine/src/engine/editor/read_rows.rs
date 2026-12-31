@@ -418,44 +418,47 @@ impl<'a> ReadRows<'a> {
 }
 
 /// What a component is set to, in a few words: what says alone what it is, such as its mesh,
-/// or else its first numbers. `values`: one of each object that is shown.
+/// or else its first numbers, or else its first text or switch. `values`: one of each object
+/// that is shown.
 pub(super) fn summary(objects: &dyn Objects, fields: &[&Field], values: &[Value]) -> String {
     /// More would only be cut.
     const MOST: usize = 2;
-    let Some((value, others)) = values.split_first() else {
-        return String::new();
+    let words = |field: &Field, say: &dyn Fn(&Value) -> Option<String>| {
+        let mut all = values.iter().map(|value| value.field(&field.key));
+        // One of them can have nothing to say.
+        let text = all.clone().flatten().find_map(say)?;
+        let first = all.next()?;
+        let is_same = all.all(|other| other == first);
+        Some(if is_same { text } else { MIXED.into() })
     };
-    let shown = |field: &Field, text: String| {
-        let now = value.field(&field.key);
-        let same = others.iter().all(|other| other.field(&field.key) == now);
-        if same {
-            text
-        } else {
-            MIXED.into()
-        }
-    };
-    let now = |field: &Field| value.field(&field.key);
-    let names = fields.iter().filter_map(|field| {
-        let name = name_in(objects, &field.kind, now(field)?)?;
-        Some(shown(field, name))
-    });
+    let labelled = |field: &Field, text: String| format!("{} {text}", field_label(field));
+    let names = fields.iter();
+    let names = names.filter_map(|it| words(it, &|value| name_in(objects, &it.kind, value)));
     let names: Vec<_> = names.take(MOST).collect();
     if !names.is_empty() {
         return names.join(", ");
     }
-    let numbers = fields.iter().filter_map(|field| {
-        let text = shown(field, number_in(field, now(field)?)?);
-        let is_long = matches!(field.kind, Kind::Vector(_));
-        Some((is_long, format!("{} {text}", field_label(field))))
-    });
-    let numbers: Vec<_> = numbers.take(MOST).collect();
-    let count = if numbers.first().is_some_and(|it| it.0) {
-        1
-    } else {
-        MOST
+    let mut numbers = Vec::new();
+    for field in fields {
+        if let Some(text) = words(field, &|value| number_in(field, value)) {
+            numbers.push(labelled(field, text));
+            // Several numbers are as long as two fields.
+            if numbers.len() == MOST || matches!(field.kind, Kind::Vector(_)) {
+                break;
+            }
+        }
+    }
+    if !numbers.is_empty() {
+        return numbers.join(", ");
+    }
+    let other = |value: &Value| match value {
+        Value::Text(text) if !text.is_empty() => Some(text.clone()),
+        Value::Bool(on) => Some(if *on { "on" } else { "off" }.to_string()),
+        _ => None,
     };
-    let numbers = numbers.into_iter().take(count).map(|(_, text)| text);
-    numbers.collect::<Vec<_>>().join(", ")
+    let mut others = fields.iter();
+    let other = others.find_map(|it| Some(labelled(it, words(it, &other)?)));
+    other.unwrap_or_default()
 }
 
 /// A choice, a file or an object: it needs no label.

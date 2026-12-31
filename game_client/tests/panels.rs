@@ -290,3 +290,36 @@ fn a_value_is_changed_while_the_game_runs_and_is_back_after_it() {
     assert_eq!(places(&after), places(&before));
     assert!(places(&after).len() > 20 && after != before);
 }
+
+/// A key that was pressed in a text field and is still down when that ends does not move the
+/// player.
+#[test]
+fn a_key_that_was_typed_is_none_of_the_game() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let scene = "scenes/locomotion_demo.scene";
+    let dir = project("panels-typed-key", &[scene]);
+    let stands =
+        r#"AssertWidget(widget: "dock/inspector/Live/Character Movement/Speed", text: "0.0 m/s")"#;
+    let away = r#"Click(widget: "dock/inspector/state")"#;
+    let steps = [
+        r#"Click(widget: "dock/hierarchy/search")"#,
+        r#"Type("Player")"#,
+        r#"Click(widget: "dock/hierarchy/entities/Player")"#,
+        r#"Tap(key: F5)"#,
+        // The mouse is free, and the keys are the game's.
+        r#"Tap(key: F1)"#,
+        r#"Click(widget: "dock/hierarchy/search")"#,
+        "KeyDown(KeyW)",
+        stands,
+        away,
+        away,
+        away,
+        stands,
+    ];
+    let mut editor = editor_on(scene, &dir, &steps);
+    let output = editor.current_dir(&dir).output();
+    let output = output.expect("the client starts");
+    assert!(output.status.success(), "{}", stderr(&output));
+}
