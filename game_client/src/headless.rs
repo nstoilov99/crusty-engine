@@ -60,6 +60,7 @@ const HEADLESS_ONLY: &[&str] = &[
     "--late",
     "--slow",
     "--whole-ground",
+    "--no-props",
     "--level",
     "--bench-world",
     "--bench-lights",
@@ -83,6 +84,7 @@ const STANDALONE_ONLY: &[&str] = &[
     "--late",
     "--slow",
     "--whole-ground",
+    "--no-props",
     "--level",
     "--bench-world",
     "--bench-lights",
@@ -129,6 +131,9 @@ pub struct HeadlessOptions {
     /// `--whole-ground`: `WorldStreamer::whole_ground`.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub whole_ground: bool,
+    /// `--no-props`: `WorldStreamer::no_props`.
+    #[cfg_attr(feature = "editor", expect(dead_code))]
+    pub no_props: bool,
     /// `--level`: `DrawList::forced_level`.
     #[cfg_attr(feature = "editor", expect(dead_code))]
     pub level: Option<usize>,
@@ -346,6 +351,7 @@ impl HeadlessOptions {
             late,
             slow: parsed(args, "--slow", 0)?,
             whole_ground: is_given(args, "--whole-ground"),
+            no_props: is_given(args, "--no-props"),
             level: match is_given(args, "--level") {
                 true => Some(parsed(args, "--level", 0)?),
                 false => None,

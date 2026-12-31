@@ -2209,14 +2209,17 @@ A scene with a file `world/<scene name>.world.ron` streams its cells of 64 m. AD
 | Heights and meshes | `engine/src/engine/world/ground.rs` | `load_world` reads all heights of the world at the start, measures how far each level of each mesh is off them, and keeps both. `Ground::mesh` makes the mesh of a cell or a sector, with three coarser levels and skirts |
 | Sectors | `engine/src/engine/world/sectors.rs` | What draws the ground of each sector: its own mesh, or near the camera those of its 16 cells. They change places in one frame, once all 16 are loaded |
 | Who is near | `engine/src/engine/world/near.rs` | Within 512 m, or where the sector's own mesh would be off by more than the camera or a cascade allows. 64 m farther out it is far again |
-| Workers | `engine/src/engine/world/lifecycle.rs` | One to four threads make the cells' meshes, fill their upload buffers and read collision. The main thread gives the meshes their places and spawns the entities within a budget |
+| Props | `engine/src/engine/world/props.rs` | Which pages of the `PropArena` show: the large ones of the world always, the small ones of a sector while it is near. A page that has come once stays on the GPU |
+| Workers | `engine/src/engine/world/lifecycle.rs` | One to four threads make the cells' meshes, fill their upload buffers, and read collision and lists of props. The main thread gives the meshes their places and spawns the entities within a budget |
 
 A piece of ground's entity stands at its corner, and its mesh begins there. The mesh has no file: its name in the
 `MeshManager` starts with `__terrain__/`. Who needs its triangles on the CPU, as a click in the editor does, asks `LoadedWorld::ground_model`.
 
 All sectors' meshes are made in the first update of a world and stay, so the ground reaches to the horizon from the first frame on, and a
 cell that is late or fails is coarse, never a hole. What to load is decided from the frame's **views**: `render_loop::streaming_views` gives the
-camera and the cascades as the renderer will have them. Collision has its own ring around the player and goes first.
+camera and the cascades as the renderer will have them. Collision has its own ring around the player and goes first, and the small props of a sector go last: the ground does not wait
+for them. The meshes and the arena of the props are made in the first update, too. Their materials have no entity that names them, so whoever draws the world hands
+`WorldStreamer::prop_materials` to `resolve_materials` in every frame, and puts `WorldStreamer::frame_props` into the packet.
 
 The cull chooses a level of the ground for each piece and view as for any mesh, but the camera's is off by at most half a pixel (`Detail::of_ground`).
 
@@ -2228,7 +2231,7 @@ M16's gate is measured in a world of 128 × 128 cells that nobody commits: `carg
 |---|---|---|
 | Generator | `tools/big_world` | Heights, materials, prop meshes and the places of the props from a seed, as a project of its own in `<target>/big-world`; then the cook and the pak |
 | The path | `engine/src/engine/world/flight.rs` | The camera at a second of the path, from the heights of the world |
-| What is missing | `engine/src/engine/world/detail.rs` | Which parts of the 5 × 5 cells around the camera a frame does not have: its ground from the list of what is drawn, its textures from the material table, its collision from the store. The streamer is not asked. `uncovered` finds the ground that nothing draws, or that is drawn twice, in the whole world |
+| What is missing | `engine/src/engine/world/detail.rs` | Which parts of the 5 × 5 cells around the camera a frame does not have: its ground from the list of what is drawn, its textures from the material table, its collision from the store, its sector's props from the packet. The streamer is not asked. `uncovered` finds the ground that nothing draws, or that is drawn twice, in the whole world |
 | `cargo xtask fly --headless` | `--flight`, `game_client/src/headless.rs` | 535 frames that wait for everything, or with `--slow` get it later. `tools/xtask/src/fly.rs` holds each to the gate: calls, triangles, memory, missing cells, holes |
 | `cargo xtask fly` | `--fly`, `game_client/src/fly.rs` | The path in a window by the clock, with a release build. It waits for the start and then for nothing |
 | The count | `tools/big_world/src/count.rs`, a test | Triangles, calls and geometry blocks along the path by the rules of M16.10 to M16.12, before they are built |

@@ -365,6 +365,7 @@ impl StandaloneApp {
         world_streamer.fault = headless.and_then(|o| o.late);
         world_streamer.slow = headless.map_or(0, |o| o.slow);
         world_streamer.whole_ground = headless.is_some_and(|o| o.whole_ground);
+        world_streamer.no_props = headless.is_some_and(|o| o.no_props);
         let preset = headless.and_then(|options| options.preset.as_ref());
         let (post_processing, shadows) = preset
             .map(|(_, preset)| (preset.post_processing.clone(), preset.shadows.clone()))

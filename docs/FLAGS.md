@@ -71,14 +71,17 @@ They start the standalone client in the folder of that pak, with these flags:
 `--flight <second>`
 - Needs `--headless`. The camera is where the path has it that many seconds from its start, and `--dt` farther in each frame. The culling of every frame is checked
 
-`--late <ground | textures | collision>:<x>,<y>:<frames | never>`
-- Needs `--headless`. That part of the cell is not there for so many frames after it is first asked for, or never. Ground is asked for long before the camera is near, collision about 6 frames: what is late by less is there in time
+`--late <ground | textures | collision | props>:<x>,<y>:<frames | never>`
+- Needs `--headless`. That part of the cell is not there for so many frames after it is first asked for, or never. Ground is asked for long before the camera is near, collision about 6 frames: what is late by less is there in time. The props are the small ones of the whole sector that the cell is in
 
 `--slow <frames>`
 - Needs `--headless`. Whatever the streamer loads is used so many frames after it was asked for
 
 `--whole-ground`
 - Needs `--headless`. Draws the ground with every height wherever it is, without levels, sectors or skirts: slow, to compare the picture with
+
+`--no-props`
+- Needs `--headless`. A streamed world without its props, to compare pictures of the ground
 
 `--level <0..3>`
 - Needs `--headless`. Draws every mesh that does not bend at this level wherever it is, or at the next finer one that it has, and none is too small to draw. With 0 all are whole, to compare the picture with

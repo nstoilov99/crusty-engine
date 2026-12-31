@@ -723,6 +723,15 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
 - **A corner is a place, and vertices that look alike are one:** an FBX file gives each triangle three of its own. Another normal or place in the texture makes a seam, another tangent does not.
 - **A crowd gets thinner far away,** for what is under two pixels is not drawn: `bench_100k` shows 24,900 of its 42,500 boxes. One pixel would be 2.1 million triangles over the big world.
 
+### Streamed props (M16.12)
+
+- **A click in the editor goes through a prop** and selects what is behind it, for it is no entity.
+- **A mesh of a kind that changes on the disk shows once the scene is loaded again,** and so does a list of small ones with the same numbers of each kind.
+- **Props that are missing never hold back the ground.** Without a mesh of one kind the world has none at all, and a warning says which; without its list a sector has no small ones.
+- **The pictures of the ground are taken with `--no-props`.** Dense rocks differ more from their whole meshes than the level tolerance allows: 0.9 to 2.4% of the pixels of the
+  small big world, for a level may be a pixel off and each rock has an edge. Half a pixel comes to 0.4 to 1.5% and nearly twice the camera's triangles.
+- **That the small ones end with their sector cannot be seen:** `big_world_props_near_whole` and `…_above_whole` draw them everywhere.
+
 ### Sectors and levels of the ground (M16.10)
 
 - **A level is chosen by its error in metres,** the largest difference in height to the 2 m heights, and a view says how much it allows. Half a pixel for the ground,

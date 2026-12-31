@@ -322,6 +322,8 @@ pub struct WorldStreamer {
     /// Headless, `--whole-ground`: every cell shows all of its heights, however far away. That
     /// is what the picture is held to.
     pub whole_ground: bool,
+    /// Headless, `--no-props`: the ground alone, so that a picture tells of nothing else.
+    pub no_props: bool,
     /// Headless, `--slow`: holds back whatever has been loaded for this many frames.
     pub slow: u32,
     pub(super) world: Option<LoadedWorld>,

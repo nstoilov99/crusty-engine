@@ -213,7 +213,7 @@ impl WorldStreamer {
     pub(super) fn show_props(&mut self, ctx: &mut StreamingCtx<'_>) {
         crate::profile_function!();
         let world = self.world.as_ref().expect("active");
-        if world.manifest.prop_kinds.is_empty() {
+        if self.no_props || world.manifest.prop_kinds.is_empty() {
             return;
         }
         match Props::new(world, self.offset, ctx) {
