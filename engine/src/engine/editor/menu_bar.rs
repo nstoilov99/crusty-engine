@@ -64,6 +64,8 @@ pub enum MenuAction {
     Duplicate,
     /// Delete the selected entity
     Delete,
+    /// Give the selected entity another name, in the Hierarchy
+    Rename,
     /// Select every entity of the scene
     SelectAll,
     /// Choose an entity by its name

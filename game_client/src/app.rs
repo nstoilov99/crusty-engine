@@ -1981,6 +1981,7 @@ impl App {
             MenuAction::Paste => self.handle_editor_action(EditorAction::Paste),
             MenuAction::Duplicate => self.handle_editor_action(EditorAction::Duplicate),
             MenuAction::Delete => self.handle_editor_action(EditorAction::Delete),
+            MenuAction::Rename => self.rename_selected(),
             MenuAction::SelectAll => self.handle_editor_action(EditorAction::SelectAll),
             MenuAction::FindEntity => self.handle_editor_action(EditorAction::FindEntity),
             MenuAction::OpenEditorPreferences => {
@@ -4425,31 +4426,6 @@ impl App {
                 if toolbar_action != MenuAction::None {
                     crusty_menu_action = toolbar_action;
                 }
-                let status_action = status_bar_panel(
-                    ui,
-                    crusty_status_bar_rect,
-                    StatusBarCtx {
-                        dock_state: crusty_dock,
-                        theme: &theme,
-                        messages: &console.messages,
-                        log_filter: &mut console.log_filter,
-                        task: running_task.as_deref(),
-                        unsaved: &unsaved,
-                        icons,
-                        bottom_panel_key: bottom_panel_key.as_deref(),
-                        play: play_view,
-                        save: SaveTarget {
-                            name: &save_name,
-                            unsaved: save_unsaved,
-                            blocked: save_blocked,
-                            key: save_key.as_deref(),
-                        },
-                    },
-                );
-                if status_action != MenuAction::None {
-                    crusty_menu_action = status_action;
-                }
-
                 // Dock: everything between the toolbar and status strips.
                 let dock_rect = CRect::from_min_max(
                     CPos2::new(crusty_screen_rect.min.x, crusty_toolbar_rect.max.y),
@@ -4906,6 +4882,32 @@ impl App {
                 }
                 crusty_docked = resp.docked;
                 crusty_close_tab = resp.close_requested;
+
+                // After the panels, so that Tab reaches it after them.
+                let status_action = status_bar_panel(
+                    ui,
+                    crusty_status_bar_rect,
+                    StatusBarCtx {
+                        dock_state: crusty_dock,
+                        theme: &theme,
+                        messages: &console.messages,
+                        log_filter: &mut console.log_filter,
+                        task: running_task.as_deref(),
+                        unsaved: &unsaved,
+                        icons,
+                        bottom_panel_key: bottom_panel_key.as_deref(),
+                        play: play_view,
+                        save: SaveTarget {
+                            name: &save_name,
+                            unsaved: save_unsaved,
+                            blocked: save_blocked,
+                            key: save_key.as_deref(),
+                        },
+                    },
+                );
+                if status_action != MenuAction::None {
+                    crusty_menu_action = status_action;
+                }
 
                 // Last so they draw above the panels (menus/tooltips live in
                 // the overlay list and stay on top regardless).

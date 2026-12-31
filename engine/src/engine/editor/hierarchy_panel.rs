@@ -523,6 +523,11 @@ impl HierarchyPanel {
         }
     }
 
+    /// The name of `entity` becomes a field, as the key on its row does.
+    pub fn rename(&mut self, scene: SceneView<'_>, entity: Entity) {
+        self.start_rename(row_id(scene, entity), shown_name(scene, entity));
+    }
+
     /// Of the row with this [`id`](VisibleRow::id).
     pub(crate) fn start_rename(&mut self, id: Uuid, name: String) {
         self.renaming = Some(id);
