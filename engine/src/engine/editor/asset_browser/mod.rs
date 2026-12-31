@@ -8,6 +8,8 @@
 //! now only exports the panel state + supporting types.
 
 mod events;
+mod import;
+pub use import::{copy_destination, COPY_EXTENSIONS};
 mod registry;
 mod selection;
 mod uses;

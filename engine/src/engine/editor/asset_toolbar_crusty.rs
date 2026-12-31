@@ -19,7 +19,7 @@ use super::asset_browser_crusty::{
 use super::icons::{own_colors, paint_icon};
 use super::search_field::{search_field, SEARCH_H};
 use super::widgets::bar_button;
-use crate::engine::assets::AssetType;
+use crate::engine::assets::{asset_source::with_slashes, AssetType};
 use crusty_gui::widgets::{ButtonBar, Label, TextEdit};
 
 /// Left and right of the rows.
@@ -468,43 +468,108 @@ fn at<R>(ui: &mut Ui, rect: Rect, key: &str, body: impl FnOnce(&mut Ui) -> R) ->
     ui.run_at(rect, across, id, options, body).0
 }
 
+fn import_destination(path: &Path, folder: &Path) -> Result<PathBuf, &'static str> {
+    use super::asset_browser::{copy_destination, COPY_EXTENSIONS};
+    if path.as_os_str().is_empty() {
+        return Err("Choose a file to import");
+    }
+    if !path.is_file() {
+        return Err(if path.is_dir() {
+            "Choose a file, not a folder"
+        } else {
+            "File not found"
+        });
+    }
+    if crate::engine::assets::import::is_source(&path.to_string_lossy()) {
+        // The next dialog chooses which files to create from a model.
+        return Ok(folder.to_owned());
+    }
+    let ext = path
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    if !COPY_EXTENSIONS.contains(&ext.as_str()) {
+        return Err("Unsupported file type");
+    }
+    copy_destination(path, folder).ok_or("Too many copies. Choose another folder")
+}
+
 /// Reuse the drop handler so model options and collision checks are identical.
-pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel) {
+pub(super) fn import_file(
+    ui: &mut Ui,
+    panel: &mut AssetBrowserPanel,
+    icons: &HashMap<String, TextureId>,
+) {
     let Some(input) = &mut panel.import_path else {
         return;
     };
+    let root = panel.registry.root_path();
+    let folder = root.join(&panel.current_folder);
     let mut close = false;
-    super::dialogs_crusty::dialog_window("Import Asset", 440.0).show(ui, |ui| {
-        Label::new(format!("Import into {}", path_name(&panel.current_folder))).show(ui);
-        ui.name_next("file");
-        let out = TextEdit::new(input)
-            .hint("Paste a file path")
-            .width(ui.available_size().x)
-            .show_full(ui);
-        let path = PathBuf::from(input.trim().trim_matches('"'));
-        let valid = path.is_file();
-        let hint = if !input.is_empty() && !valid {
-            "Choose an existing file"
-        } else {
-            "You can also drop files onto the asset browser"
-        };
-        Label::new(hint)
-            .color(ui.style().palette.text_secondary)
-            .show(ui);
-        ui.add_space(12.0);
-        let clicked = ButtonBar::new()
-            .right(Button::new("Cancel"))
-            .right(Button::new("Import").primary().enabled(valid))
-            .show(ui);
-        close = clicked == Some(0)
-            || out.cancelled
-            || ui.ctx().input.key_pressed(crusty_gui::input::Key::Escape);
-        if valid && (out.submitted || clicked == Some(1)) {
-            panel.events.push(AssetBrowserEvent::ImportFile { path });
-            close = true;
-        }
-    });
-    if close {
+    let mut open = true;
+    super::dialogs_crusty::dialog_window("Import Asset", 480.0)
+        .open(&mut open)
+        .show(ui, |ui| {
+            let style = ui.style();
+            let dim = style.palette.text_secondary;
+            Label::new("Source file").color(dim).show(ui);
+            ui.name_next("file");
+            let out = TextEdit::new(input)
+                .hint("Paste a file path")
+                .width(ui.available_size().x)
+                .show_full(ui);
+            let path = PathBuf::from(input.trim().trim_matches('"'));
+            let result = import_destination(&path, &folder);
+            if let Err(why) = result.as_ref() {
+                if !path.as_os_str().is_empty() {
+                    let warning = super::theme::Palette::invariant_status().warning;
+                    ui.painter().rect_stroke(
+                        out.response.rect,
+                        style.rounding.widget,
+                        1.0,
+                        warning,
+                    );
+                    ui.row(style.metrics.control_height, |ui| {
+                        if let Some(icon) = icons.get("warning") {
+                            let spot = ui.allocate(Vec2::splat(16.0));
+                            paint_icon(ui, *icon, spot.center(), 16.0, warning);
+                        }
+                        Label::new(*why).color(warning).show(ui);
+                    });
+                }
+            }
+            let dest = result.as_deref().unwrap_or(&folder);
+            let relative = dest.strip_prefix(root).unwrap_or(dest);
+            let full = with_slashes(&Path::new("Content").join(relative));
+            ui.row(style.metrics.control_height, |ui| {
+                Label::new("Destination").color(dim).show(ui);
+                let name = truncate_to_width(ui, &full, style.fonts.body, ui.available_size().x);
+                let label = Label::new(name).wrap(false).show(ui);
+                ui.tooltip_for(label.rect, &dest.display().to_string());
+            });
+            Label::new("You can also drop files on the Assets panel")
+                .color(dim)
+                .show(ui);
+            ui.add_space(12.0);
+            let mut import = Button::new("Import").primary().enabled(result.is_ok());
+            if let Err(why) = &result {
+                import = import.tooltip(*why);
+            }
+            let clicked = ButtonBar::new()
+                .right(Button::new("Cancel"))
+                .right(import)
+                .show(ui);
+            close = clicked == Some(0)
+                || out.cancelled
+                || ui.ctx().input.key_pressed(crusty_gui::input::Key::Escape);
+            if result.is_ok() && (out.submitted || clicked == Some(1)) {
+                panel.events.push(AssetBrowserEvent::ImportFile { path });
+                close = true;
+            }
+        });
+    if close || !open {
         panel.import_path = None;
+        ui.ctx_mut().clear_focus();
     }
 }

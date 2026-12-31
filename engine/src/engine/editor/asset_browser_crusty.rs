@@ -368,7 +368,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             }
 
             render_delete_confirmation(ui, panel, icons);
-            super::asset_toolbar_crusty::import_file(ui, panel);
+            super::asset_toolbar_crusty::import_file(ui, panel, icons);
             sync_drag_payload(ui, panel);
         },
     );

@@ -8343,16 +8343,7 @@ impl App {
             return;
         }
 
-        let supported_extensions: &[&str] = &[
-            // Textures
-            "png", "jpg", "jpeg", "tga", "bmp", "dds",
-            // Native mesh (already processed)
-            "mesh", // Audio
-            "wav", "ogg", "mp3", "flac", // Shaders
-            "glsl", "vert", "frag", "comp", "spv", // Engine RON assets
-            "scene", "material", "matinst", "prefab", // Legacy `.ron`-suffixed assets
-            "ron",
-        ];
+        use rust_engine::engine::editor::asset_browser::{copy_destination, COPY_EXTENSIONS};
 
         let files = other_files;
 
@@ -8380,7 +8371,7 @@ impl App {
                 .unwrap_or("")
                 .to_ascii_lowercase();
 
-            if !supported_extensions.contains(&ext.as_str()) {
+            if !COPY_EXTENSIONS.contains(&ext.as_str()) {
                 self.editor
                     .console
                     .messages
@@ -8404,48 +8395,14 @@ impl App {
                 }
             };
 
-            let mut dest_path = target_dir.join(&file_name);
-
-            // Handle name conflicts by appending a number
-            if dest_path.exists() {
-                let stem = source_path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("file");
-                let extension = source_path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("");
-                let mut counter = 1;
-                loop {
-                    let new_name = format!(
-                        "{} ({}){}",
-                        stem,
-                        counter,
-                        if extension.is_empty() {
-                            String::new()
-                        } else {
-                            format!(".{}", extension)
-                        }
-                    );
-                    dest_path = target_dir.join(&new_name);
-                    if !dest_path.exists() {
-                        break;
-                    }
-                    counter += 1;
-                    if counter > 100 {
-                        self.editor.console.messages.push(LogMessage::error(format!(
-                            "Cannot import '{}': too many duplicates",
-                            file_name.to_string_lossy()
-                        )));
-                        break;
-                    }
-                }
-                if counter > 100 {
-                    skipped_count += 1;
-                    continue;
-                }
-            }
+            let Some(dest_path) = copy_destination(source_path, &target_dir) else {
+                self.editor.console.messages.push(LogMessage::error(format!(
+                    "Cannot import '{}': too many duplicates",
+                    file_name.to_string_lossy()
+                )));
+                skipped_count += 1;
+                continue;
+            };
 
             // Copy the file
             match std::fs::copy(source_path, &dest_path) {
