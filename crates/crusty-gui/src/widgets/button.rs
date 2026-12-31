@@ -37,6 +37,7 @@ pub struct Button {
     tooltip: Option<String>,
     rect: Option<Rect>,
     takes_focus: bool,
+    tab_stop: bool,
     size: Option<f32>,
     min_size: Option<Vec2>,
     exact_size: Option<Vec2>,
@@ -57,6 +58,7 @@ impl Button {
             tooltip: None,
             rect: None,
             takes_focus: true,
+            tab_stop: false,
             size: None,
             min_size: None,
             exact_size: None,
@@ -124,6 +126,14 @@ impl Button {
     /// right in a dialog, wrong in a toolbar.
     pub fn takes_focus(mut self, takes_focus: bool) -> Self {
         self.takes_focus = takes_focus;
+        self
+    }
+
+    /// For a button of a toolbar, with [`takes_focus(false)`](Self::takes_focus):
+    /// Tab still reaches it, and Enter or Space presses it then. Its tooltip is
+    /// under it, also while it has the keyboard.
+    pub fn tab_stop(mut self) -> Self {
+        self.tab_stop = true;
         self
     }
 
@@ -246,6 +256,8 @@ impl Button {
         }
         let (focused, activated) = if self.takes_focus {
             crate::widgets::focus_interact(ui, id, clicked)
+        } else if self.tab_stop {
+            crate::widgets::tab_stop_interact(ui, id)
         } else {
             (false, false)
         };
@@ -364,7 +376,9 @@ impl Button {
 
         let mut fill = c.base.lerp(c.hover, hover_anim);
         fill = fill.lerp(c.press, press_anim);
-        let stroke = if focused && self.enabled {
+        // One of a toolbar shows where the keyboard is even while it is off:
+        // its tooltip says why.
+        let stroke = if focused && (self.enabled || self.tab_stop) {
             p.focus_ring
         } else {
             c.border.lerp(c.border_hover, hover_anim)
@@ -445,8 +459,15 @@ impl Button {
             node.enabled = self.enabled;
             node.checked = self.toggled.then_some(true);
         }
-        if let Some(tooltip) = self.tooltip.filter(|_| pointed_at) {
-            super::show_tooltip_for(ui, rect, &tooltip);
+        match self.tooltip {
+            Some(tooltip) if self.tab_stop && pointed_at => {
+                super::Tooltip::new(tooltip).under(rect).show_for(ui, rect);
+            }
+            Some(tooltip) if self.tab_stop && focused => {
+                super::Tooltip::new(tooltip).show_focused(ui, rect);
+            }
+            Some(tooltip) if pointed_at => super::show_tooltip_for(ui, rect, &tooltip),
+            _ => {}
         }
         Response {
             id,

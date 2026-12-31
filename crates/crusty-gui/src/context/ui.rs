@@ -276,6 +276,17 @@ impl<'a> Ui<'a> {
         (response, focused)
     }
 
+    /// [`interact`](Self::interact) for a widget of a toolbar: Tab reaches it
+    /// and Enter or Space is a click, but a click with the pointer does not
+    /// give it the keyboard, which the host's shortcuts need. Also says
+    /// whether it has the keyboard, which the widget shows.
+    pub fn interact_tab_stop(&mut self, id: Id, rect: Rect) -> (crate::response::Response, bool) {
+        let mut response = self.interact(id, rect);
+        let (focused, activated) = crate::widgets::tab_stop_interact(self, id);
+        response.clicked |= activated;
+        (response, focused)
+    }
+
     /// Draw `f` inside the name scope `name`: every widget in it gets
     /// `name` as a segment of its path (see [`ui_tree`](crate::ui_tree)).
     pub fn named<R>(&mut self, name: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
