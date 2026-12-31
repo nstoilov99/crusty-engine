@@ -462,7 +462,7 @@ fn zone_words(shape: ZoneShape, is_wrong: bool) -> &'static str {
             "A pull inside the dark part does nothing. From the orange line on it counts as a \
              full pull."
         }
-        (_, true) => "Inner must be less than Outer.",
+        (_, true) => "The red line marks full input. It has to be outside the dark area.",
         (_, false) => {
             "A push inside the dark middle does nothing. From the orange line on it counts as \
              a full push."
