@@ -561,11 +561,23 @@ fn a_frame_has_the_whole_way_of_the_pointer() {
             vec![moved(1.0), Event::PointerGone, moved(3.0), release],
         ),
         input_at(0.1, vec![]),
+        // Nothing of a drag is lost if it begins in the middle of a batch.
+        input_at(
+            1.0,
+            vec![
+                moved(5.0),
+                primary(Pos2::new(6.0, 10.0), true),
+                moved(9.0),
+                moved(7.0),
+            ],
+        ),
     ];
     let way = |ctx: &Context| {
         let way = ctx.input.pointer_path.iter();
         way.map(|at| at.map(|at| at.x)).collect::<Vec<_>>()
     };
     let seen = run(&mut ctx, batches, way);
-    assert_eq!(seen, [vec![Some(1.0), None, Some(3.0), Some(4.0)], vec![]]);
+    let first = vec![Some(1.0), None, Some(3.0), Some(4.0)];
+    let (until_the_press, drag) = (vec![Some(5.0), Some(6.0)], vec![Some(9.0), Some(7.0)]);
+    assert_eq!(seen, [first, vec![], until_the_press, drag]);
 }
