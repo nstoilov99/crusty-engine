@@ -14,7 +14,7 @@ layout(location = 0) in vec4 v_color;
 layout(location = 0) out vec4 f_color;
 
 void main() {
-    if (params.is_hidden != 0 && !is_in_front(1e-6)) {
+    if (params.is_hidden != 0 && !is_in_front(1e-6, vec2(0.0))) {
         discard;
     }
     f_color = v_color;

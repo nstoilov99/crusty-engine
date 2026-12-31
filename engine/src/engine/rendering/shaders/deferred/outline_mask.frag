@@ -17,6 +17,7 @@ layout(location = 0) out vec4 covered;
 
 void main() {
     // The object is in the scene's depth too. At 100 m this is about 1 cm.
-    float seen = is_in_front(1e-4) ? 1.0 : 0.0;
+    vec2 slope = vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z));
+    float seen = is_in_front(1e-4, slope) ? 1.0 : 0.0;
     covered = params.is_first != 0 ? vec4(1.0, seen, 0.0, 0.0) : vec4(0.0, 0.0, 1.0, seen);
 }

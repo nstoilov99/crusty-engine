@@ -904,14 +904,15 @@ impl DeferredRenderer {
         self.supersample = None;
 
         // Shared resources every pass samples from: recreate first.
-        self.gbuffer = GBuffer::new(self.device.clone(), self.allocator.clone(), width, height)?;
+        let gbuffer = GBuffer::new(self.device.clone(), self.allocator.clone(), width, height)?;
         self.scene_depth_set = DescriptorSet::new(
             self.descriptor_set_allocator.clone(),
             self.scene_depth_set.layout().clone(),
-            [scene_depth(&self.gbuffer, &self.ssao_sampler)],
+            [scene_depth(&gbuffer, &self.ssao_sampler)],
             [],
         )
         .map_err(|e| RenderError::from(Box::<dyn std::error::Error>::from(e)))?;
+        self.gbuffer = gbuffer;
         self.hdr_target = create_hdr_target(self.allocator.clone(), width, height)?;
 
         // Phase 1: each pass recreates its own size-dependent targets.

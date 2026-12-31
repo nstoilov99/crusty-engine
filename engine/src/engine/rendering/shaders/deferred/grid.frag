@@ -24,7 +24,7 @@ const float FADE_END = 100.0;
 // depth changes in a pixel.
 bool is_hidden() {
     float slope = max(abs(dFdx(gl_FragCoord.z)), abs(dFdy(gl_FragCoord.z)));
-    return gl_FragCoord.z * (1.0 - 1e-6) - slope <= scene_depth_here(0.0);
+    return gl_FragCoord.z * (1.0 - 1e-6) - slope <= scene_depth_here(vec2(0.0));
 }
 
 // Anti-aliased grid line coverage for a given world-space spacing. `coord` is from the

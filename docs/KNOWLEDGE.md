@@ -2088,7 +2088,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   drawn over the finished picture, without a depth attachment, with
   `frame.still_clip_from_relative`. What the scene hides of them they ask `scene_depth.glsl`,
   which reads the depth between the texels: on a flat surface that is exact, so nothing
-  flickers on a floor. At the edge of something in front a pixel may still go on and off. A new pass over the picture does the same.
+  flickers on a floor. Where the four texels are more than a tenth of the depth apart it takes
+  the pixel's own. So at the edge of something in front, or on ground that is seen from
+  nearly along it, a pixel may still go on and off. A new pass over the picture does the same.
 
 ## Local Server Gotchas (M12.5)
 
