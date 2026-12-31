@@ -305,7 +305,7 @@ impl<'a> Rows<'a> {
             Checkbox::new(value, "").show(ui);
         });
         if self.was_shown && can_change {
-            label_toggles(ui, start, LABEL_W, value);
+            label_toggles(ui, start, (LABEL_W, words[0]), value);
         }
         if back {
             *value = default;
@@ -447,12 +447,14 @@ impl Span {
 }
 
 /// A click on the label of a row with a checkbox does the same as one on the box. The row
-/// began at `start`.
-pub(super) fn label_toggles(ui: &mut Ui, start: Pos2, label_w: f32, value: &mut bool) {
+/// began at `start`; the label is its width and its text.
+pub(super) fn label_toggles(ui: &mut Ui, start: Pos2, label: (f32, &str), value: &mut bool) {
+    let (label_w, text) = label;
     let height = ui.style().metrics.control_height;
     // Not up to the box, whose own target is larger than it.
     let label = Rect::from_min_size(start, Vec2::new(label_w - 8.0, height));
     let id = ui.alloc_id("label of a checkbox");
+    ui.name_next(&format!("{text} label"));
     if ui.interact(id, label).clicked {
         *value = !*value;
     }

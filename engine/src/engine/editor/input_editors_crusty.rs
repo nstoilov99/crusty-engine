@@ -536,10 +536,11 @@ fn action_side(ui: &mut Ui, page: &mut InputPage, name: &str, icons: &Icons) {
     ui.add_space(2.0);
     explain(ui, value_type_help(value_type));
     let start = ui.cursor();
-    row("Block other actions", "").show(ui, |ui| {
+    let label = "Block other actions";
+    row(label, "").show(ui, |ui| {
         Checkbox::new(&mut action.consumes_input, "").show(ui);
     });
-    label_toggles(ui, start, LABEL_W, &mut action.consumes_input);
+    label_toggles(ui, start, (LABEL_W, label), &mut action.consumes_input);
     explain(
         ui,
         match action.consumes_input {
