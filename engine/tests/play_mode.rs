@@ -6,6 +6,7 @@
 //! Run with: `cargo test --features editor --test play_mode`
 #![cfg(feature = "editor")]
 
+use game_shared::terrain::{Sector, Terrain};
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::ecs::components::*;
 use rust_engine::engine::ecs::game_world::GameWorld;
@@ -91,6 +92,18 @@ fn stop_brings_back_what_the_game_changed() {
     assert_eq!(position, glam::Vec3::new(1.0, 2.0, 3.0));
     let child = find(world, "Child");
     assert_eq!(world.get::<&Parent>(child).unwrap().0, parent);
+}
+
+/// What was sculpted before Play is neither in the text that is kept nor in a file.
+#[test]
+fn stop_leaves_the_ground_as_it_is() {
+    let (mut game_world, roots) = setup_test_world();
+    let mut roots = Roots::new(roots);
+    let mut heights = Terrain::default();
+    heights.insert(glam::IVec2::ZERO, Sector::new("", |_, _| 2.0));
+    roots.ground_mut().loaded(&heights, &[]);
+    play_and_stop(&mut game_world, &mut roots, &mut Selection::new(), |_| {});
+    assert_eq!(roots.ground().heights(), &heights);
 }
 
 /// The world-population helper registers the bodies, at every content moment. This

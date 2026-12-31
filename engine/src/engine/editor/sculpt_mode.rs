@@ -1,0 +1,364 @@
+//! The Landscape mode of the viewport: the left mouse button is a brush for the ground.
+
+use std::ops::RangeInclusive;
+
+use crusty_gui::context::{CursorIcon, Ui};
+use crusty_gui::input::Modifiers;
+use crusty_gui::math::{Color, Pos2, Rect};
+use game_shared::brush::Brush;
+use game_shared::sculpt::{Sculpt, Tool, RADIUS};
+use game_shared::terrain::Terrain;
+use glam::{DVec2, Vec2};
+
+use super::ground_edits::GroundEdits;
+use super::keymap::Action;
+use super::viewport::EditorCamera;
+use crate::engine::camera::world_to_screen;
+
+/// Of the brush, in metres.
+pub const RADIUS_RANGE: RangeInclusive<f32> =
+    *RADIUS.start() as f32 / 100.0..=*RADIUS.end() as f32 / 100.0;
+/// While the button is held still, the brush comes down again after this time, in seconds.
+pub const AGAIN_AFTER: f32 = 0.1;
+
+/// Points on the screen.
+const SHORT: f32 = 4.0;
+/// What one press of a key makes the brush larger by, and how much a percentage goes on.
+const LARGER: f32 = 1.25;
+const PERCENT_STEP: f32 = 5.0;
+/// The straight pieces of the circle on the ground.
+const PIECES: usize = 96;
+
+pub const TOOLS: [(Tool, &str); 4] = [
+    (Tool::Raise, "Raise"),
+    (Tool::Lower, "Lower"),
+    (Tool::Smooth, "Smooth"),
+    (Tool::Flatten, "Flatten"),
+];
+
+/// Its settings stay for as long as the editor runs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SculptMode {
+    is_on: bool,
+    /// Somebody turned it on, and the world is to be selected.
+    is_new: bool,
+    pub tool: Tool,
+    /// In metres.
+    pub radius: f32,
+    /// In percent, as the two below: how much of the brush fades out.
+    pub falloff: f32,
+    pub strength: f32,
+}
+
+impl Default for SculptMode {
+    fn default() -> Self {
+        Self {
+            is_on: false,
+            is_new: false,
+            tool: Tool::Raise,
+            radius: 10.0,
+            falloff: 50.0,
+            strength: 30.0,
+        }
+    }
+}
+
+impl SculptMode {
+    pub fn is_on(&self) -> bool {
+        self.is_on
+    }
+
+    pub fn turn_on(&mut self) {
+        self.is_new = !self.is_on;
+        self.is_on = true;
+    }
+
+    pub fn turn_off(&mut self) {
+        self.is_on = false;
+    }
+
+    pub fn toggle(&mut self) {
+        match self.is_on {
+            true => self.turn_off(),
+            false => self.turn_on(),
+        }
+    }
+
+    /// Whether it was turned on since the last time.
+    pub fn take_new(&mut self) -> bool {
+        std::mem::take(&mut self.is_new)
+    }
+
+    /// A key of the viewport.
+    pub fn act(&mut self, action: Action) {
+        let percent = |value: f32, step: f32| (value + step).clamp(0.0, 100.0);
+        let radius = |radius: f32| radius.clamp(*RADIUS_RANGE.start(), *RADIUS_RANGE.end());
+        match action {
+            // To whole metres, but always to another one.
+            Action::BRUSH_SMALLER => self.radius = radius((self.radius / LARGER).ceil() - 1.0),
+            Action::BRUSH_LARGER => self.radius = radius((self.radius * LARGER).floor() + 1.0),
+            Action::BRUSH_WEAKER => self.strength = percent(self.strength, -PERCENT_STEP),
+            Action::BRUSH_STRONGER => self.strength = percent(self.strength, PERCENT_STEP),
+            Action::BRUSH_HARDER => self.falloff = percent(self.falloff, -PERCENT_STEP),
+            Action::BRUSH_SOFTER => self.falloff = percent(self.falloff, PERCENT_STEP),
+            _ => {}
+        }
+    }
+
+    /// The other way round while Shift is held, for the two tools that have one.
+    pub fn tool_with(&self, shift: bool) -> Tool {
+        match (self.tool, shift) {
+            (Tool::Raise, true) => Tool::Lower,
+            (Tool::Lower, true) => Tool::Raise,
+            (tool, _) => tool,
+        }
+    }
+
+    pub fn sculpt(&self, shift: bool) -> Sculpt {
+        Sculpt {
+            tool: self.tool_with(shift),
+            brush: Brush {
+                radius: (self.radius * 100.0).round() as u32,
+                falloff: self.falloff / 100.0,
+            },
+            strength: self.strength / 100.0,
+        }
+    }
+}
+
+/// For the corner of the picture.
+fn summary(sculpt: Sculpt) -> String {
+    let name = TOOLS.iter().find(|(it, _)| *it == sculpt.tool);
+    let name = name.map_or("", |(_, name)| *name);
+    let radius = sculpt.brush.radius as f32 / 100.0;
+    let [falloff, strength] = [sculpt.brush.falloff, sculpt.strength].map(|it| it * 100.0);
+    format!(
+        "{name} \u{b7} radius {radius:.0} m \u{b7} falloff {falloff:.0} % \u{b7} strength {strength:.0} %"
+    )
+}
+
+/// What the viewport needs to sculpt a world. There is none in a scene without ground.
+pub struct Ground<'a> {
+    pub mode: &'a mut SculptMode,
+    pub edits: &'a GroundEdits,
+}
+
+impl Ground<'_> {
+    /// What the brush does: a stroke ends as it began, whatever is set meanwhile.
+    fn sculpt(&self, shift: bool) -> Sculpt {
+        let going_on = self.edits.sculpting();
+        going_on.unwrap_or_else(|| self.mode.sculpt(shift))
+    }
+
+    /// For the corner of the picture. Nothing without the mode.
+    pub fn summary(&self, shift: bool) -> Option<String> {
+        self.mode.is_on().then(|| summary(self.sculpt(shift)))
+    }
+}
+
+/// What the mouse did with the brush in this frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrushInput {
+    /// The button went down: a stroke of this begins.
+    pub begins: Option<Sculpt>,
+    /// Where the mouse went on the ground, in metres. `None` is off the ground.
+    pub places: Vec<Option<DVec2>>,
+    pub ends: bool,
+}
+
+/// The brush under the pointer: its circle, and what it does. `is_free`: the pointer is on the
+/// picture, not on what lies over it, and the camera does not have it.
+pub fn brush(
+    ui: &mut Ui,
+    picture: Rect,
+    camera: &EditorCamera,
+    ground: &Ground,
+    is_free: bool,
+) -> Option<BrushInput> {
+    let input = &ui.ctx().input;
+    let (pressed, released) = (input.pointer_pressed, input.pointer_released);
+    let (press, pointer) = (input.press_pos, input.pointer_pos);
+    let shift = input.modifiers.contains(Modifiers::SHIFT);
+    let camera_button = input.right_down || input.middle_down;
+    let other = camera_button || input.modifiers.contains(Modifiers::ALT);
+    let begins = pressed && is_free && !other && picture.contains(press);
+    // A release outside of the window may never come.
+    let ends = released || !input.pointer_down || pointer.is_none() || camera_button;
+
+    let on_ground = |at: Pos2| {
+        let at = at - picture.min;
+        let ray = camera.ray_through(Vec2::new(at.x / picture.width(), at.y / picture.height()));
+        let to = ray.origin + (ray.direction * ray.reach).as_dvec3();
+        let hit = ground.edits.under_the_mouse().first_hit(ray.origin, to);
+        hit.map(|hit| hit.truncate())
+    };
+    let is_held = begins || ground.edits.is_sculpting();
+    let is_over = is_free && (is_held || !other);
+    let place = pointer.filter(|_| is_over).and_then(on_ground);
+    let mut way = match begins {
+        // What it did before is no part of the stroke.
+        true => vec![Some(press)],
+        false => thinned(&input.pointer_path),
+    };
+    way.retain_mut(|at| {
+        *at = at.filter(|at| is_over && picture.contains(*at));
+        is_held
+    });
+    let mut places: Vec<_> = way.into_iter().map(|at| at.and_then(on_ground)).collect();
+    // The camera can have moved.
+    if places.is_empty() {
+        places.push(place);
+    }
+    if let Some(place) = place {
+        ui.ctx_mut().set_cursor_icon(CursorIcon::Crosshair);
+        let (heights, brush) = (ground.edits.heights(), ground.sculpt(shift).brush);
+        circles(ui, picture, camera, heights, place, brush);
+    }
+    is_held.then(|| BrushInput {
+        begins: begins.then(|| ground.mode.sculpt(shift)),
+        places,
+        ends,
+    })
+}
+
+/// The way of the pointer without the steps that are too short to matter: some mice tell
+/// thousands of places in a second, and each is looked for on the ground.
+fn thinned(way: &[Option<Pos2>]) -> Vec<Option<Pos2>> {
+    let mut kept: Vec<Option<Pos2>> = Vec::new();
+    for (i, at) in way.iter().enumerate() {
+        let is_near = match (kept.last(), at) {
+            (Some(Some(last)), Some(at)) => {
+                let way = *at - *last;
+                way.x * way.x + way.y * way.y < SHORT * SHORT
+            }
+            (Some(None), None) => true,
+            _ => false,
+        };
+        if !is_near || i + 1 == way.len() {
+            kept.push(*at);
+        }
+    }
+    kept
+}
+
+/// How far the brush reaches, and inside of that how far its whole strength does.
+fn circles(
+    ui: &mut Ui,
+    picture: Rect,
+    camera: &EditorCamera,
+    ground: &Terrain,
+    at: DVec2,
+    brush: Brush,
+) {
+    let view = camera.view();
+    let area = [
+        picture.min.x,
+        picture.min.y,
+        picture.width(),
+        picture.height(),
+    ];
+    let on_picture = |place: DVec2| {
+        let place = place.as_vec2();
+        let height = ground.ground_at(place)?;
+        let [x, y] = world_to_screen(&view, place.extend(height), area).ok()?;
+        Some(Pos2::new(x, y))
+    };
+    let accent = ui.style().palette.accent_active;
+    let radius = f64::from(brush.radius) / 100.0;
+    let whole = radius * (1.0 - f64::from(brush.falloff));
+    // The inner one has gaps of two pieces.
+    for (radius, dash) in [(radius, PIECES), (whole, 2)] {
+        if radius <= 0.0 {
+            continue;
+        }
+        let places = (0..=PIECES).map(|i| {
+            let angle = std::f64::consts::TAU * i as f64 / PIECES as f64;
+            on_picture(at + DVec2::from_angle(angle) * radius)
+        });
+        let places: Vec<_> = places.collect();
+        // Dark on both sides, or it is lost on bright ground, and on orange.
+        for (width, color) in [(4.0, Color::BLACK.with_alpha(0.55)), (2.0, accent)] {
+            for (i, piece) in places.windows(2).enumerate() {
+                if let ([Some(from), Some(to)], 0) = (piece, i / dash % 2) {
+                    ui.painter().line_segment(*from, *to, width, color);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_keys_stay_in_the_range_and_always_do_something() {
+        let mut mode = SculptMode::default();
+        let mut sizes = Vec::new();
+        for _ in 0..40 {
+            mode.act(Action::BRUSH_SMALLER);
+        }
+        assert_eq!(mode.radius, *RADIUS_RANGE.start());
+        while mode.radius < *RADIUS_RANGE.end() {
+            sizes.push(mode.radius);
+            mode.act(Action::BRUSH_LARGER);
+            assert!(mode.radius > sizes[sizes.len() - 1], "{sizes:?}");
+        }
+        assert_eq!(mode.sculpt(false).brush.radius, *RADIUS.end());
+        for _ in 0..30 {
+            mode.act(Action::BRUSH_WEAKER);
+            mode.act(Action::BRUSH_SOFTER);
+        }
+        assert_eq!((mode.strength, mode.falloff), (0.0, 100.0));
+        for _ in 0..30 {
+            mode.act(Action::BRUSH_STRONGER);
+            mode.act(Action::BRUSH_HARDER);
+        }
+        assert_eq!((mode.strength, mode.falloff), (100.0, 0.0));
+    }
+
+    #[test]
+    fn shift_turns_raise_and_lower_round() {
+        let mut mode = SculptMode::default();
+        let tools = [Tool::Lower, Tool::Raise, Tool::Smooth, Tool::Flatten];
+        for ((tool, name), other) in TOOLS.into_iter().zip(tools) {
+            mode.tool = tool;
+            assert_eq!(mode.sculpt(true).tool, other);
+            assert_eq!(mode.sculpt(false).tool, tool);
+            assert_eq!(
+                summary(mode.sculpt(false)),
+                format!("{name} \u{b7} radius 10 m \u{b7} falloff 50 % \u{b7} strength 30 %")
+            );
+        }
+    }
+
+    #[test]
+    fn short_steps_of_the_mouse_are_left_out() {
+        let at = |x: f32| Some(Pos2::new(x, 5.0));
+        // The last one counts always, and so does each time that it leaves the window.
+        let way = [
+            at(0.0),
+            at(1.0),
+            at(3.0),
+            at(4.0),
+            None,
+            None,
+            at(5.0),
+            at(6.0),
+        ];
+        let kept = [at(0.0), at(4.0), None, at(5.0), at(6.0)];
+        assert_eq!(thinned(&way), kept);
+        assert_eq!(thinned(&[]), []);
+    }
+
+    #[test]
+    fn it_is_new_once() {
+        let mut mode = SculptMode::default();
+        mode.toggle();
+        assert!(mode.is_on() && mode.take_new() && !mode.take_new());
+        mode.turn_on();
+        assert!(!mode.take_new());
+        mode.toggle();
+        assert!(!mode.is_on() && !mode.take_new());
+    }
+}

@@ -12,7 +12,7 @@ default = ["graph-scripting"]
 # Runtime HUD: crusty-gui without any editor machinery.
 hud = ["dep:crusty-gui"]
 # Editor UI is crusty-gui.
-editor = ["hud", "dep:windows-sys", "dep:transform-gizmo", "dep:arboard", "dep:notify", "dep:shaderc", "dep:resvg", "dep:csv", "asset-disk"]
+editor = ["hud", "dep:windows-sys", "dep:transform-gizmo", "dep:arboard", "dep:notify", "dep:shaderc", "dep:resvg", "dep:csv", "dep:base64", "asset-disk"]
 # Alias kept for muscle memory — crusty-gui is the only editor UI.
 crusty = ["editor"]
 # Registers the node_graph test/demo node set in the editor (Task 40) —
@@ -108,6 +108,9 @@ mint = "0.5"
 
 # Tables for a spreadsheet, and back (editor only)
 csv = { version = "1.3", optional = true }
+
+# Heights in the copy of an unsaved scene, which is a text (editor only)
+base64 = { version = "0.22", optional = true }
 
 # Clipboard support (editor only)
 arboard = { version = "3.4", optional = true }

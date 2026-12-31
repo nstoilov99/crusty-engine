@@ -53,6 +53,9 @@ fn check_tables(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// Of the new files of a scene, how many are printed. A stroke of the brush makes fewer.
+const MOST_NAMES: usize = 100;
+
 /// Cooks the collision of these scenes, or of all.
 fn cook_scenes(scenes: &[String]) -> Result<(), String> {
     if let Some(("--explain", scenes)) = scenes.split_first().map(|(a, rest)| (a.as_str(), rest)) {
@@ -70,12 +73,19 @@ fn cook_scenes(scenes: &[String]) -> Result<(), String> {
     for scene in scenes.iter().chain(&all) {
         let cooked = collision::cook(&game, scene, &|_| {})?;
         let new = cooked.written.iter().filter(|name| name.ends_with(".ccol"));
+        let new: Vec<&str> = new.map(String::as_str).collect();
         let state = match cooked.ran {
-            true => format!("cooked, {} new", new.count()),
+            true => format!("cooked, {} new", new.len()),
             false => "nothing changed".to_string(),
         };
         let cells = cooked.manifest.chunks.len();
         println!("{scene}: {cells} cells, {:016x}, {state}", cooked.hash());
+        for name in new.iter().take(MOST_NAMES) {
+            println!("  new: {name}");
+        }
+        if let Some(more) = new.len().checked_sub(MOST_NAMES).filter(|it| *it > 0) {
+            println!("  and {more} more");
+        }
         for warning in &cooked.warnings {
             println!("  warning: {warning}");
         }

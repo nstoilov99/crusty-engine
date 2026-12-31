@@ -17,13 +17,14 @@ use crate::engine::rendering::rendering_3d::{
 };
 use game_shared::collision::LoadedChunk;
 use game_shared::hash::fnv1a_64;
-use game_shared::terrain::sector_of;
+use game_shared::terrain::{sector_of, Terrain};
 use game_shared::world_grid;
 use glam::{IVec2, Vec3};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
 
+use super::changes::{Change, Changed, StagedPiece};
 use super::ground::{Ground, Piece};
 use super::props::{PropJob, Props};
 use super::sectors::{Sectors, Wanted};
@@ -31,9 +32,9 @@ use super::streamer::{diff_ops, Fault, LoadedWorld, Part, StreamOps, WorldStream
 
 // ---------------------------------------------------------------- workers
 
-/// What a worker makes of one cell, or of one sector if it is the props. The main thread is
+/// What a worker makes, of one cell, or of one sector if it is the props. The main thread is
 /// left with giving it its place.
-enum Work {
+pub(super) enum Work {
     /// The mesh of the ground.
     CellMesh {
         ground: Arc<Ground>,
@@ -45,26 +46,36 @@ enum Work {
     Chunk { path: String, hash: Option<u64> },
     /// The small ones of a sector.
     Props(PropJob),
+    /// The ground with other heights.
+    Change {
+        ground: Arc<Ground>,
+        heights: Terrain,
+        pieces: Vec<Piece>,
+        whole: bool,
+        geometry: Arc<GeometryStore>,
+    },
 }
 
 struct Job {
     id: u64,
+    /// The cell, if it is for one.
     coord: IVec2,
     work: Work,
 }
 
-enum Made {
+pub(super) enum Made {
     CellMesh(Result<StagedGpuMesh, String>),
     Chunk(Result<Box<LoadedChunk>, String>),
     Props(Result<StagedProps, String>),
+    Change(Result<Changed, String>),
 }
 
-struct Done {
-    id: u64,
+pub(super) struct Done {
+    pub(super) id: u64,
     /// The first update that may use it.
-    due: u64,
-    coord: IVec2,
-    made: Made,
+    pub(super) due: u64,
+    pub(super) coord: IVec2,
+    pub(super) made: Made,
 }
 
 impl Job {
@@ -76,9 +87,17 @@ impl Job {
                 whole,
                 geometry,
             } => Made::CellMesh(guarded(|| {
-                let mesh = ground.mesh(Piece::Cell(coord)).ok_or("no heights")?;
-                let mesh = if whole { mesh.whole() } else { mesh };
-                StagedGpuMesh::of_ground(&mesh, &geometry).map_err(|e| e.to_string())
+                let staged = StagedPiece::new(&ground, Piece::Cell(coord), whole, &geometry);
+                staged.map(|staged| staged.mesh)
+            })),
+            Work::Change {
+                ground,
+                heights,
+                pieces,
+                whole,
+                geometry,
+            } => Made::Change(guarded(|| {
+                Changed::new(&ground, heights, pieces, whole, &geometry)
             })),
             Work::Chunk { path, hash } => {
                 Made::Chunk(guarded(|| read_chunk(&path, hash).map(Box::new)))
@@ -209,6 +228,7 @@ pub struct Runtime {
     pub(super) sectors: Sectors,
     /// If the world has some, and they could be loaded.
     pub(super) props: Option<Props>,
+    pub(super) change: Change,
 
     // Collision chunks
     resident_chunks: HashSet<IVec2>,
@@ -218,7 +238,7 @@ pub struct Runtime {
     /// Verified results waiting for budget.
     ready: VecDeque<Done>,
     /// How many updates there were.
-    frame: u64,
+    pub(super) frame: u64,
     /// Whether the last update wanted something that was not there.
     loading: bool,
 
@@ -260,6 +280,7 @@ impl Runtime {
                 let props = self.props.as_ref();
                 props.is_some_and(|it| it.is_asked(done.coord, done.id))
             }
+            Made::Change(_) => self.change.is_job(done.id),
         }
     }
 
@@ -274,7 +295,7 @@ impl Runtime {
     }
 
     /// The number that its result comes with.
-    fn start(&mut self, coord: IVec2, work: Work) -> u64 {
+    pub(super) fn start(&mut self, coord: IVec2, work: Work) -> u64 {
         let id = self.next_request_id;
         self.next_request_id += 1;
         self.workers().start(Job { id, coord, work });
@@ -305,10 +326,11 @@ impl WorldStreamer {
         self.runtime.ready.len()
     }
 
-    /// Whether a sector near the camera does not show its cells or its props yet, or collision around the
-    /// player is not there. What failed to load does not count.
+    /// Whether a sector near the camera does not show its cells or its props yet, the ground
+    /// does not have its new heights, or collision around the player is not there. What failed
+    /// to load does not count.
     pub fn is_loading(&self) -> bool {
-        self.runtime.loading
+        self.runtime.loading || self.runtime.change.is_under_way()
     }
 
     /// How many sectors near the camera wait for their cells or their props.
@@ -346,6 +368,7 @@ impl WorldStreamer {
 
         let zone_changed = self.update_zone(center_cell);
         if !std::mem::replace(&mut self.runtime.has_begun, true) {
+            self.end_change();
             self.show_sectors(ctx);
             self.show_props(ctx);
         }
@@ -354,6 +377,14 @@ impl WorldStreamer {
         };
 
         self.runtime.frame += 1;
+        // First, for the new ground says which sectors are near.
+        self.collect_results();
+        self.finish_change(ctx);
+        self.start_change(ctx.geometry);
+        if self.synchronous {
+            self.collect_results();
+            self.finish_change(ctx);
+        }
         let rt = &mut self.runtime;
         rt.sectors.look_around(views, self.whole_ground);
         if let Some(props) = &mut rt.props {
@@ -402,18 +433,25 @@ impl WorldStreamer {
     }
 
     /// Goes on with `new`, which is the same world cooked again: its cells stay, and only
-    /// chunks that are others are read again, or that failed. False if more of it changed;
-    /// then it has to be loaded anew.
-    pub fn replace_chunks(&mut self, new: LoadedWorld, ctx: &mut StreamingCtx<'_>) -> bool {
+    /// chunks that are others are read again, or that failed. It also keeps its heights: give
+    /// it others with [`set_heights`](Self::set_heights). False if more of it changed; then it
+    /// has to be loaded anew.
+    pub fn replace_chunks(&mut self, mut new: LoadedWorld, ctx: &mut StreamingCtx<'_>) -> bool {
         let is_same = |old: &&LoadedWorld| {
+            let [now, then] = [*old, &new].map(|world| {
+                let sectors = world.ground.heights().sectors();
+                sectors.map(|(at, sector)| (at, sector.material()))
+            });
             old.name == new.name
                 && old.manifest == new.manifest
-                && old.ground == new.ground
+                && now.eq(then)
                 && old.large_props == new.large_props
         };
         let Some(old) = self.world.as_ref().filter(is_same) else {
             return false;
         };
+        // Whoever has a copy of its heights shares the sectors with it.
+        new.ground = old.ground.clone();
         let is_other = |at: &IVec2| old.cooked_chunks.get(at) != new.cooked_chunks.get(at);
         let mut others = self.runtime.resident_chunks.clone();
         others.retain(is_other);
@@ -444,7 +482,9 @@ impl WorldStreamer {
             usize::MAX
         } else {
             let max = self.config.max_in_flight;
-            max.saturating_sub(rt.workers().under_way)
+            // A change of the ground has a place of its own, or a brush would leave none.
+            let changes = usize::from(rt.change.has_job());
+            (max + changes).saturating_sub(rt.workers().under_way)
         };
         for &coord in chunk_loads {
             if room == 0 {
@@ -507,7 +547,10 @@ impl WorldStreamer {
         for mut done in rt.workers().finished(synchronous) {
             if rt.is_wanted(&done) {
                 done.due = rt.frame + u64::from(self.slow);
-                rt.ready.push_back(done);
+                match done.made {
+                    Made::Change(_) => rt.change.ready = Some(done),
+                    _ => rt.ready.push_back(done),
+                }
             }
         }
         in_order(&mut rt.ready, rt.frame);
@@ -533,7 +576,7 @@ impl WorldStreamer {
             } else if let Some(done) = is_due.then(|| rt.ready.pop_front()).flatten() {
                 let sector = match done.made {
                     Made::CellMesh(_) => Some(sector_of(done.coord)),
-                    Made::Chunk(_) | Made::Props(_) => None,
+                    Made::Chunk(_) | Made::Props(_) | Made::Change(_) => None,
                 };
                 self.apply_load(done, ctx);
                 // Its last cell has come.
@@ -566,6 +609,8 @@ impl WorldStreamer {
                     rt.warn(format!("props of sector {coord}: {e}"));
                 }
             }
+            // It has its own way: `finish_change`.
+            Made::Change(_) => {}
             Made::Chunk(chunk) => {
                 rt.chunks_in_flight.remove(&coord);
                 match chunk {
@@ -594,6 +639,7 @@ impl WorldStreamer {
     /// releases meshes, removes chunks, cancels in-flight IO. Must run
     /// before scene swaps, tab parking, and asset hot-reload rebuilds.
     pub fn flush(&mut self, ctx: &mut StreamingCtx<'_>) {
+        self.end_change();
         self.remove_sectors(ctx);
         self.remove_props(ctx);
         self.runtime.has_begun = false;

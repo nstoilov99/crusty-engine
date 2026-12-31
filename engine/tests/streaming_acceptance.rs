@@ -382,14 +382,21 @@ fn a_world_that_is_cooked_again_keeps_its_cells() {
 
     let zone = |new: &mut LoadedWorld| new.manifest.cells[0].zone_id += 1;
     assert!(!replace(&mut h, &zone), "its zones are others");
-    let flat = |new: &mut LoadedWorld| {
-        let mut terrain = new.ground.heights().clone();
-        let material = terrain.sector(IVec2::ZERO).expect("one").material();
-        let flat = Sector::new(material, |_, _| 0.0);
-        terrain.insert(IVec2::ZERO, flat);
-        new.ground = Arc::new(Ground::new(terrain));
+    let with = |material: Option<&str>| {
+        let material = material.map(str::to_string);
+        move |new: &mut LoadedWorld| {
+            let mut terrain = new.ground.heights().clone();
+            let old = terrain.sector(IVec2::ZERO).expect("one").material();
+            let flat = Sector::new(material.as_deref().unwrap_or(old), |_, _| 0.0);
+            terrain.insert(IVec2::ZERO, flat);
+            new.ground = Arc::new(Ground::new(terrain));
+        }
     };
-    assert!(!replace(&mut h, &flat), "what is drawn is another");
+    assert!(!replace(&mut h, &with(Some("b"))), "it looks different");
+    // Somebody may have edited it, and says what it is to be.
+    let before = h.streamer.heights().cloned();
+    assert!(replace(&mut h, &with(None)));
+    assert_eq!(h.streamer.heights().cloned(), before);
     h.flush();
 }
 
@@ -542,8 +549,8 @@ fn a_world_without_its_heights_loads_its_props_once() {
         return;
     };
     let scene = with_props("props_bare", |manifest, _| {
-        for sector in &mut manifest.sectors {
-            sector.heights = "props_bare/none.heights".into();
+        for (i, sector) in manifest.sectors.iter_mut().enumerate() {
+            sector.heights = format!("props_bare/none_{i}.heights");
         }
     });
     let mut h = Harness::of(&scene, geometry);

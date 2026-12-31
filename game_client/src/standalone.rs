@@ -21,7 +21,7 @@ use rust_engine::engine::input::gamepad::GamepadState;
 use rust_engine::engine::input::host_input::HostInput;
 use rust_engine::engine::input::input_file;
 use rust_engine::engine::input::subsystem::InputSubsystem;
-use rust_engine::engine::physics::PhysicsSettings;
+use rust_engine::engine::physics::{PhysicsSettings, PhysicsWorld};
 use rust_engine::engine::plugins::ProjectPlugins;
 use rust_engine::engine::rendering::frame_packet::FramePacket;
 use rust_engine::engine::rendering::render_thread::{RenderThread, RenderThreadConfig};
@@ -824,6 +824,9 @@ impl StandaloneApp {
             if let Some(why) = self.world_streamer.recent_warnings().next() {
                 smoke.fail(format!("streamer: {why}"));
             }
+        }
+        if let Some(physics) = self.game_world.resource_mut::<PhysicsWorld>() {
+            self.world_streamer.lay_ground(physics);
         }
         if let Some(event) = output.zone_changed {
             println!(

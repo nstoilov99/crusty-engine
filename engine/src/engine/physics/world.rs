@@ -18,15 +18,15 @@ use rapier3d::prelude::{
     IntegrationParameters, IslandManager, MultibodyJointSet, NarrowPhase, PhysicsPipeline,
     QueryFilter, QueryPipeline, Ray, RigidBodyBuilder, RigidBodyHandle, RigidBodySet, SharedShape,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 // TODO(CRU-102): Rapier's own types are glam from 0.32 on. The upgrade removes these
 // four and their copies in `game_shared/src/collision/store.rs`.
-fn to_na(v: Vec3) -> Vector3<f32> {
+pub(super) fn to_na(v: Vec3) -> Vector3<f32> {
     Vector3::new(v.x, v.y, v.z)
 }
 
-fn from_na(v: &Vector3<f32>) -> Vec3 {
+pub(super) fn from_na(v: &Vector3<f32>) -> Vec3 {
     Vec3::new(v.x, v.y, v.z)
 }
 
@@ -136,6 +136,8 @@ pub struct PhysicsWorld {
     pub(super) prev_poses: HashMap<RigidBodyHandle, Isometry3<f32>>,
     /// What each body was made from: see [`Self::follow`].
     pub(super) made: HashMap<RigidBodyHandle, Recipe>,
+    /// By row and column of its cell: see [`Self::lay_ground`].
+    pub(super) ground: BTreeMap<(i32, i32), RigidBodyHandle>,
 }
 
 impl PhysicsWorld {
@@ -158,6 +160,7 @@ impl PhysicsWorld {
             fixed_dt: 1.0 / 60.0,
             prev_poses: HashMap::new(),
             made: HashMap::new(),
+            ground: BTreeMap::new(),
         }
     }
 

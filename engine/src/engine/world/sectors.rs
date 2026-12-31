@@ -193,6 +193,50 @@ impl Sectors {
         there.map(|(at, _)| place(*at))
     }
 
+    /// The pieces whose meshes have a place on the GPU, whether something shows them or not.
+    pub(super) fn with_mesh(&self) -> impl Iterator<Item = Piece> + '_ {
+        let own = self.all.iter().filter(|(_, sector)| sector.has_mesh);
+        let own = own.map(|(at, _)| Piece::Sector(place(*at)));
+        let cells = self.cells();
+        let there = cells.filter(|(_, cell)| matches!(cell, Cell::Loaded | Cell::Shown(_)));
+        own.chain(there.map(|(at, _)| Piece::Cell(at)))
+    }
+
+    pub(super) fn has_mesh(&self, piece: Piece) -> bool {
+        match piece {
+            Piece::Sector(at) => self.all.get(&key(at)).is_some_and(|it| it.has_mesh),
+            Piece::Cell(at) => {
+                let sector = self.all.get(&key(sector_of(at)));
+                let cell = sector.and_then(|sector| sector.cells.get(&key(at)));
+                matches!(cell, Some(Cell::Loaded | Cell::Shown(_)))
+            }
+        }
+    }
+
+    pub(super) fn set_measured(&mut self, at: IVec2, bounds: Aabb, error: f32) {
+        if let Some(sector) = self.all.get_mut(&key(at)) {
+            (sector.bounds, sector.error) = (bounds, error);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn measured(&self, at: IVec2) -> Option<(Aabb, f32)> {
+        let sector = self.all.get(&key(at))?;
+        Some((sector.bounds, sector.error))
+    }
+
+    pub(super) fn asked_cells(&self) -> impl Iterator<Item = IVec2> + '_ {
+        let asked = self.cells().filter(|(_, it)| matches!(it, Cell::Asked(_)));
+        asked.map(|(at, _)| at)
+    }
+
+    /// What its job makes is not wanted any more.
+    pub(super) fn ask_again(&mut self, at: IVec2) {
+        if let Some(cell @ Cell::Asked(_)) = self.cell(at) {
+            *cell = Cell::Absent;
+        }
+    }
+
     pub(super) fn failed(&mut self, cell: IVec2) {
         if let Some(sector) = self.all.get_mut(&key(sector_of(cell))) {
             sector.has_failed = true;
@@ -253,9 +297,8 @@ impl WorldStreamer {
                 warnings.push(format!("sector {at}: GPU upload failed: {e}"));
             }
             let has_mesh = placed.is_ok();
-            let from = (self.offset + piece.origin()).extend(0.0);
             let sector = Sector {
-                bounds: Aabb::new(bounds.min + from, bounds.max + from),
+                bounds: piece.placed(bounds, self.offset),
                 error,
                 has_mesh,
                 is_near: false,
@@ -322,6 +365,7 @@ impl WorldStreamer {
         if let Some(cell) = self.runtime.sectors.cell(at) {
             *cell = Cell::Loaded;
         }
+        self.runtime.change.cell_came(at);
         Ok(())
     }
 

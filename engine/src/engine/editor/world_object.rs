@@ -18,11 +18,12 @@ pub struct WorldObjectInfo {
     pub current_zone: Option<u32>,
     pub in_flight: usize,
     pub ready: usize,
-    pub worst_ms: f32,
+    /// Left out headless, where the pictures of two runs are compared.
+    pub worst_ms: Option<f32>,
 }
 
 impl WorldObjectInfo {
-    pub fn from_streamer(streamer: &WorldStreamer) -> Option<Self> {
+    pub fn from_streamer(streamer: &WorldStreamer, is_headless: bool) -> Option<Self> {
         let world = streamer.world()?;
         let mut chars = world.name.rsplit('/').next().unwrap_or_default().chars();
         let name = match chars.next() {
@@ -40,7 +41,7 @@ impl WorldObjectInfo {
             current_zone: streamer.current_zone(),
             in_flight: streamer.in_flight_count(),
             ready: streamer.ready_queue_depth(),
-            worst_ms: streamer.worst_frame_ms(),
+            worst_ms: (!is_headless).then(|| streamer.worst_frame_ms()),
         })
     }
 }
