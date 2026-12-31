@@ -74,8 +74,10 @@ pub struct HudTarget {
     pub hp: f32,
     pub hp_max: f32,
     pub alive: bool,
-    /// With the time in the target's zone.
-    pub cast: Option<(game_client_net::ActiveCastView, u64)>,
+    /// `None` also before the clock of the target's zone is known.
+    pub cast: Option<game_client_net::ActiveCastView>,
+    /// The time in the target's zone.
+    pub now_us: u64,
 }
 
 impl NetSession {
@@ -363,14 +365,15 @@ impl NetSession {
         let server_now_us = own_zone.map_or(0, |zone| self.hud_now(zone));
         let target = self.target.and_then(|target| {
             let row = self.replication.row(target)?;
-            let now = Some(self.hud_now(row.zone_id)).filter(|now| *now > 0);
+            let now_us = self.hud_now(row.zone_id);
             let combat = self.replication.combat_state(target)?;
             Some(HudTarget {
                 label: target.id.to_string(),
                 hp: combat.hp,
                 hp_max: combat.hp_max,
                 alive: combat.alive,
-                cast: self.client.active_cast_of(row).zip(now),
+                cast: self.client.active_cast_of(row).filter(|_| now_us > 0),
+                now_us,
             })
         });
         HudState {

@@ -137,8 +137,9 @@ impl Flags {
 pub(crate) struct Interest {
     /// Everybody in full in the 3×3 cells around it, and beyond those only where they are.
     pub anchor: IVec2,
-    /// Of the world that says which of those cells the zone has.
-    pub world: u64,
+    /// Counts the changes of the world's zones. With other zones the same anchor may ask
+    /// for other cells. 0 where one plays, whose zone is asked for all of them.
+    pub zones_revision: u64,
     /// Whose cooldowns: one's own, where one plays.
     pub cooldowns_of: Option<u64>,
 }

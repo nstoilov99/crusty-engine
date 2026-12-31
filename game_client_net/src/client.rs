@@ -640,7 +640,7 @@ impl SpacetimeNetClient {
         if let Some(own) = &mut self.own {
             let interest = Interest {
                 anchor,
-                world: 0,
+                zones_revision: 0,
                 cooldowns_of: Some(entity_id),
             };
             own.ask_for(interest, |_| true);

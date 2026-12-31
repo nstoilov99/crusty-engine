@@ -400,7 +400,7 @@ impl Bot {
                     self.alive = alive;
                     self.in_world = true;
                 }
-                NetEvent::ClockSample(sample) => {
+                NetEvent::ClockSample(sample) if Some(sample.zone_id) == self.client.zone_id() => {
                     let window = self.open_ping.take().and_then(|sent| windows.at(sent));
                     if let Some(window) = window {
                         window.round_trip(sample.rtt_us);

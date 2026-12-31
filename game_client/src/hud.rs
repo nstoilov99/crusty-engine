@@ -162,10 +162,10 @@ fn target_frame(p: &mut Painter, t: &HudTarget, abilities: Option<&Abilities>) {
         HP_COL,
         &label,
     );
-    if let Some((cast, now_us)) = &t.cast {
+    if let Some(cast) = &t.cast {
         let dur = cast.finish_us.saturating_sub(cast.start_us);
         if dur > 0 {
-            let frac = now_us.saturating_sub(cast.start_us) as f32 / dur as f32;
+            let frac = t.now_us.saturating_sub(cast.start_us) as f32 / dur as f32;
             bar(
                 p,
                 frame_bar_rect(panel, 1),

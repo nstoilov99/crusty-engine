@@ -212,7 +212,7 @@ impl Neighbour {
                     let area = &world.areas[&zone_id];
                     let interest = Interest {
                         anchor,
-                        world: world.revision,
+                        zones_revision: world.revision,
                         cooldowns_of: None,
                     };
                     link.ask_for(interest, |cell| area.contains(&cell.into()));
