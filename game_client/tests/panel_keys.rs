@@ -1012,6 +1012,12 @@ fn f11_resumes_the_graph_it_is_pressed_on_and_is_full_size_elsewhere() {
         "Tap(key: F11)",
         r#"AssertWidget(widget: "dock/GRAPH/Resume", exists: false)"#,
         r#"AssertWidget(widget: "dock/viewport:0/full size", checked: false)"#,
+        // Which object it shows the run of. The first click is for the layout of graphs.
+        r#"Click(widget: "dock/GRAPH/background")"#,
+        r#"Click(widget: "dock/GRAPH/instance")"#,
+        "AssertNamed",
+        r#"Click(widget: "dock/GRAPH/follow selection")"#,
+        r#"AssertWidget(widget: "dock/GRAPH/follow selection", exists: false)"#,
     ]
     .map(on_graph);
     run(&dir, &steps.each_ref().map(String::as_str));

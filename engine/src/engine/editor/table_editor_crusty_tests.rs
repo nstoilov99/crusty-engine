@@ -12,7 +12,7 @@ use schema::Data;
 
 use super::asset_browser::AssetBrowserPanel;
 use super::table_csv::text_of;
-use super::table_editor::TableEditorState;
+use super::table_editor::{SortBy, TableDialog, TableEditorState};
 use super::table_editor_crusty::{table_editor_panel, TableEditorPanelCtx};
 use super::table_editor_tests::beasts;
 use super::table_samples::{self, Beast, Climate};
@@ -696,6 +696,112 @@ fn ten_thousand_rows_are_no_work_to_draw() {
     time("save", &mut |s| s.state.save(&s.file.clone()).unwrap());
     assert_eq!(s.state.shown().len(), 100);
     assert!(s.has("rows/beast_9900/weight") && !s.has("rows/beast_0099/weight"));
+}
+
+/// By their keys: those that cross the body of the grid, and no other one.
+#[test]
+fn only_the_rows_in_view_are_laid_out() {
+    let mut s = screen!("ui_in_view", &table_samples::beasts(10_000));
+    let (mut height, mut counts) = (None, Vec::new());
+    let mut check = |s: &mut Screen, first: Option<usize>, last: Option<usize>| {
+        s.wait();
+        let all = s.rows();
+        let tree = s.ctx.ui_tree().unwrap();
+        let cells = tree.widgets.iter().filter_map(|it| {
+            let (row, field) = it.path.strip_prefix("rows/")?.split_once('/')?;
+            (field == "legs").then_some((row, it.rect))
+        });
+        let cells: Vec<_> = cells.collect();
+        let from = all.iter().position(|key| key == cells[0].0).unwrap();
+        let expected = all[from..].iter().take(cells.len());
+        assert!(cells.iter().map(|(row, _)| row).eq(expected), "{cells:?}");
+        // Of a row that is just in view, its cells may be just outside.
+        let gap = cells[2].1.min.y - cells[1].1.max.y;
+        assert!(
+            cells.iter().all(|(_, rect)| rect.height() > -gap),
+            "{cells:?}"
+        );
+        let next = cells.windows(2).map(|two| two[1].1.min.y - two[0].1.max.y);
+        assert!(
+            next.into_iter().all(|it| (it - gap).abs() < 0.1),
+            "{cells:?}"
+        );
+        // They fill it, wherever it is scrolled to.
+        let (top, bottom) = (cells[0].1.min.y, cells[cells.len() - 1].1.max.y);
+        let height = *height.get_or_insert(bottom - top);
+        assert!((bottom - top - height).abs() < gap + 0.5, "{cells:?}");
+        assert!(first.is_none_or(|it| it == from), "{from}");
+        assert!(last.is_none_or(|it| it + 1 == from + cells.len()), "{from}");
+        counts.push(cells.len());
+    };
+    let scroll = |s: &mut Screen, lines: f32| {
+        let over = s
+            .ctx
+            .widget_point("rows")
+            .unwrap_or(Pos2::new(300.0, 300.0));
+        s.frame(Modifiers::empty(), vec![Event::PointerMoved(over)]);
+        let lines = Event::Scroll(Vec2::new(0.0, lines));
+        s.frame(Modifiers::empty(), vec![lines]);
+    };
+    check(&mut s, Some(0), None);
+    // Half a row is one more.
+    scroll(&mut s, -0.5);
+    check(&mut s, Some(0), None);
+    scroll(&mut s, -5000.0);
+    check(&mut s, None, None);
+    scroll(&mut s, -1e6);
+    check(&mut s, None, Some(9_999));
+    // By another order, those that are there now.
+    s.state.view.sort = Some((SortBy::Key, true));
+    check(&mut s, None, Some(9_999));
+    scroll(&mut s, 1e6);
+    check(&mut s, Some(0), None);
+    assert_eq!(s.rows()[0], "beast_9999");
+    assert!(
+        counts[1] >= counts[0] && counts.iter().all(|it| *it < 40),
+        "{counts:?}"
+    );
+}
+
+/// A CSV file cannot have it, so there is none, and none is read.
+#[test]
+fn a_table_with_an_unknown_field_says_why_it_has_no_csv() {
+    let mut s = screen!("ui_no_csv", &three());
+    let file = s.file.with_extension("csv");
+    let good = super::table_csv::write(s.state.table()).unwrap();
+    let text = std::fs::read_to_string(&s.file).unwrap();
+    let text = text.replacen("legs: 8", "legs: 8, wings: 2", 1);
+    assert!(text.contains("wings"));
+    std::fs::write(&s.file, &text).unwrap();
+    let types = [TableType::of::<Beast>()];
+    s.state = TableEditorState::open(&s.file, s.state.table().ty().path, &types).unwrap();
+    let why = "no CSV file can have a field that this version does not know";
+    let _ = std::fs::remove_file(&file);
+    for writes in [true, false] {
+        s.click(if writes { "Export" } else { "Import" });
+        s.key(Key::Char('a'), Modifiers::CTRL);
+        s.write(&file.display().to_string());
+        s.tap(Key::Enter);
+        let said = match (&s.state.dialog, s.state.messages.last()) {
+            (Some(TableDialog::Import { found, .. }), _) => found.as_ref().err().unwrap().join(" "),
+            (_, Some(Err(said))) => said.clone(),
+            other => panic!("{:?}", other.1),
+        };
+        assert!(
+            said.contains(why) && said.contains("wings") && said.contains("crab"),
+            "{said}"
+        );
+        assert!(writes != file.exists(), "it is not written");
+        std::fs::write(&file, &good).unwrap();
+    }
+    assert!(!s.state.is_dirty());
+    s.tap(Key::Escape);
+    s.state.save(&s.file.clone()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&s.file).unwrap(),
+        s.state.table().write()
+    );
+    assert!(s.state.table().write().contains("wings: 2"));
 }
 
 /// Only what is saved and right goes to a server.
