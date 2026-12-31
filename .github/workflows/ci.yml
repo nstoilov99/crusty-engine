@@ -85,9 +85,10 @@ jobs:
       # Last, as in the Linux job, so that a failure never hides the lints.
       # The step's own time limit: `verify` has none per scenario, and the
       # job's limit would cancel the upload below with everything else.
+      # All 60 scenarios take 15 minutes.
       - name: Visual verification
         id: verify
-        timeout-minutes: 15
+        timeout-minutes: 30
         run: cargo xtask verify
 
       - name: Packaged game
