@@ -264,30 +264,29 @@ mod tests {
     }
 
     #[test]
-    fn it_ends_when_something_else_is_selected_or_the_game_starts() {
+    fn it_ends_when_something_else_is_selected() {
         let mut world = World::new();
         let runner = GraphRunner::new("graphs/t.graph");
         let button = world.spawn((runner, EntityGuid::new()));
         let door = world.spawn((EntityGuid::new(),));
         let mut selection = Selection::new();
-        let mut stays = |world: &World, selected: Option<Entity>, can_edit| {
+        let mut stays = |world: &World, selected: Option<Entity>| {
             selection.clear();
             selected.into_iter().for_each(|e| selection.select(e));
             let mut panel = InspectorPanel::new();
             panel.object_pick = Some(pick(world, button));
             let registry = ComponentRegistry::engine();
             // Not the one that was shown before.
-            panel.check_shown(&registry, world, &selection, can_edit);
+            panel.check_shown(&registry, world, &selection);
             panel.object_pick = Some(pick(world, button));
-            panel.check_shown(&registry, world, &selection, can_edit);
+            panel.check_shown(&registry, world, &selection);
             panel.object_pick.is_some()
         };
-        assert!(stays(&world, Some(button), true));
-        assert!(!stays(&world, Some(button), false));
-        assert!(!stays(&world, Some(door), true));
-        assert!(!stays(&world, None, true));
+        assert!(stays(&world, Some(button)));
+        assert!(!stays(&world, Some(door)));
+        assert!(!stays(&world, None));
         world.remove_one::<GraphRunner>(button).expect("there");
-        assert!(!stays(&world, Some(button), true), "without its component");
+        assert!(!stays(&world, Some(button)), "without its component");
     }
 
     #[test]

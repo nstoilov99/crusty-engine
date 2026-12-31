@@ -215,3 +215,111 @@ fn a_plugin_has_a_panel_and_a_page() {
     ];
     run(&dir, &steps);
 }
+
+/// While the game runs its values can be changed in the Inspector, and Stop takes that back.
+#[test]
+fn a_value_is_changed_while_the_game_runs_and_is_back_after_it() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let scene = "scenes/locomotion_demo.scene";
+    let dir = project("panels-edit-in-play", &[scene]);
+    let before = content(&dir, scene);
+    let height = "dock/inspector/Transform/Position/z";
+    let click = format!(r#"Click(widget: "{height}")"#);
+    let is = |value: &str| format!(r#"AssertWidget(widget: "{height}", value: "{value}")"#);
+    let find = r#"Click(widget: "dock/hierarchy/search")"#;
+    let filter = r#"Click(widget: "dock/inspector/filter")"#;
+    let floor = r#"Click(widget: "dock/hierarchy/entities/Floor")"#;
+    let grounded = |on: bool| {
+        let field = "dock/inspector/Live/Character Movement/Grounded";
+        format!(r#"AssertWidget(widget: "{field}", checked: {on})"#)
+    };
+    let all = r#"Tap(key: KeyA, with: [ControlLeft])"#;
+    let steps = [
+        floor,
+        &is("-0.5"),
+        r#"Tap(key: F5)"#,
+        // The mouse is the game's until then.
+        r#"Tap(key: F8)"#,
+        find,
+        r#"Type("Player")"#,
+        r#"Click(widget: "dock/hierarchy/entities/Player")"#,
+        &grounded(true),
+        // Physics has it, too: the player is in the air. Its place is far down in the panel.
+        filter,
+        r#"Type("Transform")"#,
+        &click,
+        all,
+        r#"Type("40")"#,
+        r#"Tap(key: Enter)"#,
+        filter,
+        all,
+        r#"Tap(key: Backspace)"#,
+        &grounded(false),
+        find,
+        all,
+        r#"Type("Floor")"#,
+        floor,
+        &click,
+        all,
+        r#"Type("-7")"#,
+        r#"Tap(key: Enter)"#,
+        &is("-7.0"),
+        r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
+        // What is typed when the game stops goes nowhere.
+        &click,
+        all,
+        r#"Type("-9")"#,
+        r#"Tap(key: F5)"#,
+        r#"AssertWidget(widget: "status/state", text: "Ready")"#,
+        &is("-0.5"),
+        r#"Tap(key: KeyS, with: [ControlLeft])"#,
+        r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
+    ];
+    let mut editor = editor_on(scene, &dir, &steps);
+    let output = editor.current_dir(&dir).output();
+    let output = output.expect("the client starts");
+    assert!(output.status.success(), "{}", stderr(&output));
+    // A save writes the file in the form of today.
+    let after = content(&dir, scene);
+    let places = |text: &str| {
+        let lines = text.lines().filter(|line| line.contains("position: "));
+        lines.map(String::from).collect::<Vec<_>>()
+    };
+    assert_eq!(places(&after), places(&before));
+    assert!(places(&after).len() > 20 && after != before);
+}
+
+/// A key that was pressed in a text field and is still down when that ends does not move the
+/// player.
+#[test]
+fn a_key_that_was_typed_is_none_of_the_game() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let scene = "scenes/locomotion_demo.scene";
+    let dir = project("panels-typed-key", &[scene]);
+    let stands =
+        r#"AssertWidget(widget: "dock/inspector/Live/Character Movement/Speed", text: "0.0 m/s")"#;
+    let away = r#"Click(widget: "dock/inspector/state")"#;
+    let steps = [
+        r#"Click(widget: "dock/hierarchy/search")"#,
+        r#"Type("Player")"#,
+        r#"Click(widget: "dock/hierarchy/entities/Player")"#,
+        r#"Tap(key: F5)"#,
+        // The mouse is free, and the keys are the game's.
+        r#"Tap(key: F1)"#,
+        r#"Click(widget: "dock/hierarchy/search")"#,
+        "KeyDown(KeyW)",
+        stands,
+        away,
+        away,
+        away,
+        stands,
+    ];
+    let mut editor = editor_on(scene, &dir, &steps);
+    let output = editor.current_dir(&dir).output();
+    let output = output.expect("the client starts");
+    assert!(output.status.success(), "{}", stderr(&output));
+}
