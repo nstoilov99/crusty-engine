@@ -75,7 +75,9 @@ pub(super) fn show_hints(ui: &mut Ui, rect: Rect) {
         .iter()
         .map(|(key, does)| format!("{key} {does}"))
         .collect();
-    let id = ui.alloc_id("hints");
+    // Not `alloc_id`: what is drawn later, such as the search of the palette, would get another
+    // id whenever the hints come or go, and lose the keys.
+    let id = Id::new("hints in view");
     ui.name_next("hints");
     let place = Rect::from_min_max(rect.min, Pos2::new(rect.min.x + width, rect.max.y));
     ui.record(id, WidgetKind::Label, words.join(", ").trim(), place);
