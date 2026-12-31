@@ -26,14 +26,14 @@
 
 mod report;
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use game_client_net::prediction::Prediction;
-use game_client_net::SpacetimeNetClient;
+use game_client_net::{OnlinePlayer, SpacetimeNetClient};
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::collision::ChunkStore;
 use game_shared::motion::MOVE_DT;
@@ -130,7 +130,7 @@ fn load_collision() -> Result<(Arc<ChunkStore>, u64), String> {
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut values = std::collections::HashMap::new();
+    let mut values = HashMap::new();
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let value = args.next().ok_or(format!("{flag} needs a value"))?;
@@ -247,8 +247,14 @@ impl Rng {
     }
 }
 
-/// Everybody whom some bot of this process has seen, and those bots.
-type Known = Mutex<HashSet<ActorId>>;
+/// Everybody whom some bot of this process has seen before the window began, and those
+/// bots, with the zone that each is in.
+type Known = Mutex<HashMap<ActorId, u32>>;
+
+/// How old the state of a player is.
+fn age(unix: u64, p: &OnlinePlayer) -> Duration {
+    Duration::from_micros(unix.saturating_sub(p.server_time_us))
+}
 
 struct Bot {
     number: u64,
@@ -337,7 +343,8 @@ impl Bot {
         }
         client.set_expected_collision_hash(args.collision_hash);
         client.connect(&args.addrs[zone]);
-        let rng_outward = rng.next().is_multiple_of(2);
+        // Drawn only there: the bots of the other scenarios stay the same ones.
+        let outward = args.scenario == Scenario::Seams && rng.next().is_multiple_of(2);
         // Bots must not all act in the same moment.
         let stagger = |interval: Duration| now + interval.mul_f32(number as f32 * 0.618 % 1.0);
         Self {
@@ -372,7 +379,7 @@ impl Bot {
             neighbours_lost: 0,
             presence: Presence::default(),
             next_look: stagger(LOOK_INTERVAL),
-            outward: rng_outward,
+            outward,
             progress: ([0.0; 2], now),
         }
     }
@@ -450,7 +457,7 @@ impl Bot {
     fn poll(&mut self, windows: &mut Windows) {
         let mut events = std::mem::take(&mut self.events);
         self.client.poll(&mut events);
-        let now = Instant::now();
+        let (now, own) = (Instant::now(), self.zone as u32);
         if self.client.pings_sent() != self.pings_sent {
             self.pings_sent = self.client.pings_sent();
             let unanswered = self.open_ping.replace(now);
@@ -502,13 +509,15 @@ impl Bot {
                 NetEvent::Neighbour { zone_id, what } => match what {
                     NeighbourEvent::Opened(after) => {
                         if let Some(window) = windows.at(now) {
+                            let of = window.opened.entry(own).or_default();
                             let ms = after.as_millis() as u64;
-                            *window.opened.entry(ms).or_default() += 1;
+                            *of.entry(zone_id).or_default().entry(ms).or_default() += 1;
                         }
                     }
                     NeighbourEvent::Closed => {
                         if let Some(window) = windows.at(now) {
-                            window.closed += 1;
+                            let of = window.closed.entry(own).or_default();
+                            *of.entry(zone_id).or_default() += 1;
                         }
                     }
                     NeighbourEvent::Lost(why) => {
@@ -577,39 +586,41 @@ impl Bot {
             players.len(),
             alive.map(|p| unix.saturating_sub(p.server_time_us)),
         );
-        let own = self.client.zone_id();
-        for p in players.iter().filter(|p| Some(p.row.zone_id) != own) {
-            let ms = unix.saturating_sub(p.server_time_us) / 1000;
-            *window.beyond.entry(ms).or_default() += 1;
+        // `seam` counts them in each look.
+        if args.scenario == Scenario::Seams {
+            let own = self.zone as u32;
+            for p in players.iter().filter(|p| p.row.zone_id != own) {
+                window.beyond((own, p.row.zone_id), age(unix, p));
+            }
         }
     }
 
-    /// Who is there, of all whom this process knows. Who is not counts as old as the
-    /// time since they were.
+    /// Who is there, of all whom this process knows.
     fn look(&mut self, now: Instant, args: &Args, windows: &mut Windows, known: &Known) {
         let players = self.client.online_players();
         let there: Vec<_> = players.iter().map(|p| p.actor).collect();
-        let me = self.client.actor();
-        let known: Vec<_> = {
+        let (me, own) = (self.client.actor(), self.zone as u32);
+        let known = {
             let mut known = known.lock().expect("no thread panics and goes on");
-            known.extend(there.iter().copied().chain(me));
-            known
-                .iter()
-                .copied()
-                .filter(|who| Some(*who) != me)
-                .collect()
+            // Whom nobody has seen by then is missing in the report.
+            if now < args.from {
+                known.extend(players.iter().map(|p| (p.actor, p.row.zone_id)));
+                known.extend(me.map(|me| (me, own)));
+            }
+            known.clone()
         };
         let Some(window) = windows.at(now) else {
             return;
         };
-        let look = self.presence.look(known, &there, args.from, now);
+        let others = known.keys().copied().filter(|who| Some(*who) != me);
+        let look = self.presence.look(others, &there, args.from, now);
         window.longest_gap = window.longest_gap.max(look.longest.as_millis() as u64);
         window.twice += look.twice;
-        // As often as the ages of those who are there.
-        for (_, gap) in look.missing {
-            for ages in [&mut window.staleness, &mut window.beyond] {
-                *ages.entry(gap.as_millis() as u64).or_default() += 1;
-            }
+        let unix = unix_micros();
+        let ages = players.iter().map(|p| (p.row.zone_id, age(unix, p)));
+        let missing = look.missing.iter().map(|(who, gap)| (known[who], *gap));
+        for (zone, age) in ages.chain(missing).filter(|(zone, _)| *zone != own) {
+            window.beyond((own, zone), age);
         }
     }
 
@@ -673,6 +684,9 @@ fn play(args: &Args, numbers: std::ops::Range<u64>, stop: &AtomicBool, known: &K
     }
     for bot in &mut bots {
         bot.client.disconnect();
+        let gap = bot.presence.at_the_end(args.to).as_millis() as u64;
+        let longest = &mut windows.main.2.longest_gap;
+        *longest = gap.max(*longest);
     }
     Report {
         main: windows.main.2,

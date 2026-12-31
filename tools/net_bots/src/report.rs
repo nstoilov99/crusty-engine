@@ -23,12 +23,14 @@ pub struct Report {
     pub unexpected_disconnects: u64,
     /// And of zones that a bot looked into.
     pub neighbours_lost: u64,
-    /// `seam`: the players that this process has ever heard of.
+    /// `seam`: the players that this process had heard of when the window began.
     pub known: u64,
 }
 
 /// How often each value was seen.
 type Counts = BTreeMap<u64, u64>;
+/// By the zone of the client and the one that it looks into.
+type Borders<T> = BTreeMap<u32, BTreeMap<u32, T>>;
 
 #[derive(Default, Serialize)]
 pub struct Window {
@@ -54,16 +56,17 @@ pub struct Window {
     pub acks_off_record: u64,
     /// The round trips to each zone, by those who play in it.
     pub zone_trips: BTreeMap<u32, Counts>,
-    /// As `staleness`, of players in other zones than the client's own.
-    pub beyond: Counts,
-    /// `seam`: for how long somebody was not there at most, in milliseconds.
+    /// As `staleness`, of players in other zones than the client's own. For `seam` of all
+    /// who should be there, in each look: who is not is as old as the time since they were.
+    pub beyond: Borders<Counts>,
+    /// `seam`: the longest time between two sights of somebody, in milliseconds.
     pub longest_gap: u64,
     /// How often somebody was there twice.
     pub twice: u64,
-    /// How long it took from when a bot wanted to look into a zone until it did, in
-    /// milliseconds.
-    pub opened: Counts,
-    pub closed: u64,
+    /// How long it took from when a bot wanted to look into a zone until its link could be
+    /// used, in milliseconds. Somebody need not be there.
+    pub opened: Borders<Counts>,
+    pub closed: Borders<u64>,
 }
 
 impl Window {
@@ -74,6 +77,11 @@ impl Window {
         ] {
             *trips.entry(micros / 100).or_default() += 1;
         }
+    }
+
+    pub fn beyond(&mut self, (own, zone): (u32, u32), age: Duration) {
+        let ages = self.beyond.entry(own).or_default().entry(zone).or_default();
+        *ages.entry(age.as_millis() as u64).or_default() += 1;
     }
 
     /// An input that was due, sent this late. `Duration::MAX`: never.
@@ -148,6 +156,13 @@ impl<Who: Copy + Eq + Hash> Presence<Who> {
         }
         look
     }
+
+    /// The longest time that somebody was not seen for, when the looks ended.
+    pub fn at_the_end(&self, to: Instant) -> Duration {
+        let gaps = self.0.values();
+        let gaps = gaps.map(|last| to.saturating_duration_since(*last));
+        gaps.max().unwrap_or_default()
+    }
 }
 
 /// `first` is the next slot of a bot's fixed 20 Hz grid. Returns how many slots
@@ -216,6 +231,9 @@ mod tests {
         assert_eq!(look(&[1], 1_200).missing, [(2, ms(1_000))]);
         assert_eq!(look(&[1, 2], 1_400).longest, ms(1_200));
         assert_eq!(look(&[1, 2], 1_600).longest, ms(200));
+        // Gone for good: also the time after the last look counts.
+        assert_eq!(look(&[1], 2_500).longest, ms(900));
+        assert_eq!(presence.at_the_end(after(2_699)), ms(1_099));
         // Never there: since it began to count.
         let mut presence = Presence::default();
         assert_eq!(

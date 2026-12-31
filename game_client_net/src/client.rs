@@ -498,7 +498,7 @@ impl SpacetimeNetClient {
         Some(ActorId::of_row(row, p.character_id))
     }
 
-    /// Pings sent so far, over all connections; a returned one arrives as `NetEvent::ClockSample`.
+    /// Pings sent so far to the zones played in, over all connections; a returned one arrives as `NetEvent::ClockSample`.
     pub fn pings_sent(&self) -> u64 {
         self.pings_before + self.own.as_ref().map_or(0, Link::pings_sent)
     }

@@ -46,9 +46,10 @@ const BOTS_PER_PROCESS: u32 = 50;
 /// Bots and offline players are spread over the square of ±this around the
 /// origin, inside the greybox.
 const EXTENT: f32 = 200.0;
-/// `seams`: how often a bot has to look into another zone, in a minute. On its way it does so
-/// about 1.2 times; without it the run would say nothing about that.
-const OPENED_PER_MINUTE: f64 = 0.5;
+/// `seams`: how often a bot has to open the link to a zone that it comes near to and leaves
+/// again, in a minute. On its way it does so about 0.6 times; without it the run would say
+/// nothing about that.
+const OPENED_PER_MINUTE: f64 = 0.3;
 /// Not `cargo xtask host`'s, and always the same one: a run that was killed
 /// leaves its server behind, and the next run ends it.
 const PORT: u16 = 3190;
@@ -192,6 +193,18 @@ impl Counts {
     }
 }
 
+/// By the zone of the bots and the one that they look into.
+type Borders<T> = BTreeMap<u32, BTreeMap<u32, T>>;
+
+fn add_borders<T: Default>(to: &mut Borders<T>, from: &Borders<T>, add: impl Fn(&mut T, &T)) {
+    for (own, zones) in from {
+        for (zone, value) in zones {
+            let of = to.entry(*own).or_default();
+            add(of.entry(*zone).or_default(), value);
+        }
+    }
+}
+
 /// `tools/net_bots/src/report.rs` explains the fields.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -208,11 +221,11 @@ struct Window {
     corrections: Counts,
     acks_off_record: u64,
     zone_trips: BTreeMap<u32, Counts>,
-    beyond: Counts,
+    beyond: Borders<Counts>,
     longest_gap: u64,
     twice: u64,
-    opened: Counts,
-    closed: u64,
+    opened: Borders<Counts>,
+    closed: Borders<u64>,
 }
 
 impl Window {
@@ -230,11 +243,11 @@ impl Window {
         for (zone, trips) in &other.zone_trips {
             self.zone_trips.entry(*zone).or_default().add(trips);
         }
-        self.beyond.add(&other.beyond);
+        add_borders(&mut self.beyond, &other.beyond, Counts::add);
         self.longest_gap = self.longest_gap.max(other.longest_gap);
         self.twice += other.twice;
-        self.opened.add(&other.opened);
-        self.closed += other.closed;
+        add_borders(&mut self.opened, &other.opened, Counts::add);
+        add_borders(&mut self.closed, &other.closed, |sum, n| *sum += n);
     }
 }
 
@@ -245,7 +258,7 @@ struct Report {
     recovery: Option<Window>,
     unexpected_disconnects: u64,
     neighbours_lost: u64,
-    /// Of the process that knows the fewest players.
+    /// Of the process that knew the fewest players when the window began.
     known: Option<u64>,
 }
 
@@ -605,8 +618,12 @@ fn lines(scenario: &Scenario, run: &Measured) -> Vec<Line> {
     lines.push(shown("server CPU", cores(cpu)));
     lines.push(shown("bot CPU", cores(after.bots.cpu - before.bots.cpu)));
     let mib = |usage: &Usage| usage.bytes >> 20;
-    let memory = format!("{} to {} MiB", mib(&before.server), mib(&after.server));
-    lines.push(shown("server memory", memory));
+    let memory = |before, after| format!("{} to {} MiB", mib(before), mib(after));
+    lines.push(shown(
+        "server memory",
+        memory(&before.server, &after.server),
+    ));
+    lines.push(shown("bot memory", memory(&before.bots, &after.bots)));
     if let Some((after, bytes)) = &run.machine.stopped {
         lines.push(Line {
             bar: format!("≤ {} GiB", MEMORY_LIMIT >> 30),
@@ -639,10 +656,29 @@ fn lines(scenario: &Scenario, run: &Measured) -> Vec<Line> {
     lines
 }
 
+/// The worst of all directions over a border. `None` if one of them is not there: what
+/// nobody saw is not good.
+fn worst<T>(
+    scenario: &Scenario,
+    borders: &Borders<T>,
+    value: impl Fn(&T) -> Option<f64>,
+    worse: impl Fn(f64, f64) -> f64,
+) -> Option<f64> {
+    let zones = 0..scenario.kind.zones() as u32;
+    let pairs = zones
+        .clone()
+        .flat_map(|own| zones.clone().map(move |zone| (own, zone)));
+    let mut worst = None;
+    for (own, zone) in pairs.filter(|(own, zone)| own != zone) {
+        let value = value(borders.get(&own)?.get(&zone)?)?;
+        worst = Some(worst.map_or(value, |worst| worse(worst, value)));
+    }
+    worst
+}
+
 /// What bots saw over the borders of zones, and how each zone did.
 fn over_borders(scenario: &Scenario, run: &Measured) -> Vec<Line> {
     let main = &run.report.main;
-    let ms = |counts: &Counts, part| counts.percentile(part).map(|ms| ms as f64);
     let mut lines = Vec::new();
     for zone in 0..scenario.kind.zones() as u32 {
         let ticks = run.zones.get(&zone);
@@ -658,53 +694,45 @@ fn over_borders(scenario: &Scenario, run: &Measured) -> Vec<Line> {
     }
     lines.push(pings(main));
 
-    let what = "age of those beyond the border, p95";
-    lines.push(held(what, ms(&main.beyond, 0.95), "ms", Bar::AtMost(250.0)));
+    // Of the bots of a zone half walk along each of its borders. So the link to a zone
+    // beside it is opened and closed again by one half, and the one across the corner by all.
+    let half = f64::from(scenario.bots) / 8.0;
+    let least = match scenario.kind {
+        Kind::Seams => half * scenario.minutes as f64 * OPENED_PER_MINUTE,
+        _ => 1.0,
+    };
+    let percentile = |part| move |counts: &Counts| counts.percentile(part).map(|ms| ms as f64);
+    let age = |ages: &Counts| percentile(0.95)(ages).filter(|_| ages.len() as f64 >= least);
+    let what = "age beyond the worst border, p95";
+    let age = worst(scenario, &main.beyond, age, f64::max);
+    lines.push(held(what, age, "ms", Bar::AtMost(250.0)));
     if scenario.kind == Kind::Seam {
         // Without any the process has not looked.
         let gap = Some(main.longest_gap as f64).filter(|gap| *gap > 0.0);
-        let what = "somebody was missing for, longest";
+        let what = "longest between two sights of somebody";
         lines.push(held(what, gap, "ms", Bar::AtMost(1000.0)));
         let twice = gap.map(|_| main.twice as f64);
-        lines.push(held(
-            "somebody was there twice",
-            twice,
-            "",
-            Bar::AtMost(0.0),
-        ));
+        let what = "somebody was there twice";
+        lines.push(held(what, twice, "", Bar::AtMost(0.0)));
         let known = run.report.known.map(|known| known as f64);
         let all = Bar::AtLeast(f64::from(scenario.bots));
         lines.push(held("players that each process knows", known, "", all));
     } else {
-        // More than that somebody was there.
-        let least = f64::from(scenario.bots) * scenario.minutes as f64 * OPENED_PER_MINUTE;
-        let opened = Some(main.opened.len() as f64);
-        lines.push(held(
-            "looks into zones begun",
-            opened,
-            "",
-            Bar::AtLeast(least),
-        ));
-        let closed = Some(main.closed as f64);
-        lines.push(held(
-            "looks into zones ended",
-            closed,
-            "",
-            Bar::AtLeast(least),
-        ));
-        lines.push(measured(
-            "until they were there, p95",
-            ms(&main.opened, 0.95),
-            "ms",
-        ));
-        lines.push(measured(
-            "until they were there, longest",
-            ms(&main.opened, 1.0),
-            "ms",
-        ));
+        let count = |links: &Counts| Some(links.len() as f64);
+        let opened = worst(scenario, &main.opened, count, f64::min);
+        let what = "links opened, over the rarest border";
+        lines.push(held(what, opened, "", Bar::AtLeast(least)));
+        let closed = worst(scenario, &main.closed, |n| Some(*n as f64), f64::min);
+        let what = "links closed, over the rarest border";
+        lines.push(held(what, closed, "", Bar::AtLeast(least)));
+        for (what, part) in [("p95", 0.95), ("longest", 1.0)] {
+            let what = format!("from wanted to a usable link, {what}");
+            let ms = worst(scenario, &main.opened, percentile(part), f64::max);
+            lines.push(measured(&what, ms, "ms"));
+        }
     }
     let lost = Some(run.report.neighbours_lost as f64);
-    lines.push(held("looks into zones lost", lost, "", Bar::AtMost(0.0)));
+    lines.push(held("links lost", lost, "", Bar::AtMost(0.0)));
     lines
 }
 
@@ -958,11 +986,10 @@ fn measure(
     let url = run.server.url();
     filler.fill(run.server.cli(), &url)?;
     let extent = EXTENT.to_string();
-    let seed = [
-        (offline / databases.len() as u32).to_string(),
-        extent.clone(),
-    ];
-    for Database { name, .. } in databases {
+    let zones = databases.len() as u32;
+    for (Database { name, .. }, number) in databases.iter().zip(0..) {
+        let players = offline / zones + u32::from(number < offline % zones);
+        let seed = [players.to_string(), extent.clone()];
         run.server.call(name, "seed_offline_players", &seed)?;
     }
     // The bots of one zone after another, by the zones' numbers.
@@ -1320,6 +1347,13 @@ mod tests {
         assert_eq!(Counts::default().percentile(0.5), None);
     }
 
+    /// The same in each direction over the borders of four zones.
+    fn everywhere<T: Clone>(value: T) -> Borders<T> {
+        let zones = |own| (0..4).filter(move |zone| *zone != own);
+        let of = |own| zones(own).map(|zone| (zone, value.clone())).collect();
+        (0..4).map(|own| (own, of(own))).collect()
+    }
+
     /// A run in which every bar of every scenario holds, just.
     fn good() -> Measured {
         let from = Duration::from_secs(100);
@@ -1341,11 +1375,11 @@ mod tests {
             corrections: Counts::default(),
             acks_off_record: 0,
             zone_trips: BTreeMap::new(),
-            beyond: Counts([(250, 5)].into()),
+            beyond: everywhere(Counts([(250, 10)].into())),
             longest_gap: 1000,
             twice: 0,
-            opened: Counts([(300, 125)].into()),
-            closed: 125,
+            opened: everywhere(Counts([(300, 10)].into())),
+            closed: everywhere(10),
         };
         let report = Report {
             main: window.clone(),
@@ -1391,7 +1425,7 @@ mod tests {
     #[test]
     fn every_bar_fails_beyond_its_limit() {
         type Change = fn(&mut Measured);
-        let cases: [(&str, &str, Change); 25] = [
+        let cases: [(&str, &str, Change); 27] = [
             ("uniform-250", "ticks, worst minute", |run| {
                 run.ticks.rates[0] = 19.49;
             }),
@@ -1451,25 +1485,39 @@ mod tests {
                 let ticks = run.recovery_ticks.as_mut().expect("measured");
                 ticks.ms.fill(35.1);
             }),
-            ("seam-250", "age of those beyond the border, p95", |run| {
-                run.report.main.beyond = Counts([(1, 94), (251, 6)].into());
+            ("seam-250", "age beyond the worst border, p95", |run| {
+                let old = Counts([(1, 94), (251, 6)].into());
+                run.report.main.beyond.entry(1).or_default().insert(0, old);
             }),
-            ("seam-250", "somebody was missing for, longest", |run| {
-                run.report.main.longest_gap = 1001;
-            }),
+            (
+                "seam-250",
+                "longest between two sights of somebody",
+                |run| {
+                    run.report.main.longest_gap = 1001;
+                },
+            ),
             ("seam-250", "somebody was there twice", |run| {
                 run.report.main.twice = 1;
             }),
             ("seam-250", "players that each process knows", |run| {
                 run.report.known = Some(249);
             }),
-            ("seams-250", "age of those beyond the border, p95", |run| {
-                run.report.main.beyond = Counts::default();
+            // One direction in which nobody was seen, or too few to say something.
+            ("seams-250", "age beyond the worst border, p95", |run| {
+                run.report.main.beyond.entry(0).or_default().remove(&3);
             }),
-            ("seams-250", "looks into zones begun", |run| {
-                run.report.main.opened = Counts([(300, 124)].into());
+            ("seams-250", "age beyond the worst border, p95", |run| {
+                let few = Counts([(1, 9)].into());
+                run.report.main.beyond.entry(0).or_default().insert(3, few);
             }),
-            ("seams-250", "looks into zones lost", |run| {
+            ("seams-250", "links opened, over the rarest border", |run| {
+                let few = Counts([(300, 9)].into());
+                run.report.main.opened.entry(2).or_default().insert(1, few);
+            }),
+            ("seams-250", "links closed, over the rarest border", |run| {
+                run.report.main.closed.remove(&2);
+            }),
+            ("seams-250", "links lost", |run| {
                 run.report.neighbours_lost = 1;
             }),
         ];
