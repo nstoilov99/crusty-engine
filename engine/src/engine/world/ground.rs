@@ -9,9 +9,10 @@ use game_shared::collision::heights::{corners, HEIGHTS, SPACING, SQUARES};
 use game_shared::terrain::{sector_of, Sector, Terrain, SECTOR_CELLS, SECTOR_HEIGHTS};
 use glam::{IVec2, Vec2, Vec3};
 use std::array::from_fn;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::str::FromStr;
+use std::sync::Arc;
 
 /// The full mesh, and three coarser levels: each has every second height of the one before.
 pub const LEVELS: usize = 4;
@@ -70,6 +71,19 @@ impl Piece {
     /// Where its mesh begins, in metres.
     pub fn origin(self) -> Vec2 {
         self.corner().as_vec2() * SPACING
+    }
+
+    /// The bounds of its mesh in a world that stands `offset` from where it was made.
+    pub(super) fn placed(self, bounds: Aabb, offset: Vec2) -> Aabb {
+        let from = (offset + self.origin()).extend(0.0);
+        Aabb::new(bounds.min + from, bounds.max + from)
+    }
+
+    fn sector(self) -> IVec2 {
+        match self {
+            Self::Cell(at) => sector_of(at),
+            Self::Sector(at) => at,
+        }
     }
 }
 
@@ -139,17 +153,64 @@ fn skirt_triangles(step: usize) -> impl Iterator<Item = u32> {
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Ground {
     heights: Terrain,
-    errors: HashMap<Piece, [f32; LEVELS]>,
+    /// By sector.
+    errors: HashMap<IVec2, Arc<SectorErrors>>,
+}
+
+/// In a sector.
+const CELLS: usize = (SECTOR_CELLS * SECTOR_CELLS) as usize;
+
+/// Of the cells of a sector, row by row, and then of its own mesh.
+type SectorErrors = [[f32; LEVELS]; CELLS + 1];
+
+/// What is between a ground and the one before it, which has the same sectors.
+pub(super) struct Difference {
+    /// The sectors that are others, and those beside them: a skirt reaches no farther.
+    near: HashSet<IVec2>,
+    /// The pieces whose mesh is made from a height that is another.
+    readers: HashSet<Piece>,
 }
 
 impl Ground {
     /// Measures all levels. Not for something that runs in every frame.
     pub fn new(heights: Terrain) -> Self {
+        Self::default().with(heights)
+    }
+
+    /// This ground with other heights, and maybe with more sectors. Measures only those that
+    /// are others.
+    pub fn with(&self, heights: Terrain) -> Self {
         crate::profile_function!();
-        let sectors: Vec<_> = heights.sectors().collect();
-        let errors = in_parallel(&sectors, |(at, sector)| of_sector(*at, sector));
-        let errors = errors.into_iter().flatten().collect();
+        let new: Vec<_> = heights.sectors_since(&self.heights).collect();
+        let measured = in_parallel(&new, |(at, sector)| (*at, Arc::new(of_sector(sector))));
+        let mut errors = self.errors.clone();
+        errors.extend(measured);
         Self { heights, errors }
+    }
+
+    pub(super) fn difference(&self, before: &Self) -> Difference {
+        let sectors = self.heights.sectors_since(&before.heights);
+        let around = |(at, _)| cells_from(at - 1, at + 1);
+        let mut readers = HashSet::new();
+        for place in self.heights.changes_since(&before.heights).places() {
+            // Those one step beside a piece count for the normals at its edge.
+            let size = IVec2::splat(SQUARES as i32);
+            for cell in cells_from((place - 2).div_euclid(size), (place + 1).div_euclid(size)) {
+                readers.insert(Piece::Cell(cell));
+                readers.insert(Piece::Sector(sector_of(cell)));
+            }
+        }
+        Difference {
+            near: sectors.flat_map(around).collect(),
+            readers,
+        }
+    }
+
+    /// Whether the mesh of a piece is another than in `before`.
+    pub(super) fn is_other(&self, before: &Self, difference: &Difference, piece: Piece) -> bool {
+        difference.readers.contains(&piece)
+            || (difference.near.contains(&piece.sector())
+                && self.skirt(piece) != before.skirt(piece))
     }
 
     pub fn heights(&self) -> &Terrain {
@@ -158,21 +219,25 @@ impl Ground {
 
     /// How far each level of a piece is off the heights, in metres.
     pub fn errors(&self, piece: Piece) -> Option<[f32; LEVELS]> {
-        self.errors.get(&piece).copied()
+        let i = match piece {
+            Piece::Sector(_) => CELLS,
+            Piece::Cell(at) => {
+                let at = at - piece.sector() * SECTOR_CELLS;
+                (at.y * SECTOR_CELLS + at.x) as usize
+            }
+        };
+        Some(self.errors.get(&piece.sector())?[i])
     }
 
     /// Not of the coarsest level alone: at one place a finer one can be off by more.
     fn largest_error(&self, piece: Piece) -> Option<f32> {
-        Some(self.errors.get(&piece)?.iter().copied().fold(0.0, f32::max))
+        Some(self.errors(piece)?.into_iter().fold(0.0, f32::max))
     }
 
     /// As deep as this piece and any that can be beside it are off together. Beside a sector
     /// that is another, or the cells of one, and so it is beside a cell at the edge of its own.
     fn skirt(&self, piece: Piece) -> Option<f32> {
-        let around = |from: IVec2, side: i32| {
-            let places = (-1..=side).flat_map(move |y| (-1..=side).map(move |x| (x, y).into()));
-            places.map(move |step: IVec2| from + step)
-        };
+        let around = |from: IVec2, side: i32| cells_from(from - 1, from + side);
         let most = |pieces: &mut dyn Iterator<Item = Piece>| {
             let known = pieces.filter_map(|piece| self.largest_error(piece));
             known.fold(0.0, f32::max)
@@ -277,20 +342,25 @@ pub(super) fn in_parallel<T: Sync, R: Send>(items: &[T], make: impl Fn(&T) -> R 
     })
 }
 
-/// A sector and its cells.
-fn of_sector(at: IVec2, sector: &Sector) -> Vec<(Piece, [f32; LEVELS])> {
-    let cells = cells_of(at).map(|cell| {
-        let from = (cell - at * SECTOR_CELLS) * SQUARES as i32;
-        (Piece::Cell(cell), off(sector, from, 1))
-    });
-    let whole = off(sector, IVec2::ZERO, SECTOR_CELLS);
-    cells.chain([(Piece::Sector(at), whole)]).collect()
+fn of_sector(sector: &Sector) -> SectorErrors {
+    from_fn(|i| match i as i32 {
+        i if i < CELLS as i32 => {
+            let cell = IVec2::new(i % SECTOR_CELLS, i / SECTOR_CELLS);
+            off(sector, cell * SQUARES as i32, 1)
+        }
+        _ => off(sector, IVec2::ZERO, SECTOR_CELLS),
+    })
 }
 
 /// Row by row.
 pub fn cells_of(sector: IVec2) -> impl Iterator<Item = IVec2> {
-    let places = (0..SECTOR_CELLS).flat_map(|y| (0..SECTOR_CELLS).map(move |x| (x, y).into()));
-    places.map(move |place: IVec2| sector * SECTOR_CELLS + place)
+    let first = sector * SECTOR_CELLS;
+    cells_from(first, first + SECTOR_CELLS - 1)
+}
+
+/// Both ends included, row by row.
+fn cells_from(first: IVec2, last: IVec2) -> impl Iterator<Item = IVec2> {
+    (first.y..=last.y).flat_map(move |y| (first.x..=last.x).map(move |x| IVec2::new(x, y)))
 }
 
 /// How far the levels of the piece whose corner is at `from` in a sector are off its heights.
@@ -584,6 +654,54 @@ mod tests {
     }
 
     #[test]
+    fn a_height_changes_the_pieces_that_read_it_or_whose_skirt_reaches_deeper() {
+        let before = Ground::new(rough());
+        let changed = |at: (i32, i32), by: f32| {
+            let mut heights = before.heights().clone();
+            let old = heights.height(at.into()).expect("ground");
+            heights.set(at.into(), old + by);
+            let after = before.with(heights);
+            assert_eq!(after, Ground::new(after.heights().clone()));
+            let difference = after.difference(&before);
+            let is_other = |piece: &Piece| after.is_other(&before, &difference, *piece);
+            let changed: Vec<Piece> = pieces().filter(is_other).collect();
+            for piece in pieces().filter(|it| !changed.contains(it)) {
+                let mesh = |ground: &Ground| {
+                    let mesh = ground.mesh(piece).expect("there");
+                    let places: Vec<_> = mesh.vertices.iter().map(|it| it.position).collect();
+                    let normals: Vec<_> = mesh.vertices.iter().map(|it| it.normal).collect();
+                    (
+                        places,
+                        normals,
+                        mesh.errors,
+                        mesh.bounds.min,
+                        mesh.bounds.max,
+                    )
+                };
+                assert!(mesh(&before) == mesh(&after), "{piece:?}");
+            }
+            changed
+        };
+        let own = |cells: &[(i32, i32)]| {
+            let cells = cells.iter().map(|at| Piece::Cell((*at).into()));
+            cells
+                .chain([Piece::Sector(IVec2::ZERO)])
+                .collect::<HashSet<_>>()
+        };
+        let found: HashSet<_> = changed((48, 48), 0.001).into_iter().collect();
+        assert!(
+            own(&[(1, 1)]).is_subset(&found) && found.len() < 12,
+            "{found:?}"
+        );
+        // One step beside an edge, both sides read it.
+        let found: HashSet<_> = changed((33, 48), 0.001).into_iter().collect();
+        assert!(own(&[(0, 1), (1, 1)]).is_subset(&found), "{found:?}");
+        // A tower in the middle of a cell, which its neighbours' skirts have to reach under.
+        assert!(changed((48, 48), 100.0).len() > 9);
+        assert!(changed((48, 48), 0.0).is_empty());
+    }
+
+    #[test]
     fn an_error_is_the_largest_that_a_level_has() {
         let ground = Ground::new(rough());
         for piece in pieces() {
@@ -615,17 +733,13 @@ mod tests {
 
     /// Whatever two levels meet along an edge.
     fn assert_skirts_close(ground: &Ground, pieces: &[Piece]) {
-        let sector = |piece: Piece| match piece {
-            Piece::Cell(at) => sector_of(at),
-            Piece::Sector(at) => at,
-        };
         let mut edges = 0;
         for (&own, &other) in pieces
             .iter()
             .flat_map(|a| pieces.iter().map(move |b| (a, b)))
         {
             // A sector is never beside its own cells.
-            if own == other || (own.step() != other.step() && sector(own) == sector(other)) {
+            if own == other || (own.step() != other.step() && own.sector() == other.sector()) {
                 continue;
             }
             let skirt = ground.skirt(own).expect("measured");

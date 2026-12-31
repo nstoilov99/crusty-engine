@@ -2224,6 +2224,12 @@ A scene with a file `world/<scene name>.world.ron` streams its cells of 64 m. AD
 | Who is near | `engine/src/engine/world/near.rs` | Within 512 m, or where the sector's own mesh would be off by more than the camera or a cascade allows. 64 m farther out it is far again |
 | Workers | `engine/src/engine/world/lifecycle.rs` | One to four threads make the cells' meshes, fill their upload buffers and read collision. The main thread gives the meshes their places and spawns the entities within a budget |
 
+`WorldStreamer::set_heights` gives a world other heights while it is drawn (`engine/src/engine/world/changes.rs`). A worker measures the sectors that
+are others and makes every mesh that reads one of the heights or hangs a deeper skirt; then all of them take their places in one frame, and the
+picks and the streaming use the new ground from there on. Heights that are set meanwhile come after that, in one step however many they were. A cell
+that was made from the old ground and touches the new one is made again. If the GPU has no room, all stays as it was,
+and two seconds later it is tried again.
+
 A piece of ground's entity stands at its corner, and its mesh begins there. The mesh has no file: its name in the
 `MeshManager` starts with `__terrain__/`. Who needs its triangles on the CPU, as a click in the editor does, asks `LoadedWorld::ground_model`.
 

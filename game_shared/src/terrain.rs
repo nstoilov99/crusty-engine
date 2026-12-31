@@ -187,15 +187,26 @@ impl Terrain {
         }
     }
 
+    /// The sectors that are not those of `before`. Some may have the same heights.
+    pub fn sectors_since<'a>(
+        &'a self,
+        before: &'a Self,
+    ) -> impl Iterator<Item = (IVec2, &'a Sector)> {
+        let new = self.sectors.iter().filter(|(at, sector)| {
+            let old = before.sectors.get(at);
+            !old.is_some_and(|old| Arc::ptr_eq(old, sector))
+        });
+        new.map(|(&(y, x), sector)| (IVec2::new(x, y), sector.as_ref()))
+    }
+
     /// What is another height than in `before`, which has the same sectors.
     pub fn changes_since(&self, before: &Self) -> HeightChange {
         let mut places = Vec::new();
-        for (&(y, x), sector) in &self.sectors {
-            let old = before.sectors.get(&(y, x));
-            let Some(old) = old.filter(|old| !Arc::ptr_eq(old, sector)) else {
+        for (sector_at, sector) in self.sectors_since(before) {
+            let Some(old) = before.sector(sector_at) else {
                 continue;
             };
-            let from = IVec2::new(x, y) * SECTOR_SQUARES;
+            let from = sector_at * SECTOR_SQUARES;
             for (i, (old, new)) in old.heights.iter().zip(&sector.heights).enumerate() {
                 if old != new {
                     let at = IVec2::new((i % SECTOR_HEIGHTS) as i32, (i / SECTOR_HEIGHTS) as i32);
