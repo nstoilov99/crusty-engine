@@ -48,11 +48,17 @@ pub(crate) enum Origin {
 pub struct LogMessage {
     pub level: LogLevel,
     pub text: String,
+    pub(crate) source: Option<String>,
     pub(crate) seconds: u64,
     pub(crate) origin: Origin,
 }
 
 impl LogMessage {
+    pub fn with_source(mut self, source: impl Into<String>) -> Self {
+        self.source = Some(source.into());
+        self
+    }
+
     pub(crate) fn time(&self) -> String {
         let t = self.seconds;
         format!("{:02}:{:02}:{:02}", t / 3600 % 24, t / 60 % 60, t % 60)
@@ -67,13 +73,14 @@ impl LogMessage {
         if let Some((source, message)) = tagged.and_then(|s| s.split_once("] ")) {
             return (message, Some(source));
         }
-        (&self.text, None)
+        (&self.text, self.source.as_deref())
     }
 
     fn new(level: LogLevel, text: impl Into<String>) -> Self {
         Self {
             level,
             text: text.into(),
+            source: None,
             origin: Origin::Log,
             seconds: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -178,6 +185,9 @@ impl ConsoleLog {
     }
 
     fn increment(&mut self, msg: &LogMessage) {
+        if msg.origin == Origin::Command {
+            return;
+        }
         match msg.level {
             LogLevel::Info => self.info_count += 1,
             LogLevel::Warning => self.warn_count += 1,
@@ -186,6 +196,9 @@ impl ConsoleLog {
     }
 
     fn decrement(&mut self, msg: &LogMessage) {
+        if msg.origin == Origin::Command {
+            return;
+        }
         match msg.level {
             LogLevel::Info => self.info_count = self.info_count.saturating_sub(1),
             LogLevel::Warning => self.warn_count = self.warn_count.saturating_sub(1),
@@ -230,6 +243,9 @@ impl LogFilter {
 
     /// Check if a message should be shown based on filter settings
     pub fn should_show(&self, message: &LogMessage) -> bool {
+        if message.origin == Origin::Command {
+            return self.show_info;
+        }
         match message.level {
             LogLevel::Info => self.show_info,
             LogLevel::Warning => self.show_warning,
@@ -285,7 +301,12 @@ impl LogIndex {
             for id in self.next.max(first)..log.next_id {
                 let message = log.message(id);
                 if !filter.should_show(message)
-                    || (!needle.is_empty() && !message.text.to_lowercase().contains(&needle))
+                    || (!needle.is_empty()
+                        && !message.text.to_lowercase().contains(&needle)
+                        && !message
+                            .source
+                            .as_ref()
+                            .is_some_and(|s| s.to_lowercase().contains(&needle)))
                 {
                     continue;
                 }
@@ -294,6 +315,7 @@ impl LogIndex {
                     if prev.last + 1 == id
                         && before.origin == message.origin
                         && before.level == message.level
+                        && before.source == message.source
                         && before.text == message.text
                     {
                         prev.last = id;
@@ -326,6 +348,24 @@ mod tests {
         index.update(&log, &LogFilter::default(), "");
         assert_eq!(index.runs.len(), 3);
         assert_eq!(index.runs[1].last, 2);
+        assert_eq!(log.counts(), (3, 0, 0));
+    }
+
+    #[test]
+    fn sources_are_searchable_and_keep_distinct_rows() {
+        let mut log = ConsoleLog::new();
+        for path in ["a.scene", "b.scene"] {
+            log.push(LogMessage::info("Loaded").with_source(path));
+        }
+        let mut index = LogIndex::default();
+        index.update(&log, &LogFilter::default(), "");
+        assert_eq!(index.runs.len(), 2);
+        index.update(&log, &LogFilter::default(), "B.scene");
+        assert_eq!(index.runs.len(), 1);
+        assert_eq!(
+            log.message(index.runs[0].first).parts(),
+            ("Loaded", Some("b.scene"))
+        );
     }
 
     #[test]

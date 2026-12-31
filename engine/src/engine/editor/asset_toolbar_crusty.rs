@@ -21,7 +21,7 @@ use super::path_field::{Browse, PathField};
 use super::search_field::{search_field, SEARCH_H};
 use super::widgets::bar_button;
 use crate::engine::assets::{asset_source::with_slashes, AssetType};
-use crusty_gui::widgets::{group_digits, ButtonBar, Label};
+use crusty_gui::widgets::{group_digits, ButtonBar, FormRow, ReadSlot};
 
 /// Left and right of the rows.
 const INSET: f32 = 8.0;
@@ -30,7 +30,7 @@ const ROW_GAP: f32 = 4.0;
 const BUTTON: f32 = SEARCH_H;
 const SEARCH_MIN_W: f32 = 120.0;
 const SEARCH_MAX_W: f32 = 260.0;
-const SIZE_W: f32 = 156.0;
+const SIZE_W: f32 = 96.0;
 const CRUMB_H: f32 = BUTTON;
 const CHIP_GAP: f32 = 4.0;
 /// More rows of chips would leave no room for the assets.
@@ -54,9 +54,9 @@ pub(super) fn asset_toolbar(
         Pos2::new(area.min.x + INSET, area.min.y + ROW_GAP),
         Pos2::new((area.max.x - INSET).max(area.min.x + INSET), area.max.y),
     );
-    let y = tools(ui, row, panel, icons, count);
+    let (y, inline) = tools(ui, row, panel, icons, count);
     let mut y = y + ROW_GAP;
-    if row.max.y - y > 115.0 {
+    if !inline && row.max.y - y > 115.0 {
         y = chips(ui, row, y, panel);
     }
     ui.add_space(y - area.min.y);
@@ -71,7 +71,7 @@ fn tools(
     panel: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
     count: usize,
-) -> f32 {
+) -> (f32, bool) {
     let width = row.width();
     let narrow = width < 440.0;
     let active = panel.type_filter.len();
@@ -82,7 +82,6 @@ fn tools(
         (_, n) => format!("Filter ({n})"),
     };
     let filter = bar_button(icons.get("filter"), &title)
-        .toggled(active > 0)
         .ghost()
         .caret()
         .tooltip("Filter by asset type");
@@ -100,17 +99,25 @@ fn tools(
     let views_w = 3.0 * BUTTON + 2.0 * GAP;
     let has_room = width + INSET * 2.0 >= FOLDERS_MIN_W;
     let around_search = add_w + filter_w + GAP * 2.0 + if has_room { BUTTON + GAP } else { 0.0 };
-    let one_row = width >= around_search + SEARCH_MIN_W + views_w + 160.0;
-    let has_size =
-        panel.view_mode == ViewMode::Grid && one_row && width > 790.0 && row.height() >= 180.0;
-    let views_w = views_w + if has_size { SIZE_W + GAP } else { 0.0 };
+    let count_text = match count {
+        1 => "1 item".into(),
+        _ => format!("{} items", group_digits(count as u64)),
+    };
+    let style = ui.style();
+    let count_size =
+        ui.painter()
+            .measure_text_family(&count_text, style.fonts.small, None, FontFamily::Mono);
+    let count_w = if width >= 236.0 {
+        count_size.x.max(64.0) + GAP
+    } else {
+        0.0
+    };
+    let views_w = views_w + count_w;
+    let one_row = width >= around_search + SEARCH_MIN_W + views_w + 165.0;
+    let has_size = panel.view_mode == ViewMode::Grid && one_row && width >= 820.0;
+    let views_w = views_w + if has_size { SIZE_W + 18.0 } else { 0.0 };
     let path_w = if one_row {
-        let wanted = if panel.current_folder.as_os_str().is_empty() {
-            160.0
-        } else {
-            360.0
-        };
-        (width - around_search - views_w - SEARCH_MAX_W - GAP * 2.0).clamp(145.0, wanted)
+        (width - around_search - views_w - SEARCH_MAX_W - GAP * 2.0).clamp(145.0, 240.0)
     } else {
         0.0
     };
@@ -126,18 +133,18 @@ fn tools(
         x += w + GAP;
         rect
     };
-    if has_room {
-        let folders = icon_button(icons, "tree-view", "Show folders").toggled(panel.show_folders);
-        if put(ui, next(BUTTON), "toggle folders", folders) {
-            panel.show_folders = !panel.show_folders;
-        }
-    }
+    let folder_rect = has_room.then(|| next(BUTTON));
     if one_row {
         let path_rect = next(path_w);
-        path(ui, path_rect, row.min.y, panel, count);
+        path(ui, path_rect, row.min.y, panel);
     }
     let add_rect = next(add_w);
     let id = Id::new("ab_add");
+    let add = if Popup::is_open(ui, id) {
+        add.fill(style.palette.selection_fill)
+    } else {
+        add
+    };
     if put(ui, add_rect, "add", add) {
         Popup::toggle(ui, id);
     }
@@ -176,7 +183,21 @@ fn tools(
         };
         search_field(ui, "search", &mut panel.search_text, hint, search_w);
     });
-    filter_menu(ui, next(filter_w), filter, &mut panel.type_filter, icons);
+    let filter_rect = next(filter_w);
+    filter_menu(ui, filter_rect, filter, &mut panel.type_filter, icons);
+    let chip_space = Rect::from_min_max(
+        Pos2::new(filter_rect.max.x + GAP, row.min.y),
+        Pos2::new(row.max.x - views_w - GAP, row.min.y + BUTTON),
+    );
+    let needed = panel
+        .type_filter
+        .iter()
+        .map(|kind| filter_chip(*kind).desired_size(ui).x + CHIP_GAP)
+        .sum::<f32>();
+    let inline = one_row && chip_space.width() >= needed;
+    if inline {
+        chips(ui, chip_space, row.min.y, panel);
+    }
 
     let top = if one_row {
         row.min.y
@@ -187,86 +208,83 @@ fn tools(
     if !one_row {
         let mut path_row = row;
         path_row.max.x = x - GAP;
-        path(ui, path_row, top, panel, count);
+        path(ui, path_row, top, panel);
     }
     let mut next = |w: f32| {
         let rect = Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, BUTTON));
         x += w + GAP;
         rect
     };
+    if count_w > 0.0 {
+        let place = next(count_w - GAP);
+        let point = Pos2::new(
+            place.max.x - count_size.x - 4.0,
+            place.center().y - count_size.y * 0.5,
+        );
+        ui.painter().text_family(
+            point,
+            &count_text,
+            style.fonts.small,
+            style.palette.text_secondary,
+            None,
+            FontFamily::Mono,
+        );
+    }
     if has_size {
-        let height = ui.style().sizes.slider_height;
-        let mut rect = next(SIZE_W);
-        for (x, icon_size, name, value) in [
-            (rect.min.x, 12.0, "Small tiles", 48.0),
-            (rect.max.x - BUTTON, 18.0, "Large tiles", 192.0),
-        ] {
-            let end = Rect::from_min_size(Pos2::new(x, rect.min.y), Vec2::splat(BUTTON));
-            ui.name_next(name);
-            let (r, focus) = ui.interact_focusable(Id::new(name), end);
-            let style = ui.style();
-            if r.hovered {
-                ui.painter().hovered_row(end, style.rounding.small, &style);
-            }
-            if focus {
-                ui.painter()
-                    .rect_stroke(end, style.rounding.small, 1.0, style.palette.focus_ring);
-            }
-            if let Some(&icon) = icons.get("grid-view") {
-                paint_icon(ui, icon, end.center(), icon_size, own_colors(false));
-            }
-            ui.tooltip_for(end, name);
-            if r.clicked {
-                panel.grid_item_size = value;
-            }
-        }
-        rect.min.x += BUTTON;
-        rect.max.x -= BUTTON;
-        rect.min.y += ((BUTTON - height) * 0.5).floor();
+        let mut rect = next(SIZE_W + 12.0);
+        let x = rect.max.x - 3.0;
+        ui.painter().line_segment(
+            Pos2::new(x, rect.min.y + 3.0),
+            Pos2::new(x, rect.max.y - 3.0),
+            1.0,
+            style.palette.stroke,
+        );
+        rect.max.x -= 12.0;
+        rect.min.y += ((BUTTON - style.sizes.slider_height) * 0.5).floor();
         at(ui, rect, "size", |ui| {
             ui.name_next("size");
-            let slider = Slider::new(&mut panel.grid_item_size, 48.0..=192.0);
-            let slider = slider.width(rect.width()).quiet().show(ui);
-            if slider.hovered {
-                ui.tooltip_for(
-                    slider.rect,
-                    &format!("Tile size · {:.0} px (48–192 px)", panel.grid_item_size),
-                );
-            }
+            let slider = Slider::new(&mut panel.grid_item_size, 48.0..=192.0)
+                .width(SIZE_W)
+                .quiet()
+                .show(ui);
+            let size = if row.height() < 226.0 || panel.grid_item_size < 80.0 {
+                super::asset_browser_crusty::compact_thumbnail(panel.grid_item_size)
+            } else {
+                super::asset_browser_crusty::tile_width(panel.grid_item_size)
+            };
+            ui.tooltip_for(slider.rect, &format!("Tile size · {size:.0} px"));
         });
     }
-    for (stem, tooltip, mode) in [
-        ("grid-view", "Grid view", ViewMode::Grid),
-        ("list-view", "List view", ViewMode::List),
-    ] {
-        let button = icon_button(icons, stem, tooltip).toggled(panel.view_mode == mode);
-        if put(ui, next(BUTTON), &tooltip.to_lowercase(), button) {
-            panel.view_mode = mode;
+    ui.tab_group("asset views", |ui| {
+        if let Some(rect) = folder_rect {
+            let folders =
+                icon_button(icons, "tree-view", "Show folders").toggled(panel.show_folders);
+            if put(ui, rect, "toggle folders", folders) {
+                panel.show_folders = !panel.show_folders;
+            }
         }
-    }
-    let rescan = icon_button(icons, "refresh", "Look for changed files (F5)");
-    if put(ui, next(BUTTON), "rescan", rescan) {
-        panel.request_rescan();
-    }
-    top + BUTTON
+        for (stem, tooltip, mode) in [
+            ("grid-view", "Grid view", ViewMode::Grid),
+            ("list-view", "List view", ViewMode::List),
+        ] {
+            let button = icon_button(icons, stem, tooltip).toggled(panel.view_mode == mode);
+            if put(ui, next(BUTTON), &tooltip.to_lowercase(), button) {
+                panel.view_mode = mode;
+            }
+        }
+        let rescan = icon_button(icons, "refresh", "Look for changed files (F5)");
+        if put(ui, next(BUTTON), "rescan", rescan) {
+            panel.request_rescan();
+        }
+    });
+    (top + BUTTON, inline)
 }
 
-/// The folders down to the one that is shown, and how many assets are in it. Of a path
+/// The folders down to the one that is shown. Of a path
 /// that is too long the first ones are left out, behind "…". Returns where it ends.
-fn path(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel, count: usize) -> f32 {
+fn path(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
     let style = ui.style();
     let (small, dim) = (style.fonts.small, style.palette.text_secondary);
-    let count = match count {
-        _ if row.width() < 150.0 => String::new(),
-        1 => "1 item".to_string(),
-        count => format!("{} items", group_digits(count as u64)),
-    };
-    let mono = FontFamily::Mono;
-    let size = ui.painter().measure_text_family(&count, small, None, mono);
-    let count_at = Pos2::new(row.max.x - size.x, y + (CRUMB_H - size.y) * 0.5);
-    ui.painter()
-        .text_family(count_at, &count, small, dim, None, mono);
-
     let current = panel.current_folder.clone();
     let mut folders: Vec<(String, PathBuf)> = current
         .ancestors()
@@ -279,7 +297,7 @@ fn path(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel, count: us
     folders.reverse();
 
     const SLASH_W: f32 = 8.0;
-    let room = count_at.x - GAP - row.min.x;
+    let room = row.width();
     let width = |ui: &mut Ui, name: &str| crumb_width(ui, name) + SLASH_W;
     let mut used: f32 = folders.iter().map(|(name, _)| width(ui, name)).sum();
     let mut first = 0;
@@ -377,6 +395,11 @@ fn filter_menu(
 ) {
     let id = filter_menu_id();
     at(ui, rect, "filter", |ui| {
+        if Popup::is_open(ui, id) {
+            let style = ui.style();
+            ui.painter()
+                .rect_filled(rect, style.rounding.widget, style.palette.selection_fill);
+        }
         ui.name_next("filter");
         if button.at(rect).show(ui).clicked {
             Popup::toggle(ui, id);
@@ -389,7 +412,7 @@ fn filter_menu(
                 at(ui, top, "filter action", |ui| {
                     if filter.is_empty() {
                         ui.menu_group_header("Asset types");
-                    } else if ui.menu_item("Clear filters") {
+                    } else if ui.menu_item("Clear Filters") {
                         filter.clear();
                     }
                 });
@@ -419,6 +442,13 @@ fn toggle(filter: &mut Vec<BrowserKind>, kind: BrowserKind) {
     }
 }
 
+fn filter_chip(kind: BrowserKind) -> FilterChip {
+    FilterChip::new(kind.name)
+        .active(true)
+        .dot(type_color(kind.ty))
+        .removable()
+}
+
 /// A chip for each type that is filtered for; a click takes it away. The last one
 /// stands for all that have no room, and opens the menu. Returns where they end.
 fn chips(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
@@ -432,10 +462,7 @@ fn chips(ui: &mut Ui, row: Rect, y: f32, panel: &mut AssetBrowserPanel) -> f32 {
     let more = |count: usize| FilterChip::new(format!("+{count} more")).active(true);
     let count = panel.type_filter.len();
     for (i, &kind) in panel.type_filter.iter().enumerate() {
-        let chip = FilterChip::new(kind.name)
-            .active(true)
-            .dot(type_color(kind.ty))
-            .removable();
+        let chip = filter_chip(kind);
         let size = chip.desired_size(ui);
         height = size.y;
         if to.x + size.x > row.max.x && to.x > row.min.x && rows < CHIP_ROWS {
@@ -527,69 +554,97 @@ fn import_destination(path: &Path, folder: &Path) -> Result<PathBuf, &'static st
     copy_destination(path, folder).ok_or("Too many copies. Choose another folder")
 }
 
+fn import_folder(root: &Path, text: &str) -> Result<PathBuf, &'static str> {
+    use crate::engine::assets::asset_source::folder_in_content;
+    const OUTSIDE: &str = "Choose a folder inside Content";
+    let relative = folder_in_content(text).ok_or(OUTSIDE)?;
+    let folder = root.join(&relative);
+    if !folder.is_dir() {
+        return Err("Choose an existing folder in Content");
+    }
+    let base = root.canonicalize().map_err(|_| OUTSIDE)?;
+    if !folder
+        .canonicalize()
+        .is_ok_and(|path| path.starts_with(base))
+    {
+        return Err(OUTSIDE);
+    }
+    Ok(relative.into())
+}
+
 /// Reuse the drop handler so model options and collision checks are identical.
-pub(super) fn import_file(
-    ui: &mut Ui,
-    panel: &mut AssetBrowserPanel,
-    icons: &HashMap<String, TextureId>,
-    just_opened: bool,
-) {
+pub(super) fn import_file(ui: &mut Ui, panel: &mut AssetBrowserPanel, just_opened: bool) {
     let Some(input) = &mut panel.import_path else {
         return;
     };
     let root = panel.registry.root_path();
-    let folder = root.join(&panel.current_folder);
+    if just_opened {
+        panel.import_folder = if panel.current_folder.as_os_str().is_empty() {
+            ".".into()
+        } else {
+            with_slashes(&panel.current_folder)
+        };
+    }
     let mut close = false;
     let mut open = true;
-    super::dialogs_crusty::dialog_window("Import Asset", 480.0)
+    let mut accepted = None;
+    super::dialogs_crusty::dialog_window("Import Asset", 520.0)
         .open(&mut open)
         .show(ui, |ui| {
-            let style = ui.style();
-            let dim = style.palette.text_secondary;
-            Label::new("Source file").color(dim).show(ui);
             let extensions = [
                 super::asset_browser::COPY_EXTENSIONS,
                 AssetType::Model.extensions(),
             ]
             .concat();
-            ui.name_next("file");
-            let out = PathField::new("import asset", input, Browse::Open("Assets", &extensions))
-                .alone(just_opened)
-                .show(ui);
-            let path = PathBuf::from(input.trim().trim_matches('"'));
-            let result = import_destination(&path, &folder);
-            if let Err(why) = result.as_ref() {
-                if !path.as_os_str().is_empty() {
-                    let warning = super::theme::Palette::invariant_status().warning;
-                    ui.painter().rect_stroke(
-                        out.response.rect,
-                        style.rounding.widget,
-                        1.0,
-                        warning,
-                    );
-                    ui.row(style.metrics.control_height, |ui| {
-                        if let Some(icon) = icons.get("warning") {
-                            let spot = ui.allocate(Vec2::splat(16.0));
-                            paint_icon(ui, *icon, spot.center(), 16.0, warning);
-                        }
-                        Label::new(*why).color(warning).show(ui);
+            let source = |text: &str| PathBuf::from(text.trim().trim_matches('"'));
+            let path = source(input);
+            let error = if path.as_os_str().is_empty() {
+                None
+            } else {
+                import_folder(root, &panel.import_folder)
+                    .ok()
+                    .and_then(|folder| import_destination(&path, &root.join(folder)).err())
+            };
+            let out = FormRow::new("Source file")
+                .name("file")
+                .label_width(110.0)
+                .warning(error)
+                .show(ui, |ui| {
+                    PathField::new("import asset", input, Browse::Open("Assets", &extensions))
+                        .alone(just_opened)
+                        .show(ui)
+                })
+                .inner;
+            let error = import_folder(root, &panel.import_folder).err();
+            let folder = FormRow::new("Destination")
+                .name("folder")
+                .label_width(110.0)
+                .warning(error)
+                .help("Folder in Content. Use . for Content itself")
+                .show(ui, |ui| {
+                    PathField::new("import folder", &mut panel.import_folder, Browse::Folder)
+                        .relative_to(root)
+                        .show(ui)
+                })
+                .inner;
+            let path = source(input);
+            let result = import_folder(root, &panel.import_folder).and_then(|relative| {
+                let dest = import_destination(&path, &root.join(&relative))?;
+                Ok((relative, dest))
+            });
+            if let Ok((relative, dest)) = &result {
+                if dest != &root.join(relative) {
+                    let name = dest.file_name().unwrap_or_default().to_string_lossy();
+                    FormRow::new("File name").label_width(110.0).show(ui, |ui| {
+                        ReadSlot::new(&name)
+                            .why("A copy keeps the source name unless it is already taken")
+                            .show(ui);
                     });
                 }
             }
-            let dest = result.as_deref().unwrap_or(&folder);
-            let relative = dest.strip_prefix(root).unwrap_or(dest);
-            let full = with_slashes(&Path::new("Content").join(relative));
-            ui.row(style.metrics.control_height, |ui| {
-                Label::new("Destination").color(dim).show(ui);
-                let name = truncate_to_width(ui, &full, style.fonts.body, ui.available_size().x);
-                let label = Label::new(name).wrap(false).show(ui);
-                ui.tooltip_for(label.rect, &dest.display().to_string());
-            });
-            Label::new("You can also drop files on the Assets panel")
-                .color(dim)
-                .show(ui);
             ui.add_space(12.0);
-            let import = Button::new("Import")
+            let model = crate::engine::assets::import::is_source(&path.to_string_lossy());
+            let import = Button::new(if model { "Import…" } else { "Import" })
                 .primary()
                 .blocked(result.as_ref().err().copied());
             let clicked = ButtonBar::new()
@@ -598,14 +653,38 @@ pub(super) fn import_file(
                 .show(ui);
             close = clicked == Some(0)
                 || out.cancelled
+                || folder.cancelled
                 || ui.ctx().input.key_pressed(crusty_gui::input::Key::Escape);
-            if result.is_ok() && (out.submitted || clicked == Some(1)) {
-                panel.events.push(AssetBrowserEvent::ImportFile { path });
-                close = true;
+            if !close && (out.submitted || folder.submitted || clicked == Some(1)) {
+                if let Ok((relative, _)) = result {
+                    accepted = Some((relative, path));
+                    close = true;
+                }
             }
         });
+    if let Some((folder, path)) = accepted {
+        // Both copy and model import use the browser's current folder.
+        panel.navigate_to_folder(folder);
+        panel.events.push(AssetBrowserEvent::ImportFile { path });
+    }
     if close || !open {
         panel.import_path = None;
         ui.ctx_mut().clear_focus();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn import_stays_in_content_and_previews_the_new_name() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+        assert!(import_folder(&root, "../content").is_err());
+        assert!(import_folder(&root, "missing").is_err());
+        assert_eq!(import_folder(&root, ".").expect("root"), PathBuf::new());
+        let folder = import_folder(&root, "textures").expect("textures");
+        let target = import_destination(&root.join("textures/sprite.png"), &root.join(folder))
+            .expect("destination");
+        assert_eq!(target, root.join("textures/sprite (1).png"));
     }
 }

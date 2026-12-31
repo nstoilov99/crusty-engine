@@ -143,6 +143,8 @@ pub struct ScopeStats {
     pub call_count: usize,
     /// Total time across all calls (ns)
     pub total_time_ns: i64,
+    /// Total excluding direct child calls.
+    pub self_time_ns: i64,
     /// Mean time per call (ns)
     pub mean_time_ns: i64,
     /// Maximum time for any single call (ns)
@@ -150,6 +152,10 @@ pub struct ScopeStats {
 }
 
 impl ScopeStats {
+    pub fn self_time_ms(&self) -> f64 {
+        self.self_time_ns as f64 / 1_000_000.0
+    }
+
     pub fn total_time_ms(&self) -> f64 {
         self.total_time_ns as f64 / 1_000_000.0
     }
@@ -288,6 +294,7 @@ pub enum SortColumn {
     Name,
     #[default]
     TotalTime,
+    SelfTime,
     CallCount,
     MeanTime,
     MaxTime,
@@ -539,12 +546,15 @@ impl ProfilerState {
                 location: scope.location.clone(),
                 call_count: 0,
                 total_time_ns: 0,
+                self_time_ns: 0,
                 mean_time_ns: 0,
                 max_time_ns: 0,
             });
 
             entry.call_count += 1;
             entry.total_time_ns += scope.duration_ns;
+            let children = scope.children.iter().map(|s| s.duration_ns).sum::<i64>();
+            entry.self_time_ns += (scope.duration_ns - children).max(0);
             entry.max_time_ns = entry.max_time_ns.max(scope.duration_ns);
 
             for child in &scope.children {
@@ -580,6 +590,7 @@ impl ProfilerState {
         match self.sort_column {
             SortColumn::Location => stats.sort_by(|a, b| a.location.cmp(&b.location)),
             SortColumn::Name => stats.sort_by(|a, b| a.name.cmp(&b.name)),
+            SortColumn::SelfTime => stats.sort_by_key(|a| a.self_time_ns),
             SortColumn::TotalTime => stats.sort_by_key(|a| a.total_time_ns),
             SortColumn::CallCount => stats.sort_by_key(|a| a.call_count),
             SortColumn::MeanTime => stats.sort_by_key(|a| a.mean_time_ns),

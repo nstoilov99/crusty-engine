@@ -1140,8 +1140,10 @@ impl App {
             console: ConsoleState {
                 messages: {
                     let mut log = ConsoleLog::new();
-                    log.push(LogMessage::info("Engine initialized successfully"));
-                    log.push(LogMessage::info("Scene loaded"));
+                    log.push(
+                        LogMessage::info("Engine initialized successfully").with_source("Engine"),
+                    );
+                    log.push(LogMessage::info("Scene loaded").with_source(&startup_scene));
                     for message in plugin_diagnostics {
                         log.push(message);
                     }
@@ -8151,10 +8153,9 @@ impl App {
     fn init_streaming_for_scene(&mut self, scene_relative: &str) {
         let report = self.load_streamed_world(scene_relative);
         for warning in &report.warnings {
-            self.editor
-                .console
-                .messages
-                .push(LogMessage::warning(format!("Streaming: {warning}")));
+            self.editor.console.messages.push(
+                LogMessage::warning(format!("Streaming: {warning}")).with_source(scene_relative),
+            );
         }
         if let Some(reason) = &report.disabled {
             let message = if reason.starts_with("no world manifest") {
@@ -8162,17 +8163,23 @@ impl App {
             } else {
                 format!("Streaming disabled ({reason}). Loading all collision at once.")
             };
-            self.editor.console.messages.push(LogMessage::info(message));
+            self.editor
+                .console
+                .messages
+                .push(LogMessage::info(message).with_source(scene_relative));
             self.reload_collision_world(scene_relative);
             return;
         }
         let world = self.core.world_streamer.world().expect("just loaded");
-        self.editor.console.messages.push(LogMessage::info(format!(
-            "Streaming '{}': {} cell(s), {} collision chunk(s) available",
-            world.name,
-            world.manifest.cells.len(),
-            world.cooked_chunks.len()
-        )));
+        self.editor.console.messages.push(
+            LogMessage::info(format!(
+                "Streaming '{}': {} cell(s), {} collision chunk(s) available",
+                world.name,
+                world.manifest.cells.len(),
+                world.cooked_chunks.len()
+            ))
+            .with_source(scene_relative),
+        );
     }
 
     /// Reload the `CollisionWorld` of an open scene from its cooked chunks,
@@ -8196,10 +8203,9 @@ impl App {
         };
         let report = collision.load_for_scene(scene_relative);
         if let Some(reason) = &report.disabled {
-            self.editor
-                .console
-                .messages
-                .push(LogMessage::warning(format!("Collision: {reason}")));
+            self.editor.console.messages.push(
+                LogMessage::warning(format!("Collision: {reason}")).with_source(scene_relative),
+            );
         } else {
             let unit = if report.loaded == 1 {
                 "chunk"
@@ -8210,16 +8216,18 @@ impl App {
                 0 => String::new(),
                 n => format!(", {n} skipped"),
             };
-            self.editor.console.messages.push(LogMessage::info(format!(
-                "Loaded {} collision {unit}{skipped} ({:.1} ms)",
-                report.loaded, report.elapsed_ms
-            )));
+            self.editor.console.messages.push(
+                LogMessage::info(format!(
+                    "Loaded {} collision {unit}{skipped} ({:.1} ms)",
+                    report.loaded, report.elapsed_ms
+                ))
+                .with_source(scene_relative),
+            );
         }
         for warning in &report.warnings {
-            self.editor
-                .console
-                .messages
-                .push(LogMessage::warning(format!("Collision: {warning}")));
+            self.editor.console.messages.push(
+                LogMessage::warning(format!("Collision: {warning}")).with_source(scene_relative),
+            );
         }
     }
 

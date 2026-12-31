@@ -179,6 +179,7 @@ impl BrowserKind {
 /// Main asset browser panel
 pub struct AssetBrowserPanel {
     pub(crate) import_path: Option<String>,
+    pub(crate) import_folder: String,
     /// Asset registry with metadata
     pub registry: AssetRegistry,
     /// Thumbnail cache
@@ -231,6 +232,7 @@ impl AssetBrowserPanel {
 
         Self {
             import_path: None,
+            import_folder: String::new(),
             registry,
             thumbnails: ThumbnailCache::new(assets_root, gpu_ctx),
             selection: AssetSelection::new(),
@@ -279,6 +281,7 @@ impl AssetBrowserPanel {
             self.thumbnails.retry_missing();
             let _ = self.registry.scan_directory();
         }
+        self.thumbnails.sync_meshes(&self.registry);
         if let Some((path, rename)) = self.pending_select.take() {
             if let Some(meta) = self.registry.get_by_path(&path) {
                 let (id, name) = (meta.id, meta.display_name.clone());
