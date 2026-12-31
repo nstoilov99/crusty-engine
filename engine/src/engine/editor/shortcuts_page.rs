@@ -37,9 +37,10 @@ struct Moved {
 }
 
 /// The parts of the page. The two contexts of a graph are one place for the user.
-const PLACES: [(&str, &[Context]); 3] = [
+const PLACES: [(&str, &[Context]); 4] = [
     ("Everywhere", &[Context::Global]),
     ("Graph editors", &[Context::GraphTab, Context::Canvas]),
+    ("While you sculpt", &[Context::Sculpting]),
     ("While you type", &[Context::TextEntry]),
 ];
 
