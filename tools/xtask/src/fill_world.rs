@@ -2,10 +2,10 @@
 //! its collision and abilities, for a server elsewhere (`server/publish.ps1`). `cargo xtask
 //! collision-check`, which tries that on a server of its own.
 
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
-use crate::project::{cargo, root};
+use crate::project::root;
 use crate::spacetime::{Throwaway, address, check_cli, rows_at};
 use crate::world::{Division, Filler, Found, check_protocol, find_world, login};
 

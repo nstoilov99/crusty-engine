@@ -2289,6 +2289,27 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **`seed_offline_players` works for the database's owner only** and adds
   players that nobody can log in as. Use it on throwaway databases.
 
+## Zone Link Gotchas (M17.3)
+
+- **`DbConnection::build()` blocks until the socket is open, and has no limit.** Only the own zone is opened on the game's
+  thread, as before. A neighbour has one attempt at a time: nothing can stop one that never ends, and more would pile up.
+- **The SDK makes a runtime for each connection, unless it is called inside one.** `Link::open` enters the shared one.
+  To drop a connection does not close it then: `Link` calls `disconnect` and ticks once more.
+- **A call leaves with the next `poll`.** Two clients in one test both have to be polled, or one waits for a call that the other never sent.
+- **Subscriptions are answered one by one.** Rows of two of them are never there together the first time, also when one step of the server wrote
+  them. `abilities()` waits for its own subscription and not only for `config`.
+- **Each link has to read its own pings** (`Link::clock_samples`). One that does not has no clock, and without a clock everybody stands at their newest
+  position: they jump from step to step, and a test that compares positions at rest sees nothing wrong.
+- **The first ping goes before the cells are asked for,** as its answer would wait behind their rows. `NetClock` also begins anew
+  if a later round trip takes less than half as long.
+- **`ping_result` is one row for each login,** so two clients of one login would read each other's. The client takes the answer of
+  its own call (`ping_then`). The row stays for older clients.
+- **From a zone's spawn point other neighbours are open than from where a test wants to be.** To test what is opened, go there, leave, and log in again.
+- **A login is stored for each server address,** port included. Through a proxy one is somebody else.
+- **The greybox's camera stands still** at (−24, 0, 14) and looks along +X. For a picture of players put them in front of it.
+- **`seam-250` and `seams-500` of `server-gate` are not part of the gate,** and are run by name. The first has everybody in sight of everybody, over one
+  border; in the second the bots walk along four borders, so that links open and close.
+
 ## Inter-database Call Gotchas (M17)
 
 A module can call a reducer of another database (`spacetimedb::outbox!`, `#[reducer(on_result(..))]`).

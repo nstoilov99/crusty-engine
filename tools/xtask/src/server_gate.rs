@@ -659,9 +659,8 @@ fn over_borders(scenario: &Scenario, run: &Measured) -> Vec<Line> {
     lines.push(pings(main));
 
     let what = "age of those beyond the border, p95";
-    let beyond = ms(&main.beyond, 0.95);
+    lines.push(held(what, ms(&main.beyond, 0.95), "ms", Bar::AtMost(250.0)));
     if scenario.kind == Kind::Seam {
-        lines.push(held(what, beyond, "ms", Bar::AtMost(250.0)));
         // Without any the process has not looked.
         let gap = Some(main.longest_gap as f64).filter(|gap| *gap > 0.0);
         let what = "somebody was missing for, longest";
@@ -678,7 +677,6 @@ fn over_borders(scenario: &Scenario, run: &Measured) -> Vec<Line> {
         lines.push(held("players that each process knows", known, "", all));
     } else {
         // More than that somebody was there.
-        lines.push(held(what, beyond, "ms", Bar::AtMost(f64::INFINITY)));
         let least = f64::from(scenario.bots) * scenario.minutes as f64 * OPENED_PER_MINUTE;
         let opened = Some(main.opened.len() as f64);
         lines.push(held(

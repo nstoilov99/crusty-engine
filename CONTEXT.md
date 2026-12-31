@@ -141,6 +141,7 @@ Decided in ADR 0006, identity in `docs/roadmap/M5-WORLD-IDENTITY-CONTRACT.md`, b
 - **Near ring**: the 3 × 3 cells around a player, whose people the client has in full
   detail. "Near radius" in the gate of M17.
 - **Far ring**: the cells two and three away, of which the client has rough positions only.
+- **Link**: a client's connection to one zone. It has one to its own zone, and one to each **neighbour** that it looks into.
 - **Handoff**: one zone gives a player to a neighbour, who then has a new `entity_id` and is
   the same character.
 - **In transit**: from when the old zone lets a player go until their client has them again, or

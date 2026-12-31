@@ -94,6 +94,7 @@ pub enum NetEvent {
         /// epoch bump (prediction restart) with `alive` back on.
         alive: bool,
     },
+    /// For reports: the client has set the clock of that zone by it already.
     ClockSample(ClockSample),
     /// A zone next to the player's own, which it only looks into. Whatever happens to
     /// it, the session goes on.

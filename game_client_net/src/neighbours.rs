@@ -2,9 +2,10 @@
 //! border (contract § 9, ADR 0006 decision 5). They only look: whatever happens to one
 //! of them, the player's own session goes on.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use game_shared::net::traits::{NeighbourEvent, NetEvent};
@@ -12,7 +13,7 @@ use game_shared::world_grid::cell_coord;
 use game_shared::zones::area;
 use glam::IVec2;
 
-use crate::link::{runtime, take, Interest, Link, HANDSHAKE_TIMEOUT};
+use crate::link::{runtime, take, Cells, Interest, Link, HANDSHAKE_TIMEOUT};
 use crate::module_bindings::{Config, Zone};
 
 /// The world as the own zone tells it.
@@ -20,24 +21,22 @@ pub(crate) struct World {
     config: Config,
     zones: Vec<Zone>,
     /// The places whose collision a zone has: where its players can be.
-    areas: BTreeMap<u32, BTreeSet<(i32, i32)>>,
-    revision: u64,
+    areas: BTreeMap<u32, Arc<Cells>>,
 }
 
 impl World {
-    fn of(own: &Link, revision: u64) -> Option<Self> {
+    fn of(own: &Link) -> Option<Self> {
         let config = own.config()?;
         let zones = own.zones();
         let area_of = |zone: &Zone| {
             let cells: Vec<_> = zone.cells.iter().map(|cell| cell_coord(*cell)).collect();
-            (zone.zone_id, area(&cells))
+            (zone.zone_id, Arc::new(area(&cells)))
         };
         let areas = zones.iter().map(area_of).collect();
         Some(Self {
             config,
             zones,
             areas,
-            revision,
         })
     }
 
@@ -209,13 +208,12 @@ impl Neighbour {
                     }
                 }
                 if *checked {
-                    let area = &world.areas[&zone_id];
                     let interest = Interest {
                         anchor,
-                        zones_revision: world.revision,
+                        cells: Some(world.areas[&zone_id].clone()),
                         cooldowns_of: None,
                     };
-                    link.ask_for(interest, |cell| area.contains(&cell.into()));
+                    link.ask_for(interest);
                 }
                 let used = *checked && link.sees();
                 // One of another world may become one of this at any time, and waits.
@@ -277,15 +275,7 @@ pub(crate) struct Neighbours {
 impl Neighbours {
     /// The own zone's world is another, or new: every neighbour is compared with it again.
     pub fn set_world(&mut self, own: &Link) {
-        let before = self.world.take();
-        self.world = World::of(own, 0).map(|mut world| {
-            // The links ask again only for other zones, not for a new `abilities_hash`.
-            if let Some(before) = before {
-                let same = before.zones == world.zones;
-                world.revision = before.revision + u64::from(!same);
-            }
-            world
-        });
+        self.world = World::of(own);
         for neighbour in self.links.values() {
             if let State::Open { link, .. } = &neighbour.state {
                 link.flags.mark_world_changed();
@@ -363,7 +353,7 @@ mod tests {
         let corners = [(0, 0), (-4, 0), (0, -4), (-4, -4)];
         let areas = corners.iter().zip(0..).map(|((x, y), zone)| {
             let cells: Vec<_> = (0..16).map(|n| IVec2::new(x + n % 4, y + n / 4)).collect();
-            (zone, area(&cells))
+            (zone, Arc::new(area(&cells)))
         });
         World {
             config: Config {
@@ -378,7 +368,6 @@ mod tests {
             },
             zones: Vec::new(),
             areas: areas.collect(),
-            revision: 0,
         }
     }
 

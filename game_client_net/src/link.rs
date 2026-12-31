@@ -6,6 +6,7 @@
 //! SDK callbacks run inside `frame_tick()` on the game thread, but must be
 //! `Send + 'static`, so they only write [`Flags`].
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -132,28 +133,33 @@ impl Flags {
     }
 }
 
+pub(crate) type Cells = BTreeSet<(i32, i32)>;
+
 /// What a link asks its zone for (M8 D2, D3).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Interest {
     /// Everybody in full in the 3×3 cells around it, and beyond those only where they are.
     pub anchor: IVec2,
-    /// Counts the changes of the world's zones. With other zones the same anchor may ask
-    /// for other cells. 0 where one plays, whose zone is asked for all of them.
-    pub zones_revision: u64,
+    /// Only these. `None` is all, where one plays.
+    pub cells: Option<Arc<Cells>>,
     /// Whose cooldowns: one's own, where one plays.
     pub cooldowns_of: Option<u64>,
 }
 
 impl Interest {
-    fn queries(&self, has: impl Fn(IVec2) -> bool) -> Vec<String> {
+    fn queries(&self) -> Vec<String> {
         // Rows of `active_cast` carry the caster's cell (M7 D6).
         const FULL: [&str; 5] = ["player", "player_pos", "npc", "projectile", "active_cast"];
         let of = |table: &str, cell: IVec2| {
             let key = cell_key(cell);
             format!("SELECT * FROM {table} WHERE cell_id = {key}")
         };
-        let near = near_cells(self.anchor).filter(|cell| has(*cell));
-        let far = far_cells(self.anchor).filter(|cell| has(*cell));
+        let has = |cell: &IVec2| {
+            let cells = self.cells.as_ref();
+            cells.is_none_or(|cells| cells.contains(&(*cell).into()))
+        };
+        let near = near_cells(self.anchor).filter(has);
+        let far = far_cells(self.anchor).filter(has);
         let mut queries: Vec<_> = near
             .flat_map(|cell| FULL.map(|table| of(table, cell)))
             .collect();
@@ -288,10 +294,10 @@ impl Link {
             .subscribe(queries)
     }
 
-    /// Asks for this instead of what was before, one change at a time, as far as the zone
-    /// `has` a cell. The SDK counts who asks for a row, so one in both sets never leaves
-    /// the cache; others go without a tombstone (out of scope).
-    pub fn ask_for(&mut self, interest: Interest, has: impl Fn(IVec2) -> bool) {
+    /// Asks for this instead of what was before, one change at a time. The SDK
+    /// counts who asks for a row, so one in both sets never leaves the cache; others go
+    /// without a tombstone (out of scope).
+    pub fn ask_for(&mut self, interest: Interest) {
         if self.next_interest.is_some() && self.flags.interest_applied.load(Ordering::Acquire) {
             let old = std::mem::replace(&mut self.interest, self.next_interest.take());
             if let Some((_, old)) = old {
@@ -305,7 +311,7 @@ impl Link {
             return;
         }
         self.flags.interest_applied.store(false, Ordering::Release);
-        let queries = interest.queries(has);
+        let queries = interest.queries();
         let sub = self.subscribe("interest", queries, |flags| {
             flags.interest_applied.store(true, Ordering::Release);
             flags.mark_dirty();
