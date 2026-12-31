@@ -354,10 +354,10 @@ fn wasm_parity_traces_match_native() {
     let store = ChunkStore::from_dir(&dir).unwrap();
 
     let mut b = Bot::enter("acc-parity");
-    for (id, _) in EMBEDDED_TRACES {
+    for (id, ..) in EMBEDDED_TRACES {
         b.client.dev_run_parity_trace(id);
     }
-    for (id, _) in EMBEDDED_TRACES {
+    for (id, ..) in EMBEDDED_TRACES {
         let native = replay_embedded(id, &store).unwrap();
         b.wait(&format!("parity result for {id}"), |b| {
             b.client.dev_parity_result(id).is_some()
