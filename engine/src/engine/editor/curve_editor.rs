@@ -781,7 +781,7 @@ impl CurveEditorState {
     pub fn undo(&mut self) {
         self.cancel_gestures();
         if let Some(d) = self.stack.undo(&mut self.doc) {
-            self.toast(format!("Undo {d}"));
+            self.toast(format!("Undone: {d}"));
         }
         self.clamp_selection();
         self.dirty = self.stack.is_dirty();
@@ -790,7 +790,7 @@ impl CurveEditorState {
     pub fn redo(&mut self) {
         self.cancel_gestures();
         if let Some(d) = self.stack.redo(&mut self.doc) {
-            self.toast(format!("Redo {d}"));
+            self.toast(format!("Redone: {d}"));
         }
         self.clamp_selection();
         self.dirty = self.stack.is_dirty();

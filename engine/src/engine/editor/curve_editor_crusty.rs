@@ -37,7 +37,7 @@ use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     context_menu_at, context_menu_opens, show_tooltip_for, Button, Canvas, CanvasScope, Checkbox,
-    ColorPicker, ComboBox, DragValue, FormRow, Label, ReadSlot, SelectableValue, TextEdit,
+    ColorPicker, ComboBox, DragValue, FormRow, Label, ReadSlot, SelectableValue, TextEdit, Tooltip,
 };
 use curve_asset::{Interp, Track};
 
@@ -55,12 +55,19 @@ use super::theme::tokens::{grid_major, grid_minor, ramp};
 const AXIS_STRIP_H: f32 = 22.0;
 /// The column of the values at the left of the plot.
 const VALUES_W: f32 = 38.0;
+/// Where a fit puts the first time: so far right of the values that the time of the
+/// playhead, which stands over its line, covers none of them.
+const FIRST_TIME: f32 = VALUES_W + 28.0;
 /// Keys nearer than this lie on one another: one mark is seen, with their number beside it.
 const PILE_PX: f32 = 9.0;
-/// The number of a pile: how far its middle is from the key, to the right and up, and the
-/// size of what the pointer hits.
+/// The number of a pile: how far its middle is from the key, to the right and up, the size
+/// of its letters and of its ground, and the size of what the pointer hits.
 const PILE_OFF: f32 = 18.0;
+const PILE_FONT: f32 = 12.0;
+const PILE_BADGE: f32 = 16.0;
 const PILE_HIT: f32 = 24.0;
+/// From a pile to the tooltip that says what is in it.
+const PILE_TIP_OFF: f32 = 14.0;
 /// Key glyph radius in screen pixels: constant against the *view* (a keyframe
 /// is a handle, not content, so it must not shrink as you zoom out) but not
 /// against UI scale.
@@ -170,12 +177,13 @@ pub fn curve_editor_panel(
         ("Space", "Play or pause"),
         ("F", "Fit"),
     ];
-    // Why no key can be added is said where it is read without the pointer.
-    if state
-        .key_track()
-        .is_some_and(|track| state.is_locked(track))
-    {
-        hints[0] = ("", "Unlock the track to add keys");
+    // Why no key can be added is said where it is read without the pointer. The hints of a
+    // key are for one that can be changed.
+    let locked = state.key_track().filter(|track| state.is_locked(*track));
+    let unlock = locked.map(|track| unlock_hint(&state.doc.tracks[track].label));
+    if let Some(unlock) = &unlock {
+        hints[0] = ("", unlock);
+        hints.remove(1);
     }
     let frame = DocumentFrame {
         path: &path,
@@ -243,10 +251,8 @@ pub fn curve_editor_panel(
                 let at = format!("{:.3} s", state.playhead);
                 let is_taken = track.keys.iter().any(|key| key.t == state.playhead);
                 let second = ui.ctx().input.modifiers.contains(Modifiers::SHIFT);
-                let why_not = state
-                    .is_locked(target)
-                    .then_some("Unlock this track to add a key");
                 let name = &track.label;
+                let why_not = state.is_locked(target).then(|| unlock_hint(name));
                 let tip = match (is_taken, second) {
                     (false, _) => format!("Add Key at {at}\n{name}"),
                     (true, true) => {
@@ -258,7 +264,9 @@ pub fn curve_editor_panel(
                     ),
                 };
                 ui.name_next("Add key");
-                let add = Button::add(ui, "Add Key").tooltip(tip).blocked(why_not);
+                let add = Button::add(ui, "Add Key")
+                    .tooltip(tip)
+                    .blocked(why_not.as_deref());
                 let width = add.desired_size(ui).x;
                 let place = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, h));
                 if add.at(place).show(ui).clicked {
@@ -280,7 +288,7 @@ pub fn curve_editor_panel(
                 let label = &state.doc.tracks[state.selected_track].label;
                 let title = match state.selection.as_slice() {
                     [index] => format!(
-                        "{label} · Key {}/{}",
+                        "{label} · Key {} of {}",
                         index + 1,
                         state.doc.tracks[state.selected_track].keys.len()
                     ),
@@ -297,6 +305,14 @@ pub fn curve_editor_panel(
     }
     out
 }
+
+/// What the hints, "Add Key" and the details say about a locked track.
+fn unlock_hint(label: &str) -> String {
+    format!("Unlock {label} to edit its keys")
+}
+
+/// What a tooltip keeps between itself and the item that it is under.
+const TIP_GAP: f32 = 6.0;
 
 /// Room for "Add Key", the snap group and "Fit" beside the transport.
 const BAR_TOOLS_W: f32 = 440.0;
@@ -440,7 +456,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
         // Over the values: that they are those at the playhead, and not those of a key.
         let row = ui.allocate(Vec2::new(w, st.fonts.body * 1.5));
         let (_, value) = track_cells(row, h);
-        let text = format!("Playhead {:.3} s", state.playhead);
+        let text = format!("At {:.3} s", state.playhead);
         let id = ui.alloc_id("value time");
         ui.name_next("value time");
         ui.record(id, WidgetKind::Label, &text, value);
@@ -557,9 +573,13 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             &label,
             st.palette.text,
         );
-        ReadSlot::new(&live)
-            .why("Value at the playhead")
-            .show_in(ui, value.shrink2(Vec2::new(0.0, 2.0)));
+        // The same slot in every row: on the selected one it is lighter than that.
+        let slot = ReadSlot::number(&live, "").why("Value at the playhead");
+        let slot = match selected {
+            true => slot.over(st.palette.selection_fill),
+            false => slot,
+        };
+        slot.show_in(ui, value.shrink2(Vec2::new(0.0, 2.0)));
         let (hidden, locked) = (state.is_hidden(i), state.is_locked(i));
         // The two keys of a row are there where they say something: under the pointer, in
         // the selected row, and for a track that is hidden or locked.
@@ -651,12 +671,11 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
     let f = state.footer();
     let st = ui.style();
     let track = state.selected_track;
-    if f.count == 0 || state.is_locked(track) {
-        let hint = if state.is_locked(track) {
-            "Unlock this track to edit its keys."
-        } else {
-            "Select a key to edit it."
-        };
+    let unlock = state
+        .is_locked(track)
+        .then(|| unlock_hint(&state.doc.tracks[track].label));
+    if f.count == 0 {
+        let hint = unlock.as_deref().unwrap_or("Select a key to edit it.");
         Label::new(hint)
             .color(st.palette.text_secondary)
             .wrap(true)
@@ -756,6 +775,29 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
                 return;
             }
         }
+        if let Some(unlock) = unlock {
+            // The values stay in sight, as what is read.
+            let number = |value: Option<f32>| value.map_or("Mixed".into(), |v| format!("{v:.3}"));
+            let shape = state.shape().map_or("Mixed", Shape::label);
+            for (label, text, unit) in [
+                ("Time", number(f.t), "s"),
+                ("Value", number(f.value), ""),
+                ("Shape", shape.to_string(), ""),
+            ] {
+                FormRow::new(label).show(ui, |ui| {
+                    let slot = match label {
+                        "Shape" => ReadSlot::new(&text),
+                        _ => ReadSlot::number(&text, unit),
+                    };
+                    slot.why(&unlock).show(ui)
+                });
+            }
+            Label::new(unlock.as_str())
+                .color(st.palette.text_secondary)
+                .wrap(true)
+                .show(ui);
+            return;
+        }
         let current = &state.doc.tracks[track];
         let saved = state
             .saved
@@ -767,7 +809,7 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
             });
         for (is_time, label, value, original, unit) in [
             (true, "Time", f.t, saved.map(|k| k.t), "s"),
-            (false, "Key value", f.value, saved.map(|k| k.value), ""),
+            (false, "Value", f.value, saved.map(|k| k.value), ""),
         ] {
             let mut v = value.unwrap_or_default();
             let default = original
@@ -1064,16 +1106,18 @@ pub fn fit_view(state: &CurveEditorState, size: Vec2) -> (crusty_gui::widgets::C
     let w = t_max * PX_PER_SECOND;
     // Time decides the zoom (it is the axis whose unit is fixed and shared
     // with the runtime); the value scale then fills the height that is left.
-    let zoom =
-        ((size.x * 0.90).min((size.x - 100.0).max(size.x * 0.6)) / w).clamp(ZOOM_MIN, ZOOM_MAX);
+    let room = (size.x - FIRST_TIME - 50.0).max(size.x * 0.6);
+    let zoom = ((size.x * 0.90).min(room) / w).clamp(ZOOM_MIN, ZOOM_MAX);
+    // The first time is clear of the values. A curve that is shorter than the plot at the
+    // closest zoom is in its middle.
+    let spare = size.x - w * zoom;
+    let left = (spare * 0.5).max(FIRST_TIME.min(spare));
     let value_px = (size.y * 0.80 / (zoom * (v_max - v_min))).clamp(VALUE_PX_MIN, VALUE_PX_MAX);
-    // Centre the content box in the viewport: pan is the world point at the
-    // canvas's top-left corner.
-    let cx = w * 0.5;
+    // The values are in the middle: pan is the world point at the canvas's top-left corner.
     let cy = -(v_min + v_max) * 0.5 * value_px;
     (
         crusty_gui::widgets::CanvasView {
-            pan: Vec2::new(cx - size.x * 0.5 / zoom, cy - size.y * 0.5 / zoom),
+            pan: Vec2::new(-left / zoom, cy - size.y * 0.5 / zoom),
             zoom,
         },
         value_px,
@@ -1132,15 +1176,16 @@ fn draw_axes(ui: &mut Ui, scope: &CanvasScope, vpu: f32, s: f32, st: &Style, tag
         if x < left - 1.0 || x > r.max.x {
             continue;
         }
+        // A line with a number is twice as strong as one without, and zero stronger yet.
         let zero = t.abs() < t_step * 0.5;
         p.line_segment(
             Pos2::new(x, ruler.max.y),
             Pos2::new(x, r.max.y),
             st.metrics.border,
             if zero {
-                grid_major(plot_bg, false)
+                st.palette.stroke
             } else {
-                grid_minor(plot_bg)
+                grid_major(plot_bg, false)
             },
         );
         p.line_segment(
@@ -1193,9 +1238,9 @@ fn draw_axes(ui: &mut Ui, scope: &CanvasScope, vpu: f32, s: f32, st: &Style, tag
             Pos2::new(r.max.x, y),
             st.metrics.border,
             if zero {
-                grid_major(plot_bg, false)
+                st.palette.stroke
             } else {
-                grid_minor(plot_bg)
+                grid_major(plot_bg, false)
             },
         );
         let label = format!("{v:.*}", decimals(v_step));
@@ -1473,7 +1518,8 @@ fn piles(keys: &[PlotKey], s: f32) -> Vec<(Pos2, Vec<(usize, usize)>)> {
 }
 
 /// Where the number of a pile is: at the upper right of its mark, clear of the room in
-/// which the key is dragged. `size` is 14 for what is drawn, [`PILE_HIT`] for the pointer.
+/// which the key is dragged. `size` is [`PILE_BADGE`] for what is drawn, [`PILE_HIT`] for
+/// the pointer.
 fn pile_badge(at: Pos2, size: f32, s: f32) -> Rect {
     let center = at + Vec2::new(PILE_OFF, -PILE_OFF) * s;
     Rect::from_center_size(center, Vec2::splat(size * s))
@@ -1507,6 +1553,8 @@ fn draw_tracks(
             continue;
         }
         let sel = i == state.selected_track;
+        // The keys of a locked track cannot be moved: they have no handles.
+        let locked = state.is_locked(i);
         let base = track_tint(state, i);
         // Fills *and* strokes dim together: a dimmed curve with full-strength
         // keys reads as a bug, not as depth.
@@ -1534,7 +1582,7 @@ fn draw_tracks(
             }
             let selected = state.is_selected(k);
             // Arms come first so the glyph sits on top of its own handles.
-            if selected {
+            if selected && !locked {
                 let mode = TangentMode::of(&key.tangent);
                 for side in [ArmSide::In, ArmSide::Out] {
                     if !arm_live(track, k, side) {
@@ -1583,6 +1631,11 @@ fn draw_tracks(
         {
             let (ti, index) = key.addr;
             let selected = on_top && state.is_selected(index);
+            // Gray where the track is locked: the key is chosen, and stays where it is.
+            let ring = match state.is_locked(ti) {
+                true => st.palette.text_secondary,
+                false => selection,
+            };
             track_mark(
                 &mut p,
                 ti,
@@ -1590,14 +1643,14 @@ fn draw_tracks(
                 key_r,
                 track_tint(state, ti),
                 st.palette.window,
-                selected.then_some(selection),
+                selected.then_some(ring),
             );
         }
     }
     // How many keys there are where only one can be seen.
-    let font = st.fonts.small;
+    let font = PILE_FONT * s;
     for (at, pile) in piles(&keys, s) {
-        let badge = pile_badge(at, 14.0, s);
+        let badge = pile_badge(at, PILE_BADGE, s);
         let text = pile.len().to_string();
         let size = p.measure_text_family(&text, font, None, FontFamily::Mono);
         p.rect_filled(badge, st.rounding.small, st.palette.elevated);
@@ -1937,7 +1990,13 @@ fn interact(
                 pile.len(),
                 names.join(", ")
             );
-            show_tooltip_for(ui, badge, &text);
+            // Clear of the keys that it is about, and of their number.
+            let mark = Rect::from_center_size(*at, Vec2::splat(2.0 * KEY_R * s));
+            let all = mark.union(pile_badge(*at, PILE_BADGE, s));
+            let off = PILE_TIP_OFF * s - TIP_GAP;
+            Tooltip::new(text)
+                .under(all.expand(off))
+                .show_for(ui, badge);
         }
         if response.pressed && press.is_none() {
             press = first.copied();
@@ -2203,22 +2262,17 @@ fn draw_toast(ui: &mut Ui, rect: Rect, state: &mut CurveEditorState) {
         Pos2::new(rect.center().x - w * 0.5, rect.max.y - pad - h),
         Vec2::new(w, h),
     );
+    // A note of what was done: no edge, so that it does not look like a button.
     p.rect_filled(
         chip,
         st.rounding.small,
         st.palette.elevated.with_alpha(alpha),
     );
-    p.rect_stroke(
-        chip,
-        st.rounding.small,
-        st.metrics.border,
-        st.palette.stroke_strong.with_alpha(alpha),
-    );
     p.text(
         Pos2::new(chip.min.x + pad, chip.center().y - font * 0.62),
         &text,
         font,
-        st.palette.text.with_alpha(alpha),
+        st.palette.text_secondary.with_alpha(alpha),
         None,
     );
 }
@@ -2386,9 +2440,10 @@ mod tests {
             );
         }
         assert!(view.zoom <= ZOOM_MAX + 1e-4);
-        // The first key's full target must clear the value labels even in a small panel.
+        // The first key is so far from the value labels that the time of the playhead,
+        // which stands over it, covers none of them.
         let margin = -scope_min.x * view.zoom;
-        assert!((margin - 50.0).abs() < 0.001);
+        assert!((margin - FIRST_TIME).abs() < 0.001);
         let wide = Vec2::new(1400.0, 600.0);
         let (wide_view, _) = fit_view(&st, wide);
         assert!((wide_view.zoom * st.doc.duration() * PX_PER_SECOND / wide.x - 0.90).abs() < 0.001);
