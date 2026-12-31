@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::context::{Context, CursorIcon, Direction, Ui, UiOptions};
 use crate::dock::tree::{DockNode, DropTarget, Leaf, Split, SplitDirection, TabId};
 use crate::id::Id;
+use crate::input::Key;
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape, TextureId, scale_alpha};
 use crate::text::TextRenderer;
@@ -16,8 +17,11 @@ const DRAG_ACTIVATION_PX: f32 = 4.0;
 /// Extra tab width reserved for the × close button when enabled.
 /// What a click on the cross of a tab has to hit, which is more than is drawn.
 const CLOSE_BUTTON_W: f32 = 22.0;
-/// Before the name of a tab, and after it when it has no cross.
-const TAB_PAD: f32 = 10.0;
+/// Before the name of a tab and after it, so that the names stand evenly. Only
+/// the tab in front, whose cross is always there, has room for the cross after it.
+const TAB_PAD: f32 = 12.0;
+/// How far the name of a tab fades out under a cross that comes over its end.
+const CLOSE_FADE: f32 = 16.0;
 const TAB_ICON: f32 = 16.0;
 const TAB_ICON_GAP: f32 = 6.0;
 /// The dot before the name of a tab with unsaved changes, and its gap.
@@ -265,7 +269,13 @@ impl LayoutOpts<'_> {
 }
 
 /// Single source of truth for a tab's width.
-fn tab_width(text: &mut TextRenderer, tab: &str, font: f32, opts: &LayoutOpts) -> f32 {
+fn tab_width(
+    text: &mut TextRenderer,
+    tab: &str,
+    font: f32,
+    opts: &LayoutOpts,
+    is_active: bool,
+) -> f32 {
     let icon_w = opts.icon(tab).map_or(0.0, |_| TAB_ICON + TAB_ICON_GAP);
     let close_w = if opts.close_buttons {
         CLOSE_BUTTON_W
@@ -279,7 +289,7 @@ fn tab_width(text: &mut TextRenderer, tab: &str, font: f32, opts: &LayoutOpts) -
     };
     let title_w = dirty_w + text.measure(opts.title(tab), font, None).x;
     // The cross has its own room at the end, a little away from the name.
-    let end = if opts.close_buttons {
+    let end = if opts.close_buttons && is_active {
         4.0 + close_w + 3.0
     } else {
         TAB_PAD
@@ -879,6 +889,7 @@ fn show_leaf<F>(
             ctx,
             text,
             tab_bar,
+            node_id.with("tab_bar"),
             leaf.strip,
             &mut leaf.tabs,
             &mut leaf.active,
@@ -1115,6 +1126,7 @@ fn draw_tabs(
     ctx: &mut Context,
     text: &mut TextRenderer,
     tab_bar_rect: Rect,
+    bar: Id,
     strip: bool,
     tabs: &mut Vec<TabId>,
     active: &mut usize,
@@ -1147,7 +1159,7 @@ fn draw_tabs(
             let mut cx = tab_bar_rect.min.x + 6.0;
             let mut to = tabs.len() - 1;
             for (i, tab) in tabs.iter().enumerate() {
-                let w = tab_width(text, tab, style.fonts.body, opts);
+                let w = tab_width(text, tab, style.fonts.body, opts, i == *active);
                 if px < cx + w * 0.5 {
                     to = i;
                     break;
@@ -1162,13 +1174,36 @@ fn draw_tabs(
         }
     }
 
+    // One stop for Tab, as a segmented control: Left and Right choose the tab.
+    // A click leaves the keyboard where it is.
+    ctx.memory.register_focusable(bar, None);
+    let node = ctx.memory.get_or_default(bar);
+    (node.seen_this_frame, node.last_rect) = (true, tab_bar_rect);
+    let has_keys = ctx.memory.focused_widget == Some(bar);
+    if has_keys {
+        let to = if ctx.input.key_pressed(Key::ArrowRight) {
+            Some(*active + 1).filter(|to| *to < tabs.len())
+        } else if ctx.input.key_pressed(Key::ArrowLeft) {
+            active.checked_sub(1)
+        } else {
+            None
+        };
+        if let Some(to) = to {
+            *active = to;
+            state.focused_tab = Some(tabs[to].clone());
+        }
+        if ctx.input.key_pressed(Key::Escape) {
+            ctx.memory.focused_widget = None;
+        }
+    }
+
     let mut x = tab_bar_rect.min.x + 6.0;
     let bar_h = tab_bar_rect.height();
     let active_was = *active;
     for (i, tab) in tabs.iter().enumerate() {
         let title = opts.title(tab);
         let label_size = text.measure(title, style.fonts.body, None);
-        let tab_w = tab_width(text, tab, style.fonts.body, opts);
+        let tab_w = tab_width(text, tab, style.fonts.body, opts, i == active_was);
         let tab_rect = Rect::from_min_size(
             Pos2::new(x, tab_bar_rect.min.y + 1.0),
             Vec2::new(tab_w, bar_h - 1.0),
@@ -1223,6 +1258,15 @@ fn draw_tabs(
                 style.rounding.small,
                 style.palette.hover,
             )));
+        }
+        if is_active && has_keys {
+            let ring = RectShape::fill_translucent(
+                tab_rect.shrink(1.0),
+                style.rounding.small,
+                Color::TRANSPARENT,
+            );
+            let ring = ring.with_stroke(style.metrics.border, style.palette.focus_ring);
+            ctx.paint.push(PaintCmd::Rrect(ring));
         }
 
         let mut left = tab_rect.min.x + TAB_PAD;
@@ -1288,11 +1332,39 @@ fn draw_tabs(
                 );
             }
             over_close = ctx.pointer_over(None, close_rect.intersect(tab_bar_rect));
+            // On a tab that is not in front the cross comes over the end of
+            // the name, which fades out under it.
+            if hovered && !is_active {
+                let under = style.palette.hover;
+                let fade = Rect::from_min_max(
+                    Pos2::new(close_rect.min.x - CLOSE_FADE, tab_rect.min.y),
+                    Pos2::new(close_rect.min.x, tab_rect.max.y),
+                );
+                let clear = under.with_alpha(0.0);
+                ctx.paint.push(PaintCmd::GradientQuad {
+                    rect: fade,
+                    colors: [clear, under, under, clear],
+                });
+                let solid = Rect::from_min_max(
+                    Pos2::new(close_rect.min.x, tab_rect.min.y),
+                    Pos2::new(tab_rect.max.x - 2.0, tab_rect.max.y),
+                );
+                ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
+                    solid,
+                    Rounding::ZERO,
+                    under,
+                )));
+            }
             if over_close {
+                // Lighter than the tab under it, which the pointer has lit too.
+                let lit = match is_active {
+                    true => style.palette.hover,
+                    false => style.palette.active,
+                };
                 ctx.paint.push(PaintCmd::Rrect(RectShape::fill(
                     close_rect.shrink(2.0),
                     style.rounding.small,
-                    style.palette.hover,
+                    lit,
                 )));
             }
             if is_active || hovered {
@@ -1792,7 +1864,7 @@ fn tab_drop_index(
 ) -> (usize, f32) {
     let mut cx = tab_bar.min.x + 6.0;
     for (i, tab) in leaf.tabs.iter().enumerate() {
-        let w = tab_width(text, tab, font, opts);
+        let w = tab_width(text, tab, font, opts, i == leaf.active);
         if px < cx + w * 0.5 {
             return (i, cx - 2.0);
         }
