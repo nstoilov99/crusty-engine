@@ -26,6 +26,7 @@ use super::dialogs_crusty::{
     dialog_window, file_dialog, message_lines, name_dialog, NameAnswer, NameState,
 };
 use super::document_frame::{section, section_named, DocumentFrame, Part};
+use super::file_menu::FileMenu;
 use super::path_field::Browse;
 use super::pick_list::line_text;
 use super::property_panel::beside_bars;
@@ -144,8 +145,10 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
                 );
                 Some((name, subtitle, icon, tint))
             });
+        let file = FileMenu::new(&path, assets);
         let frame = DocumentFrame {
             path: &path,
+            file: &file,
             kind: BrowserKind::of_type(AssetType::Table),
             icons,
             part: selection.as_ref().map(|(name, kind, icon, color)| Part {
@@ -207,6 +210,7 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
         for act in acts {
             act.run(state);
         }
+        file.act(assets);
         if has_keys && handle_shortcuts {
             shortcuts(ui, state);
             let input = &ui.ctx().input;

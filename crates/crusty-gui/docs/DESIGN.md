@@ -148,6 +148,9 @@ document takes it through `DocumentFrame` and `section(ui, "Tracks", |ui| ..)`.
 
 - Header: the icon on a 40px tile in the colour of the type, the name, and a small line with the
   kind: `header(ui, tile).say(ui, name, kind)`.
+- The header of a document has its file: the small line is the kind and the folder, and at its end
+  is the menu of the file (`FileMenu`). No section repeats that. Below it is first what can be set,
+  then who uses the file, and last "About this file": what cannot be set, in read slots.
 - A section that folds is a bar over the full width of the panel, 26px, `Bar::new(icon, title)`. Its
   rows begin 24px from the left, one each 28px, and end 24px before the scroll bar.
 - A group in a section is `SectionTitle`: a small mono label in capitals with a line. There is no
@@ -160,7 +163,7 @@ document takes it through `DocumentFrame` and `section(ui, "Tracks", |ui| ..)`.
 rows share, and 24px at the end for the way back.
 
 - All that is in a panel ends there: also rows that have no way back, buttons under a form and
-  tiles of facts. `.no_reset()` is only for dialogs and popups, none of whose rows has one.
+  lists of files. `.no_reset()` is only for dialogs and popups, none of whose rows has one.
 - Two fields in one row: `field_pair(ui, |ui| .., |ui| ..)`, equally wide, 4px apart.
 - A dialog with two fields or more has the labels at the left, too. One field alone has its label
   above it.

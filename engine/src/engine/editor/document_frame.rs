@@ -3,8 +3,10 @@ use std::collections::HashMap;
 
 use super::asset_browser::BrowserKind;
 use super::asset_browser_crusty::type_color;
+use super::file_menu::{self, FileMenu};
 use super::property_panel::{self, header, rows_area, Bar, Tile};
 use super::row_layout::{END_W, MARGIN};
+use crate::engine::assets::asset_source::{folder_shown, with_slashes};
 use crate::engine::assets::import::asset_label;
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
@@ -19,6 +21,8 @@ pub struct DocumentFrame<'a> {
     pub icons: &'a HashMap<String, TextureId>,
     /// What the mouse and the keys do in the canvas. See [`HintStrip`].
     pub hints: &'a [(&'a str, &'a str)],
+    /// What can be done with the file. The caller does it, after the frame is drawn.
+    pub file: &'a FileMenu,
     /// What the details are about, if that is only a part of the document.
     pub part: Option<Part<'a>>,
 }
@@ -157,6 +161,12 @@ impl DocumentFrame<'_> {
     fn header(&self, ui: &mut Ui) {
         let icon = |stem: &str| self.icons.get(stem).copied();
         let file = asset_label(self.path);
+        // Its folder is part of what it is: files of one name are in several.
+        let path = with_slashes(self.path.as_ref());
+        let of_file = match path.rsplit_once('/') {
+            Some((folder, _)) => format!("{} \u{B7} {folder}/", self.kind.name),
+            None => format!("{} \u{B7} {}", self.kind.name, folder_shown("")),
+        };
         let (tile, name, kind) = match &self.part {
             Some(part) => {
                 let (icon, color) = (icon(part.icon), part.color);
@@ -164,12 +174,21 @@ impl DocumentFrame<'_> {
             }
             None => {
                 let (icon, color) = (icon(self.kind.icon), type_color(self.kind.ty));
-                (Tile { icon, color }, file, self.kind.name)
+                (Tile { icon, color }, file, of_file.as_str())
             }
         };
         let top = ui.cursor();
-        header(ui, tile).say(ui, name, kind);
-        let rect = Rect::from_min_max(top, Pos2::new(ui.available().max.x, ui.cursor().y));
+        let mut header = header(ui, tile);
+        let size = file_menu::SIZE;
+        let middle = (header.line.min.y + header.small.max.y) * 0.5;
+        let button = Pos2::new(header.line.max.x - size.x, middle - size.y * 0.5);
+        for line in [&mut header.line, &mut header.small] {
+            line.max.x = (button.x - 6.0).max(line.min.x);
+        }
+        header.say(ui, name, kind);
+        let more = icon("more");
+        self.file.show(ui, Rect::from_min_size(button, size), more);
+        let rect = Rect::from_min_max(top, Pos2::new(button.x, ui.cursor().y));
         let tip = match self.part {
             Some(_) => format!("{name}\n{}", self.path),
             None => self.path.to_string(),

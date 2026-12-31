@@ -1,19 +1,14 @@
 //! Mesh asset preview and material assignments.
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, BrowserKind};
-use super::asset_docs::facts;
 use super::asset_field_crusty::AssetField;
 use super::document_frame::{section, DocumentFrame};
+use super::file_menu::{FileAction, FileMenu};
 use super::import_settings::{ImportRows, ImportWhat};
 use super::mesh_editor::{MeshEditorData, MeshPreviewState, MeshView};
 use super::preview_stage::{frame_button, has_floor, stage, view_menu, VIEW_W};
 use super::read_rows::axis_slot;
-use super::row_layout::{
-    axis_colors, draw_label, End, LabelOf, END_W, FIELD_H, GAP, LABEL_ABOVE_H,
-};
-use crate::engine::assets::{
-    asset_source::{file_name, folder_shown, resolve},
-    UpAxis,
-};
+use super::row_layout::{axis_colors, draw_label, End, LabelOf, END_W, FIELD_H, GAP};
+use crate::engine::assets::{asset_source::file_name, UpAxis};
 use crate::engine::assets::{
     asset_type::AssetType, import::is_source, mesh_import::MaterialSlot, AssetId,
 };
@@ -25,8 +20,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
-    format_number, group_digits, Button, ButtonBar, EmptyState, FormRow, Label, Note, Popup,
-    ReadSlot,
+    format_number, group_digits, Button, ButtonBar, EmptyState, Label, Note, Popup, ReadSlot,
 };
 use glam::Vec3;
 use std::collections::HashMap;
@@ -70,8 +64,10 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
             data.save_requested = true;
         }
     }
+    let file = FileMenu::new(&path, asset_browser);
     let sheet = DocumentFrame {
         path: &path,
+        file: &file,
         kind: BrowserKind::of_type(AssetType::Mesh),
         icons,
         part: None,
@@ -87,7 +83,9 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
             preview(ui, view, id, data, texture, frame);
         },
         |ui, data| {
-            if details(ui, data, id, asset_browser, icons, float_thumbs) {
+            // The header is drawn already. Its entry does what the button below does.
+            let asked = file.take_if(FileAction::Reimport);
+            if details(ui, data, id, asset_browser, icons, float_thumbs) || asked {
                 match data.save() {
                     Ok(_) => asset_browser.events.push(AssetBrowserEvent::Reimport {
                         path: path.clone().into(),
@@ -97,6 +95,7 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
             }
         },
     );
+    file.act(asset_browser);
 }
 
 fn view_toolbar(ui: &mut Ui, bar: Rect, data: &mut MeshEditorData, id: Id, fit: bool) -> bool {
@@ -248,48 +247,7 @@ fn details(
     if is_source(&path) {
         section(ui, "Import", |ui| {
             let file = file_name(&path);
-            let folder = folder_shown(path.rsplit_once('/').map_or("", |(folder, _)| folder));
-            let source = resolve(&path);
-            let full = std::path::absolute(&source).unwrap_or(source);
-            let full = full.to_string_lossy();
             let label = super::row_layout::label_width(ui.available_size().x);
-            // The name of the file is not cut: the label goes above it before.
-            let font = ui.style().fonts.body;
-            let name_w = ui.painter().measure_text(file, font, None).x + 4.0 * GAP;
-            let whole = ui.available_size().x - END_W;
-            let above = whole - label < name_w + GAP + FIELD_H;
-            if above {
-                let line = ui.allocate(Vec2::new(whole, LABEL_ABOVE_H - GAP));
-                let about = LabelOf {
-                    text: "Source",
-                    help: &full,
-                    ..Default::default()
-                };
-                draw_label(ui, line, line, about, whole);
-            }
-            let mut row = FormRow::new("Source").help(&full);
-            if above {
-                row = row.label_width(0.0);
-            }
-            row.show(ui, |ui| {
-                let width = ui.available_size().x;
-                ui.row(FIELD_H, |ui| {
-                    ui.set_spacing(GAP);
-                    ReadSlot::new(file)
-                        .why(&full)
-                        .width((width - FIELD_H - GAP).max(1.0))
-                        .show(ui);
-                    ui.name_next("reveal source");
-                    let more = icons.get("more").copied();
-                    facts::actions(ui, &path, more, asset_browser);
-                });
-            });
-            FormRow::new("Folder").help(&full).show(ui, |ui| {
-                ReadSlot::new(&folder)
-                    .why(&full)
-                    .width(ui.available_size().x)
-                    .show(ui);
-            });
             let was = &data.original.settings;
             let obj = path.to_ascii_lowercase().ends_with(".obj");
             let animations = !obj && (data.has_clips || !was.import_animations);

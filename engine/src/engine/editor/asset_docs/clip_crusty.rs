@@ -23,6 +23,7 @@ use crate::engine::editor::anim_preview_crusty::centred_text;
 use crate::engine::editor::asset_browser::BrowserKind;
 use crate::engine::editor::asset_field_crusty::AssetField;
 use crate::engine::editor::document_frame::{reveal, section, DocumentFrame};
+use crate::engine::editor::file_menu::FileMenu;
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
 use crate::engine::editor::pick_list::line_text;
 use crate::engine::editor::preview_stage::{frame_button, stage, view_menu, VIEW_W};
@@ -66,8 +67,10 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc, mut panel: Panel)
     // Not in the frame of the key that made it: that one is no part of the name.
     let to_name = doc.to_name.take();
     let path = doc.path.clone();
+    let file = FileMenu::new(&path, panel.assets);
     let frame = DocumentFrame {
         path: &path,
+        file: &file,
         kind: BrowserKind::of_type(AssetType::Animation),
         icons: panel.icons,
         part: None,
@@ -81,6 +84,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc, mut panel: Panel)
         |ui, room, (doc, panel)| canvas(ui, room, doc, panel),
         |ui, (doc, panel)| details(ui, doc, panel, to_name),
     );
+    file.act(panel.assets);
 }
 
 fn canvas(ui: &mut Ui, room: Rect, doc: &mut ClipDoc, panel: &mut Panel) {
@@ -407,19 +411,18 @@ fn details(ui: &mut Ui, doc: &mut ClipDoc, panel: &mut Panel, to_name: Option<us
             clip_row(ui, doc);
         }
         character_row(ui, doc, panel);
-        // As many as the arrow keys go through.
-        let frames = (doc.length() / STEP).round() as u32;
-        let facts = [
-            ("Length", time_in_words(doc.length())),
-            ("Frames (30 fps)", frames.to_string()),
-            ("Moving bones", doc.count_moved().to_string()),
-        ];
-        facts::tiles(ui, &facts);
     });
     section(ui, "Markers", |ui| markers(ui, doc, panel, to_name));
-    facts::file(ui, &doc.path, &[], panel);
     let nothing = "Nothing yet. Choose this clip in an animation graph or a blend space.";
     facts::used_by(ui, &doc.path, nothing, panel);
+    // As many as the arrow keys go through.
+    let frames = (doc.length() / STEP).round() as u32;
+    let facts = [
+        ("Length", time_in_words(doc.length())),
+        ("Frames (30 fps)", frames.to_string()),
+        ("Moving bones", doc.count_moved().to_string()),
+    ];
+    facts::about(ui, &facts, None);
 }
 
 fn clip_row(ui: &mut Ui, doc: &mut ClipDoc) {

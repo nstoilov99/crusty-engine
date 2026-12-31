@@ -148,7 +148,7 @@ pub(crate) fn focus_interact(ui: &mut Ui, id: crate::id::Id, clicked: bool) -> (
 /// Space is a click then. A click with the pointer leaves the keyboard where it
 /// was, so that the host's shortcuts go on, and Escape gives it back. Returns
 /// `(focused, activated)`.
-pub(crate) fn tab_stop_interact(ui: &mut Ui, id: crate::id::Id) -> (bool, bool) {
+pub fn tab_stop_interact(ui: &mut Ui, id: crate::id::Id) -> (bool, bool) {
     use crate::input::Key;
     let scope = ui.area();
     ui.ctx_mut().memory.register_focusable(id, scope);

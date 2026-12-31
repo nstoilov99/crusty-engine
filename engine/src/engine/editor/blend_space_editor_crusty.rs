@@ -8,6 +8,7 @@ use super::asset_docs::{
 };
 use super::asset_field_crusty::AssetSlot;
 use super::document_frame::{section, section_named, DocumentFrame};
+use super::file_menu::FileMenu;
 use super::graph_editor::GraphEditorState;
 use super::mesh_editor_crusty::ORBIT_FRAME_HINTS;
 use super::pick_list::{line_text, name_text};
@@ -143,8 +144,10 @@ pub fn blend_space_editor_panel(
         && !state.doc.samples.is_empty();
     let has_samples = !state.doc.samples.is_empty();
     let hints = if has_samples { MAP_HINTS } else { EMPTY_HINTS };
+    let file = FileMenu::new(&path, assets);
     let frame = DocumentFrame {
         path: &path,
+        file: &file,
         kind: BrowserKind::of_type(AssetType::BlendSpace),
         icons,
         part: None,
@@ -189,6 +192,7 @@ pub fn blend_space_editor_panel(
             });
         },
     );
+    file.act(both.1.assets);
     if focused {
         let state = both.0;
         handle_panel_keys(ui, state, handle_shortcuts, &mut out);

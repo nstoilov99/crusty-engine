@@ -82,6 +82,7 @@ pub mod editor_prefs;
 mod edits;
 #[cfg(feature = "editor")]
 pub mod field_errors;
+pub mod file_menu;
 #[cfg(feature = "editor")]
 mod form_row_crusty;
 pub mod graph_anim_chip;

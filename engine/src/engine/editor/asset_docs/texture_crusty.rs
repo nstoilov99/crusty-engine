@@ -15,6 +15,7 @@ use super::{split_bar, top_note, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::asset_browser::BrowserKind;
 use crate::engine::editor::document_frame::DocumentFrame;
+use crate::engine::editor::file_menu::FileMenu;
 use crate::engine::editor::pick_list::line_text;
 use crate::engine::editor::preview_stage::PREVIEW_BG;
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
@@ -43,8 +44,10 @@ const SQUARE: f32 = 12.0;
 
 pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut TextureDoc, mut panel: Panel) {
     let path = doc.path.clone();
+    let file = FileMenu::new(&path, panel.assets);
     let frame = DocumentFrame {
         path: &path,
+        file: &file,
         kind: BrowserKind::of_type(AssetType::Texture),
         icons: panel.icons,
         part: None,
@@ -62,6 +65,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut TextureDoc, mut panel: Pan
         |ui, room, (doc, panel)| canvas(ui, room, doc, panel),
         |ui, (doc, panel)| details(ui, doc, panel),
     );
+    file.act(panel.assets);
 }
 
 fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
@@ -358,11 +362,10 @@ fn details(ui: &mut Ui, doc: &mut TextureDoc, panel: &mut Panel) {
     if let Some(why) = &doc.problem {
         top_note(ui, Note::new(why).warning());
     }
-    facts::file(ui, &doc.path, &doc.facts, panel);
-    let text = "Compressed on import. The material decides whether it is color or data.";
-    top_note(ui, Note::new(text));
     let nothing = "Nothing yet. Open a material and choose this texture as one of its maps.";
     facts::used_by(ui, &doc.path, nothing, panel);
+    let text = "Compressed on import. The material decides whether it is color or data.";
+    facts::about(ui, &doc.facts, Some(text));
 }
 
 #[cfg(test)]

@@ -4842,6 +4842,7 @@ impl App {
                                                 rect,
                                                 CurveEditorPanelCtx {
                                                     icons,
+                                                    assets: &mut *asset_browser,
                                                     state,
                                                     selection_outline: graph_sel_outline,
                                                     focused: graph_focused_tab.as_deref()
@@ -7620,6 +7621,7 @@ impl App {
                                         rust_engine::engine::editor::curve_editor_crusty::
                                             CurveEditorPanelCtx {
                                                 icons,
+                                                assets: &mut *asset_browser,
                                                 state,
                                                 selection_outline: graph_sel_outline,
                                                 // A float window is a dedicated

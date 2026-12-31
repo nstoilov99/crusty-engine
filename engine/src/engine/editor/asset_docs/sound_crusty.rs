@@ -15,6 +15,7 @@ use super::{note, split_bar, top_note, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::asset_browser::BrowserKind;
 use crate::engine::editor::document_frame::{section, DocumentFrame};
+use crate::engine::editor::file_menu::FileMenu;
 use crate::engine::editor::icons::{own_colors, paint_icon};
 use crate::engine::editor::pick_list::line_text;
 use crate::engine::editor::preview_stage::PREVIEW_BG;
@@ -41,8 +42,10 @@ const FULL: f32 = 0.9;
 
 pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut SoundDoc, mut panel: Panel) {
     let path = doc.path.clone();
+    let file = FileMenu::new(&path, panel.assets);
     let frame = DocumentFrame {
         path: &path,
+        file: &file,
         kind: BrowserKind::of_type(AssetType::Audio),
         icons: panel.icons,
         part: None,
@@ -56,6 +59,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut SoundDoc, mut panel: Panel
         |ui, room, (doc, panel)| canvas(ui, room, doc, panel),
         |ui, (doc, panel)| details(ui, doc, panel),
     );
+    file.act(panel.assets);
 }
 
 fn canvas(ui: &mut Ui, room: Rect, doc: &mut SoundDoc, panel: &Panel) {
@@ -227,7 +231,6 @@ fn details(ui: &mut Ui, doc: &mut SoundDoc, panel: &mut Panel) {
     if let Some(why) = &doc.problem {
         top_note(ui, Note::new(why).warning());
     }
-    facts::file(ui, &doc.path, &doc.facts, panel);
     section(ui, "Listen", |ui| {
         let is_full = doc.volume == 100.0;
         let row = FormRow::new("Volume")
@@ -252,4 +255,5 @@ fn details(ui: &mut Ui, doc: &mut SoundDoc, panel: &mut Panel) {
     });
     let nothing = "Nothing yet. Add an Audio Emitter to an object and choose this sound in it.";
     facts::used_by(ui, &doc.path, nothing, panel);
+    facts::about(ui, &doc.facts, None);
 }

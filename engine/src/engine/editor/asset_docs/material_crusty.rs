@@ -15,6 +15,7 @@ use crate::engine::editor::anim_preview_crusty::centred_text;
 use crate::engine::editor::asset_browser::{AssetBrowserEvent, BrowserKind};
 use crate::engine::editor::asset_field_crusty::AssetField;
 use crate::engine::editor::document_frame::{section_that_is, DocumentFrame};
+use crate::engine::editor::file_menu::FileMenu;
 use crate::engine::editor::inspector_crusty::ground;
 use crate::engine::editor::mesh_editor::MeshPreviewState;
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
@@ -45,8 +46,10 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut MaterialDoc, mut panel: Pa
     }
     doc.is_drawn = true;
     let path = doc.path.clone();
+    let file = FileMenu::new(&path, panel.assets);
     let frame = DocumentFrame {
         path: &path,
+        file: &file,
         kind: BrowserKind::material(&path),
         icons: panel.icons,
         part: None,
@@ -60,6 +63,7 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut MaterialDoc, mut panel: Pa
         |ui, room, (doc, panel)| canvas(ui, room, doc, panel),
         |ui, (doc, panel)| details(ui, doc, panel),
     );
+    file.act(panel.assets);
 }
 
 fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {

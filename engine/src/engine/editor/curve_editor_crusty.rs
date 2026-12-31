@@ -15,12 +15,13 @@
 //! Policy lives in `curve_editor`: glyphs, footer state, snapping and clamping
 //! are decided — and tested — there. This file draws what those say.
 
-use super::asset_browser::BrowserKind;
+use super::asset_browser::{AssetBrowserPanel, BrowserKind};
 use super::asset_docs::{
     split_bar,
     transport::{Transport, Wish},
 };
 use super::document_frame::{section, section_named, DocumentFrame};
+use super::file_menu::FileMenu;
 use super::row_layout::{icon_button, END_W};
 use super::value_chip::{moment, ValueChip};
 use super::viewport_crusty::SnapTool;
@@ -100,6 +101,7 @@ pub struct CurveEditorOutput {
 pub struct CurveEditorPanelCtx<'a> {
     pub state: &'a mut CurveEditorState,
     pub icons: &'a Icons,
+    pub assets: &'a mut AssetBrowserPanel,
     /// `selection.outline` from the live theme. Passed in for the same reason
     /// the graph canvas takes it: crusty's `Style` has no counterpart, and
     /// selection and keyboard focus are different jobs with different tokens.
@@ -137,6 +139,7 @@ pub fn curve_editor_panel(
     let CurveEditorPanelCtx {
         state,
         icons,
+        assets,
         selection_outline,
         focused,
         handle_shortcuts,
@@ -155,8 +158,10 @@ pub fn curve_editor_panel(
     }
 
     let path = state.path.clone();
+    let file = FileMenu::new(&path, assets);
     let frame = DocumentFrame {
         path: &path,
+        file: &file,
         kind: BrowserKind::of_type(AssetType::Curve),
         icons,
         part: None,
@@ -271,6 +276,7 @@ pub fn curve_editor_panel(
             }
         },
     );
+    file.act(assets);
     if focused {
         handle_panel_keys(ui, state, handle_shortcuts, &mut out);
     }
