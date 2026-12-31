@@ -15,7 +15,7 @@ pub use import::{copy_destination, COPY_EXTENSIONS};
 mod registry;
 mod selection;
 mod uses;
-pub use uses::AssetUses;
+pub use uses::{file_ref, AssetUses};
 pub mod templates;
 mod thumbnail;
 pub mod thumbnail_renderer;

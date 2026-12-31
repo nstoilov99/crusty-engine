@@ -3454,7 +3454,7 @@ impl App {
                         scene.table_editors.get_mut(&key).and_then(|it| {
                             (!it.mistakes().is_empty()
                                 || it.open_cell().is_some_and(|c| c.wrong.is_some()))
-                            .then_some("Fix the highlighted table values")
+                            .then(|| "Fix the highlighted table values".to_string())
                         })
                     }
                     _ => None,
@@ -3464,7 +3464,7 @@ impl App {
             _ => (
                 current_scene_name.clone(),
                 active_dirty || self.editor.ui.settings.project_dirty(),
-                (self.play_mode() != PlayMode::Edit).then_some("stop play mode first"),
+                (self.play_mode() != PlayMode::Edit).then(|| "stop play mode first".to_string()),
             ),
         };
 
@@ -5082,7 +5082,7 @@ impl App {
                         save: SaveTarget {
                             name: &save_name,
                             unsaved: save_unsaved,
-                            blocked: save_blocked,
+                            blocked: save_blocked.as_deref(),
                             key: save_key.as_deref(),
                         },
                     },

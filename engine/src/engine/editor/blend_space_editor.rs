@@ -261,6 +261,8 @@ pub struct BlendSpaceEditorState {
     /// Clip names per `.anim` path, loaded lazily for the Clip-name dropdown.
     /// A container that fails to load is cached as empty (no dropdown).
     clip_names: HashMap<String, Vec<String>>,
+    /// What the list of parameters offers, while it is open.
+    pub parameters: Option<BTreeSet<String>>,
     /// When this editor last wrote the file — the hot-reload echo guard.
     pub last_saved_at: Option<Instant>,
     /// Transient status line (save failures, undo/redo labels).
@@ -308,6 +310,7 @@ impl BlendSpaceEditorState {
             field_text: None,
             field_drag: None,
             clip_names: HashMap::new(),
+            parameters: None,
             last_saved_at: None,
             toast: None,
             preview: BlendSpacePreview::default(),
@@ -388,33 +391,43 @@ impl BlendSpaceEditorState {
         if self.doc.samples.is_empty() {
             return None;
         }
-        let at = |sample: &BlendSample| (sample.x.to_bits(), sample.y.to_bits());
-        let samples = &self.doc.samples;
-        let twice = samples.iter().enumerate().find_map(|(second, sample)| {
-            let first = samples[..second]
-                .iter()
-                .position(|it| at(it) == at(sample))?;
-            Some((first + 1, second + 1))
-        });
-        match (&self.compiled, twice) {
+        match (&self.compiled, self.same_place()) {
             (Ok(_), _) => None,
-            (Err(_), Some((first, second))) if self.doc.is_2d() => Some(format!(
-                "Samples {first} and {second} are at the same place. Move one of them."
-            )),
-            (Err(why), _) => Some(why.clone()),
+            (Err(_), Some(which)) => Some(format!("{which}. Move one of them.")),
+            (Err(why), None) => Some(why.clone()),
         }
     }
 
-    pub fn save_blocked(&self) -> Option<&'static str> {
+    /// "Samples 2 and 3 are at the same place", where that is on a map: no triangle can be
+    /// made of them.
+    fn same_place(&self) -> Option<String> {
+        let at = |sample: &BlendSample| (sample.x.to_bits(), sample.y.to_bits());
+        let samples = self.doc.is_2d().then_some(&self.doc.samples)?;
+        samples.iter().enumerate().find_map(|(second, sample)| {
+            let first = samples[..second]
+                .iter()
+                .position(|it| at(it) == at(sample))?;
+            let (first, second) = (first + 1, second + 1);
+            Some(format!(
+                "Samples {first} and {second} are at the same place"
+            ))
+        })
+    }
+
+    /// Why it cannot be saved, in a few words: they are beside Save.
+    pub fn save_blocked(&self) -> Option<String> {
         if self.doc.active_axes().iter().any(|a| a.min >= a.max) {
-            Some("Maximum must be greater than minimum")
-        } else if self.doc.samples.iter().any(|s| s.clip.is_empty()) {
-            Some("Choose a clip for each sample")
-        } else {
-            self.compiled
-                .is_err()
-                .then_some("Fix the samples in the blend space")
+            return Some("Maximum must be greater than minimum".into());
         }
+        if self.doc.samples.is_empty() {
+            return Some("The blend space has no samples".into());
+        }
+        if let Some(i) = self.doc.samples.iter().position(|s| s.clip.is_empty()) {
+            return Some(format!("Sample {} has no clip", i + 1));
+        }
+        let fix = || "Fix the samples in the blend space".to_string();
+        let is_wrong = self.compiled.is_err();
+        is_wrong.then(|| self.same_place().unwrap_or_else(fix))
     }
 
     /// Write the doc back to disk, clearing dirty. Cache invalidation is the
@@ -424,7 +437,7 @@ impl BlendSpaceEditorState {
         self.field_text = None;
         self.field_drag = None;
         if let Some(reason) = self.save_blocked() {
-            return Err(reason.into());
+            return Err(reason);
         }
         let text = serialize_blend_space(&self.doc)?;
         crate::engine::utils::atomic_file::atomic_write(abs_path, &text)
@@ -1218,6 +1231,19 @@ mod canvas_tests {
         assert_eq!(s.preview_weights(), before, "the new sample is not blended");
         s.take_back_fresh();
         assert_eq!(s.preview_weights(), before);
+    }
+
+    #[test]
+    fn the_reason_beside_save_names_the_sample() {
+        let mut s = state();
+        assert_eq!(s.save_blocked(), None);
+        s.doc.samples[1].clip.clear();
+        let why = s.save_blocked();
+        assert_eq!(why.as_deref(), Some("Sample 2 has no clip"));
+        s.doc.samples.clear();
+        s.recompile();
+        let why = s.save_blocked();
+        assert_eq!(why.as_deref(), Some("The blend space has no samples"));
     }
 
     #[test]
