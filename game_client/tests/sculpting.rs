@@ -22,7 +22,7 @@ fn tool(name: &str) -> String {
 }
 
 fn radius(metres: u32) -> String {
-    format!(r#"AssertWidget(widget: "dock/inspector/Landscape/Radius", value: "{metres} m")"#)
+    format!(r#"AssertWidget(widget: "dock/inspector/Landscape/Radius", value: "{metres}.0 m")"#)
 }
 
 fn highest(ground: &Terrain) -> f32 {
