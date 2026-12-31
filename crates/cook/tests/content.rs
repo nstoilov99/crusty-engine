@@ -3,6 +3,9 @@
 
 use cook::{content, Content, Package};
 use game_shared::hash::fnv1a_64;
+use game_shared::paint::{
+    Far, PaintList, PaintMaterial, PaintedSector, Weights, PAINT_LIST_VERSION,
+};
 use game_shared::terrain::Sector;
 use rust_engine::engine::assets::asset_source;
 use rust_engine::engine::assets::pak::PakReader;
@@ -13,6 +16,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::time::SystemTime;
+
+/// What the ground of the test world is drawn with.
+const GROUND: &str = "materials/floor.material";
 
 fn copy(from: &Path, to: &Path) {
     fs::create_dir_all(to).expect("created");
@@ -142,6 +148,82 @@ fn a_package_has_what_its_scene_uses_and_only_what_changed_is_made_again() {
         "{error}"
     );
     fs::write(&settings_file, &settings).expect("written");
+
+    // The ground is painted with a material that nothing else names.
+    let content_dir = project.join("content");
+    let write = |path: &str, bytes: &[u8]| {
+        let file = content_dir.join(path);
+        fs::create_dir_all(file.parent().expect("a folder")).expect("made");
+        fs::write(file, bytes).expect("written");
+    };
+    let moss = "materials/moss.material";
+    write(
+        moss,
+        &fs::read(content_dir.join(GROUND)).expect("a material"),
+    );
+    let paint = |weights: &Weights| {
+        let of = |material: &str| PaintMaterial {
+            material: material.into(),
+            metres: 2.0,
+        };
+        let bytes = weights.to_bytes();
+        let list = PaintList {
+            version: PAINT_LIST_VERSION,
+            materials: vec![of(GROUND), of(moss)],
+            sectors: vec![PaintedSector {
+                coord: [0, 0],
+                weights: "paint/greybox/0_0.weights".into(),
+                far: "paint/greybox/0_0.far".into(),
+                hash: fnv1a_64(&bytes),
+            }],
+        };
+        write("paint/greybox/0_0.weights", &bytes);
+        write("paint/greybox/0_0.far", &Far::of(weights).to_bytes());
+        let list = ron::to_string(&list).expect("RON");
+        write("world/greybox.paint.ron", list.as_bytes());
+    };
+    let of_greybox = Package {
+        output: package.output.clone(),
+        scene: "scenes/greybox.scene".into(),
+        more_scenes: Vec::new(),
+        server: None,
+    };
+    let pack = || content(&of_greybox, &|_| {});
+    let spot = |at: i32| {
+        Weights::new(|x, y| match (x, y) == (at, 9) {
+            true => [55, 200, 0, 0],
+            false => [255, 0, 0, 0],
+        })
+    };
+    paint(&spot(40));
+    fs::write(&file, pack().expect("cooked").pak).expect("written");
+    let pak = PakReader::open(&file).expect("a pak");
+    for path in [
+        moss,
+        "world/greybox.paint.ron",
+        "paint/greybox/0_0.weights",
+        "paint/greybox/0_0.far",
+    ] {
+        assert!(pak.contains(path), "{path}");
+    }
+    let list = pak.read("world/greybox.paint.ron").expect("read");
+    let list: PaintList = content_format::read(&list).expect("a list");
+    assert_eq!(list.materials[1].material, moss);
+
+    let refused = |what: &str| {
+        let error = pack().err().expect("they do not go together");
+        assert!(error.contains(what), "{error}");
+    };
+    // On an edge, so the next sector would have to have it too.
+    paint(&spot(0));
+    refused("greybox.paint.ron: sector [-1, 0] has the weights");
+    paint(&spot(40));
+    write("paint/greybox/0_0.far", &Far::of(&spot(80)).to_bytes());
+    refused("0_0.far is not made from");
+    paint(&spot(40));
+    write("paint/greybox/0_0.weights", &spot(80).to_bytes());
+    refused("saved with");
+    fs::remove_file(content_dir.join("world/greybox.paint.ron")).expect("removed");
 
     // Whoever reads the scene or its world ends a save that was cut short.
     let saving = project.join(".saving/content");

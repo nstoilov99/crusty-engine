@@ -1,7 +1,7 @@
 //! What is in the pak of a package, made of the files of the project.
 
 use crate::collision::Cooked;
-use crate::{at, binary, cook_collision, files_of, replace_sources, used, Log, Package};
+use crate::{at, binary, cook_collision, files_of, paint, replace_sources, used, Log, Package};
 use game_shared::hash::fnv1a_64;
 use game_shared::net::schema::WORLD_SCENE;
 use rules::{Cache, Rule, Work};
@@ -59,7 +59,7 @@ struct AlwaysPacked {
 /// Cooks what this package needs.
 pub fn content(package: &Package, log: Log) -> Result<Content, String> {
     // Of a save meanwhile, `check_current` tells. The editor does not wait for a package.
-    drop(asset_source::finish_saves().map_err(|e| e.to_string())?);
+    let saves = asset_source::finish_saves().map_err(|e| e.to_string())?;
     let (mut files, why) = used(package)?;
     if package.server.is_some() && !why.contains_key(WORLD_SCENE) {
         return Err(format!(
@@ -72,6 +72,9 @@ pub fn content(package: &Package, log: Log) -> Result<Content, String> {
         .into_iter()
         .partition(|(path, _)| why.contains_key(path));
     let mut files = kept;
+    paint::read(&mut files)?;
+    drop(saves);
+    paint::check(&files)?;
 
     let collision = cook_collision(&mut files, log)?;
     let ran = collision.iter().filter(|(_, cooked)| cooked.ran);

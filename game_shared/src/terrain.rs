@@ -339,39 +339,70 @@ impl Terrain {
     /// An error if two sectors have another height at a place that both have: there would be
     /// a crack in the ground, or a step that nobody sees.
     pub fn check_edges(&self) -> Result<(), String> {
-        for (&(y, x), sector) in &self.sectors {
-            // Those that lie diagonally share a corner, also where the two others are missing.
-            for step in [(1, 0), (0, 1), (1, 1), (-1, 1)].map(IVec2::from) {
-                let (own, other) = (IVec2::new(x, y), IVec2::new(x, y) + step);
-                let Some(next) = self.sector(other) else {
-                    continue;
+        let sectors = self.sectors().map(|(at, _)| at);
+        let height = |sector, place| self.sector(sector).map(|it| it.height(place));
+        match differing_edge(sectors, SECTOR_SQUARES, height) {
+            None => Ok(()),
+            Some(it) => Err(format!(
+                "sector {} is {} m high at {} of the grid, and sector {} {} m",
+                it.sector, it.here, it.at, it.other, it.there
+            )),
+        }
+    }
+}
+
+/// A place that two sectors have, each with something else.
+pub(crate) struct Differing<T> {
+    pub sector: IVec2,
+    pub here: T,
+    pub other: IVec2,
+    pub there: T,
+    /// On the grid of the world.
+    pub at: IVec2,
+}
+
+/// The first of these sectors, each `size` places long, that has something else on an edge than
+/// one beside it. `value` gives what a sector has at a place in it, and `None` if it is not there.
+pub(crate) fn differing_edge<T: PartialEq>(
+    sectors: impl IntoIterator<Item = IVec2>,
+    size: i32,
+    value: impl Fn(IVec2, IVec2) -> Option<T>,
+) -> Option<Differing<T>> {
+    for sector in sectors {
+        // Those that lie diagonally share a corner, also where the two others are missing.
+        for step in [(1, 0), (0, 1), (1, 1), (-1, 1)].map(IVec2::from) {
+            let other = sector + step;
+            for i in 0..=size {
+                // Where the edge is in each of the two.
+                let place = |step: i32| match step {
+                    0 => (i, i),
+                    1 => (size, 0),
+                    _ => (0, size),
                 };
-                for i in 0..=SECTOR_SQUARES {
-                    // Where the edge is in each of the two.
-                    let place = |step: i32| match step {
-                        0 => (i, i),
-                        1 => (SECTOR_SQUARES, 0),
-                        _ => (0, SECTOR_SQUARES),
-                    };
-                    let ((x, other_x), (y, other_y)) = (place(step.x), place(step.y));
-                    let here = sector.height(IVec2::new(x, y));
-                    let there = next.height(IVec2::new(other_x, other_y));
-                    if here != there {
-                        let at = own * SECTOR_SQUARES + IVec2::new(x, y);
-                        return Err(format!(
-                            "sector {own} is {here} m high at {at} of the grid, and sector {other} {there} m"
-                        ));
-                    }
+                let ((x, other_x), (y, other_y)) = (place(step.x), place(step.y));
+                let Some(there) = value(other, IVec2::new(other_x, other_y)) else {
+                    break;
+                };
+                let here = value(sector, IVec2::new(x, y))?;
+                if here != there {
+                    let at = sector * size + IVec2::new(x, y);
+                    return Some(Differing {
+                        sector,
+                        here,
+                        other,
+                        there,
+                        at,
+                    });
                 }
             }
         }
-        Ok(())
     }
+    None
 }
 
 /// Of squares of ground that are `size` places long and begin at a multiple of it: those that
 /// have this place, and where it is in each. On an edge, the ones before it have it too.
-fn holders(at: IVec2, size: i32) -> impl Iterator<Item = (IVec2, IVec2)> {
+pub(crate) fn holders(at: IVec2, size: i32) -> impl Iterator<Item = (IVec2, IVec2)> {
     let own = at.div_euclid(IVec2::splat(size));
     let before = |place: i32| i32::from(place.rem_euclid(size) == 0);
     let (x, y) = (before(at.x), before(at.y));
