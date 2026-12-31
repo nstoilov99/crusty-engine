@@ -87,37 +87,64 @@ impl DocumentFrame<'_> {
             spacing: pad * 0.5,
         };
         ui.painter().rect_filled(rect, 0.0, st.palette.panel);
-        let id = Id::new(("asset_details", self.path));
+        let id = details_id(self.path);
+        let wanted = ui.ctx_mut().memory.data_remove::<Reveal>(id);
         ui.heavier_text(|ui| {
             ui.run_at(rect, Direction::TopDown, id, opts, |ui| {
-                ScrollArea::new(ui.available_size().y)
-                    .auto_shrink(false)
-                    .inset(0.0)
-                    .show(ui, |ui| {
-                        let tone = NodeTone {
-                            line: asset_color(self.color),
-                            deep: asset_deep_color(self.color).with_alpha(0.28),
-                            icon: own_colors(false),
-                        };
-                        let top = ui.cursor();
-                        header(
-                            ui,
-                            self.icon,
-                            &tone,
-                            asset_label(self.path),
-                            Some(self.kind),
-                            &st,
-                        );
-                        show_tooltip_for(
-                            ui,
-                            Rect::from_min_max(top, Pos2::new(ui.available().max.x, ui.cursor().y)),
-                            self.path,
-                        );
-                        body(ui);
-                    });
+                let area = ScrollArea::new(ui.available_size().y);
+                let area = match wanted {
+                    Some(Reveal { top, bottom }) => area.reveal(top, bottom),
+                    None => area,
+                };
+                area.auto_shrink(false).inset(0.0).show(ui, |ui| {
+                    let start = ui.cursor().y;
+                    let memory = &mut ui.ctx_mut().memory;
+                    memory.data_insert(id.with("start"), start);
+                    let tone = NodeTone {
+                        line: asset_color(self.color),
+                        deep: asset_deep_color(self.color).with_alpha(0.28),
+                        icon: own_colors(false),
+                    };
+                    let top = ui.cursor();
+                    header(
+                        ui,
+                        self.icon,
+                        &tone,
+                        asset_label(self.path),
+                        Some(self.kind),
+                        &st,
+                    );
+                    show_tooltip_for(
+                        ui,
+                        Rect::from_min_max(top, Pos2::new(ui.available().max.x, ui.cursor().y)),
+                        self.path,
+                    );
+                    body(ui);
+                });
             })
         });
         ui.ctx_mut().style = st;
+    }
+}
+
+/// What of the details is to come into sight, from where they begin.
+#[derive(Clone, Copy)]
+struct Reveal {
+    top: f32,
+    bottom: f32,
+}
+
+fn details_id(path: &str) -> Id {
+    Id::new(("asset_details", path))
+}
+
+/// In the next frame the details of the document at `path` scroll to `rect`, which is in them.
+pub fn reveal(ui: &mut Ui, path: &str, rect: Rect) {
+    let id = details_id(path);
+    let memory = &mut ui.ctx_mut().memory;
+    if let Some(start) = memory.data_get::<f32>(id.with("start")).copied() {
+        let (top, bottom) = (rect.min.y - start, rect.max.y - start);
+        memory.data_insert(id, Reveal { top, bottom });
     }
 }
 
