@@ -157,6 +157,8 @@ rows share, and 24px at the end for the way back.
 ## Nothing there, and what cannot be done
 
 - A search without a result: `EmptyState::nothing_matches(&search)`; `show` returns true to clear it.
+- What a search has found stands out in labels and in texts: `FormRow::mark(query)`, `Note::mark(query)`.
+  The letters are on `selection_fill` with a 1px `accent_active` line.
 - Nothing there yet: `EmptyState::new("No sounds yet").button(Button::new("Import…"))`.
 - Off for a reason: `Button::blocked(Some("Select one object to rename it"))` and
   `ui.menu_item_blocked(label, keys, why)`. The tooltip has the reason; `None` is on.
