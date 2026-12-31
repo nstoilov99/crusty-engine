@@ -5935,7 +5935,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 - **A comment in a table is lost** when it is written, as in a scene.
 
 ### M18.7 Abilities from a table
-**Status:** ✅ **Complete** (2026-12-31), in [#PART1](https://github.com/nstoilov99/crusty-engine/pull/PART1) (the server and the publisher) and [#PART2](https://github.com/nstoilov99/crusty-engine/pull/PART2) (the client and the editor). Decisions: ADR 0008, 16 and 17. Closes CRU-217.
+**Status:** ✅ **Complete** (2026-12-31), in [#183](https://github.com/nstoilov99/crusty-engine/pull/183) (the server and the publisher) and [#184](https://github.com/nstoilov99/crusty-engine/pull/184) (the client and the editor). Decisions: ADR 0008, 16 and 17. Closes CRU-217.
 
 **Goal:** a cooldown changes while people play.
 
@@ -5965,7 +5965,7 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 | Two zones, one not there | ✅ `cargo xtask zones-check` |
 | Two zones with different rows and a bolt that crosses | Goes to M17.4 and M17.6, which bring bolts across a border |
 | The client without networking shows a changed table from a pak | ✅ by its line at the start, with rows and hash: this build has no HUD. `a_game_in_a_pak_reads_its_tables`, and by hand |
-| `server-gate` within its limits | GATE |
+| `server-gate` within its limits | ✅ All four scenarios with three measured minutes each, on a quiet computer: `move_tick` p95 5.2 ms for uniform-250 and 5.0 ms for hotspot-250, round trip p95 9.0 and 9.6 ms, nobody disconnected. Not the whole gate of M13.4, which takes three runs of ten minutes |
 
 **Deferred ledger**
 
