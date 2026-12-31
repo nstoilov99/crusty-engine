@@ -77,23 +77,15 @@ fn tools(
     count: usize,
 ) -> (f32, bool) {
     let width = row.width();
-    let narrow = width < 440.0;
-    let active = panel.type_filter.len();
-    let title = match (narrow, active) {
-        (true, 0) => String::new(),
-        (true, n) => n.to_string(),
-        (_, 0) => "Filter".to_string(),
-        (_, n) => format!("Filter ({n})"),
+    let title = match panel.type_filter.len() {
+        0 => "Filter".to_string(),
+        n => format!("Filter ({n})"),
     };
-    let icon = icons.get("filter").filter(|_| narrow);
-    let filter = bar_button(icon, &title)
-        .ghost()
+    let filter = bar_button(None, &title)
         .caret()
         .tooltip("Filter by asset type");
     // Keep an open menu anchored when the first check adds the count.
-    let widest = bar_button(icon, if narrow { "99" } else { "Filter (99)" })
-        .ghost()
-        .caret();
+    let widest = bar_button(None, "Filter (99)").caret();
     let filter_w = widest.desired_size(ui).x;
     let add = Button::add(
         ui,
@@ -105,12 +97,8 @@ fn tools(
     )
     .tooltip("Create or import an asset");
     let add_w = add.desired_size(ui).x;
-    let rescan = if width >= 980.0 {
-        bar_button(None, "Refresh").ghost()
-    } else {
-        icon_button(icons, "refresh", "Refresh")
-    }
-    .tooltip("Refresh (F5)\nLook for files added or changed outside the editor");
+    let rescan = bar_button(None, "Refresh")
+        .tooltip("Refresh (F5)\nLook for files added or changed outside the editor");
     let rescan_w = rescan.desired_size(ui).x.max(BUTTON);
     let views_w = 2.0 * BUTTON + rescan_w + 2.0 * GAP;
     let has_room = width + INSET * 2.0 >= FOLDERS_MIN_W;
@@ -123,7 +111,7 @@ fn tools(
     let count_size =
         ui.painter()
             .measure_text_family(&count_text, style.fonts.small, None, FontFamily::Mono);
-    let count_w = if width >= 236.0 {
+    let count_w = if width >= views_w + 160.0 {
         count_size.x.max(64.0) + GAP
     } else {
         0.0

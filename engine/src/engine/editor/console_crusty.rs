@@ -204,20 +204,11 @@ fn tools(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, find: bool)
     {
         view.cleared = None;
     }
-    let compact = available < 335.0;
     let count = view.selected.len();
-    // A word where there is room for it, else the icon: never both.
-    let key = |icon, word| {
-        if compact {
-            bar_button(ctx.icons.get(icon), "")
-        } else {
-            bar_button(None, word)
-        }
-    };
-    let copy = key("copy", "Copy");
-    let clear = key("delete", "Clear Log");
-    let copy_width = if compact { size } else { 56.0 };
-    let clear_width = if compact { size } else { 78.0 };
+    let copy = bar_button(None, "Copy");
+    let clear = bar_button(None, "Clear Log");
+    let copy_width = copy.desired_size(ui).x;
+    let clear_width = clear.desired_size(ui).x;
     // Reserve the jump button even at the bottom, so selection and clear
     // never put a different action under a second click.
     let room = available - copy_width - clear_width - size - 20.0;
@@ -268,7 +259,6 @@ fn tools(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, find: bool)
     };
     let copy = copy
         .exact_size(Vec2::new(copy_width, size))
-        .ghost()
         .tooltip(hint)
         .blocked(
             view.index
@@ -283,7 +273,6 @@ fn tools(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &mut LogView, find: bool)
     let empty = ctx.messages.iter().next().is_none();
     if clear
         .exact_size(Vec2::new(clear_width, size))
-        .ghost()
         .tooltip("Clear log")
         .blocked(empty.then_some("The log is empty"))
         .show(ui)

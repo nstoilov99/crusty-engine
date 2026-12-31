@@ -267,7 +267,6 @@ fn toolbar(
         if has_zoom {
             ui.name_next("Fit");
             if Button::new("Fit")
-                .ghost()
                 .tooltip("Fit Frame (F)")
                 .blocked(no_scopes)
                 .show(ui)
@@ -281,7 +280,6 @@ fn toolbar(
             ] {
                 if Button::new(name)
                     .exact_size(Vec2::new(32.0, size))
-                    .ghost()
                     .tooltip(hint)
                     .blocked(no_scopes)
                     .show(ui)
@@ -773,7 +771,6 @@ fn frame_caption(
     if fit {
         ui.name_next("Fit");
         if Button::new("Fit")
-            .ghost()
             .tooltip("Fit Frame (F)")
             .blocked((frame.total_scopes == 0).then_some("No calls were recorded in this frame"))
             .show(ui)

@@ -123,12 +123,15 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
     // played goes before it: that has the mouse.
     let palette = style.palette;
     let (state, state_col, dot_col) = match ctx.play.mode {
-        PlayMode::Edit if ctx.builds => (BUILDING, palette.text, palette.accent_active),
+        PlayMode::Edit if ctx.builds => {
+            let label = if ctx.stops_build { BUILDING } else { STOPPING };
+            (label, palette.text, palette.accent_active)
+        }
         mode => (state_label(ctx.play), play_color(mode), play_color(mode)),
     };
     // At the right edge, with its dot before it. The room is that of the
     // widest, so that Save does not move.
-    let labels = STATE_LABELS.into_iter().chain([BUILDING]);
+    let labels = STATE_LABELS.into_iter().chain([BUILDING, STOPPING]);
     let widest = labels.map(|label| word_width(ui, label));
     let widest = widest.fold(0.0, f32::max);
     let at = Pos2::new(rx - word_width(ui, state), cy - WORD_SIZE * 1.25 * 0.5);
@@ -161,7 +164,6 @@ fn status_bar_body(ui: &mut Ui, bar_rect: Rect, mut ctx: StatusBarCtx) -> MenuAc
         let palette = ui.style().palette;
         let stop = ctx.stops_build.then(|| {
             bar_button(None, "Stop Build")
-                .ghost()
                 .text_color(palette.danger_text)
                 .tooltip("Stops the running build.")
         });
@@ -312,14 +314,13 @@ fn save_button(ui: &mut Ui, right: f32, y: f32, ctx: &StatusBarCtx) -> (f32, Men
         (None, false) => format!("Save {}{key}\nNothing to save.", save.name),
     };
     let mut button = bar_button(None, "Save")
-        .ghost()
         .enabled(save.blocked.is_none())
         .tooltip(tooltip);
     if !save.unsaved {
         // As something that cannot be used, since there is nothing to save. A click still
         // saves: a scene without a file gets its name that way.
         let quiet = ui.style().palette.text_disabled;
-        button = button.text_color(quiet);
+        button = button.ghost().text_color(quiet);
     } else if save.blocked.is_none() {
         button = button.text_color(ui.style().palette.text);
     }
@@ -464,6 +465,7 @@ fn mono_width(ui: &mut Ui, s: &str) -> f32 {
 
 /// While the game is being built.
 const BUILDING: &str = "Building";
+const STOPPING: &str = "Stopping…";
 
 /// Everything `state_label` can say, to leave room for the widest.
 const STATE_LABELS: [&str; 5] = [

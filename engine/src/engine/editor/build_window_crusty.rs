@@ -458,7 +458,7 @@ fn log(ui: &mut Ui, build: &BuildDialog, room: f32) {
     let dim = palette.text_secondary;
     line_text(ui, head.min.x, head, width * 0.5, "Log", dim);
     let nothing = lines.is_empty().then_some("Nothing was built yet");
-    let copy = Button::new("Copy Log").ghost().blocked(nothing);
+    let copy = Button::new("Copy Log").blocked(nothing);
     let copy = copy.tooltip("Copy the lines below").takes_focus(false);
     let copy_w = copy.desired_size(ui).x;
     let at = Pos2::new(head.max.x - copy_w, head.min.y);

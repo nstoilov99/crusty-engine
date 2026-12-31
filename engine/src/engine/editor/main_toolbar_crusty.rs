@@ -360,7 +360,11 @@ fn transport(ui: &mut Ui, slots: [Rect; 4], ctx: &MainToolbarCtx, action: &mut M
     let running = mode != PlayMode::Edit;
     let button = icon_button(ctx.icons, "stop", "S")
         .at(stop)
-        .icon_tint(own_colors(!running))
+        .icon_tint(if running {
+            ui.style().palette.danger_text
+        } else {
+            ui.style().palette.text_disabled
+        })
         .tooltip(if running {
             "Stop (F5)"
         } else {
