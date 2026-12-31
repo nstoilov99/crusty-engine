@@ -4455,19 +4455,16 @@ impl App {
                 let drag_released = ext.as_ref().is_some_and(|e| e.ghost && e.released);
                 let drop_pos = ext.as_ref().filter(|e| e.ghost).map(|e| e.pointer);
                 let dock_hidden_tabs = dock_crusty::hidden_tabs(&crusty_dock.tree);
-                let icon = icons.get("prefab");
-                let tab_icons = prefab_tabs
-                    .iter()
-                    .cloned()
-                    .zip(icon.copied().into_iter().cycle());
-                let tab_icons = tab_icons.collect();
+                let carried = dock_drag.as_deref();
+                let tab_icons =
+                    dock_crusty::tab_icons(&crusty_dock.tree, carried, &prefab_tabs, icons);
                 let vars_docked = crusty_dock.is_tab_open(&EditorTab::GraphVariables);
                 let resp =
                     dock_crusty::DockArea::new(&mut crusty_dock.tree, &mut crusty_dock.state)
                         .titles(&titles)
                         .icons(&tab_icons)
                         .show_close_buttons(true)
-                        .min_tab_width(120.0)
+                        .min_tab_width(dock_crusty::MIN_TAB_W)
                         .tab_bar_height(dock_crusty::TAB_BAR_H)
                         .strip(crusty_strip_rect)
                         .can_join(&dock_crusty::can_join)
