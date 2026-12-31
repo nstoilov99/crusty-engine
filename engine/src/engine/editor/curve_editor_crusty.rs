@@ -520,6 +520,22 @@ fn plot(
     let st = ui.style();
     ui.painter().rect_filled(rect, 0.0, st.palette.window);
 
+    // A dock can grow after opening the tab. Follow it until the first pan or zoom.
+    let fit_id = Id::new(("curve_fit", &state.path));
+    let fitted = ui
+        .ctx()
+        .memory
+        .data_get::<(Vec2, crusty_gui::widgets::CanvasView)>(fit_id)
+        .copied();
+    if state.frame_pending
+        || fitted.is_some_and(|(size, view)| size != rect.size() && view == state.view)
+    {
+        state.frame_pending = false;
+        (state.view, state.value_px) = fit_view(state, rect.size());
+        ui.ctx_mut()
+            .memory
+            .data_insert(fit_id, (rect.size(), state.view));
+    }
     let mut view = state.view;
     let mut menu_at = None;
     // The canvas allocates from the *cursor*, so it needs a child Ui rooted at
@@ -555,15 +571,6 @@ fn plot(
         },
     );
     state.view = view;
-    // Fitting needs the viewport, which is only known once the plot has been
-    // laid out — so an open (or a Fit button) asks here and lands on the next
-    // frame, the same deal `frame_all_on_open` strikes in the graph.
-    if state.frame_pending {
-        state.frame_pending = false;
-        let (view, value_px) = fit_view(state, rect.size());
-        state.view = view;
-        state.value_px = value_px;
-    }
     menu_at
 }
 

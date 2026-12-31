@@ -1592,6 +1592,26 @@ mod tests {
     }
 
     #[test]
+    fn chosen_snap_steps_apply_to_scrubbing_and_dragging() {
+        let mut s = state();
+        s.time_step = 0.25;
+        s.value_step = 0.5;
+        let snap = SnapSettings {
+            time: true,
+            value: true,
+        };
+        s.set_playhead(1.34, snap);
+        assert_eq!(s.playhead, 1.25);
+        s.begin_drag(0, 1, (1.0, 10.0));
+        s.drag_to(1.34, 10.33, snap);
+        s.end_drag();
+        let k = &s.doc.tracks[0].keys[1];
+        assert_eq!((k.t, k.value), (1.25, 10.5));
+        s.undo();
+        assert_eq!(s.doc, doc());
+    }
+
+    #[test]
     fn a_drag_is_one_undo_entry_and_cannot_reorder_keys() {
         let mut s = state();
         s.begin_drag(0, 1, (1.0, 10.0));
