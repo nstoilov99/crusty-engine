@@ -1047,7 +1047,8 @@ fn transform_tools(
         x = separator(ui, rect, r.max.x);
         let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W, BUTTON_H));
         let icon = icons.get("terrain").copied();
-        let tooltip = "Sculpt Ground\nRaise, lower, smooth and flatten the ground with a brush.";
+        let tooltip = "Sculpt Ground\nRaise, lower, smooth and flatten the ground with a brush. \
+                       Esc takes a stroke back, then ends sculpting.";
         let colors = Some(own_colors(false));
         if pill_button(
             ui, r, icon, "\u{25b2}", sculpts, colors, "sculpt", tooltip, off,

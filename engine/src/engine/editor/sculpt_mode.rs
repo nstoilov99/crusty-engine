@@ -133,7 +133,7 @@ fn summary(sculpt: Sculpt) -> String {
     let radius = sculpt.brush.radius as f32 / 100.0;
     let [falloff, strength] = [sculpt.brush.falloff, sculpt.strength].map(|it| it * 100.0);
     format!(
-        "{name} \u{b7} radius {radius:.0} m \u{b7} falloff {falloff:.0} % \u{b7} strength {strength:.0} %"
+        "{name} \u{b7} radius {radius:.1} m \u{b7} falloff {falloff:.0} % \u{b7} strength {strength:.0} %"
     )
 }
 
@@ -327,7 +327,7 @@ mod tests {
             assert_eq!(mode.sculpt(false).tool, tool);
             assert_eq!(
                 summary(mode.sculpt(false)),
-                format!("{name} \u{b7} radius 10 m \u{b7} falloff 50 % \u{b7} strength 30 %")
+                format!("{name} \u{b7} radius 10.0 m \u{b7} falloff 50 % \u{b7} strength 30 %")
             );
         }
     }
