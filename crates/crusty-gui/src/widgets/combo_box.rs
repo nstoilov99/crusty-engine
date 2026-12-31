@@ -263,18 +263,19 @@ impl ComboBox {
         }
 
         // ── Trigger render
+        let shows_focus = focused && !is_open && ui.shows_focus();
         if style.slot_fields {
             let hover = if hovered { 1.0 } else { 0.0 };
             // Open is gray, as it is for every button with a list. Orange is the keyboard.
             let fill = is_open.then_some(style.palette.selection_fill);
-            super::paint_slot(ui, trigger_rect, fill, hover, focused && !is_open);
+            super::paint_slot(ui, trigger_rect, fill, hover, shows_focus);
         } else {
             let fill = match hovered {
                 _ if is_open => style.palette.selection_fill,
                 true => style.palette.hover,
                 false => style.palette.input,
             };
-            let stroke = if focused && !is_open {
+            let stroke = if shows_focus {
                 style.palette.focus_ring
             } else if hovered {
                 style.palette.stroke_strong

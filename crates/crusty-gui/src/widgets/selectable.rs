@@ -83,13 +83,14 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
         }
 
         let rounding = style.rounding.small;
+        let shows_focus = focused && ui.shows_focus();
         let mut painter = ui.painter();
         if is_selected {
             painter.selected_row(rect, rounding, &style);
         } else if hovered {
             painter.hovered_row(rect, rounding, &style);
         }
-        if focused {
+        if shows_focus {
             painter.rect_stroke(
                 rect,
                 rounding,

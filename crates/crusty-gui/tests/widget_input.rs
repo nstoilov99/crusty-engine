@@ -640,3 +640,23 @@ fn mono_click_places_the_caret_at_the_displayed_character_boundary() {
     }
     assert_eq!(value, "iiii!WWWW");
 }
+
+#[test]
+fn only_a_key_shows_which_button_has_the_keyboard() {
+    let mut h = harness_or_skip!([300, 200]);
+    let frame = |h: &mut common::Harness, events| {
+        let mut out = (Pos2::ZERO, false);
+        h.frame(events, |ui: &mut Ui| {
+            out = (ui.button("Fit").rect.center(), ui.shows_focus());
+        });
+        out
+    };
+    let (at, _) = frame(&mut h, Vec::new());
+    frame(&mut h, common::click(at));
+    frame(&mut h, common::release(at));
+    let (_, shown) = frame(&mut h, Vec::new());
+    assert!(h.ctx.memory.focused_widget.is_some(), "Enter presses it");
+    assert!(!shown, "it would look as if it were on");
+    let (_, shown) = frame(&mut h, key(Key::Tab));
+    assert!(shown);
+}

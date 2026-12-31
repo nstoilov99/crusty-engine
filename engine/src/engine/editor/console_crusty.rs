@@ -155,12 +155,9 @@ fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView) {
         let p = style.palette;
         if *on {
             ui.painter()
-                .rect_filled(row, style.rounding.small, p.selection_fill);
-        } else {
-            if r.hovered {
-                ui.painter().hovered_row(row, style.rounding.small, &style);
-            }
-            ui.painter().selection_line(row, &style);
+                .selected_segment(row, style.rounding.small, &style);
+        } else if r.hovered {
+            ui.painter().hovered_row(row, style.rounding.small, &style);
         }
         if focus && view.keyboard {
             ui.painter().focus_ring(row, style.rounding.small, &style);

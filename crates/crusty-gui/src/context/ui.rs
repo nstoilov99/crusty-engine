@@ -202,14 +202,23 @@ impl<'a> Ui<'a> {
     /// space.
     pub fn painter(&mut self) -> crate::paint::Painter<'_> {
         let clip = self.clip;
-        crate::paint::Painter::new(&mut self.ctx.paint, &mut *self.text, clip)
+        let rings = self.shows_focus();
+        crate::paint::Painter::new(&mut self.ctx.paint, &mut *self.text, clip).with_rings(rings)
+    }
+
+    /// Whether a widget that has the keyboard shows it. After a click it does not: the ring
+    /// would look as if the widget were on. A field that is typed in shows it always.
+    pub fn shows_focus(&self) -> bool {
+        !self.ctx.memory.focus_by_mouse
     }
 
     /// Like [`painter`](Self::painter) but targets the overlay buffer, so the
     /// drawing renders above the regular UI (tooltips, drag previews).
     pub fn overlay_painter(&mut self) -> crate::paint::Painter<'_> {
         let clip = self.clip;
+        let rings = self.shows_focus();
         crate::paint::Painter::new(&mut self.ctx.overlay_paint, &mut *self.text, clip)
+            .with_rings(rings)
     }
 
     /// Brings `rect`, which is drawn now, into view: the [`ScrollArea`]

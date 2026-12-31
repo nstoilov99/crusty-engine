@@ -28,6 +28,12 @@ better layout instead.
   dot at the end of a row of the Hierarchy or of the bar of a component, however many there are.
 - DON'T: the fill of a selected thing, menu hover, panel headers, filter chips at rest, window frame, scrollbars.
 
+## Keyboard focus
+
+The control that has the keyboard has an orange ring (`Painter::focus_ring`), but only while keys
+are used: after a click it would look as if the control were on. A field that is typed in shows its
+border always.
+
 ## Selection
 
 - `selection.fill` (#3A3C42, a neutral gray) + `selection.text` (#FFFFFF), fully opaque, in every
@@ -107,8 +113,8 @@ disableable via `popover_alpha`.
   warning edge and the reason below it, its page has the icon, Save and Ctrl+S are off, and the
   footer has a link to the field ("Fix World ▸ Unload radius"): `error_link`. A *warning* is advice,
   looks the same at the field, and never stops anybody.
-- Count chips are filters: active = status tint fill (13%) + status border + dot; muted =
-  neutral outline + gray dot. Counts stay visible either way.
+- Count chips are filters: one that shows its lines is on, and has the mark of a segment that is
+  on; one that hides them is off, and gray. Counts stay visible either way.
 
 ## Fields
 

@@ -26,6 +26,7 @@ pub struct Painter<'a> {
     paint: &'a mut Vec<PaintCmd>,
     text: &'a mut TextRenderer,
     clip: Rect,
+    rings: bool,
 }
 
 impl<'a> Painter<'a> {
@@ -34,7 +35,18 @@ impl<'a> Painter<'a> {
     /// a clip command — clipping is governed by the buffer's existing
     /// `PushClip`/`PopClip` state.
     pub fn new(paint: &'a mut Vec<PaintCmd>, text: &'a mut TextRenderer, clip: Rect) -> Self {
-        Self { paint, text, clip }
+        Self {
+            paint,
+            text,
+            clip,
+            rings: true,
+        }
+    }
+
+    /// Whether [`focus_ring`](Self::focus_ring) draws anything.
+    pub(crate) fn with_rings(mut self, rings: bool) -> Self {
+        self.rings = rings;
+        self
     }
 
     /// The region this painter advertises for layout/culling.
@@ -174,8 +186,12 @@ impl<'a> Painter<'a> {
 
     /// Around the control that has the keyboard, outside of it: also on a selected one its fill
     /// and its border stay as they are. A field has the colour in its own border instead, and a
-    /// row of a list, which others touch, has it inside.
+    /// row of a list, which others touch, has it inside. After a click with the mouse there is
+    /// none: [`Ui::shows_focus`](crate::context::Ui::shows_focus).
     pub fn focus_ring(&mut self, rect: Rect, rounding: impl Into<Rounding>, style: &Style) {
+        if !self.rings {
+            return;
+        }
         let mut round = rounding.into();
         for corner in [&mut round.nw, &mut round.ne, &mut round.se, &mut round.sw] {
             *corner += FOCUS_W;

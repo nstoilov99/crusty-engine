@@ -438,6 +438,16 @@ fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
     let default = || Some(format_number(doc.default_glow()?.1, 1, 2));
     let row = row(ui, doc, "Glow strength", is_own, default)
         .help("How many times brighter than its color. Bloom shows from about 1 on");
+    if color == [0.0; 3] {
+        // The file has the two multiplied: with black, a strength would be lost.
+        row.enabled(false).show(ui, |ui| {
+            Label::new("Choose a glow color first")
+                .color(ui.style().palette.text_secondary)
+                .wrap(false)
+                .show(ui)
+        });
+        return;
+    }
     let changed = row.show(ui, |ui| {
         DragValue::new(&mut strength)
             .range(0.0..=MOST_GLOW)

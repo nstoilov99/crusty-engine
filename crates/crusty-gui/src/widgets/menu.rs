@@ -606,6 +606,9 @@ impl Ui<'_> {
     }
 
     fn focus_ring(&mut self, rect: Rect) {
+        if !self.shows_focus() {
+            return;
+        }
         let style = self.style();
         let shape = RectShape::fill_translucent(rect, style.rounding.small, Color::TRANSPARENT);
         let ring = shape.with_stroke(style.metrics.border, style.palette.focus_ring);

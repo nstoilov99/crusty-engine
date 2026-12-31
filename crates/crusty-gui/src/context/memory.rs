@@ -126,6 +126,10 @@ pub struct Memory {
     /// just-clicked widget gets to re-claim it.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub focused_widget: Option<Id>,
+    /// The mouse was used last, and not a key that goes from widget to widget or presses one.
+    /// The widget that was clicked has the keyboard, but nobody asks where that is.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) focus_by_mouse: bool,
     /// The [`Order::Modal`] areas drawn last frame. Areas are known only
     /// once drawn, so this is one frame behind; read through
     /// [`Context::input_blocked_by_modal`](super::Context::input_blocked_by_modal).

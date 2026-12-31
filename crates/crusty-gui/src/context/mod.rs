@@ -180,6 +180,13 @@ impl Context {
                 }
                 self.unfocused = !*now;
             }
+            match ev {
+                Event::PointerButton { pressed: true, .. } => self.memory.focus_by_mouse = true,
+                Event::Key {
+                    key, pressed: true, ..
+                } if key.moves_focus() => self.memory.focus_by_mouse = false,
+                _ => {}
+            }
             self.input.apply_event(ev);
         }
         self.input.detect_double_press(step.time);
