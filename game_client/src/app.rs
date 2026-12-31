@@ -2530,6 +2530,11 @@ impl App {
             }
         }
         let errors = crate::asset_resolve::resolve_materials(
+            self.editor
+                .scene
+                .mesh_editors
+                .values()
+                .flat_map(|d| d.material_slots.iter().map(|s| s.material_path.as_str())),
             self.core.game_world.hecs(),
             &self.core.asset_manager,
             &mut self.core.materials,

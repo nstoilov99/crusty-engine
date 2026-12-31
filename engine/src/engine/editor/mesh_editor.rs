@@ -205,10 +205,11 @@ impl MeshPreviewRenderer {
             CommandBufferUsage::OneTimeSubmit,
         )?;
 
+        let bg = super::anim_preview_crusty::PREVIEW_BG;
         builder.begin_render_pass(
             RenderPassBeginInfo {
                 clear_values: vec![
-                    Some([0.16, 0.16, 0.18, 1.0].into()), // dark gray background
+                    Some([bg.r, bg.g, bg.b, 1.0].into()), // dark gray background
                     Some(1.0f32.into()),                  // depth
                 ],
                 ..RenderPassBeginInfo::framebuffer(framebuffer.clone())

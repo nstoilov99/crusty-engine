@@ -558,6 +558,7 @@ impl StandaloneApp {
     /// In every frame, for the materials that nothing names any more leave after some.
     fn resolve_materials(&mut self) {
         let errors = crate::asset_resolve::resolve_materials(
+            std::iter::empty(),
             self.game_world.hecs(),
             &self.asset_manager,
             &mut self.materials,

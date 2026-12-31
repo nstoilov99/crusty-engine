@@ -29,7 +29,7 @@ pub(super) struct AssetDocs {
     heard: Option<DocKey>,
     /// Why a tab has nothing to show, by its id.
     broken: HashMap<String, String>,
-    renderer: Option<MaterialPreviewRenderer>,
+    pub(super) renderer: Option<MaterialPreviewRenderer>,
     /// The pictures in the registry of the main window, by the id of the tab.
     pictures: HashMap<String, CrustyMeshTexture>,
 }
@@ -51,6 +51,25 @@ fn tab_of((kind, path): &DocKey) -> String {
 }
 
 impl AssetDocs {
+    pub(super) fn ensure_renderer(
+        &mut self,
+        mesh_renderer: &MeshPreviewRenderer,
+        gpu: &GpuContext,
+    ) {
+        if self.renderer.is_none() {
+            let renderer = MaterialPreviewRenderer::new(
+                mesh_renderer,
+                gpu.queue.clone(),
+                gpu.command_buffer_allocator.clone(),
+                gpu.descriptor_set_allocator.clone(),
+            );
+            match renderer {
+                Ok(renderer) => self.renderer = Some(renderer),
+                Err(why) => log::warn!("no material previews: {why}"),
+            }
+        }
+    }
+
     pub(super) fn show(&mut self, ui: &mut CUi, rect: CRect, about: AssetTab) {
         let (kind, path) = &about.key;
         let Some(doc) = self.open.get_mut(&about.key) else {
@@ -329,18 +348,7 @@ impl App {
         let Some(mesh_renderer) = mesh_renderer.filter(|_| !docs.open.is_empty()) else {
             return Vec::new();
         };
-        if docs.renderer.is_none() {
-            let renderer = MaterialPreviewRenderer::new(
-                mesh_renderer,
-                gpu.queue.clone(),
-                gpu.command_buffer_allocator.clone(),
-                gpu.descriptor_set_allocator.clone(),
-            );
-            match renderer {
-                Ok(renderer) => docs.renderer = Some(renderer),
-                Err(why) => log::warn!("no material previews: {why}"),
-            }
-        }
+        docs.ensure_renderer(mesh_renderer, &gpu);
         let Some(renderer) = &docs.renderer else {
             return Vec::new();
         };

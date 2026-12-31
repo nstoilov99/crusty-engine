@@ -25,7 +25,7 @@ use crate::engine::assets::import::asset_label;
 pub const PREVIEW_BAR_H: f32 = 30.0;
 /// The render target's own clear colour, so the pane reads as one surface
 /// before the first frame lands and around a letterboxed target.
-pub const PREVIEW_BG: Color = Color::rgb(0.16, 0.16, 0.18);
+pub const PREVIEW_BG: Color = Color::rgb(0.025, 0.026, 0.031);
 
 /// What the shared pane draws. Borrows are field-disjoint on purpose so a
 /// caller can hand over pieces of one preview struct.
