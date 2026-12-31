@@ -67,6 +67,10 @@ pub struct MenuBarCtx<'a> {
     /// What Ctrl+S saves now: "Save Scene", "Save Prefab", or "Save" for
     /// another document in front.
     pub save_name: &'static str,
+    /// Why it cannot save now, or need not.
+    pub save_blocked: Option<&'a str>,
+    /// Something is unsaved: Save All has work.
+    pub any_unsaved: bool,
     /// A graph is in front: View offers its panels.
     pub graph_in_front: bool,
 }
@@ -185,7 +189,8 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
                 });
                 ui.separator();
                 // What the key saves: the document in front, else the scene.
-                if ui.menu_item_shortcut(ctx.save_name, key(Action::SAVE), true) {
+                let save = key(Action::SAVE);
+                if ui.menu_item_blocked(ctx.save_name, Some(&save), ctx.save_blocked) {
                     action = MenuAction::Save;
                 }
                 let save_as = key(Action::SAVE_SCENE_AS);
@@ -193,12 +198,9 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
                 if ui.menu_item_blocked("Save Scene As\u{2026}", Some(&save_as), not_prefab) {
                     action = MenuAction::SaveSceneAs;
                 }
-                if ui.menu_item("Save All") {
+                let nothing = (!ctx.any_unsaved).then_some("Nothing to save");
+                if ui.menu_item_blocked("Save All", None, nothing) {
                     action = MenuAction::SaveAll;
-                }
-                ui.separator();
-                if ui.menu_item_blocked("Build Collision", None, not_prefab) {
-                    action = MenuAction::CookCollision;
                 }
                 ui.separator();
                 if ui.menu_item("Build Game\u{2026}") {
@@ -323,6 +325,10 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
                     action = MenuAction::ToggleCollisionGridDraw;
                 }
                 ui.separator();
+                let not_prefab = in_prefab.then_some("Not for a prefab");
+                if ui.menu_item_blocked("Build Collision", None, not_prefab) {
+                    action = MenuAction::CookCollision;
+                }
                 if ui.menu_item("Rebuild All Shaders") {
                     action = MenuAction::RebuildShaders;
                 }

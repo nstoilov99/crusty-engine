@@ -6,12 +6,13 @@
 #[macro_use]
 mod common;
 
-use crusty_gui::context::Ui;
+use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Event, Key, Modifiers, MouseButton};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::widgets::{
-    Checkbox, ComboBox, DragValue, SelectableValue, Splitter, TextEdit, context_menu_for,
+    Checkbox, ComboBox, DragValue, MENU_WIDTH, Popup, SelectableValue, Splitter, TextEdit,
+    context_menu_for,
 };
 
 fn key(key: Key) -> Vec<Event> {
@@ -686,4 +687,59 @@ fn only_a_key_shows_which_button_has_the_keyboard() {
     assert!(!shown, "it would look as if it were on");
     let (_, shown) = frame(&mut h, key(Key::Tab));
     assert!(shown);
+}
+
+/// A panel with a button in it at `x`, and the menu of that button, which has another one in it.
+/// Gives where the two menus are.
+fn menus_at(h: &mut common::Harness, panel: Rect, x: f32, row: &str) -> [Rect; 2] {
+    let ids = ["menu", "inner"].map(|name| Id::new((name, x as i32)));
+    let button = Rect::from_min_size(Pos2::new(x, 20.0), Vec2::new(40.0, 20.0));
+    // The width of a menu is that of the words in the frame before.
+    for _ in 0..3 {
+        h.frame(Vec::new(), |ui| {
+            for id in ids {
+                if !Popup::is_open(ui, id) {
+                    Popup::toggle(ui, id);
+                }
+            }
+            ui.run_at(
+                panel,
+                Direction::TopDown,
+                Id::new("panel"),
+                UiOptions::default(),
+                |ui| {
+                    ui.set_clip(panel);
+                    Popup::new(ids[0], button, MENU_WIDTH).show(ui, |ui| {
+                        ui.menu_item(row);
+                        let row = Rect::from_min_size(ui.cursor(), Vec2::new(40.0, 20.0));
+                        Popup::new(ids[1], row, MENU_WIDTH).show(ui, |ui| {
+                            ui.menu_item("In it");
+                        });
+                    });
+                },
+            );
+        });
+    }
+    ids.map(|id| {
+        let area = h.ctx.memory.area(id.with("popup_area")).expect("open");
+        Rect::from_min_size(area.pos, area.size)
+    })
+}
+
+#[test]
+fn a_menu_is_as_wide_as_its_words_and_stays_over_its_panel() {
+    let mut h = harness_or_skip!([900, 400]);
+    let panel = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0));
+    let [menu, inner] = menus_at(&mut h, panel, 20.0, "Short");
+    assert_eq!((menu.min.x, menu.width()), (20.0, MENU_WIDTH));
+    assert!(inner.min.x >= menu.max.x, "beside the menu that it is of");
+
+    let long = "A command with some more words";
+    let [menu, _] = menus_at(&mut h, panel, 100.0, long);
+    assert_eq!(menu.min.x, 100.0);
+    assert!(menu.width() > MENU_WIDTH);
+
+    // It would cover the panel beside: the right edges meet.
+    let [menu, _] = menus_at(&mut h, panel, 340.0, "Short");
+    assert_eq!(menu.max.x, 380.0);
 }

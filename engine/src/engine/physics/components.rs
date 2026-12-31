@@ -7,7 +7,7 @@ use glam::Vec3;
 use rapier3d::prelude::{ColliderHandle, RigidBodyHandle};
 use schema::{Is, Node, Schema};
 
-/// Lets physics move the object, or makes it solid to others. Needs a Collider, which gives
+/// Lets physics move the entity, or makes it solid to others. Needs a Collider, which gives
 /// it a shape.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Physics")]
@@ -31,7 +31,7 @@ pub struct RigidBody {
     /// Stops rotation around these axes. Lock all three for a character, so it does not
     /// fall over.
     pub lock_rotation: [bool; 3],
-    /// Stops small, fast objects such as bullets from passing through thin walls. Costs
+    /// Stops small, fast entities such as bullets from passing through thin walls. Costs
     /// more time.
     pub continuous_collision: bool,
 
@@ -132,21 +132,21 @@ pub enum RigidBodyType {
     Static,
 }
 
-/// The shape that other objects collide with. It does not have to match the mesh. Needs a
+/// The shape that other entities collide with. It does not have to match the mesh. Needs a
 /// Rigid Body, which decides how it moves.
 #[derive(Debug, Clone, Schema)]
 #[schema(group = "Physics")]
 pub struct Collider {
-    /// A simple shape around the object.
+    /// A simple shape around the entity.
     pub shape: ColliderShape,
     /// Grip on other surfaces. 0 is ice, 1 is rubber.
     #[schema(range(0.0..=2.0))]
     pub friction: f32,
-    /// Bounciness. 0 does not bounce, 1 bounces back at full speed. Two objects that touch
+    /// Bounciness. 0 does not bounce, 1 bounces back at full speed. Two entities that touch
     /// use the average of both.
     #[schema(range(0.0..=1.0))]
     pub restitution: f32,
-    /// Works as a trigger: detects objects but does not block them.
+    /// Works as a trigger: detects entities but does not block them.
     pub is_sensor: bool,
     /// Show debug wireframe for this collider
     #[schema(transient, flags("hidden"))]
@@ -231,13 +231,13 @@ impl Collider {
 pub enum ColliderShape {
     /// A box.
     Cuboid {
-        /// From the centre to each side, so half the size of the box.
+        /// From the center to each side, so half the size of the box.
         #[schema(default = Vec3::splat(0.5), range(0.001..=1000.0), unit = "m")]
         half_extents: Vec3,
     },
     /// A ball.
     Ball {
-        /// From the centre to the edge.
+        /// From the center to the edge.
         #[schema(default = 0.5, range(0.001..=1000.0), unit = "m")]
         radius: f32,
     },
@@ -247,7 +247,7 @@ pub enum ColliderShape {
         /// radius).
         #[schema(default = 0.5, range(0.001..=1000.0), unit = "m")]
         half_height: f32,
-        /// From the centre line to the side.
+        /// From the center line to the side.
         #[schema(default = 0.25, range(0.001..=1000.0), unit = "m")]
         radius: f32,
     },
@@ -279,8 +279,8 @@ fn shape_by_its_fields(node: &mut Node) {
     node.set_text("type", shape);
 }
 
-/// Makes the exact mesh of this object solid. The shape is baked into the scene's
-/// collision, so the object must not move. Needs a Mesh Renderer without bones.
+/// Makes the exact mesh of this entity solid. The shape is baked into the scene's
+/// collision, so the entity must not move. Needs a Mesh Renderer without bones.
 #[derive(Debug, Clone, Copy, Default, Schema)]
 #[schema(group = "Physics")]
 pub struct StaticCollision;

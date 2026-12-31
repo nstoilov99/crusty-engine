@@ -26,7 +26,7 @@ use super::row_layout::{in_words, label_of, sentence};
 use super::rows::{field_label, numbers};
 use crate::engine::ecs::{ComponentRegistry, ComponentType};
 
-const SIZE: Vec2 = Vec2::new(880.0, 600.0);
+const SIZE: Vec2 = Vec2::new(720.0, 600.0);
 /// Between the window and the edges of the panels that it opens over.
 const AROUND: f32 = 24.0;
 /// Between the window and the Inspector.
@@ -38,7 +38,7 @@ const PARENT_H: f32 = 24.0;
 /// After the last row of the list.
 const LIST_END: f32 = 24.0;
 const MIN_SIZE: Vec2 = Vec2::new(460.0, 240.0);
-const LIST_W: f32 = 240.0;
+const LIST_W: f32 = 224.0;
 const ROW_H: f32 = 24.0;
 /// A field that is inside of another one: that is told in a second line.
 const TALL_ROW_H: f32 = 38.0;
@@ -61,9 +61,11 @@ const NOTHING_H: f32 = 100.0;
 const SEARCH_PAD: f32 = 8.0;
 /// Below the line under the name of a component that says what it is for.
 const ABOUT_GAP: f32 = 8.0;
-/// The frame around the name of a case.
-const CASE_H: f32 = 20.0;
-const CASE_PAD: f32 = 6.0;
+/// How long the field that the page was opened for has a fill, in seconds: it only shows where
+/// to look. Its line stays.
+const MARK_TIME: f64 = 2.0;
+/// The last part of that time, in which the fill fades.
+const MARK_FADES: f64 = 0.3;
 
 /// The page that is open, or was last.
 #[derive(Default)]
@@ -76,6 +78,8 @@ pub struct ComponentHelp {
     goes_there: bool,
     /// How far the page scrolls to show that field, once it was drawn.
     place: Option<f32>,
+    /// When that field came into view.
+    seen_at: Option<f64>,
     /// What the list is searched for: a component or a field.
     search: String,
     /// The search takes the keyboard in the next frame, for typing and for
@@ -137,6 +141,7 @@ impl ComponentHelp {
         self.field = path.iter().filter(is_named).cloned().collect();
         self.goes_there = true;
         self.place = None;
+        self.seen_at = None;
     }
 
     /// Closes it, or opens it where it was. The first time: at the first component.
@@ -398,9 +403,8 @@ fn shortcuts_button(ui: &mut Ui, foot: Rect) -> bool {
     let line = Pos2::new(foot.max.x, foot.min.y);
     ui.painter()
         .line_segment(foot.min, line, 1.0, style.palette.stroke);
-    let button = Button::new("Keyboard Shortcuts\u{2026}").ghost();
+    let button = Button::new("Keyboard Shortcuts\u{2026}");
     let size = button.desired_size(ui);
-    // Its words begin where those of the search do.
     let at = Pos2::new(foot.min.x + SEARCH_PAD, foot.center().y - size.y * 0.5);
     ui.name_next("keyboard shortcuts");
     button.at(Rect::from_min_size(at, size)).show(ui).clicked
@@ -620,6 +624,11 @@ fn component_page(
                 help.goes_there = false;
             }
         }
+        let now_is = ui.ctx().time();
+        let lit = match help.seen_at {
+            Some(since) => fades(now_is - since),
+            None => 1.0,
+        };
         let mut place = None;
         let mut is_in_view = false;
         let mut parent = None;
@@ -631,6 +640,7 @@ fn component_page(
                     asked,
                     used: &help.field,
                     now,
+                    lit,
                     path: Vec::new(),
                     names: Vec::new(),
                     rows: Vec::new(),
@@ -661,7 +671,10 @@ fn component_page(
                     Some(_) => y - LANDS - PARENT_H - top,
                     None => y - LANDS - top,
                 });
-                ui.allocate(Vec2::new(1.0, PAD));
+                // So long that also the last one can be at the top.
+                let end = ui.cursor().y - top;
+                let rest = place.map_or(0.0, |place| height - (end - place));
+                ui.allocate(Vec2::new(1.0, rest.max(PAD)));
                 parent = page.parent_in([page_top, page_top + height]);
             })
         });
@@ -674,6 +687,12 @@ fn component_page(
         }
         // A field that the page does not have.
         help.goes_there &= place.is_some() && !is_in_view;
+        if is_in_view && help.seen_at.is_none() {
+            help.seen_at = Some(now_is);
+        }
+        if is_in_view && lit > 0.0 {
+            ui.ctx_mut().request_repaint();
+        }
         help.place = place;
     });
     match clicked {
@@ -682,6 +701,11 @@ fn component_page(
         Some(TitleClick::Forward) => help.step(false),
         None => {}
     }
+}
+
+/// How much there is of the fill behind a field, `since` it came into view.
+fn fades(since: f64) -> f32 {
+    ((MARK_TIME - since) / MARK_FADES).clamp(0.0, 1.0) as f32
 }
 
 /// Whether all of a field is in view, or as much of it as there is room for.
@@ -958,6 +982,8 @@ struct Page<'a> {
     used: &'a [Step],
     /// The component of the selected entity, if it has one of this kind.
     now: Option<&'a Value>,
+    /// How much of the fill behind the marked field is left.
+    lit: f32,
     /// Of what is drawn now.
     path: Vec<Step>,
     /// The same in words, as far as it is fields and cases with a name, and where each begins.
@@ -1056,21 +1082,15 @@ impl Page<'_> {
         );
         let id = ui.alloc_id(&label);
         let is_asked = self.path == self.asked;
-        let mut facts = facts_of(field);
-        // What one looks for is first.
         let now = self.now.and_then(|now| now.at(&self.path));
-        if let Some(now) = now.and_then(|now| words_of(field, now)) {
-            facts.insert(0, format!("now {now}"));
-        }
+        let facts = facts_of(field, now);
         if let Some(node) = ui.record(id, WidgetKind::Label, &label, name) {
-            node.value = Some(facts.join(" \u{b7} "));
+            let all = [facts.values.as_slice(), facts.range.as_slice()];
+            node.value = Some(all.concat().join(" \u{b7} "));
             node.checked = Some(is_asked);
         }
         ui.add_space(3.0);
-        if !facts.is_empty() {
-            self.facts(ui, &facts);
-            ui.add_space(3.0);
-        }
+        self.facts(ui, &facts);
         self.help(ui, &field.help, palette.text);
         if is_asked {
             self.place = Some((top, ui.cursor().y));
@@ -1080,7 +1100,12 @@ impl Page<'_> {
                 Pos2::new(self.right, ui.cursor().y + 5.0),
             );
             let text = ui.ctx_mut().paint.split_off(below);
-            ui.painter().selected_row(mark, 0.0, &style);
+            // A place on the page and no choice: the line, and at first a quiet fill.
+            let fill = palette.hover.with_alpha(0.65 * self.lit);
+            ui.painter().rect_filled_translucent(mark, 0.0, fill);
+            let mut line = mark;
+            line.max.x = line.min.x + style.metrics.edge_accent;
+            ui.painter().rect_filled(line, 0.0, palette.accent_active);
             ui.ctx_mut().paint.extend(text);
         }
         self.names.push((label.clone(), top));
@@ -1089,41 +1114,42 @@ impl Page<'_> {
         self.path.pop();
     }
 
-    /// What the selected entity has there now, what a new one has, and how far it goes. One
-    /// quiet line, under the name and over what the
-    /// field is for.
-    fn facts(&mut self, ui: &mut Ui, facts: &[String]) {
+    /// What the selected entity has there now and what a new one has, side by side if there is
+    /// room, and below that how far it goes: under the name and over what the field is for.
+    fn facts(&mut self, ui: &mut Ui, facts: &Facts) {
+        const GAP: f32 = 12.0;
         let style = ui.style();
         let (font, palette) = (style.fonts.body, style.palette);
-        let line = |fact: &String| match fact.split_at_checked(1) {
-            Some((first, rest)) => first.to_uppercase() + rest,
-            None => fact.clone(),
-        };
+        let widths: Vec<f32> = facts
+            .values
+            .iter()
+            .map(|it| ui.painter().measure_text(it, font, None).x)
+            .collect();
+        let one_line = widths.iter().sum::<f32>() + GAP * widths.len() as f32 <= self.room();
         // What it has now is what one looks for.
-        let is_now = facts.first().is_some_and(|fact| fact.starts_with("now "));
-        let (now, rest) = facts.split_at(usize::from(is_now));
-        let now = now.iter().map(line).collect::<String>();
-        let rest = rest.iter().map(line).collect::<Vec<_>>().join(" \u{b7} ");
-        let medium = FontFamily::Medium;
-        let now_w = ui.painter().measure_text_family(&now, font, None, medium).x;
-        let gap = if now.is_empty() || rest.is_empty() {
-            0.0
-        } else {
-            12.0
+        let color = |i: usize| match i == 0 && facts.has_now {
+            true => palette.text,
+            false => palette.text_secondary,
         };
-        let rest_w = ui.painter().measure_text(&rest, font, None).x;
-        // In two lines if there is no room for them side by side.
-        if !now.is_empty() && self.left + now_w + gap + rest_w > self.right {
-            self.text(ui, &now, font, palette.text, medium);
-            self.text(ui, &rest, font, palette.text_secondary, FontFamily::Ui);
-            return;
+        if one_line && !facts.values.is_empty() {
+            let row = self.place(ui, &facts.values[0], font, FontFamily::Ui);
+            let mut at = row.min;
+            for (i, (text, width)) in facts.values.iter().zip(widths).enumerate() {
+                ui.painter().text(at, text, font, color(i), None);
+                at.x += width + GAP;
+            }
+        } else {
+            for (i, text) in facts.values.iter().enumerate() {
+                self.text(ui, text, font, color(i), FontFamily::Ui);
+            }
         }
-        let row = self.place(ui, if now.is_empty() { &rest } else { &now }, font, medium);
-        let mut painter = ui.painter();
-        painter.text_family(row.min, &now, font, palette.text, None, medium);
-        let at = Pos2::new(row.min.x + now_w + gap, row.min.y);
-        let wrap = now.is_empty().then(|| self.room());
-        painter.text(at, &rest, font, palette.text_secondary, wrap);
+        if let Some(range) = &facts.range {
+            ui.add_space(2.0);
+            self.text(ui, range, font, palette.text_secondary, FontFamily::Ui);
+        }
+        if !facts.values.is_empty() || facts.range.is_some() {
+            ui.add_space(3.0);
+        }
     }
 
     /// The fields and cases of what a field holds.
@@ -1150,8 +1176,8 @@ impl Page<'_> {
         }
     }
 
-    /// One of the cases of a choice: its name in a frame, its help, and a line beside
-    /// all that belongs to it. The one in use says so.
+    /// One of the cases of a choice: its name, its help, and a line beside all that belongs to
+    /// it. The one in use says so.
     fn case(&mut self, ui: &mut Ui, case: &Case) {
         self.path.push(Step::Case(case.key.clone()));
         let style = ui.style();
@@ -1165,37 +1191,27 @@ impl Page<'_> {
         ui.add_space(12.0);
         let top = ui.cursor().y;
         self.begins(top);
-        let (font, mono) = (style.fonts.mono, FontFamily::Mono);
-        let size = ui.painter().measure_text_family(&label, font, None, mono);
-        let line = ui.allocate(Vec2::new(ui.available_size().x, CASE_H));
-        let frame = Rect::from_min_size(
-            Pos2::new(self.left, line.min.y),
-            Vec2::new(size.x + 2.0 * CASE_PAD, CASE_H),
-        );
-        // The one in use has the frame of the others, and says so beside it: lit as
-        // what is selected it looked like a tab to click.
-        let rounding = style.rounding.small;
-        ui.painter().rect_filled(frame, rounding, palette.input);
+        // The words that the Inspector has for it, and as there: no box, which looked like a key
+        // or a button.
+        let medium = FontFamily::Medium;
+        let name = self.place(ui, &label, TEXT, medium);
         ui.painter()
-            .rect_stroke(frame, rounding, 1.0, palette.stroke);
-        let at = Pos2::new(frame.min.x + CASE_PAD, frame.center().y - size.y * 0.5);
-        ui.painter()
-            .text_family(at, &label, font, palette.text, None, mono);
+            .text_family(name.min, &label, TEXT, palette.text, None, medium);
         if is_used {
             let font = style.fonts.body;
             let height = ui.painter().measure_text("In use", font, None).y;
-            let at = Pos2::new(frame.max.x + 8.0, frame.center().y - height * 0.5);
+            let at = Pos2::new(name.max.x + 8.0, name.center().y - height * 0.5);
             ui.painter()
                 .text(at, "In use", font, palette.text_secondary, None);
         }
         let id = ui.alloc_id(&label);
-        if let Some(node) = ui.record(id, WidgetKind::Label, &label, frame) {
+        if let Some(node) = ui.record(id, WidgetKind::Label, &label, name) {
             node.checked = Some(is_used);
         }
         let left = self.left;
         self.left += INDENT;
         if !case.help.is_empty() {
-            ui.add_space(4.0);
+            ui.add_space(2.0);
             self.help(ui, &case.help, palette.text);
         }
         self.names.push((label.clone(), top));
@@ -1204,9 +1220,9 @@ impl Page<'_> {
         self.left = left;
         let end = ui.cursor().y;
         // Joins the case with what is its own.
-        if end > frame.max.y + 4.0 {
-            let x = left + CASE_PAD;
-            let (from, to) = (Pos2::new(x, frame.max.y + 4.0), Pos2::new(x, end));
+        if end > name.max.y + 4.0 {
+            let x = left + 1.0;
+            let (from, to) = (Pos2::new(x, name.max.y + 4.0), Pos2::new(x, end));
             ui.painter().line_segment(from, to, 1.0, palette.stroke);
         }
         if is_used {
@@ -1261,23 +1277,48 @@ fn keep_sums(text: &str) -> String {
     text.replace(" + ", "\u{a0}+\u{a0}")
 }
 
-/// Its default and its limits, if it has them. What kind of a value it is, and its unit, one
-/// sees by these.
-fn facts_of(field: &Field) -> Vec<String> {
+/// What is told of the value of a field. What kind of a value it is, and its unit, one sees by
+/// these.
+#[derive(Debug, Default, PartialEq)]
+struct Facts {
+    /// What it has now and what a new one has, or both in one if they are the same.
+    values: Vec<String>,
+    /// The first of these is what it has now.
+    has_now: bool,
+    range: Option<String>,
+}
+
+/// `now`: what the selected entity has there.
+fn facts_of(field: &Field, now: Option<&Value>) -> Facts {
     let unit = unit_of(field);
-    let with_unit = |text: String| with_unit_of(&text, unit);
     let shown = |limit: f64| match field.kind {
         Kind::Angle(Angle::Radians) => in_degrees(limit),
         _ => limit,
     };
     let limits = match (field.range.min.map(shown), field.range.max.map(shown)) {
-        (Some(min), Some(max)) => Some(format!("{min} to {max}")),
+        (Some(min), Some(max)) => Some(format!("From {min} to {max}")),
         (Some(min), None) => Some(format!("{min} or more")),
-        (None, Some(max)) => Some(format!("up to {max}")),
+        (None, Some(max)) => Some(format!("Up to {max}")),
         (None, None) => None,
     };
-    let default = words_of_default(field).map(|default| format!("default {default}"));
-    default.into_iter().chain(limits.map(with_unit)).collect()
+    let now = now.and_then(|now| words_of(field, now));
+    let default = words_of_default(field);
+    let has_now = now.is_some();
+    let values = match (now, default) {
+        (Some(now), Some(default)) if now == default => {
+            vec![format!("Now {now} (the default)")]
+        }
+        (now, default) => {
+            let now = now.map(|now| format!("Now {now}"));
+            let default = default.map(|default| format!("Default {default}"));
+            now.into_iter().chain(default).collect()
+        }
+    };
+    Facts {
+        values,
+        has_now,
+        range: limits.map(|text| with_unit_of(&text, unit)),
+    }
 }
 
 /// To one decimal.
@@ -1310,7 +1351,15 @@ fn words_of(field: &Field, value: &Value) -> Option<String> {
         format_number(number, least, if is_small { 6 } else { most })
     };
     let all = |numbers: &[f32]| {
-        let numbers: Vec<_> = numbers.iter().map(|it| number(*it)).collect();
+        let numbers: Vec<_> = match numbers.len() {
+            // As the fields of the Inspector are called.
+            2..=4 => {
+                let axes = ["X", "Y", "Z", "W"].into_iter().zip(numbers);
+                axes.map(|(axis, it)| format!("{axis} {}", number(*it)))
+                    .collect()
+            }
+            _ => numbers.iter().map(|it| number(*it)).collect(),
+        };
         Some(numbers.join(", ") + &unit_suffix(unit))
     };
     match (&field.kind, value) {
@@ -1347,9 +1396,48 @@ mod tests {
     use crate::engine::ecs::components::{Camera, SpawnShape};
     use schema::{Range, Schema};
 
-    /// What is told of a field, in a line: `default 2.5 m · 0 to 10 m`.
+    /// What is told of a field, in a line: `Default 2.5 m · From 0 to 10 m`.
     fn about_field(field: &Field) -> String {
-        facts_of(field).join(" · ")
+        let facts = facts_of(field, None);
+        [facts.values.as_slice(), facts.range.as_slice()]
+            .concat()
+            .join(" · ")
+    }
+
+    /// One word for one thing, and one spelling: as in the menus.
+    #[test]
+    fn the_help_says_entity_and_writes_american() {
+        let not = "object objects Objects metre metres colour colours centre grey";
+        for ty in ComponentRegistry::engine().iter() {
+            let told = format!("{:?}", ty.ty);
+            let words = told.split(|c: char| !c.is_alphanumeric() && c != '_');
+            let wrong: Vec<_> = words
+                .filter(|word| not.split(' ').any(|it| it == *word))
+                .collect();
+            assert!(wrong.is_empty(), "{}: {wrong:?}", ty.ty.key);
+        }
+    }
+
+    #[test]
+    fn what_is_as_a_new_one_has_it_is_told_once() {
+        let fields = Camera::describe().fields();
+        let fov = fields.iter().find(|it| it.key == "fov").unwrap();
+        let told = |now: f32| facts_of(fov, Some(&Value::F32(now))).values;
+        assert_eq!(told(60.0), ["Now 60.0° (the default)"]);
+        assert_eq!(told(75.0), ["Now 75.0°", "Default 60.0°"]);
+        let transform = crate::engine::ecs::components::Transform::describe();
+        let scale = transform.fields().iter().find(|it| it.key == "scale");
+        let about = about_field(scale.unwrap());
+        assert!(about.starts_with("Default X 1.0, Y 1.0, Z 1.0"), "{about}");
+    }
+
+    #[test]
+    fn the_fill_of_the_field_one_came_for_goes_after_two_seconds() {
+        assert_eq!(fades(0.0), 1.0);
+        assert_eq!(fades(1.6), 1.0);
+        assert!((0.01..0.99).contains(&fades(1.85)));
+        assert_eq!(fades(MARK_TIME), 0.0);
+        assert_eq!(fades(60.0), 0.0);
     }
 
     #[test]
@@ -1359,7 +1447,7 @@ mod tests {
             panic!("it is a struct");
         };
         let lock = fields.iter().find(|it| it.key == "lock_rotation").unwrap();
-        assert_eq!(about_field(lock), "default off");
+        assert_eq!(about_field(lock), "Default off");
         let upright = Value::List([true, true, false].map(Value::Bool).into());
         assert_eq!(words_of(lock, &upright).as_deref(), Some("X, Y"));
     }
@@ -1371,16 +1459,16 @@ mod tests {
         };
         let mut fields = choice.cases.iter().flat_map(|it| &it.fields);
         let mut angle = fields.find(|it| it.key == "angle_rad").unwrap().clone();
-        assert_eq!(about_field(&angle), "default 28.648°");
+        assert_eq!(about_field(&angle), "Default 28.648°");
         angle.range = Range {
             min: Some(0.0),
             max: Some(std::f64::consts::FRAC_PI_2),
         };
-        assert_eq!(about_field(&angle), "default 28.648° · 0 to 90°");
+        assert_eq!(about_field(&angle), "Default 28.648° · From 0 to 90°");
 
         let fields = Camera::describe().fields();
         let fov = fields.iter().find(|it| it.key == "fov").unwrap();
-        assert_eq!(about_field(fov), "default 60.0° · 30 to 120°");
+        assert_eq!(about_field(fov), "Default 60.0° · From 30 to 120°");
     }
 
     #[test]

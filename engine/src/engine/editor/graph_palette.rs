@@ -5,7 +5,7 @@
 //! parts that are easy to get subtly wrong are the parts that are tested.
 //! The palette *shell* (E3 popover, keyboard nav) lives in the panel.
 
-use crate::engine::node_graph::{NodeDescriptor, NodeRegistry, PinType};
+use crate::engine::node_graph::{GraphDoc, NodeDescriptor, NodeRegistry, PinType};
 
 /// Why an entry matched, best tier first. Ranking is five tiers rather than a
 /// fuzzy score because a node list is small and predictable beats clever: the
@@ -218,10 +218,39 @@ pub fn build_entries(
     out
 }
 
+/// How many of the last used nodes the list has at its top.
+const LAST_USED: usize = 5;
+
+/// The places in `entries` of the kinds of node that `doc` got last, the newest first: nodes
+/// are numbered as they are added. Only those that fit.
+pub fn last_used(doc: &GraphDoc, entries: &[PaletteEntry]) -> Vec<usize> {
+    let mut nodes: Vec<_> = doc
+        .nodes
+        .iter()
+        .map(|node| (node.id, &node.type_id))
+        .collect();
+    nodes.sort_unstable_by_key(|(id, _)| std::cmp::Reverse(*id));
+    let mut found = Vec::new();
+    for (_, kind) in nodes {
+        let is_it = |entry: &PaletteEntry| entry.id == *kind && entry.fit.is_compatible();
+        if let Some(at) = entries
+            .iter()
+            .position(is_it)
+            .filter(|at| !found.contains(at))
+        {
+            found.push(at);
+        }
+        if found.len() == LAST_USED {
+            break;
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::node_graph::{NodeRealm, PinDescriptor};
+    use crate::engine::node_graph::{NodeInst, NodeRealm, PinDescriptor};
 
     fn desc(
         id: &str,
@@ -277,6 +306,28 @@ mod tests {
             r.register(d).unwrap();
         }
         r
+    }
+
+    #[test]
+    fn the_nodes_that_a_graph_got_last_come_first() {
+        let r = registry();
+        let entries = build_entries(&r, "", None);
+        let mut doc = GraphDoc::default();
+        for (id, kind) in [(4, "padded"), (9, "math_add"), (2, "gone"), (7, "math_add")] {
+            doc.nodes.push(NodeInst {
+                id,
+                type_id: kind.into(),
+                type_version: 1,
+                position: [0.0; 2],
+                properties: Default::default(),
+                subgraph: None,
+                title: None,
+                tint: None,
+            });
+        }
+        let found = last_used(&doc, &entries);
+        let ids: Vec<_> = found.iter().map(|at| entries[*at].id.as_str()).collect();
+        assert_eq!(ids, ["math_add", "padded"]);
     }
 
     #[test]

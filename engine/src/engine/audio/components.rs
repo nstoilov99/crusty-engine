@@ -46,8 +46,8 @@ pub struct AudioEmitter {
     pub looping: bool,
     /// Plays as soon as the game starts. Turn off if a script starts it.
     pub auto_play: bool,
-    /// Heard from the object's position, and quieter from far away. Does not work on a
-    /// child object: the parent's position is ignored.
+    /// Heard from the entity's position, and quieter from far away. Does not work on a
+    /// child entity: the parent's position is ignored.
     pub spatial: bool,
     /// Silent beyond this distance.
     #[schema(range(1.0..=1000.0), unit = "m")]
@@ -73,7 +73,7 @@ impl Default for AudioEmitter {
 }
 
 /// The ears of the game: spatial sounds are heard from here. A scene uses the first one
-/// that is active, or the camera if there is none. Does not work on a child object.
+/// that is active, or the camera if there is none. Does not work on a child entity.
 #[derive(Debug, Clone, Copy, Schema)]
 #[schema(group = "Audio")]
 pub struct AudioListener {

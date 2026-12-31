@@ -686,13 +686,7 @@ pub(super) fn asset_picker(
     let path = current.filter(|path| !path.is_empty());
     let paste = asset_browser.copied_reference.clone();
     let clipboard = path.is_some() || paste.is_some();
-    let mut popup = Popup::new(id, anchor, anchor.width().max(pick_list::LIST_W));
     let rows = 10;
-    if ty == AssetType::Material {
-        let count = (picks.len() + usize::from(can_be_none)).min(rows);
-        let tools = if clipboard { 130.0 } else { 78.0 };
-        popup = popup.beside_if_tall(tools + count as f32 * ROW_H);
-    }
     let list = PickList {
         id,
         anchor,
@@ -702,6 +696,12 @@ pub(super) fn asset_picker(
         mixed: current.is_none(),
         rows,
     };
+    let mut popup = Popup::new(id, anchor, list.width(ui, &picks));
+    if ty == AssetType::Material {
+        let count = (picks.len() + usize::from(can_be_none)).min(rows);
+        let tools = if clipboard { 130.0 } else { 78.0 };
+        popup = popup.beside_if_tall(tools + count as f32 * ROW_H);
+    }
     let picked = list.show_in(
         ui,
         popup,
@@ -759,15 +759,8 @@ pub(super) fn action_row(ui: &mut Ui, id: Id, label: &str, blocked: Option<&str>
         label,
         color,
     );
-    if let Some(why) = blocked.filter(|_| resp.hovered) {
-        let font = style.fonts.small;
-        let size = ui.painter().measure_text(why, font, None);
-        let at = Pos2::new(
-            rect.max.x - ROW_PAD - size.x,
-            rect.center().y - size.y * 0.5,
-        );
-        let dim = style.palette.text_secondary;
-        ui.painter().text(at, why, font, dim, None);
+    if let Some(why) = blocked {
+        show_tooltip_for(ui, rect, why);
     }
     resp.clicked && enabled
 }

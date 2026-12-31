@@ -23,6 +23,8 @@ const HIT: f32 = 24.0;
 const APART: f32 = HIT;
 /// The ring at the other end of an axis, where it points away from: its radius.
 const RING: f32 = 5.5;
+/// How much of the colour of its axis is in that ring.
+const BACK_ALPHA: f32 = 0.35;
 /// How far from the centre that ring is: nearer than the ball of the axis.
 const BACK_ARM: f32 = 24.0;
 /// The least between a ring and the ball of an end: nearer, it is left out.
@@ -253,7 +255,7 @@ fn show_back_end(ui: &mut Ui, axis: &Axis, at: Pos2, takes_pointer: bool) -> boo
         painter.text_family(pos, &letters, BACK_LETTER, palette.window, None, medium);
         show_tooltip_for(ui, rect, &tooltip);
     } else {
-        painter.circle_filled(at, RING, palette.window);
+        painter.circle_filled(at, RING, axis.color().with_alpha(BACK_ALPHA));
         painter.circle_stroke(at, RING, 1.5, axis.color());
     }
     resp.is_some_and(|r| r.clicked)

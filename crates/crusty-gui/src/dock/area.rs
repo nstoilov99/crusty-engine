@@ -17,6 +17,8 @@ const SPLITTER_HIT_PADDING: f32 = 2.0;
 const DRAG_ACTIVATION_PX: f32 = 4.0;
 /// What a click on the cross of a tab has to hit, which is more than is drawn.
 const CLOSE_BUTTON_W: f32 = 22.0;
+/// From it to the end of the tab.
+const CLOSE_INSET: f32 = 3.0;
 /// Before the name of a tab, and after it. The cross comes over the end of the tab that the
 /// pointer is on.
 const TAB_PAD: f32 = 12.0;
@@ -289,7 +291,12 @@ fn tab_width(text: &mut TextRenderer, tab: &str, font: f32, opts: &LayoutOpts) -
         0.0
     };
     let title_w = text.measure(opts.title(tab), font, None).x + dirty_w;
-    (TAB_PAD + icon_w + title_w + TAB_PAD).max(opts.min_tab_width)
+    // The cross that comes under the pointer has its room always: the name never moves.
+    let end_w = match opts.close_buttons {
+        true => CLOSE_BUTTON_W + CLOSE_INSET,
+        false => TAB_PAD,
+    };
+    (TAB_PAD + icon_w + title_w + end_w).max(opts.min_tab_width)
 }
 
 pub struct DockArea<'a> {
@@ -1336,7 +1343,7 @@ fn draw_tabs(
         if opts.close_buttons {
             let s = CLOSE_BUTTON_W;
             let close_rect = Rect::from_center_size(
-                Pos2::new(tab_rect.max.x - 3.0 - s * 0.5, tab_rect.center().y),
+                Pos2::new(tab_rect.max.x - CLOSE_INSET - s * 0.5, tab_rect.center().y),
                 Vec2::splat(s),
             );
             if ctx.recording() {
@@ -1351,19 +1358,6 @@ fn draw_tabs(
                 );
             }
             over_close = ctx.pointer_over(None, close_rect.intersect(tab_bar_rect));
-            if hovered {
-                // Over the end of the name, in the fill of the tab.
-                let under = Rect::from_min_max(
-                    Pos2::new(close_rect.min.x, tab_rect.min.y + 2.0),
-                    tab_rect.max,
-                );
-                let fill = match is_active {
-                    true => style.palette.panel,
-                    false => style.palette.hover,
-                };
-                let under = RectShape::fill(under, style.rounding.small, fill);
-                ctx.paint.push(PaintCmd::Rrect(under));
-            }
             if over_close {
                 // Lighter than the tab under it, which the pointer has lit too.
                 let lit = match is_active {

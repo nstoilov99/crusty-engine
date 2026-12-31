@@ -8,7 +8,7 @@ use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::math::{Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::widgets::Popup;
+use crusty_gui::widgets::{Popup, MENU_WIDTH};
 
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel};
 use super::row_layout::icon_button;
@@ -82,8 +82,7 @@ impl FileMenu {
         let missing = missing.then_some("The asset browser does not know the file");
         let chosen = &self.chosen;
         // The longest of the own ones: "Reset Row to Defaults".
-        let width = if self.own.is_empty() { 168.0 } else { 196.0 };
-        Popup::new(menu, button.rect, width)
+        Popup::new(menu, button.rect, MENU_WIDTH)
             .opener(button.id)
             .show(ui, |ui| {
                 use FileAction::*;

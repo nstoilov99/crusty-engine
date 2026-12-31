@@ -28,17 +28,17 @@ use crusty_gui::style::Style;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    format_number, quantity, Button, Canvas, CanvasScope, CanvasView, Checkbox, ComboBox,
-    DragValue, FormRow, HintStrip, Popup, ScrollArea, SearchField, SelectableValue, TextEdit,
-    Tooltip,
+    format_number, marked_text, quantity, Button, Canvas, CanvasScope, CanvasView, Checkbox,
+    ComboBox, DragValue, FormRow, HintStrip, Popup, ScrollArea, SearchField, SelectableValue,
+    TextEdit, Tooltip,
 };
 
 use super::anim_graph_preview::PANEL_INSTANCE_NAME;
 use super::anim_preview::{AnimParamEdit, AnimPreview, PANEL_INSTANCE_ID};
 use super::dialogs_crusty::{confirm_dialog, question_dialog};
 use super::graph_editor::{
-    alias_is_global, alias_name, alias_states, alias_states_value, anchored_comments,
-    centered_view, frame_view, name_matches, nodes_captured_by_rect, opening_view,
+    alias_is_global, alias_name, alias_states, alias_states_value, anchored_comments, below_tools,
+    centered_view, clear_of, frame_view, name_matches, nodes_captured_by_rect, opening_view,
     payload_reader_count, pin_type_label, prop_display, region_find_matches,
     retype_default_outcome, rule_scope_registry, shown_view, variable_matches, variable_mismatch,
     variable_slug, variable_use_nodes, variables_view, watch_chip_text, AlignMode, Annotation,
@@ -63,6 +63,7 @@ use super::icons::paint_icon;
 use super::input_names::{InputName, InputNameField, InputPick};
 use super::keymap::{Action, ActionStatus, Context, Keymap};
 use super::pick_list::paint_list_footer;
+use super::property_panel::{Bar, BAR_H};
 use super::theme::{
     category_tag_color, grid_dot, node_tone, pin_color, ramp, wire_color, NodeTone, Palette,
     GRID_DOT, GRID_MIN_GAP, GRID_STEP,
@@ -120,6 +121,14 @@ const BASE_CONFIG_REMOVE_W: f32 = 12.0;
 /// The text of a node against the body font of the editor: labels and values,
 /// and the title.
 pub(super) const NODE_TEXT: f32 = 0.96;
+/// The least size of that text on the screen, which stops the smallest zoom at which a node is
+/// edited from making it unreadable.
+const LEAST_NODE_PX: f32 = 10.0;
+
+/// The size of the text beside the pins and in the fields of a node.
+fn node_px(style: &Style, zoom: f32) -> f32 {
+    (style.fonts.body * NODE_TEXT * zoom).max(LEAST_NODE_PX)
+}
 const NODE_TITLE: f32 = 1.05;
 /// What a row that cannot take the wire in hand is covered with.
 const NO_FIT_VEIL: f32 = 0.68;
@@ -278,11 +287,11 @@ pub enum ZoomLod {
     /// 15–35% — the node's outline with its title as a block of its color.
     /// The outline is whole, so every wire still ends on its node.
     L3,
-    /// 35–75% — the same, with its pins while a wire is in hand. From here down
+    /// 35–80% — the same, with its pins while a wire is in hand. From here down
     /// nothing is written but the names of the nodes, which keep their size
     /// ([`far_names`]).
     L2,
-    /// 75–220% — everything, widgets live. Smaller, no text could be read.
+    /// 80–220% — everything, widgets live. Smaller, no text could be read.
     L0,
 }
 
@@ -3568,7 +3577,14 @@ fn draw_and_interact(
             let boxes: Vec<_> = boxes
                 .filter_map(|g| geoms_bbox(std::iter::once(g)))
                 .collect();
-            *frame_request = Some(opening_view(content, start, &boxes, size));
+            let open = |room| opening_view(content, start, &boxes, room);
+            let tools = tools_h(&st);
+            let corner = Rect::from_min_max(
+                Pos2::new(size.x - ZOOM_TOOLS_W, 0.0),
+                Pos2::new(size.x, tools),
+            );
+            let view = below_tools(tools, size, open);
+            *frame_request = Some(clear_of(view, corner, size, start.0, &boxes));
         }
     }
     let node_rects: Vec<Rect> = geoms.iter().map(|g| g.body_rect(lod, &m)).collect();
@@ -3818,13 +3834,9 @@ fn draw_and_interact(
                 content_bbox(state, &geoms)
             };
             if let Some((min, max)) = bbox {
-                *frame_request = Some(frame_view(
-                    min,
-                    max,
-                    scope.rect().size(),
-                    zoom_min,
-                    zoom_max,
-                ));
+                let frame = |room| frame_view(min, max, room, zoom_min, zoom_max);
+                let size = scope.rect().size();
+                *frame_request = Some(below_tools(tools_h(&st), size, frame));
             }
         }
     }
@@ -7446,9 +7458,9 @@ fn palette_popover(
 /// highlighted node does in the footer. It opens at the pointer, moved as far
 /// as it needs to stay inside `canvas`.
 ///
-/// Every row carries its category, by color and by name. With no query the
-/// rows are in category order (plus Add Comment and the subgraphs); typing
-/// switches to a flat ranked list. A pin drag filters by
+/// Every row carries its category, by color, and below a heading. With no query the
+/// rows are in category order (plus Add Comment and the subgraphs), after the last
+/// used ones; typing switches to a flat ranked list that names the category. A pin drag filters by
 /// type but **never hides** a row: incompatible nodes stay at 45% carrying the
 /// type they do take, because "where did my node go" teaches nothing.
 fn palette_body(
@@ -7501,7 +7513,30 @@ fn palette_body(
         v
     };
 
-    let total = entries.len() + extras.len();
+    let recent = match searching {
+        true => Vec::new(),
+        false => graph_palette::last_used(&state.doc, &entries),
+    };
+    let lines = palette_lines(&entries, &extras, &recent, searching);
+    // Which node or extra each row stands for, without the headings between them.
+    let rows: Vec<(usize, bool)> = lines
+        .iter()
+        .filter_map(|line| match line {
+            PaletteLine::Row { item, is_recent } => Some((*item, *is_recent)),
+            PaletteLine::Heading(_) => None,
+        })
+        .collect();
+    let line_of = |row: usize| {
+        let is_row = |line: &PaletteLine| matches!(line, PaletteLine::Row { .. });
+        let mut places = (0..lines.len()).filter(|at| is_row(&lines[*at]));
+        places.nth(row).unwrap_or(0)
+    };
+    let row_of = |line: usize| {
+        let is_row = |line: &&PaletteLine| matches!(line, PaletteLine::Row { .. });
+        lines[..line].iter().filter(is_row).count()
+    };
+
+    let total = rows.len();
     let head_h = st.metrics.control_height + pad;
     // As many rows as the canvas has room for. A low canvas gives up the
     // footer before it gives up rows.
@@ -7515,7 +7550,7 @@ fn palette_body(
     }
     let around = head_h + foot_h + pad * 2.0;
     let max_rows = rows_with(foot_h).clamp(1, PALETTE_ROWS);
-    let shown = total.min(max_rows);
+    let shown = lines.len().min(max_rows);
     let list_h = row_h * shown.max(1) as f32;
     // Placed as if the list were full, so it stays put while the search
     // shortens it.
@@ -7568,14 +7603,12 @@ fn palette_body(
             spacing: 0.0,
         },
         |ui| {
-            ui.name_next("palette search");
-            let out = TextEdit::new(&mut search)
-                .hint("Search nodes\u{2026}")
+            let out = SearchField::new(&mut search, "Search nodes")
+                .name("palette search")
                 .width(w - pad * 2.0)
                 .request_focus(p.first_frame)
-                // With nothing to take, typing goes on.
-                .keep_focus_on_submit(true)
-                .show_full(ui);
+                .keeps_focus()
+                .show(ui);
             submitted = out.submitted;
             cancelled = out.cancelled;
         },
@@ -7608,7 +7641,10 @@ fn palette_body(
     // The window of rows: the wheel moves it, the arrow keys move it only as
     // far as the highlight needs.
     if (up || down) && shown > 0 {
-        scroll = scroll.clamp((cursor + 1).saturating_sub(shown), cursor);
+        let line = line_of(cursor);
+        let lowest = (line + 1).saturating_sub(shown);
+        // With the heading above it.
+        scroll = scroll.clamp(lowest, line.saturating_sub(1).max(lowest));
     }
     let over = ui.contains_pointer(rect);
     let wheel = ui.ctx().input.scroll_delta.y;
@@ -7620,31 +7656,52 @@ fn palette_body(
             scroll + step
         };
     }
-    let first = scroll.min(total - shown);
+    let first = scroll.min(lines.len() - shown);
     let scroll = first;
     if over && wheel != 0.0 && shown > 0 {
         // The footer is about the highlighted row: keep it in sight.
-        cursor = cursor.clamp(first, first + shown - 1);
+        let in_sight = row_of(first)..row_of(first + shown);
+        if !in_sight.is_empty() {
+            cursor = cursor.clamp(in_sight.start, in_sight.end - 1);
+        }
     }
     let mut picked: Option<usize> = None;
     let mut y = rect.min.y + head_h + pad;
+    let rows_top = y;
+    let under = ui.ctx().input.pointer_pos.filter(|_| over);
+    let under = under.filter(|at| at.y >= rows_top && at.y < rows_top + list_h);
+    let under = under.map(|at| first + ((at.y - rows_top) / row_h) as usize);
     {
-        let mut pt = ui.painter();
-        for i in first..first + shown {
+        for (at, line) in lines.iter().enumerate().skip(first).take(shown) {
+            let mut pt = ui.painter();
             let row = Rect::from_min_size(
                 Pos2::new(rect.min.x + pad, y),
                 Vec2::new(w - pad * 2.0, row_h),
             );
-            let hot = i == cursor;
+            let i = match line {
+                PaletteLine::Row { item, .. } => *item,
+                PaletteLine::Heading(name) => {
+                    let (font, mono) = (st.fonts.small, FontFamily::Mono);
+                    let at = Pos2::new(row.min.x + pad, row.max.y - 3.0 - font * 1.25);
+                    let dim = st.palette.text_secondary;
+                    pt.text_family(at, &name.to_uppercase(), font, dim, None, mono);
+                    y += row_h;
+                    continue;
+                }
+            };
+            let hot = total > 0 && at == line_of(cursor);
             if hot {
                 pt.selected_row(row, st.rounding.small, &st);
+            } else if Some(at) == under {
+                pt.hovered_row(row, st.rounding.small, &st);
             }
             let (label, tag, category, dim) = if i < entries.len() {
                 let e = &entries[i];
                 let dim = !e.fit.is_compatible();
+                // Else its heading says it.
                 let tag = match &e.fit {
                     graph_palette::PinFit::Incompatible { type_tag } => type_tag.clone(),
-                    _ => Some(e.category.clone()),
+                    _ => searching.then(|| e.category.clone()),
                 };
                 (e.name.clone(), tag, Some(e.category.as_str()), dim)
             } else {
@@ -7681,15 +7738,11 @@ fn palette_body(
             } else {
                 String::new()
             };
-            pt.text(
-                Pos2::new(text_x, row.center().y - st.fonts.body * 0.62),
-                &label,
-                st.fonts.body,
-                color.with_alpha(alpha),
-                None,
-            );
+            let at = Pos2::new(text_x, row.center().y - st.fonts.body * 0.62);
+            let color = color.with_alpha(alpha);
+            marked_text(ui, at, &label, search.trim(), st.fonts.body, color);
             if let Some((tag, tw)) = tag {
-                pt.text(
+                ui.painter().text(
                     Pos2::new(row.max.x - pad - tw, row.center().y - PALETTE_TEXT * 0.62),
                     &tag,
                     PALETTE_TEXT,
@@ -7699,12 +7752,12 @@ fn palette_body(
             }
             y += row_h;
         }
-        if shown < total {
+        if shown < lines.len() {
             // Where the window is in the whole list.
             let list = rect.min.y + head_h + pad;
-            let part = |i: usize| list + list_h * i as f32 / total as f32;
+            let part = |i: usize| list + list_h * i as f32 / lines.len() as f32;
             let x = rect.max.x - pad * 0.5;
-            pt.rect_filled(
+            ui.painter().rect_filled(
                 Rect::from_min_max(
                     Pos2::new(x - st.metrics.edge_accent, part(first)),
                     Pos2::new(x, part(first + shown)),
@@ -7724,7 +7777,7 @@ fn palette_body(
             st.metrics.border,
             st.palette.stroke,
         );
-        let about = match entries.get(cursor) {
+        let about = match rows.get(cursor).and_then(|row| entries.get(row.0)) {
             _ if total == 0 => "No node has this name.",
             Some(e) => e.doc.as_deref().unwrap_or(""),
             None => "",
@@ -7741,7 +7794,10 @@ fn palette_body(
             Pos2::new(rect.min.x, rect.max.y - HintStrip::HEIGHT - 2.0),
             Pos2::new(rect.max.x, rect.max.y - 2.0),
         );
-        let count = format!("{total} node{}", if total == 1 { "" } else { "s" });
+        let count = match total - recent.len() {
+            1 => "1 node".to_string(),
+            count => format!("{count} nodes"),
+        };
         paint_list_footer(ui, keys, &count, (total > 0).then_some("Select"));
     }
 
@@ -7749,32 +7805,44 @@ fn palette_body(
     let pointer = ui.ctx().input.pointer_pos.map(|p| [p.x, p.y]);
     let pointer_moved = p.pointer.is_some() && p.pointer != pointer;
     let mut yy = rect.min.y + head_h + pad;
-    for i in first..first + shown {
+    let mut place = row_of(first);
+    for (at, line) in lines.iter().enumerate().skip(first).take(shown) {
         let row = Rect::from_min_size(
             Pos2::new(rect.min.x + pad, yy),
             Vec2::new(w - pad * 2.0, row_h),
         );
-        let id = ui.alloc_id(("graph_palette_row", i));
+        yy += row_h;
+        let PaletteLine::Row { item: i, is_recent } = *line else {
+            continue;
+        };
+        let nth = place;
+        place += 1;
+        let id = ui.alloc_id(("graph_palette_row", at));
         // A node type by its id, which no two share; the rest by label.
         let (name, text) = match entries.get(i) {
             Some(entry) => (entry.id.as_str(), entry.name.as_str()),
             None => (extras[i - entries.len()].0, extras[i - entries.len()].0),
         };
-        let resp = ui.named("palette", |ui| {
+        // One that was used lately is there twice.
+        let list = if is_recent {
+            "palette recent"
+        } else {
+            "palette"
+        };
+        let resp = ui.named(list, |ui| {
             ui.name_next(name);
             let resp = ui.interact(id, row);
             if let Some(node) = ui.record(id, WidgetKind::MenuItem, text, row) {
-                node.checked = Some(i == cursor);
+                node.checked = Some(nth == cursor);
             }
             resp
         });
         if resp.hovered && (pointer_moved || wheel != 0.0) {
-            cursor = i;
+            cursor = nth;
         }
         if resp.clicked {
             picked = Some(i);
         }
-        yy += row_h;
     }
     // The last letters and Enter can arrive in one frame: what counts is the
     // list for the text as it is now, not the one that was drawn.
@@ -7786,7 +7854,7 @@ fn palette_body(
         return;
     }
     if submitted && late.is_none() && total > 0 {
-        picked = Some(cursor);
+        picked = rows.get(cursor).map(|row| row.0);
     }
 
     // Write the (possibly moved) cursor and search back.
@@ -7817,6 +7885,60 @@ fn palette_body(
     }
     let entry = &entries[i];
     place_palette_pick(state, registry, entry, &p);
+}
+
+/// A line of the open palette.
+enum PaletteLine {
+    Heading(String),
+    Row {
+        /// The place among the nodes, and after those among the extras.
+        item: usize,
+        /// It is one of those that this graph got last.
+        is_recent: bool,
+    },
+}
+
+/// All lines of the palette. A search has only rows, the best first. Else what was used last is
+/// at the top, and all others are below the name of their group, as in the list of Add
+/// Component.
+fn palette_lines(
+    entries: &[PaletteEntry],
+    extras: &[(&str, PaletteExtra)],
+    recent: &[usize],
+    searching: bool,
+) -> Vec<PaletteLine> {
+    let row = |item: usize| PaletteLine::Row {
+        item,
+        is_recent: false,
+    };
+    if searching {
+        return (0..entries.len()).map(row).collect();
+    }
+    let mut lines = Vec::new();
+    if !recent.is_empty() {
+        lines.push(PaletteLine::Heading("Last used".into()));
+        lines.extend(recent.iter().map(|&item| PaletteLine::Row {
+            item,
+            is_recent: true,
+        }));
+    }
+    let groups = entries.iter().map(|entry| match entry.fit.is_compatible() {
+        true => entry.category.as_str(),
+        false => "Does not fit",
+    });
+    let of_extra = |(_, extra): &(&str, PaletteExtra)| match extra {
+        PaletteExtra::Subgraph(_) => "Subgraphs",
+        PaletteExtra::Comment | PaletteExtra::Group => "Notes",
+    };
+    let mut last = "";
+    for (item, group) in groups.chain(extras.iter().map(of_extra)).enumerate() {
+        if group != last {
+            lines.push(PaletteLine::Heading(group.to_string()));
+            last = group;
+        }
+        lines.push(row(item));
+    }
+    lines
 }
 
 /// The non-node rows the unfiltered palette also offers.
@@ -7987,7 +8109,7 @@ fn canvas_hints(ui: &mut Ui, canvas: Rect, state: &GraphEditorState, keymap: &Ke
     hints.extend([
         ("", "Right-click to add a node"),
         ("", "Middle-drag to pan"),
-        ("", "Wheel to zoom"),
+        ("", "Scroll to zoom"),
     ]);
     if let Some(key) = &fit {
         hints.push((key, "Fit"));
@@ -8000,6 +8122,14 @@ fn canvas_hints(ui: &mut Ui, canvas: Rect, state: &GraphEditorState, keymap: &Ke
 const BANNER_H: f32 = 40.0;
 /// Breakpoint octagon radius, as a multiple of the pin radius (GS-4).
 const BREAK_BADGE_R: f32 = 1.15;
+
+/// Across the zoom and "Fit" in the corner of the canvas, with a gap at both sides.
+const ZOOM_TOOLS_W: f32 = 104.0;
+
+/// How much of the canvas its tools have at the top, with a gap below them.
+fn tools_h(style: &Style) -> f32 {
+    8.0 + style.metrics.control_height + 2.0 * super::viewport_crusty::GROUP_PAD + 8.0
+}
 
 fn graph_tools(
     ui: &mut Ui,
@@ -8117,12 +8247,12 @@ fn instance_tools(
         ),
         ChipState::Unbound(n) => match one {
             Some(name) => ("Running on: ", name.to_string(), status.success),
-            None => ("Running on ", format!("{n} objects"), status.success),
+            None => ("Running on ", format!("{n} entities"), status.success),
         },
     };
     let tip = match killed {
-        true => "An error stopped this graph here.\nClick to look at another object.",
-        false => "The object whose run you see here.\nClick to look at another one.",
+        true => "An error stopped this graph here.\nClick to look at another entity.",
+        false => "The entity whose run you see here.\nClick to look at another one.",
     };
     let list = |text: String| Button::new(text).ghost().caret().tooltip(tip);
     let clear = Button::new("Clear Trace")
@@ -8518,8 +8648,8 @@ fn instance_picker(
         p.text(
             Pos2::new(footer.min.x + pad, footer.center().y - px * 0.62),
             &match instances.len() {
-                1 => "1 object runs this graph".to_string(),
-                n => format!("{n} objects run this graph"),
+                1 => "1 entity runs this graph".to_string(),
+                n => format!("{n} entities run this graph"),
             },
             px,
             st.palette.text_secondary,
@@ -9437,6 +9567,11 @@ const VARS_GUTTER: f32 = 26.0;
 /// (per-document layouts ticket 02) — and two live widgets sharing an id
 /// would each apply the other's drag. `docked` is that panel: it fills its
 /// tab, so it has no collapse caret, no rail state and no strip edge.
+/// What the bar over the variables in the Outline is called: it keeps whether it is open.
+pub(super) fn variables_bar(root: Id) -> Id {
+    root.with("Variables")
+}
+
 pub(super) fn variables_panel(
     ui: &mut Ui,
     rect: Rect,
@@ -9669,7 +9804,33 @@ pub(super) fn variables_panel(
     }
 
     // ── The list ─────────────────────────────────────────────────────────
-    let list = Rect::from_min_max(Pos2::new(rect.min.x, filter_row.max.y), rect.max);
+    let mut list = Rect::from_min_max(Pos2::new(rect.min.x, filter_row.max.y), rect.max);
+    let nothing_found = view.matches == 0 && !filter.trim().is_empty();
+    if docked && !nothing_found {
+        // A group as those below it, which are of the same panel.
+        let id = variables_bar(root);
+        if new_var.is_some() {
+            ui.ctx_mut().memory.get_or_default(id).bool_state = true;
+        }
+        let place = Rect::from_min_size(list.min, Vec2::new(list.width(), BAR_H));
+        let options = UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        };
+        let bar = Bar {
+            id: Some(id),
+            ..Bar::new(None, "Variables")
+        };
+        let area = root.with("variables bar");
+        let mut is_open = true;
+        ui.run_at(place, Direction::TopDown, area, options, |ui| {
+            is_open = bar.show(ui).is_open;
+        });
+        list.min.y = place.max.y.min(list.max.y);
+        if !is_open {
+            list.max.y = list.min.y;
+        }
+    }
     // Row rects, collected as they are drawn, so the drop target can be
     // resolved from the pointer without laying anything out twice.
     let mut row_rects: Vec<(usize, Rect)> = Vec::new();
@@ -9688,7 +9849,7 @@ pub(super) fn variables_panel(
                 empty_state(ui, list, &st);
                 return;
             }
-            ScrollArea::new(list.height() - pad)
+            ScrollArea::new((list.height() - pad).max(0.0))
                 .inset(0.0)
                 .spacing(0.0)
                 .show(ui, |ui| {
@@ -11923,7 +12084,7 @@ fn veil_misfits(
 }
 
 /// The disc with an exclamation mark, in the place of a node's icon.
-fn draw_problem_badge(p: &mut Painter, c: Pos2, r: f32, error: bool) {
+pub(super) fn draw_problem_badge(p: &mut Painter, c: Pos2, r: f32, error: bool) {
     let status = Palette::invariant_status();
     let color = if error {
         status.error
@@ -12226,7 +12387,7 @@ fn draw_nodes(
                     None,
                 );
                 if let Some(sub) = &card.subtitle {
-                    let spx = st.fonts.body * NODE_TEXT * zoom;
+                    let spx = node_px(st, zoom);
                     let sub_c = srect.min.y + (m.header_h + m.row_h * 0.5) * zoom;
                     p.text(
                         Pos2::new(srect.min.x + m.pad_x * zoom, sub_c - spx * TEXT_MID),
@@ -12520,7 +12681,7 @@ fn draw_nodes(
             continue;
         }
 
-        let label_px = st.fonts.body * NODE_TEXT * zoom;
+        let label_px = node_px(st, zoom);
         let node = state.doc.node(g.id);
         let type_id = node.map_or("", |n| n.type_id.as_str()).to_string();
         let unit_of = |slug: &str| field_unit(&type_id, slug);
@@ -13432,7 +13593,7 @@ pub(super) fn inline_widget(
     let scale = (saved.metrics.row_height / BASE_ROW_H).max(0.1);
     {
         let s = &mut ui.ctx_mut().style;
-        s.fonts.body *= zoom * NODE_TEXT;
+        s.fonts.body = node_px(&saved, zoom);
         s.fonts.small *= zoom;
         s.fonts.mono *= zoom;
         s.fonts.title *= zoom;
@@ -14997,8 +15158,8 @@ mod tests {
         assert_eq!(ZoomLod::from_zoom(2.20), ZoomLod::L0);
         assert_eq!(ZoomLod::from_zoom(0.90), ZoomLod::L0);
         assert_eq!(ZoomLod::from_zoom(0.83), ZoomLod::L0); // user-report zoom: editable
-        assert_eq!(ZoomLod::from_zoom(0.75), ZoomLod::L0);
-        assert_eq!(ZoomLod::from_zoom(0.749), ZoomLod::L2);
+        assert_eq!(ZoomLod::from_zoom(0.80), ZoomLod::L0);
+        assert_eq!(ZoomLod::from_zoom(0.799), ZoomLod::L2);
         assert_eq!(ZoomLod::from_zoom(0.35), ZoomLod::L2);
         assert_eq!(ZoomLod::from_zoom(0.349), ZoomLod::L3);
         assert_eq!(ZoomLod::from_zoom(0.15), ZoomLod::L3);

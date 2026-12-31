@@ -12,6 +12,8 @@
 //! (`variables_panel`) drawn docked. The strip and these panels share the
 //! document state, so they cannot disagree.
 
+use std::collections::BTreeSet;
+
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
@@ -19,7 +21,9 @@ use crusty_gui::paint::TextureId;
 use crusty_gui::style::Style;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::unique_segments;
-use crusty_gui::widgets::{ComboBox, EmptyState, ScrollArea, SelectableValue, TextEdit};
+use crusty_gui::widgets::{
+    Button, ComboBox, EmptyState, ReadSlot, ScrollArea, SelectableValue, TextEdit,
+};
 
 use super::anim_preview::AnimPreview;
 use super::graph_bone_figure::{moved_bones, paint_figure};
@@ -29,11 +33,12 @@ use super::graph_editor::{
 };
 use super::graph_editor_crusty::{
     anim_state_name, config_rows, inline_widget, is_changed, is_input_changed, node_doc, pick_of,
-    shown_label, start_values, variables_panel, DocResolvers, InlineKind, PendingField, TEXT_MID,
+    shown_label, start_values, variables_bar, variables_panel, DocResolvers, InlineKind,
+    PendingField, TEXT_MID,
 };
 use super::graph_node_look::node_icon;
 use super::graph_pickers::Pick;
-use super::graph_problems::{problems, Problem};
+use super::graph_problems::{problems, quoted, Problem};
 use super::graph_variable_crusty::variable_body;
 use super::icons::paint_icon;
 use super::pick_list::found_text;
@@ -49,8 +54,8 @@ use crate::engine::animation::graph::{
 };
 use crate::engine::assets::import::asset_label;
 use crate::engine::node_graph::{
-    CurveResolver, DocDescriptors, GraphDoc, GraphResolver, NodeInst, NodeRegistry, PinType,
-    REROUTE_TYPE_ID, TIMELINE_TYPE_ID,
+    label_of_slug, CurveResolver, DocDescriptors, GraphDoc, GraphResolver, NodeInst, NodeRegistry,
+    PinType, REROUTE_TYPE_ID, TIMELINE_TYPE_ID,
 };
 
 /// The row pitch the label column is scaled against.
@@ -179,9 +184,14 @@ pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCt
             true => found.max(3) as f32,
             false => found as f32,
         };
-        let wanted = style.metrics.control_height
-            + 2.0 * style.spacing.padding
-            + rows * style.metrics.row_height;
+        let bar = ui.ctx().memory.get(variables_bar(root));
+        let is_folded = bar.is_some_and(|bar| !bar.bool_state);
+        let filter = style.metrics.control_height + style.spacing.padding;
+        let wanted = match (rows == 0.0, is_folded) {
+            (true, _) => filter,
+            (_, true) => filter + BAR_H,
+            _ => filter + BAR_H + style.spacing.padding + rows * style.metrics.row_height,
+        };
         let half = (rect.height() * 0.5).floor();
         vars.max.y = vars.min.y
             + if state.vars.new_var.is_some() {
@@ -208,7 +218,9 @@ pub fn graph_variables_panel(ui: &mut Ui, rect: Rect, ctx: GraphVariablesPanelCt
     let area = Rect::from_min_max(Pos2::new(rect.min.x, vars.max.y), rect.max);
     if groups.is_empty() {
         if found == 0 && !query.is_empty() {
-            EmptyState::nothing_matches(&query).show(ui, area);
+            EmptyState::nothing_matches(&query)
+                .hint("Variables, events and states are searched by name.")
+                .show(ui, area);
         }
         return;
     }
@@ -463,7 +475,16 @@ fn summary_body(
         GraphRealm::Editor => "Editor",
     };
     let cell = labelled_row(ui, "Runs on", st);
-    plain_value(ui, cell, runs_on, st, st.palette.text);
+    ui.run_at(
+        cell,
+        Direction::LeftToRight,
+        ctx.root.with("runs on"),
+        UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        },
+        |ui| ReadSlot::new(runs_on).show(ui),
+    );
     ui.name_next("realm");
     ui.record(
         ctx.root.with("realm"),
@@ -477,7 +498,12 @@ fn summary_body(
     } else {
         section(ui, "Problems", st);
     }
-    for (i, p) in found.into_iter().enumerate() {
+    let (missing, rest): (Vec<_>, Vec<_>) = found
+        .into_iter()
+        .enumerate()
+        .partition(|(_, p)| p.missing.is_some());
+    missing_variables(ui, state, ctx, &missing, st, locate);
+    for (i, p) in rest {
         let name = p.node.map(|node| ctx.link(state, node).name);
         let id = ctx.root.with(("graph_details_problem", i));
         let go = p.node.is_some().then_some((id, &mut *locate));
@@ -490,6 +516,62 @@ fn summary_body(
     if state.doc.nodes.iter().any(entry) {
         preview_section(ui, state, ctx, st);
     }
+}
+
+/// The variables that nodes name and that are not there, each once with those nodes and a
+/// button that adds it.
+fn missing_variables(
+    ui: &mut Ui,
+    state: &mut GraphEditorState,
+    ctx: &BodyCtx,
+    problems: &[(usize, Problem)],
+    st: &Style,
+    locate: &mut Option<u64>,
+) {
+    let slugs: BTreeSet<&str> = problems
+        .iter()
+        .filter_map(|(_, p)| p.missing.as_deref())
+        .collect();
+    for slug in slugs {
+        let its = || {
+            let of = move |it: &&(usize, Problem)| it.1.missing.as_deref() == Some(slug);
+            problems.iter().filter(of)
+        };
+        let all = Problem {
+            node: None,
+            text: match its().count() {
+                1 => "A node uses it.".to_string(),
+                n => format!("{n} nodes use it."),
+            },
+            warning: false,
+            missing: None,
+        };
+        let name = format!("No variable {}", quoted(&label_of_slug(slug)));
+        problem_row(ui, state, &all, Some(&name), None, st);
+        for (i, node) in its().filter_map(|(i, p)| Some((*i, p.node?))) {
+            let id = ctx.root.with(("graph_details_problem", i));
+            ui.name_next(&format!("problem {}", i + 1));
+            ctx.link(state, node).show(ui, id, "", None, st, locate);
+        }
+        add_variable_button(ui, state, ctx.registry, slug);
+    }
+}
+
+/// `Add “Steps”`, which declares the variable that is missing.
+fn add_variable_button(
+    ui: &mut Ui,
+    state: &mut GraphEditorState,
+    registry: &NodeRegistry,
+    slug: &str,
+) {
+    ui.add_space(4.0);
+    ui.name_next(&format!("add {slug}"));
+    let button = Button::new(format!("Add {}", quoted(&label_of_slug(slug))));
+    let button = button.tooltip("Adds the variable, with the type that its wires need.");
+    if button.show(ui).clicked {
+        state.add_missing_variable(slug, registry);
+    }
+    ui.add_space(6.0);
 }
 
 /// One node: what it is and what it does, its values in groups, and what it
@@ -519,6 +601,9 @@ fn node_body(
     }
     for p in ctx.problems(state).iter().filter(|p| p.node == Some(n.id)) {
         problem_row(ui, state, p, None, None, st);
+        if let Some(slug) = &p.missing {
+            add_variable_button(ui, state, registry, slug);
+        }
     }
     // The ENTRY node carries the document's preview mesh (ticket 03): the
     // one row the Preview panel is configured from, so it lives where the
@@ -816,6 +901,11 @@ fn connections(
             }
             .to_string();
             for end in ends_of(&state.doc, n.id, &pin.slug, output) {
+                // Of a transition the state that is at its other end: this one is known.
+                let end = match step && n.type_id != ANIM_TRANSITION_TYPE_ID {
+                    true => far_state(&state.doc, end, output).unwrap_or(end),
+                    false => end,
+                };
                 let link = NodeLink::to(state, ctx.registry, &docd, end);
                 let arrow = if output { "\u{2192}" } else { "\u{2190}" };
                 // Several wires of one pin are under one label.
@@ -824,6 +914,18 @@ fn connections(
         }
     }
     out
+}
+
+/// The state that the transition `node` leads to, or with `!to` comes from.
+fn far_state(doc: &GraphDoc, node: u64, to: bool) -> Option<u64> {
+    if doc.node(node)?.type_id != ANIM_TRANSITION_TYPE_ID {
+        return None;
+    }
+    let mut edges = doc.edges.iter();
+    match to {
+        true => edges.find(|e| e.from_node == node).map(|e| e.to_node),
+        false => edges.find(|e| e.to_node == node).map(|e| e.from_node),
+    }
 }
 
 /// The nodes a pin is wired to. A reroute is only a bend in the wire: what
@@ -1077,7 +1179,8 @@ fn node_identity(
         .unwrap_or_else(|| n.type_id.clone());
     if state.domain.is_animation() {
         if n.type_id == ANIM_STATE_TYPE_ID {
-            return (shown_name(n), "State".to_string());
+            // The preview names the state that plays, which often is another one.
+            return (shown_name(n), "Selected state".to_string());
         }
         if n.type_id == ANIM_STATE_ALIAS_TYPE_ID {
             return (shown_name(n), "State Alias".to_string());
@@ -1412,6 +1515,22 @@ mod tests {
             to_node,
             to_pin: "in".into(),
         }
+    }
+
+    #[test]
+    fn a_transition_knows_the_state_at_each_end() {
+        let doc = GraphDoc {
+            nodes: vec![
+                node(1, "state"),
+                node(2, ANIM_TRANSITION_TYPE_ID),
+                node(3, "state"),
+            ],
+            edges: vec![wire(1, 2), wire(2, 3)],
+            ..GraphDoc::default()
+        };
+        assert_eq!(far_state(&doc, 2, false), Some(1));
+        assert_eq!(far_state(&doc, 2, true), Some(3));
+        assert_eq!(far_state(&doc, 1, true), None, "it is a state");
     }
 
     #[test]

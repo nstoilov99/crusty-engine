@@ -45,7 +45,7 @@ pub use runner::{CurveCache, GraphPlanCache, GraphRuntime, GraphScriptRunnerSyst
 #[cfg(all(feature = "graph-scripting", feature = "editor"))]
 pub use trace::GraphTrace;
 
-/// Runs a visual script on the object.
+/// Runs a visual script on the entity.
 // Config only: the running state is in a component of its own that no file has, which the
 // runner makes in the first tick of the game. The path has forward slashes, which is how the
 // tabs of the graph editor, the resolver and hot reload know it, too.
@@ -58,7 +58,7 @@ pub struct GraphRunner {
     /// Turn off to stop it. Your settings stay, but the graph starts over when you turn it
     /// on again.
     pub enabled: bool,
-    /// This object's own values for the graph's public variables. The rest use the value
+    /// This entity's own values for the graph's public variables. The rest use the value
     /// from the graph.
     #[schema(omit)]
     pub values: ObjectValues,
@@ -66,11 +66,11 @@ pub struct GraphRunner {
 
 pub type ObjectValues = BTreeMap<String, ObjectValue>;
 
-/// What one object sets a graph variable to.
+/// What one entity sets a graph variable to.
 #[derive(Debug, Clone, PartialEq, Schema)]
 #[schema(fits = is_number)]
 pub enum ObjectValue {
-    /// Another object of the scene.
+    /// Another entity of the scene.
     Object {
         /// Which one.
         #[schema(entity, needed)]
@@ -122,7 +122,7 @@ fn is_number(value: &ObjectValue) -> bool {
 }
 
 impl ObjectValue {
-    /// Whether an object can set a variable of this type for itself.
+    /// Whether an entity can set a variable of this type for itself.
     pub fn can_hold(ty: &PinType) -> bool {
         matches!(
             ty,
@@ -135,7 +135,7 @@ impl ObjectValue {
         )
     }
 
-    /// `None` for a kind of value that an object cannot set, and for what is no
+    /// `None` for a kind of value that an entity cannot set, and for what is no
     /// number.
     pub fn of(constant: PropValue) -> Option<Self> {
         Some(match constant {
@@ -149,7 +149,7 @@ impl ObjectValue {
         })
     }
 
-    /// `None` for an object, which has no constant form.
+    /// `None` for an entity, which has no constant form.
     pub fn constant(&self) -> Option<PropValue> {
         Some(match self {
             Self::Object { .. } => return None,
@@ -192,7 +192,7 @@ impl GraphRunner {
 // It loads, saves and shows whether or not scripts are compiled in. It is read and changed
 // through functions, so that the runner need not look at every script every frame to find the
 // one that changed.
-/// Runs a Claw script on this object. Needs an editor built with Claw and the Claw
+/// Runs a Claw script on this entity. Needs an editor built with Claw and the Claw
 /// Scripting plugin turned on, and works only in the scene that the editor started with.
 #[derive(Debug, Clone, PartialEq, Schema)]
 #[schema(upgrade = clean_script, group = "Scripting")]

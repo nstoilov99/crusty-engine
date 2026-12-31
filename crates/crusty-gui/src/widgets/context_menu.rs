@@ -4,7 +4,7 @@ use crate::math::{Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 
 /// The least width of a context menu: its rows make it wider.
-const MIN_WIDTH: f32 = 180.0;
+const MIN_WIDTH: f32 = 160.0;
 
 /// Right-click `rect` to open a floating menu at the pointer position;
 /// the menu body is provided by the closure. Click outside or Esc closes
@@ -75,7 +75,9 @@ pub fn context_menu_at(
         let menu_root_id = id.with("menu");
         let anchor_rect = Rect::from_min_size(Pos2::new(anchor.x, anchor.y), Vec2::ZERO);
         let width = super::menu::menu_width(ui, id, MIN_WIDTH);
-        let menu_pos = super::popup_pos(ui, menu_area_id, anchor_rect, width, 20.0, 0.0);
+        // At the pointer, over whatever is there.
+        let screen = ui.ctx().screen_rect();
+        let menu_pos = super::popup_pos(ui, menu_area_id, anchor_rect, screen, width, 20.0, 0.0);
         let scratch_rect = Rect::from_min_size(menu_pos, Vec2::new(width, 600.0));
 
         let body_start = ui.ctx().paint.len();

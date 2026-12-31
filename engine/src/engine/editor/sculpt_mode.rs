@@ -5,7 +5,7 @@ use std::ops::RangeInclusive;
 use crusty_gui::context::{CursorIcon, Ui};
 use crusty_gui::input::Modifiers;
 use crusty_gui::math::{Color, Pos2, Rect};
-use crusty_gui::widgets::quantity;
+
 use game_shared::brush::Brush;
 use game_shared::painting::{self, PaintTool, Painting};
 use game_shared::sculpt::{Sculpt, Tool, RADIUS};
@@ -256,18 +256,17 @@ impl SculptMode {
 pub struct BrushSummary {
     /// The tool, and what it paints with.
     pub what: String,
-    pub settings: String,
     /// What it does while Shift is held, for the tools that have another way.
     pub with_shift: Option<&'static str>,
     pub has_stroke: bool,
 }
 
-/// What the brush does, and its settings.
-fn summary(work: Work, paint: &PaintEdits) -> [String; 2] {
-    let (name, strength) = match work {
+/// What the brush does.
+fn summary(work: Work, paint: &PaintEdits) -> String {
+    match work {
         Work::Sculpt(it) => {
             let name = TOOLS.iter().find(|(tool, _)| *tool == it.tool);
-            (name.map_or("", |(_, name)| *name).to_string(), it.strength)
+            name.map_or("", |(_, name)| *name).to_string()
         }
         Work::Paint(it) => {
             let name = PAINT_TOOLS.iter().find(|(tool, _)| *tool == it.tool);
@@ -275,22 +274,16 @@ fn summary(work: Work, paint: &PaintEdits) -> [String; 2] {
             let material = paint.materials().get(it.layer);
             let material = material.filter(|_| it.tool != PaintTool::Smooth);
             let material = material.map(|it| material_name(&it.material));
-            let name = match material {
+            match material {
                 Some(it) if it.chars().count() > NAME => {
                     let short: String = it.chars().take(NAME - 1).collect();
                     format!("{name} {short}\u{2026}")
                 }
                 Some(it) => format!("{name} {it}"),
                 None => name.to_string(),
-            };
-            (name, it.strength)
+            }
         }
-    };
-    let radius = quantity(work.brush().radius as f32 / 100.0, "m");
-    let [falloff, strength] = [work.brush().falloff, strength].map(|it| it * 100.0);
-    let settings =
-        format!("Radius {radius} \u{b7} Falloff {falloff:.0} % \u{b7} Strength {strength:.0} %");
-    [name, settings]
+    }
 }
 
 /// The name of its file, without the ending.
@@ -329,10 +322,8 @@ impl Ground<'_> {
         if !self.mode.is_on() {
             return None;
         }
-        let [what, settings] = summary(self.work(shift), self.paint);
         Some(BrushSummary {
-            what,
-            settings,
+            what: summary(self.work(shift), self.paint),
             with_shift: self.mode.with_shift(),
             has_stroke: self.has_stroke(),
         })
@@ -522,13 +513,7 @@ mod tests {
             mode.tool = tool;
             assert_eq!(sculpt(&mode, true), other);
             assert_eq!(sculpt(&mode, false), tool);
-            assert_eq!(
-                summary(mode.work(false, &paint), &paint),
-                [
-                    name,
-                    "Radius 10.0 m \u{b7} Falloff 50 % \u{b7} Strength 30 %"
-                ]
-            );
+            assert_eq!(summary(mode.work(false, &paint), &paint), name);
             let has_other = matches!(tool, Tool::Raise | Tool::Lower);
             assert_eq!(mode.with_shift().is_some(), has_other);
         }

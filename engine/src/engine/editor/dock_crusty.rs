@@ -830,6 +830,16 @@ impl CrustyDockLayout {
         self.tree.is_tab_showing(&id) && !self.is_behind_full_size(&id)
     }
 
+    /// Whether a picture of a scene can be seen.
+    pub fn is_viewport_showing(&self) -> bool {
+        let mut tabs = Vec::new();
+        collect_tabs(&self.tree, &mut tabs);
+        let views = tabs.iter().filter(|tab| is_scene_id(tab));
+        views
+            .filter_map(|tab| parse_tab(tab))
+            .any(|tab| self.is_tab_showing(&tab))
+    }
+
     /// What a panel's button does: show the panel when it cannot be seen, and
     /// put it away when it can. A bottom panel is hidden with its neighbours,
     /// so that its place in the row survives; any other panel is closed.

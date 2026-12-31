@@ -23,7 +23,13 @@ pub(super) const GROUP_H: f32 = 20.0;
 pub(super) const ROW_PAD: f32 = 8.0;
 const ICON: f32 = 16.0;
 /// The least width of a list: its footer has room then.
-pub(super) const LIST_W: f32 = 264.0;
+pub(super) const LIST_W: f32 = 280.0;
+/// The most that a long name makes of it: a longer one is cut.
+const MOST_LIST_W: f32 = 380.0;
+/// The room of the popup around its rows, and of a scroll bar.
+const LIST_EDGE: f32 = 18.0;
+/// The most of a row that the note at its end takes.
+const NOTE_PART: f32 = 0.35;
 /// Of what a list says that has no rows.
 const NOTHING_H: f32 = 72.0;
 
@@ -177,12 +183,6 @@ pub(super) fn toggle(ui: &mut Ui, id: Id) {
     memory.data_remove::<Pointed>(id.with("pointed"));
 }
 
-/// After [`toggle`]: Enter takes the first row, which is marked.
-pub(super) fn start_at_first(ui: &mut Ui, id: Id) {
-    let first = Pointed(Some(0), String::new());
-    ui.ctx_mut().memory.data_insert(id.with("pointed"), first);
-}
-
 /// What is below the rows of a list: the line, the footer and the edge of the popup.
 pub(super) const FOOTER_H: f32 = HintStrip::HEIGHT + 12.0;
 
@@ -232,6 +232,27 @@ impl PickList<'_> {
         }
     }
 
+    /// As wide as its field, or as its longest name.
+    pub fn width<K>(&self, ui: &mut Ui, picks: &[Pick<K>]) -> f32 {
+        let least = self.anchor.width().max(LIST_W);
+        if !Popup::is_open(ui, self.id) {
+            return least;
+        }
+        // The one with the most letters stands for all: a scene can have thousands.
+        let letters = |pick: &&Pick<K>| pick.name.len();
+        let widths = [false, true].map(|has_note| {
+            let of_kind = picks.iter().filter(|it| it.note.is_some() == has_note);
+            let Some(longest) = of_kind.max_by_key(letters) else {
+                return 0.0;
+            };
+            let font = ui.style().fonts.body;
+            let name = ui.painter().measure_text(&longest.name, font, None).x;
+            let part = if has_note { 1.0 - NOTE_PART } else { 1.0 };
+            (name + ICON + 3.0 * ROW_PAD + LIST_EDGE) / part
+        });
+        least.max(widths[0].max(widths[1]).min(MOST_LIST_W))
+    }
+
     /// `None` while the user has not picked. `below` draws under the list, and gets how
     /// many the search found.
     pub fn show<K: Clone + PartialEq>(
@@ -241,7 +262,7 @@ impl PickList<'_> {
         current: Option<&K>,
         below: impl FnOnce(&mut Ui, usize),
     ) -> Option<Picked<K>> {
-        let popup = Popup::new(self.id, self.anchor, self.anchor.width().max(LIST_W));
+        let popup = Popup::new(self.id, self.anchor, self.width(ui, picks));
         self.show_in(ui, popup, picks, current, below)
     }
 
@@ -297,7 +318,7 @@ impl PickList<'_> {
                     Some(key) => {
                         (found.iter().position(|(_, it)| it.key == *key)).map(|at| at + head)
                     }
-                    None => nothing.map(|_| 0),
+                    None => (0..count).find(|at| is_free(*at)),
                 },
             };
             let mut moved = here.is_none();
@@ -341,7 +362,7 @@ impl PickList<'_> {
             area.show(ui, |ui| {
                 if let Some(name) = nothing {
                     let is_current = current.is_none() && !self.mixed;
-                    let marks = (is_current, at == Some(0));
+                    let marks = (is_current, at.map_or(is_current, |at| at == 0));
                     if nothing_row(ui, id.with("nothing"), name, marks) {
                         chosen = Some(Picked::Nothing);
                     }
@@ -350,7 +371,8 @@ impl PickList<'_> {
                     if is_first(row) {
                         group_row(ui, &pick.group);
                     }
-                    let marks = (current == Some(&pick.key), at == Some(row + head));
+                    let is_current = current == Some(&pick.key);
+                    let marks = (is_current, at.map_or(is_current, |at| at == row + head));
                     if pick_row(ui, id.with(("pick", place)), pick, &search, marks) {
                         chosen = Some(Picked::This(pick.key.clone()));
                     }
@@ -407,13 +429,14 @@ fn found_in<'a, K>(picks: &'a [Pick<K>], wanted: &str) -> Vec<(usize, &'a Pick<K
 }
 
 /// A row that one can click, and whether that happened. `None` for one that is out
-/// of sight: a scene can have thousands.
+/// of sight: a scene can have thousands. Marked is the one that Enter takes: at first
+/// that is the current one.
 fn row(
     ui: &mut Ui,
     id: Id,
     widget: &str,
     name: &str,
-    (is_current, has_keys): (bool, bool),
+    (is_current, is_marked): (bool, bool),
     is_free: bool,
 ) -> Option<(Rect, bool)> {
     let width = ui.available().width();
@@ -429,9 +452,9 @@ fn row(
         node.enabled = is_free;
     }
     let style = ui.style();
-    if is_current {
+    if is_marked {
         ui.painter().selected_row(rect, 3.0, &style);
-    } else if (resp.hovered || has_keys) && is_free {
+    } else if resp.hovered && is_free {
         ui.painter().hovered_row(rect, 3.0, &style);
     }
     Some((rect, resp.clicked && is_free))
@@ -442,7 +465,7 @@ fn nothing_row(ui: &mut Ui, id: Id, name: &str, marks: (bool, bool)) -> bool {
         return false;
     };
     let palette = ui.style().palette;
-    let color = match marks.0 {
+    let color = match marks.0 || marks.1 {
         true => palette.selection_text,
         false => palette.text_secondary,
     };
@@ -482,19 +505,9 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, search: &str, marks: (bool, 
     }
     x += ICON + 8.0;
     let mut end = rect.max.x - ROW_PAD;
-    // Why it cannot be picked is on the row: nobody has to point at each to learn it.
-    let note = pick.note.as_deref().or(pick.blocked);
-    if let Some(note) = note {
+    if let Some(note) = &pick.note {
         let font = style.fonts.small;
-        let room = match pick.blocked {
-            Some(_) => {
-                let name = ui
-                    .painter()
-                    .measure_text(&pick.name, style.fonts.body, None);
-                (end - x - name.x - 12.0).max(0.0)
-            }
-            None => rect.width() * 0.35,
-        };
+        let room = rect.width() * NOTE_PART;
         let shown = ui.painter().elide(note, font, room, Elide::End);
         let size = ui.painter().measure_text(&shown, font, None);
         let at = Pos2::new(end - size.x, rect.center().y - size.y * 0.5);
@@ -502,7 +515,7 @@ fn pick_row<K>(ui: &mut Ui, id: Id, pick: &Pick<K>, search: &str, marks: (bool, 
         ui.painter().text(at, &shown, font, dim, None);
         end = at.x - 8.0;
     }
-    let color = match marks.0 {
+    let color = match marks.0 || marks.1 {
         true => style.palette.selection_text,
         false if !is_free => style.palette.text_disabled,
         false => style.palette.text,

@@ -35,6 +35,7 @@ impl<'a, T: PartialEq + Copy> SelectableValue<'a, T> {
 
         let label_size = ui.text_mut().measure(&self.label, style.fonts.body, None);
         let height = (style.fonts.body + 10.0).max(label_size.y + 6.0);
+        ui.menu_asks(self.leading + label_size.x, false);
         let rect = ui.allocate(Vec2::new(ui.available().width(), height));
 
         let hovered = ui.contains_pointer(rect);

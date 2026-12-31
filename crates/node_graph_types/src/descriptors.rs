@@ -289,7 +289,7 @@ impl<'a> DocDescriptors<'a> {
                 let what = self
                     .variable_of(node_id)
                     .map(|d| d.label.clone())
-                    .or_else(|| self.variable_slug(node_id).map(|s| s.to_string()))
+                    .or_else(|| self.variable_slug(node_id).map(label_of_slug))
                     .unwrap_or_else(|| "<missing>".to_string());
                 format!("{verb} {what}")
             }
@@ -530,6 +530,17 @@ impl GraphDoc {
             crate::doc::GraphRealm::Server => NodeRealm::ServerSafe,
             crate::doc::GraphRealm::Shared => NodeRealm::Shared,
         }
+    }
+}
+
+/// The name in the file of a variable that is not declared any more, as its label was most
+/// likely: `foot_speed` is "Foot speed".
+pub fn label_of_slug(slug: &str) -> String {
+    let words = slug.replace('_', " ");
+    let mut letters = words.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => words,
     }
 }
 

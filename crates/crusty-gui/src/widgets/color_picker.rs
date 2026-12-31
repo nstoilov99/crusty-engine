@@ -290,7 +290,15 @@ impl<'a> ColorPicker<'a> {
                 Some(panel) if panel.min.x >= popup_w + 12.0 => {
                     Pos2::new(panel.min.x - popup_w - 8.0, trigger_rect.min.y)
                 }
-                _ => super::popup_pos(ui, popup_area_id, trigger_rect, popup_w, POPUP_H, 2.0),
+                _ => super::popup_pos(
+                    ui,
+                    popup_area_id,
+                    trigger_rect,
+                    ui.clip_rect(),
+                    popup_w,
+                    POPUP_H,
+                    2.0,
+                ),
             };
             let mut popup_pos = ui
                 .ctx_mut()

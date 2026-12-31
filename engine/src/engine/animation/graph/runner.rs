@@ -49,7 +49,7 @@ use super::plan::{
 // Components
 // ---------------------------------------------------------------------------
 
-/// Moves the skeleton of the object as an animation graph says.
+/// Moves the skeleton of the entity as an animation graph says.
 // Config only: the running machine is in [`AnimGraphRuntime`], which the system makes in its
 // first tick and no file has.
 #[derive(Debug, Clone, PartialEq, schema::Schema)]

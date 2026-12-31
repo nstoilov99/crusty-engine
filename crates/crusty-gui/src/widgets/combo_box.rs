@@ -329,9 +329,18 @@ impl ComboBox {
         let mut measured_h = None;
         if is_open {
             let popup_w = popup_width(ui).max(trigger_rect.width());
+            let popup_w = super::menu::menu_width(ui, id, popup_w);
+            let panel = ui.clip_rect();
             let dropdown_root = id.with("popup");
-            let dropdown_pos =
-                super::popup_pos(ui, popup_area_id, trigger_rect, popup_w, trigger_h, 2.0);
+            let dropdown_pos = super::popup_pos(
+                ui,
+                popup_area_id,
+                trigger_rect,
+                panel,
+                popup_w,
+                trigger_h,
+                2.0,
+            );
             // Reserve a generous max height; the dropdown will be tighter
             // than this after we measure the body.
             let scratch_h = 600.0_f32.max(self.max_popup_height + 16.0);
@@ -383,6 +392,7 @@ impl ComboBox {
                     dropdown_root,
                 );
                 inner.set_area(Some(popup_area_id));
+                let outer = super::menu::menu_rows_begin(&mut inner, id);
                 if needs_scroll {
                     super::ScrollArea::new(max_h)
                         .auto_shrink(false)
@@ -395,6 +405,7 @@ impl ComboBox {
                     body(&mut inner);
                     measured_h = Some(inner.used_rect().height());
                 }
+                super::menu::menu_rows_end(&mut inner, id, outer);
                 inner.used_rect().height()
             };
 
