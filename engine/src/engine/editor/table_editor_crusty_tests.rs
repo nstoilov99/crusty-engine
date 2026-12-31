@@ -711,7 +711,7 @@ fn ten_thousand_rows_are_no_work_to_draw() {
 #[test]
 fn only_the_rows_in_view_are_laid_out() {
     const ROWS: usize = 10_000;
-    const ROW: f32 = 26.0;
+    const ROW: f32 = 40.0;
     /// What one line of the wheel scrolls.
     const LINE: f32 = 30.0;
     let mut s = screen!("ui_in_view", &table_samples::beasts(ROWS));
@@ -798,6 +798,7 @@ fn a_table_with_an_unknown_field_says_why_it_has_no_csv() {
     let why = "no CSV file can have a field that this version does not know";
     let _ = std::fs::remove_file(&file);
     for writes in [true, false] {
+        s.click("more");
         s.click(if writes { "Export" } else { "Import" });
         s.key(Key::Char('a'), Modifiers::CTRL);
         s.write(&file.display().to_string());

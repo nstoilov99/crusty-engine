@@ -934,6 +934,7 @@ mod tests {
         use crate::engine::input::trigger::InputTrigger;
         use crate::engine::input::value::InputValueType;
 
+        crate::engine::assets::asset_source::init_filesystem_if_unset("content".into());
         let trigger = InputTrigger::ChordAction {
             action_name: String::new(),
         };

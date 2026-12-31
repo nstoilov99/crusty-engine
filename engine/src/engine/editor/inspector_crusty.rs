@@ -3179,8 +3179,9 @@ mod tests {
             assert!(screen.value(&key).is_none(), "{key}");
             screen.is_one_entry(&before, &format!("remove {title}"));
         }
-        // Those have nothing to edit.
-        assert_eq!(not_edited, ["Player", "StaticCollision"]);
+        // Two have nothing to edit. The names of the input are picked from a list with a search,
+        // which has a test of its own.
+        assert_eq!(not_edited, ["Player", "StaticCollision", "PlayerInput"]);
     }
 
     #[test]
