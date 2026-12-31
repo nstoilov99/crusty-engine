@@ -131,6 +131,36 @@ fn prop_pages_have_one_place_and_one_copy() {
     assert_eq!(gpu.memory_allocator.live_bytes(), before);
 }
 
+#[test]
+fn the_check_misses_a_page_that_is_not_drawn() {
+    let Some(mut scene) = Scene::with(0, 0, 0) else {
+        return;
+    };
+    let gpu = scene.gpu.clone();
+    let mesh = mesh(&gpu);
+    let counts = [&[1][..], &[1]];
+    let mut arena =
+        PropArena::new(gpu.geometry.clone(), &[(7, &mesh)], counts, Vec3::ZERO).unwrap();
+    for (id, x) in [10.0, -10.0].into_iter().enumerate() {
+        let page = arena.stager().stage(id, vec![prop(x)]).unwrap();
+        arena.add(page).unwrap();
+    }
+    gpu.upload().unwrap();
+    let views = [along_x(None)];
+    for (id, is_seen) in [(1, true), (0, false)] {
+        let frame = arena.frame(&DrawList::default(), vec![0]).unwrap();
+        let mut draws = scene.record_with(&views, Some(&frame));
+        assert!(scene.check(&draws, &views).is_ok());
+        draws.blocks.clear();
+        let error = scene.check(&draws, &views).err().map(|e| e.to_string());
+        match error {
+            Some(error) => assert!(is_seen && error.contains("wrong about prop 0"), "{error}"),
+            None => assert!(!is_seen, "nobody sees the other one"),
+        }
+        arena.hide(1 - id).unwrap();
+    }
+}
+
 fn five_views() -> Vec<CullView> {
     let mut camera = Camera3D::new(1920.0, 1080.0);
     camera.look_at(Vec3::new(-2800.0, -2800.0, 20.0), Vec3::ZERO);

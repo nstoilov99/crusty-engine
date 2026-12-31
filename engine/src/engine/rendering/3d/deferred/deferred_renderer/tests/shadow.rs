@@ -923,7 +923,7 @@ fn props_have_the_same_picture_motion_and_shadow_as_entities() {
         place: origin + Vec3::new(6.0, y, 1.7),
         size: 1.25,
         heading: Vec2::new(0.6, 0.8),
-        kind: 0,
+        kind: 1,
     };
     let props = [at(-2.0), at(2.0), at(0.0)];
     let [a, b, c] = some_entities();
@@ -962,8 +962,9 @@ fn props_have_the_same_picture_motion_and_shadow_as_entities() {
     let world = || {
         PropArena::new(
             stage.gpu.geometry.clone(),
-            &[(0, &cube)],
-            [&[1][..]; 2],
+            // The first is of another material, and there is none.
+            &[(0, &cube); 2],
+            [&[0, 1][..]; 2],
             Vec3::ZERO,
         )
         .unwrap()
@@ -981,7 +982,7 @@ fn props_have_the_same_picture_motion_and_shadow_as_entities() {
         if frame == 3 {
             arena.show(0).unwrap();
         }
-        stage.props = Some(arena.frame(&stage.list, vec![stage.material]).unwrap());
+        stage.props = Some(arena.frame(&stage.list, vec![0, stage.material]).unwrap());
         stage.draw(&camera(frame), &things[2..]);
         assert_eq!(stage.seen()[0].instances, if frame == 2 { 2 } else { 3 });
         let (rgb, motion, shade) = picture(&stage);
@@ -989,4 +990,14 @@ fn props_have_the_same_picture_motion_and_shadow_as_entities() {
         assert!(motion == velocity, "velocity in frame {frame}");
         assert_eq!(shade, shadow, "shadow in frame {frame}");
     }
+
+    // The world goes in the frame in which nothing casts a shadow any more.
+    let props = stage.props.take().expect("the last frame's");
+    let buffer = Arc::downgrade(props.snapshot.buffer().buffer());
+    drop((arena, props));
+    stage.light.shadow_enabled = 0.0;
+    for frame in 4..8 {
+        stage.draw(&camera(frame), &things);
+    }
+    assert_eq!(buffer.strong_count(), 0, "something still has its memory");
 }

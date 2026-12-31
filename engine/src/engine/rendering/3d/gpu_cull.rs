@@ -701,11 +701,11 @@ impl IndirectDraws {
                     (&meshes[instance.mesh as usize], &mut drawn[at])
                 };
                 if *slot != 0 {
-                    return Err(format!("the GPU draws instance {i} twice"));
+                    return Err(format!("the GPU draws {} twice", name(i)));
                 }
                 let level = draw
                     .level_of(mesh)
-                    .ok_or_else(|| format!("the GPU draws instance {i} with a wrong mesh"))?;
+                    .ok_or_else(|| format!("the GPU draws {} with a wrong mesh", name(i)))?;
                 *slot = level as u8 + 1;
             }
         }
@@ -755,6 +755,14 @@ impl IndirectDraws {
     }
 }
 
+/// What an entry of `visible` stands for.
+fn name(id: u32) -> String {
+    match id & PROP {
+        0 => format!("instance {id}"),
+        _ => format!("prop {}", id & (NEW - 1)),
+    }
+}
+
 impl SeenByView {
     fn compare(
         &mut self,
@@ -777,8 +785,9 @@ impl SeenByView {
             let is_near = margin.abs() <= 0.01;
             if !is_near && !(margin >= 0.0 && levels.contains(&drawn)) {
                 return Err(format!(
-                    "the GPU's culling is wrong about instance {id}: {drawn:?} and not one of \
-                     {levels:?}, by {margin} m"
+                    "the GPU's culling is wrong about {}: {drawn:?} and not one of {levels:?}, by \
+                     {margin} m",
+                    name(id)
                 ));
             }
         }
@@ -854,10 +863,6 @@ impl GpuCull {
             allocator,
             descriptor_set_allocator,
         })
-    }
-
-    pub(super) fn forget_last_frame(&mut self) {
-        self.last_pages = LastPages::default();
     }
 
     /// Records the passes. `slot` is free: no frame on the GPU uses it.
