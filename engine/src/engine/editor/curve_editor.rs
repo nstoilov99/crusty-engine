@@ -471,12 +471,48 @@ impl FooterState {
     }
 }
 
-/// Which footer field the keyboard is in. Held across frames so the panel
-/// knows when it may overwrite a buffer with the selection's own numbers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FooterField {
-    Time,
-    Value,
+/// A single choice describes both the outgoing segment and any handles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Smooth,
+    Flat,
+    Linear,
+    Step,
+    Free,
+    Straighten,
+}
+
+impl Shape {
+    pub const ALL: [Self; 6] = [
+        Self::Smooth,
+        Self::Flat,
+        Self::Linear,
+        Self::Step,
+        Self::Free,
+        Self::Straighten,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Smooth => "Smooth",
+            Self::Flat => "Flat",
+            Self::Linear => "Linear",
+            Self::Step => "Step",
+            Self::Free => "Free",
+            Self::Straighten => "Straight Handles",
+        }
+    }
+    pub fn of(interp: Interp, tangent: TangentMode) -> Self {
+        match interp {
+            Interp::Linear => Self::Linear,
+            Interp::Constant => Self::Step,
+            Interp::Cubic => match tangent {
+                TangentMode::Auto => Self::Smooth,
+                TangentMode::Flat => Self::Flat,
+                TangentMode::Linear => Self::Straighten,
+                TangentMode::User | TangentMode::Break => Self::Free,
+            },
+        }
+    }
 }
 
 /// Does key `index` touch a cubic segment? The honest predicate for "do
@@ -584,12 +620,10 @@ pub struct CurveEditorState {
     pub snap: SnapSettings,
     pub time_step: f32,
     pub value_step: f32,
-    /// Footer field buffers. The panel refreshes them from the selection on
-    /// every frame the field is *not* being typed into — which is what
-    /// `field_focus` (last frame's answer) is for.
-    pub field_t: String,
-    pub field_v: String,
-    pub field_focus: Option<FooterField>,
+    pub saved: CurveDoc,
+    pub overlapping: Vec<KeyRef>,
+    pub colors: std::collections::HashMap<String, crusty_gui::math::Color>,
+    pub scrubbing: bool,
     /// Where the key context menu was opened, in screen pixels. `Some` for as
     /// long as it is open, so it survives the frames after the click.
     pub menu_anchor: Option<(f32, f32)>,
@@ -629,6 +663,7 @@ impl CurveEditorState {
     pub fn from_doc(doc: CurveDoc, content_rel: &str) -> Self {
         Self {
             path: content_rel.to_string(),
+            saved: doc.clone(),
             doc,
             view: CanvasView::default(),
             value_px: PX_PER_UNIT,
@@ -650,9 +685,9 @@ impl CurveEditorState {
             snap: SnapSettings::default(),
             time_step: SNAP_TIME,
             value_step: SNAP_VALUE,
-            field_t: String::new(),
-            field_v: String::new(),
-            field_focus: None,
+            overlapping: Vec::new(),
+            colors: Default::default(),
+            scrubbing: false,
             menu_anchor: None,
             playhead: 0.0,
             playhead_drag: false,
@@ -693,6 +728,7 @@ impl CurveEditorState {
         crate::engine::utils::atomic_file::atomic_write(abs_path, &text)
             .map_err(|e| format!("{}: {e}", abs_path.display()))?;
         self.stack.mark_saved();
+        self.saved.clone_from(&self.doc);
         self.dirty = false;
         self.last_saved_at = Some(crate::engine::utils::clock::now());
         Ok(())
@@ -714,10 +750,31 @@ impl CurveEditorState {
         if edits.is_empty() {
             return;
         }
-        self.commit(CurveEdit::Batch {
-            label: label.into(),
-            edits,
-        });
+        let label = label.into();
+        if self.scrubbing {
+            if let Some(CurveEdit::Batch {
+                label: previous,
+                edits: prior,
+            }) = self.stack.last_unsaved()
+            {
+                if *previous == label {
+                    for edit in edits {
+                        if let CurveEdit::MoveKey {
+                            track, index, to, ..
+                        } = &edit
+                        {
+                            if let Some(CurveEdit::MoveKey{to:last,..})=prior.iter_mut().find(|e|matches!(e,CurveEdit::MoveKey{track:t,index:i,..} if track==t&&index==i)){
+                                *last=*to;
+                                continue;
+                            }
+                        }
+                        prior.push(edit);
+                    }
+                    return;
+                }
+            }
+        }
+        self.commit(CurveEdit::Batch { label, edits });
     }
 
     pub fn undo(&mut self) {
@@ -971,6 +1028,103 @@ impl CurveEditorState {
         };
         self.commit_batch(label, edits);
         self.selection.clear();
+    }
+
+    pub fn shape(&self) -> Option<Shape> {
+        let track = self.doc.tracks.get(self.selected_track)?;
+        let mut shapes = self
+            .selection
+            .iter()
+            .filter_map(|i| track.keys.get(*i))
+            .map(|k| Shape::of(k.interp, TangentMode::of(&k.tangent)));
+        let first = shapes.next()?;
+        shapes.all(|s| s == first).then_some(first)
+    }
+
+    pub fn set_shape(&mut self, shape: Shape) {
+        let track = self.selected_track;
+        if self.selection.is_empty() || !self.editable(track) {
+            return;
+        }
+        let tr = &self.doc.tracks[track];
+        let mut edits = Vec::new();
+        for &index in &self.selection {
+            let Some(&from) = tr.keys.get(index) else {
+                continue;
+            };
+            let mut to = from;
+            to.interp = match shape {
+                Shape::Linear => Interp::Linear,
+                Shape::Step => Interp::Constant,
+                _ => Interp::Cubic,
+            };
+            to.tangent = match shape {
+                Shape::Smooth => Tangent::Auto,
+                Shape::Flat => Tangent::Flat,
+                Shape::Straighten => Tangent::Linear,
+                Shape::Free if !TangentMode::of(&from.tangent).has_arms() => {
+                    tangent_for_mode(tr, index, TangentMode::User)
+                }
+                _ => from.tangent,
+            };
+            if from != to {
+                edits.push(CurveEdit::MoveKey {
+                    track,
+                    index,
+                    from,
+                    to,
+                });
+            }
+        }
+        for edit in &edits {
+            edit.apply(&mut self.doc);
+        }
+        self.commit_batch(format!("Set shape to {}", shape.label()), edits);
+    }
+
+    /// Retime every track together. Explicit slopes are in units per second.
+    pub fn retime(&mut self, length: f32) {
+        let original = self.doc.duration();
+        if original <= 0.0
+            || length < MIN_KEY_GAP
+            || !length.is_finite()
+            || length == original
+            || (0..self.doc.tracks.len()).any(|i| self.is_locked(i))
+        {
+            return;
+        }
+        let scale = length / original;
+        let mut edits = Vec::new();
+        for (track, tr) in self.doc.tracks.iter().enumerate() {
+            for (index, &from) in tr.keys.iter().enumerate() {
+                let mut to = from;
+                to.t = if from.t == original {
+                    length
+                } else {
+                    from.t * scale
+                };
+                match &mut to.tangent {
+                    Tangent::User { tangent } => *tangent /= scale,
+                    Tangent::Break { in_tan, out_tan } => {
+                        *in_tan /= scale;
+                        *out_tan /= scale;
+                    }
+                    _ => {}
+                }
+                if from != to {
+                    edits.push(CurveEdit::MoveKey {
+                        track,
+                        index,
+                        from,
+                        to,
+                    });
+                }
+            }
+        }
+        for edit in &edits {
+            edit.apply(&mut self.doc);
+        }
+        self.commit_batch("Change length", edits);
     }
 
     /// Apply an interpolation mode to the whole selection — one entry.
@@ -1539,6 +1693,33 @@ mod tests {
 
     fn state() -> CurveEditorState {
         CurveEditorState::from_doc(doc(), "curves/test.curve")
+    }
+
+    #[test]
+    fn one_shape_change_is_one_undo_even_when_both_parts_change() {
+        let mut s = state();
+        s.select_only(1);
+        s.set_shape(Shape::Flat);
+        assert_eq!(s.shape(), Some(Shape::Flat));
+        assert_eq!(s.doc.tracks[0].keys[1].interp, Interp::Cubic);
+        s.undo();
+        assert_eq!(s.doc, doc());
+    }
+
+    #[test]
+    fn resizing_time_preserves_the_shape_and_explicit_slopes() {
+        let mut s = cubic_state();
+        s.doc.tracks[0].keys[1].tangent = Tangent::User { tangent: 3.0 };
+        let before = s.doc.clone();
+        s.retime(s.doc.duration() * 2.0);
+        for i in 0..30 {
+            let time = i as f32 / 10.0;
+            assert!(
+                (s.doc.tracks[0].sample(time * 2.0) - before.tracks[0].sample(time)).abs() < 0.0001
+            );
+        }
+        s.undo();
+        assert_eq!(s.doc, before);
     }
 
     /// A four-key cubic track, for the tangent tests.
