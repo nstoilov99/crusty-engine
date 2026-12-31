@@ -760,24 +760,20 @@ fn frame_history(ui: &mut Ui, state: &mut ProfilerState) {
         return;
     }
     let palette = style.palette;
-    let font = style.fonts.body;
     let room = ui.available_size();
     let short = room.y < HISTORY.0;
     let budget = f64::from(state.settings.slow_threshold_ms);
     let limit = format!("Budget {budget:.2} ms");
-    // The budget stands on its line, or above the bars where it would hide most of them.
-    let is_narrow = room.x < 420.0;
     if !short {
         let caption = ui.allocate(Vec2::new(room.x, HISTORY_CAPTION));
         let mut p = ui.painter();
         let (size, mono) = (style.fonts.small, FontFamily::Mono);
         let color = palette.text_secondary;
         p.text_family(caption.min, "FRAMES", size, color, None, mono);
-        if is_narrow {
-            let width = p.measure_text(&limit, size, None).x;
-            let at = Pos2::new(caption.max.x - width, caption.min.y);
-            p.text(at, &limit, size, color, None);
-        }
+        // Not on its line: there it would hide bars.
+        let width = p.measure_text(&limit, size, None).x;
+        let at = Pos2::new(caption.max.x - width, caption.min.y);
+        p.text(at, &limit, size, color, None);
     }
     let chart_h = match short {
         true => room.y.clamp(16.0, 24.0),
@@ -884,18 +880,6 @@ fn frame_history(ui: &mut Ui, state: &mut ProfilerState) {
             palette.text,
         );
         x += 3.0 + 5.0;
-    }
-    if !short && !is_narrow {
-        // Over the oldest frames.
-        let mono = FontFamily::Mono;
-        let size = p.measure_text_family(&limit, font, None, mono);
-        let most = (chart.max.y - size.y).max(chart.min.y);
-        let y = (budget_y - size.y * 0.5).clamp(chart.min.y, most);
-        let ground =
-            Rect::from_min_size(Pos2::new(chart.min.x, y), Vec2::new(size.x + 12.0, size.y));
-        p.rect_filled(ground, 0.0, palette.window);
-        let at = Pos2::new(chart.min.x + 6.0, y);
-        p.text_family(at, &limit, font, palette.text, None, mono);
     }
     if let Some((i, hit)) = hovered_bar {
         let (orig, _) = display[i];
