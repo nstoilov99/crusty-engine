@@ -23,6 +23,25 @@ fn unlike(a: &[Vec3], b: &[Vec3]) -> usize {
     apart.filter(|&off| off > 0.02).count()
 }
 
+/// As a linear filter makes a picture larger.
+fn enlarged(light: &[Vec3], from: [u32; 2], to: [u32; 2]) -> Vec<Vec3> {
+    let texel = |x: f32, y: f32| {
+        let [x, y] =
+            [(x, from[0]), (y, from[1])].map(|(at, side)| at.clamp(0.0, side as f32 - 1.0));
+        light[y as usize * from[0] as usize + x as usize]
+    };
+    let pixel = |index: u32| {
+        let at = |pixel: u32, axis: usize| {
+            (pixel as f32 + 0.5) * from[axis] as f32 / to[axis] as f32 - 0.5
+        };
+        let (x, y) = (at(index % to[0], 0), at(index / to[0], 1));
+        let (left, top) = (x.floor(), y.floor());
+        let row = |y| texel(left, y).lerp(texel(left + 1.0, y), x - left);
+        row(top).lerp(row(top + 1.0), y - top)
+    };
+    (0..to[0] * to[1]).map(pixel).collect()
+}
+
 /// In how many percent of the picture's size each way the scene is drawn, and that size.
 const SCALES: [(u32, [u32; 2]); 3] = [(100, SIZE), (67, [321, 181]), (50, SIZE)];
 
@@ -31,9 +50,7 @@ fn scenes() -> impl Iterator<Item = (usize, Scene)> {
     let scene = |(place, (percent, size)): (usize, (u32, [u32; 2]))| {
         let mut scene = Scene::new()?;
         scene.stage.settings.render_scale_percent = percent;
-        (scene.stage.renderer.resize(size[0], size[1])).expect("resized");
-        scene.stage.target = Stage::target(&scene.stage.gpu, size);
-        scene.size = size;
+        scene.resize(size);
         println!("at {percent}%");
         Some((place, scene))
     };
@@ -60,6 +77,12 @@ impl Scene {
             cube,
             entities: some_entities(),
         })
+    }
+
+    fn resize(&mut self, size: [u32; 2]) {
+        (self.stage.renderer.resize(size[0], size[1])).expect("resized");
+        self.stage.target = Stage::target(&self.stage.gpu, size);
+        self.size = size;
     }
 
     /// With the cube so far to the right, if it is there. Returns the light.
@@ -149,6 +172,42 @@ fn a_cut_and_a_lost_frame_begin_anew() {
     }
 }
 
+/// Each of these makes the images anew, and none may show what the ones before it had.
+#[test]
+fn another_size_or_scale_begins_anew() {
+    let Some(mut scene) = Scene::new() else {
+        return;
+    };
+    let camera = front().view();
+    let mut two = |percent, size, view| {
+        scene.stage.settings.render_scale_percent = percent;
+        scene.stage.debug_view = view;
+        if scene.size != size {
+            scene.resize(size);
+        }
+        [(); 2].map(|_| (scene.draw(&camera, Some(0.0)), scene.stage.picture()))
+    };
+    let other = [321, 181];
+    let first = two(67, SIZE, DebugView::None);
+    let whole = two(100, SIZE, DebugView::None);
+    assert!(first != whole);
+    assert!(two(67, SIZE, DebugView::None) == first, "after 100%");
+    // Values are shown in the picture's own size, whatever the scale is.
+    let values = two(67, SIZE, DebugView::Depth);
+    assert!(two(67, SIZE, DebugView::None) == first, "after values");
+    // They have no light, so the picture is all there is to compare.
+    let again = two(100, SIZE, DebugView::Depth);
+    assert!(again[1].1 == values[1].1);
+    let half = two(50, other, DebugView::None);
+    assert_eq!(half[0].0.len(), (other[0] * other[1]) as usize);
+    assert!(
+        two(67, SIZE, DebugView::None) == first,
+        "after another size"
+    );
+    assert!(two(50, other, DebugView::None) == half);
+    assert!(two(100, SIZE, DebugView::None) == whole);
+}
+
 /// It crosses the picture with its shadow, and half a second later nobody can tell.
 #[test]
 fn what_moves_leaves_nothing_behind() {
@@ -202,7 +261,14 @@ fn a_particle_that_is_gone_leaves_nothing_behind() {
         let after = scene.draw(&camera, None);
         let left = unlike(&after, empty);
         println!("left {left}, {}", farthest(&after, empty));
-        assert!(left < [10, 10, 30][scale], "{left}");
+        // In a smaller scene these are at the horizon, which is not smooth again after 8 frames.
+        assert!(left < [10, 15, 30][scale], "{left}");
+        for _ in 0..8 {
+            scene.draw(&camera, None);
+        }
+        let later = unlike(&scene.stage.hdr(), empty);
+        println!("left {later} later");
+        assert!(later < 5, "{later}");
     }
 }
 
@@ -236,6 +302,17 @@ fn a_wire_that_moves_leaves_nothing_behind() {
             .collect();
         println!("left {left:?}");
         assert!(left.iter().sum::<usize>() <= [0, 0, 1][scale]);
+
+        // One that stood still is not known to be gone. It fades.
+        for _ in 0..40 {
+            draw(Some(0.0));
+        }
+        for _ in 0..23 {
+            draw(None);
+        }
+        let after = draw(None);
+        let left = empty[40..].iter().map(|empty| unlike(&after, empty)).min();
+        assert_eq!(left, Some(0), "of one that stood");
     }
 }
 
@@ -384,8 +461,18 @@ fn a_turning_camera_keeps_the_picture_sharp() {
         }
         let with = scene.draw(&turned(32), Some(0.0));
         let reference = scene.supersampled(&turned(32), Some(0.0));
-        let off = off(&with, &reference);
-        println!("off by {off}");
-        assert!(off < [0.0018, 0.0032, 0.0035][scale], "{off} of the light");
+        scene.stage.settings.anti_aliasing = false;
+        let size = scene.size;
+        let smaller = render_size(size, SCALES[scale].0);
+        scene.resize(smaller);
+        let without = scene.draw(&turned(32), Some(0.0));
+        let without = off(&enlarged(&without, smaller, size), &reference);
+        let with = off(&with, &reference);
+        println!("off by {with}, without {without}");
+        assert!(
+            with < [0.7, 1.0, 0.9][scale] * without,
+            "{with} against {without}"
+        );
+        assert!(with < [0.0018, 0.0032, 0.0035][scale], "{with}");
     }
 }

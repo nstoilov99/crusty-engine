@@ -98,6 +98,9 @@ pub struct DeferredRenderer {
     /// Of the finished picture. The scene is drawn at so many percent of it each way.
     output: [u32; 2],
     render_percent: u32,
+    /// Everything has these sizes. If something could not be made it has not, and the next
+    /// frame tries again.
+    is_fit: bool,
     composite_render_pass: Arc<RenderPass>,
     /// `None` on a device without `khr_swapchain` (headless): the
     /// `PresentSrc` layout does not exist there.
@@ -771,6 +774,7 @@ impl DeferredRenderer {
             hdr_target,
             output: [width, height],
             render_percent: 100,
+            is_fit: true,
             composite_render_pass,
             composite_present_render_pass,
             framebuffer_cache: HashMap::new(),
@@ -910,9 +914,11 @@ impl DeferredRenderer {
     /// failing pass's name and propagate to the caller (the render thread
     /// forwards them to the main thread as `RenderEvent::RenderError`).
     fn fit(&mut self, output: [u32; 2], percent: u32) -> Result<(), RenderError> {
-        if output.contains(&0) || (self.output, self.render_percent) == (output, percent) {
+        let is_same = (self.output, self.render_percent) == (output, percent);
+        if output.contains(&0) || (is_same && self.is_fit) {
             return Ok(());
         }
+        (self.output, self.render_percent, self.is_fit) = (output, percent, false);
         let [width, height] = render_size(output, percent);
 
         self.last_frame.forget();
@@ -956,7 +962,7 @@ impl DeferredRenderer {
         // They are of target images of the old size.
         self.framebuffer_cache.clear();
 
-        (self.output, self.render_percent) = (output, percent);
+        self.is_fit = true;
         Ok(())
     }
 

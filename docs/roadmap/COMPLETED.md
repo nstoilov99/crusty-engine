@@ -5726,6 +5726,37 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **Something a pixel wide that starts from rest by several pixels in one frame,** right beside what stays, leaves a trace there.
 - **The ground has 80 to 90% of the contrast of the reference.** A mip chosen a little finer would help; M16.15 has to choose it anyway.
 
+### M16.15 Upsampling
+**Status:** ✅ **Complete** (@@DATE@@), in [#@@N@@](https://github.com/nstoilov99/crusty-engine/pull/@@N@@). Closes CRU-213.
+
+**Goal:** a slower card draws fewer pixels and shows nearly the same picture.
+
+**What changed**
+
+- **The scene is drawn at 50 to 100% of the picture's size each way,** and the resolve of anti-aliasing writes the picture at its full size. The setting `render_scale_percent` is in the quality presets, in the editor under View, and `--render-scale` headless.
+- **Render size and output size are two values:** the scene has the first; the resolve, bloom, exposure, tone mapping, what is drawn over the picture, levels of detail and streaming have the second.
+- **Textures are as fine as the picture shows them,** by a bias of the mip, and for the painted ground by its derivatives.
+- **The preset `floor_67`** is the floor with a scene at 67%, and the benchmark `big_world_67` measures it.
+
+**Decisions**
+
+- **A frame counts by how near its texel is to the pixel,** and not as a whole. So the mean takes most from the frames that saw this pixel, and needs no other number of frames for each scale.
+- **At 100% the shader takes the way of M16.14,** so that no golden changed.
+- **Only a resolved frame is drawn smaller.** Without anti-aliasing, in wireframe and in a debug view it is 100%: nothing would fill in the pixels.
+
+| Acceptance | |
+|---|---|
+| At 67% like the native picture: at least 0.92, on every golden whose scene stands still | ✅ `verify`: @@SIM@@ |
+| At 100% the picture of M16.14, byte for byte | ✅ `verify`: no picture changed |
+| A changed scale or window size, odd ones included, without a validation error | ✅ `smoke` goes through 67, 50 and 100% twice, and to a window of 1119 x 629 |
+| No trail of a moving object and a turning sky at an odd size and 67% | ✅ tests of `resolve.rs` at 321 x 181 |
+| At most 0.4 ms at 1920 x 1080 on the RTX 5080, with `floor_67` | @@SPEED@@ |
+
+**Deferred ledger**
+
+- **While the camera turns, the picture is off by @@TURN@@ as much as at 100%:** what comes into view has been seen by few frames.
+- **At 50% a still picture flickers more,** by up to 8% of the brightest light at its edges, against 5% at 100%.
+
 ---
 
 ## M17: Server scale II

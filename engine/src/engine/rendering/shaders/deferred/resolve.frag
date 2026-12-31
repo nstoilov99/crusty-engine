@@ -136,9 +136,8 @@ void main() {
     vec3 mean = vec3(0.0);
     vec3 squares = vec3(0.0);
     vec3 around[9];
-    vec3 smooth_sum = vec3(0.0);
+    vec4 smooth_sum = vec4(0.0);  // a: the light of particles in it
     float shares = 0.0;
-    float most_particles = 0.0;
     float nearest = 0.0;
     ivec2 nearest_at = texel;
     float farthest = 1.0;
@@ -153,8 +152,7 @@ void main() {
             squares += color * color;
             if (is_larger) {
                 float share = share_at((vec2(at) + 0.5 - place) / size * pixels);
-                most_particles = max(most_particles, particles_in(other));
-                smooth_sum += share * color;
+                smooth_sum += share * vec4(color, particles_in(other) * color.x);
                 shares += share;
             }
             float depth = TEXEL(scene_depth, at, size).r;  // reversed: nearer is larger
@@ -187,13 +185,17 @@ void main() {
     vec2 sky_moved = place - (sky.xy / sky.w * 0.5 + 0.5) * size;
     vec2 moved = nearest > 0.0 ? TEXEL(velocity, nearest_at, size).rg : sky_moved;
     vec2 behind = farthest > 0.0 ? TEXEL(velocity, farthest_at, size).rg : sky_moved;
+    // In pixels from here on.
+    moved *= pixels / size;
+    behind *= pixels / size;
     // At an edge the texel has one of the two depths, and on a slope, such as the ground at the
     // horizon, one between them.
     float middle = TEXEL(scene_depth, texel, size).r;
     bool is_edge = farthest < NEARER * nearest
         && (middle > SAME * nearest || farthest >= SAME * middle);
     // The velocity's own steps are a thousandth of it.
-    bool moves = is_edge && distance(moved, behind) > APART + 0.002 * length(moved);
+    bool slides = distance(moved, behind) > APART + 0.002 * length(moved);
+    bool moves = is_edge && slides;
     float was_ahead = SKY;
     bool is_known = params.has_last != 0 && (nearest > 0.0 || sky.w > 0.0);
     if (nearest > 0.0) {
@@ -201,19 +203,23 @@ void main() {
         vec3 from_last = place + (frame.camera_position - frame.last_camera_position);
         was_ahead = (frame.last_clip_from_relative * vec4(from_last, 1.0)).w;
     }
-    vec2 last_uv = gl_FragCoord.xy / pixels - moved / size;
+    vec2 last_uv = gl_FragCoord.xy / pixels - moved / pixels;
     is_known = is_known && all(greaterThanEqual(last_uv, vec2(0.0)))
         && all(lessThanEqual(last_uv, vec2(1.0)));
 
-    float particles = is_larger ? most_particles : particles_in(here);
-    // A spark is thin too, but it does not stay.
-    vec2 thin = vec2(out_by.x, max(out_by.y, out_by.z)) * (1.0 - particles);
+    float particles = particles_in(here);
     // How much this frame knows of the pixel: less if no texel is close to it.
     float worth = 1.0;
     if (is_larger) {
-        now = smooth_sum / shares;
+        vec4 smoothed = smooth_sum / shares;
+        now = smoothed.rgb;
+        particles = smoothed.a / max(now.x, 1e-4);
         worth = share_at((vec2(texel) + 0.5 - place) / size * pixels);
     }
+    // A spark is thin too, but it does not stay. In a smaller scene the corner of something that
+    // moves would show for too long: what is thin is kept for longer there.
+    bool is_kept = !(is_larger && slides);
+    vec2 thin = is_kept ? vec2(out_by.x, max(out_by.y, out_by.z)) * (1.0 - particles) : vec2(0.0);
     float frames = worth;
     vec3 result = now;
     if (is_known) {
@@ -229,14 +235,17 @@ void main() {
             float most_spread = mix(MOST_SPREAD.x, MOST_SPREAD.y, still);
             // A smaller frame misses it more often.
             float hold = is_larger ? pow(HOLD, size.x * size.y / (pixels.x * pixels.y)) : HOLD;
-            thin = moves ? vec2(0.0) : max(thin, hold * surface.ba);
+            thin = moves || !is_kept ? vec2(0.0) : max(thin, hold * surface.ba);
             vec3 over = abs(off) / max(most_spread * spread + thin.xyy, vec3(1e-5));
             before = mean + off / max(max(over.x, max(over.y, over.z)), 1.0);
             frames = min(abs(surface.g) + worth, mix(MOST_FRAMES.x, MOST_FRAMES.y, still));
             // Particles have no velocity, so where they are or were the mean is of little use.
-            float shine = max(particles, textureLod(last_picture, last_uv, 0.0).a);
+            float shone = textureLod(last_picture, last_uv, 0.0).a;
+            float shine = max(particles, shone);
             frames = min(frames, worth / max(shine, 1e-4));
             result = mix(before, now, worth / frames);
+            // A pixel at the rim of a larger texel has little of them, and lets go of it slowly.
+            particles = is_larger ? mix(shone, particles, worth / frames) : particles;
         }
     }
     out_picture = light(vec4(unweighted(from_ycocg(result)), particles));

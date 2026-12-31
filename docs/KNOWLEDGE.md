@@ -2109,6 +2109,13 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   gone. Particles write how bright they are into the alpha, and the mean counts less there.
 - **What reads the scene's depth or velocity after the scene gets them with the jitter.** The
   resolved picture has none.
+- **A pass has to say which of the two sizes it means** (M16.15): `render_size` is that of the
+  scene and its depth, `output_size` that of the picture. Below 100% they differ, by a ratio
+  that is not quite the same in x and y, since both are rounded. What is drawn over the picture
+  finds its place in the scene's depth with `scene_depth_here`.
+- **A pixel at 67% sees a texel near it in fewer frames,** so what is kept for a number of
+  frames has to be kept for longer. With the wire's memory as at 100% a thin wire had 62 to 75%
+  of its light, and with it by the share of texels 76 to 94%.
 - **Captures without `anti_aliasing: true` run with `--no-anti-aliasing`,** so that a golden of
   another pass does not change with the resolve. With it a picture depends on the frames
   before it: give the scenario at least 32.

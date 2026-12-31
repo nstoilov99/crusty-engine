@@ -15,7 +15,7 @@ const float A_STEP = 0.1;
 float scene_depth_here(vec2 slope) {
     vec2 pixels_of_texel = frame.output_size / frame.render_size;
     vec2 place = gl_FragCoord.xy / pixels_of_texel + frame.jitter;
-    vec2 middle = floor(place) + 0.5;
+    vec2 middle = clamp(floor(place), vec2(0.0), frame.render_size - 1.0) + 0.5;
     // Not a `texelFetch`: vulkano does not see that as a read, and the draw would not wait.
     float own = textureLod(scene_depth, middle / frame.render_size, 0.0).r;
     if (place == middle) {
