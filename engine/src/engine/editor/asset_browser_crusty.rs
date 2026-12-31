@@ -22,7 +22,7 @@ use crusty_gui::widgets::{Button, ScrollArea, Splitter, TextEdit};
 
 use super::asset_browser::{
     AssetBrowserEvent, AssetBrowserPanel, AssetDragPayload, DeleteConfirmation, DeleteTarget,
-    DragPayload, FolderNode, RenameTarget, ViewMode,
+    DragPayload, Duplicate, FolderNode, RenameTarget, ViewMode,
 };
 use super::asset_toolbar_crusty::{asset_toolbar, FOLDERS_MIN_W};
 use super::dialogs_crusty::confirm_dialog;
@@ -324,6 +324,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
 
             // ── chrome ──────────────────────────────────────────────────
             asset_toolbar(ui, panel, icons, asset_count);
+            duplicate_notice(ui, panel);
 
             let shows_folders = panel.show_folders && rect.width() >= FOLDERS_MIN_W;
             // Its field is in the tree. Without that, nobody could end it, and it would
@@ -511,6 +512,15 @@ fn handle_keyboard(
         return;
     }
 
+    if ui
+        .ctx_mut()
+        .input
+        .consume_shortcut(Shortcut::ctrl(Key::Char('d')))
+    {
+        if let Some(id) = panel.selection.primary() {
+            duplicate(ui, panel, id);
+        }
+    }
     if ui.ctx().input.key_pressed(Key::ArrowDown) {
         if let Some(primary) = panel.selection.primary() {
             if let Some(idx) = visible.iter().position(|&id| id == primary) {
@@ -1025,6 +1035,70 @@ fn background_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, rect: Rec
     }
 }
 
+fn duplicate(ui: &mut Ui, panel: &mut AssetBrowserPanel, id: AssetId) {
+    let Some(asset) = panel.registry.get(id) else {
+        return;
+    };
+    let copy = Duplicate::make(panel.registry.root_path(), &asset.path)
+        .map_err(|e| format!("Couldn’t duplicate asset · {e}"));
+    if let Ok(created) = &copy {
+        panel.select_copy(created.path.clone());
+    }
+    ui.ctx_mut().memory.data_insert(Id::new("asset copy"), copy);
+}
+
+fn duplicate_notice(ui: &mut Ui, panel: &mut AssetBrowserPanel) {
+    let id = Id::new("asset copy");
+    let Some(mut copy) = ui
+        .ctx_mut()
+        .memory
+        .data_remove::<Result<Duplicate, String>>(id)
+    else {
+        return;
+    };
+    let style = ui.style();
+    let mut undo = false;
+    let mut close = false;
+    ui.row(style.metrics.control_height, |ui| {
+        ui.set_spacing(4.0);
+        let message = match &copy {
+            Ok(copy) => format!(
+                "Duplicated {}",
+                copy.path.file_stem().unwrap_or_default().to_string_lossy()
+            ),
+            Err(e) => e.clone(),
+        };
+        let shown = truncate_to_width(
+            ui,
+            &message,
+            style.fonts.body,
+            ui.available_size().x - if copy.is_ok() { 144.0 } else { 77.0 },
+        );
+        let r = Label::new(shown).show(ui);
+        ui.tooltip_for(r.rect, &message);
+        if copy.is_ok() {
+            undo = Button::new("Undo")
+                .tooltip("Undo Duplicate")
+                .show(ui)
+                .clicked;
+        }
+        close = Button::new("Dismiss").ghost().show(ui).clicked;
+    });
+    if undo {
+        if let Ok(created) = copy {
+            panel.renaming = None;
+            panel.request_rescan();
+            match created.undo(panel.registry.root_path()) {
+                Ok(()) => return,
+                Err(e) => copy = Err(format!("Couldn’t undo · {e}")),
+            }
+        }
+    }
+    if !close {
+        ui.ctx_mut().memory.data_insert(id, copy);
+    }
+}
+
 /// Context menu shared by grid cards and list rows.
 fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow, rect: Rect) {
     let mut open = false;
@@ -1034,24 +1108,16 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
     let mut events = false;
     let mut reimport = false;
     let mut variant = false;
+    let mut copy = false;
+    if ui.contains_pointer(rect) && ui.ctx().input.right_pressed {
+        panel.selection.select(row.id);
+        panel
+            .events
+            .push(AssetBrowserEvent::AssetSelected { id: row.id });
+    }
     let is_source = row.asset_type == AssetType::Model;
     let has_clips = panel.registry.has_clips(&row.path);
     ui.context_menu_for(("ab_asset_ctx", hash_key(&row.id)), rect, |ui| {
-        // A menu opening upward can cover the card's caption.
-        let style = ui.style();
-        ui.row(style.metrics.control_height, |ui| {
-            ui.add_space(10.0);
-            let room = ui.available_size().x - 10.0;
-            let name = truncate_to_width(ui, &row.label, style.fonts.body, room);
-            let title = Label::new(name)
-                .color(style.palette.text_secondary)
-                .show(ui);
-            ui.tooltip_for(title.rect, &with_slashes(&row.path));
-        });
-        if let Some(choice) = create_submenu(ui) {
-            push_create_event(panel, choice, panel.current_folder.clone());
-        }
-        ui.separator();
         if ui.menu_item_shortcut("Open", "Enter", true) {
             open = true;
         }
@@ -1064,19 +1130,13 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
         if ui.menu_item_shortcut("Rename", "F2", true) {
             rename = true;
         }
-        ui.separator();
+        copy = ui.menu_item_shortcut("Duplicate", "Ctrl+D", true);
         if is_source && ui.menu_item("Reimport") {
             reimport = true;
         }
-        let label = match is_source {
-            true => "Show Source File",
-            false => REVEAL_LABEL,
-        };
+        reveal = ui.menu_item(REVEAL_LABEL);
         if ui.menu_item("Copy Path") {
             crusty_gui::clipboard::set_text(with_slashes(&row.path));
-        }
-        if ui.menu_item(label) {
-            reveal = true;
         }
         ui.separator();
         if ui.menu_item_shortcut("Delete", "Del", true) {
@@ -1087,6 +1147,9 @@ fn asset_context_menu(ui: &mut Ui, panel: &mut AssetBrowserPanel, row: &AssetRow
         panel
             .events
             .push(AssetBrowserEvent::AssetOpened { id: row.id });
+    }
+    if copy {
+        duplicate(ui, panel, row.id);
     }
     if events {
         let path = row.path.clone();

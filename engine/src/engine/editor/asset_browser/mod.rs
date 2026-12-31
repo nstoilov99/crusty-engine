@@ -7,6 +7,8 @@
 //! teardown. The crusty analog lives in `asset_browser_crusty`. This module
 //! now only exports the panel state + supporting types.
 
+mod duplicate;
+pub(crate) use duplicate::Duplicate;
 mod events;
 mod import;
 pub use import::{copy_destination, COPY_EXTENSIONS};
@@ -160,9 +162,8 @@ pub struct AssetBrowserPanel {
     pub folder_panel_width: f32,
     /// Needs rescan flag
     needs_rescan: bool,
-    /// Registry-relative path of a just-created asset to select and put into
-    /// inline rename once the pending rescan has registered it.
-    pending_select_rename: Option<PathBuf>,
+    /// Path to select after a rescan, and whether to start renaming it.
+    pending_select: Option<(PathBuf, bool)>,
     /// The asset that the panel scrolls to when it is next drawn.
     pub(crate) scrolls_to: Option<AssetId>,
 }
@@ -195,7 +196,7 @@ impl AssetBrowserPanel {
             show_folders: true,
             folder_panel_width: 180.0,
             needs_rescan: false,
-            pending_select_rename: None,
+            pending_select: None,
             scrolls_to: None,
         }
     }
@@ -209,7 +210,12 @@ impl AssetBrowserPanel {
     /// after the next rescan registers it (the Create menu's Unreal-style
     /// "name it now" flow). Requests the rescan.
     pub fn select_and_rename_after_rescan(&mut self, path: PathBuf) {
-        self.pending_select_rename = Some(path);
+        self.pending_select = Some((path, true));
+        self.request_rescan();
+    }
+
+    pub(crate) fn select_copy(&mut self, path: PathBuf) {
+        self.pending_select = Some((path, false));
         self.request_rescan();
     }
 
@@ -220,7 +226,7 @@ impl AssetBrowserPanel {
             self.thumbnails.retry_missing();
             let _ = self.registry.scan_directory();
         }
-        if let Some(path) = self.pending_select_rename.take() {
+        if let Some((path, rename)) = self.pending_select.take() {
             if let Some(meta) = self.registry.get_by_path(&path) {
                 let (id, name) = (meta.id, meta.display_name.clone());
                 // A search that does not find it would leave the field for its name unseen.
@@ -235,7 +241,7 @@ impl AssetBrowserPanel {
                 self.selection.select(id);
                 self.scrolls_to = Some(id);
                 self.events.push(AssetBrowserEvent::AssetSelected { id });
-                self.renaming = Some(RenameTarget::Asset {
+                self.renaming = rename.then_some(RenameTarget::Asset {
                     id,
                     current_name: name,
                 });
