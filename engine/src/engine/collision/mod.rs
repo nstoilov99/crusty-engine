@@ -32,6 +32,11 @@ pub fn world_manifest_rel(scene_relative: &str) -> Option<String> {
     scene_name(scene_relative).map(|name| format!("world/{name}.world.ron"))
 }
 
+/// Content-relative path of the list of what the ground of a scene is painted with.
+pub fn paint_list_rel(scene_relative: &str) -> Option<String> {
+    scene_name(scene_relative).map(|name| format!("world/{name}.paint.ron"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

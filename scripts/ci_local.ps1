@@ -10,11 +10,7 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path $PSScriptRoot -Parent
 Set-Location $RepoRoot
 $env:CARGO_TERM_COLOR = "always"
-# With it set, the build links the SDK's shader compiler (docs/KNOWLEDGE.md).
-Remove-Item Env:VULKAN_SDK -ErrorAction Ignore
-# CMake 4 refuses shaderc-sys' bundled glslang sources without this (see ci.yml).
-if (-not $env:CMAKE_POLICY_VERSION_MINIMUM) { $env:CMAKE_POLICY_VERSION_MINIMUM = "3.5" }
-# As in CI: without a Vulkan device or the validation layer the headless tests fail, not skip.
+# As in CI: without a Vulkan device, the validation layer or glslc the tests that need them fail, not skip.
 $env:CRUSTY_REQUIRE_GPU_TESTS = "1"
 # Git's own bash: the `bash` on PATH can be WSL, which has no cargo and cannot
 # read the CRLF line endings of a Windows checkout.

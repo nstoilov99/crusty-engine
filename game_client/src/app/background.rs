@@ -640,7 +640,7 @@ impl App {
             if let Some(now) = self.core.world_streamer.heights() {
                 heights.share(now);
             }
-            self.ground_was_read(&heights, &new.manifest.sectors);
+            self.ground_was_read(&heights, &new.manifest.sectors, paint_list_of(&new));
             self.with_streaming_ctx(|streamer, ctx| streamer.replace_chunks(new, ctx))
         });
         if !goes_on {

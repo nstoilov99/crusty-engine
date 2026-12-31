@@ -45,7 +45,7 @@ impl GBuffer {
         // Create render pass for G-Buffer
         let render_pass = create_gbuffer_render_pass(device.clone())?;
 
-        // A test copies the velocities back.
+        // A test copies the colors and the velocities back.
         let read_back = if cfg!(test) {
             ImageUsage::TRANSFER_SRC
         } else {
@@ -68,7 +68,7 @@ impl GBuffer {
         let color = ImageUsage::COLOR_ATTACHMENT;
         let [normal, albedo, material, emissive, velocity] = COLOR_FORMATS;
         let normal = attachment(normal, color)?;
-        let albedo = attachment(albedo, color)?;
+        let albedo = attachment(albedo, color | read_back)?;
         let material = attachment(material, color)?;
         let emissive = attachment(emissive, color)?;
         let velocity = attachment(velocity, color | read_back)?;

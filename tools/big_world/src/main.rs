@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 const USAGE: &str = "usage: cargo xtask big-world [--cells <along each side>] [--no-pak] \
-[--raise <x>,<y>] [--rough] [--force]";
+[--raise <x>,<y>] [--rough] [--painted] [--force]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -55,6 +55,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 options.change.raised = Some(IVec2::new(number(x)?, number(y)?));
             }
             "--rough" => options.change.rough = true,
+            "--painted" => options.change.painted = true,
             "--force" => options.force = true,
             _ => return Err(USAGE.into()),
         }
@@ -69,7 +70,13 @@ fn at<E: std::fmt::Display>(path: &Path) -> impl FnOnce(E) -> String + '_ {
 fn make(options: &Options) -> Result<(), String> {
     let start = Instant::now();
     let rough = if options.change.rough { "-rough" } else { "" };
-    let folder = options.folder.join(format!("{}{rough}", options.cells));
+    let painted = if options.change.painted {
+        "-painted"
+    } else {
+        ""
+    };
+    let folder = format!("{}{rough}{painted}", options.cells);
+    let folder = options.folder.join(folder);
     let files = files(options.cells, options.change)?;
     let content = folder.join("content");
     std::fs::create_dir_all(&content).map_err(at(&content))?;
@@ -157,11 +164,13 @@ mod tests {
             force: false,
         };
         assert_eq!(parse("out"), Ok(all));
-        let some = parse("out --raise -3,40 --rough --no-pak --cells 32 --force").expect("good");
+        let some =
+            parse("out --raise -3,40 --rough --painted --no-pak --cells 32 --force").expect("good");
         assert_eq!((some.cells, some.pak, some.force), (32, false, true));
         let change = Change {
             raised: Some(IVec2::new(-3, 40)),
             rough: true,
+            painted: true,
         };
         assert_eq!(some.change, change);
         for wrong in ["out --cells", "out --cells x", "out --raise 3", "out more"] {

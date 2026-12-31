@@ -12,7 +12,7 @@ default = ["graph-scripting"]
 # Runtime HUD: crusty-gui without any editor machinery.
 hud = ["dep:crusty-gui"]
 # Editor UI is crusty-gui.
-editor = ["hud", "dep:windows-sys", "dep:transform-gizmo", "dep:arboard", "dep:notify", "dep:shaderc", "dep:resvg", "dep:csv", "dep:rfd", "dep:base64", "asset-disk"]
+editor = ["hud", "dep:windows-sys", "dep:transform-gizmo", "dep:arboard", "dep:notify", "dep:glslc", "dep:resvg", "dep:csv", "dep:rfd", "dep:base64", "asset-disk"]
 # Alias kept for muscle memory — crusty-gui is the only editor UI.
 crusty = ["editor"]
 # Registers the node_graph test/demo node set in the editor (Task 40) —
@@ -51,7 +51,7 @@ winit = "0.30"
 vulkano = "0.35"
 vulkan_loader = { path = "../crates/vulkan_loader" }
 
-# Shader compilation at build time
+# Rust types from the compiled shaders (patched: crates/vulkano-shaders)
 vulkano-shaders = "0.35"
 
 # Image loading (for textures later)
@@ -128,8 +128,8 @@ kira = { version = "0.12.6", default-features = false, features = ["cpal", "cpal
 # Gamepad input
 gilrs = "0.11"
 
-# Runtime shader compilation (editor only)
-shaderc = { version = "0.8", optional = true }
+# The editor's hot reload of shaders
+glslc = { path = "../crates/glslc", optional = true }
 
 # Atomic reference-counted pointer swap (for pipeline hot-reload)
 arc-swap = "1"

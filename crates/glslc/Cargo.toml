@@ -1,0 +1,6 @@
+[package]
+name = "glslc"
+version = "0.1.0"
+edition = "2024"
+description = "Compiles GLSL with the installed `glslc`, for `cargo xtask shaders` and the editor's hot reload"
+publish = false

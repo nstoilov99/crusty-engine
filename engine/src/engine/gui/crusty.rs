@@ -351,6 +351,11 @@ impl CrustyGui {
         points * self.scale
     }
 
+    /// Whether the left mouse button is held in the main window.
+    pub fn pointer_is_down(&self) -> bool {
+        self.ctx.input.pointer_down
+    }
+
     /// Draw the UI at `scale` physical pixels per point: the display scaling
     /// of the window's monitor times the user's UI scale. Applied now, or if
     /// a button is held at the next [`layout`](Self::layout) without one:

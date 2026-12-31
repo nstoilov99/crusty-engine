@@ -143,6 +143,8 @@ mod instance_strip_crusty;
 pub mod instances;
 pub mod keymap;
 #[cfg(feature = "editor")]
+mod landscape_crusty;
+#[cfg(feature = "editor")]
 pub mod layout_menu_crusty;
 pub mod local_server;
 #[cfg(feature = "editor")]
@@ -159,6 +161,7 @@ mod new_entity;
 mod object_values;
 #[cfg(feature = "editor")]
 mod object_values_crusty;
+pub mod paint_edits;
 pub mod path_field;
 #[cfg(feature = "editor")]
 mod pick_list;
@@ -184,7 +187,6 @@ mod rows;
 pub mod scene_pictures;
 pub mod scene_tab;
 pub mod scene_template;
-#[cfg(feature = "editor")]
 pub mod sculpt_mode;
 #[cfg(feature = "editor")]
 mod search_field;

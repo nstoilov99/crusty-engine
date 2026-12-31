@@ -12,9 +12,6 @@ env:
   CARGO_TERM_COLOR: always
   # Incremental artifacts are never reused in CI and only grow the cache.
   CARGO_INCREMENTAL: 0
-  # ubuntu-latest/windows-latest ship CMake 4, which refuses the cmake_minimum_required(<3.5)
-  # in shaderc-sys' bundled glslang/SPIRV-Tools sources. Let CMake configure them anyway.
-  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 
 jobs:
   # Primary: Windows (matches dev environment)
@@ -171,19 +168,18 @@ jobs:
   # Linux: the platform agents build on. Runs the same steps as Windows.
   linux:
     name: Linux
-    # Pinned: ubuntu-latest (GCC 15) cannot compile the glslang sources bundled in
-    # shaderc-sys 0.8.3 (missing <cstdint>). 24.04 = GCC 13, same as the build server.
+    # Pinned: its Mesa drew the reference images, and its glslc made the SPIR-V in Git.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
       # xvfb and libxkbcommon-x11-0: the virtual display of the smoke test,
       # and what winit loads at run time to open a window on it.
-      - name: Install system libraries (Bevy audio/input/windowing, Vulkan, shaderc, OpenSSL)
+      - name: Install system libraries (audio, input, windows, Vulkan, glslc, OpenSSL)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build pkg-config libssl-dev libvulkan-dev mesa-vulkan-drivers vulkan-tools \
+            glslc pkg-config libssl-dev libvulkan-dev mesa-vulkan-drivers vulkan-tools \
             vulkan-validationlayers \
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
             libx11-dev libxi-dev libxcursor-dev libxrandr-dev \
@@ -247,6 +243,10 @@ jobs:
 
       - name: Format check
         run: cargo fmt --all -- --check
+
+      # The SPIR-V in Git is that of the GLSL beside it. Linux only: another glslc writes other code.
+      - name: Compiled shaders
+        run: cargo xtask shaders --check
 
       # Golden images and counters (tests/visual). This job's lavapipe is the
       # reference platform, so it is where images are compared. Last, so

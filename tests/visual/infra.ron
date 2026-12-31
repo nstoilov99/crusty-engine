@@ -193,6 +193,17 @@
         replay: "tests/visual/replays/ground_sculpt.replay.ron",
         size: (1280, 720),
     ),
+    // Paint on the same ground: another material, a stroke of it, its undo, and a save, which
+    // writes neither the scene nor its collision. Then the files are read again.
+    (
+        name: "ground_paint",
+        scene: "scenes/greybox.scene",
+        features: ["editor"],
+        frames: 260,
+        replay: "tests/visual/replays/ground_paint.replay.ron",
+        writes: ["content/world/greybox.paint.ron", "content/paint/greybox/", "content/terrain/greybox/sculpted"],
+        size: (1280, 900),
+    ),
     // Set the variables a graph leaves to each object.
     (
         name: "object_values",

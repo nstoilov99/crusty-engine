@@ -5,6 +5,7 @@ use cook::collision::{cook, cook_with_cache, kept, Cooked};
 use game_shared::brush::Brush;
 use game_shared::collision::cooked::CookedWorld;
 use game_shared::hash::fnv1a_64;
+use game_shared::paint::{PaintList, PaintMaterial, PaintedSector, Weights, PAINT_LIST_VERSION};
 use game_shared::props::{self, Prop};
 use game_shared::sculpt::{Sculpt, Stroke, Tool};
 use game_shared::terrain::{Sector, Terrain};
@@ -141,6 +142,25 @@ fn a_stroke_cooks_exactly_the_cells_that_it_names() {
         change.revert(&mut ground);
         assert_eq!(cook(&ground), named, "{tool:?}, taken back");
     }
+
+    // Whoever paints on it saves these, and the editor asks whether to cook then.
+    let cooked = cook::collision::cook(&files, SCENE, &|_| {}).expect("cooked");
+    let weights = Weights::new(|_, _| [0, 255, 0, 0]).to_bytes();
+    let sector = PaintedSector::new("a", [0, 0], fnv1a_64(&weights));
+    let material = |name: &str| PaintMaterial {
+        material: format!("{name}.material"),
+        metres: 4.0,
+    };
+    project.write(&format!("content/{}", sector.weights), &weights);
+    let list = PaintList {
+        version: PAINT_LIST_VERSION,
+        materials: vec![material("a"), material("b")],
+        sectors: vec![sector],
+    };
+    let list = ron::to_string(&list).expect("text");
+    project.write("content/world/a.paint.ron", list.as_bytes());
+    assert!(cooked.is_good(&files));
+    assert_eq!(cook(&ground), [""; 0]);
 }
 
 fn flat(height: f32) -> Sector {

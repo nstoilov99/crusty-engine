@@ -35,15 +35,13 @@ use crate::engine::rendering::rendering_3d::{Material, MeshManager, Vertex3D};
 
 mod vs {
     vulkano_shaders::shader! {
-        ty: "vertex",
-        path: "src/engine/rendering/shaders/3d/material_preview_vs.glsl",
+        bytes: "src/engine/rendering/shaders/spirv/material_preview.vert.spv",
     }
 }
 
 mod fs {
     vulkano_shaders::shader! {
-        ty: "fragment",
-        path: "src/engine/rendering/shaders/3d/material_preview_fs.glsl",
+        bytes: "src/engine/rendering/shaders/spirv/material_preview.frag.spv",
     }
 }
 

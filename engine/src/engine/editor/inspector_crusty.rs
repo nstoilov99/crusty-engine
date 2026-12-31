@@ -17,7 +17,7 @@ use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     context_menu_at, context_menu_opens, format_number, group_digits, show_tooltip_for, Button,
     Checkbox, CollapsingHeader, ComboBox, DragValue, EmptyState, HintStrip, Label, Popup,
-    ScrollArea, SelectableValue, TextEdit, Tooltip,
+    ScrollArea, SelectableValue, TextEdit,
 };
 use hecs::Entity;
 use schema::{Field, Kind, Schema, Step, Type, Value};
@@ -34,6 +34,7 @@ use super::inspector_panel::{InspectorPanel, InspectorRequest};
 use super::instance_strip_crusty::{instance_strip, InstanceEdit};
 use super::instances::Target;
 use super::keymap::{Action, Keymap};
+use super::landscape_crusty::landscape_section;
 use super::object_values::ObjectPick;
 use super::object_values_crusty::{object_value_rows, read_object_values, SceneObjects};
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
@@ -46,10 +47,9 @@ use super::row_layout::{
 use super::rows::{
     field_label, is_hidden, is_pointed, unknown, Back, Colors, Edit, OfPrefab, Request, Rows,
 };
-use super::sculpt_mode::{SculptMode, RADIUS_RANGE, TOOLS};
+use super::sculpt_mode::Landscape;
 use super::search_field::{search_field, SEARCH_H};
 use super::theme::Palette;
-use super::widgets::segmented_control;
 use super::{HierarchyPanel, Selection};
 use crate::engine::animation::{AnimationPlayer, PlaybackState, SkeletonInstance};
 use crate::engine::assets::model_loader::BoneData;
@@ -61,7 +61,6 @@ use crate::engine::physics::Collider;
 use crate::engine::scene::instance::{part_of, without_case, Instance};
 use crate::engine::scene::is_prefab;
 use crate::engine::scene::links::{Override, Part, TRANSFORM};
-use game_shared::sculpt::Tool;
 
 const HEADER_H: f32 = 40.0;
 /// The section with what the game does right now.
@@ -119,7 +118,7 @@ pub struct InspectorPanelCtx<'a> {
     /// selected in the hierarchy.
     pub world_object: Option<&'a super::world_object::WorldObjectInfo>,
     /// The brush for the ground of that. `None` while it cannot be sculpted.
-    pub sculpt: Option<&'a mut SculptMode>,
+    pub landscape: Option<Landscape<'a>>,
     /// `true` when `physics_rapier` is not running this session (39.8 D7).
     /// Physics components still edit, save and load exactly as before — they
     /// just do nothing — so the inspector says so rather than pretending.
@@ -165,7 +164,7 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
                 keymap,
                 graph_editors,
                 world_object,
-                sculpt,
+                landscape,
                 physics_inactive,
                 scripting_inactive,
                 claw_inactive,
@@ -179,7 +178,14 @@ fn draw_panel(ui: &mut Ui, tab_rect: Rect, ctx: &mut InspectorPanelCtx) {
 
             if selection.world_selected() {
                 match world_object {
-                    Some(info) => render_world_info(ui, info, icons, sculpt.as_deref_mut(), keymap),
+                    Some(info) => render_world_info(
+                        ui,
+                        info,
+                        icons,
+                        landscape.as_mut(),
+                        asset_browser,
+                        keymap,
+                    ),
                     None => render_empty_state(ui),
                 }
                 return;
@@ -624,103 +630,13 @@ fn render_empty_state(ui: &mut Ui) {
         .show(ui, rect);
 }
 
-/// The tools that shape the ground.
-fn render_brush(ui: &mut Ui, icon: Option<TextureId>, mode: &mut SculptMode, keymap: &Keymap) {
-    component_section(ui, Bar::new(icon, "Landscape"), |ui| {
-        let line = ui.allocate(Vec2::new(ui.available_size().x - END_W, FIELD_H));
-        let labels = TOOLS.map(|(_, label)| label);
-        let at = TOOLS.iter().position(|(tool, _)| *tool == mode.tool);
-        let active = at.filter(|_| mode.is_on()).unwrap_or(usize::MAX);
-        if let Some(clicked) = segmented_control(ui, "sculpt tool", line, &labels, active, true) {
-            match clicked == active {
-                true => mode.turn_off(),
-                false => mode.turn_on(),
-            }
-            mode.tool = TOOLS[clicked].0;
-        }
-        ui.add_space(4.0);
-        let radius = "How far the brush reaches from its middle.";
-        let falloff = "How much of the brush fades out towards its edge.";
-        let strength = "How much it does each time that it comes down. It does so while it \
-                        moves, and while the button is held.";
-        let percent = 0.0..=100.0;
-        // Metres with one decimal, as everywhere. A share of the whole has its line: the
-        // reach of the brush is no part of anything.
-        for (label, value, range, unit, tip, less, more) in [
-            (
-                "Radius",
-                &mut mode.radius,
-                RADIUS_RANGE,
-                "m",
-                radius,
-                Action::BRUSH_SMALLER,
-                Action::BRUSH_LARGER,
-            ),
-            (
-                "Falloff",
-                &mut mode.falloff,
-                percent.clone(),
-                "%",
-                falloff,
-                Action::BRUSH_HARDER,
-                Action::BRUSH_SOFTER,
-            ),
-            (
-                "Strength",
-                &mut mode.strength,
-                percent,
-                "%",
-                strength,
-                Action::BRUSH_WEAKER,
-                Action::BRUSH_STRONGER,
-            ),
-        ] {
-            let is_share = unit == "%";
-            property_row(ui, label, |ui| {
-                let width = ui.available_size().x;
-                let field = DragValue::new(value).range(range).speed(0.5).unit(unit);
-                // Metres have their digits from the unit; a share is whole.
-                let field = if is_share { field.decimals(0) } else { field };
-                let field = field.width(width).height(FIELD_H);
-                let field = field.range_line(is_share).fill(ui.style().palette.input);
-                let field = field.show(ui);
-                if field.hovered {
-                    let key = |action| keymap.chord_label(action).unwrap_or_default();
-                    let text = format!("{label} ({} and {})\n{tip}", key(less), key(more));
-                    Tooltip::new(text).show_for(ui, field.rect);
-                }
-            });
-            ui.add_space(4.0);
-        }
-        brush_hints(ui, mode);
-        crusty_gui::widgets::Note::new("Objects on the ground stay where they are.").show(ui);
-    });
-}
-
-/// What the mouse does with the brush that is on, as the keys of every other view are said.
-fn brush_hints(ui: &mut Ui, mode: &SculptMode) {
-    if !mode.is_on() {
-        crusty_gui::widgets::Note::new("Choose a tool to sculpt the ground.").show(ui);
-        return;
-    }
-    let back = ("Esc", "Take back");
-    let hints: &[(&str, &str)] = match mode.tool {
-        Tool::Raise => &[("Drag", "Raise"), ("Shift", "Lower"), back],
-        Tool::Lower => &[("Drag", "Lower"), ("Shift", "Raise"), back],
-        Tool::Smooth => &[("Drag", "Even out"), back],
-        Tool::Flatten => &[("Drag", "Level to where it begins"), back],
-    };
-    let width = ui.available_size().x - END_W;
-    let line = ui.allocate(Vec2::new(width, HintStrip::HEIGHT));
-    HintStrip::new(hints).show_in(ui, line);
-}
-
 /// Read-only streamed-world details (UE Landscape "Information" style).
 fn render_world_info(
     ui: &mut Ui,
     info: &super::world_object::WorldObjectInfo,
     icons: &HashMap<String, TextureId>,
-    sculpt: Option<&mut SculptMode>,
+    landscape: Option<&mut Landscape<'_>>,
+    assets: &mut AssetBrowserPanel,
     keymap: &Keymap,
 ) {
     let style = ui.style();
@@ -786,8 +702,8 @@ fn render_world_info(
     let area = ScrollArea::new(ui.available_size().y).auto_shrink(false);
     let area = area.keep_gutter().inset(0.0).spacing(4.0);
     area.show(ui, |ui| {
-        if let Some(sculpt) = sculpt {
-            render_brush(ui, icon("terrain"), sculpt, keymap);
+        if let Some(landscape) = landscape {
+            landscape_section(ui, landscape, assets, icons, keymap);
         }
         component_section(ui, Bar::new(icon("info"), "Information"), |ui| {
             for (label, value, unit, help) in rows {
@@ -806,7 +722,7 @@ fn render_world_info(
 // ── Section / row helpers ────────────────────────────────────────────────
 
 /// The bar at the top of a component section.
-struct Bar<'a> {
+pub(super) struct Bar<'a> {
     icon: Option<TextureId>,
     title: &'a str,
     /// With the dot of something that is not as in the prefab.
@@ -832,7 +748,7 @@ struct Values {
 
 /// What was chosen in the menu of a bar, which its button and a right-click open.
 #[derive(Clone, Copy, PartialEq)]
-enum Chosen {
+pub(super) enum Chosen {
     Help,
     Remove,
     Reset,
@@ -841,7 +757,7 @@ enum Chosen {
 }
 
 impl<'a> Bar<'a> {
-    fn new(icon: Option<TextureId>, title: &'a str) -> Self {
+    pub(super) fn new(icon: Option<TextureId>, title: &'a str) -> Self {
         Self {
             icon,
             title,
@@ -856,7 +772,11 @@ impl<'a> Bar<'a> {
 }
 
 /// Component section: header bar with chevron, picture and title, collapsible body.
-fn component_section(ui: &mut Ui, bar: Bar<'_>, body: impl FnOnce(&mut Ui)) -> Option<Chosen> {
+pub(super) fn component_section(
+    ui: &mut Ui,
+    bar: Bar<'_>,
+    body: impl FnOnce(&mut Ui),
+) -> Option<Chosen> {
     let Bar {
         icon,
         title,
@@ -1057,7 +977,7 @@ pub(super) fn chevron(ui: &mut Ui, center: Pos2, open: bool, hovered: bool) {
 }
 
 /// A row that is no field of a component: its label, then what `value` draws.
-fn property_row<R>(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui) -> R) -> R {
+pub(super) fn property_row<R>(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui) -> R) -> R {
     help_row(ui, label, "", value)
 }
 
@@ -2662,7 +2582,7 @@ mod tests {
                 keymap: &Default::default(),
                 graph_editors: &self.graphs,
                 world_object: None,
-                sculpt: None,
+                landscape: None,
                 physics_inactive: false,
                 scripting_inactive: false,
                 claw_inactive: false,

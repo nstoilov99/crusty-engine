@@ -638,6 +638,7 @@ impl RenderThread {
                         match deferred_renderer.render(
                             &packet.meshes,
                             packet.props.as_ref(),
+                            packet.paint.as_ref(),
                             &packet.materials,
                             &packet.light_data,
                             packet.sky.as_ref(),
@@ -822,6 +823,7 @@ impl RenderThread {
                     match deferred_renderer.render(
                         &packet.meshes,
                         packet.props.as_ref(),
+                        packet.paint.as_ref(),
                         &packet.materials,
                         &packet.light_data,
                         packet.sky.as_ref(),
@@ -1463,21 +1465,22 @@ mod tests {
     fn a_changed_shader_reaches_the_thread_that_draws() {
         use crate::engine::rendering::pipeline_registry::{shader_dir, PipelineId};
         use crate::engine::rendering::rendering_3d::{DrawnMesh, Vertex3D};
-        use crate::engine::rendering::shader_compiler::ShaderCompiler;
         let Some(gpu) = GpuContext::for_tests() else {
             return;
         };
+        if !glslc::for_tests() {
+            return;
+        }
         let mut rt = RenderThread::spawn(test_config(gpu.clone(), Vec::new()));
         let ready = wait_ready(&rt);
         let RenderEvent::RenderThreadReady { pipelines, .. } = &ready else {
             unreachable!()
         };
-        let compiler = ShaderCompiler::new().expect("compiler");
         let rebuilt = |files: &[&str]| {
             let before = pipelines.get(PipelineId::Geometry);
             let paths: Vec<_> = files.iter().map(|file| shader_dir().join(file)).collect();
             let paths = paths.iter().map(|path| path.as_path());
-            let results = pipelines.rebuild_for_shaders(paths, &compiler, &gpu.device);
+            let results = pipelines.rebuild_for_shaders(paths, &gpu.device);
             for result in &results {
                 assert!(result.outcome.is_ok(), "{:?}", result.outcome);
             }
@@ -1605,6 +1608,7 @@ mod tests {
         use crate::engine::rendering::rendering_3d::material::solid_texture;
         use crate::engine::rendering::rendering_3d::{
             CullCheck, DrawnMesh, InstanceData, Material, SkinningBackend, Vertex3D, NO_LAST,
+            NO_PAINT,
         };
         let Some(gpu) = GpuContext::for_tests() else {
             return;
@@ -1665,6 +1669,7 @@ mod tests {
                 rank: 0,
                 last: NO_LAST,
                 shadows: 0,
+                paint: NO_PAINT,
             }];
             skinning.write_instances(&instances).expect("an instance");
             let mut packet = empty_packet(&store, frame_number);

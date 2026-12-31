@@ -9,6 +9,7 @@ use crate::engine::assets::{AssetId, AssetMetadata, AssetType};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 /// Result of scanning a directory for assets
 #[derive(Debug, Default)]
@@ -116,6 +117,11 @@ pub struct AssetRegistry {
     /// Counts the changes, for those who keep something made from the assets.
     #[serde(skip)]
     revision: u64,
+
+    /// Made when it is first asked for: the panel draws it in every frame, and the folders are
+    /// read from the disk.
+    #[serde(skip)]
+    folder_tree: OnceLock<Arc<FolderNode>>,
 }
 
 impl AssetRegistry {
@@ -130,6 +136,7 @@ impl AssetRegistry {
             imports: BTreeMap::new(),
             dirty: false,
             revision: 0,
+            folder_tree: OnceLock::new(),
         }
     }
 
@@ -141,6 +148,7 @@ impl AssetRegistry {
     fn touch(&mut self) {
         self.dirty = true;
         self.revision += 1;
+        self.folder_tree.take();
     }
 
     /// Get the root assets directory
@@ -177,6 +185,8 @@ impl AssetRegistry {
     pub fn scan_directory(&mut self) -> ScanResult {
         let mut result = ScanResult::default();
         let mut found_paths: HashSet<PathBuf> = HashSet::new();
+        // A folder can be new without an asset in it.
+        self.folder_tree.take();
 
         // Walk the directory tree
         if let Err(e) =
@@ -482,12 +492,13 @@ impl AssetRegistry {
     }
 
     /// Get all folders in the asset directory (including empty folders)
-    pub fn get_folders(&self) -> Vec<PathBuf> {
-        self.folder_sizes().into_keys().collect()
-    }
-
     /// Count items during the same walk that finds the empty folders.
     fn folder_sizes(&self) -> BTreeMap<PathBuf, usize> {
+        // Known without asking the disk again, except for a link.
+        fn is_folder(entry: &std::fs::DirEntry) -> bool {
+            let kind = entry.file_type().ok().filter(|kind| !kind.is_symlink());
+            kind.map_or_else(|| entry.path().is_dir(), |kind| kind.is_dir())
+        }
         fn visit(root: &Path, path: &Path, folders: &mut BTreeMap<PathBuf, usize>) -> usize {
             let Ok(entries) = std::fs::read_dir(root.join(path)) else {
                 return 0;
@@ -495,7 +506,7 @@ impl AssetRegistry {
             let mut count = 0;
             for entry in entries.flatten() {
                 count += 1;
-                if entry.file_type().is_ok_and(|ty| ty.is_dir()) {
+                if is_folder(&entry) {
                     let child = path.join(entry.file_name());
                     let items = visit(root, &child, folders);
                     folders.insert(child, items);
@@ -508,8 +519,15 @@ impl AssetRegistry {
         folders
     }
 
-    /// Generate a folder tree structure
-    pub fn get_folder_tree(&self) -> FolderNode {
+    /// The folders as of the last scan, with those that are empty.
+    pub fn folder_tree(&self) -> Arc<FolderNode> {
+        let tree = self
+            .folder_tree
+            .get_or_init(|| Arc::new(self.read_folder_tree()));
+        tree.clone()
+    }
+
+    fn read_folder_tree(&self) -> FolderNode {
         let mut root = FolderNode::new("Content".to_string(), PathBuf::new());
 
         // Count assets per folder
@@ -639,6 +657,30 @@ impl Default for AssetRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folders_are_read_once_for_each_scan() {
+        let root = std::env::temp_dir().join(format!("crusty_folders_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("a/b")).expect("made");
+        std::fs::write(root.join("a/one.scene"), "").expect("written");
+        let mut registry = AssetRegistry::new(root.clone());
+        let _ = registry.scan_directory();
+        let tree = registry.folder_tree();
+        let a = &tree.children[0];
+        assert_eq!((&*a.name, a.total_asset_count), ("a", 1));
+        assert_eq!(a.children[0].path, Path::new("a/b"));
+
+        std::fs::create_dir(root.join("empty")).expect("made");
+        assert!(Arc::ptr_eq(&tree, &registry.folder_tree()));
+        let _ = registry.scan_directory();
+        assert_eq!(registry.folder_tree().children.len(), 2);
+
+        let two = PathBuf::from("a/two.scene");
+        registry.register(AssetMetadata::new(two, AssetType::Scene, "two".into(), 1));
+        assert_eq!(registry.folder_tree().total_asset_count, 2);
+        std::fs::remove_dir_all(root).expect("removed");
+    }
 
     /// Assets that tie on the sort key come out in path order, whatever
     /// order the map holds them in: a capture of the grid is the same in

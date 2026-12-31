@@ -11,6 +11,7 @@
 mod binary;
 pub mod collision;
 mod content;
+mod paint;
 pub mod tables;
 mod used;
 
@@ -97,10 +98,6 @@ pub fn build(
     cargo.args(["--features", &features.join(",")]);
     // cargo says on stdout where the program is, and all else on stderr.
     cargo.arg("--message-format=json-render-diagnostics");
-    if std::env::var_os("CMAKE_POLICY_VERSION_MINIMUM").is_none() {
-        // CMake 4 refuses shaderc-sys' bundled sources without it (see ci.yml).
-        cargo.env("CMAKE_POLICY_VERSION_MINIMUM", "3.5");
-    }
     log(format!("Building the game with {}", features.join(", ")));
     let child = stop.spawn(cargo.stdout(Stdio::piped()).stderr(Stdio::piped()));
     let mut child = child.map_err(|e| format!("cargo did not start: {e}"))?;

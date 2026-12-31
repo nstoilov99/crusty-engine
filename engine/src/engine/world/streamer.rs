@@ -7,6 +7,7 @@
 //! M2 collision loading: warn + degrade, never crash.
 
 use super::ground::{Ground, Piece};
+use super::paint::{read_list, GroundPaint};
 use super::props;
 use crate::engine::assets::asset_source;
 use crate::engine::assets::Model;
@@ -74,6 +75,8 @@ pub struct LoadedWorld {
     pub ground: Arc<Ground>,
     /// Those that are drawn wherever the camera is. `None` if there are none, or no file.
     pub large_props: Option<Vec<Prop>>,
+    /// `None` if nobody has painted on it: each sector has the material of its heights.
+    pub paint: Option<GroundPaint>,
 }
 
 impl LoadedWorld {
@@ -214,6 +217,11 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
     let (terrain, missing) = Terrain::read(&manifest.sectors, |path| {
         asset_source::read_bytes(path).map_err(|e| e.to_string())
     });
+    let paint = read_list(&name, &manifest).unwrap_or_else(|e| {
+        warnings.push(format!("{e} — no paint"));
+        None
+    });
+    let paint = paint.map(GroundPaint::new);
     drop(saves);
     warnings.extend(missing.iter().map(|e| format!("{e} — no ground there")));
 
@@ -232,6 +240,7 @@ pub fn load_world(scene_relative: &str) -> (Option<LoadedWorld>, WorldLoadReport
             cooked_chunks,
             ground: Arc::new(Ground::new(terrain)),
             large_props,
+            paint,
         }),
         WorldLoadReport {
             warnings,
@@ -412,7 +421,7 @@ impl WorldStreamer {
 pub(super) mod tests {
     use super::*;
     use game_shared::terrain::{sector_of, Sector};
-    use game_shared::world_manifest::{ControllerRef, WORLD_MANIFEST_VERSION};
+    use game_shared::world_manifest::{ControllerRef, SectorEntry, WORLD_MANIFEST_VERSION};
     use std::collections::HashSet;
 
     fn grid(min: i32, max: i32) -> HashSet<IVec2> {
@@ -552,8 +561,14 @@ pub(super) mod tests {
             .collect();
         let coords = cells.iter().map(|cell| IVec2::from(cell.coord));
         let mut terrain = Terrain::default();
+        let mut sectors = Vec::new();
         for sector in coords.clone().map(sector_of).collect::<HashSet<_>>() {
             terrain.insert(sector, Sector::new("", |_, _| 0.0));
+            sectors.push(SectorEntry {
+                coord: sector.into(),
+                heights: String::new(),
+                props: None,
+            });
         }
         LoadedWorld {
             name: "test".into(),
@@ -562,6 +577,7 @@ pub(super) mod tests {
             cooked_chunks: coords.map(|at| (at, 0)).collect(),
             ground: Arc::new(Ground::new(terrain)),
             large_props: None,
+            paint: None,
             manifest: WorldManifest {
                 version: WORLD_MANIFEST_VERSION,
                 scene: "scenes/test.scene".into(),
@@ -571,7 +587,7 @@ pub(super) mod tests {
                     step_height: 0.4,
                     jump_gap: 3.0,
                 },
-                sectors: Vec::new(),
+                sectors,
                 cells,
                 zones: Vec::new(),
                 spawn_points: Vec::new(),

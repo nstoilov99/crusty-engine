@@ -27,8 +27,7 @@ use vulkano::pipeline::{
 
 pub mod light_clusters_cs {
     vulkano_shaders::shader! {
-        ty: "compute",
-        path: "src/engine/rendering/shaders/deferred/light_clusters.comp",
+        bytes: "src/engine/rendering/shaders/spirv/light_clusters.comp.spv",
     }
 }
 pub use light_clusters_cs::{LightCluster, LocalLight as GpuLight, LocalLights};

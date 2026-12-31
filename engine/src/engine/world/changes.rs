@@ -13,7 +13,7 @@ use glam::IVec2;
 use std::sync::Arc;
 
 /// How many frames pass after a change that failed, until it is tried again.
-const WAIT: u64 = 120;
+pub(super) const WAIT: u64 = 120;
 
 /// What the ground is to become.
 #[derive(Default)]

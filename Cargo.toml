@@ -17,6 +17,7 @@ members = [
     "crates/node_graph_types",
     "crates/node_graph_exec",
     "crates/crusty-gui",
+    "crates/glslc",
     "crates/golden_image",
     "crates/vulkan_loader",
     "crates/claw",
@@ -24,6 +25,7 @@ members = [
     "crates/rules",
     "crates/schema",
     "crates/schema_macros",
+    "crates/vulkano-shaders",
 ]
 # SpacetimeDB module: built by the spacetime CLI toolchain, own lockfile.
 exclude = ["server/game_module"]
@@ -65,3 +67,4 @@ panic = "abort"
 [patch.crates-io]
 emath = { path = "crates/emath-patched" }
 transform-gizmo = { path = "crates/transform-gizmo-fork/crates/transform-gizmo" }
+vulkano-shaders = { path = "crates/vulkano-shaders" }

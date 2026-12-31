@@ -262,7 +262,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                 sort_rows(&mut rows, sort);
             }
             let visible_ids: Vec<AssetId> = rows.iter().map(|r| r.id).collect();
-            let tree = panel.registry.get_folder_tree();
+            let tree = panel.registry.folder_tree();
             if !filter.include_subfolders {
                 let folder = panel
                     .current_folder
@@ -271,7 +271,7 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
                     .into_iter()
                     .rev()
                     .skip(1)
-                    .try_fold(&tree, |node, path| {
+                    .try_fold(&*tree, |node, path| {
                         node.children.iter().find(|f| f.path == path)
                     });
                 if let Some(folder) = folder {
