@@ -1970,6 +1970,7 @@ fn add_component(
         id,
         anchor: rect,
         nothing: None,
+        hint: "Search components",
         empty: "No component found",
         chip: None,
         mixed: false,

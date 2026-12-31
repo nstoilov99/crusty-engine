@@ -21,7 +21,7 @@ use schema::{Angle, Case, Choice, Field, Int, Kind, Shape, Step, Type, Value};
 use super::asset_browser::AssetBrowserPanel;
 use super::asset_field_crusty::AssetField;
 use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_degrees};
-use super::pick_list::{line_text, Pick, PickField, PickList, Picked, Picture};
+use super::pick_list::{line_text, Pick, PickField, PickList, Picked};
 use super::row_layout::{
     center_checkbox, draw_label, label_of, label_width, End, END_W, FIELD_H, GAP,
 };
@@ -953,6 +953,7 @@ impl<'a> Rows<'a> {
             can_be_none: true,
             mixed,
             is_own: about.is_own,
+            is_compact: false,
             end,
         };
         let (clicked, new) = field.show(ui, path, self.assets, self.icons);
@@ -1219,10 +1220,7 @@ impl<'a> Rows<'a> {
         };
         // The name says more than the icon, which is in the list, too.
         let is_narrow = field.width() < 100.0;
-        let icon = match picture {
-            Some(Picture::Icon(icon)) if !is_narrow => icon,
-            _ => None,
-        };
+        let picture = picture.filter(|_| !is_narrow);
         let shown = match &object {
             _ if is_narrow && picking => "Pick\u{2026}",
             Some(None) if is_narrow => "Missing",
@@ -1235,7 +1233,7 @@ impl<'a> Rows<'a> {
             script_value: text,
             shown,
             color,
-            icon,
+            picture,
             note: None,
             waits: picking,
         };
@@ -1265,6 +1263,7 @@ impl<'a> Rows<'a> {
             id,
             anchor: field,
             nothing: Some("Not set"),
+            hint: "Search objects",
             empty: "No object found",
             chip: None,
             mixed,

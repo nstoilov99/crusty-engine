@@ -139,6 +139,8 @@ impl Strip<'_> {
             can_be_none: false,
             mixed: false,
             is_own: false,
+            // A prefab has no picture but its icon.
+            is_compact: true,
             end: None,
         };
         let line = Vec2::new(ui.available_size().x, FIELD_H);
