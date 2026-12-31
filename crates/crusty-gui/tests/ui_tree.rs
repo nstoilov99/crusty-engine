@@ -823,4 +823,29 @@ fn a_color_field_is_its_swatch() {
     }
     assert_eq!(tree.unnamed().count(), 0, "{:?}", kinds(tree));
     assert!(tree.find("Tint/saturation").is_ok());
+
+    // The other numbers of the same color.
+    let mut click = |h: &mut common::Harness, name: &str| {
+        let at = h
+            .ctx
+            .ui_tree()
+            .expect("on")
+            .find(name)
+            .expect(name)
+            .center();
+        h.frame(common::click(at), &mut build);
+        h.frame(common::release(at), &mut build);
+        h.run_frames(2, &mut build);
+        let tree = h.ctx.ui_tree().expect("on");
+        tree.find("Tint").expect("the swatch").value.clone()
+    };
+    click(&mut h, "Tint/HSV");
+    let tree = h.ctx.ui_tree().expect("on");
+    for field in ["Tint/h", "Tint/s", "Tint/v"] {
+        assert!(tree.find(field).is_ok(), "{field}: {:?}", kinds(tree));
+    }
+    // Another color, and back to the one that it had when the picker opened.
+    let other = click(&mut h, "Tint/saturation");
+    assert_ne!(other, swatch.value);
+    assert_eq!(click(&mut h, "Tint/before"), swatch.value);
 }
