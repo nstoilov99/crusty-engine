@@ -27,6 +27,8 @@ use super::rows::{field_label, numbers};
 use crate::engine::ecs::{ComponentRegistry, ComponentType};
 
 const SIZE: Vec2 = Vec2::new(720.0, 600.0);
+/// Between the value that a field has now and the rest of its line.
+const FACT_GAP: f32 = 12.0;
 /// Between the window and the edges of the panels that it opens over.
 const AROUND: f32 = 24.0;
 /// Between the window and the Inspector.
@@ -45,6 +47,10 @@ const TALL_ROW_H: f32 = 38.0;
 /// The way to the keyboard shortcuts, below the list.
 const SHORTCUTS_H: f32 = 36.0;
 const PAD: f32 = 16.0;
+/// What a link has to hit.
+const LINK_H: f32 = 24.0;
+/// At the bottom of a page that goes on.
+const FADE_H: f32 = 16.0;
 /// A field of a field is this much further right.
 const INDENT: f32 = 16.0;
 const TITLE: f32 = 16.0;
@@ -666,6 +672,7 @@ fn component_page(
         let mut place = None;
         let mut is_in_view = false;
         let mut parent = None;
+        let mut goes_on = false;
         ui.named("page", |ui| {
             area.show(ui, |ui| {
                 let top = ui.cursor().y;
@@ -707,6 +714,7 @@ fn component_page(
                 });
                 // So long that also the last one can be at the top.
                 let end = ui.cursor().y - top;
+                goes_on = top + end > page_top + height + 1.0;
                 let rest = place.map_or(0.0, |place| height - (end - place));
                 ui.allocate(Vec2::new(1.0, rest.max(PAD)));
                 parent = page.parent_in([page_top, page_top + height]);
@@ -718,6 +726,15 @@ fn component_page(
                 Pos2::new(rect.max.x - ScrollArea::GUTTER, page_top + PARENT_H),
             );
             parent_band(ui, band, &parent);
+        }
+        if goes_on {
+            let ground = ui.style().palette.elevated;
+            let fade = Rect::from_min_max(
+                Pos2::new(rect.min.x, page_top + height - FADE_H),
+                Pos2::new(rect.max.x - ScrollArea::GUTTER, page_top + height),
+            );
+            ui.painter()
+                .gradient_v(fade, ground.with_alpha(0.0), ground);
         }
         // A field that the page does not have.
         help.goes_there &= place.is_some() && !is_in_view;
@@ -964,12 +981,14 @@ fn page_title(
             let end = part.last().map_or(word.at.x, |last| last.at.x + last.width);
             let place = Rect::from_min_size(at, Vec2::new(end - word.at.x, line_h));
             let id = ui.alloc_id((&**key, word.at.x as i32, word.at.y as i32));
-            let (link, focused) = ui.interact_focusable(id, place.expand(2.0));
+            // As high as all that one clicks, also where the lines are closer.
+            let hit = place.shrink2(Vec2::new(-2.0, (line_h - LINK_H).min(0.0) * 0.5));
+            let (link, focused) = ui.interact_focusable(id, hit);
             // A name that goes on in the next line is still one name.
             if is_first {
                 let name = label_of(key);
                 ui.name_next(&name);
-                ui.record(id, WidgetKind::Button, &name, place);
+                ui.record(id, WidgetKind::Button, &name, hit);
             }
             for word in part {
                 let at = origin + word.at;
@@ -1174,11 +1193,24 @@ impl Page<'_> {
         let style = ui.style();
         let (font, palette) = (style.fonts.body, style.palette);
         let dim = palette.text_secondary;
-        let at = self.text(ui, &line, font, dim, FontFamily::Ui);
-        // What it has now is what one looks for.
-        if let Some(now) = facts.values.first().filter(|_| facts.has_now) {
-            let wrap = Some(self.room());
-            ui.painter().text(at.min, now, font, palette.text, wrap);
+        let medium = FontFamily::Medium;
+        let now = facts.values.first().filter(|_| facts.has_now);
+        let Some(now) = now else {
+            self.text(ui, &line, font, dim, FontFamily::Ui);
+            return;
+        };
+        // What it has now is what one looks for. The rest goes below it where the room is small.
+        let rest = line[now.len()..].trim_start_matches(" \u{b7} ");
+        let mut painter = ui.painter();
+        let from = painter.measure_text_family(now, font, None, medium).x + FACT_GAP;
+        let wide = from + painter.measure_text(rest, font, None).x;
+        let at = self.text(ui, now, font, palette.text, medium);
+        if rest.is_empty() {
+        } else if wide <= self.room() {
+            let at = Pos2::new(at.min.x + from, at.min.y);
+            ui.painter().text(at, rest, font, dim, None);
+        } else {
+            self.text(ui, rest, font, dim, FontFamily::Ui);
         }
     }
 
@@ -1340,7 +1372,9 @@ fn facts_of(field: &Field, now: Option<&Value>) -> Facts {
         _ => limit,
     };
     let limits = match (field.range.min.map(shown), field.range.max.map(shown)) {
-        (Some(min), Some(max)) => Some(format!("{min} to {max}")),
+        // Two dashes side by side would be read as one sign.
+        (Some(min), Some(max)) if min < 0.0 => Some(format!("Range {min} to {max}")),
+        (Some(min), Some(max)) => Some(format!("Range {min}\u{2013}{max}")),
         (Some(min), None) => Some(format!("{min} or more")),
         (None, Some(max)) => Some(format!("Up to {max}")),
         (None, None) => None,
@@ -1440,7 +1474,7 @@ mod tests {
     use crate::engine::ecs::components::{Camera, SpawnShape};
     use schema::{Range, Schema};
 
-    /// What is told of a field, in a line: `Default 2.5 m · 0 to 10 m`.
+    /// What is told of a field, in a line: `Default 2.5 m · Range 0–10 m`.
     fn about_field(field: &Field) -> String {
         facts_of(field, None).line()
     }
@@ -1532,11 +1566,11 @@ mod tests {
             min: Some(0.0),
             max: Some(std::f64::consts::FRAC_PI_2),
         };
-        assert_eq!(about_field(&angle), "Default 28.648° · 0 to 90°");
+        assert_eq!(about_field(&angle), "Default 28.648° · Range 0–90°");
 
         let fields = Camera::describe().fields();
         let fov = fields.iter().find(|it| it.key == "fov").unwrap();
-        assert_eq!(about_field(fov), "Default 60.0° · 30 to 120°");
+        assert_eq!(about_field(fov), "Default 60.0° · Range 30–120°");
     }
 
     #[test]
