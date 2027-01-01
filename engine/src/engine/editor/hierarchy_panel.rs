@@ -157,8 +157,8 @@ pub(crate) const ICON_SIZE: f32 = 16.0;
 pub(crate) const FLAG_WIDTH: f32 = 24.0;
 
 /// `name` with one cut in the middle to fit in `room`, such that it is not what one of `beside`
-/// would be called, too. `width`: of one letter. Its last word or number stays whole: in a row of
-/// `gym_step_0_down_1` that is what one looks for.
+/// would be called, too. `width`: of one letter. Its last word or number stays whole where it can:
+/// in a row of `gym_step_0_down_1` that is what one looks for.
 pub(crate) fn shorter_name(
     name: &str,
     beside: &[String],
@@ -217,7 +217,7 @@ fn is_gap(letter: char) -> bool {
 fn one_cut(letters: &[char], widths: &[f32], others: &[Other], room: f32) -> (usize, usize) {
     let count = letters.len();
     let last_word = letters.iter().rev().take_while(|it| !is_gap(**it)).count();
-    let mut best = ((false, Reverse(usize::MAX), f32::MIN), 1, 0);
+    let mut best = ((Reverse(usize::MAX), false, f32::MIN), 1, 0);
     let mut start_width = 0.0;
     for head in 1..count {
         start_width += widths[head - 1];
@@ -245,7 +245,7 @@ fn one_cut(letters: &[char], widths: &[f32], others: &[Other], room: f32) -> (us
             let whole = at_word.into_iter().filter(|it| *it).count() as f32;
             let short = 3usize.saturating_sub(head) + 2usize.saturating_sub(tail);
             let worth = (head + tail) as f32 + 2.5 * whole - 2.0 * short as f32;
-            let good = (tail >= last_word, Reverse(same), worth);
+            let good = (Reverse(same), tail >= last_word, worth);
             if good > best.0 {
                 best = (good, head, tail);
             }
@@ -288,10 +288,10 @@ pub struct HierarchyPanel {
     pub(crate) rows_end: f32,
     /// Reusable buffer for flat visible rows (avoids per-frame allocation).
     pub(crate) flat_rows: Vec<VisibleRow>,
-    /// The search that the selection was not found by: its way back stays above the rows until
-    /// the search changes. Gone with the first click on a row, it would move the rows under the
-    /// second one.
-    pub(crate) lost_in: Option<String>,
+    /// When the search last had none of what is selected, and with it the way back to that.
+    pub(crate) was_lost: Option<f64>,
+    /// A row has an arrow, or had one before the search.
+    pub(crate) has_arrows: bool,
     /// One-shot flag: the rename editor should grab keyboard focus on its
     /// next frame. Set by `start_rename`, consumed by the crusty port.
     pub(crate) rename_needs_focus: bool,
@@ -328,7 +328,8 @@ impl HierarchyPanel {
             picked: None,
             rows_end: 0.0,
             flat_rows: Vec::new(),
-            lost_in: None,
+            was_lost: None,
+            has_arrows: false,
             rename_needs_focus: false,
             known_selection: HashSet::new(),
             reveal: None,

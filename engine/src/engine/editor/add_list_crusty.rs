@@ -14,11 +14,12 @@ pub(super) use super::pick_list::toggle;
 use super::pick_list::{self, Pick, PickList, Picked, Picture};
 use crate::engine::ecs::SceneView;
 
-/// The list below `anchor`, that [`toggle`] opens on the empty entity. Returns what was chosen.
+/// The list below `anchor`, that [`toggle`] opens on the empty entity. It ends above `end` where
+/// that leaves it enough room. Returns what was chosen.
 pub(super) fn add_list(
     ui: &mut Ui,
     id: Id,
-    anchor: Rect,
+    (anchor, end): (Rect, f32),
     (assets, icons): (&AssetRegistry, &HashMap<String, TextureId>),
     scene: SceneView<'_>,
 ) -> Option<NewEntity> {
@@ -44,7 +45,11 @@ pub(super) fn add_list(
             }
         })
         .collect();
-    let room = ui.ctx().screen_rect().max.y - anchor.max.y - 40.0 - pick_list::FOOTER_H;
+    let rows_to = |end: f32| (end - anchor.max.y - 40.0 - pick_list::FOOTER_H) / pick_list::ROW_H;
+    let rows = match rows_to(end) {
+        rows if rows >= 8.0 => rows,
+        _ => rows_to(ui.ctx().screen_rect().max.y),
+    };
     let list = PickList {
         id,
         anchor,
@@ -52,7 +57,7 @@ pub(super) fn add_list(
         hint: "Search what to add",
         empty: "Nothing to add",
         mixed: false,
-        rows: (room / pick_list::ROW_H).clamp(8.0, 24.0) as usize,
+        rows: rows.clamp(8.0, 24.0) as usize,
     };
     match list.show(ui, &picks, None, |_, _| {}) {
         Some(Picked::This(entity)) => Some(entity),

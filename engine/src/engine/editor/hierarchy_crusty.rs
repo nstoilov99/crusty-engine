@@ -7,9 +7,9 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::time::Duration;
 
-use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
+use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
-use crusty_gui::input::{Key, Modifiers};
+use crusty_gui::input::{Key, Modifiers, DOUBLE_CLICK_TIME};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::response::Response;
@@ -54,10 +54,8 @@ pub(super) const NAME_END: f32 = 4.0;
 const RENAME_GAP: f32 = 2.0;
 /// The line below the rows that says how many there are.
 const FOOTER_H: f32 = 22.0;
-/// The line above the rows that leads to a selection the search does not find.
-const REVEAL_H: f32 = 24.0;
-/// How far the ground of the lock and the eye fades out over a name.
-const FLAG_FADE: f32 = 12.0;
+/// The button above the rows that leads to a selection the search does not find, and some air.
+const REVEAL_H: f32 = 28.0;
 /// The room of what the panel says when it has no rows.
 const EMPTY_H: f32 = 150.0;
 
@@ -79,10 +77,10 @@ struct Tree<'a> {
     /// All rows have room: the fill of one goes to the edge of the panel, where the scroll
     /// bar would be.
     to_edge: bool,
-    /// The keyboard is the scene's.
-    has_keys: bool,
     /// A row has others below it: all keep room for the arrow that opens one.
     has_arrows: bool,
+    /// The lock has its column beside the eye.
+    is_wide: bool,
 }
 
 impl<'a> Tree<'a> {
@@ -159,12 +157,17 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             }
 
             ui.add_space((panel_top + 8.0 - ui.cursor().y).max(0.0));
-            render_tools(ui, panel, read_only, (assets, icons), scene);
+            // The list of what can be added ends above the count.
+            let end = rect.max.y - FOOTER_H;
+            render_tools(ui, panel, read_only, (assets, icons), scene, end);
             ui.add_space(4.0);
             panel.follow_selection(scene, roots.editor(), selection);
             panel.build_visible_rows(scene, roots);
             panel.follow_rename(scene, roots);
             way_to_selection(ui, panel, scene, selection);
+            // A search that finds none of them leaves the names where they are.
+            let has_arrows = panel.flat_rows.iter().any(|row| row.has_children);
+            panel.has_arrows = has_arrows || panel.filter_active && panel.has_arrows;
             // The last line always says how many there are.
             let mut tree = ui.available();
             tree.max.y -= FOOTER_H;
@@ -175,8 +178,8 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
                 keymap,
                 read_only,
                 to_edge: false,
-                has_keys,
-                has_arrows: panel.flat_rows.iter().any(|row| row.has_children),
+                has_arrows: panel.has_arrows,
+                is_wide: rect.width() >= WITH_LOCK,
             };
             // Whole rows: the line below them cuts none.
             let rows = ((tree.max.y - ui.cursor().y) / ROW_HEIGHT).floor();
@@ -207,14 +210,20 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
 /// From this width of the panel on, its button for a new entity has a word.
 const WITH_WORD: f32 = 210.0;
 
-/// The search, and the button that adds an entity.
+/// From this width of the panel on, a row has its lock beside the eye. Below it the lock is in
+/// the menu of the row: the name needs the room more.
+const WITH_LOCK: f32 = 200.0;
+
+/// The search, and the button that adds an entity, whose list ends at `end`.
 fn render_tools(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
     read_only: bool,
     assets: (&AssetRegistry, &HashMap<String, TextureId>),
     scene: SceneView<'_>,
+    end: f32,
 ) {
+    let list_end = end;
     let (at, width) = (ui.cursor(), ui.available_size().x);
     ui.allocate(Vec2::new(width, SEARCH_H));
     let after = ui.cursor();
@@ -249,7 +258,9 @@ fn render_tools(
         add_list_crusty::toggle(ui, list);
     }
     if Popup::is_open(ui, list) {
-        let picked = ui.named("add", |ui| add_list(ui, list, add, assets, scene));
+        let picked = ui.named("add", |ui| {
+            add_list(ui, list, (add, list_end), assets, scene)
+        });
         let request = picked.map(HierarchyRequest::Add);
         panel.requests.extend(request);
     }
@@ -447,54 +458,35 @@ fn way_to_selection(
 ) {
     let primary = selection.primary().filter(|_| panel.found.is_some());
     let is_listed = |it: &Entity| panel.row_of(*it).is_some();
-    let is_lost = primary.is_some() && !selection.all().iter().any(is_listed);
-    if is_lost {
-        panel.lost_in = Some(panel.search_text.clone());
-    } else if panel.lost_in.as_ref() != Some(&panel.search_text) {
-        panel.lost_in = None;
-    }
-    let (Some(entity), Some(_)) = (primary, &panel.lost_in) else {
-        return;
-    };
-    let reveal = match selection.count() {
-        1 => format!("Reveal {}", shown_name(scene, entity)),
-        _ => "Reveal Selection".to_string(),
-    };
-    let size = Vec2::new(ui.available().width(), REVEAL_H);
-    let row = ui.allocate(size);
-    // One of the rows was chosen: its place stays, so that none moves under a second click.
-    if !is_lost {
-        return;
-    }
-    let id = ui.alloc_id("show selection");
-    ui.name_next("show selection");
-    let (response, has_focus) = ui.interact_focusable(id, row);
-    ui.record(id, WidgetKind::Button, &reveal, row);
-    let style = ui.style();
-    let ink = match response.hovered {
-        true => {
-            ui.painter().hovered_row(row, 0.0, &style);
-            style.palette.text
+    let Some(entity) = primary.filter(|_| !selection.all().iter().any(is_listed)) else {
+        // One of the rows was chosen. They close up once it cannot be a double-click any more,
+        // whose second click would be on another row.
+        let now = ui.ctx().time();
+        let since = panel.was_lost.map(|at| now - at);
+        match since {
+            Some(since) if since <= DOUBLE_CLICK_TIME && panel.found.is_some() => {
+                ui.allocate(Vec2::new(0.0, REVEAL_H));
+            }
+            _ => panel.was_lost = None,
         }
-        false => style.palette.text_secondary,
+        return;
     };
-    let x = row.min.x + MARGIN;
-    let room = row.width() - 2.0 * MARGIN;
-    pick_list::name_text(ui, x, row, room, &reveal, ink);
-    if response.hovered {
-        let font = style.fonts.body;
-        let wide = ui.painter().measure_text(&reveal, font, None).x.min(room);
-        let y = row.center().y + font * 0.5 + 1.0;
-        let (from, to) = (Pos2::new(x, y), Pos2::new(x + wide, y));
-        ui.painter().line_segment(from, to, 1.0, ink);
-        ui.ctx_mut().set_cursor_icon(CursorIcon::Pointer);
-        let why = "Clears the search and shows what is selected.";
-        Tooltip::new(format!("{reveal}\n{why}")).show_for(ui, row);
-    }
-    if has_focus {
-        ui.painter().row_focus_ring(row, 0.0, &style);
-    }
-    if response.clicked {
+    panel.was_lost = Some(ui.ctx().time());
+    let show = match selection.count() {
+        1 => format!("Show {}", shown_name(scene, entity)),
+        _ => "Show Selection".to_string(),
+    };
+    let row = ui.allocate(Vec2::new(ui.available().width(), REVEAL_H));
+    let font = ui.style().fonts.body;
+    let pad = 2.0 * ui.style().spacing.button_padding.x;
+    let room = row.width() - 2.0 * MARGIN - pad;
+    let shown = ui.painter().elide(&show, font, room, Elide::Middle);
+    let why = "Clears the search and shows what is selected.";
+    let button = Button::new(shown).name("show selection");
+    let button = button.tooltip(format!("{show}\n{why}")).takes_focus(false);
+    let at = Pos2::new(row.min.x + MARGIN, row.min.y);
+    let at = Rect::from_min_size(at, button.desired_size(ui));
+    if button.tab_stop().at(at).show(ui).clicked {
         panel.show(entity);
     }
 }
@@ -706,22 +698,22 @@ fn draw_mark(
     }
 }
 
-/// How many of the two keys at the end of a row have room beside a name, of the `room` that both
-/// have: first the lock goes, then the eye. The menu of the row has them, too.
-fn flag_columns(room: f32) -> usize {
+/// How many of the two keys at the end of a row are there under the pointer, of the `room` that
+/// both have with the name: first the lock goes, then the eye. The menu of the row has them, too.
+fn flag_columns(room: f32, is_wide: bool) -> usize {
     match room {
-        _ if room >= 68.0 + 2.0 * FLAG_WIDTH => 2,
+        _ if is_wide && room >= 68.0 + 2.0 * FLAG_WIDTH => 2,
         _ if room >= 60.0 + FLAG_WIDTH => 1,
         _ => 0,
     }
 }
 
-/// The names of the rows around `row` that are under the same one: more than are ever in sight.
+/// The names of the rows around `row`: more than are ever in sight.
 fn names_beside(panel: &HierarchyPanel, tree: Tree<'_>, row: usize) -> Vec<String> {
     const NEAR: usize = 60;
     let rows = &panel.flat_rows;
     let near = row.saturating_sub(NEAR)..(row + NEAR + 1).min(rows.len());
-    near.filter(|at| *at != row && rows[*at].parent == rows[row].parent)
+    near.filter(|at| *at != row)
         .map(|at| rows[at].name(tree.scene, tree.editor()))
         .collect()
 }
@@ -907,26 +899,19 @@ fn render_row(
     let locked = panel.flag_of(tree.editor(), Flag::Locked, row_idx);
     let keys = [(Flag::Locked, locked), (Flag::Hidden, hidden)];
     // One that is on is always there. The same open eye in each row says nothing: it is there
-    // to click, in the row that is pointed at or has the keyboard. Neither is there beside the
-    // field of a new name.
-    let is_pointed_at = ui.contains_pointer(row_rect) && !dragging;
-    let is_at = tree.has_keys && is_selected && selection.primary() == entity;
+    // to click, in the row that is pointed at. Neither is there beside the field of a new name.
+    let is_pointed_at = ui.contains_pointer(row_rect) && !dragging && !read_only;
     let label_x = icon_rect.max.x + ICON_GAP;
-    let columns = flag_columns(row_rect.max.x - label_x);
-    // Without the pointer they would hide the end of a long name for as long as it is selected.
-    let is_at = is_at && {
-        let painter = &mut ui.painter();
-        let name_w = painter.measure_text_family(&name, style.fonts.body, None, FontFamily::Medium);
-        let mark_w = mark.map_or(0.0, |it| mark_width(it) + MARK_GAP);
-        label_x + name_w.x + mark_w <= row_rect.max.x - columns as f32 * FLAG_WIDTH
+    let columns = match is_pointed_at {
+        true => flag_columns(row_rect.max.x - label_x, tree.is_wide),
+        false => 0,
     };
-    let has_keys = !read_only && (is_pointed_at || is_at);
     let is_shown = |flag: Flag, by: Option<usize>| {
         let column = match flag {
             Flag::Hidden => 1,
             Flag::Locked => 2,
         };
-        !is_renaming && (by.is_some() || has_keys && column <= columns)
+        !is_renaming && (by.is_some() || column <= columns)
     };
 
     if is_renaming {
@@ -977,12 +962,11 @@ fn render_row(
             false => FontFamily::Ui,
         };
         let size = style.fonts.body;
-        // A key that is on keeps its room. Another one comes over the end of the name, which
-        // has all the row and does not change under the pointer.
+        // The name is cut for the keys that show: none lies over a letter.
         let kept = match () {
             _ if locked.is_some() => 2,
-            _ if hidden.is_some() => 1,
-            _ => 0,
+            _ if hidden.is_some() => columns.max(1),
+            _ => columns,
         };
         let end = row_rect.max.x - (kept as f32 * FLAG_WIDTH).max(NAME_END);
         let mark_w = mark.map_or(0.0, |it| mark_width(it) + MARK_GAP);
@@ -1026,22 +1010,6 @@ fn render_row(
         if let Some(mark) = mark {
             let x = label_x + width + MARK_GAP + mark_width(mark) * 0.5;
             draw_mark(ui, icons, mark, Pos2::new(x, center_y), is_visible);
-        }
-        if has_keys && columns > kept {
-            // That of the row, as `hovered_row` mixes it with the panel.
-            let ground = match is_selected {
-                true => style.palette.selection_fill,
-                false => style.palette.panel.lerp(style.palette.hover, 0.65),
-            };
-            let x = row_rect.max.x - columns as f32 * FLAG_WIDTH;
-            let cover = Rect::from_min_max(Pos2::new(x, fill.min.y), fill.max);
-            let fade = Rect::from_min_max(
-                Pos2::new(x - FLAG_FADE, fill.min.y),
-                Pos2::new(x, fill.max.y),
-            );
-            ui.painter().rect_filled(cover, 0.0, ground);
-            let clear = ground.with_alpha(0.0);
-            ui.painter().gradient_h(fade, clear, ground);
         }
     }
 
