@@ -1441,7 +1441,12 @@ fn fold_folders<'a>(
     let key = Id::new("ab_open_folders");
     let opened = ui.ctx().memory.data_get::<PathBuf>(key);
     let mut is_open = opened.is_some_and(|it| *it == panel.current_folder);
-    let rect = ui.allocate(Vec2::new(ui.available().width(), GRID_FOLDER_H));
+    // In the lowest dock two files have room below this row and the heads of the list.
+    let height = match panel.view_mode {
+        ViewMode::Grid => GRID_FOLDER_H,
+        ViewMode::List => LIST_HEAD_H,
+    };
+    let rect = ui.allocate(Vec2::new(ui.available().width(), height));
     let says = shown_count((0, folders));
     let id = Id::new("ab_folders_group");
     ui.name_next("folders");
