@@ -665,7 +665,8 @@ impl AssetRegistry {
 
     /// Save registry to a file (RON format)
     pub fn save(&self, path: &Path) -> Result<(), Box<dyn std::error::Error>> {
-        let contents = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?;
+        let contents =
+            ron::ser::to_string_pretty(self, crate::engine::utils::project_ron::pretty())?;
         crate::engine::utils::atomic_file::atomic_write(path, contents)?;
         Ok(())
     }

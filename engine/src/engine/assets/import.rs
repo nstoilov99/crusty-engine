@@ -135,7 +135,10 @@ impl ImportFile {
 
     #[cfg(feature = "asset-disk")]
     fn to_text(&self) -> Result<String, Box<dyn Error>> {
-        Ok(ron::ser::to_string_pretty(self, Default::default())?)
+        Ok(ron::ser::to_string_pretty(
+            self,
+            crate::engine::utils::project_ron::pretty(),
+        )?)
     }
 
     /// What a packaged game reads of it: the materials.

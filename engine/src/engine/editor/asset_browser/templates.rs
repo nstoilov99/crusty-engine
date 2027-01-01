@@ -8,6 +8,7 @@ use crate::engine::assets::mesh_import::MaterialDefinition;
 use crate::engine::assets::AssetType;
 use crate::engine::ecs::ComponentRegistry;
 use crate::engine::scene::{EditorData, SceneFile};
+use crate::engine::utils::project_ron::pretty;
 use node_graph_types::GraphDoc;
 use std::path::{Path, PathBuf};
 
@@ -28,10 +29,6 @@ pub fn template_name(asset_type: AssetType) -> Option<(&'static str, &'static st
         AssetType::Table => ("NewTable", "table"),
         _ => return None,
     })
-}
-
-fn pretty() -> ron::ser::PrettyConfig {
-    ron::ser::PrettyConfig::default()
 }
 
 /// The template text for `asset_type`; `name` is the asset's stem for the

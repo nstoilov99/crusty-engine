@@ -180,7 +180,7 @@ pub fn parse_blend_space(file: impl AsRef<[u8]>) -> Result<BlendSpaceDoc, String
 pub fn serialize_blend_space(doc: &BlendSpaceDoc) -> Result<String, String> {
     let mut out = doc.clone();
     out.version = BLEND_SPACE_DOC_VERSION;
-    let cfg = ron::ser::PrettyConfig::new()
+    let cfg = crate::engine::utils::project_ron::pretty()
         .struct_names(false)
         .separate_tuple_members(false)
         .enumerate_arrays(false);

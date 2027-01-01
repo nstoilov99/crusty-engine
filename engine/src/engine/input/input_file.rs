@@ -52,7 +52,7 @@ fn write(files: &AssetFiles, set: &InputActionSet) -> Result<(), Box<dyn std::er
 /// What the file has of it.
 #[cfg(feature = "asset-disk")]
 pub fn text_of(set: &InputActionSet) -> ron::Result<String> {
-    Ok(ron::ser::to_string_pretty(set, Default::default())? + "\n")
+    Ok(ron::ser::to_string_pretty(set, crate::engine::utils::project_ron::pretty())? + "\n")
 }
 
 #[cfg(test)]

@@ -174,7 +174,7 @@ impl MaterialFile {
     }
 
     fn text(&self) -> Result<String, String> {
-        let pretty = ron::ser::PrettyConfig::new();
+        let pretty = crate::engine::utils::project_ron::pretty();
         let text = match self {
             Self::Whole(it) => ron::ser::to_string_pretty(it, pretty),
             Self::Instance(it) => ron::ser::to_string_pretty(it, pretty.struct_names(true)),

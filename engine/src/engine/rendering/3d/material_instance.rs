@@ -78,7 +78,7 @@ impl MaterialInstanceDef {
 
     /// Save to a `.matinst` file.
     pub fn save(&self, path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
-        let pretty = ron::ser::PrettyConfig::new()
+        let pretty = crate::engine::utils::project_ron::pretty()
             .depth_limit(3)
             .struct_names(true);
         let contents = ron::ser::to_string_pretty(self, pretty)?;

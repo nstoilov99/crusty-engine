@@ -3,6 +3,7 @@ pub mod clock;
 #[cfg(feature = "editor")]
 pub mod file_manager;
 pub mod game_loop;
+pub mod project_ron;
 pub mod run_seed;
 pub mod save_together;
 pub mod stoppable;

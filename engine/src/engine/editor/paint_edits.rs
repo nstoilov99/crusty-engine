@@ -644,8 +644,7 @@ impl PaintEdits {
         list.sectors = entries.into_values().collect();
         list.sectors.sort_by_key(|it| (it.coord[1], it.coord[0]));
         list.check(&name)?;
-        // The same on Windows, where it would have other line ends.
-        let pretty = ron::ser::PrettyConfig::default().new_line("\n".to_string());
+        let pretty = crate::engine::utils::project_ron::pretty();
         let text = ron::ser::to_string_pretty(&list, pretty).map_err(|e| e.to_string())?;
         files.push((path, text.into_bytes()));
         Ok(Some(PaintSave { files, gone, list }))

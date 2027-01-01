@@ -817,7 +817,7 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
 - **A texture that cannot be read makes every cell with that material incomplete,** for good. `--late textures:…` takes the material from one cell only.
 - **The camera is placed before the streaming,** and again after it. Placed once, afterwards, the cells are those of the last frame.
 - **The generator uses integers for the heights** and no `sin` or `powf` of the system, so its hash is the same on Linux and Windows. RON's pretty printer writes
-  CRLF on Windows unless it is told not to.
+  CRLF on Windows unless it is told not to: `utils::project_ron::pretty()` does, for every file of a project.
 - **The large props decide how many triangles there are.** Before a rule for levels or their sizes changes, run the count:
   `cargo test -p big_world the_path_over`.
 

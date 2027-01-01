@@ -885,7 +885,10 @@ pub(super) fn export_materials(
             metallic_roughness_texture: save("metallic_roughness", &pictures.metallic_roughness)?,
             ao_texture: save("ao", &pictures.ao)?,
         };
-        atomic_write(&file, ron::ser::to_string_pretty(&def, Default::default())?)?;
+        atomic_write(
+            &file,
+            ron::ser::to_string_pretty(&def, crate::engine::utils::project_ron::pretty())?,
+        )?;
         written += 1;
     }
     let slot = |material: usize| MaterialSlot {
