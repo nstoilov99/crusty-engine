@@ -552,6 +552,18 @@ pub fn make_file(files: &crate::engine::assets::asset_source::AssetFiles) {
     println!("a tree after {:.1} s", start.elapsed().as_secs_f32());
     let square = |low: f32, high: f32| [Vec2::splat(low), Vec2::splat(high)];
     let to_sun = Vec3::new(-0.5, 0.3, 0.8).normalize();
+    if let Ok(cell) = std::env::var("CELL") {
+        let none = square(1e6, 1e6);
+        let one = [Vec2::ZERO, Vec2::splat(64.0)];
+        let (near, middle) = match cell.as_str() {
+            "1" => (one, one),
+            "2" => (none, one),
+            _ => (none, none),
+        };
+        let pool = make(&tree, &built, one, near, middle, to_sun);
+        println!("one cell: {} probes", pool.places.len());
+        return;
+    }
     let pool = make(&tree, &built, square(-192.0, 256.0), square(-64.0, 64.0), square(-128.0, 192.0), to_sun);
     let sizes = pool.parts().map(|it| it.len() * 4 / 1000);
     println!("{} probes, kB {sizes:?}, {} blocks", pool.places.len(), pool.blocks);
