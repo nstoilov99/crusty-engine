@@ -207,6 +207,16 @@ fn shown_count(here: usize, below: usize) -> String {
     }
 }
 
+fn toolbar_counts(here: usize, below: usize, other: usize) -> [String; 2] {
+    if here == 0 && below == 0 && other > 0 {
+        let suffix = if other == 1 { "" } else { "s" };
+        let text = format!("{} other file{suffix}", group_digits(other as u64));
+        [text.clone(), text]
+    } else {
+        [shown_count(here, below), files(here)]
+    }
+}
+
 /// What a folder says behind its name.
 fn folder_note(count: Option<usize>) -> String {
     count.map_or(String::new(), |it| format!("({})", group_digits(it as u64)))
@@ -325,7 +335,8 @@ pub fn asset_browser_panel(ui: &mut Ui, tab_rect: Rect, ctx: AssetBrowserPanelCt
             );
 
             // ── chrome ──────────────────────────────────────────────────
-            let counts = [shown_count(file_ids.len(), below), files(file_ids.len())];
+            let other = folder.map_or(0, |it| it.other_count);
+            let counts = toolbar_counts(file_ids.len(), below, other);
             asset_toolbar(ui, panel, icons, &counts);
             duplicate_notice(ui, panel);
 
@@ -2624,6 +2635,9 @@ mod tests {
         assert_eq!(shown_count(1, 0), "1 file");
         assert_eq!(shown_count(0, 1), "1 file in folders");
         assert_eq!(shown_count(0, 0), "0 files");
+        assert_eq!(toolbar_counts(0, 0, 65), ["65 other files"; 2]);
+        assert_eq!(toolbar_counts(0, 0, 1), ["1 other file"; 2]);
+        assert_eq!(toolbar_counts(1, 0, 65), ["1 file"; 2]);
         assert_eq!(folder_note(Some(65)), "(65)");
         assert_eq!(folder_note(None), "");
     }

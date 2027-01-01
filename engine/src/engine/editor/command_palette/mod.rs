@@ -8,7 +8,7 @@ pub use action::{CloseTarget, EditorAction, SaveFile};
 
 pub(crate) use self::matching::marks;
 use self::matching::{contains, match_word, Match};
-use super::asset_browser::AssetRegistry;
+use super::asset_browser::{AssetRegistry, BrowserKind};
 use super::hierarchy_panel::HierarchyPanel;
 use super::keymap::Keymap;
 use super::menu_bar::MenuAction;
@@ -244,6 +244,7 @@ pub fn assets(
         .all()
         .filter(|it| of.is_none_or(|of| it.asset_type == of));
     let all = known.map(|asset| {
+        let kind = BrowserKind::of_file(registry, asset);
         let path = with_slashes(&asset.path);
         let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
         let (folder, widget) = (folder.to_string(), name.to_string());
@@ -251,8 +252,8 @@ pub fn assets(
         let id = format!("asset:{path}");
         Entry {
             widget,
-            what: AssetType::name_of(&path),
-            icon: AssetType::icon_of(&path),
+            what: kind.name,
+            icon: kind.icon,
             refused: refused(asset.asset_type).map(Cow::from),
             // Also for one who pastes all of it.
             rest_key: path.to_lowercase(),

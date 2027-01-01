@@ -282,7 +282,7 @@ fn entry_row(
     }
     // Under a heading it would only say that again.
     let is_grouped = query.trim().is_empty() && entry.is_command();
-    let place = end - PLACE_W - if has_keys { KEYS_W } else { 0.0 };
+    let place_end = end - if entry.is_command() && has_keys { KEYS_W } else { 0.0 };
     let detail = match is_grouped {
         true => "",
         false => entry.detail.as_str(),
@@ -290,26 +290,22 @@ fn entry_row(
     // The end of a path says the most.
     let shown = ui
         .painter()
-        .elide(detail, small, PLACE_W - PAD, Elide::Start);
+        .elide(detail, body, PLACE_W - PAD, Elide::Start);
     let parts = match shown == detail {
         true => marks(&entry.found_in_detail(query), &shown),
         false => Vec::new(),
     };
     let ui_font = FontFamily::Ui;
-    let at = Pos2::new(place, mid - small * 0.625);
-    marked_parts(ui, at, &shown, &parts, small, dim, ui_font);
+    let place = place_end - ui.painter().measure_text(&shown, body, None).x;
+    let at = Pos2::new(place, mid - body * 0.625);
+    marked_parts(ui, at, &shown, &parts, body, dim, ui_font);
 
     // Only a list with icons keeps room for them: commands have none.
     let x = match entry.is_command() {
         true => rect.min.x + PAD,
         false => rect.min.x + PAD + ICON + 6.0,
     };
-    let name_end = if shown.is_empty() {
-        end - KEYS_W
-    } else {
-        place
-    };
-    let room = name_end - 2.0 * PAD - x;
+    let room = place - 2.0 * PAD - x;
     // `Duck \u{b7} Mesh`: what kind of file it is goes before a name is cut.
     let what = match entry.what {
         "" => String::new(),
