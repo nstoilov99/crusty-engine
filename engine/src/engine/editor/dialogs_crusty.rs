@@ -218,7 +218,7 @@ pub fn dialog_stack_panel(
             ),
             DialogButtons::RestoreDeleteLater => (
                 ButtonBar::new()
-                    .left(Button::new("Delete Copies").danger_outline())
+                    .left(Button::new("Delete Copies").danger())
                     .right(Button::new("Cancel").name("Later"))
                     .right(Button::new("Restore").primary()),
                 vec![&actions.secondary, &actions.cancel, &actions.primary],
