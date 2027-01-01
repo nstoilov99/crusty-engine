@@ -301,7 +301,7 @@ impl ImportRows<'_> {
             return;
         }
         let row = self.row("Meters per unit", "So many meters is 1 of the file");
-        let row = row.show(ui, |ui| {
+        row.show(ui, |ui| {
             let width = ui.available_size().x;
             DragValue::new(&mut settings.scale)
                 .speed(0.01)
@@ -310,12 +310,10 @@ impl ImportRows<'_> {
                 .range(0.001..=1000.0)
                 .range_line(false)
                 .width(width)
-                .show_full(ui)
-                .changed
+                .show(ui);
         });
         let chosen = match unit == before {
-            // Also the same number, typed again.
-            true => chosen.filter(|at| *at == settings.scale && !row.inner),
+            true => chosen.filter(|at| *at == settings.scale),
             false => Some(settings.scale),
         };
         let chosen = chosen.unwrap_or(f32::NAN);
