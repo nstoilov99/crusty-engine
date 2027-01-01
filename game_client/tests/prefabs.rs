@@ -568,7 +568,7 @@ fn a_change_is_applied_to_the_prefab_and_reaches_the_others() {
         r#"Type("0.75")"#,
         r#"Tap(key: Enter)"#,
         r#"Click(widget: "dock/inspector/Instance/apply all")"#,
-        r#"AssertWidget(widget: "dock/inspector/Instance/apply all", enabled: false)"#,
+        r#"AssertWidget(widget: "dock/inspector/Instance/apply all", exists: false)"#,
     ];
     let before = content(&dir, CUBE);
     let closed = [
