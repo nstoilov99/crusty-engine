@@ -5,10 +5,11 @@ use std::path::Path;
 
 use crusty_gui::context::Ui;
 use crusty_gui::math::Pos2;
-use crusty_gui::text::Elide;
+
 use crusty_gui::widgets::{FormRow, Note, TextEdit};
 
-use super::dialogs_crusty::confirm_dialog;
+use super::dialogs_crusty::{confirm_dialog_with, ReplacementUsers};
+use super::input_editors_crusty::Icons;
 use super::settings_rows::below;
 use crate::engine::assets::asset_source::free_file_name;
 use crate::engine::assets::import::Replacement;
@@ -17,10 +18,11 @@ use crate::engine::assets::import::Replacement;
 pub(crate) struct ReplacePrompt {
     pub pending: Option<Replacement>,
     pub error: Option<String>,
+    pub users: ReplacementUsers,
 }
 
 impl ReplacePrompt {
-    pub fn confirmed(&mut self, ui: &mut Ui) -> bool {
+    pub fn confirmed(&mut self, ui: &mut Ui, icons: &Icons) -> bool {
         let Some(review) = &self.pending else {
             return false;
         };
@@ -33,7 +35,9 @@ impl ReplacePrompt {
             "Replace Content/{}{what}? This cannot be undone.",
             review.asset()
         );
-        match confirm_dialog(ui, ["Replace File?", &message, "Replace"]) {
+        match confirm_dialog_with(ui, ["Replace File?", &message, "Replace"], icons, |ui| {
+            self.users.show(ui, icons)
+        }) {
             Some(true) => true,
             Some(false) => {
                 self.pending = None;
@@ -44,8 +48,6 @@ impl ReplacePrompt {
     }
 }
 
-/// The most of a name that the button of a repair shows.
-const FIX_W: f32 = 160.0;
 /// Before the ending and after it.
 const PAD: f32 = 8.0;
 
@@ -73,32 +75,37 @@ impl NameRow<'_> {
         };
         let usual = place.free_name(&stem, &ending);
         let mut text = name.clone().unwrap_or_else(|| usual.clone());
-        // It can have been typed for another folder.
-        let problem = place.name_problem(&text, &ending);
-        let is_taken = problem == Some(TAKEN);
-        let free = is_taken.then(|| place.free_name(text.trim(), &ending));
-        let fix = free.as_ref().map(|free| {
-            let font = ui.style().fonts.body;
-            format!(
-                "Use {}",
-                ui.painter().elide(free, font, FIX_W, Elide::Middle)
-            )
-        });
-        let target = self.folder.join(format!("{}.{ending}", text.trim()));
-        let can_replace = is_taken
-            && target.symlink_metadata().is_ok_and(|it| it.is_file())
-            && target.canonicalize().ok() != self.source.canonicalize().ok();
-        let row = FormRow::new("File name")
+        FormRow::new("File name")
             .name("name")
             .help("What the copy is called in Content. Its ending stays")
             .label_width(self.label_w)
             .no_reset()
-            .warning(problem)
-            .fix(fix.as_deref())
-            .also_fix(can_replace.then_some("Replace…"))
-            .destructive_alternative();
-        let row = row.show(ui, |ui| name_field(ui, &mut text, &format!(".{ending}")));
-        if row.also_fix {
+            .show(ui, |ui| name_field(ui, &mut text, &format!(".{ending}")));
+        // It can have been typed for another folder.
+        let problem = place.name_problem(&text, &ending);
+        let is_taken = problem == Some(TAKEN);
+        let free = is_taken.then(|| place.free_name(text.trim(), &ending));
+        let target = self.folder.join(format!("{}.{ending}", text.trim()));
+        let can_replace = is_taken
+            && target.symlink_metadata().is_ok_and(|it| it.is_file())
+            && target.canonicalize().ok() != self.source.canonicalize().ok();
+        let (use_name, replace) = match &free {
+            Some(next) => below(ui, self.label_w, f32::MAX, |ui| {
+                ui.named("name", |ui| {
+                    super::dialogs_crusty::taken_name(ui, next, can_replace.then_some("Replace…"))
+                })
+            }),
+            None => {
+                if let Some(why) = problem {
+                    below(ui, self.label_w, f32::MAX, |ui| {
+                        Note::new(why).warning().show(ui)
+                    });
+                }
+                (false, false)
+            }
+        };
+        if replace {
+            self.replace.users = ReplacementUsers::default();
             match Replacement::review(self.root, self.source, &target) {
                 Ok(review) => self.replace.pending = Some(review),
                 Err(error) => self.replace.error = Some(error.to_string()),
@@ -113,10 +120,10 @@ impl NameRow<'_> {
             });
         }
         if problem.is_none() && *stem != *text && text == usual {
-            let there = format!("Saved as {usual}.{ending}. The old file stays.");
+            let there = format!("Will be saved as {usual}.{ending}. The original stays.");
             below(ui, self.label_w, f32::MAX, |ui| Note::new(&there).show(ui));
         }
-        if let Some(free) = free.filter(|_| row.fix) {
+        if let Some(free) = free.filter(|_| use_name) {
             text = free;
         }
         let problem = place.name_problem(&text, &ending);
@@ -140,7 +147,7 @@ fn name_field(ui: &mut Ui, name: &mut String, ending: &str) {
     ui.painter().text(at, ending, font, dim, None);
 }
 
-const TAKEN: &str = "Name already taken.";
+const TAKEN: &str = "This name is taken";
 
 struct Place<'a> {
     folder: &'a Path,

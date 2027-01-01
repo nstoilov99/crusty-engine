@@ -55,6 +55,7 @@ pub struct SaveAsDialog {
     /// Set to commit the save next frame.
     pub commit: Option<SaveAsCommit>,
     pub(super) replacing: Option<String>,
+    pub(super) users: super::dialogs_crusty::ReplacementUsers,
     /// True until the first frame has put the cursor in the filename.
     pub just_opened: bool,
     /// The conflict the last commit ran into, and the path it was for.
@@ -84,6 +85,7 @@ impl SaveAsDialog {
             filename: filename_of(initial_name),
             commit: None,
             replacing: None,
+            users: Default::default(),
             just_opened: true,
             conflict: None,
             own: beside.to_string(),

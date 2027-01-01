@@ -151,7 +151,16 @@ pub(super) struct ImportRows<'a> {
 
 impl ImportRows<'_> {
     /// As far apart as all rows, whatever the panel has between other things.
-    pub fn show(self, ui: &mut Ui, settings: &mut MeshImportSettings) {
+    pub(super) fn suggested_unit(
+        &self,
+        settings: &MeshImportSettings,
+    ) -> Option<(&'static str, f32)> {
+        let (_, unit) = strange_height(self.height(settings)?, settings.scale)?;
+        let unit = unit?;
+        Some((unit.label(), unit.scale()?))
+    }
+
+    pub fn show(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
         ui.vertical(|ui| {
             ui.set_spacing(GAP);
             self.rows(ui, settings);
@@ -313,7 +322,9 @@ impl ImportRows<'_> {
         };
         let (why, unit) = strange_height(height, settings.scale).unzip();
         let unit = unit.flatten();
-        let does = unit.map(|unit| format!("Use {}", unit.label()));
+        let does = unit
+            .filter(|_| self.was.is_some())
+            .map(|unit| format!("Use {}", unit.label()));
         let height = format_number(height, 1, 2);
         let row = self.row(
             "Height in the game",

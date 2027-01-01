@@ -39,6 +39,24 @@ impl App {
         if let Some(dialog) = &mut self.editor.scene.new_prefab {
             dialog.taken = taken;
         }
+        fn replacement(
+            scene: &mut SceneEditorState,
+        ) -> Option<(
+            String,
+            &mut rust_engine::engine::editor::dialogs_crusty::ReplacementUsers,
+        )> {
+            rust_engine::engine::editor::dialogs_crusty::replacement_to_check(
+                scene.save_as_dialog.as_mut(),
+                scene.import_dialog.as_mut(),
+                &mut scene.asset_browser,
+            )
+        }
+        if let Some((path, _)) = replacement(&mut self.editor.scene) {
+            let users = self.uses_of(&path);
+            if let Some((_, review)) = replacement(&mut self.editor.scene) {
+                review.set(users);
+            }
+        }
         let question = self.editor.scene.asset_browser.delete_confirmation.as_ref();
         let asked = question.filter(|it| it.users.is_none());
         if let Some(path) = asked.map(|it| it.path()) {

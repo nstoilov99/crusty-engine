@@ -4,7 +4,7 @@ pub mod action;
 mod commands;
 mod matching;
 
-pub use action::{CloseTarget, EditorAction};
+pub use action::{CloseTarget, EditorAction, SaveFile};
 
 use self::matching::{contains, match_word, Match};
 use super::asset_browser::AssetRegistry;

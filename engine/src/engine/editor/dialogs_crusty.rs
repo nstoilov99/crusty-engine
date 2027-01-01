@@ -5,12 +5,15 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::command_palette::EditorAction;
+use super::asset_browser::{AssetBrowserPanel, AssetUses};
+use super::command_palette::{CloseTarget, EditorAction, SaveFile};
+use super::dialogs::SaveChoice;
 use super::dialogs::{DialogButtons, DialogStack};
 use super::icons::{own_colors, paint_icon};
 use super::import_dialog::{ImportDialogAction, ImportDialogState};
 use super::import_name::NameRow;
 use super::import_settings::{ImportRows, ImportWhat};
+use super::input_editors_crusty::Icons;
 use super::make_prefab::NewPrefab;
 use super::path_field::{content_folder, Browse, PathField};
 use super::scene_tab::{SaveAsCommit, SaveAsConflict, SaveAsDialog};
@@ -22,6 +25,7 @@ use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::widgets::{Button, ButtonBar, FormRow, Label, Note, TextEdit, Window};
+use crusty_gui::widgets::{Checkbox, ScrollArea};
 
 /// Of the icon beside a question.
 const WARNING_SIZE: f32 = 16.0;
@@ -51,10 +55,85 @@ pub(super) fn message_lines(ui: &mut Ui, message: &str) {
     }
 }
 
+fn save_choices(ui: &mut Ui, choices: &mut [SaveChoice], icons: &Icons) {
+    use crate::engine::assets::AssetType;
+    const ROW: f32 = 28.0;
+    let style = ui.style();
+    ScrollArea::new(ROW * choices.len().min(9) as f32)
+        .inset(0.0)
+        .rows(ROW)
+        .spacing(0.0)
+        .show(ui, |ui| {
+            for (index, choice) in choices.iter_mut().enumerate() {
+                ui.row(ROW, |ui| {
+                    ui.name_next(&format!("file {}", index + 1));
+                    Checkbox::new(&mut choice.checked, "").show(ui);
+                    let icon = match choice.file {
+                        SaveFile::Project => "settings",
+                        SaveFile::Input => "input-mapping",
+                        SaveFile::Scene(_) if choice.path.is_empty() => "scene",
+                        _ => AssetType::icon_of(&choice.path),
+                    };
+                    let tile = ui.allocate(Vec2::splat(16.0));
+                    if let Some(icon) = icons.get(icon) {
+                        paint_icon(ui, *icon, tile.center(), 16.0, own_colors(false));
+                    }
+                    ui.add_space(6.0);
+                    let row = ui.allocate(Vec2::new(ui.available_size().x, ROW));
+                    let id = ui.alloc_id(("save choice", index));
+                    if ui.interact(id, row).clicked {
+                        choice.checked = !choice.checked;
+                    }
+                    let width = row.width() * 0.43;
+                    super::pick_list::name_text(
+                        ui,
+                        row.min.x,
+                        row,
+                        width,
+                        &choice.name,
+                        style.palette.text,
+                    );
+                    let path = if choice.path.is_empty() {
+                        "Untitled"
+                    } else {
+                        &choice.path
+                    };
+                    let room = row.width() - width - 8.0;
+                    let path = ui.painter().elide(
+                        path,
+                        style.fonts.body,
+                        room,
+                        crusty_gui::text::Elide::Start,
+                    );
+                    super::pick_list::line_text(
+                        ui,
+                        row.max.x - room,
+                        row,
+                        room,
+                        &path,
+                        style.palette.text_secondary,
+                    );
+                    if ui.contains_pointer(row) {
+                        crusty_gui::widgets::show_tooltip_for(
+                            ui,
+                            row,
+                            &format!("{}\n{}", choice.name, choice.path),
+                        );
+                    }
+                });
+            }
+        });
+    Note::new("Unchecked changes will be discarded when the editor closes.").show(ui);
+}
+
 /// Show the top dialog of the stack as a centered modal. Clicking a button
 /// pops the dialog and returns its bound actions.
-pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAction> {
-    let Some(dialog) = stack.top().cloned() else {
+pub fn dialog_stack_panel(
+    ui: &mut Ui,
+    stack: &mut DialogStack,
+    icons: &Icons,
+) -> Vec<EditorAction> {
+    let Some(dialog) = stack.top_mut() else {
         return Vec::new();
     };
 
@@ -69,15 +148,36 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
 
     // Its lines are files with what happened to them.
     let is_list = matches!(dialog.buttons, DialogButtons::RestoreDeleteLater);
-    let width = if is_list { 460.0 } else { 360.0 };
+    let width = if !dialog.choices.is_empty() {
+        520.0
+    } else if is_list {
+        460.0
+    } else {
+        360.0
+    };
     let mut open = true;
-    let multiple = dialog.message.lines().count() > 1;
+    let multiple = !dialog.choices.is_empty();
     if matches!(dialog.buttons, DialogButtons::SaveDiscardCancel) {
         ui.name_next("Save Changes?");
     }
     let window = dialog_window(&dialog.title, width).open(&mut open);
     window.show(ui, |ui| {
-        message_lines(ui, &dialog.message);
+        if multiple {
+            save_choices(ui, &mut dialog.choices, icons);
+        } else {
+            message_lines(ui, &dialog.message);
+        }
+        let skipped: Vec<_> = dialog
+            .choices
+            .iter()
+            .filter(|row| !row.checked)
+            .map(|row| row.file.clone())
+            .collect();
+        let count = dialog.choices.len() - skipped.len();
+        if multiple {
+            dialog.actions.primary =
+                Some(EditorAction::SaveAndClose(CloseTarget::AppExcept(skipped)));
+        }
         ui.add_space(12.0);
         let actions = &dialog.actions;
         // In the order in which a bar counts them: first the one at the left.
@@ -89,7 +189,7 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
             DialogButtons::Does(what) => (
                 ButtonBar::new()
                     .right(Button::new("Cancel"))
-                    .right(Button::new(what).primary()),
+                    .right(Button::new(what).danger_outline()),
                 vec![&actions.cancel, &actions.primary],
             ),
             DialogButtons::SaveDiscardCancel => (
@@ -101,9 +201,17 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
                     )
                     .right(Button::new("Cancel"))
                     .right(
-                        Button::new(if multiple { "Save All" } else { "Save" })
-                            .name("Save")
-                            .primary(),
+                        Button::new(if multiple {
+                            format!("Save {count}")
+                        } else {
+                            "Save".to_string()
+                        })
+                        .blocked(
+                            (multiple && count == 0)
+                                .then_some("Choose a file to save or discard all changes"),
+                        )
+                        .name("Save")
+                        .primary(),
                     ),
                 vec![&actions.secondary, &actions.cancel, &actions.primary],
             ),
@@ -151,7 +259,7 @@ pub(super) fn confirm_dialog_with(
     confirm(ui, texts, Some(icons), more)
 }
 
-fn confirm(
+pub(super) fn confirm(
     ui: &mut Ui,
     [title, message, does]: [&str; 3],
     deletion: Option<&HashMap<String, TextureId>>,
@@ -219,9 +327,11 @@ pub(super) enum NameState {
     Incomplete,
     /// It cannot be had, for the reason to show.
     Blocked(String),
-    /// Something else has it, and the question to show asks to replace that.
+    /// Suggested name. A file or layout needs confirmation before overwriting it.
     Taken(String),
-    SceneTaken(String, String),
+    /// A target that cannot safely be overwritten, such as a prefab.
+    Suggest(String),
+    SceneTaken(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -276,6 +386,32 @@ fn question_with_name<D>(
 ) -> Option<NameAnswer> {
     let mut answer = None;
     let mut open = true;
+    let replacing = Id::new("replace named item").with(title);
+    let (name, first) = field(dialog);
+    let pending = ui.ctx_mut().memory.data_remove::<String>(replacing);
+    if let Some(item) = pending.filter(|item| !*first && item == name) {
+        let file = browse.is_some();
+        let title = if file {
+            "Replace File?"
+        } else {
+            "Replace Layout?"
+        };
+        let question = format!("Replace “{item}”? This cannot be undone.");
+        let icons = Icons::new();
+        return match confirm(
+            ui,
+            [title, &question, "Replace"],
+            file.then_some(&icons),
+            |_| {},
+        ) {
+            Some(true) => Some(NameAnswer::Replace),
+            Some(false) => None,
+            None => {
+                ui.ctx_mut().memory.data_insert(replacing, item);
+                None
+            }
+        };
+    }
     let (width, label_w) = match above {
         Some(_) => (460.0, SAVE_LABEL_W),
         None => (360.0, 0.0),
@@ -317,7 +453,24 @@ fn question_with_name<D>(
         }
         ui.add_space(4.0);
         below(ui, label_w, f32::MAX, |ui| match &state {
-            NameState::Blocked(text) | NameState::Taken(text) | NameState::SceneTaken(text, _) => {
+            NameState::SceneTaken(next) | NameState::Taken(next) | NameState::Suggest(next) => {
+                let can_replace = !matches!(state, NameState::Suggest(_));
+                let (use_name, replace) = taken_name(ui, next, can_replace.then_some("Replace"));
+                if use_name {
+                    *field(dialog).0 = next.clone();
+                }
+                if replace {
+                    if matches!(state, NameState::SceneTaken(_)) {
+                        answer = Some(NameAnswer::Replace);
+                    } else {
+                        ui.ctx_mut()
+                            .memory
+                            .data_insert(replacing, field(dialog).0.clone());
+                        ui.ctx_mut().clear_focus();
+                    }
+                }
+            }
+            NameState::Blocked(text) => {
                 Note::new(text).warning().show(ui);
             }
             NameState::Goes(path) => {
@@ -326,43 +479,41 @@ fn question_with_name<D>(
             NameState::Free | NameState::Incomplete => {}
         });
         ui.add_space(4.0);
-        if let NameState::SceneTaken(_, next) = &state {
-            let font = ui.style().fonts.body;
-            let name = ui
-                .painter()
-                .elide(next, font, 112.0, crusty_gui::text::Elide::Middle);
-            let bar = ButtonBar::new()
-                .left(Button::new(format!("Use {name}")).tooltip(next))
-                .left(Button::new("Replace…").name("Replace").danger_outline())
-                .right(Button::new("Cancel"))
-                .right(
-                    Button::new(does)
-                        .primary()
-                        .blocked(Some("Choose a free name or confirm replacement")),
-                );
-            match bar.show(ui) {
-                Some(0) => *field(dialog).0 = next.clone(),
-                Some(1) => answer = Some(NameAnswer::Replace),
-                Some(2) => answer = Some(NameAnswer::Cancel),
-                _ => {}
-            }
-            return;
-        }
-        let (button, gives) = match state {
-            NameState::Taken(_) => (Button::new("Replace").danger_outline(), NameAnswer::Replace),
-            _ => {
-                let save = Button::new(does).primary().enabled(free);
-                (save, NameAnswer::Save)
-            }
-        };
+        let button = Button::new(does).primary().enabled(free);
         let bar = ButtonBar::new().right(Button::new("Cancel")).right(button);
         match bar.show(ui) {
             Some(0) => answer = Some(NameAnswer::Cancel),
-            Some(_) => answer = Some(gives),
+            Some(_) => answer = Some(NameAnswer::Save),
             None => {}
         }
     });
     answer.or((!open).then_some(NameAnswer::Cancel))
+}
+
+/// The alternatives stay below the field, leaving the footer for Cancel and Save.
+pub(super) fn taken_name(ui: &mut Ui, next: &str, replace: Option<&'static str>) -> (bool, bool) {
+    Note::new("This name is taken").warning().show(ui);
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.set_spacing(8.0);
+        let font = ui.style().fonts.body;
+        let width = (ui.available_size().x - 146.0).max(64.0);
+        let name = ui
+            .painter()
+            .elide(next, font, width, crusty_gui::text::Elide::Middle);
+        let use_name = Button::new(format!("Use {name}"))
+            .tooltip(next)
+            .show(ui)
+            .clicked;
+        let replace = replace.is_some_and(|id| {
+            Button::new("Replace…")
+                .name(id)
+                .danger_outline()
+                .show(ui)
+                .clicked
+        });
+        (use_name, replace)
+    })
 }
 
 /// A row of a dialog that saves something.
@@ -370,12 +521,69 @@ fn save_row(label: &str) -> FormRow<'_> {
     FormRow::new(label).label_width(SAVE_LABEL_W).no_reset()
 }
 
+/// Collected once per confirmation, including unsaved edits in other tabs.
+#[derive(Clone, Debug, Default)]
+pub struct ReplacementUsers {
+    names: Option<Vec<String>>,
+    pictures: HashMap<String, &'static str>,
+    unreadable: usize,
+}
+
+impl ReplacementUsers {
+    pub fn set(&mut self, uses: AssetUses) {
+        self.unreadable = uses.unreadable;
+        self.pictures = uses.pictures();
+        self.names = Some(uses.names());
+    }
+
+    pub(super) fn show(&self, ui: &mut Ui, icons: &Icons) {
+        if let Some(users) = self.names.as_ref().filter(|names| !names.is_empty()) {
+            super::asset_browser_crusty::used_by(ui, users, &self.pictures, icons);
+        }
+        if self.unreadable > 0 {
+            Note::new(&format!(
+                "Couldn’t check {} files for references.",
+                self.unreadable
+            ))
+            .warning()
+            .show(ui);
+        }
+    }
+}
+
+pub fn replacement_to_check<'a>(
+    scene: Option<&'a mut SaveAsDialog>,
+    model: Option<&'a mut ImportDialogState>,
+    browser: &'a mut AssetBrowserPanel,
+) -> Option<(String, &'a mut ReplacementUsers)> {
+    if let Some(scene) = scene {
+        if let Some(path) = &scene.replacing {
+            return scene
+                .users
+                .names
+                .is_none()
+                .then(|| (path.clone(), &mut scene.users));
+        }
+    }
+    let prompt = model.map_or(&mut browser.replace, |model| &mut model.replace);
+    let path = prompt.pending.as_ref()?.asset();
+    prompt
+        .users
+        .names
+        .is_none()
+        .then(|| (path.to_owned(), &mut prompt.users))
+}
+
 /// Save Scene As: folder and filename entry. Sets `dlg.commit` on Save, Replace or Enter;
 /// returns true when the dialog should close without saving (Cancel/Escape).
-pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
+pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog, icons: &Icons) -> bool {
     if let Some(path) = dlg.replacing.as_ref() {
         let question = format!("Replace Content/{path}? This cannot be undone.");
-        if let Some(yes) = confirm_dialog(ui, ["Replace File?", &question, "Replace"]) {
+        if let Some(yes) =
+            confirm_dialog_with(ui, ["Replace File?", &question, "Replace"], icons, |ui| {
+                dlg.users.show(ui, icons)
+            })
+        {
             if yes && dlg.relative_path().as_ref() == Some(path) {
                 dlg.commit = Some(SaveAsCommit::Replace);
             }
@@ -410,11 +618,11 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
             } else if conflict.is_some() || dlg.replaces(&path, asset_source::exists) {
                 let why = format!("Content/{path} already exists.");
                 match dlg.free_name(asset_source::exists) {
-                    Some(next) => NameState::SceneTaken(why, next),
+                    Some(next) => NameState::SceneTaken(next),
                     None => NameState::Blocked(why),
                 }
             } else {
-                NameState::Goes(format!("Content/{path}"))
+                NameState::Goes(format!("Will be saved as Content/{path}"))
             }
         },
     );
@@ -422,6 +630,7 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog) -> bool {
         Some(NameAnswer::Save) => dlg.commit = Some(SaveAsCommit::Save),
         Some(NameAnswer::Replace) => {
             dlg.replacing = dlg.relative_path();
+            dlg.users = ReplacementUsers::default();
             ui.ctx_mut().clear_focus();
         }
         Some(NameAnswer::Cancel) => return true,
@@ -441,8 +650,16 @@ pub fn new_prefab_panel(ui: &mut Ui, dialog: &mut NewPrefab) -> bool {
         |dialog| match dialog.path() {
             None => NameState::Incomplete,
             Some(path) => match dialog.taken {
+                Some(_) if asset_source::exists(&path) => {
+                    let (folder, file) = path.rsplit_once('/').unwrap_or(("", &path));
+                    let base = file.trim_end_matches(".prefab");
+                    let next = asset_source::free_file_name(base, "prefab", |name| {
+                        asset_source::exists(&format!("{folder}/{name}"))
+                    });
+                    NameState::Suggest(next.trim_end_matches(".prefab").into())
+                }
                 Some(why) => NameState::Blocked(format!("Content/{path} {why}.")),
-                None => NameState::Goes(format!("Content/{path}")),
+                None => NameState::Goes(format!("Will be saved as Content/{path}")),
             },
         },
     );
@@ -451,7 +668,11 @@ pub fn new_prefab_panel(ui: &mut Ui, dialog: &mut NewPrefab) -> bool {
 }
 
 /// Import a model: what is in the file, how to read it, and where it goes.
-pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> ImportDialogAction {
+pub fn import_dialog_panel(
+    ui: &mut Ui,
+    state: &mut ImportDialogState,
+    icons: &Icons,
+) -> ImportDialogAction {
     let confirming = state.replace.pending.is_some();
     let title = match state.source_files.len() {
         0 | 1 => format!("Import {}", state.current_file_name()),
@@ -477,15 +698,15 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
         let name = state.current_file_name();
         let preview = state.preview.as_ref();
         let has_clips = preview.is_some_and(|preview| preview.animation_count > 0);
-        ImportRows {
+        let rows = ImportRows {
             id: Id::new("import of").with((&name, state.current_file_index)),
             source: &name,
             what: if has_clips { &ImportWhat::ALL } else { &[] },
             size: preview.map(|preview| preview.size),
             was: None,
             label_w: IMPORT_LABEL_W,
-        }
-        .show(ui, &mut state.settings);
+        };
+        rows.show(ui, &mut state.settings);
 
         let why = "It has to be a folder in Content";
         let folder = row("Folder", "A folder in Content").name("folder");
@@ -517,17 +738,40 @@ pub fn import_dialog_panel(ui: &mut Ui, state: &mut ImportDialogState) -> Import
             }
         }
         ui.add_space(4.0);
-        let imports = Button::new("Import").primary();
-        let imports = imports.blocked(result.as_ref().err().copied());
-        let bar = ButtonBar::new().right(Button::new("Cancel")).right(imports);
-        match bar.show(ui) {
+        let fix = rows.suggested_unit(&state.settings);
+        let bar = ButtonBar::new().right(Button::new("Cancel"));
+        let import = Button::new("Import").blocked(result.as_ref().err().copied());
+        let Some((unit, scale)) = fix else {
+            match bar.right(import.primary()).show(ui) {
+                Some(0) => action = ImportDialogAction::Cancel,
+                Some(_) => action = ImportDialogAction::Import(result.unwrap_or_default()),
+                None => {}
+            }
+            return;
+        };
+        // A valid but very large model can still be imported at its original scale.
+        let bar = if result.is_ok() {
+            bar.right(import)
+        } else {
+            bar
+        };
+        let use_unit = Button::new(format!("Use {unit}")).primary();
+        match bar.right(use_unit).show(ui) {
             Some(0) => action = ImportDialogAction::Cancel,
-            Some(_) => action = ImportDialogAction::Import(result.unwrap_or_default()),
+            Some(1) if result.is_ok() => {
+                action = ImportDialogAction::Import(result.unwrap_or_default())
+            }
+            Some(_) => {
+                state.settings.scale = scale;
+                ui.ctx_mut()
+                    .memory
+                    .data_remove::<f32>(rows.id.with("own scale"));
+            }
             None => {}
         }
     });
     if confirming {
-        return if state.replace.confirmed(ui) {
+        return if state.replace.confirmed(ui, icons) {
             ImportDialogAction::Import(None)
         } else {
             ImportDialogAction::None

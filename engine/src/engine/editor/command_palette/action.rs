@@ -103,10 +103,21 @@ pub enum CloseTarget {
     Nothing,
     /// The whole application.
     App,
+    /// Save all except the files explicitly unchecked, even across a Save As prompt.
+    AppExcept(Vec<SaveFile>),
     Scene(SceneId),
     /// An asset document: the editor that holds it, and its key there.
     Document {
         kind: SecondaryWindowKind,
         key: String,
     },
+}
+
+/// Stable across tab switches, name changes and a Save As while exiting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaveFile {
+    Scene(SceneId),
+    Document(SecondaryWindowKind, String),
+    Project,
+    Input,
 }
