@@ -1,4 +1,5 @@
 use glam::DVec3;
+use std::f64::consts::FRAC_1_SQRT_2;
 
 use crate::math::{Pos2, round_to_interval, world_to_screen};
 
@@ -17,8 +18,13 @@ pub(crate) struct ScaleParams {
     pub transform_kind: TransformKind,
 }
 
+/// How far the pointer goes, in points, for twice the size with the handle of all axes.
+const DOUBLE: f64 = 100.0;
+
 #[derive(Default, Debug, Copy, Clone)]
 pub(crate) struct ScaleState {
+    /// Where the pointer was pressed, and how far from the middle that is.
+    start: Pos2,
     start_delta: f64,
 }
 
@@ -40,6 +46,7 @@ impl SubGizmoKind for Scale {
 
         let start_delta = distance_from_origin_2d(subgizmo, ray.screen_pos)?;
 
+        subgizmo.state.start = ray.screen_pos;
         subgizmo.state.start_delta = start_delta;
 
         if pick_result.picked {
@@ -50,11 +57,15 @@ impl SubGizmoKind for Scale {
     }
 
     fn update(subgizmo: &mut ScaleSubGizmo, ray: Ray) -> Option<GizmoResult> {
-        // What the pointer did since the press, so a press alone is no change: also at the very
-        // centre, and with a step that 1 is no multiple of.
-        let start = subgizmo.state.start_delta;
-        let moved = distance_from_origin_2d(subgizmo, ray.screen_pos)? - start;
-        let mut delta = moved / start.max(1.0);
+        // What the pointer did since the press, so a press alone is no change, also with a step
+        // that 1 is no multiple of.
+        let ScaleState { start, start_delta } = subgizmo.state;
+        let mut delta = if subgizmo.direction == GizmoDirection::View {
+            grown_by_all(start, ray.screen_pos)
+        } else {
+            let to = distance_from_origin_2d(subgizmo, ray.screen_pos)?;
+            grown_by_one(start_delta, to, subgizmo.config.visuals.gizmo_size as f64)
+        };
 
         if subgizmo.config.snapping {
             delta = round_to_interval(delta, subgizmo.config.snap_scale as f64);
@@ -92,6 +103,20 @@ impl SubGizmoKind for Scale {
     }
 }
 
+/// What all axes grow by. They are pressed in the middle, which no distance can be a part of: the
+/// way counts, up and to the right for larger and back for smaller.
+fn grown_by_all(from: Pos2, to: Pos2) -> f64 {
+    let (right, up) = ((to.x - from.x) as f64, (from.y - to.y) as f64);
+    let way = (right + up) * FRAC_1_SQRT_2;
+    (way / DOUBLE).exp2() - 1.0
+}
+
+/// What one axis or two grow by while the pointer goes this far from the middle. Pressed close to
+/// it, it is as if at the end of a handle: a few points must not be many times the size.
+fn grown_by_one(from: f64, to: f64, handle: f64) -> f64 {
+    (to - from) / from.max(handle)
+}
+
 fn is_axis(subgizmo: &ScaleSubGizmo) -> bool {
     subgizmo.transform_kind == TransformKind::Axis
 }
@@ -104,4 +129,30 @@ fn distance_from_origin_2d<T: SubGizmoKind>(
     let gizmo_pos = world_to_screen(viewport, subgizmo.config.mvp, DVec3::new(0.0, 0.0, 0.0))?;
 
     Some(cursor_pos.distance(gizmo_pos) as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_axes_grow_up_and_to_the_right_and_shrink_the_other_way() {
+        let from = Pos2::new(400.0, 300.0);
+        let side = 100.0 * std::f32::consts::FRAC_1_SQRT_2;
+        let size = |x: f32, y: f32| 1.0 + grown_by_all(from, Pos2::new(400.0 + x, 300.0 + y));
+        assert!((size(side, -side) - 2.0).abs() < 1e-5);
+        assert!((size(-side, side) - 0.5).abs() < 1e-5);
+        assert!(size(40.0, 0.0) > 1.0 && size(0.0, -40.0) > 1.0);
+        assert!(size(-40.0, 0.0) < 1.0 && size(0.0, 40.0) < 1.0);
+        assert_eq!(size(0.0, 0.0), 1.0);
+        // The 50 px that made it 50 times as large.
+        assert!((1.3..1.5).contains(&size(40.0, -30.0)));
+    }
+
+    #[test]
+    fn one_axis_grows_by_its_handle_when_pressed_close_to_the_middle() {
+        assert_eq!(grown_by_one(2.0, 47.0, 90.0), 0.5);
+        assert_eq!(grown_by_one(180.0, 270.0, 90.0), 0.5);
+        assert_eq!(grown_by_one(2.0, 2.0, 90.0), 0.0);
+    }
 }
