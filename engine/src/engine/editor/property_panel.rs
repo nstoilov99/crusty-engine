@@ -210,8 +210,8 @@ pub(super) struct Bar<'a> {
     /// A small button at its end while it is open, which does something with all of its rows:
     /// `Show fewer`. Scripts call it `more`. See [`Section::is_asked`].
     pub button: Option<&'a str>,
-    /// While it is open it is never above the top of the panel, also when its rows are. What comes
-    /// after it is drawn [`below`] it.
+    /// While it is open and one of its rows is in sight, it is at the top of the panel: what comes
+    /// after its rows pushes it out. Its rows are [`whole_row`]s.
     pub stays: bool,
     /// A button for its menu, with this picture. See [`Section::opens_menu`].
     pub more: Option<Option<TextureId>>,
@@ -231,6 +231,8 @@ pub(super) struct Section<'a> {
     row: Rect,
     /// The place where it is drawn, for one that [`stays`](Bar::stays).
     drawn: Rect,
+    /// Where such a one keeps how high its rows are.
+    height: Option<Id>,
     /// Below the button of its menu, when that was clicked.
     clicked: Option<Pos2>,
     /// Its [`button`](Bar::button) was clicked.
@@ -277,9 +279,15 @@ impl<'a> Bar<'a> {
         // Before `interact`, which itself creates the memory entry.
         let known = ui.ctx().memory.get(id).map(|it| it.bool_state);
         let is_new = known.is_none();
-        let down = match self.stays && known.unwrap_or(self.is_open) {
-            true => (ui.clip_rect().min.y - place.min.y).max(0.0),
-            false => 0.0,
+        let height = self.stays.then(|| id.with("height"));
+        let down = match height.filter(|_| known.unwrap_or(self.is_open)) {
+            Some(height) => {
+                // Of the frame before. Not known yet: its rows were not there.
+                let rows = ui.ctx_mut().memory.data_get_mut::<f32>(height);
+                let rows = rows.map_or(0.0, |it| *it);
+                (ui.clip_rect().min.y - place.min.y).clamp(0.0, rows)
+            }
+            None => 0.0,
         };
         let row = place.translate(Vec2::new(0.0, down));
         // The button of the menu is where the arrows of the rows are, and no part of what
@@ -387,6 +395,7 @@ impl<'a> Bar<'a> {
             is_open,
             row: place,
             drawn: row,
+            height,
             clicked: clicked.then_some(below),
             is_asked,
         }
@@ -394,8 +403,8 @@ impl<'a> Bar<'a> {
 }
 
 impl Section<'_> {
-    /// Where it is, if it stays at the top and its own place is above that: for [`below`].
-    pub fn stuck(&self) -> Option<Rect> {
+    /// Where it is, if it stays at the top and its own place is above that.
+    fn stuck(&self) -> Option<Rect> {
         (self.is_open && self.drawn != self.row).then_some(self.drawn)
     }
 
@@ -436,7 +445,7 @@ impl Section<'_> {
             padding: Vec2::ZERO,
             spacing,
         };
-        let stuck = self.stuck();
+        let (stuck, top) = (self.stuck(), ui.cursor().y);
         let (_, used) = below(ui, stuck, |ui| {
             ui.named(self.name, |ui| {
                 ui.run_at(place, Direction::TopDown, id, options, body)
@@ -444,24 +453,42 @@ impl Section<'_> {
         });
         ui.allocate(Vec2::new(left + used.width(), used.height()));
         ui.add_space(2.0);
+        if let Some(id) = self.height {
+            let rows = ui.cursor().y - top;
+            ui.ctx_mut().memory.data_insert(id, rows);
+        }
     }
 }
 
 /// Draws `rest` below a bar that stays at the top: nothing of it is over the bar `stuck`, or under it
 /// for the pointer.
-pub(super) fn below<R>(ui: &mut Ui, stuck: Option<Rect>, rest: impl FnOnce(&mut Ui) -> R) -> R {
+fn below<R>(ui: &mut Ui, stuck: Option<Rect>, rest: impl FnOnce(&mut Ui) -> R) -> R {
     let Some(bar) = stuck else {
         return rest(ui);
     };
     let view = ui.clip_rect();
-    let top = Pos2::new(view.min.x, bar.max.y.min(view.max.y));
-    let clip = Rect::from_min_max(top, view.max);
+    let top = Pos2::new(view.min.x, bar.max.y.clamp(view.min.y, view.max.y));
+    clipped(ui, Rect::from_min_max(top, view.max), rest)
+}
+
+fn clipped<R>(ui: &mut Ui, clip: Rect, body: impl FnOnce(&mut Ui) -> R) -> R {
+    let view = ui.clip_rect();
     ui.set_clip(clip);
     ui.ctx_mut().paint.push(PaintCmd::PushClip(clip));
-    let result = rest(ui);
+    let result = body(ui);
     ui.set_clip(view);
     ui.ctx_mut().paint.push(PaintCmd::PopClip);
     result
+}
+
+/// A row below a bar that [`stays`](Bar::stays). One that begins under the bar is not there, and only
+/// has its room: half a label says nothing, and numbers without theirs look like those of the bar.
+pub(super) fn whole_row<R>(ui: &mut Ui, row: impl FnOnce(&mut Ui) -> R) -> R {
+    let view = ui.clip_rect();
+    match ui.cursor().y < view.min.y {
+        true => clipped(ui, Rect::from_min_max(view.max, view.max), row),
+        false => row(ui),
+    }
 }
 
 /// What a click opens (▶) or closes (▼), drawn like in the hierarchy.
