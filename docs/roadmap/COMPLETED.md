@@ -5804,7 +5804,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **`OnlinePlayer` and `active_cast_of`** in `game_client_net` name somebody by the bare `entity_id`. That is enough for one connection; M17.3, which has several, gives them the `NetId`.
 
 ### M17.3 Seeing across a seam
-**Status:** ✅ **Complete** (@DATE@), in [#212](https://github.com/nstoilov99/crusty-engine/pull/212) (what the others need), [#213](https://github.com/nstoilov99/crusty-engine/pull/213) (the links) and [#@PR3@](https://github.com/nstoilov99/crusty-engine/pull/@PR3@) (the load tests). Closes CRU-179.
+**Status:** ✅ **Complete** (2026-12-31), in [#212](https://github.com/nstoilov99/crusty-engine/pull/212) (what the others need), [#213](https://github.com/nstoilov99/crusty-engine/pull/213) (the links) and [#@PR3@](https://github.com/nstoilov99/crusty-engine/pull/@PR3@) (the load tests). Closes CRU-179.
 
 **Goal:** a player near a border sees the other side as if there were none.
 
@@ -5832,8 +5832,8 @@ collision and at times the ground. That is not the gate's number, which counts o
 | Pacing along a border opens and closes nothing | ✅ Live, the same |
 | A neighbour that goes away or refuses the login, and comes back | ✅ Live, the same, with a proxy between client and server |
 | Two game clients on two sides, by script | ✅ Live on the agent machine, on virtual screens: each shows both characters, and one walks in both windows |
-| 250 bots around one border: age of the others p95 at most 250 ms | @SEAM@ |
-| 500 bots along the borders of four zones: late inputs at most 1% | @SEAMS@ |
+| 250 bots around one border: age of the others p95 at most 250 ms | ✅ `server-gate seam-250`, 5 minutes on the agent machine: 51 ms. Nobody was missing for longer than 204 ms, which is one look, or was there twice |
+| 500 bots along the borders of four zones: late inputs at most 1% | ✅ `server-gate seams-500`, 5 minutes, the same: 0%. Links were opened 3,240 times, and the players behind them were there after 52 ms (p95) and at most 99 ms. Server 2.0 cores and 1,366 MiB, bots 4.9 cores. No second computer is needed |
 | `uniform-250` as before | @UNIFORM@ |
 | Over a real network, with real delays | **Not run** |
 
