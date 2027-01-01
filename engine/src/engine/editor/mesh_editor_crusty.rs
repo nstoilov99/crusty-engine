@@ -9,7 +9,7 @@ use super::mesh_editor::{BindPose, MeshEditorData, MeshPreviewState, MeshView};
 use super::preview_stage::{floor_button, floor_switch, frame_button, stage, view_menu, VIEW_W};
 use super::property_panel::Bar;
 use super::read_rows::{axis_slot, read_out, slot, Piece};
-use super::row_layout::{label_width, End, END_W, FIELD_H, GAP};
+use super::row_layout::{draw_label, label_width, End, LabelOf, END_W, FIELD_H, GAP};
 use super::rows::{cell_widths, common_decimals};
 use crate::engine::assets::{asset_source::file_name, UpAxis};
 use crate::engine::assets::{
@@ -24,7 +24,7 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
     context_menu_at, format_number, group_digits, show_tooltip_for, Button, ButtonBar, EmptyState,
-    FormRow, Label, Note, Popup,
+    Label, Note, Popup,
 };
 use glam::Vec3;
 use std::collections::HashMap;
@@ -325,29 +325,36 @@ fn about(ui: &mut Ui, bind: &BindPose) {
     ] {
         fact(ui, label, &group_digits(count as u64));
     }
-    let row = FormRow::new("Size in meters")
-        .help("In the game, along each axis")
-        .label_width(label_width(ui.available_size().x));
-    row.show(ui, |ui| {
-        let room = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
-        let (each, last) = cell_widths(room.width(), 3);
-        let size = bind.size.to_array();
-        let digits = common_decimals(ui, &size, each).unwrap_or(1);
-        for (i, name) in ["X", "Y", "Z"].into_iter().enumerate() {
-            let left = room.min.x + (each + GAP) * i as f32;
-            let width = if i == 2 { last } else { each };
-            let cell = Rect::from_min_size(Pos2::new(left, room.min.y), Vec2::new(width, FIELD_H));
-            slot(ui, cell);
-            let inner = axis_slot(ui, cell, name);
-            ui.name_next(name);
-            let shown = format_number(size[i], digits, digits);
-            let piece = Piece::new(&shown, FontFamily::Mono, ui.style().palette.text);
-            read_out(ui, inner, &[piece], &shown);
-            if ui.contains_pointer(cell) {
-                ui.tooltip_for(cell, &format!("{name}  {} m", size[i]));
-            }
+    let whole = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
+    let label = LabelOf {
+        text: "Size",
+        mark: "",
+        unit: "m",
+        help: "In the game, along each axis",
+        more: "",
+        is_changed: false,
+    };
+    let start = label_width(whole.width());
+    draw_label(ui, whole, whole, label, start);
+    let fields = Pos2::new(whole.min.x + start, whole.min.y);
+    let room = Rect::from_min_max(fields, whole.max - Vec2::new(END_W, 0.0));
+    let (each, last) = cell_widths(room.width(), 3);
+    let size = bind.size.to_array();
+    let digits = common_decimals(ui, &size, each).unwrap_or(1);
+    for (i, name) in ["X", "Y", "Z"].into_iter().enumerate() {
+        let left = room.min.x + (each + GAP) * i as f32;
+        let width = if i == 2 { last } else { each };
+        let cell = Rect::from_min_size(Pos2::new(left, room.min.y), Vec2::new(width, FIELD_H));
+        slot(ui, cell);
+        let inner = axis_slot(ui, cell, name);
+        ui.name_next(name);
+        let shown = format_number(size[i], digits, digits);
+        let piece = Piece::new(&shown, FontFamily::Mono, ui.style().palette.text);
+        read_out(ui, inner, &[piece], &shown);
+        if ui.contains_pointer(cell) {
+            ui.tooltip_for(cell, &format!("{name}  {} m", size[i]));
         }
-    });
+    }
 }
 
 /// Reads the file again, or takes back what was changed of the settings.

@@ -486,7 +486,7 @@ mod tests {
         };
         let bottom = 100.0;
         let above = field(64.0, 24.0);
-        assert_eq!(sliver_top(&[above.clone()], bottom), None);
+        assert_eq!(sliver_top(std::slice::from_ref(&above), bottom), None);
         let rows = [above.clone(), field(96.0, 24.0)];
         assert_eq!(sliver_top(&rows, bottom), Some(96.0));
         // The line under the last bar is no row.
