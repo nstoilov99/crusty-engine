@@ -27,7 +27,9 @@ pub(super) fn group_is_open(ui: &mut Ui, id: Id, name: &str, title: &str, initia
     let left = ui.cursor().x;
     let mut row = ui.horizontal(|ui| {
         ui.add_space(14.0);
-        SectionTitle::new(title).show(ui)
+        SectionTitle::new(title)
+            .max_width(SECTION_W - 14.0)
+            .show(ui)
     });
     row.min.x = left;
     let first = ui.ctx().memory.get(id).is_none();
@@ -59,6 +61,7 @@ pub(super) const NUMBER_W: f32 = LIST_W;
 /// Of a list, a path or a short text.
 pub(super) const LIST_W: f32 = 240.0;
 pub(super) const CHOICE_W: f32 = 360.0;
+const SECTION_W: f32 = LABEL_W + CHOICE_W + 32.0;
 /// Between two rows.
 pub(super) const GAP: f32 = 4.0;
 /// A number with a longer range than this has no line for it, as in the Inspector.
@@ -304,7 +307,7 @@ impl<'a> Rows<'a> {
             });
             return;
         }
-        let bar = SectionTitle::new(title);
+        let bar = SectionTitle::new(title).max_width(SECTION_W);
         let bar = match self.pass {
             Found::ByName => bar,
             Found::ByHelp => bar.note("in an explanation"),
@@ -549,7 +552,7 @@ impl<'a> Rows<'a> {
         self.value = label(*value).into();
         let back = self.row(ui, words, *value != default, say, |ui| {
             let width = ui.available_size().x.min(CHOICE_W);
-            choice_in(ui, &id, width, value, options, &label);
+            choice_in(ui, &id, width, width.min(LIST_W), value, options, &label);
             *value != default
         });
         if back {
@@ -621,7 +624,10 @@ fn highlight_target(ui: &mut Ui, label: &str, goes_here: bool) {
     if let Some(&until) = ui.ctx().memory.data_get::<f64>(id) {
         if until > now {
             let style = ui.style();
-            let size = Vec2::new(ui.available_size().x, style.metrics.control_height);
+            let size = Vec2::new(
+                ui.available_size().x.min(SECTION_W),
+                style.metrics.control_height,
+            );
             let rect = Rect::from_min_size(ui.cursor(), size);
             ui.painter().rect_filled(
                 rect.expand(2.0),
@@ -710,14 +716,15 @@ pub(super) fn choice<T: Copy + PartialEq>(
     label: impl Fn(T) -> &'static str,
 ) {
     let room = ui.available_size().x;
-    choice_in(ui, id, room, value, options, label);
+    choice_in(ui, id, room, room, value, options, label);
 }
 
 /// [`choice`] that is `room` wide.
-pub(super) fn choice_in<T: Copy + PartialEq>(
+fn choice_in<T: Copy + PartialEq>(
     ui: &mut Ui,
     id: &str,
     room: f32,
+    list_w: f32,
     value: &mut T,
     options: &[T],
     label: impl Fn(T) -> &'static str,
@@ -745,7 +752,7 @@ pub(super) fn choice_in<T: Copy + PartialEq>(
     }
     ComboBox::new(id)
         .selected_text(label(*value))
-        .width(room.min(LIST_W))
+        .width(list_w)
         .show_ui(ui, |ui| {
             for option in options {
                 SelectableValue::new(value, *option, label(*option)).show(ui);

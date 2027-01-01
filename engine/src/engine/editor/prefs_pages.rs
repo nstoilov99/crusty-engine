@@ -41,7 +41,6 @@ pub(super) fn show(
     general(ui, rows, prefs, &default);
     play(ui, rows, &mut prefs.play, &default.play);
     frames(ui, rows, vsync, waits_for_restart);
-    panels(ui, rows, prefs, &default);
     rows.page(1);
     viewport(ui, rows, prefs, &default);
     rows.page(2);
@@ -116,7 +115,6 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
         "What is behind a menu or a list shines through it",
     ];
     rows.check(ui, words, &mut p.popover_translucent, d.popover_translucent);
-    rows.section("Start");
     let words = [
         "Show the start screen",
         "Show the recent scenes when the editor starts",
@@ -124,6 +122,18 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     rows.check(ui, words, &mut p.show_start_screen, d.show_start_screen);
 
     rows.section("Editing");
+    let words = ["Thumbnail size", "Of the pictures in the Assets panel"];
+    let span = Span {
+        range: 48.0..=192.0,
+        unit: "px",
+        decimals: 0,
+    };
+    rows.number(ui, words, &mut p.thumbnail_size, d.thumbnail_size, span);
+
+    let words = ["Console lines to keep", "Older lines go away"];
+    let lines = &mut p.console_max_lines;
+    rows.count(ui, words, lines, d.console_max_lines, 100..=20000, "");
+
     let words = ["Undo steps", "So many changes of a scene can be taken back"];
     rows.count(ui, words, &mut p.undo_limit, d.undo_limit, 10..=1000, "");
     let words = [
@@ -294,21 +304,6 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
     }
 }
 
-fn panels(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
-    rows.section("Panels");
-    let words = ["Thumbnail size", "Of the pictures in the Assets panel"];
-    let span = Span {
-        range: 48.0..=192.0,
-        unit: "px",
-        decimals: 0,
-    };
-    rows.number(ui, words, &mut p.thumbnail_size, d.thumbnail_size, span);
-
-    let words = ["Console lines to keep", "Older lines go away"];
-    let lines = &mut p.console_max_lines;
-    rows.count(ui, words, lines, d.console_max_lines, 100..=20000, "");
-}
-
 fn play(ui: &mut Ui, rows: &mut Rows, p: &mut PlaySettings, d: &PlaySettings) {
     rows.section("Play");
     let words = [
@@ -318,14 +313,14 @@ fn play(ui: &mut Ui, rows: &mut Rows, p: &mut PlaySettings, d: &PlaySettings) {
     ];
     let modes = NetPlayMode::ALL;
     rows.choice(ui, words, &mut p.mode, d.mode, &modes, NetPlayMode::label);
-    let does = match p.mode {
-        NetPlayMode::Standalone => "Play runs the game in the editor, without a server.",
-        NetPlayMode::Client => "Play connects to the server below. Start it first.",
-        NetPlayMode::ListenServer => {
-            "Play starts a server on this computer and joins it. Others can join, too."
-        }
-    };
-    rows.note(ui, does);
+    match p.mode {
+        NetPlayMode::Standalone => {}
+        NetPlayMode::Client => rows.note(ui, "Play connects to the server below. Start it first."),
+        NetPlayMode::ListenServer => rows.note(
+            ui,
+            "Play starts a server on this computer and joins it. Others can join, too.",
+        ),
+    }
     let is_alone = p.mode == NetPlayMode::Standalone;
     rows.idle(is_alone.then_some(Idle {
         why: "Used when Play joins or hosts a game.",
