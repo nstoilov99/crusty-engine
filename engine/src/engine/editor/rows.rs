@@ -10,9 +10,10 @@ use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
+use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    decimals_of, format_number, show_tooltip_for, with_unit_of, Button, Checkbox, ColorField,
-    ComboBox, DragValue, EyedropperState, Popup, SelectableValue, TextEdit, MIXED,
+    decimals_of, format_number, hex_of, show_tooltip_for, with_unit_of, Button, Checkbox,
+    ColorField, ComboBox, DragValue, EyedropperState, Popup, SelectableValue, TextEdit, MIXED,
 };
 use glam::Quat;
 use hecs::Entity;
@@ -26,7 +27,7 @@ use super::inspector_panel::{euler_degrees_to_quaternion, quaternion_to_euler_de
 use super::pick_list::{line_text, Pick, PickField, PickList, Picked};
 use super::row_layout::{
     axis_colors, center_checkbox, draw_label, icon_button, in_words, label_width, sentence, End,
-    LabelOf, END_W, FIELD_H, GAP, ICON_BUTTON, LABEL_ABOVE_H, MARGIN,
+    LabelOf, END_W, FIELD_H, GAP, ICON_BUTTON, LABEL_ABOVE_H,
 };
 use super::theme::Palette;
 use crate::engine::assets::asset_type::AssetType;
@@ -39,7 +40,7 @@ pub(super) const INDENT: f32 = 10.0;
 const RANGE_SPAN: f64 = 200.0;
 /// A field with less room than this has its number close to the letter of its axis: three of them
 /// are below the label then.
-const NARROW: f32 = 64.0;
+const NARROW: f32 = 70.0;
 /// The same for a checkbox with a letter.
 const NARROW_SWITCH: f32 = 34.0;
 
@@ -263,15 +264,13 @@ pub(super) struct About<'a> {
     pub numbers: usize,
     /// They are no numbers, but on or off.
     pub switches: bool,
-    /// The room that the value needs: with less beside the label it is below that.
-    pub least: f32,
     /// The value is not the default, or not that of the prefab: the label says so.
     pub is_changed: bool,
     /// The key that opens the whole help, which the help of the row names.
     pub help_key: &'a str,
     /// See [`LabelOf::mark`].
     pub mark: &'a str,
-    /// Of a value that somebody changed while the game runs: `Was 4.0`.
+    /// Of a value that somebody changed while the game runs: `was 4.0`.
     pub was: &'a str,
     /// How many objects the row stands for: a new value is for all of them. 0 if it is only
     /// to read.
@@ -293,7 +292,6 @@ impl<'a> About<'a> {
             input_name: None,
             numbers: 1,
             switches: false,
-            least: 0.0,
             is_changed: false,
             help_key: "",
             mark: "",
@@ -314,7 +312,6 @@ impl<'a> About<'a> {
             input_name: InputName::of(&field.flags),
             numbers: 1,
             switches: false,
-            least: 0.0,
             is_changed: false,
             help_key: "",
             mark: "",
@@ -456,7 +453,7 @@ pub(super) fn line(ui: &mut Ui, about: &About<'_>, indent: f32) -> Line {
         true => (width - start - END_W + GAP) / about.numbers as f32 - GAP,
         false => cell_widths(width - start - END_W, about.numbers).0,
     };
-    let is_below = about.numbers > 1 && each < least || width - start - END_W < about.least;
+    let is_below = about.numbers > 1 && each < least;
     let height = if is_below {
         LABEL_ABOVE_H + FIELD_H
     } else {
@@ -645,7 +642,7 @@ pub(super) fn numbers(value: &Value) -> Option<Vec<f32>> {
 }
 
 /// Of several that were not the same.
-const WAS_SEVERAL: &str = "Changed while playing";
+const WAS_SEVERAL: &str = "was mixed";
 
 /// The number as its field has it, or another value in words.
 fn in_unit(value: &Value, unit: &str) -> String {
@@ -657,7 +654,7 @@ fn in_unit(value: &Value, unit: &str) -> String {
 
 /// What there was in a row before somebody changed it while the game runs.
 struct WasHere {
-    /// `Was 4.0`.
+    /// `was 4.0`.
     words: String,
     /// What the arrow puts back: `Some(None)` if nothing was set, `None` if that is not the same
     /// for all that the row stands for.
@@ -672,63 +669,72 @@ fn inner_kind(mut kind: &Kind) -> &Kind {
     kind
 }
 
-/// The mark of a row that somebody changed while the game runs. What it was stands in the free
-/// part of the row that has the pointer or the keyboard. `top`: where the row began.
+/// What a row had before somebody changed it while the game runs, quiet and always in sight:
+/// behind a label that is above its value, behind a short value, in the free part of the column
+/// of the labels, or on a line of its own. `top`: where the row began.
 fn say_was(ui: &mut Ui, top: Pos2, was: &str, label: &str, field: &Field, now: &Value) {
-    const MARK: Vec2 = Vec2::new(2.0, 14.0);
     const PAD: f32 = 6.0;
     let style = ui.style();
+    let (font, small, color) = (
+        style.fonts.body,
+        style.fonts.small,
+        style.palette.text_secondary,
+    );
     let width = ui.available_size().x;
     let height = ui.cursor().y - top.y;
-    let first = Rect::from_min_size(top, Vec2::new(width, FIELD_H));
-    let mark = Pos2::new(top.x - MARGIN, first.center().y - MARK.y * 0.5);
-    let mark = Rect::from_min_size(mark, MARK);
-    ui.painter()
-        .rect_filled(mark, 1.0, style.palette.accent_active);
-
-    let row = Rect::from_min_size(top, Vec2::new(width, height));
-    let memory = &ui.ctx().memory;
-    let keys = memory.focused_widget.and_then(|id| memory.get(id));
-    let has_keys = keys.is_some_and(|it| row.contains(it.last_rect.center()));
-    // What somebody types is not to be covered.
-    if ui.ctx().text_focused() || !(has_keys || ui.contains_pointer(row)) {
-        return;
-    }
-    let kind = inner_kind(&field.kind);
-    let (font, small) = (style.fonts.body, style.fonts.small);
+    let end = width - END_W;
     let mut painter = ui.painter();
+    let size = painter.measure_text(was, small, None);
     let unit = match &*field.unit {
         "" => 0.0,
         unit => painter.measure_text(unit, small, None).x + PAD,
     };
-    let end = first.max.x - END_W;
-    // Behind a label that is above its value, or behind the value.
-    let (left, right) = match kind {
-        _ if height >= LABEL_ABOVE_H + FIELD_H && !matches!(now, Value::Choice(..)) => {
-            let label = painter.measure_text(label, font, None).x;
-            (top.x + label + unit, end)
-        }
-        Kind::Vector(_) | Kind::Rotation | Kind::Color(_) | Kind::Asset(_) => return,
-        _ => {
-            let value = painter.measure_text(&in_unit(now, ""), font, None).x;
-            let keys = match kind {
-                Kind::Entity { .. } => 20.0 + ICON_BUTTON + GAP,
-                Kind::Bool | Kind::Int(_) | Kind::F32 | Kind::Angle(_) => unit,
-                _ => 20.0,
-            };
-            (top.x + label_width(width) + PAD + value, end - keys)
-        }
+    let after_label = painter.measure_text(label, font, None).x + unit;
+    let fits = |from: f32, to: f32| from + 2.0 * PAD + size.x <= to;
+    let say = |ui: &mut Ui, right: f32, y: f32, line: f32| {
+        let at = Pos2::new(top.x + right - size.x, y + (line - size.y) * 0.5);
+        ui.painter().text(at, was, small, color, None);
+        let id = ui.alloc_id(("was", label));
+        ui.named(label, |ui| {
+            ui.name_next("was");
+            ui.record(id, WidgetKind::Label, was, Rect::from_min_size(at, size));
+        });
     };
-    let size = painter.measure_text(was, small, None);
-    if left + 2.0 * PAD + size.x > right - PAD {
+    let is_above = height >= LABEL_ABOVE_H + FIELD_H && !matches!(now, Value::Choice(..));
+    if is_above && fits(after_label, end) {
+        say(ui, end, top.y, LABEL_ABOVE_H);
         return;
     }
-    let line = match right < end || height < LABEL_ABOVE_H + FIELD_H {
-        true => FIELD_H,
-        false => LABEL_ABOVE_H,
-    };
-    let at = Pos2::new(right - PAD - size.x, top.y + (line - size.y) * 0.5);
-    painter.text(at, was, small, style.palette.text_secondary, None);
+    let kind = inner_kind(&field.kind);
+    let is_full = matches!(
+        kind,
+        Kind::Vector(_) | Kind::Rotation | Kind::Color(_) | Kind::Asset(_)
+    );
+    if !is_above && !is_full {
+        let value = ui.painter().measure_text(&in_unit(now, ""), font, None).x;
+        let keys = match kind {
+            Kind::Entity { .. } => 20.0 + ICON_BUTTON + GAP,
+            Kind::Bool | Kind::Int(_) | Kind::F32 | Kind::Angle(_) => unit,
+            _ => 20.0,
+        };
+        if fits(label_width(width) + PAD + value, end - keys) {
+            // What somebody types is not to be covered.
+            let memory = &ui.ctx().memory;
+            let keys_are = memory.focused_widget.and_then(|id| memory.get(id));
+            let row = Rect::from_min_size(top, Vec2::new(width, height));
+            let is_here = keys_are.is_some_and(|it| row.contains(it.last_rect.center()));
+            if !(is_here && ui.ctx().text_focused()) {
+                say(ui, end - keys - PAD, top.y, FIELD_H);
+            }
+            return;
+        }
+    }
+    if !is_above && fits(after_label, label_width(width)) {
+        say(ui, label_width(width) - PAD, top.y, FIELD_H);
+        return;
+    }
+    let line = ui.allocate(Vec2::new(width, size.y + GAP));
+    say(ui, end.max(size.x), line.min.y, line.height());
 }
 
 /// The last sentence of the help of a field, for one where nobody would look for it.
@@ -736,9 +742,11 @@ fn help_below(ui: &mut Ui, help: &str) {
     let help = help.trim_end_matches('.');
     let last = help.rsplit_once(". ").map_or(help, |(_, last)| last);
     let style = ui.style();
-    let (font, color) = (style.fonts.small, style.palette.text_secondary);
+    // Under the value of the field, and not under its edge.
+    const INSET: f32 = 6.0;
+    let (font, color) = (style.fonts.body, style.palette.text_secondary);
     let width = ui.available_size().x;
-    let left = label_width(width);
+    let left = label_width(width) + INSET;
     let room = (width - left - END_W).max(1.0);
     let size = ui.painter().measure_text(last, font, Some(room));
     let line = ui.allocate(Vec2::new(width, size.y));
@@ -906,6 +914,7 @@ impl<'a> Rows<'a> {
             old: None,
         };
         let kind = inner_kind(&field.kind);
+        let unit = (&*field.unit, About::of("", field).srgb);
         let above = self.was.iter().find(|it| here.starts_with(&it.path));
         if let Some(was) = above {
             let Some(old) = &was.old else {
@@ -923,7 +932,7 @@ impl<'a> Rows<'a> {
             };
             let has_rows = matches!(value, Value::Struct(_));
             return (!is_same && !has_rows).then(|| WasHere {
-                words: self.was_text(kind, &field.unit, value),
+                words: self.was_text(kind, unit, value),
                 old: Some(old.cloned()),
             });
         }
@@ -949,15 +958,15 @@ impl<'a> Rows<'a> {
         }
         // The game may have moved the other axes since.
         let words = match axes.is_empty() {
-            true => self.was_text(kind, &field.unit, &whole),
-            false => format!("Was {}", axes.join(", ")),
+            true => self.was_text(kind, unit, &whole),
+            false => format!("was {}", axes.join(", ")),
         };
         // Of several objects, each has its own other axes.
         let old = self.others.is_empty().then_some(Some(whole));
         Some(WasHere { words, old })
     }
 
-    fn was_text(&self, kind: &Kind, unit: &str, old: &Value) -> String {
+    fn was_text(&self, kind: &Kind, (unit, srgb): (&str, bool), old: &Value) -> String {
         const DEGREES: &str = "\u{b0}";
         let degrees = |angle: f32| in_unit(&Value::F32(angle), DEGREES);
         let text = match (kind, old) {
@@ -974,10 +983,13 @@ impl<'a> Rows<'a> {
                 let angles = quaternion_to_euler_degrees(&turn).map(degrees);
                 angles.join(", ")
             }
-            (Kind::Color(_), _) => "another color".into(),
+            (Kind::Color(_), old) => {
+                let old = numbers(old).and_then(|it| screen_color(&it, srgb));
+                old.map_or("none".into(), |old| hex_of(old, false))
+            }
             (_, old) => in_unit(old, unit),
         };
-        format!("Was {text}")
+        format!("was {text}")
     }
 
     /// Whether one of the values at `path` is its own and not that of its prefab, and the
@@ -1626,7 +1638,7 @@ impl<'a> Rows<'a> {
                 let all = std::iter::once(Some(value)).chain(self.others());
                 let all: Option<Vec<_>> = all.map(|it| numbers(it?)).collect();
                 let all = all?;
-                return in_cell(ui, room, id, |ui, _| self.color(ui, &all, about.srgb));
+                return in_cell(ui, room, id, |ui, _| self.color(ui, about, &all));
             }
             (Kind::Array(..), Value::List(items)) => {
                 let list = |value: Option<&Value>| match value {
@@ -1669,7 +1681,8 @@ impl<'a> Rows<'a> {
 
     /// The color of the first of `all`. The others get the parts that the user sets, and
     /// keep the rest.
-    fn color(&mut self, ui: &mut Ui, all: &[Vec<f32>], srgb: bool) -> Option<New> {
+    fn color(&mut self, ui: &mut Ui, about: &About<'_>, all: &[Vec<f32>]) -> Option<New> {
+        let srgb = about.srgb;
         let before = all.first()?;
         let shown = screen_color(before, srgb)?;
         let mut now = shown;
@@ -1679,6 +1692,7 @@ impl<'a> Rows<'a> {
             !all.iter().all(is_same)
         });
         let field = ColorField::new(&id, &mut now)
+            .title(about.label)
             .alpha(before.len() > 3)
             .mixed(mixed)
             .swatches(self.colors.swatches)
@@ -2318,7 +2332,11 @@ mod tests {
             was("base_damage", Some(Value::F32(4.0))),
             was("limit", Some(Value::F32(2.0))),
         ];
+        // What it was is there without the pointer, until it is that again.
+        screen.frame(vec![]);
+        assert!(screen.has("Base damage/was") && !screen.has("Price/was"));
         screen.click("Base damage/reset");
+        assert!(!screen.has("Base damage/was"));
         screen.click("Limit/reset");
         let damage = screen.value.field("base_damage");
         assert_eq!(damage, Some(&Value::F32(4.0)));

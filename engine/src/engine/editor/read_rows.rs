@@ -67,9 +67,6 @@ pub(super) struct ReadRows<'a> {
     /// Of the same type: a row says where one of them is not the same.
     pub others: Cow<'a, [Value]>,
     path: Vec<Step>,
-    /// Nothing is cut: a value that has no room beside its label is below it. Not for rows in
-    /// the place of fields, which would be somewhere else then.
-    pub is_whole: bool,
     /// The value alone, over the whole width: its name stands elsewhere.
     pub is_bare: bool,
     /// The field below the pointer.
@@ -79,6 +76,8 @@ pub(super) struct ReadRows<'a> {
     /// The game changes the numbers all the time: they have one decimal, or nobody could read
     /// them. The tooltip has the rest.
     pub is_moving: bool,
+    /// What these numbers are next to: those that are the same are quieter.
+    pub beside: Option<&'a Value>,
 }
 
 /// A piece of a row's text.
@@ -108,11 +107,11 @@ impl<'a> ReadRows<'a> {
             why: "",
             others: Cow::Borrowed(others),
             path: Vec::new(),
-            is_whole: false,
             is_bare: false,
             pointed: None,
             is_live: false,
             is_moving: false,
+            beside: None,
         }
     }
 
@@ -333,11 +332,7 @@ impl<'a> ReadRows<'a> {
             _ if is_mixed => self.mixed(ui, about),
             (Kind::Color(count @ (3 | 4)), value) if is_vector(value, *count) => {
                 let numbers = numbers(value).unwrap_or_default();
-                let least = match self.is_whole {
-                    true => swatch_width(ui, &numbers, about.srgb),
-                    false => 0.0,
-                };
-                self.row(ui, &About { least, ..*about }, |_, ui, room| {
+                self.row(ui, about, |_, ui, room| {
                     swatch(ui, room, &numbers, about.srgb)
                 });
             }
@@ -500,22 +495,6 @@ impl<'a> ReadRows<'a> {
         }
     }
 
-    /// The room that all digits of these need side by side.
-    fn vector_width(&self, ui: &mut Ui, numbers: &[f32], unit: &str) -> f32 {
-        let font = ui.style().fonts.body;
-        let mono = FontFamily::Mono;
-        let mut painter = ui.painter();
-        let axis = painter.measure_text_family("X", AXIS_FONT, None, mono).x;
-        let mut width = |number: &f32| {
-            let shown = self.shown(*number, unit);
-            painter.measure_text_family(&shown, font, None, mono).x
-        };
-        let widest = numbers.iter().map(&mut width).fold(0.0, f32::max);
-        let cell = (widest + AXIS_X + axis + 2.0 * AXIS_GAP).ceil() + 1.0;
-        let columns = numbers.len().max(3) as f32;
-        columns * (cell + GAP) - GAP
-    }
-
     /// Numbers side by side, each with the letter of its axis.
     fn vector(
         &mut self,
@@ -525,12 +504,9 @@ impl<'a> ReadRows<'a> {
         of: impl Fn(&Value) -> Option<Vec<f32>>,
     ) {
         let others: Vec<_> = self.others().map(|other| of(other?)).collect();
+        let beside = self.beside.and_then(&of);
         let about = &About {
             numbers: numbers.len(),
-            least: match self.is_whole {
-                true => self.vector_width(ui, numbers, about.unit),
-                false => 0.0,
-            },
             ..*about
         };
         let unit = about.unit;
@@ -563,13 +539,14 @@ impl<'a> ReadRows<'a> {
                 );
                 slot(ui, cell);
                 let inner = axis_slot(ui, cell, name, color);
+                let is_same = |other: &f32, number: &f32| match is_angle {
+                    // One rotation has several, which differ by a hair.
+                    true => short(*other) == short(*number),
+                    false => other == number,
+                };
                 let same = |other: &Option<Vec<f32>>| {
                     let other = other.as_ref().and_then(|other| other.get(place));
-                    other.is_some_and(|other| match is_angle {
-                        // One rotation has several, which differ by a hair.
-                        true => short(*other) == short(*number),
-                        false => other == number,
-                    })
+                    other.is_some_and(|other| is_same(other, number))
                 };
                 ui.name_next(&name.to_lowercase());
                 if !others.iter().all(same) {
@@ -580,7 +557,14 @@ impl<'a> ReadRows<'a> {
                     Some(digits) => format_number(*number, digits, digits),
                     None => rows.shown(*number, unit),
                 };
-                let shown = fitted(ui, *number, &whole, inner);
+                let mut shown = fitted(ui, *number, &whole, inner);
+                let as_there = match &beside {
+                    Some(beside) => beside.get(place).is_some_and(|it| is_same(it, number)),
+                    None => false,
+                };
+                if as_there {
+                    shown.color = dim;
+                }
                 // A script sees the small step that one decimal hides.
                 read_out(ui, inner, &[shown], &at_rest(*number, unit));
                 all_digits(ui, inner, &whole, *number, unit, rows.why);
@@ -946,19 +930,6 @@ fn color_shown(numbers: &[f32], srgb: bool) -> Option<(Color, String)> {
 fn parts_of(numbers: &[f32]) -> String {
     let parts: Vec<_> = numbers.iter().map(|number| short(*number)).collect();
     parts.join(", ")
-}
-
-/// The room that all of a [`swatch`] needs.
-fn swatch_width(ui: &mut Ui, numbers: &[f32], srgb: bool) -> f32 {
-    let Some((_, text)) = color_shown(numbers, srgb) else {
-        return 0.0;
-    };
-    let (width, gap) = ColorField::SWATCH;
-    let font = ui.style().fonts.body;
-    let text = ui
-        .painter()
-        .measure_text_family(&text, font, None, FontFamily::Mono);
-    width + gap + 2.0 * SLOT_PAD + text.x.ceil() + 1.0
 }
 
 fn swatch(ui: &mut Ui, room: Rect, numbers: &[f32], srgb: bool) {

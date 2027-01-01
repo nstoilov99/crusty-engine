@@ -144,8 +144,6 @@ pub(super) struct Bar<'a> {
     pub is_open: bool,
     /// With the gray dot of something that is not as in the prefab.
     pub is_changed: bool,
-    /// With the orange dot of something that the user has not saved, instead of that.
-    pub is_unsaved: bool,
     /// What a search is for, to be marked in the title.
     pub mark: &'a str,
     /// Behind the title, quieter: the state that it is in.
@@ -155,7 +153,7 @@ pub(super) struct Bar<'a> {
     /// What it says behind the title while it is closed.
     pub summary: Option<&'a dyn Fn() -> String>,
     /// Quiet words at its end while it is open, which do something with all of its rows:
-    /// `Show less`. Scripts call it `more`. See [`Section::is_asked`].
+    /// `Show fewer`. Scripts call it `more`. See [`Section::is_asked`].
     pub button: Option<&'a str>,
     /// A button for its menu, with this picture. See [`Section::opens_menu`].
     pub more: Option<Option<TextureId>>,
@@ -186,7 +184,6 @@ impl<'a> Bar<'a> {
             id: None,
             is_open: true,
             is_changed: false,
-            is_unsaved: false,
             mark: "",
             state: None,
             count: None,
@@ -273,8 +270,11 @@ impl<'a> Bar<'a> {
             paint_icon(ui, icon, center, 16.0, own_colors(false));
             x += 22.0;
         }
-        let has_dot = self.is_changed || self.is_unsaved;
-        let dot = if has_dot { CHANGED_DOT + 8.0 } else { 0.0 };
+        let dot = if self.is_changed {
+            CHANGED_DOT + 8.0
+        } else {
+            0.0
+        };
         let room = end - dot - x;
         found_text(ui, x, row, room, self.title, self.mark, palette.text);
         let count = self.count.filter(|count| *count > 0 && !is_open);
@@ -291,14 +291,11 @@ impl<'a> Bar<'a> {
                 ui.record(id, WidgetKind::Label, state, row);
             });
         }
-        if has_dot {
+        if self.is_changed {
             // Beside the button of the menu, above the arrows.
             let at = Pos2::new(end - CHANGED_DOT, row.center().y);
-            let color = match self.is_unsaved {
-                true => palette.accent_active,
-                false => palette.text_secondary,
-            };
-            ui.painter().circle_filled(at, CHANGED_DOT * 0.5, color);
+            ui.painter()
+                .circle_filled(at, CHANGED_DOT * 0.5, palette.text_secondary);
         }
         let clicked = self.more.is_some_and(|icon| {
             let button = Button::new("").icon(icon).ghost();

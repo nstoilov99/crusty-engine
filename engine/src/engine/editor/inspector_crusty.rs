@@ -17,7 +17,7 @@ use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     context_menu_at, format_number, group_digits, show_tooltip_for, Button, Checkbox,
     CollapsingHeader, ComboBox, DragValue, EmptyState, Label, Popup, ScrollArea, SectionTitle,
-    SelectableValue, TextEdit,
+    SelectableValue, TextEdit, Tooltip,
 };
 use hecs::Entity;
 use schema::{Field, Kind, Schema, Step, Type, Value};
@@ -1320,7 +1320,7 @@ fn running_components(
         // The same section in both: it stays open or closed.
         let shows_all = shows_all_live(ui);
         let more = live_more(shown, &lives).map(|more| match shows_all {
-            true => "Show less".to_string(),
+            true => "Show fewer".to_string(),
             false => format!("Show {more} more"),
         });
         let bar = Bar {
@@ -1345,10 +1345,8 @@ fn running_components(
         let key = &ty.key;
         in_groups(&mut fields);
         let say = || summary(&objects, &fields, &values);
-        let was_changed = shown.was.iter().any(|it| it.component == *key);
         let bar = Bar {
             is_changed: shown.is_changed(ty),
-            is_unsaved: was_changed,
             summary: Some(&say),
             mark: &shown.search,
             more: Some(shown.icon("more")),
@@ -1650,27 +1648,30 @@ fn shown_fields<'a>(
 
 /// Says once for the whole panel what becomes of the `changed` values while the game runs, or
 /// `fixed`, why there can be none: in the small line of the header, where the number of the
-/// components is otherwise.
+/// components is otherwise. It is what one has to know here, and so as large as the rows.
 fn say_playing(ui: &mut Ui, line: Rect, fixed: Option<&str>, changed: usize) {
     const ASKS: &str = "Stop asks what to keep";
     let style = ui.style();
-    let (font, color) = (style.fonts.small, style.palette.text_secondary);
+    let (font, color) = (style.fonts.body, style.palette.text);
     let (name, text) = match (fixed, changed) {
+        (Some(OF_PROJECT), _) => ("read-only", "Can be changed after Stop.".to_string()),
         (Some(_), _) => ("read-only", "Read only".to_string()),
         (None, 0) => ("playing", ASKS.to_string()),
-        (None, 1) => ("playing", format!("1 change \u{b7} {ASKS}")),
-        (None, count) => ("playing", format!("{count} changes \u{b7} {ASKS}")),
+        (None, count) => ("playing", format!("{count} changed \u{b7} {ASKS}")),
     };
     let mut painter = ui.painter();
     let shown = painter.elide(&text, font, line.width(), Elide::End);
-    let size = painter.text(line.min, &shown, font, color, None);
-    let all = Rect::from_min_size(line.min, size);
+    let high = painter.measure_text(&shown, font, None).y;
+    let at = Pos2::new(line.min.x, (line.center().y - high * 0.5).round());
+    let size = painter.text(at, &shown, font, color, None);
+    let all = Rect::from_min_size(at, size);
     ui.name_next(name);
     let id = Id::new("inspector playing");
     ui.record(id, WidgetKind::Label, &text, all);
     if ui.contains_pointer(all) {
         let why = fixed.unwrap_or("What you change while the game runs is not in the scene yet");
-        show_tooltip_for(ui, all, &format!("{text}\n{why}"));
+        let tip = Tooltip::new(format!("{text}\n{why}"));
+        tip.beside(ui.clip_rect()).show_for(ui, all);
     }
 }
 
@@ -4244,10 +4245,10 @@ mod tests {
             screen.in_game.finish();
         };
         set(&mut screen, "intensity", Value::F32(77.0));
-        let one = "1 change \u{b7} Stop asks what to keep";
+        let one = "1 changed \u{b7} Stop asks what to keep";
         assert_eq!(screen.says("playing"), one);
         set(&mut screen, "radius", Value::F32(3.0));
-        let two = "2 changes \u{b7} Stop asks what to keep";
+        let two = "2 changed \u{b7} Stop asks what to keep";
         assert_eq!(screen.says("playing"), two);
     }
 

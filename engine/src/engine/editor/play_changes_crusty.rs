@@ -53,8 +53,7 @@ pub enum ChangesAnswer {
 pub(super) fn keep_button(changes: &PlayChanges) -> Button {
     let (kept, all) = (changes.kept(), changes.len());
     let label = match (kept, all) {
-        (1, 1) => "Keep".to_string(),
-        _ if kept == all => format!("Keep All {all}"),
+        _ if kept == all => format!("Keep {all}"),
         _ => format!("Keep {kept} of {all}"),
     };
     let why = match (kept, changes.can_keep()) {
@@ -207,15 +206,13 @@ fn row(ui: &mut Ui, objects: &SceneObjects<'_>, change: &PlayChange) -> Option<b
         ui.add_space(4.0);
         return None;
     }
-    for (rect, what, value) in [
-        (old, "before", change.old.as_ref()),
-        (new, "now", change.now.as_ref()),
-    ] {
+    let (before, now) = (change.old.as_ref(), change.now.as_ref());
+    for (rect, what, value, beside) in [(old, "before", before, now), (new, "now", now, before)] {
         let id = ui.alloc_id((of, what));
         ui.run_at(rect, Direction::TopDown, id, no_room, |ui| {
             ui.named(&change.field, |ui| {
                 ui.named(what, |ui| {
-                    value_in(ui, objects, change, value.unwrap_or(&Value::None));
+                    value_in(ui, objects, change, value.unwrap_or(&Value::None), beside);
                 })
             });
         });
@@ -243,11 +240,19 @@ fn left_out(ui: &mut Ui, rect: Rect, change: &PlayChange, why: &str) {
     });
 }
 
-fn value_in(ui: &mut Ui, objects: &SceneObjects<'_>, change: &PlayChange, value: &Value) {
+/// `beside`: the other one of the two, for what is the same in both.
+fn value_in(
+    ui: &mut Ui,
+    objects: &SceneObjects<'_>,
+    change: &PlayChange,
+    value: &Value,
+    beside: Option<&Value>,
+) {
     match &change.kind {
         Some(field) => {
             let mut rows = ReadRows::new(objects, &[]);
             rows.is_bare = true;
+            rows.beside = beside;
             rows.called(ui, "value", field, value);
         }
         None => {
