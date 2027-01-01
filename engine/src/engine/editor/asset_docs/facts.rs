@@ -214,7 +214,9 @@ mod tests {
         let revision = registry.references_revision;
         assert_eq!(users.at("a", revision, || vec!["x".into()]), ["x"]);
         assert_eq!(users.at("a", revision, || panic!("already read")), ["x"]);
-        registry.references_changed();
+        registry.files_changed(["textures/a.png", "input/default.input"].into_iter());
+        assert_eq!(registry.references_revision, revision, "they have no links");
+        registry.files_changed(["a.png", "materials/a.material"].into_iter());
         assert_eq!(
             users.at("a", registry.references_revision, || vec!["y".into()]),
             ["y"]

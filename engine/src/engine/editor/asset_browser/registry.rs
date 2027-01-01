@@ -3,6 +3,7 @@
 //! The registry maintains an index of all known assets with their metadata,
 //! providing fast lookup, filtering, and folder tree generation.
 
+use super::uses::WITH_LINKS;
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::import::{clip_asset, Contents};
 use crate::engine::assets::{AssetId, AssetMetadata, AssetType};
@@ -168,13 +169,17 @@ impl AssetRegistry {
         self.revision
     }
 
-    /// Invalidate cached "Used by" lists after a file notification.
-    pub fn references_changed(&mut self) {
-        self.references_revision += 1;
+    /// Invalidate cached "Used by" lists after these files changed, if one of them can have
+    /// another one in it.
+    pub fn files_changed<'a>(&mut self, mut files: impl Iterator<Item = &'a str>) {
+        let has_links = |file| WITH_LINKS.contains(&AssetType::from_path(Path::new(file)));
+        if files.any(has_links) {
+            self.references_revision += 1;
+        }
     }
 
     fn touch(&mut self) {
-        self.references_changed();
+        self.references_revision += 1;
         self.dirty = true;
         self.revision += 1;
         self.folder_tree.take();
