@@ -206,9 +206,11 @@ rows share, and 24px at the end for the way back.
   as the tooltip. A count of 0 changes the number and not the look of the switch. A switch that is
   only a word, with no picture, is a checkbox with that word.
 - **Dots.** Orange: not saved. Gray: differs from the prefab, or not the default. Never in a row.
-- **Red.** A filled red button only confirms that a file is deleted or overwritten. What opens such
-  a question, or throws away work that is not saved, is red text on the normal button. No red
-  outlines, and never orange. If it cannot be undone: "This cannot be undone."
+- **Red.** A destructive action gets a filled red button only when the dialog asks for that
+  action, as in Delete, Replace or Reset All Layouts. Beside Save, Keep or Restore, the destructive
+  alternative goes at the left in quiet red text on a normal button. A dialog has at most one
+  filled button. What opens a confirmation uses quiet red text too. No red outlines. When the
+  action is irreversible, say "This cannot be undone."
 - **Yellow** is what is selected, in a graph, a curve, a map or the 3D view. A warning is the icon and
   its words. Nothing else is yellow: not slow, not missing, not wrong.
 - **What stops a save** is the error icon, the words in `text`, a red edge at the field and the words

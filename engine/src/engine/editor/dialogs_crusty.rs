@@ -109,6 +109,16 @@ fn save_choices(ui: &mut Ui, choices: &mut [SaveChoice]) {
         });
 }
 
+fn unsaved_notice(choices: &[SaveChoice]) -> Option<String> {
+    let mut skipped = choices.iter().filter(|row| !row.checked);
+    let first = skipped.next()?;
+    let what = match skipped.count() {
+        0 => first.name.clone(),
+        more => format!("{} files", more + 1),
+    };
+    Some(format!("{what} will close without saving"))
+}
+
 /// Show the top dialog of the stack as a centered modal. Clicking a button
 /// pops the dialog and returns its bound actions.
 pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAction> {
@@ -156,6 +166,10 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
             .collect();
         let count = dialog.choices.len() - skipped.len();
         if multiple {
+            if let Some(message) = unsaved_notice(&dialog.choices) {
+                ui.add_space(8.0);
+                Label::new(message).show(ui);
+            }
             dialog.actions.primary =
                 Some(EditorAction::SaveAndClose(CloseTarget::AppExcept(skipped)));
         }
@@ -178,13 +192,8 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
                     .left(
                         Button::new(if multiple { "Discard All" } else { "Discard" })
                             .name("Discard")
-                            .danger(),
+                            .danger_outline(),
                     )
-                    .note(match dialog.choices.len() - count {
-                        0 => String::new(),
-                        1 => "1 unchecked file will close without saving".into(),
-                        n => format!("{n} unchecked files will close without saving"),
-                    })
                     .right(Button::new("Cancel"))
                     .right(
                         Button::new(if multiple {
@@ -203,7 +212,7 @@ pub fn dialog_stack_panel(ui: &mut Ui, stack: &mut DialogStack) -> Vec<EditorAct
             ),
             DialogButtons::RestoreDeleteLater => (
                 ButtonBar::new()
-                    .left(Button::new("Delete Copies").danger())
+                    .left(Button::new("Delete Copies").danger_outline())
                     .right(Button::new("Later"))
                     .right(Button::new("Restore").primary()),
                 vec![&actions.secondary, &actions.cancel, &actions.primary],
