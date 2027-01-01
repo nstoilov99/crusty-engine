@@ -10,8 +10,12 @@ use glam::{DMat3, DMat4, DQuat, DVec3};
 
 use super::Picked;
 
-const ARROW_FADE: RangeInclusive<f64> = 0.95..=0.99;
-const PLANE_FADE: RangeInclusive<f64> = 0.70..=0.86;
+/// An arrow that points at the viewer fades here, before its tip comes to the ring in the middle.
+const ARROW_FADE: RangeInclusive<f64> = 0.92..=0.95;
+/// A plane that is seen from its edge fades here, before it is only a line.
+const PLANE_FADE: RangeInclusive<f64> = 0.66..=0.74;
+/// How much of its color a plane has while it is pointed at.
+const PLANE_FOCUSED: f32 = 0.7;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 pub(crate) enum TransformKind {
@@ -207,6 +211,33 @@ pub(crate) fn draw_arrow(
     let tip_start = arrow_params.end - arrow_params.direction * tip_length;
 
     let mut draw_data = GizmoDrawData::default();
+
+    let outline = outline_color(config).gamma_multiply(opacity as _);
+    if outline.a() > 0 {
+        let edge = config.visuals.outline_width;
+        // Along the arrow too, where a line has no edge of its own.
+        let along = arrow_params.direction * (edge * config.scale_factor) as f64;
+        draw_data += shape_builder
+            .line_segment(
+                arrow_params.start - along,
+                tip_start,
+                (config.visuals.stroke_width + 2.0 * edge, outline),
+            )
+            .into();
+        draw_data += if mode.is_scale() {
+            let stroke = (tip_stroke_width + 2.0 * edge, outline);
+            shape_builder.line_segment(tip_start - along, arrow_params.end + along, stroke)
+        } else {
+            shape_builder.arrow_edge(
+                tip_start,
+                arrow_params.end,
+                tip_stroke_width,
+                (2.0 * edge, outline),
+            )
+        }
+        .into();
+    }
+
     draw_data = draw_data.add(
         shape_builder
             .line_segment(
@@ -245,7 +276,19 @@ pub(crate) fn draw_plane(
         return GizmoDrawData::default();
     }
 
-    let color = gizmo_color(config, focused, direction).gamma_multiply(opacity as _);
+    let filled = match focused {
+        true => config.visuals.plane_alpha.max(PLANE_FOCUSED),
+        false => config.visuals.plane_alpha,
+    };
+    let color = gizmo_color(config, focused, direction);
+    // The fill is so light that the square would be lost on a ground of its own brightness.
+    let edge = (
+        config.visuals.outline_width,
+        color.gamma_multiply(opacity as _),
+    );
+    let color = color
+        .linear_multiply(filled)
+        .gamma_multiply(opacity as _);
 
     let transform = if config.local_space() {
         DMat4::from_rotation_translation(config.rotation, config.translation)
@@ -275,7 +318,7 @@ pub(crate) fn draw_plane(
                     origin - b + a,
                 ],
                 color,
-                (0.0, Color32::TRANSPARENT),
+                edge,
             )
             .into(),
     );
@@ -320,6 +363,11 @@ pub(crate) fn draw_circle(
                 .into(),
         );
     } else {
+        let outline = outline_color(config);
+        if outline.a() > 0 {
+            let width = config.visuals.stroke_width + 2.0 * config.visuals.outline_width;
+            draw_data += shape_builder.circle(radius, (width, outline)).into();
+        }
         draw_data = draw_data.add(
             shape_builder
                 .circle(radius, (config.visuals.stroke_width, color))
@@ -327,6 +375,14 @@ pub(crate) fn draw_circle(
         );
     }
     draw_data
+}
+
+/// Transparent if the strokes have no line around them.
+pub(crate) fn outline_color(config: &PreparedGizmoConfig) -> Color32 {
+    match config.visuals.outline_width > 0.0 {
+        true => config.visuals.outline_color,
+        false => Color32::TRANSPARENT,
+    }
 }
 
 // Z-up fork: Plane tangent/bitangent adjusted for Z-up coordinate system
@@ -423,7 +479,8 @@ pub(crate) fn gizmo_color(
     };
 
     let color = if focused {
-        config.visuals.highlight_color.unwrap_or(color)
+        let toward = config.visuals.highlight_color.unwrap_or(color);
+        color.lerp_to_gamma(toward, config.visuals.highlight_mix)
     } else {
         color
     };
