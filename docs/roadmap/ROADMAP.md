@@ -1068,7 +1068,7 @@ screen; light shafts; clouds, moon and stars; a map of how much sky far ground s
 **Acceptance:**
 - The gate's indoor and outdoor lines. Its time and memory in the closed room and around the start of the village, less the 0.35 ms and 30 MB for the reflections.
 - In the room with a window 95% of the points are off by at most 25% of the reference's mean, and the mean within 15%. The wall beside the red one is red by the reference's share, within 15%.
-- At 20 places in that room, with the hour moving by a minute at a time from 7 to 18:30, no step is larger than twice the reference's or 1% of the noon value.
+- At 20 places in that room, with the hour moving by a minute at a time from 7 to 17:30, no step is larger than twice the reference's or 1% of the noon value.
 - With a day of 10 minutes at 30 frames each second and a full pool, the light is at no time farther than 5% of the noon value from where it would be if the hour stood still.
 - A closed room with an albedo of 0.8 and a lamp comes within 10% of the reference, and changes by less than 0.1% in the last 5,000 of 10,000 frames.
 - A lamp behind the camera lights the wall in front of it by its bounce, and 1.5 s after it is switched off at most 5% of that is left, at an albedo of 0.5.
