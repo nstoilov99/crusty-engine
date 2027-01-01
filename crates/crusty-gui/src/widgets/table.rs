@@ -383,15 +383,6 @@ impl Table {
                     color: style.palette.hover,
                 });
             }
-            if col.resizable && ui.contains_pointer(header_rect) {
-                // Where to pull.
-                let from = Pos2::new(cell.max.x - 3.0, cell.min.y + 5.0);
-                let to = Pos2::new(cell.max.x, cell.max.y - 5.0);
-                ui.ctx_mut().paint.push(PaintCmd::Rect {
-                    rect: Rect::from_min_max(from, to),
-                    color: style.palette.stroke_strong,
-                });
-            }
             let sorted = state.sort.is_some_and(|(by, _)| by == i);
             let mark = if sorted { 16.0 } else { 0.0 };
             let room = (cell.width() - 12.0 - col.indent - mark).max(0.0);
@@ -457,6 +448,8 @@ impl Table {
                     color,
                 });
             }
+            // Only the edge that the pointer can pull is lit: all of them at once would be
+            // louder than the headings.
             if on_handle || resizing == Some(i) {
                 ui.ctx_mut().paint.push(PaintCmd::Rect {
                     rect: Rect::from_min_max(Pos2::new(cell.max.x - 2.0, cell.min.y), cell.max),
@@ -724,23 +717,25 @@ impl TableBody<'_, '_> {
 
         self.ui.ctx_mut().paint.push(PaintCmd::PopClip);
 
-        // A shade at each edge beyond which there are more columns, over the head too.
+        // A shade at each edge beyond which there are more columns, over the head too and
+        // down to the bar: under a short table the columns go on as well.
         let top = body.min.y - self.header_h;
+        let foot = outer.max.y - bar_h;
         let dark = Color::BLACK.with_alpha(SHADE_ALPHA);
         let clear = Color::BLACK.with_alpha(0.0);
         if self.offset.x > 0.0 {
             // The other columns go on below the first one.
             let x = self.columns.pinned.max.x;
             self.ui.ctx_mut().paint.push(PaintCmd::Rect {
-                rect: Rect::from_min_max(Pos2::new(x - 1.0, body.min.y), Pos2::new(x, body.max.y)),
+                rect: Rect::from_min_max(Pos2::new(x - 1.0, body.min.y), Pos2::new(x, foot)),
                 color: style.palette.stroke_strong,
             });
-            let shade = Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + SHADE_W, body.max.y));
+            let shade = Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + SHADE_W, foot));
             self.ui.painter().gradient_h(shade, dark, clear);
         }
         if self.offset.x < self.max_x - 0.5 {
             let x = body.max.x;
-            let shade = Rect::from_min_max(Pos2::new(x - SHADE_W, top), Pos2::new(x, body.max.y));
+            let shade = Rect::from_min_max(Pos2::new(x - SHADE_W, top), Pos2::new(x, foot));
             self.ui.painter().gradient_h(shade, clear, dark);
         }
 
