@@ -4144,7 +4144,13 @@ mod tests {
                 // The two buttons of the bar only copy.
                 let bar = ["menu", "action"].map(|it| format!("{title}/{it}"));
                 for (field, kind) in fields.iter().filter(|(field, _)| !bar.contains(field)) {
-                    assert_eq!(*kind, WidgetKind::Label, "{field}");
+                    // The collider overlay belongs to this view, even on a server.
+                    let expected = if field == "Collider/Debug draw" {
+                        WidgetKind::Checkbox
+                    } else {
+                        WidgetKind::Label
+                    };
+                    assert_eq!(*kind, expected, "{field}");
                 }
                 // The first field that always has a row.
                 let is_plain = |it: &&Field| {
