@@ -22,8 +22,8 @@ const ICON: f32 = 16.0;
 const PAD: f32 = 8.0;
 /// The list while it has no row: what says so, and its button.
 const NOTHING_H: f32 = 72.0;
-/// The two columns behind the names, which are in one place whatever one types: the keys, in
-/// a list that has any, and before them where it belongs, such as the folder of an asset.
+/// The keys of commands keep their column while typing. The folder of an asset
+/// or the parent of an entity goes to the end of its row.
 const KEYS_W: f32 = 112.0;
 const PLACE_W: f32 = 132.0;
 
@@ -282,7 +282,12 @@ fn entry_row(
     }
     // Under a heading it would only say that again.
     let is_grouped = query.trim().is_empty() && entry.is_command();
-    let place_end = end - if entry.is_command() && has_keys { KEYS_W } else { 0.0 };
+    let place_end = end
+        - if entry.is_command() && has_keys {
+            KEYS_W
+        } else {
+            0.0
+        };
     let detail = match is_grouped {
         true => "",
         false => entry.detail.as_str(),

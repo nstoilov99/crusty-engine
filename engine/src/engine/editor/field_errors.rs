@@ -107,7 +107,11 @@ pub(crate) fn error_link<'a>(
         // The line says that it leads somewhere.
         let line = Pos2::new(at.x, at.y + size.y);
         let line = Rect::from_min_size(line, Vec2::new(size.x, style.metrics.border));
-        let color = if link.hovered { palette.text } else { palette.text_secondary };
+        let color = if link.hovered {
+            palette.text
+        } else {
+            palette.text_secondary
+        };
         ui.painter().rect_filled(line, 0.0, color);
         if focused {
             ui.painter()

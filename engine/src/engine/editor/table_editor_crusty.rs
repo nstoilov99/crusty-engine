@@ -2315,7 +2315,9 @@ fn row_mistakes(ui: &mut Ui, mistakes: &[Mistake], ty: &schema::Type, row: &str)
 
 /// Keep the same two actions as the row menu in reach while the fields scroll.
 fn row_footer(ui: &mut Ui, sheet: &mut Rect, entries: &[Own]) -> Option<Act> {
-    let [reset, revert] = entries else { return None };
+    let [reset, revert] = entries else {
+        return None;
+    };
     let mut bar = *sheet;
     bar.min.y = bar.max.y - ui.style().metrics.control_height - 10.0;
     sheet.max.y = bar.min.y;
@@ -2326,7 +2328,10 @@ fn row_footer(ui: &mut Ui, sheet: &mut Rect, entries: &[Own]) -> Option<Act> {
     let buttons = ButtonBar::new()
         .right(Button::new("Reset to Defaults").blocked(reset.why_not))
         .right(Button::new("Revert to Saved").blocked(revert.why_not));
-    let options = UiOptions { padding: Vec2::ZERO, spacing: 0.0 };
+    let options = UiOptions {
+        padding: Vec2::ZERO,
+        spacing: 0.0,
+    };
     let id = ui.alloc_id("row actions");
     let (picked, _) = ui.run_at(bar, Direction::TopDown, id, options, |ui| buttons.show(ui));
     picked.map(|at| if at == 0 { Act::Reset } else { Act::Revert })

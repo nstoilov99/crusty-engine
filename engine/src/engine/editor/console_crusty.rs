@@ -189,8 +189,8 @@ fn filter_width(ui: &mut Ui, count: usize) -> f32 {
     ui.painter().measure_text_family(&count, font, None, mono).x + 12.0
 }
 
-/// The levels, in `room`. On is the ground and the line, and the ground alone for a level without
-/// messages, which is quiet. Info has a picture only where its word has no room: its
+/// The levels, in `room`. A count of zero dims only the number.
+/// Info has a picture only where its word has no room: its
 /// messages have none.
 fn filters(ui: &mut Ui, ctx: &mut ConsolePanelCtx, view: &LogView, room: f32) {
     let (info, warn, err) = ctx.messages.counts();

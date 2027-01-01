@@ -260,12 +260,26 @@ pub(super) fn confirm(
     deletion: Option<&HashMap<String, TextureId>>,
     more: impl FnOnce(&mut Ui),
 ) -> Option<bool> {
-    confirmation(ui, title, message, Button::new(does).danger(), deletion, more)
+    confirmation(
+        ui,
+        title,
+        message,
+        Button::new(does).danger(),
+        deletion,
+        more,
+    )
 }
 
 /// A reversible switch can affect other settings without deleting anything.
 pub(super) fn confirm_switch(ui: &mut Ui, [title, message, does]: [&str; 3]) -> Option<bool> {
-    confirmation(ui, title, message, Button::new(does).danger_outline(), None, |_| {})
+    confirmation(
+        ui,
+        title,
+        message,
+        Button::new(does).danger_outline(),
+        None,
+        |_| {},
+    )
 }
 
 fn confirmation(
@@ -842,8 +856,8 @@ pub fn file_drop_overlay(ui: &mut Ui, screen: Rect) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::command_palette::SaveFile;
+    use super::*;
 
     #[test]
     fn the_notice_names_one_skipped_file_and_counts_several() {
@@ -853,11 +867,20 @@ mod tests {
             file,
             checked: true,
         };
-        let mut files = [choice("Project Settings", SaveFile::Project), choice("Input", SaveFile::Input)];
+        let mut files = [
+            choice("Project Settings", SaveFile::Project),
+            choice("Input", SaveFile::Input),
+        ];
         assert_eq!(unsaved_notice(&files), None);
         files[1].checked = false;
-        assert_eq!(unsaved_notice(&files).as_deref(), Some("Input will close without saving"));
+        assert_eq!(
+            unsaved_notice(&files).as_deref(),
+            Some("Input will close without saving")
+        );
         files[0].checked = false;
-        assert_eq!(unsaved_notice(&files).as_deref(), Some("2 files will close without saving"));
+        assert_eq!(
+            unsaved_notice(&files).as_deref(),
+            Some("2 files will close without saving")
+        );
     }
 }
