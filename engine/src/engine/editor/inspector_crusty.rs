@@ -1751,8 +1751,8 @@ fn note_strip(
     let width = ui.available_size().x;
     let of_icon = warning.map_or(0.0, |_| ICON + PAD);
     let start = note_start(ui, lines, of_icon);
-    let wrap = Some((width - END_W - start - of_icon).max(1.0));
-    let high = |line: &&str| ui.painter().measure_text(line, font, wrap).y;
+    let room = (width - END_W - start - of_icon).max(1.0);
+    let high = |line: &&str| ui.painter().measure_text(line, font, Some(room)).y;
     let heights: Vec<f32> = lines.iter().map(high).collect();
     let gaps = 2.0 * lines.len().saturating_sub(1) as f32;
     let text_h = (heights.iter().sum::<f32>() + gaps).max(of_icon.min(ICON));
@@ -1766,8 +1766,8 @@ fn note_strip(
     }
     for (line, height) in lines.iter().zip(heights) {
         let at = Pos2::new(left + of_icon, y);
-        ui.painter().text(at, line, font, color, wrap);
-        let row = Rect::from_min_size(at, Vec2::new(wrap.unwrap_or(width), height));
+        ui.painter().text(at, line, font, color, Some(room));
+        let row = Rect::from_min_size(at, Vec2::new(room, height));
         // Called by what it says: a component can have several.
         let id = ui.alloc_id(("note", line));
         ui.record(id, WidgetKind::Label, line, row);
