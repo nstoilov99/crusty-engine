@@ -78,7 +78,7 @@ impl Drop for Place {
 
 /// A command that starts the client. Building it takes nothing; [`Client::output`]
 /// and [`Client::spawn`] wait for one of the [`CLIENTS_AT_ONCE`] places and have
-/// it for as long as the client runs.
+/// it until the client ends ([`Client::output`]) or the [`Running`] is dropped ([`Client::spawn`]).
 pub struct Client(Command);
 
 impl Client {
