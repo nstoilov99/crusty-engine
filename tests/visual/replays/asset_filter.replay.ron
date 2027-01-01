@@ -6,10 +6,10 @@
     (frame: 16, do: AssertNamed),
     (frame: 16, do: Capture("menu")),
     // It stays open for the next one.
-    (frame: 17, do: Click(widget: "dock/assets/filter/Animation")),
+    (frame: 17, do: Click(widget: "dock/assets/filter/Animation Clip")),
     (frame: 21, do: Click(widget: "dock/assets/filter/Scene")),
     (frame: 25, do: Tap(key: Escape)),
-    (frame: 29, do: AssertWidget(widget: "dock/assets/types/Animation", checked: true)),
+    (frame: 29, do: AssertWidget(widget: "dock/assets/types/Animation Clip", checked: true)),
     (frame: 29, do: AssertWidget(widget: "dock/assets/items/anims|Idle.anim")),
     (frame: 29, do: AssertWidget(widget: "dock/assets/items/Defeated.fbx", exists: false)),
     (frame: 30, do: Click(widget: "dock/assets/folders/anims")),
@@ -19,8 +19,8 @@
     (frame: 40, do: Capture("chips")),
     (frame: 41, do: Click(widget: "dock/assets/clear search")),
     // A click takes a chip away.
-    (frame: 45, do: Click(widget: "dock/assets/types/Animation")),
-    (frame: 49, do: AssertWidget(widget: "dock/assets/types/Animation", exists: false)),
+    (frame: 45, do: Click(widget: "dock/assets/types/Animation Clip")),
+    (frame: 49, do: AssertWidget(widget: "dock/assets/types/Animation Clip", exists: false)),
     (frame: 49, do: AssertWidget(widget: "dock/assets/types/Scene", checked: true)),
     // Beside the hierarchy it has little room.
     (frame: 50, do: MoveTo(Widget("dock/tabs/assets"))),
