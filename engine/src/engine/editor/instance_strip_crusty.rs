@@ -187,10 +187,6 @@ impl Strip<'_> {
         let across = Direction::LeftToRight;
         // Into the prefab around it, if it is inside one.
         let file = file_name(&self.instance.link.prefab);
-        let these = match count {
-            1 => "this override".to_string(),
-            count => format!("these {}", overrides(count)),
-        };
         let unused = self.unused();
         let can_apply = |it: &&Override| {
             let is_unused = unused.contains(&std::ptr::from_ref(*it));
@@ -202,22 +198,14 @@ impl Strip<'_> {
         let revert = revert.tooltip("Revert All\nMakes this as it is in the prefab again");
         let apply = Button::new("Apply All").takes_focus(false);
         let apply = apply.enabled(can_apply);
-        let apply = apply.tooltip(format!("Apply All\nWrites {these} into {file}"));
+        let apply = apply.tooltip(format!("Applies all to {file}"));
         let width_of = |ui: &mut Ui, button: &Button| button.desired_size(ui).x.ceil();
         let (revert_w, apply_w) = (width_of(ui, &revert), width_of(ui, &apply));
         let width = ui.available_size().x;
         let font = ui.style().fonts.body;
         let room = width - END_W - revert_w - apply_w - BUTTON_GAP - 2.0 * GAP - FOLD_W;
-        let fits = |text: &String| ui.painter().measure_text(text, font, None).x <= room;
-        // The prefab is in the row above, too: the words go before the buttons are below them.
-        let whole = match count {
-            0 => overrides(0),
-            count => format!("{} of {}", overrides(count), asset_name(file)),
-        };
-        let texts = [whole.clone(), overrides(count)];
-        let text = texts.into_iter().find(fits);
-        let is_below = count > 0 && text.is_none();
-        let text = text.unwrap_or(whole);
+        let text = overrides(count);
+        let is_below = count > 0 && ui.painter().measure_text(&text, font, None).x > room;
         let lines = if is_below { 2.0 } else { 1.0 };
         let all = ui.allocate(Vec2::new(width, lines * FIELD_H + (lines - 1.0) * GAP));
         let row = Rect::from_min_size(all.min, Vec2::new(width, FIELD_H));
@@ -282,6 +270,12 @@ impl Strip<'_> {
         self.save_prefab(ui, asset_name(file));
         if *is_open && count > 0 {
             self.lines(ui);
+        }
+        // Their arrows lead to zero, and they are not in the list.
+        if self.at.is_empty() && (*is_open || count == 0) {
+            ui.named("place", |ui| {
+                Note::new("Position and rotation belong to this instance").show(ui)
+            });
         }
         ui.add_space(4.0);
     }
@@ -373,7 +367,7 @@ impl Strip<'_> {
             button.takes_focus(false).tab_stop()
         };
         let back = small(back, tip);
-        let apply = small("Apply", &format!("Apply\nWrites it into {prefab}"));
+        let apply = small("Apply", &format!("Applies to {prefab}"));
         let can_apply = part_there(of, !line.is_used, prefab).is_ok();
 
         let width = ui.available_size().x;
