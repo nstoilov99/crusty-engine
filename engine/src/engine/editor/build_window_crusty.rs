@@ -478,7 +478,7 @@ fn log(ui: &mut Ui, build: &mut BuildDialog, room: f32) {
     let width = ui.available_size().x;
     let height = style.metrics.control_height;
     let head = ui.allocate(Vec2::new(width, height));
-    let copy = Button::new("Copy Log").tooltip("Copy the full log");
+    let copy = Button::new("Copy Log").tooltip("Copy the log shown here");
     let copy_w = copy.desired_size(ui).x;
     let at = Pos2::new(head.max.x - copy_w, head.min.y);
     let fold = Rect::from_min_max(head.min, Pos2::new(at.x - GAP, head.max.y));
