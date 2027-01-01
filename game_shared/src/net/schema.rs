@@ -21,6 +21,10 @@ pub const WORLD_MANIFEST: &str = "world/greybox.world.ron";
 /// Fixed client input rate: one per prediction step, never per frame.
 pub const INPUT_SEND_HZ: u32 = 20;
 
+/// Inputs without an answer that a client keeps: 2 s. So many may come along over a handoff
+/// (contract § 5), and a server takes no more.
+pub const MAX_UNANSWERED: usize = 40;
+
 /// Shared walk speed, consumed by `MotionConfig::default()` on both sides
 /// (M6: the server is authoritative; the client predicts with the same
 /// controller).
