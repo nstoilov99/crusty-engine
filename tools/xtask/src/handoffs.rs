@@ -46,6 +46,8 @@ pub struct Entry {
     /// 0 for a login or a logout.
     pub transfer: u64,
     pub what: Happened,
+    /// Of `LetGo`.
+    pub to: Option<u32>,
 }
 
 /// A player's rows in one zone.
@@ -122,7 +124,9 @@ impl Zones {
         for (database, zone) in databases.iter().zip(0..) {
             let rows = |query: &str| ask.rows(database, query);
             let number = |value: &Value| value.as_u64().unwrap_or_default();
-            for row in rows("SELECT id, at_micros, player, transfer, what FROM handoff_log")? {
+            for row in
+                rows("SELECT id, at_micros, player, transfer, what, to_zone FROM handoff_log")?
+            {
                 let what = Happened::from_row(&row[4]);
                 all.log.push(Entry {
                     zone,
@@ -131,6 +135,8 @@ impl Zones {
                     player: text(&row[2]),
                     transfer: number(&row[3]),
                     what: what.ok_or_else(|| format!("the log of zone {zone} has {row}"))?,
+                    // An option: the first of two cases, and its value.
+                    to: row[5][1].as_u64().map(|to| to as u32),
                 });
             }
             for row in rows("SELECT owner_identity, character_id, handoffs FROM player")? {
@@ -209,6 +215,11 @@ impl Zones {
             {
                 let there = if gone { "nowhere" } else { "twice" };
                 wrong.push(format!("transfer {id:x}: the player was {there}"));
+            }
+            if let Some(there) = admitted
+                && let_go.to != Some(there.zone)
+            {
+                wrong.push(format!("transfer {id:x} is to {:?}: {there:?}", let_go.to));
             }
             if let Some(other) = entries.iter().find(|e| e.player != let_go.player) {
                 wrong.push(format!("transfer {id:x} is of two players: {other:?}"));
@@ -346,6 +357,7 @@ mod tests {
                 player: "a".into(),
                 transfer,
                 what,
+                to: (what == LetGo).then_some(1 - zone),
             });
         Zones {
             log: log.collect(),
@@ -374,7 +386,8 @@ mod tests {
     #[test]
     fn whoever_is_missing_or_twice_is_found() {
         type Change = fn(&mut Zones);
-        let cases: [(&str, Change); 12] = [
+        let cases: [(&str, Change); 13] = [
+            ("is to None", |z| z.log[1].to = None),
             ("in 0 zones", |z| z.players.clear()),
             ("in 2 zones", |z| {
                 let here = z.players[0].clone();

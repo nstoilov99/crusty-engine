@@ -2349,7 +2349,25 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **A login is stored for each server address,** port included. Through a proxy one is somebody else.
 - **The greybox's camera stands still** at (−24, 0, 14) and looks along +X. For a picture of players put them in front of it.
 - **`seam-250` and `seams-500` of `server-gate` are not part of the gate,** and are run by name. The first has everybody in sight of everybody, over one
-  border; in the second the bots walk along four borders, so that links open and close.
+  border; in the second the bots walk along four borders, so that links open and close, and cross them.
+
+## Handoff Gotchas (M17.4)
+
+- **`cargo xtask handoff-check` is the test of faults,** about 7 minutes on a server of its own. `--kills 2` is a look. It fails
+  if its faults did not hit both a call that had not run and a result that was not back: then it proved nothing.
+- **Fifty players cross in one tick** if a closed border holds them first: `set_player_limit` 0 in the next zone, let them walk, then 250. All
+  stand at the same wall then. The change takes up to a second, until the next report.
+- **A player in transit is not in `held_intent`.** So a loop over those online leaves them out by itself. Code that finds a player another way
+  (`dev_damage`, a target by number) has to ask `handoff::in_transit`.
+- **While a result is under way the player is in both zones,** once with a session or an `arrival` and once frozen. Look for the row with more `handoffs`, and never
+  for the only one.
+- **The result of a call comes even if its reducer fails, and then it is gone.** To hold a handoff open in a test, call `fail_results(true)` in the old zone as the owner: it
+  asks again each second and never learns the answer, until you turn it off.
+- **Nobody is handed over before their client has said to which zones it is connected** (`connected_to`). A test that calls reducers by itself meets a closed border.
+- **After a handoff that was rolled back the player is where they were before the step over the border,** not where they stood when they were let go.
+- **An empty private table more leaves the clients connected, and to take it away disconnects them.** So one Cargo feature (`another_build`) makes both kinds of publish, as often as
+  one likes. A column more can only be had once.
+- **`spacetime sql` starts a program and takes some 50 ms.** To look at something that lasts that long, ask over HTTP (`Asker` in `xtask::spacetime`).
 
 ## Inter-database Call Gotchas (M17)
 

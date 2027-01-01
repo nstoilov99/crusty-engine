@@ -479,7 +479,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     // What was under way when a zone got another build: with its clients connected or not,
     // and for the old zone or the new one.
     let mut hits = [[Hit::default(); 2]; 2];
-    // A zone answers what it has run before it is replaced, so no result of the new one waits.
+    // A zone has answered most of what it ran before it is replaced, so for the new one a
+    // result that is not back is rare.
     let all_hit = |hits: &[[Hit; 2]; 2]| hits.iter().all(|[old, new]| old.both() && new.call > 0);
     let (mut longest, mut rounds) = (0, 0);
     while !all_hit(&hits) {
