@@ -103,7 +103,8 @@ pub struct ViewportSettings {
 
     /// Camera fly speed (0.0 to 8.0, controlled by slider)
     pub camera_speed: f32,
-    /// Camera speed scalar multiplier (1.0 default)
+    /// Speed multiplier while Shift is held in fly mode (4.0 by default).
+    #[serde(rename = "fly_shift_multiplier")]
     pub camera_speed_scalar: f32,
     /// Mouse sensitivity for camera rotation
     pub mouse_sensitivity: f32,

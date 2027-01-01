@@ -76,6 +76,8 @@ pub struct EditorPrefs {
 
     // Viewport — camera
     pub camera_speed: f32,
+    // Older files stored an unused camera_speed_scalar of 1, which would disable Shift.
+    #[serde(rename = "fly_shift_multiplier")]
     pub camera_speed_scalar: f32,
     pub mouse_sensitivity: f32,
     pub invert_y: bool,
@@ -361,5 +363,24 @@ mod tests {
         assert_eq!(p.snap_translate, 1.0);
         assert_eq!(p.snap_rotate, 180.0);
         assert_eq!(p.snap_scale, 0.25, "one that is fine stays");
+    }
+
+    #[test]
+    fn legacy_speed_does_not_disable_shift() {
+        let mut prefs: EditorPrefs =
+            ron::from_str("(camera_speed_scalar: 1.0, camera_speed: 7.0)").unwrap();
+        assert_eq!(prefs.camera_speed, 7.0);
+        assert_eq!(prefs.camera_speed_scalar, 4.0);
+        let viewport: super::super::viewport::ViewportSettings =
+            ron::from_str("(camera_speed_scalar: 1.0)").unwrap();
+        assert_eq!(viewport.effective_camera_speed(), 4.0);
+        prefs.camera_speed_scalar = 2.5;
+        let text = ron::to_string(&prefs).unwrap();
+        assert_eq!(
+            ron::from_str::<EditorPrefs>(&text)
+                .unwrap()
+                .camera_speed_scalar,
+            2.5
+        );
     }
 }
