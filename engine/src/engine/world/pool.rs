@@ -13,6 +13,9 @@ pub const DIRECTIONS: usize = 64;
 const BLOCK: i32 = 4;
 const FAR: f64 = 192.0;
 const OFF: f32 = 0.03;
+/// So far behind the plane of what a probe met it still sees a place, in metres: on a bump the
+/// planes beside are above it. Less than a wall is thick.
+const BEHIND: f32 = 0.1;
 /// Places in the piece of all directions that one stands for, for the sun.
 const PARTS: usize = 8;
 const SKY: u32 = 0xffff;
@@ -249,8 +252,9 @@ fn filled(tree: &Tree, built: &Tree, region: [Vec2; 2], near: [Vec2; 2], reach: 
         .into_par_iter()
         .map(|i| {
             // At no corner and no edge of what is on whole metres.
-            let at = (from + IVec2::new(i % size.x, i / size.x)).as_vec2() + Vec2::new(0.49, 0.51);
-            let all = |tree: &Tree| {
+            let corner = (from + IVec2::new(i % size.x, i / size.x)).as_vec2();
+            let all = |tree: &Tree, at: Vec2| {
+                let at = corner + at;
                 let (mut low, mut high) = (f32::MAX, f32::MIN);
                 let mut height = 2000.0;
                 while let Some(hit) =
@@ -265,8 +269,10 @@ fn filled(tree: &Tree, built: &Tree, region: [Vec2; 2], near: [Vec2; 2], reach: 
                 }
                 [low, high]
             };
-            let [ground, _] = all(tree);
-            let [_, top] = all(built);
+            let [ground, _] = all(tree, Vec2::new(0.49, 0.51));
+            // A wall may be thin.
+            let parts = (0..25).map(|i| Vec2::new((i % 5) as f32, (i / 5) as f32) * 0.2 + 0.093);
+            let top = parts.map(|at| all(built, at)[1]).fold(f32::MIN, f32::max);
             (ground < f32::MAX).then_some([ground, top])
         })
         .collect();
@@ -289,6 +295,15 @@ fn filled(tree: &Tree, built: &Tree, region: [Vec2; 2], near: [Vec2; 2], reach: 
             let is_near = is_in(near);
             if !is_near && !is_in(reach) {
                 continue;
+            }
+            // Around the closer ones a passage to the wide ones.
+            if is_near {
+                for i in 0..9 {
+                    let side = IVec2::new(x, y).div_euclid(IVec2::splat(2)) + IVec2::new(i % 3, i / 3) - 1;
+                    for z in ground.floor() as i32..(top + 1.0).ceil() as i32 {
+                        filled.middle.insert([side.x, side.y, z.div_euclid(2)]);
+                    }
+                }
             }
             for i in 0..9 {
                 let side = IVec2::new(x + i % 3 - 1, y + i / 3 - 1);
@@ -449,6 +464,7 @@ impl Pool {
         };
         let cell = (at / apart as f32).floor().as_ivec3();
         let mut bits = 0;
+        let behind = if apart == 4 { 0.5 } else { BEHIND };
         for i in 0..8 {
             let site = (cell + IVec3::new(i & 1, i >> 1 & 1, i >> 2)) * apart;
             let Some(number) = self.find(site) else {
@@ -464,7 +480,7 @@ impl Pool {
                     return true;
                 }
                 let (place, normal) = decoded(hit, from, directions[*direction]);
-                normal.dot(at - place) > -0.02
+                normal.dot(at - place) > -behind
             });
             bits |= u32::from(sees) << i;
         }
@@ -531,7 +547,7 @@ mod tests {
         println!("a tree after {:.1} s", start.elapsed().as_secs_f32());
         let square = |low: f32, high: f32| [Vec2::splat(low), Vec2::splat(high)];
         let to_sun = Vec3::new(-0.5, 0.3, 0.8).normalize();
-        let pool = make(&tree, &built, square(-192.0, 256.0), [Vec2::splat(-64.0), Vec2::new(128.0, 64.0)], square(-128.0, 192.0), to_sun);
+        let pool = make(&tree, &built, square(-192.0, 256.0), square(-64.0, 64.0), square(-128.0, 192.0), to_sun);
         let sizes = pool.parts().map(|it| it.len() * 4 / 1000);
         println!("{} probes, kB {sizes:?}, {} blocks", pool.places.len(), pool.blocks);
         pool.write(Path::new(&env("POOL")));

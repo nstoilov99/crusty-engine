@@ -1402,7 +1402,11 @@ fn gpu() {
         return;
     };
     let probe = Probe::new(&stage);
+    let wanted = std::env::var("CASES").unwrap_or("closed window houses".into());
     for case in [rooms(), window(), houses()] {
+        if !wanted.contains(case.name) {
+            continue;
+        }
         let scene = &case.scene;
         let meshes = scene.meshes(&stage);
         for hour in HOURS {
@@ -1437,6 +1441,26 @@ fn gpu() {
             }
             let right = reference(case.name, scene, &case.points, hour, 1 << 15);
             let right: Vec<f32> = right.iter().map(|it| luminance(*it)).collect();
+            if case.name == "houses" && (hour == 15.0 || hour == 12.0) {
+                let middle = right.iter().sum::<f32>() / right.len() as f32;
+                let mut kinds: HashMap<String, [usize; 2]> = HashMap::new();
+                for ((found, right), point) in found.iter().zip(&right).zip(&case.points) {
+                    let apart = made.apart(point.position + point.normal * 0.03);
+                    let face = if point.normal.z > 0.9 { "up" } else if point.normal.z < -0.5 { "down" } else if point.normal.z.abs() < 0.1 { "wall" } else { "slope" };
+                    let near = if point.position.z < 0.05 { "ground" } else if point.position.x > 17.0 { "hill" } else { "built" };
+                    let off = (found - right) / middle;
+                    let how = if off > 0.25 { "bright" } else if off < -0.25 { "dark" } else { "right" };
+                    let it = kinds.entry(format!("{near} {face} {apart:?}")).or_default();
+                    it[1] += 1;
+                    if how != "right" {
+                        it[0] += 1;
+                        println!("    {how} {off:+.2} {:?} {:?} {apart:?}", point.position, point.normal);
+                    }
+                }
+                let mut kinds: Vec<_> = kinds.into_iter().collect();
+                kinds.sort();
+                println!("  kinds {kinds:?}");
+            }
             tell(&format!("gpu {} {hour}, {} probes", case.name, made.places.len()), &found, &right);
         }
     }

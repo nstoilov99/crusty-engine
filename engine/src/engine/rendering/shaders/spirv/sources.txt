@@ -22,7 +22,7 @@ e6677b25608a3661 deferred/gbuffer.frag
 6081d8dc01a4c3c4 deferred/gbuffer.vert
 42047f0ad3e5e561 deferred/grid.frag
 d75c58ab5c239f94 deferred/grid.vert
-274fe3f7235f1156 deferred/hearth.glsl
+39919028fa1e5466 deferred/hearth.glsl
 899c94232950308e deferred/hearth_light.comp
 b09f228454b0f3b8 deferred/indirect_light.glsl
 7ee9d32dba27b911 deferred/light_at_points.comp

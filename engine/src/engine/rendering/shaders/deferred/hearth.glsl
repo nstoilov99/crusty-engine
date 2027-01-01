@@ -3,6 +3,7 @@ const uint HEARTH_DIRECTIONS = 64;
 const uint HEARTH_SKY = 0xffffu;
 const float HEARTH_FAR = 192.0;
 const float HEARTH_OFF = 0.03;
+const float HEARTH_BEHIND = 0.1;
 
 layout(set = HEARTH_SET, binding = 0) readonly buffer HearthTable {
     ivec3 origin;       // blocks of 4 m
@@ -108,7 +109,7 @@ int hearth_find(ivec3 place) {
 }
 
 // Whether a probe sees a place: it lies before the planes of what the nearest directions met.
-bool hearth_sees(uint probe, vec3 way) {
+bool hearth_sees(uint probe, vec3 way, float behind) {
     vec2 texel = hearth_fold(way) * 32.0;
     uvec2 at = min(uvec2(texel), uvec2(31));
     uint three = hearth.nearest[at.y * 32 + at.x];
@@ -119,7 +120,7 @@ bool hearth_sees(uint probe, vec3 way) {
             continue;
         }
         vec3 met = hearth.directions[direction].xyz * hearth_distance(hit);
-        if (dot(hearth_normal(hit), way - met) <= -0.02) {
+        if (dot(hearth_normal(hit), way - met) <= -behind) {
             return false;
         }
     }
@@ -178,7 +179,7 @@ vec4 hearth_at(vec3 position, vec3 normal, int seen_by) {
             continue;
         }
         int probe = hearth_find(place);
-        if (probe < 0 || (seen_by < 0 && !hearth_sees(uint(probe), way))) {
+        if (probe < 0 || (seen_by < 0 && !hearth_sees(uint(probe), way, apart == 4 ? 0.5 : HEARTH_BEHIND))) {
             continue;
         }
         float before = HEARTH_OFF - dot(way, normal);
