@@ -6224,7 +6224,9 @@ impl App {
         match answer {
             ChangesAnswer::Keep => {
                 match self.keep_changes(&mut after) {
-                    Kept::Nothing => return,
+                    Kept::Nothing if after.changes.can_keep() == 0 => return,
+                    // What was not offered before is now.
+                    Kept::Nothing => after.show(),
                     Kept::Values => {
                         let state = self.editor.scene.command_history.state();
                         after.keep(rust_engine::engine::utils::clock::now(), state);
@@ -7806,7 +7808,7 @@ impl App {
                                 inspector: &mut *inspector,
                                 icons,
                                 focused: !carries_tab,
-                                float: Some(&mesh_tex),
+                                float: Some((&mesh_tex, graph_keymap)),
                             };
                             asset_docs.show(ui, rect, about);
                         }

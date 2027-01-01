@@ -670,6 +670,77 @@ mod tests {
         assert_eq!(names(&doc), ["again"]);
     }
 
+    /// The host saves by the key that the user gave to Save: here it must do nothing more.
+    #[test]
+    fn a_key_does_only_what_the_user_chose() {
+        use crate::engine::editor::asset_docs::{edit_by_key, AssetDocument};
+        use crate::engine::editor::keymap::{Action, Chord, Keymap};
+        use crusty_gui::input::{Event, Key, RawInput};
+        let (_folder, mut doc) = of("keys", &[("Walk", &[])]);
+        doc.add_marker(0.2);
+        doc.add_marker(0.6);
+        let mut doc = AssetDocument::Clip(Box::new(doc));
+        let mut keymap = Keymap::default();
+        let (z, u) = (Chord::ctrl(Key::Char('z')), Chord::ctrl(Key::Char('u')));
+        let delete = Chord::plain(Key::Delete);
+        keymap.set_chords(Action::SAVE, vec![z, delete]);
+        keymap.set_chords(Action::UNDO, vec![u]);
+        keymap.set_chords(Action::DELETE, vec![Chord::plain(Key::F(8))]);
+        let mut press = |chord: Chord, left: usize| {
+            let mut gui = crusty_gui::context::Context::new();
+            let key = Event::Key {
+                key: chord.key,
+                pressed: true,
+                repeat: false,
+                modifiers: chord.mods,
+            };
+            gui.begin_frame(RawInput {
+                modifiers: chord.mods,
+                events: vec![key],
+                ..Default::default()
+            });
+            edit_by_key(&gui.input, &mut doc, &keymap);
+            let AssetDocument::Clip(doc) = &doc else {
+                unreachable!()
+            };
+            assert_eq!(doc.markers().len(), left, "{chord}");
+        };
+        press(z, 2);
+        press(delete, 2);
+        press(Chord::plain(Key::F(8)), 1);
+        press(u, 2);
+        press(u, 1);
+    }
+
+    /// Another model took the place of the file, and its animation has another name.
+    #[test]
+    fn markers_of_a_clip_that_is_gone_stay_unsaved() {
+        let folder = format!("clip_doc_gone_{}", std::process::id());
+        let folder = Folder(std::env::temp_dir().join(folder));
+        // Beside it is the cache.
+        let content = folder.0.join("content");
+        std::fs::create_dir_all(&content).expect("a folder");
+        let source = concat!(env!("CARGO_MANIFEST_DIR"), "/../content/Defeated.fbx");
+        std::fs::copy(source, content.join("a.fbx")).expect("copied");
+        let files = AssetFiles::in_folder(&content);
+        import::record_clips(&files, "a.fbx").expect("recorded");
+        let mut doc = ClipDoc::open(files, "a.fbx").expect("opened");
+        doc.add_marker(0.5);
+
+        let path = content.join("a.fbx.import");
+        let other = std::fs::read_to_string(&path).expect("there");
+        let other = other.replace("name: \"a\"", "name: \"Run\"");
+        std::fs::write(&path, &other).expect("written");
+        doc.files_changed(|path| path == "a.fbx");
+        let error = doc.save().expect_err("there is no place for it");
+        assert!(error.contains("no clip 'a'"), "{error}");
+        assert!(doc.is_dirty() && doc.changed_on_disk);
+        assert_eq!(std::fs::read_to_string(&path).expect("there"), other);
+        // Without them there is nothing to lose.
+        doc.delete_marker(0);
+        doc.save().expect("saved");
+    }
+
     #[test]
     fn unsaved_work_comes_back_from_its_copy() {
         let (folder, mut doc) = of("copy", &[("Walk", &[(0.6, "right")])]);

@@ -536,6 +536,28 @@ fn a_material_is_saved_from_its_tab() {
     );
 }
 
+/// Save has nothing to write there, and the file may have more than the tab knows.
+#[test]
+fn a_material_without_changes_is_not_written() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("clean-material", &["materials/floor.material"]);
+    let by_hand = format!("// By hand.\n{}", content(&dir, "materials/floor.material"));
+    let file = dir.join("content/materials/floor.material");
+    std::fs::write(file, &by_hand).expect("written");
+    let steps = [
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type("floor.material")"#,
+        r#"DoubleClick(widget: "dock/assets/items/materials|floor.material")"#,
+        r#"Click(widget: "dock/material:materials|floor.material/Surface/Metallic")"#,
+        r#"Tap(key: KeyS, with: [ControlLeft])"#,
+        r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
+    ];
+    run(&dir, &steps);
+    assert_eq!(content(&dir, "materials/floor.material"), by_hand);
+}
+
 #[test]
 fn exit_asks_about_unsaved_animation_markers() {
     if vulkan_support().is_none() {

@@ -26,10 +26,22 @@ impl ImportFile {
         asset: &str,
         change: impl FnOnce(&mut Self),
     ) -> Result<(), Box<dyn Error>> {
+        Self::try_edit(files, asset, |import| {
+            change(import);
+            Ok(())
+        })
+    }
+
+    /// As [`edit`](Self::edit). After an error the file is as before.
+    pub(super) fn try_edit(
+        files: &AssetFiles,
+        asset: &str,
+        change: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), Box<dyn Error>> {
         let _one_at_a_time = EDITS.lock();
         let folder = files.folder().ok_or("a pak cannot be written to")?;
         let mut import = Self::read(files, asset)?;
-        change(&mut import);
+        change(&mut import)?;
         let path = folder.join(Self::path(&clean(asset)));
         atomic_write(&path, import.to_text()?)
             .map_err(|e| format!("{}: {e}", path.display()).into())

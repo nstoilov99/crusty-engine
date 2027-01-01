@@ -53,6 +53,13 @@ fn dirty_keys<T>(
     keys.into_iter()
 }
 
+/// With its kind: a model can be open as a mesh and as an animation, each with its own changes.
+fn choice_name(kind: SecondaryWindowKind, path: &str) -> String {
+    let stem = std::path::Path::new(path).file_stem();
+    let stem = stem.map_or(path.into(), |it| it.to_string_lossy());
+    format!("{}: {stem}", kind.document_name().unwrap_or("Document"))
+}
+
 fn exit_message(unsaved: &[String]) -> String {
     listed(unsaved).collect::<Vec<_>>().join("\n")
 }
@@ -228,11 +235,8 @@ impl App {
                 self.documents_to_save(true)
                     .into_iter()
                     .map(|(kind, path)| SaveChoice {
+                        name: choice_name(kind, &path),
                         file: SaveFile::Document(kind, path.clone()),
-                        name: std::path::Path::new(&path)
-                            .file_stem()
-                            .map(|it| it.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| path.clone()),
                         path,
                         checked: true,
                     }),
@@ -707,6 +711,14 @@ mod tests {
         for tab in ["viewport:0", "hierarchy", "console", "plugin:x"] {
             assert_eq!(asset_document_of(tab), None, "{tab}");
         }
+    }
+
+    #[test]
+    fn two_documents_of_one_file_have_different_names_in_the_list() {
+        let name = |kind| choice_name(kind, "models/duck.glb");
+        assert_eq!(name(SecondaryWindowKind::Mesh), "Mesh: duck");
+        let clip = SecondaryWindowKind::Asset(AssetDocKind::Clip);
+        assert_eq!(name(clip), "Animation Clip: duck");
     }
 
     #[test]

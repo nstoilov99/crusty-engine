@@ -3,10 +3,12 @@
 
 use super::*;
 use rust_engine::engine::assets::texture::Holds;
+use rust_engine::engine::editor::asset_browser::{files_with_links, AssetUses};
 use rust_engine::engine::editor::asset_docs::{
     asset_doc_panel, AssetDocCtx, AssetDocument, ClipPreview, MaterialDoc, MaterialPreviewRenderer,
     TextureDoc, TextureSlot,
 };
+use rust_engine::engine::editor::keymap::Keymap;
 use rust_engine::engine::editor::mesh_editor::{MeshPreviewRenderer, MeshPreviewState};
 use rust_engine::engine::gui::crusty::{Rect as CRect, TextureId, Ui as CUi};
 use rust_engine::engine::rendering::frame_packet::FramePacket;
@@ -14,6 +16,7 @@ use rust_engine::engine::rendering::rendering_3d::{Material, MeshManager};
 use rust_engine::engine::rendering::GpuContext;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use vulkano::image::view::ImageView;
 
 /// What the render thread calls the picture of one of them, before the id of the tab.
@@ -34,11 +37,17 @@ pub(super) struct AssetDocs {
     pictures: HashMap<String, CrustyMeshTexture>,
     /// Who has the asset of a tab in it.
     uses: HashMap<DocKey, Uses>,
+    /// Looks for that in all files, for some tabs at once.
+    search: Option<JoinHandle<Vec<(DocKey, Vec<String>)>>>,
 }
 
 struct Uses {
-    /// `None` until somebody looked.
+    /// As the last search found them. `None` before the first one.
     files: Option<Vec<String>>,
+    /// They may be others by now. Nobody looks before the tab is drawn.
+    is_old: bool,
+    /// The next search is for this tab, too.
+    is_wanted: bool,
     /// The last frame in which the tab was drawn.
     drawn: u64,
 }
@@ -51,8 +60,9 @@ pub(super) struct AssetTab<'a> {
     pub inspector: &'a mut InspectorPanel,
     pub icons: &'a HashMap<String, TextureId>,
     pub focused: bool,
-    /// Of a float window, which has a registry of its own. `None` in the main window.
-    pub float: Option<&'a HashMap<String, TextureId>>,
+    /// Of a float window, which has a registry of its own and where the tab has the keys for
+    /// undo. `None` in the main window.
+    pub float: Option<(&'a HashMap<String, TextureId>, &'a Keymap)>,
 }
 
 fn tab_of((kind, path): &DocKey) -> String {
@@ -86,19 +96,20 @@ impl AssetDocs {
             return dock_crusty::missing_document_panel(ui, kind.name(), path, why);
         };
         let texture = match about.float {
-            Some(pictures) => pictures.get(about.tab).copied(),
+            Some((pictures, _)) => pictures.get(about.tab).copied(),
             None => self.pictures.get(about.tab).and_then(|it| it.id),
         };
         let frame = ui.ctx().frame_index();
         let new = Uses {
             files: None,
+            is_old: true,
+            is_wanted: false,
             drawn: frame,
         };
         let uses = self.uses.entry(about.key.clone()).or_insert(new);
         // Meanwhile the user did something in another tab.
-        if frame.wrapping_sub(uses.drawn) > 1 {
-            uses.files = None;
-        }
+        uses.is_old |= frame.wrapping_sub(uses.drawn) > 1;
+        uses.is_wanted |= std::mem::take(&mut uses.is_old);
         uses.drawn = frame;
         let ctx = AssetDocCtx {
             doc,
@@ -108,7 +119,7 @@ impl AssetDocs {
             icons: about.icons,
             used_by: uses.files.as_deref(),
             focused: about.focused,
-            handle_shortcuts: about.float.is_some(),
+            keymap: about.float.map(|(_, keymap)| keymap),
         };
         asset_doc_panel(ui, rect, ctx);
     }
@@ -267,17 +278,49 @@ impl App {
         Ok(())
     }
 
-    /// Finds who has the assets of the new tabs in it.
+    /// Finds who has the assets of the tabs in it that want to know. The files are read beside
+    /// the editor: a project has many. A headless run waits for it, so that it is the same
+    /// every time.
     pub(super) fn look_for_uses(&mut self) {
-        let uses = &self.editor.scene.asset_docs.uses;
-        let new = uses.iter().filter(|(_, uses)| uses.files.is_none());
-        let new: Vec<DocKey> = new.map(|(key, _)| key.clone()).collect();
-        for key in new {
-            let files = self.uses_of(&key.1).files();
-            if let Some(uses) = self.editor.scene.asset_docs.uses.get_mut(&key) {
+        if self.editor.scene.asset_docs.search.is_none() {
+            self.start_search();
+        }
+        let is_headless = self.core.output.is_headless();
+        let docs = &mut self.editor.scene.asset_docs;
+        let is_done = |search: &mut JoinHandle<_>| is_headless || search.is_finished();
+        let Some(search) = docs.search.take_if(is_done) else {
+            return;
+        };
+        for (key, files) in search.join().unwrap_or_default() {
+            if let Some(uses) = docs.uses.get_mut(&key) {
                 uses.files = Some(files);
             }
         }
+    }
+
+    fn start_search(&mut self) {
+        let uses = self.editor.scene.asset_docs.uses.iter_mut();
+        let wanted =
+            uses.filter_map(|(key, uses)| std::mem::take(&mut uses.is_wanted).then(|| key.clone()));
+        let wanted: Vec<DocKey> = wanted.collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let found = wanted.into_iter().map(|key| {
+            let open = self.open_uses_of(&key.1);
+            (key, open)
+        });
+        let mut found: Vec<(DocKey, AssetUses)> = found.collect();
+        let scene = &self.editor.scene;
+        let all = files_with_links(&scene.asset_browser.registry);
+        let files = scene.files.clone();
+        let search = std::thread::spawn(move || {
+            let assets = found.iter_mut().map(|(key, uses)| (&*key.1, uses));
+            AssetUses::saved_of_all(assets, &files, &all);
+            let found = found.into_iter().map(|(key, uses)| (key, uses.files()));
+            found.collect()
+        });
+        self.editor.scene.asset_docs.search = Some(search);
     }
 
     pub(super) fn active_asset_document(&mut self) -> Option<&mut AssetDocument> {
@@ -290,6 +333,10 @@ impl App {
         let Some(doc) = self.editor.scene.asset_docs.open.get_mut(key) else {
             return Ok(());
         };
+        // The file can be newer, or have comments that a save would drop.
+        if !doc.is_dirty() {
+            return Ok(());
+        }
         doc.save()?;
         if let AssetDocument::Clip(doc) = doc {
             // Characters that run take the markers in their next frame.
@@ -314,7 +361,7 @@ impl App {
         let is_it = |path: &str| asset_source::content_key(path) == changed;
         let messages = &mut self.editor.console.messages;
         for uses in self.editor.scene.asset_docs.uses.values_mut() {
-            uses.files = None;
+            uses.is_old = true;
         }
         for ((_, path), doc) in &mut self.editor.scene.asset_docs.open {
             let doc = match doc {
