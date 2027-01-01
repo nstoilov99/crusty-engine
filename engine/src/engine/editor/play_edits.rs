@@ -671,6 +671,12 @@ impl PlayChanges {
         self.look_again(doc);
     }
 
+    /// Gives all rows their check, or takes it away.
+    pub fn set_all_kept(&mut self, is_kept: bool, doc: &SceneDocument) {
+        self.is_dropped.fill(!is_kept);
+        self.look_again(doc);
+    }
+
     /// As few as it takes for the scene to stay as it is there.
     fn drop_at(&mut self, doc: &SceneDocument, place: &Place, groups: [Vec<usize>; 2]) {
         for group in &groups {

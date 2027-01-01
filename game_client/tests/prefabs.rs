@@ -269,7 +269,7 @@ fn the_inspector_shows_an_instance_as_a_whole() {
     let steps = [
         select.into(),
         click("changes"),
-        says("Camera | FOV/change", "not in prefab"),
+        says("Camera | Field of view/change", "not in prefab"),
         // Nothing would have it then, which has to be all right.
         click("more"),
         click("more/Unlink Prefab"),
@@ -281,7 +281,7 @@ fn the_inspector_shows_an_instance_as_a_whole() {
         format!(r#"AssertWidget(widget: "{strip}/changes", exists: false)"#),
         r#"Tap(key: KeyZ, with: [ControlLeft])"#.into(),
         select.into(),
-        click("Camera | FOV/reset"),
+        click("Camera | Field of view/reset"),
         says("changes", "No overrides"),
     ];
     run_in(&dir, steps.into());

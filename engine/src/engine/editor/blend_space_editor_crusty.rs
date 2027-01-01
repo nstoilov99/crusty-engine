@@ -889,10 +889,11 @@ fn sample_row(
         id.with("clip cell"),
         inside,
         |ui| {
-            // The field of an asset as everywhere: one row, with its two keys.
+            // The field of an asset as everywhere: one row, with its key.
             let slot = AssetSlot {
                 is_compact: true,
                 can_be_none: false,
+                in_file: true,
                 window_thumbs: fields.float_thumbs,
                 empty_label: "Choose clip\u{2026}",
                 ..AssetSlot::new(slot_id, "clip", &[AssetType::Animation])
@@ -1111,6 +1112,7 @@ fn preview_settings(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut
             let slot = AssetSlot {
                 window_thumbs: fields.float_thumbs,
                 is_compact: true,
+                in_file: true,
                 empty_label: "Automatic",
                 ..AssetSlot::new(
                     ui.alloc_id("mesh"),

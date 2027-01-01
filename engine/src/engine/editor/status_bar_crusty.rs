@@ -66,6 +66,17 @@ pub struct SaveTarget<'a> {
     pub blocked: Option<&'a str>,
     /// The shortcut, when it has one.
     pub key: Option<&'a str>,
+    /// It is a model whose file is read again with the settings that are saved.
+    pub reimports: bool,
+}
+
+impl SaveTarget<'_> {
+    fn word(&self) -> &'static str {
+        match self.reimports {
+            true => "Save and Reimport",
+            false => "Save",
+        }
+    }
 }
 
 const CHIP_H: f32 = 22.0;
@@ -500,7 +511,7 @@ impl<'a> SaveOffer<'a> {
                 }
                 lines.join("\n")
             }
-            false => format!("Save{key}\n{}", save.name),
+            false => format!("{}{key}\n{}", save.word(), save.name),
         };
         let note = match self.blocked {
             Some(reason) => Some(reason),
@@ -523,7 +534,7 @@ fn save_button(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx) -> (f32, Me
     let tooltip = offer.tooltip(save, ctx.unsaved);
     let (word, does) = match offer.is_all {
         true => ("Save All", MenuAction::SaveAll),
-        false => ("Save", MenuAction::Save),
+        false => (save.word(), MenuAction::Save),
     };
     let mut button = bar_button(None, word)
         .enabled(offer.blocked.is_none())
@@ -535,8 +546,12 @@ fn save_button(ui: &mut Ui, right: f32, cy: f32, ctx: &StatusBarCtx) -> (f32, Me
     } else if offer.blocked.is_none() {
         button = button.text_color(ui.style().palette.text);
     }
-    let at = Pos2::new(right - SAVE_SIZE.x, (cy - SAVE_SIZE.y * 0.5).round());
-    let rect = Rect::from_min_size(at, SAVE_SIZE);
+    let width = match save.reimports {
+        true => button.desired_size(ui).x.ceil().max(SAVE_SIZE.x),
+        false => SAVE_SIZE.x,
+    };
+    let at = Pos2::new(right - width, (cy - SAVE_SIZE.y * 0.5).round());
+    let rect = Rect::from_min_size(at, Vec2::new(width, SAVE_SIZE.y));
     ui.name_next("save");
     let action = match button.at(rect).show(ui).clicked {
         true => does,
@@ -702,6 +717,7 @@ mod tests {
             unsaved,
             blocked,
             key: Some("Ctrl+S"),
+            reimports: false,
         };
         let graph = [UnsavedItem {
             text: "Graph: door".into(),
@@ -718,6 +734,12 @@ mod tests {
         // What is in front goes first.
         let own = (false, "Save (Ctrl+S)\nLobby".to_string());
         assert_eq!(told(scene(true, None), &graph, edit), own);
+        let model = SaveTarget {
+            reimports: true,
+            ..scene(true, None)
+        };
+        let model = told(model, &[], edit).1;
+        assert_eq!(model, "Save and Reimport (Ctrl+S)\nLobby");
         let all = (true, "Save All\nGraph: door".to_string());
         assert_eq!(told(scene(false, None), &graph, edit), all);
         let (_, playing) = told(scene(false, Some(STOP_TO_SAVE)), &graph, PlayMode::Playing);

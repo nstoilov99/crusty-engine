@@ -7,16 +7,21 @@ use crusty_gui::widgets::{
 };
 use glam::Vec3;
 
+use super::pick_list::line_text;
+use super::property_panel::chevron;
 use super::row_layout::{draw_label, LabelOf, END_W, LABEL_ABOVE_H};
 use super::settings_rows::{choice, GAP};
 use crate::engine::assets::mesh_import::{MeshImportSettings, UpAxis};
 use crate::engine::math::axes::FROM_Z_UP_READ_AS_Y_UP;
-use crusty_gui::math::Vec2;
+use crusty_gui::math::{Pos2, Vec2};
+use crusty_gui::ui_tree::WidgetKind;
 
 /// In metres, of a model that somebody gives a height.
 const HEIGHTS: std::ops::RangeInclusive<f32> = 0.001..=100_000.0;
 /// Of a list, beside the text of its value.
 const LIST_ROOM: f32 = 32.0;
+/// From the edge of a field to what is in it.
+const INSET: f32 = 6.0;
 
 /// What is taken from the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +122,12 @@ fn strange_height(height: f32, scale: f32) -> Option<(&'static str, Option<FileU
         _ if height >= HIGH => Some(("Very high. Is the scale right?", None)),
         _ => Some(("Very small. Is the scale right?", None)),
     }
+}
+
+/// How high the model is now and once it is saved, if that is not the same.
+fn height_after(now: f32, next: f32) -> Option<String> {
+    let [now, next] = [now, next].map(|height| format_number(height, 2, 2));
+    (now != next).then(|| format!("Now {now} m, {next} m after saving"))
 }
 
 /// OBJ files do not say which way is up. The readers of the others heed what the file says.
@@ -380,6 +391,29 @@ impl ImportRows<'_> {
                 .memory
                 .data_remove::<f32>(self.id.with("own scale"));
         }
+        let now = self.was.and_then(|was| self.height(was));
+        let next = self.height(settings);
+        if let Some(text) = now
+            .zip(next)
+            .and_then(|(now, next)| height_after(now, next))
+        {
+            self.line_below(ui, &text);
+        }
+    }
+
+    /// Under the field of the row above, where it has room there.
+    fn line_below(&self, ui: &mut Ui, text: &str) {
+        let style = ui.style();
+        let (font, color) = (style.fonts.body, style.palette.text_secondary);
+        let width = self.width(ui);
+        let size = ui.painter().measure_text(text, font, Some(width));
+        let line = ui.allocate(Vec2::new(width, size.y));
+        let left = (self.label_w + INSET).min(width - size.x).max(0.0);
+        let at = line.min + Vec2::new(left, 0.0);
+        ui.painter().text(at, text, font, color, Some(width));
+        ui.name_next("Height after saving");
+        let id = self.id.with("height after");
+        ui.record(id, WidgetKind::Label, text, line);
     }
 
     fn up_row(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
@@ -402,15 +436,24 @@ impl ImportRows<'_> {
     }
 
     fn mesh_rows(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
+        self.switch_row(
+            ui,
+            "Import materials",
+            "Import materials",
+            "Also the colors and the textures of the file",
+            &mut settings.import_materials,
+            self.was.map(|was| was.import_materials),
+        );
         let was = self.was;
+        let is_changed = was.is_some_and(|was| {
+            let of = |it: &MeshImportSettings| (it.generate_tangents, it.flip_uvs);
+            of(was) != of(settings)
+        });
+        // In the window of an import there is room for all, and it is the one time to see them.
+        if was.is_some() && !self.advanced(ui, is_changed) {
+            return;
+        }
         for (label, name, help, value, was) in [
-            (
-                "Import materials",
-                "Import materials",
-                "Also the colors and the textures of the file",
-                &mut settings.import_materials,
-                was.map(|was| was.import_materials),
-            ),
             (
                 "Generate tangents",
                 "Compute tangents",
@@ -427,14 +470,56 @@ impl ImportRows<'_> {
                 was.map(|was| was.flip_uvs),
             ),
         ] {
-            let was = was.filter(|was| was != value);
-            let default = was.map(|was| if was { "on" } else { "off" });
-            let row = self.row(label, help).name(name).reset(default);
-            let row = row.show(ui, |ui| Checkbox::new(value, "").show(ui));
-            if let Some(was) = was.filter(|_| row.reset) {
-                *value = was;
-            }
+            self.switch_row(ui, label, name, help, value, was);
         }
+    }
+
+    fn switch_row(
+        &self,
+        ui: &mut Ui,
+        label: &str,
+        name: &str,
+        help: &str,
+        value: &mut bool,
+        was: Option<bool>,
+    ) {
+        let was = was.filter(|was| was != value);
+        let default = was.map(|was| if was { "on" } else { "off" });
+        let row = self.row(label, help).name(name).reset(default);
+        let row = row.show(ui, |ui| Checkbox::new(value, "").show(ui));
+        if let Some(was) = was.filter(|_| row.reset) {
+            *value = was;
+        }
+    }
+
+    /// What hardly any file needs is folded, and says when something in it is changed. Returns
+    /// whether it is open.
+    fn advanced(&self, ui: &mut Ui, is_changed: bool) -> bool {
+        /// Between the mark that opens it and its name.
+        const MARK: f32 = 14.0;
+        const TITLE: &str = "Advanced";
+        let height = ui.style().metrics.control_height;
+        let row = ui.allocate(Vec2::new(self.width(ui), height));
+        let id = self.id.with("advanced");
+        ui.name_next(TITLE);
+        let (response, _) = ui.interact_focusable(id, row);
+        let memory = ui.ctx_mut().memory.get_or_default(id);
+        memory.bool_state ^= response.clicked;
+        let is_open = memory.bool_state;
+        if let Some(node) = ui.record(id, WidgetKind::Header, TITLE, row) {
+            node.checked = Some(is_open);
+        }
+        let at = Pos2::new(row.min.x + 5.0, row.center().y);
+        chevron(ui, at, is_open, response.hovered);
+        let palette = ui.style().palette;
+        let (left, room) = (row.min.x + MARK, row.width() - MARK);
+        line_text(ui, left, row, room, TITLE, palette.label());
+        if is_changed && !is_open {
+            let left = row.min.x + self.label_w;
+            let room = row.max.x - left;
+            line_text(ui, left, row, room, "Changed", palette.text_secondary);
+        }
+        is_open
     }
 }
 
@@ -452,6 +537,13 @@ mod tests {
         assert_eq!(unit(180.92, 0.5), Some(Some(FileUnit::Centimetres)));
         // A mountain in metres: neither unit is the answer.
         assert_eq!(unit(90_000.0, 1.0), Some(None));
+    }
+
+    #[test]
+    fn another_height_is_told_before_the_file_is_read_again() {
+        let text = height_after(1.814, 3.0);
+        assert_eq!(text.as_deref(), Some("Now 1.81 m, 3.00 m after saving"));
+        assert_eq!(height_after(1.814, 1.8141), None);
     }
 
     #[test]

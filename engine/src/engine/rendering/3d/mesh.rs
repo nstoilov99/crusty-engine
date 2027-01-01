@@ -241,6 +241,10 @@ pub const PRIMITIVE_CUBE: &str = "__primitive__/Cube";
 pub const PRIMITIVE_SPHERE: &str = "__primitive__/Sphere";
 pub const PRIMITIVE_PLANE: &str = "__primitive__/Plane";
 
+/// The sphere of the preview of a material, which fills the picture: that of a scene has corners
+/// at this size. It is in no list, and nothing collides with it.
+pub const PREVIEW_BALL: &str = "__primitive__/Preview Ball";
+
 /// All primitive mesh paths, for UI dropdowns.
 pub const PRIMITIVE_PATHS: &[&str] = &[PRIMITIVE_CUBE, PRIMITIVE_SPHERE, PRIMITIVE_PLANE];
 
@@ -253,6 +257,7 @@ pub fn create_primitive(path: &str) -> Option<(Vec<Vertex3D>, Vec<u32>)> {
         PRIMITIVE_CUBE => Some(create_cube()),
         PRIMITIVE_SPHERE => Some(create_sphere(32, 16)),
         PRIMITIVE_PLANE => Some(create_plane(1.0)),
+        PREVIEW_BALL => Some(create_sphere(64, 32)),
         _ => None,
     }
 }

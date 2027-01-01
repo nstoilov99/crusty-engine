@@ -209,7 +209,7 @@ fn projection_by_its_size(node: &mut Node) {
 #[schema(group = "Cameras")]
 pub struct Camera {
     /// Vertical field of view: larger shows more of the scene.
-    #[schema(degrees, range(30.0..=120.0))]
+    #[schema(degrees, range(30.0..=120.0), label = "Field of view")]
     pub fov: f32,
     /// Anything closer is not drawn.
     #[schema(range(0.001..=99_999.0), unit = "m")]

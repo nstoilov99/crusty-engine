@@ -22,7 +22,7 @@ use super::instances::Target;
 use super::object_values_crusty::SceneObjects;
 use super::pick_list::line_text;
 use super::prefab_apply::{part_there, Applied};
-use super::property_panel::{chevron, section, Bar};
+use super::property_panel::{chevron, section, Bar, SMALL_H};
 use super::read_rows::{read_out, slot, word, ReadRows};
 use super::row_layout::{END_W, FIELD_H, GAP, LABEL_ABOVE_H};
 use super::theme::Palette;
@@ -32,6 +32,8 @@ use crate::engine::ecs::ComponentRegistry;
 use crate::engine::scene::instance::{part_of, Instance};
 use crate::engine::scene::links::Override;
 
+/// Between two small buttons.
+const BUTTON_GAP: f32 = 6.0;
 /// Of the mark that opens the list, before the count.
 const FOLD_W: f32 = 14.0;
 /// What a change says that the prefab has no place for.
@@ -205,7 +207,7 @@ impl Strip<'_> {
         let (revert_w, apply_w) = (width_of(ui, &revert), width_of(ui, &apply));
         let width = ui.available_size().x;
         let font = ui.style().fonts.body;
-        let room = width - END_W - revert_w - apply_w - 3.0 * GAP - FOLD_W;
+        let room = width - END_W - revert_w - apply_w - BUTTON_GAP - 2.0 * GAP - FOLD_W;
         let fits = |text: &String| ui.painter().measure_text(text, font, None).x <= room;
         // The prefab is in the row above, too: the words go before the buttons are below them.
         let whole = match count {
@@ -222,11 +224,11 @@ impl Strip<'_> {
         let end = row.max.x - END_W;
         let more = Pos2::new(end + 2.0, row.min.y);
         let more = Rect::from_min_size(more, Vec2::new(END_W - 4.0, FIELD_H));
-        let buttons_y = all.max.y - FIELD_H;
+        let buttons_y = all.max.y - (FIELD_H + SMALL_H) * 0.5;
         let revert_at = Pos2::new(end - revert_w, buttons_y);
-        let revert_at = Rect::from_min_size(revert_at, Vec2::new(revert_w, FIELD_H));
-        let apply_at = Pos2::new(revert_at.min.x - GAP - apply_w, buttons_y);
-        let apply_at = Rect::from_min_size(apply_at, Vec2::new(apply_w, FIELD_H));
+        let revert_at = Rect::from_min_size(revert_at, Vec2::new(revert_w, SMALL_H));
+        let apply_at = Pos2::new(revert_at.min.x - BUTTON_GAP - apply_w, buttons_y);
+        let apply_at = Rect::from_min_size(apply_at, Vec2::new(apply_w, SMALL_H));
         let buttons_x = match count {
             0 => end,
             _ if is_below => end,
@@ -318,6 +320,7 @@ impl Strip<'_> {
                 opens = ui.menu_item_blocked("Open Prefab", None, is_gone.then_some(NOT_THERE));
                 // One inside another belongs to the prefab around it.
                 if self.at.is_empty() {
+                    ui.separator();
                     let why = (!can_unlink).then_some(NOT_THERE);
                     unlinks = ui.menu_item_blocked("Unlink Prefab", None, why);
                 }
@@ -365,12 +368,12 @@ impl Strip<'_> {
             false => ("Remove", "Remove this override"),
         };
         // A click leaves the keys where they are: Ctrl+Z must still undo.
-        let quiet = |label: &str, tip: &str| {
-            let button = Button::new(label).ghost().tooltip(tip);
+        let small = |label: &str, tip: &str| {
+            let button = Button::new(label).tooltip(tip);
             button.takes_focus(false).tab_stop()
         };
-        let back = quiet(back, tip);
-        let apply = quiet("Apply", &format!("Apply\nWrites it into {prefab}"));
+        let back = small(back, tip);
+        let apply = small("Apply", &format!("Apply\nWrites it into {prefab}"));
         let can_apply = part_there(of, !line.is_used, prefab).is_ok();
 
         let width = ui.available_size().x;
@@ -393,13 +396,13 @@ impl Strip<'_> {
         let mut end = row.max.x - END_W;
         let mut place = |ui: &mut Ui, button: &Button| {
             let width = button.desired_size(ui).x.ceil();
-            let at = Pos2::new(end - width, row.min.y);
-            end = at.x;
-            Rect::from_min_size(at, Vec2::new(width, FIELD_H))
+            let at = Pos2::new(end - width, row.min.y + (FIELD_H - SMALL_H) * 0.5);
+            end = at.x - BUTTON_GAP;
+            Rect::from_min_size(at, Vec2::new(width, SMALL_H))
         };
         let back_at = place(ui, &back);
         let apply_at = can_apply.then(|| place(ui, &apply));
-        let value = Rect::from_min_max(row.min, Pos2::new(end - GAP, row.max.y));
+        let value = Rect::from_min_max(row.min, Pos2::new(end, row.max.y));
         let options = || UiOptions {
             padding: Vec2::ZERO,
             spacing: 0.0,

@@ -13,7 +13,7 @@
     // The end of the row, where an eye is while the game does not run.
     (frame: 79, do: Click(widget: "dock/hierarchy/entities/Floor/visible")),
     (frame: 82, do: Tap(key: F6)),
-    (frame: 86, do: AssertWidget(widget: "dock/inspector/playing", text: "Stop asks what to keep")),
+    (frame: 86, do: AssertWidget(widget: "dock/inspector/playing", exists: false)),
     // The floor goes down at once, also while the game is paused.
     (frame: 87, do: Click(widget: "dock/inspector/Transform/Position/z")),
     (frame: 89, do: Tap(key: KeyA, with: [ControlLeft])),

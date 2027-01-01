@@ -14,7 +14,7 @@ use rust_engine::engine::physics::{Collider, RigidBody};
 #[cfg(feature = "editor")]
 use rust_engine::engine::rendering::pipeline_registry::shader_dir;
 use rust_engine::engine::rendering::rendering_3d::mesh::{
-    create_primitive, PRIMITIVE_CUBE, PRIMITIVE_PLANE, PRIMITIVE_SPHERE,
+    create_primitive, PREVIEW_BALL, PRIMITIVE_CUBE, PRIMITIVE_PLANE, PRIMITIVE_SPHERE,
 };
 use rust_engine::engine::scene::{load_scene, LoadedScene};
 #[cfg(feature = "editor")]
@@ -58,7 +58,9 @@ pub fn setup_asset_system(
 
 /// Upload the meshes that no file holds, under their `__primitive__` paths.
 pub fn add_primitives(asset_manager: &AssetManager) -> Result<(), Box<dyn std::error::Error>> {
-    for path in [PRIMITIVE_PLANE, PRIMITIVE_CUBE, PRIMITIVE_SPHERE] {
+    let ball = cfg!(feature = "editor").then_some(PREVIEW_BALL);
+    let all = [PRIMITIVE_PLANE, PRIMITIVE_CUBE, PRIMITIVE_SPHERE];
+    for path in all.into_iter().chain(ball) {
         let (verts, idx) = create_primitive(path).ok_or("unknown primitive")?;
         asset_manager.add_procedural_mesh(&verts, &idx, Some(path))?;
     }

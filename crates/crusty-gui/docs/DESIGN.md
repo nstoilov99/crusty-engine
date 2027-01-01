@@ -127,6 +127,7 @@ Every control is `metrics.control_height` (24) high, on `input`, with a 1px `str
 - **The same quantity looks the same everywhere** — the unit decides the digits, `decimals_of(unit)`:
   metres and degrees one (more if they are there), seconds three, milliseconds two. A field takes
   them by itself; for any other text there is `quantity(1.5, "s")`: `1.500 s`.
+- **A range** is in the tooltip of its number by itself: "0 to 10", "At least 0".
 - **X Y Z** — `.axis("X", colour)`: a 3px edge and the letter in the colour of the axis. Never on
   the border, never as a fill. The row has three equal columns everywhere, and a vector of two
   leaves the third one empty. The unit is small and gray after the label, `Position m`: the rows of
@@ -217,7 +218,8 @@ rows share, and 24px at the end for the way back.
   orange bar at the left is only what is chosen, an orange dot only what is not saved.
   While the game runs, its row also says "was 4.0", small and quiet, and always in sight: at the
   right end of the room of the label, or on a line under the label where it has no room there. Never in the
-  field, and without the unit. Then only what was changed in this run has the arrow.
+  field, and without the unit. Then only what was changed in this run has the arrow. The way to the
+  default is in the menu of the row until Stop.
 - **Orange** is what has the keyboard, the mark of what is chosen, and what is not saved.
 - **Words for what differs.** "Change" and "unsaved" are about the file. "Override" is a value that is
   not as in the prefab or the parent. A name that is not used yet: "Will be saved as".
@@ -229,6 +231,10 @@ rows share, and 24px at the end for the way back.
   button ("Show Block 11", "Show 6 more", "Apply"): never bare gray words, which look like a label or like
   something that is off. In running text it is a link in `text` with an underline, never orange.
 - **An underline** is a link, under the pointer; in running text always. What a search found has a gray ground.
+- **The lower edge of a panel** never cuts through the words of a row: a row of which the words have no
+  room is not drawn there at all.
+- **One save.** An editor of a file has no Save of its own beside that of the status bar. If saving does more, its
+  button there says so: "Save and Reimport".
 - **Above or beside** is chosen by the width of a panel and never by its height.
 - **A name that is too long** is cut in the middle, a path at a "/" at the front. Nothing is cut
   without "…". It has one cut and never two, gets the whole free width, and its last
@@ -343,12 +349,13 @@ A click has at least 22 by 22 px to hit, also at a lock, an eye and a checkbox.
 Two sizes for every asset-typed property (mesh, material slot, animation clip, sound, script):
 
 - **Big** — a 44px picture (`window` fill, 1px `stroke` frame, 2px bottom edge in the asset's
-  `type_colors` entry; an icon if there is no picture), beside it the name and below that two bare
-  icons of 22px in `text_secondary`, with a ground under the pointer: the eyedropper takes the asset that is selected in the browser, the other one shows it
-  there.
+  `type_colors` entry; an icon if there is no picture), beside it the name.
 - **One line** — as high as every control, for lists and wherever there is less than 170px. The
-  picture is inside the field, and the two buttons are behind it.
-- The buttons have fixed places at the right end: one with nothing to do is not drawn, and keeps its
+  picture is inside the field.
+- Two bare icons in `text_secondary`, with a ground under the pointer, are behind the edge of the field
+  in both sizes: the eyedropper takes the asset that is selected in the browser, the other one shows it
+  there. In an editor of a file there is only the second.
+- They have fixed places: one with nothing to do is not drawn, and keeps its
   room. Where the name would have less than 120px the label goes above the field, which gets the
   whole width.
 - The name has no folder and no ending, and is cut in the middle; the tooltip has the path. "None"

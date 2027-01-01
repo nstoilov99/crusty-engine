@@ -25,7 +25,7 @@ use super::icons::{own_colors, paint_icon};
 use super::input_labels::pretty_name;
 use super::inspector_panel::quaternion_to_euler_degrees;
 use super::pick_list::Picture;
-use super::row_layout::{axis_colors, cut_path, label_of, sentence, FIELD_H, GAP};
+use super::row_layout::{cut_path, label_of, sentence, FIELD_H, GAP};
 use super::rows::{
     alone, cell_widths, common_decimals, field_label, is_hidden, is_pointed, is_vector, line,
     mixed_fits, note_of, numbers, screen_color, unknown, About, Line, Objects, INDENT,
@@ -39,7 +39,7 @@ const NOTHING: &str = "None";
 const NOT_NOW: &str = "Not now";
 /// What a setting says that can be left out, as the button of its field does.
 const NOT_SET: &str = "Not set";
-/// From the edge of the field of an axis to its letter, behind the strip in its colour.
+/// From the edge of the ground of an axis to its letter, where its field has it.
 const AXIS_X: f32 = 7.0;
 /// Of that letter.
 const AXIS_FONT: f32 = 10.0;
@@ -395,11 +395,8 @@ impl<'a> ReadRows<'a> {
             }
             // What the game does is no switch, on or off.
             (_, Value::Bool(on)) if self.is_live => {
-                let palette = ui.style().palette;
-                let (text, color) = match on {
-                    true => ("Yes", palette.text),
-                    false => ("No", palette.text_secondary),
-                };
+                let color = ui.style().palette.text;
+                let text = if *on { "Yes" } else { "No" };
                 self.row(ui, about, |_, ui, room| {
                     let room = slot(ui, room);
                     super::pick_list::line_text(ui, room.min.x, room, room.width(), text, color);
@@ -511,8 +508,6 @@ impl<'a> ReadRows<'a> {
         };
         let unit = about.unit;
         self.row(ui, about, |rows, ui, room| {
-            let [x, y, z] = axis_colors();
-            let axes = [("X", x), ("Y", y), ("Z", z)];
             let palette = ui.style().palette;
             let dim = palette.text_secondary;
             let (each, most) = cell_widths(room.width(), numbers.len());
@@ -529,7 +524,7 @@ impl<'a> ReadRows<'a> {
                 false => common_decimals(ui, numbers, each),
             };
             for (place, number) in numbers.iter().enumerate() {
-                let (name, color) = axes.get(place).copied().unwrap_or(("W", dim));
+                let name = ["X", "Y", "Z"].get(place).copied().unwrap_or("W");
                 let left = room.min.x + (each + GAP) * place as f32;
                 // As its field.
                 let width = if place == last { most } else { each };
@@ -538,7 +533,7 @@ impl<'a> ReadRows<'a> {
                     Vec2::new(width, room.height()),
                 );
                 slot(ui, cell);
-                let inner = axis_slot(ui, cell, name, color);
+                let inner = axis_slot(ui, cell, name);
                 let is_same = |other: &f32, number: &f32| match is_angle {
                     // One rotation has several, which differ by a hair.
                     true => short(*other) == short(*number),
@@ -573,21 +568,10 @@ impl<'a> ReadRows<'a> {
     }
 }
 
-/// The letter of a read-only axis, in the Inspector and in a mesh's dimensions. Returns the
-/// room for its number.
-pub(super) fn axis_slot(ui: &mut Ui, cell: Rect, name: &str, color: Color) -> Rect {
-    let strip = Rect::from_min_max(cell.min, Pos2::new(cell.min.x + 3.0, cell.max.y));
-    let round = ui.style().rounding.widget;
-    let round = crusty_gui::math::Rounding {
-        nw: round.nw,
-        sw: round.sw,
-        ne: 0.0,
-        se: 0.0,
-    };
-    ui.painter().rect_filled(strip, round, color);
-    // As in its field: a small letter needs more light than a strip.
-    let light = color.lerp(Color::WHITE, 0.12);
-    let letter = Piece::new(name, FontFamily::Mono, light);
+/// The letter of a read-only axis, in the Inspector and in a mesh's dimensions. It has no strip
+/// in a colour: that says that something can be typed. Returns the room for its number.
+pub(super) fn axis_slot(ui: &mut Ui, cell: Rect, name: &str) -> Rect {
+    let letter = Piece::new(name, FontFamily::Mono, ui.style().palette.text_secondary);
     // Where the field has them: nothing moves when the game starts.
     let at = Pos2::new(cell.min.x + AXIS_X, cell.min.y);
     let end = paint_piece_at(ui, Rect::from_min_max(at, cell.max), &letter, AXIS_FONT);

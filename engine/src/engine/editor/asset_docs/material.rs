@@ -81,6 +81,11 @@ impl TextureSlot {
         }
     }
 
+    /// The name with all that it has, if that is longer.
+    pub fn whole_label(self) -> Option<&'static str> {
+        (self == Self::MetalRough).then_some("Metallic and roughness map")
+    }
+
     /// What the shader takes the texture for.
     pub fn holds(self) -> Holds {
         match self {
@@ -268,10 +273,10 @@ impl PreviewShape {
 
     pub fn mesh(self) -> &'static str {
         use crate::engine::rendering::rendering_3d::mesh::{
-            PRIMITIVE_CUBE, PRIMITIVE_PLANE, PRIMITIVE_SPHERE,
+            PREVIEW_BALL, PRIMITIVE_CUBE, PRIMITIVE_PLANE,
         };
         match self {
-            Self::Sphere => PRIMITIVE_SPHERE,
+            Self::Sphere => PREVIEW_BALL,
             Self::Cube => PRIMITIVE_CUBE,
             Self::Plane => PRIMITIVE_PLANE,
         }

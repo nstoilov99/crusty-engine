@@ -105,8 +105,6 @@ pub(super) struct PickField<'a> {
     pub note: Option<&'a str>,
     /// It waits for something else than the list.
     pub waits: bool,
-    /// How much further right its box goes: the room of the buttons that belong to it.
-    pub behind: f32,
 }
 
 impl PickField<'_> {
@@ -130,18 +128,15 @@ impl PickField<'_> {
             true => style.palette.hover,
             false => style.palette.input,
         };
-        // The buttons behind the name are in the same box, so that all fields of a column end at
-        // one line.
-        let boxed = Rect::from_min_max(rect.min, Pos2::new(rect.max.x + self.behind, rect.max.y));
         // On a node of a graph all is smaller, and a field has no edge of its own.
         let scale = (rect.height() / FIELD_H).min(1.0);
         if style.slot_fields {
             let hover = if resp.hovered { 1.0 } else { 0.0 };
             let fill = open.then_some(style.palette.selection_fill);
-            paint_slot(ui, boxed, fill, hover, focused && !open);
+            paint_slot(ui, rect, fill, hover, focused && !open);
         } else {
-            ui.painter().rect_filled(boxed, 3.0, fill);
-            ui.painter().rect_stroke(boxed, 3.0, 1.0, border);
+            ui.painter().rect_filled(rect, 3.0, fill);
+            ui.painter().rect_stroke(rect, 3.0, 1.0, border);
         }
         let mut x = rect.min.x + 6.0 * scale;
         let center = Pos2::new(x + ICON * 0.5, rect.center().y);

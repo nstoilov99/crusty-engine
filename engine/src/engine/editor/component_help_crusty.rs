@@ -1679,6 +1679,7 @@ mod tests {
             vec![Field {
                 key: "shape".into(),
                 kind: Kind::Type(SpawnShape::describe().clone()),
+                label: "".into(),
                 ..Camera::describe().fields()[0].clone()
             }],
         );

@@ -66,7 +66,9 @@ const TITLE_H: f32 = 24.0;
 const ROW_GAP: f32 = 6.0;
 /// The color from before and the one of now, side by side.
 const COMPARE_W: f32 = 52.0;
-const COMPARE_GAP: f32 = 2.0;
+const COMPARE_GAP: f32 = 4.0;
+/// The color from before is smaller than the one of now: that says which one is which.
+const BEFORE: f32 = 18.0;
 /// The letter before a number.
 const LETTER_W: f32 = 12.0;
 /// Its height until it was drawn once.
@@ -553,7 +555,7 @@ impl<'a> ColorPicker<'a> {
             sq.min.x + hsv.s * sq.width(),
             sq.min.y + (1.0 - hsv.v) * sq.height(),
         );
-        push_ring(&mut ui.ctx_mut().paint, cursor, 5.0);
+        push_ring(&mut ui.ctx_mut().paint, cursor, 6.0);
 
         // ── Hue bar.
         let hue = ui.allocate(Vec2::new(SV_W, HUE_H));
@@ -765,10 +767,10 @@ impl<'a> ColorPicker<'a> {
             return;
         };
         // Apart, so that one sees two also where they are the same.
-        let half = ((rect.width() - COMPARE_GAP) * 0.5).floor();
-        let size = Vec2::new(half, rect.height());
-        let left = Rect::from_min_size(rect.min, size);
-        let right = Rect::from_min_size(Pos2::new(rect.max.x - half, rect.min.y), size);
+        let at = Pos2::new(rect.min.x, rect.center().y - BEFORE * 0.5);
+        let left = Rect::from_min_size(at, Vec2::splat(BEFORE));
+        let right = Pos2::new(left.max.x + COMPARE_GAP, rect.min.y);
+        let right = Rect::from_min_max(right, rect.max);
         for (place, color) in [(left, before), (right, *self.color)] {
             swatch(ui, place, color);
             edge(ui, place);
@@ -1170,7 +1172,7 @@ fn paint_hue_bar(paint: &mut Vec<PaintCmd>, rect: Rect) {
 fn push_ring(paint: &mut Vec<PaintCmd>, center: Pos2, radius: f32) {
     for (r, w, color) in [
         (radius, 1.0, Color::rgba(0.0, 0.0, 0.0, 0.8)),
-        (radius - 1.0, 1.5, Color::WHITE),
+        (radius - 1.0, 2.0, Color::WHITE),
     ] {
         paint.push(PaintCmd::Rrect(RectShape {
             rect: Rect::from_center_size(center, Vec2::splat(r * 2.0)),

@@ -936,6 +936,11 @@ fn only_what_is_checked_is_kept_as_one_step() {
     let mut changes = without(&mut scene, &all, &[2, 0, 1]);
     assert!(!scene.keep(&changes), "nothing is checked");
     assert_eq!(scene.text(), before);
+    // The check of all of them.
+    changes.set_all_kept(true, &doc!(scene));
+    assert_eq!(changes.kept(), 3);
+    changes.set_all_kept(false, &doc!(scene));
+    assert_eq!(changes.kept(), 0);
     // The list stays as it was: what lost its check can get it back, as it was typed.
     changes.set_kept(0, true, &doc!(scene));
     let rows: Vec<_> = changes.iter().map(|it| it.is_kept).collect();

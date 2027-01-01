@@ -593,7 +593,7 @@ pub struct MeshEditorData {
     pub used_by: Users,
     /// Unsaved changes flag.
     pub dirty: bool,
-    /// Save was clicked. The host saves, and shows what went wrong.
+    /// Ctrl+S in a window of its own. The host saves, and shows what went wrong.
     pub save_requested: bool,
     /// 3D preview state (lazily initialized).
     pub preview: Option<MeshPreviewState>,
@@ -668,6 +668,11 @@ impl MeshEditorData {
         self.changed();
     }
 
+    /// Whether a save reads the file again, as its settings are others.
+    pub fn reimports_on_save(&self) -> bool {
+        self.changes.settings != self.original.settings
+    }
+
     fn changed(&mut self) {
         self.dirty = self.changes != self.original;
         self.preview_dirty = true;
@@ -705,7 +710,7 @@ impl MeshEditorData {
 
     /// Keep unrelated edits, including clip events, in the same import file.
     pub fn save(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
-        let reimport = self.changes.settings != self.original.settings;
+        let reimport = self.reimports_on_save();
         ImportFile::edit(&AssetFiles::game(), &self.mesh_path, |import| {
             if self.changes.slots != self.original.slots {
                 import.materials.clone_from(&self.changes.slots);

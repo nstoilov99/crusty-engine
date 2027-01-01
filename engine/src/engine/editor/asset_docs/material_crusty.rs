@@ -5,7 +5,9 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{format_number, Button, ColorField, DragValue, FormRow, Note};
+use crusty_gui::widgets::{
+    format_number, show_tooltip_for, Button, ColorField, DragValue, FormRow, Note,
+};
 use glam::{Quat, Vec3};
 use schema::Value;
 
@@ -38,6 +40,8 @@ const HINTS: &[(&str, &str)] = &[
 ];
 /// Brighter than any screen, and still not so much that the drag gets coarse.
 const MOST_GLOW: f32 = 100.0;
+/// Of the color of the parent, beside that of an instance.
+const SWATCH: f32 = 16.0;
 
 pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut MaterialDoc, mut panel: Panel) {
     let input = &ui.ctx().input;
@@ -165,23 +169,14 @@ fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
         id: Some(key.with(title)),
         ..Bar::new(None, title)
     };
-    property_panel::section(ui, bar("Color"), |ui| {
-        color_row(ui, doc, panel, MaterialField::BaseColor);
-        texture_row(ui, doc, panel, TextureSlot::BaseColor);
-        if doc.is_instance() {
-            // Where the first of them would be. Of the others only those are rows that it has.
-            note(ui, Note::new("Maps come from the parent"));
-        }
-    });
     property_panel::section(ui, bar("Surface"), |ui| {
+        color_row(ui, doc, panel, MaterialField::BaseColor);
         let help =
-            "0 is not a metal, 1 is one. The blue of the metal-rough map is taken times this";
+            "0 is not a metal, 1 is one. The blue of the metallic and roughness map is taken \
+             times this";
         share_row(ui, doc, "Metallic", help, MaterialField::Metallic);
         let help = "0 is a mirror, 1 has no highlight. The green of the map is taken times this";
         share_row(ui, doc, "Roughness", help, MaterialField::Roughness);
-        for slot in TextureSlot::ALL.into_iter().skip(1) {
-            texture_row(ui, doc, panel, slot);
-        }
     });
     let section = Bar {
         title: "Glow",
@@ -191,6 +186,17 @@ fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
         color_row(ui, doc, panel, MaterialField::Emissive);
         strength_row(ui, doc);
     });
+    let mut slots = TextureSlot::ALL.into_iter();
+    if !doc.is_instance() || slots.any(|slot| !doc.texture(slot).is_empty()) {
+        property_panel::section(ui, bar("Maps"), |ui| {
+            if doc.is_instance() {
+                note(ui, Note::new("They come from the parent"));
+            }
+            for slot in TextureSlot::ALL {
+                texture_row(ui, doc, panel, slot);
+            }
+        });
+    }
     let nothing = "Nothing yet. Choose this material in a Mesh Renderer or in the tab of a mesh.";
     facts::used_by(ui, &doc.path, nothing, panel);
 }
@@ -201,6 +207,7 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
     let field = AssetField {
         help: "Its textures are used, and its values wherever this one has none of its own",
         can_be_none: false,
+        in_file: true,
         ..AssetField::new(
             Id::new(("material parent", &doc.path)),
             "Parent",
@@ -320,26 +327,44 @@ fn color_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, what: Materi
         true => doc.is_own(what),
         false => doc.is_glow_own()[0],
     };
-    let default = || {
-        let [r, g, b, _] = doc.default_factors()?.base_color;
-        let color = if is_base {
+    let default = match is_base {
+        true => doc.default_factors().map(|it| {
+            let [r, g, b, _] = it.base_color;
             [r, g, b]
-        } else {
-            doc.default_glow()?.0
-        };
-        Some(hex(color))
+        }),
+        false => doc.default_glow().map(|it| it.0),
     };
-    let row = row(ui, doc, label, is_own, default).help(help);
+    let of_parent = default.filter(|_| doc.is_instance());
+    let row = row(ui, doc, label, is_own, || default.map(hex)).help(help);
     let mut color = Color::rgb(before[0], before[1], before[2]);
     let icon = panel.icon("eyedropper");
     let inspector = &mut *panel.inspector;
+    let of_parent = of_parent.filter(|_| is_own);
     let out = row.show(ui, |ui| {
-        let field = ColorField::new(label, &mut color)
-            .title(label)
-            .alpha(false)
-            .swatches(&mut inspector.crusty_swatches)
-            .eyedropper(&mut inspector.crusty_eyedropper, icon);
-        field.show(ui).edited.contains(&true)
+        let all = ui.available();
+        let end = of_parent.map_or(0.0, |_| SWATCH + GAP);
+        let room = Rect::from_min_size(
+            ui.cursor(),
+            Vec2::new((all.width() - end).max(1.0), FIELD_H),
+        );
+        let options = UiOptions {
+            padding: Vec2::ZERO,
+            spacing: 0.0,
+        };
+        let id = Id::new(("material color", &doc.path, label));
+        let (is_edited, _) = ui.run_at(room, Direction::LeftToRight, id, options, |ui| {
+            let field = ColorField::new(label, &mut color)
+                .title(label)
+                .alpha(false)
+                .swatches(&mut inspector.crusty_swatches)
+                .eyedropper(&mut inspector.crusty_eyedropper, icon);
+            field.show(ui).edited.contains(&true)
+        });
+        if let Some(of_parent) = of_parent {
+            parent_swatch(ui, Pos2::new(room.max.x + GAP, room.center().y), of_parent);
+        }
+        ui.allocate(Vec2::new(all.width(), FIELD_H));
+        is_edited
     });
     if out.reset {
         match is_base {
@@ -355,6 +380,21 @@ fn color_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, what: Materi
             false => doc.set_glow(new, strength),
         }
     }
+}
+
+/// Small, before the arrow that goes back to it: what the parent has, to compare. Its middle at
+/// the left is `at`.
+fn parent_swatch(ui: &mut Ui, at: Pos2, color: [f32; 3]) {
+    let corner = Pos2::new(at.x, at.y - SWATCH * 0.5);
+    let place = Rect::from_min_size(corner, Vec2::splat(SWATCH));
+    let style = ui.style();
+    let [r, g, b] = color;
+    let rounding = style.rounding.small;
+    ui.painter()
+        .rect_filled(place, rounding, Color::rgb(r, g, b));
+    let edge = style.palette.stroke_strong;
+    ui.painter().rect_stroke(place, rounding, 1.0, edge);
+    show_tooltip_for(ui, place, &format!("Parent {}", hex(color)));
 }
 
 fn hex(color: [f32; 3]) -> String {
@@ -399,15 +439,19 @@ fn share_row(ui: &mut Ui, doc: &mut MaterialDoc, label: &str, help: &str, what: 
 fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
     let (color, mut strength) = doc.glow();
     // The file has the two multiplied: black has no strength.
-    if color == [0.0; 3] {
-        return;
-    }
-    let is_own = doc.is_glow_own()[1];
+    let is_black = color == [0.0; 3];
+    let is_own = doc.is_glow_own()[1] && !is_black;
     let default = || Some(format_number(doc.default_glow()?.1, 1, 2));
     let row = row(ui, doc, "Glow strength", is_own, default)
+        .enabled(!is_black)
         .help("How many times brighter than its color. Bloom shows from about 1 on");
     let changed = row.show(ui, |ui| {
+        let field = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, FIELD_H));
+        if is_black {
+            show_tooltip_for(ui, field, "Choose a glow color first");
+        }
         DragValue::new(&mut strength)
+            .enabled(!is_black)
             .range(0.0..=MOST_GLOW)
             .speed(0.05)
             .min_decimals(1)
@@ -422,12 +466,30 @@ fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
     }
 }
 
+/// Its whole name, where the column of the labels or the line above the field has room for it.
+fn label_of(ui: &mut Ui, slot: TextureSlot) -> &'static str {
+    let Some(whole) = slot.whole_label() else {
+        return slot.label();
+    };
+    let width = ui.available_size().x;
+    let room = match AssetField::is_above(true, width) {
+        true => width - END_W,
+        false => label_width(width) - GAP,
+    };
+    let font = ui.style().fonts.body;
+    match ui.painter().measure_text(whole, font, None).x <= room {
+        true => whole,
+        false => slot.label(),
+    }
+}
+
 fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: TextureSlot) {
     let path = doc.texture(slot);
     let problem = doc.problems.iter().find(|(of, _)| *of == slot);
     let problem = problem.map(|(_, why)| why.clone());
     let types = &[AssetType::Texture];
     let id = Id::new(("material texture", &doc.path, slot.label()));
+    let label = label_of(ui, slot);
     if doc.is_instance() {
         // It is that of the parent, and no field of this file.
         if path.is_empty() {
@@ -437,10 +499,12 @@ fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: Text
         let field = AssetField {
             help: "It comes from the parent. Open that to change it",
             is_compact: true,
+            in_file: true,
             is_read_only: true,
             parent: Some(&parent),
             warning: problem.as_deref(),
-            ..AssetField::new(id, slot.label(), types)
+            name: slot.label(),
+            ..AssetField::new(id, label, types)
         };
         field.show(ui, &path, panel.assets, panel.icons);
     } else {
@@ -454,10 +518,12 @@ fn texture_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, slot: Text
                 TextureSlot::Occlusion => "Red is how much of the light around gets there",
             },
             is_compact: true,
+            in_file: true,
             end: is_own.then_some(End::Reset(&default)),
             is_changed: is_own,
             warning: problem.as_deref(),
-            ..AssetField::new(id, slot.label(), types)
+            name: slot.label(),
+            ..AssetField::new(id, label, types)
         };
         let (reset, chosen) = field.show(ui, &path, panel.assets, panel.icons);
         if reset {

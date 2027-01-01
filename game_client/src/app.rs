@@ -3497,11 +3497,17 @@ impl App {
         };
         let save_row = self.save_name();
         let scene_in_front = self.edit_target_document().is_none();
+        let mut save_reimports = false;
         let (save_name, save_unsaved, save_blocked) = match self.save_target(self.key_owner()) {
             SaveTarget::Document(kind, key) => {
                 let tab = self.edit_target_document().unwrap_or_default();
                 let unsaved = editor_dirty.contains(&tab);
                 let scene = &mut self.editor.scene;
+                save_reimports = kind == SecondaryWindowKind::Mesh
+                    && scene
+                        .mesh_editors
+                        .get(&key)
+                        .is_some_and(|it| it.reimports_on_save());
                 let blocked = match kind {
                     SecondaryWindowKind::BlendSpace => scene
                         .blend_space_editors
@@ -5293,6 +5299,7 @@ impl App {
                             unsaved: dirty,
                             blocked: blocked.as_deref(),
                             key: save_key.as_deref(),
+                            reimports: save_reimports && !settings.project_open,
                         },
                     },
                 );
@@ -6300,6 +6307,9 @@ impl App {
             }
             ChangesAnswer::Check { row, is_kept } => {
                 after.changes.set_kept(row, is_kept, &self.document());
+            }
+            ChangesAnswer::CheckAll(is_kept) => {
+                after.changes.set_all_kept(is_kept, &self.document());
             }
             ChangesAnswer::Close => after.close(),
             ChangesAnswer::Discard => after.discard(rust_engine::engine::utils::clock::now()),
