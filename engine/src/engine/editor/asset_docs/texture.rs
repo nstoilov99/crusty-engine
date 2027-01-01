@@ -218,6 +218,15 @@ impl TextureDoc {
         self.texel_at(view, pointer?)
     }
 
+    /// The pinned texel goes one on, and stays in the picture.
+    pub fn move_pinned(&mut self, right: i32, down: i32) {
+        let (width, height) = self.picture.dimensions();
+        let on = |at: u32, by: i32, side: u32| at.saturating_add_signed(by).min(side - 1);
+        if let Some((x, y)) = &mut self.pinned {
+            (*x, *y) = (on(*x, right, width), on(*y, down, height));
+        }
+    }
+
     pub fn pixel_rect(&self, view: Rect, x: u32, y: u32) -> Rect {
         let zoom = self.zoom_in(view);
         let at = self.place(view).min + Vec2::new(x as f32, y as f32) * zoom;
@@ -409,6 +418,21 @@ mod tests {
         assert_eq!(doc.texel_at(view, center), Some(sample));
         doc.pinned = None;
         assert_eq!(doc.sample(view, None), None);
+    }
+
+    #[test]
+    fn the_arrows_move_the_pinned_pixel_inside_the_picture() {
+        let mut doc = doc(12, 9);
+        doc.move_pinned(1, 0);
+        assert_eq!(doc.pinned, None);
+        doc.pinned = Some((10, 0));
+        doc.move_pinned(1, -1);
+        assert_eq!(doc.pinned, Some((11, 0)));
+        doc.move_pinned(1, 1);
+        assert_eq!(doc.pinned, Some((11, 1)));
+        doc.pinned = Some((0, 8));
+        doc.move_pinned(-1, 1);
+        assert_eq!(doc.pinned, Some((0, 8)));
     }
 
     #[test]

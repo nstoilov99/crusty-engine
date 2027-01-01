@@ -31,17 +31,9 @@ const MOST: usize = 12;
 
 /// What there is to know about the file, which nobody can change.
 pub(super) fn about(ui: &mut Ui, facts: &[(&str, String)]) {
-    about_with(ui, facts, None);
-}
-
-/// The same, with a last line on what is not set in this tab: where that is done.
-pub(super) fn about_with(ui: &mut Ui, facts: &[(&str, String)], last: Option<&str>) {
     section(ui, "About this file", |ui| {
         for (label, text) in facts {
             fact(ui, label, text);
-        }
-        if let Some(text) = last {
-            note(ui, Note::new(text));
         }
     });
 }

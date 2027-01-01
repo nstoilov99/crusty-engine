@@ -7,7 +7,7 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::PaintCmd;
 use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{show_tooltip_for, DragValue, Note};
+use crusty_gui::widgets::{show_tooltip_for, Button, DragValue, Note};
 
 use super::facts;
 use super::texture::{Channels, Ground, Look, Shown, TextureDoc, LEAST_ZOOM, MOST_ZOOM};
@@ -18,32 +18,37 @@ use crate::engine::editor::document_frame::DocumentFrame;
 use crate::engine::editor::file_menu::FileMenu;
 use crate::engine::editor::pick_list::line_text;
 use crate::engine::editor::preview_stage::PREVIEW_BG;
-use crate::engine::editor::theme;
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
 
 const HINTS: &[(&str, &str)] = &[
     ("", "Drag to move"),
     ("", "Scroll to zoom"),
     ("F", "Fit"),
-    ("1", "Actual size"),
     ("Enter", "Pin pixel"),
 ];
 const PINNED_HINTS: &[(&str, &str)] = &[
     ("Esc", "Unpin pixel"),
+    ("Arrows", "Move pixel"),
     HINTS[0],
     HINTS[1],
-    HINTS[2],
-    HINTS[3],
 ];
-const LOOKS: [&str; 2] = ["Fit", "1:1"];
+/// The two sizes that have a button and a key, and what their tooltips say.
+const LOOKS: [(&str, &str, Look); 2] = [
+    ("Fit", "Fit (F)\nAll of it in sight", Look::FIT),
+    (
+        "1:1",
+        "Actual Size (1)\nOne pixel of the screen for each texel",
+        Look::ONE_TO_ONE,
+    ),
+];
+/// Between the two.
+const LOOK_GAP: f32 = 4.0;
 /// Of the field with the zoom.
 const ZOOM_W: f32 = 64.0;
 /// With less room than this the words about a channel are left out.
 const LEAST_MEANING: f32 = 100.0;
-/// From this zoom on the pinned pixel has corners around it, and a cross below it.
-const CORNERS_FROM: f32 = 4.0;
-/// What a texture leaves to the material that uses it.
-const NOT_HERE: &str = "How it is filtered and repeated is set by the material.";
+/// The least side of the square around the pinned pixel: a texel of one pixel is found too.
+const LEAST_PIN: f32 = 10.0;
 /// What Dark, Light and Black are of, and the gap behind that word.
 const GROUND: &str = "Background";
 const NAME_GAP: f32 = 8.0;
@@ -94,6 +99,19 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
         doc.pinned = None;
     } else if let Some(at) = pin {
         doc.pinned = doc.texel_at(view, at).map(|(x, y, _)| (x, y));
+    } else if ui.ctx().memory.focused_widget.is_none() {
+        // The arrows are for the field that has the keyboard, if one has.
+        let arrows = [
+            (Key::ArrowLeft, (-1, 0)),
+            (Key::ArrowRight, (1, 0)),
+            (Key::ArrowUp, (0, -1)),
+            (Key::ArrowDown, (0, 1)),
+        ];
+        for (key, (right, down)) in arrows {
+            if panel.has_key(ui, key) {
+                doc.move_pinned(right, down);
+            }
+        }
     }
     tools(ui, bar, view, doc, panel);
     let palette = ui.style().palette;
@@ -128,16 +146,13 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
     // Else nobody sees where a dark one ends.
     let edge = ui.style().palette.stroke_strong;
     ui.painter().rect_stroke(place, 0.0, 1.0, edge);
-    if let Some((x, y)) = doc.pinned {
-        let pixel = doc.pixel_rect(view, x, y);
-        // Corners around a small pixel would cover what is beside it.
-        match doc.zoom_in(view) < CORNERS_FROM {
-            true => pin_cross(ui, pixel),
-            false => pin_marks(ui, pixel),
-        }
-    }
-    if let Some((x, y, _)) = doc.sample(view, point).filter(|_| doc.zoom_in(view) >= 4.0) {
-        let cell = doc.pixel_rect(view, x, y);
+    let pinned = doc
+        .pinned
+        .map(|(x, y)| pin_place(doc.pixel_rect(view, x, y)));
+    let under = doc.sample(view, point).filter(|_| doc.zoom_in(view) >= 4.0);
+    let under = under.map(|(x, y, _)| doc.pixel_rect(view, x, y));
+    // White in black: seen on every picture.
+    if let Some(cell) = pinned.or(under) {
         let mut painter = ui.painter();
         painter.rect_stroke(cell.expand(1.0), 0.0, 1.0, Color::BLACK);
         painter.rect_stroke(cell, 0.0, 1.0, Color::WHITE);
@@ -145,67 +160,10 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut TextureDoc, panel: &Panel) {
     ui.ctx_mut().paint.push(PaintCmd::PopClip);
 }
 
-/// The pinned pixel where it is small: a fine cross that ends before it, so that the pixel
-/// and those beside it stay seen.
-fn pin_cross(ui: &mut Ui, pixel: Rect) {
-    const GAP: f32 = 2.0;
-    const LONG: f32 = 7.0;
-    let (c, half) = (pixel.center(), pixel.size() * 0.5);
-    let arms = [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)];
-    // Dark below light: seen on every picture.
-    let selection = theme::Palette::invariant_selection().outline;
-    for (width, color) in [(3.0, Color::BLACK), (1.0, selection)] {
-        let more = (width - 1.0) * 0.5;
-        for (x, y) in arms {
-            let from = Vec2::new(x * (half.x + GAP - more), y * (half.y + GAP - more));
-            let to = Vec2::new(
-                x * (half.x + GAP + LONG + more),
-                y * (half.y + GAP + LONG + more),
-            );
-            // As wide across as the line is.
-            let across = Vec2::new(y.abs(), x.abs()) * (width * 0.5);
-            let (a, b) = (c + from, c + to);
-            let min = Pos2::new(a.x.min(b.x), a.y.min(b.y)) - across;
-            let max = Pos2::new(a.x.max(b.x), a.y.max(b.y)) + across;
-            ui.painter()
-                .rect_filled(Rect::from_min_max(min, max), 0.0, color);
-        }
-    }
-}
-
-/// Four corners around the pinned pixel: one alone is lost in a picture.
-fn pin_marks(ui: &mut Ui, pixel: Rect) {
-    const LEAST: f32 = 9.0;
-    const LONG: f32 = 4.0;
-    let size = pixel.width().max(pixel.height()).max(LEAST - 4.0) + 4.0;
-    let around = Rect::from_center_size(pixel.center(), Vec2::splat(size));
-    let corners = [
-        (around.min, 1.0, 1.0),
-        (Pos2::new(around.max.x, around.min.y), -1.0, 1.0),
-        (Pos2::new(around.min.x, around.max.y), 1.0, -1.0),
-        (around.max, -1.0, -1.0),
-    ];
-    // Dark below light: seen on every picture.
-    let selection = theme::Palette::invariant_selection().outline;
-    for (width, color) in [(4.0, Color::BLACK), (2.0, selection)] {
-        let more = (width - 2.0) * 0.5;
-        for (at, x, y) in corners {
-            let across = [
-                (at.x - more * x, at.x + (LONG + more) * x),
-                (at.y - width * 0.5, at.y + width * 0.5),
-            ];
-            let down = [
-                (at.x - width * 0.5, at.x + width * 0.5),
-                (at.y - more * y, at.y + (LONG + more) * y),
-            ];
-            for [(left, right), (top, bottom)] in [across, down] {
-                let min = Pos2::new(left.min(right), top.min(bottom));
-                let max = Pos2::new(left.max(right), top.max(bottom));
-                let rect = Rect::from_min_max(min, max);
-                ui.painter().rect_filled(rect, 0.0, color);
-            }
-        }
-    }
+/// The square around the pinned pixel: as large as that, and never too small to find.
+fn pin_place(pixel: Rect) -> Rect {
+    let side = pixel.width().max(LEAST_PIN);
+    Rect::from_center_size(pixel.center(), Vec2::splat(side))
 }
 
 fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel) {
@@ -227,28 +185,33 @@ fn tools(ui: &mut Ui, bar: Rect, view: Rect, doc: &mut TextureDoc, panel: &Panel
         doc.channels = *chosen;
     }
 
-    // At the right end, as everywhere. The rest of the bar ends before it.
-    let whole = bar;
+    // At the right end, as everywhere. The rest of the bar ends before it. They do
+    // something and are no state: the field beside them says how large it is.
     let pad = ui.style().spacing.padding;
-    let looks_w = segmented_width(ui, &LOOKS);
-    let mut at = bar.max.x - pad - looks_w;
-    let zoom_at = at - 6.0 - ZOOM_W;
-    let known = [Look::FIT.zoom, Look::ONE_TO_ONE.zoom];
-    let now = known.iter().position(|zoom| *zoom == doc.look.zoom);
-    let tip = "Zoom\nFit (F) shows all of it, 1:1 (1) one pixel for each texel";
-    let clicked = choice(ui, whole, &mut at, "zoom", &LOOKS, now, true, tip);
+    let mut at = bar.max.x - pad;
     let is_pressed = |key| panel.has_key(ui, Key::Char(key));
-    let by_key = [is_pressed('f'), is_pressed('1')].iter().position(|it| *it);
-    match by_key.or(clicked) {
-        Some(0) => doc.look = Look::FIT,
-        Some(_) => doc.look = Look::ONE_TO_ONE,
-        None => {}
+    let mut look = [is_pressed('f'), is_pressed('1')].iter().position(|it| *it);
+    for (nr, (name, tip, _)) in LOOKS.iter().enumerate().rev() {
+        let button = Button::new(*name).tooltip(*tip);
+        let button = button.takes_focus(false).tab_stop();
+        let size = button.desired_size(ui);
+        at -= size.x;
+        let place = Rect::from_min_size(Pos2::new(at, bar.center().y - size.y * 0.5), size);
+        ui.name_next(name);
+        if button.at(place).show(ui).clicked {
+            look = Some(nr);
+        }
+        at -= LOOK_GAP;
     }
+    if let Some((_, _, chosen)) = look.and_then(|nr| LOOKS.get(nr)) {
+        doc.look = *chosen;
+    }
+    let zoom_at = at + LOOK_GAP - 6.0 - ZOOM_W;
     let has_zoom = zoom_at > left;
     if has_zoom {
         zoom_field(ui, bar, zoom_at, view, doc);
     }
-    let end = if has_zoom { zoom_at } else { at };
+    let end = if has_zoom { zoom_at } else { at + LOOK_GAP };
     let bar = Rect::from_min_max(bar.min, Pos2::new(end.max(left), bar.max.y));
     // Behind a picture that lets nothing through nobody sees one.
     if doc.has_holes() {
@@ -532,8 +495,7 @@ fn details(ui: &mut Ui, doc: &mut TextureDoc, panel: &mut Panel) {
     }
     let nothing = "Nothing yet. Open a material and choose this texture as one of its maps.";
     facts::used_by(ui, &doc.path, nothing, panel);
-    // There is nothing to set here: the last line says where that is done.
-    facts::about_with(ui, &doc.facts, Some(NOT_HERE));
+    facts::about(ui, &doc.facts);
 }
 
 #[cfg(test)]
