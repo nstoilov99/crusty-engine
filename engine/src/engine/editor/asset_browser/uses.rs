@@ -8,7 +8,7 @@ use crate::engine::ecs::{ComponentRegistry, Name, Parent, SceneView, World};
 use crate::engine::editor::hierarchy_panel::HierarchyPanel;
 use crate::engine::scene::{prefab::is_at, Instance};
 use schema::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 fn refers(text: &str, path: &str) -> bool {
     // Embedded animations have keys such as "walk.fbx#Take 1".
@@ -66,11 +66,11 @@ fn any_text(text: &str, path: &str, is_it: impl Fn(&str) -> bool + Copy) -> bool
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct AssetUses {
-    /// Each with the picture that the Hierarchy has for it.
-    objects: BTreeMap<String, &'static str>,
-    scenes: BTreeSet<String>,
+    // Each open file counts once, no matter how many entities refer to the asset.
+    scenes: BTreeMap<String, Vec<(String, &'static str)>>,
+    current: Option<String>,
     documents: BTreeSet<String>,
     pub unreadable: usize,
 }
@@ -109,9 +109,14 @@ impl AssetUses {
                     object = format!("{} / {object}", n.0);
                 }
             }
-            self.scenes.insert(file.to_owned());
+            if name == "this scene" {
+                self.current = Some(file.to_owned());
+            }
             let icon = HierarchyPanel::entity_icon_stem(SceneView::new(world), id);
-            self.objects.insert(format!("{object} ({name})"), icon);
+            self.scenes
+                .entry(file.to_owned())
+                .or_default()
+                .push((object, icon));
         }
     }
 
@@ -133,7 +138,7 @@ impl AssetUses {
                 continue;
             }
             let file = with_slashes(&asset.path);
-            if is_at(&file, path) || self.scenes.contains(&file) {
+            if is_at(&file, path) || self.scenes.contains_key(&file) {
                 continue;
             }
             match files
@@ -149,26 +154,65 @@ impl AssetUses {
 
     /// The files that have it in them, scenes first. One that was never saved has no name.
     pub fn files(self) -> Vec<String> {
-        let all = self.scenes.into_iter().chain(self.documents);
-        all.filter(|file| !file.is_empty()).collect()
-    }
-
-    /// Several entities in one open scene still refer to the same file.
-    pub(crate) fn file_count(&self) -> usize {
+        let mut files = self.documents;
+        for path in self.scenes.keys() {
+            files.remove(path);
+        }
         self.scenes
-            .union(&self.documents)
+            .into_keys()
+            .chain(files)
             .filter(|path| !path.is_empty())
-            .count()
+            .collect()
     }
 
-    pub fn names(self) -> Vec<String> {
-        self.objects.into_keys().chain(self.documents).collect()
+    pub(crate) fn heading(&self) -> String {
+        let saved = self.scenes.keys().filter(|path| !path.is_empty()).count()
+            + self
+                .documents
+                .iter()
+                .filter(|file| !self.scenes.contains_key(*file))
+                .count();
+        let here = self.current.is_some();
+        let untitled = self.scenes.contains_key("");
+        let files = if saved == 1 {
+            "1 file".to_owned()
+        } else {
+            format!("{saved} files")
+        };
+        match (saved, here, untitled) {
+            (0, true, _) | (1, true, false) => "This scene uses it".into(),
+            (0, false, true) => "An unsaved scene uses it".into(),
+            (_, true, true) => format!("Used by {files} and this unsaved scene"),
+            (_, false, true) => format!("Used by {files} and an unsaved scene"),
+            (_, true, false) => format!("Used by {files}, including this scene"),
+            _ => format!("Used by {files}"),
+        }
     }
 
-    /// The pictures of the objects in [`Self::names`], as the Hierarchy shows them.
-    pub fn pictures(&self) -> HashMap<String, &'static str> {
-        let objects = self.objects.iter();
-        objects.map(|(name, icon)| (name.clone(), *icon)).collect()
+    /// Each row is a file or one of its entities and the entity's Hierarchy icon.
+    pub(crate) fn rows(&self) -> Vec<(&str, Option<&'static str>)> {
+        let mut rows = Vec::new();
+        for (path, entities) in &self.scenes {
+            let name = if path.is_empty() {
+                "Untitled"
+            } else {
+                path.as_str()
+            };
+            rows.push((name, None));
+            let start = rows.len();
+            rows.extend(
+                entities
+                    .iter()
+                    .map(|(name, icon)| (name.as_str(), Some(*icon))),
+            );
+            rows[start..].sort_unstable();
+        }
+        for file in &self.documents {
+            if !self.scenes.contains_key(file) {
+                rows.push((file.as_str(), None));
+            }
+        }
+        rows
     }
 }
 
@@ -200,10 +244,15 @@ mod tests {
         for _ in 0..2 {
             uses.document(path, "move.blend", r#"(clip:"models/hero.fbx#Walk")"#);
         }
-        let pictures = uses.pictures();
-        assert_eq!(pictures.len(), 1);
-        assert!(pictures.contains_key("Player / Rig (this scene)"));
-        assert_eq!(uses.names(), ["Player / Rig (this scene)", "move.blend"]);
+        uses.document(path, "hero.scene", r#"(mesh:"models/hero.fbx")"#);
+        let rows = uses.rows();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0], ("hero.scene", None));
+        assert_eq!(rows[1].0, "Player / Rig");
+        assert!(rows[1].1.is_some());
+        assert_eq!(rows[2], ("move.blend", None));
+        assert_eq!(uses.heading(), "Used by 2 files, including this scene");
+        assert_eq!(uses.files(), ["hero.scene", "move.blend"]);
     }
 
     #[test]

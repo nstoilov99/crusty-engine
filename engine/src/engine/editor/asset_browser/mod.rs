@@ -29,7 +29,7 @@ pub use thumbnail_renderer::GpuThumbnailContext;
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::{AssetId, AssetMetadata, AssetType};
 use crate::engine::scene::is_prefab;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// View mode for the asset browser
@@ -66,10 +66,7 @@ pub struct DeleteConfirmation {
     /// Number of files in folder (for non-empty folder warnings)
     pub file_count: usize,
     /// Do not show the question until direct references have been checked.
-    pub unreadable: usize,
-    pub users: Option<Vec<String>>,
-    /// The picture of each user that is an object of an open scene.
-    pub pictures: HashMap<String, &'static str>,
+    pub users: Option<AssetUses>,
     pub(crate) shown: bool,
 }
 
@@ -79,8 +76,6 @@ impl DeleteConfirmation {
             target,
             file_count,
             users: None,
-            pictures: HashMap::new(),
-            unreadable: 0,
             shown: false,
         }
     }

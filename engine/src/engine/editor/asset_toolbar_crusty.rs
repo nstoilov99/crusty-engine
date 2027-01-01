@@ -645,7 +645,7 @@ pub(super) fn import_file(
         panel.replace = Default::default();
     }
     if panel.replace.pending.is_some() {
-        if panel.replace.confirmed(ui, "Import Asset", 520.0, icons) {
+        if panel.replace.confirmed(ui, 520.0, icons) {
             if let Some(review) = panel.replace.pending.take() {
                 match review.copy() {
                     Ok(()) => {

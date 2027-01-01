@@ -24,7 +24,7 @@ use crusty_gui::id::Id;
 use crusty_gui::input::Key;
 use crusty_gui::math::{Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::widgets::{Button, ButtonBar, FormRow, Label, Note, ReadSlot, TextEdit, Window};
+use crusty_gui::widgets::{Button, ButtonBar, FormRow, Label, Note, TextEdit, Window};
 use crusty_gui::widgets::{Checkbox, ScrollArea};
 
 /// Of the icon beside a question.
@@ -543,25 +543,18 @@ fn save_row(label: &str) -> FormRow<'_> {
 /// Collected once per confirmation, including unsaved edits in other tabs.
 #[derive(Clone, Debug, Default)]
 pub struct ReplacementUsers {
-    names: Option<Vec<String>>,
-    pictures: HashMap<String, &'static str>,
-    unreadable: usize,
-    files: usize,
+    uses: Option<AssetUses>,
 }
 
 impl ReplacementUsers {
     pub fn set(&mut self, uses: AssetUses) {
-        self.files = uses.file_count();
-        self.unreadable = uses.unreadable;
-        self.pictures = uses.pictures();
-        self.names = Some(uses.names());
+        self.uses = Some(uses);
     }
 
     /// Keep the window and the draft. Only the confirmation is interactive.
     pub(super) fn review(
         &self,
         ui: &mut Ui,
-        title: &str,
         width: f32,
         path: &str,
         icons: &Icons,
@@ -569,54 +562,32 @@ impl ReplacementUsers {
         let mut open = true;
         let mut answer = None;
         ui.name_next("Replace File?");
-        dialog_window(title, width).open(&mut open).show(ui, |ui| {
-            let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
-            save_row("Folder").show(ui, |ui| {
-                ReadSlot::new(&asset_source::folder_shown(folder)).show(ui);
+        let file = path.rsplit('/').next().unwrap_or(path);
+        dialog_window(&format!("Replace {file}?"), width)
+            .open(&mut open)
+            .show(ui, |ui| {
+                Note::new(&format!("Content/{path}")).warning().show(ui);
+                if crate::engine::assets::import::is_source(path) {
+                    Note::new("This also replaces the import settings.").show(ui);
+                }
+                if let Some(uses) = &self.uses {
+                    super::asset_browser_crusty::asset_users(ui, uses, icons);
+                }
+                ui.add_space(8.0);
+                Note::new("This cannot be undone.").show(ui);
+                ui.add_space(4.0);
+                answer = ButtonBar::new()
+                    .right(Button::new("Back").name("Cancel"))
+                    .right(Button::new("Replace").danger())
+                    .show(ui)
+                    .map(|at| at == 1);
             });
-            ui.add_space(4.0);
-            let uses = match self.files {
-                0 => String::new(),
-                1 => ", which 1 file uses".into(),
-                n => format!(", which {n} files use"),
-            };
-            Note::new(&format!("This replaces {file}{uses}."))
-                .warning()
-                .show(ui);
-            if crate::engine::assets::import::is_source(path) {
-                Note::new("This also replaces the import settings.").show(ui);
-            }
-            self.show(ui, icons);
-            ui.add_space(8.0);
-            Note::new("This cannot be undone.").show(ui);
-            ui.add_space(4.0);
-            answer = ButtonBar::new()
-                .right(Button::new("Back").name("Cancel"))
-                .right(Button::new("Replace").danger())
-                .show(ui)
-                .map(|at| at == 1);
-        });
         let answer = answer.or((!open).then_some(false));
         if answer.is_some() {
             ui.ctx_mut().clear_focus();
             ui.ctx_mut().input.consume_keys_and_presses();
         }
         answer
-    }
-
-    fn show(&self, ui: &mut Ui, icons: &Icons) {
-        if let Some(users) = self.names.as_ref().filter(|names| !names.is_empty()) {
-            ui.add_space(4.0);
-            super::asset_browser_crusty::user_list(ui, users, &self.pictures, icons);
-        }
-        if self.unreadable > 0 {
-            Note::new(&format!(
-                "Couldn’t check {} files for references.",
-                self.unreadable
-            ))
-            .warning()
-            .show(ui);
-        }
     }
 }
 
@@ -629,7 +600,7 @@ pub fn replacement_to_check<'a>(
         if let Some(path) = &scene.replacing {
             return scene
                 .users
-                .names
+                .uses
                 .is_none()
                 .then(|| (path.clone(), &mut scene.users));
         }
@@ -638,7 +609,7 @@ pub fn replacement_to_check<'a>(
     let path = prompt.pending.as_ref()?.asset();
     prompt
         .users
-        .names
+        .uses
         .is_none()
         .then(|| (path.to_owned(), &mut prompt.users))
 }
@@ -647,7 +618,7 @@ pub fn replacement_to_check<'a>(
 /// returns true when the dialog should close without saving (Cancel/Escape).
 pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog, icons: &Icons) -> bool {
     if let Some(path) = dlg.replacing.as_ref() {
-        if let Some(yes) = dlg.users.review(ui, "Save Scene As", 460.0, path, icons) {
+        if let Some(yes) = dlg.users.review(ui, 460.0, path, icons) {
             if yes && dlg.relative_path().as_ref() == Some(path) {
                 dlg.commit = Some(SaveAsCommit::Replace);
             }
@@ -750,7 +721,7 @@ pub fn import_dialog_panel(
     };
     let mut open = true;
     if state.replace.pending.is_some() {
-        return if state.replace.confirmed(ui, &title, 440.0, icons) {
+        return if state.replace.confirmed(ui, 440.0, icons) {
             ImportDialogAction::Import(None)
         } else {
             ImportDialogAction::None

@@ -22,11 +22,11 @@ pub(crate) struct ReplacePrompt {
 }
 
 impl ReplacePrompt {
-    pub fn confirmed(&mut self, ui: &mut Ui, title: &str, width: f32, icons: &Icons) -> bool {
+    pub fn confirmed(&mut self, ui: &mut Ui, width: f32, icons: &Icons) -> bool {
         let Some(review) = &self.pending else {
             return false;
         };
-        match self.users.review(ui, title, width, review.asset(), icons) {
+        match self.users.review(ui, width, review.asset(), icons) {
             Some(true) => true,
             Some(false) => {
                 self.pending = None;

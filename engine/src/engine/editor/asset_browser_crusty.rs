@@ -2465,17 +2465,7 @@ fn render_delete_confirmation(
             item_count(confirmation.file_count)
         ),
     };
-    let more = |ui: &mut Ui| {
-        if !users.is_empty() {
-            used_by(ui, users, &confirmation.pictures, icons);
-        }
-        if confirmation.unreadable > 0 {
-            ui.add_space(8.0);
-            let count = group_digits(confirmation.unreadable as u64);
-            let text = format!("Couldn’t check {count} files for references.");
-            Note::new(&text).warning().show(ui);
-        }
-    };
+    let more = |ui: &mut Ui| asset_users(ui, users, icons);
     ui.name_next(called);
     let texts = [title.as_str(), &message, "Delete Permanently"];
     match confirm_dialog_with(ui, texts, icons, more) {
@@ -2519,16 +2509,34 @@ pub(super) fn used_by(
         _ => format!("{file_count} and {entity_count} use this"),
     };
     SectionTitle::new(&title).show(ui);
-    user_list(ui, users, pictures, icons);
+    let rows: Vec<_> = users
+        .iter()
+        .map(|name| (name.as_str(), pictures.get(name).copied()))
+        .collect();
+    user_list(ui, &rows, icons);
 }
 
-/// The replacement question has already counted the files, including open scenes.
-pub(super) fn user_list(
+/// Replacement and deletion have the same count and the same list.
+pub(super) fn asset_users(
     ui: &mut Ui,
-    users: &[String],
-    pictures: &HashMap<String, &'static str>,
+    uses: &super::asset_browser::AssetUses,
     icons: &HashMap<String, TextureId>,
 ) {
+    let rows = uses.rows();
+    if !rows.is_empty() {
+        SectionTitle::new(&uses.heading()).show(ui);
+        user_list(ui, &rows, icons);
+    }
+    if uses.unreadable > 0 {
+        ui.add_space(8.0);
+        let count = group_digits(uses.unreadable as u64);
+        Note::new(&format!("Couldn’t check {count} files for references."))
+            .warning()
+            .show(ui);
+    }
+}
+
+fn user_list(ui: &mut Ui, users: &[(&str, Option<&str>)], icons: &HashMap<String, TextureId>) {
     const USER_H: f32 = 24.0;
     const PAD: f32 = 8.0;
     let room = (ui.ctx().screen_rect().height() - 280.0) / USER_H;
@@ -2543,31 +2551,33 @@ pub(super) fn user_list(
         .inset(0.0)
         .rows(USER_H);
     list.spacing(0.0).show(ui, |ui| {
-        for user in users {
+        for (i, &(user, entity)) in users.iter().enumerate() {
             let row = ui.allocate(Vec2::new(ui.available_size().x, USER_H));
             // An entity of an open scene, with the picture it has in the Hierarchy, or else
             // a file.
-            let (icon, kind) = match AssetType::from_path(Path::new(user)) {
-                AssetType::Unknown => (pictures.get(user).copied().unwrap_or("empty"), "Entity"),
-                _ => (AssetType::icon_of(user), AssetType::name_of(user)),
+            let (icon, kind) = match entity {
+                Some(icon) => (icon, "Entity"),
+                None if user == "Untitled" => ("scene", "Scene"),
+                None => (AssetType::icon_of(user), AssetType::name_of(user)),
             };
+            let indent = if entity.is_some() { 24.0 } else { 0.0 };
             if let Some(icon) = icons.get(icon) {
-                let center = Pos2::new(row.min.x + PAD + 8.0, row.center().y);
+                let center = Pos2::new(row.min.x + indent + PAD + 8.0, row.center().y);
                 paint_icon(ui, *icon, center, 16.0, own_colors(false));
             }
             let dim = style.palette.text_secondary;
             let kind_w = ui.painter().measure_text(kind, style.fonts.body, None).x;
             let end = row.max.x - PAD - kind_w;
             line_text(ui, end, row, kind_w + 1.0, kind, dim);
-            let left = row.min.x + PAD + 24.0;
+            let left = row.min.x + indent + PAD + 24.0;
             let room = end - PAD - left;
-            let shown = if pictures.contains_key(user) {
-                user.clone()
+            let shown = if entity.is_some() {
+                user.to_owned()
             } else {
                 super::row_layout::cut_path(ui, user, style.fonts.body, room)
             };
             name_text(ui, left, row, room, &shown, style.palette.text);
-            ui.record_named(Id::new(("user", user)), WidgetKind::Label, user, row);
+            ui.record_named(Id::new(("user", i, user)), WidgetKind::Label, user, row);
             let is_cut = ui.painter().measure_text(user, style.fonts.body, None).x > room;
             if is_cut && ui.contains_pointer(row) {
                 show_tooltip_for(ui, row, user);
