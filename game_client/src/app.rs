@@ -272,6 +272,15 @@ pub struct ConsoleState {
     pub input: String,
 }
 
+/// What became of the values from the last game that somebody wants to keep.
+#[cfg(feature = "editor")]
+enum Kept {
+    Values,
+    /// The scene has them, or no place for them.
+    Nothing,
+    Failed,
+}
+
 /// Scene editing panels and undo history.
 ///
 /// The fields `hierarchy_panel`, `selection`, `command_history`, `current_scene_*`,
@@ -4524,7 +4533,8 @@ impl App {
             let play_is_online = self.editor.play.is_online;
             let changes = &mut self.editor.play.changes;
             let now = rust_engine::engine::utils::clock::now();
-            changes.take_if(|it| it.is_over(now));
+            let state = self.editor.scene.command_history.state();
+            changes.take_if(|it| it.is_over(now, state));
             // Its own scene can be in the back.
             let play_changes = changes.as_ref().filter(|it| it.is_in(active_scene_id));
             let mut crusty_menu_action = MenuAction::None;
@@ -4561,7 +4571,7 @@ impl App {
                 }
                 let has_scene_keys = keys_are_free && key_owner == KeyOwner::Scene;
                 let drags = vp.gizmo_handler.is_dragging() || ui.ctx().dnd.is_dragging();
-                let waits = play_changes.is_some_and(|it| !it.is_discarded());
+                let waits = play_changes.is_some_and(AfterPlay::waits);
                 let can_discard = waits && has_scene_keys && !drags;
                 if can_discard && ui.ctx_mut().input.consume_key(CKey::Escape) {
                     changes_answer = Some(ChangesAnswer::Discard);
@@ -6221,11 +6231,15 @@ impl App {
         };
         match answer {
             ChangesAnswer::Keep => {
-                if self.keep_changes(&mut after) {
-                    return;
+                match self.keep_changes(&mut after) {
+                    Kept::Nothing => return,
+                    Kept::Values => {
+                        let state = self.editor.scene.command_history.state();
+                        after.keep(rust_engine::engine::utils::clock::now(), state);
+                    }
+                    // For another try.
+                    Kept::Failed => after.close(),
                 }
-                // For another try.
-                after.close();
             }
             ChangesAnswer::Show => {
                 // The scene may be another one than at Stop.
@@ -6237,13 +6251,19 @@ impl App {
             }
             ChangesAnswer::Close => after.close(),
             ChangesAnswer::Discard => after.discard(rust_engine::engine::utils::clock::now()),
-            ChangesAnswer::BringBack => after.bring_back(&self.document()),
+            ChangesAnswer::BringBack => {
+                // What Keep did is the last edit, or the chip with this answer is gone.
+                if after.kept().is_some() {
+                    self.step_history("Undo", CommandHistory::undo, PlayEdits::undo);
+                }
+                after.bring_back(&self.document());
+            }
         }
         self.editor.play.changes = Some(after);
     }
 
-    /// Puts those that have their check into the scene. Whether that is settled.
-    fn keep_changes(&mut self, after: &mut AfterPlay) -> bool {
+    /// Puts those that have their check into the scene.
+    fn keep_changes(&mut self, after: &mut AfterPlay) -> Kept {
         self.interrupt_edit();
         let command = after.changes.keep(&self.document());
         let left_out = after.changes.left_out();
@@ -6251,15 +6271,15 @@ impl App {
             let text = "Nothing to keep: the scene has these values";
             let text = left_out.unwrap_or_else(|| text.to_string());
             self.editor.services.toasts.info(text);
-            return true;
+            return Kept::Nothing;
         };
         if !self.try_command(command) {
-            return false;
+            return Kept::Failed;
         }
         if let Some(text) = left_out {
             self.editor.services.toasts.info(text);
         }
-        true
+        Kept::Values
     }
 
     #[cfg(feature = "editor")]

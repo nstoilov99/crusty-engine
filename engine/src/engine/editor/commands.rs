@@ -57,7 +57,7 @@ pub struct Done {
 /// A state of the scene: the number of all of it, and that of what its file has, which is not
 /// the ground. No two states have the same.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
-struct State {
+pub struct State {
     all: u64,
     objects: u64,
 }
@@ -116,6 +116,11 @@ impl CommandHistory {
         let all = self.last_state;
         let objects = if is_of_ground { before.objects } else { all };
         State { all, objects }
+    }
+
+    /// The state that the scene is in.
+    pub fn state(&self) -> State {
+        self.state
     }
 
     /// Change the history cap; trims the oldest entries if over it.

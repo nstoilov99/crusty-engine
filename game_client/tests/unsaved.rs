@@ -545,7 +545,7 @@ fn exit_asks_about_unsaved_animation_markers() {
     let steps = [
         r#"RightClick(widget: "dock/assets/items/Defeated.fbx")"#,
         r#"Click(widget: "dock/assets/items/Defeated.fbx/context/Open Animation")"#,
-        r#"Click(widget: "dock/clip:Defeated.fbx/Add Marker")"#,
+        r#"Click(widget: "dock/clip:Defeated.fbx/Markers/Add Marker")"#,
         OPEN_THE_PALETTE,
         r#"Type("quit")"#,
         r#"Tap(key: Enter)"#,
@@ -1202,4 +1202,53 @@ fn the_settings_window_saves_values_that_the_game_uses() {
         .output()
         .expect("the client starts");
     assert!(output.status.success(), "{}", stderr(&output));
+}
+
+/// Somebody moves a body that falls: the way back, Stop and Keep are the same as for a light.
+#[test]
+fn a_body_that_falls_can_be_moved_and_kept() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    const SCENE: &str = "scenes/demo.scene";
+    let dir = project("move-a-body", &[]);
+    let scene = content(&dir, SCENE);
+    let ball = r#"(
+            name: "Ball",
+            guid: Some("00000000-0000-0000-0000-0000000000ba"),
+            components: [
+                (type: "Transform", position: (1.0, 2.0, 500.0)),
+                (type: "RigidBody", body_type: "Dynamic"),
+                (type: "Collider"),
+            ],
+        ),"#;
+    let at = scene.find("entities: [").expect("the objects") + "entities: [".len();
+    let scene = format!("{}\n        {ball}{}", &scene[..at], &scene[at..]);
+    std::fs::write(dir.join("content").join(SCENE), scene).expect("writable");
+
+    let x = "dock/inspector/Transform/Position/x";
+    let is = |value: &str| format!(r#"AssertWidget(widget: "{x}", value: "{value}")"#);
+    let steps: [String; 19] = [
+        r#"Click(widget: "dock/hierarchy/entities/Ball")"#.into(),
+        is("1.0"),
+        "Tap(key: F5)".into(),
+        "Tap(key: F8)".into(),
+        format!(r#"DoubleClick(widget: "{x}")"#),
+        "Tap(key: KeyA, with: [ControlLeft])".into(),
+        r#"Type("9")"#.into(),
+        "Tap(key: Enter)".into(),
+        is("9.0"),
+        "Tap(key: KeyZ, with: [ControlLeft])".into(),
+        is("1.0"),
+        "Tap(key: KeyY, with: [ControlLeft])".into(),
+        is("9.0"),
+        "Tap(key: F5)".into(),
+        is("1.0"),
+        r#"Click(widget: "dock/viewport:0/Keep")"#.into(),
+        is("9.0"),
+        r#"AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "500.0")"#.into(),
+        "Tap(key: KeyS, with: [ControlLeft])".into(),
+    ];
+    run(&dir, &steps.each_ref().map(String::as_str));
+    assert!(content(&dir, SCENE).contains("position: (9.0, 2.0, 500.0)"));
 }
