@@ -2492,8 +2492,10 @@ mod tests {
     fn what_was_is_below_the_axis_that_changed() {
         let old = from_numbers(&[1.0, 2000.0, 3.0]);
         let place = Field::new("place", Kind::Vector(3), old.clone());
-        let value = Value::Map([("place".into(), from_numbers(&[1.0, 5.0, 6.0]))].into());
-        let Some(mut screen) = Screen::new(Type::new("Spot", vec![place]), value) else {
+        let ty = Type::new("Spot", vec![place]);
+        let mut value = ty.default_value();
+        value.set("place", from_numbers(&[1.0, 5.0, 6.0]));
+        let Some(mut screen) = Screen::new(ty, value) else {
             return;
         };
         screen.was = vec![Was {
@@ -2504,7 +2506,11 @@ mod tests {
         assert!(!screen.has("Place/was x"));
         for (axis, says) in [("y", "was 2,000.0"), ("z", "was 3.0")] {
             let tree = screen.ctx.ui_tree().expect("recorded");
-            let find = |name: String| tree.find(&name).expect("on the screen").clone();
+            let find = |name: String| {
+                let all: Vec<&str> = tree.widgets.iter().map(|it| &*it.path).collect();
+                let found = tree.find(&name).cloned();
+                found.unwrap_or_else(|_| panic!("no {name} in {all:?}"))
+            };
             let (was, field) = (
                 find(format!("Place/was {axis}")),
                 find(format!("Place/{axis}")),

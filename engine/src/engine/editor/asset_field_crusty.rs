@@ -880,6 +880,25 @@ pub(super) fn action_row(ui: &mut Ui, id: Id, label: &str, blocked: Option<&str>
 mod tests {
     use super::*;
 
+    /// Its picture is there whether it is set or not, and it ends where all rows of a file do.
+    #[test]
+    fn a_map_has_its_label_beside_it_where_there_is_room() {
+        let map = |width: f32| {
+            let field = AssetField {
+                is_map: true,
+                in_file: true,
+                ..AssetField::new(Id::new("map"), "Color map", &[AssetType::Texture])
+            };
+            (field.label_above(width), field.field_in(width))
+        };
+        let (above, field) = map(320.0);
+        assert_eq!(above, 0.0);
+        assert_eq!(field.min.x, label_width(320.0) + MAP_TILE + TILE_GAP);
+        assert_eq!(field.max.x, 320.0 - END_W - KEY_W);
+        let (above, field) = map(240.0);
+        assert_eq!((above, field.min.x), (LABEL_ABOVE_H, MAP_TILE + TILE_GAP));
+    }
+
     #[test]
     fn names_with_numbers_are_in_the_order_of_the_numbers() {
         let mut names = ["wood 10", "Stone", "wood 2", "19", "7", "wood"];
