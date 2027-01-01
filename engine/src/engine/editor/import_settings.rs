@@ -3,7 +3,7 @@
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::widgets::{
-    format_number, segmented_control_named, segmented_width, Checkbox, DragValue, FormRow,
+    format_number, segmented_width, Checkbox, DragValue, FormRow, Note, SegmentedControl,
 };
 use glam::Vec3;
 
@@ -329,8 +329,7 @@ impl ImportRows<'_> {
                 .iter()
                 .position(|it| *it == unit)
                 .unwrap_or_default();
-            if let Some(i) = segmented_control_named(ui, "import unit", rect, &named, active, true)
-            {
+            if let Some(i) = SegmentedControl::named("import unit", &named).show(ui, rect, active) {
                 unit = FileUnit::ALL[i];
             }
         });
@@ -403,7 +402,8 @@ impl ImportRows<'_> {
             let was = height / settings.scale * was;
             format!("{} m", format_number(was, 2, 2))
         });
-        let row = row.name("Height").warning(why).fix(does.as_deref());
+        let note = why.map(|why| Note::new(why).warning().button(does.as_deref()));
+        let row = row.name("Height").note(note);
         let row = row.reset(was_height);
         let mut typed = height;
         let row = row.show(ui, |ui| {

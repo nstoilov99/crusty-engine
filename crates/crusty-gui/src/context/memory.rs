@@ -207,10 +207,12 @@ pub struct Memory {
     /// keyboard. The row that did takes this away.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) list_opens: Option<bool>,
-    /// See [`Ui::is_the_field`](crate::context::Ui::is_the_field).
+    /// What [`Ui::mark_row_field`](crate::context::Ui::mark_row_field) said in the row that is
+    /// drawn now. The row clears it before its field and takes it after, and puts back what
+    /// the row around it had.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) field_of_row: Option<Rect>,
-    /// See [`Ui::is_typed_wrong`](crate::context::Ui::is_typed_wrong).
+    /// The same for [`Ui::report_invalid_entry`](crate::context::Ui::report_invalid_entry).
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) wrong_of_row: Option<(String, String)>,
     /// A key moved the keyboard to another widget at the end of the last frame.

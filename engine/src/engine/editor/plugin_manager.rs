@@ -23,7 +23,7 @@ use crusty_gui::widgets::{
 use super::dialogs_crusty::confirm_switch;
 use super::icons::{own_colors, paint_icon};
 use super::project_config::ProjectConfig;
-use super::widgets::segmented_control_named;
+use super::widgets::SegmentedControl;
 use crate::engine::plugins::{
     PluginCounts, PluginEntry, PluginKind, PluginOrigin, PluginSet, RegistrationPhase,
 };
@@ -523,7 +523,7 @@ pub(super) fn plugin_manager_page(
             .position(|filter| *filter == state.filter);
         let picked = ui.named("show", |ui| {
             let active = active.unwrap_or(0);
-            segmented_control_named(ui, "plugin_filter", filters, &named, active, true)
+            SegmentedControl::named("plugin_filter", &named).show(ui, filters, active)
         });
         if let Some(at) = picked {
             state.filter = ManagerFilter::ALL[at];

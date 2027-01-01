@@ -17,7 +17,7 @@ use super::menu_bar::MenuAction;
 use super::play_mode::PlayView;
 use super::play_settings::{NetPlayMode, PlaySettings};
 use super::theme::EditorTheme;
-use super::widgets::{bar_button, segmented_control};
+use super::widgets::{bar_button, SegmentedControl};
 use crate::engine::ecs::resources::PlayMode;
 
 const BUTTON_H: f32 = 26.0;
@@ -321,7 +321,8 @@ fn play_settings_rows(ui: &mut Ui, settings: &mut PlaySettings, locked: bool) {
             let rect = ui.allocate(Vec2::new(w.min(PLAYERS_W), height));
             let active = usize::from(count.saturating_sub(1));
             let labels = ["1", "2", "3", "4"];
-            if let Some(i) = segmented_control(ui, "play_players", rect, &labels, active, !locked) {
+            let players = SegmentedControl::new("play_players", &labels).enabled(!locked);
+            if let Some(i) = players.show(ui, rect, active) {
                 *count = i as u8 + 1;
             }
         });

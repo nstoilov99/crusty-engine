@@ -26,7 +26,7 @@ use crate::engine::assets::{
     asset_source::{folder_shown, CONTENT_NAME},
     AssetType,
 };
-use crusty_gui::widgets::{ButtonBar, FormRow};
+use crusty_gui::widgets::{ButtonBar, FormRow, Note};
 
 /// Left and right of the rows.
 const INSET: f32 = 8.0;
@@ -733,8 +733,7 @@ pub(super) fn import_file(
                 .name("file")
                 .label_width(110.0)
                 .no_reset()
-                .blocking(true)
-                .warning(error)
+                .note(error.map(|why| Note::new(why).blocking(true)))
                 .show(ui, |ui| {
                     PathField::new("import asset", input, Browse::Open("Assets", &extensions))
                         .relative_to(Path::new("."))
@@ -748,8 +747,7 @@ pub(super) fn import_file(
                 .name("folder")
                 .label_width(110.0)
                 .no_reset()
-                .blocking(true)
-                .warning(error)
+                .note(error.map(|why| Note::new(why).blocking(true)))
                 .help("A folder in Content")
                 .show(ui, |ui| {
                     content_folder(ui, "import folder", &mut panel.import_folder)

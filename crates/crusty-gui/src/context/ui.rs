@@ -229,15 +229,17 @@ impl<'a> Ui<'a> {
         self.ctx.memory.scroll_to = Some(rect);
     }
 
-    /// In a row, `rect` is the field itself, and buttons are beside it: the edge of a warning
-    /// goes around this alone.
-    pub fn is_the_field(&mut self, rect: Rect) {
+    /// Tells the [`FormRow`](crate::widgets::FormRow) around the widget that `rect` is the
+    /// field itself, and buttons are beside it: the sign of a warning goes into this alone.
+    /// For the widget that a row's field closure draws; outside a row it does nothing.
+    pub fn mark_row_field(&mut self, rect: Rect) {
         self.ctx.memory.field_of_row = Some(rect);
     }
 
-    /// In a row, what is typed in the field now cannot stay: `why`, and what it becomes when
-    /// the field is left, as `Use 1000`. The row says it as any other warning.
-    pub fn is_typed_wrong(&mut self, why: String, becomes: String) {
+    /// Tells the [`FormRow`](crate::widgets::FormRow) around the widget that what is typed in
+    /// the field now cannot stay: `why`, and what it becomes when the field is left, as
+    /// `Use 1000`. The row says it as any other warning. Outside a row it does nothing.
+    pub fn report_invalid_entry(&mut self, why: String, becomes: String) {
         self.ctx.memory.wrong_of_row = Some((why, becomes));
     }
 

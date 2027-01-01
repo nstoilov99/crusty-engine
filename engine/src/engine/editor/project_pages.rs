@@ -313,7 +313,7 @@ fn scene_row(
                 |ui| slot.show(ui, scene, ctx.assets, ctx.icons),
             )
             .0;
-        ui.is_the_field(place);
+        ui.mark_row_field(place);
         if let Some(new) = chosen.take() {
             *scene = new;
         }

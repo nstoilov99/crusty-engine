@@ -11,8 +11,8 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Event, Key, Modifiers, MouseButton};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::widgets::{
-    Checkbox, ComboBox, DragValue, MENU_WIDTH, Popup, SelectableValue, Splitter, TextEdit,
-    context_menu_for, segmented_control,
+    Checkbox, ComboBox, DragValue, MENU_WIDTH, Popup, SegmentedControl, SelectableValue, Splitter,
+    TextEdit, context_menu_for,
 };
 
 fn key(key: Key) -> Vec<Event> {
@@ -658,7 +658,7 @@ fn an_arrow_key_chooses_the_first_segment_when_none_is_chosen() {
         let frame = |h: &mut common::Harness, events| {
             let mut chosen = None;
             h.frame(events, |ui: &mut Ui| {
-                chosen = segmented_control(ui, "brush", rect, &["Raise", "Lower"], active, true);
+                chosen = SegmentedControl::new("brush", &["Raise", "Lower"]).show(ui, rect, active);
             });
             chosen
         };

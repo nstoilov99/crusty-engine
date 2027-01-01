@@ -650,8 +650,7 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog, icons: &Icons) 
         let why = dlg.folder_problem();
         let row = save_row("Folder")
             .name("folder")
-            .blocking(true)
-            .warning(why);
+            .note(why.map(|why| Note::new(why).blocking(true)));
         // The window puts its rows 28 px apart.
         row.show(ui, |ui| {
             content_folder(ui, "folder of a scene", &mut dlg.folder);
@@ -774,9 +773,12 @@ pub fn import_dialog_panel(
 
         let why = "It has to be a folder in Content";
         let folder = row("Folder", "A folder in Content").name("folder");
-        let folder = folder
-            .blocking(true)
-            .warning(state.folder().is_none().then_some(why));
+        let folder = folder.note(
+            state
+                .folder()
+                .is_none()
+                .then(|| Note::new(why).blocking(true)),
+        );
         folder.show(ui, |ui| {
             content_folder(ui, "folder of an import", &mut state.target_folder);
         });

@@ -13,8 +13,8 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
-    format_number, paint_chevron, segmented_control, segmented_width, show_tooltip_for,
-    with_unit_of, Button, ChevronDirection, DragValue, HintStrip, Label, Tooltip,
+    format_number, paint_chevron, segmented_width, show_tooltip_for, with_unit_of, Button,
+    ChevronDirection, DragValue, HintStrip, Label, SegmentedControl, Tooltip,
 };
 
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
@@ -1608,7 +1608,9 @@ fn space_width(ui: &mut Ui) -> f32 {
 fn space_switch(ui: &mut Ui, rect: Rect, space: &mut GizmoOrientation, off: Option<&str>) {
     let active = usize::from(*space == GizmoOrientation::Local);
     let picked = ui.named("space", |ui| {
-        segmented_control(ui, "vp_space", rect, &SPACES, active, off.is_none())
+        SegmentedControl::new("vp_space", &SPACES)
+            .enabled(off.is_none())
+            .show(ui, rect, active)
     });
     match picked {
         Some(0) => *space = GizmoOrientation::World,
@@ -1845,7 +1847,7 @@ fn render_scale_row(ui: &mut Ui, picked: &mut u32) {
         row.max - Vec2::new(4.0, 2.0),
     );
     let active = active.unwrap_or(words.len());
-    if let Some(at) = segmented_control(ui, "render scale", row, &words, active, true) {
+    if let Some(at) = SegmentedControl::new("render scale", &words).show(ui, row, active) {
         *picked = RENDER_SCALE_VALUES[at];
     }
 }

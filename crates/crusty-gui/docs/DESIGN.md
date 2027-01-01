@@ -138,7 +138,7 @@ Every control is `metrics.control_height` (24) high, on `input`, with a 1px `str
   them the dash (`DragValue::width_with_axis` is the room that the word needs).
 - **What the game changes** — while it plays, such a value has one decimal and seconds have three,
   so that it does not jump. The tooltip has all digits.
-- **One of a few** — `segmented_control(ui, id, rect, &labels, active, enabled)`. One Tab stop,
+- **One of a few** — `SegmentedControl::new(id, &labels).show(ui, rect, active)`. One Tab stop,
   Left and Right choose. If `segmented_width(ui, &labels)` is more than the room: a `ComboBox`.
 - **X Y Z, only to read** — three grounds in the places of the three fields, with the letters where
   those have them, and no strips: a strip says that something can be typed.
@@ -188,15 +188,16 @@ rows share, and 24px at the end for the way back.
   `.reset(Some("0.5"))`. In the Inspector it is dim until the pointer is in the row. No dot and no outline: dots are for tabs and pages. The way back
   to the prefab or to the parent has the same picture: the tooltip says to what. In a wide window with fields of different
   widths the arrow stands 8 px after its field: `.resets_beside()`.
-- Something is wrong: `.warning(Some("This name is taken")).fix(Some("Use the other"))` gives the
-  field the icon, the words and the button below it, and no edge: orange is the field that is typed
-  in, yellow what is selected. A cell or a field in a list has no room below: `warning_sign(ui, field)`
-  puts the icon inside it, and the tooltip has the words. Alone:
-  `Note::new(text).warning().button(Some("Fix")).show(ui)`. A second repair that keeps more of
-  what was typed stands before the first: `.also_fix(Some("Add https://"))`, `Note::also(..)` with
-  `show_both()`.
+- Something is wrong: `.note(Some(Note::new("This name is taken").warning().button(Some("Use the
+  other"))))` gives the field the icon, the words and the button below it, and no edge: orange is
+  the field that is typed in, yellow what is selected. `Note::blocking(true)` is a problem that
+  prevents saving: the icon of errors, and an edge around the field. A cell or a field in a list
+  has no room below: `warning_sign(ui, field)` puts the icon inside it, and the tooltip has the
+  words. Alone: `Note::new(text).warning().button(Some("Fix")).show(ui)`. A second repair that
+  keeps more of what was typed stands before the first: `Note::also(..)`; the row answers with
+  `also_fix`, a note alone with `show_both()`.
 - A number that is typed out of its range: `DragValueOutput::becomes` says what it will be. In a
-  row, `ui.is_typed_wrong(why, "Use 1000")` shows that as its warning.
+  row, `ui.report_invalid_entry(why, "Use 1000")` shows that as its warning.
 - A list that would cover the message below its row opens above it: `Popup::upward(true)`.
 
 ## One look for one thing

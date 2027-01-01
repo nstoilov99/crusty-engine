@@ -5,7 +5,7 @@ use crusty_gui::math::{Color, Pos2};
 
 use crate::engine::ecs::resources::PlayMode;
 
-pub use crusty_gui::widgets::{segmented_control, segmented_control_named, segmented_width};
+pub use crusty_gui::widgets::{segmented_width, SegmentedControl};
 
 /// A button of the main toolbar, the status bar or the viewport. A click
 /// leaves the keyboard alone: after it, Ctrl+Z must still undo. Tab reaches it.
