@@ -209,13 +209,14 @@ impl ImportRows<'_> {
 
     /// How high the model is in the game, in metres. A wrong unit or a wrong axis shows here.
     fn height(&self, settings: &MeshImportSettings) -> Option<f32> {
-        let size = self.size.filter(|size| *size != Vec3::ZERO)?;
+        let size = self.size?;
         let is_turned = settings.up_axis == UpAxis::ZUp && !says_what_is_up(self.source);
         let size = match is_turned {
             true => FROM_Z_UP_READ_AS_Y_UP.abs() * size,
             false => size,
         };
-        Some(size.z * settings.scale)
+        let height = size.z * settings.scale;
+        (height.is_finite() && height > 0.0).then_some(height)
     }
 
     /// The label of a row that has it above its field, close to that.
@@ -420,7 +421,11 @@ impl ImportRows<'_> {
                 .changed
         });
         if row.inner {
-            settings.scale *= typed / height;
+            let scale = settings.scale * (typed / height);
+            if !scale.is_finite() || scale <= 0.0 {
+                return;
+            }
+            settings.scale = scale;
             self.typed_in(ui, ScaleRow::Height);
         }
         let back = was.filter(|_| row.reset);
@@ -600,5 +605,18 @@ mod tests {
         };
         assert_eq!(height("tree.fbx"), Some(6.0));
         assert_ne!(height("tree.obj"), Some(6.0));
+    }
+
+    #[test]
+    fn flat_models_have_no_height_control() {
+        let rows = ImportRows {
+            id: Id::new("height"),
+            source: "ground.fbx",
+            what: &[],
+            size: Some(Vec3::new(4.0, 3.0, 0.0)),
+            was: None,
+            label_w: 0.0,
+        };
+        assert_eq!(rows.height(&MeshImportSettings::default()), None);
     }
 }
