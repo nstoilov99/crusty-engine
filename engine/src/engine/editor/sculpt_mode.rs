@@ -40,7 +40,8 @@ pub const TOOLS: [(Tool, &str); 4] = [
 ];
 
 pub const PAINT_TOOLS: [(PaintTool, &str); 3] = [
-    (PaintTool::Paint, "Paint"),
+    // Not "Paint", which is the mode above it.
+    (PaintTool::Paint, "Draw"),
     (PaintTool::Erase, "Erase"),
     (PaintTool::Smooth, "Smooth"),
 ];
