@@ -1,22 +1,30 @@
 //! What stands still around some cells, in parts that come and go with them.
 
 use crate::tree::{Boxes, Item, Ray, Tree};
-use crate::Triangle;
+use crate::{Triangle, FAR};
 use glam::{IVec2, Vec2, Vec3};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 /// The sides of a cell.
 pub const CELL: i32 = 64;
-/// Two surfaces this close, in metres, are at the same place: more than what is rounded off of
-/// a distance.
-const SAME: f32 = 1e-3;
+/// Two surfaces this close, in metres, are at the same place: more than what [`on_grid`] and a
+/// distance are rounded by.
+const SAME: f32 = 5e-4;
 
 pub fn cell_of(at: Vec3) -> IVec2 {
     (at.truncate() / CELL as f32).floor().as_ivec2()
 }
 
-/// The triangles of a cell, or some of them.
+/// To 1/4096 m. Measured from the corner of any cell such a place has the same numbers behind
+/// the point, so nothing gets through between the triangles of two cells.
+pub(crate) fn on_grid(it: Vec3) -> Vec3 {
+    (it * GRID).round() / GRID
+}
+
+const GRID: f32 = 4096.0;
+
+/// What is built in a cell, or the ground and the props there. Each mesh is in one part whole.
 pub struct Part {
     cell: IVec2,
     /// Whether probes stand closer around it: not so for ground and props.
@@ -25,7 +33,7 @@ pub struct Part {
     /// wherever in the world it is.
     tree: Tree,
     /// For each triangle what a probe keeps of it: its normal from the front and from the
-    /// back, 16 bits each, and its colour.
+    /// back, 16 bits each, and its colour. And whether it is [`CLOSED`].
     looks: Vec<[u32; 2]>,
 }
 
@@ -34,16 +42,23 @@ impl Part {
         let corner = corner_of(cell);
         let places: Vec<[Vec3; 3]> = triangles
             .iter()
-            .map(|it| it.corners.map(|it| it - corner))
+            .map(|it| it.corners.map(|it| on_grid(it) - corner))
             .collect();
-        let looks = places.iter().zip(triangles).map(|([a, b, c], it)| {
-            let normal = (*c - *a).cross(*b - *a).normalize_or(Vec3::Z);
-            let color = (it.color.clamp(Vec3::ZERO, Vec3::ONE) * 255.0 + 0.5).as_uvec3();
-            [
-                pack_normal(normal) | pack_normal(-normal) << 16,
-                color.x | color.y << 8 | color.z << 16,
-            ]
-        });
+        let closed = closed(&places);
+        let looks = places
+            .iter()
+            .zip(triangles)
+            .zip(closed)
+            .map(|((corners, it), closed)| {
+                let [a, b, c] = *corners;
+                let normal = (c - a).cross(b - a).normalize_or(Vec3::Z);
+                let color = (it.color.clamp(Vec3::ZERO, Vec3::ONE) * 255.0 + 0.5).as_uvec3();
+                let closed = if closed.is_some() { CLOSED } else { 0 };
+                [
+                    pack_normal(normal) | pack_normal(-normal) << 16,
+                    color.x | color.y << 8 | color.z << 16 | closed,
+                ]
+            });
         Self {
             cell,
             is_built,
@@ -51,6 +66,45 @@ impl Part {
             tree: Tree::new(&places),
         }
     }
+}
+
+/// Set beside the color of a triangle that is part of something closed.
+const CLOSED: u32 = 1 << 24;
+
+/// For each triangle the first one of the closed thing that it is a part of: each of its edges
+/// goes as often one way as the other.
+fn closed(triangles: &[[Vec3; 3]]) -> Vec<Option<u32>> {
+    fn first_of(firsts: &mut [u32], mut i: u32) -> u32 {
+        while firsts[i as usize] != i {
+            firsts[i as usize] = firsts[firsts[i as usize] as usize];
+            i = firsts[i as usize];
+        }
+        i
+    }
+    let mut firsts: Vec<u32> = (0..triangles.len() as u32).collect();
+    // For both ways of an edge how much more often it goes this one, and who had it first.
+    let mut edges: HashMap<[[i32; 3]; 2], (i32, u32)> = HashMap::new();
+    for (corners, number) in triangles.iter().zip(0..) {
+        let [a, b, c] = corners.map(|it| (it * GRID).as_ivec3().to_array());
+        for [from, to] in [[a, b], [b, c], [c, a]] {
+            let (key, way) = if from < to {
+                ([from, to], 1)
+            } else {
+                ([to, from], -1)
+            };
+            let (ways, first) = edges.entry(key).or_insert((0, number));
+            *ways += way;
+            let (one, other) = (first_of(&mut firsts, *first), first_of(&mut firsts, number));
+            firsts[one.max(other) as usize] = one.min(other);
+        }
+    }
+    let mut is_closed = vec![true; triangles.len()];
+    for (_, first) in edges.into_values().filter(|(ways, _)| *ways != 0) {
+        is_closed[first_of(&mut firsts, first) as usize] = false;
+    }
+    (0..triangles.len() as u32)
+        .map(|i| Some(first_of(&mut firsts, i)).filter(|it| is_closed[*it as usize]))
+        .collect()
 }
 
 fn corner_of(cell: IVec2) -> Vec3 {
@@ -118,6 +172,7 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// At most one of what is built and one of the rest for a cell.
     pub fn new(mut parts: Vec<Arc<Part>>) -> Self {
         parts.sort_by_key(|it| (it.cell.y, it.cell.x, !it.is_built));
         Self { parts }
@@ -127,9 +182,12 @@ impl Scene {
     pub fn of(built: &[Triangle], others: &[Triangle]) -> Self {
         let mut parts: BTreeMap<([i32; 2], bool), Vec<Triangle>> = BTreeMap::new();
         for (triangles, is_built) in [(built, true), (others, false)] {
-            for it in triangles {
-                let middle = it.corners.iter().sum::<Vec3>() / 3.0;
-                let key = (cell_of(middle).to_array(), is_built);
+            let corners: Vec<_> = triangles.iter().map(|it| it.corners.map(on_grid)).collect();
+            for ((it, first), number) in triangles.iter().zip(closed(&corners)).zip(0..) {
+                // What is closed stays together.
+                let of = corners[first.unwrap_or(number) as usize];
+                let cell = cell_of(of.iter().sum::<Vec3>() / 3.0);
+                let key = (cell.to_array(), is_built);
                 parts.entry(key).or_default().push(*it);
             }
         }
@@ -193,10 +251,7 @@ impl Near {
     /// interest.
     #[inline]
     pub fn walk(&self, from: Vec3, along: Vec3, until: f32, mut found: impl FnMut(Hit) -> f32) {
-        // In steps that stay exact when it is measured from another cell's corner. So nothing
-        // gets through between the ground of two cells.
-        let from = (from * 4096.0).round() / 4096.0;
-        let ray = Ray::new(from, along);
+        let ray = Ray::new(on_grid(from), along);
         self.boxes.walk(&ray, until, |i, until| {
             let (number, off, part) = &self.parts[i as usize];
             let found = |triangle, distance, front| {
@@ -249,16 +304,50 @@ impl Near {
         built.flat_map(|(_, off, part)| part.tree.corners().map(|it| it.map(|it| it + *off)))
     }
 
-    /// What a probe keeps of a triangle: the normal of the side that was met, and the colour.
-    pub(crate) fn look(&self, hit: Hit) -> [u32; 2] {
+    /// Whether a place is in something that is closed.
+    pub(crate) fn is_inside(&self, at: Vec3) -> bool {
+        // Out of it a ray comes once more often than into it. Of three, one may pass right
+        // through an edge. Steep ones, as what stands in the world is rarely high.
+        const ALONG: [Vec3; 3] = [
+            Vec3::new(0.26, 0.17, 0.95),
+            Vec3::new(-0.44, 0.19, 0.88),
+            Vec3::new(0.14, -0.35, 0.93),
+        ];
+        let inside = ALONG.iter().filter(|along| {
+            let mut around = 0;
+            self.walk(at, **along, FAR, |hit| {
+                if self.looks(hit)[1] & CLOSED != 0 {
+                    around += if hit.front { -1 } else { 1 };
+                }
+                FAR
+            });
+            around > 0
+        });
+        inside.count() >= 2
+    }
+
+    /// Whether something is no farther from a place than this.
+    pub(crate) fn is_close(&self, at: Vec3, reach: f32) -> bool {
+        self.boxes.any_close(at, reach, &|i| {
+            let (_, off, part) = &self.parts[i as usize];
+            part.tree.is_close(at - *off, reach)
+        })
+    }
+
+    fn looks(&self, hit: Hit) -> [u32; 2] {
         // They are in the order of their numbers.
         let i = self.parts.partition_point(|it| it.0 < hit.triangle.0);
-        let [normals, color] = self.parts[i].2.looks[hit.triangle.1 as usize];
+        self.parts[i].2.looks[hit.triangle.1 as usize]
+    }
+
+    /// What a probe keeps of a triangle: the normal of the side that was met, and the colour.
+    pub(crate) fn look(&self, hit: Hit) -> [u32; 2] {
+        let [normals, color] = self.looks(hit);
         let normal = if hit.front {
             normals & 0xffff
         } else {
             normals >> 16
         };
-        [normal, color]
+        [normal, color & !CLOSED]
     }
 }

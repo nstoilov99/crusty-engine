@@ -4,7 +4,7 @@
 //! ones around what is built, large ones everywhere over the ground. A large cube lies under
 //! the small ones, too, so a wider probe stays where it is when closer ones come.
 
-use crate::scene::{unpack_normal, Near, CELL};
+use crate::scene::{Near, CELL};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 
 /// Blocks have this many places along each side.
@@ -60,21 +60,7 @@ impl Columns {
         let columns = tops.into_iter().zip(0..).map(|(top, i)| {
             let at = IVec2::new(i % COLUMNS, i / COLUMNS) - BEYOND;
             // At no corner and no edge of what is on whole metres.
-            let at = at.as_vec2() + Vec2::new(0.49, 0.51);
-            let lowest = |from: f32, up_to: f32| {
-                let mut lowest: Option<f32> = None;
-                near.walk(at.extend(from), -Vec3::Z, up_to, |hit| {
-                    if hit.front {
-                        let height = from - hit.distance;
-                        lowest = Some(lowest.map_or(height, |it| it.min(height)));
-                    }
-                    up_to
-                });
-                lowest
-            };
-            // Once more from close by, where less is rounded off.
-            let ground = lowest(HIGHEST, 2.0 * HIGHEST)?;
-            Some([lowest(ground.round() + 2.0, 4.0).unwrap_or(ground), top])
+            Some([lowest(near, at.as_vec2() + Vec2::new(0.49, 0.51))?, top])
         });
         Self(columns.collect())
     }
@@ -92,14 +78,33 @@ impl Columns {
     }
 }
 
-/// Raises the top of each column that a triangle which faces up has a part of.
+/// The lowest surface there that faces up.
+fn lowest(near: &Near, at: Vec2) -> Option<f32> {
+    let look = |from: f32, up_to: f32| {
+        let mut lowest: Option<f32> = None;
+        near.walk(at.extend(from), -Vec3::Z, up_to, |hit| {
+            if hit.front {
+                let height = from - hit.distance;
+                lowest = Some(lowest.map_or(height, |it| it.min(height)));
+            }
+            up_to
+        });
+        lowest
+    };
+    let about = look(HIGHEST, 2.0 * HIGHEST)?;
+    // Once more from close by, where less is rounded off.
+    Some(look(about.round() + 2.0, 4.0).unwrap_or(about))
+}
+
+/// Raises the top of each column that a triangle has a part of.
 fn add_tops([a, b, c]: [Vec3; 3], tops: &mut [f32]) {
-    let normal = (c - a).cross(b - a);
-    if normal.z <= 0.05 * normal.length() {
-        return;
-    }
-    let first = a.min(b).min(c).truncate().floor().as_ivec2();
-    let last = a.max(b).max(c).truncate().floor().as_ivec2();
+    const TOUCH: f32 = 1e-3;
+    let (low, high) = (a.min(b).min(c), a.max(b).max(c));
+    let (first, last) = [low, high]
+        .map(|it| it.truncate().floor().as_ivec2())
+        .into();
+    // One that stands on a line between two columns is in the second.
+    let is_flat = (high - low).cmple(Vec3::splat(TOUCH));
     let first = first.max(IVec2::splat(-BEYOND));
     let last = last.min(IVec2::splat(CELL + BEYOND - 1));
     for y in first.y..=last.y {
@@ -107,14 +112,17 @@ fn add_tops([a, b, c]: [Vec3; 3], tops: &mut [f32]) {
         let row = between(&[a, b, c], 1, y as f32);
         for x in first.x..=last.x {
             let piece = between(&row, 0, x as f32);
+            let at = IVec2::new(x, y);
+            let corner = at.as_vec2().extend(0.0);
+            let low = piece.iter().fold(Vec3::MAX, |low, it| low.min(*it)) - corner;
+            let high = piece.iter().fold(Vec3::MIN, |high, it| high.max(*it)) - corner;
             // Not one that only touches.
-            let sides = piece.windows(2).map(|it| it[1] - it[0]);
-            let size: Vec3 = sides.fold(Vec3::ZERO, |size, it| size.max(it.abs()));
-            let highest = piece.iter().fold(f32::MIN, |highest, it| highest.max(it.z));
-            if size.x > 1e-3 && size.y > 1e-3 {
-                let at = IVec2::new(x, y) + BEYOND;
+            let is_in =
+                |axis: usize| low[axis] < 1.0 - TOUCH && (high[axis] > TOUCH || is_flat.test(axis));
+            if is_in(0) && is_in(1) {
+                let at = at + BEYOND;
                 let top = &mut tops[(at.y * COLUMNS + at.x) as usize];
-                *top = top.max(highest);
+                *top = top.max(high.z);
             }
         }
     }
@@ -179,7 +187,7 @@ pub struct Sites {
 }
 
 impl Sites {
-    /// The same for every `near` that has all that is less than 12 m from the cell.
+    /// The same for every `near` that has all that is less than [`FAR`] from the cell.
     pub fn new(near: &Near, columns: &Columns, apart: Apart) -> Self {
         let filled = Filled::new(columns, apart);
         let mut sites = Self {
@@ -189,6 +197,11 @@ impl Sites {
             places: Vec::new(),
         };
         let wanted = filled.places();
+        // Beside the corners and edges of what is on whole metres.
+        let grounds: Vec<_> = (0..CELL * CELL)
+            .map(|i| IVec2::new(i % CELL, i / CELL).as_vec2() + Vec2::new(0.003, 0.002))
+            .map(|at| lowest(near, at))
+            .collect();
         for i in 0..(filled.high - filled.low) / BLOCK * (CELL / BLOCK).pow(2) {
             let side = CELL / BLOCK;
             let at = IVec3::new(i % side, i / side % side, i / side.pow(2) + sites.lowest);
@@ -209,7 +222,8 @@ impl Sites {
                     let bit = within.x / 2 + within.y + within.z * 2;
                     block.two |= u8::from(filled.two.has(at)) << bit;
                 }
-                if wanted[filled.index(at)] && !is_solid(near, at.as_vec3()) {
+                let ground = grounds[(at.y * CELL + at.x) as usize];
+                if wanted[filled.index(at)] && !is_solid(near, at.as_vec3(), ground) {
                     block.places |= 1 << bit;
                     sites.places.push(at);
                 }
@@ -342,22 +356,33 @@ impl Filled {
             let Some([ground, top]) = columns.at(at) else {
                 continue;
             };
-            if top - ground <= HIGH || apart == Apart::Four {
+            if top - ground <= HIGH {
                 continue;
             }
+            // What stands at the sides of the cell before is the corners of that one's cubes,
+            // which can be closer.
+            let apart_at = |side: IVec2| match side.min_element() < 0 {
+                true => Apart::One,
+                false => apart,
+            };
             let (ground, to) = (ground.floor() as i32, (top + HIGH).ceil() as i32);
             for i in 0..9 {
                 let side = at + around(i);
                 let from = columns.ground(side).map_or(ground, |it| it.min(ground));
-                filled.two.fill(side, from, to);
-                if apart == Apart::One {
+                if apart_at(side) < Apart::Four {
+                    filled.two.fill(side, from, to);
+                }
+                if apart_at(side) == Apart::One {
                     filled.one.fill(side, from, to);
-                    // A passage from the closer ones to the wide ones.
-                    filled.two.fill(at + around(i) * 2, ground, to);
+                }
+                // A passage from the closer ones to the wide ones.
+                let side = at + around(i) * 2;
+                if apart_at(side) == Apart::One {
+                    filled.two.fill(side, ground, to);
                 }
             }
         }
-        // Three layers of probes over the open ground.
+        // Two cubes high over the open ground.
         let side = (BEFORE + CELL) / BLOCK;
         for i in 0..side * side {
             let at = IVec2::new(i % side, i / side) * BLOCK - BEFORE;
@@ -397,33 +422,7 @@ impl Filled {
     }
 }
 
-/// Whether a place is in something, or close to its surface.
-fn is_solid(near: &Near, at: Vec3) -> bool {
-    // A surface has an axis that is at most 55° off its normal.
-    let reach = CLOSE * 1.74;
-    let is_close = Vec3::AXES.iter().any(|axis| {
-        let mut is_close = false;
-        near.walk(at - *axis * reach, *axis, 2.0 * reach, |hit| {
-            let normal = unpack_normal(near.look(hit)[0]);
-            is_close |= ((hit.distance - reach) * normal.dot(*axis)).abs() <= CLOSE;
-            2.0 * reach
-        });
-        is_close
-    });
-    // Out of something that is closed a ray comes once more often than into it. Of three, one
-    // may pass right through an edge.
-    let is_inside = |along: &&Vec3| {
-        let mut around = 0;
-        near.walk(at, **along, f32::INFINITY, |hit| {
-            around += if hit.front { -1 } else { 1 };
-            f32::INFINITY
-        });
-        around > 0
-    };
-    const ALONG: [Vec3; 3] = [
-        Vec3::new(0.271, 0.183, 0.945),
-        Vec3::new(-0.513, 0.227, 0.828),
-        Vec3::new(0.149, -0.367, 0.918),
-    ];
-    is_close || ALONG.iter().filter(is_inside).count() >= 2
+/// Whether a place is in something, under everything or close to a surface.
+fn is_solid(near: &Near, at: Vec3, ground: Option<f32>) -> bool {
+    ground.is_some_and(|ground| at.z < ground) || near.is_close(at, CLOSE) || near.is_inside(at)
 }

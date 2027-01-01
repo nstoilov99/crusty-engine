@@ -69,10 +69,17 @@ impl Fixture {
     /// Read once for all tests: the folders of two at a time would be the same.
     fn all() -> &'static [Self] {
         static ALL: LazyLock<Vec<Fixture>> = LazyLock::new(|| {
+            // Where the tree has them, to 1/4096 m.
+            let on_grid = |mut it: Fixture| {
+                for corner in it.still.triangles.iter_mut().flat_map(|it| &mut it.corners) {
+                    *corner = (*corner * 4096.0).round() / 4096.0;
+                }
+                it
+            };
             let scenes = ["closed_rooms", "houses", "window_room"].map(Fixture::of_scene);
             let worlds = [("village", true), ("flight", false)];
             let worlds = worlds.map(|(name, village)| Fixture::of_world(name, village, 3));
-            scenes.into_iter().chain(worlds).collect()
+            scenes.into_iter().chain(worlds).map(on_grid).collect()
         });
         &ALL
     }
@@ -99,7 +106,8 @@ fn probes_of(scene: &Scene, cell: IVec2, apart: Apart) -> Probes {
     Probes::new(cell, &scene.around(cell, FAR), sites, None)
 }
 
-/// How far it is to a triangle, and by how much the ray meets it: below 0 it goes past.
+/// How far it is to a triangle, by how much the ray meets it, below 0 if it goes past, and the
+/// normal of its front.
 fn meets(it: &Triangle, from: DVec3, along: DVec3) -> Option<(f64, f64, DVec3)> {
     let [a, b, c] = it.corners.map(|it| it.as_dvec3());
     let normal = (c - a).cross(b - a);
@@ -115,7 +123,7 @@ fn meets(it: &Triangle, from: DVec3, along: DVec3) -> Option<(f64, f64, DVec3)> 
     let least = inside.into_iter().fold(f64::MAX, f64::min);
     let most = inside.into_iter().fold(f64::MIN, f64::max);
     let by = least.max(-most);
-    Some((distance, by, -normal.normalize() * steep.signum()))
+    Some((distance, by, normal.normalize()))
 }
 
 /// What a probe keeps is what going through every triangle gives.
@@ -159,7 +167,7 @@ fn a_probe_keeps_what_is_there() {
                 let is_it = |((far, _, normal), it): &&((f64, f64, DVec3), &Triangle)| {
                     let bytes = [0, 8, 16].map(|by| (seen[1] >> by & 255) as f32 / 255.0);
                     let at = [16, 24].map(|by| (seen[0] >> by & 255) as f64 / 127.5 - 1.0);
-                    let over = normal / normal.abs().element_sum();
+                    let over = -normal * normal.dot(along).signum() / normal.abs().element_sum();
                     let sign = |it: f64| if it < 0.0 { -1.0 } else { 1.0 };
                     let folded = match over.z < 0.0 {
                         true => [
@@ -228,9 +236,39 @@ fn the_fast_tree_meets_what_the_exact_one_meets() {
             let found = scene.around(cell, FAR).first_hit(from, along, FAR);
             let expected = exact.first_hit((corner + from).as_dvec3(), along, f64::from(FAR));
             let same = |(a, b): (Hit, light_trace::Hit)| {
-                a.front == b.front && (f64::from(a.distance) - b.distance).abs() < 2e-3
+                // In a triangle of some hundred metres more is rounded off.
+                let [one, two, three] = triangles[b.triangle as usize].corners;
+                let size = f64::from(one.distance(two).max(one.distance(three)));
+                let off = (f64::from(a.distance) - b.distance).abs();
+                a.front == b.front && off < 1e-3 + 3e-6 * size
             };
-            found.is_some() != expected.is_some() || !found.zip(expected).is_none_or(same)
+            // One that starts on a surface is before it or behind it.
+            let on_it = expected.is_some_and(|it| it.distance < 1e-4)
+                || found.is_some_and(|it| it.distance < 1e-4);
+            if on_it
+                || found.is_some() == expected.is_some() && found.zip(expected).is_none_or(same)
+            {
+                return false;
+            }
+            // Only through an edge of something on its way, or where two surfaces cross.
+            let along = along.as_dvec3();
+            let mut met = triangles
+                .iter()
+                .filter_map(|it| meets(it, (corner + from).as_dvec3(), along));
+            let far = |it: Option<f64>| it.unwrap_or(f64::INFINITY);
+            let here = far(found.map(|it| f64::from(it.distance)));
+            let cross = (here - far(expected.map(|it| it.distance))).abs() < 1e-3;
+            let is_front = found.is_some_and(|it| it.front);
+            let is_known = met.any(|(far, by, normal)| {
+                let is_it = (normal.dot(along) < 0.0) == is_front && (far - here).abs() < 1e-3;
+                by.abs() < 1e-4 || cross && by > 0.0 && is_it
+            });
+            let name = fixture.name;
+            assert!(
+                is_known,
+                "{name}: {corner} {from} {along} {found:?} {expected:?}"
+            );
+            true
         });
         let edges = edges.count();
         println!("{}: {edges} of 100,000 differ", fixture.name);
@@ -323,7 +361,7 @@ fn a_cell_of_a_world_has_the_same_bytes_on_every_system() {
         format!("{hash:x}")
     };
     let found = [of("village", Apart::Two), of("flight", Apart::Four)];
-    assert_eq!(found, ["6ab8b194bda296df", "d7fd75f625cac7a8"]);
+    assert_eq!(found, ["e7317cf43aa086d9", "dbd2fa3be6287de3"]);
 }
 
 /// Where the time of one cell goes, on one thread.
@@ -341,10 +379,8 @@ fn a_cell_is_ready_in_time() {
         let scene = fixture.scene();
         let near = scene.around(IVec2::ZERO, FAR);
         // What is around it has to be there to say which probes see a place.
-        let cells: Vec<_> = around(IVec2::ZERO, 1)
-            .par_iter()
-            .map(|it| probes_of(&scene, *it, apart))
-            .collect();
+        let cells = around(IVec2::ZERO, 3).into_par_iter();
+        let cells: Vec<_> = cells.map(|it| (it, sites_of(&scene, it, apart))).collect();
         let mut last = Instant::now();
         let mut step = || {
             std::mem::replace(&mut last, Instant::now())
@@ -357,7 +393,8 @@ fn a_cell_is_ready_in_time() {
         let capture = step();
         probes.sun(&near, to_sun, false);
         let one = step();
-        probes.seen_by(|cell| cells.iter().find(|it| it.cell == cell));
+        let all = |cell: IVec2| cells.iter().find(|it| it.0 == cell).map(|it| &it.1);
+        probes.seen_by(&near, all);
         let seen_by = step();
         probes.sun(&near, to_sun, true);
         let all = step();

@@ -29,6 +29,29 @@ struct FourTriangles {
     numbers: [u32; 4],
 }
 
+impl FourTriangles {
+    fn each(&self) -> [[Vec3; 3]; 4] {
+        let corner = |i: usize| move |[x, y, z]: &Four3| Vec3::new(x[i], y[i], z[i]);
+        [0, 1, 2, 3].map(|i| self.corners.each_ref().map(corner(i)))
+    }
+}
+
+/// From a place to the nearest one of a triangle.
+fn distance(at: Vec3, [a, b, c]: [Vec3; 3]) -> f32 {
+    let normal = (b - a).cross(c - a);
+    let edges = [[a, b], [b, c], [c, a]];
+    let is_over = |[from, to]: [Vec3; 2]| (to - from).cross(at - from).dot(normal) >= 0.0;
+    if edges.into_iter().all(is_over) {
+        return (at - a).dot(normal).abs() / normal.length();
+    }
+    let to_edge = edges.map(|[from, to]| {
+        let along = to - from;
+        let share = (at - from).dot(along) / along.length_squared().max(f32::MIN_POSITIVE);
+        at.distance(from + along * share.clamp(0.0, 1.0))
+    });
+    to_edge.into_iter().fold(f32::INFINITY, f32::min)
+}
+
 /// Things with a box around each, sorted into boxes of boxes.
 pub struct Boxes {
     nodes: Vec<Node>,
@@ -149,6 +172,36 @@ impl Boxes {
     }
 }
 
+impl Boxes {
+    /// Whether `found` says yes to one of the leaves that are less than `reach` from a place.
+    pub fn any_close(&self, at: Vec3, reach: f32, found: &impl Fn(u32) -> bool) -> bool {
+        let is_in = |node: &Node, i: usize| {
+            let far = |axis: usize| {
+                let low = at[axis] + reach < node.min[axis][i];
+                low || at[axis] - reach > node.max[axis][i]
+            };
+            node.filled >> i & 1 == 1 && !(0..3).any(far)
+        };
+        let mut later = if self.nodes.is_empty() {
+            vec![]
+        } else {
+            vec![0]
+        };
+        while let Some(this) = later.pop() {
+            if this & LEAF != 0 {
+                if found(this & !LEAF) {
+                    return true;
+                }
+                continue;
+            }
+            let node = &self.nodes[this as usize];
+            let close = (0..4).filter(|i| is_in(node, *i));
+            later.extend(close.map(|i| node.children[i]));
+        }
+        false
+    }
+}
+
 /// Triangles in boxes.
 pub struct Tree {
     boxes: Boxes,
@@ -189,14 +242,15 @@ impl Tree {
 
     /// Of all triangles that have an area. Some come twice.
     pub fn corners(&self) -> impl Iterator<Item = [Vec3; 3]> + '_ {
-        let of_four = |it: &FourTriangles, i: usize| {
-            it.corners
-                .each_ref()
-                .map(|[x, y, z]| Vec3::new(x[i], y[i], z[i]))
-        };
-        self.leaves
-            .iter()
-            .flat_map(move |it| [0, 1, 2, 3].map(|i| of_four(it, i)))
+        self.leaves.iter().flat_map(FourTriangles::each)
+    }
+
+    /// Whether a triangle is no farther from a place than this.
+    pub fn is_close(&self, at: Vec3, reach: f32) -> bool {
+        self.boxes.any_close(at, reach, &|leaf| {
+            let four = self.leaves[leaf as usize].each();
+            four.into_iter().any(|it| distance(at, it) <= reach)
+        })
     }
 
     /// Tells of each triangle on the way, in no order. `found` gets its number, how far it is

@@ -1,8 +1,8 @@
 //! What the probes of a cell see, and how much of that the sun reaches.
 
-use crate::places::{Apart, Sites, BLOCK};
-use crate::scene::{cell_of, fold, unfold, unpack_normal, Near, CELL};
-use glam::{IVec2, IVec3, UVec2, Vec2, Vec3};
+use crate::places::{Sites, BLOCK};
+use crate::scene::{cell_of, unpack_normal, Near, CELL};
+use glam::{IVec2, IVec3, Vec3};
 use std::sync::LazyLock;
 
 /// A probe looks in so many directions, the same for all.
@@ -13,18 +13,10 @@ pub const FAR: f32 = 192.0;
 pub const SKY: u32 = 0xffff;
 /// Distances are kept in so many steps of 3 mm.
 const STEPS: f32 = 65_534.0;
-/// Places in the piece of all directions that one stands for, for the sun.
+/// About so many places in the piece of all directions that one stands for, for the sun.
 const PARTS: usize = 8;
 /// So far off a surface is the place that probes are looked for around.
 const OFF: f32 = 0.03;
-/// So far behind the plane of what a probe met it still sees a place: on a bump the planes
-/// beside are above it. Less than a wall is thick.
-const BEHIND: f32 = 0.1;
-/// The same for probes that are 4 m apart. There is nothing built around them.
-const BEHIND_FOUR: f32 = 0.5;
-/// Steps along each side of the table of the nearest directions.
-const NEAREST: u32 = 128;
-
 /// Spread evenly.
 pub fn directions() -> &'static [Vec3; DIRECTIONS] {
     static DIRECTIONS_: LazyLock<[Vec3; DIRECTIONS]> =
@@ -49,36 +41,19 @@ fn spread(count: usize) -> Vec<Vec3> {
         .collect()
 }
 
-/// The three directions that are nearest to this one.
-fn nearest(along: Vec3) -> [u8; 3] {
-    let mut best = [(f32::MIN, 0); 3];
-    for (direction, i) in directions().iter().zip(0..) {
-        let mut it = (direction.dot(along), i);
-        for best in &mut best {
-            if it.0 > best.0 {
-                std::mem::swap(best, &mut it);
-            }
-        }
-    }
-    best.map(|it| it.1)
-}
-
-fn nearest_table() -> &'static [[u8; 3]] {
-    static TABLE: LazyLock<Vec<[u8; 3]>> = LazyLock::new(|| {
-        let at = |i: u32| Vec2::new((i % NEAREST) as f32, (i / NEAREST) as f32) + 0.5;
-        (0..NEAREST * NEAREST)
-            .map(|i| nearest(unfold(at(i) / NEAREST as f32)))
-            .collect()
-    });
-    &TABLE
-}
-
-/// For each direction some in the piece of all that is nearest to it.
+/// For each direction some in the piece of all that is nearest to it: five to ten.
 fn parts() -> &'static [Vec<Vec3>] {
     static PARTS_: LazyLock<Vec<Vec<Vec3>>> = LazyLock::new(|| {
         let mut parts = vec![Vec::new(); DIRECTIONS];
         for along in spread(DIRECTIONS * PARTS) {
-            parts[nearest(along)[0] as usize].push(along);
+            let mut nearest = (f32::MIN, 0);
+            for (i, direction) in directions().iter().enumerate() {
+                let close = direction.dot(along);
+                if close > nearest.0 {
+                    nearest = (close, i);
+                }
+            }
+            parts[nearest.1].push(along);
         }
         parts
     });
@@ -119,7 +94,7 @@ impl Probes {
     }
 
     /// How much of what each probe sees the sun reaches, 4 bits for a direction. At the middle
-    /// of it only, or at all its places.
+    /// of it only, or at all its places. What `near` does not have throws no shadow.
     pub fn sun(&self, near: &Near, to_sun: Vec3, at_all: bool) -> Vec<[u32; DIRECTIONS / 8]> {
         let of_probe = |(at, seen): (&IVec3, &[Seen; DIRECTIONS])| {
             let mut words = [0; DIRECTIONS / 8];
@@ -143,10 +118,14 @@ impl Probes {
     }
 
     /// Which of the eight probes around each place see it, one bit each, x first and z last.
-    /// `all` gives the probes of a cell.
-    pub fn seen_by<'a>(&self, all: impl Fn(IVec2) -> Option<&'a Probes>) -> Vec<[u8; DIRECTIONS]> {
+    /// `all` gives the places of a cell's probes.
+    pub fn seen_by<'a>(
+        &self,
+        near: &Near,
+        all: impl Fn(IVec2) -> Option<&'a Sites>,
+    ) -> Vec<[u8; DIRECTIONS]> {
         let mut seen_by = vec![[0; DIRECTIONS]; self.seen.len()];
-        self.look_again(&mut seen_by, all, |_| true);
+        self.look_again(&mut seen_by, near, all, |_| true);
         seen_by
     }
 
@@ -154,18 +133,18 @@ impl Probes {
     pub fn look_again<'a>(
         &self,
         seen_by: &mut [[u8; DIRECTIONS]],
-        all: impl Fn(IVec2) -> Option<&'a Probes>,
+        near: &Near,
+        all: impl Fn(IVec2) -> Option<&'a Sites>,
         has_changed: impl Fn(IVec2) -> bool,
     ) {
         // What a probe sees is at most this far away, and one probe farther.
         const REACH: i32 = (FAR as i32 - 1) / CELL + 2;
         const SIDE: i32 = 2 * REACH + 1;
-        let cell_at = |i: i32| self.cell + IVec2::new(i % SIDE, i / SIDE) - REACH;
-        let cells: Vec<_> = (0..SIDE * SIDE).map(|i| all(cell_at(i))).collect();
-        let changed: Vec<_> = (0..SIDE * SIDE).map(|i| has_changed(cell_at(i))).collect();
-        let index = |cell: IVec2| {
+        let cells = (0..SIDE * SIDE).map(|i| self.cell + IVec2::new(i % SIDE, i / SIDE) - REACH);
+        let cells: Vec<_> = cells.map(|it| (all(it), has_changed(it))).collect();
+        let cell_at = |cell: IVec2| {
             let at = cell + REACH;
-            (at.y * SIDE + at.x) as usize
+            cells[(at.y * SIDE + at.x) as usize]
         };
         for ((at, seen), seen_by) in self.sites.places().iter().zip(&self.seen).zip(seen_by) {
             for (i, (seen, seen_by)) in seen.iter().zip(seen_by).enumerate() {
@@ -174,17 +153,11 @@ impl Probes {
                 };
                 let place = place + normal * OFF;
                 // The probes around a place can be of up to four cells.
-                let first = cell_of(place - BLOCK as f32);
-                let last = cell_of(place + BLOCK as f32);
-                let is_same = |cell: IVec2| !changed[index(cell)];
-                let corners = [
-                    first,
-                    last,
-                    IVec2::new(first.x, last.y),
-                    IVec2::new(last.x, first.y),
-                ];
-                if !corners.into_iter().all(is_same) {
-                    *seen_by = who_sees(&|cell| cells[index(cell)], place);
+                let far = BLOCK as f32;
+                let corners = [[-far, -far], [far, -far], [-far, far], [far, far]];
+                let corners = corners.map(|[x, y]| cell_of(place + Vec3::new(x, y, 0.0)));
+                if corners.into_iter().any(|it| cell_at(it).1) {
+                    *seen_by = who_sees(near, &|cell| cell_at(cell).0, place, normal);
                 }
             }
         }
@@ -217,7 +190,7 @@ fn sun_in_part(
     let above = normal.dot(place - from);
     for along in &parts()[direction] {
         let far = above / normal.dot(*along);
-        if !(0.0..1000.0).contains(&far) {
+        if !(0.0..FAR).contains(&far) {
             continue;
         }
         let at = off(from + *along * far, normal);
@@ -233,36 +206,30 @@ fn sun_in_part(
     (lit * 15 + of / 2).checked_div(of).unwrap_or(0)
 }
 
-/// By what the probes around a place have met in the directions next to it.
-fn who_sees<'a>(all: &impl Fn(IVec2) -> Option<&'a Probes>, at: Vec3) -> u8 {
-    let cube = at.floor().as_ivec3();
+/// The probes around a place that nothing stands before.
+fn who_sees<'a>(
+    near: &Near,
+    all: &impl Fn(IVec2) -> Option<&'a Sites>,
+    place: Vec3,
+    normal: Vec3,
+) -> u8 {
+    let cube = place.floor().as_ivec3();
     let of_site = |at: IVec3| at.truncate().div_euclid(IVec2::splat(CELL));
     let corner_of = |cell: IVec2| (cell * CELL).extend(0);
     let cell = of_site(cube);
-    let Some(apart) = all(cell).and_then(|it| it.sites.apart(cube - corner_of(cell))) else {
+    let Some(apart) = all(cell).and_then(|it| it.apart(cube - corner_of(cell))) else {
         return 0;
     };
     let size = apart as i32;
-    let behind = if apart == Apart::Four {
-        BEHIND_FOUR
-    } else {
-        BEHIND
-    };
     let first = cube.div_euclid(IVec3::splat(size)) * size;
-    let sees = |i: i32| {
+    let sees = |i: &i32| {
         let site = first + IVec3::new(i & 1, i >> 1 & 1, i >> 2) * size;
+        let way = site.as_vec3() - place;
         let cell = of_site(site);
-        let probes = all(cell)?;
-        let seen = &probes.seen[probes.sites.find(site - corner_of(cell))? as usize];
-        let from = site.as_vec3();
-        let texel = fold((at - from).normalize_or(Vec3::Z)) * NEAREST as f32;
-        let texel = texel.as_uvec2().min(UVec2::splat(NEAREST - 1));
-        let nearest = nearest_table()[(texel.y * NEAREST + texel.x) as usize];
-        let is_before = |i: u8| {
-            let met = place_of(seen[i as usize], from, i as usize);
-            met.is_none_or(|(place, normal)| normal.dot(at - place) > -behind)
-        };
-        Some(nearest.into_iter().all(is_before))
+        let length = way.length();
+        normal.dot(way) > 0.0
+            && all(cell).is_some_and(|it| it.find(site - corner_of(cell)).is_some())
+            && !near.is_hit(place, way / length, length)
     };
-    (0..8).fold(0, |bits, i| bits | u8::from(sees(i) == Some(true)) << i)
+    (0..8).filter(sees).fold(0, |bits, i| bits | 1 << i)
 }
