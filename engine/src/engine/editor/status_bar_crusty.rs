@@ -289,7 +289,10 @@ fn folded_tabs(ui: &mut Ui, ctx: &mut StatusBarCtx, bar: Rect) -> f32 {
 struct DocumentProblem {
     text: Option<String>,
     is_error: bool,
-    is_clicked: bool,
+    /// The document that said it.
+    of: Option<Id>,
+    /// The one whose words were clicked, in the frame before.
+    clicked: Option<Id>,
 }
 
 fn problem<'a>(ui: &'a mut Ui<'_>) -> &'a mut DocumentProblem {
@@ -297,27 +300,26 @@ fn problem<'a>(ui: &'a mut Ui<'_>) -> &'a mut DocumentProblem {
     memory.data_get_or_insert_with(Id::new("problem of a document"), DocumentProblem::default)
 }
 
-/// Called in each frame by a document with something wrong in it that does not stop a save:
-/// `1 problem`. Of two documents beside each other, the one with the keys is said. Returns
-/// whether it was clicked, in the frame before.
-pub(super) fn say_problem(ui: &mut Ui, text: &str, is_error: bool) -> bool {
+/// Called in each frame by the document `of` with something wrong in it that does not stop a
+/// save: `1 problem`. Of two documents beside each other, the one with the keys is said. Returns
+/// whether what this one said was clicked, in the frame before.
+pub(super) fn say_problem(ui: &mut Ui, of: Id, text: &str, is_error: bool) -> bool {
     let has_keys = super::hints::panel_has_keys(ui);
     let said = problem(ui);
-    if said.text.is_some() && !has_keys {
-        return false;
+    if said.text.is_none() || has_keys {
+        said.text = Some(text.to_string());
+        (said.is_error, said.of) = (is_error, Some(of));
     }
-    said.text = Some(text.to_string());
-    said.is_error = is_error;
-    std::mem::take(&mut said.is_clicked)
+    said.clicked == Some(of)
 }
 
 /// What [`say_problem`] said, with its end at `right`. Returns its left edge.
 fn problem_link(ui: &mut Ui, right: f32, cy: f32) -> f32 {
-    let DocumentProblem { text, is_error, .. } = std::mem::take(problem(ui));
-    let text = text.unwrap_or_default();
+    let said = std::mem::take(problem(ui));
+    let (text, is_error) = (said.text.unwrap_or_default(), said.is_error);
     let tip = format!("{text}\nShows what is wrong in Details");
     let shown = sign_button(ui, right, cy, "problem", &text, is_error, &tip);
-    problem(ui).is_clicked = shown.clicked;
+    problem(ui).clicked = said.of.filter(|_| shown.clicked);
     shown.rect.min.x + COUNT_PAD
 }
 
@@ -675,6 +677,28 @@ pub(super) fn state_label(play: PlayView) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two documents beside each other, of which the second one has the keys.
+    #[test]
+    fn a_click_on_the_problems_is_for_the_document_that_said_them() {
+        use super::super::hints::begin_panel;
+        use super::super::test_screen::TestScreen;
+        let Some(mut screen) = TestScreen::new(Vec2::new(600.0, 200.0)) else {
+            return;
+        };
+        let documents = [("one", "1 problem"), ("two", "2 problems")];
+        let mut clicked = Vec::new();
+        screen.click("problem", |ui| {
+            for (name, text) in documents {
+                begin_panel(ui, name == "two");
+                if say_problem(ui, Id::new(name), text, true) {
+                    clicked.push(name);
+                }
+            }
+            problem_link(ui, 500.0, 100.0);
+        });
+        assert_eq!(clicked, ["two"]);
+    }
 
     #[test]
     fn save_is_for_the_document_in_front() {

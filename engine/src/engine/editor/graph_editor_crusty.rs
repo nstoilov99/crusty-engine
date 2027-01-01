@@ -5591,6 +5591,26 @@ fn peek_user_rect(canvas: Rect, off: [f32; 2], size: [f32; 2], s: f32) -> Rect {
     Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h))
 }
 
+/// The peek panel with its `[left, right, top, bottom]` sides that are dragged at `to`. It stays
+/// on the canvas, but never gets smaller than `least`: a canvas can be lower than that.
+fn resized_peek(panel: Rect, sides: [bool; 4], to: Pos2, canvas: Rect, least: Vec2) -> Rect {
+    let [left, right, top, bottom] = sides;
+    let mut r = panel;
+    if left {
+        r.min.x = to.x.max(canvas.min.x).min(r.max.x - least.x);
+    }
+    if right {
+        r.max.x = to.x.min(canvas.max.x).max(r.min.x + least.x);
+    }
+    if top {
+        r.min.y = to.y.max(canvas.min.y).min(r.max.y - least.y);
+    }
+    if bottom {
+        r.max.y = to.y.min(canvas.max.y).max(r.min.y + least.y);
+    }
+    r
+}
+
 /// Where the peek panel sits: where the user last put it (header drag /
 /// border resize — session-remembered per tab), else anchored under the
 /// transition's chip when it is on screen (the rule opens where the eye
@@ -6277,21 +6297,9 @@ fn rule_peek_overlay(
                     top,
                     bottom,
                 } => {
-                    let min_sz = peek_min_size(s);
-                    let mut r = panel;
-                    if left {
-                        r.min.x = pt.x.clamp(canvas.min.x, r.max.x - min_sz.x);
-                    }
-                    if right {
-                        r.max.x = pt.x.clamp(r.min.x + min_sz.x, canvas.max.x);
-                    }
-                    if top {
-                        r.min.y = pt.y.clamp(canvas.min.y, r.max.y - min_sz.y);
-                    }
-                    if bottom {
-                        r.max.y = pt.y.clamp(r.min.y + min_sz.y, canvas.max.y);
-                    }
-                    state.peek_panel = Some(store(r));
+                    let sides = [left, right, top, bottom];
+                    let to = resized_peek(panel, sides, pt, canvas, peek_min_size(s));
+                    state.peek_panel = Some(store(to));
                 }
             }
             if released || !down {
@@ -14643,7 +14651,8 @@ fn error_chip(
         1 => format!("1 {one}"),
         n => format!("{n} {one}s"),
     };
-    if say_problem(ui, &text, !errors.only_warnings()) {
+    let of = Id::new(("graph problems", state.path.as_str()));
+    if say_problem(ui, of, &text, !errors.only_warnings()) {
         // With nothing chosen, Details has the list of them.
         state.choose_variable(None);
         state.clear_selection();
@@ -14927,6 +14936,32 @@ mod tests {
         // A size larger than the canvas caps at the canvas.
         let r = peek_user_rect(canvas, [0.0, 0.0], [9000.0, 9000.0], 1.0);
         assert_eq!(r.size(), canvas.size());
+    }
+
+    #[test]
+    fn a_peek_is_resized_also_on_a_canvas_that_is_smaller() {
+        let least = peek_min_size(1.0);
+        for size in [[1000.0, 700.0], [281.3, 170.7], [200.0, 120.0]] {
+            let canvas = Rect::from_min_size(Pos2::new(100.3, 50.7), Vec2::from(size));
+            let panel = peek_user_rect(canvas, [30.0, 20.0], [400.0, 300.0], 1.0);
+            for to in [Pos2::ZERO, Pos2::new(5000.0, 5000.0), canvas.center()] {
+                for side in 0..4 {
+                    let sides = [0, 1, 2, 3].map(|it| it == side);
+                    let r = resized_peek(panel, sides, to, canvas, least);
+                    let is_kept = r.width() > least.x - 0.1 && r.height() > least.y - 0.1;
+                    assert!(is_kept, "{size:?} {side} {r:?}");
+                }
+            }
+        }
+        // Where there is room it goes with the pointer, as far as the canvas.
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 700.0));
+        let panel = peek_user_rect(canvas, [100.0, 100.0], [400.0, 300.0], 1.0);
+        let right = |x| {
+            let to = Pos2::new(x, 0.0);
+            let sides = [false, true, false, false];
+            resized_peek(panel, sides, to, canvas, least).max.x
+        };
+        assert_eq!([right(600.0), right(2000.0)], [600.0, 1000.0]);
     }
 
     /// The peek's border zones: edges resize one side, corners two, the
