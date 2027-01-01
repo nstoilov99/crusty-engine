@@ -6061,7 +6061,7 @@ and `benchmarks/baseline-5080.json` holds them.
 
 | Acceptance | |
 |---|---|
-| At most 0.5 m off in the bots' handoffs | ✅ `server-gate seams-500`, for 3 minutes and not the gate's full time: @SEAMS@ |
+| At most 0.5 m off in the bots' handoffs | ✅ `server-gate seams-500`, for 3 minutes and not the gate's full time: 1389 players handed over, 0.2 m off at p95 and 0.4 m at most; nobody missing or there twice, no link lost, 20 ticks a second in each zone |
 | At most 0.5 m off at a sprint, in a jump, while stopping, over two borders in one go, and with 400 to 500 ms of delay | ✅ Live, `crossing.rs` (`cargo xtask zones-check`), each also over a relay that adds 450 ms: 0.00 m in nearly all cases, 0.32 m at most |
 | An observer's proxy is neither removed nor made anew, whichever zone's change comes first, and when the player stops in the strip | ✅ Live, the same: observers near and far, with the old zone late and with the new one late. Unit tests of `Sight` for both orders and back at once, and of `Replication` for another row of the same life, a death, and far to near |
 | 10 s against a full zone's border without corrections over 0.5 m, and in when there is room | ✅ Live, the same: 0.20 m at most |

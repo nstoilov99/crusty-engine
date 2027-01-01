@@ -30,8 +30,9 @@ const USAGE: &str = "usage: cargo xtask handoff-check [--kills <n>]";
 const PLAYERS: usize = 50;
 /// What the roadmap asks for. Fewer are a look.
 const KILLS: u32 = 20;
-/// The kills are spread over this, from when the first player is let go.
-const KILL_WITHIN: Duration = Duration::from_millis(100);
+/// The kills are spread over this, from when the first player is let go. On a calm machine the
+/// last of the 50 handoffs is over after some 60 ms.
+const KILL_WITHIN: Duration = Duration::from_millis(60);
 /// Crossings in peace.
 const CALM: u32 = 6;
 /// How often both zones may get another build, and the first one again, until every case
