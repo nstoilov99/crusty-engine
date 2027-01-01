@@ -41,8 +41,6 @@ const LEAST_NAME_W: f32 = 120.0;
 const KIND: f32 = 28.0;
 /// Of the picture of a map: what it looks like is what one picks it for.
 const MAP_TILE: f32 = 40.0;
-/// A row from this width on, which is a panel of 360, has the label of a map beside it.
-const MAP_BESIDE_W: f32 = 300.0;
 
 /// The name of an asset as a field and a list show it: without the folders and the
 /// ending, which the picture and the tooltip tell.
@@ -587,7 +585,12 @@ impl<'a> AssetField<'a> {
 
     /// Whether a map has its label above it in a row that is this wide.
     pub fn is_map_above(width: f32) -> bool {
-        width < MAP_BESIDE_W
+        let map = AssetSlot {
+            in_file: true,
+            is_map: true,
+            ..AssetSlot::new(Id::new(""), "", &[AssetType::Texture])
+        };
+        map.name_room(width - label_width(width) - END_W) < LEAST_NAME_W
     }
 
     /// How much room the label has above the slot in a row that is this wide.
@@ -891,10 +894,14 @@ mod tests {
             };
             (field.label_above(width), field.field_in(width))
         };
-        let (above, field) = map(320.0);
+        // A panel of 360 is none: the name would be cut there.
+        assert_eq!(map(320.0).0, LABEL_ABOVE_H);
+        let wide = 420.0;
+        let (above, field) = map(wide);
         assert_eq!(above, 0.0);
-        assert_eq!(field.min.x, label_width(320.0) + MAP_TILE + TILE_GAP);
-        assert_eq!(field.max.x, 320.0 - END_W - KEY_W);
+        assert_eq!(field.min.x, label_width(wide) + MAP_TILE + TILE_GAP);
+        assert_eq!(field.max.x, wide - END_W - KEY_W);
+        assert!(field.width() - AROUND_NAME >= LEAST_NAME_W);
         let (above, field) = map(240.0);
         assert_eq!((above, field.min.x), (LABEL_ABOVE_H, MAP_TILE + TILE_GAP));
     }
