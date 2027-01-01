@@ -722,8 +722,8 @@ pub struct GraphEditorPanelCtx<'a> {
     /// chip's picker. Net rigs whose parameters gameplay owns are already
     /// excluded by the host.
     pub anim_instances: &'a [ExecInstance],
-    /// The Variables panel is in the dock, so the canvas does not show a
-    /// second list beside it.
+    /// The canvas shows no list of its own: the Variables panel is in the
+    /// dock, or another document is in work.
     pub vars_docked: bool,
 }
 

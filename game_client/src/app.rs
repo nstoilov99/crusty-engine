@@ -4871,7 +4871,9 @@ impl App {
                                                         .get(&key)
                                                         .map(Vec::as_slice)
                                                         .unwrap_or(&[]),
-                                                    vars_docked,
+                                                    // The list is with the document in work.
+                                                    vars_docked: vars_docked
+                                                        || focused_document.as_deref() != Some(tab),
                                                 },
                                             )
                                         }),
