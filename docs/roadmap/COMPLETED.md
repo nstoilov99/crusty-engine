@@ -5945,7 +5945,7 @@ and `benchmarks/baseline-5080.json` holds them.
 - **`OnlinePlayer` and `active_cast_of`** in `game_client_net` name somebody by the bare `entity_id`. That is enough for one connection; M17.3, which has several, gives them the `NetId`.
 
 ### M17.3 Seeing across a seam
-**Status:** ✅ **Complete** (2026-12-31), in [#212](https://github.com/nstoilov99/crusty-engine/pull/212) (what the others need), [#213](https://github.com/nstoilov99/crusty-engine/pull/213) (the links) and [#214](https://github.com/nstoilov99/crusty-engine/pull/214) (the load tests). Closes CRU-179.
+**Status:** ✅ **Complete** (2027-01-01), in [#212](https://github.com/nstoilov99/crusty-engine/pull/212) (what the others need), [#213](https://github.com/nstoilov99/crusty-engine/pull/213) (the links) and [#214](https://github.com/nstoilov99/crusty-engine/pull/214) (the load tests). Closes CRU-179.
 
 **Goal:** a player near a border sees the other side as if there were none.
 
