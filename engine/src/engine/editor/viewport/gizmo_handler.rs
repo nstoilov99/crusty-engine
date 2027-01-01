@@ -256,7 +256,12 @@ impl GizmoHandler {
                 let angle = angle.to_degrees();
                 // Half a turn to each side.
                 let angle = angle - 360.0 * (angle / 360.0).round();
-                format!("{}\u{b0}", rounded(angle, 10.0))
+                let angle = rounded(angle, 10.0);
+                match axes {
+                    "" => format!("Free {}\u{b0}", angle.abs()),
+                    // Its letter is right before it.
+                    _ => format!("{angle:+}\u{b0}"),
+                }
             }
             ToolMode::Scale => {
                 let by = along(drag.scaled).next().unwrap_or(drag.scaled.x);
