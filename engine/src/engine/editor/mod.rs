@@ -173,6 +173,8 @@ mod object_values;
 #[cfg(feature = "editor")]
 mod object_values_crusty;
 pub mod paint_edits;
+#[cfg(all(test, feature = "editor"))]
+mod panel_input_tests;
 pub mod path_field;
 #[cfg(feature = "editor")]
 mod pick_list;

@@ -75,11 +75,11 @@ impl<T: Clone + PartialEq> SettingsHistory<T> {
     }
 
     pub fn can_undo(&self) -> bool {
-        self.steps.can_undo()
+        self.goes_on || self.steps.can_undo()
     }
 
     pub fn can_redo(&self) -> bool {
-        self.steps.can_redo()
+        !self.goes_on && self.steps.can_redo()
     }
 
     /// One step back, or forth again. `None` if there is none.

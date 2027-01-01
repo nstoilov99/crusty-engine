@@ -713,7 +713,7 @@ impl Footer {
 
 /// The key for it, if no field has the keys.
 fn undo_key(ui: &mut Ui, keymap: &Keymap) -> Option<bool> {
-    if ui.ctx().text_focused() {
+    if ui.ctx().text_has_keys() {
         return None;
     }
     let input = &mut ui.ctx_mut().input;
@@ -856,7 +856,7 @@ pub fn editor_prefs_window(
     }
 
     let now = (state.prefs.clone(), keymap.clone(), state.vsync);
-    let goes_on = open && is_changing(ui);
+    let goes_on = open && step.is_none() && is_changing(ui);
     state.prefs_history.follow(&now, goes_on);
     if let Some((prefs, keys, vsync)) = step.and_then(|back| state.prefs_history.step(back)) {
         (state.prefs, *keymap, state.vsync) = (prefs, keys, vsync);
@@ -1053,7 +1053,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
 
     let now = (state.project.clone(), state.input.edited().clone());
     // A binding that waits is not there yet.
-    let goes_on = open && (is_changing(ui) || state.is_listening());
+    let goes_on = open && step.is_none() && (is_changing(ui) || state.is_listening());
     state.project_history.follow(&now, goes_on);
     if let Some((project, input)) = step.and_then(|back| state.project_history.step(back)) {
         state.project = project;
@@ -1108,8 +1108,13 @@ fn project_footer(
         .tooltip(format!("Revert {pages} to the saved settings"));
     let revert = revert.blocked((!dirty).then_some("Nothing to revert"));
     if buttons.show(ui, revert, "Revert", 84.0) {
+        // The button can still be active while it ends a text edit.
+        let now = (state.project.clone(), state.input.edited().clone());
+        state.project_history.follow(&now, false);
         state.project = state.project_saved.clone();
         state.input.revert();
+        let reverted = (state.project.clone(), state.input.edited().clone());
+        state.project_history.follow(&reverted, false);
     }
 
     if state.input.renaming() {
