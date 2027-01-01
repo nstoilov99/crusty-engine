@@ -223,10 +223,10 @@ pub fn start_screen_panel(
             let rail = Rect::from_min_size(body.min, Vec2::new(RAIL_W, height));
             // In the order that Tab goes through them.
             rail_side(ui, shown, &mut ctx, rail, &mut action);
-            let is_back = scenes_side(ui, shown, &mut ctx, right, height, &mut action);
+            scenes_side(ui, shown, &mut ctx, right, height, &mut action);
             shown.focused = ui.ctx().memory.focused_widget;
             shown.opens = false;
-            close = close_button(ui, Pos2::new(body.max.x, body.min.y)) || is_back;
+            close = close_button(ui, Pos2::new(body.max.x, body.min.y));
             // The window adds its padding again.
             ui.set_cursor(Pos2::new(
                 body.min.x,
@@ -397,7 +397,6 @@ fn project_lines(ui: &mut Ui, at: Pos2, rail: Rect, (name, folder): (&str, &str)
     show_tooltip_for(ui, rect, &format!("{name}\n{folder}"));
 }
 
-/// Returns whether the scene was chosen that is open behind: there is nothing to open then.
 fn scenes_side(
     ui: &mut Ui,
     screen: &mut StartScreen,
@@ -405,8 +404,7 @@ fn scenes_side(
     rect: Rect,
     height: f32,
     action: &mut MenuAction,
-) -> bool {
-    let mut is_back = false;
+) {
     let rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), height));
     // Decided here: beside a scrollbar the cards are smaller, and then the
     // scrollbar could be gone in every second frame.
@@ -439,10 +437,8 @@ fn scenes_side(
                 false => card_grid(ui, "recent", width, false, cards, ctx),
             };
             if let Some(scene) = picked.and_then(|i| screen.recent.get(i)) {
-                match screen.is_open(&scene.path) {
-                    true => is_back = true,
-                    false => *action = MenuAction::OpenSceneFile(scene.path.clone()),
-                }
+                // Of the scene that is open, the tab comes to the front.
+                *action = MenuAction::OpenSceneFile(scene.path.clone());
             }
             ui.add_space(LIST_GAP);
         }
@@ -468,7 +464,6 @@ fn scenes_side(
         }
     });
     screen.reveal[1] = reveal;
-    is_back
 }
 
 struct Card<'a> {
