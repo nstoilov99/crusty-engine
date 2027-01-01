@@ -1,6 +1,7 @@
 //! What there is to know about the file of a tab: who has it in it, and the facts.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
@@ -10,14 +11,14 @@ use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{tab_stop_interact, FormRow, Note, ReadSlot, Tooltip};
 
 use super::{note, Panel};
-use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::asset_type::AssetType;
-use crate::engine::editor::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, AssetUses};
+use crate::engine::editor::asset_browser::{AssetBrowserEvent, AssetBrowserPanel};
 use crate::engine::editor::asset_field_crusty::asset_name;
 use crate::engine::editor::document_frame::{section, section_of_users};
 use crate::engine::editor::icons::{own_colors, paint_icon};
 use crate::engine::editor::pick_list::{line_text, name_text};
 use crate::engine::editor::row_layout::{label_width, END_W};
+use crate::engine::editor::secondary_kind::AssetDocKind;
 
 /// Of one that has the file in it.
 const ROW_H: f32 = 24.0;
@@ -59,40 +60,37 @@ fn is_number(text: &str) -> bool {
     text.starts_with(|c: char| c.is_ascii_digit()) && !text.contains(char::is_alphabetic)
 }
 
-/// Who has the file in it, to go there. `nothing`: what to do so that somebody has.
-pub(super) fn used_by(ui: &mut Ui, path: &str, nothing: &str, panel: &mut Panel) {
-    let count = panel.used_by.map(<[_]>::len);
-    section_of_users(ui, count, |ui| {
-        users(ui, path, nothing, panel.used_by, panel.icons, panel.assets);
+/// Who has the file in it, to go there. `nothing`: what to do so that somebody has. `kind` is
+/// that of the tab.
+pub(super) fn used_by(
+    ui: &mut Ui,
+    kind: AssetDocKind,
+    path: &str,
+    nothing: &str,
+    panel: &mut Panel,
+) {
+    let files = files_of(ui, kind.prefix(), path, panel.assets);
+    section_of_users(ui, files.as_ref().map(|it| it.len()), |ui| {
+        users(
+            ui,
+            path,
+            nothing,
+            files.as_deref(),
+            panel.icons,
+            panel.assets,
+        );
     });
 }
 
-/// Files that refer to this document, until a registry change invalidates the list.
-#[derive(Debug, Default)]
-pub struct Users(Option<(String, u64, Vec<String>)>);
-
-impl Users {
-    pub(crate) fn of(&mut self, path: &str, assets: &AssetBrowserPanel) -> &[String] {
-        self.at(path, assets.registry.references_revision, || {
-            let mut uses = AssetUses::default();
-            uses.saved(path, &AssetFiles::game(), &assets.registry);
-            uses.files()
-        })
-    }
-
-    fn at(&mut self, path: &str, revision: u64, read: impl FnOnce() -> Vec<String>) -> &[String] {
-        if self
-            .0
-            .as_ref()
-            .is_some_and(|(file, at, _)| file != path || *at != revision)
-        {
-            self.0 = None;
-        }
-        &self
-            .0
-            .get_or_insert_with(|| (path.into(), revision, read()))
-            .2
-    }
+/// Who has the file of a tab in it. Without reading a file: see `asset_browser::UsedBy`.
+pub(crate) fn files_of(
+    ui: &Ui,
+    kind: &'static str,
+    path: &str,
+    assets: &mut AssetBrowserPanel,
+) -> Option<Arc<[String]>> {
+    let revision = assets.registry.references_revision;
+    assets.used_by.of(ui.ctx(), kind, path, revision)
 }
 
 /// The rows of "Used by", also for a tab that is no document of this module. `files` is
@@ -206,24 +204,6 @@ fn user(ui: &mut Ui, path: &str, file: &str, icons: &Icons, assets: &mut AssetBr
 
 #[cfg(test)]
 mod tests {
-
-    #[test]
-    fn users_revision() {
-        let mut users = Users::default();
-        let mut registry = crate::engine::editor::asset_browser::AssetRegistry::default();
-        let revision = registry.references_revision;
-        assert_eq!(users.at("a", revision, || vec!["x".into()]), ["x"]);
-        assert_eq!(users.at("a", revision, || panic!("already read")), ["x"]);
-        registry.references_changed();
-        assert_eq!(
-            users.at("a", registry.references_revision, || vec!["y".into()]),
-            ["y"]
-        );
-        assert!(users
-            .at("b", registry.references_revision, Vec::new)
-            .is_empty());
-    }
-
     use super::*;
 
     #[test]

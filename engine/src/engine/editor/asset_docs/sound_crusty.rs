@@ -19,6 +19,7 @@ use crate::engine::editor::document_frame::{section, DocumentFrame};
 use crate::engine::editor::file_menu::FileMenu;
 use crate::engine::editor::preview_stage::PREVIEW_BG;
 use crate::engine::editor::row_layout::label_width;
+use crate::engine::editor::secondary_kind::AssetDocKind;
 use crate::engine::editor::theme::tokens::asset_color;
 
 /// Four at most: what all canvases do is in Help.
@@ -223,6 +224,6 @@ fn details(ui: &mut Ui, doc: &mut SoundDoc, panel: &mut Panel) {
         note(ui, Note::new(text));
     });
     let nothing = "Nothing yet. Add an Audio Emitter to an entity and choose this sound in it.";
-    facts::used_by(ui, &doc.path, nothing, panel);
+    facts::used_by(ui, AssetDocKind::Sound, &doc.path, nothing, panel);
     facts::about(ui, &doc.facts);
 }

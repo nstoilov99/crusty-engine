@@ -3,7 +3,7 @@
 
 use super::asset_browser::{file_ref, AssetBrowserPanel, AssetRegistry, BrowserKind};
 use super::asset_docs::{
-    facts::{about, users},
+    facts::{about, files_of, users},
     split_bar,
     transport::{Transport, Wish},
 };
@@ -283,8 +283,8 @@ struct AssetFields<'a> {
 fn used_by(ui: &mut Ui, state: &mut BlendSpaceEditorState, fields: &mut AssetFields) {
     let nothing = "Nothing plays it yet. An animation graph does, with a Blend Space node";
     let (icons, assets) = (fields.icons, &mut *fields.assets);
-    let files = state.used_by.of(&state.path, assets);
-    users(ui, &state.path, nothing, Some(files), icons, assets);
+    let files = files_of(ui, "blendspace", &state.path, assets);
+    users(ui, &state.path, nothing, files.as_deref(), icons, assets);
 }
 
 // ── the axes ────────────────────────────────────────────────────────────────
@@ -2644,6 +2644,7 @@ mod tests {
         assert!(screen.state.preview_point.is_some());
         screen.key(UiKey::Escape, Modifiers::empty());
         assert_eq!(screen.state.preview_point, Some([0.0, 0.0]));
+        screen.asks_who_uses("blendspace", "test.blendspace");
     }
 
     use super::*;

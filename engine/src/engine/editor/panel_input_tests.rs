@@ -66,6 +66,25 @@ impl<T> Screen<T> {
         self.ctx.end_frame();
     }
 
+    /// The tab wants to know who has `path` in it, once, and shows what the host finds.
+    pub fn asks_who_uses(&mut self, kind: &'static str, path: &str) {
+        let of = (kind, path.to_string());
+        let has_user = |screen: &Self| {
+            let tree = screen.ctx.ui_tree().expect("recorded");
+            let mut widgets = tree.widgets.iter();
+            widgets.any(|widget| widget.path.ends_with("Used by/a.scene"))
+        };
+        assert_eq!(self.assets.used_by.take_wanted(), std::slice::from_ref(&of));
+        self.frame(vec![]);
+        assert_eq!(self.assets.used_by.take_wanted(), []);
+        assert!(!has_user(self));
+        self.assets.used_by.found(&of, vec!["a.scene".into()]);
+        for _ in 0..2 {
+            self.frame(vec![]);
+        }
+        assert!(has_user(self), "{of:?}");
+    }
+
     pub fn point(&self, name: &str) -> Pos2 {
         self.ctx
             .widget_point(name)
@@ -415,4 +434,17 @@ fn a_paste_into_a_track_name_saves_nothing() {
         screen.key(key, Modifiers::CTRL);
         assert_eq!(screen.state.saves, saves + 1, "{key:?}");
     }
+}
+
+/// Every kind of tab that says who uses its file asks for the one list, and reads no file
+/// while it is drawn. `BlendSpace`: `escape_keeps_preview`.
+#[test]
+fn a_tab_asks_who_uses_its_file_and_reads_nothing() {
+    let save = Chord::ctrl(Key::Char('s'));
+    let duck = MeshEditorData::new("models/Duck.glb".into(), Default::default());
+    let (Some(mut curve), Some(mut mesh)) = (curve_screen(save), mesh_screen(duck, &[])) else {
+        return;
+    };
+    curve.asks_who_uses("curve", "test.curve");
+    mesh.asks_who_uses("mesh", "models/Duck.glb");
 }

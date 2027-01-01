@@ -84,28 +84,30 @@ pub struct AssetUses {
 }
 
 impl AssetUses {
+    /// An open scene, for several assets, each with what is known of it. The components of
+    /// every entity are read once.
     pub fn scene(
-        &mut self,
-        path: &str,
+        assets: &mut [(&str, Self)],
         components: &ComponentRegistry,
         world: &World,
         file: &str,
         current: bool,
     ) {
-        if is_at(file, path) {
+        let mut assets: Vec<_> = assets.iter_mut().filter(|it| !is_at(file, it.0)).collect();
+        if assets.is_empty() {
             return;
         }
         for entity in world.iter() {
             let id = entity.entity();
-            let linked = entity
-                .get::<&Instance>()
-                .is_some_and(|it| refers(&it.link.prefab, path));
-            if !linked
-                && !components
-                    .read(world, id)
-                    .iter()
-                    .any(|(_, v)| component_ref(v, path))
-            {
+            let link = entity.get::<&Instance>();
+            let values = components.read(world, id);
+            let refers_to = |path: &str| {
+                link.as_ref()
+                    .is_some_and(|it| refers(&it.link.prefab, path))
+                    || values.iter().any(|(_, v)| component_ref(v, path))
+            };
+            let mut users = assets.iter_mut().filter(|it| refers_to(it.0)).peekable();
+            if users.peek().is_none() {
                 continue;
             }
             let mut object = entity
@@ -117,14 +119,14 @@ impl AssetUses {
                     object = format!("{} / {object}", n.0);
                 }
             }
-            if current {
-                self.current = Some(file.to_owned());
-            }
             let icon = HierarchyPanel::entity_icon_stem(SceneView::new(world), id);
-            self.scenes
-                .entry(file.to_owned())
-                .or_default()
-                .push((object, icon));
+            for (_, uses) in users {
+                if current {
+                    uses.current = Some(file.to_owned());
+                }
+                let objects = uses.scenes.entry(file.to_owned()).or_default();
+                objects.push((object.clone(), icon));
+            }
         }
     }
 
@@ -251,15 +253,12 @@ mod tests {
                 ..Default::default()
             },
         ));
-        let mut uses = AssetUses::default();
         let path = "models/hero.fbx";
-        uses.scene(
-            path,
-            &ComponentRegistry::engine(),
-            &world,
-            "hero.scene",
-            true,
-        );
+        let mut both = [path, "models/other.fbx"].map(|path| (path, AssetUses::default()));
+        let components = ComponentRegistry::engine();
+        AssetUses::scene(&mut both, &components, &world, "hero.scene", true);
+        let [(_, mut uses), (_, other)] = both;
+        assert!(other.rows().is_empty());
         for _ in 0..2 {
             uses.document(path, "move.blend", r#"(clip:"models/hero.fbx#Walk")"#);
         }
@@ -272,7 +271,9 @@ mod tests {
         assert_eq!(rows[2], ("move.blend", None));
         assert_eq!(uses.heading(), "Used by 2 files, including this scene");
         assert_eq!(uses.clone().files(), ["hero.scene", "move.blend"]);
-        uses.scene(path, &ComponentRegistry::engine(), &world, "", false);
+        let mut one = [(path, uses)];
+        AssetUses::scene(&mut one, &components, &world, "", false);
+        let [(_, uses)] = one;
         assert_eq!(
             uses.heading(),
             "Used by 2 files, including this scene, and an unsaved scene"

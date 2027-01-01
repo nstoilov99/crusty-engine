@@ -17,7 +17,7 @@
 
 use super::asset_browser::{AssetBrowserPanel, BrowserKind};
 use super::asset_docs::{
-    facts::{about, users},
+    facts::{about, files_of, users},
     split_bar,
     transport::{Transport, Wish},
 };
@@ -314,8 +314,8 @@ pub fn curve_editor_panel(ui: &mut Ui, tab_rect: Rect, ctx: CurveEditorPanelCtx)
             }
             section(ui, "Used by", |ui| {
                 let nothing = "Nothing plays it yet. A script graph does, with a Timeline node";
-                let files = state.used_by.of(&state.path, assets);
-                users(ui, &state.path, nothing, Some(files), icons, assets);
+                let files = files_of(ui, "curve", &state.path, assets);
+                users(ui, &state.path, nothing, files.as_deref(), icons, assets);
             });
             let tracks = &state.doc.tracks;
             let keys: usize = tracks.iter().map(|track| track.keys.len()).sum();

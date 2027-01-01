@@ -173,8 +173,6 @@ pub struct AssetDocCtx<'a> {
     /// Has the colors that the user keeps, and the eyedropper.
     pub inspector: &'a mut InspectorPanel,
     pub icons: &'a HashMap<String, TextureId>,
-    /// The files that have this one in them. `None` before somebody looked.
-    pub used_by: Option<&'a [String]>,
     /// The keys are for this tab.
     pub focused: bool,
 }
@@ -187,7 +185,6 @@ pub fn asset_doc_panel(ui: &mut Ui, rect: Rect, ctx: AssetDocCtx) {
         assets: ctx.assets,
         inspector: ctx.inspector,
         icons: ctx.icons,
-        used_by: ctx.used_by,
         has_keys,
     };
     match ctx.doc {
@@ -204,7 +201,6 @@ struct Panel<'a> {
     assets: &'a mut AssetBrowserPanel,
     inspector: &'a mut InspectorPanel,
     icons: &'a HashMap<String, TextureId>,
-    used_by: Option<&'a [String]>,
     has_keys: bool,
 }
 

@@ -18,6 +18,7 @@ use crate::engine::editor::document_frame::DocumentFrame;
 use crate::engine::editor::file_menu::FileMenu;
 use crate::engine::editor::pick_list::line_text;
 use crate::engine::editor::preview_stage::PREVIEW_BG;
+use crate::engine::editor::secondary_kind::AssetDocKind;
 use crate::engine::editor::widgets::{segmented_control, segmented_width};
 
 const HINTS: &[(&str, &str)] = &[
@@ -494,7 +495,7 @@ fn details(ui: &mut Ui, doc: &mut TextureDoc, panel: &mut Panel) {
         top_note(ui, Note::new(why).warning());
     }
     let nothing = "Nothing yet. Open a material and choose this texture as one of its maps.";
-    facts::used_by(ui, &doc.path, nothing, panel);
+    facts::used_by(ui, AssetDocKind::Texture, &doc.path, nothing, panel);
     facts::about(ui, &doc.facts);
 }
 

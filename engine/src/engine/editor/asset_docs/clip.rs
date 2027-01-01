@@ -729,7 +729,6 @@ mod tests {
                     assets,
                     inspector: &mut InspectorPanel::new(),
                     icons: &Default::default(),
-                    used_by: None,
                     focused: true,
                 };
                 asset_doc_panel(ui, rect, ctx)

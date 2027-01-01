@@ -1,6 +1,6 @@
 //! Mesh asset preview and material assignments.
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, BrowserKind};
-use super::asset_docs::facts::{fact, users};
+use super::asset_docs::facts::{fact, files_of, users};
 use super::asset_docs::note_of_rows;
 use super::asset_field_crusty::AssetField;
 use super::document_frame::{section, section_of_users, DocumentFrame};
@@ -275,8 +275,8 @@ fn details(
             }
         });
     }
-    let files = data.used_by.of(&path, asset_browser);
-    section_of_users(ui, Some(files.len()), |ui| {
+    let files = files_of(ui, "mesh", &path, asset_browser);
+    section_of_users(ui, files.as_ref().map(|it| it.len()), |ui| {
         let nothing = "Nothing yet. Drag the mesh into a scene.";
         users(ui, &path, nothing, files.as_deref(), icons, asset_browser);
     });
