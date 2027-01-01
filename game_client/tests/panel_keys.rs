@@ -153,7 +153,7 @@ fn a_quick_ctrl_s_in_a_field_saves() {
             CLICK_THE_DUCK,
             r#"Tap(key: Delete)"#,
             r#"Click(widget: "dock/hierarchy/search")"#,
-            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#,
             "KeyDown(ControlLeft)",
             "KeyDown(KeyS)\nKeyUp(ControlLeft)",
             "KeyUp(KeyS)",
@@ -212,7 +212,7 @@ fn a_key_pressed_with_the_enter_of_a_rename_is_the_fields() {
             "KeyUp(Delete)\nKeyUp(Enter)",
             r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
             r#"Tap(key: Delete)"#,
-            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#,
         ],
     );
 }

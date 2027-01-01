@@ -16,7 +16,7 @@
     (frame: 55, do: Capture("materials")),
     (frame: 56, do: Tap(key: Enter)),
     (frame: 62, do: AssertWidget(widget: "dock/inspector/Landscape/Layer 2", text: "04", checked: true)),
-    (frame: 63, do: AssertWidget(widget: "status/unsaved", text: "1 unsaved")),
+    (frame: 63, do: AssertWidget(widget: "status/unsaved", text: "Greybox World unsaved")),
     (frame: 64, do: MoveTo(At(520, 700))),
     (frame: 70, do: MouseDown(Left)),
     (frame: 74, do: MoveTo(At(600, 710))),
@@ -39,6 +39,6 @@
     (frame: 177, do: MouseDown(Left)),
     (frame: 235, do: MouseUp(Left)),
     (frame: 238, do: KeyUp(ShiftLeft)),
-    (frame: 240, do: AssertWidget(widget: "status/unsaved", text: "1 unsaved")),
+    (frame: 240, do: AssertWidget(widget: "status/unsaved", text: "Greybox World unsaved")),
     (frame: 255, do: Capture("erased")),
 ])

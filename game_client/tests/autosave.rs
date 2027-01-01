@@ -302,7 +302,7 @@ fn the_copy_in_play_is_the_scene_from_before() {
     run(&dir, &DUPLICATE_THE_DUCK);
     let edited = copies(&dir);
     assert_eq!(edited.len(), 1);
-    let unsaved = r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#;
+    let unsaved = r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#;
     run(
         &dir,
         &[

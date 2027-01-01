@@ -46,7 +46,7 @@
     (frame: 59, do: MoveTo(At(710, 344))),
     (frame: 60, do: MouseUp(Left)),
     (frame: 64, do: Capture("moved")),
-    (frame: 64, do: AssertWidget(widget: "status/unsaved", text: "1 unsaved")),
+    (frame: 64, do: AssertWidget(widget: "status/unsaved", text: "Locomotion Demo unsaved")),
 
     // One undo for the whole drag, and the scene is as it was saved.
     (frame: 65, do: Tap(key: KeyZ, with: [ControlLeft])),
