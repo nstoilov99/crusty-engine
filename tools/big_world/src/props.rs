@@ -203,8 +203,8 @@ fn mesh(kind: usize) -> (Model, Model) {
         normal: corner.normalize().to_array(),
         ..Default::default()
     });
-    let collision = model(collision_path(kind), corners.into(), triangles);
-    (model(mesh_path(kind), vertices, indices), collision)
+    let collision = model(collision_path(kind), "rock", corners.into(), triangles);
+    (model(mesh_path(kind), "rock", vertices, indices), collision)
 }
 
 /// Its 12 corners around the origin, and its 20 triangles.
@@ -240,13 +240,19 @@ fn bounds(vertices: &[Vertex3D]) -> (Vec3, Vec3) {
     })
 }
 
-fn model(path: String, vertices: Vec<Vertex3D>, indices: Vec<u32>) -> Model {
+/// One of a single mesh, and the name of its material.
+pub(crate) fn model(
+    path: String,
+    material: &str,
+    vertices: Vec<Vertex3D>,
+    indices: Vec<u32>,
+) -> Model {
     let (aabb_min, aabb_max) = bounds(&vertices);
     let center = (aabb_min + aabb_max) * 0.5;
     let from_center = |v: &Vertex3D| Vec3::from(v.position).distance(center);
     let mut model = Model::new(path);
     model.materials.push(ImportedMaterial {
-        name: "rock".into(),
+        name: material.into(),
         ..Default::default()
     });
     model.meshes.push(LoadedMesh {

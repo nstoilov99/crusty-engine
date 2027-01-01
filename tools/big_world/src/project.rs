@@ -1,6 +1,6 @@
 //! The files of the world, which are a project of their own.
 
-use crate::{height, paint, props, random, textures};
+use crate::{height, paint, props, random, textures, village};
 use game_shared::collision::heights::{SPACING, SQUARES};
 use game_shared::props::{counts, to_bytes, Prop, PropKind, PropList};
 use game_shared::terrain::{Sector, SCULPTED, SECTOR_CELLS};
@@ -30,7 +30,7 @@ const PROPS_PATH: &str = "props.camera.ron";
 /// A path in the project's folder and what is in that file.
 pub type File = (String, Vec<u8>);
 
-/// Its ground, if that is not the one of the gate.
+/// What is not as in the world of the gate.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Change {
     /// This height is 10 cm above where it belongs.
@@ -39,6 +39,8 @@ pub struct Change {
     pub rough: bool,
     /// Its sectors show four materials, and not one each.
     pub painted: bool,
+    /// Houses stand in the middle of it, and its hours pass.
+    pub village: bool,
 }
 
 /// All files of the middle of the world, `cells` along each side.
@@ -59,15 +61,23 @@ pub fn files(cells: i32, change: Change) -> Result<impl Iterator<Item = File>, S
             ));
         }
     }
+    if change.village && cells < village::LEAST_CELLS {
+        return Err(format!("{cells} cells are too few for the village"));
+    }
     let height = if change.rough {
         height::rough
     } else {
         height::height
     };
+    let houses = match change.village {
+        true => village::houses(height),
+        false => Vec::new(),
+    };
     let mut large = Vec::new();
     let mut small = Vec::new();
     for at in square(cells / SECTOR_CELLS) {
         let props = cells_of(at).flat_map(|cell| props::in_cell(cell, height));
+        let props = props.filter(|prop| village::is_free(&houses, prop));
         let (these, others): (Vec<_>, Vec<_>) = props.partition(props::is_large);
         large.extend(these);
         small.push(list(&format!("{}_{}", at.x, at.y), &others));
@@ -99,7 +109,7 @@ pub fn files(cells: i32, change: Change) -> Result<impl Iterator<Item = File>, S
         content(("input/default.input".into(), INPUT.to_vec())),
         content((
             SCENE.into(),
-            scene().to_text(&ComponentRegistry::engine()).into(),
+            scene(&houses).to_text(&ComponentRegistry::engine()).into(),
         )),
         content((
             PROPS_SCENE.into(),
@@ -118,6 +128,9 @@ pub fn files(cells: i32, change: Change) -> Result<impl Iterator<Item = File>, S
     if change.painted {
         let list = text(&paint::list(lists))?;
         files.push(content(("world/big_world.paint.ron".into(), list)));
+    }
+    if change.village {
+        files.extend(village::files()?.into_iter().map(content));
     }
     for material in 0..textures::EACH * 2 {
         files.extend(material_files(material)?.map(content));
@@ -146,7 +159,7 @@ pub fn files(cells: i32, change: Change) -> Result<impl Iterator<Item = File>, S
 /// A package has to have one, and it is the same for every project of this engine.
 const INPUT: &[u8] = include_bytes!("../../../content/input/default.input");
 
-fn text(content: &impl Serialize) -> Result<Vec<u8>, String> {
+pub(crate) fn text(content: &impl Serialize) -> Result<Vec<u8>, String> {
     // Windows would get other line ends.
     let pretty = ron::ser::PrettyConfig::default().new_line("\n".into());
     let text = ron::ser::to_string_pretty(content, pretty);
@@ -227,21 +240,25 @@ fn id(at: IVec2, what: u32) -> String {
         .to_string()
 }
 
-fn entity(name: &str, number: i32) -> EntityData {
+pub(crate) fn entity(name: &str, number: i32) -> EntityData {
     EntityData::new(name).with_id(id(IVec2::new(number, 0), 1))
 }
 
-fn scene() -> SceneFile {
+/// An hour passes each minute where there are houses.
+fn scene(houses: &[village::House]) -> SceneFile {
     let ground = height::height(IVec2::ZERO);
     let camera = Transform::new(Vec3::new(0.0, 0.0, ground + 20.0));
+    let day_minutes = if houses.is_empty() { 0.0 } else { 24.0 };
+    let mut entities = Vec::from(light_and_camera(camera, day_minutes));
+    entities.extend(village::entities(houses, entities.len() as i32));
     SceneFile {
         name: "Big World".into(),
-        entities: light_and_camera(camera).into(),
+        entities,
         editor: Default::default(),
     }
 }
 
-fn light_and_camera(camera: Transform) -> [EntityData; 3] {
+fn light_and_camera(camera: Transform, day_minutes: f32) -> [EntityData; 3] {
     [
         entity("Sun", 0).with(&DirectionalLight {
             intensity: 4.0,
@@ -251,6 +268,7 @@ fn light_and_camera(camera: Transform) -> [EntityData; 3] {
         // The sun stands 30 degrees over the horizon.
         entity("Sky", 1).with(&Sky {
             hour: 12.0,
+            day_minutes,
             tilt: 60.0,
             ..Default::default()
         }),
@@ -264,7 +282,8 @@ fn light_and_camera(camera: Transform) -> [EntityData; 3] {
 /// A column for each mesh, spread like a fan: small ones of 70 cm from 3 m on, and large ones of
 /// 5 m from 40 m on, each row 1.3 times as far away as the one before it.
 fn props_scene() -> SceneFile {
-    let mut entities = Vec::from(light_and_camera(Transform::new(Vec3::new(0.0, 0.0, 2.0))));
+    let camera = Transform::new(Vec3::new(0.0, 0.0, 2.0));
+    let mut entities = Vec::from(light_and_camera(camera, 0.0));
     let mut place = |mesh: &str, material: usize, transform: Transform| {
         let number = entities.len() as i32;
         let drawn = MeshRenderer {

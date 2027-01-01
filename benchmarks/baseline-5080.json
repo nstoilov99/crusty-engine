@@ -626,7 +626,7 @@
       "scene": {
         "name": "big_world",
         "scene": "scenes/big_world.scene",
-        "big_world": true,
+        "project": "BigWorld",
         "preset": "floor",
         "frames": 960,
         "replay": null,
@@ -707,7 +707,7 @@
       "scene": {
         "name": "big_world_67",
         "scene": "scenes/big_world.scene",
-        "big_world": true,
+        "project": "BigWorld",
         "preset": "floor_67",
         "frames": 960,
         "replay": null,
@@ -788,7 +788,7 @@
       "scene": {
         "name": "big_world_ground",
         "scene": "scenes/big_world.scene",
-        "big_world": true,
+        "project": "BigWorld",
         "preset": "floor",
         "frames": 960,
         "replay": null,

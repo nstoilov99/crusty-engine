@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::project::{Profile, build, read_json, root, target_dir};
+use crate::project::{Profile, build, read_json, root, take_preset, target_dir};
 use crate::smoke::Outcome;
 use crate::{at, big_world, smoke, verify};
 
@@ -120,7 +120,8 @@ fn headless(
     option: &[String],
     slow: usize,
 ) -> Result<(Flight, Vec<String>), String> {
-    let from = world_for("floor", painted)?;
+    let from = world(painted)?;
+    take_preset("floor", &from)?;
     let game = build(root(), &[], Profile::Dev)?;
 
     let name = ["flight.json", "painted-flight.json"][usize::from(painted)];
@@ -142,24 +143,8 @@ fn headless(
 
 /// Makes the big world and gives the folder that its pak is in.
 fn world(painted: bool) -> Result<PathBuf, String> {
-    let (args, folder) = match painted {
-        true => (vec!["--painted".to_string()], "big-world/128-painted/game"),
-        false => (Vec::new(), "big-world/128/game"),
-    };
-    if !big_world::run(&args)? {
-        return Err("making the big world failed".into());
-    }
-    Ok(target_dir(root())?.join(folder))
-}
-
-/// The same, for a client with this preset: it reads one where it is started.
-pub fn world_for(preset: &str, painted: bool) -> Result<PathBuf, String> {
-    let from = world(painted)?;
-    let name = format!("{preset}.ron");
-    let (preset, presets) = (root().join("presets").join(&name), from.join("presets"));
-    std::fs::create_dir_all(&presets).map_err(at(&presets))?;
-    std::fs::copy(&preset, presets.join(name)).map_err(at(&preset))?;
-    Ok(from)
+    let args: &[&str] = if painted { &["--painted"] } else { &[] };
+    big_world::packaged(args)
 }
 
 /// The flight, and why the client was not content with it: a file that it could not read, for

@@ -16,13 +16,15 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
-use crate::project::{Profile, build, cpu_model, read_json, root, target_dir, write_json};
-use crate::{at, fly};
+use crate::project::{
+    Profile, build, copy_files, cpu_model, read_json, root, take_preset, target_dir, write_json,
+};
+use crate::{at, big_world};
 
 const SCENES: &str = "benchmarks/scenes.ron";
 const BASELINE: &str = "benchmarks/baseline-5080.json";
@@ -56,9 +58,12 @@ struct Scene {
     name: String,
     /// Passed to `--scene`, so relative to `content/`.
     scene: String,
-    /// It is in the pak of the big world, which is made first.
+    #[serde(default, skip_serializing_if = "Project::is_this")]
+    project: Project,
+    /// Only measured when it is asked for by its name, and left out of the baseline: until the
+    /// machine of the baseline has measured it once.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    big_world: bool,
+    by_name: bool,
     preset: String,
     frames: usize,
     /// Files, relative to the repository: `--replay` and `--camera-path`.
@@ -74,6 +79,42 @@ struct Scene {
     /// scene's [`fingerprint`]; give it a field.
     #[serde(default)]
     args: Vec<String>,
+}
+
+/// Where a scene is.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Serialize)]
+enum Project {
+    /// The `content/` of this repository.
+    #[default]
+    This,
+    /// `tests/visual/project`.
+    Tests,
+    /// The pak of the big world, which is made first.
+    BigWorld,
+    /// The same for the one with houses.
+    Village,
+}
+
+impl Project {
+    fn is_this(&self) -> bool {
+        *self == Self::This
+    }
+
+    /// The folder that the client is started in, for a scene with this preset.
+    fn folder(self, preset: &str, out: &Path) -> Result<PathBuf, String> {
+        let folder = match self {
+            Self::This => return Ok(root().to_path_buf()),
+            Self::Tests => {
+                let folder = out.join("tests");
+                copy_files(&root().join("tests/visual/project"), &folder)?;
+                folder
+            }
+            Self::BigWorld => big_world::packaged(&[])?,
+            Self::Village => big_world::packaged(&["--village"])?,
+        };
+        take_preset(preset, &folder)?;
+        Ok(folder)
+    }
 }
 
 /// What the client wrote for one run (`game_client/src/headless.rs`).
@@ -231,10 +272,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
 
     let mut folders = Vec::new();
     for scene in &scenes {
-        folders.push(match scene.big_world {
-            true => fly::world_for(&scene.preset, false)?,
-            false => root.to_path_buf(),
-        });
+        folders.push(scene.project.folder(&scene.preset, &out)?);
     }
 
     // Round by round, not scene by scene, so that a slow moment of the
@@ -320,7 +358,7 @@ fn load_scenes(file: &Path) -> Result<Vec<Scene>, String> {
     Ok(scenes)
 }
 
-/// The scenes asked for, or all of them.
+/// The scenes asked for, or all that are always measured.
 fn select(mut scenes: Vec<Scene>, names: &[String]) -> Result<Vec<Scene>, String> {
     let known: Vec<String> = scenes.iter().map(|s| s.name.clone()).collect();
     if let Some(unknown) = names.iter().find(|name| !known.contains(name)) {
@@ -329,6 +367,8 @@ fn select(mut scenes: Vec<Scene>, names: &[String]) -> Result<Vec<Scene>, String
     }
     if !names.is_empty() {
         scenes.retain(|scene| names.contains(&scene.name));
+    } else {
+        scenes.retain(|scene| !scene.by_name);
     }
     match scenes.is_empty() {
         true => Err(format!("{SCENES} lists no scene")),
@@ -343,11 +383,13 @@ fn run_client(folder: &Path, client: &Path, scene: &Scene, file: &Path) -> Resul
     command.current_dir(folder).arg("--headless");
     command.args(["--scene", &scene.scene, "--preset", &scene.preset]);
     command.args(["--frames", &scene.frames.to_string()]);
-    if let Some(replay) = &scene.replay {
-        command.args(["--replay", replay]);
-    }
-    if let Some(path) = &scene.camera_path {
-        command.args(["--camera-path", path]);
+    for (option, file) in [
+        ("--replay", &scene.replay),
+        ("--camera-path", &scene.camera_path),
+    ] {
+        if let Some(file) = file {
+            command.arg(option).arg(root().join(file));
+        }
     }
     command.arg("--timings").arg(file).args(&scene.args);
     let output = command.output().map_err(at(client))?;
@@ -612,7 +654,8 @@ mod tests {
         Scene {
             name: "demo".into(),
             scene: "scenes/demo.scene".into(),
-            big_world: false,
+            project: Project::This,
+            by_name: false,
             preset: "floor".into(),
             frames,
             replay: None,
@@ -644,6 +687,19 @@ mod tests {
         assert_eq!(one.len(), 1);
         let error = select(scenes, &["crowds".to_string()]).expect_err("refused");
         assert!(error.contains("crowds") && error.contains("greybox"));
+    }
+
+    #[test]
+    fn a_scene_without_a_baseline_waits_for_its_name() {
+        let mut scenes = [scene(100), scene(100)];
+        scenes[1].name = "new".into();
+        scenes[1].by_name = true;
+        let names = |asked: &[String]| -> Vec<String> {
+            let selected = select(scenes.to_vec(), asked).expect("known");
+            selected.into_iter().map(|scene| scene.name).collect()
+        };
+        assert_eq!(names(&[]), ["demo"]);
+        assert_eq!(names(&["new".into()]), ["new"]);
     }
 
     #[test]
