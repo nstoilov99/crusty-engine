@@ -10,7 +10,7 @@ use hecs::Entity;
 use schema::{Data, Field, Kind, New, Step, Type, Value};
 use uuid::Uuid;
 
-use super::commands::{Change, ChangeCommand, Command, Done, Edited, Part, Turn};
+use super::commands::{Change, ChangeCommand, Command, Done, Edited, Part, State, Turn};
 use super::component_looks::take_along;
 use super::document::SceneDocument;
 use super::edits::words_of_row;
@@ -791,8 +791,8 @@ impl PlayChanges {
     }
 }
 
-/// How long something that was discarded can come back.
-const DISCARDED: Duration = Duration::from_secs(5);
+/// How long something that was discarded or kept can come back.
+const ANSWERED: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Stage {
@@ -802,6 +802,8 @@ enum Stage {
     Listed,
     /// Since then.
     Discarded(Instant),
+    /// So many, since then, which brought the scene into this state.
+    Kept(usize, Instant, State),
 }
 
 /// What was changed while the game ran in a scene, from Stop until somebody has decided. Only
@@ -849,16 +851,36 @@ impl AfterPlay {
         matches!(self.stage, Stage::Discarded(_))
     }
 
+    /// `state`: that of the scene, which has them now.
+    pub fn keep(&mut self, now: Instant, state: State) {
+        self.stage = Stage::Kept(self.changes.kept(), now, state);
+    }
+
+    /// How many were kept.
+    pub fn kept(&self) -> Option<usize> {
+        match self.stage {
+            Stage::Kept(count, ..) => Some(count),
+            _ => None,
+        }
+    }
+
+    /// Nobody has answered yet.
+    pub fn waits(&self) -> bool {
+        matches!(self.stage, Stage::Waits | Stage::Listed)
+    }
+
     /// The scene may be another one by now.
     pub fn bring_back(&mut self, doc: &SceneDocument) {
         self.changes.look_again(doc);
         self.stage = Stage::Waits;
     }
 
-    /// Whether it is too late to bring it back.
-    pub fn is_over(&self, now: Instant) -> bool {
+    /// Whether it is too late to bring it back. `state`: that of its scene, where another edit
+    /// may have come after the one that kept them.
+    pub fn is_over(&self, now: Instant, state: State) -> bool {
         match self.stage {
-            Stage::Discarded(since) => now.duration_since(since) >= DISCARDED,
+            Stage::Discarded(since) => now.duration_since(since) >= ANSWERED,
+            Stage::Kept(_, since, kept) => now.duration_since(since) >= ANSWERED || kept != state,
             _ => false,
         }
     }

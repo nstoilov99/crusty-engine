@@ -915,17 +915,32 @@ fn changes_parts(after: &AfterPlay) -> (String, Vec<(Button, ChangesAnswer)>) {
         1 => "1 value".to_string(),
         count => format!("{count} values"),
     };
-    if after.is_discarded() {
-        let undo = Button::new("Undo").tooltip("Brings back what you discarded");
-        let text = format!("{values} discarded");
+    let answered = match after.kept() {
+        Some(1) => Some((
+            "1 value kept".to_string(),
+            "Takes it out of the scene again",
+        )),
+        Some(count) => {
+            let text = format!("{count} values kept");
+            Some((text, "Takes them out of the scene again"))
+        }
+        None if after.is_discarded() => {
+            let text = format!("{values} discarded");
+            Some((text, "Brings back what you discarded"))
+        }
+        None => None,
+    };
+    if let Some((text, tip)) = answered {
+        let undo = Button::new("Undo").tooltip(tip);
         return (text, vec![(undo, ChangesAnswer::BringBack)]);
     }
-    let show = Button::new("Show").tooltip("Show what was changed");
+    let show = Button::new("Review\u{2026}").name("Show");
+    let show = show.tooltip("Each value, before and while playing");
     let discard = Button::new("Discard").tooltip(format!("{DISCARD} (Esc)"));
     let buttons = vec![
-        (keep_button(&after.changes), ChangesAnswer::Keep),
-        (show, ChangesAnswer::Show),
         (discard.danger_outline(), ChangesAnswer::Discard),
+        (show, ChangesAnswer::Show),
+        (keep_button(&after.changes), ChangesAnswer::Keep),
     ];
     (format!("{values} changed while playing"), buttons)
 }
@@ -946,9 +961,10 @@ fn changes_chip(ui: &mut Ui, rect: Rect, after: &AfterPlay) -> Option<ChangesAns
     let style = ui.style();
     let (text, buttons) = changes_parts(after);
     let id = ui.alloc_id("vp_changes");
-    ui.name_next(match after.is_discarded() {
-        true => "discarded changes",
-        false => "play changes",
+    ui.name_next(match after.kept() {
+        Some(_) => "kept changes",
+        None if after.is_discarded() => "discarded changes",
+        None => "play changes",
     });
     ui.record(id, crusty_gui::ui_tree::WidgetKind::Label, &text, rect);
     group(ui, rect);

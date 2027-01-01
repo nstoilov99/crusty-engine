@@ -94,8 +94,8 @@ impl SoundDoc {
             seen: Seen::default(),
             playing: Playing::Stopped,
             now: 0.0,
-            // As a clip and a curve.
-            is_looped: true,
+            // Most are heard once, a step or a hit. A loop would go on in the back.
+            is_looped: false,
             volume: 100.0,
             requests: Vec::new(),
             has_device: true,

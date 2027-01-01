@@ -1062,14 +1062,15 @@ fn the_world_stays_with_the_game_while_the_editor_flies() {
     ];
     let show = r#"Click(widget: "dock/hierarchy/world")"#;
     let (here, there) = (zone(1), zone(0));
+    let unfold = r#"Click(widget: "dock/inspector/Information")"#;
     let ejected = [
-        &[r#"Tap(key: F5)"#, r#"Tap(key: F8)"#, show, &here][..],
+        &[r#"Tap(key: F5)"#, r#"Tap(key: F8)"#, show, unfold, &here][..],
         &fly,
         &[&here],
     ]
     .concat();
     // The same flight in edit mode does take the world with it.
-    let editing = [&[show, &here][..], &fly, &[&there]].concat();
+    let editing = [&[show, unfold, &here][..], &fly, &[&there]].concat();
     for steps in [editing, ejected] {
         let dir = scratch("eject-streaming");
         let output = editor_on("scenes/greybox.scene", &dir, &steps).output();

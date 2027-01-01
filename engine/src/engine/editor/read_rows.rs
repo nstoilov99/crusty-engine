@@ -592,6 +592,15 @@ impl<'a> ReadRows<'a> {
 /// The letter of a read-only axis, in the Inspector and in a mesh's dimensions. Returns the
 /// room for its number.
 pub(super) fn axis_slot(ui: &mut Ui, cell: Rect, name: &str, color: Color) -> Rect {
+    let strip = Rect::from_min_max(cell.min, Pos2::new(cell.min.x + 3.0, cell.max.y));
+    let round = ui.style().rounding.widget;
+    let round = crusty_gui::math::Rounding {
+        nw: round.nw,
+        sw: round.sw,
+        ne: 0.0,
+        se: 0.0,
+    };
+    ui.painter().rect_filled(strip, round, color);
     // As in its field: a small letter needs more light than a strip.
     let light = color.lerp(Color::WHITE, 0.12);
     let letter = Piece::new(name, FontFamily::Mono, light);

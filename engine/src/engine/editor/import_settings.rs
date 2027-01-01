@@ -3,7 +3,7 @@
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::widgets::{
-    format_number, segmented_control_named, segmented_width, Checkbox, DragValue, FormRow, ReadSlot,
+    format_number, segmented_control_named, segmented_width, Checkbox, DragValue, FormRow,
 };
 use glam::Vec3;
 
@@ -13,6 +13,8 @@ use crate::engine::assets::mesh_import::{MeshImportSettings, UpAxis};
 use crate::engine::math::axes::FROM_Z_UP_READ_AS_Y_UP;
 use crusty_gui::math::Vec2;
 
+/// In metres, of a model that somebody gives a height.
+const HEIGHTS: std::ops::RangeInclusive<f32> = 0.001..=100_000.0;
 /// Of a list, beside the text of its value.
 const LIST_ROOM: f32 = 32.0;
 
@@ -247,8 +249,15 @@ impl ImportRows<'_> {
     }
 
     fn unit_rows(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
+        // The scale when `Custom` was clicked. One that somebody set since then and that is that
+        // of a unit gets its name, but not while it is dragged.
         let own = self.id.with("own scale");
-        let is_own = ui.ctx().memory.data_get::<f32>(own) == Some(&settings.scale);
+        let chosen = ui.ctx().memory.data_get::<f32>(own).copied();
+        let is_own = chosen.is_some_and(|at| {
+            at == settings.scale
+                || ui.ctx().input.pointer_down
+                || FileUnit::of(settings.scale) == FileUnit::Custom
+        });
         let before = match is_own {
             true => FileUnit::Custom,
             false => FileUnit::of(settings.scale),
@@ -312,7 +321,12 @@ impl ImportRows<'_> {
                 .width(width)
                 .show(ui);
         });
-        ui.ctx_mut().memory.data_insert(own, settings.scale);
+        let chosen = match unit == before {
+            true => chosen.filter(|at| *at == settings.scale),
+            false => Some(settings.scale),
+        };
+        let chosen = chosen.unwrap_or(f32::NAN);
+        ui.ctx_mut().memory.data_insert(own, chosen);
     }
 
     /// Right below the units, which it is the proof of: a wrong one is said here, with the answer.
@@ -325,13 +339,29 @@ impl ImportRows<'_> {
         let does = unit
             .filter(|_| self.was.is_some())
             .map(|unit| format!("Use {}", unit.label()));
-        let height = format_number(height, 1, 2);
         let row = self.row(
             "Height in the game",
-            "How high the model is with these units",
+            "How high the model is with these units. Type another one to scale it",
         );
         let row = row.name("Height").warning(why).fix(does.as_deref());
-        let row = row.show(ui, |ui| ReadSlot::number(&height, "m").show(ui));
+        let mut typed = height;
+        let row = row.show(ui, |ui| {
+            let width = ui.available_size().x;
+            // As among the facts below, if that says enough.
+            let digits = if height < 0.1 { 3 } else { 2 };
+            DragValue::new(&mut typed)
+                .decimals(digits)
+                .speed(f64::from(height) * 0.01)
+                .unit("m")
+                .range(HEIGHTS)
+                .range_line(false)
+                .width(width)
+                .show_full(ui)
+                .changed
+        });
+        if row.inner {
+            settings.scale *= typed / height;
+        }
         if let Some(scale) = unit.and_then(FileUnit::scale).filter(|_| row.fix) {
             settings.scale = scale;
             ui.ctx_mut()
@@ -370,7 +400,7 @@ impl ImportRows<'_> {
                 was.map(|was| was.import_materials),
             ),
             (
-                "Fix normal maps",
+                "Generate tangents",
                 "Compute tangents",
                 "Computes the tangents of the mesh. Without them the fine bumps of a normal map \
                  get the light from the wrong side",
@@ -378,7 +408,7 @@ impl ImportRows<'_> {
                 was.map(|was| was.generate_tangents),
             ),
             (
-                "Flip textures",
+                "Flip UVs vertically",
                 "Flip textures",
                 "Turns textures upside down, for files that have them the other way",
                 &mut settings.flip_uvs,

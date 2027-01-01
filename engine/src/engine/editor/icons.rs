@@ -10,6 +10,8 @@ use crusty_gui::math::{Color, Pos2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::widgets::WidgetIcons;
 
+use crate::engine::assets::asset_type::AssetType;
+
 /// The folder of the icon set, from the working directory.
 pub const ICONS_DIR: &str = "engine/icons";
 
@@ -76,6 +78,14 @@ pub struct IconImage {
 /// The open folder without its yellow, for a row of buttons whose other icons are gray:
 /// colours are for kinds in lists.
 pub const PLAIN_FOLDER: &str = "folder-open-plain";
+
+/// The name of the gray picture of `stem`, if it is the sign of a kind of asset: it stands in a
+/// slot where nothing is set, which must not look like something that is.
+pub fn plain_kind(stem: &str) -> Option<String> {
+    let mut kinds = AssetType::all().iter();
+    let is_kind = kinds.any(|kind| kind.icon() == stem);
+    is_kind.then(|| format!("{stem}-plain"))
+}
 
 impl IconImage {
     /// Shades of the gray-blue that tools are drawn in.

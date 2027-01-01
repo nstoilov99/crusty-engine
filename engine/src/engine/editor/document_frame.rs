@@ -253,6 +253,21 @@ pub fn section_that_is(
     property_panel::section(ui, bar, body);
 }
 
+/// Who has the file in it. Many of them are folded, and the bar says how many. `count` is `None`
+/// until somebody looked.
+pub fn section_of_users(ui: &mut Ui, count: Option<usize>, body: impl FnOnce(&mut Ui)) {
+    const MOST: usize = 3;
+    // Another section until then: it opens by what was found.
+    let id = ui.alloc_id(("properties", "Used by", count.is_some()));
+    let bar = Bar {
+        id: Some(id),
+        count,
+        is_open: count.is_none_or(|count| count <= MOST),
+        ..Bar::new(None, "Used by")
+    };
+    property_panel::section(ui, bar, body);
+}
+
 /// For a `title` that changes: it stays open or closed, and scripts always find it as `name`.
 pub fn section_named(ui: &mut Ui, name: &str, title: &str, body: impl FnOnce(&mut Ui)) {
     let id = ui.alloc_id(("properties", name));

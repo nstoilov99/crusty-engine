@@ -519,6 +519,8 @@ pub struct ReadSlot<'a> {
     is_number: bool,
     width: Option<f32>,
     over: Option<Color>,
+    before: f32,
+    behind: f32,
 }
 
 /// From the edge of a slot to its text, as in a field.
@@ -538,7 +540,21 @@ impl<'a> ReadSlot<'a> {
             is_number: false,
             width: None,
             over: None,
+            before: 0.0,
+            behind: 0.0,
         }
+    }
+
+    /// Left free in front of the text, for a picture that the caller draws.
+    pub fn room_before(mut self, width: f32) -> Self {
+        self.before = width;
+        self
+    }
+
+    /// Left free at the right end, for buttons that the caller has there.
+    pub fn room_behind(mut self, width: f32) -> Self {
+        self.behind = width;
+        self
     }
 
     /// The ground that it lies on, where that is not a panel's: the row of a list that is
@@ -613,8 +629,8 @@ impl<'a> ReadSlot<'a> {
         };
         ui.painter()
             .rect_filled(rect, style.rounding.widget, ground);
-        let mut left = rect.min.x + SLOT_PAD;
-        let mut right = rect.max.x - SLOT_PAD;
+        let mut left = rect.min.x + SLOT_PAD + self.before;
+        let mut right = rect.max.x - SLOT_PAD - self.behind;
         if let Some(icon) = self.icon {
             const ICON: f32 = 16.0;
             let center = Pos2::new(left + ICON * 0.5, rect.center().y);
@@ -727,9 +743,11 @@ impl<'a> Note<'a> {
         let palette = style.palette;
         let font = style.fonts.body;
         let control = style.metrics.control_height;
-        let button = self.button.map(Button::new);
+        // After a click the keys are where they were: Ctrl+Z must still undo.
+        let new = |label| Button::new(label).takes_focus(false).tab_stop();
+        let button = self.button.map(new);
         let button_size = button.as_ref().map(|button| button.desired_size(ui));
-        let also = self.also.map(Button::new).map(|button| {
+        let also = self.also.map(new).map(|button| {
             if self.destructive {
                 button.danger_outline()
             } else {

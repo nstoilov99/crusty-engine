@@ -256,6 +256,6 @@ fn details(ui: &mut Ui, doc: &mut SoundDoc, panel: &mut Panel) {
         note(ui, Note::new(text));
     });
     let nothing = "Nothing yet. Add an Audio Emitter to an entity and choose this sound in it.";
+    facts::about(ui, &doc.facts);
     facts::used_by(ui, &doc.path, nothing, panel);
-    facts::about(ui, &doc.facts, None);
 }

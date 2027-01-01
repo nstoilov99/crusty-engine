@@ -5,7 +5,7 @@
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
-use crusty_gui::paint::{PaintCmd, TextureId};
+use crusty_gui::paint::TextureId;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{context_menu_opens, group_digits, Button, ScrollArea};
 
@@ -154,6 +154,9 @@ pub(super) struct Bar<'a> {
     pub count: Option<usize>,
     /// What it says behind the title while it is closed.
     pub summary: Option<&'a dyn Fn() -> String>,
+    /// Quiet words at its end while it is open, which do something with all of its rows:
+    /// `Show less`. Scripts call it `more`. See [`Section::is_asked`].
+    pub button: Option<&'a str>,
     /// A button for its menu, with this picture. See [`Section::opens_menu`].
     pub more: Option<Option<TextureId>>,
 }
@@ -170,6 +173,8 @@ pub(super) struct Section<'a> {
     row: Rect,
     /// Below the button of its menu, when that was clicked.
     clicked: Option<Pos2>,
+    /// Its [`button`](Bar::button) was clicked.
+    pub is_asked: bool,
 }
 
 impl<'a> Bar<'a> {
@@ -186,6 +191,7 @@ impl<'a> Bar<'a> {
             state: None,
             count: None,
             summary: None,
+            button: None,
             more: None,
         }
     }
@@ -208,9 +214,21 @@ impl<'a> Bar<'a> {
             Some(_) => menu.min.x - 2.0,
             None => right - MARGIN,
         };
-        let fold = Rect::from_min_max(row.min, Pos2::new(end, row.max.y));
         // Before `interact`, which itself creates the memory entry.
-        let is_new = ui.ctx().memory.get(id).is_none();
+        let known = ui.ctx().memory.get(id).map(|it| it.bool_state);
+        let is_new = known.is_none();
+        let button = self.button.filter(|_| known.unwrap_or(self.is_open));
+        let button = button.map(|label| Button::new(label).ghost().takes_focus(false));
+        // It ends where the fields do.
+        let button = button.map(|button| {
+            let size = Vec2::new(button.desired_size(ui).x.ceil(), BAR_H - 4.0);
+            let at = Pos2::new(right - END_W - size.x, row.min.y + 2.0);
+            (button, Rect::from_min_size(at, size))
+        });
+        let end = button
+            .as_ref()
+            .map_or(end, |(_, at)| end.min(at.min.x - 2.0));
+        let fold = Rect::from_min_max(row.min, Pos2::new(end, row.max.y));
         ui.name_next(self.name);
         let response = ui.interact(id, fold);
         let memory = ui.ctx_mut().memory.get_or_default(id);
@@ -282,54 +300,21 @@ impl<'a> Bar<'a> {
                 button.at(menu).show(ui).clicked
             })
         });
+        let is_asked = button.is_some_and(|(button, at)| {
+            ui.named(self.name, |ui| {
+                ui.name_next("more");
+                button.at(at).show(ui).clicked
+            })
+        });
         let below = Pos2::new(menu.min.x, menu.max.y);
         Section {
             name: self.name,
             is_open,
             row,
             clicked: clicked.then_some(below),
+            is_asked,
         }
     }
-}
-
-/// Whether the [`quiet_button`] with this id has the keyboard, by the last frame.
-pub(super) fn has_keys(ui: &Ui, id: Id) -> bool {
-    ui.ctx().memory.data_get(id).copied().unwrap_or(false)
-}
-
-/// A button that belongs to a row and would be noise in every one of them: it is always there for
-/// Tab and for scripts, and painted only when `is_shown`, which is under the pointer or with
-/// [`has_keys`]. Returns whether it was clicked.
-pub(super) fn quiet_button(
-    ui: &mut Ui,
-    id: Id,
-    name: &str,
-    button: Button,
-    rect: Rect,
-    is_shown: bool,
-) -> bool {
-    let options = UiOptions {
-        padding: Vec2::ZERO,
-        spacing: 0.0,
-    };
-    if !is_shown {
-        let nothing = Rect::from_min_size(rect.min, Vec2::ZERO);
-        ui.ctx_mut().paint.push(PaintCmd::PushClip(nothing));
-    }
-    // A click leaves the keys where they are: Ctrl+Z must still undo.
-    let button = button.takes_focus(false).tab_stop().at(rect);
-    let across = Direction::LeftToRight;
-    let (response, _) = ui.run_at(rect, across, id, options, |ui| {
-        ui.name_next(name);
-        button.show(ui)
-    });
-    if !is_shown {
-        ui.ctx_mut().paint.push(PaintCmd::PopClip);
-    }
-    let memory = &mut ui.ctx_mut().memory;
-    let has_keys = memory.focused_widget == Some(response.id);
-    memory.data_insert(id, has_keys);
-    response.clicked
 }
 
 impl Section<'_> {

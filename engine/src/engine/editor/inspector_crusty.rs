@@ -515,7 +515,7 @@ fn scene_rows(
             number_slot(ui, ui.available(), &number, "m/s\u{b2}");
         });
         // It leads to where the number is set.
-        let edit = Button::new("Edit in Project Settings\u{2026}")
+        let edit = Button::new("Project Settings\u{2026}")
             .tooltip("Opens Project Settings \u{25b8} Physics\nGravity is the same in every scene.")
             .enabled(!read_only);
         let width = edit.desired_size(ui).x.ceil();
@@ -712,17 +712,22 @@ fn render_world_info(
         if let Some(landscape) = landscape {
             landscape_section(ui, landscape, assets, icons, keymap);
         }
-        section(ui, Bar::new(None, "Information"), |ui| {
+        // Nobody sets anything there.
+        let information = Bar {
+            is_open: false,
+            ..Bar::new(None, "Information")
+        };
+        section(ui, information, |ui| {
             for (label, value, unit, help) in rows {
                 help_row(ui, label, help, |ui| match unit {
                     "" => {
                         let room = slot(ui, ui.available());
-                        // As all numbers.
-                        let family = match value.starts_with(|c: char| c.is_ascii_digit()) {
-                            true => FontFamily::Mono,
-                            false => FontFamily::Ui,
-                        };
-                        read_out(ui, room, &[Piece::new(&value, family, text)], &value);
+                        read_out(
+                            ui,
+                            room,
+                            &[Piece::new(&value, FontFamily::Mono, text)],
+                            &value,
+                        );
                     }
                     unit => number_slot(ui, ui.available(), &value, unit),
                 });
@@ -1296,12 +1301,23 @@ fn running_components(
     lives.sort_by_key(|live| live.fields.first().map(|it| live_place(it)));
     if !lives.is_empty() {
         // The same section in both: it stays open or closed.
+        let shows_all = shows_all_live(ui);
+        let more = live_more(shown, &lives).map(|more| match shows_all {
+            true => "Show less".to_string(),
+            false => format!("Show {more} more"),
+        });
         let bar = Bar {
             name: LIVE,
             id: Some(Id::new("inspector live")),
+            button: more.as_deref(),
             ..Bar::new(None, if paused { PAUSED } else { LIVE })
         };
-        section(ui, bar, |ui| {
+        let bar = bar.show(ui);
+        if bar.is_asked {
+            let memory = &mut ui.ctx_mut().memory;
+            memory.data_insert(Id::new(ALL_LIVE), !shows_all);
+        }
+        bar.body(ui, |ui| {
             live_section(ui, panel, shown, &objects, &mut lives, paused)
         });
     }
@@ -1402,14 +1418,8 @@ fn live_section(
     lives: &mut Vec<Live<'_>>,
     paused: bool,
 ) {
-    const FIRST: usize = 3;
-    let id = Id::new("inspector live rows");
-    let shows_all = ui.ctx().memory.data_get(id).copied().unwrap_or(false);
-    let count: usize = lives.iter().map(|live| live.fields.len()).sum();
-    // What somebody searched for is there.
-    let can_fold = count > FIRST && shown.search.is_empty();
-    if can_fold && !shows_all {
-        let mut room = FIRST;
+    if live_more(shown, lives).is_some() && !shows_all_live(ui) {
+        let mut room = FIRST_LIVE;
         for live in lives.iter_mut() {
             live.fields.truncate(room);
             room -= live.fields.len();
@@ -1424,17 +1434,23 @@ fn live_section(
         }
         live_rows(ui, panel, shown, objects, live, paused);
     }
-    if can_fold {
-        let label = match shows_all {
-            true => "Show Less".to_string(),
-            false => format!("Show {} More", count - FIRST),
-        };
-        // The game keeps the keys.
-        let button = Button::new(label).name("more").takes_focus(false);
-        if button.show(ui).clicked {
-            ui.ctx_mut().memory.data_insert(id, !shows_all);
-        }
-    }
+}
+
+/// So many rows of the live block are there at first.
+const FIRST_LIVE: usize = 3;
+const ALL_LIVE: &str = "inspector live rows";
+
+fn shows_all_live(ui: &Ui) -> bool {
+    let all = ui.ctx().memory.data_get(Id::new(ALL_LIVE));
+    all.copied().unwrap_or(false)
+}
+
+/// How many more rows the live block has than it shows at first. What somebody searched for is
+/// there always.
+fn live_more(shown: &Shown<'_>, lives: &[Live<'_>]) -> Option<usize> {
+    let count: usize = lives.iter().map(|live| live.fields.len()).sum();
+    let more = count.checked_sub(FIRST_LIVE).filter(|more| *more > 0);
+    more.filter(|_| shown.search.is_empty())
 }
 
 /// The values of one component in the live block.

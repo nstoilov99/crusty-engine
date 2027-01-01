@@ -42,6 +42,8 @@ pub(super) enum End<'a> {
         /// Several are shown, and all their prefabs have this value.
         is_one: bool,
     },
+    /// To what it was before somebody changed it while the game runs, which can be nothing.
+    Was(Option<&'a Value>),
     Remove,
 }
 
@@ -49,7 +51,7 @@ impl End<'_> {
     /// What a script calls the button.
     pub fn name(self) -> &'static str {
         match self {
-            Self::Reset(_) | Self::Prefab { .. } => "reset",
+            Self::Reset(_) | Self::Prefab { .. } | Self::Was(_) => "reset",
             Self::Remove => "remove",
         }
     }
@@ -57,7 +59,7 @@ impl End<'_> {
     pub fn icon(self) -> &'static str {
         match self {
             // One picture for every way back: the tooltip says to what.
-            Self::Reset(_) | Self::Prefab { .. } => "undo",
+            Self::Reset(_) | Self::Prefab { .. } | Self::Was(_) => "undo",
             Self::Remove => "delete",
         }
     }
@@ -129,6 +131,10 @@ impl End<'_> {
         match self {
             Self::Reset(default) => format!("Back to the default: {}", in_words(default)),
             Self::Remove => "Remove".into(),
+            Self::Was(value) => {
+                let value = value.map_or("not set".into(), in_words);
+                format!("Back to what it was before Play: {value}")
+            }
             Self::Prefab { is_one: false, .. } => "Back to what the prefab of each one has".into(),
             Self::Prefab { value, is_same, .. } => {
                 let value = value.map_or("not set".into(), in_words);
@@ -144,7 +150,7 @@ impl End<'_> {
 }
 
 /// How large an [`icon_button`] is. Smaller than a field, as it has no edge of its own.
-pub(super) const ICON_BUTTON: f32 = 22.0;
+pub(super) const ICON_BUTTON: f32 = 24.0;
 
 /// A button that belongs to a field, as the eyedropper: a bare picture, which gets a ground
 /// under the pointer. The field is what one sees first.

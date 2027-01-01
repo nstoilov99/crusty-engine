@@ -36,7 +36,7 @@ use super::asset_browser::AssetBrowserPanel;
 use super::command_palette::EditorAction;
 use super::inspector_panel::InspectorPanel;
 use super::property_panel::beside_bars;
-use super::row_layout::END_W;
+use super::row_layout::{label_width, END_W};
 use super::secondary_kind::AssetDocKind;
 use crate::engine::assets::asset_source::AssetFiles;
 
@@ -287,8 +287,18 @@ fn read_again(ui: &mut Ui, what: &str) -> bool {
 
 /// Ends where the fields of the rows do. Returns whether its button was clicked.
 pub(crate) fn note(ui: &mut Ui, note: Note) -> bool {
-    let size = Vec2::new((ui.available_size().x - END_W).max(1.0), 0.0);
-    let place = Rect::from_min_size(ui.cursor(), size);
+    note_from(ui, 0.0, note)
+}
+
+/// The same below the field of the last row, which it is about.
+pub(crate) fn field_note(ui: &mut Ui, note: Note) -> bool {
+    let left = label_width(ui.available_size().x);
+    note_from(ui, left, note)
+}
+
+fn note_from(ui: &mut Ui, left: f32, note: Note) -> bool {
+    let size = Vec2::new((ui.available_size().x - left - END_W).max(1.0), 0.0);
+    let place = Rect::from_min_size(ui.cursor() + Vec2::new(left, 0.0), size);
     let id = ui.alloc_id("note in a form");
     let options = UiOptions {
         padding: Vec2::ZERO,

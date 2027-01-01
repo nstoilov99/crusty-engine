@@ -2,8 +2,8 @@
 use super::asset_browser::{AssetBrowserEvent, AssetBrowserPanel, BrowserKind};
 use super::asset_docs::facts::{fact, users};
 use super::asset_field_crusty::AssetField;
-use super::document_frame::{section, section_that_is, DocumentFrame};
-use super::file_menu::{FileAction, FileMenu};
+use super::document_frame::{section, section_of_users, section_that_is, DocumentFrame};
+use super::file_menu::FileMenu;
 use super::import_settings::{ImportRows, ImportWhat};
 use super::mesh_editor::{BindPose, MeshEditorData, MeshPreviewState, MeshView};
 use super::preview_stage::{frame_button, stage, view_menu, VIEW_W};
@@ -85,9 +85,7 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
             preview(ui, view, id, data, texture, frame);
         },
         |ui, data| {
-            // The header is drawn already. Its entry does what the button below does.
-            let asked = file.take_if(FileAction::Reimport);
-            if details(ui, data, id, asset_browser, icons, float_thumbs) || asked {
+            if details(ui, data, id, asset_browser, icons, float_thumbs) {
                 match data.save() {
                     Ok(_) => asset_browser.events.push(AssetBrowserEvent::Reimport {
                         path: path.clone().into(),
@@ -134,6 +132,8 @@ fn view_toolbar(ui: &mut Ui, bar: Rect, data: &mut MeshEditorData, id: Id, fit: 
     });
     fit || clicked
 }
+
+const ADD_SLOT_TIP: &str = "Add Slot\nFor a material that no part of the mesh has yet";
 
 fn details(
     ui: &mut Ui,
@@ -206,7 +206,11 @@ fn details(
             slots.remove(i);
         }
         ui.name_next("Add slot");
-        if Button::add(ui, "Add Slot").show(ui).clicked {
+        if Button::add(ui, "Add Slot")
+            .tooltip(ADD_SLOT_TIP)
+            .show(ui)
+            .clicked
+        {
             let mut n = slots.len() + 1;
             while slots.iter().any(|slot| slot.name == format!("Slot {n}")) {
                 n += 1;
@@ -253,14 +257,12 @@ fn details(
             }
             .show(ui, &mut changes.settings);
             let pending = changes.settings != data.original.settings;
-            let has_more = changes.slots != data.original.slots;
             if let Some(why) = &data.import_error {
                 Note::new(why).warning().show(ui);
             }
-            if pending || has_more {
-                // The settings are not all that it writes.
-                super::asset_docs::note(ui, Note::new("Also saves the materials."));
-            }
+            // The settings are not all that it writes.
+            let saves = "Reimport saves the settings and the materials";
+            super::asset_docs::note(ui, Note::new(saves));
             // Below all that they use.
             let row = ui.allocate(Vec2::new(ui.available_size().x - END_W, FIELD_H + 2.0));
             let options = UiOptions {
@@ -278,14 +280,14 @@ fn details(
             }
         });
     }
-    let files = data.used_by.of(ui, &path, asset_browser);
-    section_that_is(ui, "Used by", None, Some(files.len()), |ui| {
-        let nothing = "Nothing yet. Drag the mesh into a scene.";
-        users(ui, &path, nothing, Some(files), icons, asset_browser);
-    });
     if let Some(bind) = data.preview.as_ref().and_then(|it| it.bind.as_ref()) {
         section(ui, "About this file", |ui| about(ui, bind));
     }
+    let files = data.used_by.of(ui, &path, asset_browser);
+    section_of_users(ui, Some(files.len()), |ui| {
+        let nothing = "Nothing yet. Drag the mesh into a scene.";
+        users(ui, &path, nothing, Some(files), icons, asset_browser);
+    });
     data.edit_settings(changes, ui.ctx().input.pointer_down);
     reimport
 }

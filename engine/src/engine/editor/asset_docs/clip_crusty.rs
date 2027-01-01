@@ -9,8 +9,8 @@ use crusty_gui::paint::PaintCmd;
 use crusty_gui::text::Elide;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
-    context_menu_at, context_menu_opens, format_number, show_tooltip_for, Button, ComboBox,
-    FormRow, Note, SelectableValue, TextEdit,
+    context_menu_at, context_menu_opens, show_tooltip_for, Button, ComboBox, FormRow, Note,
+    SelectableValue, TextEdit, Tooltip,
 };
 
 use super::clip::{ClipDoc, Grab};
@@ -22,7 +22,7 @@ use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::anim_preview_crusty::centred_text;
 use crate::engine::editor::asset_browser::BrowserKind;
 use crate::engine::editor::asset_field_crusty::AssetField;
-use crate::engine::editor::document_frame::{reveal, section, DocumentFrame};
+use crate::engine::editor::document_frame::{reveal, section, section_named, DocumentFrame};
 use crate::engine::editor::file_menu::FileMenu;
 use crate::engine::editor::hints::leave_field_hints;
 use crate::engine::editor::mesh_editor_crusty::{orbit_controls, ORBIT_FRAME_HINTS};
@@ -131,25 +131,13 @@ fn tools(ui: &mut Ui, bar: Rect, doc: &mut ClipDoc, panel: &Panel) {
     let style = ui.style();
     let (pad, height) = (style.spacing.padding, style.metrics.control_height);
     let frame = frame_button(ui, bar, "Frame", None);
-    let min = Pos2::new(left, bar.center().y - height * 0.5);
-    let add = Button::add(ui, "Add Marker");
-    let add = add.tooltip(ADD_TIP);
-    let add = add.takes_focus(false);
-    let size = Vec2::new(add.desired_size(ui).x, height);
-    let place = Rect::from_min_size(min, size);
-    // In a narrow tab the key and the timeline menu are still available.
     let view = frame.rect.min.x - pad - VIEW_W;
     if left <= view {
-        let at = Pos2::new(view, min.y);
+        let at = Pos2::new(view, bar.center().y - height * 0.5);
         let id = Id::new(("clip view menu", &doc.path));
         view_menu(ui, id, at, "What the preview shows", |_| ());
     }
-    let has_room = place.max.x + pad <= view;
-    if has_room {
-        ui.name_next("Add Marker");
-    }
-    let is_clicked = has_room && add.at(place).show(ui).clicked;
-    if is_clicked || panel.has_key(ui, Key::Char('m')) {
+    if panel.has_key(ui, Key::Char('m')) {
         doc.add_marker(doc.now);
     }
 
@@ -239,9 +227,15 @@ fn timeline(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc) {
     });
 }
 
-/// `Frame 12`, or `Frame 12.5` between two of them.
+/// `Frame 12`, or `Between frames 12 and 13`: there is no half one.
 fn frame_in_words(time: f32) -> String {
-    format!("Frame {}", format_number(time / STEP, 0, 1))
+    /// A time in a file has three digits.
+    const NEAR: f32 = 0.02;
+    let frame = time / STEP;
+    match (frame - frame.round()).abs() < NEAR {
+        true => format!("Frame {}", frame.round()),
+        false => format!("Between frames {} and {}", frame.floor(), frame.ceil()),
+    }
 }
 
 /// Where the flag of each marker is.
@@ -363,7 +357,9 @@ fn flags(ui: &mut Ui, line: &Timeline, doc: &mut ClipDoc) {
         if response.hovered && !response.pressed {
             let time = time_in_words(marker.time_seconds);
             let frame = frame_in_words(marker.time_seconds);
-            show_tooltip_for(ui, *rect, &format!("{} at {time}\n{frame}", marker.name));
+            let tip = Tooltip::new(format!("{} at {time}\n{frame}", marker.name));
+            // Over the character: the other flags stay in sight.
+            tip.above(line.rect).show_for(ui, *rect);
         }
         drag(ui, line, doc, at, &response);
     }
@@ -420,15 +416,15 @@ fn details(ui: &mut Ui, doc: &mut ClipDoc, panel: &mut Panel, to_name: Option<us
             doc.problem = Some(why);
         }
     }
-    section(ui, "Clip", |ui| {
-        if doc.names().len() > 1 {
+    let has_several = doc.names().len() > 1;
+    let title = if has_several { "Clip" } else { "Preview" };
+    section_named(ui, "Clip", title, |ui| {
+        if has_several {
             clip_row(ui, doc);
         }
         character_row(ui, doc, panel);
     });
     section(ui, "Markers", |ui| markers(ui, doc, panel, to_name));
-    let nothing = "Nothing yet. Choose this clip in an animation graph or a blend space.";
-    facts::used_by(ui, &doc.path, nothing, panel);
     // As many as the arrow keys go through.
     let frames = (doc.length() / STEP).round() as u32;
     let bones = match &doc.preview.skeleton {
@@ -440,7 +436,9 @@ fn details(ui: &mut Ui, doc: &mut ClipDoc, panel: &mut Panel, to_name: Option<us
         ("Frames (30 fps)", frames.to_string()),
         ("Bones that move", bones),
     ];
-    facts::about(ui, &facts, None);
+    facts::about(ui, &facts);
+    let nothing = "Nothing yet. Choose this clip in an animation graph or a blend space.";
+    facts::used_by(ui, &doc.path, nothing, panel);
 }
 
 fn clip_row(ui: &mut Ui, doc: &mut ClipDoc) {
@@ -505,6 +503,10 @@ fn markers(ui: &mut Ui, doc: &mut ClipDoc, panel: &Panel, to_name: Option<usize>
     }
     if let Some(at) = delete {
         doc.delete_marker(at);
+    }
+    let add = Button::add(ui, "Add Marker").tooltip(ADD_TIP);
+    if add.takes_focus(false).tab_stop().show(ui).clicked {
+        doc.add_marker(doc.now);
     }
 }
 
@@ -590,9 +592,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_time_between_two_frames_has_one_digit() {
+    fn a_time_between_two_frames_says_so() {
         assert_eq!(frame_in_words(0.4), "Frame 12");
-        assert_eq!(frame_in_words(0.55), "Frame 16.5");
+        assert_eq!(frame_in_words(0.367), "Frame 11");
+        assert_eq!(frame_in_words(0.55), "Between frames 16 and 17");
         assert_eq!(frame_in_words(0.0), "Frame 0");
     }
 

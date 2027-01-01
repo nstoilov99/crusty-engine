@@ -19,6 +19,7 @@ use rust_engine::engine::ecs::components::{
     EntityGuid, MeshRenderer, ModelMaterials, Name, PointLight, Transform,
 };
 use rust_engine::engine::ecs::{ComponentRegistry, SceneView};
+use rust_engine::engine::editor::commands::State;
 use rust_engine::engine::editor::document::{Roots, SceneDocument};
 use rust_engine::engine::editor::play_edits::{AfterPlay, PlayChanges, PlayEdits};
 use rust_engine::engine::editor::play_mode::PlayModeSnapshot;
@@ -26,6 +27,7 @@ use rust_engine::engine::editor::scene_tab::SceneId;
 use rust_engine::engine::editor::{
     Change, ChangeCommand, CommandHistory, DeleteCommand, Part, Selection, Targets,
 };
+use rust_engine::engine::physics::{rebuild_bodies_from_world, BeforeEdit, PhysicsWorld};
 use rust_engine::engine::scene::instance::Instance;
 use rust_engine::engine::scene::scene_serializer::spawn_scene;
 use rust_engine::engine::scene::{read_scene_with, serialize_scene_to_string};
@@ -467,16 +469,77 @@ fn what_a_body_is_made_of_can_be_changed() {
     let body = r#"(type: "Transform"),(type: "RigidBody"),(type: "Collider"),"#;
     let mut scene = Scene::new("body", &[], &entity("Box", 1, None, body));
     scene.play();
-    let one = 1.0f32.to_value();
+    // The default is 1, and no change.
+    let two = 2.0f32.to_value();
     for (key, path, value) in [
-        ("RigidBody", field("gravity_scale"), one.clone()),
-        ("Collider", field("friction"), one),
+        ("RigidBody", field("gravity_scale"), two.clone()),
+        ("Collider", field("friction"), two),
         ("Transform", field("position"), glam::Vec3::ONE.to_value()),
     ] {
         let done = scene.try_step(change(id(1), key, path, value));
         assert!(done.is_ok(), "{key}: {done:?}");
     }
     assert_eq!(scene.stop().len(), 3);
+}
+
+/// Somebody moves a body that falls, takes that back and does it again. It falls on, and only
+/// the number that was typed can be kept.
+#[test]
+fn a_body_that_falls_can_be_moved() {
+    let body = r#"(type: "Transform", position: (1.0, 2.0, 50.0)),
+        (type: "RigidBody", body_type: "Dynamic"),(type: "Collider"),"#;
+    let mut scene = Scene::new("falls", &[], &entity("Box", 1, None, body));
+    scene.play();
+    let mut physics = PhysicsWorld::new();
+    rebuild_bodies_from_world(&mut physics, &mut scene.world);
+    let mut before = 50.0;
+    let mut falls_at = |scene: &mut Scene, physics: &mut PhysicsWorld, x: f32| {
+        for _ in 0..10 {
+            physics.step(physics.fixed_dt(), &scene.world);
+        }
+        let [now_x, y, z] = scene.position(id(1));
+        assert!((now_x - x).abs() < 1e-3 && (y - 2.0).abs() < 1e-3);
+        assert!(z < before, "{z} is not below {before}");
+        before = z;
+    };
+    // As the app does it: physics gets the bodies that the step is about.
+    let with_bodies = |scene: &mut Scene, physics: &mut PhysicsWorld, step: &str| {
+        let (_, edits) = scene.game.as_ref().expect("a game");
+        let bodies = match step {
+            "undo" => edits.undo_bodies(&doc!(scene)),
+            "redo" => edits.redo_bodies(&doc!(scene)),
+            _ => [id(1)].into(),
+        };
+        assert_eq!(bodies, [id(1)].into(), "{step}");
+        let entity = scene.find(id(1));
+        let edit = BeforeEdit::of(&scene.world, vec![entity]);
+        match step {
+            "undo" => scene.step_back(true),
+            "redo" => scene.step_back(false),
+            _ => {
+                let [_, y, z] = scene.position(id(1));
+                let to = [9.0, y, z].to_value();
+                scene.set(id(1), "Transform", field("position"), to);
+            }
+        }
+        edit.make_bodies(physics, &mut scene.world);
+    };
+    falls_at(&mut scene, &mut physics, 1.0);
+    with_bodies(&mut scene, &mut physics, "edit");
+    falls_at(&mut scene, &mut physics, 9.0);
+    with_bodies(&mut scene, &mut physics, "undo");
+    falls_at(&mut scene, &mut physics, 1.0);
+    with_bodies(&mut scene, &mut physics, "redo");
+    falls_at(&mut scene, &mut physics, 9.0);
+
+    let changes = scene.stop();
+    assert_eq!(scene.position(id(1)), [1.0, 2.0, 50.0]);
+    assert!(scene.keep(&changes));
+    assert_eq!(scene.position(id(1)), [9.0, 2.0, 50.0]);
+    scene.undo();
+    assert_eq!(scene.position(id(1)), [1.0, 2.0, 50.0]);
+    scene.redo();
+    assert_eq!(scene.position(id(1)), [9.0, 2.0, 50.0]);
 }
 
 /// Values change, and nothing comes or goes.
@@ -1120,22 +1183,25 @@ fn what_was_discarded_can_come_back_for_a_while() {
     let all = scene.stop();
     let mut after = AfterPlay::new(SceneId(3), all);
     after.changes.set_kept(1, false, &doc!(scene));
-    let start = Instant::now();
+    let (start, state) = (Instant::now(), State::default());
     let later = |ms: u64| start + Duration::from_millis(ms);
     assert!(after.is_in(SceneId(3)) && !after.is_in(SceneId(4)));
-    assert!(!after.is_over(later(60_000)), "it waits for an answer");
+    assert!(
+        !after.is_over(later(60_000), state),
+        "it waits for an answer"
+    );
 
     after.show();
     after.discard(start);
     assert!(after.is_discarded() && !after.is_listed());
     assert_eq!(scene.text(), before, "nothing of it is in the scene");
-    assert!(!after.is_over(later(4_900)) && after.is_over(later(5_000)));
+    assert!(!after.is_over(later(4_900), state) && after.is_over(later(5_000), state));
 
     // An edit of the scene stays, and is undone alone.
     scene.set(id(1), "PointLight", field("radius"), 5.0f32.to_value());
     let edited = scene.text();
     after.bring_back(&doc!(scene));
-    assert!(!after.is_discarded() && !after.is_over(later(60_000)));
+    assert!(!after.is_discarded() && !after.is_over(later(60_000), state));
     assert_eq!((after.changes.kept(), after.changes.len()), (1, 2));
     assert_eq!(scene.text(), edited);
     assert!(scene.keep(&after.changes));
@@ -1148,6 +1214,36 @@ fn what_was_discarded_can_come_back_for_a_while() {
     assert_eq!(scene.text(), before);
 }
 
+/// What was kept is offered for a while, too, as long as it is the last edit of the scene.
+#[test]
+fn what_was_kept_can_be_taken_out_again_for_a_while() {
+    let mut scene = two_lights("kept");
+    let before = scene.text();
+    scene.play();
+    scene.shine(id(1), 9.0);
+    scene.shine(id(2), 8.0);
+    let mut after = AfterPlay::new(SceneId(0), scene.stop());
+    after.changes.set_kept(1, false, &doc!(scene));
+    assert!(scene.keep(&after.changes));
+    let (start, state) = (Instant::now(), scene.history.state());
+    after.keep(start, state);
+    assert_eq!((after.kept(), after.waits()), (Some(1), false));
+    assert!(!after.is_over(start + Duration::from_millis(4_900), state));
+    assert!(after.is_over(start + Duration::from_secs(5), state));
+
+    // Another edit: an undo would be of that one.
+    scene.set(id(1), "PointLight", field("radius"), 5.0f32.to_value());
+    assert!(after.is_over(start, scene.history.state()));
+    scene.undo();
+    assert!(!after.is_over(start, scene.history.state()));
+
+    scene.undo();
+    assert_eq!(scene.text(), before);
+    after.bring_back(&doc!(scene));
+    assert_eq!((after.kept(), after.waits()), (None, true));
+    assert_eq!((after.changes.kept(), after.changes.len()), (1, 2));
+}
+
 /// Another click on Discard, or Escape, does not make it last longer.
 #[test]
 fn what_is_discarded_already_goes_in_its_time() {
@@ -1158,7 +1254,7 @@ fn what_is_discarded_already_goes_in_its_time() {
     let start = Instant::now();
     after.discard(start);
     after.discard(start + Duration::from_secs(4));
-    assert!(after.is_over(start + Duration::from_secs(5)));
+    assert!(after.is_over(start + Duration::from_secs(5), State::default()));
 }
 
 /// For the marks in the Inspector. What the game changes itself has none.

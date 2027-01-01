@@ -11,7 +11,7 @@ use crusty_gui::text::Elide;
 use crusty_gui::widgets::{
     show_tooltip_for, Button, ButtonBar, Checkbox, ScrollArea, SectionTitle,
 };
-use schema::Value;
+use schema::{Field, Kind, Value};
 
 use super::dialogs_crusty::dialog_window;
 use super::object_values_crusty::SceneObjects;
@@ -20,11 +20,13 @@ use super::read_rows::{read_out, slot, word, ReadRows};
 use super::row_layout::{in_words, FIELD_H};
 use crate::engine::ecs::{ComponentRegistry, SceneView};
 
-const WIDTH: f32 = 600.0;
+/// Two vectors with two decimals have room in a row.
+const WIDTH: f32 = 680.0;
 /// Of the names of the fields.
 const NAME_W: f32 = 180.0;
 const GAP: f32 = 8.0;
 const LIST_H: f32 = 320.0;
+const UNIT_GAP: f32 = 6.0;
 /// What the buttons that discard say.
 pub(super) const DISCARD: &str = "The scene stays as it was before Play";
 
@@ -154,8 +156,28 @@ fn row(ui: &mut Ui, objects: &SceneObjects<'_>, change: &PlayChange) -> Option<b
     let style = ui.style();
     let (font, color) = (style.fonts.body, style.palette.text);
     let lead = style.sizes.checkbox + style.spacing.box_label_gap;
-    let room = name.width() - lead;
+    // The fields of several numbers have no unit: it is behind the name, as in the Inspector.
+    let unit = change.kind.as_ref().map_or("", unit_of_several);
+    let small = style.fonts.small;
+    let unit_w = ui.painter().measure_text(unit, small, None).x;
+    let room = name.width()
+        - lead
+        - if unit.is_empty() {
+            0.0
+        } else {
+            unit_w + UNIT_GAP
+        };
     let shown = ui.painter().elide(&change.field, font, room, Elide::End);
+    if !unit.is_empty() {
+        let name_w = ui.painter().measure_text(&shown, font, None).x;
+        let size = ui.painter().measure_text(unit, small, None);
+        let at = Pos2::new(
+            name.min.x + lead + name_w + UNIT_GAP,
+            name.center().y - size.y * 0.5,
+        );
+        let color = style.palette.text_secondary;
+        ui.painter().text(at, unit, small, color, None);
+    }
     let no_room = UiOptions {
         padding: Vec2::ZERO,
         spacing: 0.0,
@@ -200,6 +222,14 @@ fn row(ui: &mut Ui, objects: &SceneObjects<'_>, change: &PlayChange) -> Option<b
     }
     ui.add_space(4.0);
     clicked.then_some(is_kept)
+}
+
+fn unit_of_several(field: &Field) -> &str {
+    match &field.kind {
+        Kind::Rotation => "\u{b0}",
+        Kind::Vector(_) => &field.unit,
+        _ => "",
+    }
 }
 
 /// In the place of both values: why the scene cannot have the new one.

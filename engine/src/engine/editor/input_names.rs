@@ -133,6 +133,7 @@ impl InputNameField<'_> {
             picture: None,
             note: None,
             waits: false,
+            behind: 0.0,
         };
         field.show(ui);
         if is_missing {
