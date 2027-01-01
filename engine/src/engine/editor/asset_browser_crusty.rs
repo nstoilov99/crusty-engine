@@ -444,7 +444,7 @@ fn handle_keyboard(
         if ui.ctx().memory.modal_windows_open() > 1 {
             return;
         }
-        if ui.ctx().input.key_pressed(Key::Enter) {
+        if ui.ctx().input.key_pressed_initial(Key::Enter) {
             confirm_delete(panel);
         } else if ui.ctx().input.key_pressed(Key::Escape) {
             panel.delete_confirmation = None;
@@ -462,7 +462,7 @@ fn handle_keyboard(
     let chosen = rows.iter().find(|row| Some(row.id) == primary);
     let chosen_folder = chosen.filter(|row| row.folder_count.is_some());
 
-    if ui.ctx().input.key_pressed(Key::Enter) {
+    if ui.ctx().input.key_pressed_initial(Key::Enter) {
         if let Some(folder) = chosen_folder {
             open_folder(panel, folder.path.clone());
             panel.selection.clear();
