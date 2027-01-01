@@ -32,8 +32,8 @@ use super::graph_editor::{
     GraphDomain, GraphEditorState, Renamed,
 };
 use super::graph_editor_crusty::{
-    anim_state_name, config_rows, inline_widget, is_changed, is_field_wrong, is_input_changed,
-    node_doc, pick_of, shown_label, start_values, variables_bar, variables_panel, DocResolvers,
+    anim_state_name, config_rows, inline_widget, is_changed, is_input_changed, node_doc, pick_of,
+    shown_label, start_values, variables_bar, variables_panel, DocResolvers, ErrorIndex,
     InlineKind, PendingField, TEXT_MID,
 };
 use super::graph_node_look::node_icon;
@@ -322,6 +322,7 @@ pub fn graph_details_panel(ui: &mut Ui, rect: Rect, ctx: GraphDetailsPanelCtx) {
     // the same-numbered node of the next graph that takes the document focus.
     let root = Id::new(("graph_details_dock", state.path.as_str()));
     let ctx = BodyCtx {
+        errors: ErrorIndex::of(state),
         registry,
         resolvers: DocResolvers {
             graphs: resolver,
@@ -396,6 +397,7 @@ fn shown_here(state: &GraphEditorState) -> Option<Renamed> {
 
 /// The read-only inputs the bodies draw against.
 pub(super) struct BodyCtx<'a> {
+    errors: ErrorIndex,
     pub registry: &'a NodeRegistry,
     resolvers: DocResolvers<'a>,
     mesh_assets: &'a [String],
@@ -880,7 +882,7 @@ fn value_row(
             ui.named_field(label, |ui| {
                 inline_widget(ui, state, ctx.registry, n.id, &field, 1.0, id)
             });
-            if is_field_wrong(state, n.id, key) {
+            if ctx.errors.is_field_wrong(n.id, key) {
                 let (round, width) = (st.rounding.widget, st.metrics.border);
                 let red = st.palette.danger_text;
                 ui.painter().rect_stroke(cell, round, width, red);
