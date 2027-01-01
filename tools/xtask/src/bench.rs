@@ -100,12 +100,13 @@ impl Project {
         *self == Self::This
     }
 
-    /// The folder that the client is started in, for a scene with this preset.
-    fn folder(self, preset: &str, out: &Path) -> Result<PathBuf, String> {
+    /// The folder that the client is started in, for a scene with this name and preset.
+    fn folder(self, scene: &str, preset: &str, out: &Path) -> Result<PathBuf, String> {
         let folder = match self {
             Self::This => return Ok(root().to_path_buf()),
             Self::Tests => {
-                let folder = out.join("tests");
+                // Each scene has its own, so that no copy takes away what another one needs.
+                let folder = out.join("projects").join(scene);
                 copy_files(&root().join("tests/visual/project"), &folder)?;
                 folder
             }
@@ -272,7 +273,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
 
     let mut folders = Vec::new();
     for scene in &scenes {
-        folders.push(scene.project.folder(&scene.preset, &out)?);
+        folders.push(scene.project.folder(&scene.name, &scene.preset, &out)?);
     }
 
     // Round by round, not scene by scene, so that a slow moment of the
@@ -692,9 +693,12 @@ mod tests {
     #[test]
     fn the_test_scenes_are_measured_in_a_copy() {
         let out = crate::project::scratch("bench-tests");
-        let folder = Project::Tests.folder("floor", &out).expect("copied");
-        for file in ["presets/floor.ron", "content/scenes/closed_rooms.scene"] {
-            assert!(folder.join(file).is_file(), "{file}");
+        let folder = |scene, preset| Project::Tests.folder(scene, preset, &out).expect("copied");
+        let (one, other) = (folder("one", "floor"), folder("other", "floor_67"));
+        assert!(one.join("presets/floor.ron").is_file());
+        assert!(other.join("presets/floor_67.ron").is_file());
+        for folder in [one, other] {
+            assert!(folder.join("content/scenes/closed_rooms.scene").is_file());
         }
         assert!(!root().join("tests/visual/project/presets").exists());
         let _ = fs::remove_dir_all(&out);

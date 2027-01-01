@@ -56,8 +56,13 @@ impl Tree {
     /// Whether a triangle before that with this number, counted from 1, has the same place.
     fn is_double(&self, point: &Point, number: u64) -> bool {
         let from = point.position.as_dvec3() + point.normal.as_dvec3() * 1e-4;
-        let hit = self.first_hit(from, -point.normal, 2e-4);
-        hit.is_some_and(|hit| hit.front && u64::from(hit.triangle) + 1 < number)
+        let mut is_double = false;
+        // As far to both sides, for the planes of two are not rounded alike.
+        self.walk(&Ray::new(from, -point.normal), 2e-4, |hit| {
+            is_double |= hit.front && u64::from(hit.triangle) + 1 < number;
+            2e-4
+        });
+        is_double
     }
 
     /// Whether the front of a surface is inside of something there.
@@ -83,16 +88,27 @@ impl Tree {
 mod tests {
     use crate::tree::tests::box_of;
     use crate::Tree;
-    use glam::Vec3;
+    use glam::{EulerRot, Quat, Vec3};
 
     #[test]
     fn two_surfaces_in_one_plane_have_the_points_of_one() {
         let boxes = [[3.0, 1.0, 1.0], [2.0, 2.0, 1.0]];
         let boxes = boxes.map(|size| box_of(Vec3::ZERO, size.into(), Vec3::ONE));
-        let points = Tree::new(boxes.concat()).points(0.05);
-        // The floor is 3 + 2 m² large, and 2 m² of that are in both.
-        let count = points.iter().filter(|it| it.normal.z < -0.5).count() as f32;
-        assert!((count / 400.0 - 5.0).abs() < 0.1, "{count}");
+        // Their corners are rounded, each box's in its own way.
+        let turn = Quat::from_euler(EulerRot::XYZ, 0.1, 0.2, 0.7);
+        let place = Vec3::new(211.3, -187.7, 31.9);
+        for (turn, place) in [(Quat::IDENTITY, Vec3::ZERO), (turn, place)] {
+            let mut all = boxes.concat();
+            for corner in all.iter_mut().flat_map(|it| &mut it.corners) {
+                *corner = turn * *corner + place;
+            }
+            let points = Tree::new(all).points(0.05);
+            // The floor is 3 + 4 m² large, and 2 m² of that are in both.
+            let down = turn * -Vec3::Z;
+            let floor = points.iter().filter(|it| it.normal.dot(down) > 0.9);
+            let count = floor.count() as f32;
+            assert!((count / 400.0 - 5.0).abs() < 0.1, "{count}");
+        }
     }
 
     #[test]

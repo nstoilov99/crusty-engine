@@ -61,9 +61,10 @@ struct Item {
     number: u32,
 }
 
-/// Two surfaces this close, in metres, are at the same place. Less than an `f32` tells apart some
-/// metres from the origin, and far more than what rounding does to a distance.
-const SAME: f64 = 1e-6;
+/// Two surfaces this close, in metres, are at the same place: what the rounding of their corners
+/// to `f32` does to one plane, some hundred metres from the origin. Less than how far off its
+/// surface a path starts.
+const SAME: f64 = 5e-5;
 
 impl Tree {
     pub fn new(triangles: Vec<Triangle>) -> Self {
@@ -115,8 +116,8 @@ impl Tree {
             (hit.distance.min(before) + SAME).min(until)
         });
         if !is_alone {
-            let same = first?.distance + SAME;
-            self.walk(&ray, same.min(until), |hit| {
+            let same = (first?.distance + SAME).min(until);
+            self.walk(&ray, same, |hit| {
                 first = first.filter(|it| it.triangle < hit.triangle).or(Some(hit));
                 same
             });
@@ -522,6 +523,21 @@ pub(crate) mod tests {
         for all in [all, [all[1], all[0]]] {
             let hit = Tree::new(all.to_vec()).first_hit(from, -Vec3::Z, 1.0);
             assert_eq!(hit.map(|it| it.triangle), Some(0));
+        }
+    }
+
+    /// One before them in the list that is a hair too far, though at the same place.
+    #[test]
+    fn nothing_beyond_the_end_counts() {
+        let at = |x: f32| {
+            triangle([Vec3::ZERO, Vec3::Y * 4.0, Vec3::Z * 4.0].map(|it| it + Vec3::X * x))
+        };
+        let all = vec![at(5.000_001), at(5.0), at(5.0)];
+        let from = DVec3::new(0.0, 1.0, 1.0);
+        for (until, expected) in [(5.0, 1), (6.0, 0)] {
+            let hit = Tree::new(all.clone()).first_hit(from, Vec3::X, until);
+            assert_eq!(hit, first_of_all(&all, from, Vec3::X, until));
+            assert_eq!(hit.map(|it| it.triangle), Some(expected));
         }
     }
 

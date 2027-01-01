@@ -6554,7 +6554,8 @@ The goal, the gate and what its words mean: `ROADMAP.md` ▸ M20.
 - **Light does not get through the edge between two triangles.** Both work out their common edge in the same way, in `f64`. So "no light" in a closed room is exactly 0, and not a little.
 - **The tracer gives the irradiance over π,** which is the unit of `ambient_above`: what a white surface sends.
 - **The sky of the reference is that of the game's ambient light,** with the extra light at night and the colour of sunny ground below the horizon. With the bare sky M20 would be held to another picture than today's.
-- **The colour of metal counts as none,** as the lighting pass has it, which gives metal no diffuse light.
+- **The colour of metal counts as none,** as the lighting pass has it for the sun and the lamps. So the reference leaves out what metal mirrors into a room. Today's indirect light is not so: it lights
+  metal like paint, until M20.4.
 - **Scenes of the bench without a baseline are only measured by name,** so that `bench --check` keeps working until the owner's PC has measured them.
 
 **Acceptance**
@@ -6562,7 +6563,7 @@ The goal, the gate and what its words mean: `ROADMAP.md` ▸ M20.
 | Line | Result |
 |---|---|
 | The known answers within 0.5% | Proven by tests: `a_plane_under_an_even_sky_gets_all_of_it`, and five times the first light in a closed ball with an albedo of 0.8 |
-| The tree finds what going through every triangle finds | Proven by a test with 100,000 seeded rays, 43,909 of them hits; on Linux and on Windows in CI |
+| The tree finds what going through every triangle finds | Proven by a test with 100,000 seeded rays, 43,909 of them hits; CI runs it on Linux and on Windows |
 | The test shader gives today's two colours | Proven on lavapipe, `the_frame_gives_todays_two_colors_at_any_point`, to 0.00001 |
 | No light in the closed room, some through a hole | Proven by `no_light_gets_into_a_closed_room_and_through_a_window_some_does`: exactly 0 in all three rooms; 6 to 21% of the outside's light behind the window |
 | What the sun's shadow lets in is written down | `docs/KNOWLEDGE.md` ▸ Light Reference Gotchas |
@@ -6576,6 +6577,7 @@ The goal, the gate and what its words mean: `ROADMAP.md` ▸ M20.
 **Deferred ledger**
 
 - **The times of the two new bench scenes** on the RTX 5080: with M20.2, which needs that PC anyway. Then `by_name` goes, and the baseline is made anew.
+- **`still::read` keeps the editor's save waiting** until it has read everything, also the textures. Only tests call it. Before M20.5 uses it beside an editor, it has to let go earlier.
 - **Lamps reach the reference without a falloff of the engine's own:** no test scene has one before M20.7.
 
 ---

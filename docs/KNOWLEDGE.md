@@ -2044,8 +2044,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   Where the room stands on the grid changes hardly anything. It is more than 100% as a wall that faces a low sun gets more light than flat ground. The points lie along the corners
   of the room. The table comes from `cargo test -p rust_engine --lib what_the_suns_shadow -- --nocapture`. It is written down and not held.
 - **Irradiance is given over π,** so a value compares with `ambient_above` directly. A path tracer from elsewhere gives π times as much.
-- **Two surfaces in one plane flicker on the screen, and in the tracer the one with the lower number counts.** Let boxes of different colours overlap by a centimetre instead.
-- **A path ends by chance only when it carries less than 5% of its light.** With more, a white closed room needs many times the samples for the same noise.
+- **Two surfaces in one plane flicker on the screen, and in the tracer the first in the list counts** (up to 0.05 mm apart). Let boxes of different colours overlap by a centimetre instead.
+- **A path that carries more than 5% of its light ends by chance only once in 100 times.** More often, and a white closed room needs many times the samples for the same noise.
+- **The reference gives metal no light to send on,** while today's frame lights metal like paint. They differ there for a reason.
 - **The rocks of the test scenes are copies of the big world's.** A test in `tools/big_world` says so when that makes other ones.
 - **The camera path of the village is made by a test,** `the_camera_path_of_the_bench_goes_along_a_street`. When the village changes, the test fails with the new text of the file.
 
