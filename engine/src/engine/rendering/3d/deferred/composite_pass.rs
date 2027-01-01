@@ -134,7 +134,7 @@ impl super::pass::DeferredPass for CompositePass {
     fn rebind(&mut self, inputs: &super::pass::PassInputs) -> Result<(), RenderError> {
         self.descriptor_set = Some(self.create_descriptor_set(
             inputs.descriptor_set_allocator.clone(),
-            inputs.hdr_target.clone(),
+            inputs.picture.clone(),
             inputs.bloom_result.clone(),
             inputs.luminance_1x1.clone(),
         )?);

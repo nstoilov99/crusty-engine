@@ -3338,6 +3338,10 @@ impl App {
         if self.editor.viewport.settings.shading == Shading::Wireframe {
             packet.show_wireframe();
         }
+        packet.post_processing.render_scale_percent = match &self.smoke {
+            Some(smoke) => smoke.render_scale_percent(),
+            None => self.editor.viewport.settings.render_scale_percent,
+        };
         packet.debug_view = self.core.current_debug_view;
         packet.outline = self.selection_outline(prepared.outline);
         self.core.frame_number += 1;
