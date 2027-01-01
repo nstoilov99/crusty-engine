@@ -13,6 +13,7 @@ use crate::paint::TextureId;
 /// For a script the swatch is the field itself, and the digits beside it are `code`.
 pub struct ColorField<'a> {
     id_source: &'a str,
+    title: &'a str,
     color: &'a mut Color,
     alpha: bool,
     mixed: [bool; 4],
@@ -40,6 +41,7 @@ impl<'a> ColorField<'a> {
     pub fn new(id_source: &'a str, color: &'a mut Color) -> Self {
         Self {
             id_source,
+            title: "",
             color,
             alpha: true,
             mixed: [false; 4],
@@ -47,6 +49,12 @@ impl<'a> ColorField<'a> {
             eyedropper: None,
             eyedropper_icon: None,
         }
+    }
+
+    /// See [`ColorPicker::title`].
+    pub fn title(mut self, title: &'a str) -> Self {
+        self.title = title;
+        self
     }
 
     /// See [`ColorPicker::alpha`].
@@ -83,6 +91,7 @@ impl<'a> ColorField<'a> {
         let mut out = ui.horizontal(|ui| {
             ui.set_spacing(GAP);
             let mut picker = ColorPicker::new(self.id_source, &mut *self.color)
+                .title(self.title)
                 .alpha(self.alpha)
                 .mixed(self.mixed)
                 .height(height)

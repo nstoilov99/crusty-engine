@@ -5,6 +5,7 @@ use crate::layer::Order;
 use crate::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 use crate::response::Response;
+use crate::text::Elide;
 use crate::ui_tree::WidgetKind;
 use crate::widgets::{
     Button, DragValue, Label, TextEdit, Tooltip, segmented_control, segmented_width,
@@ -32,6 +33,7 @@ struct PickerHsv {
 pub struct ColorPicker<'a> {
     color: &'a mut Color,
     id_source: String,
+    title: &'a str,
     alpha: bool,
     width: Option<f32>,
     height: Option<f32>,
@@ -59,9 +61,12 @@ const CHIP: f32 = 22.0;
 const CHIP_GAP: f32 = 4.0;
 const MAX_SWATCHES: usize = 22;
 const GRIP_H: f32 = 16.0;
+/// The same with a title in it.
+const TITLE_H: f32 = 24.0;
 const ROW_GAP: f32 = 6.0;
 /// The color from before and the one of now, side by side.
 const COMPARE_W: f32 = 52.0;
+const COMPARE_GAP: f32 = 2.0;
 /// The letter before a number.
 const LETTER_W: f32 = 12.0;
 /// Its height until it was drawn once.
@@ -122,6 +127,7 @@ impl<'a> ColorPicker<'a> {
         Self {
             color,
             id_source: id_source.into(),
+            title: "",
             alpha: true,
             width: None,
             height: None,
@@ -174,6 +180,12 @@ impl<'a> ColorPicker<'a> {
     /// The color stands for several, which differ in these of red, green, blue and alpha.
     pub fn mixed(mut self, mixed: [bool; 4]) -> Self {
         self.mixed = mixed;
+        self
+    }
+
+    /// What the color is of, at the top of the popup.
+    pub fn title(mut self, title: &'a str) -> Self {
+        self.title = title;
         self
     }
 
@@ -311,7 +323,12 @@ impl<'a> ColorPicker<'a> {
 
             // Grip drag (uses this frame's pre-layout position, so the
             // popup follows the pointer without a frame of lag).
-            let grip_rect = Rect::from_min_size(popup_pos, Vec2::new(popup_w, GRIP_H));
+            let grip_h = if self.title.is_empty() {
+                GRIP_H
+            } else {
+                TITLE_H
+            };
+            let grip_rect = Rect::from_min_size(popup_pos, Vec2::new(popup_w, grip_h));
             // The grip lives on the popup's floating area (and may sit
             // outside the panel's clip), so hit-test in that context.
             let (saved_area, saved_clip) = (ui.area(), ui.clip_rect());
@@ -369,7 +386,7 @@ impl<'a> ColorPicker<'a> {
                 ui.ctx_mut().memory.data_insert(pos_id, popup_pos);
             }
 
-            let body_pos = Pos2::new(popup_pos.x, popup_pos.y + GRIP_H);
+            let body_pos = Pos2::new(popup_pos.x, popup_pos.y + grip_h);
             let scratch_rect = Rect::from_min_size(body_pos, Vec2::new(popup_w, 600.0));
             let body_start_main = ui.ctx().paint.len();
             let overlay_start = ui.ctx().overlay_paint.len();
@@ -397,7 +414,7 @@ impl<'a> ColorPicker<'a> {
             // Tooltips of what is in it, which go over it.
             let tips: Vec<PaintCmd> = ui.ctx_mut().overlay_paint.drain(overlay_start..).collect();
             let popup_rect =
-                Rect::from_min_size(popup_pos, Vec2::new(popup_w, GRIP_H + used_h + 16.0));
+                Rect::from_min_size(popup_pos, Vec2::new(popup_w, grip_h + used_h + 16.0));
             ui.ctx_mut().overlay_paint.push(PaintCmd::Rrect(
                 RectShape::fill(
                     popup_rect,
@@ -409,8 +426,8 @@ impl<'a> ColorPicker<'a> {
                 )
                 .with_stroke(style.metrics.border, style.palette.stroke_strong),
             ));
-            // Grip bar: darker strip with a centered drag handle.
-            let grip_rect = Rect::from_min_size(popup_pos, Vec2::new(popup_w, GRIP_H));
+            // Grip bar: darker strip with the title, or a centered drag handle.
+            let grip_rect = Rect::from_min_size(popup_pos, Vec2::new(popup_w, grip_h));
             ui.ctx_mut()
                 .overlay_paint
                 .push(PaintCmd::Rrect(RectShape::fill(
@@ -419,7 +436,22 @@ impl<'a> ColorPicker<'a> {
                     style.palette.active,
                 )));
             let c = grip_rect.center();
-            for dy in [-2.0, 2.0] {
+            if !self.title.is_empty() {
+                let below = ui.ctx().paint.len();
+                let mut painter = ui.painter();
+                let title = painter.elide(self.title, font, popup_w - 16.0, Elide::End);
+                let high = painter.measure_text(&title, font, None).y;
+                let at = Pos2::new(grip_rect.min.x + 8.0, c.y - high * 0.5);
+                painter.text(at, &title, font, style.palette.text, None);
+                let title = ui.ctx_mut().paint.split_off(below);
+                ui.ctx_mut().overlay_paint.extend(title);
+            }
+            let lines: &[f32] = if self.title.is_empty() {
+                &[-2.0, 2.0]
+            } else {
+                &[]
+            };
+            for &dy in lines {
                 ui.ctx_mut().overlay_paint.push(PaintCmd::Line {
                     from: Pos2::new(c.x - 12.0, c.y + dy),
                     to: Pos2::new(c.x + 12.0, c.y + dy),
@@ -640,10 +672,7 @@ impl<'a> ColorPicker<'a> {
         if let Some(swatches) = self.swatches.as_deref_mut() {
             ui.separator();
             let save = ui.row(height, |ui| {
-                Label::new("Saved colors")
-                    .size(style.fonts.small)
-                    .color(text_dim)
-                    .show(ui);
+                Label::new("Saved colors").color(text_dim).show(ui);
                 ui.name_next("save swatch");
                 Button::add(ui, "Add Color")
                     .tooltip("Save this color")
@@ -726,21 +755,24 @@ impl<'a> ColorPicker<'a> {
             }
             ui.painter().rect_filled(place, 0.0, color);
         };
-        let edge = |ui: &mut Ui| {
+        let edge = |ui: &mut Ui, place: Rect| {
             ui.painter()
-                .rect_stroke(rect, style.rounding.small, 1.0, style.palette.stroke);
+                .rect_stroke(place, style.rounding.small, 1.0, style.palette.stroke);
         };
         let Some(before) = before else {
             swatch(ui, rect, *self.color);
-            edge(ui);
+            edge(ui, rect);
             return;
         };
-        let middle = rect.center().x;
-        let left = Rect::from_min_max(rect.min, Pos2::new(middle, rect.max.y));
-        let right = Rect::from_min_max(Pos2::new(middle, rect.min.y), rect.max);
-        swatch(ui, left, before);
-        swatch(ui, right, *self.color);
-        edge(ui);
+        // Apart, so that one sees two also where they are the same.
+        let half = ((rect.width() - COMPARE_GAP) * 0.5).floor();
+        let size = Vec2::new(half, rect.height());
+        let left = Rect::from_min_size(rect.min, size);
+        let right = Rect::from_min_size(Pos2::new(rect.max.x - half, rect.min.y), size);
+        for (place, color) in [(left, before), (right, *self.color)] {
+            swatch(ui, place, color);
+            edge(ui, place);
+        }
         ui.name_next("before");
         let (back, focused) = ui.interact_tab_stop(id.with("before"), left);
         let hex = format_hex(before.to_srgb_u8(), self.alpha);
