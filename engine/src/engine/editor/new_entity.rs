@@ -61,8 +61,7 @@ pub fn additions(assets: &AssetRegistry, world: &World) -> Vec<Addition> {
             NewEntity::Empty => "Empty Entity".to_string(),
             _ => entity.label().to_string(),
         },
-        // The same words as in Add Component, which will not add a second either.
-        blocked: (entity == NewEntity::Sky && has_sky).then_some("The scene has a Sky"),
+        blocked: (entity == NewEntity::Sky && has_sky).then_some("Already in the scene"),
         entity,
     });
     let filter = AssetFilter {
