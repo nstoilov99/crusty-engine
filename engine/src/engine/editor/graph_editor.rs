@@ -6518,14 +6518,35 @@ pub fn below_tools(top: f32, viewport: Vec2, view: impl FnOnce(Vec2) -> CanvasVi
 
 /// `view` moved by the least that cuts no node at an edge of the canvas, and leaves none under
 /// `tools`, a place at the top of it in pixels. Where moving is not enough the nodes get smaller,
-/// but stay readable. `start` is always in view; where it cannot be, the view stays.
+/// but stay readable. `start` is always in view; where it cannot be, it stays `view`. What `next`
+/// to it was in view stays there too, unless more nodes are cut then.
 pub fn with_whole_nodes(
     view: CanvasView,
     tools: Rect,
     viewport: Vec2,
     start: (Vec2, Vec2),
+    next: Option<(Vec2, Vec2)>,
     nodes: &[(Vec2, Vec2)],
 ) -> CanvasView {
+    let both = next.map(|next| {
+        let (min, max) = (Vec2::min, Vec2::max);
+        (min(start.0, next.0), max(start.1, next.1))
+    });
+    let views = both.into_iter().chain([start]);
+    let views = views.filter_map(|kept| least_cut(view, tools, viewport, kept, nodes));
+    views
+        .min_by_key(|(cut, _)| *cut)
+        .map_or(view, |(_, view)| view)
+}
+
+/// The view closest to `view` that has all of `kept` and cuts the fewest nodes, and how many.
+fn least_cut(
+    view: CanvasView,
+    tools: Rect,
+    viewport: Vec2,
+    kept: (Vec2, Vec2),
+    nodes: &[(Vec2, Vec2)],
+) -> Option<(usize, CanvasView)> {
     const STEP: f32 = 12.0;
     /// Free between a node and the edge, in pixels.
     const FREE: f32 = 16.0;
@@ -6538,9 +6559,9 @@ pub fn with_whole_nodes(
         let (min, max) = (node.min - canvas.min, canvas.max - node.max);
         min.x.min(min.y).min(max.x).min(max.y) >= FREE
     };
-    // How many are cut, or `None` if the start is.
+    // How many are cut, or `None` if what is kept is.
     let cut = |view: &CanvasView| {
-        let first = on_screen(view, start);
+        let first = on_screen(view, kept);
         let is_cut = |node: &&(Vec2, Vec2)| {
             let node = on_screen(view, **node);
             let is_seen = node.intersect(canvas).is_valid();
@@ -6569,12 +6590,12 @@ pub fn with_whole_nodes(
                 best = Some((count, tried));
             }
             if count == 0 {
-                return tried;
+                return best;
             }
         }
         zoom *= 0.95;
         if zoom < READABLE_ZOOM {
-            return best.map_or(view, |(_, best)| best);
+            return best;
         }
     }
 }
@@ -10771,7 +10792,7 @@ mod rule_scope_tests {
             zoom: 1.0,
         };
         let open = |nodes: &[_]| {
-            let view = with_whole_nodes(view, tools, size, start, nodes);
+            let view = with_whole_nodes(view, tools, size, start, None, nodes);
             let screen = |p: Vec2| (p - view.pan) * view.zoom;
             nodes
                 .iter()
@@ -10792,6 +10813,10 @@ mod rule_scope_tests {
         let moved = open(&[start, edge]);
         let (min, max) = moved[1];
         assert!(max.x <= size.x - 16.0 || min.x >= size.x, "{moved:?}");
+        // What comes after the start does not leave it.
+        let after = with_whole_nodes(view, tools, size, start, Some(corner), &[start, corner]);
+        let corner = (corner.0 - after.pan, corner.1 - after.pan);
+        assert!(whole_at(&corner) && corner.0.y >= 16.0, "{corner:?}");
         let low = Vec2::new(800.0, 100.0);
         assert_eq!(below_tools(40.0, low, whole).pan, whole(low).pan);
     }

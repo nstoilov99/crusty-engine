@@ -3586,7 +3586,7 @@ fn draw_and_interact(
                     Pos2::new(size.x, tools),
                 );
                 let view = opening_view(content, start, next, &boxes, size, tools);
-                let view = with_whole_nodes(view, corner, size, start, &boxes);
+                let view = with_whole_nodes(view, corner, size, start, next, &boxes);
                 state.opened = Some((view, size));
                 *frame_request = Some(view);
             }
