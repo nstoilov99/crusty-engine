@@ -24,6 +24,6 @@
     (frame: 97, do: Click(widget: "dock/inspector/Rigid Body")),
     (frame: 100, do: MoveTo(Widget("dock/inspector/playing"))),
     (frame: 103, do: AssertWidget(widget: "dock/inspector/Rigid Body/state")),
-    (frame: 104, do: AssertWidget(widget: "status/unsaved", text: "0 unsaved")),
+    (frame: 104, do: AssertWidget(widget: "status/unsaved", exists: false)),
     (frame: 104, do: Capture("paused")),
 ])

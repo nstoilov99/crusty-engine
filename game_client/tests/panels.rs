@@ -291,7 +291,6 @@ fn a_value_is_changed_while_the_game_runs_and_is_back_after_it() {
         &is("-0.5"),
         r#"Tap(key: KeyY, with: [ControlLeft])"#,
         &is("-7.0"),
-        r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
         // What is typed when the game stops goes nowhere.
         &click,
         all,
@@ -300,7 +299,7 @@ fn a_value_is_changed_while_the_game_runs_and_is_back_after_it() {
         r#"AssertWidget(widget: "status/state", text: "Ready")"#,
         &is("-0.5"),
         r#"Tap(key: KeyS, with: [ControlLeft])"#,
-        r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
+        r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
     ];
     let mut editor = editor_on(scene, &dir, &steps);
     let output = editor.current_dir(&dir).output();

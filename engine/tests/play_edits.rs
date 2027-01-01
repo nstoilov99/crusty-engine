@@ -461,9 +461,9 @@ fn a_part_of_an_instance_gets_one_override() {
     assert_eq!((scene.overrides(root), scene.intensity(bulb)), (1, 6.0));
 }
 
-/// Physics makes a new body when one of these changes, and all that moved would jump.
+/// Physics makes these bodies again, for an undo as for the edit: the editor asks which.
 #[test]
-fn what_a_body_is_made_of_cannot_be_changed() {
+fn what_a_body_is_made_of_can_be_changed() {
     let body = r#"(type: "Transform"),(type: "RigidBody"),(type: "Collider"),"#;
     let mut scene = Scene::new("body", &[], &entity("Box", 1, None, body));
     scene.play();
@@ -473,10 +473,10 @@ fn what_a_body_is_made_of_cannot_be_changed() {
         ("Collider", field("friction"), one),
         ("Transform", field("position"), glam::Vec3::ONE.to_value()),
     ] {
-        let refused = scene.try_step(change(id(1), key, path, value));
-        assert!(refused.is_err(), "{key}");
+        let done = scene.try_step(change(id(1), key, path, value));
+        assert!(done.is_ok(), "{key}: {done:?}");
     }
-    assert!(scene.stop().is_empty());
+    assert_eq!(scene.stop().len(), 3);
 }
 
 /// Values change, and nothing comes or goes.

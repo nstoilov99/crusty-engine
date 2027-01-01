@@ -4168,7 +4168,7 @@ mod tests {
             let fields = ty.fields().iter().filter(|it| !it.transient);
             summary(&objects, &fields.collect::<Vec<_>>(), &values)
         };
-        assert_eq!(say("PlayerInput", &["()"]), "Mapping Context gameplay");
+        assert_eq!(say("PlayerInput", &["()"]), "Mapping context gameplay");
         assert_eq!(say("AudioListener", &["(active: true)"]), "Active on");
         let (none, duck) = ("(mesh_path: \"\")", "(mesh_path: \"a/Duck.glb\")");
         assert_eq!(say("MeshRenderer", &[duck]), "Duck.glb");

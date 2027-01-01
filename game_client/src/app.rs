@@ -6206,6 +6206,7 @@ impl App {
         };
         let before = BeforeEdit::of(doc.world, moved.into_values().collect());
         let result = change(&mut doc, edits);
+        // Not undone: Stop brings the scene back, and with it the bodies.
         let (world, resources) = self.core.game_world.world_and_resources_mut();
         if let Some(physics) = resources.get_mut::<PhysicsWorld>() {
             before.make_bodies(physics, world);

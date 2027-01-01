@@ -1361,7 +1361,6 @@ fn key_field(
         .show_full(ui);
     let typed_wrong = (text != key).then(|| wrong_key(&text)).flatten();
     if let Some(wrong) = typed_wrong.as_deref().or(wrong) {
-        let style = ui.style();
         crusty_gui::widgets::warning_sign(ui, room);
         if edit.focused || ui.contains_pointer(room) {
             show_tooltip_for(ui, room, wrong);
@@ -1677,7 +1676,6 @@ fn open_cell(ui: &mut Ui, open: &mut OpenCell, field: &Field) -> Option<Leave> {
         .show_full(ui);
     open.has_keys = edit.focused || is_new;
     if let Some(wrong) = &open.wrong {
-        let style = ui.style();
         crusty_gui::widgets::warning_sign(ui, room);
         show_tooltip_for(ui, room, wrong);
     }
