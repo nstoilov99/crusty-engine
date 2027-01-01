@@ -185,7 +185,7 @@ mod tests {
     fn help_has_each_command_with_its_words_in_one_column() {
         let said = answer("help").remove(0).text;
         let rows: Vec<&str> = said.lines().collect();
-        let rows = &rows[1..rows.len() - 1];
+        let rows = &rows[..rows.len() - 1];
         let system = ConsoleCommandSystem::new();
         assert_eq!(rows.len(), system.registry.all_commands().count());
         let clear = rows.iter().find(|it| it.starts_with("clear")).unwrap();
