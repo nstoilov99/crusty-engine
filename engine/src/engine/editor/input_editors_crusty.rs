@@ -203,10 +203,10 @@ fn other_file(ui: &mut Ui, path: &str, old: Option<&str>) -> bool {
     let width = ui.available_size().x;
     let suffix = match old {
         Some(old) => format!(
-            " still uses “{}”. Open it to rename it there.",
+            " still uses “{}”.\nOpen it to rename it there.",
             pretty_name(old)
         ),
-        None => " uses it too. Open it to rename it there.".into(),
+        None => " uses it too.\nOpen it to rename it there.".into(),
     };
     let shown = super::row_layout::cut_path(ui, path, font, width);
     let name = ui.painter().measure_text(&shown, font, None);
@@ -467,7 +467,9 @@ fn left_side(
     };
     let id = Id::new("input list");
     ui.run_at(area, Direction::TopDown, id, options, |ui| {
+        ui.set_spacing(0.0);
         super::settings_crusty::page_title(ui, "Input");
+        ui.set_spacing(GAP);
         list_heading(ui, page, "Actions", Named::NewAction);
         SearchField::new(&mut page.search, "Search actions and keys")
             .name("search actions")

@@ -31,8 +31,6 @@ use crate::engine::input::value::InputValueType;
 const FOLD_W: f32 = 22.0;
 /// From the left edge to the middle of its chevron, as in the headers on the page.
 const FOLD_X: f32 = 6.0;
-/// From there to the text beside it.
-const FOLD_TEXT: f32 = 16.0;
 
 /// For the longest name of a stick, and the arrow of its list.
 const SLOT_W: f32 = 140.0;
@@ -166,13 +164,8 @@ pub(super) fn binding_row(
         }
     }
     if is_open {
-        ui.horizontal(|ui| {
-            ui.add_space(FOLD_TEXT);
-            ui.vertical(|ui| {
-                ui.named("details", |ui| {
-                    details(ui, id, binding, value_type, icons, goes_to)
-                });
-            });
+        ui.named("details", |ui| {
+            details(ui, id, binding, value_type, icons, goes_to)
         });
         ui.add_space(PAD);
     }

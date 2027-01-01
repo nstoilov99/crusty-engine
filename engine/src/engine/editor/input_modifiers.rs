@@ -215,6 +215,7 @@ fn stick_dead_zone(
     ui.named(&(at.unwrap_or(0) + 1).to_string(), |ui| {
         let start = ui.cursor();
         FormRow::new(label)
+            .indent(16.0)
             .label_width(LABEL_W)
             .max_field(FIELD_W)
             .help(modifier_help(&NEW_DEAD_ZONE))
@@ -240,6 +241,8 @@ fn modifier_rows(
     shape: ZoneShape,
 ) {
     if is_dead_zone(it) {
+        Note::new("Dead zone").show(ui);
+        ui.add_space(PAD);
         return zone_rows(ui, it, shape, goes_here);
     }
     let [label, help] = [modifier_label(it), modifier_help(it)];
@@ -400,6 +403,7 @@ fn zone_rows(ui: &mut Ui, zone: &mut InputModifier, shape: ZoneShape, goes_here:
     ui.named("Dead zone", |ui| {
         for (i, (name, value)) in [("Inner", lower), ("Outer", upper)].into_iter().enumerate() {
             let mut row = FormRow::new(name)
+                .indent(16.0)
                 .label_width(LABEL_W)
                 .max_field(FIELD_W)
                 .no_reset();

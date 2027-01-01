@@ -351,6 +351,9 @@ impl InputPage {
         };
         if from != target {
             if let Some(users) = &self.users {
+                // After a revert or undo, the same source name can be renamed again.
+                // The new scan supersedes any previous list of its closed files.
+                self.remaining.retain(|usage| usage.from != from);
                 for usage in &mut self.remaining {
                     if usage.to == from {
                         usage.to = target.clone();
