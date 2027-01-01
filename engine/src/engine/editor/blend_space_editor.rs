@@ -205,6 +205,42 @@ struct Played {
     index: Vec<usize>,
 }
 
+/// A number of a sample by which the list can be in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortBy {
+    X,
+    Y,
+    Rate,
+}
+
+/// The samples of `doc` in the order of `sort`, the largest first where it says so. Each is
+/// its place in the document, which is its number less one: that stays. Two with one value
+/// stay as they are in the document.
+pub fn sorted_rows(doc: &BlendSpaceDoc, sort: Option<(SortBy, bool)>) -> Vec<usize> {
+    let mut rows: Vec<usize> = (0..doc.samples.len()).collect();
+    // A line has no second axis to go by.
+    let sort = sort.filter(|(by, _)| *by != SortBy::Y || doc.is_2d());
+    if let Some((by, is_down)) = sort {
+        let value = |at: &usize| {
+            let sample = &doc.samples[*at];
+            match by {
+                SortBy::X => sample.x,
+                SortBy::Y => sample.y,
+                SortBy::Rate => sample.rate_scale,
+            }
+        };
+        rows.sort_by(|a, b| {
+            let order = value(a).total_cmp(&value(b));
+            if is_down {
+                order.reverse()
+            } else {
+                order
+            }
+        });
+    }
+    rows
+}
+
 /// What a numeric field did this frame (see [`BlendSpaceEditorState::numeric_event`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FieldEvent {
@@ -251,6 +287,10 @@ pub struct BlendSpaceEditorState {
     pub table_height: Option<f32>,
     /// The sample that was chosen on the line or the map: its row comes into view.
     pub reveal: Option<usize>,
+    /// The heading of the list that was clicked, and whether the largest is first.
+    pub sort: Option<(SortBy, bool)>,
+    /// The rows as they were last put in order, see [`rows`](Self::rows).
+    order: Vec<usize>,
     /// The files that have the blend space in them, and the frame in which they were
     /// last listed.
     pub used_by: Users,
@@ -317,6 +357,8 @@ impl BlendSpaceEditorState {
             wants_clip: None,
             table_height: None,
             reveal: None,
+            sort: None,
+            order: Vec::new(),
             used_by: Users::default(),
             menu: None,
             shown: false,
@@ -473,6 +515,25 @@ impl BlendSpaceEditorState {
         let first = samples.iter().position(|s| s.clip.is_empty())?;
         let missing = samples.iter().filter(|s| s.clip.is_empty()).count();
         (!is_wrong).then_some((first, missing))
+    }
+
+    /// A click on a heading of the list: the smallest first, then the largest, then the
+    /// order of the file again.
+    pub fn sort_by(&mut self, by: SortBy) {
+        self.sort = match self.sort {
+            Some((now, false)) if now == by => Some((by, true)),
+            Some((now, true)) if now == by => None,
+            _ => Some((by, false)),
+        };
+    }
+
+    /// The rows of the list, see [`sorted_rows`]. `holds`: somebody drags or types, and no
+    /// row leaves the pointer or the caret for that.
+    pub fn rows(&mut self, holds: bool) -> Vec<usize> {
+        if !holds || self.order.len() != self.doc.samples.len() {
+            self.order = sorted_rows(&self.doc, self.sort);
+        }
+        self.order.clone()
     }
 
     /// Goes to the first sample without a clip, and opens its list.
@@ -966,6 +1027,42 @@ mod tests {
         doc.samples
             .push(BlendSample::new(1.0, 0.5, "anims/run.anim"));
         BlendSpaceEditorState::from_doc(doc, "blendspaces/t.blendspace")
+    }
+
+    #[test]
+    fn a_heading_puts_the_rows_in_order_and_the_samples_keep_their_places() {
+        let mut s = state();
+        s.doc
+            .samples
+            .push(BlendSample::new(0.4, 0.0, "anims/walk.anim"));
+        s.doc.samples[0].rate_scale = 2.0;
+        assert_eq!(s.rows(false), [0, 1, 2]);
+        s.sort_by(SortBy::X);
+        assert_eq!(s.rows(false), [0, 2, 1]);
+        s.sort_by(SortBy::X);
+        assert_eq!(s.rows(false), [1, 2, 0]);
+        // The third click is the order of the file again.
+        s.sort_by(SortBy::X);
+        assert_eq!((s.sort, s.rows(false)), (None, vec![0, 1, 2]));
+        s.sort_by(SortBy::Rate);
+        assert_eq!(
+            s.rows(false),
+            [1, 2, 0],
+            "two of one rate stay as in the file"
+        );
+        // A line has no second axis.
+        s.sort = Some((SortBy::Y, true));
+        assert_eq!(s.rows(false), [0, 1, 2]);
+        // While somebody types no row leaves the caret, and a new sample is there at once.
+        s.sort = Some((SortBy::X, false));
+        assert_eq!(s.rows(false), [0, 2, 1]);
+        s.doc.samples[0].x = 9.0;
+        assert_eq!(s.rows(true), [0, 2, 1]);
+        assert_eq!(s.rows(false), [2, 1, 0]);
+        s.doc
+            .samples
+            .push(BlendSample::new(0.1, 0.0, "anims/walk.anim"));
+        assert_eq!(s.rows(true), [3, 2, 1, 0]);
     }
 
     #[test]

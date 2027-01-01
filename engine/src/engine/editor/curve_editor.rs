@@ -635,6 +635,9 @@ pub struct CurveEditorState {
     pub value_step: f32,
     pub saved: CurveDoc,
     pub overlapping: Vec<KeyRef>,
+    /// The keys that lie on the selected one in the plot, with it, as the plot last drew
+    /// them: Tab goes through these. Empty where it lies alone.
+    pub pile: Vec<KeyRef>,
     pub colors: std::collections::HashMap<String, crusty_gui::math::Color>,
     pub scrubbing: bool,
     /// Where the key context menu was opened, in screen pixels. `Some` for as
@@ -700,6 +703,7 @@ impl CurveEditorState {
             time_step: SNAP_TIME,
             value_step: SNAP_VALUE,
             overlapping: Vec::new(),
+            pile: Vec::new(),
             colors: Default::default(),
             scrubbing: false,
             menu_anchor: None,
@@ -877,6 +881,30 @@ impl CurveEditorState {
     /// -key caller (tooltip, tests, the host's Edit menu) asks for.
     pub fn selected_key(&self) -> Option<KeyRef> {
         self.selection.first().map(|i| (self.selected_track, *i))
+    }
+
+    /// Goes to the next of the keys that lie on one another, or with `back` to the one
+    /// before: after the last one comes the first. If none of them is selected, to that of
+    /// the selected track, which is the one that is seen.
+    pub fn cycle_pile(&mut self, mut pile: Vec<KeyRef>, back: bool) {
+        pile.sort_unstable();
+        let count = pile.len();
+        let selected = self.selected_key();
+        let next = match pile.iter().position(|key| Some(*key) == selected) {
+            _ if count == 0 => return,
+            Some(at) if back => (at + count - 1) % count,
+            Some(at) => (at + 1) % count,
+            None => {
+                let seen = pile
+                    .iter()
+                    .position(|(track, _)| *track == self.selected_track);
+                seen.unwrap_or(0)
+            }
+        };
+        let (track, index) = pile[next];
+        self.selected_track = track;
+        self.select_only(index);
+        self.overlapping = pile;
     }
 
     pub fn is_selected(&self, index: usize) -> bool {
@@ -1807,6 +1835,32 @@ mod tests {
 
     fn state() -> CurveEditorState {
         CurveEditorState::from_doc(doc(), "curves/test.curve")
+    }
+
+    #[test]
+    fn tab_goes_around_the_keys_that_lie_on_one_another() {
+        let mut d = doc();
+        let mut lean = Track::new("lean", "Lean");
+        lean.keys = d.tracks[0].keys.clone();
+        d.tracks.push(lean);
+        let mut s = CurveEditorState::from_doc(d, "curves/test.curve");
+        let pile = vec![(1, 0), (0, 0)];
+        // None of them is selected: that of the selected track first.
+        s.selected_track = 1;
+        s.select_only(2);
+        s.cycle_pile(pile.clone(), false);
+        assert_eq!(s.selected_key(), Some((1, 0)));
+        assert_eq!(s.overlapping, [(0, 0), (1, 0)]);
+        s.cycle_pile(pile.clone(), false);
+        assert_eq!(s.selected_key(), Some((0, 0)));
+        s.cycle_pile(pile.clone(), false);
+        assert_eq!(s.selected_key(), Some((1, 0)));
+        s.cycle_pile(pile.clone(), true);
+        assert_eq!(s.selected_key(), Some((0, 0)));
+        s.cycle_pile(pile, true);
+        assert_eq!(s.selected_key(), Some((1, 0)));
+        s.cycle_pile(Vec::new(), false);
+        assert_eq!(s.selected_key(), Some((1, 0)));
     }
 
     #[test]

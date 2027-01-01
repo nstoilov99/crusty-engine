@@ -15,7 +15,7 @@ use crusty_gui::widgets::{
 
 use super::clip::{ClipDoc, Grab};
 use super::facts;
-use super::timeline::{time_in_words, Seen, Timeline, RULER_H};
+use super::timeline::{time_in_words, Seen, Timeline, BAR_H, RULER_H};
 use super::transport::{time_field, Transport, Wish, STEP, TIME_W};
 use super::{in_place, note, read_again, split_bar, top_note, Panel};
 use crate::engine::assets::asset_type::AssetType;
@@ -96,7 +96,8 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc, mut panel: Panel)
 
 fn canvas(ui: &mut Ui, room: Rect, doc: &mut ClipDoc, panel: &mut Panel) {
     let (bar, below) = split_bar(ui, room);
-    let height = RULER_H + LANES as f32 * LANE_H + 10.0;
+    // Under the last lane the bar of a zoomed line has room: it covers no marker.
+    let height = RULER_H + LANES as f32 * LANE_H + 5.0 + BAR_H;
     let edge = below.max.y - height.min(below.height() * 0.5);
     let view = Rect::from_min_max(below.min, Pos2::new(below.max.x, edge));
     let line = Rect::from_min_max(Pos2::new(below.min.x, edge), below.max);
@@ -177,8 +178,10 @@ fn timeline(ui: &mut Ui, rect: Rect, doc: &mut ClipDoc) {
         rect,
         length: doc.length(),
         seen: doc.seen,
+        // The arrow keys step through these, and a marker is at one.
+        frame: Some(STEP),
     };
-    line.paint_ruler(ui, doc.now);
+    line.paint_ruler(ui, doc.now, palette.window);
     let before = ui.clip_rect();
     ui.set_clip(rect.intersect(before));
     ui.ctx_mut().paint.push(PaintCmd::PushClip(rect));
@@ -429,9 +432,9 @@ fn details(ui: &mut Ui, doc: &mut ClipDoc, panel: &mut Panel, to_name: Option<us
         ("Frames (30 fps)", frames.to_string()),
         ("Bones that move", bones),
     ];
-    facts::about(ui, &facts);
     let nothing = "Nothing yet. Choose this clip in an animation graph or a blend space.";
     facts::used_by(ui, &doc.path, nothing, panel);
+    facts::about(ui, &facts);
 }
 
 fn clip_row(ui: &mut Ui, doc: &mut ClipDoc) {
@@ -506,13 +509,14 @@ fn markers(ui: &mut Ui, doc: &mut ClipDoc, panel: &Panel, to_name: Option<usize>
 /// Returns whether it is to be deleted.
 fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named: bool) -> bool {
     let style = ui.style();
-    let (height, pad) = (style.metrics.control_height, style.spacing.padding);
+    let height = style.metrics.control_height;
     let fields = ui.allocate(Vec2::new(ui.available_size().x, height));
-    // The fields are where those of all rows are, and the mark is beside them. The fill of the
-    // one that is chosen is seen around its fields.
+    // The fields are where those of all rows are. The ground of the row goes from edge to
+    // edge of the part, as its bar does: it does not end somewhere beside the fields.
+    let part = ui.clip_rect();
     let row = Rect::from_min_max(
-        fields.min - Vec2::new(pad, ROW_EDGE),
-        fields.max + Vec2::new(0.0, ROW_EDGE),
+        Pos2::new(part.min.x, fields.min.y - ROW_EDGE),
+        Pos2::new(part.max.x, fields.max.y + ROW_EDGE),
     );
     let id = Id::new(("marker row", &doc.path, doc.shown(), at));
     ui.name_next("row");
@@ -545,10 +549,14 @@ fn marker_row(ui: &mut Ui, doc: &mut ClipDoc, at: usize, panel: &Panel, is_named
         let field = field.request_focus(is_named);
         (moved, field.show_full(ui))
     });
-    // Its picture is 8 px behind the name.
-    let end = Pos2::new(place.max.x + 6.0, place.min.y);
-    let end = Rect::from_min_size(end, Vec2::new(20.0, height));
-    let is_shown = doc.selected() == Some(at) || ui.contains_pointer(row);
+    // In the column at the end, where every row has its arrow back or its bin.
+    let end = Rect::from_min_size(
+        Pos2::new(place.max.x, place.min.y),
+        Vec2::new(END_W, height),
+    );
+    // While somebody types, only the row of the caret has it: the pointer rests anywhere.
+    let is_typing = ui.ctx().text_was_focused();
+    let is_shown = doc.selected() == Some(at) || (!is_typing && ui.contains_pointer(row));
     let is_deleted = in_place(ui, id.with("end"), end, |ui| {
         ui.name_next("delete");
         let color = match ui.contains_pointer(end) {

@@ -695,15 +695,13 @@ fn rename_preserves_row_order_and_undo() {
 }
 
 #[test]
-fn the_key_has_a_column_while_there_is_room_until_the_user_chooses() {
+fn the_key_has_a_column_until_the_user_takes_it_out() {
     let mut tab = open("key_column", ABILITIES);
-    assert!(tab.state.shows_key(true));
-    assert!(!tab.state.shows_key(false));
-    // What was chosen in "Columns" stays, in a wide tab and in a narrow one.
-    tab.state.show_key(true);
-    assert!(tab.state.shows_key(false));
+    assert!(tab.state.shows_key());
     tab.state.show_key(false);
-    assert!(!tab.state.shows_key(true));
+    assert!(!tab.state.shows_key());
+    tab.state.show_key(true);
+    assert!(tab.state.shows_key());
 }
 
 #[test]

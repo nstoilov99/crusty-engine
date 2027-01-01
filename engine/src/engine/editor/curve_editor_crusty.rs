@@ -109,8 +109,8 @@ const MARQUEE_FILL_ALPHA: f32 = 0.08;
 const LOOP_LINE_ALPHA: f32 = 0.35;
 /// How much of the darkest ground lies on the plot behind the end of the curve.
 const PAST_END_ALPHA: f32 = 0.5;
-/// A ghost arm (a key whose mode is derived, not hand-set) against a real one.
-const GHOST_ARM_ALPHA: f32 = 0.55;
+/// The letters of the name at the end of a curve.
+const NAME_FONT: f32 = 12.0;
 
 /// What the panel wants the host to do after the frame. Save is the host's
 /// job — only it can reach the plan/curve caches a written `.curve` invalidates
@@ -181,11 +181,13 @@ pub fn curve_editor_panel(
 
     let path = state.path.clone();
     let file = FileMenu::new(&path, assets);
+    // Play has its key in the tooltip of its button: the plot says how to move in it.
     let mut hints = vec![
         ("", "Double-click to add a key"),
         ("", "Right-click a key for its shape"),
+        ("", "Middle-drag to pan"),
+        ("", "Scroll to zoom"),
         ("Shift", "Select more"),
-        ("Space", "Play or pause"),
         ("F", "Fit"),
     ];
     // The hints of a key are for one that can be changed. Why these cannot is said once,
@@ -195,6 +197,19 @@ pub fn curve_editor_panel(
         .is_some_and(|track| state.is_locked(track))
     {
         hints.drain(..2);
+    }
+    // Of the keys that lie on the selected one only one is seen.
+    let next = format!("Next of {} keys", state.pile.len());
+    if state.pile.len() > 1 {
+        hints.insert(0, ("Tab", &next));
+    }
+    // Tab goes through them while the plot has the keys, and not on to a button.
+    let has_plot_keys = focused
+        && !ui.ctx().text_was_focused()
+        && !ui.ctx().input_blocked_by_modal()
+        && ui.ctx().memory.focused_widget.is_none();
+    if let Some(back) = take_tab(ui, has_plot_keys && state.pile.len() > 1) {
+        state.cycle_pile(state.pile.clone(), back);
     }
     let frame = DocumentFrame {
         path: &path,
@@ -315,6 +330,17 @@ pub fn curve_editor_panel(
         handle_panel_keys(ui, state, handle_shortcuts, &mut out);
     }
     out
+}
+
+/// Takes a press of Tab out of this frame where `is_ours`, so that it goes to no widget.
+/// Returns whether Shift was down: the way back.
+fn take_tab(ui: &mut Ui, is_ours: bool) -> Option<bool> {
+    if !is_ours {
+        return None;
+    }
+    let presses = &mut ui.ctx_mut().input.key_presses;
+    let tab = presses.iter().position(|press| press.key == UiKey::Tab)?;
+    Some(presses.remove(tab).modifiers.contains(Modifiers::SHIFT))
 }
 
 /// What Details say about a locked track, beside the key that unlocks it. Returns whether
@@ -446,11 +472,14 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             true => "Add a key after zero to set a length".to_string(),
             false => format!("Unlock {} to change the length", locked_names(state)),
         };
+        // As every value that cannot be changed here, and below it what to do about it.
+        let text = format!("{duration:.3}");
         row.show(ui, |ui| {
-            ReadSlot::new(&format!("{duration:.3} s"))
-                .why(&why)
-                .show(ui)
+            let slot = ReadSlot::number(&text, "s").why(&why);
+            slot.width(ui.available_size().x).show(ui)
         });
+        ui.name_next("length note");
+        Note::new(&why).show(ui);
     }
     let start = state.adding_track && state.new_track.is_empty() && !ui.ctx().text_focused();
     if state.adding_track {
@@ -492,6 +521,10 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
         let left = (value.min.x + 6.0).min(value.max.x - width).max(row.min.x);
         let color = st.palette.text_secondary;
         super::pick_list::line_text(ui, left, row, value.max.x - left, &text, color);
+        // One head for both columns: the names begin where this word does.
+        let (name, _) = track_cells(row, h);
+        let room = (left - NAME_GAP - name.min.x).max(1.0);
+        super::pick_list::line_text(ui, name.min.x, row, room, "Track", color);
     }
     let (mut delete, mut rename) = (None, None);
     for i in 0..state.doc.tracks.len() {
@@ -790,7 +823,7 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
                     if choice.hovered {
                         ui.tooltip_for(
                             choice.rect,
-                            "Pick this key\nTab goes through them while the pointer is on the keys",
+                            "Pick this key\nTab in the plot goes through them",
                         );
                     }
                     if choice.clicked {
@@ -1060,14 +1093,15 @@ fn plot(
                     let menu = interact(ui, scope, s, state);
                     ui.set_clip(full);
                     let tag = playhead_tag(ui, scope, s, state);
-                    draw_axes(
-                        ui,
-                        scope,
-                        state.value_px,
-                        s,
-                        &st,
-                        tag.as_ref().map(|it| it.0),
-                    );
+                    // Where the curves end: the bar of the ruler is there.
+                    let length = state.doc.duration();
+                    let end =
+                        (length > 0.0).then(|| to_screen(scope, state.value_px, length, 0.0).x);
+                    let taken = Taken {
+                        tag: tag.as_ref().map(|it| it.0),
+                        end,
+                    };
+                    draw_axes(ui, scope, state.value_px, s, &st, taken);
                     ui.ctx_mut().paint.push(PaintCmd::PushClip(plot));
                     draw_loop_extent(ui, scope, s, state, &st);
                     draw_snap_guides(ui, scope, s, state, &st);
@@ -1184,7 +1218,33 @@ fn nice_step(min: f32) -> f32 {
 
 /// The grid, the ruler of time along the top and the values down the left edge. `tag` is
 /// where the time of the playhead is: no other number is under it.
-fn draw_axes(ui: &mut Ui, scope: &CanvasScope, vpu: f32, s: f32, st: &Style, tag: Option<Rect>) {
+/// What is in the ruler beside the numbers of its steps, which give way to it.
+struct Taken {
+    /// The time of the playhead.
+    tag: Option<Rect>,
+    /// The bar at the end of the curves, across.
+    end: Option<f32>,
+}
+
+/// Where the number of a step of the ruler begins, if it has room: after its line at `x`,
+/// and 6 px clear of the bar at `end` where the step is the end. A number that the bar would
+/// cut is left out.
+fn tick_label(x: f32, width: f32, end: Option<f32>, s: f32) -> Option<f32> {
+    let from = x + 4.0 * s;
+    let Some(end) = end else {
+        return Some(from);
+    };
+    // The bar is 2 px wide.
+    let bar = (end - s, end + s);
+    if (x - end).abs() <= s {
+        return Some(bar.1 + 6.0 * s);
+    }
+    let is_cut = from - 6.0 * s < bar.1 && from + width + 6.0 * s > bar.0;
+    (!is_cut).then_some(from)
+}
+
+fn draw_axes(ui: &mut Ui, scope: &CanvasScope, vpu: f32, s: f32, st: &Style, taken: Taken) {
+    let tag = taken.tag;
     let r = scope.rect();
     let (t0, v1) = to_curve(scope, vpu, r.min);
     let (t1, v0) = to_curve(scope, vpu, r.max);
@@ -1227,7 +1287,10 @@ fn draw_axes(ui: &mut Ui, scope: &CanvasScope, vpu: f32, s: f32, st: &Style, tag
         );
         let label = format!("{t:.*} s", decimals(t_step));
         let size = p.measure_text_family(&label, small, None, FontFamily::Mono);
-        let (from, to) = (x + 4.0 * s, x + 4.0 * s + size.x);
+        let Some(from) = tick_label(x, size.x, taken.end, s) else {
+            continue;
+        };
+        let to = from + size.x;
         let is_under =
             tag.is_some_and(|tag| to + 4.0 * s > tag.min.x && from - 4.0 * s < tag.max.x);
         // The last one stays inside.
@@ -1655,21 +1718,18 @@ fn draw_tracks(
                     if ghost && state.selection.len() > 1 {
                         continue;
                     }
-                    let col = if ghost {
-                        selection.with_alpha(GHOST_ARM_ALPHA)
-                    } else {
-                        selection
-                    };
+                    // A thin grey line and a light dot with a dark ring: what is pulled, and
+                    // no second curve. Yellow is the key that it belongs to.
+                    let (line, dot) = (st.palette.text_secondary, st.palette.text);
+                    let dot_r = ARM_DOT * s;
                     let mut p = ui.painter();
-                    // Thicker than a border: an arm lies *along* the curve it
-                    // shapes, so at hairline width it disappears under the
-                    // stroke it is sitting on.
-                    p.line_segment(c, h, 4.0 * s, st.palette.window);
-                    p.line_segment(c, h, 2.0 * s, col);
-                    // A filled dot with a dark line around it: it is seen on the curve that
-                    // it lies along.
-                    p.circle_filled(h, (ARM_DOT + 1.0) * s, st.palette.window);
-                    p.circle_filled(h, ARM_DOT * s, col);
+                    p.line_segment(c, h, 1.0 * s, line);
+                    p.circle_filled(h, dot_r + 1.5 * s, st.palette.window);
+                    match ghost {
+                        // Hollow: the shape of the key sets this slope, until it is pulled.
+                        true => p.circle_stroke(h, dot_r - 0.75 * s, 1.5 * s, dot),
+                        false => p.circle_filled(h, dot_r, dot),
+                    }
                 }
             }
         }
@@ -1726,13 +1786,14 @@ fn draw_tracks(
 
 /// Where the name of a track is: `lead` after the `end` of the curves, else before it or at
 /// the right edge of `view`. Right above its own line, or right below it where another
-/// name is. `line` gives the height of the curve at a place across.
+/// name is or the line of another track goes through. `lines` gives the height of each
+/// curve at a place across, its own first.
 fn name_place(
     size: Vec2,
     end: f32,
     view: Rect,
     (lead, gap): (f32, f32),
-    line: impl Fn(f32) -> f32,
+    lines: &[&dyn Fn(f32) -> f32],
     taken: &[Rect],
 ) -> Rect {
     let after = end + lead;
@@ -1742,12 +1803,20 @@ fn name_place(
         false => end.min(view.max.x) - 2.0 * gap - size.x,
     };
     let x = x.max(view.min.x + gap);
-    let across = [0.0, 0.25, 0.5, 0.75, 1.0].map(|part| line(x + size.x * part));
-    let top = across.iter().copied().fold(f32::MAX, f32::min);
-    let bottom = across.iter().copied().fold(f32::MIN, f32::max);
+    // From the highest to the lowest point of each line under the name.
+    let bands: Vec<(f32, f32)> = lines
+        .iter()
+        .map(|line| {
+            let across = [0.0, 0.25, 0.5, 0.75, 1.0].map(|part| line(x + size.x * part));
+            let top = across.iter().copied().fold(f32::MAX, f32::min);
+            let bottom = across.iter().copied().fold(f32::MIN, f32::max);
+            (top, bottom)
+        })
+        .collect();
+    let (top, bottom) = bands.first().copied().unwrap_or((view.min.y, view.min.y));
     let step = size.y + 2.0;
     // The nearest to its line that is free: above it first.
-    let mut places = (0..4)
+    let mut places = (0..6)
         .flat_map(|n| {
             let far = n as f32 * step;
             [top - 4.0 - size.y - far, bottom + 4.0 + far]
@@ -1761,14 +1830,21 @@ fn name_place(
                 && other.min.y < place.max.y
                 && place.min.y < other.max.y
         };
-        place.min.y >= view.min.y && place.max.y <= view.max.y && !taken.iter().any(meets)
+        // With the air that a line needs to be read beside letters.
+        let is_crossed =
+            |(top, bottom): &(f32, f32)| *top - 3.0 < place.max.y && place.min.y < *bottom + 3.0;
+        place.min.y >= view.min.y
+            && place.max.y <= view.max.y
+            && !taken.iter().any(meets)
+            && !bands.iter().any(is_crossed)
     };
     let first = Rect::from_min_size(Pos2::new(x, (top - 4.0 - size.y).max(view.min.y)), size);
     places.find(is_free).unwrap_or(first)
 }
 
 /// The name of each track at the right end of its curve, in its colour: nobody has to match
-/// colours with the list.
+/// colours with the list. On the ground of the plot, so that no line of the grid goes
+/// through the letters.
 fn draw_track_names(
     ui: &mut Ui,
     scope: &CanvasScope,
@@ -1782,28 +1858,43 @@ fn draw_track_names(
         Pos2::new(r.min.x + VALUES_W * s, r.min.y + AXIS_STRIP_H * s),
         r.max,
     );
-    let font = st.fonts.small;
+    let (font, medium) = (NAME_FONT * s, FontFamily::Medium);
     let end = to_screen(scope, vpu, state.doc.duration(), 0.0).x;
     let mut p = ui.painter();
     let mut taken: Vec<Rect> = Vec::new();
+    let is_drawn = |i: &usize| !state.is_hidden(*i) && !state.doc.tracks[*i].keys.is_empty();
+    let height = |i: usize, x: f32| {
+        let (t, _) = to_curve(scope, vpu, Pos2::new(x, 0.0));
+        to_screen(scope, vpu, t, state.doc.tracks[i].sample(t)).y
+    };
     // That of the selected track first: it keeps its place where two meet.
     let chosen = state.selected_track;
     let others = (0..state.doc.tracks.len()).filter(|i| *i != chosen);
-    for i in std::iter::once(chosen).chain(others) {
-        let Some(track) = state.doc.tracks.get(i) else {
-            continue;
-        };
-        if state.is_hidden(i) || track.keys.is_empty() {
-            continue;
-        }
-        let size = p.measure_text(&track.label, font, None);
-        let line = |x: f32| {
-            let (t, _) = to_curve(scope, vpu, Pos2::new(x, 0.0));
-            to_screen(scope, vpu, t, track.sample(t)).y
-        };
+    let shown: Vec<usize> = std::iter::once(chosen)
+        .chain(others)
+        .filter(|i| *i < state.doc.tracks.len())
+        .filter(is_drawn)
+        .collect();
+    for &i in &shown {
+        let track = &state.doc.tracks[i];
+        let size = p.measure_text_family(&track.label, font, None, medium);
+        let own = |x: f32| height(i, x);
+        let rest = shown.iter().filter(|other| **other != i);
+        let rest: Vec<_> = rest.map(|other| move |x: f32| height(*other, x)).collect();
+        let mut lines: Vec<&dyn Fn(f32) -> f32> = vec![&own];
+        lines.extend(rest.iter().map(|line| line as &dyn Fn(f32) -> f32));
         let room = (NAME_LEAD * s, NAME_GAP * s);
-        let place = name_place(size, end, view, room, line, &taken);
-        p.text(place.min, &track.label, font, track_tint(state, i), None);
+        let place = name_place(size, end, view, room, &lines, &taken);
+        // Behind the end the ground is darker.
+        let ground = match place.min.x >= end {
+            true => st.palette.input.with_alpha(PAST_END_ALPHA),
+            false => Color::TRANSPARENT,
+        };
+        let area = place.expand(2.0 * s);
+        p.rect_filled(area, 0.0, st.palette.window);
+        p.rect_filled(area, 0.0, ground);
+        let color = track_tint(state, i);
+        p.text_family(place.min, &track.label, font, color, None, medium);
         taken.push(place);
     }
 }
@@ -2088,6 +2179,11 @@ fn interact(
     }
 
     let piles = piles(&points, s);
+    // Those that lie on the selected key, for Tab and for the hint that says so.
+    let selected = state.selected_key();
+    let is_own = |pile: &&Vec<(usize, usize)>| selected.is_some_and(|key| pile.contains(&key));
+    let own = piles.iter().map(|(_, pile)| pile).find(is_own);
+    state.pile = own.cloned().unwrap_or_default();
     if let Some(pos) = pointer {
         // The nearest first. Of those on one another, that of the selected track: it is
         // the one that is seen.
@@ -2112,7 +2208,6 @@ fn interact(
             ui.name_next(&(n + 1).to_string());
             ui.interact(id, badge)
         });
-        let first = points.iter().find(|point| pile.contains(&point.addr));
         if response.hovered {
             let mut names: Vec<&str> = Vec::new();
             for (track, _) in pile {
@@ -2130,7 +2225,7 @@ fn interact(
                 false => "here".to_string(),
             };
             let text = format!(
-                "{} keys {place}\n{}\nClick for the list in Details. Tab goes through them",
+                "{} keys {place}\n{}\nClick or Tab for the next one. Details has the list",
                 pile.len(),
                 names.join(", ")
             );
@@ -2142,12 +2237,12 @@ fn interact(
                 .under(all.expand(off))
                 .show_for(ui, badge);
         }
-        if response.pressed && press.is_none() {
-            press = first.copied();
-            state.overlapping.clone_from(pile);
+        // A press goes to the next of them, as Tab does.
+        if response.pressed {
+            state.cycle_pile(pile.clone(), shift);
+            return None;
         }
     }
-    let on_badge = press.is_some();
     for point in &points {
         let (ti, k) = point.addr;
         let target = Rect::from_center_size(point.at, Vec2::splat(hit_r * 2.0));
@@ -2181,7 +2276,7 @@ fn interact(
         let mut group = pile.map_or(vec![point.addr], |(_, pile)| pile.clone());
         group.sort_unstable();
         let more = if group.len() > 1 {
-            " · Tab to cycle"
+            " · Tab for the next one"
         } else {
             ""
         };
@@ -2197,29 +2292,19 @@ fn interact(
             Rect::from_center_size(point.at, Vec2::splat(hit_r * 2.0)),
             &text,
         );
+        // Under the pointer Tab goes through them whoever has the keys.
         if group.len() > 1 && ui.ctx().input.key_pressed(UiKey::Tab) && !ui.ctx().text_focused() {
-            let at = group
-                .iter()
-                .position(|k| Some(*k) == state.selected_key())
-                .unwrap_or(0);
-            let step = if shift { group.len() - 1 } else { 1 };
-            let (ti, k) = group[(at + step) % group.len()];
-            state.selected_track = ti;
-            state.select_only(k);
-            state.overlapping = group;
+            state.cycle_pile(group, shift);
             ui.ctx_mut().memory.focused_widget = None;
             return None;
         }
-        if !on_badge && (press.is_some() || scope.right_clicked().is_some()) {
+        if press.is_some() || scope.right_clicked().is_some() {
             state.overlapping = group;
         }
     }
     if let Some(point) = press {
         let (track, index) = point.addr;
-        if on_badge {
-            state.selected_track = track;
-            state.select_only(index);
-        } else if shift && track == ti {
+        if shift && track == ti {
             state.toggle_select(index);
         } else if let Some(p) = pointer {
             state.begin_drag(track, index, to_curve(scope, vpu, p));
@@ -2532,21 +2617,43 @@ mod tests {
         let flat = |_: f32| 100.0;
         // Room behind the end: there, above the line.
         let room = (30.0, 8.0);
-        let behind = name_place(size, 300.0, view, room, flat, &[]);
+        let behind = name_place(size, 300.0, view, room, &[&flat], &[]);
         assert_eq!(behind.min, Pos2::new(330.0, 84.0));
         // A second track that ends at the same height: its name is below the line.
-        let second = name_place(size, 300.0, view, room, flat, &[behind]);
+        let second = name_place(size, 300.0, view, room, &[&flat], &[behind]);
         assert_eq!(second.min, Pos2::new(330.0, 104.0));
+        // The line of another track is where the name would be: below its own line then,
+        // and below that one too if it is there.
+        let above = |_: f32| 90.0;
+        let under = name_place(size, 300.0, view, room, &[&flat, &above], &[]);
+        assert_eq!(under.min, Pos2::new(330.0, 104.0));
+        let near = |_: f32| 108.0;
+        let clear = name_place(size, 300.0, view, room, &[&flat, &above, &near], &[]);
+        assert!(clear.max.y <= 90.0 - 3.0 || clear.min.y >= 108.0 + 3.0);
         // No room behind: before the end, over the highest of the line there.
         let rising = |x: f32| 300.0 - x * 0.5;
-        let before = name_place(size, 380.0, view, room, rising, &[]);
+        let before = name_place(size, 380.0, view, room, &[&rising], &[]);
         assert_eq!(before.max.x, 364.0);
         assert!(before.max.y < rising(364.0));
         // The end is far right of the view: at the edge. At the top of the view: below.
         let high = |_: f32| 24.0;
-        let edge = name_place(size, 900.0, view, room, high, &[]);
+        let edge = name_place(size, 900.0, view, room, &[&high], &[]);
         assert_eq!(edge.max.x, 384.0);
         assert_eq!(edge.min.y, 28.0);
+    }
+
+    #[test]
+    fn the_number_of_a_step_is_clear_of_the_bar_at_the_end() {
+        // No end in sight: after its line.
+        assert_eq!(tick_label(100.0, 30.0, None, 1.0), Some(104.0));
+        assert_eq!(tick_label(100.0, 30.0, Some(300.0), 1.0), Some(104.0));
+        // The step is the end: 6 px after the bar.
+        assert_eq!(tick_label(100.0, 30.0, Some(100.0), 1.0), Some(107.0));
+        // The bar would go through the number, or touch it.
+        assert_eq!(tick_label(100.0, 30.0, Some(120.0), 1.0), None);
+        assert_eq!(tick_label(100.0, 30.0, Some(138.0), 1.0), None);
+        assert_eq!(tick_label(100.0, 30.0, Some(99.0), 1.0), Some(106.0));
+        assert_eq!(tick_label(100.0, 30.0, Some(142.0), 1.0), Some(104.0));
     }
 
     #[test]
