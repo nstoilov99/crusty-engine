@@ -6,6 +6,7 @@
 //! comes back as an [`EditorAction`].
 
 use super::*;
+use rust_engine::engine::assets::import::asset_label;
 use rust_engine::engine::editor::scene_tab::is_same_file;
 use rust_engine::engine::editor::status_bar_crusty::UnsavedItem;
 use rust_engine::engine::editor::{command_palette::SaveFile, dialogs::SaveChoice};
@@ -81,6 +82,7 @@ pub(super) fn settings_files(
 ) -> impl Iterator<Item = UnsavedItem> {
     settings.unsaved_files().map(|file| UnsavedItem {
         text: format!("Project Settings: {file}"),
+        name: "Project Settings".to_string(),
         show: Some(MenuAction::OpenProjectSettings),
     })
 }
@@ -160,6 +162,7 @@ impl App {
             .into_iter()
             .map(|scene| UnsavedItem {
                 text: format!("{}: {}", scene.kind(), scene.name),
+                name: scene.name.clone(),
                 show: Some(MenuAction::ShowTab(EditorTab::Viewport(scene.id))),
             })
             .collect();
@@ -168,6 +171,7 @@ impl App {
             let name = kind.document_name().unwrap_or("Document");
             UnsavedItem {
                 text: format!("{name}: {key}"),
+                name: asset_label(key).to_string(),
                 show: tab_of(document).map(MenuAction::ShowTab),
             }
         }));

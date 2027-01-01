@@ -54,6 +54,11 @@ pub fn begin_panel(ui: &mut Ui, has_keys: bool) {
     left(ui).has_keys = has_keys;
 }
 
+/// Whether the panel that is drawn now gets the keys.
+pub(super) fn panel_has_keys(ui: &mut Ui) -> bool {
+    left(ui).has_keys
+}
+
 /// Called by a canvas that covers `canvas`, in each frame. Pairs as in [`HintStrip`], the most
 /// useful first: four or five. Of two canvases over each other the last one counts.
 pub fn leave_hints(ui: &mut Ui, canvas: Rect, hints: &[(&str, &str)]) {
