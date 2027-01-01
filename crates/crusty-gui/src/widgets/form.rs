@@ -867,7 +867,7 @@ impl<'a> Note<'a> {
         };
         // Give the safe alternative first place when the other destroys work.
         let left = match is_below {
-            true => Pos2::new(rect.min.x + icon_w, rect.max.y - control),
+            true => Pos2::new(rect.min.x, rect.max.y - control),
             // Right after the words, which it belongs to.
             false => Pos2::new(rect.min.x + icon_w + whole + GAP, rect.min.y),
         };
