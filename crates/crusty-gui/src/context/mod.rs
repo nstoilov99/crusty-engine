@@ -762,6 +762,12 @@ impl Context {
         self.tooltip.hover_start = self.time;
     }
 
+    /// Something that is drawn by now has a tooltip for the place of the pointer. One that asks
+    /// for its own after it takes that one away.
+    pub fn wants_tooltip(&self) -> bool {
+        self.tooltip.pending.is_some()
+    }
+
     pub fn time(&self) -> f64 {
         self.time
     }

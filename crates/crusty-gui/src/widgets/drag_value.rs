@@ -451,6 +451,24 @@ impl<'a> DragValue<'a> {
         }
     }
 
+    /// The range in words: `0 to 10 m`. A limit that nobody gets to is none.
+    fn limits(&self) -> Option<String> {
+        const ENDLESS: f32 = 1e9;
+        let (min, max) = match (&self.value, &self.range) {
+            (Number::F32(_), Some(range)) => (*range.start(), *range.end()),
+            (Number::F32(_), None) => return None,
+            (Number::Whole(_, range), _) => (*range.start() as f32, *range.end() as f32),
+        };
+        let number = |limit: f32| format_number(limit, 0, 3);
+        let whole = |limit: f32| with_unit_of(&number(limit), &self.unit);
+        match (min > -ENDLESS, max < ENDLESS) {
+            (true, true) => Some(format!("{} to {}", number(min), whole(max))),
+            (true, false) => Some(format!("At least {}", whole(min))),
+            (false, true) => Some(format!("At most {}", whole(max))),
+            (false, false) => None,
+        }
+    }
+
     /// From 0 to 1, where the number is in its range. `None` for one that is nowhere in it.
     fn part(&self) -> Option<f32> {
         let part = match (&self.value, &self.range) {
@@ -705,8 +723,16 @@ impl<'a> DragValue<'a> {
             true => with_unit_of(&number, &self.unit),
             false => number.clone(),
         };
-        if !is_whole && hovered && !pressed {
-            super::show_tooltip_for(ui, rect, &with_unit(true));
+        // What the row of the field says of it comes first: that has the limits, too.
+        let limits = (self.limits()).filter(|_| !is_whole || !ui.ctx().wants_tooltip());
+        let tip = match (is_whole, limits) {
+            (true, None) => String::new(),
+            (true, Some(limits)) => limits,
+            (false, None) => with_unit(true),
+            (false, Some(limits)) => format!("{}\n{limits}", with_unit(true)),
+        };
+        if !tip.is_empty() && hovered && !pressed {
+            super::show_tooltip_for(ui, rect, &tip);
         }
         let text = with_unit(!self.is_unit_elsewhere);
         if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::DragValue, "", rect) {
@@ -1030,6 +1056,20 @@ mod tests {
         assert_eq!(part("0"), None);
         assert_eq!(part("7.25"), None);
         assert_eq!(DragValue::new(&mut 1.0).out_of_range("1e9"), None);
+    }
+
+    #[test]
+    fn a_range_is_said_and_a_limit_that_nobody_gets_to_is_not() {
+        let limits = |range: std::ops::RangeInclusive<f32>, unit: &str| {
+            DragValue::new(&mut 1.0).range(range).unit(unit).limits()
+        };
+        assert_eq!(limits(0.0..=10.0, "").as_deref(), Some("0 to 10"));
+        assert_eq!(limits(0.01..=8.0, "m").as_deref(), Some("0.01 to 8 m"));
+        assert_eq!(limits(0.0..=f32::MAX, "m").as_deref(), Some("At least 0 m"));
+        assert_eq!(limits(f32::MIN..=f32::MAX, "m"), None);
+        assert_eq!(DragValue::new(&mut 1.0).limits(), None);
+        let whole = DragValue::int(&mut 5, 1..=i32::MAX).limits();
+        assert_eq!(whole.as_deref(), Some("At least 1"));
     }
 
     #[test]
