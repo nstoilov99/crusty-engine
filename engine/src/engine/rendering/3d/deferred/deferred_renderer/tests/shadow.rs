@@ -612,7 +612,7 @@ fn a_normal_map_changes_no_shadow() {
 
     // The sun on each pixel without its shadow, how much of it the shadow leaves, and how much
     // light from all sides the corners do.
-    let mut look = |tilt: Vec2| {
+    let mut look = |tilt: Vec2, things: &[Thing]| {
         let up = (1.0 - tilt.length_squared()).sqrt();
         let [x, y, z] = [tilt.x, tilt.y, up].map(|n| ((n * 0.5 + 0.5) * 255.0).round() as u8);
         let map = RgbaImage::from_pixel(4, 4, Rgba([x, y, z, 255]));
@@ -625,7 +625,7 @@ fn a_normal_map_changes_no_shadow() {
         stage.debug_view = DebugView::None;
         let mut sun = |shadow: f32| {
             stage.light.shadow_enabled = shadow;
-            stage.draw(&camera, &things);
+            stage.draw(&camera, things);
             stage.hdr()
         };
         let [lit, shaded] = [0.0, 1.0].map(&mut sun);
@@ -636,18 +636,21 @@ fn a_normal_map_changes_no_shadow() {
             .map(|(shaded, lit)| shaded.x / lit.x);
         let left = left.collect::<Vec<_>>();
         stage.debug_view = DebugView::Occlusion;
-        stage.draw(&camera, &things);
+        stage.draw(&camera, things);
         let open = stage.picture().iter().map(|pixel| pixel[0]).collect();
         (sun, left, open)
     };
-    let (sun, left, open): (_, _, Vec<u8>) = look(Vec2::ZERO);
-    // Of a flat floor with a box on it.
+    let (sun, left, open): (_, _, Vec<u8>) = look(Vec2::ZERO, &things);
+    // The box makes all of it: the floor alone has neither.
+    let (_, left_alone, open_alone) = look(Vec2::ZERO, &things[..1]);
+    assert!(left_alone.iter().all(|left| (left - 1.0).abs() < 0.01));
+    assert!(open_alone.iter().all(|open| *open >= 253));
     let dark = left.iter().filter(|left| **left < 0.01).count();
     let corner = open.iter().filter(|open| **open < 230).count();
     assert!(dark > 1000 && corner > 300, "{dark}, {corner} pixels");
 
     for way in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
-        let (sun_here, left_here, open_here) = look(way * 30f32.to_radians().sin());
+        let (sun_here, left_here, open_here) = look(way * 30f32.to_radians().sin(), &things);
         let (mut other, mut count, mut most) = (0, 0, [0.0f32; 2]);
         for pixel in 0..sun.len() {
             most[1] = most[1].max(f32::from(open[pixel].abs_diff(open_here[pixel])));
@@ -655,6 +658,7 @@ fn a_normal_map_changes_no_shadow() {
             if sun[pixel].min(sun_here[pixel]) < 0.01 {
                 continue;
             }
+            assert!(left[pixel].is_finite() && left_here[pixel].is_finite());
             count += 1;
             other += usize::from((sun_here[pixel] / sun[pixel] - 1.0).abs() > 0.1);
             most[0] = most[0].max((left[pixel] - left_here[pixel]).abs() * 255.0);

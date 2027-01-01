@@ -246,8 +246,12 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   `dot(ahead, relative_position(…))` in `ssao.frag` is the distance along the view.
 - **A floor seen at a low angle is metres nearer in the next pixel.** A bias along
   the view cannot tell that from a step, so SSAO asks how far something rises out of
-  the plane through the pixel. That plane has the normal map's direction: a map that
-  tilts it by 20° or more darkens a flat surface as much as a contact does.
+  the plane through the pixel.
+- **A pixel has two normals** (`normals.glsl`): `xy` of the target is the one that the
+  normal map bends, for what light does on the surface, and `zw` the surface's own, for
+  where the surface is. Where a shadow is looked up, or what rises above a surface, goes
+  by the second. With the first, a map that tilts a flat floor by 30° can take a third
+  of the sun from it, and darkens it like a corner.
 - **The sun's shadow has four cascades** (`shadow::cascades_around`): cubes around the
   camera, 40 to 1,080 m wide, each a layer of 2,048² and a view of the cull. A point
   takes the smallest cube that holds it and fades into the next over 128 texels
@@ -282,10 +286,8 @@ With a `Sky` in the scene the hour sets it instead: the sun rises at +Y at 6, is
   rasterizer's slope bias does the rest. Below 4 a slope at 45° to the map's axes
   shades itself. Things thinner than that, 8 cm near the camera, lose their shadow
   where the sun is low.
-- **Two known faults of that offset.** At the foot of a lit wall the filter reaches
-  into the wall, so the floor gets about a quarter less sun within 4 texels. And the
-  normal is the one with the normal map in it, as for SSAO: tilted by 20° towards a
-  high sun, a flat floor loses about a tenth of it.
+- **A known fault of that offset.** At the foot of a lit wall the filter reaches into
+  the wall, so the floor gets about a quarter less sun within 4 texels.
 - **Test shadows through `Probe`** (`deferred_renderer/tests/shadow.rs`): it asks the lighting
   shader's own function about a list of points, without pixels.
 - **Every light ends at exactly zero** at its radius, and a spot light at its outer angle.

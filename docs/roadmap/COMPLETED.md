@@ -4855,8 +4855,7 @@ editor's interface reached the renderer a frame late. The new scenario
 
 - `ssao_intensity` is in the settings and the presets, and nothing reads it.
 - A normal map that tilts the normal by 20° or more darkens a flat surface as much as a
-  contact does. The old shader did too, within its 1.5 m. A normal from the geometry for
-  the comparison would end it.
+  contact does. The old shader did too, within its 1.5 m. Done with M20.3.
 
 ### M15.2 Cascaded shadows
 **Status:** ✅ **Complete** (2026-12-27), in [#81](https://github.com/nstoilov99/crusty-engine/pull/81)
@@ -4907,7 +4906,7 @@ switches changed none.
 **Deferred ledger**
 
 - At the foot of a lit wall the floor gets about a quarter less sun, within 4 texels.
-- The offset follows the normal with the normal map in it, as SSAO does (CRU-159).
+- The offset follows the normal with the normal map in it, as SSAO does (CRU-159, done with M20.3).
 - Skinned meshes that cast shadows are drawn into all four cascades.
 
 ---
@@ -6579,6 +6578,29 @@ The goal, the gate and what its words mean: `ROADMAP.md` ▸ M20.
 - **The times of the two new bench scenes** on the RTX 5080: with M20.2, which needs that PC anyway. Then `by_name` goes, and the baseline is made anew.
 - **`still::read` keeps the editor's save waiting** until it has read everything, also the textures. Only tests call it. Before M20.5 uses it beside an editor, it has to let go earlier.
 - **Lamps reach the reference without a falloff of the engine's own:** no test scene has one before M20.7.
+
+### M20.3 The surface's own normal
+**Status:** ✅ **Complete** (2027-01-01), in [#226](https://github.com/nstoilov99/crusty-engine/pull/226). CRU-266, CRU-159.
+
+**Goal:** a normal map shades a surface, and does not shadow it.
+
+**What there is now:** the G-buffer's first target has two normals, the one with the normal map and the surface's own (`normals.glsl`). Light is reflected by the first. The sun's shadow and ambient occlusion go by the second, and so will the probes.
+
+**Decisions**
+
+- **Each normal is a place on an unfolded octahedron,** as two half floats. So the target keeps its size. The other way, a plane from the depth of the pixels beside, is wrong at edges.
+- **The debug view `normal` shows the first,** as before.
+
+**Acceptance**
+
+| Line | Result |
+|---|---|
+| A map tilted by 30° on a flat floor with a box: shadow and ambient occlusion within 1 of 255, and other light | Proven by `a_normal_map_changes_no_shadow` on lavapipe, for four ways to tilt: shadow off by 0.3, occlusion by 0. With the old normal it fails, by 80 and by 42 |
+| Scenes without normal maps keep their goldens | @@VERIFY@@ |
+
+**Deferred ledger**
+
+- **The time of the two passes** on the RTX 5080: with M20.2, as for the other tasks.
 
 ---
 

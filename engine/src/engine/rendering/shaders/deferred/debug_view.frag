@@ -85,8 +85,8 @@ void main() {
     vec3 color = vec3(0.0);
     switch (params.view) {
     case VIEW_NORMAL: {
-        // The one that light is reflected by. Grey is none.
-        vec3 normal = depth == 0.0 ? vec3(0.0) : unfolded(texture(g_normal, frag_uv).xy);
+        // The one that light is reflected by.
+        vec3 normal = unfolded(texture(g_normal, frag_uv).xy);
         color = srgb_to_linear(normal * 0.5 + 0.5);
         break;
     }

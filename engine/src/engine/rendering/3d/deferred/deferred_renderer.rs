@@ -674,10 +674,13 @@ impl DeferredRenderer {
                 id,
                 pipeline,
                 #[cfg(feature = "editor")]
-                // Every other pass reads the same uniforms, and the cull and the shadows the
-                // same props.
-                ShaderSources::new("deferred/gbuffer.vert", fragment)
-                    .with_fixed(&["deferred/frame_uniforms.glsl", "props.glsl"]),
+                // Every other pass reads the same uniforms, some the normals, and the cull and the
+                // shadows the same props.
+                ShaderSources::new("deferred/gbuffer.vert", fragment).with_fixed(&[
+                    "deferred/frame_uniforms.glsl",
+                    "deferred/normals.glsl",
+                    "props.glsl",
+                ]),
                 #[cfg(feature = "editor")]
                 Box::new(move |device, vs, fs| {
                     GeometryPass::create_pipeline_from_spirv(
@@ -707,6 +710,7 @@ impl DeferredRenderer {
                     &[
                         "deferred/local_lights.glsl",
                         "deferred/frame_uniforms.glsl",
+                        "deferred/normals.glsl",
                         "deferred/sky.glsl",
                     ],
                 ),

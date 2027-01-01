@@ -16,7 +16,7 @@ e0efe7ffa4ebe169 deferred/composite.frag
 6e46162e32be4b4b deferred/composite.vert
 448d3ba338e0017f deferred/debug_lines.frag
 9a47faf5fb5d6ae0 deferred/debug_lines.vert
-28ece23a4bfa438f deferred/debug_view.frag
+22c616c5cf13adca deferred/debug_view.frag
 f6238c01ac663afa deferred/frame_uniforms.glsl
 4ebdf8eafbf21de7 deferred/gbuffer.frag
 6081d8dc01a4c3c4 deferred/gbuffer.vert
