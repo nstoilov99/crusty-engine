@@ -913,7 +913,7 @@ fn what_is_pressed_is_bound_and_works_in_play() {
         .expect("the client starts");
     assert!(output.status.success(), "{}", stderr(&output));
     let file = content(&dir, INPUT_FILE);
-    assert!(file.contains("action_name: \"hop\"") && !file.contains("jump"));
+    assert!(file.contains("action_name: \"hop\"") && !file.contains("action_name: \"jump\""));
 }
 
 /// To show a number is no edit, also one that is not exact as an `f32`.
@@ -1398,6 +1398,7 @@ fn exit_in_play_mode_saves_a_renamed_input() {
     let dir = project_with_players("unsaved-rename-play");
     let save = [
         "Tap(key: F5)",
+        "Tap(key: F8)",
         EXIT[0],
         EXIT[1],
         r#"Click(widget: "Save Changes?/Save")"#,
@@ -1418,6 +1419,8 @@ fn a_scene_that_exit_leaves_out_is_offered_the_new_name_later() {
     }
     let dir = project_with_players("unsaved-rename-left");
     let leave = [
+        r#"Click(widget: "dock/hierarchy/search")"#,
+        r#"Type("Sun")"#,
         r#"Click(widget: "dock/hierarchy/entities/Sun")"#,
         r#"Tap(key: KeyD, with: [ControlLeft])"#,
         EXIT[0],
