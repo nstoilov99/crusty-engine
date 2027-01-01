@@ -1033,8 +1033,8 @@ mod editor {
             // Beside a graph the bottom panel is hidden.
             (frame: 21, do: Tap(key: Space, with: [ControlLeft])),
             (frame: 26, do: Click(widget: \"dock/assets/items/graphs|runner_demo.graph\")),
-            (frame: 30, do: Click(widget: \"menu/Help\")),
-            (frame: 35, do: Click(widget: \"menu/Help/Start Screen\")),
+            (frame: 30, do: Click(widget: \"menu/File\")),
+            (frame: 35, do: Click(widget: \"menu/File/Start Screen\")),
             (frame: 40, do: Tap(key: Delete)),
             (frame: 44, do: AssertWidget(widget: \"dock/assets/Delete Asset/Cancel\", exists: false)),
             (frame: 44, do: AssertWidget(widget: \"dock/tabs/{GRAPH}\", checked: true)),
@@ -1418,8 +1418,8 @@ mod editor {
             return;
         }
         let steps = r#"(steps: [
-            (frame: 3, do: Click(widget: "menu/Help")),
-            (frame: 7, do: Click(widget: "menu/Help/Start Screen")),
+            (frame: 3, do: Click(widget: "menu/File")),
+            (frame: 7, do: Click(widget: "menu/File/Start Screen")),
             (frame: 12, do: AssertNamed),
             // Basic has the keyboard: Empty, Open Scene, Project Settings.
             (frame: 14, do: Tap(key: Tab)),

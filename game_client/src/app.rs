@@ -2416,10 +2416,7 @@ impl App {
         let settings = &mut self.editor.ui.settings;
         let recent = &mut settings.prefs.recent_scenes;
         let scene = &self.editor.scene;
-        let open = (
-            scene.current_scene_relative.as_str(),
-            scene.current_scene_name.as_str(),
-        );
+        let open = scene.current_scene_relative.as_str();
         let screen = StartScreen::new(recent, open, asset_source::exists);
         self.editor.ui.start_screen = Some(screen);
     }

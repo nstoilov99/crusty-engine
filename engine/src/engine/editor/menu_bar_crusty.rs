@@ -188,6 +188,9 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
                         }
                     }
                 });
+                if ui.menu_item("Start Screen") {
+                    action = MenuAction::OpenStartScreen;
+                }
                 ui.separator();
                 // What the key saves: the document in front, else the scene.
                 let save = key(Action::SAVE);
@@ -204,6 +207,9 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
                     action = MenuAction::SaveAll;
                 }
                 ui.separator();
+                if ui.menu_item("Project Settings\u{2026}") {
+                    action = MenuAction::OpenProjectSettings;
+                }
                 if ui.menu_item("Build Game\u{2026}") {
                     build_dialog.open = true;
                 }
@@ -262,16 +268,10 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
                 if ui.menu_item_shortcut("Editor Preferences\u{2026}", preferences, true) {
                     action = MenuAction::OpenEditorPreferences;
                 }
-                // Both rows deep-link into the settings shell rather than
-                // opening a second window: the surfaces already exist
-                // (Preferences ▸ Keyboard Shortcuts, Project Settings ▸
-                // Plugins), and DESIGN-panels lists them as configuration
-                // affordances, not as future work.
+                // Both lead to a page of the settings: Preferences ▸ Keyboard
+                // Shortcuts, and Project Settings ▸ Plugins.
                 if ui.menu_item("Keyboard Shortcuts\u{2026}") {
                     action = MenuAction::OpenKeyboardShortcuts;
-                }
-                if ui.menu_item("Project Settings\u{2026}") {
-                    action = MenuAction::OpenProjectSettings;
                 }
                 if ui.menu_item("Plugins\u{2026}") {
                     action = MenuAction::OpenPlugins;
@@ -336,9 +336,6 @@ fn menu_bar_body(ui: &mut Ui, bar_rect: Rect, ctx: MenuBarCtx) -> (MenuAction, R
             });
 
             ui.menu_button("Help", |ui| {
-                if ui.menu_item("Start Screen") {
-                    action = MenuAction::OpenStartScreen;
-                }
                 if ui.menu_item_shortcut("Component Help", key(Action::COMPONENT_HELP), true) {
                     action = MenuAction::OpenComponentHelp;
                 }

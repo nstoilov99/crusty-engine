@@ -173,8 +173,8 @@ fn a_plugin_that_others_need_is_not_switched_off_at_once() {
     let dir = project("panels-plugin", &[]);
     let switch = r#"Click(widget: "Project Settings/plugins/physics_rapier/enabled")"#;
     let steps = [
-        r#"Click(widget: "menu/Edit")"#,
-        r#"Click(widget: "menu/Edit/Project Settings…")"#,
+        r#"Click(widget: "menu/File")"#,
+        r#"Click(widget: "menu/File/Project Settings…")"#,
         r#"Click(widget: "Project Settings/categories/Plugins")"#,
         switch,
         NAMED,
@@ -229,8 +229,8 @@ fn a_plugin_has_a_panel_and_a_page() {
         r#"Click(widget: "menu/View/Dev Nodes")"#,
         r#"AssertWidget(widget: "dock/tabs/plugin:dev_nodes", checked: true)"#,
         NAMED,
-        r#"Click(widget: "menu/Edit")"#,
-        r#"Click(widget: "menu/Edit/Project Settings…")"#,
+        r#"Click(widget: "menu/File")"#,
+        r#"Click(widget: "menu/File/Project Settings…")"#,
         r#"Click(widget: "Project Settings/categories/Dev Nodes")"#,
         NAMED,
     ];
