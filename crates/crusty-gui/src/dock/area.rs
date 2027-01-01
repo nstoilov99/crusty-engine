@@ -24,10 +24,15 @@ const CLOSE_INSET: f32 = 3.0;
 const TAB_PAD: f32 = 12.0;
 const TAB_ICON: f32 = 16.0;
 const TAB_ICON_GAP: f32 = 6.0;
-/// The dot of a tab with unsaved changes, in the place of its cross until the pointer is there.
+/// The dot of a tab with unsaved changes. It is between the name and the cross, so that it is
+/// still there for somebody who is about to close the tab.
 const DIRTY_DOT: f32 = 6.0;
 /// Before it in a list, and in a tab without a cross.
 const DIRTY_GAP: f32 = 5.0;
+/// Before it where the cross follows, whose own edge keeps it away.
+const DIRTY_BESIDE_CROSS: f32 = 3.0;
+/// How strong the icons of the tabs behind are: that of the one in front stands out.
+const ICON_BEHIND: f32 = 0.6;
 /// Before the first tab of a bar, and between two.
 const BAR_PAD: f32 = 6.0;
 const TAB_GAP: f32 = 4.0;
@@ -38,7 +43,7 @@ const STRIP_END: f32 = 32.0;
 /// A full bar cuts names to this, but no shorter one. Then the last tabs go into the list
 /// behind [`MORE_W`].
 const NAME_LEAST: f32 = 160.0;
-/// The button with the list of all tabs of a bar that has no room for them: "12 more".
+/// The button with the list of the tabs that a bar has no room for: "12 more".
 const MORE_W: f32 = 76.0;
 
 /// Persistent dock state — drag-in-progress info that has to survive
@@ -186,8 +191,8 @@ pub struct DockResponse {
     /// A tab's × close button was clicked. The tree is *not* mutated — the
     /// host decides (veto point) and calls [`DockNode::close_tab`] to accept.
     pub close_requested: Option<TabId>,
-    /// A tab was right-clicked this frame, at this pointer position. The
-    /// host can open a context menu there.
+    /// A tab was right-clicked this frame, and the place below it where the
+    /// host can open a context menu.
     pub tab_right_clicked: Option<(TabId, Pos2)>,
     /// One entry per leaf: where its tab bar ends, for trailing widgets.
     pub tab_bar_slots: Vec<TabBarSlot>,
@@ -373,7 +378,8 @@ fn width_limit(widths: impl Iterator<Item = f32>, room: f32) -> f32 {
 fn tab_sides(tab: &str, opts: &LayoutOpts) -> (f32, f32) {
     let icon = opts.icon(tab).map_or(0.0, |_| TAB_ICON + TAB_ICON_GAP);
     let end = match (opts.close_buttons, opts.can_be_dirty(tab)) {
-        (true, _) => CLOSE_BUTTON_W + CLOSE_INSET,
+        (true, true) => DIRTY_BESIDE_CROSS + DIRTY_DOT + CLOSE_BUTTON_W + CLOSE_INSET,
+        (true, false) => CLOSE_BUTTON_W + CLOSE_INSET,
         (_, true) => 2.0 * DIRTY_GAP + DIRTY_DOT,
         _ => TAB_PAD,
     };
@@ -574,16 +580,17 @@ impl<'a> DockArea<'a> {
     }
 
     /// The button at the end of a bar that has no room for all of its tabs: how many do not
-    /// show, and under it the list of all with their whole names, those first. Returns the
-    /// chosen one.
+    /// show, and under it the list of those with their whole names. Returns the chosen one.
     fn more_tabs(&self, ui: &mut Ui, slot: &TabBarSlot) -> Option<TabId> {
         let anchor = slot.anchor.as_deref()?;
         let leaf = self.root.leaf_of(anchor)?;
         let bar = slot.bar_rect;
         let id = Id::ROOT.with(("dock_more_tabs", anchor));
         let popup = id.with("list");
-        let is_hidden = |i: &usize| slot.hidden.contains(&leaf.tabs[*i]);
-        let (hidden, shown): (Vec<_>, Vec<_>) = (0..leaf.tabs.len()).partition(is_hidden);
+        let hidden = leaf.tabs.iter().enumerate();
+        let hidden: Vec<_> = hidden
+            .filter(|(_, tab)| slot.hidden.contains(tab))
+            .collect();
         ui.named_in(&[DOCK_SCOPE, "more tabs"], |ui| {
             let is_open = Popup::is_open(ui, popup);
             let words = format!("{} more", slot.hidden.len());
@@ -593,28 +600,23 @@ impl<'a> DockArea<'a> {
             let y = (bar.center().y - size.y * 0.5 + 0.5).round();
             let rect = Rect::from_min_size(Pos2::new((end - size.x).round(), y), size);
             ui.name_next(anchor);
-            let button = button.tooltip("All Open Tabs").at(rect).show(ui);
+            let button = button.tooltip("Tabs without room").at(rect).show(ui);
             if button.clicked {
                 Popup::toggle(ui, popup);
             }
             let mut picked = leaf.active;
-            let all = hidden.iter().chain(&shown).copied().enumerate();
-            let all: Vec<_> = all.collect();
             Popup::new(popup, rect, 180.0)
                 .opener(button.id)
                 .show(ui, |ui| {
-                    ui.menu_list(all, |ui, (place, i)| {
-                        if place == hidden.len() && !shown.is_empty() {
-                            ui.separator();
-                        }
-                        self.listed_tab(ui, &leaf.tabs[i], (i, &mut picked));
+                    ui.menu_list(hidden, |ui, (i, tab)| {
+                        self.listed_tab(ui, tab, (i, &mut picked));
                     });
                 });
             (picked != leaf.active).then(|| leaf.tabs[picked].clone())
         })
     }
 
-    /// One of the list of all tabs: its icon, its whole name, and a dot while it is not saved.
+    /// One of the list: its icon, its whole name, and a dot while it is not saved.
     fn listed_tab(&self, ui: &mut Ui, tab: &TabId, (at, picked): (usize, &mut usize)) {
         let name = self.titles.and_then(|it| it.get(tab)).unwrap_or(tab);
         let icon = self.icons.and_then(|icons| icons.get(tab)).copied();
@@ -1525,15 +1527,17 @@ fn draw_tabs(
                 rect,
                 uv_min: Pos2::new(0.0, 0.0),
                 uv_max: Pos2::new(1.0, 1.0),
-                tint: Color::WHITE,
+                tint: match is_active {
+                    true => Color::WHITE,
+                    false => Color::WHITE.with_alpha(ICON_BEHIND),
+                },
                 texture,
             });
             left += TAB_ICON + TAB_ICON_GAP;
         }
-        // Under the pointer its cross takes the place.
-        if opts.is_dirty(tab) && !(hovered && has_cross) {
+        if opts.is_dirty(tab) {
             let x = match has_cross {
-                true => tab_rect.max.x - CLOSE_INSET - CLOSE_BUTTON_W * 0.5,
+                true => tab_rect.max.x - CLOSE_INSET - CLOSE_BUTTON_W - DIRTY_DOT * 0.5,
                 false => left + label_size.x + DIRTY_GAP + DIRTY_DOT * 0.5,
             };
             let center = Pos2::new(x, tab_rect.center().y);
@@ -1588,7 +1592,7 @@ fn draw_tabs(
                     lit,
                 )));
             }
-            if hovered {
+            if hovered || is_active {
                 let g = Rect::from_center_size(close_rect.center(), Vec2::splat(8.0));
                 let col = if over_close {
                     style.palette.text
@@ -1613,12 +1617,10 @@ fn draw_tabs(
             }
         }
 
-        if let Some(p) = ctx
-            .input
-            .pointer_pos
-            .filter(|_| ctx.input.right_pressed && hovered)
-        {
-            response.tab_right_clicked = Some((tab.clone(), p));
+        if ctx.input.right_pressed && hovered {
+            // Its menu opens under it: what the menu is about stays in sight.
+            let below = Pos2::new(hit_rect.min.x, tab_rect.max.y);
+            response.tab_right_clicked = Some((tab.clone(), below));
         }
 
         // Start a drag on press (don't switch yet — switching happens
@@ -2138,6 +2140,20 @@ mod tests {
         assert!(!gives_up_cross(53.0, sides, 90.0));
         assert!(gives_up_cross(53.0, sides, 84.0));
         assert!(!gives_up_cross(53.0, sides, 70.0));
+    }
+
+    #[test]
+    fn the_dot_of_a_tab_has_its_place_beside_the_cross() {
+        let min_of = |_: &str| 0.0;
+        let unsaved = std::collections::HashSet::from(["scene".to_string()]);
+        let opts = LayoutOpts {
+            close_buttons: true,
+            dirty_tabs: Some(&unsaved),
+            ..opts(&min_of)
+        };
+        let after = |tab| tab_sides(tab, &opts).1;
+        let beside = DIRTY_BESIDE_CROSS + DIRTY_DOT;
+        assert_eq!(after("scene"), after("other") + beside);
     }
 
     #[test]
