@@ -13,8 +13,8 @@ use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
-    format_number, paint_chevron, show_tooltip_for, with_unit_of, Button, ChevronDirection,
-    DragValue, HintStrip, Label, Tooltip,
+    format_number, paint_chevron, segmented_control, segmented_width, show_tooltip_for,
+    with_unit_of, Button, ChevronDirection, DragValue, HintStrip, Label, Tooltip,
 };
 
 use super::asset_browser_crusty::{carries_prefab, DragAsset};
@@ -205,6 +205,8 @@ pub fn viewport_panel(ui: &mut Ui, tab_rect: Rect, ctx: ViewportPanelCtx) -> Vie
 /// it is in the preferences, on a key or in the command palette too.
 struct Overlay {
     tools: Rect,
+    /// How wide the switch of the axes is, which is one of the tools.
+    space: Option<f32>,
     /// The three kinds of snapping side by side.
     snap: Option<Rect>,
     /// Or all of them in a menu, where that is too wide.
@@ -227,7 +229,7 @@ struct Overlay {
 /// How wide the groups are whose width comes from their text.
 #[derive(Clone, Copy)]
 struct Widths {
-    /// The word for the axes that the handles follow.
+    /// The switch of the axes that the handles follow.
     space: f32,
     /// The three kinds of snapping, each with its value.
     snaps: [f32; 3],
@@ -243,8 +245,7 @@ impl Overlay {
             true => SEPARATOR_W + BUTTON_W,
             false => 0.0,
         };
-        let tools_w =
-            padded(4.0 * BUTTON_W + 3.0 * BUTTON_GAP + SEPARATOR_W + widths.space + sculpt_w);
+        let tools_w = padded(4.0 * BUTTON_W + 3.0 * BUTTON_GAP + sculpt_w);
         let snap_w = padded(widths.snaps.iter().sum::<f32>() + 2.0 * SNAP_GAP);
         let snap_menu_w = padded(widths.snap_menu);
         let view_w = padded(widths.view);
@@ -258,6 +259,11 @@ impl Overlay {
                 MARGIN
             };
         let mut room = image.max.x - MARGIN - left - tools_w - full_w - GROUP_GAP;
+        // It is in the View menu too, which is the last to go.
+        let space_w = SEPARATOR_W + widths.space;
+        let space = (room >= space_w + view_w + GROUP_GAP).then_some(widths.space);
+        let tools_w = tools_w + space.map_or(0.0, |_| space_w);
+        room -= space.map_or(0.0, |_| space_w);
         let mut fits = |w: f32| {
             let yes = room >= w + GROUP_GAP;
             if yes {
@@ -290,6 +296,7 @@ impl Overlay {
         let show_tabs = strip_hidden.then(|| Rect::from_min_size(image.min, corner));
         Self {
             tools,
+            space,
             snap,
             snap_menu,
             view,
@@ -480,9 +487,6 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
     // ── the marks of what has no mesh, and how far the selected ones reach. A game that runs
     // has its picture for itself.
     let is_edited = ctx.play.mode == PlayMode::Edit;
-    if is_edited && ctx.settings.gizmos_visible {
-        draw_reach(ui, image_rect, ctx.camera, ctx.scene.world(), ctx.selection);
-    }
     let shows_marks = is_edited && ctx.settings.icons_visible && !sculpts;
     let marks = match shows_marks {
         true => {
@@ -491,6 +495,17 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
         }
         false => Vec::new(),
     };
+    if is_edited && ctx.settings.gizmos_visible {
+        let marked = marks.iter().map(|mark| {
+            let at = image_rect.min + Vec2::new(mark.at.x * w, mark.at.y * h);
+            (at, MARK_HIT * 0.5 + REACH_GAP)
+        });
+        let compass = overlay.compass;
+        let compass = compass.map(|at| (at, viewport_compass::RADIUS + REACH_GAP));
+        let taken: Vec<_> = marked.chain(compass).collect();
+        let world = ctx.scene.world();
+        draw_reach(ui, image_rect, ctx.camera, world, ctx.selection, &taken);
+    }
     let on_picture = |at: Pos2, with_locked: bool| {
         let at = at - image_rect.min;
         let at = glam::Vec2::new(at.x / w, at.y / h);
@@ -750,10 +765,15 @@ fn panel_body(ui: &mut Ui, rect: Rect, ctx: ViewportPanelCtx, action: &mut Viewp
 
 /// Across the icon of a mark.
 const MARK_ICON: f32 = 16.0;
-/// How dark the round ground of a mark is, at rest and under the pointer.
-const MARK_GROUND: [f32; 2] = [0.55, 0.9];
-/// The lines that show how far the selected light, camera or sound reaches.
-const REACH_LINE: f32 = 1.5;
+/// How dark the round ground of a mark is, at rest and under the pointer: an icon is seen on
+/// fire and on a bright sky.
+const MARK_GROUND: [f32; 2] = [0.85, 0.95];
+/// The lines that show how far the selected light, camera or sound reaches: weaker than the
+/// line around what is selected.
+const REACH_LINE: f32 = 1.0;
+const REACH_ALPHA: f32 = 0.6;
+/// Between those lines and a mark or the compass, through which none goes.
+const REACH_GAP: f32 = 4.0;
 
 fn draw_reach(
     ui: &mut Ui,
@@ -761,9 +781,12 @@ fn draw_reach(
     camera: &EditorCamera,
     world: &hecs::World,
     selection: &Selection,
+    // Round places with their radius, where something else is drawn.
+    taken: &[(Pos2, f32)],
 ) {
     let view = camera.view();
-    let color = super::theme::Palette::invariant_selection().outline;
+    let yellow = super::theme::Palette::invariant_selection().outline;
+    let color = yellow.with_alpha(REACH_ALPHA);
     let size = image.size();
     for &entity in selection.all() {
         if !is_editor_visible(world, entity) {
@@ -774,10 +797,53 @@ fn draw_reach(
                 let to_picture =
                     |at: glam::Vec2| image.min + Vec2::new(at.x * size.x, at.y * size.y);
                 let part: Vec<Pos2> = part.into_iter().map(to_picture).collect();
-                ui.painter().polyline(&part, REACH_LINE, color);
+                for free in around(&part, taken) {
+                    ui.painter().polyline(&free, REACH_LINE, color);
+                }
             }
         }
     }
+}
+
+/// What of a line is in none of the round places `taken`.
+fn around(line: &[Pos2], taken: &[(Pos2, f32)]) -> Vec<Vec<Pos2>> {
+    let mut parts: Vec<Vec<Pos2>> = Vec::new();
+    for pair in line.windows(2) {
+        let (from, way) = (pair[0], pair[1] - pair[0]);
+        let length = way.x.hypot(way.y);
+        if length < 1e-3 {
+            continue;
+        }
+        // The shares of this piece that are taken, in the order of where they begin.
+        let mut inside: Vec<[f32; 2]> = Vec::new();
+        for &(middle, radius) in taken {
+            let to = middle - from;
+            let nearest = (to.x * way.x + to.y * way.y) / (length * length);
+            let beside = (to.x * way.y - to.y * way.x).abs() / length;
+            if beside < radius {
+                let half = (radius * radius - beside * beside).sqrt() / length;
+                inside.push([nearest - half, nearest + half]);
+            }
+        }
+        inside.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut add = |begin: f32, end: f32| {
+            if end <= begin {
+                return;
+            }
+            let [begin, end] = [begin, end].map(|share| from + way * share);
+            match parts.last_mut().filter(|part| part.last() == Some(&begin)) {
+                Some(part) => part.push(end),
+                None => parts.push(vec![begin, end]),
+            }
+        };
+        let mut at = 0.0_f32;
+        for [begin, end] in inside {
+            add(at, begin.min(1.0));
+            at = at.max(end);
+        }
+        add(at, 1.0);
+    }
+    parts
 }
 
 /// Quiet on a soft dark ground, and in the colour of the selection when it is selected. `pointed`
@@ -1254,7 +1320,15 @@ fn draw_overlay(
     let shift = ui.ctx().input.modifiers.contains(Modifiers::SHIFT);
     let mut ground = ctx.ground;
     let sculpt = ground.as_mut().map(|it| &mut *it.mode);
-    transform_tools(ui, overlay.tools, settings, icons, off, sculpt);
+    transform_tools(
+        ui,
+        overlay.tools,
+        overlay.space,
+        settings,
+        icons,
+        off,
+        sculpt,
+    );
     if let Some(rect) = overlay.snap {
         snap_tools(ui, rect, settings, icons, off);
     }
@@ -1265,6 +1339,7 @@ fn draw_overlay(
         // What has no place of its own is in this menu.
         let has = ViewMenuHas {
             wireframe: ctx.can_show_wireframe,
+            space: overlay.space.is_none() && off.is_none(),
             snap: overlay.snap.or(overlay.snap_menu).is_none() && off.is_none(),
             speed: overlay.speed.is_none(),
         };
@@ -1371,6 +1446,8 @@ pub(super) fn group(ui: &mut Ui, rect: Rect) -> Pos2 {
 fn transform_tools(
     ui: &mut Ui,
     rect: Rect,
+    // How wide the switch of the axes is, if there is room for it.
+    space_w: Option<f32>,
     settings: &mut ViewportSettings,
     icons: &HashMap<String, TextureId>,
     off: Option<&str>,
@@ -1408,35 +1485,15 @@ fn transform_tools(
 
     x = separator(ui, rect, x - BUTTON_GAP);
 
-    // Told by its word: a picture of a globe does not say what the other one would be.
-    let is_world = settings.gizmo_orientation == GizmoOrientation::World;
-    let (now, tooltip) = match is_world {
-        true => (
-            WORLD,
-            "The handles follow the axes of the world.\nClick for those of the entity.",
-        ),
-        false => (
-            LOCAL,
-            "The handles follow the axes of the entity.\nClick for those of the world.",
-        ),
-    };
-    let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(space_width(ui), BUTTON_H));
-    // The ground of the values beside it: what is only a word does not look as if it could be
-    // pressed.
-    let (round, ground) = (ui.style().rounding.small, ui.style().palette.header);
-    ui.painter().rect_filled(r, round, ground);
-    // One name for both states of the toggle.
-    ui.name_next("space");
-    let button = space_button(now).tooltip(tooltip).blocked(off);
-    if button.at(r).show(ui).clicked {
-        settings.gizmo_orientation = match is_world {
-            true => GizmoOrientation::Local,
-            false => GizmoOrientation::World,
-        };
+    let mut end = x - SEPARATOR_W;
+    if let Some(width) = space_w {
+        let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(width, BUTTON_H));
+        space_switch(ui, r, &mut settings.gizmo_orientation, off);
+        end = r.max.x;
     }
 
     if let Some(sculpt) = sculpt {
-        x = separator(ui, rect, r.max.x);
+        x = separator(ui, rect, end);
         let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(BUTTON_W, BUTTON_H));
         let icon = icons.get("terrain").copied();
         let tooltip = "Sculpt or Paint Ground\nRaise, lower and flatten the ground, or paint it \
@@ -1450,17 +1507,32 @@ fn transform_tools(
     }
 }
 
-const WORLD: &str = "World";
-const LOCAL: &str = "Local";
+const SPACES: [&str; 2] = ["World", "Local"];
 
-fn space_button(word: &str) -> Button {
-    bar_button(None, word).ghost()
+/// Both words of it, and the one that is on has the look of all that is on.
+fn space_width(ui: &mut Ui) -> f32 {
+    segmented_width(ui, &SPACES)
 }
 
-/// That of the wider word, so that the tools after it stay where they are.
-fn space_width(ui: &mut Ui) -> f32 {
-    let widths = [WORLD, LOCAL].map(|it| space_button(it).desired_size(ui).x);
-    widths[0].max(widths[1]).ceil()
+/// Whose axes the handles follow.
+fn space_switch(ui: &mut Ui, rect: Rect, space: &mut GizmoOrientation, off: Option<&str>) {
+    let active = usize::from(*space == GizmoOrientation::Local);
+    let picked = ui.named("space", |ui| {
+        segmented_control(ui, "vp_space", rect, &SPACES, active, off.is_none())
+    });
+    match picked {
+        Some(0) => *space = GizmoOrientation::World,
+        Some(_) => *space = GizmoOrientation::Local,
+        None => {}
+    }
+    let half = Vec2::new(rect.width() * 0.5, rect.height());
+    for (at, word) in SPACES.iter().enumerate() {
+        let left = rect.min + Vec2::new(half.x * at as f32, 0.0);
+        let whose = ["the world", "the entity"][at];
+        let tooltip = format!("{word}\nThe handles follow the axes of {whose}.");
+        let segment = Rect::from_min_size(left, half);
+        tool_tooltip(ui, segment, off.unwrap_or(&tooltip), false);
+    }
 }
 
 /// The three kinds of snapping, each with what switches it and its step.
@@ -1592,6 +1664,7 @@ fn view_button(shading: Shading) -> Button {
 struct ViewMenuHas {
     /// The device can draw meshes as lines.
     wireframe: bool,
+    space: bool,
     snap: bool,
     speed: bool,
 }
@@ -1612,9 +1685,10 @@ fn view_menu(
     ui.name_next("view menu");
     let button = button.at(Rect::from_min_size(at, size)).show(ui);
     let opens = Opens::by(ui, button.clicked);
-    let width = match has.snap || has.speed {
-        true => SNAP_MENU_W,
-        false => 150.0,
+    let width = match (has.speed, has.snap) {
+        (true, _) => SPEED_MENU_W,
+        (false, true) => SNAP_MENU_W,
+        (false, false) => 150.0,
     };
     popup(ui, id, &button, width, opens, |ui, _| {
         ui.named("view menu", |ui| {
@@ -1624,15 +1698,30 @@ fn view_menu(
                 ui.menu_radio("Wireframe", &mut settings.shading, Shading::Wireframe);
             }
             ui.menu_group_header("Render scale");
-            for &percent in RENDER_SCALE_VALUES {
-                let picked = &mut settings.render_scale_percent;
-                ui.menu_radio(&format!("{percent}%"), picked, percent);
+            let picked = &mut settings.render_scale_percent;
+            if has.snap || has.speed {
+                // In one line: with all that is here the menu is as high as a small window.
+                render_scale_row(ui, picked);
+            } else {
+                for &percent in RENDER_SCALE_VALUES {
+                    ui.menu_radio(&format!("{percent}%"), picked, percent);
+                }
             }
             ui.menu_group_header("Show");
             ui.menu_check("Grid", Some("G"), &mut settings.grid_visible);
             ui.menu_check("Gizmos", Some("Shift+G"), &mut settings.gizmos_visible);
             ui.menu_check("Icons", None, &mut settings.icons_visible);
             ui.menu_check("Collision", Some("Alt+C"), &mut settings.collision_visible);
+            if has.space {
+                ui.menu_group_header("Axes of the handles");
+                let space = &mut settings.gizmo_orientation;
+                for (word, one) in SPACES
+                    .into_iter()
+                    .zip([GizmoOrientation::World, GizmoOrientation::Local])
+                {
+                    ui.menu_radio(word, space, one);
+                }
+            }
             if has.snap {
                 ui.menu_group_header("Snap");
                 snap_rows(ui, settings, icons, 10.0);
@@ -1643,6 +1732,24 @@ fn view_menu(
             }
         });
     });
+}
+
+fn render_scale_row(ui: &mut Ui, picked: &mut u32) {
+    let words: Vec<String> = RENDER_SCALE_VALUES
+        .iter()
+        .map(|percent| format!("{percent}%"))
+        .collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let active = RENDER_SCALE_VALUES.iter().position(|it| it == picked);
+    let row = ui.allocate(Vec2::new(ui.available().width(), BUTTON_H + 4.0));
+    let row = Rect::from_min_max(
+        row.min + Vec2::new(10.0, 2.0),
+        row.max - Vec2::new(4.0, 2.0),
+    );
+    let active = active.unwrap_or(words.len());
+    if let Some(at) = segmented_control(ui, "render scale", row, &words, active, true) {
+        *picked = RENDER_SCALE_VALUES[at];
+    }
 }
 
 /// What a drag does to the camera now, under the right end of the tools.
@@ -1774,7 +1881,7 @@ fn camera_speed_button(
         None,
     );
 
-    popup(ui, id, &split.list, 180.0, split.opens, |ui, _| {
+    popup(ui, id, &split.list, SPEED_MENU_W, split.opens, |ui, _| {
         ui.named("camera speed", |ui| {
             ui.menu_group_header("Camera speed");
             speed_rows(ui, settings);
@@ -1835,7 +1942,7 @@ fn speed_rows(ui: &mut Ui, settings: &mut ViewportSettings) {
         focus_ring(ui, slider_rect, style.rounding.small);
     }
 
-    speed_row(ui, "Multiplier", |ui| {
+    speed_row(ui, "Speed with Shift", |ui| {
         ui.name_next("scalar");
         DragValue::new(camera_speed_scalar)
             .range(0.1..=10.0)
@@ -1849,6 +1956,7 @@ fn speed_rows(ui: &mut Ui, settings: &mut ViewportSettings) {
 /// Of the icon before the speed.
 const SPEED_ICON_W: f32 = 24.0;
 const SPEED_FIELD_W: f32 = 64.0;
+const SPEED_MENU_W: f32 = 204.0;
 const SPEED_RANGE: RangeInclusive<f32> = 0.03..=8.0;
 /// Presses of an arrow key from the slowest to the fastest.
 const SPEED_STEPS: f32 = 24.0;
@@ -1885,12 +1993,9 @@ mod tests {
         let all = both.flat_map(|it| (230..900).map(move |width| (it, width)));
         for (can_sculpt, width) in all {
             let extra = if can_sculpt { 40 } else { 0 };
-            if width < 230 + extra {
-                continue;
-            }
             let image = Rect::from_min_size(Pos2::ZERO, Vec2::new(width as f32, 400.0));
             let widths = Widths {
-                space: 48.0,
+                space: 96.0,
                 snaps: [76.0, 60.0, 60.0],
                 snap_menu: 62.0,
                 view: 78.0,
@@ -1909,10 +2014,29 @@ mod tests {
                 assert!(pair[0].max.x + GROUP_GAP <= pair[1].min.x, "at {width}");
             }
             assert!(overlay.full_size.max.x <= image.max.x);
-            assert!(width < 624 + extra || groups.len() == 5, "at {width}");
+            assert!(width < 672 + extra || groups.len() == 5, "at {width}");
+            let has_space = overlay.space.is_some();
+            assert!(width < 400 + extra || has_space, "at {width}");
             let has_all = overlay.snap.is_some();
             assert_eq!(has_all, width as f32 >= SNAP_MENU_UNDER, "at {width}");
         }
+    }
+
+    #[test]
+    fn a_line_goes_around_what_is_taken() {
+        let line = [0.0, 50.0, 100.0].map(|x| Pos2::new(x, 0.0));
+        assert_eq!(around(&line, &[]), [line.to_vec()]);
+        let parts = around(&line, &[(Pos2::new(40.0, 0.0), 5.0)]);
+        let ends = parts.iter().map(|part| (part[0].x, part[part.len() - 1].x));
+        assert_eq!(ends.collect::<Vec<_>>(), [(0.0, 35.0), (45.0, 100.0)]);
+        // Two that meet are one gap, also over a corner of the line.
+        let two = [(Pos2::new(44.0, 0.0), 5.0), (Pos2::new(52.0, 0.0), 5.0)];
+        let parts = around(&line, &two);
+        let ends = parts.iter().map(|part| (part[0].x, part[part.len() - 1].x));
+        assert_eq!(ends.collect::<Vec<_>>(), [(0.0, 39.0), (57.0, 100.0)]);
+        // Beside it nothing is cut, and all of it can be in one.
+        assert_eq!(around(&line, &[(Pos2::new(40.0, 6.0), 5.0)]).len(), 1);
+        assert!(around(&line, &[(Pos2::new(50.0, 0.0), 80.0)]).is_empty());
     }
 
     #[test]

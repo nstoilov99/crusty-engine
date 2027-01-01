@@ -260,8 +260,7 @@ fn arrow(at: Vec3, along: Vec3, length: f32, eye: Vec3) -> Vec<Vec<Vec3>> {
     vec![vec![at, tip], vec![back + wide, tip, back - wide]]
 }
 
-/// What the game sees through a camera, as far as [`CAMERA_REACH`]. It looks along X, and the
-/// small roof says where up is.
+/// What the game sees through a camera, as far as [`CAMERA_REACH`]. It looks along X.
 fn frustum(place: Mat4, camera: &Camera) -> Vec<Vec<Vec3>> {
     let [ahead, right, up] = axes(place);
     let at = place.w_axis.truncate();
@@ -273,8 +272,6 @@ fn frustum(place: Mat4, camera: &Camera) -> Vec<Vec<Vec3>> {
     let mut lines: Vec<_> = corners.iter().map(|corner| vec![at, *corner]).collect();
     let [a, b, c, d] = corners;
     lines.push(vec![a, b, c, d, a]);
-    let roof = [up * 1.1 - right * 0.4, up * 1.5, up * 1.1 + right * 0.4].map(|it| middle + it);
-    lines.push(vec![roof[0], roof[1], roof[2], roof[0]]);
     lines
 }
 

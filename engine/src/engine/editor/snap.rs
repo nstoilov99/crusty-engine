@@ -390,8 +390,6 @@ pub(super) fn split_button_chrome(
         );
     }
 
-    // Only what cannot be used now is as dim as something disabled: the step of a
-    // snapping that is switched off can still be read, and changed.
     let palette = style.palette;
     let tint = match (usable, enabled) {
         (false, _) => palette.text_disabled,
@@ -411,10 +409,10 @@ pub(super) fn split_button_chrome(
             ui.painter().text(at, word, VALUE_FONT, color, None);
         }
     }
-    let value_color = match on {
-        Some(_) if !is_box => tint,
-        _ if usable => palette.text,
-        _ => palette.text_disabled,
+    // A step that is not used says so in the number too. It can still be changed.
+    let value_color = match usable && on != Some(false) {
+        true => palette.text,
+        false => palette.text_disabled,
     };
     let text_h = ui.painter().measure_text(value_text, VALUE_FONT, None).y;
     let value_at = Pos2::new(

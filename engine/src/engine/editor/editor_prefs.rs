@@ -144,7 +144,7 @@ impl Default for EditorPrefs {
             invert_y: false,
             fov_deg: 45.0,
             grid_visible: true,
-            gizmo_size: 75.0,
+            gizmo_size: super::viewport::GIZMO_SIZE,
             grid_snap_enabled: false,
             rotation_snap_enabled: false,
             scale_snap_enabled: false,
