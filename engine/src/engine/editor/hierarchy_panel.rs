@@ -22,6 +22,7 @@ use crate::engine::ecs::{
 use crate::engine::physics::Collider;
 use crate::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
 use crate::engine::scene::instance::Instance;
+use crusty_gui::id::Id;
 use game_shared::components::CharacterMovement;
 use hecs::Entity;
 use std::cmp::Reverse;
@@ -151,14 +152,14 @@ pub(crate) fn icon_x(has_arrows: bool) -> f32 {
 pub(crate) const ICON_GAP: f32 = 8.0;
 /// Pixel size icons are drawn at inside the row.
 pub(crate) const ICON_SIZE: f32 = 16.0;
-/// Of each of the two columns at the right edge: the lock and the eye. As wide as a control is
-/// high, with a gap between them, so that a click on one does not hit the other. Keeps their icons away from the edge
-/// itself, where a click would grab the line between two panels.
-pub(crate) const FLAG_WIDTH: f32 = 24.0;
+/// Of each of the two columns at the right edge: the lock and the eye. Keeps their icons away from
+/// the edge itself, where a click would grab the line between two panels.
+pub(crate) const FLAG_WIDTH: f32 = 22.0;
 
-/// `name` with one cut in the middle to fit in `room`, such that it is not what one of `beside`
-/// would be called, too. `width`: of one letter. Its last word or number stays whole where it can:
-/// in a row of `gym_step_0_down_1` that is what one looks for.
+/// `name` with one cut to fit in `room`, such that it is not what one of `beside` would be called,
+/// too. `width`: of one letter. One that begins as another does is cut there, as `…0_down_1`:
+/// what they share says nothing. Another one is cut in the middle, and its last word or number
+/// stays whole where it can.
 pub(crate) fn shorter_name(
     name: &str,
     beside: &[String],
@@ -170,6 +171,12 @@ pub(crate) fn shorter_name(
     if widths.iter().sum::<f32>() <= room {
         return name.to_string();
     }
+    let first_word = letters.iter().take_while(|it| !is_gap(**it)).count();
+    let starts_alike = first_word < letters.len()
+        && beside.iter().any(|it| {
+            let same = it.chars().zip(&letters).take_while(|(a, b)| a == *b);
+            it != name && same.count() > first_word
+        });
     let others: Vec<Vec<char>> = beside
         .iter()
         .filter(|it| *it != name)
@@ -178,10 +185,22 @@ pub(crate) fn shorter_name(
         .map(|it| it.chars().collect())
         .collect();
     let others: Vec<Other> = others.iter().map(|it| Other::new(&letters, it)).collect();
-    let (head, tail) = one_cut(&letters, &widths, &others, room - width('…'));
+    let room = room - width('…');
+    let end = starts_alike.then(|| last_words(&letters, &widths, room));
+    let end = end.filter(|tail| *tail > 0 && !others.iter().any(|it| it.is_same(0, *tail)));
+    let (head, tail) = match end {
+        Some(tail) => (0, tail),
+        None => one_cut(&letters, &widths, &others, room),
+    };
     let text = |letters: &[char]| letters.iter().collect::<String>();
     let end = letters.len() - tail;
     format!("{}…{}", text(&letters[..head]), text(&letters[end..]))
+}
+
+/// How wide one letter is. A single one is measured in whole px, which is too much for a word.
+pub(crate) fn letter_width(letter: char, wide: impl FnOnce(&str) -> f32) -> f32 {
+    const MANY: usize = 8;
+    wide(&letter.to_string().repeat(MANY)) / MANY as f32
 }
 
 /// A name beside the one that is cut, and how many letters both start and end with.
@@ -213,6 +232,21 @@ impl<'a> Other<'a> {
 /// Between the words of a name.
 fn is_gap(letter: char) -> bool {
     matches!(letter, ' ' | '_' | '-' | '.')
+}
+
+/// How many letters of its end fit, from the start of a word on.
+fn last_words(letters: &[char], widths: &[f32], room: f32) -> usize {
+    let (mut wide, mut fits) = (0.0, 0);
+    for (at, width) in widths.iter().enumerate().skip(1).rev() {
+        wide += width;
+        if wide > room {
+            break;
+        }
+        if is_gap(letters[at - 1]) && !is_gap(letters[at]) {
+            fits = letters.len() - at;
+        }
+    }
+    fits
 }
 
 /// How many letters stay at the start and at the end.
@@ -256,6 +290,19 @@ fn one_cut(letters: &[char], widths: &[f32], others: &[Other], room: f32) -> (us
     (best.1, best.2)
 }
 
+/// Where a key leads from a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    Up,
+    Down,
+    First,
+    Last,
+    /// Opens it, or goes to the first one in it.
+    In,
+    /// Closes it, or goes to the one that it is in.
+    Out,
+}
+
 /// Scene Hierarchy Panel state
 pub struct HierarchyPanel {
     /// Search/filter text
@@ -290,8 +337,14 @@ pub struct HierarchyPanel {
     pub(crate) rows_end: f32,
     /// Reusable buffer for flat visible rows (avoids per-frame allocation).
     pub(crate) flat_rows: Vec<VisibleRow>,
-    /// When the search last had none of what is selected, and with it the way back to that.
-    pub(crate) was_lost: Option<f64>,
+    /// The search field, for the keyboard.
+    pub(crate) search_id: Option<Id>,
+    /// The row that the arrow keys go on from: a folder can be one, which is never selected.
+    pub(crate) cursor: Option<Uuid>,
+    /// The user clicked in the panel last, and nowhere else: the arrow keys are for it.
+    pub(crate) was_clicked: bool,
+    /// Somebody goes through the rows with the keys: the row that they are at has a ring.
+    pub(crate) walks: bool,
     /// A row has an arrow, or had one before the search.
     pub(crate) has_arrows: bool,
     /// One-shot flag: the rename editor should grab keyboard focus on its
@@ -301,6 +354,8 @@ pub struct HierarchyPanel {
     /// come into view: a filter may keep it out.
     known_selection: HashSet<Entity>,
     reveal: Option<Entity>,
+    /// The row that a key went to, which has yet to come into view.
+    reveal_row: Option<Uuid>,
     /// The row that was clicked without Shift: a click with it selects all from there on.
     anchor: Option<Entity>,
 }
@@ -330,11 +385,15 @@ impl HierarchyPanel {
             picked: None,
             rows_end: 0.0,
             flat_rows: Vec::new(),
-            was_lost: None,
+            search_id: None,
+            cursor: None,
+            was_clicked: false,
+            walks: false,
             has_arrows: false,
             rename_needs_focus: false,
             known_selection: HashSet::new(),
             reveal: None,
+            reveal_row: None,
             anchor: None,
         }
     }
@@ -354,6 +413,9 @@ impl HierarchyPanel {
             [one] => Some(one),
             _ => selection.primary().filter(|e| new.contains(e)),
         };
+        if !new.is_empty() {
+            self.cursor = None;
+        }
         let waiting = self.reveal.filter(|&e| selection.is_selected(e));
         self.selected_in_tree(selection);
         self.reveal = shown.or(waiting);
@@ -418,6 +480,9 @@ impl HierarchyPanel {
         if let Some(row) = self.renamed_row().filter(|_| self.rename_needs_focus) {
             return Some(row);
         }
+        if let Some(id) = self.reveal_row.take() {
+            return self.flat_rows.iter().position(|row| row.id == id);
+        }
         let entity = self.reveal?;
         let row = self.row_of(entity)?;
         self.reveal = None;
@@ -459,7 +524,83 @@ impl HierarchyPanel {
             }
             self.anchor = Some(entity);
         }
+        self.cursor = self.row_of(entity).map(|row| self.flat_rows[row].id);
         self.selected_in_tree(selection);
+    }
+
+    /// The row that the arrow keys go on from.
+    pub(crate) fn row_at(&self, selection: &Selection) -> Option<usize> {
+        let cursor = self.cursor;
+        let at = self.flat_rows.iter().position(|row| Some(row.id) == cursor);
+        let is_there = |row: &usize| {
+            let entity = self.flat_rows[*row].entity;
+            entity.is_none_or(|it| selection.is_selected(it))
+        };
+        at.filter(is_there)
+            .or_else(|| self.row_of(selection.primary()?))
+    }
+
+    /// Goes to a row, which comes into view. `shift` selects all on the way to it.
+    pub(crate) fn go_to(&mut self, selection: &mut Selection, row: usize, shift: bool) {
+        let Some(&VisibleRow { entity, id, .. }) = self.flat_rows.get(row) else {
+            return;
+        };
+        match entity {
+            Some(entity) => self.click_row(selection, entity, false, shift),
+            // A folder is never selected, and Delete must not take what was.
+            None if !shift => {
+                selection.clear();
+                self.selected_in_tree(selection);
+            }
+            None => {}
+        }
+        self.cursor = Some(id);
+        self.reveal_row = Some(id);
+    }
+
+    /// What a key does in the tree: [`Self::go_to`] another row, or open and close this one.
+    pub(crate) fn walk(&mut self, selection: &mut Selection, step: Step, shift: bool) {
+        let last = self.flat_rows.len().saturating_sub(1);
+        let Some(at) = self.row_at(selection) else {
+            let row = match step {
+                Step::Up | Step::Last => last,
+                _ => 0,
+            };
+            return self.go_to(selection, row, false);
+        };
+        let row = self.flat_rows[at];
+        let next = match step {
+            Step::Up => at.checked_sub(1),
+            Step::Down => Some(at + 1).filter(|it| *it <= last),
+            Step::First => Some(0),
+            Step::Last => Some(last),
+            Step::In if !row.has_children => None,
+            Step::In if row.is_expanded => Some(at + 1),
+            Step::In => {
+                self.expanded.insert(row.id);
+                None
+            }
+            // What the search holds open stays so.
+            Step::Out if row.is_expanded && row.has_children && !row.is_on_the_way => {
+                self.expanded.remove(&row.id);
+                None
+            }
+            Step::Out => row.parent,
+        };
+        if let Some(next) = next {
+            self.go_to(
+                selection,
+                next,
+                shift && matches!(step, Step::Up | Step::Down),
+            );
+        }
+    }
+
+    /// The first row that has what is searched for in its name, and not only below it.
+    pub(crate) fn first_found(&self, scene: SceneView<'_>, editor: &EditorData) -> Option<usize> {
+        let wanted = self.search_text.to_lowercase();
+        let is_it = |row: &VisibleRow| row.name(scene, editor).to_lowercase().contains(&wanted);
+        self.flat_rows.iter().position(is_it)
     }
 
     /// The tree made this selection itself: it stays where it is.
@@ -938,6 +1079,52 @@ mod tests {
         selection.clear();
         panel.click_row(&mut selection, b, false, true);
         assert_eq!(selection.all(), [b]);
+    }
+
+    #[test]
+    fn the_keys_walk_over_the_rows_that_are_drawn() {
+        let mut world = World::new();
+        let rows = ["root", "middle", "leaf", "other"].map(|n| world.spawn((Name::new(n),)));
+        let [root, middle, leaf, other] = rows;
+        set_parent(&mut world, middle, root);
+        set_parent(&mut world, leaf, middle);
+        let street = Uuid::from_u128(1);
+        let mut editor = EditorData::default();
+        let (name, parent) = ("Street".to_string(), None);
+        editor.set(OutlinerEdit::Folder(street, Some(Folder { name, parent })));
+        let roots = Roots::with(vec![root, other], editor);
+        let mut panel = HierarchyPanel::new();
+        let mut selection = Selection::new();
+        // The folder is the first row, and nothing is selected there.
+        let steps = [
+            (Step::Down, &[][..]),
+            (Step::Down, &[root]),
+            (Step::In, &[root]),
+            (Step::Down, &[middle]),
+            (Step::In, &[middle]),
+            (Step::In, &[leaf]),
+            (Step::In, &[leaf]),
+            (Step::Down, &[other]),
+            (Step::Down, &[other]),
+            (Step::Up, &[leaf]),
+            (Step::Out, &[middle]),
+            (Step::Out, &[middle]),
+            (Step::Down, &[other]),
+            (Step::First, &[]),
+            (Step::Last, &[other]),
+            (Step::Out, &[other]),
+        ];
+        for (place, (step, expected)) in steps.into_iter().enumerate() {
+            panel.build_visible_rows(SceneView::new(&world), &roots);
+            panel.walk(&mut selection, step, false);
+            assert_eq!(selection.all(), expected, "step {place}");
+        }
+        panel.build_visible_rows(SceneView::new(&world), &roots);
+        assert_eq!(panel.take_reveal(), panel.row_of(other));
+        panel.walk(&mut selection, Step::Up, true);
+        assert_eq!(selection.all(), [other, middle], "with Shift");
+        panel.walk(&mut selection, Step::Up, true);
+        assert_eq!(selection.all(), [other, middle, root]);
     }
 
     #[test]

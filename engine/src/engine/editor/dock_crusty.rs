@@ -224,7 +224,8 @@ pub fn hinted_panel<'a>(
     focused_tab: Option<&'a str>,
     document: Option<&'a str>,
 ) -> Option<&'a str> {
-    focused_tab.filter(|tab| is_bottom_id(tab)).or(document)
+    let has_hints = |tab: &&str| is_bottom_id(tab) || parse_tab(tab) == Some(EditorTab::Hierarchy);
+    focused_tab.filter(has_hints).or(document)
 }
 
 /// A panel that says what the mouse and the keys do in it

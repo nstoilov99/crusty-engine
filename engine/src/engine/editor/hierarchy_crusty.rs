@@ -9,15 +9,15 @@ use std::time::Duration;
 
 use crusty_gui::context::{Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
-use crusty_gui::input::{Key, Modifiers, DOUBLE_CLICK_TIME};
+use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::response::Response;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::ui_tree::{unique_segments, WidgetKind};
 use crusty_gui::widgets::{
-    context_menu_at, context_menu_opens, group_digits, marked_text_family, Button, EmptyState,
-    Popup, ScrollArea, TextEdit, Tooltip,
+    context_menu_at, context_menu_opens, group_digits, list_stop_interact, marked_text_family,
+    Button, EmptyState, Popup, ScrollArea, TextEdit, Tooltip,
 };
 use hecs::Entity;
 use uuid::Uuid;
@@ -28,9 +28,11 @@ use super::asset_browser_crusty::{carries_prefab, DragAsset};
 use super::component_looks::icon_of;
 use super::document::{is_between_parts, label, DropMode, DropTarget, Roots};
 use super::hierarchy_panel::{
-    folder_name, icon_x, row_id, shorter_name, shown_name, HierarchyPanel, HierarchyRequest,
-    RowLook, VisibleRow, COL_PAD, FLAG_WIDTH, ICON_GAP, ICON_SIZE, INDENT, ROW_HEIGHT,
+    folder_name, icon_x, letter_width, row_id, shorter_name, shown_name, HierarchyPanel,
+    HierarchyRequest, RowLook, Step, VisibleRow, COL_PAD, FLAG_WIDTH, ICON_GAP, ICON_SIZE, INDENT,
+    ROW_HEIGHT,
 };
+use super::hints::{leave_field_hints, leave_hints};
 use super::icons::{own_colors, paint_icon};
 use super::instance_look::{Mark, Role};
 use super::keymap::{Action, Context, Keymap};
@@ -52,10 +54,10 @@ const RENAME_PAD: f32 = 6.0;
 pub(super) const NAME_END: f32 = 4.0;
 /// Between the field of a new name and the end of the row.
 const RENAME_GAP: f32 = 2.0;
-/// The line below the rows that says how many there are.
-const FOOTER_H: f32 = 22.0;
-/// The button above the rows that leads to a selection the search does not find, and some air.
-const REVEAL_H: f32 = 28.0;
+/// The line below the rows that says how many there are: as that of the Console.
+const FOOTER_H: f32 = 26.0;
+/// Between the count and the button beside it.
+const FOOTER_GAP: f32 = 8.0;
 /// The room of what the panel says when it has no rows.
 const EMPTY_H: f32 = 150.0;
 
@@ -81,11 +83,19 @@ struct Tree<'a> {
     has_arrows: bool,
     /// The lock has its column beside the eye.
     is_wide: bool,
+    /// The row that the keys are at, while somebody goes through them.
+    ring: Option<Uuid>,
 }
 
 impl<'a> Tree<'a> {
     fn editor(&self) -> &'a EditorData {
         self.roots.editor()
+    }
+
+    /// The room for the eye and the lock at the end of each row, pointed at or not: a name is
+    /// cut at the same place in all of them, and never changes under the pointer.
+    fn flags_width(&self) -> f32 {
+        FLAG_WIDTH * if self.is_wide { 2.0 } else { 1.0 }
     }
 }
 
@@ -93,6 +103,7 @@ impl<'a> Tree<'a> {
 pub struct HierarchyPanelCtx<'a> {
     pub panel: &'a mut HierarchyPanel,
     pub scene: SceneView<'a>,
+    pub scene_name: &'a str,
     /// What is at the top of the tree, in its order.
     pub roots: &'a Roots,
     pub selection: &'a mut Selection,
@@ -130,6 +141,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             let HierarchyPanelCtx {
                 panel,
                 scene,
+                scene_name,
                 roots,
                 selection,
                 play_mode,
@@ -157,20 +169,49 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
             }
 
             ui.add_space((panel_top + 8.0 - ui.cursor().y).max(0.0));
+            let in_search =
+                panel.search_id.is_some() && ui.ctx().memory.focused_widget == panel.search_id;
             // The list of what can be added ends above the count.
             let end = rect.max.y - FOOTER_H;
-            render_tools(ui, panel, read_only, (assets, icons), scene, end);
+            let root = roots.order().first().filter(|_| panel.in_prefab);
+            let into = match root {
+                Some(root) => format!("Add under {}", shown_name(scene, *root)),
+                None => format!("Add to {scene_name}"),
+            };
+            render_tools(ui, panel, read_only, (assets, icons), scene, (end, &into));
             ui.add_space(4.0);
             panel.follow_selection(scene, roots.editor(), selection);
             panel.build_visible_rows(scene, roots);
             panel.follow_rename(scene, roots);
-            way_to_selection(ui, panel, scene, selection);
             // A search that finds none of them leaves the names where they are.
             let has_arrows = panel.flat_rows.iter().any(|row| row.has_children);
             panel.has_arrows = has_arrows || panel.filter_active && panel.has_arrows;
+            let has_world = world_object.is_some();
+            let focused = walk_with_keys(
+                ui,
+                panel,
+                scene,
+                roots,
+                selection,
+                WalkKeys {
+                    rect,
+                    has_keys,
+                    in_search,
+                    has_world,
+                },
+            );
+            let shows_ring = (focused || panel.walks) && ui.shows_focus();
+            let ring = panel.row_at(selection).filter(|_| shows_ring);
+            // The ground is a row that can be selected like any other.
+            let is_ground = has_world && selection.world_selected();
+            let selected = selection.count() + usize::from(is_ground);
+            let found = panel.found.map(|(matches, _)| matches);
+            let texts = counted(found, selected, panel.entities);
+            let way = way_to_selection(panel, scene, selection);
+            let footer = Footer::new(ui, rect.width(), &texts, way);
             // The last line always says how many there are.
             let mut tree = ui.available();
-            tree.max.y -= FOOTER_H;
+            tree.max.y -= footer.height();
             let of = Tree {
                 scene,
                 roots,
@@ -180,6 +221,7 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
                 to_edge: false,
                 has_arrows: panel.has_arrows,
                 is_wide: rect.width() >= WITH_LOCK,
+                ring: ring.map(|row| panel.flat_rows[row].id),
             };
             // Whole rows: the line below them cuts none.
             let rows = ((tree.max.y - ui.cursor().y) / ROW_HEIGHT).floor();
@@ -191,20 +233,146 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
                 world_object,
                 rows.max(0.0) * ROW_HEIGHT,
             );
-            let found = panel.found.map(|(matches, _)| matches);
-            // The ground is a row that can be selected like any other.
-            let is_ground = world_object.is_some() && selection.world_selected();
-            let selected = selection.count() + usize::from(is_ground);
-            let texts = counted(found, selected, panel.entities);
-            say_how_many(ui, tree, &texts);
+            if footer.show(ui, tree) {
+                selection
+                    .primary()
+                    .into_iter()
+                    .for_each(|it| panel.show(it));
+            }
             if !read_only {
                 below_the_rows(ui, panel, of, selection, tree);
             }
             if has_keys && !read_only {
                 handle_keyboard_shortcuts(ui, panel, of, selection);
             }
+            say_keys(ui, keymap, rect, focused, read_only);
         },
     );
+}
+
+/// For the keyboard, all rows are one thing.
+fn tree_id() -> Id {
+    Id::new("hierarchy_tree")
+}
+
+struct WalkKeys {
+    /// Of the whole panel.
+    rect: Rect,
+    has_keys: bool,
+    /// The search had the keyboard when the frame began.
+    in_search: bool,
+    /// The ground is above all rows.
+    has_world: bool,
+}
+
+/// Goes through the rows with the arrow keys: while the tree has the keyboard, which Tab and Down
+/// in the search give it, and after a click in the panel. Returns whether it has.
+fn walk_with_keys(
+    ui: &mut Ui,
+    panel: &mut HierarchyPanel,
+    scene: SceneView<'_>,
+    roots: &Roots,
+    selection: &mut Selection,
+    keys: WalkKeys,
+) -> bool {
+    let id = tree_id();
+    let input = &ui.ctx().input;
+    if input.pointer_pressed || input.right_pressed {
+        panel.was_clicked = ui.contains_pointer(keys.rect);
+        panel.walks = false;
+    }
+    let pressed = |ui: &Ui, key| ui.ctx().input.key_pressed(key);
+    if keys.in_search && !panel.flat_rows.is_empty() {
+        let is_enter = pressed(ui, Key::Enter) && panel.filter_active;
+        if is_enter || pressed(ui, Key::ArrowDown) {
+            ui.ctx_mut().memory.focused_widget = Some(id);
+            let first = panel.first_found(scene, roots.editor());
+            let row = first.filter(|_| is_enter).unwrap_or(0);
+            panel.go_to(selection, row, false);
+            if is_enter {
+                show_among_all(panel, scene, roots, selection);
+            }
+            return list_stop_interact(ui, id, keys.has_keys);
+        }
+    }
+    let focused = list_stop_interact(ui, id, keys.has_keys);
+    ui.name_next("tree");
+    ui.record(id, WidgetKind::Canvas, "Hierarchy", keys.rect);
+    let is_free = ui.ctx().memory.focused_widget.is_none() && !ui.ctx().text_was_focused();
+    let is_busy = panel.renaming.is_some() || panel.picking || ui.ctx().dnd.is_dragging();
+    if is_busy || !(focused || keys.has_keys && panel.was_clicked && is_free) {
+        return focused;
+    }
+    let shift = ui.ctx().input.modifiers.contains(Modifiers::SHIFT);
+    for (key, step) in [
+        (Key::ArrowUp, Step::Up),
+        (Key::ArrowDown, Step::Down),
+        (Key::ArrowLeft, Step::Out),
+        (Key::ArrowRight, Step::In),
+        (Key::Home, Step::First),
+        (Key::End, Step::Last),
+    ] {
+        if !pressed(ui, key) {
+            continue;
+        }
+        panel.walks = true;
+        let is_at_top = panel.row_at(selection).is_none_or(|row| row == 0);
+        match step {
+            Step::Up if keys.has_world && is_at_top => {
+                panel.cursor = None;
+                selection.select_world();
+            }
+            Step::Down if keys.has_world && selection.world_selected() => {
+                panel.go_to(selection, 0, false);
+            }
+            _ => panel.walk(selection, step, shift),
+        }
+        // A branch may be open now.
+        panel.build_visible_rows(scene, roots);
+    }
+    if pressed(ui, Key::Enter) && panel.filter_active {
+        show_among_all(panel, scene, roots, selection);
+    }
+    focused
+}
+
+/// The search is done: what it led to is in sight among all the others.
+fn show_among_all(
+    panel: &mut HierarchyPanel,
+    scene: SceneView<'_>,
+    roots: &Roots,
+    selection: &Selection,
+) {
+    let Some(entity) = selection.primary() else {
+        return;
+    };
+    panel.show(entity);
+    panel.follow_selection(scene, roots.editor(), selection);
+    panel.build_visible_rows(scene, roots);
+}
+
+/// What the keys do here, in the status bar.
+fn say_keys(ui: &mut Ui, keymap: &Keymap, rect: Rect, focused: bool, read_only: bool) {
+    let key = |action| keymap.chord_label(action).unwrap_or_default();
+    let more = [
+        (key(Action::RENAME_OBJECT), "Rename"),
+        (key(Action::FOCUS_SELECTION), "Frame"),
+        (key(Action::DELETE), "Delete"),
+    ];
+    let mut hints = vec![
+        ("\u{2191}/\u{2193}", "Choose"),
+        ("\u{2190}/\u{2192}", "Close and open"),
+    ];
+    let has_key = |it: &&(String, &'static str)| !it.0.is_empty() && !read_only;
+    hints.extend(
+        more.iter()
+            .filter(has_key)
+            .map(|(key, does)| (key.as_str(), *does)),
+    );
+    match focused {
+        true => leave_field_hints(ui, &hints),
+        false => leave_hints(ui, rect, &hints),
+    }
 }
 
 /// From this width of the panel on, its button for a new entity has a word.
@@ -212,18 +380,18 @@ const WITH_WORD: f32 = 210.0;
 
 /// From this width of the panel on, a row has its lock beside the eye. Below it the lock is in
 /// the menu of the row: the name needs the room more.
-const WITH_LOCK: f32 = 200.0;
+pub(super) const WITH_LOCK: f32 = 200.0;
 
-/// The search, and the button that adds an entity, whose list ends at `end`.
+/// The search, and the button that adds an entity, whose list ends at `end` and begins with
+/// where that goes.
 fn render_tools(
     ui: &mut Ui,
     panel: &mut HierarchyPanel,
     read_only: bool,
     assets: (&AssetRegistry, &HashMap<String, TextureId>),
     scene: SceneView<'_>,
-    end: f32,
+    (list_end, into): (f32, &str),
 ) {
-    let list_end = end;
     let (at, width) = (ui.cursor(), ui.available_size().x);
     ui.allocate(Vec2::new(width, SEARCH_H));
     let after = ui.cursor();
@@ -241,7 +409,8 @@ fn render_tools(
     ui.set_cursor(Pos2::new(at.x + MARGIN, at.y));
     let width = (add.min.x - 4.0 - at.x - MARGIN).max(40.0);
     let hint = search_hint(width);
-    search_field(ui, "search", &mut panel.search_text, hint, width);
+    let search = search_field(ui, "search", &mut panel.search_text, hint, width);
+    panel.search_id = Some(search);
     panel.filter_active = !panel.search_text.is_empty();
     ui.name_next("add");
     let why = read_only.then_some("The game is running. Stop it to add entities");
@@ -259,7 +428,7 @@ fn render_tools(
     }
     if Popup::is_open(ui, list) {
         let picked = ui.named("add", |ui| {
-            add_list(ui, list, (add, list_end), assets, scene)
+            add_list(ui, list, (add, list_end), into, assets, scene)
         });
         let request = picked.map(HierarchyRequest::Add);
         panel.requests.extend(request);
@@ -448,74 +617,101 @@ pub(super) fn counted(found: Option<usize>, selected: usize, entities: usize) ->
     vec![text]
 }
 
-/// Right below the search, while what is selected is not among what it found: the way back to it.
-/// Not at the bottom, where nobody looks for it.
+/// What is selected while the search does not list it: how the button that leads there is called.
 fn way_to_selection(
-    ui: &mut Ui,
-    panel: &mut HierarchyPanel,
+    panel: &HierarchyPanel,
     scene: SceneView<'_>,
     selection: &Selection,
-) {
-    let primary = selection.primary().filter(|_| panel.found.is_some());
+) -> Option<String> {
+    let entity = selection.primary().filter(|_| panel.found.is_some())?;
     let is_listed = |it: &Entity| panel.row_of(*it).is_some();
-    let Some(entity) = primary.filter(|_| !selection.all().iter().any(is_listed)) else {
-        // One of the rows was chosen. They close up once it cannot be a double-click any more,
-        // whose second click would be on another row.
-        let now = ui.ctx().time();
-        let since = panel.was_lost.map(|at| now - at);
-        match since {
-            Some(since) if since <= DOUBLE_CLICK_TIME && panel.found.is_some() => {
-                ui.allocate(Vec2::new(0.0, REVEAL_H));
-            }
-            _ => panel.was_lost = None,
-        }
-        return;
-    };
-    panel.was_lost = Some(ui.ctx().time());
-    let show = match selection.count() {
+    if selection.all().iter().any(is_listed) {
+        return None;
+    }
+    Some(match selection.count() {
         1 => format!("Show {}", shown_name(scene, entity)),
         _ => "Show Selection".to_string(),
-    };
-    let row = ui.allocate(Vec2::new(ui.available().width(), REVEAL_H));
-    let font = ui.style().fonts.body;
-    let pad = 2.0 * ui.style().spacing.button_padding.x;
-    let room = row.width() - 2.0 * MARGIN - pad;
-    let shown = ui.painter().elide(&show, font, room, Elide::Middle);
-    let why = "Clears the search and shows what is selected.";
-    let button = Button::new(shown).name("show selection");
-    let button = button.tooltip(format!("{show}\n{why}")).takes_focus(false);
-    let at = Pos2::new(row.min.x + MARGIN, row.min.y);
-    let at = Rect::from_min_size(at, button.desired_size(ui));
-    if button.tab_stop().at(at).show(ui).clicked {
-        panel.show(entity);
-    }
+    })
 }
 
-/// Below the rows, always: how many there are, in the longest of `texts` that has room.
-fn say_how_many(ui: &mut Ui, tree: Rect, texts: &[String]) {
-    let style = ui.style();
-    let line = Rect::from_min_max(Pos2::new(tree.min.x, tree.max.y), {
-        Pos2::new(tree.max.x, tree.max.y + FOOTER_H)
-    });
-    ui.set_cursor(line.min);
-    ui.allocate(line.size());
-    ui.painter().rect_filled(line, 0.0, style.palette.header);
-    let (from, to) = (line.min, Pos2::new(line.max.x, line.min.y));
-    ui.painter()
-        .line_segment(from, to, 1.0, style.palette.stroke);
-    let room = line.width() - 2.0 * MARGIN;
-    let font = style.fonts.body;
-    let mut width = |text: &str| ui.painter().measure_text(text, font, None).x;
-    let fitting = texts.iter().find(|text| width(text) <= room);
-    let shown = fitting.or(texts.last()).cloned().unwrap_or_default();
-    let whole = texts.first().cloned().unwrap_or_default();
-    let color = style.palette.text_secondary;
-    pick_list::line_text(ui, line.min.x + MARGIN, line, room, &shown, color);
-    let id = ui.alloc_id("count");
-    ui.name_next("count");
-    ui.record(id, WidgetKind::Label, &whole, line);
-    if shown != whole {
-        Tooltip::new(whole).show_for(ui, line);
+/// Below the rows, always: how many there are, and the way to a selection that the search hides.
+struct Footer {
+    /// The longest text that has room.
+    text: String,
+    /// The longest one there is.
+    whole: String,
+    way: Option<String>,
+    /// The way has no room beside the text: it has a line of its own above it.
+    is_tall: bool,
+}
+
+impl Footer {
+    fn new(ui: &mut Ui, width: f32, texts: &[String], way: Option<String>) -> Self {
+        let font = ui.style().fonts.body;
+        let room = width - 2.0 * MARGIN;
+        let button = way.as_ref().map_or(0.0, |way| {
+            FOOTER_GAP + Button::new(way.as_str()).desired_size(ui).x
+        });
+        let mut fitting = |room: f32| {
+            let width = |text: &&String| ui.painter().measure_text(text, font, None).x <= room;
+            texts.iter().find(width)
+        };
+        let beside = fitting(room - button);
+        let is_tall = way.is_some() && beside.is_none();
+        let text = beside.or_else(|| fitting(room)).or(texts.last());
+        Self {
+            text: text.cloned().unwrap_or_default(),
+            whole: texts.first().cloned().unwrap_or_default(),
+            way,
+            is_tall,
+        }
+    }
+
+    fn height(&self) -> f32 {
+        FOOTER_H * if self.is_tall { 2.0 } else { 1.0 }
+    }
+
+    /// Below `tree`. Returns whether somebody wants to see what is selected.
+    fn show(self, ui: &mut Ui, tree: Rect) -> bool {
+        let style = ui.style();
+        let from = Pos2::new(tree.min.x, tree.max.y);
+        let all = Rect::from_min_size(from, Vec2::new(tree.width(), self.height()));
+        ui.set_cursor(all.min);
+        ui.allocate(all.size());
+        ui.painter().rect_filled(all, 0.0, style.palette.header);
+        let end = Pos2::new(all.max.x, all.min.y);
+        ui.painter()
+            .line_segment(all.min, end, 1.0, style.palette.stroke);
+        let line = Rect::from_min_max(Pos2::new(all.min.x, all.max.y - FOOTER_H), all.max);
+        let room = line.width() - 2.0 * MARGIN;
+        let color = style.palette.text_secondary;
+        pick_list::line_text(ui, line.min.x + MARGIN, line, room, &self.text, color);
+        let font = style.fonts.body;
+        let text_w = ui.painter().measure_text(&self.text, font, None).x;
+        let id = ui.alloc_id("count");
+        ui.name_next("count");
+        let text_end = Pos2::new(line.min.x + MARGIN + text_w, line.max.y);
+        let count = Rect::from_min_max(line.min, text_end);
+        ui.record(id, WidgetKind::Label, &self.whole, count);
+        if self.text != self.whole {
+            Tooltip::new(self.whole).show_for(ui, count);
+        }
+        let Some(way) = self.way else {
+            return false;
+        };
+        let x = match self.is_tall {
+            true => all.min.x + MARGIN,
+            false => text_end.x + FOOTER_GAP,
+        };
+        let room = all.max.x - MARGIN - x;
+        let pad = 2.0 * style.spacing.button_padding.x;
+        let shown = ui.painter().elide(&way, font, room - pad, Elide::Middle);
+        let why = "Clears the search and shows what is selected.";
+        let button = Button::new(shown).name("show selection");
+        let button = button.tooltip(format!("{way}\n{why}")).takes_focus(false);
+        let size = Vec2::new(button.desired_size(ui).x.min(room), FOOTER_H - 4.0);
+        let at = Rect::from_min_size(Pos2::new(x, all.min.y + 2.0), size);
+        button.tab_stop().at(at).show(ui).clicked
     }
 }
 
@@ -659,18 +855,10 @@ fn render_world_row(
     }
 }
 
-/// Between a name and what stands after it.
-const MARK_GAP: f32 = 6.0;
+/// What a row says of its prefab has its own place at the end of it, before the eye.
+const MARK_W: f32 = 18.0;
 
-fn mark_width(mark: Mark) -> f32 {
-    match mark {
-        Mark::Trouble => ICON_SIZE,
-        Mark::Changed => CHANGED_DOT,
-        Mark::Added => 12.0,
-    }
-}
-
-/// What a row says of its prefab, right after its name.
+/// What a row says of its prefab.
 fn draw_mark(
     ui: &mut Ui,
     icons: &HashMap<String, TextureId>,
@@ -695,16 +883,6 @@ fn draw_mark(
                 paint_icon(ui, tex, at, 12.0, palette.text_secondary);
             }
         }
-    }
-}
-
-/// How many of the two keys at the end of a row are there under the pointer, of the `room` that
-/// both have with the name: first the lock goes, then the eye. The menu of the row has them, too.
-fn flag_columns(room: f32, is_wide: bool) -> usize {
-    match room {
-        _ if is_wide && room >= 68.0 + 2.0 * FLAG_WIDTH => 2,
-        _ if room >= 60.0 + FLAG_WIDTH => 1,
-        _ => 0,
     }
 }
 
@@ -800,6 +978,11 @@ fn render_row(
         });
     }
 
+    if tree.ring == Some(id) && !is_renaming {
+        ui.painter()
+            .row_focus_ring(fill, style.rounding.small, &style);
+    }
+
     draw_tree_guides(ui, row_rect, depth, row_idx, to_selected);
 
     let left = row_rect.min.x;
@@ -810,11 +993,18 @@ fn render_row(
     // align. The arrow is small, but what a click hits is as high as the row.
     let chevron_rect = Rect::from_center_size(
         Pos2::new(left + indent + COL_PAD, center_y),
-        Vec2::new(20.0, ROW_HEIGHT),
+        Vec2::new(24.0, ROW_HEIGHT),
     );
     if has_children {
         ui.name_next("expand");
-        let ch_resp = ui.interact(row_id.with("chevron"), chevron_rect);
+        let ch_id = row_id.with("chevron");
+        let ch_resp = ui.interact(ch_id, chevron_rect);
+        let does = if is_expanded { "Close" } else { "Open" };
+        let says = format!("{does} {name}");
+        if let Some(node) = ui.record(ch_id, WidgetKind::Toggle, &says, chevron_rect) {
+            node.checked = Some(is_expanded);
+            node.enabled = !is_on_the_way;
+        }
         let center = chevron_rect.center();
         let s = 3.5;
         let color = if is_on_the_way {
@@ -902,17 +1092,10 @@ fn render_row(
     // to click, in the row that is pointed at. Neither is there beside the field of a new name.
     let is_pointed_at = ui.contains_pointer(row_rect) && !dragging && !read_only;
     let label_x = icon_rect.max.x + ICON_GAP;
-    let columns = match is_pointed_at {
-        true => flag_columns(row_rect.max.x - label_x, tree.is_wide),
-        false => 0,
-    };
-    let is_shown = |flag: Flag, by: Option<usize>| {
-        let column = match flag {
-            Flag::Hidden => 1,
-            Flag::Locked => 2,
-        };
-        !is_renaming && (by.is_some() || column <= columns)
-    };
+    // Of a narrow panel the lock has the place of the eye, where it is on and the eye is not.
+    let has_lock = tree.is_wide || locked.is_some() && hidden.is_none();
+    let has_eye = tree.is_wide || !has_lock;
+    let is_shown = |by: Option<usize>| by.is_some() || is_pointed_at;
 
     if is_renaming {
         // From where the name is to the end of the row: a long name has all the room.
@@ -949,11 +1132,10 @@ fn render_row(
     } else {
         // Of several, the first is the one that the Inspector and the gizmo go by.
         let is_one_of_more = is_selected && selection.primary() != entity;
-        // What is selected is as light as ever when it is hidden: that is what the eye says.
-        let color = if is_selected {
-            style.palette.selection_text
-        } else if !is_visible || role.is_part {
+        let color = if !is_visible || role.is_part && !is_selected {
             style.palette.text_secondary
+        } else if is_selected {
+            style.palette.selection_text
         } else {
             style.palette.text
         };
@@ -962,33 +1144,32 @@ fn render_row(
             false => FontFamily::Ui,
         };
         let size = style.fonts.body;
-        // The name is cut for the keys that show: none lies over a letter.
-        let kept = match () {
-            _ if locked.is_some() => 2,
-            _ if hidden.is_some() => columns.max(1),
-            _ => columns,
-        };
-        let end = row_rect.max.x - (kept as f32 * FLAG_WIDTH).max(NAME_END);
-        let mark_w = mark.map_or(0.0, |it| mark_width(it) + MARK_GAP);
-        let room = end - mark_w - label_x;
+        let flags = row_rect.max.x - tree.flags_width();
+        let end = flags - if mark.is_some() { MARK_W } else { NAME_END };
+        let room = end - label_x;
         let mut painter = ui.painter();
         let mut width = |text: &str| painter.measure_text_family(text, size, None, family).x;
         let shown = if width(&name) <= room {
             name.clone()
         } else {
             let near = names_beside(panel, tree, row_idx);
-            let mut letter = [0; 4];
-            shorter_name(&name, &near, room, |it| width(it.encode_utf8(&mut letter)))
+            shorter_name(&name, &near, room, |it| letter_width(it, &mut width))
         };
         let text_h = painter.measure_text(&shown, size, None).y;
         let at = Pos2::new(label_x, center_y - text_h * 0.5);
         // Left of the keys, which say something themselves.
-        let says_end = Pos2::new(row_rect.max.x - 2.0 * FLAG_WIDTH, row_rect.max.y);
-        if ui.contains_pointer(Rect::from_min_max(row_rect.min, says_end)) && !dragging {
+        let says = Rect::from_min_max(row_rect.min, Pos2::new(flags, row_rect.max.y));
+        let has_ring = tree.ring == Some(id);
+        if has_ring || ui.contains_pointer(says) && !dragging {
             let whole = (shown != name).then(|| name.clone());
             let tip: Vec<String> = whole.into_iter().chain(mark_says).collect();
-            if !tip.is_empty() {
-                ui.tooltip_for(row_rect, &tip.join("\n"));
+            match tip.is_empty() {
+                true => {}
+                // Who goes through the rows with the keys reads it at once.
+                false if has_ring => {
+                    Tooltip::new(tip.join("\n")).show_focused(ui, row_rect);
+                }
+                false => ui.tooltip_for(row_rect, &tip.join("\n")),
             }
         }
         // While something is searched for, what was found is what stands out: the rest of
@@ -1002,20 +1183,23 @@ fn render_row(
         } else {
             ""
         };
-        let width = ui
-            .painter()
-            .measure_text_family(&shown, size, None, family)
-            .x;
         marked_text_family(ui, at, &shown, wanted, size, rest, family);
         if let Some(mark) = mark {
-            let x = label_x + width + MARK_GAP + mark_width(mark) * 0.5;
+            let x = flags - MARK_W * 0.5;
             draw_mark(ui, icons, mark, Pos2::new(x, center_y), is_visible);
         }
     }
 
+    let is_there = |flag| match flag {
+        Flag::Hidden => has_eye,
+        Flag::Locked => has_lock,
+    };
     for (flag, now) in keys.into_iter().filter(|_| !is_renaming) {
+        if !is_there(flag) {
+            continue;
+        }
         let by = now.map(|by| (by == row_idx, panel.flat_rows[by]));
-        if flag_button(ui, tree, row_id, row_rect, flag, by, is_shown(flag, now)) {
+        if flag_button(ui, tree, row_id, row_rect, flag, by, is_shown(now)) {
             let is_on = tree.editor().has(flag, id);
             let request = set_flag(tree, selection, &row, flag, !is_on);
             panel.requests.push(request);
@@ -1088,6 +1272,9 @@ fn use_folder_row(
     let id = row.id;
     // The second click of a double-click would undo the first one.
     let is_click = resp.clicked && !resp.double_clicked(ui);
+    if resp.clicked {
+        panel.cursor = Some(id);
+    }
     if is_click && panel.renaming != Some(id) && !panel.expanded.remove(&id) {
         panel.expanded.insert(id);
     }
@@ -1286,6 +1473,10 @@ fn row_menu(
                 &ids.unwrap_or_default(),
             );
         }
+    }
+    // What changes the scene is above, and how one sees it below.
+    if is_one || !panel.in_prefab {
+        ui.separator();
     }
     if ui.menu_item_shortcut("Frame", key(Action::FOCUS_SELECTION), true) {
         ask = Some(HierarchyRequest::Focus);
@@ -1561,7 +1752,7 @@ fn flag_button(
         ),
         Flag::Locked => (
             "locked",
-            1.5,
+            if tree.is_wide { 1.5 } else { 0.5 },
             ["unlock", "lock"],
             "Lock",
             "Unlock",
@@ -1569,7 +1760,7 @@ fn flag_button(
         ),
     };
     let at = Pos2::new(row_rect.max.x - FLAG_WIDTH * column, row_rect.center().y);
-    let rect = Rect::from_center_size(at, Vec2::new(FLAG_WIDTH - 2.0, ROW_HEIGHT));
+    let rect = Rect::from_center_size(at, Vec2::new(FLAG_WIDTH, ROW_HEIGHT));
     let id = row_id.with(name);
     // What a click does, or why it does nothing.
     let says = match by {
@@ -1698,7 +1889,8 @@ fn handle_keyboard_shortcuts(
     selection: &Selection,
 ) {
     // Don't fire while any text field (search / rename / console) has focus.
-    if ui.ctx().memory.focused_widget.is_some() {
+    let focused = ui.ctx().memory.focused_widget;
+    if focused.is_some_and(|it| it != tree_id()) {
         return;
     }
     let scene = tree.scene;

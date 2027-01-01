@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use crusty_gui::context::Context;
-use crusty_gui::input::{Event, Modifiers, MouseButton, RawInput, DOUBLE_CLICK_TIME};
+use crusty_gui::input::{Event, Key, Modifiers, MouseButton, RawInput};
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::style::Style;
 use crusty_gui::text::{FontFamily, TextRenderer};
@@ -14,10 +14,11 @@ use uuid::Uuid;
 use super::asset_browser::AssetRegistry;
 use super::document::{DropMode, DropTarget, Roots};
 use super::hierarchy_crusty::{
-    counted, hierarchy_panel, rows_in_view, HierarchyPanelCtx, NAME_END,
+    counted, hierarchy_panel, rows_in_view, HierarchyPanelCtx, NAME_END, WITH_LOCK,
 };
 use super::hierarchy_panel::{
-    icon_x, shorter_name, HierarchyPanel, HierarchyRequest, ICON_GAP, ICON_SIZE, ROW_HEIGHT,
+    icon_x, letter_width, shorter_name, HierarchyPanel, HierarchyRequest, FLAG_WIDTH, ICON_GAP,
+    ICON_SIZE, ROW_HEIGHT,
 };
 use super::keymap::Keymap;
 use super::new_entity::NewEntity;
@@ -71,6 +72,7 @@ impl Screen {
         let ctx = HierarchyPanelCtx {
             panel: &mut self.panel,
             scene: SceneView::new(&self.world),
+            scene_name: "Main",
             roots: &self.roots,
             selection: &mut self.selection,
             play_mode: PlayMode::Edit,
@@ -110,6 +112,16 @@ impl Screen {
         }
         // So that the next one is no double click.
         self.time += 1.0;
+        self.frame(vec![]);
+    }
+
+    fn press(&mut self, key: Key) {
+        self.frame(vec![Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::empty(),
+        }]);
         self.frame(vec![]);
     }
 
@@ -337,20 +349,47 @@ fn a_search_without_the_selected_one_has_the_way_back_to_it() {
     screen.frame(vec![]);
     let reveal = screen.says("show selection");
     assert_eq!(reveal.as_deref(), Some("Show Other"));
-    // The row that is clicked stays where it is for a second click, and then goes up.
+    // The way back is below the rows, so a row that is clicked stays where it is.
     let before = screen.on_row("Root", 0.5);
     screen.selection.select(root);
     screen.frame(vec![]);
     assert!(screen.says("show selection").is_none());
     assert_eq!(screen.on_row("Root", 0.5), before);
-    screen.time += DOUBLE_CLICK_TIME;
-    screen.frame(vec![]);
-    assert!(screen.on_row("Root", 0.5).y < before.y);
     screen.selection.select(other);
     screen.frame(vec![]);
     screen.click("show selection");
     assert!(screen.panel.search_text.is_empty());
     assert!(screen.selection.is_selected(other));
+}
+
+#[test]
+fn the_keys_go_from_the_search_into_the_rows() {
+    let mut world = World::new();
+    let [root, child, other] =
+        ["Root", "Child", "Other"].map(|name| world.spawn((Name::new(name), EntityGuid::new())));
+    assert!(set_parent(&mut world, child, root));
+    let mut screen = screen!(world, vec![root, other]);
+    screen.frame(vec![]);
+    screen.click("search");
+    screen.press(Key::ArrowDown);
+    assert_eq!(screen.selection.all(), [root]);
+    screen.press(Key::ArrowRight);
+    screen.press(Key::ArrowDown);
+    assert_eq!(screen.selection.all(), [child]);
+    screen.press(Key::ArrowLeft);
+    screen.press(Key::ArrowLeft);
+    assert_eq!(screen.rows()[1], ["Root", "Other"]);
+    // Enter in the search selects what it found and shows it among all the others.
+    screen.click("search");
+    screen.frame(vec![Event::Text("child".into())]);
+    screen.frame(vec![]);
+    screen.press(Key::Enter);
+    assert_eq!(screen.selection.all(), [child]);
+    assert!(screen.panel.search_text.is_empty());
+    assert_eq!(screen.rows()[1], ["Root", "Child", "Other"]);
+    // And the next key goes on from there.
+    screen.press(Key::ArrowDown);
+    assert_eq!(screen.selection.all(), [other]);
 }
 
 #[test]
@@ -580,10 +619,10 @@ fn a_name_is_cut_in_the_middle_and_keeps_what_tells_it_apart() {
     assert_eq!(cut("Ramp 15 Landing", &beside, 15), "Ramp 15 Landing");
     assert_eq!(cut("Ramp 15 Landing", &[], 12), "Ramp…Landing");
     // "Ramp…Landing" is what the other one would be called, too.
-    assert_eq!(cut("Ramp 15 Landing", &beside, 13), "Ra…15 Landing");
+    assert_eq!(cut("Ramp 15 Landing", &beside, 13), "…15 Landing");
     let step = ["gym_step_0_down_0", "gym_step_1_down_1", "gym_step_0_up_1"].map(String::from);
-    assert_eq!(cut("gym_step_0_down_1", &step, 14), "gym…0_down_1");
-    assert_eq!(cut("gym_step_0_down_1", &step, 9), "gym…own_1");
+    assert_eq!(cut("gym_step_0_down_1", &step, 14), "…step_0_down_1");
+    assert_eq!(cut("gym_step_0_down_1", &step, 9), "…0_down_1");
     assert_eq!(cut("Defeated", &[], 5), "De…ed");
     // Without room for a whole last word and what tells them apart, that they differ comes first.
     for room in [7, 9] {
@@ -616,12 +655,11 @@ fn no_two_names_read_the_same_in_a_narrow_panel() {
         assert!(names.len() > 10);
         for panel in [140.0, 180.0, 220.0] {
             let to_name = icon_x(false) + ICON_SIZE + ICON_GAP;
-            let room = panel - ScrollArea::GUTTER - to_name - NAME_END;
+            let flags = FLAG_WIDTH * if panel < WITH_LOCK { 1.0 } else { 2.0 };
+            let room = panel - ScrollArea::GUTTER - to_name - flags - NAME_END;
             let mut seen = HashMap::new();
             for name in &names {
-                let mut letter = [0; 4];
-                let shown =
-                    shorter_name(name, &names, room, |it| wide(it.encode_utf8(&mut letter)));
+                let shown = shorter_name(name, &names, room, |it| letter_width(it, &mut wide));
                 assert!(wide(&shown) <= room + 1.0, "{shown} at {panel}");
                 assert!(shown.matches('…').count() <= 1, "{shown} at {panel}");
                 let last = name.rsplit([' ', '_']).next().unwrap();
