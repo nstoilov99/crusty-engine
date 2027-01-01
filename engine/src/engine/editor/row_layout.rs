@@ -32,11 +32,11 @@ pub(super) fn note_start(ui: &mut Ui, lines: &[&str], icon: f32) -> f32 {
 
 /// Of a field: `Metrics::control_height`.
 pub(super) const FIELD_H: f32 = 24.0;
-/// Of the column at the end, for the arrow back or the button that takes something out.
-pub(super) const END_W: f32 = 24.0;
 pub(super) const GAP: f32 = 4.0;
-/// Of the line that a label has above its field, where the column is too narrow for that.
-pub(super) const LABEL_ABOVE_H: f32 = 20.0;
+/// Of the column at the end, for the arrow back or the button that takes something out, and
+/// of the line that a label has above its field: those of `FormRow`, so that one change
+/// moves both.
+pub(super) use crusty_gui::widgets::{END_W, LABEL_ABOVE_H};
 /// Between a label and the unit behind it.
 const UNIT_GAP: f32 = 6.0;
 /// Between the edges of a panel and what is in it.
@@ -92,8 +92,10 @@ impl End<'_> {
         self.show_with(ui, row, line, icons, self.tip(), true)
     }
 
-    /// The same with another tooltip. One that is not `is_shown` has no picture, and is where
-    /// it is all the same.
+    /// The same with another tooltip. At rest it is in `text_secondary`, as the one of a
+    /// `FormRow`; one that is not `is_loud` is dimmed to `text_disabled`, for the way back to
+    /// the default in the Inspector until the pointer is in the row. Under the pointer it is
+    /// in `text` either way.
     pub fn show_with(
         self,
         ui: &mut Ui,

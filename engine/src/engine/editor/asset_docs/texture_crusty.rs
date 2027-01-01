@@ -19,7 +19,7 @@ use crate::engine::editor::file_menu::FileMenu;
 use crate::engine::editor::pick_list::line_text;
 use crate::engine::editor::preview_stage::PREVIEW_BG;
 use crate::engine::editor::secondary_kind::AssetDocKind;
-use crate::engine::editor::widgets::{segmented_control, segmented_width};
+use crate::engine::editor::widgets::{segmented_width, SegmentedControl};
 
 const HINTS: &[(&str, &str)] = &[
     ("", "Drag to move"),
@@ -305,14 +305,9 @@ fn choice(
         return None;
     }
     *left = rect.max.x + ui.style().spacing.padding;
-    let clicked = segmented_control(
-        ui,
-        name,
-        rect,
-        labels,
-        now.unwrap_or(labels.len()),
-        can_choose,
-    );
+    let clicked = SegmentedControl::new(name, labels)
+        .enabled(can_choose)
+        .show(ui, rect, now.unwrap_or(labels.len()));
     show_tooltip_for(ui, rect, tip);
     clicked
 }

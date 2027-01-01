@@ -42,7 +42,7 @@ use super::blend_space_editor::{
 };
 use super::blend_space_preview::{DEFAULT_SPLIT, MIN_PANE};
 use super::theme::tokens::{asset_color, grid_major, grid_minor};
-use super::widgets::segmented_control_named;
+use super::widgets::SegmentedControl;
 use crate::engine::animation::blend_space::{BlendAxis, BlendSample, BlendSpaceDoc};
 use crate::engine::assets::import::asset_label;
 use crate::engine::assets::metadata::size_in_words;
@@ -307,7 +307,7 @@ fn axes(
             let parts = [("One", "1"), ("Two", "2")];
             let now = usize::from(state.doc.is_2d());
             let id = "bs_axis_count";
-            if let Some(i) = segmented_control_named(ui, id, rect, &parts, now, true) {
+            if let Some(i) = SegmentedControl::named(id, &parts).show(ui, rect, now) {
                 count = i as u32 + 1;
             }
         });
@@ -492,7 +492,7 @@ fn axis_fields(
     let max = Field::AxisMax(axis);
     let help = "The lowest and the highest value of the parameter that the axis shows";
     let (lo, hi) = axis_row(ui, "Range", help)
-        .warning((a.min >= a.max).then_some("Max must be greater than Min"))
+        .note((a.min >= a.max).then(|| Note::new("Max must be greater than Min").warning()))
         .show(ui, |ui| {
             field_pair(
                 ui,

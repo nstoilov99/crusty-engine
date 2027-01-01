@@ -28,7 +28,7 @@ use super::row_layout::{
 use super::sculpt_mode::{
     material_name, Landscape, MaterialRequest, SculptMode, PAINT_TOOLS, TOOLS,
 };
-use super::widgets::{segmented_control, segmented_width};
+use super::widgets::{segmented_width, SegmentedControl};
 use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::assets::asset_type::AssetType;
 
@@ -51,7 +51,7 @@ pub(super) fn landscape_section(
         let labels = ["Sculpt", "Paint"];
         // `Mode/Paint`: one of the tools has the same name.
         let what = ui.named("Mode", |ui| {
-            segmented_control(ui, "landscape mode", line, &labels, active, true)
+            SegmentedControl::new("landscape mode", &labels).show(ui, line, active)
         });
         if let Some(clicked) = what {
             mode.set_paints(clicked == 1);
@@ -134,7 +134,7 @@ fn tools(ui: &mut Ui, mode: &mut SculptMode) {
     let active = at.filter(|_| mode.is_on()).unwrap_or(usize::MAX);
     let line = tools_line(ui, mode.paints);
     // Outside of the row: for scripts a tool is `Landscape/Lower`.
-    let clicked = segmented_control(ui, "sculpt tool", line, &labels, active, true);
+    let clicked = SegmentedControl::new("sculpt tool", &labels).show(ui, line, active);
     if let Some(clicked) = clicked {
         match clicked == active {
             true => mode.turn_off(),

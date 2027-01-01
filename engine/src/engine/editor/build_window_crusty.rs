@@ -252,14 +252,8 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog) {
             ui.available_size().x,
             ui.style().metrics.control_height,
         ));
-        if let Some(at) = crusty_gui::widgets::segmented_control_named(
-            ui,
-            "build target",
-            rect,
-            &named,
-            active,
-            true,
-        ) {
+        let targets = crusty_gui::widgets::SegmentedControl::named("build target", &named);
+        if let Some(at) = targets.show(ui, rect, active) {
             settings.target = BuildTarget::ALL[at];
         }
     });
@@ -273,11 +267,14 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog) {
         };
         // A host alone gets its beginning, and stays the host that was typed.
         let complete = with_https(&settings.server_uri);
+        let problem = address_problem(&settings.server_uri).map(|why| {
+            Note::new(why)
+                .blocking(true)
+                .button(Some("Use This Computer"))
+                .also(complete.as_ref().map(|_| ADD_HTTPS))
+        });
         let address = row("Server", help)
-            .blocking(true)
-            .warning(address_problem(&settings.server_uri))
-            .fix(Some("Use This Computer"))
-            .also_fix(complete.as_ref().map(|_| ADD_HTTPS))
+            .note(problem)
             .show(ui, |ui| text(ui, &mut settings.server_uri));
         if address.fix {
             settings.server_uri = LOCAL_HOST.to_string();
@@ -291,9 +288,10 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog) {
             "The name of the game module to publish or join on this server",
         )
         .name("Module")
-        .blocking(true)
-        .warning(module_problem(&settings.module))
-        .fix(Some(&default))
+        .note(
+            module_problem(&settings.module)
+                .map(|why| Note::new(why).blocking(true).button(Some(&default))),
+        )
         .show(ui, |ui| text(ui, &mut settings.module));
         if module.fix {
             settings.module = LOCAL_MODULE.to_string();
@@ -347,8 +345,7 @@ fn from_the_project(
     let mut chosen = None;
     let help = "The game starts with it. This changes Project Settings";
     row(NAME, help)
-        .blocking(true)
-        .warning(problem)
+        .note(problem.map(|why| Note::new(why).blocking(true)))
         .show(ui, |ui| {
             let slot = AssetSlot {
                 can_be_none: false,

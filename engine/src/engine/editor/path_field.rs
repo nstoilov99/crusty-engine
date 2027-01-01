@@ -159,7 +159,7 @@ impl<'a> PathField<'a> {
                 .keep_focus_on_submit(self.alone.is_some())
                 .request_focus(self.alone.unwrap_or(false))
                 .show_full(ui);
-            ui.is_the_field(out.response.rect);
+            ui.mark_row_field(out.response.rect);
             if let (true, false, Some(whole)) = (self.whole, out.focused, &whole) {
                 let relative = shown(whole, self.base, self.base_name);
                 say_whole(

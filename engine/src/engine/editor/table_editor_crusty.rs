@@ -2241,7 +2241,7 @@ fn key_row(ui: &mut Ui, id: Id, state: &mut TableEditorState, row: &str) -> Opti
     let mut key = held.unwrap_or_else(|| row.to_string());
     let wrong = (key != row).then(|| state.wrong_key(&key)).flatten();
     let edit = FormRow::new("Key")
-        .warning(wrong.as_deref())
+        .note(wrong.as_deref().map(|why| Note::new(why).warning()))
         .help("Lowercase letters, digits and _")
         .label_width(super::row_layout::label_width(ui.available_size().x))
         .show(ui, |ui| {

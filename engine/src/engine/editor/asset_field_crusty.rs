@@ -404,7 +404,7 @@ impl<'a> AssetSlot<'a> {
             waits: false,
         };
         field.show(ui);
-        ui.is_the_field(name_rect);
+        ui.mark_row_field(name_rect);
         if self.mixed && !Popup::is_open(ui, pid) {
             show_tooltip_for(ui, name_rect, &format!("{MIXED}\n{}", self.more));
         }

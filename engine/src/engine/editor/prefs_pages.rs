@@ -59,11 +59,10 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
         let width = CHOICE_W.min(ui.available_size().x);
         let each = width / themes.len() as f32;
         let rect = ui.allocate(Vec2::new(width, ui.style().metrics.control_height));
-        let named = themes.map(|it| (it.label(), it.label()));
         let active = themes.iter().position(|it| it == theme).unwrap_or_default();
-        if let Some(index) = crusty_gui::widgets::segmented_control_inset(
-            ui, "theme", rect, &named, active, true, 24.0,
-        ) {
+        let labels = themes.map(|it| it.label());
+        let choice = crusty_gui::widgets::SegmentedControl::new("theme", &labels).inset(24.0);
+        if let Some(index) = choice.show(ui, rect, active) {
             *theme = themes[index];
         }
         for (at, theme) in themes.iter().enumerate() {

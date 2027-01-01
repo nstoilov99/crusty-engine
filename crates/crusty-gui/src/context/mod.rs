@@ -25,8 +25,24 @@ use crate::input::{Event, Key, Modifiers, MouseButton, RawInput};
 use crate::layer::Order;
 use crate::math::{Pos2, Rect, Vec2};
 use crate::paint::PaintCmd;
+use crate::paint::TextureId;
 use crate::style::Style;
 use crate::ui_tree::{Recorder, UiTree};
+
+/// Pictures for the buttons that widgets have of their own: [`Context::icons`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WidgetIcons {
+    /// Of a [`SearchField`](crate::widgets::SearchField).
+    pub search: Option<TextureId>,
+    /// Back to the value from before: at the end of a [`FormRow`](crate::widgets::FormRow).
+    pub reset: Option<TextureId>,
+    /// Before the text of a warning.
+    pub warning: Option<TextureId>,
+    /// Before the text of what stops a save.
+    pub error: Option<TextureId>,
+    /// Of [`Button::add`](crate::widgets::Button::add).
+    pub add: Option<TextureId>,
+}
 
 #[derive(Default)]
 pub struct Context {
@@ -46,7 +62,7 @@ pub struct Context {
     pub style: Style,
     /// The pictures on the buttons that widgets have of their own. The host
     /// sets them once; without them those buttons are drawn with lines.
-    pub icons: crate::widgets::WidgetIcons,
+    pub icons: WidgetIcons,
     /// In-flight drag-and-drop payload (type-erased).
     pub dnd: DragDrop,
 

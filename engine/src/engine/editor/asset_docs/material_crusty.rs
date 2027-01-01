@@ -29,7 +29,7 @@ use crate::engine::editor::preview_stage::{floor_button, frame_button, stage};
 use crate::engine::editor::property_panel::{self, beside_bars, Bar};
 use crate::engine::editor::row_layout::{label_width, End, END_W, FIELD_H, GAP};
 use crate::engine::editor::secondary_kind::AssetDocKind;
-use crate::engine::editor::widgets::{segmented_control, segmented_width};
+use crate::engine::editor::widgets::{segmented_width, SegmentedControl};
 use crate::engine::math::axes::right_of;
 
 const HINTS: &[(&str, &str)] = &[
@@ -98,7 +98,7 @@ fn canvas(ui: &mut Ui, room: Rect, doc: &mut MaterialDoc, panel: &mut Panel) {
     let shapes = Rect::from_min_size(left, Vec2::new(width, height));
     let now = PreviewShape::ALL.iter().position(|it| *it == doc.shape);
     let now = now.unwrap_or_default();
-    let clicked = segmented_control(ui, "shape", shapes, labels, now, true);
+    let clicked = SegmentedControl::new("shape", labels).show(ui, shapes, now);
     if let Some(shape) = clicked.and_then(|at| PreviewShape::ALL.get(at)) {
         doc.shape = *shape;
     }

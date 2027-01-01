@@ -20,7 +20,7 @@ use game_shared::net::local::{LOCAL_HOST, LOCAL_MODULE};
 use game_shared::net::protocol::ModuleAddr;
 
 use super::field_errors::FieldError;
-use super::widgets::segmented_control;
+use super::widgets::SegmentedControl;
 
 /// Keep the same field alignment inside and outside a fold.
 pub(super) fn group_is_open(ui: &mut Ui, id: Id, name: &str, title: &str, initially: bool) -> bool {
@@ -400,10 +400,13 @@ impl<'a> Rows<'a> {
             .name(script)
             .help(help)
             .mark(&self.query)
-            .warning(why.as_deref())
-            .blocking(blocks)
-            .fix(fix.as_ref().and_then(|fix| fix.as_deref()))
-            .also_fix(also)
+            .note(why.as_deref().map(|why| {
+                Note::new(why)
+                    .warning()
+                    .blocking(blocks)
+                    .button(fix.as_ref().and_then(|fix| fix.as_deref()))
+                    .also(also)
+            }))
             .label_width(LABEL_W)
             .max_field(FIELD_W)
             .reset_to(self.reset_to)
@@ -474,7 +477,7 @@ impl<'a> Rows<'a> {
             let width = ui.available_size().x.min(CHOICE_W);
             let field = TextEdit::new(value).width(width).show(ui);
             // The edge of a warning goes around the field, which is shorter than its room.
-            ui.is_the_field(field.rect);
+            ui.mark_row_field(field.rect);
             *value != default
         });
         if back {
@@ -729,7 +732,7 @@ fn limits_beside(
     let to = with_unit_of(to, unit);
     if let Some(becomes) = &field.becomes {
         let why = format!("Has to be from {from} to {to}.");
-        ui.is_typed_wrong(why, format!("Use {becomes}"));
+        ui.report_invalid_entry(why, format!("Use {becomes}"));
     }
     let limits = match default {
         Some(default) => format!("{from} to {to} · Reset to {default}"),
@@ -737,7 +740,7 @@ fn limits_beside(
     };
     let is_wrong = field.becomes.is_some();
     let field = &field.response;
-    ui.is_the_field(field.rect);
+    ui.mark_row_field(field.rect);
     // A field that is typed in answers with its text, which has the keyboard itself.
     if default.is_none() || ui.ctx().memory.focused_widget != Some(field.id) {
         if field.hovered {
@@ -795,7 +798,7 @@ fn choice_in<T: Copy + PartialEq>(
         let rect = Rect::from_min_size(ui.cursor(), Vec2::new(room, height));
         let active = options.iter().position(|it| it == value);
         let active = active.unwrap_or(usize::MAX);
-        if let Some(at) = segmented_control(ui, id, rect, &labels, active, true) {
+        if let Some(at) = SegmentedControl::new(id, &labels).show(ui, rect, active) {
             *value = options[at];
         }
         ui.allocate(rect.size());

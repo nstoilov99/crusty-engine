@@ -8,7 +8,7 @@ use crate::response::Response;
 use crate::text::Elide;
 use crate::ui_tree::WidgetKind;
 use crate::widgets::{
-    Button, DragValue, Label, TextEdit, Tooltip, segmented_control, segmented_width,
+    Button, DragValue, Label, SegmentedControl, TextEdit, Tooltip, segmented_width,
     show_tooltip_for,
 };
 
@@ -834,7 +834,8 @@ impl<'a> ColorPicker<'a> {
         let mut is_hsv = in_hsv(ui).0;
         let size = Vec2::new(segmented_width(ui, &MODES), height);
         let rect = ui.allocate(size);
-        if let Some(at) = segmented_control(ui, "numbers", rect, &MODES, usize::from(is_hsv), true)
+        if let Some(at) =
+            SegmentedControl::new("numbers", &MODES).show(ui, rect, usize::from(is_hsv))
         {
             is_hsv = at == 1;
             in_hsv(ui).0 = is_hsv;

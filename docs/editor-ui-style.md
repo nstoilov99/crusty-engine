@@ -68,9 +68,11 @@ rows and toolbars. There are these tints:
 A folder in a row of buttons is gray like its neighbours: `icons::PLAIN_FOLDER`, made from
 `folder-open` when the icons load. Its yellow is for lists.
 
-The button at the end of a row (`row_layout::End`: back to the default, remove) is quieter:
-`text_disabled` at rest, `text` when hovered. There can be one in every row, and none of
-them is ever disabled: one that would do nothing is not there.
+The button at the end of a row (`row_layout::End` and the one of a `FormRow`: back to the
+default, remove) rests in `text_secondary` and is `text` when hovered. In the Inspector the
+way back to the default is dimmer, `text_disabled`, until the pointer is in the row
+(`crates/crusty-gui/docs/DESIGN.md` ▸ Rows of a form). There can be one in every row, and
+none of them is ever disabled: one that would do nothing is not there.
 
 Asset types map to icons in `asset_browser_crusty::type_icon_stem`, components in
 `component_looks::icon_of`. `HierarchyPanel::entity_icon_stem` picks the component that stands for an entity.

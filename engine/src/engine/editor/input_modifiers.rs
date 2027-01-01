@@ -256,12 +256,9 @@ fn modifier_rows(
     let [label, help] = [modifier_label(it), modifier_help(it)];
     let problem = modifier_problem(it);
     let row = FormRow::new(label).label_width(LABEL_W).max_field(FIELD_W);
-    let row = row
-        .help(help)
-        .no_reset()
-        .warning(problem)
-        .blocking(problem.is_some());
-    let row = row.fix(can_swap(it).then_some("Swap"));
+    let swap_it = can_swap(it).then_some("Swap");
+    let problem = problem.map(|why| Note::new(why).blocking(true).button(swap_it));
+    let row = row.help(help).no_reset().note(problem);
     let row = row.show(ui, |ui| match goes_here {
         true => ui.focus_first(|ui| modifier_fields(ui, it, value_type)),
         false => modifier_fields(ui, it, value_type),
@@ -395,7 +392,7 @@ fn modifier_fields(ui: &mut Ui, modifier: &mut InputModifier, value_type: InputV
 fn wrong_edge(ui: &mut Ui, field: Rect, is_wrong: bool) {
     if is_wrong {
         crusty_gui::widgets::error_sign(ui, field);
-        ui.is_the_field(field);
+        ui.mark_row_field(field);
     }
 }
 
@@ -418,10 +415,8 @@ fn zone_rows(ui: &mut Ui, zone: &mut InputModifier, shape: ZoneShape, goes_here:
             if i == 0 {
                 row = row.help("Moves smaller than this are ignored");
             } else {
-                row = row
-                    .warning(problem)
-                    .blocking(true)
-                    .fix(swaps.then_some("Swap"));
+                let swap_it = swaps.then_some("Swap");
+                row = row.note(problem.map(|why| Note::new(why).blocking(true).button(swap_it)));
             }
             let row = row.show(ui, |ui| {
                 let field = DragValue::new(value)
@@ -716,11 +711,12 @@ fn trigger_rows(
         row.no_reset().max_field(FIELD_W)
     };
     let mut other = None;
+    let conflict = conflict
+        .as_deref()
+        .map(|why| Note::new(why).blocking(true).button(fix.as_deref()));
     let first = row(TRIGGER)
         .help(trigger_help(it))
-        .warning(conflict.as_deref())
-        .blocking(conflict.is_some())
-        .fix(fix.as_deref())
+        .note(conflict)
         .show(ui, |ui| {
             ui.name_next("kind");
             let list = ComboBox::new("trigger").selected_text(label).width(FIELD_W);
@@ -751,8 +747,7 @@ fn trigger_rows(
         // What scripts call it stays the kind, whatever its row says.
         let fields = row(fields)
             .name(label)
-            .warning(problem)
-            .blocking(problem.is_some());
+            .note(problem.map(|why| Note::new(why).blocking(true)));
         let fields = fields.show(ui, |ui| match goes_here {
             // The field that is wrong, and not the kind above it.
             true => ui.focus_first(|ui| trigger_fields(ui, it, own, actions)),

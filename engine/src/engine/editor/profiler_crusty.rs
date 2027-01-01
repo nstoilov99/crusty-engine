@@ -5,7 +5,7 @@
 use super::dialogs_crusty::dialog_window;
 use super::hierarchy_panel::{letter_width, shorter_name};
 use super::hints::leave_hints;
-use super::widgets::{bar_button, segmented_control, segmented_control_named, segmented_width};
+use super::widgets::{bar_button, segmented_width, SegmentedControl};
 use crusty_gui::context::{CursorIcon, Direction, Ui, UiOptions};
 use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
@@ -285,8 +285,8 @@ fn live_or_paused(ui: &mut Ui, state: &mut ProfilerState) {
     let width = segmented_width(ui, &NAMES.map(|(_, label)| label));
     let rect = ui.allocate(Vec2::new(width, size));
     let now = usize::from(state.is_paused);
-    if segmented_control_named(ui, "recording", rect, &NAMES, now, true).is_some_and(|at| at != now)
-    {
+    let recording = SegmentedControl::named("recording", &NAMES).show(ui, rect, now);
+    if recording.is_some_and(|at| at != now) {
         state.toggle_pause();
     }
     ui.tooltip_for(rect, "Record frames, or stop at one  Space");
@@ -304,7 +304,7 @@ fn views(ui: &mut Ui, state: &mut ProfilerState) {
     let width = segmented_width(ui, &VIEW_NAMES);
     let rect = ui.allocate(Vec2::new(width, size));
     let current = state.current_view as usize;
-    if let Some(i) = segmented_control(ui, "profiler_mode", rect, &VIEW_NAMES, current, true) {
+    if let Some(i) = SegmentedControl::new("profiler_mode", &VIEW_NAMES).show(ui, rect, current) {
         state.current_view = VIEWS[i];
     }
 }
@@ -2980,7 +2980,7 @@ fn limit_rows(ui: &mut Ui, settings: &mut ProfilerSettings) {
         );
         let rect = ui.allocate(size);
         let current = preset_of(settings.slow_threshold_ms).unwrap_or(names.len());
-        if let Some(i) = segmented_control(ui, "budget preset", rect, &names, current, true) {
+        if let Some(i) = SegmentedControl::new("budget preset", &names).show(ui, rect, current) {
             let (_, slow, budget) = PRESETS[i];
             (settings.warning_threshold_ms, settings.slow_threshold_ms) = (slow, budget);
         }

@@ -6,9 +6,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crusty_gui::context::Ui;
+use crusty_gui::context::WidgetIcons;
 use crusty_gui::math::{Color, Pos2};
 use crusty_gui::paint::{PaintCmd, TextureId};
-use crusty_gui::widgets::WidgetIcons;
 
 use crate::engine::assets::asset_type::AssetType;
 

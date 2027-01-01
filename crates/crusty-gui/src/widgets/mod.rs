@@ -4,6 +4,7 @@
 
 mod area;
 mod button;
+mod button_bar;
 mod canvas;
 mod checkbox;
 mod chip;
@@ -13,15 +14,22 @@ mod color_picker;
 mod combo_box;
 mod context_menu;
 mod drag_value;
+mod empty_state;
 mod form;
 mod grid;
 mod image;
+mod key_caps;
 mod label;
+mod marked;
 mod menu;
+mod note;
 mod popup;
 mod progress;
 mod radio;
+mod read_slot;
 mod scroll_area;
+mod search_field;
+mod section_title;
 mod segmented;
 mod selectable;
 mod slider;
@@ -36,6 +44,7 @@ mod window;
 
 pub use area::Area;
 pub use button::{Button, ButtonVariant};
+pub use button_bar::ButtonBar;
 pub use canvas::{Canvas, CanvasOutput, CanvasScope, CanvasView};
 pub use checkbox::{Checkbox, checkbox_lead, paint_checkbox};
 pub use chip::{CountChip, FilterChip};
@@ -48,22 +57,25 @@ pub use drag_value::{
     DragValue, DragValueOutput, MIXED, clock_text, decimals_of, format_number, group_digits,
     in_groups, quantity, unit_suffix, with_unit_of,
 };
+pub use empty_state::EmptyState;
 pub use form::{
-    ButtonBar, EmptyState, FormRow, FormRowOutput, HintStrip, KeyCaps, Note, RESET_BESIDE_W,
-    ReadSlot, SearchField, SectionTitle, WidgetIcons, error_sign, field_pair, label_width,
-    marked_parts, marked_text, marked_text_family, warning_sign,
+    END_W, FormRow, FormRowOutput, LABEL_ABOVE_H, RESET_BESIDE_W, field_pair, label_width,
 };
 pub use grid::{Grid, GridUi};
 pub use image::{Image, ImageButton};
+pub use key_caps::{HintStrip, KeyCaps};
 pub use label::Label;
+pub use marked::{marked_parts, marked_text, marked_text_family};
 pub use menu::MENU_WIDTH;
+pub use note::{Note, error_sign, warning_sign};
 pub use popup::Popup;
 pub use progress::ProgressBar;
 pub use radio::Radio;
+pub use read_slot::ReadSlot;
 pub use scroll_area::ScrollArea;
-pub use segmented::{
-    segmented_control, segmented_control_inset, segmented_control_named, segmented_width,
-};
+pub use search_field::SearchField;
+pub use section_title::SectionTitle;
+pub use segmented::{SegmentedControl, segmented_width};
 pub use selectable::SelectableValue;
 pub use slider::Slider;
 pub use splitter::{Splitter, splitter_color};
