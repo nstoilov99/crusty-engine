@@ -72,7 +72,7 @@ impl AssetDocKind {
             Self::Material => "Material",
             Self::Texture => "Texture",
             Self::Sound => "Sound",
-            Self::Clip => "Animation",
+            Self::Clip => "Animation Clip",
         }
     }
 
