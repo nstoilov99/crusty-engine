@@ -32,12 +32,19 @@ pub(super) const PAGES: [&str; 5] = ["Project", "World", "Networking", "Input", 
 /// What the pages change.
 pub(super) struct Parts<'a> {
     pub project: &'a mut ProjectConfig,
+    pub play_as: &'static str,
     pub saved: &'a ProjectConfig,
     pub input: &'a mut InputPage,
     pub plugins: &'a mut PluginManagerState,
 }
 
-pub(super) fn show(ui: &mut Ui, area: Rect, rows: &mut Rows, parts: Parts, ctx: &mut ProjectCtx) {
+pub(super) fn show(
+    ui: &mut Ui,
+    area: Rect,
+    rows: &mut Rows,
+    mut parts: Parts,
+    ctx: &mut ProjectCtx,
+) {
     rows.page(ProjectPage::Input as usize);
     if rows.is_page_shown() {
         draw_input_page(ui, area, parts.input, ctx.icons);
@@ -56,24 +63,14 @@ pub(super) fn show(ui: &mut Ui, area: Rect, rows: &mut Rows, parts: Parts, ctx: 
     let is_drawn = |page: ProjectPage| rows.selected() == page as usize;
     if !rows.is_searching() && (is_drawn(ProjectPage::Input) || is_drawn(ProjectPage::Plugins)) {
         // The rows still say whether they are changed.
-        all_rows(
-            ui,
-            rows,
-            parts.project,
-            parts.saved,
-            parts.input,
-            parts.plugins,
-            ctx,
-        );
+        all_rows(ui, rows, &mut parts, ctx);
     } else {
         page_rows(ui, area, rows, parts, ctx);
     }
 }
 
-fn page_rows(ui: &mut Ui, area: Rect, rows: &mut Rows, parts: Parts, ctx: &mut ProjectCtx) {
+fn page_rows(ui: &mut Ui, area: Rect, rows: &mut Rows, mut parts: Parts, ctx: &mut ProjectCtx) {
     let id = Id::new("project page").with((!rows.is_searching()).then_some(rows.selected()));
-    let (c, saved) = (parts.project, parts.saved);
-    let (input, plugins) = (parts.input, parts.plugins);
     scrolling(ui, area, id, |ui| {
         if !rows.is_searching() {
             super::settings_crusty::page_title(ui, rows.pages()[rows.selected()]);
@@ -83,26 +80,20 @@ fn page_rows(ui: &mut Ui, area: Rect, rows: &mut Rows, parts: Parts, ctx: &mut P
             if pass > 0 {
                 rows.next_pass();
             }
-            all_rows(ui, rows, c, saved, input, plugins, ctx);
+            all_rows(ui, rows, &mut parts, ctx);
         }
     });
 }
 
-fn all_rows(
-    ui: &mut Ui,
-    rows: &mut Rows,
-    c: &mut ProjectConfig,
-    saved: &ProjectConfig,
-    input: &mut InputPage,
-    plugins: &mut PluginManagerState,
-    ctx: &mut ProjectCtx,
-) {
+fn all_rows(ui: &mut Ui, rows: &mut Rows, parts: &mut Parts, ctx: &mut ProjectCtx) {
+    let (c, saved) = (&mut *parts.project, parts.saved);
+    let (input, plugins) = (&mut *parts.input, &mut *parts.plugins);
     rows.page(0);
     project(ui, rows, c, saved, ctx);
     rows.page(ProjectPage::World as usize);
     world(ui, rows, c, saved);
     rows.page(ProjectPage::Networking as usize);
-    networking(ui, rows, c, saved);
+    networking(ui, rows, c, saved, parts.play_as);
 
     rows.page(ProjectPage::Input as usize);
     rows.section("Input");
@@ -363,7 +354,6 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     };
     let rate = &mut c.fixed_timestep_hz;
     rows.number(ui, words, rate, saved.fixed_timestep_hz, span);
-    rows.note(ui, "Higher rates improve accuracy but use more CPU time.");
 
     rows.section("Streaming");
     let words = [
@@ -388,6 +378,9 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     let radius = &mut c.stream_r_unload;
     let range = least..=UNLOAD_MOST;
     rows.count(ui, words, radius, saved.stream_r_unload, range, "cells");
+    if c.stream_r_unload >= least {
+        rows.note(ui, "Unload has to be at least 1 larger than load.");
+    }
     if rows.is_fixed() {
         c.stream_r_unload = least;
     }
@@ -402,10 +395,6 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     };
     let time = &mut c.stream_budget_ms;
     rows.number(ui, words, time, saved.stream_budget_ms, span);
-    rows.note(
-        ui,
-        "A larger budget loads cells faster but can cause stuttering.",
-    );
     let words = [
         "Cells loaded in parallel",
         "So many cells are read from disk at the same time",
@@ -415,7 +404,13 @@ fn world(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectCon
     rows.note(ui, "Loading more cells at once uses more memory.");
 }
 
-fn networking(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &ProjectConfig) {
+fn networking(
+    ui: &mut Ui,
+    rows: &mut Rows,
+    c: &mut ProjectConfig,
+    saved: &ProjectConfig,
+    play_as: &str,
+) {
     rows.section("Server");
     let words = [ADDRESS, "Where the game that players get finds the server"];
     let with_https = with_https(&c.net_host);
@@ -433,7 +428,7 @@ fn networking(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &Proje
     ];
     rows.text(ui, words, &mut c.net_module, &saved.net_module);
     let words = [
-        "Connect at the start",
+        "Connect when the game starts",
         "The game joins the server by itself, without a question",
     ];
     let connects = &mut c.net_auto_connect;
@@ -452,10 +447,21 @@ fn networking(ui: &mut Ui, rows: &mut Rows, c: &mut ProjectConfig, saved: &Proje
             .show(ui);
         false
     });
-    rows.note(ui, "Set in server code.");
-    if rows.is_page_shown() {
-        rows.title(ui, "Play");
-    }
-    let other = "The Play button has settings of its own.";
-    rows.note_of_other(ui, other, "Play Settings…");
+    rows.section("Play");
+    let mut opens = false;
+    rows.row(
+        ui,
+        ["Play as", "How the game runs in this editor"],
+        false,
+        String::new,
+        |ui| {
+            ReadSlot::new(play_as)
+                .width(super::settings_rows::LIST_W)
+                .show(ui);
+            ui.name_next("Play Settings…");
+            opens = Button::new("Change in Preferences…").show(ui).clicked;
+            false
+        },
+    );
+    rows.opens_other |= opens;
 }

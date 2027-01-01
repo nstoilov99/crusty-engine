@@ -649,7 +649,20 @@ pub(super) fn import_file(
         panel.import_name = None;
         panel.replace = Default::default();
     }
-    let confirming = panel.replace.pending.is_some();
+    if panel.replace.pending.is_some() {
+        if panel.replace.confirmed(ui, "Import Asset", 520.0, icons) {
+            if let Some(review) = panel.replace.pending.take() {
+                match review.copy() {
+                    Ok(()) => {
+                        panel.import_path = None;
+                        panel.request_rescan();
+                    }
+                    Err(error) => panel.replace.error = Some(error.to_string()),
+                }
+            }
+        }
+        return;
+    }
     let mut close = false;
     let mut open = true;
     let mut accepted = None;
@@ -674,6 +687,7 @@ pub(super) fn import_file(
                 .name("file")
                 .label_width(110.0)
                 .no_reset()
+                .blocking(true)
                 .warning(error)
                 .show(ui, |ui| {
                     PathField::new("import asset", input, Browse::Open("Assets", &extensions))
@@ -688,6 +702,7 @@ pub(super) fn import_file(
                 .name("folder")
                 .label_width(110.0)
                 .no_reset()
+                .blocking(true)
                 .warning(error)
                 .help("A folder in Content")
                 .show(ui, |ui| {
@@ -737,20 +752,6 @@ pub(super) fn import_file(
                 }
             }
         });
-    if confirming {
-        if panel.replace.confirmed(ui, icons) {
-            if let Some(review) = panel.replace.pending.take() {
-                match review.copy() {
-                    Ok(()) => {
-                        panel.import_path = None;
-                        panel.request_rescan();
-                    }
-                    Err(error) => panel.replace.error = Some(error.to_string()),
-                }
-            }
-        }
-        return;
-    }
     if let Some((folder, path, name)) = accepted {
         // Both copy and model import use the browser's current folder.
         panel.navigate_to_folder(folder);

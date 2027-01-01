@@ -2,6 +2,7 @@
 
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Pos2, Rect, Vec2};
+use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{format_number, Checkbox};
 use game_shared::net::local::{local_port, LOCAL_HOST};
 
@@ -18,9 +19,9 @@ use super::viewport::{GRID_SNAP_RANGE, ROTATION_SNAP_RANGE, SCALE_SNAP_RANGE};
 use crate::engine::node_graph::PinType;
 use crate::engine::utils::window_config::VSyncMode;
 
-pub(super) const PAGES: [&str; 5] = ["General", "Panels", "Viewport", "Graph", SHORTCUTS];
+pub(super) const PAGES: [&str; 4] = ["General", "Viewport", "Graph", SHORTCUTS];
 pub(super) const SHORTCUTS: &str = "Keys and Mouse";
-pub(super) const SHORTCUTS_PAGE: usize = 4;
+pub(super) const SHORTCUTS_PAGE: usize = 3;
 
 const _: () = assert!(matches!(
     PAGES[SHORTCUTS_PAGE].as_bytes(),
@@ -41,10 +42,8 @@ pub(super) fn show(
     play(ui, rows, &mut prefs.play, &default.play);
     frames(ui, rows, vsync, waits_for_restart);
     rows.page(1);
-    panels(ui, rows, prefs, &default);
-    rows.page(2);
     viewport(ui, rows, prefs, &default);
-    rows.page(3);
+    rows.page(2);
     graph(ui, rows, prefs, &default);
 }
 
@@ -68,7 +67,14 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
             *theme = themes[index];
         }
         for (at, theme) in themes.iter().enumerate() {
-            swatch(ui, start + Vec2::new(each * at as f32, 0.0), *theme);
+            let font = ui.style().fonts.body;
+            let text =
+                ui.painter()
+                    .measure_text_family(theme.label(), font, None, FontFamily::Medium);
+            let x = start.x + each * (at as f32 + 0.5) - text.x * 0.5 - 3.0;
+            let center = Pos2::new(x, rect.center().y);
+            ui.painter()
+                .circle_filled(center, 7.0, theme.theme().palette.accents.accent_active);
         }
         *theme != usual
     });
@@ -104,13 +110,11 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
         decimals: 2,
     };
     rows.number(ui, words, &mut p.ui_scale, d.ui_scale, span);
-    rows.note(ui, "Applies immediately.");
     let words = [
         "Translucent menus",
         "What is behind a menu or a list shines through it",
     ];
     rows.check(ui, words, &mut p.popover_translucent, d.popover_translucent);
-    rows.section("Start");
     let words = [
         "Show the start screen",
         "Show the recent scenes when the editor starts",
@@ -118,6 +122,18 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     rows.check(ui, words, &mut p.show_start_screen, d.show_start_screen);
 
     rows.section("Editing");
+    let words = ["Thumbnail size", "Of the pictures in the Assets panel"];
+    let span = Span {
+        range: 48.0..=192.0,
+        unit: "px",
+        decimals: 0,
+    };
+    rows.number(ui, words, &mut p.thumbnail_size, d.thumbnail_size, span);
+
+    let words = ["Console lines to keep", "Older lines go away"];
+    let lines = &mut p.console_max_lines;
+    rows.count(ui, words, lines, d.console_max_lines, 100..=20000, "");
+
     let words = ["Undo steps", "So many changes of a scene can be taken back"];
     rows.count(ui, words, &mut p.undo_limit, d.undo_limit, 10..=1000, "");
     let words = [
@@ -133,25 +149,6 @@ fn general(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
     if rows.is_fixed() {
         p.autosave_minutes = usual;
     }
-}
-
-/// What a theme looks like, at the left end of its part of the choice that begins at `start`.
-fn swatch(ui: &mut Ui, start: Pos2, theme: ThemePreset) {
-    const SIZE: f32 = 20.0;
-    let style = ui.style();
-    let palette = theme.theme().palette;
-    let top = (style.metrics.control_height - SIZE) * 0.5;
-    let place = Rect::from_min_size(start + Vec2::new(4.0, top), Vec2::splat(SIZE));
-    let accent = Rect::from_min_max(Pos2::new(place.center().x, place.min.y), place.max);
-    let mut painter = ui.painter();
-    painter.rect_filled(place, 0.0, palette.surfaces.active);
-    painter.rect_filled(accent, 0.0, palette.accents.accent_active);
-    painter.rect_stroke(
-        place,
-        0.0,
-        style.metrics.border,
-        style.palette.stroke_strong,
-    );
 }
 
 fn frames(ui: &mut Ui, rows: &mut Rows, vsync: &mut VSyncMode, waits_for_restart: bool) {
@@ -170,14 +167,14 @@ fn frames(ui: &mut Ui, rows: &mut Rows, vsync: &mut VSyncMode, waits_for_restart
         &modes,
         |mode| match mode {
             VSyncMode::Off => "Off",
-            VSyncMode::Mailbox => "Newest frame",
+            VSyncMode::Mailbox => "Fast",
             VSyncMode::On => "On",
         },
     );
     // Nobody can choose among three words without it.
     let does = match vsync {
         VSyncMode::Off => "Frames are shown at once. The picture can tear.",
-        VSyncMode::Mailbox => "No tearing, and the mouse stays quick. Uses more power.",
+        VSyncMode::Mailbox => "No tearing, low delay. Uses more power.",
         VSyncMode::On => "Frames wait for the monitor. No tearing.",
     };
     match waits_for_restart {
@@ -294,31 +291,17 @@ fn viewport(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) 
         };
         // The step can be set before it is used: the box only turns it on.
         let back = rows.row(ui, words, is_changed, say, |ui| {
+            let start = ui.cursor().x;
             Checkbox::new(on, "").show(ui);
+            let lead = ui.cursor().x - start;
             ui.name_next("value");
-            number(ui, step, &span, is_changed);
+            number(ui, step, &span, is_changed, lead);
             *on != on_default || *step != step_default
         });
         if back {
             (*on, *step) = (on_default, step_default);
         }
     }
-}
-
-fn panels(ui: &mut Ui, rows: &mut Rows, p: &mut EditorPrefs, d: &EditorPrefs) {
-    rows.section("Assets panel");
-    let words = ["Thumbnail size", "Of the pictures in the Assets panel"];
-    let span = Span {
-        range: 48.0..=192.0,
-        unit: "px",
-        decimals: 0,
-    };
-    rows.number(ui, words, &mut p.thumbnail_size, d.thumbnail_size, span);
-
-    rows.section("Console");
-    let words = ["Console lines to keep", "Older lines go away"];
-    let lines = &mut p.console_max_lines;
-    rows.count(ui, words, lines, d.console_max_lines, 100..=20000, "");
 }
 
 fn play(ui: &mut Ui, rows: &mut Rows, p: &mut PlaySettings, d: &PlaySettings) {
@@ -330,14 +313,14 @@ fn play(ui: &mut Ui, rows: &mut Rows, p: &mut PlaySettings, d: &PlaySettings) {
     ];
     let modes = NetPlayMode::ALL;
     rows.choice(ui, words, &mut p.mode, d.mode, &modes, NetPlayMode::label);
-    let does = match p.mode {
-        NetPlayMode::Standalone => "Play runs the game in the editor, without a server.",
-        NetPlayMode::Client => "Play connects to the server below. Start it first.",
-        NetPlayMode::ListenServer => {
-            "Play starts a server on this computer and joins it. Others can join, too."
-        }
-    };
-    rows.note(ui, does);
+    match p.mode {
+        NetPlayMode::Standalone => {}
+        NetPlayMode::Client => rows.note(ui, "Play connects to the server below. Start it first."),
+        NetPlayMode::ListenServer => rows.note(
+            ui,
+            "Play starts a server on this computer and joins it. Others can join, too.",
+        ),
+    }
     let is_alone = p.mode == NetPlayMode::Standalone;
     rows.idle(is_alone.then_some(Idle {
         why: "Used when Play joins or hosts a game.",

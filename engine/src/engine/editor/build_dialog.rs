@@ -44,7 +44,7 @@ impl BuildTarget {
     /// What the user reads for it, everywhere.
     pub fn label(self) -> &'static str {
         match self {
-            BuildTarget::Standalone => "Single-player game",
+            BuildTarget::Standalone => "Single Player",
             BuildTarget::MpClient => "Online game",
             BuildTarget::MpServer => "Server",
         }
@@ -470,7 +470,7 @@ impl BuildDialog {
             return Err("this run can build a game".to_string());
         }
         self.open = true;
-        self.show_log = false;
+        self.show_log = sample != BuildSample::Failed;
         self.recent = export_preamble(&self.settings);
         self.recent.extend([
             "   Compiling game_shared v0.1.0".to_string(),
@@ -546,6 +546,7 @@ impl BuildDialog {
         let target = self.settings.target;
 
         self.state = BuildState::Building;
+        self.show_log = true;
         self.stop = Stop::default();
         self.start_time = Some(Instant::now());
         let build_log = self.build_log.clone();

@@ -8,7 +8,7 @@ use crusty_gui::math::Pos2;
 
 use crusty_gui::widgets::{FormRow, Note, TextEdit};
 
-use super::dialogs_crusty::{confirm_dialog_with, ReplacementUsers};
+use super::dialogs_crusty::ReplacementUsers;
 use super::input_editors_crusty::Icons;
 use super::settings_rows::below;
 use crate::engine::assets::asset_source::free_file_name;
@@ -22,22 +22,11 @@ pub(crate) struct ReplacePrompt {
 }
 
 impl ReplacePrompt {
-    pub fn confirmed(&mut self, ui: &mut Ui, icons: &Icons) -> bool {
+    pub fn confirmed(&mut self, ui: &mut Ui, title: &str, width: f32, icons: &Icons) -> bool {
         let Some(review) = &self.pending else {
             return false;
         };
-        let what = if crate::engine::assets::import::is_source(review.asset()) {
-            " and its import settings"
-        } else {
-            ""
-        };
-        let message = format!(
-            "Replace Content/{}{what}? This cannot be undone.",
-            review.asset()
-        );
-        match confirm_dialog_with(ui, ["Replace File?", &message, "Replace"], icons, |ui| {
-            self.users.show(ui, icons)
-        }) {
+        match self.users.review(ui, title, width, review.asset(), icons) {
             Some(true) => true,
             Some(false) => {
                 self.pending = None;
@@ -75,12 +64,13 @@ impl NameRow<'_> {
         };
         let usual = place.free_name(&stem, &ending);
         let mut text = name.clone().unwrap_or_else(|| usual.clone());
-        FormRow::new("File name")
+        let field = FormRow::new("File name")
             .name("name")
             .help("What the copy is called in Content. Its ending stays")
             .label_width(self.label_w)
             .no_reset()
-            .show(ui, |ui| name_field(ui, &mut text, &format!(".{ending}")));
+            .show(ui, |ui| name_field(ui, &mut text, &format!(".{ending}")))
+            .inner;
         // It can have been typed for another folder.
         let problem = place.name_problem(&text, &ending);
         let is_taken = problem == Some(TAKEN);
@@ -92,13 +82,18 @@ impl NameRow<'_> {
         let (use_name, replace) = match &free {
             Some(next) => below(ui, self.label_w, f32::MAX, |ui| {
                 ui.named("name", |ui| {
-                    super::dialogs_crusty::taken_name(ui, next, can_replace.then_some("Replace…"))
+                    super::dialogs_crusty::taken_name(
+                        ui,
+                        field,
+                        next,
+                        can_replace.then_some("Replace…"),
+                    )
                 })
             }),
             None => {
                 if let Some(why) = problem {
                     below(ui, self.label_w, f32::MAX, |ui| {
-                        Note::new(why).warning().show(ui)
+                        Note::new(why).blocking_at(ui, field).show(ui)
                     });
                 }
                 (false, false)
@@ -136,7 +131,7 @@ impl NameRow<'_> {
 }
 
 /// The ending is in the field, as a unit is, and cannot be changed.
-fn name_field(ui: &mut Ui, name: &mut String, ending: &str) {
+fn name_field(ui: &mut Ui, name: &mut String, ending: &str) -> crusty_gui::math::Rect {
     let style = ui.style();
     let font = style.fonts.body;
     let size = ui.painter().measure_text(ending, font, None);
@@ -145,6 +140,7 @@ fn name_field(ui: &mut Ui, name: &mut String, ending: &str) {
     let at = Pos2::new(rect.max.x - PAD - size.x, rect.center().y - size.y * 0.5);
     let dim = style.palette.text_secondary;
     ui.painter().text(at, ending, font, dim, None);
+    rect
 }
 
 const TAKEN: &str = "This name is taken";

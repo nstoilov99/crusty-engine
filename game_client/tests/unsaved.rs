@@ -1243,9 +1243,9 @@ fn exit_saves_only_the_checked_files() {
         r#"Tap(key: Escape)"#,
     ];
     let choose = [
-        r#"AssertWidget(widget: "Save Changes?/Save", text: "Save 2")"#,
+        r#"AssertWidget(widget: "Save Changes?/Save", text: "Save 2 of 2")"#,
         r#"Click(widget: "Save Changes?/file 1")"#,
-        r#"AssertWidget(widget: "Save Changes?/Save", text: "Save 1")"#,
+        r#"AssertWidget(widget: "Save Changes?/Save", text: "Save 1 of 2")"#,
         r#"Click(widget: "Save Changes?/Save")"#,
     ];
     let steps = [&DUPLICATE_THE_DUCK[..], &edits, &EXIT, &choose].concat();

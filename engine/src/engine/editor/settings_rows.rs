@@ -27,7 +27,9 @@ pub(super) fn group_is_open(ui: &mut Ui, id: Id, name: &str, title: &str, initia
     let left = ui.cursor().x;
     let mut row = ui.horizontal(|ui| {
         ui.add_space(14.0);
-        SectionTitle::new(title).show(ui)
+        SectionTitle::new(title)
+            .max_width(SECTION_W - 14.0)
+            .show(ui)
     });
     row.min.x = left;
     let first = ui.ctx().memory.get(id).is_none();
@@ -59,6 +61,7 @@ pub(super) const NUMBER_W: f32 = LIST_W;
 /// Of a list, a path or a short text.
 pub(super) const LIST_W: f32 = 240.0;
 pub(super) const CHOICE_W: f32 = 360.0;
+const SECTION_W: f32 = LABEL_W + CHOICE_W + 32.0;
 /// Between two rows.
 pub(super) const GAP: f32 = 4.0;
 /// A number with a longer range than this has no line for it, as in the Inspector.
@@ -304,7 +307,7 @@ impl<'a> Rows<'a> {
             });
             return;
         }
-        let bar = SectionTitle::new(title);
+        let bar = SectionTitle::new(title).max_width(SECTION_W);
         let bar = match self.pass {
             Found::ByName => bar,
             Found::ByHelp => bar.note("in an explanation"),
@@ -375,7 +378,13 @@ impl<'a> Rows<'a> {
         let (why, fix) = problem.unzip();
         let goes_here = self.goes_to.take_if(|to| *to == label).is_some();
         let mut leads = false;
+        highlight_target(ui, label, goes_here);
+        let script = match label {
+            "Connect when the game starts" => "Connect at the start",
+            _ => label,
+        };
         let row = FormRow::new(label)
+            .name(script)
             .help(help)
             .mark(&self.query)
             .warning(why.as_deref())
@@ -465,7 +474,7 @@ impl<'a> Rows<'a> {
         self.value = span.words(*value);
         let is_changed = *value != default;
         let back = self.row(ui, words, is_changed, say, |ui| {
-            number(ui, value, &span, is_changed);
+            number(ui, value, &span, is_changed, 0.0);
             *value != default
         });
         if back {
@@ -543,7 +552,7 @@ impl<'a> Rows<'a> {
         self.value = label(*value).into();
         let back = self.row(ui, words, *value != default, say, |ui| {
             let width = ui.available_size().x.min(CHOICE_W);
-            choice_in(ui, &id, width, value, options, &label);
+            choice_in(ui, &id, width, width.min(LIST_W), value, options, &label);
             *value != default
         });
         if back {
@@ -605,10 +614,38 @@ pub(super) fn label_toggles(ui: &mut Ui, start: Pos2, label: (f32, &str), value:
     }
 }
 
+/// Keep a jump visible after the first frame scrolls the field into view.
+fn highlight_target(ui: &mut Ui, label: &str, goes_here: bool) {
+    let id = ui.alloc_id(("settings jump", label));
+    let now = ui.ctx().time();
+    if goes_here {
+        ui.ctx_mut().memory.data_insert(id, now + 2.0);
+    }
+    if let Some(&until) = ui.ctx().memory.data_get::<f64>(id) {
+        if until > now {
+            let style = ui.style();
+            let size = Vec2::new(
+                ui.available_size().x.min(SECTION_W),
+                style.metrics.control_height,
+            );
+            let rect = Rect::from_min_size(ui.cursor(), size);
+            ui.painter().rect_filled(
+                rect.expand(2.0),
+                style.rounding.widget,
+                style.palette.selection_fill,
+            );
+            ui.ctx_mut()
+                .request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+        } else {
+            ui.ctx_mut().memory.data_remove::<f64>(id);
+        }
+    }
+}
+
 /// The field of a number: a line at its bottom shows where it is in its range, and follows a
 /// drag. A row that `is_changed` has the way back after it.
-pub(super) fn number(ui: &mut Ui, value: &mut f32, span: &Span, is_changed: bool) {
-    let width = ui.available_size().x.min(NUMBER_W);
+pub(super) fn number(ui: &mut Ui, value: &mut f32, span: &Span, is_changed: bool, lead: f32) {
+    let width = ui.available_size().x.min(NUMBER_W - lead);
     let (from, to) = (*span.range.start(), *span.range.end());
     let field = DragValue::new(value);
     let field = match decimals_of(span.unit) {
@@ -679,14 +716,15 @@ pub(super) fn choice<T: Copy + PartialEq>(
     label: impl Fn(T) -> &'static str,
 ) {
     let room = ui.available_size().x;
-    choice_in(ui, id, room, value, options, label);
+    choice_in(ui, id, room, room, value, options, label);
 }
 
 /// [`choice`] that is `room` wide.
-pub(super) fn choice_in<T: Copy + PartialEq>(
+fn choice_in<T: Copy + PartialEq>(
     ui: &mut Ui,
     id: &str,
     room: f32,
+    list_w: f32,
     value: &mut T,
     options: &[T],
     label: impl Fn(T) -> &'static str,
@@ -714,7 +752,7 @@ pub(super) fn choice_in<T: Copy + PartialEq>(
     }
     ComboBox::new(id)
         .selected_text(label(*value))
-        .width(room)
+        .width(list_w)
         .show_ui(ui, |ui| {
             for option in options {
                 SelectableValue::new(value, *option, label(*option)).show(ui);

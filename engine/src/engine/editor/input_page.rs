@@ -31,6 +31,9 @@ pub struct InputPage {
     pub(super) unbound_only: bool,
     pub(super) users: Option<scene::InputUsers>,
     pub(super) rename: Option<InputRename>,
+    pub(super) remaining: Vec<RemainingUse>,
+    pub(super) open_file: Option<String>,
+    refresh_uses: bool,
     pub(super) naming: Option<Naming>,
     pub(super) deleting: Option<Selected>,
     pub(super) renamed_to: Option<String>,
@@ -44,6 +47,13 @@ pub struct InputPage {
     pub(super) goes_to: Option<Place>,
     /// Held since a binding took it.
     heard_key: Option<KeyCode>,
+}
+
+/// A scene or prefab that still refers to the previous name.
+pub(super) struct RemainingUse {
+    pub from: Selected,
+    pub to: Selected,
+    pub path: String,
 }
 
 /// The dialog that asks for a name.
@@ -128,6 +138,9 @@ impl InputPage {
             unbound_only: false,
             users: None,
             rename: None,
+            remaining: Vec::new(),
+            open_file: None,
+            refresh_uses: false,
             naming: None,
             deleting: None,
             renamed_to: None,
@@ -328,6 +341,37 @@ impl InputPage {
             number += 1;
         }
         next.name
+    }
+
+    pub(super) fn rename_input(&mut self, from: Selected, naming: Naming) {
+        let to = naming.saved_as();
+        let target = match from {
+            Selected::Action(_) => Selected::Action(to.clone()),
+            Selected::Context(_) => Selected::Context(to.clone()),
+        };
+        if from != target {
+            if let Some(users) = &self.users {
+                // After a revert or undo, the same source name can be renamed again.
+                // The new scan supersedes any previous list of its closed files.
+                self.remaining.retain(|usage| usage.from != from);
+                for usage in &mut self.remaining {
+                    if usage.to == from {
+                        usage.to = target.clone();
+                    }
+                }
+                for path in &users.other {
+                    self.remaining.push(RemainingUse {
+                        from: from.clone(),
+                        to: target.clone(),
+                        path: path.clone(),
+                    });
+                }
+                if users.rename && !users.open.is_empty() {
+                    self.rename = Some(InputRename { from, to });
+                }
+            }
+        }
+        self.give_name(naming);
     }
 
     pub(super) fn give_name(&mut self, naming: Naming) {
@@ -547,6 +591,25 @@ mod tests {
         assert_eq!(rename.saved_as(), "spring_forward");
         let context = naming(Named::Context("On-Foot".into()), "On Foot");
         assert_eq!(context.saved_as(), "On-Foot");
+    }
+
+    #[test]
+    fn a_closed_reference_follows_the_renamed_action_without_editing_the_file() {
+        let mut page = page();
+        let action = |name: &str| Selected::Action(name.to_owned());
+        let path = "scenes/closed.scene";
+        page.users = Some(scene::InputUsers {
+            other: vec![path.into()],
+            ..Default::default()
+        });
+        page.rename_input(action("jump"), naming(Named::Action("jump".into()), "Hop"));
+        page.users = Some(scene::InputUsers::default());
+        page.rename_input(action("hop"), naming(Named::Action("hop".into()), "Spring"));
+        assert_eq!(page.remaining.len(), 1);
+        assert_eq!(page.remaining[0].from, action("jump"));
+        assert_eq!(page.remaining[0].to, action("spring"));
+        assert_eq!(page.remaining[0].path, path);
+        assert!(page.rename.is_none());
     }
 
     #[test]

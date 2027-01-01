@@ -209,43 +209,25 @@ fn stick_dead_zone(
     let at = modifiers.iter().position(is_dead_zone);
     let mut is_on = at.is_some();
     let goes_here = at.is_some() && goes_to == at;
-    let mut zone = at.and_then(|at| modifiers.get_mut(at));
+    let zone = at.and_then(|at| modifiers.get_mut(at));
     let label = modifier_label(&NEW_DEAD_ZONE);
     // What scripts call the first of a list, which it is when it is new.
     ui.named(&(at.unwrap_or(0) + 1).to_string(), |ui| {
-        let problem = zone.as_deref().and_then(modifier_problem);
-        let swaps = zone.as_deref().is_some_and(can_swap);
         let start = ui.cursor();
-        let row = FormRow::new(label).label_width(LABEL_W).max_field(FIELD_W);
-        let row = row.help(modifier_help(&NEW_DEAD_ZONE)).no_reset();
-        let row = row
-            .warning(problem)
-            .blocking(problem.is_some())
-            .fix(swaps.then_some("Swap"));
-        let mut focus = None;
-        let row = row.show(ui, |ui| {
-            ui.name_next("on");
-            Checkbox::new(&mut is_on, "").show(ui);
-            if let Some(InputModifier::DeadZone { lower, upper, .. }) = zone.as_deref_mut() {
-                let width = ((ui.available_size().x - 6.0) * 0.5).floor();
-                let fields = DeadZoneFields {
-                    width,
-                    is_wrong: problem.is_some(),
-                    goes_here,
-                };
-                focus = fields.show(ui, [lower, upper]);
-            }
-        });
+        FormRow::new(label)
+            .indent(16.0)
+            .label_width(LABEL_W)
+            .max_field(FIELD_W)
+            .help(modifier_help(&NEW_DEAD_ZONE))
+            .no_reset()
+            .show(ui, |ui| {
+                ui.name_next("on");
+                Checkbox::new(&mut is_on, "").show(ui);
+            });
         label_toggles(ui, start, (LABEL_W, label), &mut is_on);
-        if goes_here {
-            ui.scroll_to(with_message(row.rect));
-        }
         ui.add_space(GAP);
         if let Some(zone) = zone {
-            if row.fix {
-                swap(zone);
-            }
-            dead_zone_more(ui, zone, shape, focus);
+            zone_rows(ui, zone, shape, goes_here);
         }
     });
     (at, is_on)
@@ -258,6 +240,11 @@ fn modifier_rows(
     goes_here: bool,
     shape: ZoneShape,
 ) {
+    if is_dead_zone(it) {
+        Note::new("Dead zone").show(ui);
+        ui.add_space(PAD);
+        return zone_rows(ui, it, shape, goes_here);
+    }
     let [label, help] = [modifier_label(it), modifier_help(it)];
     let problem = modifier_problem(it);
     let row = FormRow::new(label).label_width(LABEL_W).max_field(FIELD_W);
@@ -278,7 +265,6 @@ fn modifier_rows(
         ui.scroll_to(with_message(row.rect));
     }
     ui.add_space(GAP);
-    dead_zone_more(ui, it, shape, row.inner);
 }
 
 /// The kind of a dead zone if there is a choice, and the picture of it, below its numbers.
@@ -338,11 +324,7 @@ pub(super) fn small_number(
     field
 }
 
-fn modifier_fields(
-    ui: &mut Ui,
-    modifier: &mut InputModifier,
-    value_type: InputValueType,
-) -> Option<usize> {
+fn modifier_fields(ui: &mut Ui, modifier: &mut InputModifier, value_type: InputValueType) {
     let axes = match value_type {
         InputValueType::Digital | InputValueType::Axis1D => 1,
         InputValueType::Axis2D => 2,
@@ -357,14 +339,7 @@ fn modifier_fields(
                 Checkbox::new(on, axis).show(ui);
             }
         }
-        InputModifier::DeadZone { lower, upper, .. } => {
-            let fields = DeadZoneFields {
-                width: (FIELD_W - 6.0) * 0.5,
-                is_wrong,
-                goes_here: false,
-            };
-            return fields.show(ui, [lower, upper]);
-        }
+        InputModifier::DeadZone { .. } => {} // Has its own rows.
         InputModifier::Scale { factor } => {
             let all = [
                 ("x", &mut factor.x),
@@ -406,56 +381,71 @@ fn modifier_fields(
             choice(ui, "axis order", order, SWIZZLE_ORDERS, swizzle_label);
         }
     }
-    None
 }
 
 /// Each of two numbers that do not fit together has an edge. The row draws that of the last.
 fn wrong_edge(ui: &mut Ui, field: Rect, is_wrong: bool) {
     if is_wrong {
-        crusty_gui::widgets::warning_sign(ui, field);
+        crusty_gui::widgets::error_sign(ui, field);
         ui.is_the_field(field);
     }
 }
 
-/// The two numbers of a dead zone, side by side.
-struct DeadZoneFields {
-    /// Of each.
-    width: f32,
-    is_wrong: bool,
-    /// A link leads here: the first one takes the keyboard.
-    goes_here: bool,
-}
-
-impl DeadZoneFields {
-    fn show(self, ui: &mut Ui, numbers: [&mut f32; 2]) -> Option<usize> {
-        let mut focus = None;
-        let dim = ui.style().palette.text_secondary;
-        for (i, (name, value)) in ["Inner", "Outer"].into_iter().zip(numbers).enumerate() {
-            ui.name_next(name);
-            let field = DragValue::new(value)
-                .range(0.0..=1.0)
-                .speed(0.01)
-                .decimals(2)
-                .axis(name, dim)
-                .range_line(true)
-                .width(self.width);
-            let field = match self.goes_here && name == "Inner" {
-                true => ui.focus_first(|ui| field.show(ui)),
-                false => field.show(ui),
-            };
-            wrong_edge(ui, field.rect, self.is_wrong);
-            if field.pressed
-                || ui
-                    .ctx()
-                    .memory
-                    .focused_widget
-                    .is_some_and(|id| id == field.id || id == field.id.with("text"))
-            {
-                focus = Some(i);
+/// Keep the same columns for a stick and for an action modifier.
+fn zone_rows(ui: &mut Ui, zone: &mut InputModifier, shape: ZoneShape, goes_here: bool) {
+    let problem = modifier_problem(zone);
+    let swaps = can_swap(zone);
+    let InputModifier::DeadZone { lower, upper, .. } = zone else {
+        return;
+    };
+    let mut focus = None;
+    let mut fix = false;
+    ui.named("Dead zone", |ui| {
+        for (i, (name, value)) in [("Inner", lower), ("Outer", upper)].into_iter().enumerate() {
+            let mut row = FormRow::new(name)
+                .indent(16.0)
+                .label_width(LABEL_W)
+                .max_field(FIELD_W)
+                .no_reset();
+            if i == 1 {
+                row = row
+                    .warning(problem)
+                    .blocking(true)
+                    .fix(swaps.then_some("Swap"));
             }
+            let row = row.show(ui, |ui| {
+                let field = DragValue::new(value)
+                    .range(0.0..=1.0)
+                    .speed(0.01)
+                    .decimals(2)
+                    .range_line(true)
+                    .width(ui.available_size().x);
+                let field = if goes_here && i == 0 {
+                    ui.focus_first(|ui| field.show(ui))
+                } else {
+                    field.show(ui)
+                };
+                if field.pressed
+                    || ui
+                        .ctx()
+                        .memory
+                        .focused_widget
+                        .is_some_and(|id| id == field.id || id == field.id.with("text"))
+                {
+                    focus = Some(i);
+                }
+            });
+            if goes_here && i == 0 {
+                ui.scroll_to(with_message(row.rect));
+            }
+            fix |= row.fix;
+            ui.add_space(GAP);
         }
-        focus
+    });
+    if fix {
+        swap(zone);
     }
+    dead_zone_more(ui, zone, shape, focus);
 }
 
 /// The shape of a dead zone.

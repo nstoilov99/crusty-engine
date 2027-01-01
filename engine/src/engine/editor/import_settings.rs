@@ -153,15 +153,6 @@ pub(super) struct ImportRows<'a> {
 
 impl ImportRows<'_> {
     /// As far apart as all rows, whatever the panel has between other things.
-    pub(super) fn suggested_unit(
-        &self,
-        settings: &MeshImportSettings,
-    ) -> Option<(&'static str, f32)> {
-        let (_, unit) = strange_height(self.height(settings)?, settings.scale)?;
-        let unit = unit?;
-        Some((unit.label(), unit.scale()?))
-    }
-
     pub fn show(&self, ui: &mut Ui, settings: &mut MeshImportSettings) {
         ui.vertical(|ui| {
             ui.set_spacing(GAP);
@@ -343,9 +334,14 @@ impl ImportRows<'_> {
         };
         let (why, unit) = strange_height(height, settings.scale).unzip();
         let unit = unit.flatten();
-        let does = unit
-            .filter(|_| self.was.is_some())
-            .map(|unit| format!("Use {}", unit.label()));
+        let does = unit.map(|unit| {
+            let label = unit.label();
+            if self.was.is_some() {
+                return format!("Use {label}");
+            }
+            let meters = height / settings.scale * unit.scale().unwrap_or(settings.scale);
+            format!("Use {label} · {} m", format_number(meters, 1, 2))
+        });
         let row = self.row(
             "Height in the game",
             "How high the model is with these units. Type another one to scale it",

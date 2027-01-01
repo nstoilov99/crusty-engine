@@ -357,24 +357,23 @@ impl<'a> FormRow<'a> {
             Some((why, fix)) => (Some(why.as_str()), Some(fix.as_str())),
             None => (self.warning, self.fix),
         };
-        if text.is_some() && (self.blocking || is_typed) {
+        let blocks = self.blocking || is_typed;
+        if text.is_some() && blocks {
             // Yellow would be what is selected, and orange what has the keyboard.
             let edge = Rect::from_min_max(place.min, Pos2::new(used.max.x, place.max.y));
-            let (round, line) = (style.rounding.widget, style.metrics.border);
-            ui.painter()
-                .rect_stroke(edge, round, line, palette.danger_text);
+            error_edge(ui, edge);
         }
         if let Some(text) = text {
             // The sign is below the field. Of several fields the one that is wrong has it, too.
             if let Some(wrong) = ui.ctx_mut().memory.field_of_row.take()
-                && !self.blocking
+                && !blocks
             {
                 warning_sign(ui, wrong);
             }
             let note = Note::new(text).warning().button(answer);
             let mut note = note.also(self.also_fix.filter(|_| !is_typed));
             note.destructive = self.destructive;
-            note.blocking = self.blocking || is_typed;
+            note.blocking = blocks;
             // As wide as the field, so that the button is near. A narrow one has no room for text.
             const ENOUGH: f32 = 240.0;
             let room = match place.width() >= ENOUGH {
@@ -471,6 +470,16 @@ pub fn marked_text_family(
     ] {
         painter.text_family(at + Vec2::new(x, 0.0), part, font, color, None, family);
     }
+}
+
+fn error_edge(ui: &mut Ui, field: Rect) {
+    let style = ui.style();
+    ui.painter().rect_stroke(
+        field,
+        style.rounding.widget,
+        style.metrics.border,
+        style.palette.danger_text,
+    );
 }
 
 /// The sign of a wrong value, inside its field at the right end. For one that has no [`Note`]
@@ -761,6 +770,13 @@ impl<'a> Note<'a> {
         self
     }
 
+    /// For validation after a text field was edited, outside a FormRow.
+    pub fn blocking_at(mut self, ui: &mut Ui, field: Rect) -> Self {
+        error_edge(ui, field);
+        self.blocking = true;
+        self.warning()
+    }
+
     /// `Open the parent`, after the text, or below one of several lines.
     pub fn button(mut self, label: Option<&'a str>) -> Self {
         self.button = label;
@@ -852,7 +868,7 @@ impl<'a> Note<'a> {
         };
         // Give the safe alternative first place when the other destroys work.
         let left = match is_below {
-            true => Pos2::new(rect.min.x + icon_w, rect.max.y - control),
+            true => Pos2::new(rect.min.x, rect.max.y - control),
             // Right after the words, which it belongs to.
             false => Pos2::new(rect.min.x + icon_w + whole + GAP, rect.min.y),
         };
@@ -970,6 +986,7 @@ impl<'a> SearchField<'a> {
 pub struct SectionTitle<'a> {
     text: &'a str,
     is_first: bool,
+    max_width: f32,
     note: Option<&'a str>,
 }
 
@@ -978,6 +995,7 @@ impl<'a> SectionTitle<'a> {
         Self {
             text,
             is_first: false,
+            max_width: f32::INFINITY,
             note: None,
         }
     }
@@ -985,6 +1003,12 @@ impl<'a> SectionTitle<'a> {
     /// Nothing is above it that it has to keep away from.
     pub fn first(mut self) -> Self {
         self.is_first = true;
+        self
+    }
+
+    /// Stop the rule near the fields when the form is wider than its contents.
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.max_width = width;
         self
     }
 
@@ -1000,7 +1024,7 @@ impl<'a> SectionTitle<'a> {
         let style = ui.style();
         let (font, color) = (style.fonts.small, style.palette.text_secondary);
         let above = if self.is_first { 0.0 } else { GAP };
-        let width = ui.available_size().x;
+        let width = ui.available_size().x.min(self.max_width);
         let rect = ui.allocate(Vec2::new(width, above + HEIGHT));
         let middle = rect.max.y - HEIGHT * 0.5;
         let mut left = rect.min.x;

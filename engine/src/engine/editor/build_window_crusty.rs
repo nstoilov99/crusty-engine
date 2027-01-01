@@ -8,7 +8,8 @@ use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::TextureId;
-use crusty_gui::text::Elide;
+use crusty_gui::text::{Elide, FontFamily};
+use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     Button, ButtonBar, FormRow, Label, Note, ProgressBar, ReadSlot, ScrollArea, TextEdit,
 };
@@ -121,7 +122,9 @@ fn footer(ui: &mut Ui, build: &mut BuildDialog, error: Option<&str>) {
                 "Stop Build"
             };
             let stop = Button::new(name).danger_outline().blocked(ends);
-            let hide = Button::new("Hide").tooltip("The build goes on. The status bar shows it");
+            let hide = Button::new("Close")
+                .name("Hide")
+                .tooltip("The build goes on. The status bar shows it");
             (vec![(stop, Does::Stop)], vec![(hide, Does::Close)])
         }
         BuildState::Success { .. } if publishes => {
@@ -145,7 +148,12 @@ fn footer(ui: &mut Ui, build: &mut BuildDialog, error: Option<&str>) {
                 (_, false) => "Build",
             };
             let build = (start(name).primary(), Does::Build);
-            (vec![], vec![close(), build])
+            let leave = if matches!(state, BuildState::Idle) {
+                (Button::new("Cancel").name("Close"), Does::Close)
+            } else {
+                close()
+            };
+            (vec![], vec![leave, build])
         }
     };
     let does: Vec<Does> = left.iter().chain(&right).map(|(_, does)| *does).collect();
@@ -198,9 +206,31 @@ fn what_and_where(ui: &mut Ui, build: &mut BuildDialog, is_running: bool) {
     row("Target", "").show(ui, |ui| match is_running {
         true => fixed(ui, settings.target.label(), Elide::End),
         false => {
-            let targets = BuildTarget::ALL;
-            let target = &mut settings.target;
-            choice(ui, "build target", target, &targets, BuildTarget::label);
+            let named = BuildTarget::ALL.map(|target| {
+                let name = match target {
+                    BuildTarget::Standalone => "Single-player game",
+                    _ => target.label(),
+                };
+                (name, target.label())
+            });
+            let active = BuildTarget::ALL
+                .iter()
+                .position(|target| *target == settings.target)
+                .unwrap_or_default();
+            let rect = ui.allocate(Vec2::new(
+                ui.available_size().x,
+                ui.style().metrics.control_height,
+            ));
+            if let Some(at) = crusty_gui::widgets::segmented_control_named(
+                ui,
+                "build target",
+                rect,
+                &named,
+                active,
+                true,
+            ) {
+                settings.target = BuildTarget::ALL[at];
+            }
         }
     });
     // The one line of the window: what one gets, or why nothing here can be changed now.
@@ -419,25 +449,10 @@ fn how_far(
             let text = format!("{done} \u{b7} {megabytes:.1} MB");
             state_line(ui, icon("success"), status.success, &text);
         }
-        BuildState::Failed { error } => {
+        BuildState::Failed { .. } => {
             let plain = in_plain_words(build.recent_lines())
                 .unwrap_or("The build failed. Check the log for details.");
             state_line(ui, icon("error"), status.error, plain);
-            let name = if build.show_log {
-                "Hide Log"
-            } else {
-                "Show Log"
-            };
-            if Button::new(name).show(ui).clicked {
-                build.show_log = !build.show_log;
-            }
-            if !build.show_log {
-                return;
-            }
-            if build.recent_lines().is_empty() {
-                Label::new(error).color(dim).show(ui);
-                return;
-            }
         }
         BuildState::Stopped => {
             let text = match build.settings.target {
@@ -453,56 +468,124 @@ fn how_far(
 }
 
 /// The log appears with its first line.
-fn log(ui: &mut Ui, build: &BuildDialog, room: f32) {
-    let lines = build.recent_lines();
-    if lines.is_empty() {
+fn log(ui: &mut Ui, build: &mut BuildDialog, room: f32) {
+    const LINE: f32 = 18.0;
+    if build.recent_lines().is_empty() && !matches!(build.state, BuildState::Failed { .. }) {
         return;
     }
     ui.add_space(8.0);
     let style = ui.style();
-    let palette = style.palette;
     let width = ui.available_size().x;
     let height = style.metrics.control_height;
     let head = ui.allocate(Vec2::new(width, height));
-    let dim = palette.text_secondary;
-    line_text(ui, head.min.x, head, width * 0.5, "Log", dim);
-    let copy = Button::new("Copy Log");
-    let copy = copy.tooltip("Copy the lines below").takes_focus(false);
+    let copy = Button::new("Copy Log").tooltip("Copy the log shown here");
     let copy_w = copy.desired_size(ui).x;
     let at = Pos2::new(head.max.x - copy_w, head.min.y);
+    let fold = Rect::from_min_max(head.min, Pos2::new(at.x - GAP, head.max.y));
+    let id = ui.alloc_id("log heading");
+    ui.name_next(if build.show_log {
+        "Hide Log"
+    } else {
+        "Show Log"
+    });
+    let (response, focused) = ui.interact_focusable(id, fold);
+    build.show_log ^= response.clicked;
+    if let Some(node) = ui.record(id, WidgetKind::Header, "Log", fold) {
+        node.checked = Some(build.show_log);
+    }
+    if focused {
+        ui.painter().focus_ring(fold, style.rounding.widget, &style);
+    }
+    super::property_panel::chevron(
+        ui,
+        Pos2::new(fold.min.x + 6.0, fold.center().y),
+        build.show_log,
+        response.hovered,
+    );
+    line_text(
+        ui,
+        fold.min.x + 16.0,
+        fold,
+        fold.width() - 16.0,
+        "Log",
+        style.palette.text,
+    );
+    let lines = match &build.state {
+        BuildState::Failed { error } if build.recent_lines().is_empty() => {
+            std::slice::from_ref(error)
+        }
+        _ => build.recent_lines(),
+    };
     let at = Rect::from_min_size(at, Vec2::new(copy_w, height));
     if copy.at(at).show(ui).clicked {
         crusty_gui::clipboard::set_text(lines.join("\n"));
     }
+    if !build.show_log {
+        return;
+    }
     ui.add_space(GAP);
-
-    // What is above took its part of the room.
-    let log_h = (room - 8.0 - height - 2.0 * GAP - style.spacing.item).max(60.0);
+    let count = ((room - 8.0 - height - 2.0 * GAP - style.spacing.item) / LINE)
+        .floor()
+        .max(3.0);
+    let log_h = count * LINE;
     let slot = Rect::from_min_size(ui.cursor(), Vec2::new(width, log_h));
-    let small = style.fonts.small;
     ui.painter()
         .rect_filled(slot, style.rounding.widget, style.read_ground());
-    // Once it is over, the first line that says what went wrong comes into view, one time.
     let is_running = build.running().is_some();
-    let goes_to = lines.iter().position(|line| is_error_line(line));
-    let goes_to = goes_to.filter(|_| !is_running);
+    let goes_to = lines
+        .iter()
+        .position(|line| is_error_line(line))
+        .filter(|_| !is_running);
     let shown = Id::new("log of a build that failed");
     let was_shown = ui.ctx().memory.data_get(shown).copied();
     let is_new = was_shown != Some(goes_to);
     ui.ctx_mut().memory.data_insert(shown, goes_to);
-    let red = Palette::invariant_status().error;
-    let area = ScrollArea::new(log_h).auto_shrink(false);
-    area.inset(8.0).stick_to_bottom(is_running).show(ui, |ui| {
-        ui.add_space(6.0);
-        for (at, line) in lines.iter().enumerate() {
-            let color = if is_error_line(line) { red } else { dim };
-            let start = ui.cursor();
-            Label::new(line).size(small).color(color).mono().show(ui);
-            if is_new && goes_to == Some(at) {
-                let height = ui.cursor().y - start.y;
-                ui.scroll_to(Rect::from_min_size(start, Vec2::new(1.0, height)));
+    ScrollArea::new(log_h)
+        .auto_shrink(false)
+        .inset(8.0)
+        .rows(LINE)
+        .spacing(0.0)
+        .stick_to_bottom(is_running)
+        .show(ui, |ui| {
+            let font = style.fonts.body;
+            let family = FontFamily::Mono;
+            let glyph = ui.painter().measure_text_family("M", font, None, family);
+            let width = ui.available_size().x;
+            let columns = ((width - 20.0) / glyph.x).floor().max(1.0) as usize;
+            for (at, line) in lines.iter().enumerate() {
+                let error = is_error_line(line) || build.recent_lines().is_empty();
+                let color = if error {
+                    style.palette.danger_text
+                } else {
+                    style.palette.text_secondary
+                };
+                let mut rest = line.as_str();
+                let mut first = true;
+                loop {
+                    let end = rest
+                        .char_indices()
+                        .nth(columns)
+                        .map_or(rest.len(), |(i, _)| i);
+                    let (text, tail) = rest.split_at(end);
+                    let row = ui.allocate(Vec2::new(width, LINE));
+                    if error && first {
+                        if let Some(icon) = ui.ctx().icons.error {
+                            let center = Pos2::new(row.min.x + 7.0, row.center().y);
+                            paint_icon(ui, icon, center, 14.0, Color::WHITE);
+                        }
+                    }
+                    let pos = Pos2::new(row.min.x + 20.0, row.center().y - glyph.y * 0.5);
+                    ui.painter()
+                        .text_family(pos, text, font, color, None, family);
+                    if is_new && first && goes_to == Some(at) {
+                        ui.scroll_to(row);
+                    }
+                    if tail.is_empty() {
+                        break;
+                    }
+                    rest = tail;
+                    first = false;
+                }
             }
-        }
-        ui.add_space(6.0);
-    });
+        });
 }

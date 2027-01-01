@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
 use crusty_gui::math::{Pos2, Rect};
-use crusty_gui::text::{Elide, FontFamily};
+use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{show_tooltip_for, Button, TextEdit, TextEditOutput};
 
 use super::row_layout::GAP;
@@ -85,7 +85,7 @@ impl<'a> PathField<'a> {
         }
     }
 
-    /// Width of the text field, excluding Browse.
+    /// Width of the complete field, including Browse.
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
         self
@@ -148,9 +148,8 @@ impl<'a> PathField<'a> {
             })
             .blocked(why);
         let button_w = button.desired_size(ui).x;
-        let width = (ui.available_size().x - button_w - GAP)
-            .max(0.0)
-            .min(self.width.unwrap_or(f32::MAX));
+        let room = ui.available_size().x.min(self.width.unwrap_or(f32::MAX));
+        let width = (room - button_w - GAP).max(0.0);
         let base = self.base.unwrap_or(Path::new(""));
         let whole = std::path::absolute(base.join(&*self.path)).ok();
         ui.horizontal(|ui| {
@@ -188,16 +187,39 @@ fn say_whole(ui: &mut Ui, field: Rect, path: &str, whole: &str) {
     let inside = field.shrink(style.metrics.border);
     let font = style.fonts.body;
     let family = FontFamily::Ui;
-    let mut painter = ui.painter();
-    painter.rect_filled(inside, style.rounding.widget, palette.input);
+    ui.painter()
+        .rect_filled(inside, style.rounding.widget, palette.input);
     let room = inside.width() - 12.0;
-    let shown = painter.elide_family(path, font, room, Elide::Middle, family);
+    let shown = path_end(path, |text| {
+        ui.painter().measure_text(text, font, None).x <= room
+    })
+    .unwrap_or_else(|| super::row_layout::cut_path(ui, path, font, room));
+    let mut painter = ui.painter();
     let line = painter.measure_text_family(&shown, font, None, family).y;
     let at = Pos2::new(field.min.x + 6.0, inside.center().y - line * 0.5);
     painter.text_family(at, &shown, font, palette.text, None, family);
     if shown != whole && ui.contains_pointer(field) {
         show_tooltip_for(ui, field, whole);
     }
+}
+
+fn path_end(path: &str, mut fits: impl FnMut(&str) -> bool) -> Option<String> {
+    if fits(path) {
+        return Some(path.to_owned());
+    }
+    path.match_indices(['/', '\\'])
+        .map(|(i, _)| format!("…{}", &path[i..]))
+        .find(|short| fits(short))
+}
+
+#[test]
+fn keep_whole_folders_at_the_end() {
+    let fits = |s: &str| s.chars().count() <= 14;
+    assert_eq!(
+        path_end("/a/b/test/map.png", fits).as_deref(),
+        Some("…/test/map.png")
+    );
+    assert_eq!(path_end("map.png", fits).as_deref(), Some("map.png"));
 }
 
 /// The field for a folder below the content folder, which has its name there: "Content".
