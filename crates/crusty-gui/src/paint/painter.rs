@@ -323,7 +323,7 @@ impl<'a> Painter<'a> {
         let clip = self.clip_rect();
         let end = pos.y + size.y;
         let seen = end.min(clip.max.y) - pos.y.max(clip.min.y);
-        size.y < font_size * 2.0 && seen < size.y * 0.7
+        size.y < font_size * 2.0 && seen < size.y * 0.85
     }
 
     /// Measure `text` without drawing it.
