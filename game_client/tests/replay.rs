@@ -724,8 +724,9 @@ mod editor {
             // The rule opens over the machine: both canvases are in the tree.
             (frame: 56, do: DoubleClick(widget: \"{TAB}/nodes/Idle -> Locomotion\")),
             (frame: 67, do: AssertNamed),
-            // It opens at full size on its first node: see all of it.
-            (frame: 68, do: Tap(key: Home)),
+            // It opens at full size on its first node, beside the pointer: see all of it.
+            (frame: 67, do: MoveTo(Widget(\"{TAB}/rule/nodes/Get Speed\"))),
+            (frame: 69, do: Tap(key: Home)),
             (frame: 73, do: AssertWidget(widget: \"{TAB}/rule/nodes/Result/in/value\", checked: true)),
             (frame: 73, do: AssertWidget(widget: \"{TAB}/nodes/Idle\")),
             (frame: 74, do: Click(widget: \"{TAB}/close rule\")),
