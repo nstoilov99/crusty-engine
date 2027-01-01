@@ -80,10 +80,11 @@ fn tab_of((kind, key): &Document) -> Option<EditorTab> {
 pub(super) fn settings_files(
     settings: &settings_crusty::SettingsState,
 ) -> impl Iterator<Item = UnsavedItem> {
-    settings.unsaved_files().map(|file| UnsavedItem {
+    let is_open = settings.project_open;
+    settings.unsaved_files().map(move |file| UnsavedItem {
         text: format!("Project Settings: {file}"),
         name: "Project Settings".to_string(),
-        show: Some(MenuAction::OpenProjectSettings),
+        show: (!is_open).then_some(MenuAction::OpenProjectSettings),
     })
 }
 

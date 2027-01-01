@@ -132,7 +132,8 @@ fn save_in_a_document_leaves_the_scene_alone() {
             r#"DoubleClick(widget: "dock/assets/items/Defeated.fbx")"#,
             r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.fbx", checked: true)"#,
             r#"Tap(key: KeyS, with: [ControlLeft])"#,
-            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+            // The scene is not in front, and so it is told by its name.
+            r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#,
         ],
     );
     assert_eq!(content(&dir, "scenes/demo.scene"), before);

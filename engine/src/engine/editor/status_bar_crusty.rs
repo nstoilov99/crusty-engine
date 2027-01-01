@@ -350,7 +350,7 @@ fn unsaved_button(
     }
     // One that is not in front is said by its name: nothing else in view shows it.
     let text = match ctx.unsaved {
-        [only] if !ctx.save.unsaved => {
+        [only] if !ctx.save.unsaved && only.show.is_some() => {
             let mut painter = ui.painter();
             let name = painter.elide(&only.name, WORD_SIZE, NAME_MAX_W, Elide::Middle);
             format!("{name} unsaved")
