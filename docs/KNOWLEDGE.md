@@ -2028,6 +2028,27 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **The sizes of block-compressed levels are rounded up to whole blocks.** The
   levels of 2×2 and 1×1 still take one block each.
 
+## Light Reference Gotchas (M20.1)
+
+- **The sun gets into a closed room today,** through walls of 20 cm. The shadow's filter is 8 texels wide, and from the second cascade on that is more than the wall.
+  Of the light on open ground (the sun and the sky), on average and at the worst point of the room:
+
+  | Hour | Camera inside | 30 m away | 100 m away |
+  |---|---|---|---|
+  | 7:00 | 0 | 0.9%, 147% | 9.0%, 290% |
+  | 9:00 | 0 | 0.4%, 42% | 5.0%, 94% |
+  | 12:00 | 0 | 0.1%, 28% | 2.9%, 69% |
+  | 15:00 | 0 | 0.4%, 42% | 5.0%, 94% |
+  | 17:30 | 0 | 1.1%, 211% | 11.4%, 403% |
+
+  Where the room stands on the grid changes hardly anything. It is more than 100% as a wall that faces a low sun gets more light than flat ground. The points lie along the corners
+  of the room. The table comes from `cargo test -p rust_engine --lib what_the_suns_shadow -- --nocapture`. It is written down and not held.
+- **Irradiance is given over π,** so a value compares with `ambient_above` directly. A path tracer from elsewhere gives π times as much.
+- **Two surfaces in one plane flicker on the screen, and in the tracer the one with the lower number counts.** Let boxes of different colours overlap by a centimetre instead.
+- **A path ends by chance only when it carries less than 5% of its light.** With more, a white closed room needs many times the samples for the same noise.
+- **The rocks of the test scenes are copies of the big world's.** A test in `tools/big_world` says so when that makes other ones.
+- **The camera path of the village is made by a test,** `the_camera_path_of_the_bench_goes_along_a_street`. When the village changes, the test fails with the new text of the file.
+
 ## Material Table and Synchronisation Gotchas (M14.4)
 
 - **A draw with the material set is `unsafe`** (`IndirectDraws::draw`).

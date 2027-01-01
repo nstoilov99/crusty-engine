@@ -2402,6 +2402,20 @@ M16's gate is measured in a world of 128 × 128 cells that nobody commits: `carg
 | `cargo xtask fly` | `--fly`, `game_client/src/fly.rs` | The path in a window by the clock, with a release build. It waits for the start and then for nothing |
 | The count | `tools/big_world/src/count.rs`, a test | Triangles, calls and geometry blocks along the path by the rules of M16.10 to M16.12, before they are built |
 
+### The reference for indirect light (M20.1)
+
+Hearth, the indirect light of M20, is held against a path tracer on the CPU. Nothing of it runs in a game yet.
+
+| Part | Where | What it does |
+|---|---|---|
+| The tracer | `crates/light_trace` | `Tree` over triangles with a colour each; `direct`, `indirect` and `reference` for points and a `Light` (a sky, a sun, lamps); `points`, spread evenly over what is not covered |
+| What light meets | `engine/src/engine/world/still.rs` | `read(files, scene, cells)`: visible meshes without bones on entities with `StaticCollision` or a static body; of the cells the ground with its paint, and the props |
+| A surface's colour | `read_material`, and `mean` in a cooked texture | The mean of the texture times the material's factor, and none of it where it is metal |
+| The sky | `Atmosphere::onto_surfaces` | What a surface gets from a direction; over all directions it comes to `ambient_above` and `ambient_below` |
+| What the frame says | `deferred/light_at_points.comp` with `deferred_renderer/tests/points.rs` | Calls the lighting pass's own `sun_shadow` and `indirect_light` at points, and gives floats |
+| The comparison | `deferred_renderer/tests/light.rs` | The scenes `closed_rooms`, `window_room` and `houses` at the five hours of the gate |
+| The village | `tools/big_world/src/village.rs` | 1,053 houses as entities in the middle 9 × 9 cells, for the times and the memory |
+
 ### What a cell can carry (M16)
 
 For whoever fills cells with more: navigation and game content (M19), light probes (M20).
