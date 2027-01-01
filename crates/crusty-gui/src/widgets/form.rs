@@ -985,6 +985,7 @@ impl<'a> SearchField<'a> {
 pub struct SectionTitle<'a> {
     text: &'a str,
     is_first: bool,
+    max_width: f32,
     note: Option<&'a str>,
 }
 
@@ -993,6 +994,7 @@ impl<'a> SectionTitle<'a> {
         Self {
             text,
             is_first: false,
+            max_width: f32::INFINITY,
             note: None,
         }
     }
@@ -1000,6 +1002,12 @@ impl<'a> SectionTitle<'a> {
     /// Nothing is above it that it has to keep away from.
     pub fn first(mut self) -> Self {
         self.is_first = true;
+        self
+    }
+
+    /// Stop the rule near the fields when the form is wider than its contents.
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.max_width = width;
         self
     }
 
@@ -1015,7 +1023,7 @@ impl<'a> SectionTitle<'a> {
         let style = ui.style();
         let (font, color) = (style.fonts.small, style.palette.text_secondary);
         let above = if self.is_first { 0.0 } else { GAP };
-        let width = ui.available_size().x;
+        let width = ui.available_size().x.min(self.max_width);
         let rect = ui.allocate(Vec2::new(width, above + HEIGHT));
         let middle = rect.max.y - HEIGHT * 0.5;
         let mut left = rect.min.x;
