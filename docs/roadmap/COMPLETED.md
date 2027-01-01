@@ -6623,9 +6623,30 @@ The goal, the gate and what its words mean: `ROADMAP.md` ▸ M20.
 
 **Deferred ledger**
 
-- **The times of the two new bench scenes** on the RTX 5080: with M20.2, which needs that PC anyway. Then `by_name` goes, and the baseline is made anew.
+- **The baselines of the two new bench scenes:** with M20.7, when the lighting pass has its final form. Then `by_name` goes. M20.2 measured them once.
 - **`still::read` keeps the editor's save waiting** until it has read everything, also the textures. Only tests call it. Before M20.5 uses it beside an editor, it has to let go earlier.
 - **Lamps reach the reference without a falloff of the engine's own:** no test scene has one before M20.7.
+
+### M20.2 Spike: where a probe's light comes from
+**Status:** ✅ **Complete** (2027-01-01), in [#224](https://github.com/nstoilov99/crusty-engine/pull/224). CRU-265.
+
+**Goal:** the choice is made by numbers, before anything is built on it.
+
+**What there is now:** [ADR 0009](../adr/0009-hearth-indirect-light.md), with the choice, what else was tried and the numbers, and the later tasks rewritten after it. The code is thrown away; it stays on the branch `m20-2-measure`.
+
+**Decisions:** a probe is captured once, when its cell loads, and lit again and again. The sun at a captured place is traced on the CPU, as the shadow map let up to 120% of the light outside into a closed room.
+
+**Acceptance**
+
+| Line | Result |
+|---|---|
+| A table with time, memory, bytes, the time of a cell and the error at five hours for each candidate | In the ADR. What is worked out and not measured is marked |
+| The chosen one holds time, memory, indoors and outdoors, with 0.35 ms and 30 MB kept free | 0.68 ms of 1.65 on the RTX 5080, with the pool full to 90%; 164 MB of 226; closed rooms 0.000% of 2%; outdoors within 1.5% of 10%, with 95.5% of the points or more within 25% of the mean |
+
+**Found on the way**
+
+- **The room with a window** does not hold the line of M20.6 and M20.7. What holds instead is for the owner; the proposal is in `ROADMAP.md` ▸ M20.
+- **The capture is ten times too slow** for the plan. M20.5 has the new numbers.
 
 ### M20.3 The surface's own normal
 **Status:** ✅ **Complete** (2027-01-01), in [#226](https://github.com/nstoilov99/crusty-engine/pull/226). CRU-266, CRU-159.
@@ -6648,7 +6669,7 @@ The goal, the gate and what its words mean: `ROADMAP.md` ▸ M20.
 
 **Deferred ledger**
 
-- **The time of the two passes** on the RTX 5080: with M20.2, as for the other tasks.
+- **The time of the two passes** on the RTX 5080: measured with M20.4, see there.
 
 ### M20.4 The sky as a light
 **Status:** ✅ **Complete** (2027-01-01), in [#226](https://github.com/nstoilov99/crusty-engine/pull/226). CRU-267.
@@ -6677,7 +6698,7 @@ The lighting pass reads it (`sky_light.glsl`), with a formula for how much a sur
 **Deferred ledger**
 
 - **Metal and gloss indoors show the sky** until M20.6 knows what hides it.
-- **The time of the table and of the lighting pass** on the RTX 5080: with M20.2. The sky's budget is 0.15 ms.
+- **It costs 0.26 ms on the RTX 5080,** with M20.3: 0.017 for the table and 0.25 in the lighting pass (measured with M20.2; 0.15 was planned). The owner accepted it for now (2027-01-01). M20.6 makes the table pictures that the GPU filters; until the baseline is taken anew with M20.7, `bench --check` reports the lighting pass as slower.
 - **At night metal is brighter than the sky it mirrors,** as all surfaces get extra light at night. It goes with the nights themselves, if the owner wants other ones.
 
 ---
