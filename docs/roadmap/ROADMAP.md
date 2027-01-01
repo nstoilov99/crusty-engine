@@ -90,7 +90,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 to M17.5 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1), [#131](https://github.com/nstoilov99/crusty-engine/pull/131), [#135](https://github.com/nstoilov99/crusty-engine/pull/135) and [#176](https://github.com/nstoilov99/crusty-engine/pull/176) (M17.2), [#212](https://github.com/nstoilov99/crusty-engine/pull/212), [#213](https://github.com/nstoilov99/crusty-engine/pull/213) and [#214](https://github.com/nstoilov99/crusty-engine/pull/214) (M17.3), [#220](https://github.com/nstoilov99/crusty-engine/pull/220), [#221](https://github.com/nstoilov99/crusty-engine/pull/221) and [#223](https://github.com/nstoilov99/crusty-engine/pull/223) (M17.4), [#227](https://github.com/nstoilov99/crusty-engine/pull/227), [#228](https://github.com/nstoilov99/crusty-engine/pull/228) and [#229](https://github.com/nstoilov99/crusty-engine/pull/229) (M17.5) |
 | M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | ✅ | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5), [#161](https://github.com/nstoilov99/crusty-engine/pull/161) and [#162](https://github.com/nstoilov99/crusty-engine/pull/162) (M18.6), [#183](https://github.com/nstoilov99/crusty-engine/pull/183) and [#184](https://github.com/nstoilov99/crusty-engine/pull/184) (M18.7), [#163](https://github.com/nstoilov99/crusty-engine/pull/163) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (M18.8), [#185](https://github.com/nstoilov99/crusty-engine/pull/185), [#186](https://github.com/nstoilov99/crusty-engine/pull/186), [#187](https://github.com/nstoilov99/crusty-engine/pull/187), [#188](https://github.com/nstoilov99/crusty-engine/pull/188), [#189](https://github.com/nstoilov99/crusty-engine/pull/189) and [#190](https://github.com/nstoilov99/crusty-engine/pull/190) (M18.9), [#194](https://github.com/nstoilov99/crusty-engine/pull/194), [#196](https://github.com/nstoilov99/crusty-engine/pull/196) and [#198](https://github.com/nstoilov99/crusty-engine/pull/198) (M18.10), [#165](https://github.com/nstoilov99/crusty-engine/pull/165), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (M18.11), [#168](https://github.com/nstoilov99/crusty-engine/pull/168), [#169](https://github.com/nstoilov99/crusty-engine/pull/169), [#170](https://github.com/nstoilov99/crusty-engine/pull/170) and [#171](https://github.com/nstoilov99/crusty-engine/pull/171) (M18.12), [#200](https://github.com/nstoilov99/crusty-engine/pull/200) (M18.13) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
-| M20 | Global illumination | Render/World | M16 | 🚧 M20.1, M20.3 and M20.4 done, M20.2 in progress, the rest in Linear | [#219](https://github.com/nstoilov99/crusty-engine/pull/219) (plan), [#222](https://github.com/nstoilov99/crusty-engine/pull/222) (M20.1), [#224](https://github.com/nstoilov99/crusty-engine/pull/224) (M20.2), [#226](https://github.com/nstoilov99/crusty-engine/pull/226) (M20.3, M20.4) |
+| M20 | Global illumination | Render/World | M16 | 🚧 M20.1 to M20.4 done, the rest in Linear | [#219](https://github.com/nstoilov99/crusty-engine/pull/219) (plan), [#222](https://github.com/nstoilov99/crusty-engine/pull/222) (M20.1), [#224](https://github.com/nstoilov99/crusty-engine/pull/224) (M20.2), [#226](https://github.com/nstoilov99/crusty-engine/pull/226) (M20.3, M20.4) |
 | M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 M21.1 done, the rest in Linear | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
 | M22 | Traced light: what moves, glows and mirrors, for cards with ray tracing | Render/World | M20 | in Linear | |
 
@@ -819,78 +819,66 @@ exposure that adapts (M20.11); and two stages: M20 runs on every card, and M22 p
 - Exposure is fixed in the floor preset, and the automatic one jumps at once. A room with one window is 20 to 100 times darker than the field outside.
 - Lavapipe allows 128 MiB for one storage buffer.
 
-**The budget, worked out before the spike.** A probe keeps what it sees in 64 directions, 8 bytes each for distance, colour and normal, and about 100 bytes for the light that arrives there. They stand every 4 m, in three layers above
-the ground, and every metre around what is built; 2 m instead of one outside the 3 × 3 cells around the camera.
+**The budget, as the spike measured it** ([ADR 0009](../adr/0009-hearth-indirect-light.md)). A probe keeps what it sees in 64 directions, 8 bytes for each, half a byte for the sun there, and 64 bytes for the light that arrives.
 
-| The village, with one ring more than is shown: 7 × 7 cells | Probes | |
-|---|---|---|
-| Open ground, 49 cells | 38,000 | 23 MB |
-| 117 houses in the 3 × 3 cells nearby, 1,152 each (10 × 10 × 6 m and a metre around) | 135,000 | 82 MB |
-| 520 houses farther out, 144 each | 75,000 | 46 MB |
-| The pool, which is fixed | 262,144 | 161 MB |
-| 16 reflections, as captured and as lit | | 30 MB |
-| Left for uploads, tables and the sky's pictures | | 65 MB |
-
-| Work | |
+| The village, 7 × 7 cells | |
 |---|---|
-| Relighting the whole pool over 16 frames | 1.05 million places in a frame, each with one look at the shadow map |
-| Capturing for the flight at 60 m/s | 13 cells in 1.5 s, 0.4 million rays each second |
-| For the village at 20 m/s | 1.5 million rays each second. A thread does 1 to 3 million |
-| The time, as a first share-out | the sky 0.15 ms, relighting and sampling 1.5, reflections 0.35. Only the sum binds |
+| Probes: 1 m apart in the 4 cells around the camera, 2 m in 5 × 5, 4 m beyond | 235,597 |
+| The pool, which is fixed | 262,144 probes, 164 MB, and 1 MB beside it |
+| 16 reflections, as captured and as lit | 30 MB |
+| Left for uploads, tables and the sky | 61 MB |
+
+| The time on the RTX 5080, of 2.0 ms, with the pool full to 90% | p50 / p99 |
+|---|---|
+| The sky's light | 0.26 / 0.27 |
+| Relighting a sixteenth of the probes, and reading them | 0.41 / 0.45 |
+| Kept for the reflections | 0.35 |
+
+| One thread, a cell of the village | The spike | What M20.5 has to reach |
+|---|---|---|
+| 1 m apart, 27,278 probes | 15 s, or 4.9 s with the sun at one place | 2 s until it shows |
+| 2 m, 4,984 | 2.9 s | 0.35 s |
+| 4 m, 850 | 0.6 s | 0.1 s |
+
+Worst is the way across the cells' corners: at 20 m/s one comes each 4.5 s, and brings three cells of the first kind, nine of the second and thirteen of the third, about 115,000 probes that were not there. That is 10.5 s of work for three threads, which leaves them
+3 s for the sun's next step. The plan had 1 s for a near cell, and the spike shows no way there.
+
+**Open, for the owner, before M20.6:** the room with a window does not hold "95% of its points off by at most 25% of the reference's mean", with no density that fits. Found: 84, 87 and 81% at 9, 12 and 15 h, with the sum 7% too dark to 5% too bright; 65% at 7 h
+and 52% at 17:30, which is 41% too bright; 61 to 63% under the sky alone, 21 to 30% too bright. Proposed: 75% of the points and the sum within 15% from 9 to 15 h; half of the points and the sum within 50% at 7, at 17:30 and under the sky alone; and the line as it was for M22, with ray tracing. Until the owner has said yes, the old line stands.
 
 In the package the ground's probes alone would be 6.4 GB for the 8 km world. So probes are captured while a cell loads, as its ground is made, and are not in the package.
 
-**Order:** by number. M20.4 needs nothing of the spike and may go first or beside it. **The PR with ADR 0009 rewrites the later tasks** wherever the choice or its numbers differ from what is written here, and their issues. If nothing holds the
-gate, work stops and the owner decides. A task that makes a pass slower on purpose says by how much, and the baseline is taken anew with the owner's yes when it merges, so that `bench --check` keeps its worth.
+**Order:** by number. A task that makes a pass slower on purpose says by how much, and the baseline is taken anew with the owner's yes when it merges, so that `bench --check` keeps its worth.
 
 **Hot paths:** `FramePacket` (M20.4, M20.6, M20.7, M20.9), the ECS components with the scene format (M20.9), `game_client/` (M20.6). The Editor/Data track reviews M20.10. M19 may run at the same time.
 
-**The owner's PC** decides M20.2, M20.7, M20.8 and M20.12. The times of the other tasks are measured together with those.
+**The owner's PC** decides M20.7, M20.8 and M20.12. The times of the other tasks are measured together with those.
 
 **Out of scope of the milestone:** M22, which has light that moving things block or bounce and the light of glowing materials (until then a room behind a door has the sky's light that it has with the door open); shadows of lamps; what the sun's own shadow lets through a thin wall; closer probes for houses that are props; mirrors; light shafts; clouds, moon and stars; a map of how much sky far ground sees, unless the streaming line needs it; a component to set the density of probes by hand.
-
-### M20.2 Spike: where a probe's light comes from
-
-**Goal:** the choice is made by numbers, before anything is built on it. What it builds is thrown away but for ADR 0009.
-
-**Scope:** the three candidates of the outline.
-- **Captured and relit,** built roughly, at the size of the full pool: what a probe sees is traced once, on a worker. Each frame lights a part of it with the sun, the sky and the probes' own last light, which gives every further bounce. Nothing
-  depends on the hour but the light, so it follows every hour and every weather. Expected to win.
-- **Baked for hours of the day,** worked out with the reference alone: the error between two stored hours, and the bytes in the package.
-- **Traced anew in each frame,** worked out from the rays that a software tracer does on the GPU, as cards without ray tracing must do it. It would see doors and characters.
-- For the first: 64 directions a metre apart against 256 directions two metres apart; whether the captured distances keep light from going through a wall; one look at the shadow map for each captured place;
-  rays each second on both machines; thirteen cells arriving at once, and how many rounds of light they need.
-- ADR 0009 with the numbers, the choice and its reasons, and the budget above worked out again.
-
-**Out of scope:** streaming, the editor, a finished look, rays on the GPU (M22.1).
-
-**Depends on:** M20.1.
-
-**Acceptance:**
-- One table with, for each candidate: time on the RTX 5080 with a full pool, memory, bytes in the package, time to make a cell, and the error against the reference at the five hours. What is worked out and not measured is marked.
-- The chosen one holds the gate's lines for time, memory, indoors and outdoors, with 0.35 ms and 30 MB kept free for the reflections. One that misses a line cannot be chosen.
-
-**Verify:** the table with the commands that made it; the owner's PC.
 
 ### M20.5 Probes: where they are, and what they see
 
 **Goal:** a cell gives its probes, and each one what it sees.
 
-**Scope:** as ADR 0009 chose. Expected:
-- Probes every 4 m above the ground. What an entity from M20.1's list fills, and a metre around it, has them closer. Props and ground do not make a block closer, so a field of rocks stays cheap. The wider probes are every second of the closer ones, so what is there stays when a cell gets the closer ones. A probe inside something solid moves out or is left out.
+**Scope:** as ADR 0009 chose.
+- Probes every 4 m in three layers above the ground. Around what is built, an entity of M20.1's list that stands more than a metre above the ground: 2 m apart in the cells up to two away, and 1 m in those nearer than 32 m to the camera, with a ring of 2 m around. Props and ground do not make a block closer, so a field of rocks stays cheap. The wider probes are every second of the closer ones, so what is there stays when a cell gets the closer ones. A probe inside something solid, or within 2 cm of a surface, is left out.
+- When a cell gets closer probes, what the wider ones have captured is kept.
+- For each captured place, which of the eight probes around it see it, worked out again where probes around it came or went, and how much of it the sun reaches: at one place in each direction first, and at all eight when there is time.
+- A tree that is fast, several rays or boxes at a time and in `f32`. The one of M20.1 stays as the reference that it is held against.
 - The capture on a worker: a pure function of the cell, what stands around it, and its colours. A ray that meets nothing in 192 m sees the sky.
 - A scene without a streamed world has the same cells of 64 m over what stands in it, all of them loaded.
 - When the pool is short, the farthest cells get fewer probes, never none, by a rule that gives the same in each run.
 
 **Out of scope:** light; the GPU; the streamer.
 
-**Depends on:** M20.2.
+**Depends on:** nothing.
 
 **Acceptance:**
 - The same cell gives the same bytes, in whatever order the workers finish, on Linux and Windows.
 - What a probe keeps is what going through every triangle gives for its directions, in all fixtures, with the paint of the ground.
 - No probe in the closed rooms sees the sky, at all three places on the grid.
-- On one thread of the build server a cell of the flight takes at most 0.1 s, and one of the village at the near density 1 s, so that two threads are in time, also while two others build.
+- On one thread of the build server a cell of the flight takes at most 0.1 s, and one of the village 0.35 s with probes 2 m apart and 2 s with 1 m, until it can show. So three threads are in time at 20 m/s, also while two others build. The sun at the other seven places takes at most twice as long again.
+- The fast tree and the one of M20.1 give the same hits for 100,000 seeded rays in each fixture, but for rays along an edge, and no ray gets through between two triangles.
 - The flight has at most 40,000 probes, and the village fits into the pool without the rule for a short one. A test takes the rule with a smaller pool.
 
 **Verify:** tests.
@@ -900,10 +888,11 @@ gate, work stops and the owner decides. A task that makes a pass slower on purpo
 **Goal:** the picture has the sky's light as far as it gets there, and none behind a wall.
 
 **Scope:**
-- The pool on the GPU, with a fixed size and in parts that lavapipe can bind, and how a place finds its probes.
-- The lighting pass reads the eight around a place, off the surface by its own normal, and leaves out those that do not see it. Where none of them does, there is no indirect light. The light of M20.4 is only for what lies outside
+- The pool on the GPU, with a fixed size and in parts that lavapipe can bind, and how a place finds its probes: a table of blocks of 4 m. The lighting pass has all four descriptor sets that Vulkan guarantees, so the pool goes into the frame's own.
+- The lighting pass reads the eight around a place, off the surface by its own normal, and leaves out those that do not see it. Where none of them does, there is no indirect light. At the edge of the closer probes both are mixed over a metre, as the spike jumped by up to 17% there. The light of M20.4 is only for what lies outside
   of all loaded cells or above all probes, with a soft passage.
-- The sky's reflection is held back by how much sky the probes see in that direction, so metal in the closed room does not show it.
+- The sky's reflection is held back by how much sky the probes see in that direction, so metal and gloss in the closed room do not show it.
+- M20.4's table of the sky becomes pictures that the GPU filters. It costs 0.25 ms in the lighting pass, which reads up to 12 entries for a pixel and mixes them by hand.
 - A debug view for the irradiance, and `indirect_light` in the quality presets, on in the floor preset.
 - Moving meshes read the probes as all else does, and a particle once for itself. Without a `Sky`, the scene's two colours are what comes from outside.
 - Until M20.8 a streamed world has the probes around its start, all loaded before the picture.
@@ -914,7 +903,7 @@ gate, work stops and the owner decides. A task that makes a pass slower on purpo
 
 **Acceptance:**
 - The gate's indoor line under the sky alone.
-- The room with a window under an even sky: 95% of its points off by at most 25% of the reference's mean.
+- The room with a window under an even sky: 95% of its points off by at most 25% of the reference's mean, or what the owner sets instead (see the budget).
 - Along a line over a floor, and across the edge of a cell and of a closer block, no step between two points 10 cm apart is larger than twice the reference's or 1% of the mean.
 - With the setting off, the pictures of M20.4, byte for byte.
 - An upload in a frame that is lost, a place in the pool that is used again, and a changed window size leave the next frame as it is without them.
@@ -926,10 +915,13 @@ gate, work stops and the owner decides. A task that makes a pass slower on purpo
 **Goal:** indirect light follows the sun through the day, and lamps through the night.
 
 **Scope:**
-- Each frame lights a part of what the probes see, in turn: with the sun and one look at its shadow, the sky, the probes' light of the frame before, and the lamps near them, from a list for each cell.
+- Each frame lights a sixteenth of what the probes see, in turn: with the sun by the share that the CPU found, the sky, the probes' light of the frame before, and the lamps near them, from a list for each cell.
 - The turn moves on when the GPU got the work, not with the number of the frame.
-- A scene that starts, and a cell that arrives, is lit round after round until one more changes less than 0.4%. Only then it shows. For the cells that work comes out of a share that each frame has, which the spike sets: 89,000 probes in the village
-  each time one crosses a cell's corner.
+- A scene that starts, and a cell that arrives, is lit round after round until one more changes less than 0.4%. Only then it shows. For the cells that work comes out of a share that each frame has, which the spike sets: 115,000 probes in the village
+  each time one crosses a cell's corner. What a frame lights is written beside the pool and copied in after.
+
+- The CPU finds these shares again when the sun has moved by 1 to 2 degrees: one ray where all eight places agreed, and all eight only at an edge. Where a day is so short that the threads do not keep up, the steps get longer. They pass softly from the old to the new.
+- `bench` has a baseline for `village` and `closed_room` too, and `by_name` goes.
 
 **Out of scope:** shadows of lamps: a lamp's bounce goes through a wall where its direct light does.
 
@@ -937,7 +929,7 @@ gate, work stops and the owner decides. A task that makes a pass slower on purpo
 
 **Acceptance:**
 - The gate's indoor and outdoor lines. Its time and memory in the closed room and around the start of the village, less the 0.35 ms and 30 MB for the reflections.
-- In the room with a window 95% of the points are off by at most 25% of the reference's mean, and the mean within 15%. The wall beside the red one is red by the reference's share, within 15%.
+- In the room with a window 95% of the points are off by at most 25% of the reference's mean, and the mean within 15%, or what the owner sets instead (see the budget). The wall beside the red one is red by the reference's share, within 15%.
 - At 20 places in that room, with the hour moving by a minute at a time from 7 to 17:30, no step is larger than twice the reference's or 1% of the noon value.
 - With a day of 10 minutes at 30 frames each second and a full pool, the light is at no time farther than 5% of the noon value from where it would be if the hour stood still.
 - A closed room with an albedo of 0.8 and a lamp comes within 10% of the reference, and changes by less than 0.1% in the last 5,000 of 10,000 frames.
@@ -952,9 +944,10 @@ gate, work stops and the owner decides. A task that makes a pass slower on purpo
 
 **Scope:**
 - What leaves the pool is freed before what comes is made.
-- The streamer asks for the probes of a cell one ring early, as it does for collision, after the ground and before the small props. Near the camera they come at the closer density.
+- The streamer asks for the probes of a cell one ring early, as it does for collision, after the ground and before the small props. Near the camera they come at the closer density, and pass softly from the wider one.
 - A cell that arrives passes from the light of outside to its own.
 - `fly`, `detail.rs` and `is_loading` know a cell without lit probes, and the counters have the probes, their memory and the time of the start.
+- Where probes come, go or get closer, those at the edge that stay look again which of the new ones they see.
 - One call, `changed(box)`, makes the probes of the cells around a place again, for a game that takes away a wall or cuts a tree (M19, M21).
 - "What a cell can carry" in `ARCHITECTURE.md` gets a second way beside a rule of the cook: made while the cell loads.
 
@@ -964,7 +957,8 @@ gate, work stops and the owner decides. A task that makes a pass slower on purpo
 
 **Acceptance:**
 - The gate's streaming line, and its time in the flight and in the village.
-- A wall that is taken away with `changed` lets the light in within 1 s, and what stood there before and after counts for which cells are made again.
+- There and back over the edge between two densities, ten times: the pool, what its probes see of each other and their light are those of a fresh start.
+- A wall that is taken away with `changed` lets the light in within 1 s, with the capture and the rounds of light in it, and what stood there before and after counts for which cells are made again.
 - The flight holds M16's gate with indirect light on, without and with a window, with paint, and with everything one frame of 250 ms late. The village does at 20 m/s.
 - 100 rounds in and out of a few cells leave the memory and the pool as after the first.
 - The big world is ready at most 1 s later than without.
