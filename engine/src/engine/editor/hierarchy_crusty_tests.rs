@@ -534,23 +534,12 @@ fn a_deleted_folder_leaves_what_was_in_it() {
 
 #[test]
 fn the_last_line_counts_what_is_found_and_what_is_selected() {
-    let says = |found, selected| counted(found, selected, 28, None).remove(0);
+    let says = |found, selected| counted(found, selected, 28).remove(0);
     assert_eq!(says(None, 0), "28 entities");
     assert_eq!(says(None, 2), "2 of 28 selected");
     assert_eq!(says(Some(3), 0), "3 of 28 found");
     assert_eq!(says(Some(1), 1), "1 found · 1 selected");
-    let differs = Some(("2 overrides".to_string(), "lamp".to_string()));
-    let forms = [
-        "1 selected · 2 overrides of lamp",
-        "1 selected · 2 overrides",
-        "2 overrides",
-    ];
-    assert_eq!(counted(None, 1, 28, differs.clone()), forms);
-    // A search is about what it found.
-    assert_eq!(
-        counted(Some(1), 1, 28, differs),
-        ["1 found · 1 selected", "1 found"]
-    );
+    assert_eq!(counted(Some(1), 1, 28), ["1 found · 1 selected", "1 found"]);
 }
 
 #[test]

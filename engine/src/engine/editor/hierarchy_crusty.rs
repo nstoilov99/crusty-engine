@@ -32,18 +32,17 @@ use super::hierarchy_panel::{
     VisibleRow, COL_PAD, FLAG_WIDTH, ICON_SIZE, ICON_X, INDENT, ROW_HEIGHT,
 };
 use super::icons::{own_colors, paint_icon};
-use super::instance_look::{overrides, Mark, Role};
+use super::instance_look::{Mark, Role};
 use super::keymap::{Action, Context, Keymap};
 use super::pick_list;
 use super::row_layout::MARGIN;
 use super::search_field::{search_field, SEARCH_H};
 use super::Selection;
-use crate::engine::assets::asset_source::{stem, with_slashes};
+use crate::engine::assets::asset_source::with_slashes;
 use crate::engine::ecs::hierarchy::{children_of, parent_of, Parent};
 use crate::engine::ecs::resources::PlayMode;
 use crate::engine::ecs::SceneView;
 use crate::engine::scene::editor_data::{EditorData, Flag, Folder, OutlinerEdit};
-use crate::engine::scene::instance::Instance;
 
 /// How wide the dot is that says that an instance is not as its prefab.
 pub(super) const CHANGED_DOT: f32 = 6.0;
@@ -180,11 +179,10 @@ pub fn hierarchy_panel(ui: &mut Ui, tab_rect: Rect, ctx: HierarchyPanelCtx) {
                 rows.max(0.0) * ROW_HEIGHT,
             );
             let found = panel.found.map(|(matches, _)| matches);
-            let differs = differs_from(scene, selection);
             // The ground is a row that can be selected like any other.
             let is_ground = world_object.is_some() && selection.world_selected();
             let selected = selection.count() + usize::from(is_ground);
-            let texts = counted(found, selected, panel.entities, differs);
+            let texts = counted(found, selected, panel.entities);
             // What is selected is not among what the search found.
             let is_listed = |it: &Entity| panel.row_of(*it).is_some();
             let lost = selection.primary().filter(|_| {
@@ -423,13 +421,8 @@ fn say_empty(ui: &mut Ui, tree: Tree<'_>) {
 
 /// What the last line says: how many the search found and how many are selected, or how many
 /// there are, from the longest form to the shortest: the line takes the first one that has
-/// room. `differs`: how the one that is selected is not as its prefab.
-pub(super) fn counted(
-    found: Option<usize>,
-    selected: usize,
-    entities: usize,
-    differs: Option<(String, String)>,
-) -> Vec<String> {
+/// room. The Inspector says how an instance is not as its prefab.
+pub(super) fn counted(found: Option<usize>, selected: usize, entities: usize) -> Vec<String> {
     let all = group_digits(entities as u64);
     let some = |count: usize, what| format!("{} {what}", group_digits(count as u64));
     let text = match (found, selected) {
@@ -441,31 +434,9 @@ pub(super) fn counted(
         }
         (None, 0) if entities == 1 => "1 entity".into(),
         (None, 0) => format!("{all} entities"),
-        (None, _) if differs.is_some() => some(selected, "selected"),
         (None, _) => format!("{} of {all} selected", group_digits(selected as u64)),
     };
-    match differs {
-        Some((changes, prefab)) => vec![
-            format!("{text} · {changes} of {prefab}"),
-            format!("{text} · {changes}"),
-            changes,
-        ],
-        None => vec![text],
-    }
-}
-
-/// "2 overrides" and "lamp", if one instance is selected and it is not as its prefab.
-fn differs_from(scene: SceneView<'_>, selection: &Selection) -> Option<(String, String)> {
-    let entity = selection.primary().filter(|_| selection.count() == 1)?;
-    let world = scene.world();
-    // As its row asks: the instance around it is the one above it.
-    let mut above = std::iter::successors(parent_of(world, entity), |it| parent_of(world, *it));
-    let around = above.find(|it| scene.has::<Instance>(*it));
-    let role = Role::of(world, entity, around);
-    match (role.mark()?, &role.prefab) {
-        (Mark::Changed, Some(prefab)) => Some((overrides(role.changes), stem(prefab).to_string())),
-        _ => None,
-    }
+    vec![text]
 }
 
 /// Below the rows, always: how many there are, in the longest of `texts` that has room.
