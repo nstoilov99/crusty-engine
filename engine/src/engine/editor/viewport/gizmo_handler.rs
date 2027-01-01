@@ -8,12 +8,13 @@
 //! It only ever knows of one thing, the [`Handle`] in the middle of the selected entities, and
 //! these go along with that as a group.
 
+use crusty_gui::math::{Color, Pos2};
 use glam::{DMat4, DQuat, DVec3, Mat4, Quat, Vec3};
 use hecs::{Entity, World};
 use transform_gizmo::{
     mint::{Quaternion, RowMatrix4, Vector3, Vector4},
-    EnumSet, Gizmo, GizmoConfig, GizmoMode as TGMode, GizmoOrientation as TGOrientation,
-    GizmoResult,
+    Color32, EnumSet, Gizmo, GizmoConfig, GizmoMode as TGMode, GizmoOrientation as TGOrientation,
+    GizmoResult, GizmoVisuals,
 };
 
 type TGTransform = transform_gizmo::math::Transform;
@@ -21,8 +22,24 @@ type TGTransform = transform_gizmo::math::Transform;
 use crate::engine::ecs::components::Transform;
 use crate::engine::ecs::hierarchy::parent_of;
 
+use super::super::theme::Palette;
 use super::camera_controller::EditorCamera;
 use super::settings::{GizmoMode, GizmoOrientation, ToolMode};
+
+/// How long the arrows are unless somebody chose another size.
+pub const GIZMO_SIZE: f32 = 90.0;
+const LINE_W: f32 = 3.0;
+const OUTLINE_W: f32 = 1.0;
+const OUTLINE_ALPHA: f32 = 0.6;
+/// The letter of an axis beside its handle, across its dark ground, and how far from the pointer
+/// that of a ring is.
+const LETTER: f32 = 12.0;
+const LETTER_GROUND: f32 = 16.0;
+const LETTER_OFF: f32 = 18.0;
+/// How much of the colour of its normal the square of a plane has.
+const PLANE_ALPHA: f32 = 0.35;
+/// How much lighter a handle is under the pointer: it keeps its colour.
+const HIGHLIGHT_MIX: f32 = 0.45;
 
 /// Result from gizmo interaction
 pub enum GizmoInteractionResult {
@@ -69,6 +86,8 @@ struct Drag {
     /// Where it has gone. The entities are rounded to where they stand: far from the origin
     /// that would swallow every small step.
     at: Handle,
+    /// By how much it has grown, along the axes of `from`.
+    scaled: DVec3,
     entities: Vec<Entity>,
     held: Vec<Held>,
 }
@@ -88,8 +107,10 @@ pub struct GizmoHandler {
     pub snap_rotate: f32,
     /// Scale snap increment
     pub snap_scale: f32,
-    /// On-screen gizmo size in pixels (library default 75).
+    /// From the middle to the tip of an arrow, in points.
     pub gizmo_size: f32,
+    /// Of the one in the middle.
+    ink: Color,
     drag: Option<Drag>,
     /// See [`take_released`](Self::take_released).
     released: bool,
@@ -106,7 +127,8 @@ impl GizmoHandler {
             snap_translate: 1.0,
             snap_rotate: 15.0,
             snap_scale: 0.1,
-            gizmo_size: 75.0,
+            gizmo_size: GIZMO_SIZE,
+            ink: Color::WHITE,
             drag: None,
             released: false,
         }
@@ -147,7 +169,9 @@ impl GizmoHandler {
         let cursor = ui.ctx().input.pointer_pos.unwrap_or_default();
         let pointer_pressed = ui.ctx().input.pointer_pressed;
         let pointer_down = ui.ctx().input.pointer_down;
-        self.update_impl(camera, viewport_rect, entities, world, |gizmo, targets| {
+        self.ink = ui.style().palette.text;
+        let (mut name, mut marks) = (None, Vec::new());
+        let result = self.update_impl(camera, viewport_rect, entities, world, |gizmo, targets| {
             let result = gizmo.update(
                 GizmoInteraction {
                     cursor_pos: (cursor.x, cursor.y),
@@ -174,8 +198,77 @@ impl GizmoHandler {
                 })
                 .collect();
             ui.painter().mesh(vertices, draw.indices);
+            (name, marks) = (gizmo.handle_name(), gizmo.axis_marks());
             result
-        })
+        });
+        let on_screen = |at: transform_gizmo::math::Pos2| crusty_gui::math::Pos2::new(at.x, at.y);
+        let axes = name.map_or("", |name| name.axes);
+        for mark in marks.iter().filter(|mark| mark.axis != axes) {
+            draw_letter(ui, on_screen(mark.at), mark.axis, mark.is_end_on);
+        }
+        let beside = cursor + crusty_gui::math::Vec2::new(LETTER_OFF, -LETTER_OFF);
+        let at = name.and_then(|name| name.at).map_or(beside, on_screen);
+        let end = draw_letters(ui, at, axes);
+        if let Some(amount) = self.amount(axes) {
+            let picture = crusty_gui::math::Rect::from_min_max(
+                on_screen(viewport_rect.min),
+                on_screen(viewport_rect.max),
+            );
+            // A letter at the left of a handle has it at its own left: not over the handle.
+            let is_left = at.x < cursor.x - LETTER_OFF;
+            draw_amount(ui, picture, at, (end, is_left), &amount);
+        }
+        result
+    }
+
+    /// How far the drag went, along those of the axes of the handle that it goes along.
+    fn amount(&self, axes: &str) -> Option<String> {
+        let drag = self.drag.as_ref()?;
+        let along = |by: DVec3| {
+            let each = [("X", by.x), ("Y", by.y), ("Z", by.z)].into_iter();
+            each.filter(|(axis, _)| axes.contains(axis)).map(|it| it.1)
+        };
+        // As it is printed, so that there is no "-0.00".
+        let rounded = |value: f64, by: f64| (value * by).round() / by + 0.0;
+        let text = match self.mode {
+            ToolMode::Select => return None,
+            ToolMode::Translate => {
+                let by = drag.at.position - drag.from.position;
+                let by = drag.from.rotation.inverse() * by;
+                let each: Vec<String> = along(by)
+                    .map(|it| format!("{:+.2}", rounded(it, 100.0)))
+                    .collect();
+                match each.is_empty() {
+                    true => format!("{:.2} m", by.length()),
+                    false => format!("{} m", each.join("  ")),
+                }
+            }
+            ToolMode::Rotate => {
+                let by = drag.at.rotation * drag.from.rotation.inverse();
+                let unit = match axes {
+                    "X" => DVec3::X,
+                    "Y" => DVec3::Y,
+                    "Z" => DVec3::Z,
+                    // Around no axis of its own.
+                    _ => drag.from.rotation.inverse() * by.xyz().normalize_or_zero(),
+                };
+                let angle = 2.0 * by.xyz().dot(drag.from.rotation * unit).atan2(by.w);
+                let angle = angle.to_degrees();
+                // Half a turn to each side.
+                let angle = angle - 360.0 * (angle / 360.0).round();
+                let angle = rounded(angle, 10.0);
+                match axes {
+                    "" => format!("Free {}\u{b0}", angle.abs()),
+                    // Its letter is right before it.
+                    _ => format!("{angle:+}\u{b0}"),
+                }
+            }
+            ToolMode::Scale => {
+                let by = along(drag.scaled).next().unwrap_or(drag.scaled.x);
+                format!("\u{d7}{:.2}", rounded(by, 100.0))
+            }
+        };
+        Some(text.replace('-', "\u{2212}"))
     }
 
     fn update_impl(
@@ -237,11 +330,9 @@ impl GizmoHandler {
             snap_distance: self.snap_translate,
             snap_angle: self.snap_rotate.to_radians(),
             snap_scale: self.snap_scale,
-            // Use default visuals from the forked library (already has correct Z-up colors)
+            visuals: self.visuals(),
             ..Default::default()
         };
-        let mut config = config;
-        config.visuals.gizmo_size = self.gizmo_size;
 
         // Update gizmo config
         self.gizmo.update_config(config);
@@ -257,10 +348,14 @@ impl GizmoHandler {
             origin,
             from: handle,
             at: handle,
+            scaled: DVec3::ONE,
             entities: entities.to_vec(),
             held: hold(world, entities),
         });
         let vector = |Vector3 { x, y, z }: Vector3<f64>| DVec3::new(x, y, z);
+        if self.mode == ToolMode::Scale {
+            drag.scaled = vector(moved.scale);
+        }
         let (from, at) = (drag.from, &mut drag.at);
         let held = drag.held.iter();
         let to = match self.mode {
@@ -287,19 +382,40 @@ impl GizmoHandler {
         GizmoInteractionResult::Transforming(to)
     }
 
+    /// The colours of the compass and of the fields X, Y and Z, with a thin dark edge, so that
+    /// a handle is seen on a bright ground too.
+    fn visuals(&self) -> GizmoVisuals {
+        let color = |color: Color| {
+            let [r, g, b, a] = color.to_srgb_u8();
+            Color32::from_rgba_unmultiplied(r, g, b, a)
+        };
+        let axis = Palette::invariant_axis();
+        let middle = self.ink;
+        GizmoVisuals {
+            x_color: color(axis.x),
+            y_color: color(axis.y),
+            z_color: color(axis.z),
+            s_color: color(middle),
+            inactive_alpha: 1.0,
+            highlight_alpha: 1.0,
+            highlight_color: Some(color(middle)),
+            highlight_mix: HIGHLIGHT_MIX,
+            stroke_width: LINE_W,
+            outline_color: color(Color::BLACK.with_alpha(OUTLINE_ALPHA)),
+            outline_width: OUTLINE_W,
+            plane_alpha: PLANE_ALPHA,
+            gizmo_size: self.gizmo_size,
+        }
+    }
+
     /// In the middle of them. None if there is nothing to drag.
     fn handle_of(&self, held: &[Held]) -> Option<Handle> {
-        let sum: DVec3 = held.iter().map(|it| it.position).sum();
         Some(Handle {
             rotation: match self.axes() {
                 GizmoOrientation::Local => held.first()?.rotation,
                 GizmoOrientation::World => DQuat::IDENTITY,
             },
-            position: match held {
-                [] => return None,
-                [one] => one.position,
-                all => sum / all.len() as f64,
-            },
+            position: center(held)?,
         })
     }
 
@@ -392,6 +508,20 @@ impl Handle {
             // So that what comes back is by how much.
             scale: DVec3::ONE.into(),
         }
+    }
+}
+
+/// The middle of `entities` in the world, where their handles are. `None`
+/// when none of them has a place.
+pub fn middle_of(world: &World, entities: &[Entity]) -> Option<DVec3> {
+    center(&hold(world, entities))
+}
+
+fn center(held: &[Held]) -> Option<DVec3> {
+    match held {
+        [] => None,
+        [one] => Some(one.position),
+        all => Some(all.iter().map(|it| it.position).sum::<DVec3>() / all.len() as f64),
     }
 }
 
@@ -512,6 +642,92 @@ impl Default for GizmoHandler {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The letters of a handle with their middle at `at`. Returns how far they go from there to
+/// each side.
+#[cfg(feature = "editor")]
+fn draw_letters(ui: &mut crusty_gui::context::Ui, at: crusty_gui::math::Pos2, axes: &str) -> f32 {
+    const APART: f32 = LETTER_GROUND + 2.0;
+    let half = (axes.len() as f32 - 1.0) * APART * 0.5;
+    for (i, letter) in axes.split_inclusive(|_| true).enumerate() {
+        let x = at.x - half + i as f32 * APART;
+        draw_letter(ui, crusty_gui::math::Pos2::new(x, at.y), letter, false);
+    }
+    half + LETTER_GROUND * 0.5
+}
+
+/// The letter of an axis in its colour on a dark round ground. In a ring it stands for the axis
+/// itself, which points at the viewer.
+#[cfg(feature = "editor")]
+fn draw_letter(
+    ui: &mut crusty_gui::context::Ui,
+    at: crusty_gui::math::Pos2,
+    letter: &str,
+    is_end_on: bool,
+) {
+    use crusty_gui::{math::Rect, math::Vec2, text::FontFamily};
+    let colors = Palette::invariant_axis();
+    let color = match letter {
+        "X" => colors.x,
+        "Y" => colors.y,
+        _ => colors.z,
+    };
+    let ground = ui.style().palette.window;
+    let radius = LETTER_GROUND * 0.5;
+    let at = Pos2::new(at.x.round(), at.y.round());
+    let mut painter = ui.painter();
+    if is_end_on {
+        painter.circle_filled(at, radius + 2.0, ground);
+        painter.circle_stroke(at, radius + 1.0, 1.5, color);
+    } else {
+        painter.circle_filled(at, radius, ground);
+    }
+    let font = FontFamily::Medium;
+    let size = painter.measure_text_family(letter, LETTER, None, font);
+    painter.text_family(at - size * 0.5, letter, LETTER, color, None, font);
+    if is_end_on {
+        let place = Rect::from_center_size(at, Vec2::splat(LETTER_GROUND + 4.0));
+        let tip = format!("{letter} points at you\nTurn the view to use its handle");
+        crusty_gui::widgets::show_tooltip_for(ui, place, &tip);
+    }
+}
+
+/// How far a drag went, on the ground of a tooltip right behind the letters of its handle, which
+/// go `beside` far from `at`. It is before them where that `is_left` of the handle, and at the
+/// edge of the picture.
+#[cfg(feature = "editor")]
+fn draw_amount(
+    ui: &mut crusty_gui::context::Ui,
+    picture: crusty_gui::math::Rect,
+    at: crusty_gui::math::Pos2,
+    (beside, is_left): (f32, bool),
+    amount: &str,
+) {
+    use crusty_gui::math::{Rect, Vec2};
+    use crusty_gui::text::FontFamily;
+    const FONT: f32 = 12.0;
+    const PAD: f32 = 6.0;
+    const GAP: f32 = 4.0;
+    let style = ui.style();
+    let mono = FontFamily::Mono;
+    let text = ui.painter().measure_text_family(amount, FONT, None, mono);
+    let size = Vec2::new(text.x.ceil() + 2.0 * PAD, 20.0);
+    let mut x = at.x + beside + GAP;
+    if is_left || x + size.x > picture.max.x - GAP {
+        x = at.x - beside - GAP - size.x;
+    }
+    let min = Pos2::new(x.round(), (at.y - size.y * 0.5).round());
+    let rect = Rect::from_min_size(min, size);
+    let mut painter = ui.painter();
+    painter.rect_filled(rect, style.rounding.small, style.palette.elevated);
+    let line = style.metrics.border;
+    painter.rect_stroke(rect, style.rounding.small, line, style.palette.stroke);
+    let at = Pos2::new(min.x + PAD, rect.center().y - text.y * 0.5);
+    painter.text_family(at, amount, FONT, style.palette.text, None, mono);
+    let id = crusty_gui::id::Id::new("vp_drag_amount");
+    ui.name_next("drag amount");
+    ui.record(id, crusty_gui::ui_tree::WidgetKind::Label, amount, rect);
 }
 
 /// Convert a crusty screen-space [`Rect`](crusty_gui::math::Rect) into the
@@ -771,6 +987,41 @@ mod tests {
         }
     }
 
+    /// By the handle in the middle, pressed right at it.
+    #[test]
+    fn all_axes_scale_by_the_way_of_the_pointer() {
+        let eye = Vec3::new(-10.0, 0.0, 5.0);
+        let from = Vec3::new(1.0, 2.0, 0.5);
+        let mut world = World::new();
+        let entity = world.spawn((Transform {
+            scale: from,
+            ..Transform::new(Vec3::ZERO)
+        },));
+        let mut stage = Stage::new(world, vec![entity], Vec3::ZERO, eye);
+        stage.handler.mode = ToolMode::Scale;
+        let middle = (400.0, 300.0);
+        for (started, down) in [(false, false), (false, false), (true, true)] {
+            stage.frame(middle, started, down);
+        }
+        let mut size = |x: f32, y: f32| {
+            stage.frame((middle.0 + x, middle.1 + y), false, true);
+            let scale = stage.world.get::<&Transform>(entity).expect("its own");
+            let by = scale.scale / from;
+            assert!(by.abs_diff_eq(Vec3::splat(by.x), 1e-4), "{by}");
+            by.x
+        };
+        assert!((size(70.71, -70.71) - 2.0).abs() < 1e-3);
+        assert!((size(-70.71, 70.71) - 0.5).abs() < 1e-3);
+        assert!((1.3..1.5).contains(&size(40.0, -30.0)));
+        assert_eq!(size(0.0, 0.0), 1.0);
+        // The step comes last: of what the way makes.
+        stage.handler.snapping_enabled = true;
+        stage.handler.snap_scale = 0.25;
+        stage.frame((440.0, 270.0), false, true);
+        let scale = stage.world.get::<&Transform>(entity).expect("its own");
+        assert_eq!(scale.scale, from * 1.5);
+    }
+
     /// What is below a mirrored one turns the same way as the rest. Where something is turned
     /// below one with several scales, it is turned as the rest of the engine has it.
     #[test]
@@ -896,5 +1147,18 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(hold(&world, &[top, child]).len(), 1);
+    }
+
+    #[test]
+    fn handle_and_selection_share_a_center() {
+        let mut world = World::new();
+        let a = world.spawn((Transform::new(Vec3::X),));
+        let b = world.spawn((Transform::new(Vec3::Z),));
+        let empty = world.spawn(());
+        for selection in [&[empty][..], &[a], &[a, empty, b]] {
+            let handler = GizmoHandler::default();
+            let handle = handler.handle_of(&hold(&world, selection));
+            assert_eq!(middle_of(&world, selection), handle.map(|it| it.position));
+        }
     }
 }

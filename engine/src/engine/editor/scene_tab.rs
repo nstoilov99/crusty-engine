@@ -12,7 +12,7 @@
 use super::document::Roots;
 use super::viewport::CameraPose;
 use super::{CommandHistory, Selection};
-use crate::engine::assets::asset_source::{filename_of, name_in_folder};
+use crate::engine::assets::asset_source::{self, filename_of, folder_in_content, name_in_folder};
 use crate::engine::collision::collision_dir_rel;
 use crate::engine::ecs::game_world::GameWorld;
 use serde::{Deserialize, Serialize};
@@ -38,41 +38,111 @@ pub enum SaveAsCommit {
     Replace,
 }
 
+/// The folder of the scenes, below the content folder.
+const SCENES: &str = "scenes";
+
+fn is_for_scenes(folder: &str) -> bool {
+    let rest = folder.strip_prefix(SCENES);
+    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// Modal state for "Save As" — collecting a filename for an untitled scene.
 pub struct SaveAsDialog {
-    /// Editable filename (relative to `content/scenes/`, without extension).
+    /// Editable folder below the content folder: [`SCENES`] or one in it.
+    pub folder: String,
+    /// Editable filename in that folder, without extension.
     pub filename: String,
     /// Set to commit the save next frame.
     pub commit: Option<SaveAsCommit>,
+    pub(super) replacing: Option<String>,
+    pub(super) users: super::dialogs_crusty::ReplacementUsers,
     /// True until the first frame has put the cursor in the filename.
     pub just_opened: bool,
-    /// The conflict the last commit ran into, and the filename it was for.
-    conflict: Option<(SaveAsConflict, String)>,
+    /// The conflict the last commit ran into, and the path it was for.
+    conflict: Option<(SaveAsConflict, Option<String>)>,
+    /// The file that the scene has now: saving to it replaces nothing of somebody else.
+    own: String,
+    /// The files of the scenes behind other tabs, which no save may take.
+    elsewhere: Vec<String>,
+}
+
+/// Whether two content-relative paths name one existing file, however they
+/// are spelled (`./a`, or another case on Windows).
+pub fn is_same_file(a: &str, b: &str) -> bool {
+    let file = |path: &str| asset_source::resolve(path).canonicalize().ok();
+    !a.is_empty() && (a == b || file(a).is_some_and(|a| file(b) == Some(a)))
 }
 
 impl SaveAsDialog {
-    pub fn new(initial_name: &str) -> Self {
+    /// `beside` is the file of the scene now, in whose folder the new one goes.
+    pub fn new(initial_name: &str, beside: &str) -> Self {
+        let folder = beside.rsplit_once('/').map_or("", |(folder, _)| folder);
         Self {
+            folder: match is_for_scenes(folder) {
+                true => folder.to_string(),
+                false => SCENES.to_string(),
+            },
             filename: filename_of(initial_name),
             commit: None,
+            replacing: None,
+            users: Default::default(),
             just_opened: true,
             conflict: None,
+            own: beside.to_string(),
+            elsewhere: Vec::new(),
         }
     }
 
-    /// Content-relative path of the scene file the filename stands for;
-    /// `None` while it is blank, names a file outside `scenes/`, or has no
+    /// `open` are the files of the scenes behind other tabs: the dialog refuses them while
+    /// the name is typed, and does not offer to replace them first.
+    pub fn with_open_elsewhere(mut self, open: Vec<String>) -> Self {
+        self.elsewhere = open;
+        self
+    }
+
+    /// Whether `path` is the file of a scene behind another tab.
+    pub fn is_open_elsewhere(&self, path: &str) -> bool {
+        self.elsewhere.iter().any(|open| is_same_file(open, path))
+    }
+
+    /// Whether a save to `path` takes the place of another scene, which `is_there` knows.
+    /// The dialog says so before the click, and not only after it.
+    pub fn replaces(&self, path: &str, is_there: impl Fn(&str) -> bool) -> bool {
+        path != self.own && is_there(path)
+    }
+
+    /// Why there can be no scene in the folder.
+    pub fn folder_problem(&self) -> Option<&'static str> {
+        let folder = folder_in_content(&self.folder);
+        let is_right = folder.is_some_and(|folder| is_for_scenes(&folder));
+        (!is_right).then_some("Scenes have to be in Content/scenes or in a folder in it")
+    }
+
+    /// Content-relative path of the scene file the fields stand for;
+    /// `None` while the name is blank, for a file outside of `scenes/`, or one that has no
     /// collision directory of its own ([`collision_dir_rel`]).
     pub fn relative_path(&self) -> Option<String> {
-        let path = format!("scenes/{}.scene", name_in_folder(&self.filename)?);
+        let folder = folder_in_content(&self.folder).filter(|folder| is_for_scenes(folder))?;
+        let path = format!("{folder}/{}.scene", name_in_folder(&self.filename)?);
         collision_dir_rel(&path).map(|_| path)
     }
 
-    /// The conflict to show; another filename puts it aside.
+    /// Keep a typed subfolder and avoid files in other tabs, including unsaved ones.
+    pub(super) fn free_name(&self, exists: impl Fn(&str) -> bool) -> Option<String> {
+        let folder = folder_in_content(&self.folder)?;
+        let base = name_in_folder(&self.filename)?;
+        let name = asset_source::free_file_name(base, "scene", |file| {
+            let path = format!("{folder}/{file}");
+            file == format!("{base}.scene") || exists(&path) || self.is_open_elsewhere(&path)
+        });
+        name.strip_suffix(".scene").map(str::to_owned)
+    }
+
+    /// The conflict to show; another path puts it aside.
     pub fn conflict(&self) -> Option<SaveAsConflict> {
         self.conflict
             .as_ref()
-            .filter(|(_, filename)| *filename == self.filename)
+            .filter(|(_, path)| *path == self.relative_path())
             .map(|(conflict, _)| *conflict)
     }
 
@@ -80,7 +150,7 @@ impl SaveAsDialog {
     /// the dialog shows why, and offers Replace for a file that only exists.
     pub fn try_commit(&mut self, commit: SaveAsCommit, found: Option<SaveAsConflict>) -> bool {
         let agreed = commit == SaveAsCommit::Replace && found == Some(SaveAsConflict::Exists);
-        self.conflict = found.map(|conflict| (conflict, self.filename.clone()));
+        self.conflict = found.map(|conflict| (conflict, self.relative_path()));
         found.is_none() || agreed
     }
 }
@@ -155,9 +225,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn suggests_a_free_scene_beside_the_taken_one() {
+        let mut dialog = SaveAsDialog::new("Main", "")
+            .with_open_elsewhere(vec!["scenes/sub/main_2.scene".into()]);
+        dialog.filename = "sub/main".into();
+        assert_eq!(
+            dialog
+                .free_name(|file| file == "scenes/sub/main_1.scene")
+                .as_deref(),
+            Some("sub/main_3")
+        );
+    }
+
+    #[test]
     fn replacing_a_scene_takes_a_click_on_replace() {
         let exists = Some(SaveAsConflict::Exists);
-        let mut dialog = SaveAsDialog::new("Main");
+        let mut dialog = SaveAsDialog::new("Main", "");
         assert_eq!(dialog.relative_path().as_deref(), Some("scenes/main.scene"));
         assert!(!dialog.try_commit(SaveAsCommit::Save, exists));
         assert_eq!(dialog.conflict(), exists);
@@ -173,17 +256,50 @@ mod tests {
     }
 
     #[test]
+    fn a_new_scene_goes_beside_the_old_one() {
+        let mut dialog = SaveAsDialog::new("Hall", "scenes/castle/Tower.scene");
+        assert_eq!(
+            dialog.relative_path().as_deref(),
+            Some("scenes/castle/hall.scene")
+        );
+        for elsewhere in ["models", "..", "/tmp", "scenes_old", ""] {
+            dialog.folder = elsewhere.to_string();
+            assert_eq!(dialog.relative_path(), None, "{elsewhere:?}");
+            assert!(dialog.folder_problem().is_some(), "{elsewhere:?}");
+        }
+        dialog.folder = "scenes/".to_string();
+        assert_eq!(dialog.relative_path().as_deref(), Some("scenes/hall.scene"));
+    }
+
+    #[test]
     fn a_scene_open_in_another_tab_is_never_replaced() {
         let open = Some(SaveAsConflict::OpenInAnotherTab);
-        let mut dialog = SaveAsDialog::new("main");
+        let mut dialog = SaveAsDialog::new("main", "scenes/main.scene");
         assert!(!dialog.try_commit(SaveAsCommit::Save, open));
         assert!(!dialog.try_commit(SaveAsCommit::Replace, open));
         assert!(dialog.try_commit(SaveAsCommit::Save, None));
     }
 
     #[test]
+    fn a_save_over_its_own_file_replaces_nothing() {
+        let dialog = SaveAsDialog::new("main", "scenes/main.scene");
+        let is_there = |path: &str| path != "scenes/new.scene";
+        assert!(!dialog.replaces("scenes/main.scene", is_there));
+        assert!(dialog.replaces("scenes/castle.scene", is_there));
+        assert!(!dialog.replaces("scenes/new.scene", is_there));
+    }
+
+    #[test]
+    fn a_scene_behind_another_tab_is_known_before_the_click() {
+        let open = vec!["scenes/demo.scene".to_string()];
+        let dialog = SaveAsDialog::new("main", "scenes/main.scene").with_open_elsewhere(open);
+        assert!(dialog.is_open_elsewhere("scenes/demo.scene"));
+        assert!(!dialog.is_open_elsewhere("scenes/main.scene"));
+    }
+
+    #[test]
     fn a_filename_that_is_no_file_in_the_scenes_folder_has_no_path() {
-        let mut dialog = SaveAsDialog::new("main");
+        let mut dialog = SaveAsDialog::new("main", "scenes/main.scene");
         for bad in [
             "  ",
             ".",

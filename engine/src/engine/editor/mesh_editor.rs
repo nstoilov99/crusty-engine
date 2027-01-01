@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::engine::camera::look_at;
 use crate::engine::rendering::common::GpuAllocator;
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use vulkano::command_buffer::allocator::StandardCommandBufferAllocator;
 use vulkano::command_buffer::{
     AutoCommandBufferBuilder, CommandBufferUsage, RenderPassBeginInfo, SubpassBeginInfo,
@@ -30,10 +30,12 @@ use vulkano::pipeline::{
 };
 use vulkano::render_pass::{Framebuffer, FramebufferCreateInfo, RenderPass};
 
+use super::edit_stack::{EditStack, ReversibleEdit};
 use super::viewport_texture::ViewportTexture;
 use crate::engine::assets::asset_source::AssetFiles;
 use crate::engine::assets::import::ImportFile;
-use crate::engine::assets::mesh_import::MaterialSlot;
+use crate::engine::assets::mesh_import::{MaterialSlot, MeshImportSettings};
+use crate::engine::assets::model_loader::Model;
 use crate::engine::rendering::frame_packet::PreviewPass;
 use crate::engine::rendering::rendering_3d::SkinningBackend;
 use crate::engine::rendering::rendering_3d::Vertex3D;
@@ -201,11 +203,12 @@ impl MeshPreviewRenderer {
             CommandBufferUsage::OneTimeSubmit,
         )?;
 
+        // The pane supplies the background, including the blend space floor.
         builder.begin_render_pass(
             RenderPassBeginInfo {
                 clear_values: vec![
-                    Some([0.16, 0.16, 0.18, 1.0].into()), // dark gray background
-                    Some(1.0f32.into()),                  // depth
+                    Some([0.0_f32; 4].into()),
+                    Some(1.0f32.into()), // depth
                 ],
                 ..RenderPassBeginInfo::framebuffer(framebuffer.clone())
             },
@@ -259,6 +262,72 @@ impl MeshPreviewRenderer {
 // MeshPreviewState — per-editor preview (texture, framebuffer, orbit camera)
 // ---------------------------------------------------------------------------
 
+/// Imported positions and bounds are already in the bind pose. At bind,
+/// each bone's model transform cancels its inverse bind. The shader still
+/// indexes *every* joint, so one identity for the whole skeleton is invalid.
+pub struct BindPose {
+    pub palette: Vec<Mat4>,
+    pub skeleton: Vec<(Vec3, Vec3, String)>,
+    pub vertices: usize,
+    pub triangles: usize,
+    pub size: Vec3,
+    center: Vec3,
+}
+
+impl BindPose {
+    pub fn from_model(model: &Model) -> Option<Self> {
+        let first = model.meshes.first()?;
+        let mut min = first.aabb_min;
+        let mut max = first.aabb_max;
+        for mesh in &model.meshes {
+            min = min.min(mesh.aabb_min);
+            max = max.max(mesh.aabb_max);
+        }
+        Some(Self {
+            palette: vec![Mat4::IDENTITY; model.bones.len()],
+            skeleton: model
+                .bones
+                .iter()
+                .filter_map(|bone| {
+                    let parent = model.bones.get(bone.parent_index?)?;
+                    let joint = |matrix: Mat4| matrix.inverse().transform_point3(Vec3::ZERO);
+                    Some((
+                        joint(parent.inverse_bind_matrix),
+                        joint(bone.inverse_bind_matrix),
+                        bone.name.clone(),
+                    ))
+                })
+                .collect(),
+            vertices: model.meshes.iter().map(|m| m.vertices.len()).sum(),
+            triangles: model.meshes.iter().map(|m| m.indices.len() / 3).sum(),
+            size: max - min,
+            center: (min + max) * 0.5,
+        })
+    }
+
+    fn scale(&mut self, by: f32) {
+        self.size *= by;
+        self.center *= by;
+        for (from, to, _) in &mut self.skeleton {
+            *from *= by;
+            *to *= by;
+        }
+    }
+}
+
+/// Fit all corners in both dimensions, including the ones nearest the camera.
+fn fit_distance(size: Vec3, view: Mat4, aspect: f32) -> f32 {
+    let slope = (22.5_f32.to_radians()).tan();
+    let mut distance = 0.001_f32;
+    for i in 0..8 {
+        let sign = |mask| if i & mask == 0 { -0.5 } else { 0.5 };
+        let p = view.transform_vector3(size * Vec3::new(sign(1), sign(2), sign(4)));
+        let edge = (p.x.abs() / aspect.max(0.01)).max(p.y.abs());
+        distance = distance.max(p.z + edge / slope);
+    }
+    distance * 1.1
+}
+
 pub struct MeshPreviewState {
     pub texture: ViewportTexture,
     pub depth_image: Arc<Image>,
@@ -270,10 +339,17 @@ pub struct MeshPreviewState {
     pub orbit_pitch: f32,
     pub orbit_distance: f32,
     pub orbit_target: Vec3,
+    /// How the lights of a material preview are turned.
+    pub light: Quat,
     // Mesh references
     pub mesh_indices: Vec<usize>,
     pub mesh_center: Vec3,
     pub mesh_radius: f32,
+    pub bind: Option<BindPose>,
+    /// How high the floor is under one without a [`bind`](Self::bind) pose.
+    pub floor: f32,
+    /// The scale that the file was read with, and the one that it is shown with.
+    import_scales: Option<[f32; 2]>,
 }
 
 impl MeshPreviewState {
@@ -350,10 +426,67 @@ impl MeshPreviewState {
             orbit_pitch: 30.0_f32.to_radians(),
             orbit_distance: distance,
             orbit_target: center,
+            light: Quat::IDENTITY,
             mesh_indices: indices,
             mesh_center: center,
             mesh_radius: radius,
+            bind: None,
+            floor: 0.0,
+            import_scales: None,
         })
+    }
+
+    pub fn set_bind_pose(&mut self, model: &Model) {
+        self.bind = BindPose::from_model(model);
+        if let Some(bind) = &self.bind {
+            self.mesh_center = bind.center;
+            self.mesh_radius = (bind.size.length() * 0.5).max(0.001);
+            self.orbit_yaw = 20.0_f32.to_radians();
+            self.orbit_pitch = 8.0_f32.to_radians();
+        }
+    }
+
+    /// Shows the model as large as an import with the scale `now` makes it, `read` being that of
+    /// its file when this preview began. The camera goes along, so that it stays in the view.
+    /// Returns whether it is another one than before.
+    pub fn show_scale(&mut self, read: f32, now: f32) -> bool {
+        let [_, shown] = self.import_scales.get_or_insert([read, read]);
+        let by = now / *shown;
+        if by == 1.0 || !by.is_finite() || by <= 0.0 {
+            return false;
+        }
+        *shown = now;
+        self.mesh_center *= by;
+        self.mesh_radius *= by;
+        self.orbit_target *= by;
+        self.orbit_distance *= by;
+        if let Some(bind) = &mut self.bind {
+            bind.scale(by);
+        }
+        true
+    }
+
+    /// The scale of the import that it is shown with, if it is that of an import.
+    pub fn import_scale(&self) -> Option<f32> {
+        self.import_scales.map(|[_, shown]| shown)
+    }
+
+    /// What the mesh on the GPU is to be multiplied by.
+    pub fn model_scale(&self) -> f32 {
+        self.import_scales.map_or(1.0, |[read, shown]| shown / read)
+    }
+
+    pub fn frame(&mut self) {
+        self.orbit_target = self.mesh_center;
+        let aspect = self.size.0 as f32 / self.size.1.max(1) as f32;
+        let view = look_at(self.camera_position(), self.orbit_target, Vec3::Z);
+        if let Some(bind) = &self.bind {
+            self.orbit_distance = fit_distance(bind.size, view, aspect);
+        } else {
+            // Animated previews know only their bounding sphere.
+            let slope = 22.5_f32.to_radians().tan() * aspect.clamp(0.01, 1.0);
+            self.orbit_distance = self.mesh_radius * 1.1 / slope.atan().sin();
+        }
     }
 
     pub fn camera_position(&self) -> Vec3 {
@@ -366,7 +499,7 @@ impl MeshPreviewState {
     pub fn compute_view_projection(&self, aspect: f32) -> Mat4 {
         let fov = 45.0_f32.to_radians();
         let camera_pos = self.camera_position();
-        let near = (self.orbit_distance * 0.01).max(0.01);
+        let near = self.orbit_distance * 0.01;
         let far = self.orbit_distance * 10.0;
         let view = look_at(camera_pos, self.orbit_target, Vec3::Z);
         let mut proj = Mat4::perspective_rh(fov, aspect, near, far);
@@ -444,15 +577,62 @@ impl MeshPreviewState {
 // MeshEditorData
 // ---------------------------------------------------------------------------
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum MeshView {
+    #[default]
+    Material,
+    Clay,
+    Wireframe,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct MeshChanges {
+    pub slots: Vec<MaterialSlot>,
+    pub settings: MeshImportSettings,
+}
+
+pub struct MeshEdit {
+    before: MeshChanges,
+    after: MeshChanges,
+}
+
+impl ReversibleEdit for MeshEdit {
+    type Doc = MeshChanges;
+    fn apply(&self, doc: &mut Self::Doc) {
+        doc.clone_from(&self.after);
+    }
+    fn revert(&self, doc: &mut Self::Doc) {
+        doc.clone_from(&self.before);
+    }
+    fn description(&self) -> String {
+        if self.before.settings != self.after.settings {
+            return "Change import settings".into();
+        }
+        match self.before.slots.len().cmp(&self.after.slots.len()) {
+            std::cmp::Ordering::Less => "Add material slot",
+            std::cmp::Ordering::Greater => "Remove material slot",
+            std::cmp::Ordering::Equal => "Change material",
+        }
+        .into()
+    }
+}
+
 /// Per-mesh editor state, loaded from the `.import` file of the mesh.
 pub struct MeshEditorData {
     /// Content-relative path (e.g. "Defeated.fbx").
     pub mesh_path: String,
-    pub material_slots: Vec<MaterialSlot>,
+    pub changes: MeshChanges,
+    pub original: MeshChanges,
+    pub stack: EditStack<MeshEdit>,
+    scrubbing: bool,
+    pub view: MeshView,
+    pub has_clips: bool,
+    pub highlight: Option<usize>,
+    pub show_skeleton: bool,
+    pub import_error: Option<String>,
+    pub show_bounds: bool,
     /// Unsaved changes flag.
     pub dirty: bool,
-    /// Save was clicked. The host saves, and shows what went wrong.
-    pub save_requested: bool,
     /// 3D preview state (lazily initialized).
     pub preview: Option<MeshPreviewState>,
     /// Whether the editor window is open (false = user closed it).
@@ -462,22 +642,213 @@ pub struct MeshEditorData {
 }
 
 impl MeshEditorData {
-    /// The slots, for a copy of unsaved work.
-    pub fn text(&self) -> Result<String, String> {
-        ron::to_string(&self.material_slots).map_err(|e| e.to_string())
+    pub fn new(mesh_path: String, import: ImportFile) -> Self {
+        let changes = MeshChanges {
+            slots: import.materials,
+            settings: import.settings,
+        };
+        Self {
+            mesh_path,
+            original: changes.clone(),
+            changes,
+            stack: EditStack::new(),
+            scrubbing: false,
+            view: MeshView::Material,
+            has_clips: !import.clips.is_empty(),
+            highlight: None,
+            show_skeleton: false,
+            import_error: None,
+            dirty: false,
+            preview: None,
+            preview_dirty: true,
+            open: true,
+            show_bounds: false,
+        }
     }
 
-    /// Takes the slots of such a copy, as an unsaved change.
+    pub fn refresh(&mut self, import: ImportFile) {
+        self.has_clips = !import.clips.is_empty();
+        let changes = MeshChanges {
+            slots: import.materials,
+            settings: import.settings,
+        };
+        if changes != self.changes {
+            self.original = changes.clone();
+            self.changes = changes;
+            self.stack = EditStack::new();
+        }
+    }
+
+    pub fn edit(&mut self, after: MeshChanges) {
+        self.edit_settings(after, false);
+    }
+
+    /// Keep a continuous scale drag in one undo step.
+    pub fn edit_settings(&mut self, after: MeshChanges, held: bool) {
+        if after == self.changes {
+            self.scrubbing &= held;
+            return;
+        }
+        let dragging = held && after.settings.scale != self.changes.settings.scale;
+        let before = std::mem::replace(&mut self.changes, after.clone());
+        if let Some(last) = self
+            .stack
+            .last_unsaved()
+            .filter(|_| dragging && self.scrubbing)
+        {
+            last.after = after;
+        } else {
+            self.stack.record(MeshEdit { before, after });
+        }
+        self.scrubbing = dragging;
+        self.changed();
+    }
+
+    /// Whether a save reads the file again, as its settings are others.
+    pub fn reimports_on_save(&self) -> bool {
+        self.changes.settings != self.original.settings
+    }
+
+    fn changed(&mut self) {
+        self.dirty = self.changes != self.original;
+        self.preview_dirty = true;
+        self.import_error = None;
+    }
+
+    pub fn undo(&mut self) {
+        self.stack.undo(&mut self.changes);
+        self.changed();
+    }
+    pub fn redo(&mut self) {
+        self.stack.redo(&mut self.changes);
+        self.changed();
+    }
+
+    pub fn text(&self) -> Result<String, String> {
+        ron::to_string(&self.changes).map_err(|e| e.to_string())
+    }
+
     pub fn restore(&mut self, text: &str) -> Result<(), String> {
-        self.material_slots = ron::from_str(text).map_err(|e| e.to_string())?;
+        // Older recovery files contain only the slots.
+        let changes = ron::from_str(text)
+            .or_else(|_| {
+                ron::from_str(text).map(|slots| MeshChanges {
+                    slots,
+                    settings: self.original.settings.clone(),
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        self.edit(changes);
+        self.stack.mark_unsaved();
         (self.dirty, self.preview_dirty) = (true, true);
         Ok(())
     }
 
-    /// Write the material slots to the `.import` file of the mesh.
-    pub fn save(&self) -> Result<(), Box<dyn std::error::Error>> {
+    /// Keep unrelated edits, including clip events, in the same import file.
+    pub fn save(&mut self) -> Result<bool, Box<dyn std::error::Error>> {
+        let reimport = self.reimports_on_save();
         ImportFile::edit(&AssetFiles::game(), &self.mesh_path, |import| {
-            import.materials = self.material_slots.clone();
-        })
+            if self.changes.slots != self.original.slots {
+                import.materials.clone_from(&self.changes.slots);
+            }
+            if reimport {
+                import.settings.clone_from(&self.changes.settings);
+            }
+        })?;
+        self.original.clone_from(&self.changes);
+        self.stack.mark_saved();
+        self.dirty = false;
+        Ok(reimport)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn material_edits_undo_through_save_and_branch() {
+        let mut data = MeshEditorData::new("test".into(), ImportFile::default());
+        let slot = MaterialSlot {
+            name: "Body".into(),
+            material_path: "Red.material".into(),
+        };
+        data.edit(MeshChanges {
+            slots: vec![slot.clone()],
+            ..data.changes.clone()
+        });
+        data.original.clone_from(&data.changes);
+        data.stack.mark_saved();
+        data.edit(MeshChanges {
+            slots: vec![],
+            ..data.changes.clone()
+        });
+        data.undo();
+        assert_eq!(data.changes.slots, [slot]);
+        assert!(!data.dirty);
+        data.undo();
+        assert!(data.dirty);
+        data.redo();
+        assert!(!data.dirty);
+        data.edit(MeshChanges {
+            slots: vec![],
+            ..data.changes.clone()
+        });
+        assert!(!data.stack.can_redo());
+    }
+
+    #[test]
+    fn one_scale_drag_takes_one_undo() {
+        let mut data = MeshEditorData::new("test".into(), ImportFile::default());
+        let initial = data.changes.clone();
+        let mut edits = initial.clone();
+        for scale in [0.2, 0.4, 0.5] {
+            edits.settings.scale = scale;
+            data.edit_settings(edits.clone(), true);
+        }
+        data.edit_settings(edits.clone(), false);
+        edits.settings.scale = 0.75;
+        data.edit_settings(edits, true);
+        data.undo();
+        assert_eq!(data.changes.settings.scale, 0.5);
+        data.undo();
+        assert!(data.changes == initial && !data.dirty);
+    }
+
+    #[test]
+    fn settings_survive_recovery_and_undo_after_reimport() {
+        let mut data = MeshEditorData::new("x.obj".into(), ImportFile::default());
+        let mut changed = data.changes.clone();
+        changed.settings.scale = 0.01;
+        data.edit(changed.clone());
+        let text = data.text().unwrap();
+        data.original.clone_from(&data.changes);
+        data.stack.mark_saved();
+        data.undo();
+        assert_eq!(data.changes.settings.scale, 1.0);
+        assert!(data.dirty);
+        data.redo();
+        assert!(!data.dirty);
+        data.restore("[]").unwrap();
+        let mut fresh = MeshEditorData::new("x.obj".into(), ImportFile::default());
+        fresh.restore(&text).unwrap();
+        assert_eq!(fresh.changes.settings, changed.settings);
+        assert!(fresh.dirty);
+    }
+
+    #[test]
+    fn fit_accounts_for_depth_and_portrait_windows() {
+        let size = Vec3::new(1.0, 3.0, 2.0);
+        let view = look_at(Vec3::new(2.0, 1.0, 1.0), Vec3::ZERO, Vec3::Z);
+        let wide = fit_distance(size, view, 2.0);
+        let narrow = fit_distance(size, view, 0.5);
+        assert!(narrow > wide);
+        for aspect in [0.5, 2.0] {
+            let distance = fit_distance(size, view, aspect);
+            let proj = Mat4::perspective_rh(45.0_f32.to_radians(), aspect, 0.01, 100.0);
+            for corner in [Vec3::new(0.5, 1.5, 1.0), Vec3::new(0.5, -1.5, 1.0)] {
+                let ndc = proj.project_point3(view.transform_vector3(corner) - Vec3::Z * distance);
+                assert!(ndc.abs().max_element() < 1.0);
+            }
+        }
     }
 }

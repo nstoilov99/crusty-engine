@@ -40,7 +40,6 @@ use crusty_gui::context::Ui;
 use crusty_gui::input::Key;
 use hecs::Entity;
 use schema::{Step, Type, Value};
-use uuid::Uuid;
 
 use super::commands::{Change, ChangeCommand, Part};
 use super::component_looks::{comes_with, conflict, does_without, take_along, ONE_IN_SCENE};
@@ -51,9 +50,9 @@ use crate::engine::ecs::{ComponentRegistry, KeptData, SceneView, Transform};
 use crate::engine::scene::instance::Instance;
 
 const UNKNOWN: &str = "This build has no such component";
-const HAS_NONE: &str = "An object does not have the component";
-const NOT_IN_SCENE: &str = "An object is not of the scene";
-const NO_OBJECT: &str = "There is no object";
+const HAS_NONE: &str = "An entity does not have the component";
+const NOT_IN_SCENE: &str = "An entity is not of the scene";
+const NO_OBJECT: &str = "There is no entity";
 
 #[derive(Default)]
 pub struct Edits {
@@ -118,6 +117,15 @@ impl Extend<ChangeCommand> for Edits {
     }
 }
 
+/// As [`words_of`], of a row of the Inspector: the variables of a graph have rows of their own.
+pub(super) fn words_of_row(ty: &Type, path: &[Step]) -> String {
+    let path = match path {
+        [Step::Field(_), below @ ..] if matches!(below, [Step::Key(_), ..]) => below,
+        path => path,
+    };
+    words_of(ty, path)
+}
+
 /// Objects that are edited together: all of them, or none. An `Err` says why it cannot be
 /// done.
 #[derive(Clone, Copy)]
@@ -169,7 +177,7 @@ impl Targets<'_> {
         takes_along: bool,
     ) -> Result<ChangeCommand, &'static str> {
         if values.len() != self.entities.len() {
-            return Err("Each object needs a value");
+            return Err("Each entity needs a value");
         }
         let component = self.registry.get(key).ok_or(UNKNOWN)?;
         let part = Part::Component(component.ty.key.clone());
@@ -204,16 +212,17 @@ impl Targets<'_> {
         if changes.is_empty() {
             return Err(NO_OBJECT);
         }
+        let given = changes.len();
         changes.extend(others);
         let what = self.label_of_edit(component.ty, &path);
-        Ok(ChangeCommand::new(changes, what))
+        Ok(ChangeCommand::new(changes, what).given_first(given))
     }
 
     /// The component `key`, as a new one is, for those that have none, with what it needs.
     pub fn add(&self, key: &str) -> Result<ChangeCommand, &'static str> {
         let component = self.registry.get(key).ok_or(UNKNOWN)?;
         if key == ONE_IN_SCENE && self.entities.len() > 1 {
-            return Err("Only one object can have it");
+            return Err("Only one entity can have it");
         }
         if self.entities.is_empty() {
             return Err(NO_OBJECT);
@@ -322,12 +331,7 @@ impl Targets<'_> {
 
     /// The undo entry of an edit at `path` in a component of theirs.
     fn label_of_edit(&self, ty: &Type, path: &[Step]) -> String {
-        let path = match path {
-            // The variables of a graph have rows of their own.
-            [Step::Field(_), below @ ..] if matches!(below, [Step::Key(_), ..]) => below,
-            path => path,
-        };
-        format!("Set {} of {}", words_of(ty, path), self.names())
+        format!("Set {} of {}", words_of_row(ty, path), self.names())
     }
 
     /// `new` for their component `key` at several places, under this label.
@@ -337,15 +341,26 @@ impl Targets<'_> {
         new: Vec<(Vec<Step>, Value)>,
         what: String,
     ) -> ChangeCommand {
-        let ids = self.entities.iter().filter_map(|&it| self.scene.id_of(it));
-        let changes = ids.flat_map(|id: Uuid| {
-            new.iter().map(move |(path, value)| Change {
-                id,
-                part: Part::Component(key.clone()),
-                path: path.clone(),
-                value: Some(value.clone()),
-            })
-        });
-        ChangeCommand::new(changes.collect(), what)
+        let mut changes = Vec::new();
+        for &entity in self.entities {
+            let Some(id) = self.scene.id_of(entity) else {
+                continue;
+            };
+            for (path, value) in &new {
+                let mut value = value.clone();
+                // Reset and Paste replace the whole component. Each target keeps its own
+                // unknown fields, including those nested inside a known field.
+                if path.is_empty() {
+                    KeptData::put_back(self.scene.world(), entity, key, &mut value);
+                }
+                changes.push(Change {
+                    id,
+                    part: Part::Component(key.clone()),
+                    path: path.clone(),
+                    value: Some(value),
+                });
+            }
+        }
+        ChangeCommand::new(changes, what)
     }
 }

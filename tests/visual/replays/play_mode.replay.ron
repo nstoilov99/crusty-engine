@@ -2,14 +2,14 @@
 // flies away, and the player does not walk with the same keys.
 (steps: [
     (frame: 3, do: AssertWidget(widget: "toolbar/eject", enabled: false)),
-    (frame: 3, do: AssertWidget(widget: "status/state", text: "Ready")),
+    (frame: 3, do: AssertWidget(widget: "dock/viewport:0/play state", exists: false)),
     (frame: 5, do: Click(widget: "toolbar/play")),
-    (frame: 10, do: AssertWidget(widget: "status/state", text: "Playing")),
+    (frame: 10, do: AssertWidget(widget: "dock/viewport:0/play state", text: "Playing")),
     (frame: 10, do: Capture("playing")),
 
     (frame: 11, do: Tap(key: F8)),
     (frame: 14, do: AssertWidget(widget: "toolbar/eject", checked: true)),
-    (frame: 14, do: AssertWidget(widget: "status/state", text: "Ejected")),
+    (frame: 14, do: AssertWidget(widget: "dock/viewport:0/play state", text: "Playing \u{b7} Ejected")),
     (frame: 14, do: MoveTo(Widget("dock/viewport:0/view"))),
     (frame: 15, do: MouseDown(Right)),
     (frame: 16, do: KeyDown(KeyS)),
@@ -18,7 +18,7 @@
 
     // It stays ejected through a pause, and has the pointer.
     (frame: 43, do: Click(widget: "toolbar/pause")),
-    (frame: 48, do: AssertWidget(widget: "status/state", text: "Paused")),
+    (frame: 48, do: AssertWidget(widget: "dock/viewport:0/play state", text: "Paused \u{b7} Ejected")),
     (frame: 48, do: AssertWidget(widget: "toolbar/eject", checked: true)),
     (frame: 48, do: Click(widget: "toolbar/play")),
     (frame: 53, do: Click(widget: "toolbar/eject")),
@@ -34,7 +34,7 @@
     // Stop also ends an eject.
     (frame: 65, do: Tap(key: F8)),
     (frame: 68, do: Tap(key: F5)),
-    (frame: 71, do: AssertWidget(widget: "status/state", text: "Ready")),
+    (frame: 71, do: AssertWidget(widget: "dock/viewport:0/play state", exists: false)),
     (frame: 72, do: Tap(key: F5)),
-    (frame: 75, do: AssertWidget(widget: "status/state", text: "Playing")),
+    (frame: 75, do: AssertWidget(widget: "dock/viewport:0/play state", text: "Playing")),
 ])

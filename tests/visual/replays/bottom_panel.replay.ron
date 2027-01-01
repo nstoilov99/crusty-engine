@@ -1,6 +1,7 @@
-// The panel along the bottom: Ctrl+Space hides it and brings it back, and
-// a status bar chip shows its own tab or, when that tab is in front, hides
-// the panel. With nothing selected the Inspector shows the scene.
+// The panel along the bottom: Ctrl+Space hides it and brings it back. While
+// it is hidden the status bar has a chip for each of its tabs, which shows
+// the panel with that tab in front. With nothing selected the Inspector
+// shows the scene.
 (steps: [
     (frame: 5, do: AssertWidget(widget: "dock/tabs/assets", checked: true)),
     (frame: 5, do: AssertWidget(widget: "dock/assets/search")),
@@ -12,16 +13,15 @@
     (frame: 10, do: Capture("hidden")),
     (frame: 11, do: Tap(key: Space, with: [ControlLeft])),
     (frame: 15, do: AssertWidget(widget: "dock/tabs/assets", checked: true)),
-    (frame: 15, do: AssertWidget(widget: "status/Assets", checked: true)),
+    // The tabs of the panel say it now: the chips are gone.
+    (frame: 15, do: AssertWidget(widget: "status/Assets", exists: false)),
 
-    // A chip brings its tab to the front, then hides the panel.
-    (frame: 16, do: Click(widget: "status/Console")),
-    (frame: 20, do: AssertWidget(widget: "dock/tabs/console", checked: true)),
-    (frame: 20, do: AssertWidget(widget: "status/Assets", checked: false)),
-    (frame: 21, do: Click(widget: "status/Console")),
-    (frame: 25, do: AssertWidget(widget: "status/Console", checked: false)),
-    // Another chip shows the hidden panel, with its tab in front.
-    (frame: 26, do: Click(widget: "status/Assets")),
+    // A chip shows the hidden panel, with its tab in front.
+    (frame: 16, do: Tap(key: Space, with: [ControlLeft])),
+    (frame: 20, do: Click(widget: "status/Console")),
+    (frame: 24, do: AssertWidget(widget: "dock/tabs/console", checked: true)),
+    (frame: 24, do: AssertWidget(widget: "status/Console", exists: false)),
+    (frame: 25, do: Click(widget: "dock/tabs/assets")),
     (frame: 30, do: AssertWidget(widget: "dock/tabs/assets", checked: true)),
 
     // The panel's own button.

@@ -62,10 +62,10 @@ impl EnginePlugin for RapierPhysicsPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest::new(PHYSICS_RAPIER_ID, "Rapier Physics")
             .with_description(
-                "Steps Rapier 3D, registers rigid bodies and colliders at every content \
-                 moment, and draws the collider overlay. Disabling it makes physics \
-                 components inert — a scene-editing configuration, not a playable one.",
+                "Makes things fall and collide. It also draws the outlines of the colliders in the \
+                 editor. You can edit scenes without it, but hardly play them.",
             )
+            .with_stops("Nothing falls or collides any more, and characters do not move.")
             .with_author("rust-engine")
             .with_origin(PluginOrigin::Engine)
             .with_kind(PluginKind::Runtime)

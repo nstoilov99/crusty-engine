@@ -6,7 +6,10 @@
 //! comes back as an [`EditorAction`].
 
 use super::*;
+use rust_engine::engine::assets::import::asset_label;
+use rust_engine::engine::editor::scene_tab::is_same_file;
 use rust_engine::engine::editor::status_bar_crusty::UnsavedItem;
+use rust_engine::engine::editor::{command_palette::SaveFile, dialogs::SaveChoice};
 use rust_engine::engine::editor::{dock_crusty, SaveAsConflict};
 use std::collections::HashMap;
 
@@ -32,6 +35,8 @@ impl DirtyScene {
 
 /// Unsaved items a dialog names before it only counts the rest.
 const LISTED: usize = 8;
+/// What the files of the settings window are listed under.
+const SETTINGS: &str = "Project Settings";
 
 fn dirty_keys<T>(
     kind: SecondaryWindowKind,
@@ -48,10 +53,15 @@ fn dirty_keys<T>(
     keys.into_iter()
 }
 
+/// With its kind: a model can be open as a mesh and as an animation, each with its own changes.
+fn choice_name(kind: SecondaryWindowKind, path: &str) -> String {
+    let stem = std::path::Path::new(path).file_stem();
+    let stem = stem.map_or(path.into(), |it| it.to_string_lossy());
+    format!("{}: {stem}", kind.document_name().unwrap_or("Document"))
+}
+
 fn exit_message(unsaved: &[String]) -> String {
-    let mut lines = vec!["Save changes before exiting?".to_string(), String::new()];
-    lines.extend(listed(unsaved));
-    lines.join("\n")
+    listed(unsaved).collect::<Vec<_>>().join("\n")
 }
 
 /// The lines of a dialog that names `all`.
@@ -59,13 +69,6 @@ pub(super) fn listed(all: &[String]) -> impl Iterator<Item = String> + '_ {
     let more = all.len().saturating_sub(LISTED);
     let more = (more > 0).then(|| format!("and {more} more"));
     all.iter().take(LISTED).cloned().chain(more)
-}
-
-/// Whether two content-relative paths name one existing file, however they
-/// are spelled (`./a`, or another case on Windows).
-fn is_same_file(a: &str, b: &str) -> bool {
-    let file = |path: &str| asset_source::resolve(path).canonicalize().ok();
-    !a.is_empty() && (a == b || file(a).is_some_and(|a| file(b) == Some(a)))
 }
 
 pub(super) fn is_asset_document(tab: &str) -> bool {
@@ -81,6 +84,23 @@ fn asset_document_of(tab: &str) -> Option<Document> {
 
 fn tab_of((kind, key): &Document) -> Option<EditorTab> {
     EditorTab::from_window_kind(*kind, key.clone())
+}
+
+pub(super) fn settings_files(
+    settings: &settings_crusty::SettingsState,
+) -> impl Iterator<Item = UnsavedItem> {
+    let is_open = settings.project_open;
+    settings.unsaved_files().map(move |file| UnsavedItem {
+        text: format!("{SETTINGS}: {file}"),
+        name: SETTINGS.to_string(),
+        show: (!is_open).then_some(MenuAction::OpenProjectSettings),
+    })
+}
+
+/// Whether [`settings_files`] gave it. The words of all others begin with another kind.
+pub(super) fn is_settings_file(item: &UnsavedItem) -> bool {
+    let kind = item.text.split_once(": ").map(|(kind, _)| kind);
+    kind == Some(SETTINGS)
 }
 
 impl App {
@@ -108,6 +128,7 @@ impl App {
             .chain(dirty_keys(K::Table, &scene.table_editors, |d| {
                 d.is_dirty() || d.is_editing()
             }))
+            .chain(scene.asset_docs.dirty())
             .collect()
     }
 
@@ -157,6 +178,11 @@ impl App {
             .into_iter()
             .map(|scene| UnsavedItem {
                 text: format!("{}: {}", scene.kind(), scene.name),
+                // That of a prefab is its file, of which the tab says the name alone.
+                name: match scene.is_prefab {
+                    true => asset_label(&scene.name).to_string(),
+                    false => scene.name.clone(),
+                },
                 show: Some(MenuAction::ShowTab(EditorTab::Viewport(scene.id))),
             })
             .collect();
@@ -165,23 +191,11 @@ impl App {
             let name = kind.document_name().unwrap_or("Document");
             UnsavedItem {
                 text: format!("{name}: {key}"),
+                name: asset_label(key).to_string(),
                 show: tab_of(document).map(MenuAction::ShowTab),
             }
         }));
-        if self.editor.ui.settings.project_dirty() {
-            unsaved.push(UnsavedItem {
-                text: "Project settings".to_string(),
-                show: Some(MenuAction::OpenProjectSettings),
-            });
-        }
-        if let Some(dialog) = &self.editor.scene.anim_events_dialog {
-            if dialog.is_dirty() {
-                unsaved.push(UnsavedItem {
-                    text: format!("Anim Events: {}", dialog.relative),
-                    show: None,
-                });
-            }
-        }
+        unsaved.extend(settings_files(&self.editor.ui.settings));
         unsaved
     }
 
@@ -203,19 +217,118 @@ impl App {
         self.after_typing(AfterTyping::Exit);
     }
 
+    /// Shows the list of what was changed while the game ran, if the close of `target` would
+    /// lose it. The close goes on after the answer.
+    fn asks_about_changes(&mut self, target: CloseTarget) -> bool {
+        let closes = |id: SceneId| match &target {
+            CloseTarget::Scene(closed) => *closed == id,
+            _ => true,
+        };
+        let edits = &mut self.editor.play.edits;
+        edits.finish();
+        let has_edits = edits.undo_description().is_some();
+        let is_playing = self.play_mode() != PlayMode::Edit;
+        let of_game = is_playing && closes(self.editor.scene.registry.active_id);
+        if of_game && has_edits && !self.stop_play_mode() {
+            return true;
+        }
+        let waits = self.editor.play.changes.as_ref().filter(|it| it.waits());
+        let Some(id) = waits.map(AfterPlay::scene).filter(|id| closes(*id)) else {
+            return false;
+        };
+        self.switch_to_scene(id);
+        if self.editor.scene.registry.active_id != id {
+            return false;
+        }
+        let Some(mut after) = self.editor.play.changes.take() else {
+            return false;
+        };
+        after.changes.look_again(&self.document());
+        let asks = after.changes.can_keep() > 0;
+        if asks {
+            after.show();
+            self.editor.play.closes = Some(target);
+            self.editor.ui.crusty_dock.open_viewport_tab(id);
+            self.show_main_window();
+        }
+        self.editor.play.changes = Some(after);
+        asks
+    }
+
+    /// Goes on with the close that waited for the answer. One for later ends it.
+    pub(super) fn close_after_answer(&mut self) {
+        let play = &mut self.editor.play;
+        if play.changes.as_ref().is_some_and(AfterPlay::is_listed) {
+            return;
+        }
+        let target = play.closes.take();
+        if play.changes.as_ref().is_some_and(AfterPlay::waits) {
+            return;
+        }
+        match target {
+            Some(CloseTarget::Scene(id)) => self.request_close_scene(id),
+            Some(_) => self.request_exit(),
+            None => {}
+        }
+    }
+
     fn may_exit(&mut self) -> bool {
+        // The open scenes get a new name of an input only when the game has stopped.
+        let waits = self.editor.ui.settings.has_input_rename();
+        if waits && !self.stop_play_mode() {
+            return false;
+        }
+        self.rename_in_open_scenes();
+        if self.asks_about_changes(CloseTarget::App) {
+            return false;
+        }
         let unsaved = self.unsaved_work().into_iter().map(|item| item.text);
         let unsaved: Vec<String> = unsaved.collect();
         if unsaved.is_empty() {
             return true;
         }
+        let mut choices = Vec::new();
+        if unsaved.len() > 1 {
+            choices.extend(self.dirty_scenes().into_iter().map(|scene| SaveChoice {
+                file: SaveFile::Scene(scene.id),
+                name: scene.name,
+                path: scene.path,
+                checked: true,
+            }));
+            choices.extend(
+                self.documents_to_save(true)
+                    .into_iter()
+                    .map(|(kind, path)| SaveChoice {
+                        name: choice_name(kind, &path),
+                        file: SaveFile::Document(kind, path.clone()),
+                        path,
+                        checked: true,
+                    }),
+            );
+            choices.extend(self.editor.ui.settings.unsaved_files().map(|path| {
+                let (file, name) = if path == INPUT_FILE_SHOWN {
+                    (SaveFile::Input, "Input")
+                } else {
+                    (SaveFile::Project, "Project Settings")
+                };
+                SaveChoice {
+                    file,
+                    name: name.into(),
+                    path: path.into(),
+                    checked: true,
+                }
+            }));
+        }
         self.editor.services.dialogs.save_discard_cancel(
             "close_editor",
-            "Unsaved Changes",
+            "Save Changes?",
             exit_message(&unsaved),
             EditorAction::SaveAndClose(CloseTarget::App),
             EditorAction::DiscardAndClose(CloseTarget::App),
         );
+        if let Some(dialog) = self.editor.services.dialogs.top_mut() {
+            dialog.choices = choices;
+        }
         self.show_main_window();
         false
     }
@@ -273,21 +386,24 @@ impl App {
             self.push_action_unavailable("Save All", "scenes are saved after you stop play mode");
         }
         match &target {
-            CloseTarget::App | CloseTarget::Nothing => {
+            CloseTarget::App | CloseTarget::AppExcept(_) | CloseTarget::Nothing => {
+                let skipped = match &target {
+                    CloseTarget::AppExcept(files) => files.as_slice(),
+                    _ => &[],
+                };
                 for (kind, key) in self.documents_to_save(true) {
+                    if skipped.contains(&SaveFile::Document(kind, key.clone())) {
+                        continue;
+                    }
                     if let Err(error) = self.save_secondary_editor(kind, &key) {
                         self.report_save_failure(&key, &error.to_string());
                         return;
                     }
                 }
-                let dialog = self.editor.scene.anim_events_dialog.as_ref();
-                if dialog.is_some_and(|dialog| dialog.is_dirty()) {
-                    if let Err(error) = self.save_anim_events() {
-                        self.report_save_failure("Anim Events", &error.to_string());
-                        return;
-                    }
-                }
-                if let Err(error) = self.save_project_settings() {
+                let result = self.save_project_settings(skipped);
+                // The input file can be saved even if project.ron failed.
+                self.rename_in_open_scenes();
+                if let Err(error) = result {
                     self.report_save_failure("Project settings", &error.to_string());
                     return;
                 }
@@ -320,6 +436,9 @@ impl App {
         let mut scenes = self.dirty_scenes().into_iter();
         match target {
             _ if keep_playing => None,
+            CloseTarget::AppExcept(files) => {
+                scenes.find(|scene| !files.contains(&SaveFile::Scene(scene.id)))
+            }
             CloseTarget::Scene(id) => scenes.find(|scene| scene.id == *id),
             _ => scenes.next(),
         }
@@ -329,7 +448,7 @@ impl App {
     pub(super) fn discard_and_close(&mut self, target: CloseTarget) {
         match target {
             CloseTarget::Nothing => {}
-            CloseTarget::App => self.exit_now(),
+            CloseTarget::App | CloseTarget::AppExcept(_) => self.exit_now(),
             CloseTarget::Scene(id) => self.close_scene(id),
             CloseTarget::Document { kind, key } => self.close_document(kind, &key),
         }
@@ -404,15 +523,24 @@ impl App {
             self.warn_last_scene_tab();
             return;
         }
+        if self.asks_about_changes(CloseTarget::Scene(id)) {
+            return;
+        }
         let dirty = self.dirty_scenes().into_iter().find(|it| it.id == id);
         let Some(scene) = dirty else {
             self.close_scene(id);
             return;
         };
+        // The question is about this tab, so it is the one in front while it is asked. A
+        // game that runs is not stopped for that.
+        if self.play_mode() == PlayMode::Edit {
+            self.switch_to_scene(id);
+            self.editor.ui.crusty_dock.open_viewport_tab(id);
+        }
         self.editor.services.dialogs.save_discard_cancel(
             ("close_scene", id),
-            format!("Unsaved {}", scene.kind()),
-            format!("Save changes to '{}' before closing?", scene.name),
+            "Save Changes?",
+            &scene.name,
             EditorAction::SaveAndClose(CloseTarget::Scene(id)),
             EditorAction::DiscardAndClose(CloseTarget::Scene(id)),
         );
@@ -492,10 +620,14 @@ impl App {
             kind,
             key: key.clone(),
         };
+        // The same for a document: one sees what one is asked about.
+        if let Some(asked) = tab_of(&(kind, key.clone())) {
+            self.show_tab(asked);
+        }
         self.editor.services.dialogs.save_discard_cancel(
             ("close_document", tab),
-            format!("Unsaved {}", kind.document_name().unwrap_or("Changes")),
-            format!("Save changes to '{key}' before closing?"),
+            "Save Changes?",
+            &key,
             EditorAction::SaveAndClose(target.clone()),
             EditorAction::DiscardAndClose(target),
         );
@@ -512,6 +644,10 @@ impl App {
             return;
         }
         if let Err(error) = self.save_secondary_editor(kind, key) {
+            let mesh = self.editor.scene.mesh_editors.get_mut(key);
+            if let Some(data) = mesh.filter(|_| kind == SecondaryWindowKind::Mesh) {
+                data.import_error = Some(error.to_string());
+            }
             self.report_save_failure(key, &error.to_string());
         }
     }
@@ -545,6 +681,7 @@ impl App {
             SecondaryWindowKind::Table => {
                 scene.table_editors.remove(key);
             }
+            SecondaryWindowKind::Asset(kind) => scene.asset_docs.close(&(kind, key.into())),
             // `prune_closed_editors` drops it after the frame.
             SecondaryWindowKind::Mesh => {
                 if let Some(data) = scene.mesh_editors.get_mut(key) {
@@ -610,9 +747,12 @@ impl App {
         });
     }
 
-    fn save_project_settings(&mut self) -> SaveResult {
+    fn save_project_settings(&mut self, skipped: &[SaveFile]) -> SaveResult {
         if self.editor.ui.settings.project_dirty() {
-            self.editor.ui.settings.save_project()?;
+            self.editor.ui.settings.save_files(
+                !skipped.contains(&SaveFile::Project),
+                !skipped.contains(&SaveFile::Input),
+            )?;
         }
         Ok(())
     }
@@ -648,11 +788,21 @@ mod tests {
     }
 
     #[test]
+    fn two_documents_of_one_file_have_different_names_in_the_list() {
+        let name = |kind| choice_name(kind, "models/duck.glb");
+        assert_eq!(name(SecondaryWindowKind::Mesh), "Mesh: duck");
+        let clip = SecondaryWindowKind::Asset(AssetDocKind::Clip);
+        assert_eq!(name(clip), "Animation Clip: duck");
+    }
+
+    #[test]
     fn a_long_list_of_unsaved_work_is_cut_and_counted() {
         let few = vec!["Scene: a".to_string(), "b.graph".to_string()];
+        assert_eq!(exit_message(&few), "Scene: a\nb.graph");
+        assert_eq!(exit_message(&few[..1]), "Scene: a");
         assert_eq!(
-            exit_message(&few),
-            "Save changes before exiting?\n\nScene: a\nb.graph"
+            exit_message(&["Scene: Map: east".into()]),
+            "Scene: Map: east"
         );
         let many: Vec<String> = (0..LISTED + 3).map(|n| n.to_string()).collect();
         let message = exit_message(&many);

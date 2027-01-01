@@ -3,16 +3,25 @@
 use std::collections::HashMap;
 
 use crusty_gui::context::Context;
-use crusty_gui::input::{Event, Modifiers, MouseButton, RawInput};
+use crusty_gui::input::{Event, Key, Modifiers, MouseButton, RawInput};
 use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::text::TextRenderer;
+use crusty_gui::style::Style;
+use crusty_gui::text::{FontFamily, TextRenderer};
+use crusty_gui::widgets::ScrollArea;
 use hecs::{Entity, World};
 use uuid::Uuid;
 
+use super::asset_browser::AssetRegistry;
 use super::document::{DropMode, DropTarget, Roots};
-use super::hierarchy_crusty::{hierarchy_panel, rows_in_view, HierarchyPanelCtx};
-use super::hierarchy_panel::{HierarchyPanel, HierarchyRequest, ROW_HEIGHT};
+use super::hierarchy_crusty::{
+    counted, hierarchy_panel, rows_in_view, HierarchyPanelCtx, NAME_END, WITH_LOCK,
+};
+use super::hierarchy_panel::{
+    icon_x, letter_width, shorter_name, HierarchyPanel, HierarchyRequest, FLAG_WIDTH, ICON_GAP,
+    ICON_SIZE, ROW_HEIGHT,
+};
 use super::keymap::Keymap;
+use super::new_entity::NewEntity;
 use super::Selection;
 use crate::engine::ecs::components::{EntityGuid, Name};
 use crate::engine::ecs::hierarchy::{id_of, set_parent};
@@ -63,6 +72,7 @@ impl Screen {
         let ctx = HierarchyPanelCtx {
             panel: &mut self.panel,
             scene: SceneView::new(&self.world),
+            scene_name: "Main",
             roots: &self.roots,
             selection: &mut self.selection,
             play_mode: PlayMode::Edit,
@@ -70,6 +80,7 @@ impl Screen {
             world_object: None,
             has_keys: true,
             keymap: &Keymap::default(),
+            assets: &AssetRegistry::default(),
         };
         self.ctx.run_root(&mut self.text, screen_rect, |ui| {
             hierarchy_panel(ui, screen_rect, ctx);
@@ -78,6 +89,13 @@ impl Screen {
         let tree = self.ctx.ui_tree().unwrap();
         assert_eq!(tree.problems, [""; 0]);
         assert_eq!(tree.duplicates(), [""; 0]);
+    }
+
+    /// The text of the widget with this name, if it is there.
+    fn says(&self, name: &str) -> Option<String> {
+        let widgets = &self.ctx.ui_tree()?.widgets;
+        let widget = widgets.iter().find(|it| it.name() == name);
+        widget.map(|it| it.text.clone())
     }
 
     fn click(&mut self, widget: &str) {
@@ -94,6 +112,16 @@ impl Screen {
         }
         // So that the next one is no double click.
         self.time += 1.0;
+        self.frame(vec![]);
+    }
+
+    fn press(&mut self, key: Key) {
+        self.frame(vec![Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::empty(),
+        }]);
         self.frame(vec![]);
     }
 
@@ -281,6 +309,8 @@ fn a_search_opens_the_way_and_says_when_there_is_none() {
     assert_eq!(rows(&mut screen), ["Root", "Other"]);
     screen.panel.search_text = "leAF".into();
     assert_eq!(rows(&mut screen), ["Root", "Middle", "Leaf"]);
+    // Two of the rows only lead to it: the last line says what was found.
+    assert_eq!(screen.says("count").as_deref(), Some("1 of 4 found"));
     // The search holds it open: the arrow does nothing, also not for later.
     let open = screen.panel.expanded.clone();
     let tree = screen.ctx.ui_tree().unwrap();
@@ -297,11 +327,84 @@ fn a_search_opens_the_way_and_says_when_there_is_none() {
     let tree = screen.ctx.ui_tree().unwrap();
     let says = |it: &&crusty_gui::ui_tree::WidgetNode| it.path.ends_with("nothing_found");
     let text = tree.widgets.iter().find(says).map(|it| it.text.clone());
-    assert_eq!(text.as_deref(), Some("No entities match \"zzz\""));
+    assert_eq!(text.as_deref(), Some("Nothing matches \u{201C}zzz\u{201D}"));
+    assert_eq!(screen.says("count").as_deref(), Some("0 of 4 found"));
     let clear = tree.widgets.iter().find(|it| it.name() == "clear_search");
     let clear = clear.unwrap().path.clone();
     screen.click(&clear);
     assert_eq!(rows(&mut screen), ["Root", "Other"]);
+}
+
+#[test]
+fn a_search_without_the_selected_one_has_the_way_back_to_it() {
+    let mut world = World::new();
+    let [root, other] =
+        ["Root", "Other"].map(|name| world.spawn((Name::new(name), EntityGuid::new())));
+    let mut screen = screen!(world, vec![root, other]);
+    screen.selection.select(other);
+    screen.frame(vec![]);
+    assert!(screen.says("show selection").is_none());
+    screen.panel.search_text = "root".into();
+    screen.frame(vec![]);
+    screen.frame(vec![]);
+    let reveal = screen.says("show selection");
+    assert_eq!(reveal.as_deref(), Some("Show Other"));
+    // The way back is below the rows, so a row that is clicked stays where it is.
+    let before = screen.on_row("Root", 0.5);
+    screen.selection.select(root);
+    screen.frame(vec![]);
+    assert!(screen.says("show selection").is_none());
+    assert_eq!(screen.on_row("Root", 0.5), before);
+    screen.selection.select(other);
+    screen.frame(vec![]);
+    screen.click("show selection");
+    assert!(screen.panel.search_text.is_empty());
+    assert!(screen.selection.is_selected(other));
+}
+
+#[test]
+fn the_keys_go_from_the_search_into_the_rows() {
+    let mut world = World::new();
+    let [root, child, other] =
+        ["Root", "Child", "Other"].map(|name| world.spawn((Name::new(name), EntityGuid::new())));
+    assert!(set_parent(&mut world, child, root));
+    let mut screen = screen!(world, vec![root, other]);
+    screen.frame(vec![]);
+    screen.click("search");
+    screen.press(Key::ArrowDown);
+    assert_eq!(screen.selection.all(), [root]);
+    screen.press(Key::ArrowRight);
+    screen.press(Key::ArrowDown);
+    assert_eq!(screen.selection.all(), [child]);
+    screen.press(Key::ArrowLeft);
+    screen.press(Key::ArrowLeft);
+    assert_eq!(screen.rows()[1], ["Root", "Other"]);
+    // Enter in the search selects what it found and shows it among all the others.
+    screen.click("search");
+    screen.frame(vec![Event::Text("child".into())]);
+    screen.frame(vec![]);
+    screen.press(Key::Enter);
+    assert_eq!(screen.selection.all(), [child]);
+    assert!(screen.panel.search_text.is_empty());
+    assert_eq!(screen.rows()[1], ["Root", "Child", "Other"]);
+    // And the next key goes on from there.
+    screen.press(Key::ArrowDown);
+    assert_eq!(screen.selection.all(), [other]);
+}
+
+#[test]
+fn a_scene_with_nothing_in_it_says_how_to_begin() {
+    let mut screen = screen!(World::new(), vec![]);
+    screen.frame(vec![]);
+    assert_eq!(screen.says("count").as_deref(), Some("0 entities"));
+    let add = screen.ctx.ui_tree().unwrap().widgets.iter();
+    let add = add.clone().find(|it| it.name() == "add_first");
+    let add = add.unwrap().path.clone();
+    screen.click(&add);
+    // The list of the Add beside the search.
+    screen.click("add/Cube");
+    let added = HierarchyRequest::Add(NewEntity::Cube);
+    assert_eq!(screen.panel.take_requests(), [added]);
 }
 
 /// `Street` with `Lamps` and `b` in it, then `a` and `c` with a child. Everything is open.
@@ -405,7 +508,8 @@ fn the_root_of_a_prefab_is_not_dropped_below_the_rows() {
     screen.panel.expanded.insert(open);
     screen.frame(vec![]);
     screen.frame(vec![]);
-    let below = Pos2::new(SIZE.x / 2.0, SIZE.y - 20.0);
+    // Above the line that counts them.
+    let below = Pos2::new(SIZE.x / 2.0, SIZE.y - 40.0);
     let target = DropTarget::Folder(None);
     let drop = |source| vec![HierarchyRequest::Drop { source, target }];
     assert_eq!(screen.drag_to("root", below), drop(root));
@@ -494,4 +598,111 @@ fn a_deleted_folder_leaves_what_was_in_it() {
     assert_eq!(editor.folders()[&lamps].parent, None);
     assert_eq!(editor.folders()[&new].parent, Some(lamps));
     assert_eq!([a, b].map(|it| editor.folder_of(id(it))), [Some(new), None]);
+}
+
+#[test]
+fn the_last_line_counts_what_is_found_and_what_is_selected() {
+    let says = |found, selected| counted(found, selected, 28).remove(0);
+    assert_eq!(says(None, 0), "28 entities");
+    assert_eq!(says(None, 2), "2 of 28 selected");
+    assert_eq!(says(Some(3), 0), "3 of 28 found");
+    assert_eq!(says(Some(1), 1), "1 found · 1 selected");
+    assert_eq!(counted(Some(1), 1, 28), ["1 found · 1 selected", "1 found"]);
+}
+
+#[test]
+fn a_name_is_cut_in_the_middle_and_keeps_what_tells_it_apart() {
+    let beside = ["Ramp 15", "Ramp 15 Landing", "Ramp 30 Landing", "Stair 1"].map(String::from);
+    let cut = |name: &str, beside: &[String], most: usize| {
+        shorter_name(name, beside, most as f32, |_| 1.0)
+    };
+    assert_eq!(cut("Ramp 15 Landing", &beside, 15), "Ramp 15 Landing");
+    assert_eq!(cut("Ramp 15 Landing", &[], 12), "Ramp…Landing");
+    // "Ramp…Landing" is what the other one would be called, too.
+    assert_eq!(cut("Ramp 15 Landing", &beside, 13), "…15 Landing");
+    let step = ["gym_step_0_down_0", "gym_step_1_down_1", "gym_step_0_up_1"].map(String::from);
+    assert_eq!(cut("gym_step_0_down_1", &step, 14), "…step_0_down_1");
+    assert_eq!(cut("gym_step_0_down_1", &step, 9), "…0_down_1");
+    assert_eq!(cut("Defeated", &[], 5), "De…ed");
+    // Without room for a whole last word and what tells them apart, that they differ comes first.
+    for room in [7, 9] {
+        let cut = |name: &str| cut(name, &beside, room);
+        assert_ne!(cut("Ramp 15 Landing"), cut("Ramp 30 Landing"));
+    }
+}
+
+/// The names of the scene with the most that are alike, and those of ramps.
+fn names_alike() -> [Vec<String>; 2] {
+    let scene = include_str!("../../../../content/scenes/greybox.scene");
+    let names = scene.lines().filter_map(|line| {
+        let name = line.trim().strip_prefix("name: \"gym")?;
+        Some(format!("gym{}", name.strip_suffix("\",")?))
+    });
+    let degrees = [15, 30, 40, 44, 46, 50, 60];
+    let ramps = degrees.map(|it| [format!("Ramp {it}"), format!("Ramp {it} Landing")]);
+    [names.collect(), ramps.into_iter().flatten().collect()]
+}
+
+#[test]
+fn no_two_names_read_the_same_in_a_narrow_panel() {
+    let Some(gpu) = GpuContext::for_tests() else {
+        return;
+    };
+    let mut text = TextRenderer::new(gpu.device.clone(), [1024, 1024]);
+    let font = Style::default().fonts.body;
+    let mut wide = |it: &str| text.measure_family(it, font, None, FontFamily::Ui).x;
+    for names in names_alike() {
+        assert!(names.len() > 10);
+        for panel in [140.0, 180.0, 220.0] {
+            let to_name = icon_x(false) + ICON_SIZE + ICON_GAP;
+            let flags = FLAG_WIDTH * if panel < WITH_LOCK { 1.0 } else { 2.0 };
+            let room = panel - ScrollArea::GUTTER - to_name - flags - NAME_END;
+            let mut seen = HashMap::new();
+            for name in &names {
+                let shown = shorter_name(name, &names, room, |it| letter_width(it, &mut wide));
+                assert!(wide(&shown) <= room + 1.0, "{shown} at {panel}");
+                assert!(shown.matches('…').count() <= 1, "{shown} at {panel}");
+                let last = name.rsplit([' ', '_']).next().unwrap();
+                // Beside the eye, 140 px have no room for "15 Landing": that they differ comes first.
+                let is_whole = shown.ends_with(last);
+                assert!(is_whole || panel < 180.0, "{shown} at {panel}");
+                let other = seen.insert(shown.clone(), name);
+                assert_eq!(other, None, "{shown} is {name}, too, at {panel}");
+            }
+        }
+    }
+}
+
+#[test]
+fn keyboard_add_waits_for_a_choice() {
+    for key in [Key::Enter, Key::Space] {
+        let Some(mut screen) = Screen::new(World::new(), vec![]) else {
+            return;
+        };
+        screen.frame(vec![]);
+        screen.click("search");
+        screen.press(Key::Tab);
+        assert!(screen.ctx.ui_tree().unwrap().find("add").unwrap().focused);
+        let mut events = vec![Event::Key {
+            key,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::empty(),
+        }];
+        if key == Key::Space {
+            events.push(Event::Text(" ".into()));
+        }
+        screen.frame(events);
+        screen.frame(vec![]);
+        assert!(screen.panel.take_requests().is_empty());
+        assert!(screen.ctx.widget_point("add/Cube").is_ok());
+        let tree = screen.ctx.ui_tree().unwrap();
+        let search = tree.widgets.iter().find(|it| it.focused).unwrap();
+        assert_eq!(search.value.as_deref(), Some(""));
+        screen.press(Key::Enter);
+        assert_eq!(
+            screen.panel.take_requests(),
+            [HierarchyRequest::Add(NewEntity::Empty)]
+        );
+    }
 }

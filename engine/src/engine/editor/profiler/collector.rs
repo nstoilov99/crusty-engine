@@ -4,6 +4,7 @@
 //! to our internal ProfileFrame format.
 
 use super::data::{ProfileFrame, ProfileScope, ProfileThread};
+use super::names::plain_name;
 use puffin::{FrameData, ScopeCollection, ScopeId};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -11,7 +12,10 @@ use std::sync::Arc;
 
 /// Cached scope strings to avoid per-frame allocations
 /// Scope IDs are stable across frames, so we cache the computed name and location
-type ScopeStringCache = HashMap<ScopeId, (Arc<str>, Arc<str>)>;
+type ScopeStringCache = HashMap<ScopeId, ScopeStrings>;
+
+/// The name in the code, the name on the screen and the place in the source
+type ScopeStrings = (Arc<str>, Arc<str>, Arc<str>);
 
 /// Collector that receives frame data from puffin
 pub struct ProfilerCollector {
@@ -21,7 +25,7 @@ pub struct ProfilerCollector {
     frame_count: u64,
     /// Scope collection to look up scope details
     scope_collection: ScopeCollection,
-    /// Cache of (name, location) strings per scope ID to avoid repeated allocations
+    /// Cache of the strings per scope ID to avoid repeated allocations
     string_cache: ScopeStringCache,
 }
 
@@ -84,6 +88,9 @@ impl ProfilerCollector {
             threads,
             total_scopes,
             data_size_bytes: frame_data.bytes_of_ram_used(),
+            // The panel has them.
+            render_counters: None,
+            resource_counters: None,
         };
 
         // Send to UI, ignore errors (receiver might be dropped)
@@ -111,7 +118,7 @@ impl ProfilerCollector {
 
         for scope in scopes {
             // Look up cached strings or compute and cache them
-            let (name, location) = self.get_or_cache_scope_strings(&scope.id);
+            let (name, title, location) = self.get_or_cache_scope_strings(&scope.id);
 
             // Parse children
             let children = if scope.child_begin_position < scope.child_end_position {
@@ -136,8 +143,9 @@ impl ProfilerCollector {
 
             result.push(ProfileScope {
                 id: format!("{}", scope.id.0),
-                name,     // Pass Arc<str> directly - no allocation
-                location, // Pass Arc<str> directly - no allocation
+                name,
+                title,
+                location,
                 start_ns: scope.record.start_ns,
                 duration_ns: scope.record.duration_ns,
                 depth,
@@ -150,10 +158,10 @@ impl ProfilerCollector {
 
     /// Get or compute and cache scope name and location strings
     /// This avoids repeated string allocations for the same scope ID across frames
-    fn get_or_cache_scope_strings(&mut self, scope_id: &ScopeId) -> (Arc<str>, Arc<str>) {
+    fn get_or_cache_scope_strings(&mut self, scope_id: &ScopeId) -> ScopeStrings {
         // Check cache first (fast path)
         if let Some(cached) = self.string_cache.get(scope_id) {
-            return (cached.0.clone(), cached.1.clone());
+            return cached.clone();
         }
 
         // Compute strings (slow path - only happens once per unique scope)
@@ -173,9 +181,10 @@ impl ProfilerCollector {
             };
 
         // Cache for future use
-        self.string_cache
-            .insert(*scope_id, (name.clone(), location.clone()));
-        (name, location)
+        let title = Arc::from(plain_name(&name));
+        let strings = (name, title, location);
+        self.string_cache.insert(*scope_id, strings.clone());
+        strings
     }
 }
 

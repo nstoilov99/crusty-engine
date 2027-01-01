@@ -35,14 +35,6 @@ impl App {
         self.editor.ui.crusty_dock.open_tab(EditorTab::Table(key));
     }
 
-    /// The table whose tab in the main window has the keys.
-    pub(super) fn active_table_key(&self) -> Option<String> {
-        let key = self.edit_target_document()?;
-        let key = key.strip_prefix("table:")?.to_string();
-        let is_open = self.editor.scene.table_editors.contains_key(&key);
-        is_open.then_some(key)
-    }
-
     pub(super) fn table_edit(&mut self, key: &str, action: EditorAction) {
         let Some(table) = self.editor.scene.table_editors.get_mut(key) else {
             return;
@@ -77,16 +69,13 @@ impl App {
     }
 
     /// What the tabs of tables had to say in this frame, and which want to be saved.
-    pub(super) fn after_table_panels(&mut self, saves: Vec<String>) {
+    pub(super) fn after_table_panels(&mut self) {
         let messages = &mut self.editor.console.messages;
         for (key, table) in &mut self.editor.scene.table_editors {
             messages.extend(table.messages.drain(..).map(|message| match message {
                 Ok(done) => LogMessage::info(done),
                 Err(wrong) => LogMessage::warning(format!("Table '{key}': {wrong}")),
             }));
-        }
-        for key in saves {
-            self.save_document(SecondaryWindowKind::Table, &key);
         }
         let play = &self.editor.ui.settings.prefs.play;
         let server = match local_port(&play.host) {
@@ -104,7 +93,7 @@ impl App {
                 table.publish = Some(match (&server, refused.first()) {
                     (Err(why), _) => Err(why.clone()),
                     (_, Some(why)) => Err(format!("The server would refuse it: {why}")),
-                    (Ok(_), None) => Ok(()),
+                    (Ok(_), None) => Ok(play.host.clone()),
                 });
                 is_wanted = std::mem::take(&mut table.wants_publish);
             }
@@ -128,7 +117,7 @@ impl App {
         }
     }
 
-    /// Says how Publish Data ended.
+    /// Says how Publish to Server ended.
     pub(super) fn poll_data(&mut self) {
         let Some((rx, before)) = &self.data_rx else {
             return;
@@ -163,7 +152,13 @@ impl App {
                 }),
         );
         match result {
-            Ok(()) if is_as_before => toasts.success("The server has the saved abilities"),
+            Ok(()) if is_as_before => {
+                toasts.success("The server has the saved abilities");
+                // The tab says so beside its key, until a row changes.
+                if let Some(table) = self.editor.scene.table_editors.get_mut(Ability::PATH) {
+                    table.set_published();
+                }
+            }
             Ok(()) => {
                 let text = "The abilities were saved again meanwhile: publish them once more";
                 messages.push(LogMessage::warning(text));
@@ -178,8 +173,10 @@ impl App {
                 let lines = why.lines();
                 let lines = lines.map(|line| line.strip_prefix("error: ").unwrap_or(line));
                 let why = lines.collect::<Vec<_>>().join("\n");
-                messages.push(LogMessage::error(format!("Publish Data failed: {why}")));
-                toasts.error("Publish Data failed: see the console");
+                messages.push(LogMessage::error(format!(
+                    "Publish to Server failed: {why}"
+                )));
+                toasts.error("Publish to Server failed: see the console");
             }
         }
     }

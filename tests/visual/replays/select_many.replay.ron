@@ -40,17 +40,17 @@
     (frame: 50, do: MoveTo(At(300, 400))),
     (frame: 51, do: Tap(key: KeyW)),
     (frame: 55, do: Capture("gizmo")),
-    (frame: 56, do: MoveTo(At(650, 361))),
+    (frame: 56, do: MoveTo(At(620, 344))),
     (frame: 57, do: MouseDown(Left)),
-    (frame: 58, do: MoveTo(At(690, 361))),
-    (frame: 59, do: MoveTo(At(740, 361))),
+    (frame: 58, do: MoveTo(At(660, 344))),
+    (frame: 59, do: MoveTo(At(710, 344))),
     (frame: 60, do: MouseUp(Left)),
     (frame: 64, do: Capture("moved")),
-    (frame: 64, do: AssertWidget(widget: "status/unsaved", text: "1 unsaved")),
+    (frame: 64, do: AssertWidget(widget: "status/unsaved", text: "Locomotion Demo unsaved")),
 
     // One undo for the whole drag, and the scene is as it was saved.
     (frame: 65, do: Tap(key: KeyZ, with: [ControlLeft])),
-    (frame: 69, do: AssertWidget(widget: "status/unsaved", text: "0 unsaved")),
+    (frame: 69, do: AssertWidget(widget: "status/unsaved", exists: false)),
     (frame: 69, do: AssertWidget(widget: "dock/hierarchy/entities/Character Rig", checked: true)),
     (frame: 70, do: Capture("undone")),
 ])

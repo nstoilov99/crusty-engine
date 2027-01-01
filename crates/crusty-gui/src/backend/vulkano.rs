@@ -62,6 +62,7 @@ use vulkano::render_pass::{
 use vulkano::shader::{ShaderModule, ShaderModuleCreateInfo, ShaderStages};
 use vulkano::sync::{AccessFlags, GpuFuture, PipelineStages};
 
+use crate::math::Rect;
 use crate::paint::{Mesh, TextureFilter, TextureId, Vertex};
 
 const UI_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ui.spv"));
@@ -777,10 +778,7 @@ impl UiRenderer {
             }
 
             let scissor = match draw.clip {
-                Some(rect) => Scissor {
-                    offset: [rect.min.x.max(0.0) as u32, rect.min.y.max(0.0) as u32],
-                    extent: [rect.width().max(0.0) as u32, rect.height().max(0.0) as u32],
-                },
+                Some(rect) => scissor_of(rect),
                 None => Scissor {
                     offset: [0, 0],
                     extent: [screen_size[0] as u32, screen_size[1] as u32],
@@ -1082,9 +1080,34 @@ fn vertex_input_for_ui_vertex() -> VertexInputState {
     state
 }
 
+/// Both ends go to whole pixels. A width that is cut off on its own would lose the last column
+/// of what starts between two pixels.
+fn scissor_of(clip: Rect) -> Scissor {
+    let [left, top] = [clip.min.x, clip.min.y].map(|at| at.max(0.0) as u32);
+    let [right, bottom] = [clip.max.x, clip.max.y].map(|at| at.max(0.0).round() as u32);
+    Scissor {
+        offset: [left, top],
+        extent: [right.saturating_sub(left), bottom.saturating_sub(top)],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::Pos2;
+
+    #[test]
+    fn a_clip_between_two_pixels_keeps_its_last_column() {
+        let clip = |from: f32, to: f32| {
+            let at = Rect::from_min_max(Pos2::new(from, 0.0), Pos2::new(to, 10.0));
+            let scissor = scissor_of(at);
+            (scissor.offset[0], scissor.extent[0])
+        };
+        assert_eq!(clip(1250.4, 1592.0), (1250, 342));
+        assert_eq!(clip(10.0, 20.0), (10, 10));
+        assert_eq!(clip(-5.0, 20.0), (0, 20));
+        assert_eq!(clip(20.0, 10.0), (20, 0));
+    }
 
     #[test]
     fn some_letters_more_fit_in_the_same_arena() {

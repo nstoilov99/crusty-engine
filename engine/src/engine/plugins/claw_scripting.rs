@@ -39,9 +39,10 @@ impl EnginePlugin for ClawScriptingPlugin {
     fn manifest(&self) -> PluginManifest {
         PluginManifest::new("claw_scripting", "Claw Scripting")
             .with_description(
-                "Runs .claw scripts attached to entities and reloads them when they are saved. \
-                 A prototype: it needs the Rust compiler on this machine.",
+                "Runs the .claw scripts of your objects. A script that you save is used at once. \
+                 This is a prototype: it needs the Rust compiler on this computer.",
             )
+            .with_stops("The .claw scripts of your objects do nothing any more.")
             .with_author("rust-engine")
             .with_origin(PluginOrigin::Engine)
             // Until exported games carry their scripts compiled in.

@@ -1,19 +1,19 @@
 // While the game runs the Inspector shows what it does. Its values can be changed until it
-// stops, and a component that is closed says what it is in one line.
+// stops, which asks what to keep, and a component that is closed says what it is in one line.
 (steps: [
     (frame: 3, do: Click(widget: "dock/hierarchy/entities/Player")),
     (frame: 6, do: Tap(key: F5)),
     (frame: 40, do: KeyDown(KeyW)),
     (frame: 74, do: AssertWidget(widget: "dock/inspector/Live/Character Movement/Grounded", checked: true)),
     (frame: 74, do: AssertWidget(widget: "dock/inspector/Live/Character Movement/Speed", text: "1.6 m/s")),
-    (frame: 74, do: AssertWidget(widget: "dock/inspector/add component", exists: false)),
+    (frame: 74, do: AssertWidget(widget: "dock/inspector/add component", enabled: false)),
     (frame: 75, do: Capture("runs")),
     (frame: 76, do: KeyUp(KeyW)),
     (frame: 77, do: Tap(key: F8)),
     // The end of the row, where an eye is while the game does not run.
     (frame: 79, do: Click(widget: "dock/hierarchy/entities/Floor/visible")),
     (frame: 82, do: Tap(key: F6)),
-    (frame: 86, do: AssertWidget(widget: "dock/inspector/state", text: "Paused")),
+    (frame: 86, do: AssertWidget(widget: "dock/inspector/playing", text: "Changes last until Stop")),
     // The floor goes down at once, also while the game is paused.
     (frame: 87, do: Click(widget: "dock/inspector/Transform/Position/z")),
     (frame: 89, do: Tap(key: KeyA, with: [ControlLeft])),
@@ -22,8 +22,8 @@
     (frame: 93, do: AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "-3.0")),
     (frame: 94, do: Click(widget: "dock/inspector/Mesh Renderer")),
     (frame: 97, do: Click(widget: "dock/inspector/Rigid Body")),
-    (frame: 100, do: MoveTo(Widget("dock/inspector/state"))),
-    (frame: 103, do: AssertWidget(widget: "dock/inspector/Rigid Body/summary")),
-    (frame: 104, do: AssertWidget(widget: "status/unsaved", text: "0 unsaved")),
+    (frame: 100, do: MoveTo(Widget("dock/inspector/playing"))),
+    (frame: 103, do: AssertWidget(widget: "dock/inspector/Rigid Body/state")),
+    (frame: 104, do: AssertWidget(widget: "status/unsaved", exists: false)),
     (frame: 104, do: Capture("paused")),
 ])

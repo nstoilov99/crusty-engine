@@ -223,6 +223,44 @@ impl AudioEngine {
         Ok(())
     }
 
+    /// Whether the preview runs, and the second that is heard. `None` once it is at its end.
+    pub fn preview(&self) -> Option<(bool, f64)> {
+        use kira::sound::PlaybackState as Is;
+        let handle = self.preview_handle.as_ref()?;
+        let runs = match handle.state() {
+            Is::Stopped => return None,
+            Is::Playing | Is::Resuming => true,
+            _ => false,
+        };
+        Some((runs, handle.position()))
+    }
+
+    pub fn pause_preview(&mut self) {
+        if let Some(handle) = &mut self.preview_handle {
+            handle.pause(Tween::default());
+        }
+    }
+
+    pub fn resume_preview(&mut self) {
+        if let Some(handle) = &mut self.preview_handle {
+            handle.resume(Tween::default());
+        }
+    }
+
+    /// Goes to this second.
+    pub fn seek_preview(&mut self, to: f64) {
+        if let Some(handle) = &mut self.preview_handle {
+            handle.seek_to(to);
+        }
+    }
+
+    pub fn set_preview(&mut self, is_looped: bool, volume_db: f32) {
+        if let Some(handle) = &mut self.preview_handle {
+            handle.set_loop_region(is_looped.then(|| kira::sound::Region::from(0.0..)));
+            handle.set_volume(volume_db, Tween::default());
+        }
+    }
+
     /// Stop the current preview.
     pub fn stop_preview(&mut self) {
         if let Some(ref mut handle) = self.preview_handle {
@@ -232,16 +270,6 @@ impl AudioEngine {
             });
         }
         self.preview_handle = None;
-    }
-
-    /// Whether a preview is currently playing.
-    pub fn is_preview_playing(&self) -> bool {
-        self.preview_handle.as_ref().is_some_and(|h| {
-            matches!(
-                h.state(),
-                kira::sound::PlaybackState::Playing | kira::sound::PlaybackState::Pausing
-            )
-        })
     }
 
     /// Mutable access to the underlying Kira manager (for advanced use).

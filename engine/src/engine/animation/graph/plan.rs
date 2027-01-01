@@ -161,6 +161,54 @@ pub const GRAPH_PROP: &str = "graph";
 /// `graph` and `clip`: tree region > `graph` > `space` > `clip`.
 pub const SPACE_PROP: &str = "space";
 
+/// The kinds of file that a state can play. Of those it has a file for, a later one wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StateSource {
+    Clip,
+    BlendSpace,
+    Graph,
+}
+
+impl StateSource {
+    pub const ALL: [Self; 3] = [Self::Clip, Self::BlendSpace, Self::Graph];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Clip => "Clip",
+            Self::BlendSpace => "Blend Space",
+            Self::Graph => "Graph",
+        }
+    }
+
+    /// The property with its file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Clip => CLIP_PROP,
+            Self::BlendSpace => SPACE_PROP,
+            Self::Graph => GRAPH_PROP,
+        }
+    }
+
+    /// Of the three, which have a row of their own.
+    pub fn of_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|it| it.key() == key)
+    }
+
+    /// What the state `n` plays. Without any file it is the kind whose property is there and
+    /// empty: that is how a graph says "a blend space, which is not chosen yet".
+    pub fn of(n: &NodeInst) -> Self {
+        let strongest = |is: &dyn Fn(Self) -> bool| Self::ALL.into_iter().rev().find(|it| is(*it));
+        strongest(&|it| it.file(n).is_some())
+            .or_else(|| strongest(&|it| n.properties.contains_key(it.key())))
+            .unwrap_or(Self::Clip)
+    }
+
+    /// The path of the file of this kind that the state `n` has.
+    pub fn file(self, n: &NodeInst) -> Option<&str> {
+        str_prop(&n.properties, self.key()).filter(|path| !path.trim().is_empty())
+    }
+}
+
 /// Transition properties. `duration` is the crossfade length in seconds
 /// (default 0.0 = instant); `priority` orders evaluation when several rules
 /// pass — **lower value wins**, ties broken by node id, so resolution is
@@ -919,8 +967,8 @@ fn compile_machine(
     let mut nested_params: Vec<(String, ParamDecl)> = Vec::new();
     for n in doc.nodes.iter().filter(|n| n.type_id == ANIM_STATE_TYPE_ID) {
         let name = n.title.clone().unwrap_or_else(|| format!("State {}", n.id));
-        let nested = str_prop(&n.properties, GRAPH_PROP).filter(|s| !s.trim().is_empty());
-        let space = str_prop(&n.properties, SPACE_PROP).filter(|s| !s.trim().is_empty());
+        let nested = StateSource::Graph.file(n);
+        let space = StateSource::BlendSpace.file(n);
         let source = match doc.regions.get(&n.id).filter(|r| !r.nodes.is_empty()) {
             Some(region) => PoseSource::Tree(compile_tree(region, &name, parameters)?),
             None if nested.is_some() => {
@@ -959,15 +1007,14 @@ fn compile_machine(
                 load,
             )?)),
             None => {
-                let clip = str_prop(&n.properties, CLIP_PROP)
-                    .filter(|s| !s.trim().is_empty())
-                    .ok_or_else(|| {
-                        format!(
-                            "state '{name}' names no clip (property `{CLIP_PROP}`), nested \
-                             graph (property `{GRAPH_PROP}`) or blend space (property \
-                             `{SPACE_PROP}`), and has no blend tree"
-                        )
-                    })?;
+                let source = StateSource::of(n);
+                let clip = StateSource::Clip.file(n).ok_or_else(|| {
+                    format!(
+                        "state '{name}' names no {} (property `{}`) and has no blend tree",
+                        source.label().to_lowercase(),
+                        source.key()
+                    )
+                })?;
                 PoseSource::Tree(PlanTree::Clip(PlanClip {
                     clip: crate::engine::scripting::normalize_graph_path(clip),
                     clip_name: str_prop(&n.properties, CLIP_NAME_PROP)

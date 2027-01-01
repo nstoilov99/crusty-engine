@@ -100,6 +100,16 @@ impl<E: ReversibleEdit> EditStack<E> {
         Some(desc)
     }
 
+    /// The edit that an undo would take back, and the one that a redo would do again: to
+    /// say more about it than its description does.
+    pub fn next_undo(&self) -> Option<&E> {
+        self.undo.last()
+    }
+
+    pub fn next_redo(&self) -> Option<&E> {
+        self.redo.last()
+    }
+
     pub fn undo_description(&self) -> Option<String> {
         self.undo.last().map(E::description)
     }

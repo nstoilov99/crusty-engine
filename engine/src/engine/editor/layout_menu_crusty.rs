@@ -1,10 +1,10 @@
-//! The layout menu at the right end of the menu bar, and the dialog that asks
+//! The layout menu at the right end of the top row, and the dialog that asks
 //! for the name of a layout.
 
 use crusty_gui::context::Ui;
 use crusty_gui::math::{Pos2, Rect, Vec2};
 use crusty_gui::text::Elide;
-use crusty_gui::widgets::{Button, Popup};
+use crusty_gui::widgets::{Button, Popup, MENU_WIDTH};
 
 use super::dialogs_crusty::{name_dialog, NameAnswer, NameState};
 use super::dock_crusty::{CrustyDockLayout, LayoutName, NameClash, ReadyLayout};
@@ -12,44 +12,53 @@ use super::menu_bar::MenuAction;
 
 const BUTTON_H: f32 = 24.0;
 const MARGIN: f32 = 8.0;
-const MENU_W: f32 = 220.0;
 /// The widest a layout's name gets on the button.
 const NAME_W: f32 = 160.0;
 
 /// `bar` is the menu bar and `menus_end` where its menus end: without the room
 /// beside them there is no button. The View menu can still reset the layout.
+/// Returns where the button begins, or the end of the bar without one.
 pub fn layout_menu(
     ui: &mut Ui,
     bar: Rect,
     menus_end: f32,
     dock: &CrustyDockLayout,
     action: &mut MenuAction,
-) {
+) -> f32 {
     let current = dock.current_layout();
     let size = ui.style().fonts.body;
     let name = ui
         .painter()
         .elide(current.label(), size, NAME_W, Elide::End);
-    let button = Button::new(format!("Layout: {name}"))
-        .ghost()
-        .caret()
-        .takes_focus(false)
-        .tooltip("Where the panels are, for this kind of document");
-    let size = Vec2::new(button.desired_size(ui).x, BUTTON_H);
+    let button = |name: &str| {
+        Button::new(format!("Layout: {name}"))
+            .caret()
+            .takes_focus(false)
+            // The last stop of the menu bar: Right goes to it from Help.
+            .tab_stop()
+            .tooltip("Layout\nWhere the panels are, for this kind of document.")
+    };
+    // As wide for each ready layout: the search beside it stays where it is.
+    let names = ReadyLayout::ALL.map(ReadyLayout::label).into_iter();
+    let widths = names
+        .chain([&*name])
+        .map(|it| button(it).desired_size(ui).x);
+    let size = Vec2::new(widths.fold(0.0, f32::max), BUTTON_H);
     let min = Pos2::new(bar.max.x - MARGIN - size.x, bar.center().y - BUTTON_H * 0.5);
     let popup = ui.alloc_id("layout_popup");
     if min.x < menus_end + MARGIN {
         Popup::close(ui, popup);
-        return;
+        return bar.max.x;
     }
     let rect = Rect::from_min_size(min, size);
     ui.name_next("layout");
-    if button.at(rect).show(ui).clicked {
+    if button(&name).at(rect).show(ui).clicked {
         Popup::toggle(ui, popup);
     }
     ui.named("layout", |ui| {
-        Popup::new(popup, rect, MENU_W).show(ui, |ui| layout_rows(ui, dock, &current, action));
+        Popup::new(popup, rect, MENU_WIDTH).show(ui, |ui| layout_rows(ui, dock, &current, action));
     });
+    rect.min.x
 }
 
 fn layout_rows(
@@ -67,32 +76,36 @@ fn layout_rows(
         row(ui, &LayoutName::Ready(ready), action);
     }
     ui.separator();
-    if ui.menu_item("Save layout as...") {
+    if ui.menu_item("Save Layout As\u{2026}") {
         *action = MenuAction::SaveLayoutAs;
     }
-    if ui.menu_item("Reset this layout") {
+    if ui.menu_item("Reset This Layout") {
         *action = MenuAction::ResetLayout;
     }
+    let own = dock.own_layouts();
+    if own.len() > 0 {
+        // After the commands, since they scroll when there are many.
+        ui.separator();
+        ui.menu_list(own, |ui, name| {
+            // Under a name of its own: a layout may be called "Reset This Layout".
+            ui.named("own", |ui| {
+                row(ui, &LayoutName::Own(name.to_string()), action);
+            });
+        });
+    }
+    // What destroys comes last, after a line. Not in red: it asks first.
+    ui.separator();
+    if ui.menu_item("Reset All Layouts\u{2026}") {
+        *action = MenuAction::ResetAllLayouts;
+    }
     if let LayoutName::Own(name) = current {
-        if ui.menu_item("Delete this layout") {
+        if ui.menu_item_danger("Delete This Layout", None, None) {
             *action = MenuAction::DeleteLayout(name.clone());
         }
     }
-    let own = dock.own_layouts();
-    if own.len() == 0 {
-        return;
-    }
-    // Last, since they scroll when there are many.
-    ui.separator();
-    ui.menu_list(own, |ui, name| {
-        // Under a name of its own: a layout may be called "Reset this layout".
-        ui.named("own", |ui| {
-            row(ui, &LayoutName::Own(name.to_string()), action);
-        });
-    });
 }
 
-/// "Save layout as...": the name being typed.
+/// "Save Layout As…": the name being typed.
 pub struct SaveLayoutDialog {
     pub name: String,
     just_opened: bool,
@@ -125,7 +138,7 @@ pub fn save_layout_panel(
 ) -> Option<SaveLayoutAnswer> {
     let answer = name_dialog(
         ui,
-        ["Save Layout As", "Save", "Name:"],
+        ["Save Layout As", "Save", "Name"],
         dialog,
         |dialog| (&mut dialog.name, &mut dialog.just_opened),
         |dialog| match dock.name_clash(&dialog.name) {
@@ -136,7 +149,11 @@ pub fn save_layout_panel(
                 ready.label()
             )),
             Some(NameClash::Own(own)) => {
-                NameState::Taken(format!("There is a layout called {own}. Replace it?"))
+                let mut number = 1;
+                while dock.name_clash(&format!("{own}_{number}")).is_some() {
+                    number += 1;
+                }
+                NameState::Taken(format!("{own}_{number}"))
             }
         },
     )?;

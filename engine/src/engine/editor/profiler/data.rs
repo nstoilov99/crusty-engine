@@ -3,7 +3,7 @@
 //! Defines the structures for storing and representing profiling data
 //! extracted from puffin.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use super::tracy::TracyState;
@@ -16,6 +16,8 @@ pub struct ProfileScope {
     pub id: String,
     /// Display name of the scope (Arc<str> for cheap cloning from cache)
     pub name: Arc<str>,
+    /// The same in words, as the panel shows it
+    pub title: Arc<str>,
     /// Source location (file:line) (Arc<str> for cheap cloning from cache)
     pub location: Arc<str>,
     /// Start time in nanoseconds relative to frame start
@@ -55,7 +57,9 @@ impl ProfileScope {
 
     /// Check if this scope matches a filter string (case-insensitive)
     pub fn matches_filter(&self, filter_lower: &str) -> bool {
-        self.name.as_ref().to_lowercase().contains(filter_lower)
+        filter_lower.is_empty()
+            || self.name.as_ref().to_lowercase().contains(filter_lower)
+            || self.title.as_ref().to_lowercase().contains(filter_lower)
             || self.location.as_ref().to_lowercase().contains(filter_lower)
     }
 
@@ -116,6 +120,9 @@ pub struct ProfileFrame {
     pub total_scopes: usize,
     /// Approximate memory size of this frame's data
     pub data_size_bytes: usize,
+    /// What the runtime counted when the frame was recorded
+    pub render_counters: Option<RenderCounters>,
+    pub resource_counters: Option<ResourceCounters>,
 }
 
 impl ProfileFrame {
@@ -127,39 +134,6 @@ impl ProfileFrame {
     /// Get thread count
     pub fn thread_count(&self) -> usize {
         self.threads.len()
-    }
-}
-
-/// Aggregated scope statistics for table view
-#[derive(Clone, Debug)]
-pub struct ScopeStats {
-    /// Scope identifier
-    pub id: String,
-    /// Display name (Arc<str> for cheap cloning from ProfileScope)
-    pub name: Arc<str>,
-    /// Source location (Arc<str> for cheap cloning from ProfileScope)
-    pub location: Arc<str>,
-    /// Number of calls
-    pub call_count: usize,
-    /// Total time across all calls (ns)
-    pub total_time_ns: i64,
-    /// Mean time per call (ns)
-    pub mean_time_ns: i64,
-    /// Maximum time for any single call (ns)
-    pub max_time_ns: i64,
-}
-
-impl ScopeStats {
-    pub fn total_time_ms(&self) -> f64 {
-        self.total_time_ns as f64 / 1_000_000.0
-    }
-
-    pub fn mean_time_ms(&self) -> f64 {
-        self.mean_time_ns as f64 / 1_000_000.0
-    }
-
-    pub fn max_time_ms(&self) -> f64 {
-        self.max_time_ns as f64 / 1_000_000.0
     }
 }
 
@@ -180,47 +154,46 @@ pub enum FrameHistoryMode {
     Slowest, // Sorted by duration, slowest first
 }
 
-/// Frame bar scale mode for frame history chart
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum FrameBarScale {
-    #[default]
-    Fixed, // Fixed 50ms scale (good for comparing across time)
-    Auto, // Auto-scale to max visible frame (good for seeing detail)
-}
-
-/// Profiler settings
-#[derive(Clone, Debug)]
+/// Live preferences shared by the timeline and the frame history.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ProfilerSettings {
     /// Grid line spacing in milliseconds
     pub grid_spacing_ms: f32,
-    /// Duration threshold for "fast" scopes (green)
-    pub fast_threshold_ms: f32,
-    /// Duration threshold for "warning" scopes (yellow)
+    /// A call that takes longer is marked as slow.
     pub warning_threshold_ms: f32,
-    /// Duration threshold for "slow" scopes (orange/red)
+    /// The budget of a frame: what is over it is red.
     pub slow_threshold_ms: f32,
     /// Number of sub-divisions between major grid lines (0 = no sub-grid)
     pub sub_grid_divisions: u8,
     /// Maximum frames to keep in history (default: 300)
     pub history_capacity: usize,
-    /// Maximum bars to show in frame history chart (0 = auto based on width)
+    /// Maximum bars to show in frame history chart, as far as they have room
     pub max_display_bars: usize,
-    /// Frame bar scale mode for frame history chart
-    pub frame_bar_scale: FrameBarScale,
 }
 
 impl Default for ProfilerSettings {
     fn default() -> Self {
         Self {
             grid_spacing_ms: 1.0,
-            fast_threshold_ms: 1.0,
             warning_threshold_ms: 5.0,
-            slow_threshold_ms: 16.67, // 60 FPS budget
-            sub_grid_divisions: 4,    // 4 sub-divisions by default
+            slow_threshold_ms: super::budget::FRAME_BUDGET.total_budget_ms as f32, // 60 FPS budget
+            sub_grid_divisions: 4, // 4 sub-divisions by default
             history_capacity: 300,
             max_display_bars: 300, // Show up to 300 bars at a time
-            frame_bar_scale: FrameBarScale::default(),
         }
+    }
+}
+
+impl ProfilerSettings {
+    pub(in crate::engine::editor) fn valid(&self) -> bool {
+        (100..=10_000).contains(&self.history_capacity)
+            && (50..=500).contains(&self.max_display_bars)
+            && [0.1, 0.5, 1.0, 2.0, 5.0, 10.0].contains(&self.grid_spacing_ms)
+            && [0, 2, 4, 5, 10].contains(&self.sub_grid_divisions)
+            && self.warning_threshold_ms >= 0.1
+            && self.slow_threshold_ms >= self.warning_threshold_ms + 0.1
+            && self.slow_threshold_ms <= 1000.0
     }
 }
 
@@ -288,6 +261,7 @@ pub enum SortColumn {
     Name,
     #[default]
     TotalTime,
+    SelfTime,
     CallCount,
     MeanTime,
     MaxTime,
@@ -308,6 +282,9 @@ pub struct ProfilerState {
     pub is_paused: bool,
     /// Ring buffer of recent frames
     pub frame_history: VecDeque<Arc<ProfileFrame>>,
+    /// Undo is available until the new recording fills the buffer.
+    cleared: VecDeque<Arc<ProfileFrame>>,
+    cleared_selection: Option<usize>,
     /// Currently selected frame index (into frame_history)
     pub selected_frame_index: Option<usize>,
     /// Current view mode
@@ -316,6 +293,13 @@ pub struct ProfilerState {
     pub filter_text: String,
     /// Set of collapsed thread names
     pub collapsed_threads: HashSet<String>,
+    /// Threads that show all their rows, also where there is no room for them
+    pub unfolded_threads: HashSet<String>,
+    /// The most rows that a thread had while frames are recorded: a call that is wide enough in
+    /// every other frame would make the lanes jump
+    pub rows_seen: HashMap<String, usize>,
+    /// Calls of the table whose own calls are put away: paths of the call tree
+    pub folded_calls: HashSet<String>,
     /// Profiler settings
     pub settings: ProfilerSettings,
     /// Flamegraph pan offset (in ms)
@@ -330,28 +314,18 @@ pub struct ProfilerState {
     pub sort_column: SortColumn,
     /// Table sort direction
     pub sort_direction: SortDirection,
-    /// Show settings popup
-    pub show_settings: bool,
     /// Show info/help popup
     pub show_info: bool,
     /// Breadcrumb navigation path for zoom history
     pub breadcrumb_path: Vec<BreadcrumbItem>,
-    /// Cached scope stats for table view (avoids recalculating every frame)
-    cached_stats: Option<Vec<ScopeStats>>,
-    /// Frame number when stats were last calculated
-    stats_frame_number: Option<u64>,
-    /// Filter text when stats were last calculated
-    stats_filter_text: String,
-    /// Sort column when stats were last calculated
-    stats_sort_column: SortColumn,
-    /// Sort direction when stats were last calculated
-    stats_sort_direction: SortDirection,
     /// Cached frame statistics (avg/min/max)
     cached_frame_stats: Option<FrameStatistics>,
     /// Frame number of newest frame when stats were last calculated
     frame_stats_last_frame_number: Option<u64>,
     /// Scroll offset for frame history (0 = show newest frames)
     pub frame_history_scroll: usize,
+    /// The history has to bring the selected frame into view, once
+    pub shows_selected_frame: bool,
     /// Frame history display mode (Live = chronological, Slowest = sorted by duration)
     pub frame_history_mode: FrameHistoryMode,
     /// Tracy profiler state
@@ -359,9 +333,9 @@ pub struct ProfilerState {
     /// Show Tracy popup window
     pub show_tracy_popup: bool,
     /// Latest frame-level render counters supplied by the runtime.
-    pub latest_render_counters: RenderCounters,
+    pub latest_render_counters: Option<RenderCounters>,
     /// Latest scene-level resource counters supplied by the runtime.
-    pub latest_resource_counters: ResourceCounters,
+    pub latest_resource_counters: Option<ResourceCounters>,
 }
 
 impl Default for ProfilerState {
@@ -370,10 +344,15 @@ impl Default for ProfilerState {
         Self {
             is_paused: false,
             frame_history: VecDeque::with_capacity(settings.history_capacity),
+            cleared: VecDeque::new(),
+            cleared_selection: None,
             selected_frame_index: None,
             current_view: ProfilerView::default(),
             filter_text: String::new(),
             collapsed_threads: HashSet::new(),
+            unfolded_threads: HashSet::new(),
+            rows_seen: HashMap::new(),
+            folded_calls: HashSet::new(),
             settings,
             flamegraph_pan_ms: 0.0,
             flamegraph_zoom: 1.0,
@@ -381,34 +360,38 @@ impl Default for ProfilerState {
             scroll_offset_y: 0.0,
             sort_column: SortColumn::default(),
             sort_direction: SortDirection::default(),
-            show_settings: false,
             show_info: false,
             breadcrumb_path: Vec::new(),
-            cached_stats: None,
-            stats_frame_number: None,
-            stats_filter_text: String::new(),
-            stats_sort_column: SortColumn::default(),
-            stats_sort_direction: SortDirection::default(),
             cached_frame_stats: None,
             frame_stats_last_frame_number: None,
             frame_history_scroll: 0,
+            shows_selected_frame: false,
             frame_history_mode: FrameHistoryMode::default(),
             tracy_state: TracyState::new(),
             show_tracy_popup: false,
-            latest_render_counters: RenderCounters::default(),
-            latest_resource_counters: ResourceCounters::default(),
+            latest_render_counters: None,
+            latest_resource_counters: None,
         }
     }
 }
 
 impl ProfilerState {
     /// Add a new frame to the history
-    pub fn push_frame(&mut self, frame: Arc<ProfileFrame>) {
+    pub fn push_frame(&mut self, mut frame: Arc<ProfileFrame>) {
         if self.is_paused {
             return;
         }
+        // Nobody else has a frame that is new.
+        if let Some(frame) = Arc::get_mut(&mut frame) {
+            frame.render_counters = self.latest_render_counters.clone();
+            frame.resource_counters = self.latest_resource_counters.clone();
+        }
 
         self.frame_history.push_back(frame);
+
+        if self.frame_history.len() >= self.settings.history_capacity {
+            self.cleared.clear();
+        }
 
         // Trim to capacity
         while self.frame_history.len() > self.settings.history_capacity {
@@ -434,25 +417,47 @@ impl ProfilerState {
 
     /// Clear all frame history
     pub fn clear(&mut self) {
-        self.frame_history.clear();
+        self.cleared = std::mem::take(&mut self.frame_history);
+        self.cleared_selection = self.selected_frame_index;
+        self.reset_flamegraph_view();
+        self.frame_history_scroll = 0;
         self.selected_frame_index = None;
+    }
+
+    pub fn cleared_count(&self) -> usize {
+        self.cleared.len()
+    }
+
+    pub fn undo_clear(&mut self) {
+        if self.cleared.is_empty() {
+            return;
+        }
+        let offset = self.cleared.len();
+        self.cleared.append(&mut self.frame_history);
+        self.frame_history = std::mem::take(&mut self.cleared);
+        self.selected_frame_index = self
+            .selected_frame_index
+            .map(|i| i + offset)
+            .or(self.cleared_selection);
+        self.resize_history(self.settings.history_capacity);
     }
 
     /// Resize the history capacity
     /// Trims oldest frames if new capacity is smaller than current history size
     pub fn resize_history(&mut self, new_capacity: usize) {
         self.settings.history_capacity = new_capacity;
-        // Trim if current history exceeds new capacity
+        let removed = self.frame_history.len().saturating_sub(new_capacity);
         while self.frame_history.len() > new_capacity {
             self.frame_history.pop_front();
         }
         // Invalidate stats cache since history changed
         self.cached_frame_stats = None;
-        // Adjust selected frame index if it's now out of bounds
-        if let Some(idx) = self.selected_frame_index {
-            if idx >= self.frame_history.len() {
-                self.selected_frame_index = self.frame_history.len().checked_sub(1);
+        if let Some(index) = self.selected_frame_index {
+            if index < removed {
+                self.reset_flamegraph_view();
             }
+            self.selected_frame_index =
+                (!self.frame_history.is_empty()).then_some(index.saturating_sub(removed));
         }
     }
 
@@ -475,6 +480,12 @@ impl ProfilerState {
     /// Toggle pause state
     pub fn toggle_pause(&mut self) {
         self.is_paused = !self.is_paused;
+        if !self.is_paused {
+            self.reset_flamegraph_view();
+            self.frame_history_mode = FrameHistoryMode::Live;
+            self.selected_frame_index = self.frame_history.len().checked_sub(1);
+            self.frame_history_scroll = 0;
+        }
     }
 
     /// Reset flamegraph view to fit all content
@@ -512,118 +523,12 @@ impl ProfilerState {
         }
     }
 
-    /// Calculate scope statistics for the selected frame
-    pub fn calculate_scope_stats(&self) -> Vec<ScopeStats> {
-        let Some(frame) = self.selected_frame() else {
-            return Vec::new();
-        };
-
-        use std::collections::HashMap;
-        let mut stats_map: HashMap<String, ScopeStats> = HashMap::new();
-
-        fn collect_stats(scope: &ProfileScope, stats_map: &mut HashMap<String, ScopeStats>) {
-            let key = format!("{}:{}", scope.location, scope.name);
-            let entry = stats_map.entry(key).or_insert_with(|| ScopeStats {
-                id: scope.id.clone(),
-                name: scope.name.clone(),
-                location: scope.location.clone(),
-                call_count: 0,
-                total_time_ns: 0,
-                mean_time_ns: 0,
-                max_time_ns: 0,
-            });
-
-            entry.call_count += 1;
-            entry.total_time_ns += scope.duration_ns;
-            entry.max_time_ns = entry.max_time_ns.max(scope.duration_ns);
-
-            for child in &scope.children {
-                collect_stats(child, stats_map);
-            }
-        }
-
-        for thread in &frame.threads {
-            for scope in &thread.scopes {
-                collect_stats(scope, &mut stats_map);
-            }
-        }
-
-        // Calculate means
-        let mut stats: Vec<ScopeStats> = stats_map
-            .into_values()
-            .map(|mut s| {
-                s.mean_time_ns = s.total_time_ns / s.call_count as i64;
-                s
-            })
-            .collect();
-
-        // Apply filter
-        if !self.filter_text.is_empty() {
-            let filter_lower = self.filter_text.to_lowercase();
-            stats.retain(|s| {
-                s.name.as_ref().to_lowercase().contains(&filter_lower)
-                    || s.location.as_ref().to_lowercase().contains(&filter_lower)
-            });
-        }
-
-        // Sort
-        match self.sort_column {
-            SortColumn::Location => stats.sort_by(|a, b| a.location.cmp(&b.location)),
-            SortColumn::Name => stats.sort_by(|a, b| a.name.cmp(&b.name)),
-            SortColumn::TotalTime => stats.sort_by_key(|a| a.total_time_ns),
-            SortColumn::CallCount => stats.sort_by_key(|a| a.call_count),
-            SortColumn::MeanTime => stats.sort_by_key(|a| a.mean_time_ns),
-            SortColumn::MaxTime => stats.sort_by_key(|a| a.max_time_ns),
-        }
-
-        if self.sort_direction == SortDirection::Descending {
-            stats.reverse();
-        }
-
-        stats
-    }
-
-    /// Get cached scope stats, recalculating only when needed
-    /// This avoids the expensive HashMap + sort operations every frame
-    /// Returns a slice reference to avoid cloning the entire Vec
-    pub fn get_scope_stats(&mut self) -> &[ScopeStats] {
-        // Check if we need to recalculate
-        let needs_recalc = match self.selected_frame() {
-            Some(frame) => {
-                self.cached_stats.is_none()
-                    || self.stats_frame_number != Some(frame.frame_number)
-                    || self.stats_filter_text != self.filter_text
-                    || self.stats_sort_column != self.sort_column
-                    || self.stats_sort_direction != self.sort_direction
-            }
-            None => false, // No frame selected, return empty
-        };
-
-        if needs_recalc {
-            let stats = self.calculate_scope_stats();
-            if let Some(frame) = self.selected_frame() {
-                self.stats_frame_number = Some(frame.frame_number);
-            }
-            self.stats_filter_text = self.filter_text.clone();
-            self.stats_sort_column = self.sort_column;
-            self.stats_sort_direction = self.sort_direction;
-            self.cached_stats = Some(stats);
-        }
-
-        self.cached_stats.as_deref().unwrap_or(&[])
-    }
-
-    /// Invalidate the cached stats (call when sort/filter changes)
-    pub fn invalidate_stats_cache(&mut self) {
-        self.cached_stats = None;
-    }
-
     pub fn set_runtime_counters(
         &mut self,
-        render_counters: RenderCounters,
+        render_counters: Option<RenderCounters>,
         resource_counters: ResourceCounters,
     ) {
         self.latest_render_counters = render_counters;
-        self.latest_resource_counters = resource_counters;
+        self.latest_resource_counters = Some(resource_counters);
     }
 }

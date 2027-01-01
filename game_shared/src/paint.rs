@@ -229,6 +229,36 @@ impl Weights {
         })
     }
 
+    /// Whether it has some of a material from the number `layer` on.
+    pub fn uses_from(&self, layer: usize) -> bool {
+        has_layer_after(&self.0, layer)
+    }
+
+    /// Without the material `layer`: those after it have the number before theirs. The others
+    /// get its share by what they have there, as with the brush that erases, and where there is
+    /// none it is the first one. A place becomes the same in each sector that has it.
+    pub fn without(&self, layer: usize) -> Self {
+        Self(self.0.iter().map(|texel| without(*texel, layer)).collect())
+    }
+
+    /// One more material has the number `layer`, and those from there on have the next one.
+    /// Nothing is painted with it. The last of all has to be free.
+    pub fn with_gap(&self, layer: usize) -> Self {
+        Self(self.0.iter().map(|texel| with_gap(*texel, layer)).collect())
+    }
+
+    /// Of a sector that was `new` once, which `old` became: each place that is still so is as
+    /// in `old`, and the others are [`Self::with_gap`]. Also whether all were.
+    pub fn put_back(&self, layer: usize, old: &Self, new: &Self) -> (Self, bool) {
+        let each = self.0.iter().zip(old.0.iter().zip(&new.0));
+        let all = each.clone().all(|(now, (_, new))| now == new);
+        let texels = each.map(|(now, (old, new))| match now == new {
+            true => *old,
+            false => with_gap(*now, layer),
+        });
+        (Self(texels.collect()), all)
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
         to_bytes(*b"RWGT", &self.0)
     }
@@ -236,6 +266,33 @@ impl Weights {
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
         Ok(Self(read(*b"RWGT", bytes, SIDE * SIDE, "weights")?))
     }
+}
+
+fn without(texel: Texel, layer: usize) -> Texel {
+    let taken = u32::from(texel[layer]);
+    let others = 255 - taken;
+    let mut new = texel;
+    new[layer] = 0;
+    if others == 0 {
+        new = BASE;
+    } else if taken > 0 {
+        let by = |weight: u8| weight + (taken * u32::from(weight) / others) as u8;
+        new = new.map(by);
+        // What is left goes to the one that has the most, the first of them.
+        let most = (0..LAYERS).max_by_key(|it| (new[*it], std::cmp::Reverse(*it)));
+        let sum: u32 = new.iter().map(|it| u32::from(*it)).sum();
+        new[most.unwrap_or(0)] += (255 - sum) as u8;
+    }
+    if others > 0 {
+        new[layer..].rotate_left(1);
+    }
+    new
+}
+
+fn with_gap(mut texel: Texel, layer: usize) -> Texel {
+    debug_assert_eq!(texel[LAYERS - 1], 0);
+    texel[layer..].rotate_right(1);
+    texel
 }
 
 fn index(at: IVec2) -> usize {

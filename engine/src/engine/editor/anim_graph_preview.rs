@@ -81,6 +81,8 @@ pub struct AnimGraphPreview {
     pub mesh: Option<String>,
     /// Why the pane shows a message instead of the mesh.
     pub status: Option<String>,
+    /// The node that it is about.
+    pub status_node: Option<u64>,
     pub skeleton: Option<SkeletonInstance>,
     /// Host-owned render target for `gpu_mesh`; recreated when the resolved
     /// mesh changes.
@@ -131,6 +133,7 @@ impl Default for AnimGraphPreview {
             playing: true,
             mesh: None,
             status: None,
+            status_node: None,
             skeleton: None,
             gpu: None,
             gpu_mesh: None,
@@ -307,7 +310,8 @@ impl AnimGraphPreview {
         let plan = match compile_anim_graph_with(doc, path, graphs) {
             Ok(c) => Arc::new(c.plan),
             Err(e) => {
-                let name = super::graph_editor::anchor_anim_refusal(doc, &e)
+                self.status_node = super::graph_editor::anchor_anim_refusal(doc, &e);
+                let name = (self.status_node)
                     .and_then(|id| doc.node(id))
                     .and_then(|n| match &n.title {
                         Some(title) => Some(title.clone()),
@@ -318,12 +322,12 @@ impl AnimGraphPreview {
                                 .clone(),
                         ),
                     });
-                self.compile_error =
-                    Some(super::graph_problems::named_message(&e, name.as_deref()));
+                self.compile_error = Some(super::graph_problems::what_to_do(&e, name.as_deref()));
                 return;
             }
         };
         self.compile_error = None;
+        self.status_node = None;
         self.ensure_clips(&plan, assets);
         let chosen = preview_mesh_of(doc);
         self.mesh_chosen = !chosen.is_empty();

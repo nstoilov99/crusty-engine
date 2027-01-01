@@ -134,6 +134,13 @@ impl WidgetNode {
         self.path.rsplit('/').next().unwrap_or(&self.path)
     }
 
+    /// Its text is its name, for one whose label is beside it: a checkbox in a row of a form.
+    pub(crate) fn say_its_name(&mut self) {
+        if self.text.is_empty() && !self.unnamed() {
+            self.text = self.name().to_string();
+        }
+    }
+
     /// True for a widget that was given neither a name nor a label.
     pub fn unnamed(&self) -> bool {
         is_unnamed(self.name())

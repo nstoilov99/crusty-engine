@@ -1,18 +1,22 @@
-//! What the main toolbar's Add menu creates.
+//! What Add creates.
 
-use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::assets::asset_source::{with_slashes, AssetFiles};
+use crate::engine::assets::AssetType;
 use std::collections::HashSet;
 
 use glam::{Quat, Vec3};
 use hecs::{Entity, World};
 use uuid::Uuid;
 
+use super::asset_browser::{AssetFilter, AssetRegistry};
 use super::viewport::EditorCamera;
 use crate::engine::ecs::components::{
     Camera, DirectionalLight, EntityGuid, MeshRenderer, Name, PointLight, Sky, SpotLight, Transform,
 };
 use crate::engine::ecs::{sky, ComponentRegistry};
-use crate::engine::rendering::rendering_3d::mesh::{PRIMITIVE_CUBE, PRIMITIVE_SPHERE};
+use crate::engine::rendering::rendering_3d::mesh::{
+    PRIMITIVE_CUBE, PRIMITIVE_PLANE, PRIMITIVE_SPHERE,
+};
 use crate::engine::scene::prefab::new_instance;
 use crate::engine::scene::scene_serializer::serialize_subtree;
 use crate::engine::scene::EntityData;
@@ -24,12 +28,13 @@ const FAR: f32 = 50.0;
 /// How far ahead a new entity goes when the camera looks at no ground.
 const AHEAD: f32 = 10.0;
 
-/// One entry of the Add menu.
+/// One entry of the Add list.
 #[derive(Debug, Clone, PartialEq)]
 pub enum NewEntity {
     Empty,
     Cube,
     Sphere,
+    Plane,
     PointLight,
     SpotLight,
     DirectionalLight,
@@ -37,6 +42,55 @@ pub enum NewEntity {
     Camera,
     /// A prefab, by its path in the content folder.
     Prefab(String),
+}
+
+/// Something that Add offers.
+pub struct Addition {
+    pub entity: NewEntity,
+    /// Its row in the list.
+    pub name: String,
+    /// Why it cannot be added now.
+    pub blocked: Option<&'static str>,
+}
+
+/// All that Add offers: the entities that need no asset, then the prefabs of the project.
+pub fn additions(assets: &AssetRegistry, world: &World) -> Vec<Addition> {
+    let has_sky = sky::has_own_sky(world);
+    let built_in = NewEntity::BUILT_IN.map(|entity| Addition {
+        name: match entity {
+            NewEntity::Empty => "Empty Entity".to_string(),
+            _ => entity.label().to_string(),
+        },
+        blocked: (entity == NewEntity::Sky && has_sky).then_some("The scene already has a Sky"),
+        entity,
+    });
+    let filter = AssetFilter {
+        asset_types: Some(vec![AssetType::Prefab]),
+        sort_ascending: true,
+        ..Default::default()
+    };
+    let prefabs = assets.query(&filter).into_iter().map(|prefab| Addition {
+        // `lamp_pair` as a name: Lamp Pair.
+        name: title_case(&prefab.display_name),
+        entity: NewEntity::Prefab(with_slashes(&prefab.path)),
+        blocked: None,
+    });
+    built_in.into_iter().chain(prefabs).collect()
+}
+
+/// Each word of a file's name with a capital, and spaces between them.
+fn title_case(name: &str) -> String {
+    let word = |word: &str| {
+        let mut letters = word.chars();
+        let first = letters.next().map(|first| first.to_uppercase());
+        first
+            .into_iter()
+            .flatten()
+            .chain(letters)
+            .collect::<String>()
+    };
+    let words = name.split(['_', '-', ' ']).filter(|word| !word.is_empty());
+    words.map(word).collect::<Vec<_>>().join(" ")
 }
 
 /// Where it is to stand.
@@ -62,14 +116,16 @@ impl Placement {
 }
 
 impl NewEntity {
-    /// The entries that need no asset, in menu order.
-    pub const BUILT_IN: [Self; 8] = [
+    /// The entries that need no asset, in the order of the list: those of one group are one
+    /// after the other.
+    pub const BUILT_IN: [Self; 9] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
+        Self::Plane,
+        Self::DirectionalLight,
         Self::PointLight,
         Self::SpotLight,
-        Self::DirectionalLight,
         Self::Sky,
         Self::Camera,
     ];
@@ -82,6 +138,7 @@ impl NewEntity {
             Self::Empty => "Empty",
             Self::Cube => "Cube",
             Self::Sphere => "Sphere",
+            Self::Plane => "Plane",
             Self::PointLight => "Point Light",
             Self::SpotLight => "Spot Light",
             Self::DirectionalLight => "Directional Light",
@@ -131,6 +188,7 @@ impl NewEntity {
             Self::Empty => scratch.spawn((at(0.0),)),
             Self::Cube => scratch.spawn((at(0.5), primitive(PRIMITIVE_CUBE))),
             Self::Sphere => scratch.spawn((at(0.5), primitive(PRIMITIVE_SPHERE))),
+            Self::Plane => scratch.spawn((at(0.0), primitive(PRIMITIVE_PLANE))),
             Self::PointLight => scratch.spawn((at(2.0), PointLight::default())),
             Self::SpotLight => {
                 // Straight down.
@@ -142,7 +200,7 @@ impl NewEntity {
             }
             Self::DirectionalLight => scratch.spawn((at(3.0), DirectionalLight::default())),
             Self::Sky if sky::has_own_sky(world) => {
-                return Err("The scene has a Sky already, and can have one only.".into());
+                return Err("The scene already has a Sky, and can have one only.".into());
             }
             Self::Sky => scratch.spawn((at(3.0), Sky::default())),
             Self::Camera => {

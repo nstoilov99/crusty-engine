@@ -7,8 +7,10 @@
 //! `scope_colors` submodules stay because the crusty views read them.
 
 pub(crate) mod budget;
+pub(crate) mod call_tree;
 mod collector;
 pub(crate) mod data;
+pub(crate) mod names;
 pub(crate) mod scope_colors;
 pub mod tracy;
 
@@ -74,7 +76,7 @@ impl ProfilerPanel {
 
     pub fn set_runtime_counters(
         &mut self,
-        render_counters: RenderCounters,
+        render_counters: Option<RenderCounters>,
         resource_counters: ResourceCounters,
     ) {
         self.state

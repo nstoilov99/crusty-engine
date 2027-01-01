@@ -65,7 +65,7 @@ fn undo_goes_to_the_table_and_a_closed_tab_asks_first() {
     assert!(is_saved(&dir, "35.0"));
 
     let close = r#"Click(widget: "dock/tabs/table:data|abilities.table/close")"#;
-    let answer = r#"Click(widget: "Unsaved Table/Save")"#;
+    let answer = r#"Click(widget: "Save Changes?/Save")"#;
     run(&dir, &[&OPEN[..], &edit, &[close, answer]].concat());
     assert!(is_saved(&dir, "90.0"));
 }

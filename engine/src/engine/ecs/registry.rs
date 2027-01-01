@@ -68,14 +68,15 @@ impl ComponentType {
         self.id == TypeId::of::<T>()
     }
 
+    /// Only the fields this build understands, for copying values to another component.
+    pub(crate) fn read_known(&self, world: &World, entity: Entity) -> Option<Value> {
+        (self.read)(world, entity)
+    }
+
     /// The one of `entity`, with what its file says that Rust has no place for.
     pub fn read(&self, world: &World, entity: Entity) -> Option<Value> {
-        let mut value = (self.read)(world, entity)?;
-        if let Ok(data) = world.get::<&KeptData>(entity) {
-            if let Some(kept) = data.of(&self.ty.key) {
-                kept.put_back(&mut value);
-            }
-        }
+        let mut value = self.read_known(world, entity)?;
+        KeptData::put_back(world, entity, &self.ty.key, &mut value);
         Some(value)
     }
 
@@ -187,6 +188,15 @@ impl UnknownFields {
 }
 
 impl KeptData {
+    /// Restore the parts of this entity's component that a Rust value cannot carry.
+    pub(crate) fn put_back(world: &World, entity: Entity, key: &str, value: &mut Value) {
+        if let Ok(data) = world.get::<&Self>(entity) {
+            if let Some(kept) = data.of(key) {
+                kept.put_back(value);
+            }
+        }
+    }
+
     fn of(&self, component: &str) -> Option<&Kept> {
         let mut parts = self.parts.iter();
         parts

@@ -1,5 +1,8 @@
-use crate::context::{CursorIcon, Direction, Ui, UiOptions};
-use crate::math::{Pos2, Rect, Vec2};
+use std::time::Duration;
+
+use crate::context::{Context, CursorIcon, Direction, Ui, UiOptions};
+use crate::id::Id;
+use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape};
 
 const THICKNESS: f32 = 5.0;
@@ -62,6 +65,45 @@ impl Splitter {
         self
     }
 
+    /// The first pane alone, over all the room, while the second is put away. What is in
+    /// it keeps its ids, and the divider is where it was when the second comes back.
+    pub fn show_first<A>(self, ui: &mut Ui, first: impl FnOnce(&mut Ui) -> A) -> A {
+        let style = ui.style();
+        let rect = ui.allocate(ui.available_size());
+        let id = ui.alloc_id(("splitter", &self.id_source));
+        // Read as its user, or where the divider was put is forgotten.
+        ui.ctx_mut().memory.data_get_mut::<SplitterState>(id);
+        let opts = UiOptions {
+            padding: Vec2::ZERO,
+            spacing: style.spacing.item,
+        };
+        let parent_clip = ui.clip_rect();
+        let (a, _) = ui.run_at(rect, Direction::TopDown, id.with("first"), opts, |child| {
+            child.set_clip(rect.intersect(parent_clip));
+            child.ctx_mut().paint.push(PaintCmd::PushClip(rect));
+            let r = first(child);
+            child.ctx_mut().paint.push(PaintCmd::PopClip);
+            r
+        });
+        a
+    }
+
+    /// [`show`](Self::show), or the first pane alone when there is no `second`.
+    pub fn show_some<A, B>(
+        self,
+        ui: &mut Ui,
+        first: impl FnOnce(&mut Ui) -> A,
+        second: Option<impl FnOnce(&mut Ui) -> B>,
+    ) -> (A, Option<B>) {
+        match second {
+            Some(second) => {
+                let (a, b) = self.show(ui, first, second);
+                (a, Some(b))
+            }
+            None => (self.show_first(ui, first), None),
+        }
+    }
+
     pub fn show<A, B>(
         self,
         ui: &mut Ui,
@@ -73,10 +115,11 @@ impl Splitter {
         let id = ui.alloc_id(("splitter", &self.id_source));
         let bar_id = id.with("bar");
 
+        // Read as its user: that keeps where the divider was put for as long as it is shown.
         let mut ratio = ui
-            .ctx()
+            .ctx_mut()
             .memory
-            .data_get::<SplitterState>(id)
+            .data_get_mut::<SplitterState>(id)
             .map(|s| s.ratio)
             .unwrap_or(self.default_ratio);
 
@@ -123,26 +166,11 @@ impl Splitter {
         let bar = bar_rect(ratio);
         let (a, b) = pane_rects(rect, self.side_by_side, bar);
 
-        let highlight = if resp.pressed {
-            1.0
-        } else if resp.hovered {
-            0.55
-        } else {
-            0.0
-        };
-        let color = style
-            .palette
-            .stroke
-            .lerp(style.palette.accent_active, highlight);
-        // Idle: subtle 1px divider; hover/drag: the full grab bar lights up.
-        let visual = if highlight > 0.0 {
-            bar
-        } else {
-            thin_bar(bar, self.side_by_side)
-        };
+        let color = splitter_color(ui.ctx_mut(), bar_id, resp.hovered, resp.pressed);
+        let line = thin_bar(bar, self.side_by_side);
         ui.ctx_mut()
             .paint
-            .push(PaintCmd::Rrect(RectShape::fill(visual, 0.0, color)));
+            .push(PaintCmd::Rrect(RectShape::fill(line, 0.0, color)));
 
         let opts = UiOptions {
             padding: Vec2::ZERO,
@@ -164,9 +192,40 @@ impl Splitter {
             r
         });
 
-        ui.ctx_mut().memory.data_insert(id, SplitterState { ratio });
+        // The default may depend on the available width. A dock can change
+        // size after a tab opens, before the user ever moves this divider.
+        if resp.pressed {
+            ui.ctx_mut().memory.data_insert(id, SplitterState { ratio });
+        }
         (ra, rb)
     }
+}
+
+/// How long the pointer rests on a splitter before it shows: on the way to something else
+/// it crosses many.
+const REST: f64 = 0.15;
+
+/// The colour of the line between two parts that can be moved: quiet, a bit lighter when
+/// the pointer rests on it, and the accent only while it is dragged. `id` is the splitter's.
+pub fn splitter_color(ctx: &mut Context, id: Id, is_hovered: bool, is_dragged: bool) -> Color {
+    let palette = ctx.style.palette;
+    if is_dragged {
+        return palette.accent_active;
+    }
+    let since = id.with("hovered since");
+    if !is_hovered {
+        ctx.memory.data_remove::<f64>(since);
+        return palette.stroke;
+    }
+    let now = ctx.time();
+    let start = ctx.memory.data_get::<f64>(since).copied().unwrap_or(now);
+    ctx.memory.data_insert(since, start);
+    let left = REST - (now - start);
+    if left > 0.0 {
+        ctx.request_repaint_after(Duration::from_secs_f64(left));
+        return palette.stroke;
+    }
+    palette.stroke_strong
 }
 
 fn bar_rect(rect: Rect, side_by_side: bool, ratio: f32) -> Rect {

@@ -12,7 +12,7 @@ use common::{stderr, vulkan_support};
 use golden_image::{compare, read_png, Tolerance};
 use rust_engine::engine::assets::asset_source::AssetFiles;
 use rust_engine::engine::input::input_file::INPUT_FILE;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 
 const DUPLICATE_THE_DUCK: [&str; 3] = [
@@ -59,7 +59,7 @@ fn exit_asks_about_unsaved_work_and_does_what_the_answer_says() {
     assert!(exited(&clean), "nothing unsaved, nothing to ask");
 
     let answer = |button: &'static str| {
-        let click = format!("Click(widget: \"Unsaved Changes/{button}\")");
+        let click = format!("Click(widget: \"Save Changes?/{button}\")");
         let steps = [&DUPLICATE_THE_DUCK[..], &EXIT, &[&click]].concat();
         exited(&run(&dir, &steps))
     };
@@ -125,7 +125,7 @@ fn exit_saves_a_scene_without_a_file_through_save_as() {
         ][..],
         &EXIT,
         &[
-            r#"Click(widget: "Unsaved Changes/Save")"#,
+            r#"Click(widget: "Save Changes?/Save")"#,
             r#"Tap(key: KeyA, with: [ControlLeft])"#,
             r#"Type("second")"#,
             r#"Tap(key: Enter)"#,
@@ -149,10 +149,10 @@ fn closing_an_unsaved_scene_tab_asks_first() {
         &[
             r#"Click(widget: "dock/new tab")"#,
             r#"Click(widget: "dock/tabs/viewport:0/close")"#,
-            r#"Click(widget: "Unsaved Scene/Cancel")"#,
+            r#"Click(widget: "Save Changes?/Cancel")"#,
             r#"AssertWidget(widget: "dock/tabs/viewport:0")"#,
             r#"Click(widget: "dock/tabs/viewport:0/close")"#,
-            r#"Click(widget: "Unsaved Scene/Save")"#,
+            r#"Click(widget: "Save Changes?/Save")"#,
             r#"AssertWidget(widget: "dock/tabs/viewport:0", exists: false)"#,
             r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
         ],
@@ -181,10 +181,11 @@ fn closing_an_unsaved_mesh_editor_asks_first() {
         &dir,
         &[
             r#"DoubleClick(widget: "dock/assets/items/Defeated.fbx")"#,
-            r#"Click(widget: "dock/mesh:Defeated.fbx/[0] Beta_HighLimbsGeoSG3/clear material (none)")"#,
+            r#"Click(widget: "dock/mesh:Defeated.fbx/Materials/Beta_HighLimbsGeoSG3")"#,
+            r#"Click(widget: "dock/mesh:Defeated.fbx/Materials/Beta_HighLimbsGeoSG3/None")"#,
             r#"Click(widget: "dock/tabs/mesh:Defeated.fbx/close")"#,
             r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.fbx")"#,
-            r#"Click(widget: "Unsaved Mesh/Save")"#,
+            r#"Click(widget: "Save Changes?/Save")"#,
             r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.fbx", exists: false)"#,
         ],
     );
@@ -204,11 +205,11 @@ fn a_curve_that_cannot_be_saved_stays_open() {
         &[
             EDIT_THE_CURVE,
             CLOSE_THE_CURVE,
-            r#"Click(widget: "Unsaved Curve/Save")"#,
+            r#"Click(widget: "Save Changes?/Save")"#,
             r#"Click(widget: "Could Not Save/OK")"#,
             r#"AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve")"#,
             CLOSE_THE_CURVE,
-            r#"AssertWidget(widget: "Unsaved Curve/Save")"#,
+            r#"AssertWidget(widget: "Save Changes?/Save")"#,
         ],
     ]
     .concat();
@@ -252,9 +253,9 @@ fn exit_in_the_middle_of_a_drag_saves_it() {
             OPEN_THE_PALETTE,
             r#"Type("quit")"#,
             r#"Tap(key: Enter)"#,
-            r#"AssertWidget(widget: "Unsaved Changes/Save")"#,
+            r#"AssertWidget(widget: "Save Changes?/Save")"#,
             "MouseUp(Left)",
-            r#"Click(widget: "Unsaved Changes/Save")"#,
+            r#"Click(widget: "Save Changes?/Save")"#,
         ];
         assert!(exited(&run(&dir, &steps)), "{file}");
         assert_ne!(content(&dir, file), before, "{file}");
@@ -280,7 +281,13 @@ fn save_as_replaces_another_scene_only_on_request() {
     run(&dir, &ask);
     assert_eq!(content(&dir, "scenes/main.scene"), before);
 
-    let replace = [&ask[..], &[r#"Click(widget: "Save Scene As/Replace")"#]].concat();
+    let review = [&ask[..], &[r#"Click(widget: "Save Scene As/Replace")"#]].concat();
+    run(
+        &dir,
+        &[&review[..], &[r#"Click(widget: "Replace File?/Cancel")"#]].concat(),
+    );
+    assert_eq!(content(&dir, "scenes/main.scene"), before);
+    let replace = [&review[..], &[r#"Click(widget: "Replace File?/Replace")"#]].concat();
     run(&dir, &replace);
     assert_ne!(content(&dir, "scenes/main.scene"), before);
 }
@@ -295,8 +302,8 @@ fn save_as_gives_the_keys_back() {
     let dir = project("unsaved-keys", &["scenes/main.scene"]);
     let ask = [
         r#"Click(widget: "dock/new tab")"#,
-        r#"Click(widget: "toolbar/add")"#,
-        r#"Click(widget: "toolbar/add/Sphere")"#,
+        r#"Click(widget: "dock/hierarchy/add")"#,
+        r#"Click(widget: "dock/hierarchy/add/Sphere")"#,
         r#"Tap(key: KeyS, with: [ControlLeft])"#,
         r#"Tap(key: KeyA, with: [ControlLeft])"#,
         r#"Type("main")"#,
@@ -369,11 +376,81 @@ fn play_mode_neither_saves_the_scene_nor_forgets_it_is_unsaved() {
             r#"Tap(key: F5)"#,
         ],
         &EXIT,
-        &[r#"AssertWidget(widget: "Unsaved Changes/Save")"#],
+        &[r#"AssertWidget(widget: "Save Changes?/Save")"#],
     ]
     .concat();
     run(&dir, &steps);
     assert_eq!(content(&dir, "scenes/demo.scene"), before);
+}
+
+/// What was changed in the game, or after Stop still waits, is in no file: the close asks.
+#[test]
+fn exit_asks_about_the_values_that_a_game_changed() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-in-game", &[]);
+    let before = content(&dir, "scenes/demo.scene");
+    let set_in_game = [
+        r#"Click(widget: "dock/hierarchy/entities/Duck")"#,
+        r#"Tap(key: F5)"#,
+        r#"Tap(key: F8)"#,
+        r#"DoubleClick(widget: "dock/inspector/Transform/Position/x")"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("71.5")"#,
+        r#"Tap(key: Enter)"#,
+    ];
+    let list = |button: &str| format!(r#"Click(widget: "Changed While Playing/{button}")"#);
+    let exit_with = |steps: &[&str]| exited(&run(&dir, &[&set_in_game, steps].concat()));
+
+    let [later, discard, keep] = ["Decide Later", "Discard", "Keep"].map(list);
+    assert!(
+        !exit_with(&[&EXIT[..], &[&later]].concat()),
+        "it stays open"
+    );
+    let stop = r#"Tap(key: F5)"#;
+    // Escape is the way out of the list, and no answer.
+    let escape = r#"Tap(key: Escape)"#;
+    assert!(!exit_with(&[&[stop], &EXIT[..], &[escape]].concat()));
+    // Another game ends the close that waited.
+    let play = [OPEN_THE_PALETTE, r#"Type("play")"#, r#"Tap(key: Enter)"#];
+    let chip = r#"Click(widget: "dock/viewport:0/Discard")"#;
+    let again = [&[stop], &EXIT[..], &play, &set_in_game[2..], &[stop, chip]].concat();
+    assert!(!exit_with(&again));
+    assert!(exit_with(&[&[stop], &EXIT[..], &[&discard]].concat()));
+    assert_eq!(content(&dir, "scenes/demo.scene"), before);
+    let save = r#"Click(widget: "Save Changes?/Save")"#;
+    assert!(exit_with(&[&EXIT[..], &[&keep, save]].concat()));
+    assert!(content(&dir, "scenes/demo.scene").contains("71.5"));
+}
+
+/// A document is no part of the game that runs.
+#[test]
+fn delete_works_in_a_document_while_the_game_runs() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-play-delete", &["curves/duck_hop.curve"]);
+    let keys = || {
+        content(&dir, "curves/duck_hop.curve")
+            .matches("interp:")
+            .count()
+    };
+    let before = keys();
+    let steps = [
+        &OPEN_THE_CURVE[..],
+        &[
+            r#"Tap(key: F5)"#,
+            r#"Tap(key: F8)"#,
+            r#"Click(widget: "dock/tabs/curve:curves|duck_hop.curve")"#,
+            r#"Click(widget: "dock/curve:curves|duck_hop.curve/keys/2")"#,
+            r#"Tap(key: Delete)"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+        ],
+    ]
+    .concat();
+    run(&dir, &steps);
+    assert_eq!(keys(), before - 1);
 }
 
 /// Two tabs on one file would overwrite each other's edits, whichever way
@@ -415,6 +492,7 @@ fn a_scene_saved_under_another_spelling_opens_in_its_own_tab() {
             r#"Type("./main")"#,
             r#"Tap(key: Enter)"#,
             r#"Click(widget: "Save Scene As/Replace")"#,
+            r#"Click(widget: "Replace File?/Replace")"#,
             r#"Click(widget: "dock/tabs/viewport:0")"#,
             r#"Click(widget: "dock/assets/search")"#,
             r#"Type("main")"#,
@@ -458,7 +536,7 @@ fn a_command_under_the_save_as_dialog_does_not_mix_up_scenes() {
         &[
             r#"Type("quit")"#,
             r#"Tap(key: Enter)"#,
-            r#"Click(widget: "Unsaved Changes/Discard")"#,
+            r#"Click(widget: "Save Changes?/Discard")"#,
         ],
     ]
     .concat();
@@ -494,6 +572,62 @@ fn the_scene_shown_after_a_close_is_the_active_one() {
     );
 }
 
+/// The tab of a material writes the file with the one Save, and a step back is unsaved again.
+#[test]
+fn a_material_is_saved_from_its_tab() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-material", &["materials/floor.material"]);
+    const METALLIC: &str = "dock/material:materials|floor.material/Surface/Metallic";
+    let saved = r#"AssertWidget(widget: "status/unsaved", exists: false)"#;
+    let steps = [
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type("floor.material")"#,
+        r#"DoubleClick(widget: "dock/assets/items/materials|floor.material")"#,
+        saved,
+        &format!("Click(widget: {METALLIC:?})"),
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("0.75")"#,
+        r#"Tap(key: Enter)"#,
+        r#"AssertWidget(widget: "status/unsaved", text: "floor unsaved", enabled: true)"#,
+        r#"Tap(key: KeyS, with: [ControlLeft])"#,
+        saved,
+        r#"Tap(key: KeyZ, with: [ControlLeft])"#,
+        r#"AssertWidget(widget: "status/unsaved", text: "floor unsaved", enabled: true)"#,
+    ];
+    let before = content(&dir, "materials/floor.material");
+    assert!(before.contains("metallic_factor: 0.0"), "{before}");
+    run(&dir, &steps);
+    let after = content(&dir, "materials/floor.material");
+    assert_eq!(
+        after,
+        before.replace("metallic_factor: 0.0", "metallic_factor: 0.75")
+    );
+}
+
+/// Save has nothing to write there, and the file may have more than the tab knows.
+#[test]
+fn a_material_without_changes_is_not_written() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("clean-material", &["materials/floor.material"]);
+    let by_hand = format!("// By hand.\n{}", content(&dir, "materials/floor.material"));
+    let file = dir.join("content/materials/floor.material");
+    std::fs::write(file, &by_hand).expect("written");
+    let steps = [
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type("floor.material")"#,
+        r#"DoubleClick(widget: "dock/assets/items/materials|floor.material")"#,
+        r#"Click(widget: "dock/material:materials|floor.material/Surface/Metallic")"#,
+        r#"Tap(key: KeyS, with: [ControlLeft])"#,
+        r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
+    ];
+    run(&dir, &steps);
+    assert_eq!(content(&dir, "materials/floor.material"), by_hand);
+}
+
 #[test]
 fn exit_asks_about_unsaved_animation_markers() {
     if vulkan_support().is_none() {
@@ -502,12 +636,12 @@ fn exit_asks_about_unsaved_animation_markers() {
     let dir = project("unsaved-markers", &["Defeated.fbx", "Defeated.fbx.import"]);
     let steps = [
         r#"RightClick(widget: "dock/assets/items/Defeated.fbx")"#,
-        r#"Click(widget: "dock/assets/items/Defeated.fbx/context/Animation Events")"#,
-        r#"Click(widget: "Anim Events/Add Marker")"#,
+        r#"Click(widget: "dock/assets/items/Defeated.fbx/context/Open Animation")"#,
+        r#"Click(widget: "dock/clip:Defeated.fbx/Markers/Add Marker")"#,
         OPEN_THE_PALETTE,
         r#"Type("quit")"#,
         r#"Tap(key: Enter)"#,
-        r#"Click(widget: "Unsaved Changes/Save")"#,
+        r#"Click(widget: "Save Changes?/Save")"#,
     ];
     let before = content(&dir, "Defeated.fbx.import");
     assert!(before.contains("events: []"), "{before}");
@@ -568,7 +702,7 @@ fn edits_in_the_inspector_and_the_hierarchy_are_unsaved_work() {
         "a moved entity"
     );
     assert!(
-        asks(&[r#"Click(widget: "dock/hierarchy/add")"#]),
+        asks(&[r#"Click(widget: "dock/hierarchy/add")"#, ENTER]),
         "a new entity"
     );
     assert!(
@@ -620,7 +754,7 @@ fn an_edit_that_the_close_button_ends_is_unsaved_work() {
                 start,
                 text,
                 r#"Click(widget: "dock/tabs/viewport:0/close")"#,
-                r#"AssertWidget(widget: "Unsaved Scene/Cancel")"#,
+                r#"AssertWidget(widget: "Save Changes?/Cancel")"#,
             ],
         );
     }
@@ -691,10 +825,10 @@ fn a_move_that_play_cuts_short_can_be_undone() {
         r#"MoveTo(At(640, 400))"#,
         r#"Tap(key: KeyF)"#,
         // The Y arrow.
-        r#"MoveTo(At(645, 308))"#,
+        r#"MoveTo(At(615, 293))"#,
         "MouseDown(Left)",
-        r#"MoveTo(At(745, 308))"#,
-        &y("0.83"),
+        r#"MoveTo(At(715, 293))"#,
+        &y("0.79"),
         r#"Tap(key: F5)"#,
         "MouseUp(Left)",
         // Another selection while the game runs: Stop selects the Duck again.
@@ -703,7 +837,7 @@ fn a_move_that_play_cuts_short_can_be_undone() {
         r#"AssertWidget(widget: "dock/hierarchy/entities/Sun", checked: true)"#,
         r#"Tap(key: F5)"#,
         r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", checked: true)"#,
-        &y("0.83"),
+        &y("0.79"),
         r#"Tap(key: KeyZ, with: [ControlLeft])"#,
         &y("0.0"),
     ];
@@ -718,8 +852,8 @@ fn the_input_page_is_saved_with_the_project_settings() {
         return;
     }
     let dir = project("unsaved-input", &[]);
-    // Save is there while something is unsaved.
-    let saved = r#"AssertWidget(widget: "Project Settings/Save", exists: false)"#;
+    // Save does something while something is unsaved.
+    let saved = r#"AssertWidget(widget: "Project Settings/Save", enabled: false)"#;
     let steps = [
         r#"Click(widget: "dock/assets/search")"#,
         r#"Type("default")"#,
@@ -727,28 +861,29 @@ fn the_input_page_is_saved_with_the_project_settings() {
         r#"AssertWidget(widget: "Project Settings/categories/Input", checked: true)"#,
         r#"AssertWidget(widget: "Project Settings/Revert", enabled: false)"#,
         saved,
-        r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Click(widget: "Project Settings/New action")"#,
         r#"Type("fly")"#,
         r#"Tap(key: Enter)"#,
-        r#"AssertWidget(widget: "Project Settings/Save")"#,
+        r#"AssertWidget(widget: "Project Settings/Save", enabled: true)"#,
         r#"Click(widget: "Project Settings/Revert")"#,
         saved,
-        r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Click(widget: "Project Settings/New action")"#,
         r#"Type("fly")"#,
         r#"Tap(key: Enter)"#,
         r#"Click(widget: "Project Settings/Save")"#,
         saved,
-        r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Click(widget: "Project Settings/New action")"#,
         r#"Type("hover")"#,
         r#"Tap(key: Enter)"#,
-        r#"AssertWidget(widget: "Project Settings/Save")"#,
+        r#"AssertWidget(widget: "Project Settings/Save", enabled: true)"#,
         r#"Tap(key: KeyS, with: [ControlLeft])"#,
         saved,
         // Another page, but the search knows the names on this one.
-        r#"Click(widget: "Project Settings/categories/Physics")"#,
+        r#"Click(widget: "Project Settings/categories/World")"#,
         r#"Click(widget: "Project Settings/search")"#,
         r#"Type("jump")"#,
-        r#"AssertWidget(widget: "Project Settings/Actions/jump")"#,
+        r#"Click(widget: "Project Settings/Jump/Show Action")"#,
+        r#"AssertWidget(widget: "Project Settings/actions/jump", checked: true)"#,
     ];
     run(&dir, &steps);
     let file = content(&dir, INPUT_FILE);
@@ -765,14 +900,14 @@ fn the_input_page_is_saved_with_the_project_settings() {
         r#"Type("Input Settings")"#,
         r#"Tap(key: Enter)"#,
         r#"Click(widget: "Project Settings/categories/Input")"#,
-        r#"Click(widget: "Project Settings/Actions/+ New Action")"#,
+        r#"Click(widget: "Project Settings/New action")"#,
         r#"Type("swim")"#,
         r#"Tap(key: Enter)"#,
         r#"Click(widget: "Project Settings/categories/Networking")"#,
-        r#"Click(widget: "Project Settings/Auto connect")"#,
+        r#"Click(widget: "Project Settings/Connect at the start")"#,
         r#"Click(widget: "Project Settings/categories/Input")"#,
         r#"Click(widget: "Project Settings/Save")"#,
-        r#"AssertWidget(widget: "Project Settings/Save")"#,
+        r#"AssertWidget(widget: "Project Settings/Save", enabled: true)"#,
         r#"AssertWidget(widget: "Project Settings/Revert", enabled: true)"#,
     ];
     run(&dir, &steps);
@@ -787,43 +922,41 @@ fn what_is_pressed_is_bound_and_works_in_play() {
     }
     let scene = "scenes/locomotion_demo.scene";
     let dir = project("unsaved-input-listen", &[scene]);
-    let contexts = "Project Settings/Mapping Contexts";
-    let (global, gameplay) = (format!("{contexts}/global"), format!("{contexts}/gameplay"));
-    let bind = |entry: &str, key: &str| {
+    let binding = |context: &str| format!("Project Settings/action/{context}/binding 1");
+    let bind = |binding: &str, key: &str| {
         [
-            format!(r#"Click(widget: "{entry}/binding 1/Listen")"#),
+            format!(r#"Click(widget: "{binding}/Rebind")"#),
             key.to_string(),
-            r#"AssertWidget(widget: "Listening for Input/Cancel", exists: false)"#.to_string(),
+            format!(r#"AssertWidget(widget: "{binding}/Cancel", exists: false)"#),
         ]
     };
-    let input = |entry: &str, name: &str| {
-        format!(r#"AssertWidget(widget: "{entry}/binding 1/input", value: "{name}")"#)
+    let input = |binding: &str, name: &str| {
+        format!(r#"AssertWidget(widget: "{binding}/input", value: "{name}")"#)
     };
-    let (pause, walk) = (format!("{global}/entry 1"), format!("{gameplay}/entry 1"));
+    let (pause, walk) = (binding("global"), binding("gameplay"));
     let mut steps = [
         OPEN_THE_PALETTE,
         r#"Type("Input Settings")"#,
         r#"Tap(key: Enter)"#,
         r#"Click(widget: "Project Settings/categories/Input")"#,
-        r#"Click(widget: "Project Settings/Actions/jump")"#,
-        r#"Click(widget: "Project Settings/Actions/jump/Rename…")"#,
+        r#"Click(widget: "Project Settings/actions/jump")"#,
+        r#"Click(widget: "Project Settings/action/more")"#,
+        r#"Click(widget: "Project Settings/action/Rename…")"#,
         r#"Tap(key: KeyA, with: [ControlLeft])"#,
         r#"Type("hop")"#,
         r#"Tap(key: Enter)"#,
-        r#"AssertWidget(widget: "Project Settings/Actions/hop")"#,
-        r#"Click(widget: "Project Settings/Actions")"#,
+        r#"AssertWidget(widget: "Project Settings/actions/hop")"#,
     ]
     .map(String::from)
     .to_vec();
-    steps.push(format!(r#"Click(widget: "{pause}")"#));
+    steps.push(r#"Click(widget: "Project Settings/actions/pause")"#.into());
     steps.extend(bind(&pause, "Tap(key: KeyP)"));
-    steps.push(input(&pause, "KeyP"));
+    steps.push(input(&pause, "P"));
     steps.extend(bind(&pause, "Tap(key: Escape)"));
-    steps.push(input(&pause, "Escape"));
-    steps.push(format!(r#"Click(widget: "{global}")"#));
-    steps.push(format!(r#"Click(widget: "{walk}")"#));
+    steps.push(input(&pause, "Esc"));
+    steps.push(r#"Click(widget: "Project Settings/actions/move")"#.into());
     steps.extend(bind(&walk, "Tap(key: KeyI)"));
-    steps.push(input(&walk, "KeyI"));
+    steps.push(input(&walk, "I"));
     let speed = r#"AssertWidget(widget: "dock/inspector/Live/Character Movement/Speed", text: "#;
     let player = r#"Click(widget: "dock/hierarchy/entities/Player")"#;
     steps.extend(
@@ -850,7 +983,7 @@ fn what_is_pressed_is_bound_and_works_in_play() {
         .expect("the client starts");
     assert!(output.status.success(), "{}", stderr(&output));
     let file = content(&dir, INPUT_FILE);
-    assert!(file.contains("action_name: \"hop\"") && !file.contains("jump"));
+    assert!(file.contains("action_name: \"hop\"") && !file.contains("action_name: \"jump\""));
 }
 
 /// To show a number is no edit, also one that is not exact as an `f32`.
@@ -869,9 +1002,16 @@ fn input_that_is_only_shown_has_no_edits() {
         r#"Click(widget: "dock/assets/search")"#,
         r#"Type("default")"#,
         r#"DoubleClick(widget: "dock/assets/items/input|default.input")"#,
-        r#"Click(widget: "Project Settings/Actions/ability_1")"#,
-        r#"AssertWidget(widget: "Project Settings/Actions/ability_1/triggers/1/limit")"#,
-        r#"AssertWidget(widget: "Project Settings/Save", exists: false)"#,
+        r#"Click(widget: "Project Settings/actions/ability_1")"#,
+        r#"AssertWidget(widget: "Project Settings/action/Triggers", exists: false)"#,
+        r#"Click(widget: "Project Settings/action/Advanced")"#,
+        r#"AssertWidget(widget: "Project Settings/action/Triggers", checked: true)"#,
+        r#"AssertWidget(widget: "Project Settings/action/Triggers/1/Repeat while held/limit")"#,
+        r#"Click(widget: "Project Settings/action/Triggers")"#,
+        r#"AssertWidget(widget: "Project Settings/action/Triggers", checked: false)"#,
+        r#"Click(widget: "Project Settings/action/Triggers")"#,
+        r#"AssertWidget(widget: "Project Settings/action/Triggers/1/Repeat while held/limit")"#,
+        r#"AssertWidget(widget: "Project Settings/Save", enabled: false)"#,
     ];
     run(&dir, &steps);
 }
@@ -892,8 +1032,15 @@ fn saved_input_actions_reach_all_open_scenes() {
         r#"Type("Input Settings")"#,
         r#"Tap(key: Enter)"#,
         r#"Click(widget: "Project Settings/categories/Input")"#,
-        r#"Click(widget: "Project Settings/Actions/move")"#,
-        r#"Click(widget: "Project Settings/Actions/move/Delete Action")"#,
+        r#"Click(widget: "Project Settings/actions/move")"#,
+        r#"Click(widget: "Project Settings/action/more")"#,
+        r#"Click(widget: "Project Settings/action/delete")"#,
+        r#"Click(widget: "Delete Action?/Cancel")"#,
+        r#"AssertWidget(widget: "Project Settings/actions/move", checked: true)"#,
+        r#"Click(widget: "Project Settings/action/more")"#,
+        r#"Click(widget: "Project Settings/action/delete")"#,
+        r#"Click(widget: "Delete Action?/Delete")"#,
+        r#"AssertWidget(widget: "Project Settings/actions/move", exists: false)"#,
         r#"Click(widget: "Project Settings/Save")"#,
         r#"Tap(key: Escape)"#,
         r#"Click(widget: "dock/tabs/viewport:0")"#,
@@ -937,7 +1084,7 @@ fn save_all_saves_everything_and_keeps_it_open() {
             r#"Tap(key: KeyA, with: [ControlLeft])"#,
             r#"Type("new")"#,
             r#"Tap(key: Enter)"#,
-            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#,
+            r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
             r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
             r#"AssertWidget(widget: "dock/tabs/viewport:0")"#,
             r#"AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve")"#,
@@ -968,8 +1115,8 @@ fn save_all_does_not_stop_the_game() {
             r#"Tap(key: F8)"#,
             r#"Click(widget: "status/unsaved")"#,
             r#"Click(widget: "status/unsaved/Save All")"#,
-            r#"AssertWidget(widget: "status/state", text: "Ejected")"#,
-            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+            r#"AssertWidget(widget: "status/state", text: "Playing \u{b7} Ejected")"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#,
         ],
     ]
     .concat();
@@ -988,8 +1135,8 @@ fn a_cook_shows_in_the_status_bar_until_it_is_done() {
     let replay = dir.join("cook.replay.ron");
     // A headless run waits for the cook in the frame after it starts.
     let steps = r#"(steps: [
-        (frame: 4, do: Click(widget: "menu/File")),
-        (frame: 9, do: Click(widget: "menu/File/Cook Collision")),
+        (frame: 4, do: Click(widget: "menu/Debug")),
+        (frame: 9, do: Click(widget: "menu/Debug/Build Collision")),
         (frame: 12, do: AssertWidget(widget: "status/task", text: "Cooking collision 0%")),
         (frame: 14, do: AssertWidget(widget: "status/task", exists: false)),
     ])"#;
@@ -1023,9 +1170,11 @@ fn a_scene_behind_another_tab_gets_its_new_collision() {
     let text = still.to_string() + &rest.replace("\"Static\"", "\"Kinematic\"");
     std::fs::write(dir.join("content").join(scene), text).expect("writable");
     // The grid has lines only where there is cooked collision.
+    // The menu stays open after a tick, for the next one.
     let grid = [
-        r#"Click(widget: "menu/Debug")"#,
-        r#"Click(widget: "menu/Debug/Collision Chunk Grid")"#,
+        r#"Click(widget: "dock/viewport:0/view menu")"#,
+        r#"Click(widget: "dock/viewport:0/view menu/Collision parts")"#,
+        r#"Tap(key: Escape)"#,
         r#"MoveTo(At(640, 300))"#,
     ];
     let steps = [
@@ -1044,7 +1193,7 @@ fn a_scene_behind_another_tab_gets_its_new_collision() {
             r#"Tap(key: KeyA, with: [ControlLeft])"#,
             r#"Type("new")"#,
             r#"Tap(key: Enter)"#,
-            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved", enabled: false)"#,
+            r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
             r#"Click(widget: "dock/tabs/viewport:0")"#,
             r#"MoveTo(At(640, 300))"#,
         ],
@@ -1127,10 +1276,10 @@ fn the_settings_window_saves_values_that_the_game_uses() {
     let scene = "scenes/locomotion_demo.scene";
     let dir = project("unsaved-gravity", &[scene]);
     let steps = [
-        r#"Click(widget: "menu/Edit")"#,
-        r#"Click(widget: "menu/Edit/Project Settings…")"#,
-        r#"Click(widget: "Project Settings/categories/Physics")"#,
-        r#"DoubleClick(widget: "Project Settings/Gravity Z")"#,
+        r#"Click(widget: "menu/File")"#,
+        r#"Click(widget: "menu/File/Project Settings…")"#,
+        r#"Click(widget: "Project Settings/categories/World")"#,
+        r#"DoubleClick(widget: "Project Settings/Gravity")"#,
         r#"Tap(key: KeyA, with: [ControlLeft])"#,
         r#"Type("40")"#,
         r#"Tap(key: Enter)"#,
@@ -1151,4 +1300,267 @@ fn the_settings_window_saves_values_that_the_game_uses() {
         .output()
         .expect("the client starts");
     assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn putting_a_project_checkbox_back_by_hand_clears_the_unsaved_marks() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-put-back", &[]);
+    let toggle = r#"Click(widget: "Project Settings/Connect at the start")"#;
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "menu/File")"#,
+            r#"Click(widget: "menu/File/Project Settings…")"#,
+            r#"Click(widget: "Project Settings/categories/Networking")"#,
+            toggle,
+            r#"AssertWidget(widget: "Project Settings/Connect at the start/reset")"#,
+            r#"AssertWidget(widget: "Project Settings/Save", enabled: true)"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "Project Settings unsaved")"#,
+            toggle,
+            r#"AssertWidget(widget: "Project Settings/Connect at the start/reset", exists: false)"#,
+            r#"AssertWidget(widget: "Project Settings/Save", enabled: false)"#,
+            r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
+        ],
+    );
+}
+
+#[test]
+fn exit_saves_only_the_checked_files() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("unsaved-select", &[]);
+    let edits = [
+        r#"Click(widget: "menu/File")"#,
+        r#"Click(widget: "menu/File/Project Settings…")"#,
+        r#"Click(widget: "Project Settings/categories/Networking")"#,
+        r#"Click(widget: "Project Settings/Connect at the start")"#,
+        r#"Tap(key: Escape)"#,
+    ];
+    let choose = [
+        r#"AssertWidget(widget: "Save Changes?/Save", text: "Save 2 of 2")"#,
+        r#"Click(widget: "Save Changes?/file 1")"#,
+        r#"AssertWidget(widget: "Save Changes?/Save", text: "Save 1 of 2")"#,
+        r#"Click(widget: "Save Changes?/Save")"#,
+    ];
+    let steps = [&DUPLICATE_THE_DUCK[..], &edits, &EXIT, &choose].concat();
+    assert!(exited(&run(&dir, &steps)));
+    assert_eq!(ducks(&dir, "scenes/demo.scene"), 1);
+    assert!(dir.join("project.ron").exists());
+}
+
+/// Only Save reaches the scenes. Both open tabs retain independent undo histories.
+#[test]
+fn save_renames_inputs() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let scene = "scenes/locomotion_demo.scene";
+    let dir = project("unsaved-rename-open", &[scene]);
+    let original = content(&dir, scene);
+    for copy in ["demo", "closed"] {
+        std::fs::write(dir.join(format!("content/scenes/{copy}.scene")), &original).unwrap();
+    }
+    let undo = r#"Tap(key: KeyZ, with: [ControlLeft])"#;
+    let redo = r#"Tap(key: KeyZ, with: [ControlLeft, ShiftLeft])"#;
+    let two = r#"AssertWidget(widget: "status/unsaved", text: "2 unsaved")"#;
+    let one = r#"AssertWidget(widget: "status/unsaved", text: "Locomotion Demo unsaved")"#;
+    let settings = r#"AssertWidget(widget: "status/unsaved", text: "Project Settings unsaved")"#;
+    let clean = r#"AssertWidget(widget: "status/unsaved", exists: false)"#;
+    let rename = [
+        r#"Click(widget: "dock/assets/search")"#,
+        r#"Type("locomotion_demo")"#,
+        r#"DoubleClick(widget: "dock/assets/items/scenes|locomotion_demo.scene")"#,
+        r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
+        OPEN_THE_PALETTE,
+        r#"Type("Input Settings")"#,
+        r#"Tap(key: Enter)"#,
+        r#"Click(widget: "Project Settings/categories/Input")"#,
+        r#"Click(widget: "Project Settings/actions/jump")"#,
+        r#"Tap(key: F2)"#,
+        r#"AssertWidget(widget: "Project Settings/action/Rename there too", checked: true)"#,
+        r#"Tap(key: KeyA, with: [ControlLeft])"#,
+        r#"Type("spring")"#,
+        r#"Tap(key: Enter)"#,
+        settings,
+    ];
+    let close = r#"Click(widget: "Project Settings/close")"#;
+    let discard = [
+        close,
+        settings,
+        EXIT[0],
+        EXIT[1],
+        r#"Click(widget: "Save Changes?/Discard")"#,
+    ];
+    let input = content(&dir, INPUT_FILE);
+    assert!(exited(&run(&dir, &[&rename[..], &discard].concat())));
+    for path in [scene, "scenes/demo.scene", "scenes/closed.scene"] {
+        assert_eq!(content(&dir, path), original);
+    }
+    assert_eq!(content(&dir, INPUT_FILE), input);
+
+    let save = [
+        r#"Click(widget: "Project Settings/Undo")"#,
+        clean,
+        r#"Click(widget: "Project Settings/Redo")"#,
+        settings,
+        r#"Click(widget: "Project Settings/Revert")"#,
+        clean,
+        r#"Click(widget: "Project Settings/Undo")"#,
+        settings,
+        r#"Click(widget: "Project Settings/Save")"#,
+        close,
+        two,
+        undo,
+        one,
+        redo,
+        two,
+        r#"Click(widget: "dock/tabs/viewport:0")"#,
+        undo,
+        one,
+        redo,
+        two,
+        r#"Click(widget: "status/unsaved")"#,
+        r#"Click(widget: "status/unsaved/Save All")"#,
+        clean,
+    ];
+    run(&dir, &[&rename[..], &save].concat());
+    for path in [scene, "scenes/demo.scene", "scenes/closed.scene"] {
+        assert!(
+            content(&dir, path).contains("jump_action: \"spring\""),
+            "{path}"
+        );
+    }
+}
+
+const RENAME_JUMP: [&str; 10] = [
+    OPEN_THE_PALETTE,
+    r#"Type("Input Settings")"#,
+    r#"Tap(key: Enter)"#,
+    r#"Click(widget: "Project Settings/categories/Input")"#,
+    r#"Click(widget: "Project Settings/actions/jump")"#,
+    r#"Tap(key: F2)"#,
+    r#"Tap(key: KeyA, with: [ControlLeft])"#,
+    r#"Type("hop")"#,
+    r#"Tap(key: Enter)"#,
+    r#"Click(widget: "Project Settings/close")"#,
+];
+
+/// The demo scene with a player in it, and a copy of it that is not open.
+fn project_with_players(name: &str) -> PathBuf {
+    let scene = "scenes/locomotion_demo.scene";
+    let dir = project(name, &[scene]);
+    let player = content(&dir, scene);
+    for copy in ["demo", "closed"] {
+        std::fs::write(dir.join(format!("content/scenes/{copy}.scene")), &player).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn exit_in_play_mode_saves_a_renamed_input() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project_with_players("unsaved-rename-play");
+    let save = [
+        "Tap(key: F5)",
+        "Tap(key: F8)",
+        EXIT[0],
+        EXIT[1],
+        r#"Click(widget: "Save Changes?/Save")"#,
+    ];
+    assert!(exited(&run(&dir, &[&RENAME_JUMP[..], &save].concat())));
+    for path in ["scenes/demo.scene", "scenes/closed.scene"] {
+        let text = content(&dir, path);
+        assert!(text.contains(r#"jump_action: "hop""#), "{path}");
+    }
+}
+
+/// The scene is left out of the exit list, so its file has the old name. The next start
+/// offers to bring it up to date.
+#[test]
+fn a_scene_that_exit_leaves_out_is_offered_the_new_name_later() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project_with_players("unsaved-rename-left");
+    let leave = [
+        r#"Click(widget: "dock/hierarchy/search")"#,
+        r#"Type("Sun")"#,
+        r#"Click(widget: "dock/hierarchy/entities/Sun")"#,
+        r#"Tap(key: KeyD, with: [ControlLeft])"#,
+        EXIT[0],
+        EXIT[1],
+        r#"AssertWidget(widget: "Save Changes?/Save", text: "Save 2 of 2")"#,
+        r#"Click(widget: "Save Changes?/file 1")"#,
+        r#"Click(widget: "Save Changes?/Save")"#,
+    ];
+    assert!(exited(&run(&dir, &[&RENAME_JUMP[..], &leave].concat())));
+    let demo = "scenes/demo.scene";
+    assert!(!content(&dir, demo).contains("hop"));
+    assert!(content(&dir, "scenes/closed.scene").contains("hop"));
+
+    let update = [
+        &RENAME_JUMP[..4],
+        &[
+            r#"Click(widget: "Project Settings/actions/hop")"#,
+            r#"Click(widget: "Project Settings/action/Update in Demo")"#,
+            r#"Tap(key: KeyS, with: [ControlLeft])"#,
+        ],
+    ];
+    run(&dir, &update.concat());
+    assert!(content(&dir, demo).contains(r#"jump_action: "hop""#));
+}
+
+/// Somebody moves a body that falls: the way back, Stop and Keep are the same as for a light.
+#[test]
+fn a_body_that_falls_can_be_moved_and_kept() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    const SCENE: &str = "scenes/demo.scene";
+    let dir = project("move-a-body", &[]);
+    let scene = content(&dir, SCENE);
+    let ball = r#"(
+            name: "Ball",
+            guid: Some("00000000-0000-0000-0000-0000000000ba"),
+            components: [
+                (type: "Transform", position: (1.0, 2.0, 500.0)),
+                (type: "RigidBody", body_type: "Dynamic"),
+                (type: "Collider"),
+            ],
+        ),"#;
+    let at = scene.find("entities: [").expect("the objects") + "entities: [".len();
+    let scene = format!("{}\n        {ball}{}", &scene[..at], &scene[at..]);
+    std::fs::write(dir.join("content").join(SCENE), scene).expect("writable");
+
+    let x = "dock/inspector/Transform/Position/x";
+    let is = |value: &str| format!(r#"AssertWidget(widget: "{x}", value: "{value}")"#);
+    let steps: [String; 19] = [
+        r#"Click(widget: "dock/hierarchy/entities/Ball")"#.into(),
+        is("1.0"),
+        "Tap(key: F5)".into(),
+        "Tap(key: F8)".into(),
+        format!(r#"DoubleClick(widget: "{x}")"#),
+        "Tap(key: KeyA, with: [ControlLeft])".into(),
+        r#"Type("9")"#.into(),
+        "Tap(key: Enter)".into(),
+        is("9.0"),
+        "Tap(key: KeyZ, with: [ControlLeft])".into(),
+        is("1.0"),
+        "Tap(key: KeyY, with: [ControlLeft])".into(),
+        is("9.0"),
+        "Tap(key: F5)".into(),
+        is("1.0"),
+        r#"Click(widget: "dock/viewport:0/Keep")"#.into(),
+        is("9.0"),
+        r#"AssertWidget(widget: "dock/inspector/Transform/Position/z", value: "500.0")"#.into(),
+        "Tap(key: KeyS, with: [ControlLeft])".into(),
+    ];
+    run(&dir, &steps.each_ref().map(String::as_str));
+    assert!(content(&dir, SCENE).contains("position: (9.0, 2.0, 500.0)"));
 }

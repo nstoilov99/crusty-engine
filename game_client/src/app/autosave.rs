@@ -2,7 +2,6 @@
 //! did not get to close itself. Nothing here writes over a file of the project.
 
 use super::*;
-use rust_engine::engine::editor::anim_events_dialog::AnimEventsDialog;
 use rust_engine::engine::editor::autosave::{self, Autosave, CopyOf, Left, LeftCopy};
 use rust_engine::engine::editor::blend_space_editor::BlendSpaceEditorState;
 use rust_engine::engine::editor::curve_editor::CurveEditorState;
@@ -103,7 +102,7 @@ impl App {
         };
         self.editor.services.dialogs.confirm(
             "left_work",
-            "Unsaved Work Found",
+            "Restore Unsaved Work?",
             question(&copies),
             DialogButtons::RestoreDeleteLater,
             DialogActions {
@@ -180,15 +179,6 @@ impl App {
             CopyOf::NewScene(_) => self.restore_scene("", &text()?),
             CopyOf::ProjectSettings => self.editor.ui.settings.restore_project(&text()?),
             CopyOf::Input => self.editor.ui.settings.restore_input(&text()?),
-            CopyOf::AnimEvents(_) if self.editor.scene.anim_events_dialog.is_some() => {
-                Err("one dialog of markers is open already. The next start offers this one".into())
-            }
-            CopyOf::AnimEvents(path) => {
-                let mut dialog = AnimEventsDialog::load(AssetFiles::game(), path.clone())?;
-                dialog.restore(&text()?)?;
-                self.editor.scene.anim_events_dialog = Some(dialog);
-                Ok(())
-            }
             CopyOf::Document(kind, path) => {
                 let key = path.clone();
                 let scene = &mut self.editor.scene;
@@ -229,6 +219,7 @@ impl App {
                         scene.table_editors.insert(key.clone(), table);
                         self.open_table_document(key);
                     }
+                    Kind::Asset(kind) => self.restore_asset(*kind, key, &text()?)?,
                     Kind::Plugin => return Err("no copy is made of it".into()),
                 }
                 Ok(())
@@ -367,10 +358,6 @@ impl App {
         let mut all: Vec<CopyOf> = scenes.collect();
         let documents = self.documents_to_save(true).into_iter();
         all.extend(documents.map(|(kind, key)| CopyOf::Document(kind, key)));
-        let dialog = self.editor.scene.anim_events_dialog.as_ref();
-        if let Some(dialog) = dialog.filter(|dialog| dialog.is_dirty()) {
-            all.push(CopyOf::AnimEvents(dialog.relative.clone()));
-        }
         let settings = &self.editor.ui.settings;
         let project = settings.is_project_file_dirty();
         all.extend(project.then_some(CopyOf::ProjectSettings));
@@ -378,7 +365,7 @@ impl App {
         all
     }
 
-    fn text_to_copy(&self, of: &CopyOf) -> Result<String, String> {
+    pub(super) fn text_to_copy(&self, of: &CopyOf) -> Result<String, String> {
         let scene = &self.editor.scene;
         let gone = || "it is not open any more".to_string();
         match of {
@@ -398,12 +385,12 @@ impl App {
                     let table = scene.table_editors.get(key).ok_or_else(gone)?;
                     Ok(table.text())
                 }
+                SecondaryWindowKind::Asset(kind) => {
+                    let doc = scene.asset_docs.open.get(&(*kind, key.clone()));
+                    doc.ok_or_else(gone)?.text()
+                }
                 SecondaryWindowKind::Plugin => Err(gone()),
             },
-            CopyOf::AnimEvents(_) => {
-                let dialog = scene.anim_events_dialog.as_ref();
-                dialog.ok_or_else(gone)?.text()
-            }
             CopyOf::ProjectSettings => {
                 let text = self.editor.ui.settings.project_text();
                 text.map_err(|e| e.to_string())

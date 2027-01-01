@@ -6,7 +6,7 @@ use game_shared::table::{types, Table, TableType};
 use schema::{Data, Name, Schema, Value};
 
 use super::table_csv::{read, text_of, value_of, write};
-use super::table_editor::{SortBy, TableEditorState};
+use super::table_editor::{SortBy, TableEditorState, Typed};
 use super::table_samples::{Beast, Climate, Mood};
 
 const ABILITIES: &str = include_str!("../../../../content/data/abilities.table");
@@ -369,6 +369,63 @@ fn an_open_cell_belongs_to_its_row() {
 }
 
 #[test]
+fn a_typed_key_or_number_is_unsaved_and_a_save_takes_it() {
+    let mut open = open("pending", ABILITIES);
+    let typed = |field: Option<&str>, text: &str| Typed {
+        row: "nova".into(),
+        field: field.map(name),
+        text: text.into(),
+        in_grid: field.is_none(),
+    };
+    // What is as the row has it is no edit: a click into a field changes nothing.
+    open.state.types(&typed(None, "nova"));
+    open.state.types(&typed(Some("cooldown_secs"), "8"));
+    assert!(!open.state.is_editing());
+    // From the first letter on it is one, before the field is left. A save takes it.
+    open.state.types(&typed(Some("cooldown_secs"), "2.5"));
+    assert!(open.state.is_editing() && !open.state.is_dirty());
+    let file = open.file.clone();
+    open.state.save(&file).unwrap();
+    assert_eq!(open.number("nova", "cooldown_secs"), 2.5);
+    assert!(!open.state.is_editing() && !open.state.is_dirty());
+    // A key that another row has stops the save, and says so.
+    open.state.types(&typed(None, "heal"));
+    assert!(open.state.is_editing());
+    let wrong = open.state.save(&file).unwrap_err();
+    assert!(wrong.starts_with("nova, key: there is a row"), "{wrong}");
+    // One that is free is the key of the row before the table is looked at: what the
+    // game says about it is about the new key.
+    open.state.types(&typed(None, "novax"));
+    let wrong = open.state.save(&file).unwrap_err();
+    assert!(open.state.row("nova").is_none() && open.state.row("novax").is_some());
+    assert!(wrong.starts_with("novax: "), "{wrong}");
+}
+
+#[test]
+fn a_copy_for_a_crash_has_what_is_typed_and_leaves_it_typed() {
+    let mut open = open("copy", ABILITIES);
+    let mut copy_of = |field: Option<&str>, text: &str| {
+        open.state.pending = None;
+        open.state.types(&Typed {
+            row: "nova".into(),
+            field: field.map(name),
+            text: text.into(),
+            in_grid: false,
+        });
+        let copy = open.state.text();
+        assert!(open.state.is_editing() && !open.state.is_dirty());
+        assert_eq!(open.state.table().write(), ABILITIES);
+        copy
+    };
+    assert!(copy_of(Some("cooldown_secs"), "2.5").contains("cooldown_secs: 2.5"));
+    let renamed = copy_of(None, "novax");
+    assert!(renamed.contains("\"novax\"") && !renamed.contains("\"nova\""));
+    // No number, and the key of another row.
+    assert_eq!(copy_of(Some("cooldown_secs"), "soon"), ABILITIES);
+    assert_eq!(copy_of(None, "heal"), ABILITIES);
+}
+
+#[test]
 fn a_text_that_is_no_value_stays_in_its_cell() {
     let mut open = open("wrong", ABILITIES);
     open.type_in("nova", "cooldown_secs", "soon");
@@ -480,7 +537,17 @@ fn a_broken_row_can_be_put_right_and_comes_back() {
     let mut open = open("broken", &text);
     let before = open.state.table().write();
     assert_eq!(open.state.mistakes().len(), 2);
-    open.state.view.only_mistakes = true;
+    open.set("strike", "amount", 7.0);
+    // With the details put away the grid has all the room. The way to a mistake brings
+    // them back: they say what is wrong.
+    open.state.details_hidden = true;
+    assert!(open.state.save(&open.file).is_err());
+    assert!(!open.state.details_hidden);
+    assert_eq!(std::fs::read_to_string(&open.file).unwrap(), text);
+    open.state.undo();
+    open.state.details_hidden = true;
+    open.state.show_only_mistakes(true);
+    assert!(!open.state.details_hidden);
     assert_eq!(open.shown(), ["nova", "Heal"]);
     open.type_in("nova", "mana_cost", "40");
     assert!(open.state.close_cell());
@@ -667,4 +734,150 @@ fn no_two_fields_of_a_table_have_one_label() {
         labels.dedup();
         assert_eq!(labels.len(), count, "{}: {labels:?}", ty.path);
     }
+}
+
+#[test]
+fn rename_preserves_row_order_and_undo() {
+    let mut tab = open("rename", ABILITIES);
+    let before = tab.state.table().write();
+    assert!(tab.state.rename_row("strike", "heal").is_err());
+    assert!(tab.state.rename_row("strike", "Not a key").is_err());
+    tab.state.rename_row("strike", "quick_hit").unwrap();
+    assert_eq!(tab.keys()[0], "quick_hit");
+    assert_eq!(tab.state.selected(), Some("quick_hit"));
+    tab.state.undo();
+    assert_eq!(tab.state.table().write(), before);
+    tab.state.redo();
+    assert_eq!(tab.keys()[0], "quick_hit");
+}
+
+#[test]
+fn the_key_has_a_column_until_the_user_takes_it_out() {
+    let mut tab = open("key_column", ABILITIES);
+    assert!(tab.state.shows_key());
+    tab.state.show_key(false);
+    assert!(!tab.state.shows_key());
+    tab.state.show_key(true);
+    assert!(tab.state.shows_key());
+}
+
+#[test]
+fn a_column_follows_its_widest_value_and_skips_the_scrubs_of_others() {
+    let mut tab = open("name_width", ABILITIES);
+    let name = |_: &str, row: &Value| match row.field("name") {
+        Some(Value::Text(name)) => name.len() as f32 * 8.0,
+        _ => 0.0,
+    };
+    let width = tab.state.widest(12.0, "name", name);
+    // "Firebolt": the keys have a column of their own, "firebolt" there.
+    assert_eq!(width, 8.0 * 8.0);
+    assert_eq!(tab.state.widest(12.0, "", |key, _| key.len() as f32), 8.0);
+    tab.set("strike", "amount", 7.0);
+    let unexpected = |_: &str, _: &Value| panic!("unexpected measurement");
+    assert_eq!(tab.state.widest(12.0, "name", unexpected), width);
+    assert_eq!(tab.state.widest(12.0, "", unexpected), 8.0);
+    tab.type_in("nova", "name", &"Long".repeat(12));
+    assert!(tab.state.close_cell());
+    assert_eq!(tab.state.widest(12.0, "name", name), 320.0);
+    tab.state.undo();
+    assert_eq!(tab.state.widest(12.0, "name", name), width);
+    // Other letters are measured anew.
+    assert_eq!(
+        tab.state.widest(14.0, "", |key, _| key.len() as f32 * 2.0),
+        16.0
+    );
+}
+
+#[test]
+fn the_server_has_what_was_published_until_a_row_changes() {
+    let mut tab = open("published", ABILITIES);
+    // Nobody asks the server: before the first time it is not known.
+    assert_eq!(tab.state.unpublished(), None);
+    tab.state.set_published();
+    assert_eq!(tab.state.unpublished(), Some(0));
+    tab.set("strike", "amount", 7.0);
+    tab.set("nova", "amount", 9.0);
+    assert_eq!(tab.state.unpublished(), Some(2));
+    tab.state.remove_row("heal");
+    assert_eq!(tab.state.unpublished(), Some(3));
+    tab.state.undo();
+    tab.state.undo();
+    tab.state.undo();
+    assert_eq!(tab.state.unpublished(), Some(0));
+}
+
+#[test]
+fn a_column_is_whole_until_one_of_its_numbers_is_not() {
+    let mut tab = open("whole", ABILITIES);
+    let whole = |tab: &mut Open| {
+        let fields = tab.state.whole_fields();
+        fields
+            .iter()
+            .map(|field| field.to_string())
+            .collect::<Vec<_>>()
+    };
+    // Seconds and metres have their own digits, and a slot is no fraction anyway.
+    assert_eq!(whole(&mut tab), ["mana_cost", "amount"]);
+    tab.set("heal", "mana_cost", 35.5);
+    assert_eq!(whole(&mut tab), ["amount"]);
+    tab.state.undo();
+    assert_eq!(whole(&mut tab), ["mana_cost", "amount"]);
+}
+
+#[test]
+fn tab_skips_unused_ability_fields_in_both_directions() {
+    let mut tab = open("ability_nav", ABILITIES);
+    let state = &mut tab.state;
+    let all = state.columns();
+    // The order of the details: what a row is, its timing and cost, its effect.
+    let first = ["name", "kind", "slot", "cast_secs", "cooldown_secs"];
+    assert!(all.len() > first.len());
+    assert!(all.iter().zip(first).all(|(a, b)| a.key == b));
+    state.marked = Some(("strike".into(), name("slot")));
+    state.step_mark(1);
+    assert_eq!(state.marked, Some(("strike".into(), name("cooldown_secs"))));
+    state.marked = Some(("strike".into(), name("amount")));
+    state.step_mark(1);
+    assert_eq!(state.marked, Some(("firebolt".into(), name("name"))));
+    state.step_mark(-1);
+    assert_eq!(state.marked, Some(("strike".into(), name("amount"))));
+    state.marked = Some(("heal".into(), name("amount")));
+    state.step_mark(-1);
+    assert_eq!(state.marked, Some(("heal".into(), name("mana_cost"))));
+}
+
+#[test]
+fn the_grid_has_the_chosen_columns() {
+    let mut tab = open("ability_columns", ABILITIES);
+    let state = &mut tab.state;
+    let all = state.all_columns().len();
+    state.hide_column(&name("slot"), true);
+    assert_eq!(state.columns().len(), all - 1);
+    assert!(state.is_hidden(&name("slot")));
+    // The first column names the row, and stays.
+    state.hide_column(&name("name"), true);
+    assert_eq!(state.columns()[0].key, "name");
+
+    // The mark and the sort are for columns that are there.
+    state.marked = Some(("heal".into(), name("mana_cost")));
+    state.view.sort = Some((SortBy::Field(name("mana_cost")), true));
+    state.hide_column(&name("mana_cost"), true);
+    assert_eq!(state.marked, Some(("heal".into(), name("name"))));
+    assert_eq!(state.view.sort, None);
+
+    state.hide_column(&name("mana_cost"), false);
+    state.hide_column(&name("slot"), false);
+    assert_eq!(state.columns().len(), all);
+}
+
+#[test]
+fn reverting_one_row_leaves_another_edited_and_can_be_undone() {
+    let mut tab = open("revert_one", ABILITIES);
+    tab.set("strike", "amount", 5.0);
+    tab.set("heal", "amount", 1.0);
+    tab.state.revert_row("strike");
+    assert_eq!(tab.number("strike", "amount"), 15.0);
+    assert_eq!(tab.number("heal", "amount"), 1.0);
+    tab.state.undo();
+    assert_eq!(tab.number("strike", "amount"), 5.0);
 }

@@ -9,6 +9,10 @@ mod common;
 use common::project::{content, editor_on, project, run};
 use common::{scratch, stderr, vulkan_support};
 
+/// The asset is in it, and the browser shows one folder at a time.
+const OPEN_THE_FOLDER: &str = r#"Click(widget: "dock/assets/folders/models")"#;
+/// Without the tree, where the panel is narrow, the folders are among the files.
+const OPEN_THE_FOLDER_NARROW: &str = r#"Click(widget: "dock/assets/items/models")"#;
 const CLICK_THE_ASSET: &str = r#"Click(widget: "dock/assets/items/models|Duck.glb")"#;
 const CLICK_THE_DUCK: &str = r#"Click(widget: "dock/hierarchy/entities/Duck")"#;
 
@@ -21,6 +25,7 @@ fn delete_and_duplicate_act_on_the_panel_clicked_last() {
     run(
         &dir,
         &[
+            OPEN_THE_FOLDER,
             CLICK_THE_ASSET,
             CLICK_THE_DUCK,
             r#"Tap(key: KeyD, with: [ControlLeft])"#,
@@ -39,6 +44,36 @@ fn delete_and_duplicate_act_on_the_panel_clicked_last() {
             r#"AssertWidget(widget: "dock/hierarchy/entities/Sun")"#,
         ],
     );
+}
+
+/// What Tab rings in the list is what the keys act on, and not its folder. A menu over the list
+/// has the arrows for itself.
+#[test]
+fn the_keys_of_the_assets_act_on_what_is_marked() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-assets", &[]);
+    run(
+        &dir,
+        &[
+            OPEN_THE_FOLDER,
+            CLICK_THE_ASSET,
+            r#"RightClick(widget: "dock/assets/items/models|Duck.glb")"#,
+            r#"Tap(key: ArrowDown)"#,
+            r#"Tap(key: Escape)"#,
+            r#"AssertWidget(widget: "dock/assets/items/models|Duck.glb", checked: true)"#,
+        ],
+    );
+    // From the search through the buttons beside it, to the files.
+    let mut steps = vec![OPEN_THE_FOLDER, r#"Click(widget: "dock/assets/search")"#];
+    steps.extend([r#"Tap(key: Tab)"#; 4]);
+    steps.extend([
+        r#"AssertWidget(widget: "dock/assets/items/models|Duck.glb", checked: true)"#,
+        r#"Tap(key: Delete)"#,
+        r#"AssertWidget(widget: "dock/assets/Delete Asset/Cancel")"#,
+    ]);
+    run(&dir, &steps);
 }
 
 /// The scene has its shortcuts from the key map, with both Ctrl keys, and its
@@ -129,11 +164,59 @@ fn save_in_a_document_leaves_the_scene_alone() {
             r#"DoubleClick(widget: "dock/assets/items/Defeated.fbx")"#,
             r#"AssertWidget(widget: "dock/tabs/mesh:Defeated.fbx", checked: true)"#,
             r#"Tap(key: KeyS, with: [ControlLeft])"#,
-            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+            // The scene is not in front, and so it is told by its name.
+            r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#,
         ],
     );
     assert_eq!(content(&dir, "scenes/demo.scene"), before);
     assert_eq!(content(&dir, settings), by_hand);
+}
+
+/// Of a curve 3 is a shape of a key, and here it is the key of the user for Save: it saves
+/// what there is, and changes nothing first. While a name is typed it is a 3.
+#[test]
+fn a_key_of_the_user_goes_before_that_of_the_panel() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let file = "curves/duck_hop.curve";
+    let dir = project("keys-user", &[file]);
+    let steps = |last: &'static str| {
+        let tab = |step: &str| step.replace("TAB", "dock/curve:curves|duck_hop.curve");
+        [
+            r#"Click(widget: "menu/Edit")"#.to_string(),
+            r#"Click(widget: "menu/Edit/Keyboard Shortcuts…")"#.into(),
+            r#"Click(widget: "Editor Preferences/search")"#.into(),
+            r#"Type("Save")"#.into(),
+            r#"Click(widget: "Editor Preferences/file.save")"#.into(),
+            r#"Tap(key: Digit3)"#.into(),
+            r#"Tap(key: Escape)"#.into(),
+            r#"Click(widget: "dock/assets/search")"#.into(),
+            r#"Type("duck_hop")"#.into(),
+            r#"DoubleClick(widget: "dock/assets/items/curves|duck_hop.curve")"#.into(),
+            tab(r#"Click(widget: "TAB/Tracks/tracks/lean")"#),
+            tab(r#"Click(widget: "TAB/keys/2")"#),
+            tab(r#"AssertWidget(widget: "TAB/keys/2", checked: true)"#),
+            // Step, which is still a key of the panel.
+            r#"Tap(key: Digit1)"#.into(),
+            tab(last),
+            r#"Tap(key: Digit3)"#.into(),
+            r#"Tap(key: Escape)"#.into(),
+        ]
+    };
+    let drive = |last| {
+        let steps = steps(last);
+        run(&dir, &steps.each_ref().map(|step| step.as_str()));
+        content(&dir, file)
+    };
+    let before = content(&dir, file);
+    let in_name = drive(r#"DoubleClick(widget: "TAB/Tracks/tracks/lean")"#);
+    assert_eq!(in_name, before);
+    let after = drive("AssertNamed");
+    let count = |text: &str, interp: &str| text.matches(interp).count();
+    assert_eq!(count(&after, "Linear"), count(&before, "Linear") - 1);
+    assert_eq!(count(&after, "Constant"), 1);
+    assert_eq!(count(&after, "Cubic"), count(&before, "Cubic"));
 }
 
 /// Ctrl may be up again before the frame that reads the S.
@@ -149,11 +232,11 @@ fn a_quick_ctrl_s_in_a_field_saves() {
             CLICK_THE_DUCK,
             r#"Tap(key: Delete)"#,
             r#"Click(widget: "dock/hierarchy/search")"#,
-            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#,
             "KeyDown(ControlLeft)",
             "KeyDown(KeyS)\nKeyUp(ControlLeft)",
             "KeyUp(KeyS)",
-            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
+            r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
         ],
     );
 }
@@ -182,7 +265,7 @@ fn save_does_not_replace_a_file_that_cannot_be_read() {
             r#"Type("default")"#,
             r#"DoubleClick(widget: "dock/assets/items/input|default.input")"#,
             r#"AssertWidget(widget: "Project Settings/categories/Input", checked: true)"#,
-            r#"AssertWidget(widget: "Project Settings/Actions", exists: false)"#,
+            r#"AssertWidget(widget: "Project Settings/New action", exists: false)"#,
             r#"Tap(key: KeyS, with: [ControlLeft])"#,
         ],
     );
@@ -206,9 +289,9 @@ fn a_key_pressed_with_the_enter_of_a_rename_is_the_fields() {
             r#"Tap(key: F2)"#,
             "KeyDown(Delete)\nKeyDown(Enter)",
             "KeyUp(Delete)\nKeyUp(Enter)",
-            r#"AssertWidget(widget: "status/unsaved", text: "0 unsaved")"#,
+            r#"AssertWidget(widget: "status/unsaved", exists: false)"#,
             r#"Tap(key: Delete)"#,
-            r#"AssertWidget(widget: "status/unsaved", text: "1 unsaved")"#,
+            r#"AssertWidget(widget: "status/unsaved", text: "Demo Scene unsaved")"#,
         ],
     );
 }
@@ -225,9 +308,10 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
     let y = |value: &str| {
         format!(r#"AssertWidget(widget: "dock/inspector/Transform/Position/y", value: "{value}")"#)
     };
-    let unsaved =
-        |n: u32| format!(r#"AssertWidget(widget: "status/unsaved", text: "{n} unsaved")"#);
-    let (at_0, at_1, none, one) = (y("0.0"), y("1.067"), unsaved(0), unsaved(1));
+    // With nothing unsaved the status bar does not say so.
+    let none = r#"AssertWidget(widget: "status/unsaved", exists: false)"#;
+    let one = r#"AssertWidget(widget: "status/unsaved", text: "Locomotion Demo unsaved")"#;
+    let (at_0, at_1) = (y("0.0"), y("1.016"));
     let steps = [
         r#"Click(widget: "dock/hierarchy/entities/Stair 8")"#,
         r#"Tap(key: F2)"#,
@@ -235,11 +319,11 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
         r#"Type("Step")"#,
         r#"Tap(key: Enter)"#,
         // On the green arrow of the gizmo.
-        r#"MoveTo(At(650, 198))"#,
+        r#"MoveTo(At(620, 174))"#,
         r#"Tap(key: KeyW)"#,
         r#"MouseDown(Left)"#,
-        r#"MoveTo(At(665, 198))"#,
-        r#"MoveTo(At(682, 198))"#,
+        r#"MoveTo(At(635, 174))"#,
+        r#"MoveTo(At(652, 174))"#,
         &at_1,
         undo,
         r#"Tap(key: Delete)"#,
@@ -248,57 +332,60 @@ fn no_shortcut_changes_the_scene_during_a_drag() {
         &at_1,
         undo,
         &at_0,
-        &one,
+        one,
         r#"AssertWidget(widget: "dock/hierarchy/entities/Step", checked: true)"#,
         undo,
         r#"AssertWidget(widget: "dock/hierarchy/entities/Stair 8", checked: true)"#,
-        &none,
+        none,
         // Play ends the drag, and what it did can be undone after Stop.
-        r#"MoveTo(At(650, 198))"#,
+        r#"MoveTo(At(620, 174))"#,
         r#"MouseDown(Left)"#,
-        r#"MoveTo(At(665, 198))"#,
-        r#"MoveTo(At(682, 198))"#,
+        r#"MoveTo(At(635, 174))"#,
+        r#"MoveTo(At(652, 174))"#,
         r#"Tap(key: F5)"#,
         r#"MouseUp(Left)"#,
         r#"Tap(key: F5)"#,
         &at_1,
-        &one,
+        one,
         undo,
         &at_0,
-        &none,
+        none,
         // Nor has an edit from the palette the rest of it: what is new stays
         // where it was made, with the button still down.
         r#"Tap(key: KeyC, with: [ControlLeft])"#,
-        r#"MoveTo(At(650, 198))"#,
+        r#"MoveTo(At(620, 174))"#,
         r#"MouseDown(Left)"#,
-        r#"MoveTo(At(665, 198))"#,
-        r#"MoveTo(At(682, 198))"#,
+        r#"MoveTo(At(635, 174))"#,
+        r#"MoveTo(At(652, 174))"#,
         r#"Tap(key: KeyP, with: [ControlLeft, ShiftLeft])"#,
         r#"Type("paste")"#,
         r#"Tap(key: Enter)"#,
         r#"AssertWidget(widget: "dock/hierarchy/entities/Stair 8#2", checked: true)"#,
-        r#"MoveTo(At(700, 198))"#,
-        r#"MoveTo(At(720, 198))"#,
+        r#"MoveTo(At(670, 174))"#,
+        r#"MoveTo(At(690, 174))"#,
         &at_0,
         r#"MouseUp(Left)"#,
         &at_0,
         undo,
         undo,
-        &none,
+        none,
+        // The list went down to the copy, and its last line takes the room of a row.
+        r#"MoveTo(Widget("dock/hierarchy/entities/Sky"))"#,
+        "Scroll(100)",
         r#"Click(widget: "dock/hierarchy/entities/Stair 8")"#,
         // Neither a tool's key nor Escape loses it, and no other object gets it.
-        r#"MoveTo(At(650, 198))"#,
+        r#"MoveTo(At(620, 174))"#,
         r#"MouseDown(Left)"#,
-        r#"MoveTo(At(665, 198))"#,
-        r#"MoveTo(At(682, 198))"#,
+        r#"MoveTo(At(635, 174))"#,
+        r#"MoveTo(At(652, 174))"#,
         r#"Tap(key: KeyQ)"#,
         r#"Tap(key: Escape)"#,
         r#"MouseUp(Left)"#,
         r#"Click(widget: "dock/hierarchy/entities/Stair 7")"#,
         &at_0,
-        &one,
+        one,
         undo,
-        &none,
+        none,
         r#"Click(widget: "dock/hierarchy/entities/Stair 8")"#,
         &at_0,
     ];
@@ -332,10 +419,10 @@ fn escape_and_f2_act_on_the_panel_clicked_last() {
     );
 }
 
-/// Add puts its entity in the scene, also from a curve's tab, and then the
-/// scene has the keys: Ctrl+Z takes the entity back.
+/// Add is for a scene: over a curve's tab there is none. Its entity
+/// goes into the scene, which has the keys then: Ctrl+Z takes the entity back.
 #[test]
-fn adding_an_entity_shows_the_scene_and_gives_it_the_keys() {
+fn add_is_over_a_scene_and_gives_it_the_keys() {
     if vulkan_support().is_none() {
         return;
     }
@@ -347,9 +434,10 @@ fn adding_an_entity_shows_the_scene_and_gives_it_the_keys() {
             r#"Type("duck_hop")"#,
             r#"DoubleClick(widget: "dock/assets/items/curves|duck_hop.curve")"#,
             r#"AssertWidget(widget: "dock/tabs/curve:curves|duck_hop.curve", checked: true)"#,
-            r#"Click(widget: "toolbar/add")"#,
-            r#"Click(widget: "toolbar/add/Point Light")"#,
-            r#"AssertWidget(widget: "dock/tabs/viewport:0", checked: true)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/add", exists: false)"#,
+            r#"Click(widget: "dock/tabs/viewport:0")"#,
+            r#"Click(widget: "dock/hierarchy/add")"#,
+            r#"Click(widget: "dock/hierarchy/add/Point Light")"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/Point Light", checked: true)"#,
             r#"Tap(key: KeyZ, with: [ControlLeft])"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/Point Light", exists: false)"#,
@@ -367,8 +455,8 @@ fn ctrl_z_still_undoes_after_a_click_on_save() {
     run(
         &dir,
         &[
-            r#"Click(widget: "toolbar/add")"#,
-            r#"Click(widget: "toolbar/add/Cube")"#,
+            r#"Click(widget: "dock/hierarchy/add")"#,
+            r#"Click(widget: "dock/hierarchy/add/Cube")"#,
             r#"Click(widget: "status/save")"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/Cube")"#,
             r#"Tap(key: KeyZ, with: [ControlLeft])"#,
@@ -385,8 +473,8 @@ fn ctrl_z_still_undoes_after_a_choice_of_layout() {
     }
     let dir = project("keys-layout", &[]);
     let add = [
-        r#"Click(widget: "toolbar/add")"#,
-        r#"Click(widget: "toolbar/add/Cube")"#,
+        r#"Click(widget: "dock/hierarchy/add")"#,
+        r#"Click(widget: "dock/hierarchy/add/Cube")"#,
         r#"Click(widget: "menu/layout")"#,
     ];
     let undo = [
@@ -396,14 +484,14 @@ fn ctrl_z_still_undoes_after_a_choice_of_layout() {
     ];
     let choose = [r#"Click(widget: "menu/layout/Debug")"#];
     let save = [
-        r#"Click(widget: "menu/layout/Save layout as...")"#,
+        r#"Click(widget: "menu/layout/Save Layout As…")"#,
         r#"Type("Mine")"#,
         r#"Tap(key: Enter)"#,
         r#"AssertWidget(widget: "menu/layout", text: "Layout: Mine")"#,
     ];
     // Escape, also when the name does not have the focus.
     let cancel = [
-        r#"Click(widget: "menu/layout/Save layout as...")"#,
+        r#"Click(widget: "menu/layout/Save Layout As…")"#,
         r#"AssertWidget(widget: "Save Layout As/name")"#,
         r#"Tap(key: Tab)"#,
         r#"Tap(key: Escape)"#,
@@ -436,14 +524,14 @@ fn the_name_of_a_layout_does_not_edit_the_graph_behind_the_dialog() {
     ];
     let named = [
         r#"Click(widget: "menu/layout")"#,
-        r#"Click(widget: "menu/layout/Save layout as...")"#,
+        r#"Click(widget: "menu/layout/Save Layout As…")"#,
         delete,
         r#"Tap(key: Escape)"#,
     ];
-    let asks = r#"AssertWidget(widget: "Unsaved Changes/Save")"#;
+    let asks = r#"AssertWidget(widget: "Save Changes?/Save")"#;
     // Without the dialog it does, and the editor asks before it quits.
     run(&dir, &[&open[..], &[delete], &quit, &[asks]].concat());
-    let asked_not = r#"AssertWidget(widget: "Unsaved Changes/Save", exists: false)"#;
+    let asked_not = r#"AssertWidget(widget: "Save Changes?/Save", exists: false)"#;
     run(&dir, &[&open[..], &named, &quit, &[asked_not]].concat());
 }
 
@@ -480,7 +568,7 @@ fn letters_typed_in_a_field_do_not_choose_a_tool() {
     );
 }
 
-/// A project with more prefabs than fit under the Add menu: the last one is
+/// A project with more prefabs than fit in the Add list: the last one is
 /// reached by scrolling.
 #[test]
 fn a_long_prefab_list_scrolls() {
@@ -496,11 +584,10 @@ fn a_long_prefab_list_scrolls() {
     run(
         &dir,
         &[
-            r#"Click(widget: "toolbar/add")"#,
-            r#"Click(widget: "toolbar/add/Prefab")"#,
-            r#"MoveTo(Widget("toolbar/add/Prefab/prefabs|crate_12.prefab"))"#,
-            "Scroll(-60)",
-            r#"Click(widget: "toolbar/add/Prefab/prefabs|graph_cube.prefab")"#,
+            r#"Click(widget: "dock/hierarchy/add")"#,
+            r#"MoveTo(Widget("dock/hierarchy/add/Cube"))"#,
+            "Scroll(-120)",
+            r#"Click(widget: "dock/hierarchy/add/prefabs|graph_cube.prefab")"#,
             r#"AssertWidget(widget: "dock/hierarchy/entities/GraphCube", checked: true)"#,
         ],
     );
@@ -522,6 +609,7 @@ fn the_bottom_panel_is_found_where_it_was_moved() {
             r#"Drag(from: Widget("dock/tabs/console"), to: Widget("dock/tabs/inspector"))"#,
             r#"Drag(from: Widget("dock/tabs/profiler"), to: Widget("dock/tabs/hierarchy"))"#,
             r#"Drag(from: Widget("dock/tabs/assets"), to: Widget("dock/tabs/profiler"))"#,
+            OPEN_THE_FOLDER_NARROW,
             CLICK_THE_ASSET,
             r#"AssertWidget(widget: "dock/tabs/assets", checked: true)"#,
             HIDE_THE_PANEL,
@@ -804,6 +892,8 @@ fn a_letter_bound_to_the_panel_is_text_in_a_field() {
             r#"Click(widget: "Editor Preferences/search")"#,
             r#"Type("Bottom Panel")"#,
             r#"Click(widget: "Editor Preferences/view.toggle_bottom_panel")"#,
+            // Alone it is no shortcut: the row still waits.
+            r#"Tap(key: ControlLeft)"#,
             r#"Tap(key: KeyJ)"#,
             r#"Tap(key: Escape)"#,
             r#"Click(widget: "dock/hierarchy/search")"#,
@@ -825,7 +915,10 @@ fn a_hidden_field_does_not_keep_the_keyboard() {
     }
     let dir = project("keys-hidden-field", &[]);
     let mut steps = vec![r#"Click(widget: "dock/hierarchy/search")"#];
-    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 8]);
+    // Back through the tabs of the panel, the toolbar, the menus, the status
+    // bar, the button that opens the first folder, and the buttons and the
+    // slider of the asset browser: a bar is one stop.
+    steps.extend([r#"Tap(key: Tab, with: [ShiftLeft])"#; 10]);
     steps.extend([
         r#"Type("Du")"#,
         r#"AssertWidget(widget: "dock/assets/search", value: "Du")"#,
@@ -856,6 +949,7 @@ fn hiding_the_panel_does_not_interrupt_other_edits() {
             r#"AssertWidget(widget: "dock/hierarchy/entities/Duck/rename")"#,
             r#"Tap(key: Escape)"#,
             HIDE_THE_PANEL,
+            OPEN_THE_FOLDER,
             CLICK_THE_ASSET,
             r#"Tap(key: Delete)"#,
             r#"AssertWidget(widget: "dock/assets/Delete Asset/Cancel")"#,
@@ -916,8 +1010,8 @@ fn a_cook_leaves_the_content_folder_alone() {
     std::fs::create_dir_all(&other).expect("writable");
     std::fs::write(other.join("manifest.ron"), "()").expect("writable");
     let cook = [
-        r#"Click(widget: "menu/File")"#,
-        r#"Click(widget: "menu/File/Cook Collision")"#,
+        r#"Click(widget: "menu/Debug")"#,
+        r#"Click(widget: "menu/Debug/Build Collision")"#,
     ];
     let steps = [&cook[..], &[r#"Click(widget: "dock/new tab")"#], &cook].concat();
     run(&dir, &steps);
@@ -1031,7 +1125,7 @@ fn the_world_stays_with_the_game_while_the_editor_flies() {
     }
     let zone = |current: u32| {
         format!(
-            r#"AssertWidget(widget: "dock/inspector/Information/Zones", text: "4 (current: {current})")"#
+            r#"AssertWidget(widget: "dock/inspector/Information/Zones", text: "4, now in zone {current}")"#
         )
     };
     let fly = [
@@ -1047,14 +1141,15 @@ fn the_world_stays_with_the_game_while_the_editor_flies() {
     ];
     let show = r#"Click(widget: "dock/hierarchy/world")"#;
     let (here, there) = (zone(1), zone(0));
+    let unfold = r#"Click(widget: "dock/inspector/Information")"#;
     let ejected = [
-        &[r#"Tap(key: F5)"#, r#"Tap(key: F8)"#, show, &here][..],
+        &[r#"Tap(key: F5)"#, r#"Tap(key: F8)"#, show, unfold, &here][..],
         &fly,
         &[&here],
     ]
     .concat();
     // The same flight in edit mode does take the world with it.
-    let editing = [&[show, &here][..], &fly, &[&there]].concat();
+    let editing = [&[show, unfold, &here][..], &fly, &[&there]].concat();
     for steps in [editing, ejected] {
         let dir = scratch("eject-streaming");
         let output = editor_on("scenes/greybox.scene", &dir, &steps).output();
@@ -1095,4 +1190,72 @@ fn the_node_search_survives_a_word_that_finds_nothing() {
     ]
     .map(on_graph);
     run(&dir, &steps.each_ref().map(String::as_str));
+}
+
+/// The keys go over what is drawn: folders are among the files, and what is chosen stays when the
+/// tiles become a list.
+#[test]
+fn the_arrow_keys_walk_over_the_assets_and_their_folders() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-assets", &["curves/duck_hop.curve"]);
+    let is_on =
+        |item: &str| format!(r#"AssertWidget(widget: "dock/assets/items/{item}", checked: true)"#);
+    let [curves, input, models] = ["curves", "input", "models"].map(is_on);
+    let duck = is_on("models|Duck.glb");
+    run(
+        &dir,
+        &[
+            // Without the tree beside them, the folders are among the files.
+            r#"Click(widget: "dock/assets/toggle folders")"#,
+            r#"Click(widget: "dock/assets/search")"#,
+            r#"Tap(key: ArrowDown)"#,
+            &curves,
+            r#"Tap(key: ArrowRight)"#,
+            r#"Tap(key: ArrowRight)"#,
+            &models,
+            r#"Tap(key: ArrowLeft)"#,
+            &input,
+            r#"Click(widget: "dock/assets/list view")"#,
+            &input,
+            r#"Click(widget: "dock/assets/search")"#,
+            r#"Tap(key: ArrowDown)"#,
+            r#"Tap(key: ArrowDown)"#,
+            r#"Tap(key: ArrowDown)"#,
+            &models,
+            r#"Tap(key: Enter)"#,
+            r#"Tap(key: ArrowDown)"#,
+            &duck,
+            r#"Tap(key: Backspace)"#,
+            r#"AssertWidget(widget: "dock/assets/items/models")"#,
+        ],
+    );
+}
+
+#[test]
+fn the_arrow_keys_walk_over_the_rows_of_the_hierarchy() {
+    if vulkan_support().is_none() {
+        return;
+    }
+    let dir = project("keys-rows", &[]);
+    run(
+        &dir,
+        &[
+            r#"Click(widget: "dock/hierarchy/search")"#,
+            r#"Type("duck")"#,
+            r#"Tap(key: Enter)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", checked: true)"#,
+            // The search is done, and the other rows are there again.
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Sun")"#,
+            r#"Tap(key: Home)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Duck", checked: false)"#,
+            // The keys of the rows work where the arrows left them.
+            r#"Click(widget: "dock/hierarchy/search")"#,
+            r#"Type("sun")"#,
+            r#"Tap(key: Enter)"#,
+            r#"Tap(key: Delete)"#,
+            r#"AssertWidget(widget: "dock/hierarchy/entities/Sun", exists: false)"#,
+        ],
+    );
 }

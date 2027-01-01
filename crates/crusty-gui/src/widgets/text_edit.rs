@@ -6,7 +6,7 @@ use crate::input::{Key, Modifiers};
 use crate::math::{Color, Pos2, Rect, Vec2};
 use crate::paint::{PaintCmd, RectShape, TextureId};
 use crate::response::Response;
-use crate::text::{Elide, TextRenderer};
+use crate::text::{Elide, FontFamily, TextRenderer};
 
 /// Cursor + selection state, persisted in the typed memory store. Both are
 /// byte offsets into the value string and always sit on a UTF-8 boundary.
@@ -50,6 +50,7 @@ pub struct TextEdit<'a> {
     id: Option<Id>,
     width: Option<f32>,
     height: Option<f32>,
+    family: FontFamily,
     tight: bool,
     hint: Option<String>,
     icon: Option<TextureId>,
@@ -57,15 +58,31 @@ pub struct TextEdit<'a> {
     fill: Option<Color>,
     request_focus: bool,
     inert_end: f32,
+    at_end: bool,
 }
 
 impl<'a> TextEdit<'a> {
+    /// After replacing a field with a completion, keep typing at its end.
+    pub fn focus_at_end(ui: &mut Ui, id: Id) {
+        let memory = &mut ui.ctx_mut().memory;
+        memory.focused_widget = Some(id);
+        memory.data_insert(
+            id,
+            TextEditState {
+                cursor: usize::MAX,
+                anchor: usize::MAX,
+                scroll: 0.0,
+            },
+        );
+    }
+
     pub fn new(value: &'a mut String) -> Self {
         Self {
             value,
             id: None,
             width: None,
             height: None,
+            family: FontFamily::Ui,
             tight: false,
             hint: None,
             icon: None,
@@ -73,7 +90,15 @@ impl<'a> TextEdit<'a> {
             fill: None,
             request_focus: false,
             inert_end: 0.0,
+            at_end: false,
         }
+    }
+
+    /// The text ends at the right edge, as the numbers of a column do: what is typed stays
+    /// where the value was.
+    pub fn at_end(mut self) -> Self {
+        self.at_end = true;
+        self
     }
 
     /// For a field that is there only now and then: the widgets after it keep
@@ -101,6 +126,12 @@ impl<'a> TextEdit<'a> {
         self
     }
 
+    /// Use the same fixed-width face as the console log, including the hint.
+    pub fn mono(mut self) -> Self {
+        self.family = FontFamily::Mono;
+        self
+    }
+
     /// For a field hardly taller than its text, like the ones on a graph node:
     /// the text sits in the exact middle, with less room beside it.
     pub fn tight(mut self) -> Self {
@@ -108,7 +139,7 @@ impl<'a> TextEdit<'a> {
         self
     }
 
-    /// Override the field height (default: body font size + 10).
+    /// Override the field height (default: the style's `control_height`).
     pub fn height(mut self, h: f32) -> Self {
         self.height = Some(h);
         self
@@ -145,8 +176,23 @@ impl<'a> TextEdit<'a> {
         self.show_full(ui).response
     }
 
+    /// Whether a field with the keyboard does something with this press, besides the letters
+    /// that are typed. For a host with shortcuts: such a press is none for it.
+    pub fn takes(key: Key, modifiers: Modifiers) -> bool {
+        let is_chord = modifiers.intersects(Modifiers::CTRL | Modifiers::META);
+        match key {
+            Key::Char(letter) => is_chord && "acxv".contains(letter.to_ascii_lowercase()),
+            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown => true,
+            Key::Home | Key::End | Key::Backspace | Key::Delete => true,
+            Key::Enter | Key::Escape => true,
+            _ => false,
+        }
+    }
+
     /// Like [`show`](Self::show), but also reports Enter / Escape /
     /// ArrowUp / ArrowDown so callers can implement submit + history.
+    ///
+    /// Of the keys it acts on those that it [takes](Self::takes), and on no other.
     pub fn show_full(self, ui: &mut Ui) -> TextEditOutput {
         let style = ui.style();
         let id = self.id.unwrap_or_else(|| ui.alloc_id("text_edit"));
@@ -154,7 +200,7 @@ impl<'a> TextEdit<'a> {
         let width = self
             .width
             .unwrap_or_else(|| ui.available().width().min(220.0));
-        let height = self.height.unwrap_or(font + 10.0);
+        let height = self.height.unwrap_or(style.metrics.control_height);
         let rect = ui.allocate(Vec2::new(width, height));
         let text_pad = if self.tight { height * 0.3 } else { 6.0 };
         let icon_w = if self.icon.is_some() { ICON + 4.0 } else { 0.0 };
@@ -192,7 +238,14 @@ impl<'a> TextEdit<'a> {
             .map_or(0.0, |s| s.scroll);
         let click_idx = if start_click || dragging {
             pointer_pos.map(|p| {
-                byte_index_at_x(ui.text_mut(), self.value, font, text_x - prev_scroll, p.x)
+                byte_index_at_x(
+                    ui.text_mut(),
+                    self.value,
+                    font,
+                    self.family,
+                    text_x - prev_scroll,
+                    p.x,
+                )
             })
         } else {
             None
@@ -251,6 +304,9 @@ impl<'a> TextEdit<'a> {
 
             let key_presses = ui.ctx().input.key_presses.clone();
             for press in key_presses {
+                if !Self::takes(press.key, press.modifiers) {
+                    continue;
+                }
                 let shift = press.modifiers.contains(Modifiers::SHIFT);
                 let ctrl = press.modifiers.contains(Modifiers::CTRL)
                     || press.modifiers.contains(Modifiers::META);
@@ -322,6 +378,9 @@ impl<'a> TextEdit<'a> {
             ui.ctx_mut().memory.focused_widget = None;
             focused = false;
         }
+        if focused && !cancelled {
+            ui.ctx_mut().memory.typed_now = Some(self.value.clone());
+        }
 
         if pointer_released && active == Some(id) {
             ui.ctx_mut().memory.active_widget = None;
@@ -336,16 +395,16 @@ impl<'a> TextEdit<'a> {
 
         // ── Measure the x positions we need to draw (caret + selection).
         let (sel_a, sel_b) = sel_range(&st);
-        let caret_off = measure_prefix(ui.text_mut(), self.value, font, st.cursor);
+        let caret_off = measure_prefix(ui.text_mut(), self.value, font, self.family, st.cursor);
         let sel_a_off = if sel_a == st.cursor {
             caret_off
         } else {
-            measure_prefix(ui.text_mut(), self.value, font, sel_a)
+            measure_prefix(ui.text_mut(), self.value, font, self.family, sel_a)
         };
         let sel_b_off = if sel_b == st.cursor {
             caret_off
         } else {
-            measure_prefix(ui.text_mut(), self.value, font, sel_b)
+            measure_prefix(ui.text_mut(), self.value, font, self.family, sel_b)
         };
 
         // ── Animation state.
@@ -400,18 +459,26 @@ impl<'a> TextEdit<'a> {
         //    to the field, so a long value can never paint over whatever the
         //    field sits on (a node body, a table cell, the row beside it).
         let inner_w = (width - text_pad * 2.0 - icon_w - self.inert_end).max(0.0);
-        let full_w = measure_prefix(ui.text_mut(), self.value, font, self.value.len());
-        let scroll = if focused {
-            (caret_off - inner_w).max(0.0)
-        } else {
-            0.0
+        let full_w = measure_prefix(
+            ui.text_mut(),
+            self.value,
+            font,
+            self.family,
+            self.value.len(),
+        );
+        // Less than nothing: a short text that ends at the right edge begins after the left.
+        let scroll = match (focused, self.at_end && full_w < inner_w) {
+            (_, true) => full_w - inner_w,
+            (true, _) => (caret_off - inner_w).max(0.0),
+            (false, _) => 0.0,
         };
         if let Some(s) = ui.ctx_mut().memory.data_get_mut::<TextEditState>(id) {
             s.scroll = scroll;
         }
         let text_x = text_x - scroll;
         // The line box, which is taller than the font size, is in the middle.
-        let glyph_y = rect.center().y - ui.text_mut().measure("X", font, None).y * 0.5;
+        let glyph_y =
+            rect.center().y - ui.text_mut().measure_family("X", font, None, self.family).y * 0.5;
         let text_pos = Pos2::new(text_x, glyph_y);
         ui.ctx_mut()
             .paint
@@ -422,8 +489,6 @@ impl<'a> TextEdit<'a> {
 
         // Selection highlight, drawn under the glyphs.
         if focused && sel_a != sel_b {
-            let mut hl = style.palette.accent_active;
-            hl.a = 0.30;
             let sel_rect = Rect::from_min_max(
                 Pos2::new(text_x + sel_a_off, text_y - 1.0),
                 Pos2::new(text_x + sel_b_off, text_y + font + 1.0),
@@ -431,7 +496,7 @@ impl<'a> TextEdit<'a> {
             ui.ctx_mut().paint.push(PaintCmd::Rrect(RectShape::fill(
                 sel_rect,
                 style.rounding.small,
-                hl,
+                style.text_selection(),
             )));
         }
 
@@ -447,7 +512,8 @@ impl<'a> TextEdit<'a> {
             // At rest an over-long value ends in an ellipsis: a hard clip mid
             // glyph reads as a rendering fault, "…" reads as "there is more".
             (
-                ui.text_mut().elide(self.value, font, inner_w, Elide::End),
+                ui.text_mut()
+                    .elide_family(self.value, font, inner_w, Elide::End, self.family),
                 style.palette.text,
             )
         } else {
@@ -455,13 +521,14 @@ impl<'a> TextEdit<'a> {
         };
         if !display_text.is_empty() {
             let Ui { ctx, text, .. } = ui;
-            text.add_text(
+            text.add_text_family(
                 &mut ctx.paint,
                 &display_text,
                 font,
                 text_pos,
                 display_color,
                 None,
+                self.family,
             );
         }
 
@@ -613,11 +680,17 @@ fn clamp_boundary(s: &str, i: usize) -> usize {
 
 /// Pixel width of `value[..idx]` at `font` size (the x offset of a caret
 /// sitting before byte `idx`).
-fn measure_prefix(text: &mut TextRenderer, value: &str, font: f32, idx: usize) -> f32 {
+fn measure_prefix(
+    text: &mut TextRenderer,
+    value: &str,
+    font: f32,
+    family: FontFamily,
+    idx: usize,
+) -> f32 {
     if idx == 0 {
         0.0
     } else {
-        text.measure(&value[..idx], font, None).x
+        text.measure_family(&value[..idx], font, None, family).x
     }
 }
 
@@ -626,6 +699,7 @@ fn byte_index_at_x(
     text: &mut TextRenderer,
     value: &str,
     font: f32,
+    family: FontFamily,
     origin_x: f32,
     target_x: f32,
 ) -> usize {
@@ -634,7 +708,7 @@ fn byte_index_at_x(
     let mut best_dx = f32::MAX;
     let mut idx = 0;
     loop {
-        let w = measure_prefix(text, value, font, idx);
+        let w = measure_prefix(text, value, font, family, idx);
         let dx = (w - local).abs();
         if dx < best_dx {
             best_dx = dx;

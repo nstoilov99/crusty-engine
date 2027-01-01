@@ -516,7 +516,9 @@ pub fn serialize_curve(doc: &CurveDoc) -> Result<String, CurveIoError> {
     let mut out = doc.clone();
     out.version = CURVE_DOC_VERSION;
     out.canonicalize();
+    // Else it has other line ends on Windows.
     let cfg = ron::ser::PrettyConfig::new()
+        .new_line("\n".into())
         .struct_names(false)
         .separate_tuple_members(false)
         .enumerate_arrays(false);

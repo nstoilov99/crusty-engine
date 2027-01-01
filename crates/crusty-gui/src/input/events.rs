@@ -113,6 +113,15 @@ pub enum Key {
 }
 
 impl Key {
+    /// Whether it goes from one widget to another, or presses the one that has the keyboard.
+    pub(crate) fn moves_focus(self) -> bool {
+        use Key::*;
+        matches!(
+            self,
+            Tab | Enter | Space | ArrowLeft | ArrowRight | ArrowUp | ArrowDown | Home | End
+        )
+    }
+
     /// The key that types `c`, with or without Shift: always lowercase, in
     /// any script (`Ö` is the key `ö`). Whoever makes a `Char` goes through
     /// here, or a key that arrives does not match the one in a shortcut.

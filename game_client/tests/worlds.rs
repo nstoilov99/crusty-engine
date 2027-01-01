@@ -64,7 +64,7 @@ fn a_scene_in_a_second_tab_runs_its_graph_as_it_was_last_saved() {
             r#"Click(widget: "dock/tabs/viewport:1")"#,
             r#"AssertWidget(widget: "dock/tabs/viewport:1", checked: true)"#,
             PLAY,
-            r#"AssertWidget(widget: "status/state", text: "Playing")"#,
+            r#"AssertWidget(widget: "dock/viewport:1/play state", text: "Playing")"#,
         ],
     ]
     .concat();

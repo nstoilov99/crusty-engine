@@ -5,6 +5,7 @@ use std::ops::RangeInclusive;
 use crusty_gui::context::{CursorIcon, Ui};
 use crusty_gui::input::Modifiers;
 use crusty_gui::math::{Color, Pos2, Rect};
+
 use game_shared::brush::Brush;
 use game_shared::painting::{self, PaintTool, Painting};
 use game_shared::sculpt::{Sculpt, Tool, RADIUS};
@@ -39,7 +40,8 @@ pub const TOOLS: [(Tool, &str); 4] = [
 ];
 
 pub const PAINT_TOOLS: [(PaintTool, &str); 3] = [
-    (PaintTool::Paint, "Paint"),
+    // Not "Paint", which is the mode above it.
+    (PaintTool::Paint, "Draw"),
     (PaintTool::Erase, "Erase"),
     (PaintTool::Smooth, "Smooth"),
 ];
@@ -67,6 +69,8 @@ pub enum MaterialRequest {
     Use { layer: usize, material: String },
     /// One picture of it is to be so wide, in metres.
     Resize { layer: usize, metres: f32 },
+    /// It goes, with all that is painted with it.
+    Remove { layer: usize },
 }
 
 /// Its settings stay for as long as the editor runs.
@@ -83,6 +87,8 @@ pub struct SculptMode {
     /// so ask [`Self::selected`].
     pub layer: usize,
     pub asked: Option<MaterialRequest>,
+    /// The last frame in which the pointer or the keyboard was at the list of materials.
+    list_used: Option<u64>,
     /// In metres.
     pub radius: f32,
     /// In percent, as the two below: how much of the brush fades out.
@@ -100,6 +106,7 @@ impl Default for SculptMode {
             paint_tool: PaintTool::Paint,
             layer: 0,
             asked: None,
+            list_used: None,
             radius: 10.0,
             falloff: 50.0,
             strength: 30.0,
@@ -183,9 +190,44 @@ impl SculptMode {
         }
     }
 
+    /// What Shift makes of the tool, if it makes another one of it.
+    pub fn with_shift(&self) -> Option<&'static str> {
+        match self.paints {
+            true => {
+                let other = self.paint_tool_with(true);
+                let name = PAINT_TOOLS.iter().find(|(tool, _)| *tool == other);
+                name.filter(|_| other != self.paint_tool).map(|it| it.1)
+            }
+            false => {
+                let other = self.tool_with(true);
+                let name = TOOLS.iter().find(|(tool, _)| *tool == other);
+                name.filter(|_| other != self.tool).map(|it| it.1)
+            }
+        }
+    }
+
     /// What it paints with, of so many materials of the ground.
     pub fn selected(&self, materials: usize) -> usize {
         self.layer.min(materials.saturating_sub(1))
+    }
+
+    /// The pointer or the keyboard is at the list of the materials in this frame.
+    pub fn list_has_keys(&mut self, frame: u64) {
+        self.list_used = Some(frame);
+    }
+
+    /// Whether Del, pressed in this frame, is for the list of the materials and not for what is
+    /// selected in the scene: the frame before was the last one that drew the list.
+    pub fn takes_delete(&self, frame: u64) -> bool {
+        let is_now = |used| frame.wrapping_sub(used) <= 1;
+        self.paints && self.list_used.is_some_and(is_now)
+    }
+
+    /// The material `layer` is gone. The brush keeps its own one, whose number may be another.
+    pub fn was_removed(&mut self, layer: usize) {
+        if self.layer > layer {
+            self.layer -= 1;
+        }
     }
 
     pub fn work(&self, shift: bool, paint: &PaintEdits) -> Work {
@@ -210,12 +252,22 @@ impl SculptMode {
     }
 }
 
-/// For the corner of the picture.
+/// What the chip over the picture says of the brush.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrushSummary {
+    /// The tool, and what it paints with.
+    pub what: String,
+    /// What it does while Shift is held, for the tools that have another way.
+    pub with_shift: Option<&'static str>,
+    pub has_stroke: bool,
+}
+
+/// What the brush does.
 fn summary(work: Work, paint: &PaintEdits) -> String {
-    let (name, strength) = match work {
+    match work {
         Work::Sculpt(it) => {
             let name = TOOLS.iter().find(|(tool, _)| *tool == it.tool);
-            (name.map_or("", |(_, name)| *name).to_string(), it.strength)
+            name.map_or("", |(_, name)| *name).to_string()
         }
         Work::Paint(it) => {
             let name = PAINT_TOOLS.iter().find(|(tool, _)| *tool == it.tool);
@@ -223,22 +275,16 @@ fn summary(work: Work, paint: &PaintEdits) -> String {
             let material = paint.materials().get(it.layer);
             let material = material.filter(|_| it.tool != PaintTool::Smooth);
             let material = material.map(|it| material_name(&it.material));
-            let name = match material {
+            match material {
                 Some(it) if it.chars().count() > NAME => {
                     let short: String = it.chars().take(NAME - 1).collect();
                     format!("{name} {short}\u{2026}")
                 }
                 Some(it) => format!("{name} {it}"),
                 None => name.to_string(),
-            };
-            (name, it.strength)
+            }
         }
-    };
-    let radius = work.brush().radius as f32 / 100.0;
-    let [falloff, strength] = [work.brush().falloff, strength].map(|it| it * 100.0);
-    format!(
-        "{name} \u{b7} radius {radius:.0} m \u{b7} falloff {falloff:.0} % \u{b7} strength {strength:.0} %"
-    )
+    }
 }
 
 /// The name of its file, without the ending.
@@ -272,10 +318,24 @@ impl Ground<'_> {
         self.edits.is_sculpting() || self.paint.painting().is_some()
     }
 
-    /// For the corner of the picture. Nothing without the mode.
-    pub fn summary(&self, shift: bool) -> Option<String> {
-        let text = || summary(self.work(shift), self.paint);
-        self.mode.is_on().then(text)
+    /// For the chip over the picture. Nothing without the mode.
+    pub fn summary(&self, shift: bool) -> Option<BrushSummary> {
+        if !self.mode.is_on() {
+            return None;
+        }
+        let work = self.work(shift);
+        if matches!(work, Work::Paint(_)) && self.paint.materials().len() < 2 {
+            return Some(BrushSummary {
+                what: "Add a second material to paint".to_string(),
+                with_shift: None,
+                has_stroke: self.has_stroke(),
+            });
+        }
+        Some(BrushSummary {
+            what: summary(work, self.paint),
+            with_shift: self.mode.with_shift(),
+            has_stroke: self.has_stroke(),
+        })
     }
 }
 
@@ -462,10 +522,9 @@ mod tests {
             mode.tool = tool;
             assert_eq!(sculpt(&mode, true), other);
             assert_eq!(sculpt(&mode, false), tool);
-            assert_eq!(
-                summary(mode.work(false, &paint), &paint),
-                format!("{name} \u{b7} radius 10 m \u{b7} falloff 50 % \u{b7} strength 30 %")
-            );
+            assert_eq!(summary(mode.work(false, &paint), &paint), name);
+            let has_other = matches!(tool, Tool::Raise | Tool::Lower);
+            assert_eq!(mode.with_shift().is_some(), has_other);
         }
         mode.set_paints(true);
         let tools = [PaintTool::Erase, PaintTool::Paint, PaintTool::Smooth];
@@ -495,6 +554,21 @@ mod tests {
         let kept = [at(0.0), at(4.0), None, at(5.0), at(6.0)];
         assert_eq!(thinned(&way), kept);
         assert_eq!(thinned(&[]), []);
+    }
+
+    #[test]
+    fn del_is_for_the_list_of_materials_only_while_somebody_is_at_it() {
+        let mut mode = SculptMode {
+            paints: true,
+            ..Default::default()
+        };
+        assert!(!mode.takes_delete(0));
+        mode.list_has_keys(7);
+        assert!(mode.takes_delete(7) && mode.takes_delete(8));
+        // Since then something else was drawn there.
+        assert!(!mode.takes_delete(9));
+        mode.paints = false;
+        assert!(!mode.takes_delete(8));
     }
 
     #[test]

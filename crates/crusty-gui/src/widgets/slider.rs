@@ -146,14 +146,12 @@ impl<'a> Slider<'a> {
         let handle_center = Pos2::new(handle_x, rect.min.y + rect.height() * 0.5);
         let handle_rect = Rect::from_center_size(handle_center, Vec2::splat(handle_radius * 2.0));
         let handle_fill = style.palette.text_mono.lerp(Color::WHITE, hover_anim);
-        let handle_stroke = if focused {
-            style.palette.focus_ring
-        } else {
-            style.palette.window
-        };
         let handle_shape = RectShape::fill(handle_rect, Rounding::same(handle_radius), handle_fill)
-            .with_stroke(style.metrics.border, handle_stroke);
+            .with_stroke(style.metrics.border, style.palette.window);
         ui.ctx_mut().paint.push(PaintCmd::Rrect(handle_shape));
+        if focused {
+            ui.painter().focus_ring(handle_rect, handle_radius, &style);
+        }
 
         if let Some(node) = ui.record(id, crate::ui_tree::WidgetKind::Slider, "", rect) {
             node.value = Some(self.value.to_string());

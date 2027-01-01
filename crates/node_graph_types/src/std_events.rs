@@ -121,29 +121,29 @@ pub fn std_event_descriptors() -> Vec<NodeDescriptor> {
         entry(
             EVENT_BEGIN_PLAY_TYPE_ID,
             "Begin Play",
-            "Fires once, the first playing tick after the instance is created",
+            "Runs once, when the entity with this graph starts to play.",
             vec![exec_out()],
         ),
         entry(
             EVENT_TICK_TYPE_ID,
             "Tick",
-            "Fires every playing tick, after every other event phase",
+            "Runs every frame while the game plays.",
             vec![
                 exec_out(),
                 PinDescriptor::new("dt", "Delta Time", PinType::Float)
-                    .with_doc("Seconds since the previous tick"),
+                    .with_doc("Seconds since the last frame"),
             ],
         ),
         entry(
             EVENT_CUSTOM_TYPE_ID,
             "Custom Event",
-            "Fires when this graph emits the named event — same entity only in v1",
+            "Runs when an Emit Event node of this graph names it.",
             vec![exec_out()],
         ),
         entry(
             EVENT_INPUT_ACTION_TYPE_ID,
             "Input Action",
-            "Fires when the named input action triggers",
+            "Runs when the player uses this input action.",
             vec![exec_out()],
         ),
     ]

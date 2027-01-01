@@ -443,7 +443,14 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   reference inside the copy at the copy, by the schema (`Type::entities`); `spawn_subtree` keeps the ids it is given.
   Paste and Duplicate hand it the result of `copy_of`, and Add that of `new_instance`. Both look at the ids of the scene:
   a run with a seed draws the ids of the last run again.
-- **Nothing done while playing enters the history** (`set_recording`), which outlives Play and
+- **What the Inspector changes while playing has a history of its own** (`play_edits.rs`), which ends at Stop.
+  `PlayEdits::edit` takes values alone (`is_of_values`). Physics makes a body only once, so an edit, an undo and a redo
+  of a Transform, Rigid Body or Collider go through `physics::BeforeEdit` (`App::with_bodies`). What Keep
+  writes is what the user asked for, made once more on the scene from before Play, and not what the world had at Stop:
+  the game writes to the same components. It is never more than the button offered: numbers that were put back while
+  playing are forgotten at Stop, and a row that is only different since then loses its check.
+  A test of it has the game change the same component between the edits, and the scene change it between Stop and Keep.
+- **Nothing done while playing enters the history of the scene** (`set_recording`), which outlives Play and
   Stop. Stop reads the snapshot before it touches the world. If that fails, the game is paused and
   the snapshot stays, and the scene cannot leave the front until it is back.
 - **The gizmo moves one handle, and the selected entities follow it.** The library never sees them.
@@ -476,6 +483,11 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   the file, until you choose. Multiplayer uses the same actions, which `read_input` updates before it
   and before the schedule. The game turns the contexts `global` and `gameplay` on by name, and graphs find an
   action by its name, so a rename in the page does not reach them.
+- **A rename of an input is saved with the scenes that have it.** The closed ones are written together with the
+  input file, all or none, each with a line in the Console; the open ones get an undo step, after Stop if the game runs.
+  The file keeps the old names (`renamed`). A scene that still has one, since it was left out, closed without
+  saving or comes from another branch, is offered on the page with Update. So nothing keeps a list of what is to do:
+  `input_page/scene.rs` reads what the scenes say, overrides of instances too. Prefabs are only listed.
 - **Scene shortcuts are `Keymap` actions**, handled in `App::handle_shortcuts` after the panels
   are laid out, so it knows whether a field has the keys and does not ask `global_keys_free`,
   which runs before. Another document must not hand Undo or Delete on to the scene. The asset
@@ -539,10 +551,8 @@ press for the game.
 - **An Inspector row edits only when the user does.** A row that normalizes, clamps or
   fills in a default while it is drawn marks the scene unsaved as soon as its entity is selected.
   `a_look_at_an_object_is_no_edit` draws every component with odd values.
-- **While the game runs the Inspector still edits values,** and nothing else: `App::edit_in_game` takes only
-  commands that are `is_of_values`. They do not enter the history, and Stop brings the scene back. It calls
-  `interrupt_edit` first, or a number that is half typed would go into the scene after it: the objects have the same ids.
-  Physics makes a body only once, so an edit of a Transform, Rigid Body or Collider has to go through `physics::BeforeEdit`.
+- **Stop calls `interrupt_edit` before it brings the scene back,** or a number that is half typed would go into the scene
+  after it: the objects have the same ids.
 - **What the game made without an id cannot be edited,** as no command can name it, and its widgets are texts: a script reads them with
   `AssertWidget(…, text: …)` and not `value`. So is runtime state, which is under `Live`:
   `dock/inspector/Live/Character Movement/Speed`.
@@ -694,7 +704,7 @@ cargo xtask cook [scenes/<name>.scene…]   # without a name: every scene
   `asset_source` as `collision/<scene name>/manifest.ron` + `<x>_<y>.ccol`. The scene name is the path below
   `scenes/`, so `scenes/sub/demo.scene` has `collision/sub/demo`. A scene elsewhere has no collision.
 - **Only the servers' world (`greybox`) has its collision in Git,** in `content/collision/greybox`: servers are filled
-  from it and tests read it. Opening the scene does not write there; saving it, Cook Collision and `cargo xtask cook` do.
+  from it and tests read it. Opening the scene does not write there; saving it, Build Collision and `cargo xtask cook` do.
   A server has its own copy in a table: run `cargo xtask host` again after that.
 - **Client and server compare one number,** `collision_hash` (`game_shared::collision::format`), made from the places
   and the hashes of the cells. A client without the collision of the server's world does not join.
@@ -809,7 +819,7 @@ cargo xtask cook --explain [scenes/<name>.scene…]   # what is in the pak and w
 - **A texture that cannot be read makes every cell with that material incomplete,** for good. `--late textures:…` takes the material from one cell only.
 - **The camera is placed before the streaming,** and again after it. Placed once, afterwards, the cells are those of the last frame.
 - **The generator uses integers for the heights** and no `sin` or `powf` of the system, so its hash is the same on Linux and Windows. RON's pretty printer writes
-  CRLF on Windows unless it is told not to.
+  CRLF on Windows unless it is told not to: `utils::project_ron::pretty()` does, for every file of a project.
 - **The large props decide how many triangles there are.** Before a rule for levels or their sizes changes, run the count:
   `cargo test -p big_world the_path_over`.
 
@@ -951,7 +961,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   `TableEditorState`. A cell that is scrolled or filtered away closes and gives its text to its row.
 - **The details are drawn before a click in the grid counts.** A number field there takes its text when it loses the keys, in the frame of
   the click, and that number belongs to the row that was marked until then.
-- **For a key at the start of a frame ask `text_was_focused`.** `text_focused` is false until the field that has the keys is drawn, and
+- **For shortcuts before all widgets are drawn use `text_has_keys()`.** It covers this frame and the previous one. `text_focused` is false until the field that has the keys is drawn, and
   the grid would take the Enter that ends a text. A dialog is a reason to leave the keys alone too: `input_blocked_by_modal`, since
   `modal_any_open` knows only menus and lists.
 - **The rows keep their order while the pointer is down** (`hold_order`). The press ends an edit, by which a sorted row can move, and the
@@ -1040,7 +1050,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   row `i` is body row `i` and config row `i` is body row `rows + i`. The first
   pins of all nodes are at one height and a chain in one line has straight
   wires. Everything measured off a node goes through `band_y`/`node_h`.
-  Zoomed out (L2) the band is not drawn and the node ends above it.
+  Zoomed out (L2, from 35 % to below 80 %) the band is not drawn and the node ends above it.
+  From there down a node is a block of its color with its name in 11 px
+  (`far_names`), which does not shrink with the zoom.
 - **A list to pick from needs the host**: `GraphLists` (`graph_pickers.rs`)
   puts the project's files, the editor's icons and the bones of the graph's
   skeleton on every open graph once a frame. A new text property that names a
@@ -1399,8 +1411,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   a driver's or a profiler's number, and that is the point: it is the same on
   every driver. Anything sized from a device limit breaks that; the skinning
   rings round to 256 bytes for this reason. So does a buffer that follows the
-  length of a text: "Reveal in Explorer" is shorter than "Reveal in File
-  Manager", so the UI's vertex buffers grow in powers of two.
+  length of a text: the name of a key or of a font is not the same on every
+  system, so the UI's vertex buffers grow in powers of two.
 - **Allocate through `GpuContext::memory_allocator`.** A second allocator's
   buffers are not counted. `crusty-gui` renderers take the engine's through
   their `with_allocator` constructors.
@@ -1654,7 +1666,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   part of the file name into `dock/assets/search`, then
   `DoubleClick` the asset. Assets and folders are named by their path
   under `content/`: `dock/assets/items/graphs|runner_demo.graph`,
-  `dock/assets/folders/graphs`. The tab is then
+  `dock/assets/folders/graphs`. A narrow panel has no folder tree: only there
+  are the folders among the `items`. The tab is then
   `dock/graph:graphs|runner_demo.graph`. `default.input` opens Project Settings.
   Or by the command palette: `Tap(key: KeyP, with: [ControlLeft, ShiftLeft])`, the name, Enter.
 - **At 1280x720 the bottom panel covers the end of a long Hierarchy.** Scroll
@@ -1671,12 +1684,13 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   in `graph_editor_crusty.rs` define the scheme.
 - **A node is clicked on its header.** That is where a press selects and
   drags it. A node whose header lies under another node is out of view.
-- **A graph opens too small to read.** With no remembered view it is
-  framed to all of its nodes; below 35% zoom there are no pins in the tree
-  and no text on the canvas. Select a node and `Tap(key: KeyF)` to frame it
-  (the pointer must be over the canvas, which a click on the node ensures);
-  `Home` fits the whole graph again. The first frame after a tab opens
-  still has the unframed view: leave two frames.
+- **A large graph opens on its first event.** With no remembered view all of
+  it is shown where that fits at 60% zoom or more, else its first event near
+  the upper left at 80%, so a node further on is out of view. Select one and
+  `Tap(key: KeyF)` to frame it (the pointer must be over the canvas, which a
+  click on the node ensures); `Home` fits the whole graph. Below 80% zoom the fields give way to a block with the node name.
+  Below 35% the pin rows disappear. The first frame
+  after a tab opens still has the unframed view: leave two frames.
 - **Keep the pointer off a node for a capture.** A hovered header shows a
   tooltip after a moment. `MoveTo` a toolbar button first.
 - **Undo follows the focused panel.** Ctrl+Z reaches a graph only when the
@@ -1715,6 +1729,9 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   model file opens the Import dialog and copies nothing until Import is
   clicked. Any other file is copied into the folder the Assets tab shows at
   once, which `verify` reports as a change.
+- **`ShowBuild(Running)` shows the Build Game window as in a build.** Also
+  `Stopping`, `Stopped`, `Ready` and `Failed`. A headless editor builds nothing, so these states have no other
+  picture. The step only works there.
 - **`Replace(file: "content/prefabs/a.prefab", with: "new.prefab")` is another program that saves a file, and `Delete(file: …)` one that deletes it.** A headless
   run watches no files, so writing one from outside changes nothing in it. Use them in a project of the test's own, or in a scenario that names the file in `writes`.
 - **The Inspector's filter matches rows, also those inside a value, and whole
@@ -2201,7 +2218,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **A server has no abilities either until it is given them** (M18.7), by the same commands and with
   the collision. `cargo xtask publish-data [--module <name>] [--zones]` gives a running server only those of
   `content/data/abilities.table`, while people play: the one of `host`, or with `--server` one elsewhere. An ability without
-  a row is taken away, and the command says so. Publish Data in the table editor runs that command for the server and
+  a row is taken away, and the command says so. Publish to Server in the table editor runs that command for the server and
   the module of the Play settings, if that server is on this computer.
 - **The numbers of an ability come from its row.** `combat::ABILITIES` only says which there are and what each
   does; a client asks `SpacetimeNetClient::abilities`. The server asks for the row in each step, so between two steps of a cast it may be another
@@ -2236,7 +2253,7 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **Name the server in every `spacetime` command** (`--server
   http://127.0.0.1:3100`). The CLI's default may be Maincloud, which is public.
 - **Everything local hosts with it:** `scripts/host_local.ps1`, the editor's
-  Listen Server, and MP Server in the build dialog when its address is this
+  "Host a Game", and the target Server of Build Game when its address is this
   machine. `server/publish.ps1` is for a server elsewhere.
 - **Its server accepts no login of another one.** A `spacetime` command with
   your normal login gets a 401. An editor layout saved before this may still

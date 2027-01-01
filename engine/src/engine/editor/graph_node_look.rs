@@ -90,11 +90,13 @@ pub fn node_icon(type_id: &str, category: &str) -> &'static str {
 /// numbers, and only the name of the input says which one it wants.
 pub fn field_unit(type_id: &str, slug: &str) -> &'static str {
     use crate::engine::animation::graph::plan::{
-        DURATION_PROP, IK_MAX_ANGLE_PROP, SLOT_FADE_IN_PROP, SLOT_FADE_OUT_PROP, SPEED_PROP,
+        DURATION_PROP, IK_ANKLE_OFFSET_PROP, IK_MAX_ANGLE_PROP, SLOT_FADE_IN_PROP,
+        SLOT_FADE_OUT_PROP, SPEED_PROP,
     };
     match (type_id, slug) {
         (_, DURATION_PROP | SLOT_FADE_IN_PROP | SLOT_FADE_OUT_PROP) => "s",
         (_, IK_MAX_ANGLE_PROP) => "\u{b0}",
+        (_, IK_ANKLE_OFFSET_PROP) => "m",
         (ANIM_CLIP_TYPE_ID | ANIM_PLAY_ONCE_TYPE_ID | ANIM_STATE_TYPE_ID, SPEED_PROP) => "\u{d7}",
         _ => "",
     }

@@ -242,13 +242,7 @@ impl ThumbnailRenderer {
             return Err("Model has no meshes".into());
         }
 
-        // Compute combined bounding sphere
-        let (center, radius) = combined_bounding_sphere(&model.meshes);
-        let radius = if radius < 0.001 { 1.0 } else { radius };
-
-        // Camera matrices
-        let (view, proj) = compute_camera_matrices(center, radius);
-        let view_projection = proj * view;
+        let view_projection = thumbnail_camera(&model.meshes).ok_or("Model has no bounds")?;
 
         // Upload all mesh geometry
         let mut gpu_meshes = Vec::with_capacity(model.meshes.len());
@@ -268,7 +262,7 @@ impl ThumbnailRenderer {
                         | MemoryTypeFilter::HOST_SEQUENTIAL_WRITE,
                     ..Default::default()
                 },
-                mesh.vertices.iter().copied(),
+                mesh.vertices.iter().copied().map(static_vertex),
             )?;
 
             let index_buffer = Buffer::from_iter(
@@ -299,12 +293,12 @@ impl ThumbnailRenderer {
             CommandBufferUsage::OneTimeSubmit,
         )?;
 
-        // Background color: dark gray
+        // Leave the well visible around the model.
         builder.begin_render_pass(
             RenderPassBeginInfo {
                 clear_values: vec![
-                    Some([0.16, 0.16, 0.18, 1.0].into()), // color
-                    Some(1.0f32.into()),                  // depth
+                    Some([0.0, 0.0, 0.0, 0.0].into()), // color
+                    Some(1.0f32.into()),               // depth
                 ],
                 ..RenderPassBeginInfo::framebuffer(self.framebuffer.clone())
             },
@@ -387,6 +381,12 @@ impl ThumbnailRenderer {
         // Vulkan clip-space Y is inverted relative to image convention — flip vertically
         let rgba_image = image::imageops::flip_vertical(&rgba_image);
 
+        // An empty or barely visible render is less useful than its type icon.
+        let visible = rgba_image.pixels().filter(|p| p[3] > 0).count();
+        if visible < (RENDER_SIZE * RENDER_SIZE / 100) as usize {
+            return Err("Model does not fill the preview".into());
+        }
+
         // Resize to thumbnail size
         let resized = image::imageops::resize(
             &rgba_image,
@@ -403,49 +403,65 @@ impl ThumbnailRenderer {
     }
 }
 
-/// Compute combined bounding sphere from multiple meshes.
-fn combined_bounding_sphere(meshes: &[LoadedMesh]) -> (Vec3, f32) {
-    if meshes.is_empty() {
-        return (Vec3::ZERO, 1.0);
+/// The vertices are already in the bind pose, or posed by the CPU. The
+/// preview palette contains just one identity, even for a skinned model.
+fn static_vertex(vertex: Vertex3D) -> Vertex3D {
+    Vertex3D {
+        joint_indices: [0; 4],
+        joint_weights: [1.0, 0.0, 0.0, 0.0],
+        ..vertex
     }
-    if meshes.len() == 1 {
-        return (meshes[0].center, meshes[0].radius);
-    }
-
-    // Use average center, then find max extent
-    let center: Vec3 = meshes.iter().map(|m| m.center).sum::<Vec3>() / meshes.len() as f32;
-
-    let radius = meshes
-        .iter()
-        .map(|m| (m.center - center).length() + m.radius)
-        .fold(0.0f32, f32::max);
-
-    (center, radius)
 }
 
-/// Compute view and projection matrices for thumbnail camera.
-///
-/// Camera orbits at 45 deg azimuth, 30 deg elevation, looking at the
-/// bounding sphere center.
-fn compute_camera_matrices(center: Vec3, radius: f32) -> (Mat4, Mat4) {
-    let fov = 45.0_f32.to_radians();
-    let azimuth = 45.0_f32.to_radians();
-    let elevation = 30.0_f32.to_radians();
+/// Fit the projected geometry. A bounding sphere leaves a lot of empty
+/// space around tall characters, and unused vertices can be far away.
+fn thumbnail_camera(meshes: &[LoadedMesh]) -> Option<Mat4> {
+    let view = look_at(Vec3::new(-1.0, 0.65, 0.4), Vec3::ZERO, Vec3::Z);
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for mesh in meshes {
+        for &index in &mesh.indices {
+            let vertex = mesh.vertices.get(index as usize)?;
+            let p = view.transform_point3(vertex.position.into());
+            min = min.min(p);
+            max = max.max(p);
+        }
+    }
+    let center = (max + min) * 0.5;
+    let extent = (max - min) * 0.5;
+    let half = extent.x.max(extent.y) * 1.1;
+    if !center.is_finite() || half <= 0.0 {
+        return None;
+    }
+    let projection =
+        Mat4::orthographic_rh(-half, half, -half, half, -extent.z - half, extent.z + half);
+    Some(projection * Mat4::from_translation(-center) * view)
+}
 
-    // Distance so the bounding sphere fills the view
-    let distance = radius / (fov / 2.0).sin() * 1.3;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::assets::{asset_source::AssetFiles, model_loader::read_model};
 
-    let x = -distance * elevation.cos() * azimuth.cos();
-    let y = distance * elevation.cos() * azimuth.sin();
-    let z = distance * elevation.sin();
-
-    let camera_pos = center + Vec3::new(x, y, z);
-
-    let near = distance * 0.01;
-    let far = distance * 10.0;
-
-    let view = look_at(camera_pos, center, Vec3::Z);
-    let proj = Mat4::perspective_rh(fov, 1.0, near, far);
-
-    (view, proj)
+    #[test]
+    fn skinned_model_fits_the_image_and_uses_only_the_preview_palette() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../content");
+        let model = read_model(&AssetFiles::in_folder(&root), "Defeated.fbx").expect("character");
+        let camera = thumbnail_camera(&model.meshes).expect("bounds");
+        let mut skinned = false;
+        let mut farthest = 0.0_f32;
+        for mesh in &model.meshes {
+            for &i in &mesh.indices {
+                let v = mesh.vertices[i as usize];
+                skinned |= v.joint_indices != [0; 4];
+                let v = static_vertex(v);
+                assert_eq!(v.joint_indices, [0; 4]);
+                let p = camera.project_point3(v.position.into());
+                assert!((0.0..1.0).contains(&p.z));
+                farthest = farthest.max(p.truncate().abs().max_element());
+            }
+        }
+        assert!(skinned);
+        assert!((0.89..0.92).contains(&farthest));
+    }
 }
