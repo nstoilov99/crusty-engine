@@ -1138,6 +1138,56 @@ mod editor {
         dump("one-palette", "45", Some(steps));
     }
 
+    /// What has no mesh has a mark in the 3D view that selects it. One that is locked keeps its
+    /// mark and is not picked, one that is hidden has none, and a game that runs draws none.
+    #[test]
+    fn marks_are_picked_and_a_game_has_none() {
+        if vulkan_support().is_none() {
+            return;
+        }
+        const MARK: &str = "dock/viewport:0/marks/Camera";
+        const ROW: &str = "dock/hierarchy/entities/Camera";
+        let click = |widget: &str| format!("Click(widget: \"{widget}\")");
+        let tap = |key: &str| format!("Tap(key: {key})");
+        let has_mark = |yes: bool| format!("AssertWidget(widget: \"{MARK}\", exists: {yes})");
+        let is =
+            |widget: &str, on: bool| format!("AssertWidget(widget: \"{widget}\", checked: {on})");
+        let (eye, lock) = (format!("{ROW}/visible"), format!("{ROW}/locked"));
+        let steps = [
+            click("dock/hierarchy/search"),
+            "Type(\"Camera\")".into(),
+            is(ROW, false),
+            click(MARK),
+            is(ROW, true),
+            is(MARK, true),
+            tap("Escape"),
+            is(ROW, false),
+            click(&lock),
+            click(MARK),
+            is(ROW, false),
+            has_mark(true),
+            click(&lock),
+            click(&eye),
+            has_mark(false),
+            click(&eye),
+            has_mark(true),
+            tap("F5"),
+            has_mark(false),
+            tap("F8"),
+            has_mark(false),
+            tap("F5"),
+            has_mark(true),
+            click("dock/viewport:0/view menu"),
+            click("dock/viewport:0/view menu/Icons"),
+            has_mark(false),
+        ];
+        let frames = 3 + 7 * steps.len();
+        let steps = steps.iter().enumerate();
+        let steps = steps.map(|(at, step)| format!("(frame: {}, do: {step}),", 3 + 7 * at));
+        let text = format!("(steps: [{}])", steps.collect::<Vec<_>>().join("\n"));
+        dump("marks", &frames.to_string(), Some(&text));
+    }
+
     /// What is changed in the Inspector while the game runs is back at Stop. Keep makes it one
     /// step of undo of the scene, and Escape, or the next Play, lets it go.
     #[test]
