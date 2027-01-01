@@ -1,0 +1,163 @@
+(
+    version: "1.0",
+    name: "Houses, a hill and rocks",
+    entities: [
+        (
+            name: "Sun",
+            guid: Some("c173cd69-8127-5c19-8f44-baae96ade170"),
+            components: [
+                (type: "DirectionalLight", direction: (0.5, 0.0, -0.8), color: (1.0, 1.0, 1.0), intensity: 4.0, shadow_enabled: true, shadow_normal_offset: 4.0),
+            ],
+        ),
+        (
+            name: "Sky",
+            guid: Some("43912530-f9be-5512-8583-5900d8d96977"),
+            components: [
+                (type: "Sky", hour: 12.0, day_minutes: 0.0, tilt: 35.0, air: 1.0, haze: 1.0, fog: 0.0, fog_base: 0.0, fog_falloff: 15.0),
+            ],
+        ),
+        (
+            name: "Main Camera",
+            guid: Some("ce452173-69b4-5141-9e8e-5a49bcd46c97"),
+            components: [
+                (type: "Transform", position: (-16.0, -9.0, 2.2), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+                (type: "Camera", fov: 75.0, near: 0.05, far: 1000.0, active: true, projection: "Perspective", clear_color: (0.0, 0.0, 0.0), priority: 0),
+            ],
+        ),
+        (
+            name: "Ground",
+            guid: Some("67230d3e-28bf-51ad-a2ff-c2dfa5d24335"),
+            components: [
+                (type: "Transform", position: (0.0, 0.0, -0.5), rotation: (0.0, 0.0, 0.0, 1.0), scale: (400.0, 400.0, 1.0)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/grass.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Hill",
+            guid: Some("febd37d8-86fa-5aaa-a92d-67459773013b"),
+            components: [
+                (type: "Transform", position: (32.0, 14.0, -3.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (30.0, 38.0, 10.0)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Sphere", material_paths: ["materials/grass.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "White house walls",
+            guid: Some("4b94100e-4334-5e78-8ee1-b9d2195e4976"),
+            components: [
+                (type: "Transform", position: (0.0, 0.0, 1.1), rotation: (0.0, 0.0, 0.09983, 0.995), scale: (9.0, 6.0, 4.2)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "White house roof",
+            guid: Some("8581b740-48a0-55ca-aca4-a7a125a370da"),
+            components: [
+                (type: "Transform", position: (0.0, 0.0, 2.8), rotation: (0.38077, 0.0382, 0.09223, 0.91926), scale: (8.98, 4.24264, 4.24264)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/dark.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Yellow house walls",
+            guid: Some("ad27c72d-962e-570b-9328-f86c52ca58b4"),
+            components: [
+                (type: "Transform", position: (-3.0, 12.0, 1.0), rotation: (0.0, 0.0, -0.17411, 0.98473), scale: (8.0, 6.0, 4.0)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/ochre.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Yellow house roof",
+            guid: Some("4c5214b8-b686-505a-83e9-a1c9db693957"),
+            components: [
+                (type: "Transform", position: (-3.0, 12.0, 2.6), rotation: (0.37684, -0.06663, -0.16085, 0.90977), scale: (7.98, 4.24264, 4.24264)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/dark.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Blue house walls",
+            guid: Some("4bc2af2c-94bc-5de2-a3cb-338a945ef48d"),
+            components: [
+                (type: "Transform", position: (13.0, -9.0, 2.0), rotation: (0.0, 0.0, 0.60519, 0.79608), scale: (7.0, 5.5, 6.0)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/blue.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Blue house roof",
+            guid: Some("84cf506c-78f6-5c03-a8bb-b364b3bb2690"),
+            components: [
+                (type: "Transform", position: (13.0, -9.0, 4.6), rotation: (0.30465, 0.23159, 0.55912, 0.73549), scale: (6.98, 3.88909, 3.88909)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/dark.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Red wall",
+            guid: Some("0af7ac51-eeec-5dee-8754-dc0e5e96cca4"),
+            components: [
+                (type: "Transform", position: (-5.0, 4.75, 0.85), rotation: (0.0, 0.0, 0.0, 1.0), scale: (8.0, 0.3, 2.7)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/red.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "White wall",
+            guid: Some("bec4c361-2bc3-5a75-8272-ce78cf781f61"),
+            components: [
+                (type: "Transform", position: (5.75, -9.0, 1.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (0.3, 10.0, 3.0)),
+                (type: "MeshRenderer", mesh_path: "__primitive__/Cube", material_paths: ["materials/plaster.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Rock 1",
+            guid: Some("59a80e14-c9c9-5f3c-9798-c005e5ff1a64"),
+            components: [
+                (type: "Transform", position: (9.0, 5.0, 0.0), rotation: (0.0, 0.0, 0.3429, 0.93937), scale: (4.5, 4.5, 4.5)),
+                (type: "MeshRenderer", mesh_path: "models/large_rock.mesh", material_paths: ["materials/rock.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Rock 2",
+            guid: Some("ba43241a-d988-5710-999e-86939d8ad7da"),
+            components: [
+                (type: "Transform", position: (-11.0, -3.0, 0.0), rotation: (0.0, 0.0, 0.86742, 0.49757), scale: (2.8, 2.8, 2.8)),
+                (type: "MeshRenderer", mesh_path: "models/large_rock.mesh", material_paths: ["materials/rock.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Rock 3",
+            guid: Some("0afbfe51-50c7-5331-acf4-c0b41a41f4bc"),
+            components: [
+                (type: "Transform", position: (-7.0, -5.0, 0.0), rotation: (0.0, 0.0, 0.19867, 0.98007), scale: (0.9, 0.9, 0.9)),
+                (type: "MeshRenderer", mesh_path: "models/small_rock.mesh", material_paths: ["materials/rock.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Rock 4",
+            guid: Some("7012c137-8790-5498-aca1-3a46d7916191"),
+            components: [
+                (type: "Transform", position: (2.0, -6.0, 0.0), rotation: (0.0, 0.0, 0.81342, 0.58168), scale: (0.7, 0.7, 0.7)),
+                (type: "MeshRenderer", mesh_path: "models/small_rock.mesh", material_paths: ["materials/rock.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+        (
+            name: "Rock 5",
+            guid: Some("dc75decd-0c93-5c7e-9fcd-b21014e153e6"),
+            components: [
+                (type: "Transform", position: (7.0, 2.0, 0.0), rotation: (0.0, 0.0, 0.99749, 0.07074), scale: (1.0, 1.0, 1.0)),
+                (type: "MeshRenderer", mesh_path: "models/small_rock.mesh", material_paths: ["materials/rock.material"]),
+                (type: "StaticCollision"),
+            ],
+        ),
+    ],
+)

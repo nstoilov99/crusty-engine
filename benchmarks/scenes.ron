@@ -3,7 +3,8 @@
 // same frames are drawn every time, so a frame can be compared with itself.
 //
 // `args` are more arguments for the client. Changing a scene changes what
-// its numbers mean: bless the baseline again.
+// its numbers mean: bless the baseline again. Scenes that are `by_name` have no
+// baseline yet: `cargo xtask bench village closed_room` measures them.
 [
     // The smallest frame: one character, a few boxes, a shadow map.
     (
@@ -80,7 +81,7 @@
     (
         name: "big_world",
         scene: "scenes/big_world.scene",
-        big_world: true,
+        project: BigWorld,
         preset: "floor",
         frames: 960,
         args: ["--flight", "13", "--dt", "0.008", "--unchecked"],
@@ -89,7 +90,7 @@
     (
         name: "big_world_67",
         scene: "scenes/big_world.scene",
-        big_world: true,
+        project: BigWorld,
         preset: "floor_67",
         frames: 960,
         args: ["--flight", "13", "--dt", "0.008", "--unchecked"],
@@ -98,9 +99,30 @@
     (
         name: "big_world_ground",
         scene: "scenes/big_world.scene",
-        big_world: true,
+        project: BigWorld,
         preset: "floor",
         frames: 960,
         args: ["--flight", "13", "--dt", "0.008", "--unchecked", "--no-props"],
+    ),
+    // For M20. 1,053 houses in the middle of the big world, seen from the street at 20 m/s, and
+    // an hour that passes each minute.
+    (
+        name: "village",
+        scene: "scenes/big_world.scene",
+        project: Village,
+        by_name: true,
+        preset: "floor",
+        frames: 960,
+        camera_path: Some("benchmarks/village.camera.ron"),
+    ),
+    // From inside one of three rooms without an opening, which has to stay dark.
+    (
+        name: "closed_room",
+        scene: "scenes/closed_rooms.scene",
+        project: Tests,
+        by_name: true,
+        preset: "floor",
+        frames: 960,
+        camera_path: Some("benchmarks/closed_room.camera.ron"),
     ),
 ]

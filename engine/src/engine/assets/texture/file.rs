@@ -1,7 +1,8 @@
 //! The texels of a texture as the GPU reads them, and their file in the cache and the pak.
 //!
 //! Little-endian: magic b"CTEX", version, form (the number of a [`Form`]),
-//! width, height, each a u32. Then every mip level down to one texel, the largest first.
+//! width, height, each a u32, and the mean, three f32. Then every mip level down to one texel,
+//! the largest first.
 
 use std::error::Error;
 use vulkano::format::Format;
@@ -80,13 +81,16 @@ impl Form {
 pub struct Texels {
     pub form: Form,
     pub size: [u32; 2],
+    /// Of all texels, red, green and blue as the shader reads them: for what needs one colour
+    /// for a whole surface.
+    pub mean: [f32; 3],
     /// Level after level down to one texel, the largest first.
     pub bytes: Vec<u8>,
 }
 
 const MAGIC: &[u8; 4] = b"CTEX";
-const VERSION: u32 = 1;
-const HEADER: usize = 20;
+const VERSION: u32 = 2;
+const HEADER: usize = 32;
 /// More than any GPU takes, and few enough that the lengths of the levels can be added up.
 const MAX_SIDE: u32 = 1 << 16;
 
@@ -103,7 +107,9 @@ impl Texels {
     }
 
     pub fn to_file(&self) -> Vec<u8> {
-        let numbers = [VERSION, self.form as u32, self.size[0], self.size[1]];
+        let [width, height] = self.size;
+        let [r, g, b] = self.mean.map(f32::to_bits);
+        let numbers = [VERSION, self.form as u32, width, height, r, g, b];
         let mut file = Vec::with_capacity(HEADER + self.bytes.len());
         file.extend(MAGIC);
         file.extend(numbers.iter().flat_map(|number| number.to_le_bytes()));
@@ -118,6 +124,7 @@ impl Texels {
         let mut numbers = file[MAGIC.len()..HEADER].as_chunks::<4>().0.iter();
         let mut number = || numbers.next().map_or(0, |bytes| u32::from_le_bytes(*bytes));
         let (version, form, size) = (number(), number(), [number(), number()]);
+        let mean = [(); 3].map(|()| f32::from_bits(number()));
         if version != VERSION {
             return Err(format!("it has version {version}, and this game reads {VERSION}").into());
         }
@@ -129,6 +136,7 @@ impl Texels {
         let texels = Texels {
             form,
             size,
+            mean,
             bytes: file,
         };
         texels.check()?;
@@ -140,6 +148,9 @@ impl Texels {
         let [width, height] = self.size;
         if !self.size.iter().all(|side| (1..=MAX_SIDE).contains(side)) {
             return Err(format!("it cannot be {width} x {height}"));
+        }
+        if !self.mean.iter().all(|part| part.is_finite()) {
+            return Err(format!("its mean is {:?}", self.mean));
         }
         let format = self.form.format();
         let levels = 0..self.levels();
@@ -164,6 +175,7 @@ mod tests {
         let texels = Texels {
             form: Form::Bc4,
             size,
+            mean: [0.25, 0.5, 1.0],
             bytes: (0..32).collect(),
         };
         let file = texels.to_file();
@@ -174,10 +186,11 @@ mod tests {
         let short = file[..file.len() - 1].to_vec();
         assert_eq!(refused(short), "its levels are 31 bytes, not 32");
         for (at, with, why) in [
-            (4, 9, "it has version 9, and this game reads 1"),
+            (4, 9, "it has version 9, and this game reads 2"),
             (8, 9, "it has the unknown form 9"),
             (12, 0, "it cannot be 0 x 2"),
             (15, 255, "it cannot be 4278190085 x 2"),
+            (31, 255, "its mean is [0.25, 0.5, -inf]"),
         ] {
             let mut other = file.clone();
             other[at] = with;

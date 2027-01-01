@@ -16,3 +16,4 @@ image = "0.25"
 
 [dev-dependencies]
 content_format = { path = "../../crates/content_format" }
+light_trace = { path = "../../crates/light_trace" }

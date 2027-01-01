@@ -6578,6 +6578,58 @@ A scene with 1000 instances of two entities: 3 ms for a save, 12 ms to build all
 
 ---
 
+## M20: Hearth, global illumination
+The goal, the gate and what its words mean: `ROADMAP.md` ▸ M20.
+
+### M20.1 The reference, and what is measured
+**Status:** ✅ **Complete** (2027-01-01), in [#222](https://github.com/nstoilov99/crusty-engine/pull/222). CRU-264.
+
+**Goal:** the right light is known before anything tries to match it. No pixel changed.
+
+**What there is now**
+
+- **`crates/light_trace`:** a tree over triangles with colours, and a path tracer for a sky, a sun and lamps.
+- **`engine/src/engine/world/still.rs`:** what stands still and is drawn, as such triangles, for a whole scene and for cells of a streamed world.
+- **A texture's mean colour** is in its cooked file (`CTEX` version 2, pak version 5). Every texture is cooked again once.
+- **Three test scenes** in `tests/visual/project`: `closed_rooms`, `window_room` and `houses`.
+- **`light_at_points.comp`**, a test shader that gives the sun's shadow and the indirect light at any points, by the lighting pass's own functions. It was `shadow_probe.comp`.
+- **The village:** `cargo xtask big-world --village`, 1,053 houses in the middle of the big world.
+- **`cargo xtask bench village closed_room`.**
+
+**Decisions**
+
+- **The tracer knows nothing of the engine.** The sky is a function of a direction, and a lamp one of a place, so the engine's own are used and not copies of them.
+- **Light does not get through the edge between two triangles.** Both work out their common edge in the same way, in `f64`. So "no light" in a closed room is exactly 0, and not a little.
+- **The tracer gives the irradiance over π,** which is the unit of `ambient_above`: what a white surface sends.
+- **The sky of the reference is that of the game's ambient light,** with the extra light at night and the colour of sunny ground below the horizon. With the bare sky M20 would be held to another picture than today's.
+- **The colour of metal counts as none,** as the lighting pass has it for the sun and the lamps. So the reference leaves out what metal mirrors into a room. Today's indirect light is not so: it lights
+  metal like paint, until M20.4.
+- **Scenes of the bench without a baseline are only measured by name,** so that `bench --check` keeps working until the owner's PC has measured them.
+
+**Acceptance**
+
+| Line | Result |
+|---|---|
+| The known answers within 0.5% | Proven by tests: `a_plane_under_an_even_sky_gets_all_of_it`, and five times the first light in a closed ball with an albedo of 0.8 |
+| The tree finds what going through every triangle finds | Proven by a test with 100,000 seeded rays, 43,909 of them hits; CI runs it on Linux and on Windows |
+| The test shader gives today's two colours | Proven on lavapipe, `the_frame_gives_todays_two_colors_at_any_point`, to 0.00001 |
+| No light in the closed room, some through a hole | Proven by `no_light_gets_into_a_closed_room_and_through_a_window_some_does`: exactly 0 in all three rooms; 6 to 21% of the outside's light behind the window |
+| What the sun's shadow lets in is written down | `docs/KNOWLEDGE.md` ▸ Light Reference Gotchas |
+| A prop without collision is in, a collider without a mesh is not | Proven by tests in `still.rs` and in `tools/big_world/src/still_tests.rs`, in a painted streamed world |
+
+**Found on the way**
+
+- **Today's shadow lets sun into a closed room** once the camera is 30 m away. From 100 m it comes to 11% of the light outside on average at half past five. M20 does not change it (approved with the plan).
+- **`ambient_above` is up to 8% darker than the sky it is made from,** for it adds up 36 directions, and these miss some of the glow around the sun.
+
+**Deferred ledger**
+
+- **The times of the two new bench scenes** on the RTX 5080: with M20.2, which needs that PC anyway. Then `by_name` goes, and the baseline is made anew.
+- **`still::read` keeps the editor's save waiting** until it has read everything, also the textures. Only tests call it. Before M20.5 uses it beside an editor, it has to let go earlier.
+- **Lamps reach the reference without a falloff of the engine's own:** no test scene has one before M20.7.
+
+---
+
 ## ✅ Validation Milestone: Single-Player Vertical Slice
 **Status:** 🔀 Replaced by the **Networked Co-op Slice** milestone at the end of the Multiplayer Foundation phase (see Phase M).
 **Duration:** ~2-3 days (focused effort)

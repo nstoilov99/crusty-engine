@@ -10,7 +10,10 @@ pub mod height;
 mod paint;
 pub mod project;
 pub mod props;
+#[cfg(test)]
+mod still_tests;
 pub mod textures;
+pub mod village;
 
 /// Changes all of the world.
 pub const SEED: u32 = 9;

@@ -2,6 +2,7 @@
 //! (RON contents; legacy `.matinst.ron` accepted).
 
 use crate::engine::assets::asset_source::AssetFiles;
+use crate::engine::assets::mesh_import::MaterialDefinition;
 
 /// On-disk representation of a material instance (`.matinst`).
 ///
@@ -27,6 +28,32 @@ pub struct MaterialInstanceDef {
     pub roughness_factor: f32,
     #[serde(default)]
     pub emissive_factor: [f32; 3],
+}
+
+/// The material at this path, which may be a `.matinst`: that has the textures of its base and
+/// factors of its own. With the path that the textures are beside. `read` gets every file that
+/// it depends on, also after an error.
+pub fn read_material(
+    files: &AssetFiles,
+    path: &str,
+    read: &mut Vec<String>,
+) -> Result<(MaterialDefinition, String), Box<dyn std::error::Error>> {
+    let path = path.replace('\\', "/");
+    read.push(path.clone());
+    if !path.ends_with(".matinst") && !path.ends_with(".matinst.ron") {
+        return Ok((MaterialDefinition::read(files, &path)?, path));
+    }
+    let instance = MaterialInstanceDef::read(files, &path)?;
+    let base = instance.base_material.replace('\\', "/");
+    read.push(base.clone());
+    let definition = MaterialDefinition {
+        base_color_factor: instance.base_color_factor,
+        metallic_factor: instance.metallic_factor,
+        roughness_factor: instance.roughness_factor,
+        emissive_factor: instance.emissive_factor,
+        ..MaterialDefinition::read(files, &base)?
+    };
+    Ok((definition, base))
 }
 
 fn default_base_color() -> [f32; 4] {

@@ -151,6 +151,17 @@ Decided in ADR 0006, identity in `docs/roadmap/M5-WORLD-IDENTITY-CONTRACT.md`, b
 - **Actor**: a player or an NPC, whichever zone has them (`ActorId`). One life of them is an
   `ActorRef`. A **`NetId`** names one life of a row of one zone.
 
+## Light (M20)
+
+- **Hearth**: the engine's indirect light, in the editor, the settings and the
+  docs for users. M22's traced light goes by the same name.
+- **Indirect light**: all light at a surface that does not come straight from
+  the sun or a lamp: the sky's, and what other surfaces send on.
+- **What stands still**: everything drawn that never moves, as triangles with
+  a colour each. It is what indirect light meets. It is not the collision.
+- **Reference**: the light that the path tracer on the CPU finds, which
+  Hearth is compared with.
+
 ## Verification harness (M11)
 
 - **Headless run**: the client or the editor started with `--headless`. It

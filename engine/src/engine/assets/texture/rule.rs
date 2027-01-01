@@ -14,7 +14,7 @@ use std::sync::Arc;
 /// out, also by another compressor.
 const COOK: Rule = Rule {
     name: "texture",
-    version: 1,
+    version: 2,
 };
 const COOKED: &str = "cooked";
 

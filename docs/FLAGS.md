@@ -58,6 +58,7 @@ cargo run -p game_client --features asset-disk -- --smoke --validate # one run b
 cargo xtask big-world        # 8 x 8 km from a seed, into <target>/big-world, with its pak
 cargo xtask big-world --cells 32 --painted   # a small one with four materials painted on it
 cargo xtask big-world --cells 32 --rough   # a small one with bumps, on which sectors are farther off the heights
+cargo xtask big-world --village   # 16 x 16 cells with 1,053 houses in the middle; an hour passes each minute
 cargo xtask fly              # along the fixed path in a window, 133 s: nothing may be missing near the camera
 cargo xtask fly --headless   # every frame of the path held to the limits of M16's gate
 cargo xtask fly --headless --painted   # twice, over the plain and over the painted world: paint adds no draw call, and 100 MiB at most

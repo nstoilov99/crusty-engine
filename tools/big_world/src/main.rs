@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 const USAGE: &str = "usage: cargo xtask big-world [--cells <along each side>] [--no-pak] \
-[--raise <x>,<y>] [--rough] [--painted] [--force]";
+[--raise <x>,<y>] [--rough] [--painted] [--village] [--force]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -39,16 +39,17 @@ fn parse(args: &[String]) -> Result<Options, String> {
     let mut args = args.iter();
     let mut options = Options {
         folder: args.next().ok_or(USAGE)?.into(),
-        cells: big_world::height::CELLS,
+        cells: 0,
         pak: true,
         change: Change::default(),
         force: false,
     };
+    let mut cells = None;
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(USAGE);
         let number = |text: &str| text.parse::<i32>().map_err(|e| format!("{text}: {e}"));
         match arg.as_str() {
-            "--cells" => options.cells = number(value()?)?,
+            "--cells" => cells = Some(number(value()?)?),
             "--no-pak" => options.pak = false,
             "--raise" => {
                 let (x, y) = value()?.split_once(',').ok_or(USAGE)?;
@@ -56,10 +57,15 @@ fn parse(args: &[String]) -> Result<Options, String> {
             }
             "--rough" => options.change.rough = true,
             "--painted" => options.change.painted = true,
+            "--village" => options.change.village = true,
             "--force" => options.force = true,
             _ => return Err(USAGE.into()),
         }
     }
+    options.cells = cells.unwrap_or(match options.change.village {
+        true => big_world::village::LEAST_CELLS,
+        false => big_world::height::CELLS,
+    });
     Ok(options)
 }
 
@@ -69,15 +75,17 @@ fn at<E: std::fmt::Display>(path: &Path) -> impl FnOnce(E) -> String + '_ {
 
 fn make(options: &Options) -> Result<(), String> {
     let start = Instant::now();
-    let rough = if options.change.rough { "-rough" } else { "" };
-    let painted = if options.change.painted {
-        "-painted"
-    } else {
-        ""
-    };
-    let folder = format!("{}{rough}{painted}", options.cells);
+    let change = options.change;
+    let mut folder = options.cells.to_string();
+    for (is_so, name) in [
+        (change.rough, "-rough"),
+        (change.painted, "-painted"),
+        (change.village, "-village"),
+    ] {
+        folder += if is_so { name } else { "" };
+    }
     let folder = options.folder.join(folder);
-    let files = files(options.cells, options.change)?;
+    let files = files(options.cells, change)?;
     let content = folder.join("content");
     std::fs::create_dir_all(&content).map_err(at(&content))?;
     let saving = Saving::start(&content).map_err(|e| e.to_string())?;
@@ -171,8 +179,13 @@ mod tests {
             raised: Some(IVec2::new(-3, 40)),
             rough: true,
             painted: true,
+            village: false,
         };
         assert_eq!(some.change, change);
+        for (args, cells) in [("out --village", 16), ("out --cells 32 --village", 32)] {
+            let village = parse(args).expect("good");
+            assert_eq!((village.cells, village.change.village), (cells, true));
+        }
         for wrong in ["out --cells", "out --cells x", "out --raise 3", "out more"] {
             assert!(parse(wrong).is_err(), "{wrong}");
         }

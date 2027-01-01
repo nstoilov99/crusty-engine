@@ -10,6 +10,7 @@ pub mod near;
 pub mod paint;
 mod props;
 pub mod sectors;
+pub mod still;
 pub mod streamer;
 
 pub use lifecycle::{StreamingCtx, StreamingFrameOutput};
