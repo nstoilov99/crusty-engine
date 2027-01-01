@@ -848,11 +848,11 @@ exposure that adapts (M20.11); and two stages: M20 runs on every card, and M22 p
 | The village, 7 × 7 cells | |
 |---|---|
 | Probes: 1 m apart in the 4 cells around the camera, 2 m in 5 × 5, 4 m beyond | 235,597 |
-| The pool, which is fixed | 262,144 probes, 164 MB |
+| The pool, which is fixed | 262,144 probes, 164 MB, and 1 MB beside it |
 | 16 reflections, as captured and as lit | 30 MB |
-| Left for uploads, tables and the sky | 62 MB |
+| Left for uploads, tables and the sky | 61 MB |
 
-| The time on the RTX 5080, of 2.0 ms | p50 / p99 |
+| The time on the RTX 5080, of 2.0 ms, with the pool full to 90% | p50 / p99 |
 |---|---|
 | The sky's light | 0.26 / 0.27 |
 | Relighting a sixteenth of the probes, and reading them | 0.41 / 0.45 |
@@ -860,14 +860,15 @@ exposure that adapts (M20.11); and two stages: M20 runs on every card, and M22 p
 
 | One thread, a cell of the village | The spike | What M20.5 has to reach |
 |---|---|---|
-| 1 m apart, 27,278 probes | 15 s | 1.5 s until it shows |
+| 1 m apart, 27,278 probes | 15 s, or 4.9 s with the sun at one place | 2 s until it shows |
 | 2 m, 4,984 | 2.9 s | 0.35 s |
 | 4 m, 850 | 0.6 s | 0.1 s |
 
-At 20 m/s a cell's edge is crossed each 3.2 s. That brings two cells of the first kind, five of the second and seven of the third, so 5.5 s of work for two threads.
+Worst is the way across the cells' corners: at 20 m/s one comes each 4.5 s, and brings three cells of the first kind, nine of the second and thirteen of the third, about 115,000 probes that were not there. That is 10.5 s of work for three threads, which leaves them
+3 s for the sun's next step. The plan had 1 s for a near cell, and the spike shows no way there.
 
 **Open, for the owner, before M20.6:** the room with a window does not hold "95% of its points off by at most 25% of the reference's mean", with no density that fits. Found: 84, 87 and 81% at 9, 12 and 15 h, with the sum 7% too dark to 5% too bright; 65% at 7 h
-and 52% at 17:30, which is 41% too bright. Proposed: 75% of the points and the sum within 15% from 9 to 15 h, half of the points and the sum within 50% at 7 and 17:30; and the line as it was for M22, with ray tracing. Until the owner has said yes, the old line stands.
+and 52% at 17:30, which is 41% too bright; 61 to 63% under the sky alone, 21 to 30% too bright. Proposed: 75% of the points and the sum within 15% from 9 to 15 h; half of the points and the sum within 50% at 7, at 17:30 and under the sky alone; and the line as it was for M22, with ray tracing. Until the owner has said yes, the old line stands.
 
 In the package the ground's probes alone would be 6.4 GB for the 8 km world. So probes are captured while a cell loads, as its ground is made, and are not in the package.
 
@@ -885,7 +886,8 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 
 **Scope:** as ADR 0009 chose.
 - Probes every 4 m in three layers above the ground. Around what is built, an entity of M20.1's list that stands more than a metre above the ground: 2 m apart in the cells up to two away, and 1 m in those nearer than 32 m to the camera, with a ring of 2 m around. Props and ground do not make a block closer, so a field of rocks stays cheap. The wider probes are every second of the closer ones, so what is there stays when a cell gets the closer ones. A probe inside something solid, or within 2 cm of a surface, is left out.
-- For each captured place, which of the eight probes around it see it, and how much of it the sun reaches: at one place in each direction first, and at all eight when there is time.
+- When a cell gets closer probes, what the wider ones have captured is kept.
+- For each captured place, which of the eight probes around it see it, worked out again where probes around it came or went, and how much of it the sun reaches: at one place in each direction first, and at all eight when there is time.
 - A tree that is fast, several rays or boxes at a time and in `f32`. The one of M20.1 stays as the reference that it is held against.
 - The capture on a worker: a pure function of the cell, what stands around it, and its colours. A ray that meets nothing in 192 m sees the sky.
 - A scene without a streamed world has the same cells of 64 m over what stands in it, all of them loaded.
@@ -899,7 +901,7 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 - The same cell gives the same bytes, in whatever order the workers finish, on Linux and Windows.
 - What a probe keeps is what going through every triangle gives for its directions, in all fixtures, with the paint of the ground.
 - No probe in the closed rooms sees the sky, at all three places on the grid.
-- On one thread of the build server a cell of the flight takes at most 0.1 s, and one of the village 0.35 s with probes 2 m apart and 1.5 s with 1 m, from nothing until it can show. So two threads are in time at 20 m/s, also while two others build. The sun at the other seven places takes at most twice as long again.
+- On one thread of the build server a cell of the flight takes at most 0.1 s, and one of the village 0.35 s with probes 2 m apart and 2 s with 1 m, until it can show. So three threads are in time at 20 m/s, also while two others build. The sun at the other seven places takes at most twice as long again.
 - The fast tree and the one of M20.1 give the same hits for 100,000 seeded rays in each fixture, but for rays along an edge, and no ray gets through between two triangles.
 - The flight has at most 40,000 probes, and the village fits into the pool without the rule for a short one. A test takes the rule with a smaller pool.
 
@@ -914,7 +916,7 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 - The lighting pass reads the eight around a place, off the surface by its own normal, and leaves out those that do not see it. Where none of them does, there is no indirect light. At the edge of the closer probes both are mixed over a metre, as the spike jumped by up to 17% there. The light of M20.4 is only for what lies outside
   of all loaded cells or above all probes, with a soft passage.
 - The sky's reflection is held back by how much sky the probes see in that direction, so metal and gloss in the closed room do not show it.
-- M20.4's table of the sky becomes pictures that the GPU filters. It costs 0.26 ms in the lighting pass, which reads up to 16 numbers for a pixel and mixes them by hand.
+- M20.4's table of the sky becomes pictures that the GPU filters. It costs 0.25 ms in the lighting pass, which reads up to 12 entries for a pixel and mixes them by hand.
 - A debug view for the irradiance, and `indirect_light` in the quality presets, on in the floor preset.
 - Moving meshes read the probes as all else does, and a particle once for itself. Without a `Sky`, the scene's two colours are what comes from outside.
 - Until M20.8 a streamed world has the probes around its start, all loaded before the picture.
@@ -939,10 +941,10 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 **Scope:**
 - Each frame lights a sixteenth of what the probes see, in turn: with the sun by the share that the CPU found, the sky, the probes' light of the frame before, and the lamps near them, from a list for each cell.
 - The turn moves on when the GPU got the work, not with the number of the frame.
-- A scene that starts, and a cell that arrives, is lit round after round until one more changes less than 0.4%. Only then it shows. For the cells that work comes out of a share that each frame has, which the spike sets: 89,000 probes in the village
-  each time one crosses a cell's corner.
+- A scene that starts, and a cell that arrives, is lit round after round until one more changes less than 0.4%. Only then it shows. For the cells that work comes out of a share that each frame has, which the spike sets: 115,000 probes in the village
+  each time one crosses a cell's corner. What a frame lights is written beside the pool and copied in after.
 
-- The CPU finds these shares again when the sun has moved by 1 to 2 degrees: one ray where all eight places agreed, and all eight only at an edge. They pass softly from the old to the new.
+- The CPU finds these shares again when the sun has moved by 1 to 2 degrees: one ray where all eight places agreed, and all eight only at an edge. Where a day is so short that the threads do not keep up, the steps get longer. They pass softly from the old to the new.
 - `bench` has a baseline for `village` and `closed_room` too, and `by_name` goes.
 
 **Out of scope:** shadows of lamps: a lamp's bounce goes through a wall where its direct light does.
@@ -969,6 +971,7 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 - The streamer asks for the probes of a cell one ring early, as it does for collision, after the ground and before the small props. Near the camera they come at the closer density, and pass softly from the wider one.
 - A cell that arrives passes from the light of outside to its own.
 - `fly`, `detail.rs` and `is_loading` know a cell without lit probes, and the counters have the probes, their memory and the time of the start.
+- Where probes come, go or get closer, those at the edge that stay look again which of the new ones they see.
 - One call, `changed(box)`, makes the probes of the cells around a place again, for a game that takes away a wall or cuts a tree (M19, M21).
 - "What a cell can carry" in `ARCHITECTURE.md` gets a second way beside a rule of the cook: made while the cell loads.
 
@@ -978,7 +981,8 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 
 **Acceptance:**
 - The gate's streaming line, and its time in the flight and in the village.
-- A wall that is taken away with `changed` lets the light in within 1 s, and what stood there before and after counts for which cells are made again.
+- There and back over the edge between two densities, ten times: the pool, what its probes see of each other and their light are those of a fresh start.
+- A wall that is taken away with `changed` lets the light in within 1 s, with the capture and the rounds of light in it, and what stood there before and after counts for which cells are made again.
 - The flight holds M16's gate with indirect light on, without and with a window, with paint, and with everything one frame of 250 ms late. The village does at 20 m/s.
 - 100 rounds in and out of a few cells leave the memory and the pool as after the first.
 - The big world is ready at most 1 s later than without.

@@ -6641,12 +6641,12 @@ The goal, the gate and what its words mean: `ROADMAP.md` ▸ M20.
 | Line | Result |
 |---|---|
 | A table with time, memory, bytes, the time of a cell and the error at five hours for each candidate | In the ADR. What is worked out and not measured is marked |
-| The chosen one holds time, memory, indoors and outdoors, with 0.35 ms and 30 MB kept free | 0.68 ms of 1.65 on the RTX 5080, with the pool full to 90%; 164 MB of 226; closed rooms 0.000% of 2%; outdoors within 1.5% of 10%, with 95.5% of the points or more within 25% of the mean |
+| The chosen one holds time, memory, indoors and outdoors, with 0.35 ms and 30 MB kept free | 0.68 ms of 1.65 on the RTX 5080 with the pool full to 90%, 0.71 worked out for a full one; 164 MB of 226, worked out; closed rooms 0.000% of 2%, with the probes that the camera has at 0, 30 and 100 m and with the edge between two densities in the room; outdoors within 1.5% of 10%, with 95.5% of the points or more within 25% of the mean |
 
 **Found on the way**
 
 - **The room with a window** does not hold the line of M20.6 and M20.7. What holds instead is for the owner; the proposal is in `ROADMAP.md` ▸ M20.
-- **The capture is ten times too slow** for the plan. M20.5 has the new numbers.
+- **The capture is 15 times too slow** for the plan, which had 1 s for a cell near the camera. M20.5 has the new numbers, 2 s and three threads.
 
 ### M20.3 The surface's own normal
 **Status:** ✅ **Complete** (2027-01-01), in [#226](https://github.com/nstoilov99/crusty-engine/pull/226). CRU-266, CRU-159.
