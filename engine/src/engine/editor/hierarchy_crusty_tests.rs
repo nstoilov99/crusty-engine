@@ -5,17 +5,23 @@ use std::collections::HashMap;
 use crusty_gui::context::Context;
 use crusty_gui::input::{Event, Modifiers, MouseButton, RawInput};
 use crusty_gui::math::{Pos2, Rect, Vec2};
-use crusty_gui::text::TextRenderer;
+use crusty_gui::style::Style;
+use crusty_gui::text::{FontFamily, TextRenderer};
+use crusty_gui::widgets::ScrollArea;
 use hecs::{Entity, World};
 use uuid::Uuid;
 
 use super::asset_browser::AssetRegistry;
 use super::document::{DropMode, DropTarget, Roots};
-use super::hierarchy_crusty::{counted, hierarchy_panel, rows_in_view, HierarchyPanelCtx};
-use super::hierarchy_panel::shorter_name;
-use super::hierarchy_panel::{HierarchyPanel, HierarchyRequest, ROW_HEIGHT};
+use super::hierarchy_crusty::{
+    counted, flag_columns, hierarchy_panel, rows_in_view, HierarchyPanelCtx,
+};
+use super::hierarchy_panel::{
+    shorter_name, HierarchyPanel, HierarchyRequest, FLAG_WIDTH, ICON_SIZE, ICON_X, ROW_HEIGHT,
+};
 use super::keymap::Keymap;
 use super::new_entity::NewEntity;
+use super::row_layout::MARGIN;
 use super::Selection;
 use crate::engine::ecs::components::{EntityGuid, Name};
 use crate::engine::ecs::hierarchy::{id_of, set_parent};
@@ -548,21 +554,57 @@ fn the_last_line_counts_what_is_found_and_what_is_selected() {
 }
 
 #[test]
-fn a_name_is_cut_at_a_word_and_keeps_what_tells_it_apart() {
-    let beside = ["Ramp 15", "Ramp 30 Landing", "Stair 1"].map(String::from);
+fn a_name_is_cut_in_the_middle_and_keeps_what_tells_it_apart() {
+    let beside = ["Ramp 15", "Ramp 15 Landing", "Ramp 30 Landing", "Stair 1"].map(String::from);
     let cut = |name: &str, beside: &[String], most: usize| {
-        shorter_name(name, beside, |it| it.chars().count() <= most)
+        shorter_name(name, beside, most as f32, |_| 1.0)
     };
-    // "Ramp … Landing" is longer, and is what the other one would be called, too.
-    let short = |most| cut("Ramp 15 Landing", &beside, most);
-    assert_eq!(short(14).as_deref(), Some("Ramp 15…"));
-    assert_eq!(
-        cut("Ramp 15 Landing", &[], 14).as_deref(),
-        Some("Ramp … Landing")
-    );
-    let lamp = cut("Left lamp in the yard 12", &[], 19);
-    assert_eq!(lamp.as_deref(), Some("Left lamp … yard 12"));
-    let step = cut("gym_step_0_down_1", &["gym_step_0_down_0".into()], 15);
-    assert_eq!(step.as_deref(), Some("gym_step…down_1"));
-    assert_eq!(cut("Defeated", &[], 5), None);
+    assert_eq!(cut("Ramp 15 Landing", &beside, 15), "Ramp 15 Landing");
+    assert_eq!(cut("Ramp 15 Landing", &[], 12), "Ramp…Landing");
+    // "Ramp…Landing" is what the other one would be called, too.
+    assert_eq!(cut("Ramp 15 Landing", &beside, 12), "Ramp 15…ding");
+    let step = ["gym_step_0_down_0", "gym_step_1_down_1", "gym_step_0_up_1"].map(String::from);
+    assert_eq!(cut("gym_step_0_down_1", &step, 14), "gym…0_down_1");
+    assert_eq!(cut("gym_step_0_down_1", &step, 8), "g…0…wn_1");
+    assert_eq!(cut("Defeated", &[], 5), "De…ed");
+}
+
+/// The names of the scene with the most that are alike, and those of ramps.
+fn names_alike() -> [Vec<String>; 2] {
+    let scene = include_str!("../../../../content/scenes/greybox.scene");
+    let names = scene.lines().filter_map(|line| {
+        let name = line.trim().strip_prefix("name: \"gym")?;
+        Some(format!("gym{}", name.strip_suffix("\",")?))
+    });
+    let degrees = [15, 30, 40, 44, 46, 50, 60];
+    let ramps = degrees.map(|it| [format!("Ramp {it}"), format!("Ramp {it} Landing")]);
+    [names.collect(), ramps.into_iter().flatten().collect()]
+}
+
+#[test]
+fn no_two_names_read_the_same_in_a_narrow_panel() {
+    let Some(gpu) = GpuContext::for_tests() else {
+        return;
+    };
+    let mut text = TextRenderer::new(gpu.device.clone(), [1024, 1024]);
+    let font = Style::default().fonts.body;
+    let mut wide = |it: &str| text.measure_family(it, font, None, FontFamily::Ui).x;
+    for names in names_alike() {
+        assert!(names.len() > 10);
+        for panel in [140.0, 180.0, 220.0] {
+            let to_name = ICON_X + ICON_SIZE + 12.0;
+            let room = panel - ScrollArea::GUTTER - to_name;
+            let keys = (flag_columns(room) as f32 * FLAG_WIDTH).max(MARGIN);
+            let mut seen = HashMap::new();
+            for name in &names {
+                let mut letter = [0; 4];
+                let shown = shorter_name(name, &names, room - keys, |it| {
+                    wide(it.encode_utf8(&mut letter))
+                });
+                assert!(wide(&shown) <= room - keys + 1.0, "{shown} at {panel}");
+                let other = seen.insert(shown.clone(), name);
+                assert_eq!(other, None, "{shown} is {name}, too, at {panel}");
+            }
+        }
+    }
 }
