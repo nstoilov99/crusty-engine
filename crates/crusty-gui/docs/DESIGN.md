@@ -216,6 +216,7 @@ rows share, and 24px at the end for the way back.
   and never in the footer. Words are never red to say that something is wrong.
 - **A changed value** has the arrow back in its own 24 px at the end of the row, always in sight. An
   orange bar at the left is only what is chosen, an orange dot only what is not saved.
+  While the game runs, its row also says "was 4.0", small and quiet, and always in sight.
 - **Orange** is what has the keyboard, the mark of what is chosen, and what is not saved.
 - **Words for what differs.** "Change" and "unsaved" are about the file. "Override" is a value that is
   not as in the prefab or the parent. A name that is not used yet: "Will be saved as".
@@ -333,8 +334,9 @@ Two sizes for every asset-typed property (mesh, material slot, animation clip, s
   there.
 - **One line** — as high as every control, for lists and wherever there is less than 170px. The
   picture is inside the field, and the two buttons are behind it.
-- The buttons are always there, at the right end, whatever is chosen. Where the name would have
-  less than 160px the label goes above the field, which gets the whole width.
+- The buttons have fixed places at the right end: one with nothing to do is not drawn, and keeps its
+  room. Where the name would have less than 120px the label goes above the field, which gets the
+  whole width.
 - The name has no folder and no ending, and is cut in the middle; the tooltip has the path. "None"
   in secondary; a missing one in `status.error`; "inherited" behind the name of one that comes from
   a parent. A field that can only be read has the ground of a `ReadSlot`.
