@@ -2357,7 +2357,7 @@ contract, §§ 4.5, 5 and 6.
 | `ask_outbox` | For a `transit` row without a call, because the reducer for its result failed. Only the answer "unknown transfer" rolls back |
 | `handoff_log` | What happened to each transfer, in both zones, for the audit. Kept for an hour of ticks |
 | `src/neighbour/` | Generated: the module's bindings to another copy of itself |
-| `NetEvent::ZoneChanged` | The client plays in another zone now. The game gives its player the new `NetId` and goes on |
+| `NetEvent::ZoneChanged` | The client plays in another zone now. The game finds its player's new row by the actor, in the next snapshot |
 
 ## Streamed Worlds and Terrain (M16.8)
 

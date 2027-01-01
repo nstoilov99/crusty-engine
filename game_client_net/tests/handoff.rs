@@ -252,6 +252,54 @@ fn over_and_back() {
     assert_eq!(is_once(id), 0);
 }
 
+/// Somebody who walks, as both zones have them while neither may move them: the old one as
+/// they were before the step over the line, and the new one as they were after it.
+#[test]
+#[ignore = "cargo xtask zones-check"]
+fn what_travels() {
+    let _alone = alone();
+    let mut player = log_in(0, "travels");
+    let id = character(&player);
+    go(&mut player, [3.0, 150.0]);
+    border_is(&mut player, 1, true);
+    walk_until(&mut player, [-1.0, 0.0], "near the line", |p| {
+        at(p)[0] < -2.9
+    });
+    player.wait("all are used", |p| p.all_used());
+    lose_results(0, true);
+    player.rush([-1.0, 0.0], 8);
+    std::thread::sleep(Duration::from_millis(700));
+    let (before, after) = (whole(0, id), whole(1, id));
+    let moving = |zone: u32| {
+        let player = format!("SELECT entity_id FROM player WHERE character_id = {id}");
+        let player = rows(&database(zone), &player).remove(0).remove(0);
+        let own = format!(
+            "SELECT x, z, vx, vz, last_applied_seq FROM own_player WHERE entity_id = {player}"
+        );
+        let own = rows(&database(zone), &own).remove(0);
+        [0, 1, 2, 3, 4].map(|n| own[n].as_f64().expect("a number") as f32)
+    };
+    let ([x, z, vx, vz, seq], [new_x, new_z, new_vx, new_vz, new_seq]) = (moving(0), moving(1));
+    let place = before.same.len() - 5;
+    assert_eq!(after.same[..place], before.same[..place]);
+    assert_eq!(after.same[place + 1..], before.same[place + 1..]);
+    assert_eq!(after.handoffs, before.handoffs + 1);
+    assert_eq!((vx, vz), (new_vx, new_vz));
+    assert!(vx < -3.0 && (new_z - z).abs() < 0.1, "{vx}, {z} {new_z}");
+    // Each input that the new zone counts as used has moved them, and no other step.
+    assert!(x > -4.01 && new_x < -4.0 && new_seq > seq, "{x} {new_x}");
+    let steps = (x - new_x) / (PLAYER_SPEED_MPS * 0.05);
+    assert!(
+        (steps - (new_seq - seq)).abs() < 0.05,
+        "{steps}, {seq} {new_seq}"
+    );
+
+    plays(&mut player);
+    assert!(is_in(&player, 1));
+    lose_results(0, false);
+    assert_eq!(is_once(id), 1);
+}
+
 /// Where four zones meet.
 #[test]
 #[ignore = "cargo xtask zones-check"]
@@ -361,7 +409,6 @@ fn a_full_zone() {
     walk_until(&mut player, [-1.0, 0.0], "in zone 1", |p| is_in(p, 1));
     plays(&mut player);
     drop(player);
-    // Nobody else gets in, by a login either.
     std::thread::sleep(Duration::from_millis(200));
     limit(1, 0);
     let mut player = log_in(1, "full");
@@ -369,6 +416,13 @@ fn a_full_zone() {
     go(&mut inside, [-60.0, 120.0]);
     drop(inside);
     limit(1, 250);
+
+    // And nobody else logs in.
+    limit(0, 0);
+    let refused = Player::connect(client("full-new"), &database(0)).refused();
+    limit(0, 250);
+    let why = format!("{refused:?}");
+    assert!(why.contains("zone 0 is full"), "{why}");
 }
 
 /// The client is gone before the zone knows how it ended.

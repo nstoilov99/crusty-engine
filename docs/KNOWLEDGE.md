@@ -2171,8 +2171,8 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   world of one zone: a world may only grow. Before it publishes, `host` refuses to turn one zone into four,
   to drop a zone and to take a cell from one. `cargo xtask zones-check` tries this on a server of its own.
 - **Playing in another zone than the first:** walk there. A login that begins in zone 0 is led to the zone that
-  has its player. A test calls `dev_teleport`, or `SpacetimeNetClient::dev_go`, which goes through as many zones as it
-  has to. `--connect <address> <world>-2 --world <world>` works only for a player who is already there.
+  has its player. A test calls `dev_teleport`, or `SpacetimeNetClient::dev_go`, which tries
+  until the player is there. Both reach a neighbour and no zone beyond it. `--connect <address> <world>-2 --world <world>` works only for a player who is already there.
 - **In the client, key by who and not by number** (`game_shared::net::protocol`): `ActorId` for a player or an NPC,
   `ActorRef` for one life of them, `NetId` for a row. Two zones give out the same `entity_id`s, and a player gets another one
   in each. Only a call to the server still takes a bare `entity_id`, until M17.6.

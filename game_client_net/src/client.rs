@@ -41,8 +41,9 @@ const MAX_REDUCER_CALLS_PER_SEC: f32 = 30.0;
 const LOG_IN_AGAIN: Duration = Duration::from_secs(1);
 /// And so long until the client gives up.
 const LOST_BETWEEN_ZONES: Duration = Duration::from_secs(30);
-/// Zones a login goes on to, one after the other.
-const MAX_FOLLOWED: u32 = 8;
+/// How long a player who was let go may take to be in the next zone, if the connection to the
+/// old one has ended. It admits nobody later than 2 s.
+const ON_THE_WAY: Duration = Duration::from_secs(4);
 
 /// Monotonic local timeline in microseconds. The backend stamps ping
 /// round-trips on it and `ClockSample.offset_us` is relative to it, so the
@@ -186,8 +187,10 @@ pub struct SpacetimeNetClient {
     taken_over: u64,
     /// The neighbours that the own zone was told of.
     told_zones: Option<Vec<u32>>,
+    /// How many handoffs the player had when a zone last had them.
+    handoffs: Option<u32>,
     /// How many zones sent this login on.
-    followed: u32,
+    followed: usize,
     /// Kept while the rows are between two zones.
     me: Option<ActorId>,
     /// See [`Self::dev_go`].
@@ -239,6 +242,7 @@ impl SpacetimeNetClient {
             between: None,
             taken_over: 0,
             told_zones: None,
+            handoffs: None,
             followed: 0,
             me: None,
             goal: None,
@@ -314,6 +318,11 @@ impl SpacetimeNetClient {
     /// there.
     pub fn dev_go(&mut self, pos: [f32; 3]) {
         self.goal = Some((pos, Instant::now()));
+    }
+
+    /// Whether [`Self::dev_go`] is not over yet. Who walks meanwhile does not arrive.
+    pub fn dev_goes(&self) -> bool {
+        self.goal.is_some()
     }
 
     /// Part of `poll`, while the player is in play at `at`.
@@ -699,6 +708,7 @@ impl SpacetimeNetClient {
         self.input_epoch = 0;
         self.last_own_state = None;
         (self.between, self.told_zones, self.me) = (None, None, None);
+        (self.handoffs, self.taken_over) = (None, 0);
         self.followed = 0;
         self.own = None;
         self.state = ConnectionState::Disconnected;
@@ -794,8 +804,10 @@ impl SpacetimeNetClient {
             return;
         };
         // While it is not known how a handoff ended, both zones have them.
-        let handoffs = own.own_rows().map(|(p, _)| p.handoffs);
-        if let Some(zone_id) = self.neighbours.with_player(handoffs) {
+        if let Some((p, _)) = own.own_rows() {
+            self.handoffs = Some(p.handoffs);
+        }
+        if let Some(zone_id) = self.neighbours.with_player(self.handoffs) {
             self.neighbours.change_places(zone_id, own);
             self.neighbours.set_world(own);
             own.flags.mark_dirty();
@@ -846,7 +858,6 @@ impl SpacetimeNetClient {
         } else if tried.elapsed() > LOG_IN_AGAIN && self.limiter.allow() {
             // It came too late for that, or the zone forgot it.
             self.between = Some((since, now));
-            self.told_zones = None;
             let _ = own.conn.reducers.enter_world();
         }
         Ok(())
@@ -870,9 +881,13 @@ impl SpacetimeNetClient {
         let in_play = session.is_some();
         if in_play {
             self.between = None;
-        } else if let Err(reason) = self.come_back(row.as_ref().map(|(p, _)| p)) {
-            self.fail(out, reason);
-            return;
+        } else {
+            // Of a player who is under way a zone does not take it in.
+            self.told_zones = None;
+            if let Err(reason) = self.come_back(row.as_ref().map(|(p, _)| p)) {
+                self.fail(out, reason);
+                return;
+            }
         }
         self.tell_rows(out);
         let Some((p, own)) = row else {
@@ -962,7 +977,8 @@ impl SpacetimeNetClient {
         };
         let zone = own.zones().into_iter().find(|z| z.zone_id == zone_id);
         let login = own.flags.login.lock().ok().and_then(|login| login.clone());
-        let Some(zone) = zone.filter(|_| self.followed < MAX_FOLLOWED) else {
+        // Nobody is sent through more zones than there are.
+        let Some(zone) = zone.filter(|_| self.followed < own.zones().len()) else {
             let why = format!("the player is in zone {zone_id}, and nobody knows where that is");
             self.fail(out, DisconnectReason::EntryRefused(why));
             return;
@@ -1037,11 +1053,16 @@ impl NetClient for SpacetimeNetClient {
         };
 
         if let Err(why) = own.tick() {
-            // The next zone may have the player already.
-            let zone = own.zone_id();
+            // The next zone may have the player already, or soon.
+            let (zone, on_the_way) = (own.zone_id(), own.sent_to().is_some());
+            self.pump_neighbours(out);
             self.follow_player(out);
             if self.zone_id() == zone {
-                self.fail(out, DisconnectReason::ConnectionLost(why));
+                let now = Instant::now();
+                let (since, _) = *self.between.get_or_insert((now, now));
+                if !on_the_way || since.elapsed() > ON_THE_WAY {
+                    self.fail(out, DisconnectReason::ConnectionLost(why));
+                }
                 return;
             }
         }

@@ -449,7 +449,10 @@ impl Bot {
                 window.input(Duration::MAX);
             }
         }
-        let (dir, sprint) = self.steer(now, args);
+        let (dir, sprint) = match self.client.dev_goes() {
+            true => ([0.0, 0.0], false),
+            false => self.steer(now, args),
+        };
         let yaw = dir[1].atan2(dir[0]);
         self.prediction
             .update(MOVE_DT, dir, yaw, sprint, false, &mut self.outgoing);

@@ -276,6 +276,17 @@ impl Player {
         }
     }
 
+    /// The same number of steps, sent at once, and nothing after them: the client does not even
+    /// look what becomes of them.
+    pub fn rush(&mut self, move_dir: [f32; 2], steps: u32) {
+        let (epoch, seq) = self.ack;
+        assert!(self.all_used());
+        let seqs: Vec<u32> = (1..=steps).map(|n| seq + n).collect();
+        self.client.dev_submit_inputs_raw(epoch, &seqs, move_dir);
+        self.sent = (epoch, seq + steps);
+        self.pump();
+    }
+
     /// Whether the server has used every input of `walk`.
     pub fn all_used(&self) -> bool {
         self.ack == self.sent
