@@ -209,6 +209,10 @@ pub(super) struct Rows<'a> {
     /// Fields whose numbers are whole wherever they are shown beside this value, as in the
     /// column of a table: they have no ".0" here either.
     pub whole: &'a [Name],
+    /// The rows of a table of data: a number with a unit shows the digits that it has, and
+    /// this many at least, as its column does. `8.0 s` there, and not the `8.000 s` of a
+    /// moment on a ruler.
+    pub least_digits: Option<usize>,
     requests: Vec<Request>,
 }
 
@@ -279,6 +283,8 @@ pub(super) struct About<'a> {
     pub is_mixed: bool,
     /// See [`Rows::whole`].
     pub is_whole: bool,
+    /// See [`Rows::least_digits`].
+    pub least_digits: Option<usize>,
 }
 
 impl<'a> About<'a> {
@@ -299,6 +305,7 @@ impl<'a> About<'a> {
             count: 0,
             is_mixed: false,
             is_whole: false,
+            least_digits: None,
         }
     }
 
@@ -319,6 +326,7 @@ impl<'a> About<'a> {
             count: 0,
             is_mixed: false,
             is_whole: false,
+            least_digits: None,
         }
     }
 }
@@ -788,6 +796,7 @@ impl<'a> Rows<'a> {
             help_key: "",
             mark: "",
             whole: &[],
+            least_digits: None,
             requests: Vec::new(),
         }
     }
@@ -849,6 +858,7 @@ impl<'a> Rows<'a> {
                 was: was.as_ref().map_or("", |was| &was.words),
                 count: rows.others.len() + 1,
                 is_whole,
+                least_digits: rows.least_digits,
                 ..About::of(label, field)
             };
             if rows.node(ui, &about, &field.kind, shown, end) {
@@ -1538,7 +1548,7 @@ impl<'a> Rows<'a> {
                 })
             }
             (Kind::F32, Value::F32(before)) => in_cell(ui, room, id, |ui, width| {
-                let unit = Unit(about.unit, about.is_whole);
+                let unit = Unit(about.unit, about.is_whole, about.least_digits);
                 number(ui, width, *before, about.range, 0.01, unit, mixed).map(Value::F32)
             }),
             (Kind::Angle(angle), Value::F32(before)) => in_cell(ui, room, id, |ui, width| {
@@ -1547,7 +1557,15 @@ impl<'a> Rows<'a> {
                     true => (before.to_degrees(), in_degrees(about.range)),
                     false => (*before, about.range),
                 };
-                let now = number(ui, width, shown, range, 0.5, Unit("\u{b0}", false), mixed)?;
+                let now = number(
+                    ui,
+                    width,
+                    shown,
+                    range,
+                    0.5,
+                    Unit("\u{b0}", false, None),
+                    mixed,
+                )?;
                 // Only an edit goes back: a degree has other bits than its radian.
                 Some(Value::F32(match radians {
                     true => now.to_radians(),
@@ -1907,8 +1925,9 @@ fn span_of(range: schema::Range) -> Option<f64> {
 }
 
 /// A number. Returns a new one. If it is `mixed`, that can be the same.
-/// The unit of a number, and whether it is whole where no unit says how many digits it has.
-struct Unit<'a>(&'a str, bool);
+/// The unit of a number, whether it is whole where no unit says how many digits it has, and
+/// [`Rows::least_digits`].
+struct Unit<'a>(&'a str, bool, Option<usize>);
 
 fn number(
     ui: &mut Ui,
@@ -1916,7 +1935,7 @@ fn number(
     before: f32,
     range: schema::Range,
     least_speed: f64,
-    Unit(unit, is_whole): Unit,
+    Unit(unit, is_whole, least): Unit,
     mixed: bool,
 ) -> Option<f32> {
     let mut value = before;
@@ -1924,9 +1943,10 @@ fn number(
     let span = span_of(range);
     let speed = speed_of(value.into(), range, least_speed);
     let field = drag(ui, DragValue::new(&mut value));
-    let field = match decimals_of(unit) {
-        Some(_) => field,
-        None => field.min_decimals(usize::from(!is_whole)),
+    let field = match (decimals_of(unit), least) {
+        (Some(_), Some(least)) => field.min_decimals(least),
+        (Some(_), None) => field,
+        (None, _) => field.min_decimals(usize::from(!is_whole)),
     };
     let out = field
         .speed(span.map_or(speed, |span| span / f64::from(width)))
