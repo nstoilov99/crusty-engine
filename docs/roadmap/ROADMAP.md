@@ -124,7 +124,7 @@ agent, Render/World takes those paths.
    manifests and APIs every crate uses.
 2. After M12: M13, M14 and M18 together.
 3. Then M17, M15 → M16, and M18 → M19 together.
-4. M20 last.
+4. M20 beside M17 and M19, after M16.
 5. M21.1, the Claw prototype, beside anything; the rest of M21 after M18.2.
 
 Waits across tracks: M19 needs M16 and M18. Terrain brushes in M18 need the
@@ -173,12 +173,12 @@ waits for.
 
 ### How much detail each milestone has
 
-M11 to M18 were fully specified before they began: every task had a goal,
+M11 to M18 and M20 were fully specified before they began: every task had a goal,
 scope, what is out of scope, dependencies, acceptance and how to verify it.
 
-M19 to M21 are outlines: goal, demo, dependencies and the numeric gate. The
+M19 and M21 are outlines: goal, demo, dependencies and the numeric gate. The
 scope is left open; the gate is not. The agent that starts one of them first
-expands it in this file to the level of M11–M18, as a docs-only PR that gets
+expands it in this file to the level of the others, as a docs-only PR that gets
 a council review (`council` skill) and merges before that milestone's first
 code PR. It then creates the tasks and their blockers in Linear. An expansion may
 tighten a gate. Loosening or replacing a gate needs the owner's approval,
@@ -831,32 +831,304 @@ an NPC follows a path, save, quit, load.
 
 ## M20: Global illumination
 
-**Track:** Render/World. **Depends on:** M16. Carries the lighting half of
-old Task 49.
+**Track:** Render/World. **Depends on:** M16. Carries the lighting half of old Task 49.
 
 **Goal:** indirect light that follows time of day in a streamed world.
 
-**Decided now:** the technique is irradiance probe volumes. Hardware ray
-tracing is used only to update probes faster, behind a player setting.
-Image-based lighting from the sky and reflection probes land here too.
+**What it replaces:** the two colours that are all indirect light today, `ambient_above` and `ambient_below`. They are the same in a cellar and
+on a field, and metal has no reflection but the sun's and the lamps'. Kept as they are: the sun, the sky, the lamps and their
+clusters, the shadow maps, ambient occlusion for what is small, and exposure.
 
-**First task, a spike:** choose how probes are updated, on an indoor and an
-outdoor fixture. The candidates are probes captured at cook time and relit
-at run time, baked probes per time-of-day keyframe streamed with cells, and
-dynamic compute updates.
+**Demo:** the harness captures a house with a window and a closed cellar from morning to dusk, inside and outside, and the flight over the 8 km world.
 
-**Gate, fixed before the spike runs:**
-- Tier 2, at 1080p on the RTX 5080: probe update and sampling together at
-  most 2.0 ms.
-- Probe memory at most 256 MB on the GPU for the loaded region, inside the
-  3 GB cap.
-- Indoor fixture (a closed room, sun outside): mean interior irradiance at
-  most 2% of the exterior's, and no interior pixel above 5%.
-- Outdoor fixture: total indirect energy within 10% of a converged
-  high-density reference.
-- Streaming: with the camera stopped, a cell arriving changes mean frame
-  luminance by at most 2%.
+**Decided before the plan:** the technique is irradiance probe volumes. Hardware ray tracing is used only to update probes faster, behind a player
+setting. Image-based lighting from the sky and reflection probes land here too.
+
+**Gate** (the first six lines were fixed with the outline):
+- Tier 2, at 1080p on the RTX 5080: probe update and sampling together at most 2.0 ms.
+- Probe memory at most 256 MB on the GPU for the loaded region, inside the 3 GB cap.
+- Indoor fixture (a closed room, sun outside): mean interior irradiance at most 2% of the exterior's, and no interior pixel above 5%.
+- Outdoor fixture: total indirect energy within 10% of a converged high-density reference.
+- Streaming: with the camera stopped, a cell arriving changes mean frame luminance by at most 2%.
 - The floor-preset result is recorded as a diagnostic.
+- M16's flight holds its gate with indirect light on: calls, triangles, memory, streaming times, missing cells, and 3 ms for the whole GPU frame.
+- The same picture on a card without ray tracing: no line of the gate needs the player setting.
+
+**What the gate's words mean:**
+- **Update and sampling** is everything that M20 adds to the GPU frame: the relighting, what the lighting pass takes longer, and the reflections, p50. It is measured in
+  the flight and in the indoor fixture, with the hour moving, and the worst frame is written down beside it.
+- **Probe memory** is every buffer and image that M20 makes, the reflections too, not only the probes.
+- **Irradiance** is the indirect light that arrives at a surface, in luminance, before its colour, ambient occlusion, exposure and tone mapping. A debug view shows it, and the fixtures read
+  that as floats. "The exterior's" is the mean indirect irradiance of the ground outside, without the direct sun. That is the stricter reading.
+- **The closed room** has walls of 20 cm, no opening and no lamp, and the sun on two of its sides and its roof. All of its floor, walls and ceiling count, corners too, at five hours.
+- **The reference** is a path tracer on the CPU, over the same triangles and colours and with the same sky, that counts as converged when twice the samples change no mean by more than 0.5%. It is checked against
+  two scenes with a known answer, a closed furnace and a plane under an even sky.
+- **Energy** is the sum of the irradiance over the surface of the fixture, at five hours, each of which has to hold. The spike adds a limit for how far a single place may be off, since errors with both signs
+  cancel in a sum.
+- **A cell arriving** is the worst of all cells that arrive in the flight's first kilometre, each with the camera stopped.
+
+**What was found in the code** and shapes the tasks (checked 2027-01-01):
+- The lighting pass has one line for indirect light: a mix of two colours by the normal's height, times albedo and ambient occlusion. Metal gets it like paint does, and there is no
+  indirect highlight (`lighting.frag`).
+- The sky's colour in every direction is worked out each frame on the GPU, 128 × 128 directions (`sky_pass.rs`), and is meant to be read for reflections.
+- The cascades are boxes around the camera, not around what it sees. So the shadow map also answers for what is behind the camera, up to 540 m away. A texel is 2, 6, 18 and 53 cm wide.
+- The G-buffer's only normal has the normal map in it (CRU-159). Its target has four half floats and uses three, so two normals fit.
+- What stands still is known: the heights, the props, entities with `StaticCollision`, and those with a static body. The cook of collision takes the same ones. The triangles
+  that it writes have no colour.
+- A ray against the collision of a cell is exact in `f64` and made for movement, not for millions of rays. The tracer needs a tree of its own.
+- No lamp casts a shadow. So a lamp's direct light goes through walls today.
+- Lavapipe here has ray queries and acceleration structures, and Vulkano 0.35 has the commands. So even that path can be tested without a graphics card.
+- The flight has 35 indirect calls in five views, and `fly` allows 45. One more view costs 7.
+
+**The budget, worked out before the spike.** A probe is a place that keeps what it sees: 64 directions with distance, colour and normal, 8 bytes each, so 512 bytes, and about 100 bytes for the light that arrives there. The
+pool is fixed: 300,000 probes are 184 MB, and the rest of the 256 MB is for the far ground and the reflections.
+
+| Where | Probes | |
+|---|---|---|
+| Open ground, every 4 m, three layers above it | about 900 in a cell, 22,500 in the 5 × 5 cells | 14 MB |
+| In and around buildings, every metre | about 1,000 for a house of 10 × 10 × 6 m with its outside; 10 houses in each of 25 cells are 250,000 | 153 MB |
+| Farther out | none: a map of how much sky each place sees, made from the heights, 8 m apart, for the whole world | 9 MB |
+
+Relighting all 300,000 in one frame is 19 million places to light. Spread over 16 frames it is 1.2 million, which is less than the pixels of a picture at 1080p. Written to the package, the
+ground's probes alone would be 7.5 GB for the 8 km world. So those cannot come from the cook.
+
+**Order:** by number. M20.2 and M20.3 need nothing of the spike and may go first or beside it. The spike decides what M20.4 to M20.6 build. If it finds that no candidate can hold the gate, work stops and the owner decides.
+
+**Hot paths:** `FramePacket` (M20.3, M20.5, M20.8), `Cargo.lock` if the tracer needs a crate (M20.1), the ECS components with the scene format (M20.8, M20.9), `game_client/` (M20.5). The Editor/Data track reviews M20.9, and
+its paths change only there. M19 may run at the same time: it bakes its navmesh in cells of its own.
+
+**Out of scope of the milestone:** light that moving things block or bounce (characters, doors: a room behind a door has the light it has with the door open); shadows of lamps; mirrors and reflections on the screen; fog with
+light shafts; clouds, moon and stars; probes for a world that is built while one plays.
+
+### M20.1 Spike: where a probe's light comes from
+
+**Goal:** the choice is made by numbers, before anything is built on it.
+
+**Scope:**
+- The reference: a path tracer in a crate of its own, `crates/light_trace`, without the engine, over triangles with a colour. Its tree and its rays are what the chosen way may use later.
+- The fixtures, as scenes of the visual project: the closed room, the same with a window, and an outdoor one with a hill, three houses, a yard between them and coloured walls.
+- Three candidates, each as rough as the measurement allows, on the same probes and fixtures:
+  - **Captured and relit:** what a probe sees is traced once and kept. Each frame lights a part of it with the sun, the sky and the last light of the probes, which gives every further bounce. Nothing depends on the hour but the
+    light, so it follows every hour and every weather. Expected to win.
+  - **Baked for hours of the day:** the light itself is stored for some hours and mixed. Cheapest to draw, but the package grows with the hours, and a change of the haze or of a lamp is not in it.
+  - **Traced again and again:** some rays for each probe in each frame, on the GPU. Would see doors and characters, and costs the most.
+- For the first, where the capture is made: in the cook, on a worker while the cell loads, or on the GPU while it loads, with and without ray queries. The open ground cannot come from the cook.
+- How light is kept from going through a wall: the distances that a probe captured, or which side of a wall it stands on.
+- How the sun's shadow on a captured place is found: from the cascades, or by a ray.
+- ADR 0009 with the numbers, the choice and its reasons, and the budget above worked out again. What is thrown away is not merged.
+
+**Out of scope:** streaming, the editor, a finished look.
+
+**Depends on:** nothing.
+
+**Acceptance:**
+- The reference gives the known answer of its two scenes within 0.5%.
+- For each candidate: time on the RTX 5080 and on lavapipe, memory on the GPU, bytes in the package and time to make a cell, and the error against the reference at five hours, in one table.
+- The chosen one holds the indoor, outdoor, time and memory lines of the gate on the fixtures. One that misses a line cannot be chosen.
+- A limit for the error at a single place is written into the gate. It may only tighten it.
+
+**Verify:** tests of the crate; the table in ADR 0009, with the commands that made it; the owner's PC for the times.
+
+### M20.2 The surface's own normal
+
+**Goal:** a normal map shades a surface, and does not shadow it. Takes in CRU-159.
+
+**Scope:** both normals in the G-buffer's target, each as two half floats; the sun's shadow offset and ambient occlusion read the surface's own, and so will the probes. A scenario with a strongly tilted
+normal map on a flat floor.
+
+**Out of scope:** a further target; CRU-246.
+
+**Depends on:** nothing.
+
+**Acceptance:**
+- A flat floor whose normal map tilts by 30° gets the sun as if its shadow were switched off, and no ambient occlusion, within 1 of 255.
+- Scenes without normal maps differ from their goldens by at most the golden tolerance.
+- `bench --check` passes: no pass is slower by more than it allows.
+
+**Verify:** `cargo xtask verify`; `bench` on the owner's PC.
+
+### M20.3 The sky as a light
+
+**Goal:** metal and gloss show the sky, and every surface gets the sky's light by what it faces.
+
+**Scope:**
+- The sky's picture in rougher and rougher steps, made by compute as the sky itself is, and the share that a surface reflects, as a formula and not a table.
+- Diffuse sky light for any direction instead of a mix of two colours. Metal gets no diffuse light any more.
+- A scene without a `Sky` keeps its two colours for both.
+- Particles get the same light.
+
+**Out of scope:** what hides the sky: indoors, metal shows the sky until M20.5.
+
+**Depends on:** nothing.
+
+**Acceptance:**
+- A white ball of any roughness under an even sky sends back what it gets, within 2% (the furnace test), for metal and for paint.
+- The reflection on metal equals a sum of 10,000 samples of the sky within 5%, at five values of roughness and three hours.
+- At most 0.15 ms on the RTX 5080, for making and reading it.
+- Goldens change once, in this PR, with a word for each reason.
+
+**Verify:** tests on a device; `verify`; `bench` on the owner's PC.
+
+### M20.4 Probes: where they are, and what they see
+
+**Goal:** a scene gives its probes, and each one what it sees.
+
+**Scope:** as ADR 0009 chose. Expected:
+- Probes every 4 m above the ground and every metre where something is built, from the heights and from what stands still. None inside something solid: one that sees the back of triangles in more than a quarter of its directions moves out or is left out.
+- The capture of a cell: a pure function of the cell, its neighbours and the colours of their materials, the smallest mip of each texture.
+- A cell's probes as one piece of data, with a place in the cook's cache if they come from there.
+
+**Out of scope:** light; the GPU, unless the capture runs there.
+
+**Depends on:** M20.1.
+
+**Acceptance:**
+- The same input gives the same bytes, twice and on both systems, if it is cooked; or the same light within the golden tolerance, if it is made on the GPU.
+- Over 10,000 seeded directions, what a probe says it sees has the reference's distance within 5% for 95% of them.
+- The cells of the flight arrive in time: 5 new ones in each 1.07 s, while ground and props load too.
+- A change to one object makes only the cells again whose probes can see it, and a test names them.
+
+**Verify:** tests; `fly --headless` and, on the owner's PC, `fly`.
+
+### M20.5 Light from the probes
+
+**Goal:** the picture has indirect light from probes, without leaks.
+
+**Scope:**
+- The pool on the GPU, with a fixed size, and how a place finds its probes.
+- The lighting pass reads the eight around a place, off the surface by its own normal, and leaves out those that do not see it.
+- The sky's diffuse light and its reflection are held back by how much sky the probes see, so metal in a cellar does not show the sky.
+- Where there is no probe, the light of today's kind, and a soft passage between the two.
+- A debug view for the irradiance and one for the probes, and a setting `indirect_light` in the quality presets.
+- Particles and moving meshes read the probes too.
+
+**Out of scope:** the sun in the probes: they have the light of the sky alone.
+
+**Depends on:** M20.2, M20.3, M20.4.
+
+**Acceptance:**
+- The closed room holds the gate's line under the sky alone, with the camera inside and outside.
+- Between two probes light changes without an edge: along a line over the floor no step is larger than twice the reference's.
+- With the setting off, the pictures of M20.3, byte for byte.
+- A frame that is lost, and a changed window size, leave nothing wrong behind.
+
+**Verify:** tests on a device; `verify`; `smoke`.
+
+### M20.6 The sun, bounces, lamps and the hour
+
+**Goal:** indirect light follows the sun through the day, and lamps through the night.
+
+**Scope:**
+- Each frame lights a part of what the probes see: with the sun and its shadow, the sky, the probes' own last light for further bounces, glowing materials, and the lamps near them.
+- Which part comes first: what is near and what was not lit for long. A cut, Play and a jump of the hour light everything that is in view before the picture shows it.
+- It runs from the frame's number alone, so a headless run gives the same picture twice.
+
+**Out of scope:** shadows of lamps: a lamp's bounce goes through a wall where its direct light does.
+
+**Depends on:** M20.5.
+
+**Acceptance:**
+- The indoor and the outdoor line of the gate, at five hours.
+- The room with a window is within 15% of the reference, and its wall beside a red one is red by the reference's share, within 15%.
+- With a day of 10 minutes, the light is at no time more than 5% behind what it would be if the hour stood still.
+- It never grows by itself: a white closed room with a lamp comes to the value that the series gives, within 2%, and stays there for 10,000 frames.
+- Update and sampling at most 1.7 ms on the RTX 5080, which leaves 0.3 for the reflections.
+
+**Verify:** tests against the reference; scenarios at five hours; `bench` with the two fixtures on the owner's PC.
+
+### M20.7 Indirect light in the streamed world
+
+**Goal:** probes come and go with their cells, and nobody sees it.
+
+**Scope:**
+- Probes in the streamer's order: after the ground of a cell, before its small props. Near the camera first, never more than the pool has.
+- The map of the far ground from the heights, for the whole world, when it loads: how much sky each place sees, and from where. Near and far pass into each other over some metres.
+- A cell that arrives starts with the far light and passes to its own.
+- `fly` and `detail.rs` know a cell without its probes, and the counters have the probes and their memory.
+- Changed heights (the brush) make the map and the probes around them again.
+
+**Out of scope:** probes beyond the 5 × 5 cells.
+
+**Depends on:** M20.6.
+
+**Acceptance:**
+- The streaming line of the gate. Also in the closed room while the cells around it come and go.
+- The flight holds M16's gate with indirect light on, without and with a window, and with everything 250 ms late.
+- 100 flights in and out leave the memory as after the first.
+- The world is ready at most 1 s later than without.
+
+**Verify:** `cargo xtask fly --headless`, with `--slow` and `--painted`; `fly` on the owner's PC.
+
+### M20.8 Reflection probes
+
+**Goal:** a shiny floor shows its room.
+
+**Scope:**
+- A component with a box: `ReflectionProbe`. Its picture is captured as the probes are, 128 × 128 for each of six sides, and lit in turn by the same code, one side in a frame, in rougher and rougher steps.
+- The reflection is bent to the box, as the walls are nearer than the sky. Boxes that touch pass into each other.
+- Without one in reach: the light of the probes from that direction for rough surfaces, and the sky as far as they see it.
+- At most 16 in reach of the camera, the nearest; the rest waits.
+
+**Out of scope:** moving things in the reflection; water and mirrors.
+
+**Depends on:** M20.6.
+
+**Acceptance:**
+- A ball of metal in a room of six colours shows each where the reference does, at a roughness of 0.1 and 0.5, within 10% of its light.
+- Nothing of the sky in the closed room.
+- Together with all of M20 at most 2.0 ms and 256 MB.
+
+**Verify:** tests on a device; scenarios; `bench` on the owner's PC.
+
+### M20.9 Indirect light in the editor
+
+**Goal:** whoever builds a level sees its light at once and never presses a button for it.
+
+**Scope:**
+- What is moved, added or deleted makes the probes around it again in the background, after the drag and not during it. The old light stays until the new one is there.
+- A component `ProbeVolume`: more or fewer probes in a box, or none.
+- The debug views in the View menu, with the probes as small balls that one can look at, and a line in the status bar while probes are made.
+- `ReflectionProbe` in the Inspector, with its box in the viewport.
+
+**Out of scope:** light painted by hand.
+
+**Depends on:** M20.7, M20.8.
+
+**Acceptance:**
+- A wall that is moved has its new light within 1 s on the owner's PC in Greybox, and no frame takes more than 2 ms longer on the main thread.
+- Undo gives the light of before, and a save writes nothing of it into the scene.
+- What the editor shows and what a packaged game shows are the same, within the golden tolerance.
+
+**Verify:** editor scenarios; by hand on the owner's PC.
+
+### M20.10 Ray tracing as a player setting
+
+**Goal:** a card that can trace rays makes probes faster.
+
+**Scope:** acceleration structures for the cells' triangles, and the capture through ray queries, behind a setting that is off where the card has none. Only if the spike measured at least twice the speed; otherwise this task is
+closed with its numbers, if the owner agrees.
+
+**Out of scope:** ray traced shadows and reflections; moving things.
+
+**Depends on:** M20.7.
+
+**Acceptance:**
+- The same light as without, within 2%, on lavapipe and on the RTX 5080.
+- Turning it on and off while the game runs leaves no validation error and no memory.
+
+**Verify:** `verify` with both; `bench` on the owner's PC.
+
+### M20.11 The whole gate
+
+**Goal:** M20 is measured.
+
+**Scope:** every line of the gate on Linux and on the owner's RTX 5080; the demo; the old scenes' times before and after, for the owner to accept, and the new baseline; the floor preset's result as a diagnostic.
+
+**Out of scope:** new features; a line that fails goes back to its task.
+
+**Depends on:** all of the above.
+
+**Acceptance:** the gate.
 
 ## M21: Claw, the scripting language
 
