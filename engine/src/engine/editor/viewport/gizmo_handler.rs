@@ -410,17 +410,12 @@ impl GizmoHandler {
 
     /// In the middle of them. None if there is nothing to drag.
     fn handle_of(&self, held: &[Held]) -> Option<Handle> {
-        let sum: DVec3 = held.iter().map(|it| it.position).sum();
         Some(Handle {
             rotation: match self.axes() {
                 GizmoOrientation::Local => held.first()?.rotation,
                 GizmoOrientation::World => DQuat::IDENTITY,
             },
-            position: match held {
-                [] => return None,
-                [one] => one.position,
-                all => sum / all.len() as f64,
-            },
+            position: center(held)?,
         })
     }
 
@@ -516,16 +511,22 @@ impl Handle {
     }
 }
 
-/// Those of `entities` that have a place, in the world. One whose parent is flat to nothing is
-/// not among them: there is no place in it that would be another one in the world.
 /// The middle of `entities` in the world, where their handles are. `None`
 /// when none of them has a place.
 pub fn middle_of(world: &World, entities: &[Entity]) -> Option<DVec3> {
-    let held = hold(world, entities);
-    let sum: DVec3 = held.iter().map(|it| it.position).sum();
-    (!held.is_empty()).then(|| sum / held.len() as f64)
+    center(&hold(world, entities))
 }
 
+fn center(held: &[Held]) -> Option<DVec3> {
+    match held {
+        [] => None,
+        [one] => Some(one.position),
+        all => Some(all.iter().map(|it| it.position).sum::<DVec3>() / all.len() as f64),
+    }
+}
+
+/// Those of `entities` that have a place, in the world. One whose parent is flat to nothing is
+/// not among them: there is no place in it that would be another one in the world.
 fn hold(world: &World, entities: &[Entity]) -> Vec<Held> {
     let local = |entity| world.get::<&Transform>(entity).ok().map(|it| *it);
     let held = entities.iter().filter_map(|&entity| {
@@ -1146,5 +1147,18 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(hold(&world, &[top, child]).len(), 1);
+    }
+
+    #[test]
+    fn handle_and_selection_share_a_center() {
+        let mut world = World::new();
+        let a = world.spawn((Transform::new(Vec3::X),));
+        let b = world.spawn((Transform::new(Vec3::Z),));
+        let empty = world.spawn(());
+        for selection in [&[empty][..], &[a], &[a, empty, b]] {
+            let handler = GizmoHandler::default();
+            let handle = handler.handle_of(&hold(&world, selection));
+            assert_eq!(middle_of(&world, selection), handle.map(|it| it.position));
+        }
     }
 }
