@@ -14,14 +14,13 @@ use uuid::Uuid;
 use super::asset_browser::AssetRegistry;
 use super::document::{DropMode, DropTarget, Roots};
 use super::hierarchy_crusty::{
-    counted, flag_columns, hierarchy_panel, rows_in_view, HierarchyPanelCtx,
+    counted, hierarchy_panel, rows_in_view, HierarchyPanelCtx, NAME_END,
 };
 use super::hierarchy_panel::{
-    shorter_name, HierarchyPanel, HierarchyRequest, FLAG_WIDTH, ICON_SIZE, ICON_X, ROW_HEIGHT,
+    icon_x, shorter_name, HierarchyPanel, HierarchyRequest, ICON_GAP, ICON_SIZE, ROW_HEIGHT,
 };
 use super::keymap::Keymap;
 use super::new_entity::NewEntity;
-use super::row_layout::MARGIN;
 use super::Selection;
 use crate::engine::ecs::components::{EntityGuid, Name};
 use crate::engine::ecs::hierarchy::{id_of, set_parent};
@@ -325,6 +324,32 @@ fn a_search_opens_the_way_and_says_when_there_is_none() {
 }
 
 #[test]
+fn a_search_without_the_selected_one_has_the_way_back_to_it() {
+    let mut world = World::new();
+    let [root, other] =
+        ["Root", "Other"].map(|name| world.spawn((Name::new(name), EntityGuid::new())));
+    let mut screen = screen!(world, vec![root, other]);
+    screen.selection.select(other);
+    screen.frame(vec![]);
+    assert!(screen.says("show selection").is_none());
+    screen.panel.search_text = "root".into();
+    screen.frame(vec![]);
+    screen.frame(vec![]);
+    let reveal = screen.says("show selection");
+    assert_eq!(reveal.as_deref(), Some("Reveal Other"));
+    // The row that is clicked stays where it is, also when nothing is lost any more.
+    let before = screen.on_row("Root", 0.5);
+    screen.click("entities/Root");
+    assert!(screen.says("show selection").is_none());
+    assert_eq!(screen.on_row("Root", 0.5), before);
+    screen.selection.select(other);
+    screen.frame(vec![]);
+    screen.click("show selection");
+    assert!(screen.panel.search_text.is_empty());
+    assert!(screen.selection.is_selected(other));
+}
+
+#[test]
 fn a_scene_with_nothing_in_it_says_how_to_begin() {
     let mut screen = screen!(World::new(), vec![]);
     screen.frame(vec![]);
@@ -551,10 +576,10 @@ fn a_name_is_cut_in_the_middle_and_keeps_what_tells_it_apart() {
     assert_eq!(cut("Ramp 15 Landing", &beside, 15), "Ramp 15 Landing");
     assert_eq!(cut("Ramp 15 Landing", &[], 12), "Ramp…Landing");
     // "Ramp…Landing" is what the other one would be called, too.
-    assert_eq!(cut("Ramp 15 Landing", &beside, 12), "Ramp 15…ding");
+    assert_eq!(cut("Ramp 15 Landing", &beside, 13), "Ra…15 Landing");
     let step = ["gym_step_0_down_0", "gym_step_1_down_1", "gym_step_0_up_1"].map(String::from);
     assert_eq!(cut("gym_step_0_down_1", &step, 14), "gym…0_down_1");
-    assert_eq!(cut("gym_step_0_down_1", &step, 8), "g…0…wn_1");
+    assert_eq!(cut("gym_step_0_down_1", &step, 9), "gym…own_1");
     assert_eq!(cut("Defeated", &[], 5), "De…ed");
 }
 
@@ -581,16 +606,17 @@ fn no_two_names_read_the_same_in_a_narrow_panel() {
     for names in names_alike() {
         assert!(names.len() > 10);
         for panel in [140.0, 180.0, 220.0] {
-            let to_name = ICON_X + ICON_SIZE + 12.0;
-            let room = panel - ScrollArea::GUTTER - to_name;
-            let keys = (flag_columns(room) as f32 * FLAG_WIDTH).max(MARGIN);
+            let to_name = icon_x(false) + ICON_SIZE + ICON_GAP;
+            let room = panel - ScrollArea::GUTTER - to_name - NAME_END;
             let mut seen = HashMap::new();
             for name in &names {
                 let mut letter = [0; 4];
-                let shown = shorter_name(name, &names, room - keys, |it| {
-                    wide(it.encode_utf8(&mut letter))
-                });
-                assert!(wide(&shown) <= room - keys + 1.0, "{shown} at {panel}");
+                let shown =
+                    shorter_name(name, &names, room, |it| wide(it.encode_utf8(&mut letter)));
+                assert!(wide(&shown) <= room + 1.0, "{shown} at {panel}");
+                assert!(shown.matches('…').count() <= 1, "{shown} at {panel}");
+                let last = name.rsplit([' ', '_']).next().unwrap();
+                assert!(shown.ends_with(last), "{shown} at {panel}");
                 let other = seen.insert(shown.clone(), name);
                 assert_eq!(other, None, "{shown} is {name}, too, at {panel}");
             }
