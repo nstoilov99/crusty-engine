@@ -31,6 +31,7 @@ pub struct InputPage {
     pub(super) unbound_only: bool,
     pub(super) users: Option<scene::InputUsers>,
     pub(super) rename: Option<InputRename>,
+    pub(super) repaired: Option<(String, super::commands::State, String)>,
     pub(super) remaining: Vec<RemainingUse>,
     pub(super) open_file: Option<String>,
     refresh_uses: bool,
@@ -64,6 +65,10 @@ pub(super) struct Naming {
 }
 
 impl Naming {
+    pub fn unchanged(&self) -> bool {
+        matches!(&self.what, Named::Action(old) | Named::Context(old) if *old == self.saved_as())
+    }
+
     /// Opening a rename and accepting the display name must preserve the exact existing key.
     pub fn saved_as(&self) -> String {
         let text = self.name.trim();
@@ -80,7 +85,7 @@ impl Naming {
 }
 
 /// What gets the name.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Hash)]
 pub(super) enum Named {
     NewAction,
     Action(String),
@@ -138,6 +143,7 @@ impl InputPage {
             unbound_only: false,
             users: None,
             rename: None,
+            repaired: None,
             remaining: Vec::new(),
             open_file: None,
             refresh_uses: false,
@@ -588,11 +594,13 @@ mod tests {
         page.ask_for_name(Named::Action("jump".into()));
         let mut rename = page.naming.take().unwrap();
         assert_eq!(rename.name, "Jump");
+        assert!(rename.unchanged());
         assert_eq!(rename.saved_as(), "jump");
         rename.name = "Dive".into();
         assert!(page.is_taken(&rename));
         rename.name = "Spring forward".into();
         assert_eq!(rename.saved_as(), "spring_forward");
+        assert!(!rename.unchanged());
         let context = naming(Named::Context("On-Foot".into()), "On Foot");
         assert_eq!(context.saved_as(), "On-Foot");
     }

@@ -75,8 +75,7 @@ fn list_of<T>(
             draw(ui, item, goes_to == Some(at));
             let at_end = start + Vec2::new(LABEL_W + FIELD_W + PAD, 0.0);
             let trash = Rect::from_min_size(at_end, Vec2::splat(height));
-            let whole = Rect::from_min_max(start, Pos2::new(trash.max.x, ui.cursor().y));
-            if trash_button(ui, Some(whole), trash, "remove", "Remove", icons) {
+            if trash_button(ui, None, trash, "remove", "Remove", icons) {
                 removed = Some(at);
             }
         });
