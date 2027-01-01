@@ -11,7 +11,7 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{show_tooltip_for, Note, Popup, ReadSlot, Tooltip, MIXED};
 
-use super::asset_browser::{AssetBrowserPanel, AssetFilter};
+use super::asset_browser::{AssetBrowserPanel, AssetFilter, AssetRegistry};
 use super::asset_browser_crusty::{type_color, DragAsset};
 use super::icons::{own_colors, paint_icon, plain_kind};
 use super::pick_list::{
@@ -26,6 +26,12 @@ use crate::engine::assets::asset_type::AssetType;
 use crate::engine::assets::import::{asset_label, split_clip};
 use crate::engine::assets::AssetId;
 use crate::engine::rendering::rendering_3d::mesh::PRIMITIVE_PATHS;
+
+fn can_drop(registry: &AssetRegistry, asset: &DragAsset, types: &[AssetType]) -> bool {
+    registry
+        .get(asset.id)
+        .is_some_and(|meta| meta.path == asset.path && registry.can_be_picked(meta, types))
+}
 
 /// Of the tile with the picture.
 const TILE: f32 = 44.0;
@@ -424,7 +430,7 @@ impl<'a> AssetSlot<'a> {
             .map(|m| with_slashes(&m.path));
         let mut chosen = None;
         // One that fits can be dropped anywhere on the field.
-        let fits = |asset: &DragAsset| allowed_types.contains(&asset.asset_type);
+        let fits = |asset: &DragAsset| can_drop(&asset_browser.registry, asset, allowed_types);
         let dragged = ui.ctx().dnd.peek::<DragAsset>().is_some_and(fits);
         if dragged && ui.dnd_hovering::<DragAsset>(rect) {
             let edge = style.palette.accent_active;
@@ -976,5 +982,30 @@ mod tests {
         assert_eq!(asset_name("Cube"), "Cube");
         assert_eq!(asset_name(".hidden"), ".hidden");
         assert_eq!(asset_name(""), "");
+    }
+
+    #[test]
+    fn dropping_a_model_requires_a_mesh() {
+        use crate::engine::assets::{import::Contents, AssetMetadata};
+        let mut registry = AssetRegistry::default();
+        let model = AssetMetadata::new("walk.fbx".into(), AssetType::Model, "walk".into(), 1);
+        let drag = DragAsset {
+            id: model.id,
+            path: model.path.clone(),
+            asset_type: model.asset_type,
+        };
+        registry.register(model);
+        for has_mesh in [false, true] {
+            let contents = Contents {
+                has_mesh,
+                clips: vec!["Walk".into()],
+                ..Default::default()
+            };
+            registry.set_imports([("walk.fbx".into(), contents)].into());
+            assert_eq!(
+                can_drop(&registry, &drag, &[AssetType::Mesh, AssetType::Model]),
+                has_mesh
+            );
+        }
     }
 }
