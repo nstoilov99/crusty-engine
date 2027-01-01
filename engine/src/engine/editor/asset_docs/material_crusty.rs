@@ -5,13 +5,13 @@ use crusty_gui::id::Id;
 use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::ui_tree::WidgetKind;
-use crusty_gui::widgets::{format_number, Button, ColorField, DragValue, FormRow, Note, ReadSlot};
+use crusty_gui::widgets::{format_number, Button, ColorField, DragValue, FormRow, Note};
 use glam::{Quat, Vec3};
 use schema::Value;
 
 use super::facts;
 use super::material::{MaterialDoc, MaterialField, PreviewShape, TextureSlot};
-use super::{field_note, note, read_again, split_bar, Panel};
+use super::{note, read_again, split_bar, Panel};
 use crate::engine::assets::asset_type::AssetType;
 use crate::engine::editor::anim_preview_crusty::centred_text;
 use crate::engine::editor::asset_browser::{AssetBrowserEvent, BrowserKind};
@@ -168,6 +168,10 @@ fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
     property_panel::section(ui, bar("Color"), |ui| {
         color_row(ui, doc, panel, MaterialField::BaseColor);
         texture_row(ui, doc, panel, TextureSlot::BaseColor);
+        if doc.is_instance() {
+            // Where the first of them would be. Of the others only those are rows that it has.
+            note(ui, Note::new("Maps come from the parent"));
+        }
     });
     property_panel::section(ui, bar("Surface"), |ui| {
         let help =
@@ -177,9 +181,6 @@ fn details(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
         share_row(ui, doc, "Roughness", help, MaterialField::Roughness);
         for slot in TextureSlot::ALL.into_iter().skip(1) {
             texture_row(ui, doc, panel, slot);
-        }
-        if doc.is_instance() {
-            note(ui, Note::new("Maps come from the parent"));
         }
     });
     let section = Bar {
@@ -246,7 +247,11 @@ fn parent(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel) {
     };
     let revert_at = (count > 0).then(|| place(ui, &revert));
     let open_at = place(ui, &open);
-    let color = ui.style().palette.text_secondary;
+    let palette = ui.style().palette;
+    let color = match count {
+        0 => palette.text_secondary,
+        _ => palette.text,
+    };
     line_text(ui, row.min.x, row, end - row.min.x, &own, color);
     ui.name_next("changes");
     let changes_id = Id::new(("material changes", &doc.path));
@@ -301,7 +306,7 @@ fn color_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, what: Materi
         true => ("Base color", "Taken times the color map"),
         false => (
             "Glow color",
-            "The light that it gives by itself. Black gives none",
+            "The light that it gives by itself. Black gives none, any other has a strength",
         ),
     };
     let (before, strength) = match is_base {
@@ -330,6 +335,7 @@ fn color_row(ui: &mut Ui, doc: &mut MaterialDoc, panel: &mut Panel, what: Materi
     let inspector = &mut *panel.inspector;
     let out = row.show(ui, |ui| {
         let field = ColorField::new(label, &mut color)
+            .title(label)
             .alpha(false)
             .swatches(&mut inspector.crusty_swatches)
             .eyedropper(&mut inspector.crusty_eyedropper, icon);
@@ -392,20 +398,15 @@ fn share_row(ui: &mut Ui, doc: &mut MaterialDoc, label: &str, help: &str, what: 
 
 fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
     let (color, mut strength) = doc.glow();
+    // The file has the two multiplied: black has no strength.
+    if color == [0.0; 3] {
+        return;
+    }
     let is_own = doc.is_glow_own()[1];
     let default = || Some(format_number(doc.default_glow()?.1, 1, 2));
     let row = row(ui, doc, "Glow strength", is_own, default)
         .help("How many times brighter than its color. Bloom shows from about 1 on");
-    // The file has the two multiplied: with black, a strength would be lost.
-    let is_black = color == [0.0; 3];
-    let row = row.enabled(!is_black);
     let changed = row.show(ui, |ui| {
-        if is_black {
-            ReadSlot::number(&format_number(strength, 1, 2), "")
-                .color(ui.style().palette.text_disabled)
-                .show(ui);
-            return false;
-        }
         DragValue::new(&mut strength)
             .range(0.0..=MOST_GLOW)
             .speed(0.05)
@@ -414,9 +415,7 @@ fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
             .show_full(ui)
             .changed
     });
-    if is_black {
-        field_note(ui, Note::new("Black does not glow"));
-    } else if changed.reset {
+    if changed.reset {
         doc.reset_glow(true);
     } else if changed.inner {
         doc.set_glow(color, strength);
