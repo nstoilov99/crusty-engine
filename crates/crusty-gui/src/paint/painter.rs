@@ -313,10 +313,17 @@ impl<'a> Painter<'a> {
         color: Color,
         max_width: Option<f32>,
     ) -> Vec2 {
-        let size = self.text.measure(text, font_size, max_width);
-        self.text
-            .add_text(self.paint, text, font_size, pos, color, max_width);
-        size
+        let family = crate::text::FontFamily::Ui;
+        self.text_family(pos, text, font_size, color, max_width, family)
+    }
+
+    /// Whether the edge of a panel cuts through the one line of this text, so that only the tops
+    /// or the feet of its letters would be left. Nothing is better than that.
+    fn is_sliver(&self, pos: Pos2, size: Vec2, font_size: f32) -> bool {
+        let clip = self.clip_rect();
+        let end = pos.y + size.y;
+        let seen = end.min(clip.max.y) - pos.y.max(clip.min.y);
+        size.y < font_size * 2.0 && seen < size.y * 0.7
     }
 
     /// Measure `text` without drawing it.
@@ -354,8 +361,10 @@ impl<'a> Painter<'a> {
         family: crate::text::FontFamily,
     ) -> Vec2 {
         let size = self.text.measure_family(text, font_size, max_width, family);
-        self.text
-            .add_text_family(self.paint, text, font_size, pos, color, max_width, family);
+        if !self.is_sliver(pos, size, font_size) {
+            self.text
+                .add_text_family(self.paint, text, font_size, pos, color, max_width, family);
+        }
         size
     }
 

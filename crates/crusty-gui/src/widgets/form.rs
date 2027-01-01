@@ -38,9 +38,9 @@ const NO_ROOM: UiOptions = UiOptions {
 /// At the end of a row, for the way back.
 const END_W: f32 = 24.0;
 /// Before it, where it [stands beside the field](FormRow::resets_beside).
-const RESET_GAP: f32 = 8.0;
+const RESET_GAP: f32 = 6.0;
 /// From the end of such a field to what comes after the way back.
-pub const RESET_BESIDE_W: f32 = RESET_GAP + 20.0;
+pub const RESET_BESIDE_W: f32 = RESET_GAP + END_W;
 
 /// The line of a label that stands above its field.
 const LABEL_ABOVE_H: f32 = 20.0;
@@ -325,10 +325,10 @@ impl<'a> FormRow<'a> {
         if let (true, Some(default)) = (self.has_end, &default) {
             let x = match self.resets_beside {
                 true => used.max.x + RESET_GAP,
-                false => place.max.x + 4.0,
+                false => place.max.x,
             };
-            let at = Pos2::new(x, start.y + lead + 2.0);
-            let rect = Rect::from_min_size(at, Vec2::splat(control - 4.0));
+            let at = Pos2::new(x, start.y + lead);
+            let rect = Rect::from_min_size(at, Vec2::new(END_W, control));
             let tip = format!("Back to {}: {default}", self.reset_to);
             let icon = ui.ctx().icons.reset;
             let button = Button::new(if icon.is_some() { "" } else { "\u{21BA}" })

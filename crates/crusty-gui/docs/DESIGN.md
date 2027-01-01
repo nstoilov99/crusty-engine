@@ -217,10 +217,10 @@ rows share, and 24px at the end for the way back.
   and never in the footer. Words are never red to say that something is wrong.
 - **A changed value** has the arrow back in its own 24 px at the end of the row, always in sight. An
   orange bar at the left is only what is chosen, an orange dot only what is not saved.
-  While the game runs, its row also says "was 4.0", small and quiet, and always in sight: at the
-  right end of the room of the label, or on a line under the label where it has no room there. Never in the
-  field, and without the unit. Then only what was changed in this run has the arrow. The way to the
-  default is in the menu of the row until Stop.
+  While the game runs, its row also says "was 4.0", 11 px and quiet, without the unit: always on a line of its
+  own right under the field, at the left edge of the field that changed (under X for X). This is the
+  only place. Then only what was changed in this run has the arrow, which goes back to that value. The way to
+  the default is a second row of the menu of a right-click, below "Back to 4.0".
 - **Orange** is what has the keyboard, the mark of what is chosen, and what is not saved.
 - **Words for what differs.** "Change" and "unsaved" are about the file. "Override" is a value that is
   not as in the prefab or the parent. A name that is not used yet: "Will be saved as".
@@ -234,13 +234,23 @@ rows share, and 24px at the end for the way back.
 - **An underline** is a link, under the pointer; in running text always. What a search found has a gray ground.
 - **The lower edge of a panel** never cuts through the words of a row: a row of which the words have no
   room is not drawn there at all.
-- **One save.** An editor of a file has no Save of its own beside that of the status bar. If saving does more, its
-  button there says so: "Save and Reimport".
+- **One save.** Save in the status bar is for the document in front, and for nothing else; it is off when
+  that has nothing to save. Saving all is a row of the list behind "2 unsaved" (a button of 24 px) and of File. An
+  editor of a file has no Save of its own beside it. If saving does more, the button says so: "Save and
+  Reimport". A settings window has Revert and Save in its footer; while it is in front the status bar
+  has no Save, so that there is never a second one in sight.
 - **Above or beside** is chosen by the width of a panel and never by its height.
 - **A name that is too long** is cut in the middle, a path at a "/" at the front. Nothing is cut
   without "…". It has one cut and never two, gets the whole free width, and its last
   word or number is always whole. What shows at its end under the pointer or on the selected row has room of
   its own, and never lies over a letter: in a tab that room is always kept, in a row the name is cut for it.
+- **The same width, the same cut.** Rows of one list that are cut all have the same room for the name, at
+  rest, under the pointer and selected: a name does not change when one points at it.
+- **A part that folds** has two looks: the bar of a section, and inside one an arrow with normal words
+  ("Advanced · Pressed"). Small capitals are a heading and never fold.
+- **Labels** start at the left edge, fields at one second edge, and the three places behind them at a
+  third, in all parts of a panel. A number is at most 160 px wide, all else at most 360.
+- **A note** of one or two lines starts at the left edge of the fields, without a box. Its button is under it.
 - **A choice of two or three** that are never off is a segmented control. No word that flips.
 - **Sorted** is an arrow after the word of the heading.
 - **Used by**, then **About this file**: the last two parts of each editor of a file.
@@ -262,7 +272,7 @@ rows share, and 24px at the end for the way back.
   the panel, the right edges meet. The current value, or what Enter takes, has the gray fill and the
   orange mark; the row under the pointer has the fill of `hover` alone. Why a row is off is its
   tooltip: the key of a command stays in its place. Checks come before actions. A menu of one row is
-  a button instead. What only names a group of rows stands at their right end.
+  a button instead, at the left under the list, and for the value of a row it is the arrow. What only names a group of rows stands at their right end.
 - **A tab.** The one in front has the gray fill. The orange line on top is for the document in work,
   and for a panel while it has the keyboard. A name of up to
   160 px is never cut; the tabs without room are behind "3 more" at its right end, which lists those first and
@@ -277,8 +287,10 @@ rows share, and 24px at the end for the way back.
 - **What cannot be edited** stands on `read_ground()`: `ReadSlot`. Its numbers are mono, its words are not.
   Its X Y Z are letters in `text_secondary`, without the colored strips.
 - **The bar of a 3D preview** ends with "View" (only with more than the floor to choose), "Floor" and "Frame".
-- **The columns of a list** fill its width: the name takes what is left, numbers and dates end at the right.
-- **A dialog** keeps its upper edge while it grows or shrinks.
+- **The columns of a list** stand together: the name takes what it can use, at most 480 px, and the others are
+  right behind it, numbers ending at the right edge of their column. What is left is free at the right end.
+- **A dialog** keeps its upper edge while it grows or shrinks. It is 400 px wide for a question, 520 for a form and
+  680 for a list with columns.
 - **Under the pointer** is the fill of `hover` alone, also on a card; never on what is off.
 - **A tooltip** is the name with its key behind it, without brackets, then a quieter line that says more.
 - **No heading** that says again what the title of the page or of the section says.

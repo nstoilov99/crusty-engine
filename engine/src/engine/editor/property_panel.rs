@@ -285,8 +285,8 @@ impl<'a> Bar<'a> {
         // The button of the menu is where the arrows of the rows are, and no part of what
         // opens and closes the section.
         let menu = Rect::from_min_size(
-            Pos2::new(right - END_W + 4.0, row.min.y + 3.0),
-            Vec2::splat(FIELD_H - 4.0),
+            Pos2::new(right - END_W, row.min.y + (BAR_H - END_W) * 0.5),
+            Vec2::splat(END_W),
         );
         let end = match self.more {
             Some(_) => menu.min.x - 2.0,
