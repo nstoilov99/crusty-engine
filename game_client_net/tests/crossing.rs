@@ -561,6 +561,8 @@ fn a_border_that_closes_on_the_way() {
         player.place()[0] < -HANDOFF_AT_M - 0.5,
         "nothing stops them"
     );
+    // Over an open border they would walk on.
+    player.until("closed", STAND, |p| !p.client.crosses_to(1));
     lose_results(0, false);
     player.goes_on(3.0, WALK);
     assert_eq!(under_way(), 0);
