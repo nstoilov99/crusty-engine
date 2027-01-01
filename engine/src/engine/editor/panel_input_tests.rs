@@ -224,3 +224,43 @@ fn mesh_scale_keeps_undo() {
     screen.key(Key::Char('z'), Modifiers::CTRL);
     assert_eq!(screen.state.changes.slots.len(), 1);
 }
+
+#[test]
+fn undo_before_save() {
+    use super::input_page::{InputPage, Selected};
+    use crate::engine::input::{
+        enhanced_action::{InputActionDefinition, InputActionSet},
+        value::InputValueType,
+    };
+    let Some(mut screen) = settings(false) else {
+        return;
+    };
+    let mut set = InputActionSet::new();
+    set.add_action("jump", InputActionDefinition::new(InputValueType::Digital));
+    screen.state.input = InputPage::new(Ok(set));
+    screen
+        .state
+        .open_project(super::settings_crusty::ProjectPage::Input);
+    screen.frame(vec![]);
+    screen.write("Project Settings/action/name", "Hop");
+    screen.state.input.users = Some(super::input_page::scene::InputUsers {
+        open: vec!["Player".into()],
+        rename: true,
+        ..Default::default()
+    });
+    screen.key(Key::Enter, Modifiers::empty());
+    assert!(screen.state.input.contains(&Selected::Action("hop".into())));
+    assert!(screen.state.take_input_rename().is_none());
+    screen.click("Project Settings/Undo");
+    assert!(!screen.state.is_input_file_dirty());
+    assert!(screen.state.input.renames.is_empty());
+    assert_eq!(
+        screen.state.input.shown(),
+        Some(Selected::Action("jump".into()))
+    );
+    screen.click("Project Settings/Redo");
+    assert_eq!(screen.state.input.renames.len(), 1);
+    screen.click("Project Settings/close");
+    assert!(!screen.state.project_open);
+    assert!(screen.state.take_input_rename().is_none());
+}

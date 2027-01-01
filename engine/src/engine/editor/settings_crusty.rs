@@ -60,7 +60,12 @@ pub enum ProjectPage {
 /// All that a page of Editor Preferences changes, for one step of undo.
 type Prefs = (EditorPrefs, Keymap, VSyncMode);
 /// The same of Project Settings.
-type Project = (ProjectConfig, InputActionSet);
+type Project = (
+    ProjectConfig,
+    InputActionSet,
+    Vec<super::input_page::scene::Rename>,
+    Vec<super::input_page::RemainingUse>,
+);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Reset {
@@ -114,6 +119,15 @@ pub struct SettingsState {
 }
 
 impl SettingsState {
+    fn project_step(&self) -> Project {
+        (
+            self.project.clone(),
+            self.input.edited().clone(),
+            self.input.renames.clone(),
+            self.input.remaining.clone(),
+        )
+    }
+
     /// Open Editor Preferences at the shortcuts. What was searched for before would hide
     /// them.
     pub fn open_shortcuts(&mut self) {
@@ -956,14 +970,14 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
     if !state.project_open {
         return;
     }
-    let now = (state.project.clone(), state.input.edited().clone());
+    let now = state.project_step();
     state.project_history.begin(&now);
     let mut step = None;
     state.input.renamed_to = state
         .project_history
         .previous()
-        .filter(|(project, _)| *project == state.project)
-        .and_then(|(_, input)| state.input.missing_after_rename(input));
+        .filter(|(project, ..)| *project == state.project)
+        .and_then(|(_, input, ..)| state.input.missing_after_rename(input));
     if state.input.naming.is_some() || state.input.deleting.is_some() {
         input_page_dialogs(ui, &mut state.input, ctx.icons);
     } else if state.plugins.pending_cascade.is_some() {
@@ -989,10 +1003,9 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
         // The plugin of the page can be off now.
         let selected = state.project_page.min(pages.len() - 1);
         let search = state.project_search.clone();
-        let mut rows = Rows::new(&search, &pages, selected, "the saved value").errors(
-            state.project_errors(),
-            state.goes_to.take().map(str::to_string),
-        );
+        let mut errors = state.project_errors();
+        let mut rows = Rows::new(&search, &pages, selected, "the saved value")
+            .errors(errors.clone(), state.goes_to.take().map(str::to_string));
         project_pages::show(ui, shell.content, &mut rows, state_parts(state), &mut ctx);
         if std::mem::take(&mut state.input.undo_rename) {
             step = Some(true);
@@ -1000,7 +1013,10 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
         if rows.found_nothing() {
             nothing_found(ui, shell.content, &mut state.project_search);
         }
-        step = step.or(project_footer(ui, shell.footer, state, &ctx));
+        if state.project != now.0 || state.input.edited() != &now.1 {
+            errors = state.project_errors();
+        }
+        step = step.or(project_footer(ui, shell.footer, state, &ctx, &errors));
         if !state.is_project_file_dirty() {
             rows.changed.fill(0);
         }
@@ -1008,7 +1024,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
         let plugins_changed = state.project.plugins != state.project_saved.plugins;
         rows.changed[ProjectPage::Plugins as usize] = usize::from(plugins_changed);
         let opened = rows.opened.take();
-        rows = rows.errors(state.project_errors(), None);
+        rows = rows.errors(errors, None);
         let page = ui.rows_of_panel(shell.pages, |ui| page_list(ui, shell.pages, &rows, true));
         if let Some(page) = opened.or(page) {
             state.project_page = page;
@@ -1051,13 +1067,15 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
         state.input.stop_listening();
     }
 
-    let now = (state.project.clone(), state.input.edited().clone());
+    let now = state.project_step();
     // A binding that waits is not there yet.
     let goes_on = open && step.is_none() && (is_changing(ui) || state.is_listening());
     state.project_history.follow(&now, goes_on);
-    if let Some((project, input)) = step.and_then(|back| state.project_history.step(back)) {
+    if let Some((project, input, renames, remaining)) =
+        step.and_then(|back| state.project_history.step(back))
+    {
         state.project = project;
-        *state.input.edited_mut() = input;
+        state.input.restore(input, renames, remaining);
     }
 }
 
@@ -1075,6 +1093,7 @@ fn project_footer(
     footer: Rect,
     state: &mut SettingsState,
     ctx: &ProjectCtx,
+    errors: &[FieldError],
 ) -> Option<bool> {
     let dirty = state.project_dirty();
     let mut buttons = Footer::new(footer);
@@ -1083,7 +1102,6 @@ fn project_footer(
         state.project_history.can_redo(),
     ];
     let step = buttons.undo_redo(ui, ctx.icons, ctx.keymap, can);
-    let errors = state.project_errors();
     let files: Vec<_> = state.unsaved_files().collect();
     let many = files.len() > 1;
     let pages = files.join(", ");
@@ -1109,11 +1127,11 @@ fn project_footer(
     let revert = revert.blocked((!dirty).then_some("Nothing to revert"));
     if buttons.show(ui, revert, "Revert", 84.0) {
         // The button can still be active while it ends a text edit.
-        let now = (state.project.clone(), state.input.edited().clone());
+        let now = state.project_step();
         state.project_history.follow(&now, false);
         state.project = state.project_saved.clone();
         state.input.revert();
-        let reverted = (state.project.clone(), state.input.edited().clone());
+        let reverted = state.project_step();
         state.project_history.follow(&reverted, false);
     }
 
@@ -1132,7 +1150,7 @@ fn project_footer(
             Pos2::new(buttons.left, footer.min.y),
             Pos2::new(buttons.right, footer.max.y),
         );
-        let clicked = error_link(ui, room, &errors, &project_pages::PAGES);
+        let clicked = error_link(ui, room, errors, &project_pages::PAGES);
         let clicked = clicked.and_then(|it| errors.iter().position(|error| error == it));
         if let Some(nth) = clicked {
             state.open_at(ui, nth);

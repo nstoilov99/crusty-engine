@@ -1,4 +1,4 @@
-//! Input settings ask about every scene, but only edit open scene tabs.
+//! Apply the open-scene part of saved input renames through scene undo.
 
 use super::*;
 
@@ -28,9 +28,12 @@ impl App {
     }
 
     pub(super) fn rename_in_open_scenes(&mut self) {
-        let Some(rename) = self.editor.ui.settings.take_input_rename() else {
-            return;
-        };
+        while let Some(rename) = self.editor.ui.settings.take_input_rename() {
+            self.rename_in_tabs(rename);
+        }
+    }
+
+    fn rename_in_tabs(&mut self, rename: rust_engine::engine::editor::InputRename) {
         if let Some(path) = &rename.scene {
             if !self.open_scene(path) {
                 return;

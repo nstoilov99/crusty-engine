@@ -145,6 +145,7 @@ mod input_modifiers;
 #[cfg(feature = "editor")]
 mod input_names;
 mod input_page;
+pub use input_page::InputRename;
 #[cfg(feature = "editor")]
 pub mod inspector_crusty;
 mod inspector_panel;

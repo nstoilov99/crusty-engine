@@ -1,5 +1,5 @@
 //! Input names in scene components. Read the same field marks as the Inspector.
-//! A closed file is only a warning. A rename is one command per open scene.
+//! Closed scenes are saved with the input file. Open scenes use their command histories.
 
 use super::{InputPage, Named, Selected};
 use crate::engine::assets::{asset_source::AssetFiles, AssetType};
@@ -8,14 +8,32 @@ use crate::engine::editor::{
     asset_browser::AssetRegistry, document::SceneDocument, hierarchy_panel::HierarchyPanel,
     input_names::InputName, settings_crusty::SettingsState, Change, ChangeCommand, Part,
 };
+use crate::engine::input::input_file;
 use crate::engine::scene::{is_prefab, scene_format::Prefab, SceneFile};
+use crate::engine::utils::save_together::{Saved, Saving};
 use schema::{Step, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+
+/// A step of settings history, including which scenes the user agreed to change.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Rename {
+    pub from: Selected,
+    pub to: Selected,
+    pub paths: Vec<String>,
+}
+
+#[derive(Default)]
+pub(super) struct Targets {
+    pub registry: Option<Arc<ComponentRegistry>>,
+    pub open: Vec<String>,
+    playing: bool,
+}
 
 #[derive(Default)]
 pub(crate) struct InputUsers {
     pub open: Vec<String>,
-    pub scenes: Vec<String>,
+    pub paths: Vec<String>,
     pub other: Vec<String>,
     pub unchecked: Vec<String>,
     pub pictures: HashMap<String, &'static str>,
@@ -86,9 +104,94 @@ impl Selected {
             })
         }))
     }
+
+    fn name(&self) -> &str {
+        match self {
+            Self::Action(name) | Self::Context(name) => name,
+        }
+    }
+}
+
+pub(super) fn common(a: &[Rename], b: &[Rename]) -> usize {
+    a.iter().zip(b).take_while(|(a, b)| a == b).count()
 }
 
 impl InputPage {
+    pub(super) fn write_input(
+        &mut self,
+        files: &AssetFiles,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        // Undo can cross a save. Walk back the old branch before applying the new one.
+        let same = common(&self.saved_renames, &self.renames);
+        let old = &self.saved_renames[same..];
+        let new = &self.renames[same..];
+        let back = old.iter().rev().map(|r| (&r.to, &r.from));
+        let next = new.iter().map(|r| (&r.from, &r.to));
+        let changes: Vec<_> = back
+            .chain(next)
+            .map(|(from, to)| InputRename {
+                scene: None,
+                from: from.clone(),
+                to: to.name().to_owned(),
+            })
+            .collect();
+        if self.targets.playing {
+            return Err("Stop the game to rename inputs in scenes.".into());
+        }
+        let registry = self
+            .targets
+            .registry
+            .as_ref()
+            .ok_or("Scene list unavailable")?;
+        let root = files.folder().ok_or("The game files are packed")?;
+        let mut saving = Saving::start(&root)?;
+        let mut writes = vec![(
+            input_file::INPUT_FILE.to_owned(),
+            input_file::text_of(&self.edited)?.into_bytes(),
+        )];
+        // Re-read once at save, preserving unrelated edits and excluding every live tab.
+        let paths: BTreeSet<_> = old
+            .iter()
+            .chain(new)
+            .flat_map(|r| &r.paths)
+            .filter(|path| !self.targets.open.contains(path))
+            .collect();
+        for path in paths {
+            let bytes = files.read_bytes(path)?;
+            let mut scene = SceneFile::parse(registry, bytes, &mut Vec::new())
+                .map_err(|why| format!("{path}: {why}"))?;
+            let mut changed = false;
+            for (key, value) in scene
+                .entities
+                .iter_mut()
+                .flat_map(|entity| &mut entity.components)
+            {
+                let Some(component) = registry.get(key) else {
+                    continue;
+                };
+                for rename in &changes {
+                    for field in rename.from.fields(component.ty, value) {
+                        if let Some(text) = value.field_mut(&field.key) {
+                            *text = Value::Text(rename.to.clone());
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if changed {
+                writes.push((path.clone(), scene.to_text(registry).into_bytes()));
+            }
+        }
+        if let Saved::Later(why) = saving.save(&writes)? {
+            drop(saving);
+            let _finished = files
+                .finish_saves()
+                .map_err(|err| format!("Could not finish saving input: {why}. {err}"))?;
+        }
+        self.ready.extend(changes);
+        Ok(())
+    }
+
     pub(crate) fn asked_about(&self) -> Option<Selected> {
         if let Some(selected) = &self.deleting {
             return Some(selected.clone());
@@ -105,18 +208,37 @@ impl SettingsState {
     /// Once when Rename or Delete opens. Open tabs supersede the saved scene.
     pub fn input_users<'a>(
         &mut self,
-        registry: &ComponentRegistry,
+        registry: &Arc<ComponentRegistry>,
         files: &AssetFiles,
         assets: &AssetRegistry,
         scenes: impl Iterator<Item = (&'a str, &'a str, &'a hecs::World)>,
         playing: bool,
     ) {
-        // Recheck on return from editing the scene, never read the files every frame.
-        let mut scenes = scenes;
+        let pending = self.input.renames != self.input.saved_renames;
         if !self.project_open {
             self.input.refresh_uses = true;
-        } else if std::mem::take(&mut self.input.refresh_uses) && !self.input.remaining.is_empty() {
-            let opened: Vec<_> = scenes.by_ref().collect();
+            if !pending {
+                return;
+            }
+        }
+        let targets = &mut self.input.targets;
+        targets.playing = playing;
+        targets.registry = Some(registry.clone());
+        // A tab may have opened or closed while the rename waited for Save.
+        let opened: Vec<_> = scenes.collect();
+        if !targets
+            .open
+            .iter()
+            .map(String::as_str)
+            .eq(opened.iter().map(|it| it.0))
+        {
+            targets.open = opened.iter().map(|it| it.0.to_owned()).collect();
+        }
+        if !self.project_open {
+            return;
+        }
+        // Recheck on return from editing the scene, never read the files every frame.
+        if std::mem::take(&mut self.input.refresh_uses) && !self.input.remaining.is_empty() {
             self.input.remaining.retain(|usage| {
                 if let Some((_, _, world)) = opened.iter().find(|(path, _, _)| *path == usage.path)
                 {
@@ -144,12 +266,10 @@ impl SettingsState {
             playing,
             ..Default::default()
         };
-        let mut opened = Vec::new();
-        for (path, title, world) in scenes {
+        for (path, title, world) in opened {
             if is_prefab(path) {
                 continue;
             }
-            opened.push(path);
             let scene = if path.is_empty() {
                 title.to_string()
             } else {
@@ -169,8 +289,8 @@ impl SettingsState {
                 users.pictures.insert(label.clone(), icon);
                 users.open.push(label);
             });
-            if users.open.len() > before {
-                users.scenes.push(scene);
+            if users.open.len() > before && !path.is_empty() {
+                users.paths.push(path.into());
             }
         }
         users.open.sort();
@@ -179,7 +299,7 @@ impl SettingsState {
             .into_iter()
             .chain(assets.paths(AssetType::Prefab))
         {
-            if opened.contains(&path.as_str()) {
+            if self.input.targets.open.contains(&path) && !is_prefab(&path) {
                 continue;
             }
             match selected.used_in(registry, files, &path) {
@@ -193,7 +313,10 @@ impl SettingsState {
     }
 
     pub fn take_input_rename(&mut self) -> Option<InputRename> {
-        self.input.rename.take()
+        self.input
+            .rename
+            .take()
+            .or_else(|| self.input.ready.pop_front())
     }
 }
 
