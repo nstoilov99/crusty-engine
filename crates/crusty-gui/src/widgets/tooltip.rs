@@ -48,6 +48,7 @@ pub struct Tooltip {
     under: Option<Rect>,
     above: Option<f32>,
     beside: Option<Rect>,
+    right_of: Option<Rect>,
 }
 
 impl Tooltip {
@@ -59,12 +60,20 @@ impl Tooltip {
             under: None,
             above: None,
             beside: None,
+            right_of: None,
         }
     }
 
     /// Above all of `view`, which has other things like this one that are not to be covered.
     pub fn above(mut self, view: Rect) -> Self {
         self.above = Some(view.min.y);
+        self
+    }
+
+    /// At the right of `item`, at its height: in a bar, for what goes on with the words
+    /// that stand there, where all that is above and below the bar is read meanwhile.
+    pub fn right_of(mut self, item: Rect) -> Self {
+        self.right_of = Some(item);
         self
     }
 
@@ -201,6 +210,10 @@ impl Tooltip {
         let screen = ui.ctx().screen_rect().shrink(MARGIN);
         let across = |x: f32| x.round().min(screen.max.x - size.x).max(screen.min.x);
         let down = |y: f32| y.min(screen.max.y - size.y).max(screen.min.y);
+        if let Some(item) = self.right_of {
+            let y = item.center().y - size.y * 0.5;
+            return Pos2::new(across(item.max.x + BESIDE_GAP), down(y.round()));
+        }
         if let Some((above, about)) = self.above.zip(about) {
             let x = about.center().x - size.x * 0.5;
             return Pos2::new(across(x), down(above - UNDER_GAP - size.y));

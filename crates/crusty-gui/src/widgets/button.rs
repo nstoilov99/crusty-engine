@@ -36,6 +36,7 @@ pub struct Button {
     icon_tint: Option<Color>,
     caret: bool,
     tooltip: Option<String>,
+    tip_right_of: Option<Rect>,
     rect: Option<Rect>,
     takes_focus: bool,
     tab_stop: bool,
@@ -59,6 +60,7 @@ impl Button {
             icon_tint: None,
             caret: false,
             tooltip: None,
+            tip_right_of: None,
             rect: None,
             takes_focus: true,
             tab_stop: false,
@@ -142,6 +144,13 @@ impl Button {
     /// right in a dialog, wrong in a toolbar.
     pub fn takes_focus(mut self, takes_focus: bool) -> Self {
         self.takes_focus = takes_focus;
+        self
+    }
+
+    /// Its tooltip is at the right of `item`, see [`Tooltip::right_of`](super::Tooltip::right_of),
+    /// and not under the button.
+    pub fn tooltip_right_of(mut self, item: Rect) -> Self {
+        self.tip_right_of = Some(item);
         self
     }
 
@@ -492,14 +501,19 @@ impl Button {
             node.enabled = self.enabled;
             node.checked = self.toggled.then_some(true);
         }
-        match self.tooltip {
-            Some(tooltip) if self.tab_stop && pointed_at => {
+        match (self.tooltip, self.tip_right_of) {
+            (Some(tooltip), Some(item)) if pointed_at => {
+                super::Tooltip::new(tooltip)
+                    .right_of(item)
+                    .show_for(ui, rect);
+            }
+            (Some(tooltip), _) if self.tab_stop && pointed_at => {
                 super::Tooltip::new(tooltip).under(rect).show_for(ui, rect);
             }
-            Some(tooltip) if self.tab_stop && focused => {
+            (Some(tooltip), _) if self.tab_stop && focused => {
                 super::Tooltip::new(tooltip).show_focused(ui, rect);
             }
-            Some(tooltip) if pointed_at => super::show_tooltip_for(ui, rect, &tooltip),
+            (Some(tooltip), _) if pointed_at => super::show_tooltip_for(ui, rect, &tooltip),
             _ => {}
         }
         Response {
