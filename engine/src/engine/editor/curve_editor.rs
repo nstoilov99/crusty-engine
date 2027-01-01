@@ -228,6 +228,26 @@ impl CurveEdit {
         }
     }
 
+    /// The track whose keys it changes. `None` for an edit of a track itself, whose
+    /// description names it, and for one of several tracks.
+    fn track(&self) -> Option<usize> {
+        match self {
+            CurveEdit::AddKey { track, .. }
+            | CurveEdit::RemoveKey { track, .. }
+            | CurveEdit::MoveKey { track, .. }
+            | CurveEdit::SetInterp { track, .. }
+            | CurveEdit::SetTangent { track, .. } => Some(*track),
+            CurveEdit::AddTrack { .. }
+            | CurveEdit::RemoveTrack { .. }
+            | CurveEdit::RenameTrack { .. } => None,
+            CurveEdit::Batch { edits, .. } => {
+                let first = edits.first()?.track()?;
+                let is_one = edits.iter().all(|edit| edit.track() == Some(first));
+                is_one.then_some(first)
+            }
+        }
+    }
+
     /// Verb-object, matching the Edit menu's undo labels (M10).
     pub fn description(&self) -> String {
         match self {
@@ -778,10 +798,20 @@ impl CurveEditorState {
         self.commit(CurveEdit::Batch { label, edits });
     }
 
+    /// What an undo or a redo says: the edit, and before it the track whose keys it
+    /// changed. "Set Value" alone does not say where to look.
+    fn told(&self, done: &str, track: Option<usize>, edit: &str) -> String {
+        match track.and_then(|i| self.doc.tracks.get(i)) {
+            Some(track) => format!("{done}: {} \u{b7} {edit}", track.label),
+            None => format!("{done}: {edit}"),
+        }
+    }
+
     pub fn undo(&mut self) {
         self.cancel_gestures();
+        let track = self.stack.next_undo().and_then(CurveEdit::track);
         if let Some(d) = self.stack.undo(&mut self.doc) {
-            self.toast(format!("Undone: {d}"));
+            self.toast(self.told("Undone", track, &d));
         }
         self.clamp_selection();
         self.dirty = self.stack.is_dirty();
@@ -789,8 +819,9 @@ impl CurveEditorState {
 
     pub fn redo(&mut self) {
         self.cancel_gestures();
+        let track = self.stack.next_redo().and_then(CurveEdit::track);
         if let Some(d) = self.stack.redo(&mut self.doc) {
-            self.toast(format!("Redone: {d}"));
+            self.toast(self.told("Redone", track, &d));
         }
         self.clamp_selection();
         self.dirty = self.stack.is_dirty();
@@ -2506,6 +2537,25 @@ mod tests {
         );
         s.undo();
         assert_eq!(s.doc.tracks[0].keys[0].t, 0.0);
+    }
+
+    #[test]
+    fn an_undo_says_which_track_it_changed() {
+        let mut s = state();
+        let label = s.doc.tracks[0].label.clone();
+        let told = |s: &CurveEditorState| s.toast.as_ref().map(|(text, _)| text.clone());
+        s.set_selection(vec![0]);
+        s.set_selection_value(0.5);
+        s.undo();
+        let undone = format!("Undone: {label} \u{b7} Set Value");
+        assert_eq!(told(&s), Some(undone));
+        s.redo();
+        let redone = format!("Redone: {label} \u{b7} Set Value");
+        assert_eq!(told(&s), Some(redone));
+        // An edit of a track names it by itself.
+        s.add_track("Lean").expect("added");
+        s.undo();
+        assert_eq!(told(&s).as_deref(), Some("Undone: Add Track Lean"));
     }
 
     // -- GS-5b: tracks + playhead -------------------------------------------

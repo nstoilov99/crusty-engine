@@ -37,7 +37,8 @@ use crusty_gui::text::FontFamily;
 use crusty_gui::ui_tree::WidgetKind;
 use crusty_gui::widgets::{
     context_menu_at, context_menu_opens, show_tooltip_for, Button, Canvas, CanvasScope, Checkbox,
-    ColorPicker, ComboBox, DragValue, FormRow, Label, ReadSlot, SelectableValue, TextEdit, Tooltip,
+    ColorPicker, ComboBox, DragValue, FormRow, Label, Note, ReadSlot, SelectableValue, TextEdit,
+    Tooltip,
 };
 use curve_asset::{Interp, Track};
 
@@ -58,8 +59,11 @@ const VALUES_W: f32 = 38.0;
 /// Where a fit puts the first time: so far right of the values that the time of the
 /// playhead, which stands over its line, covers none of them.
 const FIRST_TIME: f32 = VALUES_W + 28.0;
-/// Keys nearer than this lie on one another: one mark is seen, with their number beside it.
+/// Keys that are this much nearer to the pointer than others come first. Of those that are
+/// as near, that of the selected track does.
 const PILE_PX: f32 = 9.0;
+/// Marks of keys that are no farther apart than this are told as keys on one place.
+const PILE_GAP: f32 = 2.0;
 /// The number of a pile: how far its middle is from the key, to the right and up, the size
 /// of its letters and of its ground, and the size of what the pointer hits.
 const PILE_OFF: f32 = 18.0;
@@ -79,6 +83,14 @@ const KEY_HIT: f32 = 12.0;
 /// *angle* is the data, and giving it a length would imply weighted tangents,
 /// which the design explicitly punted.
 const ARM_LEN: f32 = 54.0;
+/// From the end of the curves to the names of the tracks, which is past the number of keys
+/// that lie on one another there, and the room around a name.
+const NAME_LEAD: f32 = PILE_OFF + PILE_BADGE * 0.5 + 6.0;
+const NAME_GAP: f32 = 8.0;
+/// What a fit leaves behind the end of the curves: the names of the tracks are there.
+const NAMES_ROOM: f32 = 96.0;
+/// The dot at the end of an arm: from its middle to its edge.
+const ARM_DOT: f32 = 5.0;
 /// Target screen spacing between axis ticks. Generous on purpose: the grid is
 /// a backdrop for curves and handles, and a half-second cadence competes with
 /// both.
@@ -95,6 +107,8 @@ const MARQUEE_ARM_PX: f32 = 4.0;
 /// Marquee fill alpha — the graph canvas' value, so the two sweeps match.
 const MARQUEE_FILL_ALPHA: f32 = 0.08;
 const LOOP_LINE_ALPHA: f32 = 0.35;
+/// How much of the darkest ground lies on the plot behind the end of the curve.
+const PAST_END_ALPHA: f32 = 0.5;
 /// A ghost arm (a key whose mode is derived, not hand-set) against a real one.
 const GHOST_ARM_ALPHA: f32 = 0.55;
 
@@ -174,13 +188,13 @@ pub fn curve_editor_panel(
         ("Space", "Play or pause"),
         ("F", "Fit"),
     ];
-    // Why no key can be added is said where it is read without the pointer. The hints of a
-    // key are for one that can be changed.
-    let locked = state.key_track().filter(|track| state.is_locked(*track));
-    let unlock = locked.map(|track| unlock_hint(&state.doc.tracks[track].label));
-    if let Some(unlock) = &unlock {
-        hints[0] = ("", unlock);
-        hints.remove(1);
+    // The hints of a key are for one that can be changed. Why these cannot is said once,
+    // in Details, where the key that unlocks is.
+    if state
+        .key_track()
+        .is_some_and(|track| state.is_locked(track))
+    {
+        hints.drain(..2);
     }
     let frame = DocumentFrame {
         path: &path,
@@ -249,7 +263,7 @@ pub fn curve_editor_panel(
                 let is_taken = track.keys.iter().any(|key| key.t == state.playhead);
                 let second = ui.ctx().input.modifiers.contains(Modifiers::SHIFT);
                 let name = &track.label;
-                let why_not = state.is_locked(target).then(|| unlock_hint(name));
+                let why_not = state.is_locked(target).then(|| format!("{name} is locked"));
                 let tip = match (is_taken, second) {
                     (false, _) => format!("Add Key at {at}\n{name}"),
                     (true, true) => {
@@ -303,9 +317,24 @@ pub fn curve_editor_panel(
     out
 }
 
-/// What the hints, "Add Key" and the details say about a locked track.
-fn unlock_hint(label: &str) -> String {
-    format!("Unlock {label} to edit its keys")
+/// What Details say about a locked track, beside the key that unlocks it. Returns whether
+/// that was clicked.
+fn unlock_note(ui: &mut Ui, label: &str) -> bool {
+    let text = format!("Unlock {label} to edit its keys");
+    let note = Note::new(&text).button(Some("Unlock"));
+    ui.named("unlock", |ui| note.show_both(ui)[0])
+}
+
+/// Which tracks keep the length from changing, in words: "Height", "Height and Lean".
+fn locked_names(state: &CurveEditorState) -> String {
+    let tracks = state.doc.tracks.iter().enumerate();
+    let locked = tracks.filter(|(i, _)| state.is_locked(*i));
+    let names: Vec<&str> = locked.map(|(_, track)| track.label.as_str()).collect();
+    match names.split_last() {
+        Some((last, [])) => last.to_string(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
 }
 
 /// What a tooltip keeps between itself and the item that it is under.
@@ -412,13 +441,14 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
             state.scrubbing = edit.inner.response.pressed;
         }
     } else {
+        // The length moves the keys of every track: it says which lock is in the way.
+        let why = match duration == 0.0 {
+            true => "Add a key after zero to set a length".to_string(),
+            false => format!("Unlock {} to change the length", locked_names(state)),
+        };
         row.show(ui, |ui| {
             ReadSlot::new(&format!("{duration:.3} s"))
-                .why(if duration == 0.0 {
-                    "Add a key after zero to set a length"
-                } else {
-                    "Unlock all tracks to change the length"
-                })
+                .why(&why)
                 .show(ui)
         });
     }
@@ -453,7 +483,7 @@ fn tracks(ui: &mut Ui, state: &mut CurveEditorState, icons: &Icons) {
         // Over the values: that they are those at the playhead, and not those of a key.
         let row = ui.allocate(Vec2::new(w, st.fonts.body * 1.5));
         let (_, value) = track_cells(row, h);
-        let text = format!("At {:.3} s", state.playhead);
+        let text = format!("Value at {:.3} s", state.playhead);
         let id = ui.alloc_id("value time");
         ui.name_next("value time");
         ui.record(id, WidgetKind::Label, &text, value);
@@ -668,12 +698,14 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
     let f = state.footer();
     let st = ui.style();
     let track = state.selected_track;
-    let unlock = state
-        .is_locked(track)
-        .then(|| unlock_hint(&state.doc.tracks[track].label));
-    if f.count == 0 {
-        let hint = unlock.as_deref().unwrap_or("Select a key to edit it.");
-        Label::new(hint)
+    let label = state.doc.tracks[track].label.clone();
+    let is_locked = state.is_locked(track);
+    if f.count == 0 && is_locked {
+        if unlock_note(ui, &label) {
+            state.toggle_locked(track);
+        }
+    } else if f.count == 0 {
+        Label::new("Select a key to edit it.")
             .color(st.palette.text_secondary)
             .wrap(true)
             .show(ui);
@@ -772,8 +804,9 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
                 return;
             }
         }
-        if let Some(unlock) = unlock {
+        if is_locked {
             // The values stay in sight, as what is read.
+            let why = format!("{label} is locked");
             let number = |value: Option<f32>| value.map_or("Mixed".into(), |v| format!("{v:.3}"));
             let shape = state.shape().map_or("Mixed", Shape::label);
             for (label, text, unit) in [
@@ -786,13 +819,12 @@ fn key_details(ui: &mut Ui, state: &mut CurveEditorState) {
                         "Shape" => ReadSlot::new(&text),
                         _ => ReadSlot::number(&text, unit),
                     };
-                    slot.why(&unlock).show(ui)
+                    slot.why(&why).show(ui)
                 });
             }
-            Label::new(unlock.as_str())
-                .color(st.palette.text_secondary)
-                .wrap(true)
-                .show(ui);
+            if unlock_note(ui, &label) {
+                state.toggle_locked(track);
+            }
             return;
         }
         let current = &state.doc.tracks[track];
@@ -1043,6 +1075,7 @@ fn plot(
                     ui.ctx_mut().paint.push(PaintCmd::PopClip);
                     ui.ctx_mut().paint.push(PaintCmd::PushClip(graph));
                     draw_tracks(ui, scope, s, selection, state, &st);
+                    draw_track_names(ui, scope, s, state, &st);
                     draw_marquee(ui, scope, state, &st);
                     ui.ctx_mut().paint.push(PaintCmd::PopClip);
                     menu
@@ -1103,12 +1136,13 @@ pub fn fit_view(state: &CurveEditorState, size: Vec2) -> (crusty_gui::widgets::C
     let w = t_max * PX_PER_SECOND;
     // Time decides the zoom (it is the axis whose unit is fixed and shared
     // with the runtime); the value scale then fills the height that is left.
-    let room = (size.x - FIRST_TIME - 50.0).max(size.x * 0.6);
+    let room = (size.x - FIRST_TIME - NAMES_ROOM).max(size.x * 0.6);
     let zoom = ((size.x * 0.90).min(room) / w).clamp(ZOOM_MIN, ZOOM_MAX);
     // The first time is clear of the values. A curve that is shorter than the plot at the
-    // closest zoom is in its middle.
+    // closest zoom is in its middle, but the names behind its end keep their room first.
     let spare = size.x - w * zoom;
-    let left = (spare * 0.5).max(FIRST_TIME.min(spare));
+    let middle = (spare * 0.5).min((spare - NAMES_ROOM).max(0.0));
+    let left = middle.max(FIRST_TIME.min(spare));
     let value_px = (size.y * 0.80 / (zoom * (v_max - v_min))).clamp(VALUE_PX_MIN, VALUE_PX_MAX);
     // The values are in the middle: pan is the world point at the canvas's top-left corner.
     let cy = -(v_min + v_max) * 0.5 * value_px;
@@ -1289,6 +1323,11 @@ fn draw_loop_extent(
     let strip = Rect::from_min_max(r.min, Pos2::new(r.max.x, r.min.y + AXIS_STRIP_H * s));
     let mut p = ui.painter();
     let x = to_screen(scope, vpu, dur, 0.0).x;
+    // Behind the end nothing plays: the ground is darker there, under the lines that go on.
+    if x < r.max.x {
+        let after = Rect::from_min_max(Pos2::new(x.max(r.min.x), strip.max.y), r.max);
+        p.rect_filled(after, 0.0, st.palette.input.with_alpha(PAST_END_ALPHA));
+    }
     if x >= r.min.x && x <= r.max.x {
         dashed_v_line(
             &mut p,
@@ -1500,18 +1539,34 @@ fn plot_keys(scope: &CanvasScope, state: &CurveEditorState, s: f32) -> Vec<PlotK
     keys
 }
 
-/// The keys that lie on one another, for each such place. One key alone is no pile.
+/// From the middle of the mark of a key to its edge, with the dark line around it. The
+/// tracks have three forms, see [`track_mark`].
+fn mark_half(track: usize, s: f32) -> f32 {
+    let r = KEY_R * s;
+    1.0 + match track % 3 {
+        0 => r,
+        1 => r * 0.925,
+        _ => r * 1.25,
+    }
+}
+
+/// The keys that lie on one another, for each such place: those whose marks touch, or are
+/// no more than [`PILE_GAP`] apart. The marks are as large at every zoom, so what looks like
+/// one key is told as several at every zoom. One key alone is no pile.
 fn piles(keys: &[PlotKey], s: f32) -> Vec<(Pos2, Vec<(usize, usize)>)> {
-    let mut piles: Vec<(Pos2, Vec<(usize, usize)>)> = Vec::new();
+    let mut piles: Vec<(Pos2, usize, Vec<(usize, usize)>)> = Vec::new();
     for key in keys {
-        let near = |at: Pos2| (at.x - key.at.x).hypot(at.y - key.at.y) < PILE_PX * s;
-        match piles.iter_mut().find(|(at, _)| near(*at)) {
-            Some((_, pile)) => pile.push(key.addr),
-            None => piles.push((key.at, vec![key.addr])),
+        let near = |at: Pos2, track: usize| {
+            let reach = mark_half(track, s) + mark_half(key.addr.0, s) + PILE_GAP * s;
+            (at.x - key.at.x).abs() < reach && (at.y - key.at.y).abs() < reach
+        };
+        match piles.iter_mut().find(|(at, track, _)| near(*at, *track)) {
+            Some((_, _, pile)) => pile.push(key.addr),
+            None => piles.push((key.at, key.addr.0, vec![key.addr])),
         }
     }
-    piles.retain(|(_, pile)| pile.len() > 1);
-    piles
+    piles.retain(|(_, _, pile)| pile.len() > 1);
+    piles.into_iter().map(|(at, _, pile)| (at, pile)).collect()
 }
 
 /// Where the number of a pile is: at the upper right of its mark, clear of the room in
@@ -1611,10 +1666,10 @@ fn draw_tracks(
                     // stroke it is sitting on.
                     p.line_segment(c, h, 4.0 * s, st.palette.window);
                     p.line_segment(c, h, 2.0 * s, col);
-                    // A ring at its end: no key of any track looks like it.
-                    p.circle_filled(h, 6.5 * s, st.palette.window);
-                    p.circle_filled(h, 5.5 * s, col);
-                    p.circle_filled(h, 3.0 * s, st.palette.window);
+                    // A filled dot with a dark line around it: it is seen on the curve that
+                    // it lies along.
+                    p.circle_filled(h, (ARM_DOT + 1.0) * s, st.palette.window);
+                    p.circle_filled(h, ARM_DOT * s, col);
                 }
             }
         }
@@ -1666,6 +1721,90 @@ fn draw_tracks(
             None,
             FontFamily::Mono,
         );
+    }
+}
+
+/// Where the name of a track is: `lead` after the `end` of the curves, else before it or at
+/// the right edge of `view`. Right above its own line, or right below it where another
+/// name is. `line` gives the height of the curve at a place across.
+fn name_place(
+    size: Vec2,
+    end: f32,
+    view: Rect,
+    (lead, gap): (f32, f32),
+    line: impl Fn(f32) -> f32,
+    taken: &[Rect],
+) -> Rect {
+    let after = end + lead;
+    let x = match after + size.x + gap <= view.max.x {
+        true => after,
+        // No room behind the end: before its last key, or at the edge where it is far.
+        false => end.min(view.max.x) - 2.0 * gap - size.x,
+    };
+    let x = x.max(view.min.x + gap);
+    let across = [0.0, 0.25, 0.5, 0.75, 1.0].map(|part| line(x + size.x * part));
+    let top = across.iter().copied().fold(f32::MAX, f32::min);
+    let bottom = across.iter().copied().fold(f32::MIN, f32::max);
+    let step = size.y + 2.0;
+    // The nearest to its line that is free: above it first.
+    let mut places = (0..4)
+        .flat_map(|n| {
+            let far = n as f32 * step;
+            [top - 4.0 - size.y - far, bottom + 4.0 + far]
+        })
+        .map(|y| Rect::from_min_size(Pos2::new(x, y), size));
+    let is_free = |place: &Rect| {
+        let meets = |other: &Rect| {
+            let other = other.expand(1.0);
+            other.min.x < place.max.x
+                && place.min.x < other.max.x
+                && other.min.y < place.max.y
+                && place.min.y < other.max.y
+        };
+        place.min.y >= view.min.y && place.max.y <= view.max.y && !taken.iter().any(meets)
+    };
+    let first = Rect::from_min_size(Pos2::new(x, (top - 4.0 - size.y).max(view.min.y)), size);
+    places.find(is_free).unwrap_or(first)
+}
+
+/// The name of each track at the right end of its curve, in its colour: nobody has to match
+/// colours with the list.
+fn draw_track_names(
+    ui: &mut Ui,
+    scope: &CanvasScope,
+    s: f32,
+    state: &CurveEditorState,
+    st: &Style,
+) {
+    let vpu = state.value_px;
+    let r = scope.rect();
+    let view = Rect::from_min_max(
+        Pos2::new(r.min.x + VALUES_W * s, r.min.y + AXIS_STRIP_H * s),
+        r.max,
+    );
+    let font = st.fonts.small;
+    let end = to_screen(scope, vpu, state.doc.duration(), 0.0).x;
+    let mut p = ui.painter();
+    let mut taken: Vec<Rect> = Vec::new();
+    // That of the selected track first: it keeps its place where two meet.
+    let chosen = state.selected_track;
+    let others = (0..state.doc.tracks.len()).filter(|i| *i != chosen);
+    for i in std::iter::once(chosen).chain(others) {
+        let Some(track) = state.doc.tracks.get(i) else {
+            continue;
+        };
+        if state.is_hidden(i) || track.keys.is_empty() {
+            continue;
+        }
+        let size = p.measure_text(&track.label, font, None);
+        let line = |x: f32| {
+            let (t, _) = to_curve(scope, vpu, Pos2::new(x, 0.0));
+            to_screen(scope, vpu, t, track.sample(t)).y
+        };
+        let room = (NAME_LEAD * s, NAME_GAP * s);
+        let place = name_place(size, end, view, room, line, &taken);
+        p.text(place.min, &track.label, font, track_tint(state, i), None);
+        taken.push(place);
     }
 }
 
@@ -1905,9 +2044,18 @@ fn interact(
     // small — this is cheaper than threading indices through five closures.
     let track = state.doc.tracks.get(ti).cloned()?;
     let track = &track;
+    let mut points = plot_keys(scope, state, s);
     // Arms first: they belong to the selected keys and sit away from them, so
-    // grabbing one must not be intercepted by the key it points at.
-    if !locked && !state.is_hidden(ti) {
+    // grabbing one must not be intercepted by the key it points at. A key that lies under
+    // the end of an arm wins: it could not be taken otherwise.
+    let on_key = pointer.is_some_and(|p| {
+        let on = |key: &PlotKey| {
+            let reach = mark_half(key.addr.0, s);
+            (key.at.x - p.x).abs() <= reach && (key.at.y - p.y).abs() <= reach
+        };
+        points.iter().any(on)
+    });
+    if !locked && !state.is_hidden(ti) && !on_key {
         let single = state.selection.len() == 1;
         let arms: Vec<(usize, ArmSide, Rect)> = state
             .selection
@@ -1939,7 +2087,6 @@ fn interact(
         }
     }
 
-    let mut points = plot_keys(scope, state, s);
     let piles = piles(&points, s);
     if let Some(pos) = pointer {
         // The nearest first. Of those on one another, that of the selected track: it is
@@ -2364,6 +2511,48 @@ mod tests {
     }
 
     #[test]
+    fn marks_that_touch_are_a_pile_and_marks_with_air_between_are_not() {
+        let pair = |apart: f32| {
+            let keys = [(0, 0.0), (1, apart)].map(|(track, x)| PlotKey {
+                addr: (track, 0),
+                at: Pos2::new(x, 0.0),
+            });
+            piles(&keys, 1.0).len()
+        };
+        // A circle and a square: 7.5 and about 7 from the middle to the edge.
+        let touch = mark_half(0, 1.0) + mark_half(1, 1.0);
+        assert_eq!(pair(touch - 1.0), 1, "one lies on the other");
+        assert_eq!(pair(touch + PILE_GAP - 0.1), 1, "no air to see between");
+        assert_eq!(pair(touch + PILE_GAP + 0.1), 0);
+        // The marks are as large at every zoom: so is what tells them apart.
+        assert!(mark_half(2, 1.0) > mark_half(0, 1.0));
+    }
+
+    #[test]
+    fn the_name_of_a_track_is_behind_the_end_or_before_it_and_off_its_line() {
+        let view = Rect::from_min_max(Pos2::new(40.0, 20.0), Pos2::new(400.0, 300.0));
+        let size = Vec2::new(40.0, 12.0);
+        let flat = |_: f32| 100.0;
+        // Room behind the end: there, above the line.
+        let room = (30.0, 8.0);
+        let behind = name_place(size, 300.0, view, room, flat, &[]);
+        assert_eq!(behind.min, Pos2::new(330.0, 84.0));
+        // A second track that ends at the same height: its name is below the line.
+        let second = name_place(size, 300.0, view, room, flat, &[behind]);
+        assert_eq!(second.min, Pos2::new(330.0, 104.0));
+        // No room behind: before the end, over the highest of the line there.
+        let rising = |x: f32| 300.0 - x * 0.5;
+        let before = name_place(size, 380.0, view, room, rising, &[]);
+        assert_eq!(before.max.x, 364.0);
+        assert!(before.max.y < rising(364.0));
+        // The end is far right of the view: at the edge. At the top of the view: below.
+        let high = |_: f32| 24.0;
+        let edge = name_place(size, 900.0, view, room, high, &[]);
+        assert_eq!(edge.max.x, 384.0);
+        assert_eq!(edge.min.y, 28.0);
+    }
+
+    #[test]
     fn tick_steps_are_nice_and_never_too_fine() {
         for min in [0.003_f32, 0.02, 0.3, 1.0, 3.0, 47.0, 1200.0] {
             let s = nice_step(min);
@@ -2404,7 +2593,11 @@ mod tests {
         // which stands over it, covers none of them.
         let margin = -scope_min.x * view.zoom;
         assert!((margin - FIRST_TIME).abs() < 0.001);
-        let wide = Vec2::new(1400.0, 600.0);
+        // Behind the end there is room for the names of the tracks.
+        let end = (st.doc.duration() * PX_PER_SECOND - scope_min.x) * view.zoom;
+        assert!(size.x - end >= NAMES_ROOM - 0.001);
+        // A plot so wide that a tenth of it is more than that room: the curve takes nine tenths.
+        let wide = Vec2::new(2000.0, 600.0);
         let (wide_view, _) = fit_view(&st, wide);
         assert!((wide_view.zoom * st.doc.duration() * PX_PER_SECOND / wide.x - 0.90).abs() < 0.001);
 
