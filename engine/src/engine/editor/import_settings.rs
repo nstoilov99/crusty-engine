@@ -309,8 +309,10 @@ impl ImportRows<'_> {
             ui.ctx_mut().memory.data_remove::<f32>(own);
             return;
         }
+        // The three rows are one number: each has the way back of all of them.
         let row = self.row("Meters per unit", "So many meters is 1 of the file");
-        row.show(ui, |ui| {
+        let row = row.reset(was.map(|was| format_number(was, 1, 4)));
+        let row = row.show(ui, |ui| {
             let width = ui.available_size().x;
             DragValue::new(&mut settings.scale)
                 .speed(0.01)
@@ -321,6 +323,11 @@ impl ImportRows<'_> {
                 .width(width)
                 .show(ui);
         });
+        if let Some(was) = was.filter(|_| row.reset) {
+            settings.scale = was;
+            ui.ctx_mut().memory.data_remove::<f32>(own);
+            return;
+        }
         let chosen = match unit == before {
             true => chosen.filter(|at| *at == settings.scale),
             false => Some(settings.scale),
@@ -343,7 +350,14 @@ impl ImportRows<'_> {
             "Height in the game",
             "How high the model is with these units. Type another one to scale it",
         );
+        let was = self.was.map(|was| was.scale);
+        let was = was.filter(|was| *was != settings.scale);
+        let was_height = was.map(|was| {
+            let was = height / settings.scale * was;
+            format!("{} m", format_number(was, 2, 2))
+        });
         let row = row.name("Height").warning(why).fix(does.as_deref());
+        let row = row.reset(was_height);
         let mut typed = height;
         let row = row.show(ui, |ui| {
             let width = ui.available_size().x;
@@ -362,7 +376,9 @@ impl ImportRows<'_> {
         if row.inner {
             settings.scale *= typed / height;
         }
-        if let Some(scale) = unit.and_then(FileUnit::scale).filter(|_| row.fix) {
+        let back = was.filter(|_| row.reset);
+        let fixed = unit.and_then(FileUnit::scale).filter(|_| row.fix);
+        if let Some(scale) = back.or(fixed) {
             settings.scale = scale;
             ui.ctx_mut()
                 .memory

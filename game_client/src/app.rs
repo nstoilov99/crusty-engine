@@ -1695,6 +1695,9 @@ impl App {
         for key in clicked {
             if let Err(e) = self.save_secondary_editor(SecondaryWindowKind::Mesh, &key) {
                 let text = format!("Could not save '{key}': {e}");
+                if let Some(data) = self.editor.scene.mesh_editors.get_mut(&key) {
+                    data.import_error = Some(e.to_string());
+                }
                 self.editor.console.messages.push(LogMessage::error(text));
             }
         }

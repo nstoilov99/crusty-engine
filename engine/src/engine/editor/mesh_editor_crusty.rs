@@ -7,7 +7,7 @@ use super::file_menu::FileMenu;
 use super::import_settings::{ImportRows, ImportWhat};
 use super::mesh_editor::{BindPose, MeshEditorData, MeshPreviewState, MeshView};
 use super::preview_stage::{frame_button, stage, view_menu, VIEW_W};
-use super::read_rows::{axis_slot, read_out, slot, Piece};
+use super::read_rows::{axis_slot, read_out, slot, Piece, SLOT_PAD};
 use super::row_layout::{axis_colors, label_width, End, END_W, FIELD_H, GAP};
 use super::rows::{cell_widths, common_decimals};
 use crate::engine::assets::{asset_source::file_name, UpAxis};
@@ -23,6 +23,7 @@ use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
 use crusty_gui::widgets::{
     format_number, group_digits, Button, ButtonBar, EmptyState, FormRow, Label, Note, Popup,
+    ReadSlot,
 };
 use glam::Vec3;
 use std::collections::HashMap;
@@ -85,13 +86,15 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
             preview(ui, view, id, data, texture, frame);
         },
         |ui, data| {
-            if details(ui, data, id, asset_browser, icons, float_thumbs) {
-                match data.save() {
-                    Ok(_) => asset_browser.events.push(AssetBrowserEvent::Reimport {
+            match details(ui, data, id, asset_browser, icons, float_thumbs) {
+                // One way to one end: the Save of the status bar reads the file again, too.
+                Some(FileAction::Save) => data.save_requested = true,
+                Some(FileAction::Reimport) => {
+                    asset_browser.events.push(AssetBrowserEvent::Reimport {
                         path: path.clone().into(),
-                    }),
-                    Err(error) => data.import_error = Some(error.to_string()),
+                    });
                 }
+                None => {}
             }
         },
     );
@@ -133,6 +136,15 @@ fn view_toolbar(ui: &mut Ui, bar: Rect, data: &mut MeshEditorData, id: Id, fit: 
     fit || clicked
 }
 
+/// What is done with the file below the import settings.
+#[derive(Clone, Copy, PartialEq)]
+enum FileAction {
+    /// Saves, which reads the file again with the settings that were changed.
+    Save,
+    /// Reads it again as it is set, for a file that is new on the disk.
+    Reimport,
+}
+
 const ADD_SLOT_TIP: &str = "Add Slot\nFor a material that no part of the mesh has yet";
 
 fn details(
@@ -142,8 +154,8 @@ fn details(
     asset_browser: &mut AssetBrowserPanel,
     icons: &HashMap<String, TextureId>,
     float_thumbs: Option<&HashMap<AssetId, TextureId>>,
-) -> bool {
-    let mut reimport = false;
+) -> Option<FileAction> {
+    let mut asked = None;
     let path = data.mesh_path.clone();
     let mut changes = data.changes.clone();
     data.highlight = None;
@@ -260,9 +272,13 @@ fn details(
             if let Some(why) = &data.import_error {
                 Note::new(why).warning().show(ui);
             }
-            // The settings are not all that it writes.
-            let saves = "Reimport saves the settings and the materials";
-            super::asset_docs::note(ui, Note::new(saves));
+            if pending {
+                let saves = "Saving reads the file again with these settings.";
+                super::asset_docs::note(ui, Note::new(saves));
+            } else if changes != data.original {
+                // A new material needs no import. The Save of the status bar is for it.
+                return;
+            }
             // Below all that they use.
             let row = ui.allocate(Vec2::new(ui.available_size().x - END_W, FIELD_H + 2.0));
             let options = UiOptions {
@@ -273,27 +289,36 @@ fn details(
                 ui.run_at(row, Direction::TopDown, id.with("actions"), options, |ui| {
                     import_actions(ui, file, pending)
                 });
-            if actions == Some(0) && pending {
-                changes.settings.clone_from(&data.original.settings);
-            } else if actions.is_some() {
-                reimport = true;
+            match actions {
+                Some(0) if pending => changes.settings.clone_from(&data.original.settings),
+                Some(_) if pending => asked = Some(FileAction::Save),
+                Some(_) => asked = Some(FileAction::Reimport),
+                None => {}
             }
         });
-    }
-    if let Some(bind) = data.preview.as_ref().and_then(|it| it.bind.as_ref()) {
-        section(ui, "About this file", |ui| about(ui, bind));
     }
     let files = data.used_by.of(ui, &path, asset_browser);
     section_of_users(ui, Some(files.len()), |ui| {
         let nothing = "Nothing yet. Drag the mesh into a scene.";
         users(ui, &path, nothing, Some(files), icons, asset_browser);
     });
+    if let Some(bind) = data.preview.as_ref().and_then(|it| it.bind.as_ref()) {
+        let (was, now) = (&data.original.settings, &changes.settings);
+        let next = (now.scale != was.scale).then(|| bind.size * (now.scale / was.scale));
+        section(ui, "About this file", |ui| about(ui, bind, next));
+    }
     data.edit_settings(changes, ui.ctx().input.pointer_down);
-    reimport
+    asked
 }
 
-/// How large it is, of all of its parts.
-fn about(ui: &mut Ui, bind: &BindPose) {
+/// `1.81 m, 3.00 m after saving`.
+fn height_after(now: f32, next: f32) -> String {
+    let metres = |height: f32| format!("{} m", format_number(height, 2, 2));
+    format!("{}, {} after saving", metres(now), metres(next))
+}
+
+/// How large it is, of all of its parts. `next`: what its size will be once it is saved.
+fn about(ui: &mut Ui, bind: &BindPose, next: Option<Vec3>) {
     for (label, count) in [
         ("Triangles", bind.triangles),
         ("Vertices", bind.vertices),
@@ -301,8 +326,12 @@ fn about(ui: &mut Ui, bind: &BindPose) {
     ] {
         fact(ui, label, &group_digits(count as u64));
     }
+    if let Some(next) = next {
+        size_after(ui, bind.size, next);
+        return;
+    }
     let row = FormRow::new("Size in meters")
-        .help("In the game, along each axis, as it is imported now")
+        .help("In the game, along each axis")
         .label_width(label_width(ui.available_size().x));
     row.show(ui, |ui| {
         let room = ui.allocate(Vec2::new(ui.available_size().x, FIELD_H));
@@ -326,25 +355,46 @@ fn about(ui: &mut Ui, bind: &BindPose) {
     });
 }
 
+/// The same while another size waits to be saved: how high it is, and how high it will be.
+fn size_after(ui: &mut Ui, now: Vec3, next: Vec3) {
+    let text = height_after(now.z, next.z);
+    let width = ui.available_size().x;
+    let font = ui.style().fonts.body;
+    let text_w = ui.painter().measure_text(&text, font, None).x + 2.0 * SLOT_PAD;
+    let row = FormRow::new("Size").help("How high the model is in the game");
+    let row = match text_w <= width - label_width(width) - END_W {
+        true => row.label_width(label_width(width)),
+        false => row.label_above(true),
+    };
+    let axes = |size: Vec3| {
+        let all = [("X", size.x), ("Y", size.y), ("Z", size.z)];
+        all.map(|(name, size)| format!("{name} {}", format_number(size, 2, 2)))
+            .join("  ")
+    };
+    let why = format!("Now {} m\nAfter saving {} m", axes(now), axes(next));
+    row.show(ui, |ui| ReadSlot::new(&text).why(&why).show(ui));
+}
+
 fn import_actions(ui: &mut Ui, file: &str, pending: bool) -> Option<usize> {
     const REVERT: &str = "Revert Import Settings";
-    let tip = format!(
-        "Reimport\nReads {file} again with these settings, builds the mesh and its clips from it, \
-         and saves the materials. The file stays as it is."
-    );
-    let reimport = Button::new("Reimport").tooltip(tip);
     let bar = ButtonBar::new();
     if !pending {
-        return bar.right(reimport).show(ui);
+        let tip = format!("Reimport\nReads {file} again, for one that is new on the disk");
+        return bar.right(Button::new("Reimport").tooltip(tip)).show(ui);
     }
-    let room = ui.available_size().x - reimport.desired_size(ui).x - 8.0;
+    let tip =
+        "Save and Reimport  Ctrl+S\nBuilds the mesh and its clips from the file again, which \
+               stays as it is";
+    let save = Button::new("Save and Reimport").name("Reimport");
+    let save = save.tooltip(tip).primary();
+    let room = ui.available_size().x - save.desired_size(ui).x - 8.0;
     let label = match Button::new(REVERT).desired_size(ui).x <= room {
         true => REVERT,
         false => "Revert",
     };
     let tip = "Revert Import Settings\nThe materials stay as they are";
     let revert = Button::new(label).name("Revert").tooltip(tip);
-    bar.right(revert).right(reimport.primary()).show(ui)
+    bar.right(revert).right(save).show(ui)
 }
 
 fn preview(
@@ -554,4 +604,14 @@ pub fn orbit_controls(ui: &mut Ui, rect: Rect, id: Id, preview: &mut MeshPreview
         moved = true;
     }
     moved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_height_is_said_beside_the_one_of_now() {
+        assert_eq!(height_after(1.814, 3.0), "1.81 m, 3.00 m after saving");
+    }
 }
