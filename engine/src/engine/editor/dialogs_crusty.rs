@@ -99,12 +99,7 @@ fn save_choices(ui: &mut Ui, choices: &mut [SaveChoice], icons: &Icons) {
                         &choice.path
                     };
                     let room = row.width() - width - 8.0;
-                    let path = ui.painter().elide(
-                        path,
-                        style.fonts.body,
-                        room,
-                        crusty_gui::text::Elide::Start,
-                    );
+                    let path = super::row_layout::cut_path(ui, path, style.fonts.body, room);
                     super::pick_list::line_text(
                         ui,
                         row.max.x - room,
@@ -123,7 +118,13 @@ fn save_choices(ui: &mut Ui, choices: &mut [SaveChoice], icons: &Icons) {
                 });
             }
         });
-    Note::new("Unchecked changes will be discarded when the editor closes.").show(ui);
+    let skipped: Vec<_> = choices.iter().filter(|row| !row.checked).collect();
+    let note = match skipped.as_slice() {
+        [] => "Uncheck a file to close it without saving.".to_owned(),
+        [one] => format!("{} will close without saving.", one.name),
+        many => format!("{} files will close without saving.", many.len()),
+    };
+    Note::new(&note).show(ui);
 }
 
 /// Show the top dialog of the stack as a centered modal. Clicking a button
@@ -183,7 +184,7 @@ pub fn dialog_stack_panel(
         // In the order in which a bar counts them: first the one at the left.
         let (bar, gives) = match dialog.buttons {
             DialogButtons::Ok => (
-                ButtonBar::new().right(Button::new("OK").primary()),
+                ButtonBar::new().right(Button::new("Close").name("OK").primary()),
                 vec![&actions.primary],
             ),
             DialogButtons::Does(what) => (
@@ -202,7 +203,7 @@ pub fn dialog_stack_panel(
                     .right(Button::new("Cancel"))
                     .right(
                         Button::new(if multiple {
-                            format!("Save {count}")
+                            format!("Save {count} of {}", dialog.choices.len())
                         } else {
                             "Save".to_string()
                         })
@@ -218,7 +219,7 @@ pub fn dialog_stack_panel(
             DialogButtons::RestoreDeleteLater => (
                 ButtonBar::new()
                     .left(Button::new("Delete Copies").danger_outline())
-                    .right(Button::new("Later"))
+                    .right(Button::new("Cancel").name("Later"))
                     .right(Button::new("Restore").primary()),
                 vec![&actions.secondary, &actions.cancel, &actions.primary],
             ),
@@ -455,7 +456,12 @@ fn question_with_name<D>(
         below(ui, label_w, f32::MAX, |ui| match &state {
             NameState::SceneTaken(next) | NameState::Taken(next) | NameState::Suggest(next) => {
                 let can_replace = !matches!(state, NameState::Suggest(_));
-                let (use_name, replace) = taken_name(ui, out.response.rect, next, can_replace.then_some("Replace"));
+                let (use_name, replace) = taken_name(
+                    ui,
+                    out.response.rect,
+                    next,
+                    can_replace.then_some("Replace"),
+                );
                 if use_name {
                     *field(dialog).0 = next.clone();
                 }
@@ -497,8 +503,15 @@ fn question_with_name<D>(
 }
 
 /// The alternatives stay below the field, leaving the footer for Cancel and Save.
-pub(super) fn taken_name(ui: &mut Ui, field: Rect, next: &str, replace: Option<&'static str>) -> (bool, bool) {
-    Note::new("This name is taken").blocking_at(ui, field).show(ui);
+pub(super) fn taken_name(
+    ui: &mut Ui,
+    field: Rect,
+    next: &str,
+    replace: Option<&'static str>,
+) -> (bool, bool) {
+    Note::new("This name is taken")
+        .blocking_at(ui, field)
+        .show(ui);
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.set_spacing(8.0);
@@ -545,7 +558,14 @@ impl ReplacementUsers {
     }
 
     /// Keep the window and the draft. Only the confirmation is interactive.
-    pub(super) fn review(&self, ui: &mut Ui, title: &str, width: f32, path: &str, icons: &Icons) -> Option<bool> {
+    pub(super) fn review(
+        &self,
+        ui: &mut Ui,
+        title: &str,
+        width: f32,
+        path: &str,
+        icons: &Icons,
+    ) -> Option<bool> {
         let mut open = true;
         let mut answer = None;
         ui.name_next("Replace File?");
@@ -560,7 +580,9 @@ impl ReplacementUsers {
                 1 => ", which 1 file uses".into(),
                 n => format!(", which {n} files use"),
             };
-            Note::new(&format!("This replaces {file}{uses}.")).warning().show(ui);
+            Note::new(&format!("This replaces {file}{uses}."))
+                .warning()
+                .show(ui);
             if crate::engine::assets::import::is_source(path) {
                 Note::new("This also replaces the import settings.").show(ui);
             }
@@ -571,7 +593,8 @@ impl ReplacementUsers {
             answer = ButtonBar::new()
                 .right(Button::new("Back").name("Cancel"))
                 .right(Button::new("Replace").danger())
-                .show(ui).map(|at| at == 1);
+                .show(ui)
+                .map(|at| at == 1);
         });
         let answer = answer.or((!open).then_some(false));
         if answer.is_some() {
@@ -633,7 +656,10 @@ pub fn save_as_dialog_panel(ui: &mut Ui, dlg: &mut SaveAsDialog, icons: &Icons) 
     }
     let mut above = |ui: &mut Ui, dlg: &mut SaveAsDialog| {
         let why = dlg.folder_problem();
-        let row = save_row("Folder").name("folder").blocking(true).warning(why);
+        let row = save_row("Folder")
+            .name("folder")
+            .blocking(true)
+            .warning(why);
         // The window puts its rows 28 px apart.
         row.show(ui, |ui| {
             content_folder(ui, "folder of a scene", &mut dlg.folder);
@@ -713,7 +739,6 @@ pub fn import_dialog_panel(
     state: &mut ImportDialogState,
     icons: &Icons,
 ) -> ImportDialogAction {
-
     let title = match state.source_files.len() {
         0 | 1 => format!("Import {}", state.current_file_name()),
         count => format!(
@@ -757,7 +782,9 @@ pub fn import_dialog_panel(
 
         let why = "It has to be a folder in Content";
         let folder = row("Folder", "A folder in Content").name("folder");
-        let folder = folder.blocking(true).warning(state.folder().is_none().then_some(why));
+        let folder = folder
+            .blocking(true)
+            .warning(state.folder().is_none().then_some(why));
         folder.show(ui, |ui| {
             content_folder(ui, "folder of an import", &mut state.target_folder);
         });
@@ -785,8 +812,14 @@ pub fn import_dialog_panel(
             }
         }
         ui.add_space(4.0);
-        let import = Button::new("Import").primary().blocked(result.as_ref().err().copied());
-        match ButtonBar::new().right(Button::new("Cancel")).right(import).show(ui) {
+        let import = Button::new("Import")
+            .primary()
+            .blocked(result.as_ref().err().copied());
+        match ButtonBar::new()
+            .right(Button::new("Cancel"))
+            .right(import)
+            .show(ui)
+        {
             Some(0) => action = ImportDialogAction::Cancel,
             Some(_) => action = ImportDialogAction::Import(result.unwrap_or_default()),
             None => {}
