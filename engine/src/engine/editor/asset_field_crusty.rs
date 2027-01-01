@@ -42,7 +42,7 @@ const KIND: f32 = 28.0;
 /// Of the picture of a map: what it looks like is what one picks it for.
 const MAP_TILE: f32 = 40.0;
 /// A row from this width on, which is a panel of 360, has the label of a map beside it.
-const MAP_BESIDE_W: f32 = 320.0;
+const MAP_BESIDE_W: f32 = 300.0;
 
 /// The name of an asset as a field and a list show it: without the folders and the
 /// ending, which the picture and the tooltip tell.

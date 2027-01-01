@@ -468,6 +468,10 @@ fn strength_row(ui: &mut Ui, doc: &mut MaterialDoc) {
             let color = ui.style().palette.text_secondary;
             let slot = ReadSlot::new("Black gives no light").color(color);
             slot.show_in(ui, field);
+            let id = Id::new(("no glow", &doc.path));
+            if let Some(node) = ui.record(id, WidgetKind::Label, "Glow strength", field) {
+                node.enabled = false;
+            }
             show_tooltip_for(ui, field, "Choose a glow color first");
         });
         return;
