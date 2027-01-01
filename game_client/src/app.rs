@@ -1546,16 +1546,6 @@ impl App {
                 .messages
                 .set_max_messages(new.console_max_lines);
         }
-        if force || new.console_show_info != old.console_show_info {
-            self.editor.console.log_filter.show_info = new.console_show_info;
-        }
-        if force || new.console_show_warning != old.console_show_warning {
-            self.editor.console.log_filter.show_warning = new.console_show_warning;
-        }
-        if force || new.console_show_error != old.console_show_error {
-            self.editor.console.log_filter.show_error = new.console_show_error;
-        }
-
         let s = &mut self.editor.ui.settings;
         if !force && new != old {
             s.mark_prefs_dirty();
