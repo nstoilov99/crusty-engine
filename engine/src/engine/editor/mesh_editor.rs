@@ -635,8 +635,6 @@ pub struct MeshEditorData {
     pub used_by: Users,
     /// Unsaved changes flag.
     pub dirty: bool,
-    /// Ctrl+S in a window of its own. The host saves, and shows what went wrong.
-    pub save_requested: bool,
     /// 3D preview state (lazily initialized).
     pub preview: Option<MeshPreviewState>,
     /// Whether the editor window is open (false = user closed it).
@@ -665,7 +663,6 @@ impl MeshEditorData {
             dirty: false,
             preview: None,
             preview_dirty: true,
-            save_requested: false,
             open: true,
             show_bounds: false,
             used_by: Users::default(),

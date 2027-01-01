@@ -77,16 +77,13 @@ impl App {
     }
 
     /// What the tabs of tables had to say in this frame, and which want to be saved.
-    pub(super) fn after_table_panels(&mut self, saves: Vec<String>) {
+    pub(super) fn after_table_panels(&mut self) {
         let messages = &mut self.editor.console.messages;
         for (key, table) in &mut self.editor.scene.table_editors {
             messages.extend(table.messages.drain(..).map(|message| match message {
                 Ok(done) => LogMessage::info(done),
                 Err(wrong) => LogMessage::warning(format!("Table '{key}': {wrong}")),
             }));
-        }
-        for key in saves {
-            self.save_document(SecondaryWindowKind::Table, &key);
         }
         let play = &self.editor.ui.settings.prefs.play;
         let server = match local_port(&play.host) {

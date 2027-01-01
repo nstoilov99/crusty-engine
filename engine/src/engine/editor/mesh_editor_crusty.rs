@@ -6,6 +6,7 @@ use super::asset_field_crusty::AssetField;
 use super::document_frame::{section, section_of_users, DocumentFrame};
 use super::file_menu::FileMenu;
 use super::import_settings::{ImportRows, ImportWhat};
+use super::keymap::{Action, Context, Keymap};
 use super::mesh_editor::{BindPose, MeshEditorData, MeshPreviewState, MeshView};
 use super::preview_stage::{floor_button, floor_switch, frame_button, stage, view_menu, VIEW_W};
 use super::property_panel::Bar;
@@ -19,7 +20,7 @@ use crate::engine::assets::{
 use crate::engine::camera::right_of;
 use crusty_gui::context::Ui;
 use crusty_gui::id::Id;
-use crusty_gui::input::{Key, Modifiers, MouseButton};
+use crusty_gui::input::{Key, MouseButton};
 use crusty_gui::math::{Color, Pos2, Rect, Vec2};
 use crusty_gui::paint::{PaintCmd, TextureId};
 use crusty_gui::text::FontFamily;
@@ -34,6 +35,8 @@ pub struct MeshEditorPanelCtx<'a> {
     pub asset_browser: &'a mut AssetBrowserPanel,
     pub icons: &'a HashMap<String, TextureId>,
     pub focused: bool,
+    /// In a window of its own, where no menu does undo and redo: the keys for them.
+    pub keymap: Option<&'a Keymap>,
     pub float_thumbs: Option<&'a HashMap<AssetId, TextureId>>,
 }
 
@@ -44,6 +47,7 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
         asset_browser,
         icons,
         focused,
+        keymap,
         float_thumbs,
     } = ctx;
     let path = data.mesh_path.clone();
@@ -51,19 +55,13 @@ pub fn mesh_editor_panel(ui: &mut Ui, rect: Rect, ctx: MeshEditorPanelCtx) {
     let keys = focused && !ui.ctx().text_has_keys() && !ui.ctx().modal_any_open();
     let input = &ui.ctx().input;
     let fit = keys && input.modifiers.is_empty() && input.key_pressed(Key::Char('f'));
-    if keys && float_thumbs.is_some() {
-        let ctrl = input.modifiers == Modifiers::CTRL;
-        if ctrl && input.key_pressed(Key::Char('z')) {
-            data.undo();
-        }
-        if ctrl && input.key_pressed(Key::Char('y'))
-            || input.modifiers == Modifiers::CTRL.union(Modifiers::SHIFT)
-                && input.key_pressed(Key::Char('z'))
-        {
-            data.redo();
-        }
-        if ctrl && input.key_pressed(Key::Char('s')) {
-            data.save_requested = true;
+    if let Some(keymap) = keymap.filter(|_| keys) {
+        for (_, action) in keymap.pressed(input, Context::Global) {
+            match action {
+                Action::UNDO => data.undo(),
+                Action::REDO => data.redo(),
+                _ => {}
+            }
         }
     }
     let file = FileMenu::new(&path, asset_browser);

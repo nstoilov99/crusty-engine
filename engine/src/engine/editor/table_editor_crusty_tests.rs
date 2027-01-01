@@ -53,7 +53,8 @@ impl Screen {
         })
     }
 
-    fn frame(&mut self, modifiers: Modifiers, events: Vec<Event>) -> bool {
+    fn frame(&mut self, modifiers: Modifiers, events: Vec<Event>) {
+        let keymap = crate::engine::editor::keymap::Keymap::default();
         self.time += 1.0 / 60.0;
         let screen_rect = Rect::from_min_size(Pos2::ZERO, self.size);
         let panel = self.panel;
@@ -65,19 +66,17 @@ impl Screen {
             modifiers,
             events,
         });
-        let mut wants_save = false;
         let ctx = TableEditorPanelCtx {
             state: &mut self.state,
             icons: &Default::default(),
             assets: &mut self.assets,
             focused: true,
-            handle_shortcuts: true,
+            keymap: Some(&keymap),
         };
         self.ctx.run_root(&mut self.text, screen_rect, |ui| {
-            wants_save = table_editor_panel(ui, panel, ctx);
+            table_editor_panel(ui, panel, ctx);
         });
         self.ctx.end_frame();
-        wants_save
     }
 
     fn wait(&mut self) {
@@ -778,7 +777,7 @@ fn ten_thousand_rows_are_no_work_to_draw() {
         work(&mut s);
         println!("{what}: {:.2} ms", start.elapsed().as_secs_f64() * 1000.0);
     };
-    let frame = |s: &mut Screen| _ = s.frame(Modifiers::empty(), vec![]);
+    let frame = |s: &mut Screen| s.frame(Modifiers::empty(), vec![]);
     time("frame", &mut |s| frame(s));
     time("frame after an edit", &mut |s| {
         let set = s.state.set("beast_0005", &"legs".into(), 3_i64.to_value());

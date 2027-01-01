@@ -12,6 +12,7 @@ use super::document_frame::{done_note, section, DocumentFrame};
 use super::file_menu::FileMenu;
 use super::graph_editor::GraphEditorState;
 use super::input_editors_crusty::trash_button;
+use super::keymap::{Action, Context, Keymap};
 use super::mesh_editor_crusty::ORBIT_FRAME_HINTS;
 use super::pick_list::{line_text, name_text};
 use super::preview_stage::{floor_button, floor_switch, frame_button};
@@ -160,13 +161,6 @@ fn map_hints<'a>(state: &BlendSpaceEditorState, deletes: &'a str) -> Vec<(&'a st
     hints
 }
 
-/// What the panel wants the host to do after the frame. Save is the host's
-/// job — only it can reach the caches a written `.blendspace` invalidates.
-#[derive(Default)]
-pub struct BlendSpaceEditorOutput {
-    pub save_requested: bool,
-}
-
 pub struct BlendSpaceEditorPanelCtx<'a> {
     pub state: &'a mut BlendSpaceEditorState,
     pub graphs: &'a HashMap<String, GraphEditorState>,
@@ -182,16 +176,11 @@ pub struct BlendSpaceEditorPanelCtx<'a> {
     pub selection_outline: Color,
     /// This tab is the focused tab of its dock (gates keyboard editing).
     pub focused: bool,
-    /// True in float windows — the panel handles undo/redo/save/delete
-    /// itself. False when docked, where `EditorAction` routing owns them.
-    pub handle_shortcuts: bool,
+    /// In a window of its own, where no menu does undo and redo: the keys for them.
+    pub keymap: Option<&'a Keymap>,
 }
 
-pub fn blend_space_editor_panel(
-    ui: &mut Ui,
-    tab_rect: Rect,
-    ctx: BlendSpaceEditorPanelCtx,
-) -> BlendSpaceEditorOutput {
+pub fn blend_space_editor_panel(ui: &mut Ui, tab_rect: Rect, ctx: BlendSpaceEditorPanelCtx) {
     let BlendSpaceEditorPanelCtx {
         state,
         mesh_assets,
@@ -199,12 +188,11 @@ pub fn blend_space_editor_panel(
         texture,
         selection_outline,
         focused,
-        handle_shortcuts,
+        keymap,
         icons,
         assets,
         float_thumbs,
     } = ctx;
-    let mut out = BlendSpaceEditorOutput::default();
     let path = state.path.clone();
     let panel_id = Id::new(("blend_space_editor", &path));
     state.shown = true;
@@ -289,9 +277,8 @@ pub fn blend_space_editor_panel(
     file.act(both.1.assets);
     if focused {
         let state = both.0;
-        handle_panel_keys(ui, state, handle_shortcuts, &mut out);
+        handle_panel_keys(ui, state, keymap);
     }
-    out
 }
 
 struct AssetFields<'a> {
@@ -2634,34 +2621,22 @@ fn kept_inside(rect: Rect, bounds: Rect) -> Rect {
     rect.translate(Vec2::new(x, y))
 }
 
-fn handle_panel_keys(
-    ui: &Ui,
-    state: &mut BlendSpaceEditorState,
-    handle_shortcuts: bool,
-    out: &mut BlendSpaceEditorOutput,
-) {
+fn handle_panel_keys(ui: &Ui, state: &mut BlendSpaceEditorState, keymap: Option<&Keymap>) {
     let input = &ui.ctx().input;
     if ui.ctx().text_has_keys() || ui.ctx().modal_any_open() {
         return;
     }
-    if !handle_shortcuts {
+    // The host saves by the same keys: one press never does two things.
+    let Some(keymap) = keymap else {
         return;
-    }
-    let ctrl = input.modifiers == Modifiers::CTRL;
-    if ctrl && input.key_pressed(UiKey::Char('z')) {
-        state.undo();
-    }
-    if (ctrl && input.key_pressed(UiKey::Char('y')))
-        || (input.modifiers == Modifiers::CTRL.union(Modifiers::SHIFT)
-            && input.key_pressed(UiKey::Char('z')))
-    {
-        state.redo();
-    }
-    if ctrl && input.key_pressed(UiKey::Char('s')) {
-        out.save_requested = true;
-    }
-    if input.key_pressed(UiKey::Delete) {
-        state.delete_selection();
+    };
+    for (_, action) in keymap.pressed(input, Context::Global) {
+        match action {
+            Action::UNDO => state.undo(),
+            Action::REDO => state.redo(),
+            Action::DELETE => state.delete_selection(),
+            _ => {}
+        }
     }
 }
 
@@ -2687,7 +2662,7 @@ mod tests {
                     texture: None,
                     selection_outline: ui.style().palette.text,
                     focused: true,
-                    handle_shortcuts: true,
+                    keymap: Some(&Keymap::default()),
                 },
             );
         }) else {

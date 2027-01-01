@@ -577,6 +577,10 @@ impl App {
             return;
         }
         if let Err(error) = self.save_secondary_editor(kind, key) {
+            let mesh = self.editor.scene.mesh_editors.get_mut(key);
+            if let Some(data) = mesh.filter(|_| kind == SecondaryWindowKind::Mesh) {
+                data.import_error = Some(error.to_string());
+            }
             self.report_save_failure(key, &error.to_string());
         }
     }

@@ -23,6 +23,7 @@ use super::asset_docs::{
 };
 use super::document_frame::{done_note, section, section_named, DocumentFrame};
 use super::file_menu::FileMenu;
+use super::keymap::{Action, Context, Keymap};
 use super::row_layout::{icon_button, END_W};
 use super::snap::{SnapTool, SNAP_GAP};
 use super::value_chip::{moment, ValueChip};
@@ -113,14 +114,6 @@ const PAST_END_ALPHA: f32 = 0.5;
 /// The letters of the name at the end of a curve.
 const NAME_FONT: f32 = 12.0;
 
-/// What the panel wants the host to do after the frame. Save is the host's
-/// job — only it can reach the plan/curve caches a written `.curve` invalidates
-/// (45-A P8b, Timeline pin refresh).
-#[derive(Default)]
-pub struct CurveEditorOutput {
-    pub save_requested: bool,
-}
-
 pub struct CurveEditorPanelCtx<'a> {
     pub state: &'a mut CurveEditorState,
     pub icons: &'a Icons,
@@ -131,12 +124,8 @@ pub struct CurveEditorPanelCtx<'a> {
     pub selection_outline: Color,
     /// This tab is the focused tab of its dock (gates keyboard editing).
     pub focused: bool,
-    /// True in float windows (no menu/winit edit path) — the panel handles
-    /// undo/redo/save/delete itself. False when docked in the main window,
-    /// where `EditorAction` routing owns them. The key menu's *numeric*
-    /// shortcuts are the panel's either way: nothing else in the editor binds
-    /// bare digits, and they only mean anything with keys selected.
-    pub handle_shortcuts: bool,
+    /// In a window of its own, where no menu does undo and redo: the keys for them.
+    pub keymap: Option<&'a Keymap>,
 }
 
 /// A track's plot colour.
@@ -154,20 +143,15 @@ pub fn track_color(index: usize) -> Color {
 /// through `pin_color`, which needs a `PinType` and a registry to answer.
 const FLOAT_HUE: usize = 4;
 
-pub fn curve_editor_panel(
-    ui: &mut Ui,
-    tab_rect: Rect,
-    ctx: CurveEditorPanelCtx,
-) -> CurveEditorOutput {
+pub fn curve_editor_panel(ui: &mut Ui, tab_rect: Rect, ctx: CurveEditorPanelCtx) {
     let CurveEditorPanelCtx {
         state,
         icons,
         assets,
         selection_outline,
         focused,
-        handle_shortcuts,
+        keymap,
     } = ctx;
-    let mut out = CurveEditorOutput::default();
 
     // A release that landed while this tab was not being drawn (tab switch
     // mid-drag) leaves a gesture open; the pointer is already up on re-entry,
@@ -352,9 +336,8 @@ pub fn curve_editor_panel(
         state.scrubbing = false;
     }
     if focused {
-        handle_panel_keys(ui, state, handle_shortcuts, &mut out);
+        handle_panel_keys(ui, state, keymap);
     }
-    out
 }
 
 /// Takes a press of Tab out of this frame where `is_ours`, so that it goes to no widget.
@@ -2584,12 +2567,7 @@ enum CurveShortcut {
     Flatten,
 }
 
-fn handle_panel_keys(
-    ui: &Ui,
-    state: &mut CurveEditorState,
-    handle_shortcuts: bool,
-    out: &mut CurveEditorOutput,
-) {
+fn handle_panel_keys(ui: &Ui, state: &mut CurveEditorState, keymap: Option<&Keymap>) {
     let input = &ui.ctx().input;
     if ui.ctx().text_has_keys() || ui.ctx().modal_any_open() || state.rename.is_some() {
         // A focused text field owns the keyboard: Del must delete a character.
@@ -2619,24 +2597,17 @@ fn handle_panel_keys(
             }
         }
     }
-    if !handle_shortcuts {
+    // The host saves by the same keys: one press never does two things.
+    let Some(keymap) = keymap else {
         return;
-    }
-    let ctrl = input.modifiers == Modifiers::CTRL;
-    if ctrl && input.key_pressed(UiKey::Char('z')) {
-        state.undo();
-    }
-    if (ctrl && input.key_pressed(UiKey::Char('y')))
-        || (input.modifiers == Modifiers::CTRL.union(Modifiers::SHIFT)
-            && input.key_pressed(UiKey::Char('z')))
-    {
-        state.redo();
-    }
-    if ctrl && input.key_pressed(UiKey::Char('s')) {
-        out.save_requested = true;
-    }
-    if input.key_pressed(UiKey::Delete) {
-        state.delete_selection();
+    };
+    for (_, action) in keymap.pressed(input, Context::Global) {
+        match action {
+            Action::UNDO => state.undo(),
+            Action::REDO => state.redo(),
+            Action::DELETE => state.delete_selection(),
+            _ => {}
+        }
     }
 }
 
@@ -2660,7 +2631,7 @@ mod tests {
                     assets,
                     icons: &Default::default(),
                     focused: true,
-                    handle_shortcuts: true,
+                    keymap: Some(&Keymap::default()),
                     selection_outline: ui.style().palette.text,
                 },
             );

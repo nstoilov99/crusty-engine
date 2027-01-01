@@ -213,6 +213,7 @@ fn mesh_scale_keeps_undo() {
                 asset_browser,
                 icons: &Default::default(),
                 focused: true,
+                keymap: Some(&Default::default()),
                 float_thumbs: Some(&Default::default()),
             },
         );
@@ -223,6 +224,41 @@ fn mesh_scale_keeps_undo() {
     screen.write(field, "2");
     screen.key(Key::Char('z'), Modifiers::CTRL);
     assert_eq!(screen.state.changes.slots.len(), 1);
+}
+
+/// Undo on another key, and Save on its old one: the host saves, and nothing is undone first.
+#[test]
+fn a_mesh_window_has_the_keys_of_the_user() {
+    use super::keymap::{Action, Chord, Keymap};
+    let mut mesh = MeshEditorData::new("test.fbx".into(), Default::default());
+    let mut change = mesh.changes.clone();
+    change.settings.scale = 0.4;
+    mesh.edit(change);
+    let Some(mut screen) = Screen::new(mesh, |ui, rect, data, asset_browser| {
+        let (z, u) = (Chord::ctrl(Key::Char('z')), Chord::ctrl(Key::Char('u')));
+        let mut keymap = Keymap::default();
+        keymap.set_chords(Action::UNDO, vec![u]);
+        keymap.set_chords(Action::SAVE, vec![z]);
+        mesh_editor_panel(
+            ui,
+            rect,
+            MeshEditorPanelCtx {
+                data,
+                texture: None,
+                asset_browser,
+                icons: &Default::default(),
+                focused: true,
+                keymap: Some(&keymap),
+                float_thumbs: None,
+            },
+        );
+    }) else {
+        return;
+    };
+    screen.key(Key::Char('z'), Modifiers::CTRL);
+    assert_eq!(screen.state.changes.settings.scale, 0.4);
+    screen.key(Key::Char('u'), Modifiers::CTRL);
+    assert_ne!(screen.state.changes.settings.scale, 0.4);
 }
 
 #[test]

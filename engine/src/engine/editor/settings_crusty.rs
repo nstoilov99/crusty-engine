@@ -193,11 +193,10 @@ impl SettingsState {
 
     /// The scene that the game starts with, chosen outside of the window: one step of its undo.
     pub fn choose_start_scene(&mut self, scene: String) {
-        let now = |state: &Self| (state.project.clone(), state.input.edited().clone());
-        let before = now(self);
+        let before = self.project_step();
         self.project_history.begin(&before);
         self.project.default_scene = scene;
-        let after = now(self);
+        let after = self.project_step();
         self.project_history.follow(&after, false);
     }
 
@@ -1244,18 +1243,17 @@ mod tests {
             Ok(InputActionSet::new()),
             VSyncMode::default(),
         );
-        let now = |state: &SettingsState| (state.project.clone(), state.input.edited().clone());
-        let first = now(&state);
+        let first = state.project_step();
         // As the window does in a frame with a change, before it closes.
         state.project_history.begin(&first);
         state.project.editor_startup_scene = "scenes/edit.scene".into();
-        let second = now(&state);
+        let second = state.project_step();
         state.project_history.follow(&second, false);
 
         state.choose_start_scene("scenes/other.scene".into());
         assert_eq!(state.project.default_scene, "scenes/other.scene");
         // It opens again.
-        state.project_history.begin(&now(&state));
+        state.project_history.begin(&state.project_step());
         assert!(state.project_history.step(true) == Some(second));
         assert!(state.project_history.step(true) == Some(first));
     }

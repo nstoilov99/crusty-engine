@@ -1674,25 +1674,6 @@ impl App {
             .warning(format!("{action}: {reason}"));
     }
 
-    /// Saves the mesh documents whose Save was clicked.
-    fn save_mesh_documents(&mut self) {
-        let mut clicked = Vec::new();
-        for (key, data) in &mut self.editor.scene.mesh_editors {
-            if std::mem::take(&mut data.save_requested) {
-                clicked.push(key.clone());
-            }
-        }
-        for key in clicked {
-            if let Err(e) = self.save_secondary_editor(SecondaryWindowKind::Mesh, &key) {
-                let text = format!("Could not save '{key}': {e}");
-                if let Some(data) = self.editor.scene.mesh_editors.get_mut(&key) {
-                    data.import_error = Some(e.to_string());
-                }
-                self.editor.console.messages.push(LogMessage::error(text));
-            }
-        }
-    }
-
     fn save_secondary_editor(
         &mut self,
         kind: SecondaryWindowKind,
@@ -2321,7 +2302,6 @@ impl App {
         self.update_world_streaming();
         self.resolve_mesh_paths();
         self.resolve_materials();
-        self.save_mesh_documents();
 
         // Task 41.5 P4: the previous frame's viewport camera feeds animation
         // significance bucketing (`camera_3d` mirrors the
@@ -4157,12 +4137,6 @@ impl App {
         // writes it into the same pref the Preferences window edits, so it
         // shows the overridden dot there and rides the debounced autosave.
         let mut graph_style_request: Option<WireStyle> = None;
-        // Curve tabs that asked to be saved this frame (toolbar button or the
-        // float window's own Ctrl+S). Saving reaches the plan/curve caches, so
-        // it has to happen outside the panel borrows.
-        let mut curve_save_requests: Vec<String> = Vec::new();
-        let mut blend_space_save_requests: Vec<String> = Vec::new();
-        let mut table_save_requests: Vec<String> = Vec::new();
         let crusty_result = {
             use rust_engine::engine::editor::asset_browser_crusty::{
                 asset_browser_panel, AssetBrowserPanelCtx,
@@ -4802,6 +4776,7 @@ impl App {
                                                 asset_browser: &mut *asset_browser,
                                                 icons,
                                                 focused: graph_focused_tab.as_deref() == Some(tab),
+                                                keymap: None,
                                                 float_thumbs: None,
                                             },
                                         ),
@@ -4869,7 +4844,7 @@ impl App {
                                 Some(EditorTab::CurveEditor(key)) => {
                                     match curve_editors.get_mut(&key) {
                                         Some(state) => {
-                                            if curve_editor_panel(
+                                            curve_editor_panel(
                                                 ui,
                                                 rect,
                                                 CurveEditorPanelCtx {
@@ -4881,13 +4856,9 @@ impl App {
                                                         == Some(tab),
                                                     // Docked: the menu/winit
                                                     // path owns the keyboard.
-                                                    handle_shortcuts: false,
+                                                    keymap: None,
                                                 },
-                                            )
-                                            .save_requested
-                                            {
-                                                curve_save_requests.push(key.clone());
-                                            }
+                                            );
                                         }
                                         None => dock_crusty::missing_document_panel(
                                             ui, "Curve", &key, None,
@@ -4897,7 +4868,7 @@ impl App {
                                 Some(EditorTab::BlendSpace(key)) => {
                                     match blend_space_editors.get_mut(&key) {
                                         Some(state) => {
-                                            if blend_space_editor_panel(
+                                            blend_space_editor_panel(
                                                 ui,
                                                 rect,
                                                 BlendSpaceEditorPanelCtx {
@@ -4913,13 +4884,9 @@ impl App {
                                                     selection_outline: graph_sel_outline,
                                                     focused: graph_focused_tab.as_deref()
                                                         == Some(tab),
-                                                    handle_shortcuts: false,
+                                                    keymap: None,
                                                 },
-                                            )
-                                            .save_requested
-                                            {
-                                                blend_space_save_requests.push(key.clone());
-                                            }
+                                            );
                                         }
                                         None => dock_crusty::missing_document_panel(
                                             ui,
@@ -4936,11 +4903,9 @@ impl App {
                                             icons,
                                             assets: &mut *asset_browser,
                                             focused: graph_focused_tab.as_deref() == Some(tab),
-                                            handle_shortcuts: false,
+                                            keymap: None,
                                         };
-                                        if table_editor_panel(ui, rect, ctx) {
-                                            table_save_requests.push(key);
-                                        }
+                                        table_editor_panel(ui, rect, ctx);
                                     }
                                     None => {
                                         dock_crusty::missing_document_panel(ui, "Table", &key, None)
@@ -5362,13 +5327,7 @@ impl App {
         if !graph_debug.is_empty() {
             self.apply_graph_debug(&graph_debug);
         }
-        for key in curve_save_requests {
-            self.save_document(SecondaryWindowKind::Curve, &key);
-        }
-        for key in blend_space_save_requests {
-            self.save_document(SecondaryWindowKind::BlendSpace, &key);
-        }
-        self.after_table_panels(table_save_requests);
+        self.after_table_panels();
         self.play_sounds();
 
         // Commit (or veto) a crusty dock tab-close request.
@@ -7466,9 +7425,6 @@ impl App {
         let mut graph_style_request: Option<WireStyle> = None;
         // Curve tabs in float windows that asked to save (their own Ctrl+S or
         // the toolbar). Applied after the window loop, like the graph opens.
-        let mut float_curve_saves: Vec<String> = Vec::new();
-        let mut float_blend_space_saves: Vec<String> = Vec::new();
-        let mut float_table_saves: Vec<String> = Vec::new();
         // Blend spaces descended into from a float `.animgraph` (ticket 06):
         // their own tab kind, opened after the borrows below end.
         let mut float_blend_space_opens: Vec<String> = Vec::new();
@@ -7671,6 +7627,7 @@ impl App {
                                     asset_browser: &mut *asset_browser,
                                     icons,
                                     focused: !carries_tab,
+                                    keymap: Some(graph_keymap),
                                     float_thumbs: Some(thumbs),
                                 },
                             ),
@@ -7727,7 +7684,7 @@ impl App {
                         },
                         Some(EditorTab::CurveEditor(key)) => match curve_editors.get_mut(&key) {
                             Some(state) => {
-                                if rust_engine::engine::editor::curve_editor_crusty::
+                                rust_engine::engine::editor::curve_editor_crusty::
                                     curve_editor_panel(
                                         ui,
                                         rect,
@@ -7742,20 +7699,16 @@ impl App {
                                                 // it is OS-focused, so the panel
                                                 // owns its keyboard here.
                                                 focused: !carries_tab,
-                                                handle_shortcuts: true,
+                                                keymap: Some(graph_keymap),
                                             },
-                                    )
-                                    .save_requested
-                                {
-                                    float_curve_saves.push(key.clone());
-                                }
+                                    );
                             }
                             None => dock_crusty::missing_document_panel(ui, "Curve", &key, None),
                         },
                         Some(EditorTab::BlendSpace(key)) => {
                             match blend_space_editors.get_mut(&key) {
                                 Some(state) => {
-                                    if rust_engine::engine::editor::blend_space_editor_crusty::
+                                    rust_engine::engine::editor::blend_space_editor_crusty::
                                         blend_space_editor_panel(
                                             ui,
                                             rect,
@@ -7770,16 +7723,15 @@ impl App {
                                                     texture: mesh_tex.get(tab).copied(),
                                                     selection_outline: graph_sel_outline,
                                                     focused: !carries_tab,
-                                                    handle_shortcuts: true,
+                                                    keymap: Some(graph_keymap),
                                                 },
-                                        )
-                                        .save_requested
-                                    {
-                                        float_blend_space_saves.push(key.clone());
-                                    }
+                                        );
                                 }
                                 None => dock_crusty::missing_document_panel(
-                                    ui, "Blend Space", &key, None,
+                                    ui,
+                                    "Blend Space",
+                                    &key,
+                                    None,
                                 ),
                             }
                         }
@@ -7790,11 +7742,9 @@ impl App {
                                     icons,
                                     assets: &mut *asset_browser,
                                     focused: !carries_tab,
-                                    handle_shortcuts: true,
+                                    keymap: Some(graph_keymap),
                                 };
-                                if table_editor_panel(ui, rect, ctx) {
-                                    float_table_saves.push(key);
-                                }
+                                table_editor_panel(ui, rect, ctx);
                             }
                             None => dock_crusty::missing_document_panel(ui, "Table", &key, None),
                         },
@@ -8005,19 +7955,12 @@ impl App {
         for relative in float_blend_space_opens {
             self.open_blend_space_document(relative);
         }
-        for key in float_curve_saves {
-            self.save_document(SecondaryWindowKind::Curve, &key);
-        }
-        for key in float_blend_space_saves {
-            self.save_document(SecondaryWindowKind::BlendSpace, &key);
-        }
-        self.after_table_panels(float_table_saves);
+        self.after_table_panels();
         self.save_by_key_in_floats();
         self.close_requested_floats();
     }
 
-    /// Ctrl+S in a float window. The panels of graphs, curves and blend spaces have it
-    /// themselves there.
+    /// Ctrl+S in a float window. The panel of a graph has it itself there.
     fn save_by_key_in_floats(&mut self) {
         use rust_engine::engine::editor::crusty_window::CrustyFloatWindow;
         use rust_engine::engine::editor::keymap::{Action, Chord, Context};
@@ -8044,7 +7987,7 @@ impl App {
             // Before any click it is the one that is there.
             let tab = focused.filter(|tab| tabs.contains(tab)).or(tabs.first())?;
             let kind = dock_crusty::parse_tab(tab).and_then(|tab| tab.to_window_kind());
-            if let Some((K::Graph | K::Curve | K::BlendSpace, _)) = kind {
+            if let Some((K::Graph, _)) = kind {
                 return None;
             }
             let document = match dock_crusty::is_document_id(tab) {

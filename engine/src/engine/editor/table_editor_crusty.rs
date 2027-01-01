@@ -28,6 +28,7 @@ use super::dialogs_crusty::{
 use super::document_frame::{section, section_named, DocumentFrame, Part, PartMenu};
 use super::file_menu::{FileMenu, Own};
 use super::hints::leave_field_hints;
+use super::keymap::{Action, Context, Keymap};
 use super::path_field::Browse;
 use super::pick_list::line_text;
 use super::property_panel::{beside_bars, Tile};
@@ -98,9 +99,8 @@ pub struct TableEditorPanelCtx<'a> {
     pub assets: &'a mut AssetBrowserPanel,
     /// This tab is the focused tab of its dock (gates the keyboard).
     pub focused: bool,
-    /// True in float windows — the panel handles undo, redo and delete itself.
-    /// False when docked, where `EditorAction` routing owns them.
-    pub handle_shortcuts: bool,
+    /// In a window of its own, where no menu does undo and redo: the keys for them.
+    pub keymap: Option<&'a Keymap>,
 }
 
 /// No field of a table names an object.
@@ -133,16 +133,14 @@ enum Act {
     Rename(String, String),
 }
 
-/// Returns whether the user wants to save the table.
-pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> bool {
+pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) {
     let TableEditorPanelCtx {
         state,
         icons,
         assets,
         focused,
-        handle_shortcuts,
+        keymap,
     } = ctx;
-    let mut wants_save = false;
     let id = Id::new("table_editor").with(state.path.as_str());
     let options = UiOptions {
         padding: Vec2::ZERO,
@@ -262,10 +260,8 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
             }
         }
         file.act(assets);
-        if has_keys && handle_shortcuts {
-            shortcuts(ui, state);
-            let input = &ui.ctx().input;
-            wants_save = input.modifiers == Modifiers::CTRL && input.key_pressed(Key::Char('s'));
+        if let Some(keymap) = keymap.filter(|_| has_keys) {
+            shortcuts(ui, state, keymap);
         }
         dialog(ui, state);
     });
@@ -277,7 +273,6 @@ pub fn table_editor_panel(ui: &mut Ui, rect: Rect, ctx: TableEditorPanelCtx) -> 
     let is_held = input.pointer_down || ui.ctx().text_focused();
     let is_other = input.pointer_pressed || input.key_pressed(Key::Tab);
     state.hold(is_held, is_other);
-    wants_save
 }
 
 impl Act {
@@ -2014,18 +2009,14 @@ fn marked_field(state: &TableEditorState) -> Option<&'static Field> {
 }
 
 /// The keys that the dock gives to the document, for a tab in its own window.
-fn shortcuts(ui: &Ui, state: &mut TableEditorState) {
-    let input = &ui.ctx().input;
-    let ctrl = input.modifiers == Modifiers::CTRL;
-    let both = input.modifiers == Modifiers::CTRL.union(Modifiers::SHIFT);
-    if ctrl && input.key_pressed(Key::Char('z')) {
-        state.undo();
-    }
-    if (ctrl && input.key_pressed(Key::Char('y'))) || (both && input.key_pressed(Key::Char('z'))) {
-        state.redo();
-    }
-    if input.modifiers.is_empty() && input.key_pressed(Key::Delete) {
-        state.clear_marked();
+fn shortcuts(ui: &Ui, state: &mut TableEditorState, keymap: &Keymap) {
+    for (_, action) in keymap.pressed(&ui.ctx().input, Context::Global) {
+        match action {
+            Action::UNDO => drop(state.undo()),
+            Action::REDO => drop(state.redo()),
+            Action::DELETE => state.clear_marked(),
+            _ => {}
+        }
     }
 }
 
