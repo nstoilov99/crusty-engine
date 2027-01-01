@@ -90,7 +90,7 @@ the order that binds is the blockers in Linear. Fix this file if the two differ.
 | M17 | Server scale II: zone databases, handoff, the MMO slice | Server | M13 | 🚧 M17.1 to M17.4 done, the rest in Linear | [#103](https://github.com/nstoilov99/crusty-engine/pull/103) (plan), [#105](https://github.com/nstoilov99/crusty-engine/pull/105) and [#106](https://github.com/nstoilov99/crusty-engine/pull/106) (M17.1), [#131](https://github.com/nstoilov99/crusty-engine/pull/131), [#135](https://github.com/nstoilov99/crusty-engine/pull/135) and [#176](https://github.com/nstoilov99/crusty-engine/pull/176) (M17.2), [#212](https://github.com/nstoilov99/crusty-engine/pull/212), [#213](https://github.com/nstoilov99/crusty-engine/pull/213) and [#214](https://github.com/nstoilov99/crusty-engine/pull/214) (M17.3), [#220](https://github.com/nstoilov99/crusty-engine/pull/220), [#221](https://github.com/nstoilov99/crusty-engine/pull/221) and [#223](https://github.com/nstoilov99/crusty-engine/pull/223) (M17.4) |
 | M18 | Editor data model: component schema, linked prefabs, tables, brushes | Editor/Data | M12; the brushes: M16.10 | ✅ | [#118](https://github.com/nstoilov99/crusty-engine/pull/118) (plan), [#120](https://github.com/nstoilov99/crusty-engine/pull/120) and [#122](https://github.com/nstoilov99/crusty-engine/pull/122) (M18.1), [#124](https://github.com/nstoilov99/crusty-engine/pull/124) and [#125](https://github.com/nstoilov99/crusty-engine/pull/125) (M18.2), [#128](https://github.com/nstoilov99/crusty-engine/pull/128), [#130](https://github.com/nstoilov99/crusty-engine/pull/130), [#139](https://github.com/nstoilov99/crusty-engine/pull/139), [#140](https://github.com/nstoilov99/crusty-engine/pull/140) and [#141](https://github.com/nstoilov99/crusty-engine/pull/141) (M18.3), [#143](https://github.com/nstoilov99/crusty-engine/pull/143), [#146](https://github.com/nstoilov99/crusty-engine/pull/146) and [#149](https://github.com/nstoilov99/crusty-engine/pull/149) (M18.4), [#152](https://github.com/nstoilov99/crusty-engine/pull/152), [#153](https://github.com/nstoilov99/crusty-engine/pull/153), [#154](https://github.com/nstoilov99/crusty-engine/pull/154) and [#155](https://github.com/nstoilov99/crusty-engine/pull/155) (M18.5), [#161](https://github.com/nstoilov99/crusty-engine/pull/161) and [#162](https://github.com/nstoilov99/crusty-engine/pull/162) (M18.6), [#183](https://github.com/nstoilov99/crusty-engine/pull/183) and [#184](https://github.com/nstoilov99/crusty-engine/pull/184) (M18.7), [#163](https://github.com/nstoilov99/crusty-engine/pull/163) and [#164](https://github.com/nstoilov99/crusty-engine/pull/164) (M18.8), [#185](https://github.com/nstoilov99/crusty-engine/pull/185), [#186](https://github.com/nstoilov99/crusty-engine/pull/186), [#187](https://github.com/nstoilov99/crusty-engine/pull/187), [#188](https://github.com/nstoilov99/crusty-engine/pull/188), [#189](https://github.com/nstoilov99/crusty-engine/pull/189) and [#190](https://github.com/nstoilov99/crusty-engine/pull/190) (M18.9), [#194](https://github.com/nstoilov99/crusty-engine/pull/194), [#196](https://github.com/nstoilov99/crusty-engine/pull/196) and [#198](https://github.com/nstoilov99/crusty-engine/pull/198) (M18.10), [#165](https://github.com/nstoilov99/crusty-engine/pull/165), [#166](https://github.com/nstoilov99/crusty-engine/pull/166) and [#167](https://github.com/nstoilov99/crusty-engine/pull/167) (M18.11), [#168](https://github.com/nstoilov99/crusty-engine/pull/168), [#169](https://github.com/nstoilov99/crusty-engine/pull/169), [#170](https://github.com/nstoilov99/crusty-engine/pull/170) and [#171](https://github.com/nstoilov99/crusty-engine/pull/171) (M18.12), [#200](https://github.com/nstoilov99/crusty-engine/pull/200) (M18.13) |
 | M19 | Offline slice: saves, navigation, game UI, gameplay nodes | Editor/Data | M16, M18 | in Linear | |
-| M20 | Global illumination | Render/World | M16 | 🚧 M20.1 to M20.4 done, the rest in Linear | [#219](https://github.com/nstoilov99/crusty-engine/pull/219) (plan), [#222](https://github.com/nstoilov99/crusty-engine/pull/222) (M20.1), [#224](https://github.com/nstoilov99/crusty-engine/pull/224) (M20.2), [#226](https://github.com/nstoilov99/crusty-engine/pull/226) (M20.3, M20.4) |
+| M20 | Global illumination | Render/World | M16 | 🚧 M20.1 to M20.5 done, the rest in Linear | [#219](https://github.com/nstoilov99/crusty-engine/pull/219) (plan), [#222](https://github.com/nstoilov99/crusty-engine/pull/222) (M20.1), [#224](https://github.com/nstoilov99/crusty-engine/pull/224) (M20.2), [#226](https://github.com/nstoilov99/crusty-engine/pull/226) (M20.3, M20.4) |
 | M21 | Claw, the scripting language | Editor/Data | M18.2 (the prototype: none) | 🚧 M21.1 done, the rest in Linear | [#65](https://github.com/nstoilov99/crusty-engine/pull/65) (M21.1) |
 | M22 | Traced light: what moves, glows and mirrors, for cards with ray tracing | Render/World | M20 | in Linear | |
 
@@ -858,14 +858,14 @@ exposure that adapts (M20.11); and two stages: M20 runs on every card, and M22 p
 | Relighting a sixteenth of the probes, and reading them | 0.41 / 0.45 |
 | Kept for the reflections | 0.35 |
 
-| One thread, a cell of the village | The spike | What M20.5 has to reach |
-|---|---|---|
-| 1 m apart, 27,278 probes | 15 s, or 4.9 s with the sun at one place | 2 s until it shows |
-| 2 m, 4,984 | 2.9 s | 0.35 s |
-| 4 m, 850 | 0.6 s | 0.1 s |
+| One thread of the build server, a cell of the village | The spike | Since M20.5, until it shows | The sun at all places after that |
+|---|---|---|---|
+| 1 m apart | 15 s, or 4.9 s with the sun at one place | 0.92 s, 22,957 probes | 1.64 s |
+| 2 m | 2.9 s | 0.17 s, 3,828 | 0.27 s |
+| 4 m | 0.6 s | 0.03 s, 504 | 0.04 s |
 
-Worst is the way across the cells' corners: at 20 m/s one comes each 4.5 s, and brings three cells of the first kind, nine of the second and thirteen of the third, about 115,000 probes that were not there. That is 10.5 s of work for three threads, which leaves them
-3 s for the sun's next step. The plan had 1 s for a near cell, and the spike shows no way there.
+Worst is the way across the cells' corners: at 20 m/s one comes each 4.5 s, and brings three cells of the first kind, nine of the second and thirteen of the third. That is 4.7 s of work until they show and another 7.9 s for the sun at all places, for three threads,
+without the reading of the cells. The village has 191,764 probes since M20.5, and not the 235,597 above: the spike kept about half of those that were under the ground.
 
 **Open, for the owner, before M20.6:** the room with a window does not hold "95% of its points off by at most 25% of the reference's mean", with no density that fits. Found: 84, 87 and 81% at 9, 12 and 15 h, with the sum 7% too dark to 5% too bright; 65% at 7 h
 and 52% at 17:30, which is 41% too bright; 61 to 63% under the sky alone, 21 to 30% too bright. Proposed: 75% of the points and the sum within 15% from 9 to 15 h; half of the points and the sum within 50% at 7, at 17:30 and under the sky alone; and the line as it was for M22, with ray tracing. Until the owner has said yes, the old line stands.
@@ -880,46 +880,19 @@ In the package the ground's probes alone would be 6.4 GB for the 8 km world. So 
 
 **Out of scope of the milestone:** M22, which has light that moving things block or bounce and the light of glowing materials (until then a room behind a door has the sky's light that it has with the door open); shadows of lamps; what the sun's own shadow lets through a thin wall; closer probes for houses that are props; mirrors; light shafts; clouds, moon and stars; a map of how much sky far ground sees, unless the streaming line needs it; a component to set the density of probes by hand.
 
-### M20.5 Probes: where they are, and what they see
-
-**Goal:** a cell gives its probes, and each one what it sees.
-
-**Scope:** as ADR 0009 chose.
-- Probes every 4 m in three layers above the ground. Around what is built, an entity of M20.1's list that stands more than a metre above the ground: 2 m apart in the cells up to two away, and 1 m in those nearer than 32 m to the camera, with a ring of 2 m around. Props and ground do not make a block closer, so a field of rocks stays cheap. The wider probes are every second of the closer ones, so what is there stays when a cell gets the closer ones. A probe inside something solid, or within 2 cm of a surface, is left out.
-- When a cell gets closer probes, what the wider ones have captured is kept.
-- For each captured place, which of the eight probes around it see it, worked out again where probes around it came or went, and how much of it the sun reaches: at one place in each direction first, and at all eight when there is time.
-- A tree that is fast, several rays or boxes at a time and in `f32`. The one of M20.1 stays as the reference that it is held against.
-- The capture on a worker: a pure function of the cell, what stands around it, and its colours. A ray that meets nothing in 192 m sees the sky.
-- A scene without a streamed world has the same cells of 64 m over what stands in it, all of them loaded.
-- When the pool is short, the farthest cells get fewer probes, never none, by a rule that gives the same in each run.
-
-**Out of scope:** light; the GPU; the streamer.
-
-**Depends on:** nothing.
-
-**Acceptance:**
-- The same cell gives the same bytes, in whatever order the workers finish, on Linux and Windows.
-- What a probe keeps is what going through every triangle gives for its directions, in all fixtures, with the paint of the ground.
-- No probe in the closed rooms sees the sky, at all three places on the grid.
-- On one thread of the build server a cell of the flight takes at most 0.1 s, and one of the village 0.35 s with probes 2 m apart and 2 s with 1 m, until it can show. So three threads are in time at 20 m/s, also while two others build. The sun at the other seven places takes at most twice as long again.
-- The fast tree and the one of M20.1 give the same hits for 100,000 seeded rays in each fixture, but for rays along an edge, and no ray gets through between two triangles.
-- The flight has at most 40,000 probes, and the village fits into the pool without the rule for a short one. A test takes the rule with a smaller pool.
-
-**Verify:** tests.
-
 ### M20.6 Light from the probes
 
 **Goal:** the picture has the sky's light as far as it gets there, and none behind a wall.
 
 **Scope:**
 - The pool on the GPU, with a fixed size and in parts that lavapipe can bind, and how a place finds its probes: a table of blocks of 4 m. The lighting pass has all four descriptor sets that Vulkan guarantees, so the pool goes into the frame's own.
-- The lighting pass reads the eight around a place, off the surface by its own normal, and leaves out those that do not see it. Where none of them does, there is no indirect light. At the edge of the closer probes both are mixed over a metre, as the spike jumped by up to 17% there. The light of M20.4 is only for what lies outside
+- The lighting pass reads the eight around a place, off the surface by its own normal, and leaves out those that do not see it. Where none of them does, there is no indirect light. At the edge of the closer probes both are mixed over a metre, as the spike jumped by up to 17% there, and as the last closer cubes of a cell can miss corners beside one that is less dense. The light of M20.4 is only for what lies outside
   of all loaded cells or above all probes, with a soft passage.
 - The sky's reflection is held back by how much sky the probes see in that direction, so metal and gloss in the closed room do not show it.
 - M20.4's table of the sky becomes pictures that the GPU filters. It costs 0.25 ms in the lighting pass, which reads up to 12 entries for a pixel and mixes them by hand.
 - A debug view for the irradiance, and `indirect_light` in the quality presets, on in the floor preset.
 - Moving meshes read the probes as all else does, and a particle once for itself. Without a `Sky`, the scene's two colours are what comes from outside.
-- Until M20.8 a streamed world has the probes around its start, all loaded before the picture.
+- Until M20.8 a streamed world has the probes around its start, all loaded before the picture. `still::read` no longer keeps the editor's save waiting while it works out colours.
 
 **Out of scope:** the sun and the lamps in the probes.
 

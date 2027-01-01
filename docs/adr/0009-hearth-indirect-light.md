@@ -79,8 +79,10 @@ What else was tried, each against the same reference:
 - **The capture is the narrow place, not the GPU.** The plan had 1 s for a cell of the village near the camera. The trial needs 15 s: 27,278 probes, 2.1 s for what they see and 11.5 s for the sun at
   eight places for each direction. It was built to be right and not fast, with a tree of `f64` that takes one ray at a time, 0.9 million in a second. At 20 m/s across the cells' corners three such cells come each 4.5 s, nine with probes 2 m apart and thirteen with 4 m.
   So M20.5 builds a tree for speed, keeps what the wider probes have captured already, and a cell shows with the sun at one place for each direction. That is as good outdoors; the other seven are for a small patch of sun in a room, and come when a thread is free. If that is not enough, the density falls.
+  M20.5 did so: 0.92 s for such a cell and 0.17 s with probes 2 m apart, with all that it needs to show, and 1.6 s more for the sun at all places. The density stays.
 - **The CPU has lasting work:** about 5 thread-seconds each time the sun has moved a step, with a full pool and the trial's tree (worked out from 1 million rays in a second). With steps of 1° that is half a thread while the sun is up, in a day of an hour.
   Where a game's day is shorter, the steps get longer: a sun that is 4° old changes the light outdoors by 0.4% in the mean, but by 53% at the worst point, where a shadow's edge has moved on.
+  With the tree of M20.5 it is about 1.1 s for one ray each (worked out from a cell's 0.13 s).
 - **The triangles of the loaded cells stay in memory** on the CPU as a tree for these rays.
 - Beyond 128 m a room is as bright as today: probes 4 m apart find no wall.
 - **What a frame lights is written beside the pool first,** 1 MB for a sixteenth of it, and copied in after. Otherwise a probe reads some of its neighbours before and some after their turn, and no two runs are the same. The trial did without.

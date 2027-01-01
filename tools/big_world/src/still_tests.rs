@@ -11,10 +11,10 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 /// The files of a world, as long as it lives.
-struct Folder(PathBuf);
+pub struct Folder(PathBuf);
 
 impl Folder {
-    fn new(cells: i32, change: Change, name: &str) -> Self {
+    pub fn new(cells: i32, change: Change, name: &str) -> Self {
         let folder = std::env::temp_dir().join(format!("{name}_{}", std::process::id()));
         for (path, bytes) in files(cells, change).expect("all made") {
             let file = folder.join(path);
@@ -24,11 +24,15 @@ impl Folder {
         Self(folder)
     }
 
-    fn still(&self, cells: &[IVec2]) -> Vec<Triangle> {
+    pub fn read(&self, cells: &[IVec2]) -> still::Still {
         let files = AssetFiles::in_folder(self.0.join("content"));
         let still = still::read(&files, SCENE, cells).expect("readable");
         assert!(still.missing.is_empty(), "{:?}", still.missing);
-        still.triangles
+        still
+    }
+
+    fn still(&self, cells: &[IVec2]) -> Vec<Triangle> {
+        self.read(cells).triangles
     }
 }
 

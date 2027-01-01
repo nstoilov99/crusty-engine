@@ -437,8 +437,10 @@ dependencies = [
  "cook",
  "game_shared",
  "glam 0.29.3",
+ "hearth",
  "image",
  "light_trace",
+ "rayon",
  "ron",
  "rust_engine",
  "serde",
@@ -2141,6 +2143,15 @@ checksum = "0bfb9eb618601c89945a70e254898da93b13be0388091d42117462b265bb3fad"
 dependencies = [
  "hash32",
  "stable_deref_trait",
+]
+
+[[package]]
+name = "hearth"
+version = "0.1.0"
+dependencies = [
+ "glam 0.29.3",
+ "light_trace",
+ "rayon",
 ]
 
 [[package]]

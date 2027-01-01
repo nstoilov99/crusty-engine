@@ -2455,6 +2455,20 @@ Hearth, the indirect light of M20, is held against a path tracer on the CPU. Not
 | The comparison | `deferred_renderer/tests/light.rs` | The scenes `closed_rooms`, `window_room` and `houses` at the five hours of the gate |
 | The village | `tools/big_world/src/village.rs` | 1,053 houses as entities in the middle 9 × 9 cells, for the times and the memory |
 
+### Probes: where they are and what they see (M20.5)
+
+`crates/hearth` works out what Hearth's probes need, cell by cell, on any thread. It knows nothing of the engine, and no frame uses it before M20.6. [ADR 0009](adr/0009-hearth-indirect-light.md) has the reasons.
+
+| Step | Where | What it does |
+|---|---|---|
+| The tree | `tree.rs` | Four boxes and four triangles at a time, in `f32`, watertight: 4 to 5 million rays each second on one thread. `light_trace::Tree` is the exact one that it is held against |
+| What is around | `scene.rs` | A `Part` is what one cell has of entities, or of ground and props, measured from the cell's corner. `Scene::around(cell, FAR)` gives the parts that a cell's rays can reach |
+| Where probes stand | `places.rs` | `Columns` has the ground and the top of what is built for each square metre; `Sites` the probes, in blocks of 4 × 4 × 4 m, and which cubes of 1, 2 or 4 m they are the corners of |
+| What they see | `capture.rs` | `Probes::new`: 64 directions, 8 bytes each. Given what the cell had before, it only looks for new places. `sun` at one place for each direction, or at eight; `seen_by` says which of the eight probes around a place see it, and `look_again` does it once more where probes changed |
+| How dense | `Apart::of`, `pool.rs` | By the distance to the camera. `share_out` takes probes from the farthest cells when the pool is short |
+
+A probe belongs to the cell that it stands in. So the last cubes of a cell have corners in the next one, and where that is less dense, some of them are missing.
+
 ### What a cell can carry (M16)
 
 For whoever fills cells with more: navigation and game content (M19), light probes (M20).

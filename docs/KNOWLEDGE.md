@@ -2054,6 +2054,16 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **The rocks of the test scenes are copies of the big world's.** A test in `tools/big_world` says so when that makes other ones.
 - **The camera path of the village is made by a test,** `the_camera_path_of_the_bench_goes_along_a_street`. When the village changes, the test fails with the new text of the file.
 
+## Probe Gotchas (M20.5)
+
+- **No sine, and no other function of the system's library,** in `crates/hearth`. Linux and Windows round them differently, and a cell has to give the same bytes on both. Roots and the four basic operations are exact. Two tests pin the bytes of cells by a hash:
+  when one fails on one system only, look for such a function.
+- **A ray starts at a multiple of 1/4096 m** (`Near::walk`). So it has the same numbers measured from two cells, and nothing gets through between the ground of both.
+- **Only a ray that goes up finds out that a probe is under the ground,** for the ground has no underside. The spike looked in any direction and kept half of them.
+- **An empty child of a box has to be masked out.** Its box from infinity to minus infinity is hit by every ray, as the test for a box swaps the two.
+- **The sun and the sky are as far as 192 m.** What is farther away throws no shadow on a captured place.
+- **`a_cell_is_ready_in_time` holds the times,** and only runs when asked: `cargo test -p big_world --lib a_cell_is_ready -- --ignored --nocapture`, on a computer that does nothing else.
+
 ## Sky Light Gotchas (M20.4)
 
 - **What is mirrored is one patch of the sky,** looked up once. That is off by 2 to 4% of the mean on average, and by as much as the whole mean for a smooth surface that
