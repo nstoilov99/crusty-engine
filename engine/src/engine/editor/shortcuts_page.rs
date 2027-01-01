@@ -245,23 +245,19 @@ fn shortcut(
         .resets_beside()
         .reset(is_own.then(|| words(default)))
         .show(ui, |ui| {
-            let count = chords.len().max(1);
+            let listening = (state.waiting == Some(action)).then_some(state.index.unwrap_or(0));
+            let count = chords.len().max(listening.unwrap_or(0) + 1);
             let width =
                 (ui.available_size().x.min(SLOT_W) - 8.0 * (count - 1) as f32) / count as f32;
             ui.set_spacing(8.0);
             let mut selected = None;
-            let mut all = false;
             for at in 0..count {
-                let waits = state.waiting == Some(action) && state.index.unwrap_or(0) == at;
-                if let Some(change) = slot(ui, action, &chords, at, waits, width, &mut all) {
-                    selected = Some((Some(at), change));
+                let waits = listening == Some(at);
+                if let Some(change) = slot(ui, action, &chords, at, waits, width) {
+                    selected = Some(change);
                 }
             }
-            if all {
-                Some((None, BindingChange::Listen))
-            } else {
-                selected
-            }
+            selected
         });
     ui.add_space(GAP);
     if let Some((at, pick)) = row.inner {
@@ -394,8 +390,7 @@ fn slot(
     at: usize,
     waits: bool,
     width: f32,
-    all: &mut bool,
-) -> Option<BindingChange> {
+) -> Option<(Option<usize>, BindingChange)> {
     let label = chords.get(at).map(Chord::label);
     let rect = ui.allocate(Vec2::new(
         width.min(ui.available_size().x),
@@ -424,12 +419,11 @@ fn slot(
             .data_remove::<Modifiers>(id.with("list").with("modifiers"));
     }
     if listen {
-        return Some(BindingChange::Listen);
+        return Some((Some(at), BindingChange::Listen));
     }
     let list = id.with("list");
     if enabled && Popup::is_open(ui, list) {
-        return choose(ui, list, rect, chords.get(at).copied(), chords.len(), all)
-            .map(BindingChange::Pick);
+        return choose(ui, list, rect, chords, at);
     }
     None
 }
@@ -438,10 +432,11 @@ fn choose(
     ui: &mut Ui,
     id: Id,
     anchor: Rect,
-    current: Option<Chord>,
-    count: usize,
-    all: &mut bool,
-) -> Option<Chord> {
+    chords: &[Chord],
+    at: usize,
+) -> Option<(Option<usize>, BindingChange)> {
+    let current = chords.get(at).copied();
+    let count = chords.len();
     let modifiers = id.with("modifiers");
     let mut mods = ui
         .ctx()
@@ -492,6 +487,7 @@ fn choose(
         mixed: false,
         rows: 8,
     };
+    let mut listen = None;
     let picked = list.show(ui, &picks, current.as_ref(), |ui, _| {
         ui.row(ui.style().metrics.control_height, |ui| {
             ui.set_spacing(12.0);
@@ -506,23 +502,29 @@ fn choose(
                 mods.set(flag, on);
             }
         });
-        if count > 1 {
+        if count == 1 {
+            if Button::add(ui, "Add Another Shortcut").show(ui).clicked {
+                listen = Some((Some(count), BindingChange::Listen));
+            }
+        } else if count > 1 {
             let label = if count == 2 {
                 "Replace both…"
             } else {
                 "Replace all…"
             };
-            *all = Button::new(label).show(ui).clicked;
+            if Button::new(label).show(ui).clicked {
+                listen = Some((None, BindingChange::Listen));
+            }
         }
     });
-    if *all {
+    if listen.is_some() {
         Popup::close(ui, id);
         ui.ctx_mut().clear_focus();
     }
     ui.ctx_mut().memory.data_insert(modifiers, mods);
     match picked {
-        Some(Picked::This(chord)) => Some(chord),
-        _ => None,
+        Some(Picked::This(chord)) => Some((Some(at), BindingChange::Pick(chord))),
+        _ => listen,
     }
 }
 
@@ -579,6 +581,26 @@ pub(super) fn hear(ui: &mut Ui, keymap: &mut Keymap, state: &mut Rebinding) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adding_back_a_cleared_alternative_checks_conflicts_before_appending() {
+        let mut keys = Keymap::default();
+        let mut state = Rebinding::default();
+        let redo = Action::REDO;
+        let first = keys.chords_for(redo)[0];
+        keys.set_chords(redo, vec![first]);
+        let before = keys.clone();
+        let save = keys.chords_for(Action::SAVE)[0];
+        state.change_one(&mut keys, redo, 1, BindingChange::Listen);
+        assert_eq!(state.waiting.take(), Some(redo));
+        assert_eq!(state.changed(&keys, redo, None), [first]);
+        apply_pick(&mut keys, &mut state, redo, BindingChange::Pick(save));
+        assert_eq!(keys, before);
+        assert_eq!(state.taken, Some((redo, save, Action::SAVE)));
+        let extra = Chord::plain(Key::F(20));
+        state.change_one(&mut keys, redo, 1, BindingChange::Pick(extra));
+        assert_eq!(keys.chords_for(redo), [first, extra]);
+    }
 
     #[test]
     fn editing_one_shortcut_preserves_the_other_and_never_duplicates_it() {
