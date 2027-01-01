@@ -481,6 +481,11 @@ user's UI scale, from `editor_scale` in `app.rs`) is the only place where they b
   the file, until you choose. Multiplayer uses the same actions, which `read_input` updates before it
   and before the schedule. The game turns the contexts `global` and `gameplay` on by name, and graphs find an
   action by its name, so a rename in the page does not reach them.
+- **A rename of an input is saved with the scenes that have it.** The closed ones are written together with the
+  input file, all or none, each with a line in the Console; the open ones get an undo step, after Stop if the game runs.
+  The file keeps the old names (`renamed`). A scene that still has one, since it was left out, closed without
+  saving or comes from another branch, is offered on the page with Update. So nothing keeps a list of what is to do:
+  `input_page/scene.rs` reads what the scenes say, overrides of instances too. Prefabs are only listed.
 - **Scene shortcuts are `Keymap` actions**, handled in `App::handle_shortcuts` after the panels
   are laid out, so it knows whether a field has the keys and does not ask `global_keys_free`,
   which runs before. Another document must not hand Undo or Delete on to the scene. The asset

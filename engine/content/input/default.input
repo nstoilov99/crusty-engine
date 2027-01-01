@@ -1,0 +1,34 @@
+(
+    actions: {
+        "dive": (
+            value_type: Digital,
+            triggers: [
+                ChordAction(
+                    action_name: "hop",
+                ),
+            ],
+            consumes_input: true,
+        ),
+        "hop": (
+            value_type: Digital,
+            consumes_input: true,
+        ),
+    },
+    contexts: [
+        (
+            name: "gameplay",
+            priority: 0,
+            entries: [
+                (
+                    action_name: "hop",
+                    bindings: [],
+                ),
+            ],
+        ),
+    ],
+    renamed: (
+        actions: {
+            "jump": "hop",
+        },
+    ),
+)

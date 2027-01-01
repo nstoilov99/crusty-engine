@@ -31,7 +31,7 @@ use super::input_page::{
 };
 use super::settings_crusty::scrolling;
 use super::settings_rows::{below, choice, group_is_open, label_toggles};
-use crate::engine::input::enhanced_action::{EnhancedBinding, InputActionSet};
+use crate::engine::input::enhanced_action::{EnhancedBinding, InputActionSet, Renamed};
 use crate::engine::input::input_file::INPUT_FILE;
 use crate::engine::input::value::InputValueType;
 use crate::engine::utils::file_manager::{reveal, REVEAL_LABEL};
@@ -162,10 +162,9 @@ pub(super) fn draw_input_page(ui: &mut Ui, area: Rect, page: &mut InputPage, ico
                             let repair = !crate::engine::scene::is_prefab(path);
                             if other_file(ui, path, Some(old)) {
                                 if repair {
-                                    page.rename = Some(InputRename {
+                                    page.repair = Some(InputRename {
                                         scene: Some(path.clone()),
-                                        from: usage.from.clone(),
-                                        to: name.clone(),
+                                        names: Renamed::one(&usage.from, name),
                                     });
                                 } else {
                                     page.open_file = Some(path.clone());
@@ -205,12 +204,15 @@ impl super::settings_crusty::SettingsState {
     /// Only after the scene command succeeded. A later edit or undo clears the message.
     pub fn input_repaired(&mut self, rename: &InputRename, state: super::commands::State) {
         let Some(path) = &rename.scene else { return };
-        let (Selected::Action(old) | Selected::Context(old)) = &rename.from;
+        let names = rename.names.actions.iter().chain(&rename.names.contexts);
+        let Some((old, new)) = names.into_iter().next() else {
+            return;
+        };
         let scene = scene_title(path.rsplit('/').next().unwrap_or(path));
         let text = format!(
             "“{}” is “{}” in {scene} now",
             pretty_name(old),
-            pretty_name(&rename.to)
+            pretty_name(new)
         );
         self.input.repaired = Some((path.clone(), state, text));
     }
@@ -380,22 +382,21 @@ fn inline_name(ui: &mut Ui, page: &mut InputPage, row: &Selected) {
                     .iter()
                     .any(|path| !crate::engine::scene::is_prefab(path))
             {
+                let text = "Rename in scenes when saving settings";
+                let font = ui.style().fonts.body;
+                let width = ui.available_size().x - 28.0;
+                let shown = ui.painter().elide(text, font, width, Elide::Middle);
+                ui.name_next("Rename there too");
+                let check = Checkbox::new(&mut users.rename, shown).show(ui);
+                if check.hovered {
+                    show_tooltip_for(
+                        ui,
+                        check.rect,
+                        &format!("Save updates closed scene files and adds an undo step to open scenes.\n{}", users.open.join("\n")),
+                    );
+                }
                 if users.playing {
-                    Note::new("Stop the game to rename in scenes.").show(ui);
-                } else {
-                    let text = "Rename in scenes when saving settings";
-                    let font = ui.style().fonts.body;
-                    let width = ui.available_size().x - 28.0;
-                    let shown = ui.painter().elide(text, font, width, Elide::Middle);
-                    ui.name_next("Rename there too");
-                    let check = Checkbox::new(&mut users.rename, shown).show(ui);
-                    if check.hovered {
-                        show_tooltip_for(
-                            ui,
-                            check.rect,
-                            &format!("Save updates closed scene files and adds an undo step to open scenes.\n{}", users.open.join("\n")),
-                        );
-                    }
+                    Note::new("Open scenes follow when the game stops.").show(ui);
                 }
             }
             for path in &users.other {

@@ -60,12 +60,7 @@ pub enum ProjectPage {
 /// All that a page of Editor Preferences changes, for one step of undo.
 type Prefs = (EditorPrefs, Keymap, VSyncMode);
 /// The same of Project Settings.
-type Project = (
-    ProjectConfig,
-    InputActionSet,
-    Vec<super::input_page::scene::Rename>,
-    Vec<super::input_page::RemainingUse>,
-);
+type Project = (ProjectConfig, (InputActionSet, super::input_page::Ids));
 
 #[derive(Clone, Copy, PartialEq)]
 enum Reset {
@@ -120,12 +115,7 @@ pub struct SettingsState {
 
 impl SettingsState {
     fn project_step(&self) -> Project {
-        (
-            self.project.clone(),
-            self.input.edited().clone(),
-            self.input.renames.clone(),
-            self.input.remaining.clone(),
-        )
+        (self.project.clone(), self.input.step())
     }
 
     /// Open Editor Preferences at the shortcuts. What was searched for before would hide
@@ -147,6 +137,10 @@ impl SettingsState {
     pub fn open_project(&mut self, page: ProjectPage) {
         self.project_page = page as usize;
         self.open_project_window();
+    }
+
+    pub(super) fn shows_input(&self) -> bool {
+        self.project_open && self.project_page == ProjectPage::Input as usize
     }
 
     /// Follow the field even when the unsaved page differs from the game.
@@ -274,9 +268,9 @@ impl SettingsState {
         self.project.text()
     }
 
-    /// The same of the file of the input actions.
+    /// The edits of the input actions, for [`restore_input`](Self::restore_input).
     pub fn input_text(&self) -> ron::Result<String> {
-        input_file::text_of(self.input.edited())
+        input_file::text_of(&self.input.copy())
     }
 
     /// Takes over a copy of the project's settings, as an edit that is not saved.
@@ -288,7 +282,7 @@ impl SettingsState {
     /// The same with one of the input actions.
     pub fn restore_input(&mut self, text: &str) -> Result<(), String> {
         let set = content_format::read(text.as_bytes()).map_err(|e| e.to_string())?;
-        *self.input.edited_mut() = set;
+        self.input.restore_copy(set);
         Ok(())
     }
 
@@ -986,7 +980,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
         .project_history
         .previous()
         .filter(|(project, ..)| *project == state.project)
-        .and_then(|(_, input, ..)| state.input.missing_after_rename(input));
+        .and_then(|(_, (input, _))| state.input.missing_after_rename(input));
     if state.input.naming.is_some() || state.input.deleting.is_some() {
         input_page_dialogs(ui, &mut state.input, ctx.icons);
     } else if state.plugins.pending_cascade.is_some() {
@@ -1022,7 +1016,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
         if rows.found_nothing() {
             nothing_found(ui, shell.content, &mut state.project_search);
         }
-        if state.project != now.0 || state.input.edited() != &now.1 {
+        if state.project != now.0 || *state.input.edited() != now.1 .0 {
             errors = state.project_errors();
         }
         step = step.or(project_footer(ui, shell.footer, state, &ctx, &errors));
@@ -1041,12 +1035,7 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
         }
         opens_prefs = rows.opens_other;
     });
-    if state
-        .input
-        .rename
-        .as_ref()
-        .is_some_and(|it| it.scene.is_some())
-    {
+    if state.input.repair.is_some() {
         open = false;
     }
     if let Some(file) = state.input.open_file.take() {
@@ -1080,11 +1069,9 @@ pub fn project_settings_window(ui: &mut Ui, state: &mut SettingsState, mut ctx: 
     // A binding that waits is not there yet.
     let goes_on = open && step.is_none() && (is_changing(ui) || state.is_listening());
     state.project_history.follow(&now, goes_on);
-    if let Some((project, input, renames, remaining)) =
-        step.and_then(|back| state.project_history.step(back))
-    {
+    if let Some((project, input)) = step.and_then(|back| state.project_history.step(back)) {
         state.project = project;
-        state.input.restore(input, renames, remaining);
+        state.input.restore(input);
     }
 }
 
