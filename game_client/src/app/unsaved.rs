@@ -35,6 +35,8 @@ impl DirtyScene {
 
 /// Unsaved items a dialog names before it only counts the rest.
 const LISTED: usize = 8;
+/// What the files of the settings window are listed under.
+const SETTINGS: &str = "Project Settings";
 
 fn dirty_keys<T>(
     kind: SecondaryWindowKind,
@@ -82,10 +84,16 @@ pub(super) fn settings_files(
 ) -> impl Iterator<Item = UnsavedItem> {
     let is_open = settings.project_open;
     settings.unsaved_files().map(move |file| UnsavedItem {
-        text: format!("Project Settings: {file}"),
-        name: "Project Settings".to_string(),
+        text: format!("{SETTINGS}: {file}"),
+        name: SETTINGS.to_string(),
         show: (!is_open).then_some(MenuAction::OpenProjectSettings),
     })
+}
+
+/// Whether [`settings_files`] gave it. The words of all others begin with another kind.
+pub(super) fn is_settings_file(item: &UnsavedItem) -> bool {
+    let kind = item.text.split_once(": ").map(|(kind, _)| kind);
+    kind == Some(SETTINGS)
 }
 
 impl App {

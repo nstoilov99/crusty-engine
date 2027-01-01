@@ -5246,7 +5246,7 @@ impl App {
                     settings_crusty::project_settings_window(ui, settings, ctx);
                 }
                 // Project Settings can change both files in the window above.
-                unsaved.retain(|item| !matches!(item.show, Some(MenuAction::OpenProjectSettings)));
+                unsaved.retain(|item| !unsaved::is_settings_file(item));
                 unsaved.extend(unsaved::settings_files(settings));
                 let saves_settings =
                     settings.project_open || (scene_in_front && settings.project_dirty());
