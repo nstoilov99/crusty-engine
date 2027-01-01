@@ -5871,7 +5871,7 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **`OnlinePlayer` and `active_cast_of`** in `game_client_net` name somebody by the bare `entity_id`. That is enough for one connection; M17.3, which has several, gives them the `NetId`.
 
 ### M17.3 Seeing across a seam
-**Status:** ✅ **Complete** (2026-12-31), in [#212](https://github.com/nstoilov99/crusty-engine/pull/212) (what the others need), [#213](https://github.com/nstoilov99/crusty-engine/pull/213) (the links) and [#@PR3@](https://github.com/nstoilov99/crusty-engine/pull/@PR3@) (the load tests). Closes CRU-179.
+**Status:** ✅ **Complete** (2026-12-31), in [#212](https://github.com/nstoilov99/crusty-engine/pull/212) (what the others need), [#213](https://github.com/nstoilov99/crusty-engine/pull/213) (the links) and [#214](https://github.com/nstoilov99/crusty-engine/pull/214) (the load tests). Closes CRU-179.
 
 **Goal:** a player near a border sees the other side as if there were none.
 
@@ -5882,8 +5882,8 @@ collision and at times the ground. That is not the gate's number, which counts o
 - **Each connection has its own clock,** used for everything that comes from it.
 - **A neighbour that goes away takes its players with it,** and the player's own session goes on.
 - **All connections of a process share one runtime.** Before, each had a thread of its own, and to drop one stopped the game.
-- **`cargo xtask server-gate seam-250` and `seams-500`** run several zones, and say how old the players beyond a border are, for how long one is missing,
-  and whether one is there twice.
+- **`cargo xtask server-gate seam-250` and `seams-500`** run several zones, and say how old the players beyond the worst border are. `seam-250`, where everybody
+  sees everybody, also says for how long one was out of sight and whether one was there twice; `seams-500`, whether links open and close over each border.
 - **`cargo xtask fill-collision` is `fill-world`.**
 
 **Decisions**
@@ -5899,9 +5899,9 @@ collision and at times the ground. That is not the gate's number, which counts o
 | Pacing along a border opens and closes nothing | ✅ Live, the same |
 | A neighbour that goes away or refuses the login, and comes back | ✅ Live, the same, with a proxy between client and server |
 | Two game clients on two sides, by script | ✅ Live on the agent machine, on virtual screens: each shows both characters, and one walks in both windows |
-| 250 bots around one border: age of the others p95 at most 250 ms | ✅ `server-gate seam-250`, 5 minutes on the agent machine: 51 ms. Nobody was missing for longer than 204 ms, which is one look, or was there twice |
-| 500 bots along the borders of four zones: late inputs at most 1% | ✅ `server-gate seams-500`, 5 minutes, the same: 0%. Links were opened 3,240 times, and the players behind them were there after 52 ms (p95) and at most 99 ms. Server 2.0 cores and 1,366 MiB, bots 4.9 cores. No second computer is needed |
-| `uniform-250` as before | @UNIFORM@ |
+| 250 bots around one border: age of the others p95 at most 250 ms | ✅ `server-gate seam-250`, 5 minutes on the agent machine: 51 ms over the worst border. At most 204 ms between two sights of somebody (a bot looks five times a second), and nobody was there twice. Server 0.7 cores and 539 MiB, bots 1.7 cores and 1,110 MiB |
+| 500 bots along the borders of four zones: late inputs at most 1% | ✅ `server-gate seams-500`, 5 minutes, the same: 0%. Age over the worst border 53 ms (p95), and over the rarest one links were opened 183 and closed 188 times. A link was usable 51 ms (p95) and at most 88 ms after it was wanted. Server 2.0 cores and 1,297 MiB, bots 4.9 cores and 3,780 MiB. No second computer is needed |
+| `uniform-250` as before | ✅ 3 minutes each, before and after: `move_tick` p95 5.31 ms both times, round trip p95 8.8 and 8.6 ms, server 0.5 cores both times |
 | Over a real network, with real delays | **Not run** |
 
 **Deferred ledger**
