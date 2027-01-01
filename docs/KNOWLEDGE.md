@@ -2103,11 +2103,11 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
 - **The grid, debug lines and outline have no jitter, and the scene's depth has.** They are
   drawn over the finished picture, without a depth attachment, with
   `frame.still_clip_from_relative`. What the scene hides of them they ask `scene_depth.glsl`.
-  While there is a jitter it is bound to a depth of its own, drawn without
-  (`still_depth_pass.rs`): the meshes once more, only for frames that draw something over
-  them. No depth that is made up from the jittered texels will do, as at the edge of a
-  surface the texel is of one side in one frame and of the other in the next. A new pass over
-  the picture reads the same set.
+  While there is a jitter, or the scene has fewer pixels, it is bound to a depth of its own,
+  drawn without either (`still_depth_pass.rs`): the meshes once more, only for frames that
+  draw something over them. No depth that is made up from the jittered texels will do, as at
+  the edge of a surface the texel is of one side in one frame and of the other in the next. A
+  new pass over the picture reads the same set.
 
 ## Anti-aliasing Gotchas (M16.14)
 
@@ -2123,6 +2123,13 @@ Save the `EntityGuid` of the entity, never a `hecs::Entity` and never a name.
   gone. Particles write how bright they are into the alpha, and the mean counts less there.
 - **What reads the scene's depth or velocity after the scene gets them with the jitter.** The
   resolved picture has none.
+- **A pass has to say which of the two sizes it means** (M16.15): `render_size` is that of the
+  scene and its depth, `output_size` that of the picture. Below 100% they differ, by a ratio
+  that is not quite the same in x and y, since both are rounded. What is drawn over the picture
+  reads a depth of the output size (`still_depth_pass.rs`).
+- **A pixel at 67% sees a texel near it in fewer frames,** so what is kept for a number of
+  frames has to be kept for longer. With the wire's memory as at 100% a thin wire had 62 to 75%
+  of its light, and with it by the share of texels 76 to 94%.
 - **Captures without `anti_aliasing: true` run with `--no-anti-aliasing`,** so that a golden of
   another pass does not change with the resolve. With it a picture depends on the frames
   before it: give the scenario at least 32.

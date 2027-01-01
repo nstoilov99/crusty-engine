@@ -22,8 +22,8 @@ use super::play_mode::PlayView;
 use super::sculpt_mode::{brush, BrushInput, Ground, SculptMode};
 use super::viewport::{
     CameraControlMode, EditorCamera, GizmoHandler, GizmoInteractionResult, GizmoOrientation,
-    Shading, ToolMode, ViewportSettings, GRID_SNAP_RANGE, GRID_SNAP_VALUES, ROTATION_SNAP_RANGE,
-    ROTATION_SNAP_VALUES, SCALE_SNAP_RANGE, SCALE_SNAP_VALUES,
+    Shading, ToolMode, ViewportSettings, GRID_SNAP_RANGE, GRID_SNAP_VALUES, RENDER_SCALE_VALUES,
+    ROTATION_SNAP_RANGE, ROTATION_SNAP_VALUES, SCALE_SNAP_RANGE, SCALE_SNAP_VALUES,
 };
 use super::viewport_compass_crusty::{self as viewport_compass, compass};
 use super::widgets::bar_button;
@@ -819,7 +819,7 @@ fn view_button(icons: &HashMap<String, TextureId>) -> Button {
         .icon_tint(own_colors(false))
         .caret()
         .ghost()
-        .tooltip("Shading, and what is drawn over the scene")
+        .tooltip("Shading, render scale, and what is drawn over the scene")
 }
 
 /// The View button and its menu: how the scene is drawn, and what is drawn
@@ -842,6 +842,11 @@ fn view_menu(
             ui.menu_radio("Lit", &mut settings.shading, Shading::Lit);
             if can_show_wireframe {
                 ui.menu_radio("Wireframe", &mut settings.shading, Shading::Wireframe);
+            }
+            ui.menu_group_header("Render scale");
+            for &percent in RENDER_SCALE_VALUES {
+                let picked = &mut settings.render_scale_percent;
+                ui.menu_radio(&format!("{percent}%"), picked, percent);
             }
             ui.menu_group_header("Show");
             ui.menu_check("Grid", Some("G"), &mut settings.grid_visible);

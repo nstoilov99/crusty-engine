@@ -18,6 +18,6 @@ pub use gizmo_handler::{GizmoHandler, GizmoInteractionResult};
 pub use pick::{in_box, pick, PickGeometry, PickSource};
 pub use settings::{
     GizmoMode, GizmoOrientation, Shading, ToolMode, ViewportSettings, CAMERA_SPEED_VALUES,
-    GRID_SNAP_RANGE, GRID_SNAP_VALUES, ROTATION_SNAP_RANGE, ROTATION_SNAP_VALUES, SCALE_SNAP_RANGE,
-    SCALE_SNAP_VALUES,
+    GRID_SNAP_RANGE, GRID_SNAP_VALUES, RENDER_SCALE_VALUES, ROTATION_SNAP_RANGE,
+    ROTATION_SNAP_VALUES, SCALE_SNAP_RANGE, SCALE_SNAP_VALUES,
 };
