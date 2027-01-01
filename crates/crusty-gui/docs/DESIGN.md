@@ -187,7 +187,7 @@ rows share, and 24px at the end for the way back.
 - A value that is not the default has its label in `text` and the arrow back, always in sight:
   `.reset(Some("0.5"))`. In the Inspector it is dim until the pointer is in the row. No dot and no outline: dots are for tabs and pages. The way back
   to the prefab or to the parent has the same picture: the tooltip says to what. In a wide window with fields of different
-  widths the arrow stands 8 px after its field: `.resets_beside()`.
+  widths the arrow stands 6 px after its field: `.resets_beside()`.
 - Something is wrong: `.note(Some(Note::new("This name is taken").warning().button(Some("Use the
   other"))))` gives the field the icon, the words and the button below it, and no edge: orange is
   the field that is typed in, yellow what is selected. `Note::blocking(true)` is a problem that

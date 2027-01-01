@@ -14,15 +14,17 @@ pub(crate) const NO_ROOM: UiOptions = UiOptions {
     spacing: 0.0,
 };
 
-/// At the end of a row, for the way back.
-const END_W: f32 = 24.0;
+/// At the end of a row, for the way back. The Inspector's rows (`row_layout::End`) use the
+/// same column, so it is theirs too.
+pub const END_W: f32 = 24.0;
 /// Before it, where it [stands beside the field](FormRow::resets_beside).
 const RESET_GAP: f32 = 6.0;
 /// From the end of such a field to what comes after the way back.
 pub const RESET_BESIDE_W: f32 = RESET_GAP + END_W;
 
-/// The line of a label that stands above its field.
-const LABEL_ABOVE_H: f32 = 20.0;
+/// The line of a label that stands above its field, where the column is too narrow for it to
+/// stand beside. The Inspector's rows use the same.
+pub const LABEL_ABOVE_H: f32 = 20.0;
 
 /// How wide the labels are in rows of this width. The Inspector has the same column.
 pub fn label_width(row: f32) -> f32 {

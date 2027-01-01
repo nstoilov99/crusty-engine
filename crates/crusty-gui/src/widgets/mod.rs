@@ -58,7 +58,9 @@ pub use drag_value::{
     in_groups, quantity, unit_suffix, with_unit_of,
 };
 pub use empty_state::EmptyState;
-pub use form::{FormRow, FormRowOutput, RESET_BESIDE_W, field_pair, label_width};
+pub use form::{
+    END_W, FormRow, FormRowOutput, LABEL_ABOVE_H, RESET_BESIDE_W, field_pair, label_width,
+};
 pub use grid::{Grid, GridUi};
 pub use image::{Image, ImageButton};
 pub use key_caps::{HintStrip, KeyCaps};
