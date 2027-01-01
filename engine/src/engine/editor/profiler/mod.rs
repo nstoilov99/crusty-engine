@@ -7,6 +7,7 @@
 //! `scope_colors` submodules stay because the crusty views read them.
 
 pub(crate) mod budget;
+pub(crate) mod call_tree;
 mod collector;
 pub(crate) mod data;
 pub(crate) mod scope_colors;

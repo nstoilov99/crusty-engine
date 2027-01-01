@@ -1,8 +1,6 @@
-//! Profiler panel rendered with crusty-gui.
-//!
-//! Toolbar, frame history and flamegraph follow the reference design; Table
-//! and Budget views are redesigned (user-approved deviation). Settings /
-//! Info / Tracy popups are real floating windows.
+//! Profiler panel rendered with crusty-gui: one bar of tools, a strip with the recorded frames,
+//! and below it the chosen frame as a flamegraph, a table or against its budgets. Settings,
+//! help and Tracy are windows.
 
 use super::dialogs_crusty::dialog_window;
 use super::hints::leave_hints;
@@ -13,18 +11,18 @@ use crusty_gui::input::{Key, Modifiers};
 use crusty_gui::math::{Color, Pos2, Rect, Rounding, Vec2};
 use crusty_gui::paint::TextureId;
 use crusty_gui::paint::{PaintCmd, Painter};
-use crusty_gui::style::Style;
 use crusty_gui::text::{Elide, FontFamily};
 use crusty_gui::widgets::{
-    group_digits, paint_chevron, show_tooltip_for, Button, ButtonBar, ChevronDirection, ComboBox,
-    DragValue, EmptyState, FormRow, HintStrip, KeyCaps, Label, Popup, ScrollArea, SearchField,
-    SectionTitle, SelectableValue, Tooltip,
+    context_menu_for, group_digits, marked_text, paint_chevron, show_tooltip_for, Button,
+    ButtonBar, ChevronDirection, ComboBox, DragValue, EmptyState, FormRow, HintStrip, KeyCaps,
+    Label, Popup, ScrollArea, SearchField, SectionTitle, SelectableValue, Tooltip,
 };
 use std::collections::HashMap;
 
+use super::profiler::call_tree::{CallRow, TreeView};
 use super::profiler::data::{
     FrameHistoryMode, FrameStatistics, ProfileFrame, ProfileScope, ProfilerSettings, ProfilerState,
-    ProfilerView, ScopeStats, SortColumn, SortDirection,
+    ProfilerView, SortColumn, SortDirection,
 };
 use super::profiler::scope_colors::scope_category;
 use super::profiler::{budget, ProfilerPanel};
@@ -53,11 +51,54 @@ fn time_color(is_over: bool, else_: Color) -> Color {
     }
 }
 
-/// The colour of the time of a call: yellow for one that is slow, though within its budget.
-fn call_color(ms: f64, budget: f64, slow: f32, else_: Color) -> Color {
-    match ms > f64::from(slow) && ms <= budget {
-        true => Palette::invariant_status().warning,
-        false => time_color(ms > budget, else_),
+/// How long a call took. One that is slow, though within its budget, has the sign of a warning
+/// before its time: yellow is for what is selected.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pace {
+    Fine,
+    Slow,
+    Over,
+}
+
+impl Pace {
+    fn of(ms: f64, budget: f64, slow: f32) -> Self {
+        match ms {
+            _ if ms > budget => Self::Over,
+            _ if ms > f64::from(slow) => Self::Slow,
+            _ => Self::Fine,
+        }
+    }
+}
+
+/// Of the sign of a slow call, and the gap after it.
+const SIGN: f32 = 12.0;
+const SIGN_GAP: f32 = 4.0;
+
+/// The time of a call in a column that ends at the right of `cell`. Behind it a bar for its
+/// part of the frame.
+fn paint_time(ui: &mut Ui, cell: Rect, ms: f64, share: f64, pace: Pace, else_: Color) {
+    let style = ui.style();
+    let (font, mono) = (style.fonts.body, FontFamily::Mono);
+    let sign = ui.ctx().icons.warning;
+    let mut p = ui.painter();
+    let whole = cell.width() - 6.0;
+    let bar = Rect::from_min_max(
+        Pos2::new(
+            cell.max.x - 3.0 - whole * share.clamp(0.0, 1.0) as f32,
+            cell.min.y + 2.0,
+        ),
+        Pos2::new(cell.max.x - 3.0, cell.max.y - 2.0),
+    );
+    p.rect_filled(bar, style.rounding.small, style.palette.hover);
+    let text = duration_text(ms);
+    let left = cell.max.x - 6.0 - p.measure_text_family(&text, font, None, mono).x;
+    let color = time_color(pace == Pace::Over, else_);
+    let at = Pos2::new(left, text_y(cell, font));
+    p.text_family(at, &text, font, color, None, mono);
+    if let (Pace::Slow, Some(sign)) = (pace, sign) {
+        let center = Pos2::new(left - SIGN_GAP - SIGN * 0.5, cell.center().y);
+        let place = Rect::from_center_size(center, Vec2::splat(SIGN));
+        p.image(place, sign, Color::WHITE);
     }
 }
 
@@ -74,6 +115,12 @@ fn text_y(rect: Rect, font: f32) -> f32 {
     rect.min.y + (rect.height() - font * 1.25) * 0.5
 }
 
+/// A part of the panel that draws from edge to edge.
+const BARE: UiOptions = UiOptions {
+    padding: Vec2::ZERO,
+    spacing: 0.0,
+};
+
 // ── entry point ─────────────────────────────────────────────────────────────
 
 /// Draw the profiler into the dock tab's content rect (physical pixels).
@@ -84,176 +131,117 @@ pub fn profiler_panel(
     icons: &HashMap<String, TextureId>,
 ) {
     panel.update();
-    // Historical scale factor; kept at 1.0 for the pure-crusty path where
-    // `pixels_per_point == 1.0`. Internal code still multiplies by `s` so its
-    // pixel constants line up with the historical points-based reference.
-    let s = 1.0_f32;
-    let rect = tab_rect;
     let opts = UiOptions {
-        padding: Vec2::new(8.0 * s, 0.0),
+        padding: Vec2::new(8.0, 0.0),
         spacing: 0.0,
     };
-    ui.run_at(
-        rect,
-        Direction::TopDown,
-        Id::new("engine_profiler_panel"),
-        opts,
-        |ui| {
-            if !puffin::are_scopes_on() {
-                disabled_screen(ui);
-                return;
-            }
-            let state = &mut panel.state;
-
-            if ui.contains_pointer(rect)
-                && ui.ctx().memory.focused_widget.is_none()
-                && ui.ctx().input.modifiers.is_empty()
-                && ui.ctx().input.key_pressed(Key::Space)
-            {
-                state.toggle_pause();
-            }
-
-            let row = ui.style().metrics.control_height + 4.0;
-            if rect.width() < NARROW {
-                side_rows(ui, state, icons, rect.height(), row);
-            } else {
-                rows(ui, state, icons, rect.height(), row);
-            }
-
-            if state.frame_history.is_empty() {
-                let rect = Rect::from_min_max(ui.cursor(), ui.available().max);
-                let mut empty = EmptyState::new("No frames captured");
-                if state.is_paused {
-                    empty = empty.button(Button::new("Resume Recording"));
-                }
-                if empty.show(ui, rect) {
-                    state.toggle_pause();
-                }
-            } else {
-                match state.current_view {
-                    ProfilerView::Flamegraph => flamegraph(ui, s, state),
-                    ProfilerView::Table => table_view(ui, s, state),
-                    ProfilerView::Budget => budget_view(ui, s, state),
-                }
-            }
-            settings_popup(ui, state);
-            info_popup(ui, state);
-            tracy_popup(ui, state);
-        },
-    );
+    let id = Id::new("engine_profiler_panel");
+    ui.run_at(tab_rect, Direction::TopDown, id, opts, |ui| {
+        if !puffin::are_scopes_on() {
+            disabled_screen(ui);
+            return;
+        }
+        let state = &mut panel.state;
+        let has_space = ui.contains_pointer(tab_rect)
+            && ui.ctx().memory.focused_widget.is_none()
+            && ui.ctx().input.modifiers.is_empty()
+            && ui.ctx().input.key_pressed(Key::Space);
+        if has_space {
+            state.toggle_pause();
+        }
+        recording(ui, state, icons, tab_rect.height());
+        undo_clear(ui, state, tab_rect);
+        settings_popup(ui, state);
+        info_popup(ui, state);
+        tracy_popup(ui, state);
+    });
 }
 
-/// Under this width the panel is at the side of the window: one row of tools, and the views
-/// in a list.
-const NARROW: f32 = 620.0;
-/// The least height of the history of frames with its caption and the gap below it, and the
-/// most it gets.
-const HISTORY: (f32, f32) = (52.0, 84.0);
-/// Its caption, and what keeps it apart from the ruler of the calls below it.
-const HISTORY_CAPTION: f32 = 16.0;
-const HISTORY_GAP: f32 = 8.0;
-
-/// How high the history of frames is in a panel that is `height` high and has `rows` of
-/// tools. Nothing where the timeline would lose its hints and lanes for it: there the
-/// history is in the row of the frame.
-fn history_height(height: f32, rows: f32) -> f32 {
-    let room = height - rows - MIN_GRAPH_HEIGHT;
-    if room >= HISTORY.0 {
-        room.min(HISTORY.1)
+fn recording(
+    ui: &mut Ui,
+    state: &mut ProfilerState,
+    icons: &HashMap<String, TextureId>,
+    height: f32,
+) {
+    let width = ui.available_size().x;
+    let row = ui.style().metrics.control_height + 4.0;
+    let is_wide = width >= ONE_BAR;
+    let bars = if is_wide { row } else { 2.0 * row };
+    let strip = strip_height(height - bars, height);
+    let graph = Graph {
+        width: graph_width(width),
+        height: height - bars - strip - RULER,
+        has_list: graph_width(width) < width,
+    };
+    if is_wide {
+        ui.row(row, |ui| bar(ui, state, icons, graph));
     } else {
-        0.0
+        ui.row(row, |ui| frame_bar(ui, state, icons));
+        ui.row(row, |ui| view_bar(ui, state, graph));
+    }
+    if state.frame_history.is_empty() {
+        let rect = Rect::from_min_max(ui.cursor(), ui.available().max);
+        let mut empty = EmptyState::new("No frames captured");
+        if state.is_paused {
+            empty = empty.button(Button::new("Resume Recording"));
+        }
+        if empty.show(ui, rect) {
+            state.toggle_pause();
+        }
+        return;
+    }
+    if strip > 0.0 {
+        let band = ui.allocate(Vec2::new(width, strip));
+        let chart = Rect::from_min_max(
+            band.min + Vec2::new(0.0, STRIP_GAPS.0),
+            band.max - Vec2::new(0.0, STRIP_GAPS.1),
+        );
+        frame_strip(ui, state, chart, !is_wide);
+    }
+    match state.current_view {
+        ProfilerView::Flamegraph => flamegraph(ui, state, graph),
+        ProfilerView::Table => table_view(ui, state),
+        ProfilerView::Budget => budget_view(ui, state),
     }
 }
 
-/// The room of the timeline, for what is done to it from a row above it.
+/// From this width on one bar has all tools. A narrower panel, as one at the side of the
+/// window, has two: the frame, and how it is shown.
+const ONE_BAR: f32 = 880.0;
+
+/// How high the strip of frames is in a low dock and in a higher one, and the gaps above and
+/// below it.
+const STRIP: (f32, f32) = (32.0, 56.0);
+const STRIP_GAPS: (f32, f32) = (2.0, 6.0);
+/// Below this height of the panel a dock with its tabs is lower than 340 px.
+const LOW: f32 = 310.0;
+
+/// The height of the strip with its gaps, or nothing where two threads would lose their calls
+/// for it. `room`: below the bars of a panel that is `height` high.
+fn strip_height(room: f32, height: f32) -> f32 {
+    let strip = if height < LOW { STRIP.0 } else { STRIP.1 };
+    let strip = strip + STRIP_GAPS.0 + STRIP_GAPS.1;
+    let two_threads = RULER + 2.0 * (HEADER + LANE + LANE_GAP);
+    match room - strip >= two_threads {
+        true => strip,
+        false => 0.0,
+    }
+}
+
+/// The room of the lanes, for what is done to them from a bar above them.
 #[derive(Clone, Copy)]
 struct Graph {
-    /// As wide as the lanes are, with their margin.
     width: f32,
     height: f32,
-    /// One lane for each thread.
-    compact: bool,
+    /// The list of calls is at their right.
+    has_list: bool,
 }
 
 impl Graph {
     /// The width in which the calls are drawn.
     fn content(&self) -> f32 {
-        let margin = if self.compact { SUMMARY_LABEL } else { 8.0 };
-        (self.width - margin).max(1.0)
+        (self.width - LANES_LEFT).max(1.0)
     }
-}
-
-/// The two rows of a panel that is as wide as the window: what is shown, and then the frame
-/// that is chosen. Below them the history of frames, where there is room for it.
-fn rows(
-    ui: &mut Ui,
-    state: &mut ProfilerState,
-    icons: &HashMap<String, TextureId>,
-    height: f32,
-    row: f32,
-) {
-    let width = ui.available_size().x;
-    let history = history_height(height, 2.0 * row);
-    let below = height - 2.0 * row - history;
-    let compact = below < MIN_GRAPH_HEIGHT;
-    let beside = !compact && graph_width(width) < width;
-    let graph = Graph {
-        width: if beside { graph_width(width) } else { width },
-        height: below,
-        compact,
-    };
-    ui.row(row, |ui| view_row(ui, state, icons, graph, !beside));
-    if state.frame_history.is_empty() {
-        return;
-    }
-    ui.row(row, |ui| frame_row(ui, state, icons, graph, history == 0.0));
-    if history > 0.0 {
-        own_history(ui, state, history);
-    }
-}
-
-/// The rows of a panel at the side of the window.
-fn side_rows(
-    ui: &mut Ui,
-    state: &mut ProfilerState,
-    icons: &HashMap<String, TextureId>,
-    height: f32,
-    row: f32,
-) {
-    toolbar(ui, state, icons);
-    if state.frame_history.is_empty() {
-        return;
-    }
-    let width = ui.available_size().x;
-    let history = history_height(height, 2.0 * row);
-    if history > 0.0 {
-        own_history(ui, state, history);
-        ui.row(row, |ui| frame_caption(ui, state, icons));
-        return;
-    }
-    // Give up the legend and the call list before losing the time axis.
-    let caption = width < 500.0 && height >= 146.0;
-    let body = Vec2::new(
-        width,
-        ui.available_size().y - if caption { 2.0 * row } else { row },
-    );
-    ui.row(row, |ui| compact_history(ui, state, icons, body));
-    if caption {
-        ui.row(row, |ui| frame_caption(ui, state, icons));
-    }
-}
-
-/// The history in a row of its own over the whole width.
-fn own_history(ui: &mut Ui, state: &mut ProfilerState, height: f32) {
-    let band = ui.allocate(Vec2::new(ui.available_size().x, height));
-    let opts = UiOptions {
-        padding: Vec2::ZERO,
-        spacing: 0.0,
-    };
-    let id = Id::new("history of frames");
-    ui.run_at(band, Direction::TopDown, id, opts, |ui| {
-        frame_history(ui, state)
-    });
 }
 
 fn disabled_screen(ui: &mut Ui) {
@@ -267,7 +255,7 @@ fn disabled_screen(ui: &mut Ui) {
     }
 }
 
-// ── toolbar ─────────────────────────────────────────────────────────────────
+// ── bars ────────────────────────────────────────────────────────────────────
 
 /// A key of a bar that is a picture alone.
 fn icon_key(icons: &HashMap<String, TextureId>, stem: &str, tip: &str, size: f32) -> Button {
@@ -277,18 +265,25 @@ fn icon_key(icons: &HashMap<String, TextureId>, stem: &str, tip: &str, size: f32
         .tooltip(tip)
 }
 
-/// Stops and goes on with the recording. Space does the same.
+/// Says what happens now, as Pause in the toolbar does: a dot while frames are recorded, and
+/// the lit sign of a pause while they are not. No triangle, which starts the game.
 fn pause_key(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId>) {
-    let style = ui.style();
-    let size = style.metrics.control_height;
+    let size = ui.style().metrics.control_height;
     ui.name_next("pause");
-    let pause = if state.is_paused {
-        icon_key(icons, "caret-right", "Resume Recording (Space)", size)
-            .icon_tint(style.palette.text)
-    } else {
-        icon_key(icons, "pause", "Pause Recording (Space)", size)
+    let key = match state.is_paused {
+        true => icon_key(icons, "pause", "Paused\nResume recording (Space)", size).toggled(true),
+        false => bar_button(None, "")
+            .exact_size(Vec2::splat(size))
+            .ghost()
+            .tooltip("Recording\nPause (Space)"),
     };
-    if pause.show(ui).clicked {
+    let response = key.show(ui);
+    if !state.is_paused {
+        let color = ui.style().palette.text;
+        ui.painter()
+            .circle_filled(response.rect.center(), 4.0, color);
+    }
+    if response.clicked {
         state.toggle_pause();
     }
 }
@@ -300,163 +295,207 @@ const VIEWS: [ProfilerView; 3] = [
 ];
 const VIEW_NAMES: [&str; 3] = ["Flamegraph", "Table", "Budget"];
 
-/// After Clear, until the new recording has filled the room: the way back.
-fn undo_clear(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId>) {
-    let cleared = state.cleared_count();
-    if cleared == 0 {
-        return;
-    }
+fn views(ui: &mut Ui, state: &mut ProfilerState) {
     let size = ui.style().metrics.control_height;
-    ui.name_next("undo clear");
-    let notice = format!("Cleared {} frames", group_digits(cleared as u64));
-    let undo = if ui.available_size().x >= 420.0 {
-        Button::new(format!("{notice}  ·  Undo"))
-    } else {
-        icon_key(icons, "undo", &format!("Undo Clear\n{notice}"), size)
-    };
-    if undo.show(ui).clicked {
-        state.undo_clear();
-    }
-}
-
-/// The first row: which view, the search, the list of calls and the settings.
-fn view_row(
-    ui: &mut Ui,
-    state: &mut ProfilerState,
-    icons: &HashMap<String, TextureId>,
-    graph: Graph,
-    has_calls: bool,
-) {
-    let size = ui.style().metrics.control_height;
-    ui.set_spacing(4.0);
     let width = segmented_width(ui, &VIEW_NAMES);
     let rect = ui.allocate(Vec2::new(width, size));
     let current = state.current_view as usize;
     if let Some(i) = segmented_control(ui, "profiler_mode", rect, &VIEW_NAMES, current, true) {
         state.current_view = VIEWS[i];
     }
-    ui.add_space(4.0);
+}
+
+/// After Clear, until the new recording has filled the room: the way back, at the middle of
+/// the bottom.
+fn undo_clear(ui: &mut Ui, state: &mut ProfilerState, panel: Rect) {
+    let cleared = state.cleared_count();
+    if cleared == 0 {
+        return;
+    }
+    let style = ui.style();
+    let font = style.fonts.body;
+    let text = format!("Cleared {} frames", group_digits(cleared as u64));
+    let button = Button::new("Undo").takes_focus(false).tab_stop();
+    let key = button.desired_size(ui);
+    let width = ui.painter().measure_text(&text, font, None).x;
+    let size = Vec2::new(8.0 + width + 8.0 + key.x + 2.0, key.y + 4.0);
+    let center = Pos2::new(panel.center().x, panel.max.y - 8.0 - size.y * 0.5);
+    let note = Rect::from_center_size(center, size);
+    let mut p = ui.painter();
+    p.rect_filled(note, style.rounding.small, style.palette.elevated);
+    let at = Pos2::new(note.min.x + 8.0, text_y(note, font));
+    p.text(at, &text, font, style.palette.text, None);
+    let place = Rect::from_min_size(note.max - key - Vec2::splat(2.0), key);
+    ui.name_next("undo clear");
+    if button.at(place).show(ui).clicked {
+        state.undo_clear();
+    }
+}
+
+/// The one bar of a wide panel: the frame, how it is shown, and at the right what is found,
+/// zoomed and set.
+fn bar(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId>, graph: Graph) {
+    ui.set_spacing(4.0);
+    let size = ui.style().metrics.control_height;
+    let is_empty = state.frame_history.is_empty();
+    pause_key(ui, state, icons);
+    frame_steps(ui, state, icons);
+    frame_words(ui, state);
+    ui.add_space(8.0);
+    views(ui, state);
+
+    let is_graph = state.current_view == ProfilerView::Flamegraph && !is_empty;
+    let calls = (is_graph && !graph.has_list).then(|| calls_key(ui, state));
+    let fit = is_graph.then(|| fit_key(state));
+    let budget = budget_key(ui, state);
+    let mut right = size + 4.0 + budget.desired_size(ui).x + 4.0;
+    for key in calls.iter().chain(&fit) {
+        right += key.desired_size(ui).x + 4.0;
+    }
+    const SEARCH: f32 = 180.0;
+    let room = ui.available_size().x - right;
+    if is_graph && !state.breadcrumb_path.is_empty() {
+        ui.add_space(4.0);
+        path(ui, state, graph.content(), room - SEARCH - 20.0);
+    }
+    let room = ui.available_size().x - right;
+    let search = room.clamp(60.0, SEARCH);
+    ui.add_space((room - search - 4.0).max(0.0));
+    search_field(ui, state, search);
+    if let Some(key) = calls {
+        calls_button(ui, state, graph, key, false);
+    }
+    if let Some(key) = fit {
+        fit_button(ui, state, key);
+    }
+    budget_button(ui, state, budget);
+    gear(ui, state, icons);
+}
+
+/// The first bar of a narrow panel: the frame.
+fn frame_bar(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId>) {
+    ui.set_spacing(4.0);
+    let size = ui.style().metrics.control_height;
+    pause_key(ui, state, icons);
+    frame_steps(ui, state, icons);
+    let end = ui.cursor().x + ui.available_size().x - size;
+    frame_words(ui, state);
+    ui.add_space((end - ui.cursor().x - 4.0).max(0.0));
+    gear(ui, state, icons);
+}
+
+/// The second one: how it is shown.
+fn view_bar(ui: &mut Ui, state: &mut ProfilerState, graph: Graph) {
+    ui.set_spacing(4.0);
+    let style = ui.style();
+    let size = style.metrics.control_height;
+    if segmented_width(ui, &VIEW_NAMES) + 160.0 <= ui.available_size().x {
+        views(ui, state);
+    } else {
+        let current = VIEW_NAMES[state.current_view as usize];
+        let label = ui
+            .painter()
+            .measure_text(VIEW_NAMES[0], style.fonts.body, None);
+        ui.name_next("view");
+        ComboBox::new("profiler_view")
+            .width(label.x + ComboBox::chrome_width(&style, size))
+            .selected_text(current)
+            .show_ui(ui, |ui| {
+                for (name, view) in VIEW_NAMES.into_iter().zip(VIEWS) {
+                    SelectableValue::new(&mut state.current_view, view, name).show(ui);
+                }
+            });
+    }
+    if state.frame_history.is_empty() {
+        return;
+    }
+    if state.current_view != ProfilerView::Flamegraph {
+        let room = ui.available_size().x;
+        search_field(ui, state, room.min(200.0));
+        return;
+    }
+    // The search is in the list of calls.
+    let calls = Button::new("Calls").caret();
+    calls_button(ui, state, graph, calls, true);
+    let fit = fit_key(state);
+    fit_button(ui, state, fit);
+    if !state.breadcrumb_path.is_empty() {
+        let room = ui.available_size().x;
+        path(ui, state, graph.content(), room);
+    }
+}
+
+fn search_field(ui: &mut Ui, state: &mut ProfilerState, width: f32) {
     let hint = match state.current_view {
+        _ if width < 110.0 => "Search",
         ProfilerView::Budget => "Search budgets",
         _ => "Search calls",
     };
-    let room = ui.available_size().x - size - 4.0;
     SearchField::new(&mut state.filter_text, hint)
         .name("filter")
-        .width((room - 120.0).clamp(40.0, 200.0))
+        .width(width)
         .show(ui);
-    undo_clear(ui, state, icons);
-    let has_calls = has_calls
-        && state.current_view == ProfilerView::Flamegraph
-        && !state.frame_history.is_empty();
-    if has_calls {
-        calls_button(ui, state, graph, Some(size + 4.0));
-    } else {
-        let room = (ui.available_size().x - size - 4.0).max(0.0);
-        ui.add_space(room);
-    }
-    options(ui, state, icons, graph);
 }
 
-/// The settings key at the end of the first row, with all that is needed seldom.
-fn options(
-    ui: &mut Ui,
-    state: &mut ProfilerState,
-    icons: &HashMap<String, TextureId>,
-    graph: Graph,
-) {
-    let size = ui.style().metrics.control_height;
-    let no_frames = state
-        .frame_history
-        .is_empty()
-        .then_some("No frames captured");
-    let no_scopes = state
-        .selected_frame()
-        .is_none_or(|frame| frame.total_scopes == 0)
-        .then_some("Select a frame with recorded calls");
-    ui.name_next("options");
-    let id = Id::new("profiler_options");
-    let gear = icon_key(icons, "settings", "Profiler Settings and Help", size);
-    let button = gear.open(Popup::is_open(ui, id)).show(ui);
-    if button.clicked {
+fn fit_key(state: &ProfilerState) -> Button {
+    Button::new("Fit")
+        .takes_focus(false)
+        .tab_stop()
+        .tooltip("Show the whole frame (F)")
+        .blocked((!state.user_zoomed).then_some("The whole frame is in view"))
+}
+
+fn fit_button(ui: &mut Ui, state: &mut ProfilerState, key: Button) {
+    ui.name_next("Fit");
+    if key.show(ui).clicked {
+        state.reset_flamegraph_view();
+    }
+}
+
+fn limits_id() -> Id {
+    Id::new("profiler limits")
+}
+
+fn budget_key(ui: &Ui, state: &ProfilerState) -> Button {
+    Button::new(format!("Budget {:.2} ms", state.settings.slow_threshold_ms))
+        .caret()
+        .open(Popup::is_open(ui, limits_id()))
+        .tooltip("How long a frame may take")
+}
+
+/// The budget, and below it the fields that change it.
+fn budget_button(ui: &mut Ui, state: &mut ProfilerState, key: Button) {
+    ui.name_next("frame budget");
+    let response = key.show(ui);
+    limits_popup(ui, state, response.rect, response.clicked);
+}
+
+fn limits_popup(ui: &mut Ui, state: &mut ProfilerState, anchor: Rect, is_clicked: bool) {
+    let id = limits_id();
+    if is_clicked {
         Popup::toggle(ui, id);
     }
-    Popup::new(id, button.rect, 220.0).show(ui, |ui| {
-        ui.menu_group_header("Frame history");
-        for (name, mode) in [
-            ("Follow Newest Frame", FrameHistoryMode::Live),
-            ("Hold Slowest Frame", FrameHistoryMode::Slowest),
-        ] {
-            if ui.menu_choice(name, state.frame_history_mode == mode) {
-                state.frame_history_mode = mode;
-                state.is_paused = mode == FrameHistoryMode::Slowest;
-                state.frame_history_scroll = 0;
-                state.reset_flamegraph_view();
-                state.selected_frame_index = if state.is_paused {
-                    state
-                        .frame_history
-                        .iter()
-                        .enumerate()
-                        .max_by_key(|(_, f)| f.duration_ns)
-                        .map(|(i, _)| i)
-                } else {
-                    state.frame_history.len().checked_sub(1)
-                };
-            }
-        }
-        ui.separator();
-        if state.current_view == ProfilerView::Flamegraph {
-            if ui.menu_item_blocked("Fit Frame", Some("F"), no_scopes) {
-                state.reset_flamegraph_view();
-            }
-            if ui.menu_item_blocked("Zoom In", Some("+"), no_scopes) {
-                zoom_center(state, graph.content(), 2.0);
-            }
-            if ui.menu_item_blocked("Zoom Out", Some("-"), no_scopes) {
-                zoom_center(state, graph.content(), 0.5);
-            }
-            ui.separator();
-        }
-        ui.name_next("Clear");
-        if ui.menu_item_blocked("Clear Recorded Frames", None, no_frames) {
-            state.clear();
-        }
-        ui.separator();
-        ui.menu_group_header("Tools");
-        if ui.menu_item("Settings…") {
-            state.show_settings = true;
-        }
-        if ui.menu_item("Keys and Help") {
-            state.show_info = true;
-        }
-        let top = ui.cursor();
-        if ui.menu_item("Connect Tracy…") {
-            state.show_tracy_popup = true;
-        }
-        ui.tooltip_for(
-            Rect::from_min_max(top, Pos2::new(ui.available().max.x, ui.cursor().y)),
-            "Send the timings to the Tracy profiler",
-        );
+    Popup::new(id, anchor, 340.0).show(ui, |ui| {
+        let rect = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, 0.0));
+        let opts = UiOptions {
+            padding: Vec2::new(8.0, 6.0),
+            spacing: 4.0,
+        };
+        let (_, used) = ui.run_at(rect, Direction::TopDown, id.with("rows"), opts, |ui| {
+            limit_rows(ui, &mut state.settings, false)
+        });
+        ui.allocate(Vec2::new(rect.width(), used.height() + 12.0));
     });
 }
 
-/// Whether frames are recorded now, before the number of the one that is shown.
-fn state_word(state: &ProfilerState) -> &'static str {
-    match state.is_paused {
-        true => "Paused",
-        false => "Recording",
+/// Opens the settings, where the tools that are needed seldom are, too.
+fn gear(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId>) {
+    let size = ui.style().metrics.control_height;
+    ui.name_next("options");
+    let key = icon_key(icons, "settings", "Profiler Settings", size).open(state.show_settings);
+    if key.show(ui).clicked {
+        state.show_settings = !state.show_settings;
     }
-}
-
-/// One piece of a line of words in a row of tools. Gives back where it is.
-fn words(ui: &mut Ui, text: &str, color: Color) -> Rect {
-    let style = ui.style();
-    let font = style.fonts.body;
-    let width = ui.painter().measure_text(text, font, None).x;
-    let rect = ui.allocate(Vec2::new(width, style.metrics.control_height));
-    let at = Pos2::new(rect.min.x, text_y(rect, font));
-    ui.painter().text(at, text, font, color, None);
-    rect
 }
 
 /// How the frame stands against the budget, and whether that is too slow.
@@ -471,84 +510,60 @@ fn against_budget(ms: f64, limit: f64) -> (String, bool) {
     }
 }
 
-/// The second row, about the frame that is chosen: stop and step, its number and time
-/// against the budget. Where the panel is too low for the history of frames, that has the
-/// rest of the row.
-fn frame_row(
-    ui: &mut Ui,
-    state: &mut ProfilerState,
-    icons: &HashMap<String, TextureId>,
-    graph: Graph,
-    has_history: bool,
-) {
-    let style = ui.style();
-    let size = style.metrics.control_height;
-    ui.set_spacing(4.0);
-    pause_key(ui, state, icons);
-    let Some(index) = state.selected_frame_index else {
-        return;
-    };
-    frame_steps(ui, state, icons, index);
+/// "Frame 1,234 · 28.35 ms", or the time alone where there is no room for more. What is right
+/// of it does not move while frames are recorded.
+fn frame_words(ui: &mut Ui, state: &mut ProfilerState) {
     let stats = state.frame_statistics();
+    let style = ui.style();
+    let (font, size) = (style.fonts.body, style.metrics.control_height);
+    let most = "Frame 0,000  ·  000.00 ms";
+    let most = ui.painter().measure_text(most, font, None).x;
+    let room = ui.available_size().x - size - 8.0;
     let Some(frame) = state.selected_frame().cloned() else {
+        let place = ui.allocate(Vec2::new(most.min(room), size));
+        let at = Pos2::new(place.min.x + 4.0, text_y(place, font));
+        let color = style.palette.text_secondary;
+        ui.painter().text(at, "No frames", font, color, None);
         return;
     };
-    ui.add_space(4.0);
     let ms = frame.duration_ms();
-    let limit = f64::from(state.settings.slow_threshold_ms);
-    let (pace, is_slow) = against_budget(ms, limit);
-    let secondary = style.palette.text_secondary;
-    let number = format!("Frame {}", group_digits(frame.frame_number));
-    ui.set_spacing(0.0);
-    let first = words(ui, state_word(state), secondary);
-    words(ui, "  ·  ", secondary);
-    words(ui, &number, secondary);
-    words(ui, "  ·  ", secondary);
-    words(ui, &duration_text(ms), style.palette.text);
-    words(ui, "  ·  ", secondary);
-    let last = words(ui, &pace, time_color(is_slow, secondary));
-    ui.set_spacing(4.0);
-    let about = Rect::from_min_max(first.min, last.max);
-    if ui.contains_pointer(about) {
+    let time = duration_text(ms);
+    let number = format!("Frame {}  ·  ", group_digits(frame.frame_number));
+    let mut p = ui.painter();
+    let mut width = |text: &str| p.measure_text(text, font, None).x;
+    let (time_w, number_w) = (width(&time), width(&number));
+    let has_number = number_w + time_w <= room;
+    let whole = if has_number {
+        number_w + time_w
+    } else {
+        time_w
+    };
+    let place = ui.allocate(Vec2::new(whole.max(most.min(room)), size));
+    let mut at = Pos2::new(place.min.x + 4.0, text_y(place, font));
+    let mut p = ui.painter();
+    if has_number {
+        p.text(at, &number, font, style.palette.text_secondary, None);
+        at.x += number_w;
+    }
+    let is_over = ms > f64::from(state.settings.slow_threshold_ms);
+    let color = time_color(is_over, style.palette.text);
+    p.text(at, &time, font, color, None);
+    if ui.contains_pointer(place) {
         let info = frame_info(&frame, &stats, &state.settings);
-        ui.tooltip_for(about, &info);
-    }
-
-    // Zoomed to a call, the way to it and back is here: a row of its own would push the lanes
-    // of a thread out of view.
-    if state.current_view == ProfilerView::Flamegraph && !state.breadcrumb_path.is_empty() {
-        ui.add_space(12.0);
-        breadcrumb(ui, state, graph.content(), 420.0);
-    }
-
-    let room = ui.available_size().x;
-    if has_history && room >= 168.0 {
-        ui.add_space(8.0);
-        let rect = ui.allocate(Vec2::new(room - 8.0, size));
-        let opts = UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        };
-        let id = Id::new("compact history");
-        ui.run_at(rect, Direction::TopDown, id, opts, |ui| {
-            frame_history(ui, state)
-        });
+        ui.tooltip_for(place, &info);
     }
 }
 
-/// The calls that the timeline is zoomed to, from the frame on. A click goes back there.
+/// The calls that the lanes are zoomed to, each inside the one before. A click goes to one.
 /// `most`: how much of its row it takes.
-fn breadcrumb(ui: &mut Ui, state: &mut ProfilerState, content: f32, most: f32) {
+fn path(ui: &mut Ui, state: &mut ProfilerState, content: f32, most: f32) {
     let style = ui.style();
     let font = style.fonts.body;
     let mut go = None;
-    ui.set_spacing(2.0);
-    let end = ui.cursor().x + most.min(ui.available_size().x);
-    ui.name_next("Frame");
-    let back = Button::new("Whole Frame").tooltip("Whole Frame (F)");
-    let is_back = back.show(ui).clicked;
+    ui.set_spacing(0.0);
+    let end = ui.cursor().x + most;
     for (i, item) in state.breadcrumb_path.iter().enumerate() {
-        let room = (end - ui.cursor().x - 32.0).min(180.0);
+        let room = (end - ui.cursor().x - 32.0).min(200.0);
         if room < 40.0 {
             break;
         }
@@ -565,141 +580,22 @@ fn breadcrumb(ui: &mut Ui, state: &mut ProfilerState, content: f32, most: f32) {
         let name = short_name(&item.name, |it| {
             painter.measure_text(it, font, None).x <= room
         });
-        let name = painter.elide(name, font, room, Elide::End);
+        let name = painter.elide(name, font, room, Elide::Middle);
         ui.name_next(&format!("scope {i}"));
-        let button = Button::new(name).ghost();
-        let button = button.tooltip(format!(
-            "{}\n{}",
-            item.name,
-            duration_text(item.duration_ms)
-        ));
-        if button.show(ui).clicked {
+        let time = duration_text(item.duration_ms);
+        let button = Button::new(name).ghost().takes_focus(false).tab_stop();
+        if button
+            .tooltip(format!("{}\n{time}", item.name))
+            .show(ui)
+            .clicked
+        {
             go = Some(i);
         }
     }
-    if is_back {
-        state.reset_flamegraph_view();
-    } else if let Some(i) = go {
+    ui.set_spacing(4.0);
+    if let Some(i) = go {
         state.navigate_to_breadcrumb(i, content);
     }
-}
-
-/// The one row of tools of a panel at the side of the window.
-fn toolbar(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId>) {
-    let style = ui.style();
-    let size = style.metrics.control_height;
-    let width = ui.available_size().x;
-    let narrow = width < 440.0;
-    let height = ui.available_size().y;
-    let body = Vec2::new(width, height - size - 4.0);
-    let graph = Graph {
-        width,
-        height: body.y,
-        compact: body.y < MIN_GRAPH_HEIGHT,
-    };
-    ui.row(size + 4.0, |ui| {
-        ui.set_spacing(4.0);
-        pause_key(ui, state, icons);
-        undo_clear(ui, state, icons);
-        let current = state.current_view as usize;
-        if narrow {
-            ui.name_next("view");
-            let label = ui
-                .painter()
-                .measure_text(VIEW_NAMES[0], style.fonts.body, None)
-                .x;
-            ComboBox::new("profiler_view")
-                .width(label + ComboBox::chrome_width(&style, size))
-                .selected_text(VIEW_NAMES[current])
-                .show_ui(ui, |ui| {
-                    for (name, view) in VIEW_NAMES.into_iter().zip(VIEWS) {
-                        SelectableValue::new(&mut state.current_view, view, name).show(ui);
-                    }
-                });
-        } else {
-            let width = segmented_width(ui, &VIEW_NAMES);
-            let rect = ui.allocate(Vec2::new(width, size));
-            let names = &VIEW_NAMES;
-            if let Some(i) = segmented_control(ui, "profiler_mode", rect, names, current, true) {
-                state.current_view = VIEWS[i];
-            }
-        }
-        let room = ui.available_size().x - size - 4.0;
-        let hint = if room < 124.0 {
-            "Find"
-        } else if state.current_view == ProfilerView::Budget {
-            "Search budgets"
-        } else {
-            "Search calls"
-        };
-        let find = Id::new("profiler search");
-        if narrow {
-            ui.name_next("show search");
-            let search = icon_key(icons, "search", "Search the profiler", size);
-            let r = search
-                .open(Popup::is_open(ui, find))
-                .toggled(!state.filter_text.is_empty())
-                .show(ui);
-            if r.clicked {
-                Popup::toggle(ui, find);
-            }
-            Popup::new(find, r.rect, 240.0).show(ui, |ui| {
-                SearchField::new(&mut state.filter_text, "Search profiler")
-                    .name("filter")
-                    .width(224.0)
-                    .request_focus(r.clicked)
-                    .show(ui);
-            });
-        } else {
-            SearchField::new(&mut state.filter_text, hint)
-                .name("filter")
-                .width(room.clamp(40.0, 200.0))
-                .show(ui);
-        }
-        let room = (ui.available_size().x - size - 4.0).max(0.0);
-        ui.add_space(room + 4.0);
-        options(ui, state, icons, graph);
-    })
-}
-
-// Room for the ruler and a stack of calls.
-const MIN_GRAPH_HEIGHT: f32 = 166.0;
-const SUMMARY_LABEL: f32 = 86.0;
-const LANE: f32 = 22.0;
-
-/// The row under the tools of a low panel at the side: the frame, the list of calls and
-/// the history, as far as each has room.
-fn compact_history(
-    ui: &mut Ui,
-    state: &mut ProfilerState,
-    icons: &HashMap<String, TextureId>,
-    body: Vec2,
-) {
-    let size = ui.style().metrics.control_height;
-    ui.set_spacing(4.0);
-    if body.x >= 500.0 {
-        frame_caption(ui, state, icons);
-    }
-    if body.y < MIN_GRAPH_HEIGHT && state.current_view == ProfilerView::Flamegraph {
-        let graph = Graph {
-            width: body.x,
-            height: body.y,
-            compact: true,
-        };
-        calls_button(ui, state, graph, None);
-    }
-    let room = ui.available_size().x.max(0.0);
-    let rect = ui.allocate(Vec2::new(room, size));
-    ui.run_at(
-        rect,
-        Direction::TopDown,
-        Id::new("compact history"),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        },
-        |ui| frame_history(ui, state),
-    );
 }
 
 fn frame_info(
@@ -728,22 +624,33 @@ fn frame_info(
     )
 }
 
-/// The time at the top of the history: what most frames need, but never so much that the
-/// budget is under a quarter of the height. A longer bar is cut there.
-fn history_scale(display: &[(usize, f64)], budget: f64) -> f64 {
-    let floor = budget * 2.0;
+// ── strip of frames ─────────────────────────────────────────────────────────
+
+/// The time at the top of the strip: that of the slowest frame, in a round number, and 1.25
+/// times the budget when frames come near to it. One hitch does not make all others flat: a bar
+/// that is longer than three times what most frames need is cut.
+fn strip_scale(display: &[(usize, f64)], budget: f64) -> f64 {
     let mut durations: Vec<_> = display.iter().map(|(_, ms)| *ms).collect();
-    if durations.is_empty() {
-        return floor;
+    durations.sort_unstable_by(f64::total_cmp);
+    let Some(&slowest) = durations.last() else {
+        return budget * 1.25;
+    };
+    let most = durations[(durations.len() - 1) * 95 / 100];
+    let top = slowest.min(most * 3.0);
+    let power = 10f64.powf(top.max(0.01).log10().floor());
+    let step = power * if top < 3.0 * power { 0.25 } else { 0.5 };
+    let top = (top / step - 1e-6).ceil().max(1.0) * step;
+    match top >= budget * 0.5 {
+        true => top.max(budget * 1.25),
+        false => top,
     }
-    let index = (durations.len() - 1) * 95 / 100;
-    let (_, high, _) = durations.select_nth_unstable_by(index, f64::total_cmp);
-    high.clamp(floor, budget * 4.0)
 }
 
-/// How wide one frame of the history is, with its gap: wide enough to be clicked, and not so
+/// How wide one frame of the strip is, with its gap: wide enough to be clicked, and not so
 /// wide that a few frames look like blocks.
 const BAR: (f32, f32) = (5.0, 24.0);
+/// At the right of the strip: its scale.
+const SCALE: f32 = 60.0;
 
 /// How many of `total` frames have room in `width`, and how wide each one is.
 fn bars_in(width: f32, total: usize, most: usize) -> (usize, f32) {
@@ -752,34 +659,13 @@ fn bars_in(width: f32, total: usize, most: usize) -> (usize, f32) {
     (shown, (width / shown as f32).min(BAR.1))
 }
 
-/// The frames as bars, the newest at the right end. In a row of tools the bars alone, else
-/// with their caption above them and a gap below them.
-fn frame_history(ui: &mut Ui, state: &mut ProfilerState) {
+/// The frames as bars, the newest at the right, and then the scale. `opens_budget`: no bar has
+/// the budget, so its value there opens the fields for it.
+fn frame_strip(ui: &mut Ui, state: &mut ProfilerState, strip: Rect, opens_budget: bool) {
     let style = ui.style();
-    if state.frame_history.is_empty() {
-        return;
-    }
     let palette = style.palette;
-    let room = ui.available_size();
-    let short = room.y < HISTORY.0;
     let budget = f64::from(state.settings.slow_threshold_ms);
-    let limit = format!("Budget {budget:.2} ms");
-    if !short {
-        let caption = ui.allocate(Vec2::new(room.x, HISTORY_CAPTION));
-        let mut p = ui.painter();
-        let (size, mono) = (style.fonts.small, FontFamily::Mono);
-        let color = palette.text_secondary;
-        p.text_family(caption.min, "FRAMES", size, color, None, mono);
-        // Not on its line: there it would hide bars.
-        let width = p.measure_text(&limit, size, None).x;
-        let at = Pos2::new(caption.max.x - width, caption.min.y);
-        p.text(at, &limit, size, color, None);
-    }
-    let chart_h = match short {
-        true => room.y.clamp(16.0, 24.0),
-        false => room.y - HISTORY_CAPTION - HISTORY_GAP,
-    };
-    let chart = ui.allocate(Vec2::new(room.x, chart_h));
+    let chart = Rect::from_min_max(strip.min, strip.max - Vec2::new(SCALE, 0.0));
     let total = state.frame_history.len();
     let (n, stride) = bars_in(chart.width(), total, state.settings.max_display_bars);
     let overflow = total - n;
@@ -806,60 +692,55 @@ fn frame_history(ui: &mut Ui, state: &mut ProfilerState) {
                 .collect()
         }
         FrameHistoryMode::Slowest => {
-            let mut all: Vec<(usize, f64)> = state
-                .frame_history
-                .iter()
-                .enumerate()
-                .map(|(i, f)| (i, f.duration_ms()))
-                .collect();
-            all.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+            let frames = state.frame_history.iter().enumerate();
+            let mut all: Vec<_> = frames.map(|(i, f)| (i, f.duration_ms())).collect();
+            all.sort_by(|a, b| b.1.total_cmp(&a.1));
             all.truncate(n);
             all
         }
     };
 
-    let stats = state.frame_statistics();
-    let max_ms = history_scale(&display, budget);
-    let budget_y = chart.max.y - (budget / max_ms) as f32 * chart_h;
+    let scale = strip_scale(&display, budget);
+    let y_of = |ms: f64| chart.max.y - (ms / scale).min(1.0) as f32 * chart.height();
+    let budget_y = y_of(budget);
+    let hints = [
+        ("", "Click to choose a frame"),
+        ("Wheel", "Older frames"),
+        ("Right-click", "Menu"),
+    ];
+    leave_hints(ui, chart, &hints);
     ui.name_next("frame history");
     let resp = ui.interact(Id::new("profiler_frame_history"), chart);
     let pointer = ui.ctx().input.pointer_pos;
     // The newest one ends at the right edge, also while there are only a few.
     let left = chart.max.x - stride * n as f32;
     let mut hovered_bar = None;
-    let status = Palette::invariant_status();
+    let mut selected = None;
+    let base = tone(0).deep;
+    let over = palette.window.lerp(Palette::invariant_status().error, 0.78);
     let mut p = ui.painter();
     p.rect_filled(chart, 0.0, palette.window);
-    let base = tone(0).deep;
-    let over = palette.window.lerp(status.error, 0.78);
-    for (i, &(orig, dur)) in display.iter().enumerate() {
+    for (i, &(orig, ms)) in display.iter().enumerate() {
         let x = left + i as f32 * stride;
-        let height = ((dur / max_ms) as f32 * chart_h).clamp(2.0, chart_h);
         let bar = Rect::from_min_max(
-            Pos2::new(x, chart.max.y - height),
+            Pos2::new(x, y_of(ms).min(chart.max.y - 2.0)),
             Pos2::new(x + stride - 1.0, chart.max.y),
         );
-        let hit = Rect::from_min_size(Pos2::new(x, chart.min.y), Vec2::new(stride, chart_h));
+        let hit = Rect::from_min_max(
+            Pos2::new(x, chart.min.y),
+            Pos2::new(x + stride, chart.max.y),
+        );
         let hover = resp.hovered && pointer.is_some_and(|pt| hit.contains(pt));
-        if hover {
-            hovered_bar = Some((i, hit));
-        }
-        let selected = state.selected_frame_index == Some(orig);
-        let color = if hover {
-            base.lerp(palette.text, 0.18)
-        } else {
-            base
+        let lit = |color: Color| match hover {
+            true => color.lerp(palette.text, 0.18),
+            false => color,
         };
-        p.rect_filled(bar, 0.0, color);
-        if dur > budget {
+        p.rect_filled(bar, 0.0, lit(base));
+        if ms > budget {
             let excess = Rect::from_min_max(bar.min, Pos2::new(bar.max.x, budget_y));
-            let color = match hover {
-                true => over.lerp(palette.text, 0.18),
-                false => over,
-            };
-            p.rect_filled(excess, 0.0, color);
+            p.rect_filled(excess, 0.0, lit(over));
         }
-        if dur > max_ms {
+        if ms > scale {
             // It goes on above the scale: a line, and a gap below it.
             let gap = Rect::from_min_max(
                 Pos2::new(bar.min.x, bar.min.y + CAP),
@@ -867,38 +748,39 @@ fn frame_history(ui: &mut Ui, state: &mut ProfilerState) {
             );
             p.rect_filled(gap, 0.0, palette.window);
         }
-        if selected {
-            p.rect_stroke(bar, 0.0, 1.0, Palette::invariant_selection().outline);
+        if hover {
+            hovered_bar = Some((orig, hit));
+        }
+        if state.selected_frame_index == Some(orig) {
+            selected = Some((orig, bar.center().x));
         }
     }
-    let mut x = chart.min.x;
-    while x < chart.max.x {
-        p.line_segment(
-            Pos2::new(x, budget_y),
-            Pos2::new((x + 5.0).min(chart.max.x), budget_y),
-            1.0,
-            palette.text,
-        );
-        x += 3.0 + 5.0;
+    let is_on_scale = budget < scale;
+    if is_on_scale {
+        let mut x = chart.min.x;
+        while x < chart.max.x {
+            let to = Pos2::new((x + 5.0).min(chart.max.x), budget_y);
+            p.line_segment(Pos2::new(x, budget_y), to, 1.0, palette.text);
+            x += 8.0;
+        }
     }
-    if let Some((i, hit)) = hovered_bar {
-        let (orig, _) = display[i];
-        let frame = &state.frame_history[orig];
-        let total = group_digits(total as u64);
-        let range = match state.frame_history_mode {
-            FrameHistoryMode::Live => format!(
-                "Frames {}–{} of {total}",
-                group_digits((overflow - state.frame_history_scroll + 1) as u64),
-                group_digits((overflow + n - state.frame_history_scroll) as u64)
-            ),
-            FrameHistoryMode::Slowest => {
-                format!("Slowest {} of {total} frames", group_digits(n as u64))
-            }
-        };
-        let text = format!(
-            "{}\n{range}\nClick to select and pause · Scroll for older frames",
-            frame_info(frame, &stats, &state.settings)
-        );
+    strip_labels(
+        ui,
+        state,
+        strip,
+        scale,
+        is_on_scale.then_some(budget_y),
+        opens_budget,
+    );
+    if let Some((index, x)) = selected {
+        let number = state.frame_history[index].frame_number;
+        selected_frame(ui, chart, x, state.is_paused.then_some(number));
+    }
+
+    if let Some((orig, hit)) = hovered_bar {
+        let stats = state.frame_statistics();
+        let info = frame_info(&state.frame_history[orig], &stats, &state.settings);
+        let text = format!("{info}\nBlue is within the budget, red is over it");
         show_tooltip_for(ui, hit, &text);
         if resp.clicked {
             state.selected_frame_index = Some(orig);
@@ -915,12 +797,115 @@ fn frame_history(ui: &mut Ui, state: &mut ProfilerState) {
             state.is_paused = true;
         }
     }
+    ui.named("frame history", |ui| {
+        context_menu_for(ui, "frame history", chart, |ui| strip_menu(ui, state));
+    });
 }
 
 /// Of the line at the end of a bar that is cut, and of the gap before it.
 const CAP: f32 = 2.0;
 
-/// How many frames the history leaves out at its end, so that frame `index` of `total` is one
+/// The budget at its line, or with an arrow at the top where the frames are far below it, and
+/// the time at the top where that has room.
+fn strip_labels(
+    ui: &mut Ui,
+    state: &mut ProfilerState,
+    strip: Rect,
+    scale: f64,
+    line: Option<f32>,
+    opens_budget: bool,
+) {
+    const LABEL: f32 = 16.0;
+    let style = ui.style();
+    let (font, palette) = (style.fonts.small, style.palette);
+    let left = strip.max.x - SCALE + 6.0;
+    let center = line.unwrap_or(strip.min.y);
+    let top = (center - LABEL * 0.5).clamp(strip.min.y, strip.max.y - LABEL);
+    let label = Rect::from_min_max(Pos2::new(left, top), Pos2::new(strip.max.x, top + LABEL));
+    let budget = state.settings.slow_threshold_ms;
+    if opens_budget {
+        ui.name_next("frame budget");
+        let hit = Rect::from_center_size(label.center(), Vec2::new(label.width(), 22.0));
+        let response = ui.interact(Id::new("budget of the strip"), hit);
+        if response.hovered {
+            let hover = palette.hover;
+            ui.painter().rect_filled(label, style.rounding.small, hover);
+        }
+        limits_popup(ui, state, hit, response.clicked);
+    }
+    let mut at = Pos2::new(label.min.x + 2.0, text_y(label, font));
+    let mut p = ui.painter();
+    if line.is_none() {
+        let tip = Pos2::new(at.x + 3.0, label.center().y);
+        let up = ChevronDirection::Up;
+        paint_chevron(p.paint_mut(), tip, 3.0, 1.5, up, palette.text);
+        at.x += 9.0;
+    }
+    let text = match line {
+        Some(_) => format!("{budget:.2} ms"),
+        // There is the arrow, too.
+        None => format!("{} ms", (budget * 10.0).round() / 10.0),
+    };
+    p.text(at, &text, font, palette.text, None);
+    if label.min.y - strip.min.y >= LABEL {
+        let row = Rect::from_min_size(strip.min, Vec2::new(1.0, LABEL));
+        let at = Pos2::new(left + 2.0, text_y(row, font));
+        let text = format!("{} ms", (scale * 100.0).round() / 100.0);
+        p.text(at, &text, font, palette.text_secondary, None);
+    }
+    let about =
+        format!("Frame budget: {budget:.2} ms\nA frame that takes longer is red above this line");
+    ui.tooltip_for(label, &about);
+}
+
+/// The line through the frame that is chosen. While frames are recorded that is always the
+/// newest one, whose number would only flicker.
+fn selected_frame(ui: &mut Ui, chart: Rect, x: f32, number: Option<u64>) {
+    let style = ui.style();
+    let (font, mono) = (style.fonts.small, FontFamily::Mono);
+    let yellow = Palette::invariant_selection().outline;
+    let x = (x - 1.0).round().clamp(chart.min.x, chart.max.x - 2.0);
+    let mut p = ui.painter();
+    let line = Rect::from_min_max(Pos2::new(x, chart.min.y), Pos2::new(x + 2.0, chart.max.y));
+    p.rect_filled(line, 0.0, yellow);
+    let Some(number) = number else {
+        return;
+    };
+    let text = group_digits(number);
+    let size = p.measure_text_family(&text, font, None, mono);
+    let cap = Vec2::new(size.x + 6.0, 13.0);
+    let left = (x + 1.0 - cap.x * 0.5).clamp(chart.min.x, chart.max.x - cap.x);
+    let cap = Rect::from_min_size(Pos2::new(left, chart.min.y), cap);
+    p.rect_filled(cap, style.rounding.small, yellow);
+    let at = cap.center() - size * 0.5;
+    p.text_family(at, &text, font, style.palette.input, None, mono);
+}
+
+fn strip_menu(ui: &mut Ui, state: &mut ProfilerState) {
+    if ui.menu_item("Go to Slowest Frame") {
+        let frames = state.frame_history.iter().enumerate();
+        if let Some((index, _)) = frames.max_by_key(|(_, frame)| frame.duration_ns) {
+            step_frame(state, index);
+        }
+    }
+    let mut is_sorted = state.frame_history_mode == FrameHistoryMode::Slowest;
+    if ui.menu_check("Slowest First", None, &mut is_sorted) {
+        state.frame_history_scroll = 0;
+        state.frame_history_mode = match is_sorted {
+            true => FrameHistoryMode::Slowest,
+            false => FrameHistoryMode::Live,
+        };
+        state.is_paused |= is_sorted;
+        state.shows_selected_frame = !is_sorted;
+    }
+    ui.separator();
+    ui.name_next("Clear");
+    if ui.menu_item("Clear Recorded Frames") {
+        state.clear();
+    }
+}
+
+/// How many frames the strip leaves out at its end, so that frame `index` of `total` is one
 /// of the `shown` ones: in their middle, unless it is in view already.
 fn scroll_to_frame(scroll: usize, index: usize, shown: usize, total: usize) -> usize {
     let most = total.saturating_sub(shown);
@@ -940,80 +925,34 @@ fn step_frame(state: &mut ProfilerState, index: usize) {
 }
 
 /// The keys to the frame before and the one after.
-fn frame_steps(
-    ui: &mut Ui,
-    state: &mut ProfilerState,
-    icons: &HashMap<String, TextureId>,
-    index: usize,
-) {
+fn frame_steps(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId>) {
     let size = ui.style().metrics.control_height;
-    for (icon, name, next) in [
-        ("arrow-left", "Previous frame", index.checked_sub(1)),
+    let index = state.selected_frame_index;
+    let previous = index.and_then(|index| index.checked_sub(1));
+    let next = index.map(|index| index + 1);
+    let next = next.filter(|next| *next < state.frame_history.len());
+    for (icon, name, to, why) in [
+        (
+            "arrow-left",
+            "Previous frame",
+            previous,
+            "This is the first frame",
+        ),
         (
             "arrow-right",
             "Next frame",
-            (index + 1 < state.frame_history.len()).then_some(index + 1),
+            next,
+            "This is the newest frame",
         ),
     ] {
         ui.name_next(name);
-        if icon_key(icons, icon, name, size)
-            .blocked(
-                next.is_none()
-                    .then_some("No more captured frames in this direction"),
-            )
-            .show(ui)
-            .clicked
-        {
-            if let Some(next) = next {
-                step_frame(state, next);
+        let key = icon_key(icons, icon, name, size).blocked(to.is_none().then_some(why));
+        if key.show(ui).clicked {
+            if let Some(to) = to {
+                step_frame(state, to);
             }
         }
     }
-}
-
-/// The frame that is chosen, in a panel at the side of the window: as in a wide one, and what
-/// has no room is in the row below or in the tooltip.
-fn frame_caption(ui: &mut Ui, state: &mut ProfilerState, icons: &HashMap<String, TextureId>) {
-    let Some(index) = state.selected_frame_index else {
-        return;
-    };
-    let style = ui.style();
-    let size = style.metrics.control_height;
-    ui.set_spacing(4.0);
-    frame_steps(ui, state, icons, index);
-    let Some(frame) = state.selected_frame() else {
-        return;
-    };
-    let ms = frame.duration_ms();
-    let limit = state.settings.slow_threshold_ms as f64;
-    let text = format!(
-        "{}  ·  Frame {}",
-        state_word(state),
-        group_digits(frame.frame_number)
-    );
-    let start = ui.cursor();
-    ui.set_spacing(0.0);
-    let room = ui.available_size().x;
-    let shown = ui
-        .painter()
-        .elide(&text, style.fonts.body, room, Elide::End);
-    let mut end = words(ui, &shown, style.palette.text);
-    let time = format!("  ·  {}", duration_text(ms));
-    let width = ui.painter().measure_text(&time, style.fonts.body, None).x;
-    if width <= ui.available_size().x {
-        end = words(ui, &time, time_color(ms > limit, style.palette.text));
-    }
-    ui.set_spacing(4.0);
-    let rect = Rect::from_min_max(start, Pos2::new(end.max.x, start.y + size));
-    ui.tooltip_for(
-        rect,
-        &format!(
-            "{text}  ·  {}\n{:.0} FPS  ·  {}  ·  Budget {limit:.2} ms",
-            duration_text(ms),
-            1000.0 / ms,
-            against_budget(ms, limit).0
-        ),
-    );
 }
 
 fn frame_range(frame: &ProfileFrame) -> (i64, f64) {
@@ -1025,21 +964,6 @@ fn frame_range(frame: &ProfileFrame) -> (i64, f64) {
             (lo.min(a), hi.max(b))
         });
     (begin, end.saturating_sub(begin).max(1) as f64 / 1e6)
-}
-
-fn zoom_center(state: &mut ProfilerState, width: f32, factor: f64) {
-    if let Some(frame) = state.selected_frame() {
-        let (_, range) = frame_range(frame);
-        let width = width.max(1.0);
-        let (zoom, start) = effective_view(state, width, range);
-        zoom_about(
-            state,
-            factor,
-            start + width as f64 / zoom * 0.5,
-            width,
-            range,
-        );
-    }
 }
 
 // ── flamegraph ──────────────────────────────────────────────────────────────
@@ -1057,11 +981,11 @@ struct FgCtx {
     t0_ns: i64,
     content: Rect,
     settings: ProfilerSettings,
+    /// The sign of a slow call.
+    warning: Option<TextureId>,
     filter: String,
     pointer: Option<Pos2>,
     selected: Option<(String, f64)>,
-    row_h: f32,
-    summary: bool,
 }
 
 struct HoveredScope {
@@ -1174,62 +1098,123 @@ fn graph_width(width: f32) -> f32 {
     }
 }
 
-struct Call<'a> {
-    thread: &'a str,
-    scope: &'a ProfileScope,
+/// The row with the name of a thread, one row of its calls, and the gap below them.
+const HEADER: f32 = 22.0;
+const LANE: f32 = 22.0;
+const LANE_GAP: f32 = 4.0;
+const RULER: f32 = 18.0;
+/// Left of the time 0.
+const LANES_LEFT: f32 = 8.0;
+
+/// Where a thread is in the flamegraph.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lane {
+    /// Of its name, from the top of the first one.
     y: f32,
+    /// How many rows of its calls are shown, and how many have no room.
+    rows: usize,
+    more: usize,
 }
 
-fn frame_calls<'a>(frame: &'a ProfileFrame, state: &ProfilerState, compact: bool) -> Vec<Call<'a>> {
+impl Lane {
+    fn height(&self) -> f32 {
+        HEADER + self.rows as f32 * LANE + LANE_GAP
+    }
+
+    /// The top of the calls that have `depth` others around them.
+    fn row(&self, depth: usize) -> f32 {
+        self.y + HEADER + depth as f32 * LANE
+    }
+}
+
+/// Every open thread has its first row at any height, and the deeper ones share what room is
+/// left, one after the other. Those that the user has unfolded have all.
+fn lanes(frame: &ProfileFrame, state: &ProfilerState, height: f32) -> Vec<Lane> {
+    let all = |thread: &super::profiler::ProfileThread| {
+        let is_open = !state.collapsed_threads.contains(&thread.name) && !thread.scopes.is_empty();
+        if is_open {
+            thread.max_depth + 1
+        } else {
+            0
+        }
+    };
+    let mut lanes: Vec<_> = frame
+        .threads
+        .iter()
+        .map(|thread| {
+            let all = all(thread);
+            let rows = match state.unfolded_threads.contains(&thread.name) {
+                true => all,
+                false => all.min(1),
+            };
+            Lane {
+                y: 0.0,
+                rows,
+                more: all - rows,
+            }
+        })
+        .collect();
+    let mut room = height - lanes.iter().map(Lane::height).sum::<f32>();
+    while room >= LANE && lanes.iter().any(|lane| lane.more > 0) {
+        for lane in lanes.iter_mut().filter(|lane| lane.more > 0) {
+            if room >= LANE {
+                (lane.rows, lane.more) = (lane.rows + 1, lane.more - 1);
+                room -= LANE;
+            }
+        }
+    }
+    let mut y = 0.0;
+    for lane in &mut lanes {
+        lane.y = y;
+        y += lane.height();
+    }
+    lanes
+}
+
+struct Call<'a> {
+    /// Its index in the frame.
+    thread: usize,
+    depth: usize,
+    scope: &'a ProfileScope,
+}
+
+/// The calls that the search finds, or all of them: thread by thread, each before those in it.
+fn frame_calls<'a>(frame: &'a ProfileFrame, filter: &str) -> Vec<Call<'a>> {
     fn visit<'a>(
         calls: &mut Vec<Call<'a>>,
-        thread: &'a str,
+        (thread, depth): (usize, usize),
         scopes: &'a [ProfileScope],
-        y: f32,
-        row: f32,
         query: &str,
     ) {
         for scope in scopes {
-            if query.is_empty() || scope.matches_filter(query) {
-                calls.push(Call { thread, scope, y });
+            if scope.matches_filter(query) {
+                calls.push(Call {
+                    thread,
+                    depth,
+                    scope,
+                });
             }
-            visit(calls, thread, &scope.children, y + row, row, query);
+            visit(calls, (thread, depth + 1), &scope.children, query);
         }
     }
+    let query = filter.to_lowercase();
     let mut calls = Vec::new();
-    let mut top = 0.0;
-    let row = LANE;
-    let query = state.filter_text.to_lowercase();
-    for thread in &frame.threads {
-        if !compact {
-            top += row;
-        }
-        visit(
-            &mut calls,
-            &thread.name,
-            &thread.scopes,
-            top,
-            if compact { 0.0 } else { row },
-            &query,
-        );
-        top += thread_height(
-            thread.max_depth,
-            state.collapsed_threads.contains(&thread.name),
-            compact,
-            row,
-        );
+    for (thread, it) in frame.threads.iter().enumerate() {
+        visit(&mut calls, (thread, 0), &it.scopes, &query);
     }
     calls
 }
 
-fn thread_height(depth: usize, collapsed: bool, compact: bool, row: f32) -> f32 {
-    if compact {
-        row
-    } else if collapsed {
-        4.0
-    } else {
-        (depth + 1) as f32 * row + 8.0
+/// Opens the thread of a call, and its deeper rows if the call is in one that has no room, and
+/// scrolls to it. `height`: of the lanes.
+fn reveal(state: &mut ProfilerState, frame: &ProfileFrame, call: &Call, height: f32) {
+    let name = &frame.threads[call.thread].name;
+    state.collapsed_threads.remove(name);
+    if lanes(frame, state, height)[call.thread].rows <= call.depth {
+        state.unfolded_threads.insert(name.clone());
     }
+    let y = lanes(frame, state, height)[call.thread].row(call.depth);
+    state.scroll_offset_y = (y - height * 0.5).max(0.0);
 }
 
 fn frame_share(duration: f64, total: f64) -> String {
@@ -1241,79 +1226,101 @@ fn frame_share(duration: f64, total: f64) -> String {
     }
 }
 
-/// Zooms the timeline to one call, which is `y` below its top, and stops the recording.
-fn show_call(
-    state: &mut ProfilerState,
-    frame: &ProfileFrame,
-    thread: &str,
-    call: &ProfileScope,
-    y: f32,
-    graph: Graph,
-) {
+/// Zooms the lanes to one call and stops the recording.
+fn show_call(state: &mut ProfilerState, frame: &ProfileFrame, call: &Call, graph: Graph) {
     let (begin, _) = frame_range(frame);
-    let start = (call.start_ns - begin) as f64 / 1e6;
+    let start = (call.scope.start_ns - begin) as f64 / 1e6;
     state.is_paused = true;
-    state.collapsed_threads.remove(thread);
     state.breadcrumb_path.clear();
-    state.push_breadcrumb(call.name.to_string(), start, call.duration_ms());
+    state.push_breadcrumb(call.scope.name.to_string(), start, call.scope.duration_ms());
     state.navigate_to_breadcrumb(0, graph.content());
-    state.scroll_offset_y = (y - (graph.height - 40.0).max(0.0) * 0.5).max(0.0);
+    reveal(state, frame, call, graph.height);
 }
 
-/// `has_heading`: not below a button that says the same.
+/// The bar in the colour of a thread, before its name.
+fn thread_mark(p: &mut Painter, row: Rect, thread: usize) {
+    let mark = Rect::from_min_max(
+        row.min + Vec2::new(0.0, 4.0),
+        Pos2::new(row.min.x + 3.0, row.max.y - 4.0),
+    );
+    p.rect_filled(mark, 1.0, tone(thread).bright);
+}
+
+fn calls_of_thread(name: &str, count: usize) -> String {
+    let word = if count == 1 { "call" } else { "calls" };
+    format!("{name} · {} {word}", group_digits(count as u64))
+}
+
+/// All calls of the frame, those of one thread together, the longest first. `is_popup`: below
+/// a button that has their number. Returns whether one was chosen.
 fn call_list(
     ui: &mut Ui,
     state: &mut ProfilerState,
     frame: &ProfileFrame,
     graph: Graph,
-    has_heading: bool,
+    is_popup: bool,
 ) -> bool {
-    let mut calls = frame_calls(frame, state, graph.compact);
-    calls.sort_by_key(|c| std::cmp::Reverse(c.scope.duration_ns));
-    let mut zoomed = false;
+    const ROW: f32 = 24.0;
+    const TIME: f32 = 92.0;
+    const SHARE: f32 = 44.0;
+    let mut calls = frame_calls(frame, &state.filter_text);
+    calls.sort_by_key(|c| (c.thread, std::cmp::Reverse(c.scope.duration_ns)));
     let style = ui.style();
-    let font = style.fonts.body;
-    let p = style.palette;
+    let (font, p) = (style.fonts.body, style.palette);
     let (begin, _) = frame_range(frame);
     let ms = frame.duration_ms().max(1e-6);
-    if has_heading {
-        let header = ui.allocate(Vec2::new(ui.available_size().x, 22.0));
-        ui.painter().rect_filled(header, 0.0, p.header);
-        let heading = format!("{} CALLS", group_digits(calls.len() as u64));
-        ui.painter().text_family(
-            header.min + Vec2::new(8.0, 4.0),
-            &heading,
-            style.fonts.small,
-            p.text_secondary,
-            None,
-            FontFamily::Mono,
-        );
+    let header = ui.allocate(Vec2::new(ui.available_size().x, RULER.max(ROW - 4.0)));
+    {
+        let (small, quiet) = (style.fonts.small, p.text_secondary);
+        let y = text_y(header, small);
+        let mut painter = ui.painter();
+        if !is_popup {
+            let heading = format!("{} CALLS", group_digits(calls.len() as u64));
+            let at = Pos2::new(header.min.x + 8.0, y);
+            painter.text_family(at, &heading, small, quiet, None, FontFamily::Mono);
+        }
+        let of = "of frame";
+        let w = painter.measure_text(of, small, None).x;
+        let at = Pos2::new(header.max.x - ScrollArea::GUTTER - 6.0 - w, y);
+        painter.text(at, of, small, quiet, None);
     }
+    if calls.is_empty() {
+        let rect = Rect::from_min_max(ui.cursor(), ui.available().max);
+        if EmptyState::nothing_matches(&state.filter_text).show(ui, rect) {
+            state.filter_text.clear();
+        }
+        return false;
+    }
+    let mut zoomed = false;
+    let query = state.filter_text.clone();
     let room = ui.available_size().y.max(0.0);
-    ScrollArea::new((room / 24.0).floor() * 24.0)
-        .rows(24.0)
+    ScrollArea::new((room / ROW).floor() * ROW)
+        .rows(ROW)
         .auto_shrink(false)
         .inset(0.0)
         .spacing(0.0)
         .keep_gutter()
         .show(ui, |ui| {
+            let mut thread = None;
             for (i, call) in calls.iter().enumerate() {
-                let row = ui.allocate(Vec2::new(ui.available_size().x, 24.0));
+                if thread != Some(call.thread) {
+                    thread = Some(call.thread);
+                    let row = ui.allocate(Vec2::new(ui.available_size().x, ROW));
+                    let count = calls.iter().filter(|it| it.thread == call.thread).count();
+                    let text = calls_of_thread(&frame.threads[call.thread].name, count);
+                    let mut painter = ui.painter();
+                    thread_mark(&mut painter, row, call.thread);
+                    let at = Pos2::new(row.min.x + 8.0, text_y(row, font));
+                    painter.text(at, &text, font, p.text_secondary, None);
+                }
+                let row = ui.allocate(Vec2::new(ui.available_size().x, ROW));
                 if row.max.y < ui.clip_rect().min.y || row.min.y >= ui.clip_rect().max.y {
                     continue;
                 }
                 let scope = call.scope;
                 let duration = scope.duration_ms();
                 let start = (scope.start_ns - begin) as f64 / 1e6;
-                let hue = tone(
-                    frame
-                        .threads
-                        .iter()
-                        .position(|t| t.name == call.thread)
-                        .unwrap_or_default(),
-                );
-                let (_, limit) = scope_category(&scope.name);
-                let budget = limit.unwrap_or(state.settings.slow_threshold_ms as f64);
+                let budget = scope_budget(&scope.name, &state.settings);
                 let selected = state
                     .breadcrumb_path
                     .last()
@@ -1327,69 +1334,38 @@ fn call_list(
                     painter.hovered_row(row, 0.0, &style);
                 }
                 if focus && !selected {
-                    painter.rect_stroke(row, style.rounding.small, 1.0, p.focus_ring);
+                    painter.row_focus_ring(row, style.rounding.small, &style);
                 }
-                let slow = state.settings.warning_threshold_ms;
-                let color = call_color(duration, budget, slow, p.text);
-                let dur = duration_text(duration);
                 let share = frame_share(duration, ms);
-                let tw = painter
-                    .measure_text_family(&dur, font, None, FontFamily::Mono)
-                    .x;
-                let share_visible = row.width() > 300.0;
-                let end = row.max.x - if share_visible { 94.0 } else { 46.0 };
                 let y = text_y(row, font);
-                let room = (end - row.min.x - tw - 26.0).max(0.0);
+                let end = row.max.x - 6.0;
+                let w = painter.measure_text(&share, font, None).x;
+                let at = Pos2::new(end - w, y);
+                painter.text(at, &share, font, p.text_secondary, None);
+                let time = Rect::from_min_max(
+                    Pos2::new(end - SHARE - TIME, row.min.y),
+                    Pos2::new(end - SHARE, row.max.y),
+                );
+                let left = row.min.x + 16.0;
+                let room = (time.min.x - SIGN - SIGN_GAP - left).max(0.0);
                 let name = short_name(&scope.name, |it| {
                     painter.measure_text(it, font, None).x <= room
                 });
-                let name = painter.elide(name, font, room, Elide::End);
-                painter.rect_filled(
-                    Rect::from_min_size(row.min + Vec2::new(7.0, 6.0), Vec2::new(3.0, 12.0)),
-                    1.0,
-                    hue.bright,
-                );
-                painter.text(Pos2::new(row.min.x + 16.0, y), &name, font, p.text, None);
-                painter.text_family(
-                    Pos2::new(end - tw, y),
-                    &dur,
-                    font,
-                    color,
-                    None,
-                    FontFamily::Mono,
-                );
-                if share_visible {
-                    let tag = &share;
-                    let w = painter
-                        .measure_text_family(tag, font, None, FontFamily::Medium)
-                        .x;
-                    painter.text_family(
-                        Pos2::new(row.max.x - 48.0 - w, y),
-                        tag,
-                        font,
-                        p.text_secondary,
-                        None,
-                        FontFamily::Medium,
-                    );
-                }
-                if r.hovered || focus {
-                    painter.text(Pos2::new(row.max.x - 37.0, y), "Zoom", font, p.text, None);
-                }
+                let name = painter.elide(name, font, room, Elide::Middle);
+                marked_text(ui, Pos2::new(left, y), &name, &query, font, p.text);
+                let pace = Pace::of(duration, budget, state.settings.warning_threshold_ms);
+                paint_time(ui, time, duration, duration / ms, pace, p.text);
                 let tip = format!(
-                    "{} · {}\n{}\n{} · {share} of frame\n{}  ·  Budget {budget:.2} ms\nClick to zoom",
-                    call.thread,
+                    "{}\n{} on {}, {share} of the frame\n{}  ·  Budget {budget:.2} ms\n{}\nClick to zoom to it",
                     scope.name,
-                    scope.location,
                     duration_text(duration),
-                    against_budget(duration, budget).0
+                    frame.threads[call.thread].name,
+                    pace_words(duration, budget, pace),
+                    scope.location,
                 );
-                Tooltip::new(format!(
-                    "{tip}\n{} ns",
-                    group_digits(scope.duration_ns as u64)
-                ))
-                .show_for(ui, row);
+                Tooltip::new(tip).show_for(ui, row);
                 if r.clicked {
-                    show_call(state, frame, call.thread, scope, call.y, graph);
+                    show_call(state, frame, call, graph);
                     zoomed = true;
                 }
             }
@@ -1397,7 +1373,15 @@ fn call_list(
     zoomed
 }
 
-fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
+/// Why a call has a sign or is red.
+fn pace_words(ms: f64, budget: f64, pace: Pace) -> String {
+    match pace {
+        Pace::Slow => "Slow, but within the budget".into(),
+        _ => against_budget(ms, budget).0,
+    }
+}
+
+fn flamegraph(ui: &mut Ui, state: &mut ProfilerState, graph: Graph) {
     let area = Rect::from_min_max(ui.cursor(), ui.available().max);
     let hints = [
         ("", "Click to zoom to a call"),
@@ -1407,127 +1391,75 @@ fn flamegraph(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         ("Shift+←/→", "Step through calls"),
     ];
     leave_hints(ui, area, &hints);
-    ui.run_at(
-        area,
-        Direction::TopDown,
-        Id::new("frame canvas"),
-        UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        },
-        |ui| flame_body(ui, s, state),
-    );
-}
-
-fn flame_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
     let Some(frame) = state.selected_frame().cloned() else {
         return;
     };
-    let width = ui.available_size().x;
-    let graph = graph_width(width);
-    let area = Rect::from_min_max(ui.cursor(), ui.available().max);
-    let opts = UiOptions {
-        padding: Vec2::ZERO,
-        spacing: 0.0,
-    };
-    if area.height() < MIN_GRAPH_HEIGHT {
-        timeline(ui, s, state, true);
-    } else if graph < width && area.height() >= 120.0 {
-        let left = Rect::from_min_size(area.min, Vec2::new(graph, area.height()));
+    let left = Rect::from_min_size(area.min, Vec2::new(graph.width, area.height()));
+    let id = Id::new("flamegraph");
+    ui.run_at(left, Direction::TopDown, id, BARE, |ui| {
+        timeline(ui, state, &frame)
+    });
+    if graph.has_list {
         let right = Rect::from_min_max(Pos2::new(left.max.x + 8.0, area.min.y), area.max);
-        ui.run_at(
-            left,
-            Direction::TopDown,
-            Id::new("flamegraph"),
-            opts,
-            |ui| timeline(ui, s, state, false),
-        );
-        let beside = Graph {
-            width: graph,
-            height: area.height(),
-            compact: false,
-        };
-        ui.run_at(right, Direction::TopDown, Id::new("calls"), opts, |ui| {
-            call_list(ui, state, &frame, beside, true);
+        ui.run_at(right, Direction::TopDown, Id::new("calls"), BARE, |ui| {
+            call_list(ui, state, &frame, graph, false)
         });
-    } else if width < NARROW {
-        // At the side of the window the rows above have no room for these two.
-        let row = ui.style().metrics.control_height;
-        ui.row(row, |ui| {
-            ui.set_spacing(6.0);
-            let below = Graph {
-                width,
-                height: area.height() - row,
-                compact: false,
-            };
-            calls_button(ui, state, below, None);
-            if state.breadcrumb_path.is_empty() {
-                time_words(ui, state, &frame);
-            } else {
-                breadcrumb(ui, state, below.content(), f32::INFINITY);
-            }
-        });
-        timeline(ui, s, state, false);
-    } else {
-        timeline(ui, s, state, false);
     }
+    ui.allocate(area.size());
 }
 
-/// The time of the frame against the budget, or as much of it as has room.
-fn time_words(ui: &mut Ui, state: &ProfilerState, frame: &ProfileFrame) {
-    let style = ui.style();
-    let ms = frame.duration_ms();
-    let (pace, is_slow) = against_budget(ms, f64::from(state.settings.slow_threshold_ms));
-    let color = time_color(is_slow, style.palette.text_secondary);
-    let whole = format!("{}  ·  {pace}", duration_text(ms));
-    let width = ui.painter().measure_text(&whole, style.fonts.body, None).x;
-    let text = match width <= ui.available_size().x {
-        true => whole,
-        false => duration_text(ms),
-    };
-    words(ui, &text, color);
-}
-
-/// The key that opens the list of all calls of the frame. With `reserve` it stands at the
-/// end of its row, and leaves so much after it.
-fn calls_button(ui: &mut Ui, state: &mut ProfilerState, graph: Graph, reserve: Option<f32>) {
-    let Some(frame) = state.selected_frame().cloned() else {
-        return;
-    };
-    let id = Id::new("all calls");
-    let count = if state.filter_text.is_empty() {
-        frame.total_scopes
-    } else {
-        frame_calls(&frame, state, false).len()
-    };
-    let button = Button::new(format!("{} Calls", group_digits(count as u64)))
+/// The key for the list of all calls of the frame.
+fn calls_key(ui: &Ui, state: &ProfilerState) -> Button {
+    let count = state
+        .selected_frame()
+        .map_or(0, |frame| match state.filter_text.as_str() {
+            "" => frame.total_scopes,
+            text => frame_calls(frame, text).len(),
+        });
+    Button::new(format!("{} Calls", group_digits(count as u64)))
         .caret()
-        .open(Popup::is_open(ui, id))
-        .tooltip("Calls\nZoom to any call of the frame, longest first")
-        .blocked((count == 0).then_some("No matching calls in this frame"));
-    if let Some(reserve) = reserve {
-        let room = ui.available_size().x - reserve - button.desired_size(ui).x - 4.0;
-        ui.add_space(room.max(0.0));
-    }
+        .open(Popup::is_open(ui, Id::new("all calls")))
+        .blocked((count == 0).then_some("No matching calls in this frame"))
+}
+
+/// `has_search`: in a panel whose bar has no room for the field.
+fn calls_button(
+    ui: &mut Ui,
+    state: &mut ProfilerState,
+    graph: Graph,
+    key: Button,
+    has_search: bool,
+) {
+    let id = Id::new("all calls");
     ui.name_next("show calls");
-    let r = button.show(ui);
+    let r = key
+        .tooltip("Find a call and zoom to it")
+        .open(Popup::is_open(ui, id))
+        .show(ui);
     if r.clicked {
         Popup::toggle(ui, id);
         state.is_paused = true;
     }
+    let Some(frame) = state.selected_frame().cloned() else {
+        return;
+    };
     let mut zoomed = false;
     // In the panel, not over what is beside or below it, as long as it can be read there.
     let room = ui.clip_rect().max.y - r.rect.max.y - 14.0;
     let height = room.clamp(166.0, 310.0);
-    Popup::new(id, r.rect, 370.0).show(ui, |ui| {
+    Popup::new(id, r.rect, 400.0).show(ui, |ui| {
+        if has_search {
+            let width = ui.available_size().x;
+            SearchField::new(&mut state.filter_text, "Search calls")
+                .name("filter")
+                .width(width)
+                .request_focus(r.clicked)
+                .show(ui);
+        }
         let rect = Rect::from_min_size(ui.cursor(), Vec2::new(ui.available_size().x, height));
-        let opts = UiOptions {
-            padding: Vec2::ZERO,
-            spacing: 0.0,
-        };
         zoomed = ui
-            .run_at(rect, Direction::TopDown, Id::new("calls"), opts, |ui| {
-                call_list(ui, state, &frame, graph, false)
+            .run_at(rect, Direction::TopDown, Id::new("calls"), BARE, |ui| {
+                call_list(ui, state, &frame, graph, true)
             })
             .0;
         ui.allocate(rect.size());
@@ -1537,11 +1469,7 @@ fn calls_button(ui: &mut Ui, state: &mut ProfilerState, graph: Graph, reserve: O
     }
 }
 
-fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState, compact: bool) {
-    let Some(frame) = state.selected_frame().cloned() else {
-        centered_message(ui, "No frame selected");
-        return;
-    };
+fn timeline(ui: &mut Ui, state: &mut ProfilerState, frame: &ProfileFrame) {
     if !state.filter_text.is_empty() {
         let query = state.filter_text.to_lowercase();
         if !frame
@@ -1562,48 +1490,27 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState, compact: bool) {
         return;
     }
 
-    let left_margin = if compact { SUMMARY_LABEL } else { 8.0 * s };
-    let row_h = LANE * s;
-    let header_h = if compact { 0.0 } else { 22.0 * s };
-
-    // From the cursor down — `available()` alone spans the whole panel and
-    // would paint over the toolbar rows above.
-    let remaining = Rect::from_min_max(ui.cursor(), ui.available().max);
-    let axis_h = 18.0 * s;
-    let axis_rect = Rect::from_min_size(remaining.min, Vec2::new(remaining.width(), axis_h));
-    let body = Rect::from_min_max(Pos2::new(remaining.min.x, axis_rect.max.y), remaining.max);
-    let mut content = body;
-    if compact {
-        content.min.x += left_margin;
-    }
-    if content.height() < row_h {
+    let whole = Rect::from_min_max(ui.cursor(), ui.available().max);
+    let axis_rect = Rect::from_min_size(whole.min, Vec2::new(whole.width(), RULER));
+    let content = Rect::from_min_max(Pos2::new(whole.min.x, axis_rect.max.y), whole.max);
+    if content.height() < LANE {
         return;
     }
-    ui.allocate(remaining.size());
+    ui.allocate(whole.size());
 
-    // Content height → vertical scroll clamp.
-    let mut total_h = 0.0f32;
-    for t in &frame.threads {
-        total_h += header_h;
-        total_h += thread_height(
-            t.max_depth,
-            state.collapsed_threads.contains(&t.name),
-            compact,
-            row_h,
-        );
-    }
+    let lanes = lanes(frame, state, content.height());
+    let total_h = lanes.last().map_or(0.0, |lane| lane.y + lane.height());
     let max_scroll = (total_h - content.height()).max(0.0);
     state.scroll_offset_y = state.scroll_offset_y.clamp(0.0, max_scroll);
 
-    let left_margin = if compact { 0.0 } else { left_margin };
-    let width = (content.width() - left_margin).max(1.0);
+    let width = (content.width() - LANES_LEFT).max(1.0);
     // Scope timestamps are absolute; normalize to the earliest scope start
     // across threads and auto-fit to the actual span.
-    let (t0_ns, time_range) = frame_range(&frame);
+    let (t0_ns, time_range) = frame_range(frame);
     let (zoom, start_ms) = effective_view(state, width, time_range);
 
     ui.name_next("flame graph");
-    let resp = ui.interact(Id::new("fg_content"), body);
+    let resp = ui.interact(Id::new("fg_content"), content);
     let pointer = ui.ctx().input.pointer_pos;
     let shift_down = ui.ctx().input.modifiers.contains(Modifiers::SHIFT);
 
@@ -1615,24 +1522,24 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState, compact: bool) {
         background: style.palette.window,
         edge: style.metrics.edge_accent,
         font: style.fonts.body,
-        origin_x: content.min.x + left_margin,
+        origin_x: content.min.x + LANES_LEFT,
         zoom,
         start_ms,
         t0_ns,
         content,
         settings: state.settings.clone(),
+        warning: ui.ctx().icons.warning,
         filter: state.filter_text.to_lowercase(),
         pointer: if resp.hovered { pointer } else { None },
         selected: state
             .breadcrumb_path
             .last()
             .map(|b| (b.name.clone(), b.start_ms)),
-        row_h,
-        summary: compact,
     };
 
     let mut hovered: Option<HoveredScope> = None;
     let mut headers: Vec<(Rect, String)> = Vec::new();
+    let mut folds: Vec<(Rect, String)> = Vec::new();
 
     // Bind palette colors before entering painter blocks.
     let fg_bg = ui.style().palette.window;
@@ -1650,7 +1557,7 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState, compact: bool) {
         nice_spacing(zoom).max(minimum)
     };
     // ── content pass
-    ui.ctx_mut().paint.push(PaintCmd::PushClip(body));
+    ui.ctx_mut().paint.push(PaintCmd::PushClip(content));
     {
         let mut p = ui.painter();
         p.rect_filled(content, 0.0, fg_bg);
@@ -1689,58 +1596,53 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState, compact: bool) {
         }
 
         // Threads + scopes.
-        let mut y = content.min.y - state.scroll_offset_y;
-        for (index, thread) in frame.threads.iter().enumerate() {
-            let hue = tone(index);
-            let header = if compact {
-                Rect::from_min_size(
-                    Pos2::new(body.min.x, y),
-                    Vec2::new(content.min.x - body.min.x, row_h),
-                )
-            } else {
-                Rect::from_min_size(
-                    Pos2::new(content.min.x, y),
-                    Vec2::new(content.width(), header_h),
-                )
-            };
+        let top = content.min.y - state.scroll_offset_y;
+        for (index, (thread, lane)) in frame.threads.iter().zip(&lanes).enumerate() {
+            let header = Rect::from_min_size(
+                Pos2::new(content.min.x, top + lane.y),
+                Vec2::new(content.width(), HEADER),
+            );
             let collapsed = state.collapsed_threads.contains(&thread.name);
             if header.max.y >= content.min.y && header.min.y <= content.max.y {
                 p.rect_filled(header, 0.0, fg_thread_header);
+                thread_mark(&mut p, header, index);
                 paint_chevron(
                     p.paint_mut(),
-                    Pos2::new(header.min.x + 10.0, header.center().y),
+                    Pos2::new(header.min.x + 14.0, header.center().y),
                     4.0,
                     1.5,
                     ChevronDirection::disclosure(!collapsed),
                     fg_thread_text,
                 );
-                let label = format!(
-                    "{} · {} calls",
-                    thread.name,
-                    group_digits(thread.scope_count() as u64)
-                );
-                let label = p.elide(
-                    if compact { &thread.name } else { &label },
-                    font,
-                    header.width() - 22.0,
-                    Elide::End,
-                );
-                p.text(
-                    Pos2::new(header.min.x + 20.0, text_y(header, font)),
-                    &label,
-                    font,
-                    fg.text,
-                    None,
-                );
+                let label = calls_of_thread(&thread.name, thread.scope_count());
+                let label = p.elide(&label, font, header.width() - 24.0, Elide::Middle);
+                let at = Pos2::new(header.min.x + 24.0, text_y(header, font));
+                let end = at.x + p.text(at, &label, font, fg.text, None).x;
+                let is_unfolded = state.unfolded_threads.contains(&thread.name);
+                let fold = match lane.more {
+                    0 if is_unfolded && max_scroll > 0.0 => Some("Fewer rows".to_string()),
+                    0 => None,
+                    1 => Some("+1 row".to_string()),
+                    more => Some(format!("+{more} rows")),
+                };
+                if let Some(fold) = fold {
+                    folds.push((
+                        Rect::from_min_max(Pos2::new(end + 8.0, header.min.y), header.max),
+                        fold,
+                    ));
+                }
             }
             headers.push((header, thread.name.clone()));
-            y += header_h;
-            if !collapsed {
-                p.paint_mut().push(PaintCmd::PushClip(content));
-                draw_scopes(&mut p, &fg, hue, &thread.scopes, y, false, &mut hovered);
-                p.paint_mut().push(PaintCmd::PopClip);
-            }
-            y += thread_height(thread.max_depth, collapsed, compact, row_h);
+            draw_scopes(
+                &mut p,
+                &fg,
+                tone(index),
+                &thread.scopes,
+                top + lane.row(0),
+                lane.rows,
+                false,
+                &mut hovered,
+            );
         }
     }
     ui.ctx_mut().paint.push(PaintCmd::PopClip);
@@ -1768,18 +1670,18 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState, compact: bool) {
             let x = fg.origin_x + ((t - start_ms) * zoom) as f32;
             if x >= fg.origin_x && x <= axis_rect.max.x && t <= time_range {
                 p.line_segment(
-                    Pos2::new(x, axis_rect.max.y - 6.0 * s),
+                    Pos2::new(x, axis_rect.max.y - 6.0),
                     Pos2::new(x, axis_rect.max.y),
                     1.0,
                     ax_tick,
                 );
                 let label = fmt_axis(t, spacing);
-                let label_x =
-                    (x + 3.0).min(axis_rect.max.x - p.measure_text(&label, 11.0 * s, None).x - 4.0);
+                let label_x = (x + 3.0)
+                    .min(axis_rect.max.x - p.measure_text(&label, style.fonts.small, None).x - 4.0);
                 p.text(
-                    Pos2::new(label_x, text_y(axis_rect, 11.0 * s)),
+                    Pos2::new(label_x, text_y(axis_rect, style.fonts.small)),
                     &label,
-                    11.0 * s,
+                    style.fonts.small,
                     ax_label,
                     None,
                 );
@@ -1830,6 +1732,15 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState, compact: bool) {
         }
     }
 
+    for (room, label) in folds {
+        let name = headers
+            .iter()
+            .find(|(header, _)| header.min.y == room.min.y)
+            .map(|(_, name)| name.clone())
+            .unwrap_or_default();
+        fold_button(ui, state, room, &name, &label);
+    }
+
     // ── input handling (applies next frame — standard IM pattern)
     let drag_id = Id::new("fg_drag_state");
     if resp.pressed {
@@ -1867,7 +1778,7 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState, compact: bool) {
         .data_get::<FgDrag>(drag_id)
         .map(|d| d.total)
         .unwrap_or(0.0);
-    let is_click = resp.clicked && drag_total < 4.0 * s;
+    let is_click = resp.clicked && drag_total < 4.0;
     if !ui.ctx().input.pointer_down && !resp.pressed {
         ui.ctx_mut().memory.data_remove::<FgDrag>(drag_id);
     }
@@ -1913,7 +1824,7 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState, compact: bool) {
             zoom_about(state, 0.8, center_ms, width, time_range);
         }
         if shift_down && (left || right) {
-            step_scope(state, &frame, right, width, content.height(), compact);
+            step_scope(state, frame, right, width, content.height());
         } else if left || right {
             let delta = visible * 0.1 * if left { -1.0 } else { 1.0 };
             state.flamegraph_pan_ms = start_ms + delta;
@@ -1921,7 +1832,7 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState, compact: bool) {
             state.user_zoomed = true;
         }
         if up || down {
-            let delta = 2.0 * row_h * if up { -1.0 } else { 1.0 };
+            let delta = 2.0 * LANE * if up { -1.0 } else { 1.0 };
             state.scroll_offset_y = (state.scroll_offset_y + delta).clamp(0.0, max_scroll);
         }
     }
@@ -1948,14 +1859,16 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState, compact: bool) {
     if let Some(pt) = anchor {
         let y = pt.y - content.min.y + state.scroll_offset_y;
         let time = start_ms + (pt.x - fg.origin_x) as f64 / zoom;
-        let nearby: Vec<_> = frame_calls(&frame, state, compact)
+        let nearby: Vec<_> = frame_calls(frame, &state.filter_text)
             .into_iter()
             .filter(|call| {
+                let lane = lanes[call.thread];
+                let top = lane.row(call.depth);
                 let start = (call.scope.start_ns - t0_ns) as f64 / 1e6;
                 let ms = call.scope.duration_ms();
                 let around = if ms * zoom < 22.0 { 11.0 / zoom } else { 0.0 };
-                !state.collapsed_threads.contains(call.thread)
-                    && (call.y..call.y + row_h).contains(&y)
+                call.depth < lane.rows
+                    && (top..top + LANE).contains(&y)
                     && (start - around..=start + ms + around).contains(&time)
             })
             .collect();
@@ -1970,15 +1883,8 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState, compact: bool) {
         }
         // The entire row is the anchor so the choices cannot cover it.
         let rect = Rect::from_min_max(
-            Pos2::new(
-                pt.x,
-                if compact {
-                    axis_rect.min.y - 2.0 * (style.metrics.control_height + 4.0)
-                } else {
-                    pt.y - row_h
-                },
-            ),
-            Pos2::new(pt.x + 1.0, pt.y + row_h),
+            Pos2::new(pt.x, pt.y - LANE),
+            Pos2::new(pt.x + 1.0, pt.y + LANE),
         );
         let current = chooser.with("current");
         let mut active = ui
@@ -2061,17 +1967,41 @@ fn timeline(ui: &mut Ui, s: f32, state: &mut ProfilerState, compact: bool) {
     }
 }
 
+/// "+5 rows" after the name of a thread: the calls that have no room.
+fn fold_button(ui: &mut Ui, state: &mut ProfilerState, room: Rect, thread: &str, label: &str) {
+    let tip = match state.unfolded_threads.contains(thread) {
+        true => "Fold the deeper calls",
+        false => "Show the calls inside these",
+    };
+    let button = Button::new(label).ghost().takes_focus(false).tab_stop();
+    let button = button
+        .text_color(ui.style().palette.text_secondary)
+        .tooltip(tip);
+    let size = Vec2::new(button.desired_size(ui).x, room.height());
+    ui.name_next(&format!("rows of {thread}"));
+    if button
+        .at(Rect::from_min_size(room.min, size))
+        .show(ui)
+        .clicked
+        && !state.unfolded_threads.remove(thread)
+    {
+        state.unfolded_threads.insert(thread.to_string());
+    }
+}
+
+/// The calls of one row, and below them as many `rows` as the thread has.
+#[allow(clippy::too_many_arguments)]
 fn draw_scopes(
     p: &mut Painter,
     fg: &FgCtx,
     hue: super::theme::Hue,
     scopes: &[ProfileScope],
     y: f32,
+    rows: usize,
     ancestor_match: bool,
     hovered: &mut Option<HoveredScope>,
 ) {
-    let row_h = fg.row_h;
-    if y > fg.content.max.y {
+    if rows == 0 || y > fg.content.max.y {
         return;
     }
     let x = |ns: i64| fg.origin_x + (((ns - fg.t0_ns) as f64 / 1e6 - fg.start_ms) * fg.zoom) as f32;
@@ -2105,12 +2035,14 @@ fn draw_scopes(
         let right = end;
         let rect = Rect::from_min_max(
             Pos2::new(start, y),
-            Pos2::new(right.max(start + 1.0), y + row_h - 2.0),
+            Pos2::new(right.max(start + 1.0), y + LANE - 2.0),
         );
         if rect.max.y >= fg.content.min.y {
-            let (_, limit) = scope_category(&scope.name);
-            let budget = limit.unwrap_or(fg.settings.slow_threshold_ms as f64);
-            let over = group.len() == 1 && duration > budget;
+            let budget = scope_budget(&scope.name, &fg.settings);
+            let pace = match group.len() {
+                1 => Pace::of(duration, budget, fg.settings.warning_threshold_ms),
+                _ => Pace::Fine,
+            };
             let mut fill = fg.background.lerp(hue.deep, 0.5);
             if faded {
                 fill = fill.lerp(fg.background, 0.75);
@@ -2133,7 +2065,7 @@ fn draw_scopes(
                 } else {
                     format!(
                         "{}  ·  Budget {budget:.2} ms\n{}",
-                        against_budget(duration, budget).0,
+                        pace_words(duration, budget, pace),
                         scope.location
                     )
                 };
@@ -2149,7 +2081,7 @@ fn draw_scopes(
             let clip = rect.intersect(fg.content);
             let edge_color = if faded {
                 fill
-            } else if over {
+            } else if pace == Pace::Over {
                 fg.error
             } else {
                 hue.bright
@@ -2174,37 +2106,48 @@ fn draw_scopes(
                 let used = p.text(at, &name, fg.font, color, None).x + 10.0;
                 let time = duration_text(duration);
                 let time_w = p.measure_text(&time, fg.font, None).x;
-                if used + time_w <= room {
-                    let slow = fg.settings.warning_threshold_ms;
-                    let plain = color;
-                    let color = match faded || group.len() > 1 {
-                        true => plain,
-                        false => call_color(duration, budget, slow, plain),
-                    };
-                    if color != plain {
-                        // Red or yellow on the tone of a bar would be hard to read.
-                        let min = Pos2::new(at.x + used - 4.0, rect.min.y + 2.0);
-                        let max = Pos2::new(at.x + used + time_w + 4.0, rect.max.y - 2.0);
+                let sign = fg.warning.filter(|_| pace == Pace::Slow && !faded);
+                let sign_w = sign.map_or(0.0, |_| SIGN + SIGN_GAP);
+                if used + sign_w + time_w <= room {
+                    let x = at.x + used;
+                    if let Some(sign) = sign {
+                        let place = Rect::from_center_size(
+                            Pos2::new(x + SIGN * 0.5, rect.center().y),
+                            Vec2::splat(SIGN),
+                        );
+                        p.image(place, sign, Color::WHITE);
+                    }
+                    let is_over = pace == Pace::Over && !faded;
+                    if is_over {
+                        // Red on the tone of a bar would be hard to read.
+                        let min = Pos2::new(x - 4.0, rect.min.y + 2.0);
+                        let max = Pos2::new(x + time_w + 4.0, rect.max.y - 2.0);
                         p.rect_filled(Rect::from_min_max(min, max), 2.0, fg.background);
                     }
-                    p.text(at + Vec2::new(used, 0.0), &time, fg.font, color, None);
+                    let at = Pos2::new(x + sign_w, at.y);
+                    p.text(at, &time, fg.font, time_color(is_over, color), None);
                 }
                 p.paint_mut().push(PaintCmd::PopClip);
                 if fg.selected.as_ref().is_some_and(|(name, start)| {
                     name == &*scope.name && *start == (scope.start_ns - fg.t0_ns) as f64 / 1e6
                 }) {
-                    p.rect_stroke(rect, 2.0, 1.0, Palette::invariant_selection().outline);
+                    p.rect_stroke(rect, 2.0, 1.5, Palette::invariant_selection().outline);
                 }
             }
-        }
-        // The compact lane paints the thread roots. Nested calls remain in the chooser.
-        if fg.summary {
-            continue;
         }
         for item in group {
             let matched =
                 ancestor_match || (!fg.filter.is_empty() && item.matches_filter(&fg.filter));
-            draw_scopes(p, fg, hue, &item.children, y + row_h, matched, hovered);
+            draw_scopes(
+                p,
+                fg,
+                hue,
+                &item.children,
+                y + LANE,
+                rows - 1,
+                matched,
+                hovered,
+            );
         }
     }
 }
@@ -2216,10 +2159,12 @@ fn step_scope(
     forward: bool,
     width: f32,
     height: f32,
-    compact: bool,
 ) {
-    let mut order = frame_calls(frame, state, compact);
-    order.retain(|call| !state.collapsed_threads.contains(call.thread));
+    let mut order = frame_calls(frame, &state.filter_text);
+    order.retain(|call| {
+        let thread = &frame.threads[call.thread].name;
+        !state.collapsed_threads.contains(thread)
+    });
     if order.is_empty() {
         return;
     }
@@ -2236,12 +2181,12 @@ fn step_scope(
     } else {
         (current.unwrap_or(0) + len - 1) % len
     };
-    let Call { scope, y, .. } = order[i];
+    let scope = order[i].scope;
     state.is_paused = true;
     state.breadcrumb_path.clear();
     state.push_breadcrumb(scope.name.to_string(), at(scope), scope.duration_ms());
     state.navigate_to_breadcrumb(0, width);
-    state.scroll_offset_y = (y - height * 0.5).max(0.0);
+    reveal(state, frame, &order[i], height);
 }
 
 /// A click on the head of a column: the other way round if it is that column already.
@@ -2252,310 +2197,313 @@ fn sort_by(state: &mut ProfilerState, key: SortColumn) {
         false => SortDirection::Descending,
     };
     state.sort_column = key;
-    state.invalidate_stats_cache();
 }
 
-// ── table view (redesigned) ─────────────────────────────────────────────────
+// ── table view ──────────────────────────────────────────────────────────────
 
-fn table_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
+/// Of the name of a call, as most: the numbers stand near it.
+const NAME: f32 = 360.0;
+/// Of a time, and of the number of calls.
+const TIME: f32 = 108.0;
+const COUNT: f32 = 64.0;
+/// What a call has more at its left than the one around it.
+const INDENT: f32 = 14.0;
+
+/// The columns of a table that is `width` wide: what it says, its width, whether it ends at the
+/// right, and the order that a click on it makes. Those without a width have no room. What is
+/// left goes to the place in the source, at the end.
+fn table_columns(width: f32, repeats: bool) -> [(&'static str, f32, bool, SortColumn); 7] {
+    let when = |is_shown: bool, wide: f32| if is_shown { wide } else { 0.0 };
+    let own = when(width >= 440.0, TIME);
+    let calls = when(width >= 520.0, COUNT);
+    let more = when(repeats && width >= 860.0, TIME);
+    let room = width - TIME - own - calls - 2.0 * more;
+    let name = room.min(NAME);
+    let location = when(room - name >= 140.0, room - name);
+    [
+        ("Name", name, false, SortColumn::Name),
+        ("Total", TIME, true, SortColumn::TotalTime),
+        ("Self", own, true, SortColumn::SelfTime),
+        ("Calls", calls, true, SortColumn::CallCount),
+        ("Mean", more, true, SortColumn::MeanTime),
+        ("Max", more, true, SortColumn::MaxTime),
+        ("Location", location, false, SortColumn::Location),
+    ]
+}
+
+fn table_view(ui: &mut Ui, state: &mut ProfilerState) {
+    let Some(frame) = state.selected_frame().cloned() else {
+        return;
+    };
     let style = ui.style();
-    let tv_header_sorted_col = style.palette.text;
-    let tv_header_unsorted_col = style.palette.text_secondary;
-    let repeated = state.get_scope_stats().iter().any(|st| st.call_count > 1);
-    let tv_loc_col = style.palette.text_secondary;
-    let frame_ms = state
-        .selected_frame()
-        .map(|f| f.duration_ms())
-        .unwrap_or(0.0);
-
-    let avail_w = (ui.available_size().x - ScrollArea::GUTTER).max(1.0);
-    // At the side of the window a call has two lines, so that its name is whole.
-    let two_lines = avail_w < 300.0;
-    let thread = if avail_w >= 640.0 { 96.0 } else { 0.0 };
-    let time = if repeated && avail_w >= 790.0 {
-        104.0
-    } else {
-        0.0
-    };
-    let calls = if avail_w >= 366.0 { 64.0 } else { 0.0 };
-    let own = if avail_w >= 490.0 {
-        (avail_w * 0.15).max(106.0)
-    } else {
-        0.0
-    };
-    let total = (avail_w * 0.15).max(106.0);
-    let room = avail_w - 2.0 * time - calls - own - total - thread;
-    let location = if room >= 350.0 {
-        (room * 0.42).min(360.0)
-    } else {
-        0.0
-    };
-    let name = room - location;
-    let columns = [
-        ("Name", name, false, Some(SortColumn::Name)),
-        ("Location", location, false, Some(SortColumn::Location)),
-        ("Thread", thread, false, None),
-        ("Calls", calls, true, Some(SortColumn::CallCount)),
-        ("Self", own, true, Some(SortColumn::SelfTime)),
-        ("Total", total, true, Some(SortColumn::TotalTime)),
-        ("Mean", time, true, Some(SortColumn::MeanTime)),
-        ("Max", time, true, Some(SortColumn::MaxTime)),
-    ];
-    let header_h = 22.0 * s;
-    let header = ui.allocate(Vec2::new(avail_w, header_h));
-    // Header cells: flat labels, hover highlight, accent + arrow when sorted.
-    {
-        let mut x = header.min.x;
-        for (label, w, right, key) in columns {
-            if w <= 0.0 {
-                continue;
-            }
-            let cell = Rect::from_min_size(Pos2::new(x, header.min.y), Vec2::new(w, header_h));
-            // One name says it: there is nothing to put in an order.
-            let mut hover = false;
-            let mut focused = false;
-            if let Some(key) = key {
-                ui.name_next(&format!("sort by {label}"));
-                let id = Id::new("profiler_header").with(label);
-                let (response, has_focus) = ui.interact_focusable(id, cell);
-                (hover, focused) = (response.hovered, has_focus);
-                if response.clicked {
-                    sort_by(state, key);
-                }
-            }
-            let sorted = key == Some(state.sort_column);
-            let text = label.to_string();
-            let mut p = ui.painter();
-            if hover {
-                p.hovered_row(cell, style.rounding.small, &style);
-            }
-            let color = if sorted {
-                tv_header_sorted_col
-            } else {
-                tv_header_unsorted_col
-            };
-            let font = style.fonts.body;
-            let tw = p
-                .measure_text_family(&text, font, None, FontFamily::Medium)
-                .x;
-            let tx = if right {
-                cell.max.x - tw - 6.0
-            } else {
-                cell.min.x + 6.0
-            };
-            if sorted {
-                let dir = if state.sort_direction == SortDirection::Descending {
-                    ChevronDirection::Down
-                } else {
-                    ChevronDirection::Up
-                };
-                let ax = if right { tx - 8.0 } else { tx + tw + 8.0 };
-                paint_chevron(
-                    p.paint_mut(),
-                    Pos2::new(ax, cell.center().y),
-                    3.5,
-                    1.5,
-                    dir,
-                    color,
-                );
-                p.line_segment(
-                    Pos2::new(tx, cell.max.y - 2.0),
-                    Pos2::new(tx + tw, cell.max.y - 2.0),
-                    1.0,
-                    color,
-                );
-            }
-            if focused {
-                p.rect_stroke(cell, style.rounding.small, 1.0, style.palette.focus_ring);
-            }
-            p.text_family(
-                Pos2::new(tx, text_y(cell, font)),
-                &text,
-                font,
-                color,
-                None,
-                FontFamily::Medium,
-            );
-            x += w;
-        }
-        let mut p = ui.painter();
-        p.line_segment(
-            Pos2::new(header.min.x, header.max.y),
-            Pos2::new(header.max.x, header.max.y),
-            1.0,
-            style.palette.stroke,
-        );
+    let query = state.filter_text.to_lowercase();
+    let threads = TreeView {
+        query: &query,
+        folded: &state.folded_calls,
+        sort: (state.sort_column, state.sort_direction),
     }
-
-    // Body.
-    let sorted_by = state.sort_column;
-    let settings = state.settings.clone();
-    let filter_empty = state.filter_text.is_empty();
-    let frame = state.selected_frame().cloned();
-    let list_h = ui.available_size().y;
-    let stats = state.get_scope_stats();
-    if stats.is_empty() {
-        if filter_empty {
-            centered_message(ui, "No data for this frame");
-        } else {
-            let area = Rect::from_min_max(ui.cursor(), ui.available().max);
-            if EmptyState::nothing_matches(&state.filter_text).show(ui, area) {
-                state.filter_text.clear();
-            }
+    .rows(&frame);
+    let width = (ui.available_size().x - ScrollArea::GUTTER).max(1.0);
+    let rows = threads.iter().flat_map(|it| &it.rows);
+    let columns = table_columns(width, rows.clone().any(|it| it.calls > 1));
+    table_header(ui, state, width, &columns);
+    if threads.is_empty() {
+        if query.is_empty() {
+            centered_message(ui, "No calls in this frame");
+            return;
+        }
+        let area = Rect::from_min_max(ui.cursor(), ui.available().max);
+        if EmptyState::nothing_matches(&state.filter_text).show(ui, area) {
+            state.filter_text.clear();
         }
         return;
     }
-    let row_h = if two_lines { 40.0 } else { 22.0 * s };
-    ScrollArea::new((list_h / row_h).floor() * row_h)
-        .rows(row_h)
-        .auto_shrink(false)
+    // At the side of the window a call has two lines, so that its name is whole.
+    let two_lines = width < 300.0;
+    const ROW: f32 = 22.0;
+    let room = ui.available_size().y;
+    let mut area = ScrollArea::new(room);
+    if !two_lines {
+        area = ScrollArea::new((room / ROW).floor() * ROW).rows(ROW);
+    }
+    let table = Table {
+        frame: &frame,
+        columns: &columns,
+        two_lines,
+    };
+    area.auto_shrink(false)
         .keep_gutter()
         .spacing(0.0)
         .inset(0.0)
         .show(ui, |ui| {
-            for st in stats {
-                let row = ui.allocate(Vec2::new(ui.available_size().x.max(avail_w), row_h));
-                if row.max.y < ui.clip_rect().min.y || row.min.y > ui.clip_rect().max.y {
-                    continue;
-                }
-                let budget = scope_budget(&st.name, &settings);
-                let hover = ui.contains_pointer(row);
-                let thread = st
-                    .thread
-                    .and_then(|i| frame.as_ref()?.threads.get(i))
-                    .map_or("Several", |t| t.name.as_str());
-                if hover {
-                    let info = format!(
-                        "{} · {} calls\n{}\nSelf {} · Total {} · Mean {}\nMax {} · Budget {budget:.2} ms",
-                        st.name,
-                        group_digits(st.call_count as u64),
-                        st.location,
-                        duration_text(st.self_time_ms()),
-                        duration_text(st.total_time_ms()),
-                        duration_text(st.mean_time_ms()),
-                        duration_text(st.max_time_ms())
-                    );
-                    Tooltip::new(format!(
-                        "{info}\n{thread} · Self {} ns · Total {} ns\nMean {} ns · Max {} ns",
-                        group_digits(st.self_time_ns as u64),
-                        group_digits(st.total_time_ns as u64),
-                        group_digits(st.mean_time_ns as u64),
-                        group_digits(st.max_time_ns as u64)
-                    ))
-                    .show_for(ui, row);
-                }
+            for it in &threads {
+                let thread = &frame.threads[it.thread];
+                let row = ui.allocate(Vec2::new(ui.available_size().x, ROW));
+                let is_open = !state.collapsed_threads.contains(&thread.name);
+                ui.name_next(&format!("thread {}", thread.name));
+                let id = Id::new("profiler thread").with(it.thread);
+                let (response, focus) = ui.interact_focusable(id, row);
                 let mut p = ui.painter();
-                if hover {
+                p.rect_filled(row, 0.0, style.palette.header);
+                if response.hovered {
                     p.hovered_row(row, 0.0, &style);
                 }
-                if two_lines {
-                    call_in_two_lines(&mut p, row, &style, st, thread, budget);
-                    continue;
+                if focus {
+                    p.row_focus_ring(row, style.rounding.small, &style);
                 }
-                let mut x = row.min.x;
-                for (ci, &(_, w, right, _)) in columns.iter().enumerate() {
-                    if w <= 0.0 {
-                        continue;
+                thread_mark(&mut p, row, it.thread);
+                fold_mark(
+                    &mut p,
+                    Pos2::new(row.min.x + 14.0, row.center().y),
+                    is_open,
+                    &style,
+                );
+                let text = calls_of_thread(&thread.name, thread.scope_count());
+                let at = Pos2::new(row.min.x + 24.0, text_y(row, style.fonts.body));
+                p.text(at, &text, style.fonts.body, style.palette.text, None);
+                if response.clicked && !state.collapsed_threads.remove(&thread.name) {
+                    state.collapsed_threads.insert(thread.name.clone());
+                }
+                if is_open {
+                    for call in &it.rows {
+                        table.call(ui, state, call);
                     }
-                    let cell = Rect::from_min_size(Pos2::new(x, row.min.y), Vec2::new(w, row_h));
-                    let font = style.fonts.body;
-                    let value = match ci {
-                        4 => Some(st.self_time_ms()),
-                        5 => Some(st.total_time_ms()),
-                        6 => Some(st.mean_time_ms()),
-                        7 => Some(st.max_time_ms()),
-                        _ => None,
-                    };
-                    let family = match ci {
-                        0 | 2 => FontFamily::Ui,
-                        1 => FontFamily::Medium,
-                        _ => FontFamily::Mono,
-                    };
-                    // One column to read: the one that the table is sorted by.
-                    let is_quiet = ci > 0 && columns[ci].3 != Some(sorted_by);
-                    let color = match value {
-                        Some(ms) if ms > budget => time_color(true, tv_loc_col),
-                        _ if is_quiet => tv_loc_col,
-                        Some(ms) => {
-                            let slow = settings.warning_threshold_ms;
-                            call_color(ms, budget, slow, style.palette.text)
-                        }
-                        None => style.palette.text,
-                    };
-                    let text = match ci {
-                        0 => {
-                            let room = w - 12.0;
-                            let name = short_name(&st.name, |it| {
-                                p.measure_text(it, font, None).x <= room
-                            });
-                            p.elide(name, font, room, Elide::End)
-                        }
-                        1 => p.elide_family(&st.location, font, w - 18.0, Elide::Middle, family),
-                        2 => p.elide(thread, font, w - 10.0, Elide::End),
-                        3 => group_digits(st.call_count as u64),
-                        _ => value.map(duration_text).unwrap_or_default(),
-                    };
-                    if (ci == 4 || ci == 5) && frame_ms > 0.0 {
-                        let share = (value.unwrap_or_default() / frame_ms).clamp(0.0, 1.0) as f32;
-                        let bar = Rect::from_min_size(
-                            Pos2::new(cell.max.x - 3.0 - (w - 6.0) * share, cell.min.y + 2.0),
-                            Vec2::new((w - 6.0) * share, row_h - 4.0),
-                        );
-                        p.rect_filled(bar, style.rounding.small, style.palette.hover);
-                    }
-                    let tw = p.measure_text_family(&text, font, None, family).x;
-                    let tx = if right {
-                        cell.max.x - tw - 6.0
-                    } else {
-                        cell.min.x + 6.0
-                    };
-                    p.paint_mut().push(PaintCmd::PushClip(cell));
-                    p.text_family(
-                        Pos2::new(tx, text_y(cell, font)),
-                        &text,
-                        font,
-                        color,
-                        None,
-                        family,
-                    );
-                    p.paint_mut().push(PaintCmd::PopClip);
-                    x += w;
                 }
             }
         });
 }
 
-/// One call of the table where the panel is narrow: its name has the first line, and its
-/// thread and its time the second.
-fn call_in_two_lines(
-    p: &mut Painter,
-    row: Rect,
-    style: &Style,
-    stats: &ScopeStats,
-    thread: &str,
-    budget: f64,
-) {
-    const LINE: f32 = 17.0;
-    let (font, palette) = (style.fonts.body, style.palette);
-    let left = row.min.x + 6.0;
-    let room = row.max.x - 6.0 - left;
-    let top = row.min.y + 3.0;
-    let name = short_name(&stats.name, |it| p.measure_text(it, font, None).x <= room);
-    let name = p.elide(name, font, room, Elide::End);
-    p.text(Pos2::new(left, top), &name, font, palette.text, None);
-    let ms = stats.total_time_ms();
-    let time = duration_text(ms);
-    let mono = FontFamily::Mono;
-    let width = p.measure_text_family(&time, font, None, mono).x;
-    let at = Pos2::new(row.max.x - 6.0 - width, top + LINE);
-    let color = time_color(ms > budget, palette.text);
-    p.text_family(at, &time, font, color, None, mono);
-    let thread = p.elide(thread, font, room - width - 8.0, Elide::End);
-    let at = Pos2::new(left, top + LINE);
-    p.text(at, &thread, font, palette.text_secondary, None);
+fn fold_mark(p: &mut Painter, center: Pos2, is_open: bool, style: &crusty_gui::style::Style) {
+    let toward = ChevronDirection::disclosure(is_open);
+    let color = style.palette.text_secondary;
+    paint_chevron(p.paint_mut(), center, 4.0, 1.5, toward, color);
 }
 
-// ── budget view (redesigned) ────────────────────────────────────────────────
+type Columns = [(&'static str, f32, bool, SortColumn)];
+
+/// The heads of the columns. A click puts the rows in that order.
+fn table_header(ui: &mut Ui, state: &mut ProfilerState, width: f32, columns: &Columns) {
+    let style = ui.style();
+    let font = style.fonts.body;
+    let header = ui.allocate(Vec2::new(width, 22.0));
+    let mut x = header.min.x;
+    for &(label, width, right, key) in columns.iter().filter(|it| it.1 > 0.0) {
+        let cell = Rect::from_min_size(Pos2::new(x, header.min.y), Vec2::new(width, 22.0));
+        x += width;
+        ui.name_next(&format!("sort by {label}"));
+        let id = Id::new("profiler_header").with(label);
+        let (response, focus) = ui.interact_focusable(id, cell);
+        let sorted = key == state.sort_column;
+        let color = match sorted {
+            true => style.palette.text,
+            false => style.palette.text_secondary,
+        };
+        let mut p = ui.painter();
+        if response.hovered {
+            p.hovered_row(cell, style.rounding.small, &style);
+        }
+        if focus {
+            p.row_focus_ring(cell, style.rounding.small, &style);
+        }
+        let medium = FontFamily::Medium;
+        let w = p.measure_text_family(label, font, None, medium).x;
+        let left = match right {
+            true => cell.max.x - w - 6.0,
+            false if key == SortColumn::Location => cell.min.x + 18.0,
+            false => cell.min.x + 6.0,
+        };
+        let at = Pos2::new(left, text_y(cell, font));
+        p.text_family(at, label, font, color, None, medium);
+        if sorted {
+            let toward = match state.sort_direction {
+                SortDirection::Descending => ChevronDirection::Down,
+                SortDirection::Ascending => ChevronDirection::Up,
+            };
+            let arrow = if right { left - 9.0 } else { left + w + 9.0 };
+            let center = Pos2::new(arrow, cell.center().y);
+            paint_chevron(p.paint_mut(), center, 3.5, 1.5, toward, color);
+        }
+        if response.clicked {
+            sort_by(state, key);
+        }
+    }
+    let line = [
+        Pos2::new(header.min.x, header.max.y),
+        Pos2::new(header.max.x, header.max.y),
+    ];
+    let color = style.palette.stroke;
+    ui.painter().line_segment(line[0], line[1], 1.0, color);
+}
+
+struct Table<'a> {
+    frame: &'a ProfileFrame,
+    columns: &'a Columns,
+    two_lines: bool,
+}
+
+impl Table<'_> {
+    /// One row. A click folds the calls inside it.
+    fn call(&self, ui: &mut Ui, state: &mut ProfilerState, call: &CallRow) {
+        let style = ui.style();
+        let (font, palette) = (style.fonts.body, style.palette);
+        let height = if self.two_lines { 40.0 } else { 22.0 };
+        let row = ui.allocate(Vec2::new(ui.available_size().x, height));
+        if row.max.y < ui.clip_rect().min.y || row.min.y > ui.clip_rect().max.y {
+            return;
+        }
+        let ms = |ns: i64| ns as f64 / 1e6;
+        let budget = scope_budget(&call.name, &state.settings);
+        let slow = state.settings.warning_threshold_ms;
+        let pace = Pace::of(ms(call.total_ns), budget, slow);
+        if let Some(is_open) = call.children {
+            ui.name_next(&format!("call {}", call.name));
+            let id = Id::new("profiler call").with(&call.path);
+            let (response, focus) = ui.interact_focusable(id, row);
+            if focus {
+                ui.painter()
+                    .row_focus_ring(row, style.rounding.small, &style);
+            }
+            if response.clicked && is_open && state.filter_text.is_empty() {
+                state.folded_calls.insert(call.path.clone());
+            } else if response.clicked {
+                state.folded_calls.remove(&call.path);
+            }
+        }
+        if ui.contains_pointer(row) {
+            let info = format!(
+                "{}\n{}\n{} calls  ·  Mean {}  ·  Max {}\nTotal {}  ·  Self {}\n{}  ·  Budget {budget:.2} ms",
+                call.name,
+                call.location,
+                group_digits(call.calls as u64),
+                duration_text(ms(call.mean_ns())),
+                duration_text(ms(call.longest_ns)),
+                duration_text(ms(call.total_ns)),
+                duration_text(ms(call.own_ns)),
+                pace_words(ms(call.total_ns), budget, pace),
+            );
+            ui.painter().hovered_row(row, 0.0, &style);
+            Tooltip::new(info).show_for(ui, row);
+        }
+
+        let indent = call.depth as f32 * INDENT;
+        let first = Rect::from_min_size(row.min, Vec2::new(row.width(), 22.0));
+        if let Some(is_open) = call.children {
+            let center = Pos2::new(row.min.x + 30.0 + indent, first.center().y);
+            fold_mark(&mut ui.painter(), center, is_open, &style);
+        }
+        let left = row.min.x + 40.0 + indent;
+        let name_w = if self.two_lines {
+            row.width()
+        } else {
+            self.columns[0].1
+        };
+        let room = (row.min.x + name_w - 6.0 - left).max(24.0);
+        let mut p = ui.painter();
+        let name = short_name(&call.name, |it| p.measure_text(it, font, None).x <= room);
+        let name = p.elide(name, font, room, Elide::Middle);
+        let at = Pos2::new(left, text_y(first, font));
+        marked_text(ui, at, &name, &state.filter_text, font, palette.text);
+
+        let part = |ms: f64| ms / self.frame.duration_ms().max(1e-6);
+        let total = ms(call.total_ns);
+        if self.two_lines {
+            let below = Rect::from_min_max(
+                Pos2::new(row.max.x - TIME, row.min.y + 18.0),
+                Pos2::new(row.max.x, row.max.y),
+            );
+            paint_time(ui, below, total, part(total), pace, palette.text);
+            return;
+        }
+        let quiet = palette.text_secondary;
+        let mut x = row.min.x + name_w;
+        for &(label, width, _, key) in self.columns[1..].iter().filter(|it| it.1 > 0.0) {
+            let cell = Rect::from_min_size(Pos2::new(x, row.min.y), Vec2::new(width, 22.0));
+            x += width;
+            // One column to read: the one that the table is sorted by.
+            let color = match state.sort_column == key {
+                true => palette.text,
+                false => quiet,
+            };
+            let time = match key {
+                SortColumn::TotalTime => total,
+                SortColumn::SelfTime => ms(call.own_ns),
+                SortColumn::MeanTime => ms(call.mean_ns()),
+                SortColumn::MaxTime => ms(call.longest_ns),
+                _ => {
+                    let is_count = label == "Calls";
+                    let text = match is_count {
+                        true => group_digits(call.calls as u64),
+                        false => call.location.to_string(),
+                    };
+                    let family = if is_count {
+                        FontFamily::Mono
+                    } else {
+                        FontFamily::Ui
+                    };
+                    let mut p = ui.painter();
+                    let text = p.elide_family(&text, font, width - 24.0, Elide::Middle, family);
+                    let w = p.measure_text_family(&text, font, None, family).x;
+                    let left = match is_count {
+                        true => cell.max.x - 6.0 - w,
+                        false => cell.min.x + 18.0,
+                    };
+                    let at = Pos2::new(left, text_y(cell, font));
+                    p.text_family(at, &text, font, color, None, family);
+                    continue;
+                }
+            };
+            // The whole says whether it is slow: its parts need no sign of their own.
+            let pace = match key {
+                SortColumn::TotalTime => pace,
+                _ if time > budget => Pace::Over,
+                _ => Pace::Fine,
+            };
+            paint_time(ui, cell, time, part(time), pace, color);
+        }
+    }
+}
+
+// ── budget view ─────────────────────────────────────────────────────────────
 
 /// The columns of the budget page: the name, the bar, and the numbers after it.
 const BUDGET_COLUMNS: [f32; 3] = [106.0, 480.0, 270.0];
@@ -2578,7 +2526,6 @@ fn budget_bar(
     actual: f64,
     budget_ms: f64,
     color: Color,
-    s: f32,
     track_bg: Color,
     marker_color: Color,
 ) {
@@ -2592,14 +2539,14 @@ fn budget_bar(
     // 100% marker.
     let mx = rect.min.x + rect.width() * 0.5;
     p.line_segment(
-        Pos2::new(mx, rect.min.y - 1.0 * s),
-        Pos2::new(mx, rect.max.y + 1.0 * s),
+        Pos2::new(mx, rect.min.y - 1.0),
+        Pos2::new(mx, rect.max.y + 1.0),
         1.0,
         marker_color,
     );
 }
 
-fn budget_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
+fn budget_view(ui: &mut Ui, state: &mut ProfilerState) {
     // Scrolled + clipped: on short panels the counter cards used to paint
     // straight over the status bar below.
     let h = ui.available_size().y;
@@ -2607,10 +2554,10 @@ fn budget_view(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         .auto_shrink(false)
         .inset(0.0)
         .spacing(0.0)
-        .show(ui, |ui| budget_body(ui, s, state));
+        .show(ui, |ui| budget_body(ui, state));
 }
 
-fn budget_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
+fn budget_body(ui: &mut Ui, state: &mut ProfilerState) {
     let Some(frame) = state.selected_frame().cloned() else {
         return;
     };
@@ -2650,16 +2597,15 @@ fn budget_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             FontFamily::Mono,
         );
         if !slim {
-            let label = "Budget";
-            let center = header.center().x + (name_w - numbers_w) * 0.5;
-            let half = p.measure_text(label, font, None).x * 0.5;
-            p.text(
-                Pos2::new(center - half, text_y(header, font)),
-                label,
-                font,
-                palette.text_secondary,
-                None,
-            );
+            // The scale of the bars below.
+            let y = text_y(header, size);
+            let bar = (header.min.x + name_w, header.max.x - numbers_w);
+            let end = p.measure_text("200%", size, None).x;
+            let middle = p.measure_text("100%", size, None).x * 0.5;
+            let quiet = palette.text_secondary;
+            let at = Pos2::new((bar.0 + bar.1) * 0.5 - middle, y);
+            p.text(at, "100%", size, quiet, None);
+            p.text(Pos2::new(bar.1 - end, y), "200%", size, quiet, None);
         }
         let title = "Time / budget";
         let tw = p.measure_text(title, font, None).x;
@@ -2701,16 +2647,7 @@ fn budget_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
         let over = ratio > 1.0;
         let status = Palette::invariant_status();
         let color = if over { status.error } else { tone(0).bright };
-        budget_bar(
-            &mut p,
-            bar,
-            *ms,
-            *limit,
-            color,
-            s,
-            palette.input,
-            palette.text,
-        );
+        budget_bar(&mut p, bar, *ms, *limit, color, palette.input, palette.text);
         if ratio > 2.0 {
             // It goes on beyond the scale, as a bar of the history does.
             let x = bar.max.x - 2.0 * CAP;
@@ -2763,7 +2700,7 @@ fn budget_body(ui: &mut Ui, s: f32, state: &mut ProfilerState) {
             FontFamily::Medium,
         );
         Tooltip::new(format!(
-            "{name}  ·  {}\n{}\nThe line in the middle of the bar is the budget, {limit:.2} ms",
+            "{name}  ·  {}\n{}\nThe line in the middle of the bar is 100%: the budget, {limit:.2} ms",
             duration_text(*ms),
             against_budget(*ms, *limit).0
         ))
@@ -2878,6 +2815,7 @@ fn settings_popup(ui: &mut Ui, state: &mut ProfilerState) {
     let settings = &mut state.settings;
     let defaults = ProfilerSettings::default();
     let before = settings.history_capacity;
+    let (mut show_info, mut show_tracy) = (false, false);
     dialog_window("Profiler Settings", 500.0)
         .open(&mut state.show_settings)
         .show(ui, |ui| {
@@ -2928,69 +2866,7 @@ fn settings_popup(ui: &mut Ui, state: &mut ProfilerState) {
                 };
             }
             SectionTitle::new("Limits").show(ui);
-            let presets = [(16.0, 33.33), (5.0, 16.67), (2.0, 6.94)];
-            let limits = (settings.warning_threshold_ms, settings.slow_threshold_ms);
-            let active = presets
-                .iter()
-                .position(|&values| values == limits)
-                .unwrap_or(presets.len());
-            FormRow::new("Preset").show(ui, |ui| {
-                let rect = ui.allocate(Vec2::new(
-                    ui.available_size().x,
-                    ui.style().metrics.control_height,
-                ));
-                if let Some(i) = segmented_control(
-                    ui,
-                    "threshold presets",
-                    rect,
-                    &["30 FPS", "60 FPS", "144 FPS"],
-                    active,
-                    true,
-                ) {
-                    (settings.warning_threshold_ms, settings.slow_threshold_ms) = presets[i];
-                }
-            });
-            let slow = settings.warning_threshold_ms;
-            let budget = settings.slow_threshold_ms;
-            let status = Palette::invariant_status();
-            for (name, about, color, value, default, range) in [
-                (
-                    "Frame budget",
-                    "A frame that takes longer is red above this line.",
-                    ("Red above it", status.error),
-                    &mut settings.slow_threshold_ms,
-                    defaults.slow_threshold_ms,
-                    (slow + 0.1)..=1000.0,
-                ),
-                (
-                    "Slow call",
-                    "The time of a call that takes longer is yellow.",
-                    ("Yellow above it", status.warning),
-                    &mut settings.warning_threshold_ms,
-                    defaults.warning_threshold_ms,
-                    0.1..=(budget - 0.1).max(0.1),
-                ),
-            ] {
-                let help = format!("{about}\n{:.2}–{:.2} ms", range.start(), range.end());
-                let reset = default.clamp(*range.start(), *range.end());
-                let row = FormRow::new(name)
-                    .max_field(160.0)
-                    .help(&help)
-                    .reset((*value != reset).then(|| format!("{reset:.2} ms")))
-                    .show(ui, |ui| {
-                        sample(ui, color);
-                        DragValue::new(value)
-                            .width(160.0)
-                            .speed(0.1)
-                            .range(range)
-                            .range_line(true)
-                            .unit("ms")
-                            .show(ui)
-                    });
-                if row.reset {
-                    *value = reset;
-                }
-            }
+            limit_rows(ui, settings, true);
             SectionTitle::new("Lines of the flamegraph").show(ui);
             let row = FormRow::new("Smallest step")
                 .help("Two numbers of the ruler are never closer than this.")
@@ -3039,11 +2915,20 @@ fn settings_popup(ui: &mut Ui, state: &mut ProfilerState) {
             if row.reset {
                 settings.sub_grid_divisions = defaults.sub_grid_divisions;
             }
+            SectionTitle::new("Tools").show(ui);
+            ui.row(ui.style().metrics.control_height, |ui| {
+                ui.set_spacing(8.0);
+                show_info = Button::new("Keys and Help").show(ui).clicked;
+                show_tracy = Button::new("Connect Tracy…")
+                    .tooltip("Send the timings to the Tracy profiler")
+                    .show(ui)
+                    .clicked;
+            });
             ui.add_space(10.0);
             ui.separator();
             ui.row(ui.style().metrics.control_height, |ui| {
                 ui.name_next("Reset");
-                if Button::new("Reset")
+                if Button::new("Reset Settings")
                     .blocked((*settings == defaults).then_some("Already using the defaults"))
                     .show(ui)
                     .clicked
@@ -3051,7 +2936,7 @@ fn settings_popup(ui: &mut Ui, state: &mut ProfilerState) {
                     *settings = defaults;
                 }
                 ui.add_space(8.0);
-                Label::new("Changes are used and saved at once")
+                Label::new("Changes are saved at once")
                     .color(ui.style().palette.text_secondary)
                     .show(ui);
             });
@@ -3060,22 +2945,95 @@ fn settings_popup(ui: &mut Ui, state: &mut ProfilerState) {
     if before != capacity {
         state.resize_history(capacity);
     }
+    if show_info || show_tracy {
+        (state.show_info, state.show_tracy_popup) = (show_info, show_tracy);
+        state.show_settings = false;
+    }
     if ui.ctx().input.key_pressed(Key::Escape) {
         state.show_settings = false;
     }
 }
 
-/// What a limit does, in its own colour, right of its field.
-fn sample(ui: &mut Ui, (text, color): (&str, Color)) {
+/// What a frame and a call may take. `is_window`: with room for what each limit does.
+fn limit_rows(ui: &mut Ui, settings: &mut ProfilerSettings, is_window: bool) {
+    const FIELD: f32 = 160.0;
+    let defaults = ProfilerSettings::default();
+    let slow = settings.warning_threshold_ms;
+    let budget = settings.slow_threshold_ms;
+    for (name, about, value, default, range, pace) in [
+        (
+            "Frame budget",
+            "A frame that takes longer is red above this line.",
+            &mut settings.slow_threshold_ms,
+            defaults.slow_threshold_ms,
+            (slow + 0.1)..=1000.0,
+            Pace::Over,
+        ),
+        (
+            "Slow call",
+            "A call that takes longer has the sign of a warning.",
+            &mut settings.warning_threshold_ms,
+            defaults.warning_threshold_ms,
+            0.1..=(budget - 0.1).max(0.1),
+            Pace::Slow,
+        ),
+    ] {
+        let help = format!("{about}\n{:.2}–{:.2} ms", range.start(), range.end());
+        let reset = default.clamp(*range.start(), *range.end());
+        let row = FormRow::new(name)
+            .max_field(FIELD)
+            .help(&help)
+            .reset((*value != reset).then(|| format!("{reset:.2} ms")))
+            .show(ui, |ui| {
+                if is_window {
+                    sample(ui, pace);
+                }
+                let width = ui.available_size().x;
+                DragValue::new(value)
+                    .width(width.min(FIELD))
+                    .speed(0.1)
+                    .range(range)
+                    .unit("ms")
+                    .show(ui)
+            });
+        if row.reset {
+            *value = reset;
+        }
+    }
+    FormRow::new("Preset").show(ui, |ui| {
+        for (name, slow, budget) in [
+            ("30 FPS", 16.0, 33.33),
+            ("60 FPS", 5.0, 16.67),
+            ("144 FPS", 2.0, 6.94),
+        ] {
+            if Button::new(name).show(ui).clicked {
+                (settings.warning_threshold_ms, settings.slow_threshold_ms) = (slow, budget);
+            }
+        }
+    });
+}
+
+/// What a limit does, as it looks, right of its field.
+fn sample(ui: &mut Ui, pace: Pace) {
     let font = ui.style().fonts.body;
     let at = ui.cursor() + Vec2::new(160.0 + 32.0, 0.0);
     let row = Rect::from_min_size(at, Vec2::new(160.0, ui.style().metrics.control_height));
-    let swatch = Rect::from_center_size(
-        Pos2::new(row.min.x + 5.0, row.center().y),
-        Vec2::splat(10.0),
+    let place = Rect::from_center_size(
+        Pos2::new(row.min.x + SIGN * 0.5, row.center().y),
+        Vec2::splat(SIGN),
     );
-    ui.painter().rect_filled(swatch, 2.0, color);
-    let at = Pos2::new(swatch.max.x + 6.0, text_y(row, font));
+    let text = match (pace, ui.ctx().icons.warning) {
+        (Pace::Slow, Some(sign)) => {
+            ui.painter().image(place, sign, Color::WHITE);
+            "Marked above it"
+        }
+        _ => {
+            let red = Palette::invariant_status().error;
+            ui.painter().rect_filled(place.shrink(1.0), 2.0, red);
+            "Red above it"
+        }
+    };
+    let at = Pos2::new(place.max.x + 6.0, text_y(row, font));
     let quiet = ui.style().palette.text_secondary;
     ui.painter().text(at, text, font, quiet, None);
 }
@@ -3098,7 +3056,7 @@ fn info_popup(ui: &mut Ui, state: &mut ProfilerState) {
                     Label::new(help).show(ui);
                 });
             }
-            Label::new("Select a bar to pause. Scroll for older frames. Red is time over the budget, and the time of a slow call is yellow. A bar with a gap at its top is longer than the scale.")
+            Label::new("Click a bar to pause at its frame. Scroll for older ones, right-click for the slowest one and to clear them. Red is over the budget. A slow call has the sign of a warning. A bar with a gap at its top is longer than the scale.")
                 .show(ui);
             SectionTitle::new("Flamegraph").show(ui);
             Label::new("Click to zoom, drag to move and double-click to fit the frame.").show(ui);
@@ -3114,7 +3072,7 @@ fn info_popup(ui: &mut Ui, state: &mut ProfilerState) {
                 });
             }
             SectionTitle::new("Table").show(ui);
-            Label::new("Click a header to sort. Search by the name or the file of a call.").show(ui);
+            Label::new("Each call stands below the one that made it. Click a call to fold it, and a header to sort.").show(ui);
             ui.add_space(10.0);
             if ButtonBar::new()
                 .right(Button::new("Close"))
@@ -3160,6 +3118,7 @@ fn tracy_popup(ui: &mut Ui, state: &mut ProfilerState) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::profiler::ProfileThread;
     use super::*;
     #[test]
     fn zoom_pan_and_resize_stay_in_the_recording() {
@@ -3176,16 +3135,15 @@ mod tests {
     }
 
     #[test]
-    fn small_calls_have_a_nonzero_share_and_a_slow_one_its_colour() {
+    fn small_calls_have_a_nonzero_share_and_a_slow_one_its_sign() {
         assert_eq!(frame_share(0.001, 10.0), "<1%");
         assert_eq!(frame_share(0.0, 10.0), "0%");
-        let status = Palette::invariant_status();
-        let color = |ms| call_color(ms, 8.0, 4.0, Color::WHITE);
-        assert_eq!(color(4.0), Color::WHITE);
-        assert_eq!(color(8.0), status.warning);
-        assert_eq!(color(8.01), status.error);
+        let pace = |ms| Pace::of(ms, 8.0, 4.0);
+        assert_eq!(pace(4.0), Pace::Fine);
+        assert_eq!(pace(8.0), Pace::Slow);
+        assert_eq!(pace(8.01), Pace::Over);
         // A budget under the limit for slow calls is the only one that counts.
-        assert_eq!(call_color(3.0, 2.0, 4.0, Color::WHITE), status.error);
+        assert_eq!(Pace::of(3.0, 2.0, 4.0), Pace::Over);
     }
 
     #[test]
@@ -3251,61 +3209,6 @@ mod tests {
         assert_eq!(state.selected_frame_index, Some(1));
     }
 
-    #[test]
-    fn compact_threads_share_one_lane_and_keep_nested_calls() {
-        let mut scope = ProfileScope {
-            id: String::new(),
-            name: "leaf".into(),
-            location: "test".into(),
-            start_ns: 0,
-            duration_ns: 1_000_000,
-            depth: 3,
-            children: vec![],
-        };
-        for depth in (0..3).rev() {
-            scope = ProfileScope {
-                id: String::new(),
-                name: format!("outer {depth}").into(),
-                location: "test".into(),
-                start_ns: 0,
-                duration_ns: scope.duration_ns + 1_000_000,
-                depth,
-                children: vec![scope],
-            };
-        }
-        let mut state = ProfilerState::default();
-        for frame_number in 1..=2 {
-            state.push_frame(
-                ProfileFrame {
-                    frame_number,
-                    duration_ns: 4_000_000,
-                    total_scopes: 4,
-                    data_size_bytes: 0,
-                    threads: vec![super::super::profiler::data::ProfileThread {
-                        name: "main".into(),
-                        scopes: vec![scope.clone()],
-                        max_depth: 3,
-                    }],
-                }
-                .into(),
-            );
-        }
-        step_frame(&mut state, 0);
-        assert!(state.is_paused);
-        let frame = state.selected_frame().expect("previous frame");
-        assert_eq!(frame.frame_number, 1);
-        let calls = frame_calls(frame, &state, true);
-        assert_eq!(calls.len(), 4);
-        assert!(calls.iter().all(|call| call.y == 0.0));
-        assert_eq!(thread_height(3, false, true, LANE), 22.0);
-        let full = frame_calls(frame, &state, false);
-        assert_eq!(full[3].y, 4.0 * LANE);
-        assert!(state
-            .get_scope_stats()
-            .iter()
-            .all(|stat| stat.self_time_ms() == 1.0));
-    }
-
     fn call(name: &str, start_ms: i64, ms: i64, children: Vec<ProfileScope>) -> ProfileScope {
         ProfileScope {
             id: String::new(),
@@ -3318,37 +3221,89 @@ mod tests {
         }
     }
 
-    fn thread(
-        name: &str,
-        scopes: Vec<ProfileScope>,
-    ) -> super::super::profiler::data::ProfileThread {
-        super::super::profiler::data::ProfileThread {
+    fn thread(name: &str, max_depth: usize, scopes: Vec<ProfileScope>) -> ProfileThread {
+        ProfileThread {
             name: name.into(),
             scopes,
-            max_depth: 1,
+            max_depth,
         }
+    }
+
+    fn frame(threads: Vec<ProfileThread>) -> ProfileFrame {
+        ProfileFrame {
+            frame_number: 1,
+            duration_ns: 40_000_000,
+            total_scopes: threads.iter().map(|it| it.scope_count()).sum(),
+            data_size_bytes: 0,
+            threads,
+        }
+    }
+
+    #[test]
+    fn every_thread_keeps_its_first_row_and_the_others_share_the_room() {
+        let scope = || vec![call("any", 0, 40, vec![])];
+        // Three rows of calls and six.
+        let frame = frame(vec![
+            thread("main", 2, scope()),
+            thread("renderer", 5, scope()),
+        ]);
+        let mut state = ProfilerState::default();
+        let rows = |state: &ProfilerState, height| {
+            let lanes = lanes(&frame, state, height);
+            [
+                (lanes[0].rows, lanes[0].more),
+                (lanes[1].rows, lanes[1].more),
+            ]
+        };
+        let whole = 2.0 * (HEADER + LANE_GAP) + 9.0 * LANE;
+        assert_eq!(rows(&state, whole), [(3, 0), (6, 0)]);
+        assert_eq!(rows(&state, whole - 1.0), [(3, 0), (5, 1)]);
+        // At 1280 x 720, and where there is no room at all.
+        assert_eq!(rows(&state, 190.0), [(3, 0), (3, 3)]);
+        assert_eq!(rows(&state, 40.0), [(1, 2), (1, 5)]);
+        let places = lanes(&frame, &state, 190.0);
+        assert_eq!(places[1].y, HEADER + 3.0 * LANE + LANE_GAP);
+        assert_eq!(places[1].row(1), places[1].y + HEADER + LANE);
+        // An unfolded one has all its rows, and a closed one leaves its room to the others.
+        state.unfolded_threads.insert("renderer".into());
+        assert_eq!(rows(&state, 190.0), [(1, 2), (6, 0)]);
+        state.unfolded_threads.clear();
+        state.collapsed_threads.insert("main".into());
+        assert_eq!(rows(&state, 190.0), [(0, 0), (6, 0)]);
+    }
+
+    #[test]
+    fn a_step_opens_the_row_of_a_call_that_had_no_room() {
+        let inner = call("inner", 1, 2, vec![call("innermost", 1, 1, vec![])]);
+        let frame = frame(vec![thread(
+            "main",
+            2,
+            vec![call("outer", 0, 40, vec![inner])],
+        )]);
+        let mut state = ProfilerState::default();
+        step_scope(&mut state, &frame, true, 800.0, 50.0);
+        assert!(state.unfolded_threads.is_empty());
+        step_scope(&mut state, &frame, true, 800.0, 50.0);
+        assert!(state.unfolded_threads.contains("main"));
+        assert_eq!(state.breadcrumb_path[0].name, "inner");
+        assert!(state.scroll_offset_y > 0.0);
     }
 
     #[test]
     fn showing_a_call_stops_the_recording_and_zooms_to_it() {
         let pass = call("geometry_pass", 10, 20, vec![]);
-        let frame = ProfileFrame {
-            frame_number: 1,
-            duration_ns: 40_000_000,
-            total_scopes: 2,
-            data_size_bytes: 0,
-            threads: vec![thread("renderer", vec![call("render", 0, 40, vec![pass])])],
-        };
+        let render = call("render", 0, 40, vec![pass]);
+        let frame = frame(vec![thread("renderer", 1, vec![render])]);
         let mut state = ProfilerState::default();
         state.push_frame(frame.clone().into());
         state.collapsed_threads.insert("renderer".into());
         let graph = Graph {
             width: 1008.0,
             height: 200.0,
-            compact: false,
+            has_list: false,
         };
-        let pass = &frame.threads[0].scopes[0].children[0];
-        show_call(&mut state, &frame, "renderer", pass, 2.0 * LANE, graph);
+        let pass = &frame_calls(&frame, "geometry")[0];
+        show_call(&mut state, &frame, pass, graph);
         assert!(state.is_paused);
         assert!(state.collapsed_threads.is_empty());
         assert_eq!(state.breadcrumb_path.len(), 1);
@@ -3358,13 +3313,27 @@ mod tests {
     }
 
     #[test]
-    fn the_history_of_frames_has_its_scale_in_a_dock_of_320_px() {
-        let rows = 2.0 * 28.0;
-        // The dock of 320 px without its tabs, and a panel at the side of the same height.
-        assert!(history_height(280.0, rows) >= HISTORY.0);
-        assert_eq!(history_height(400.0, rows), HISTORY.1);
-        // In the low dock the timeline keeps its lanes, and the history is in the row.
-        assert_eq!(history_height(167.0, rows), 0.0);
+    fn the_strip_is_low_in_a_low_dock_and_leaves_two_threads_their_calls() {
+        let gaps = STRIP_GAPS.0 + STRIP_GAPS.1;
+        // A dock of 325 px without its tabs at 1280 x 720, and one of 400 px at 1600 x 900.
+        assert_eq!(strip_height(295.0 - 28.0, 295.0), 32.0 + gaps);
+        assert_eq!(strip_height(370.0 - 28.0, 370.0), 56.0 + gaps);
+        assert_eq!(strip_height(120.0, 148.0), 0.0);
+    }
+
+    #[test]
+    fn a_table_keeps_its_names_narrow_and_its_times_near() {
+        let wide = |width, repeats| table_columns(width, repeats).map(|it| it.1);
+        let [name, total, own, calls, mean, max, location] = wide(1570.0, false);
+        assert_eq!((name, total, own, calls), (NAME, TIME, TIME, COUNT));
+        assert_eq!((mean, max), (0.0, 0.0));
+        assert_eq!(location, 1570.0 - NAME - 2.0 * TIME - COUNT);
+        assert_eq!(wide(1570.0, true)[4], TIME);
+        // At the side of the window only the name and its time are left.
+        assert_eq!(
+            wide(320.0, true),
+            [320.0 - TIME, TIME, 0.0, 0.0, 0.0, 0.0, 0.0]
+        );
     }
 
     #[test]
@@ -3379,14 +3348,17 @@ mod tests {
     }
 
     #[test]
-    fn the_budget_keeps_a_quarter_of_the_history() {
-        let mut frames = vec![(0, 40.0); 18];
-        frames[0].1 = 800.0;
-        assert_eq!(history_scale(&frames, 16.0), 40.0);
-        // On a slow machine all bars are cut, and the line of the budget can still be read.
-        assert_eq!(history_scale(&[(0, 100.0); 18], 16.0), 64.0);
-        assert_eq!(history_scale(&[(0, 1.0)], 8.0), 16.0);
-        assert_eq!(history_scale(&[], 30.0), 60.0);
+    fn the_scale_of_the_strip_follows_the_frames_and_not_the_budget() {
+        let frames = |ms: f64| vec![(0, ms); 18];
+        // Far below the budget, near it and far over it.
+        assert_eq!(strip_scale(&frames(43.0), 500.0), 45.0);
+        assert_eq!(strip_scale(&frames(9.0), 16.0), 20.0);
+        assert_eq!(strip_scale(&frames(62.0), 16.67), 65.0);
+        // One hitch does not make the others flat.
+        let mut one_hitch = frames(40.0);
+        one_hitch[0].1 = 800.0;
+        assert_eq!(strip_scale(&one_hitch, 16.0), 125.0);
+        assert_eq!(strip_scale(&[], 16.0), 20.0);
         assert_eq!(duration_text(0.0072), "0.01 ms");
         assert_eq!(duration_text(0.000013), "<0.01 ms");
         assert_eq!(duration_text(0.0), "0.00 ms");

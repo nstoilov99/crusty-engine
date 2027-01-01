@@ -130,47 +130,6 @@ impl ProfileFrame {
     }
 }
 
-/// Aggregated scope statistics for table view
-#[derive(Clone, Debug)]
-pub struct ScopeStats {
-    /// Scope identifier
-    pub id: String,
-    /// Display name (Arc<str> for cheap cloning from ProfileScope)
-    pub name: Arc<str>,
-    /// Source location (Arc<str> for cheap cloning from ProfileScope)
-    pub location: Arc<str>,
-    /// Index in the frame, or None when multiple threads contributed.
-    pub thread: Option<usize>,
-    /// Number of calls
-    pub call_count: usize,
-    /// Total time across all calls (ns)
-    pub total_time_ns: i64,
-    /// Total excluding direct child calls.
-    pub self_time_ns: i64,
-    /// Mean time per call (ns)
-    pub mean_time_ns: i64,
-    /// Maximum time for any single call (ns)
-    pub max_time_ns: i64,
-}
-
-impl ScopeStats {
-    pub fn self_time_ms(&self) -> f64 {
-        self.self_time_ns as f64 / 1_000_000.0
-    }
-
-    pub fn total_time_ms(&self) -> f64 {
-        self.total_time_ns as f64 / 1_000_000.0
-    }
-
-    pub fn mean_time_ms(&self) -> f64 {
-        self.mean_time_ns as f64 / 1_000_000.0
-    }
-
-    pub fn max_time_ms(&self) -> f64 {
-        self.max_time_ns as f64 / 1_000_000.0
-    }
-}
-
 /// Which view is currently active
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ProfilerView {
@@ -194,7 +153,7 @@ pub enum FrameHistoryMode {
 pub struct ProfilerSettings {
     /// Grid line spacing in milliseconds
     pub grid_spacing_ms: f32,
-    /// The time of a call that takes longer is yellow.
+    /// A call that takes longer is marked as slow.
     pub warning_threshold_ms: f32,
     /// The budget of a frame: what is over it is red.
     pub slow_threshold_ms: f32,
@@ -327,6 +286,10 @@ pub struct ProfilerState {
     pub filter_text: String,
     /// Set of collapsed thread names
     pub collapsed_threads: HashSet<String>,
+    /// Threads that show all their rows, also where there is no room for them
+    pub unfolded_threads: HashSet<String>,
+    /// Calls of the table whose own calls are put away: paths of the call tree
+    pub folded_calls: HashSet<String>,
     /// Profiler settings
     pub settings: ProfilerSettings,
     /// Flamegraph pan offset (in ms)
@@ -347,16 +310,6 @@ pub struct ProfilerState {
     pub show_info: bool,
     /// Breadcrumb navigation path for zoom history
     pub breadcrumb_path: Vec<BreadcrumbItem>,
-    /// Cached scope stats for table view (avoids recalculating every frame)
-    cached_stats: Option<Vec<ScopeStats>>,
-    /// Frame number when stats were last calculated
-    stats_frame_number: Option<u64>,
-    /// Filter text when stats were last calculated
-    stats_filter_text: String,
-    /// Sort column when stats were last calculated
-    stats_sort_column: SortColumn,
-    /// Sort direction when stats were last calculated
-    stats_sort_direction: SortDirection,
     /// Cached frame statistics (avg/min/max)
     cached_frame_stats: Option<FrameStatistics>,
     /// Frame number of newest frame when stats were last calculated
@@ -389,6 +342,8 @@ impl Default for ProfilerState {
             current_view: ProfilerView::default(),
             filter_text: String::new(),
             collapsed_threads: HashSet::new(),
+            unfolded_threads: HashSet::new(),
+            folded_calls: HashSet::new(),
             settings,
             flamegraph_pan_ms: 0.0,
             flamegraph_zoom: 1.0,
@@ -399,11 +354,6 @@ impl Default for ProfilerState {
             show_settings: false,
             show_info: false,
             breadcrumb_path: Vec::new(),
-            cached_stats: None,
-            stats_frame_number: None,
-            stats_filter_text: String::new(),
-            stats_sort_column: SortColumn::default(),
-            stats_sort_direction: SortDirection::default(),
             cached_frame_stats: None,
             frame_stats_last_frame_number: None,
             frame_history_scroll: 0,
@@ -457,7 +407,6 @@ impl ProfilerState {
         self.cleared = std::mem::take(&mut self.frame_history);
         self.cleared_selection = self.selected_frame_index;
         self.reset_flamegraph_view();
-        self.invalidate_stats_cache();
         self.frame_history_scroll = 0;
         self.selected_frame_index = None;
     }
@@ -478,7 +427,6 @@ impl ProfilerState {
             .map(|i| i + offset)
             .or(self.cleared_selection);
         self.resize_history(self.settings.history_capacity);
-        self.invalidate_stats_cache();
     }
 
     /// Resize the history capacity
@@ -560,124 +508,6 @@ impl ProfilerState {
             // Truncate to keep only items up to and including this one
             self.breadcrumb_path.truncate(index + 1);
         }
-    }
-
-    /// Calculate scope statistics for the selected frame
-    pub fn calculate_scope_stats(&self) -> Vec<ScopeStats> {
-        let Some(frame) = self.selected_frame() else {
-            return Vec::new();
-        };
-
-        use std::collections::HashMap;
-        let mut stats_map: HashMap<String, ScopeStats> = HashMap::new();
-
-        fn collect_stats(
-            scope: &ProfileScope,
-            thread: usize,
-            stats_map: &mut HashMap<String, ScopeStats>,
-        ) {
-            let key = format!("{}:{}", scope.location, scope.name);
-            let entry = stats_map.entry(key).or_insert_with(|| ScopeStats {
-                id: scope.id.clone(),
-                name: scope.name.clone(),
-                location: scope.location.clone(),
-                thread: Some(thread),
-                call_count: 0,
-                total_time_ns: 0,
-                self_time_ns: 0,
-                mean_time_ns: 0,
-                max_time_ns: 0,
-            });
-
-            if entry.thread != Some(thread) {
-                entry.thread = None;
-            }
-            entry.call_count += 1;
-            entry.total_time_ns += scope.duration_ns;
-            let children = scope.children.iter().map(|s| s.duration_ns).sum::<i64>();
-            entry.self_time_ns += (scope.duration_ns - children).max(0);
-            entry.max_time_ns = entry.max_time_ns.max(scope.duration_ns);
-
-            for child in &scope.children {
-                collect_stats(child, thread, stats_map);
-            }
-        }
-
-        for (index, thread) in frame.threads.iter().enumerate() {
-            for scope in &thread.scopes {
-                collect_stats(scope, index, &mut stats_map);
-            }
-        }
-
-        // Calculate means
-        let mut stats: Vec<ScopeStats> = stats_map
-            .into_values()
-            .map(|mut s| {
-                s.mean_time_ns = s.total_time_ns / s.call_count as i64;
-                s
-            })
-            .collect();
-
-        // Apply filter
-        if !self.filter_text.is_empty() {
-            let filter_lower = self.filter_text.to_lowercase();
-            stats.retain(|s| {
-                s.name.as_ref().to_lowercase().contains(&filter_lower)
-                    || s.location.as_ref().to_lowercase().contains(&filter_lower)
-            });
-        }
-
-        // Sort
-        match self.sort_column {
-            SortColumn::Location => stats.sort_by(|a, b| a.location.cmp(&b.location)),
-            SortColumn::Name => stats.sort_by(|a, b| a.name.cmp(&b.name)),
-            SortColumn::SelfTime => stats.sort_by_key(|a| a.self_time_ns),
-            SortColumn::TotalTime => stats.sort_by_key(|a| a.total_time_ns),
-            SortColumn::CallCount => stats.sort_by_key(|a| a.call_count),
-            SortColumn::MeanTime => stats.sort_by_key(|a| a.mean_time_ns),
-            SortColumn::MaxTime => stats.sort_by_key(|a| a.max_time_ns),
-        }
-
-        if self.sort_direction == SortDirection::Descending {
-            stats.reverse();
-        }
-
-        stats
-    }
-
-    /// Get cached scope stats, recalculating only when needed
-    /// This avoids the expensive HashMap + sort operations every frame
-    /// Returns a slice reference to avoid cloning the entire Vec
-    pub fn get_scope_stats(&mut self) -> &[ScopeStats] {
-        // Check if we need to recalculate
-        let needs_recalc = match self.selected_frame() {
-            Some(frame) => {
-                self.cached_stats.is_none()
-                    || self.stats_frame_number != Some(frame.frame_number)
-                    || self.stats_filter_text != self.filter_text
-                    || self.stats_sort_column != self.sort_column
-                    || self.stats_sort_direction != self.sort_direction
-            }
-            None => false, // No frame selected, return empty
-        };
-
-        if needs_recalc {
-            let stats = self.calculate_scope_stats();
-            if let Some(frame) = self.selected_frame() {
-                self.stats_frame_number = Some(frame.frame_number);
-            }
-            self.stats_filter_text = self.filter_text.clone();
-            self.stats_sort_column = self.sort_column;
-            self.stats_sort_direction = self.sort_direction;
-            self.cached_stats = Some(stats);
-        }
-
-        self.cached_stats.as_deref().unwrap_or(&[])
-    }
-
-    /// Invalidate the cached stats (call when sort/filter changes)
-    pub fn invalidate_stats_cache(&mut self) {
-        self.cached_stats = None;
     }
 
     pub fn set_runtime_counters(
