@@ -44,6 +44,7 @@ pub struct Tooltip {
     path: Option<String>,
     under: Option<Rect>,
     above: Option<f32>,
+    beside: Option<Rect>,
 }
 
 impl Tooltip {
@@ -54,12 +55,19 @@ impl Tooltip {
             path: None,
             under: None,
             above: None,
+            beside: None,
         }
     }
 
     /// Above all of `view`, which has other things like this one that are not to be covered.
     pub fn above(mut self, view: Rect) -> Self {
         self.above = Some(view.min.y);
+        self
+    }
+
+    /// Left or right of `panel`, as of a row in it: for a line that is above its rows.
+    pub fn beside(mut self, panel: Rect) -> Self {
+        self.beside = Some(panel);
         self
     }
 
@@ -199,7 +207,7 @@ impl Tooltip {
                 return Pos2::new(x, down(about.min.y));
             }
         }
-        if let Some((panel, about)) = ui.panel_of_rows().zip(about) {
+        if let Some((panel, about)) = self.beside.or_else(|| ui.panel_of_rows()).zip(about) {
             return beside_row(screen, panel, about, size, pointer);
         }
         let item = self.under;
