@@ -8,6 +8,7 @@
 use super::*;
 use rust_engine::engine::editor::scene_tab::is_same_file;
 use rust_engine::engine::editor::status_bar_crusty::UnsavedItem;
+use rust_engine::engine::editor::{command_palette::SaveFile, dialogs::SaveChoice};
 use rust_engine::engine::editor::{dock_crusty, SaveAsConflict};
 use std::collections::HashMap;
 
@@ -73,6 +74,15 @@ fn asset_document_of(tab: &str) -> Option<Document> {
 
 fn tab_of((kind, key): &Document) -> Option<EditorTab> {
     EditorTab::from_window_kind(*kind, key.clone())
+}
+
+pub(super) fn settings_files(
+    settings: &settings_crusty::SettingsState,
+) -> impl Iterator<Item = UnsavedItem> {
+    settings.unsaved_files().map(|file| UnsavedItem {
+        text: format!("Project Settings: {file}"),
+        show: Some(MenuAction::OpenProjectSettings),
+    })
 }
 
 impl App {
@@ -161,12 +171,7 @@ impl App {
                 show: tab_of(document).map(MenuAction::ShowTab),
             }
         }));
-        if self.editor.ui.settings.project_dirty() {
-            unsaved.push(UnsavedItem {
-                text: "Project settings".to_string(),
-                show: Some(MenuAction::OpenProjectSettings),
-            });
-        }
+        unsaved.extend(settings_files(&self.editor.ui.settings));
         unsaved
     }
 
@@ -194,13 +199,51 @@ impl App {
         if unsaved.is_empty() {
             return true;
         }
+        let mut choices = Vec::new();
+        if unsaved.len() > 1 {
+            choices.extend(self.dirty_scenes().into_iter().map(|scene| SaveChoice {
+                file: SaveFile::Scene(scene.id),
+                name: scene.name,
+                path: scene.path,
+                checked: true,
+            }));
+            choices.extend(
+                self.documents_to_save(true)
+                    .into_iter()
+                    .map(|(kind, path)| SaveChoice {
+                        file: SaveFile::Document(kind, path.clone()),
+                        name: std::path::Path::new(&path)
+                            .file_stem()
+                            .map(|it| it.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| path.clone()),
+                        path,
+                        checked: true,
+                    }),
+            );
+            choices.extend(self.editor.ui.settings.unsaved_files().map(|path| {
+                let (file, name) = if path == INPUT_FILE_SHOWN {
+                    (SaveFile::Input, "Input")
+                } else {
+                    (SaveFile::Project, "Project Settings")
+                };
+                SaveChoice {
+                    file,
+                    name: name.into(),
+                    path: path.into(),
+                    checked: true,
+                }
+            }));
+        }
         self.editor.services.dialogs.save_discard_cancel(
             "close_editor",
-            "Save changes?",
+            "Save Changes?",
             exit_message(&unsaved),
             EditorAction::SaveAndClose(CloseTarget::App),
             EditorAction::DiscardAndClose(CloseTarget::App),
         );
+        if let Some(dialog) = self.editor.services.dialogs.top_mut() {
+            dialog.choices = choices;
+        }
         self.show_main_window();
         false
     }
@@ -258,14 +301,21 @@ impl App {
             self.push_action_unavailable("Save All", "scenes are saved after you stop play mode");
         }
         match &target {
-            CloseTarget::App | CloseTarget::Nothing => {
+            CloseTarget::App | CloseTarget::AppExcept(_) | CloseTarget::Nothing => {
+                let skipped = match &target {
+                    CloseTarget::AppExcept(files) => files.as_slice(),
+                    _ => &[],
+                };
                 for (kind, key) in self.documents_to_save(true) {
+                    if skipped.contains(&SaveFile::Document(kind, key.clone())) {
+                        continue;
+                    }
                     if let Err(error) = self.save_secondary_editor(kind, &key) {
                         self.report_save_failure(&key, &error.to_string());
                         return;
                     }
                 }
-                if let Err(error) = self.save_project_settings() {
+                if let Err(error) = self.save_project_settings(skipped) {
                     self.report_save_failure("Project settings", &error.to_string());
                     return;
                 }
@@ -298,6 +348,9 @@ impl App {
         let mut scenes = self.dirty_scenes().into_iter();
         match target {
             _ if keep_playing => None,
+            CloseTarget::AppExcept(files) => {
+                scenes.find(|scene| !files.contains(&SaveFile::Scene(scene.id)))
+            }
             CloseTarget::Scene(id) => scenes.find(|scene| scene.id == *id),
             _ => scenes.next(),
         }
@@ -307,7 +360,7 @@ impl App {
     pub(super) fn discard_and_close(&mut self, target: CloseTarget) {
         match target {
             CloseTarget::Nothing => {}
-            CloseTarget::App => self.exit_now(),
+            CloseTarget::App | CloseTarget::AppExcept(_) => self.exit_now(),
             CloseTarget::Scene(id) => self.close_scene(id),
             CloseTarget::Document { kind, key } => self.close_document(kind, &key),
         }
@@ -395,7 +448,7 @@ impl App {
         }
         self.editor.services.dialogs.save_discard_cancel(
             ("close_scene", id),
-            "Save changes?",
+            "Save Changes?",
             &scene.name,
             EditorAction::SaveAndClose(CloseTarget::Scene(id)),
             EditorAction::DiscardAndClose(CloseTarget::Scene(id)),
@@ -482,7 +535,7 @@ impl App {
         }
         self.editor.services.dialogs.save_discard_cancel(
             ("close_document", tab),
-            "Save changes?",
+            "Save Changes?",
             &key,
             EditorAction::SaveAndClose(target.clone()),
             EditorAction::DiscardAndClose(target),
@@ -599,9 +652,12 @@ impl App {
         });
     }
 
-    fn save_project_settings(&mut self) -> SaveResult {
+    fn save_project_settings(&mut self, skipped: &[SaveFile]) -> SaveResult {
         if self.editor.ui.settings.project_dirty() {
-            self.editor.ui.settings.save_project()?;
+            self.editor.ui.settings.save_files(
+                !skipped.contains(&SaveFile::Project),
+                !skipped.contains(&SaveFile::Input),
+            )?;
         }
         Ok(())
     }

@@ -330,7 +330,12 @@ fn unsaved_button(
     let at = Pos2::new(at.x + number_w + 5.0, mid - WORD_SIZE * 1.25 * 0.5);
     ui.painter().text(at, word, WORD_SIZE, color, None);
     if resp.hovered && !is_open {
-        show_tooltip_for(ui, rect, "Show what is unsaved");
+        let files = ctx
+            .unsaved
+            .iter()
+            .map(|item| item.text.as_str())
+            .collect::<Vec<_>>();
+        show_tooltip_for(ui, rect, &files.join("\n"));
     }
     ui.named("unsaved", |ui| {
         Popup::new(popup, rect, MENU_WIDTH).show(ui, |ui| unsaved_rows(ui, ctx.unsaved, action));
