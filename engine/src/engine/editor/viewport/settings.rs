@@ -72,9 +72,11 @@ pub struct ViewportSettings {
     pub shading: Shading,
     /// Grid visibility
     pub grid_visible: bool,
-    /// The transform handles, and the outlines of what has no mesh: bones,
-    /// sound ranges, particle emitters
+    /// The transform handles, and the outlines of what has no mesh: bones, particle
+    /// emitters, and how far the selected light, camera or sound reaches
     pub gizmos_visible: bool,
+    /// The marks of lights, cameras, sounds and empty entities
+    pub icons_visible: bool,
     /// The outlines of all colliders and of the cooked collision
     pub collision_visible: bool,
     /// The outlines of the chunks of cooked collision
@@ -110,6 +112,7 @@ impl Default for ViewportSettings {
             shading: Shading::Lit,
             grid_visible: true,
             gizmos_visible: true,
+            icons_visible: true,
             collision_visible: false,
             collision_grid_visible: false,
             grid_snap_enabled: false,

@@ -77,7 +77,37 @@ pub struct IconImage {
 /// colours are for kinds in lists.
 pub const PLAIN_FOLDER: &str = "folder-open-plain";
 
+/// The icons that are marks in the 3D view too, and the prefix of those: they are drawn in white,
+/// so that the tint alone is their colour. There yellow is what is selected, and a lamp is not.
+pub const MARK_ICONS: [&str; 11] = [
+    "camera",
+    "directional-light",
+    "point-light",
+    "light",
+    "audio",
+    "particles",
+    "character",
+    "skeleton",
+    "collider",
+    "group",
+    "empty",
+];
+pub const MARK_PREFIX: &str = "mark/";
+
 impl IconImage {
+    /// Only its light and dark, with the brightest part in white.
+    pub fn in_white(mut self) -> Self {
+        let light = |texel: &[u8; 4]| texel[0].max(texel[1]).max(texel[2]);
+        let texels = self.rgba.as_chunks_mut::<4>().0;
+        let seen = texels.iter().filter(|texel| texel[3] > 0);
+        let most = f32::from(seen.map(light).max().unwrap_or(0).max(1));
+        for texel in texels {
+            let light = (f32::from(light(texel)) / most * 255.0) as u8;
+            texel[..3].fill(light);
+        }
+        self
+    }
+
     /// Shades of the gray-blue that tools are drawn in.
     pub fn in_gray(mut self) -> Self {
         for texel in self.rgba.as_chunks_mut::<4>().0 {
